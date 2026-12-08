@@ -47,10 +47,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var browserTestHook: BrowserTestHook?
   #endif
 
-  /// Opens that arrived before the coordinator existed. Launch Services can deliver the event of a
-  /// cold launch ahead of the end of launching. The sender is identified when the event arrives,
-  /// since a sender that exits afterward cannot be identified.
-  private var earlyOpens: [(urls: [URL], sender: SenderIdentity?)] = []
+  /// Holds the commands and entry points that arrive before the launch finishes.
+  ///
+  /// Launch Services can deliver the open event of a cold launch ahead of the end of launching.
+  /// The gate keeps those opens until the coordinator exists. The sender is identified when the
+  /// event arrives. A sender that exits afterward cannot be identified.
+  private let launchGate = LaunchGate()
   private var commands: CommandRegistry?
   private var commandMenu: CommandMenu?
   private var layoutPersistence: LayoutPersistence?
@@ -506,6 +508,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       commands.register(set)
     }
 
+    commands.launchGate = launchGate
+    launchGate.openIfNone = { [weak self] in self?.openWindow(onlyIfNone: true) ?? false }
+
     self.commands = commands
 
     let settings = settings
@@ -741,11 +746,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       launchOpens = coordinator
       scriptHost?.fileOpener = ScriptFileOpener(windows: windows, coordinator: coordinator)
 
-      for early in earlyOpens {
-        coordinator.receive(early.urls, from: early.sender)
-      }
-
-      earlyOpens = []
+      launchGate.connectOpens { urls, sender in coordinator.receive(urls, from: sender) }
     }
 
     let menu = CommandMenu(
@@ -797,7 +798,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       sync.apply(palette)
     }
 
-    NSApp.activate()
+    launchGate.finish()
 
     if let controller = windows.activeController {
       postDebugError(to: controller)
@@ -916,9 +917,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   /// A click on the Dock icon opens a window when none is open. The Settings window does not
-  /// count. With a window open, minimized or not, AppKit's own handling brings it back.
+  /// count. With a window open, minimized or not, AppKit's own handling brings it back. A click
+  /// during the launch waits with the other commands.
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-    !openWindow(onlyIfNone: true)
+    launchGate.shouldHandleReopen()
   }
 
   /// Files from Finder, the Dock, or another program.
@@ -947,12 +949,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         + "actual-token=\(tokens.actual.map { "pid=\($0.pid)" } ?? "none") "
         + "actual={\(actual?.logDescription ?? "unidentified")}")
 
-    guard let launchOpens else {
-      earlyOpens.append((urls, sender))
-      return
-    }
-
-    launchOpens.receive(urls, from: sender)
+    launchGate.receiveOpen(urls, from: sender)
   }
 
   /// Writes a line to standard error in debug builds, so a run started from a shell can record

@@ -143,11 +143,12 @@ the synchronous launch runs it today.
 
 Decision: every command and entry point except Quit waits for the launch. That covers Cmd-N, a Dock click, File >
 Open, Open With, Hide, Settings, Install Command Line Tool, Pending Requests, and Controllers & Permissions. They replay
-in arrival order after the launch has made its own window decision and activated the app. Nothing about them counts as
+in arrival order after the launch has made its own window decision and activated the app. Hide is the one exception.
+It applies once after the other held commands have replayed. Nothing about them counts as
 pending, so the default window decision is today's. Each replay reads the active controller and anchor when it runs,
 not when it arrived. A queued Dock click tells AppKit it was handled. The deferral sits where the commands are
 registered, so a menu click and a key equivalent wait alike. Quit runs at once; see Risks. Pane-scope and window-scope
-commands and the command palette need a key window, so none of them can run during the read. Amended 2026-11-22; see
+commands and the command palette need a key window, so none of them can run during the read. Amended 2026-12-07; see
 Decision Log.
 
 Rationale: today's synchronous launch holds every input in the event queue until the restore ends. Replaying after the
@@ -272,14 +273,15 @@ None.
 
 ### M1: User commands wait for the launch
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 The deferral lands first, so the async read never ships without it. While the launch is synchronous, nothing arrives
 early, and the deferral is inert in the app.
 
-- Every command and entry point but Quit that arrives before the launch finishes replays after it, in arrival order. The
-  deferral lives in WindowKit, and a package test drives each entry point through it before `launchFinished`. The app
-  delegate only forwards
+- Every command and entry point but Quit that arrives before the launch finishes replays after it, in arrival order,
+  except Hide, which applies once after the others replay. The deferral lives in WindowKit, and a package test drives
+  each entry point through it before `launchFinished`. The app delegate only forwards. Amended 2026-12-07; see Decision
+  Log.
 - Held commands replay after the launch activates the app. A held Hide leaves the app hidden once the windows are up.
   So does a Hide from outside the app during the read, such as the Dock menu's
 - A replay reads the active controller and anchor when it runs. A File > Open replayed after a restore shows its panel
@@ -292,6 +294,32 @@ early, and the deferral is inert in the app.
 - The launch paths that open no saved layout, a missing layout folder, a lock that cannot be taken, and a second
   instance, each replay held commands and routed opens
 - Quit runs at once before the launch finishes
+
+**As built:**
+
+- The deferral is `LaunchGate` in WindowKit. The registry holds an app-scope command's ID where menu clicks and key
+  equivalents meet it, and the replay runs it through the active window. Pane and window commands are not held, since
+  no window is key during a launch.
+- The gate owns the order of the finish. `finish` activates the app, then replays the held items in arrival order. The
+  delegate only calls it, where it activated before. The registry owns the replay closure and reads the menu's runner
+  when a command replays, so the gate and the menu can be wired in either order.
+- A held Hide, and a Hide from outside the app seen through `NSApplication.didHideNotification`, apply once after the
+  whole replay. Settings, Controllers & Permissions, and the open coordinator's `bringForward` each call
+  `NSApp.activate()`, which unhides a hidden app. A Hide replayed at its arrival position would be undone by a later
+  command.
+- The delegate's early-open array moved into the gate, which hands those opens to the coordinator when it connects.
+- The Quit command gained a hook in the app command hooks, so a package test never terminates the test runner. The
+  default is the same call as before.
+- A command that arrives during the replay goes to the end of the line.
+- The placement check compares one launch run twice: Cmd-N pressed just after the launch, and Cmd-N held. The first run
+  is a model of today's order. In the real app a Finder open's drain starts as a task when the launch finishes, and
+  whether it runs before or after the next event is not settled by package tests.
+- The lock that cannot be taken and the second instance run the real layout object. The missing folder is the
+  delegate's own branch, so its test models that branch with the same calls and cannot prove the delegate takes it.
+- The status bar's `onCommand`, `onActivate`, and `onDismiss`, and the palette's `attempt`, reach app-scope commands
+  without the gate. Each needs a live window, which cannot take events before `finish` while the launch is
+  synchronous. The async launch must open its windows and finish the gate in one main-actor turn, or gate those paths.
+- No bugs found.
 
 ### M2: The launch reads and decodes off the main thread
 
@@ -498,6 +526,16 @@ It builds on M2's off-main step and main-thread build pair.
   value's rule to keep UTERM-052 M2's tree reuse, kept the early wait after the corrected numbers, and accepted the
   terminal's deviation. Status stays accepted.
 - 2026-11-22: Scheduled as UTERM-051 M1-M3 in queue.md.
+- 2026-12-07: Hide is the one held command that does not replay in arrival order. It applies once after the other held
+  commands replay. The settled decision "User commands during the read replay as today's launch runs them" said before:
+  "They replay in arrival order after the launch has made its own window decision and activated the app." M1's first
+  check said before: "Every command and entry point but Quit that arrives before the launch finishes replays after it,
+  in arrival order." The review traced why a Hide in its arrival position fails: Settings, Controllers & Permissions,
+  and the open coordinator's routed opens each call `NSApp.activate()`, and activating a hidden app unhides it. A later
+  held command would undo the Hide, and M1's check "A held Hide leaves the app hidden once the windows are up" would
+  fail. A Hide from outside the app already applied once at the end, so both now behave alike. This is a best guess
+  made in the run, with no question asked. The decision carries no `**Decided by:**` line, so no user decision is
+  amended.
 
 ## References
 

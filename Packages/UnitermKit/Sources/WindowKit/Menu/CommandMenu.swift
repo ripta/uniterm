@@ -76,6 +76,8 @@ public final class CommandMenu: NSObject, NSMenuItemValidation {
     self.activeController = activeController
     super.init()
 
+    registry.appCommandRunner = { [weak self] id in self?.runAppCommand(id) }
+
     build()
   }
 
@@ -339,15 +341,23 @@ public final class CommandMenu: NSObject, NSMenuItemValidation {
     else { return }
 
     if command.scope == .app {
-      if let controller = activeController() {
-        controller.dispatch(item.commandID)
-      } else {
-        registry.runWithoutWindow(item.commandID)
-      }
+      guard !registry.holdForLaunch(item.commandID) else { return }
+
+      runAppCommand(item.commandID)
     } else if let controller = keyController() {
       controller.dispatch(item.commandID)
     } else if item.commandID == .close {
       closableOtherWindow?.performClose(nil)
+    }
+  }
+
+  /// Runs an app command in the active window, or with no window when none is open. The launch
+  /// gate replays a held command through here, so the window and the pane are the ones at replay.
+  private func runAppCommand(_ id: CommandID) {
+    if let controller = activeController() {
+      controller.dispatch(id)
+    } else {
+      registry.runWithoutWindowNow(id)
     }
   }
 
