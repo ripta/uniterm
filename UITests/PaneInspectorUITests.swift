@@ -60,22 +60,36 @@ final class PaneInspectorUITests: UnitermUITestCase {
     return launchApp(environment: environment, arguments: arguments)
   }
 
-  /// Narrows the main window until the open panel covers none of it. The panel opens at the screen's
-  /// top right, and on CI's 1024-point screen it covers the right half of the window. XCUITest then
-  /// sends a click aimed at a pane there to the panel instead, so a test that clicks a pane under it
-  /// never reaches the pane.
-  private func moveClearOfPanel(_ window: XCUIElement, in app: XCUIApplication) {
+  /// Opens the panel with the main window narrowed until the panel covers none of it. The panel
+  /// opens at the screen's top right, and on CI's 1024-point screen it covers the right half of the
+  /// window. XCUITest then sends a click aimed at a pane there to the panel instead, so a test that
+  /// clicks a pane under it never reaches the pane.
+  ///
+  /// The window's resize corner lies under the panel too, so the panel is closed while the window
+  /// narrows, then opened again where it was.
+  private func openPanelClearOf(_ window: XCUIElement, in app: XCUIApplication) {
     let shown = app.windows["pane-inspector"]
 
-    XCTAssertTrue(shown.appears(timeout: 10), "the panel is not open")
+    openFromWindowMenu(in: app)
+    XCTAssertTrue(panel(in: app).appears(timeout: 10), "the menu item did not open the panel")
 
-    guard window.frame.intersects(shown.frame) else { return }
+    let placed = shown.frame
 
-    resize(window, toWidth: shown.frame.minX - window.frame.minX - 8)
+    guard window.frame.intersects(placed) else { return }
 
+    openFromWindowMenu(in: app)
+    XCTAssertTrue(waitUntilGone(panel(in: app)), "the menu item did not close the panel")
+
+    resize(window, toWidth: placed.minX - window.frame.minX - 8)
     XCTAssertTrue(
-      pollUntil(timeout: 5) { !window.frame.intersects(shown.frame) },
-      "the window \(window.frame) still lies under the panel \(shown.frame)")
+      pollUntil(timeout: 5) { !window.frame.intersects(placed) },
+      "the window \(window.frame) still reaches under the panel's place \(placed)")
+
+    openFromWindowMenu(in: app)
+    XCTAssertTrue(panel(in: app).appears(timeout: 10), "the menu item did not reopen the panel")
+    XCTAssertFalse(
+      window.frame.intersects(shown.frame),
+      "the panel reopened at \(shown.frame), over the window \(window.frame)")
   }
 
   /// Catches a menu item that does not open the panel, one whose title changes with the panel's
@@ -485,9 +499,7 @@ final class PaneInspectorUITests: UnitermUITestCase {
     let terminal = waitForTerminal(in: app)
     let recorder = try startRecorder(in: app, modes: #"\033[?1003h\033[?1006h"#, name: "mouse")
 
-    openFromWindowMenu(in: app)
-    XCTAssertTrue(panel(in: app).appears(timeout: 10))
-    moveClearOfPanel(window, in: app)
+    openPanelClearOf(window, in: app)
     pickButton(in: app).click()
     XCTAssertTrue(waitForPicking(true, in: app))
 
@@ -747,9 +759,7 @@ final class PaneInspectorUITests: UnitermUITestCase {
     terminalPane.textViews["terminal"].click()
     XCTAssertTrue(waitFor(terminalPane, timeout: 10) { $0 == "focused" })
 
-    openFromWindowMenu(in: app)
-    XCTAssertTrue(panel(in: app).appears(timeout: 10))
-    moveClearOfPanel(window, in: app)
+    openPanelClearOf(window, in: app)
     pickButton(in: app).click()
     XCTAssertTrue(waitForPicking(true, in: app))
 
@@ -853,12 +863,10 @@ final class PaneInspectorUITests: UnitermUITestCase {
     let window = mainWindow(in: app)
     let terminal = waitForTerminal(in: app)
 
-    openFromWindowMenu(in: app)
-    XCTAssertTrue(panel(in: app).appears(timeout: 10))
+    openPanelClearOf(window, in: app)
 
     openPane(in: app, keys: "d", modifiers: .command)
     XCTAssertTrue(window.groups["pane-2"].appears(timeout: 20))
-    moveClearOfPanel(window, in: app)
 
     pickButton(in: app).click()
     XCTAssertTrue(waitForPicking(true, in: app))
