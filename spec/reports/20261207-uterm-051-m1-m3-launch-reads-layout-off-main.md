@@ -13,7 +13,7 @@ carries the run state.
 | --- | --- |
 | UTERM-051 M1 | DONE |
 | UTERM-051 M2 | DONE |
-| UTERM-051 M3 | IN PROGRESS |
+| UTERM-051 M3 | DONE |
 
 No row is held or blocked.
 
@@ -380,3 +380,41 @@ None. The ADR check called the thread-per-close box an implementation choice und
 - Closed: `spec/bugs/20261122-undo-reopen-decodes-pane-on-main-thread.md` is marked fixed.
 - Refuted: the lookahead's worry that the map viewer parses its unsaved document on the main thread. The parse runs
   in a concurrent function.
+
+## Row review and final review
+
+The row holds the whole run, so both reviews cover the same range. They ran as one review, with the ADR review
+included. That departs from the command's two passes.
+
+Commit: "Mark UTERM-051 implemented".
+
+It found nothing to fix in code. It traced the quit path end to end and found no state where a terminate is lost
+and never retried. It found no reopen that can run before the launch finishes, and no ADR conflict.
+
+| Finding | Disposition |
+| --- | --- |
+| M2's As built said the UI tests were built and not run | fixed: it now gives the three tests that ran and what the third found |
+| The Risks bullet on quitting during the read named `beginLaunch` | fixed as a correction of fact, with a Decision Log entry quoting the old text |
+| The delegate's quit comment repeated another comment and narrated run history | fixed, comments only |
+| This report's run state table listed M3 as in progress | fixed |
+| The ADR Deviations section does not name the terminal's scrollback file reads | left for the user; see below |
+
+Checks after the fixes: `make fmt-check`, `make lint`, and the test build pass. `proposals.py check` reports only the
+UTERM-048 finding. No package or UI run was needed for comment and spec edits.
+
+The proposal is `implemented`. The row moved from `queue.md` to the end of `history.md`.
+
+## Left for the user
+
+- **The terminal's scrollback reads and ADR-08.** The terminal's build reads and deletes scrollback files on the main
+  thread. The acceptance of 2026-11-22 covered one tab per stored tab, not file reads. Bug
+  `20261207-terminal-restore-reads-scrollback-files-on-main-thread` is filed. Whether the deviation text should also
+  name it is the user's call.
+- **One thread per close has no cap.** A cap or a pool is a design call the run did not make.
+- **Quit routes that skip `terminate(_:)`.** A logout's quit was not confirmed to pass through the guard. If it does
+  not, it is held by `applicationShouldTerminate`, not dropped.
+- **UTERM-048.** `proposals.py check` reports an unanswered Pending override on an implemented proposal. Not this
+  run's edit.
+- **Freeze hunks on UTERM-003, UTERM-017, and UTERM-042**, origin `other`. Not this run's edits.
+- **`ImageZoomTests`** stays under "Potential" in `spec/flaky-tests.md`, cause unconfirmed.
+- **The shared standards still allow a full UI run for a milestone.** The project rule overrides them here only.

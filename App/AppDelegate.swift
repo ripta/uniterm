@@ -870,10 +870,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // A quit during the layout read has no window to ask about. The launch ends first, and then
     // it answers for the quit.
     //
-    // A second `terminate(_:)` while the first answer is pending ended the process at once in two
-    // UI runs, with no call here. `UnitermApplication.terminate(_:)` drops it while a quit is held.
-    // The repeat branch below stays safe for any caller that reaches this method anyway. It answers
-    // `.terminateLater` and stores no second reply.
+    // The repeat branch answers `.terminateLater` and stores no second reply. The first reply
+    // stays the only one, so the process cannot be told to quit twice.
     switch layoutPersistence?.requestQuit({
       sender.reply(toApplicationShouldTerminate: true)
     }) {

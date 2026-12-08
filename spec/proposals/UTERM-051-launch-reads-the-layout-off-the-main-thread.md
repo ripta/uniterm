@@ -1,8 +1,8 @@
 # UTERM-051: The Launch Reads the Layout Off the Main Thread
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-22
-**Updated:** 2026-11-22
+**Updated:** 2026-12-08
 
 ## Dependencies
 
@@ -233,9 +233,9 @@ None.
   A release build of the package crashed the compiler during the review, so the review's numbers are from a debug
   build. Bug `20261122-optimized-build-crashes-compiler-in-status-queue` tracks the crash.
 - **Quitting during the read** — likelihood: low, impact: medium.
-  `beginLaunch` writes the launch marker after the file decode. A quit that ends the process between that write and the
+  `readForLaunch` writes the launch marker after the file decode. A quit that ends the process between that write and the
   completion counts as a launch that never finished. `applicationWillTerminate` would also release the store on the main
-  thread while `beginLaunch` may still run off it, and the store allows only `save` across threads.
+  thread while `readForLaunch` may still run off it, and the store allows only `save` across threads.
   Mitigation: a quit that arrives during the read answers `terminateLater`. The completion sees the quit. It opens no
   window, moves nothing aside, replays no held command, and skips `launchFinished`, the activate, and the post-launch
   hooks. It puts the marker back to its count before this launch, releases the store, and lets the quit go on. A quit
@@ -410,9 +410,12 @@ early, and the deferral is inert in the app.
   step, and the layout decode on the main thread, in debug builds only.
 - Undo reopen ran the step and the build back to back on the main thread until M3 moved the step.
 - The package tests are `LaunchReadTests`, `AppletRestorationTests`, the new cases in `LayoutStoreTests`,
-  `LayoutSaverTests`, `LaunchGateTests`, `TerminalReopenTests`, and `BrowserLazyRestoreTests`. The two UI tests are in
-  `LayoutUITests`: the menu bar while the read is held, a quit during it, and a repeated Cmd-Q after it that must not end the process before the release. The UI tests were
-  built and not run. A probe assertion of zero main-thread decodes across the real build of the browser, terminal, and
+  `LayoutSaverTests`, `LaunchGateTests`, `TerminalReopenTests`, and `BrowserLazyRestoreTests`. The three UI tests are in
+  `LayoutUITests`. They cover the menu bar while the read is held, a quit during it, and a repeated Cmd-Q after it that
+  must not end the process before the release. All three ran and pass. The menu bar responds during a held read. A quit
+  during the held read exits with `layout.json` unchanged. A repeated Cmd-Q still ends in the first quit. The repeated
+  Cmd-Q test found that a second terminate ended the process at once, which the `terminate(_:)` guard fixes. A probe
+  assertion of zero main-thread decodes across the real build of the browser, terminal, and
   text viewer pairs sits in their own test targets. The probe counts only its three entry points, so a build that made
   its own decoder on the main thread would not show.
 - Bug found: a restored terminal's build still reads and deletes its scrollback files on the main thread. It is filed
@@ -661,6 +664,12 @@ It builds on M2's off-main step and main-thread build pair.
   after it has ended. The step holds the box weakly, so the box is freed when its entry leaves the ledger, whether the
   step still runs or not. The ended case is checked with a signal that the step's thread block has returned, so no weak
   read races the step's last store. The check carries no `**Decided by:**` line.
+
+- 2026-12-08: Correction of fact: the risk "Quitting during the read" named `beginLaunch`, which M2 replaced with
+  `readForLaunch`. It said "`beginLaunch` writes the launch marker after the file decode" and "while `beginLaunch` may
+  still run off it". Both now name `readForLaunch`. M2's As built block said "The UI tests were built and not run." The
+  three `LayoutUITests` for the held read ran and pass, so the block now says so. No decision changed.
+- 2026-12-08: Implemented. Every milestone is `DONE`.
 
 ## References
 
