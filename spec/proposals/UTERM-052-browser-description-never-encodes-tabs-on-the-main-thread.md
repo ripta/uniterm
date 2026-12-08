@@ -33,9 +33,9 @@
 
 The browser applet stops encoding every tab record on the main thread each time the window asks for a description. A
 change costs the description one tab's work on the main thread, and a save encodes nothing there. Two costs still grow
-with the tab count: one pointer-sized pass over the kept records at each save, and a pane close's read and encode of
-every loaded tab's history. A restore also gives each tab its encoded record once. The close's cost is new for a pane
-that sat quiet before it closed, since a save no longer prepares it. A map pane's save and change check stop encoding
+with the tab count: one pointer-sized pass over the kept records at each save, and a pane close's read of every loaded
+tab's history, which converts nothing. A restore also gives each tab its encoded record once. The close's cost is new
+for a pane that sat quiet before it closed, since a save no longer prepares it. A map pane's save and change check stop encoding
 its undo part too: a dirty pane's document, and any program pins.
 
 ## Motivation
@@ -179,6 +179,16 @@ parts at each save, since only the browser and the map answer the new call. A di
 base64-encodes its document and base on the main thread, as today. Bug
 `20261121-edited-map-past-size-bound-saves-but-cannot-reopen` tracks the missing bound on an edited document.
 
+**Pending override:** the stated cost is out of date, and the user's choice itself stands. Nothing is recommended
+against it. Since the 2026-11-23 fix, a close reads each loaded tab's history and converts nothing. The Leaves undone
+line should say: "a pane close reads every loaded tab's history on the main thread, while the user waits on the close.
+It converts nothing, since the undo part holds the applet's own value unconverted. Today a save fills the undo cache and
+each tab's kept history read. So closing a pane that sat quiet for a second reads no history today, though it encodes
+every tab record. Under this decision nothing fills either cache before the close, so that close's read is new. The
+total main-thread work drops, but the history reads move from a deferred save to the close. The bug tracked the encode,
+and its fix removed it." The Rationale's first sentence should say: "it removes the undo part's build from every save
+of the browser and the map." Recorded by work-queue (best guess), awaiting the user's answer.
+
 ## Design Decisions (Open)
 
 None.
@@ -207,16 +217,76 @@ None.
 
 ### M1: Measure the full description
 
-**Status:** NOT STARTED
+**Status:** DONE
+
+Amended 2026-12-08; see Decision Log.
 
 The scratch measurement covered the encode alone.
 
 - The cost of a full `describe()` is recorded for 1,000, 10,000, and 50,000 tabs, in the As built block
 - The cost of the pass over 50,000 kept encoded records, as each save and `describe()` makes it, is recorded in the
-  As built block
-- The cost of a pane close's `describe()` with 1,000 and 10,000 loaded tabs is recorded in the As built block. Today's
-  close after a quiet second is recorded beside it, split into the record encode and the undo part, so the two can be
-  compared
+  As built block. The applet keeps no encoded records until M2, so the pass is timed through a stand-in of the same
+  shape. M2 times the real call again
+- The cost of a pane close's `describe()` with 1,000 and 10,000 restored tabs that each hold a history record is
+  recorded in the As built block. Today's close after a quiet second is recorded beside it, split into the record
+  encode and the undo part, so the two can be compared. The WebKit read per loaded tab is taken from a small group of
+  real loaded tabs, and the cold close with loaded tabs is derived from it
+
+**As built:**
+
+Debug build, 2026-12-08. Each row prints one `DESCRIBE-SCALE` line from `BrowserDescribeScaleTests`, and the tests
+assert counts, never times. A tab record is a 50-byte URL and a 25-character title, the shape of the first
+measurement. A time is the fastest of 5 runs, unless the row says it is a single sample. The table gives the last of
+two runs. The first run agreed within about 10% on the 1,000 and 10,000 rows. The last run shared the machine with a
+full package run, so its times run a little high.
+
+| Row | Tabs | Time | Command |
+|-----|------|------|---------|
+| Full `describe()` | 1,000 | 20.3 ms | 1 |
+| Full `describe()` | 10,000 | 206.9 ms | 1 |
+| Full `describe()` | 50,000 | 965.0 ms | 1 |
+| Record encode alone | 1,000 | 19.8 ms | 1 |
+| Record encode alone | 10,000 | 203.8 ms | 1 |
+| Record encode alone | 50,000 | 1,017.0 ms | 1 |
+| Pass over kept records, stand-in | 50,000 | 3.2 ms, 0.063 µs a tab, derived | 1 |
+| Today's quiet close, a cache hit, restored history | 1,000 | 21.6 ms | 1 |
+| Today's quiet close, a cache hit, restored history | 10,000 | 209.9 ms | 1 |
+| Record encode alone, beside the close | 1,000 | 21.3 ms | 1 |
+| Record encode alone, beside the close | 10,000 | 213.2 ms | 1 |
+| Cold close, no WebKit reads, 3 single samples | 1,000 | 21.8, 21.4, 21.9 ms | 1 |
+| Cold close, no WebKit reads, 3 single samples | 10,000 | 205.3, 214.2, 209.6 ms | 1 |
+| Undo part's build, cold minus encode, derived, 3 single samples | 1,000 | 0.5, 0.1, 0.7 ms | 1 |
+| Undo part's build, cold minus encode, derived, 3 single samples | 10,000 | -7.9, 0.9, -3.6 ms | 1 |
+| First WebKit read per loaded tab, one sample each | 8 real tabs | 0.011 to 0.030 ms, mean 0.015 ms | 1 |
+| Repeat WebKit read per loaded tab, a lower bound | 8 real tabs | mean 0.012 ms | 1 |
+| First describe minus second, per tab, derived, one-sample upper estimate | 8 real tabs | 0.212 ms | 1 |
+
+Command 1 is `UNITERM_BROWSER_DESCRIBE_COST=1 make test-package-select PACKAGE_TESTS='BrowserDescribeScaleTests'`.
+Every test in the file skips without the variable, so an ordinary package run pays nothing. The gated file took 60.9 s
+whole in a debug build. Its 50,000-tab test took 36.7 s of that, and its setup alone took about 11 s when last
+measured separately, in the lookahead plan. `TEST_TIME_LIMIT` stayed at 120. The close and WebKit rows need the
+sandbox off for WebKit.
+
+- Ratios, derived. A full `describe()` costs the record encode and about nothing more. The 50,000 row came out below
+  the encode, which is noise. The record encode is about 20 µs a tab. The stand-in pass is about 300 times cheaper than
+  the encode at 50,000 tabs. A pass of this shape is the cost M2 leaves in `describe()`.
+- The quiet close is today's close after a save filled the undo cache, so its undo part is a cache hit. The row is
+  what today's quiet close pays, and it is the record encode plus the key build and compare. It says nothing about
+  building the undo part.
+- The undo part's build is the cold close minus the record encode, taken per sample. At 1,000 tabs it is 0.1 to
+  0.7 ms. At 10,000 tabs the samples run from -7.9 to 0.9 ms, so the build is not distinguishable from zero and sits
+  within the run-to-run spread of the encode. Read it as under about 1 µs a tab. A cold close with restored tabs costs
+  about the record encode, as the quiet one does.
+- A restored tab hands back its stored record and skips WebKit, so the cold rows leave out the read. A cold close
+  with N loaded tabs adds N first reads, which is 0.015 ms a tab times N at the mean. At 10,000 tabs that is about
+  150 ms. That figure is extrapolated from 8 tabs. The derived 0.212 ms per tab is an upper estimate from one
+  sample. It also holds the undo key build, the undo part's build, and first-use costs. The repeat read is a lower
+  bound, since each tab's first read had already happened.
+- The read counts are asserted. Each of the 8 tabs in the first group reads once on its first read and once more on
+  the repeat. In the second group the first describe reads each tab once, and the next describe reads none. That 0
+  holds while a tab keeps its read, which M2 does not change.
+- The three stale checks are in the Decision Log entry for 2026-12-08. The stand-in pass is the one place the row
+  measures something M2 has not built.
 
 ### M2: Bound the description's main-thread cost
 
@@ -352,6 +422,26 @@ Amended 2026-11-23; see Decision Log.
   change check of a dirty map pane build no undo part", which no map test can observe. It now checks the equality for
   both kinds of pane, and that the map answers the call itself. The generic check covers the window's side. Leaves
   undone now names the dirty map close's encode and the open bound bug.
+- 2026-12-08: (work-queue, override pending) The save decision's text is stale, and the user's 2026-11-22 gate
+  choice to pay the history cost at the close stands. Its Leaves undone line says a close "reads and encodes every
+  loaded tab's history", that a quiet close "reads and encodes no history today", and that the bug "tracks it". Its
+  Rationale says the decision "removes the undo encode from every save". The fix for bug
+  `20261122-browser-close-encodes-every-tab-history-on-main-thread` on 2026-11-23 made the undo part hold the applet's
+  own value unconverted, so a close reads each loaded tab's history and converts nothing. The text is left as the user
+  chose it. A `**Pending override:**` line under the decision gives the corrected wording. Nothing is recommended
+  against the user's choice. The user answers it at the end of the run.
+- 2026-12-08: (work-queue, best guess) M1 corrected three stale facts, as corrections of fact. The save decision's own
+  stale text is the entry above.
+  1. The Summary said a close's "read and encode of every loaded tab's history". It now says the close reads every
+     loaded tab's history and converts nothing.
+  2. M1's third check said "1,000 and 10,000 loaded tabs". A loaded tab needs a live web view, so no test holds 10,000.
+     It now measures restored tabs that hold a history record, takes the WebKit read from 8 real loaded tabs, and
+     derives the cold close.
+  3. M1's second check timed "the pass over 50,000 kept encoded records". The applet keeps none until M2. M1 times a
+     stand-in of the same shape, and M2 times the real call again.
+
+  M2's scope does not change. Its checks that a save builds no undo part and that undo reopen restores each history
+  hold as written, and the saved description alone still skips the key build and the reads.
 
 ## References
 

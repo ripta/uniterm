@@ -82,6 +82,18 @@ nothing, so none is claimed.
 | UTERM-029 M2 | full `make test-package` | the 14 classes the change touches, plus the reach check's classes |
 | UTERM-029 M3 | full `make test-package` | the 28 classes the change touches, plus the reach check's classes |
 
+### The full suite passed later, and the hangs stay unexplained
+
+At about 09:45 local time the full `make test-package` ran to its end on the tree that holds all of UTERM-029, plus
+UTERM-052 M1's new test file. It ran 6,125 tests with 0 failures and 19 skips, in 871 s. That pays the two rows
+above.
+
+It does not explain the hangs. The UI runner still could not start two minutes before that run, so the screen was
+still locked when the suite passed. The locked screen alone is therefore not the cause. What changed between the
+failing runs, from 05:20 to 05:51, and the passing one is not known. The hangs moved between tests that drive a real
+web view or window, which points at the window server or WebKit's processes and not at one test. A passing rerun
+proves no fix. This is an open flake, listed for the user in the final report.
+
 ## M1: Go to Slide
 
 Commit: "Jump to a slide by number, or pick one from an index".
