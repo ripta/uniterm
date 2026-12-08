@@ -75,7 +75,8 @@ file aside, which ADR-18's Consequences say meets P1 only where C1 applies.
 
 Decision: ADR-06 is amended. The version moves only for a change an older reader cannot keep unread:
 
-- a member added to a window, a pane, a split, a group, a split's child entry, or a window's frame or screen
+- a member added to a window, a pane, a split, a group, a split's child entry, a window's frame or screen, or the
+  wrapper around a description
 - an existing kind or value that changes meaning
 - a new valid range for a weight, a frame, or any other value the reader repairs or leaves out
 - a change to the top-level `version` or `windows`
@@ -136,26 +137,20 @@ Decision: the reader keeps the smallest part that stands alone, as exact bytes, 
 
 - A node the reader cannot read becomes a stand-in pane in that node's slot, the root included. The stand-in holds
   the node's bytes, with everything nested under it. Its sibling panes and the rest of the window work as usual.
-- A stand-in always takes a fresh ID from its window. It never takes the ID inside its bytes.
 - A group that holds a stand-in, and whose member list names an ID that is not a readable pane under it, is kept whole
   instead, as one stand-in. The rule repeats outward through nested groups. A group with no stand-in under it drops
   such a member, as today.
 - A window is kept whole only when it has no tree, or holds a member this build does not know. It opens as a stand-in
-  window. A stand-in window holds no panes. It says what it keeps, and the user can only close it. Amended 2026-12-08;
-  see Decision Log.
-- Closing a stand-in pane puts its bytes on the window's reopen list, as closing a placeholder pane does today.
-  Closing a stand-in window discards the kept window, as closing any window discards its panes. The stand-in says so.
+  window. Amended 2026-12-08; see Decision Log.
 - Every other window restores. A file the reader cannot parse as JSON still moves aside whole.
 
 **Decided by:** user, 2026-12-08
 
 Rationale: ADR-18 P1 asks that a part a build cannot read never costs it a part it can. Each level guards a traced
 loss. Keeping the window for any fault would leave its readable panes unusable, and no build would ever read a
-damaged one again. A stand-in that took the ID in its bytes could bring a retired ID back after a close and a
-reopen, against ADR-02 P3. A group that holds a stand-in may name a pane inside the kept bytes. Read without that
-member, it would be saved smaller, or dropped once its last readable member closed, and its controller record with
-it. A stand-in window with no panes takes no split, no pop-out, and no command from a program, so nothing can put a
-window's bytes where a node belongs. Converged in 1 pass.
+damaged one again. A group that holds a stand-in may name a pane inside the kept bytes. Read without that member, it
+would be saved smaller, or dropped once its last readable member closed, and its controller record with it. Converged
+in 1 pass.
 
 How it was reached: this review first leaned to keeping the whole window, as one rule with no levels. The critic
 showed that it leaves readable panes unusable for good after one bad value, and that closing the stand-in window is
@@ -167,7 +162,22 @@ Turned down:
 - The node alone, with no group or window level. A group around a stand-in would be saved without a member it named.
 - The whole window with nothing on screen. The user would have no way to remove it.
 - The whole file, as today. One bad value costs every window.
-- A stand-in window that holds a stand-in pane. A split or a pop-out there would have to be refused case by case.
+
+### How a stand-in behaves
+
+Decision: these follow from "The unit a build keeps unread".
+
+- A stand-in pane always takes a fresh ID from its window. It never takes the ID inside its bytes.
+- A stand-in window holds no panes. It says what it keeps, and the user can only close it.
+- Closing a stand-in pane puts its bytes on the window's reopen list, as closing a placeholder pane does today.
+  Closing a stand-in window discards the kept window, as closing any window discards its panes. The stand-in says so.
+
+**Decided by:** proposal-reviewer (autonomous), 2026-12-08
+
+Rationale: a stand-in that took the ID in its bytes could bring a retired ID back after a close and a reopen, against
+ADR-02 P3. A stand-in window with no panes takes no split, no pop-out, and no command from a program, so nothing can
+put a window's bytes where a node belongs. Turned down: a stand-in window that holds a stand-in pane, where a split or
+a pop-out would have to be refused case by case.
 
 ### A part this build does not hold
 
@@ -177,16 +187,14 @@ Decision: every object is read in full or kept unread.
 
 - A pane's control, with its exec declaration, is one entry. A group's controller record is one entry. Each is held as
   its exact bytes from the read and written back unchanged, until the user or a program changes that pane's control
-  or that group's controller in this build. That holds whether this build could read the entry or not. The bytes
-  travel with the pane, as its exec declaration does today: to another window on a move, and through a close and a
-  reopen. They stay inert there. A reopened pane gets no live mode from them. A saved mode this build reads is shown
-  on the pane after a move or a reopen, as it is after a launch. Amended 2026-12-08; see Decision Log.
+  or that group's controller in this build. That holds whether this build could read the entry or not. Where the
+  bytes go when the pane moves is "A saved control travels with its pane". Amended 2026-12-08; see Decision Log.
 - A control this build reads in full is shown, and its declaration is declared, as today. One it cannot read is inert.
   The pane runs as disconnected, declares nothing, and shows that it holds control this build cannot read.
 - A member this build does not know on a pane, a split, a group, or a window makes that node or window unread, by "The
   unit a build keeps unread". So does one on a split's child entry, for its split, and one on a window's frame or
   screen, for its window. One beside a description's type, version, and payload makes that description a placeholder,
-  which keeps its bytes. A member it does not know at the top of the file is written back as read.
+  which keeps its bytes.
 - A split weight or a window frame that is not usable is read as the value the writer already writes for it: an equal
   share, or the default frame. The next save writes that value.
 
@@ -194,11 +202,8 @@ Decision: every object is read in full or kept unread.
 
 Rationale: ADR-18 P4 keeps a whole entry and never an unknown part of one. A control is intent that grants nothing, so
 it stands apart from its pane, as an applet description does. Holding the bytes of a readable control too closes the
-placeholder loss in the Motivation with the same rule. A pane's exec declaration already moves with it and comes back
-on a reopen, so the bytes that hold it do the same. Otherwise a placeholder pane would lose its declaration on a move
-or a close, and a control this build cannot read would be discarded, against ADR-18 P2. A bad weight or frame holds
-nothing to keep, and the writer already repairs both so that one bad number never costs the file. Converged in 1
-pass.
+placeholder loss in the Motivation with the same rule. A bad weight or frame holds nothing to keep, and the writer
+already repairs both so that one bad number never costs the file. Converged in 1 pass.
 
 Turned down:
 
@@ -212,14 +217,36 @@ Turned down:
 
 Leaves undone: a member this build does not know on a window makes the whole window a stand-in. See Risks.
 
+### A saved control travels with its pane
+
+Decision: the held bytes of a pane's control travel with the pane, as its exec declaration does today: to another
+window on a move, and through a close and a reopen. They stay inert there. A reopened pane gets no live mode from
+them. A saved mode this build reads is shown on the pane after a move or a reopen, as it is after a launch. Today a
+move or a close drops that mode.
+
+**Decided by:** user, 2026-12-08
+
+Rationale: a pane's exec declaration already moves with it and comes back on a reopen. Otherwise a placeholder pane
+would lose its declaration on a move or a close, and a control this build cannot read would be discarded, against
+ADR-18 P2. Turned down: dropping the mode as today, which splits one control into two parts with two rules.
+
+### A member at the top of the file is written back
+
+Decision: a member this build does not know at the top level of `layout.json`, beside `version` and `windows`, is kept
+as bytes and written back as read.
+
+**Decided by:** user, 2026-12-08
+
+Rationale: it follows the policy file since UTERM-067, and a newer build can add such a member with no version move.
+It is an addition: neither the Summary nor the Motivation named the top level. Turned down: dropping it as today.
+
 ### A kept-aside copy is never deleted
 
 Original question: how many kept-aside copies stay?
 
 Decision: uniterm never deletes a kept-aside copy of the layout file or of `policy.json`. Each stays until the user
-removes it. A new copy takes a name that a build from before this proposal does not count, and the copies already there
-are renamed to it at launch, so an older build's limit of five never deletes one. Scrollback text that an old layout
-copy or a kept node names is still swept after 30 days. Amended 2026-12-08; see Decision Log.
+removes it. Scrollback text that an old layout copy or a kept node names is still swept after 30 days. Amended
+2026-12-08; see Decision Log.
 
 **Decided by:** user, 2026-12-08
 
@@ -241,6 +268,16 @@ Turned down:
 - A limit for crash-bound copies only. A readable layout still holds bytes only a newer build reads.
 - Keeping scrollback text for old copies. The host would have to read terminal payloads for their file names, against
   ADR-06, and the scrollback store promises its text only from a quit to the next launch.
+
+### Kept-aside copies take a name older builds do not count
+
+Decision: a new kept-aside copy, in either store, takes a name that a build from before this proposal does not count.
+The copies already there are renamed to it at launch.
+
+**Decided by:** proposal-reviewer (autonomous), 2026-12-08
+
+Rationale: an older build still deletes all but five of the copies it counts, and it counts only names of the old
+form. Without the new name, running an older build once would delete copies this build promised to keep.
 
 ### Version skew
 
@@ -470,6 +507,14 @@ None.
   to every value the reader repairs or leaves out. It said before: "a new valid range for a weight or a frame".
 - 2026-12-08: No decision earns an ADR. Each rule applies ADR-18 P1 to P5, or is the ADR-06 amendment.
 - 2026-12-08: Accepted, the user's choice. Not scheduled.
+- 2026-12-08: The user added two points to the version list, after the gate: a member on the wrapper around a
+  description moves the version, and so does a new range for any value the reader repairs or leaves out. The list said
+  before: "a member added to a window, a pane, a split, a group, a split's child entry, or a window's frame or screen".
+  Without the first, a newer build's wrapper member would make every pane a placeholder in every older build.
+- 2026-12-08: Split three entries so each has one decider. The user's entries keep what the gate questions showed.
+  "How a stand-in behaves" and "Kept-aside copies take a name older builds do not count" hold the mechanisms this
+  review chose. "A saved control travels with its pane" and "A member at the top of the file is written back" hold the
+  two points the user chose inside "A part this build does not hold". No rule changed. (autonomous)
 
 ## References
 
