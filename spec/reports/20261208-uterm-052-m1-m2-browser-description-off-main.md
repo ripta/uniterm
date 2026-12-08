@@ -159,3 +159,21 @@ No must-fix. The ADR check found no conflict and asked for the wider deviation w
 a comment that named a milestone, two doc comments, a test doc comment, and the As built note on what the
 completeness test now proves. With observers it fails only when an observer's move or the setter's move is removed.
 In a debug build the tripwire fires first. A release build was not run.
+
+## Row review
+
+The review covered both milestone commits as one range. It found no must-fix, no dead code, and no caller left on
+the old comparison path. The fixes were in proposal text and comments:
+
+- M2's first check said the tab bar is timed apart from `refresh`, and nothing timed it. The check now passes the
+  tab bar's timing to UTERM-053, which owns the bar. Best guess, logged.
+- The restore deviation had no Decision Log entry. It has one now. It says UTERM-053's 7 ms for 10,000 tabs is the
+  tab objects alone, and this row's 1,379 ms is the whole restoring init.
+- The close cost was quoted two ways. About 150 ms is the mean, and 110 to 300 ms is the spread of first reads.
+- The decision bullet and a risk said the revision moves at call sites. Both were settled by `(autonomous)` log
+  entries, so the run amended them: every write to the tab list, the selection, or a record moves it.
+- The Summary now says what a restore does with a stored tree.
+- The M2 commit message opened with the old behavior. It was reworded to open with the reason.
+
+UTERM-052 is `implemented`. Its Pending override stays open for the user, which the proposal rules allow.
+`proposals.py check` reports only the two Pending overrides, on UTERM-048 and UTERM-052.

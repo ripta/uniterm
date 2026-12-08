@@ -446,7 +446,7 @@ final class BrowserSavedStateTests: XCTestCase {
   /// record each time. No other tab encodes anything, and neither the saved description nor the undo
   /// part is built. The counts are the same at 10 tabs and at 10,000, which shows the change
   /// itself scales with nothing. `refresh` and the tab bar still walk every tab, and they belong to
-  /// another proposal.
+  /// another proposal. This test does not time either.
   func testABurstOfTitleChangesCostsOneTabsEncodeAtAnyTabCount() async throws {
     let server = try await FixtureServer.start(handler: Self.handler)
     defer { server.stop() }

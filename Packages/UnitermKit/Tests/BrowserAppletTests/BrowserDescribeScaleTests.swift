@@ -13,7 +13,7 @@ import XCTest
 /// read that happens once and then stays kept belongs to `BrowserDescribeCostTests`. So the whole
 /// file runs only when `UNITERM_BROWSER_DESCRIBE_COST` is set, and an ordinary package run skips
 /// it. The 50,000-tab applet build is the slow part. Its setup is about 11 s in a debug build, and
-/// the whole test took about 32 s on 2026-12-08.
+/// the whole test took about 37 s.
 ///
 /// Each row isolates one cost. The full `describe()`, the saved description alone, and the record
 /// encode are timed apart. The saved description alone is the pass over the kept records that each
@@ -204,8 +204,8 @@ final class BrowserDescribeScaleTests: XCTestCase {
   }
 
   /// What one record change pays, and what a refresh pays at 10 and at 10,000 tabs. A change
-  /// encodes one tab's record. `refresh` and the tab bar walk every tab, and another proposal owns
-  /// them, so their time here is the baseline that proposal starts from.
+  /// encodes one tab's record. `refresh` walks every tab, and another proposal owns it, so its time
+  /// here is the baseline that proposal starts from. Nothing here times the tab bar.
   func testOneRecordChangeAndRefreshAtTenAndTenThousandTabs() throws {
     try requireGate()
 
@@ -236,7 +236,7 @@ final class BrowserDescribeScaleTests: XCTestCase {
   /// with the cost before this change.
   private func measureClose(_ count: Int, samples: Int = 3) throws {
     var cold: [Double] = []
-    var quiet = 0.0
+    var secondClose = 0.0
     var encode = 0.0
 
     for round in 0..<samples {
@@ -256,7 +256,7 @@ final class BrowserDescribeScaleTests: XCTestCase {
 
       guard round == 0 else { continue }
 
-      quiet = fastest { _ = applet.describe() }
+      secondClose = fastest { _ = applet.describe() }
 
       let selected = applet.selectedIndex
 
@@ -268,7 +268,7 @@ final class BrowserDescribeScaleTests: XCTestCase {
 
     report(
       "close tabs=\(count) restored_history=true samples=\(samples) "
-        + "second_close_ms=\(format(quiet)) record_encode_ms=\(format(encode)) "
+        + "second_close_ms=\(format(secondClose)) record_encode_ms=\(format(encode)) "
         + "cold_without_webkit_reads_ms=\(list(cold))")
   }
 

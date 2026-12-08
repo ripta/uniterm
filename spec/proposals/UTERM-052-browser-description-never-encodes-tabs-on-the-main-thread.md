@@ -1,6 +1,6 @@
 # UTERM-052: The Browser's Description Never Encodes Tabs on the Main Thread
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-22
 **Updated:** 2026-12-08
 
@@ -34,7 +34,8 @@
   loaded tabs. A restored tab loads only when the user selects it, so a restored pane holds one loaded tab until the
   user visits more. A read measured 0.011 to 0.030 ms a tab on 8 real loaded tabs, so 10,000 loaded tabs would cost 110
   to 300 ms. That range is extrapolated from 8 tabs. A one-sample upper estimate of the first describe minus the second
-  is 0.212 ms a tab, from M1. The user chose this cost on 2026-11-22 at the review gate, over keeping undo entries
+  was 0.212 ms a tab before this milestone, when it included the undo key build that is now removed. This milestone
+  measured 0.019 ms beside it. The user chose this cost on 2026-11-22 at the review gate, over keeping undo entries
   current at each change. See "The save asks for the saved description alone".
 - ADR-08 "The main thread may do local work whose duration uniterm bounds", no carve-out: the restore's main-thread
   build is not bounded here. It measured 153 ms, 1.4 s, and 7.3 s at 1,000, 10,000, and 50,000 tabs. UTERM-053 owns it
@@ -47,7 +48,8 @@
 The browser applet stops encoding every tab record on the main thread each time the window asks for a description. A
 change costs the description one tab's work on the main thread, and a save encodes nothing there. Two costs still grow
 with the tab count: one pointer-sized pass over the kept records at each save, and a pane close's read of every loaded
-tab's history, which converts nothing. A restore also gives each tab its encoded record once. The close's cost is new
+tab's history, which converts nothing. A restore adopts a canonical stored tree as each tab's encoded record with no encode, and encodes any other tree off
+the main thread. Amended 2026-12-08; see Decision Log. The close's cost is new
 for a pane that sat quiet before it closed, since a save no longer prepares it. A map pane's save and change check stop encoding
 its undo part too: a dirty pane's document, and any program pins.
 
@@ -134,10 +136,10 @@ a comparison.
   undo part, once per applet. See "The save asks for the saved description alone". Amended 2026-11-22; see Decision
   Log.
 - The applet contract gains an optional saved-state revision, which is nil by default. The browser moves its revision
-  at each tab's record change, from the record setter, and at each selection change, insert, and remove. This
-  proposal's M2 moves it at today's selection, insert, and remove sites. UTERM-053's M1 later routes those sites
-  through its declared change. Unsent-input marks, dialogs, and loading segments do not move it.
-  Amended 2026-11-22, with UTERM-053; see Decision Log.
+  at each tab's record change, from the record setter, and at each selection change, insert, and remove. Every
+  write to the tab list, the selection, or a record moves it. UTERM-053's M1 later routes those writes through its
+  declared change. Unsent-input marks, dialogs, and loading segments do not move it.
+  Amended 2026-12-08; see Decision Log.
 - The window records each pane's revision when it takes the save snapshot. At a change report it compares the pane's
   revision with the recorded one, and skips `describe()`. An applet with no revision keeps today's comparison of
   descriptions.
@@ -224,7 +226,8 @@ None.
   after each kind of change, for a fixture with every field set.
 - **A saved change that does not move the revision leaves the layout stale** — likelihood: low, impact: medium.
   The layout file keeps the old state until another change or quit saves it. A crash before then loses it.
-  Mitigation: the revision moves from the record setter and from the selection, insert, and remove sites. An M2 test
+  Mitigation: the revision moves from every write to the tab list, the selection, or a record. Amended 2026-12-08; see
+  Decision Log. An M2 test
   changes a background tab's title and URL, the selection, and adds and closes tabs, and checks that each reaches the
   next saved layout.
 - **A record change that bypasses the record setter leaves the revision unmoved** — likelihood: low, impact: medium.
@@ -317,8 +320,9 @@ Amended 2026-11-23; see Decision Log.
 
 - A test shows that a burst of title changes costs the window's change check no more per change at 10,000 tabs than at
   10 tabs. Counts prove it: no description and no undo part is built, and only the changed tab encodes. `describe()` and
-  a save are timed apart, since each pays the accepted pass over the kept records. `refresh` and the tab bar are timed
-  apart too, since UTERM-053 owns them. The times are printed in the As built block and never asserted. A record change
+  a save are timed apart, since each pays the accepted pass over the kept records. `refresh()` is timed alone as the
+  baseline UTERM-053 starts from, and the tab bar's timing passes to UTERM-053, which owns the tab bar and re-measures
+  it. The times are printed in the As built block and never asserted. A record change
   rebuilds only its own tab's encoded record. The structure shows there is no search through the tabs: the tab's own
   setter does the rebuild, and a per-tab encode count shows no other tab touched. Amended 2026-12-08; see Decision
   Log.
@@ -388,8 +392,9 @@ runs `LayoutStore.save` on the `dev.uniterm.layout-save` queue (`LayoutSaver.swi
   encodes it off the main thread. The test for a stored tree with an explicit null and an unknown key sees one re-encode.
 - Bugs `20261122-browser-describe-reencodes-tabs-on-main-thread` and `20261122-map-describe-encodes-document-at-every-save`
   are closed as fixed.
-- The restore's main-thread build is not new and not bounded. It builds one tab object a tab, about 140 µs each, and its
-  `refresh` walks every tab. The same walk is the `refresh` row below. UTERM-053 owns it. No bug file is written.
+- The restore's main-thread build is not new and not bounded. The 140 µs a tab is the whole restoring init divided by the
+  tab count. It covers the tab objects, their wiring, and the first `refresh()`, which makes the tab bar create one item
+  view per tab. The `refresh` row below times the same walk. UTERM-053 owns it. No bug file is written.
 
 Debug build, 2026-12-08, the same rows and shapes as M1, from `UNITERM_BROWSER_DESCRIBE_COST=1 make test-package-select
 PACKAGE_TESTS='BrowserDescribeScaleTests'`. A time is the fastest of 5 runs unless a row says otherwise. The tests assert
@@ -430,8 +435,8 @@ counts, never times. M1's figure is beside each row. The run shared the machine 
   no time row, since it calls no applet code that grows with the tabs.
 - The cold close is now the undo part's build alone, because no record encode is left in it. At 10,000 restored
   history records it is about 2 ms. A cold close with N loaded tabs still adds N first reads at about 0.015 ms each.
-  That is about 150 ms at 10,000 loaded tabs, extrapolated from 8 tabs, and it is the cost the ADR Deviations entry
-  names.
+  That is about 150 ms at 10,000 loaded tabs, extrapolated from 8 tabs. The 150 ms is at the mean, and the spread of
+  first reads, 0.011 to 0.030 ms, gives 110 to 300 ms. It is the cost the ADR Deviations entry names.
 - Each describe and each close builds the undo part again, since nothing keeps it. The history reads stay kept, so the
   second close reads nothing.
 - The "burst of title changes" check is proved by counts at 10 and 10,000 tabs. After 20 title changes the changed tab
@@ -583,6 +588,20 @@ counts, never times. M1's figure is beside each row. The run shared the machine 
   `**Pending override:**` line gives the corrected wording, and covers the same claim in the bullet "The undo part's
   cache is removed", which reads "only a pane close builds the undo part". Nothing is recommended against the user's
   choice. The user answers it at the end of the run.
+- 2026-12-08: (work-queue, best guess) Amended M2's first check. It said "`refresh` and the tab bar are timed apart
+  too, since UTERM-053 owns them." Nothing times the tab bar. M2 times `refresh()` alone as the baseline, and the tab
+  bar's timing passes to UTERM-053, which owns the tab bar and re-measures it. Also amended, since the revision's
+  decision was settled by the review in (autonomous) entries: the decision said M2 "moves it at today's selection,
+  insert, and remove sites", and the second risk's mitigation said it moves "from the selection, insert, and remove
+  sites". Both now say every write to the tab list, the selection, or a record moves it, since the moves sit in
+  observers. The Summary said "A restore also gives each tab its encoded record once." It now says a canonical stored
+  tree is adopted with no encode and any other is encoded off the main thread.
+- 2026-12-08: (work-queue, best guess) Recorded the restore's main-thread build as not bounded here. It measured 153 ms,
+  1.4 s, and 7.3 s at 1,000, 10,000, and 50,000 tabs. UTERM-053 owns it and lists a restore under its own ADR
+  Deviations. That text quotes 7 ms for 10,000 tabs, which measures the tab objects alone, on 2026-11-22. This
+  measurement is the whole restoring init, with the wiring and the first `refresh()`, which makes the tab bar create one
+  item view per tab. The two figures measure different things. UTERM-053's milestone re-measures both. UTERM-053 is not
+  edited here.
 
 ## References
 

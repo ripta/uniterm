@@ -87,3 +87,4 @@
 | UTERM-048 M2-M5 | UTERM-041 M1 | Split from M1: M3's tab IDs and M5's markers need UTERM-041 M1. |
 | UTERM-051 M1-M3 | None | |
 | UTERM-029 M1-M3 | UTERM-024 M2, UTERM-025, UTERM-026 M2, UTERM-030 M2, UTERM-032 M1 | Extends the presenter with UTERM-026's notes window, UTERM-030 M2's slide images, and UTERM-032 M1's input file |
+| UTERM-052 M1-M2 | None | |
