@@ -28,26 +28,45 @@ final class UndoFixture {
   let recorder = UndoRecorder()
   let controller: MainWindowController
 
-  init(policy: CloseUndoPolicy = .standard) throws {
+  /// `step` replaces the off-main step of the "fake" type. `pairs` register other types.
+  /// `registersNothing` leaves every type without a restorer.
+  init(
+    policy: CloseUndoPolicy = .standard,
+    step: (@Sendable (AppletDescription) throws -> AppletDescription)? = nil,
+    pairs: [AppletRestoration] = [], registersNothing: Bool = false
+  ) throws {
     let defaults = testDefaults.defaults
     let store = SettingsStore(defaults: defaults)
     let recorder = recorder
 
     self.defaults = defaults
 
+    let build: @MainActor (AppletDescription) throws -> any Applet = { description in
+      guard case .string(let title) = description.payload else {
+        throw AppletRestoreError.corrupt("no title")
+      }
+
+      let applet = FakeApplet()
+      applet.title = title
+      applet.restoreClosedTabs(from: description)
+      recorder.restored.append(applet)
+      return applet
+    }
+
+    let restorers: AppletRestorers
+
+    if registersNothing {
+      restorers = AppletRestorers([])
+    } else if let step {
+      restorers = .testing(
+        pairs + [AppletRestoration(typeID: "fake", step: step, build: build)], build: build)
+    } else {
+      restorers = .testing(pairs, build: build)
+    }
+
     controller = try MainWindowController(
       appearance: AppearanceController(store: store), settings: store, undoPolicy: policy,
-      restorers: .testing { description in
-        guard case .string(let title) = description.payload else {
-          throw AppletRestoreError.corrupt("no title")
-        }
-
-        let applet = FakeApplet()
-        applet.title = title
-        applet.restoreClosedTabs(from: description)
-        recorder.restored.append(applet)
-        return applet
-      },
+      restorers: restorers,
       directories: .testing(),
       makeApplet: { _, _ in
         let applet = FakeApplet()

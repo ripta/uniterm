@@ -30,4 +30,42 @@ final class RestorePairTests: XCTestCase {
 
     XCTAssertEqual(MainThreadDecodeProbe.count, 0, "the build decoded on the main thread")
   }
+
+  /// Catches an undo state that fails to decode and takes the restore with it. A description whose
+  /// inline content cannot be read still prepares and builds, as an empty pane, since only the
+  /// payload is fatal. The step runs off the main thread.
+  func testAnInlineUndoStateThatDoesNotDecodeStillRestoresThePane() async throws {
+    let base = try TextViewerDescription(inlineContent: true).appletDescription()
+
+    let description = AppletDescription(
+      type: base.type, version: base.version, payload: base.payload,
+      undoState: AppletUndoState(JSONValue.object(["text": .number(1)])))
+
+    let restorers = AppletRestorers([
+      TextViewerApplet.restoration(
+        directories: DirectoryResolver.testing(), picker: { _, _ in [] })
+    ])
+
+    let prepared = await Task.detached { restorers.prepare(description) }.value
+    let applet = try XCTUnwrap(try prepared.build() as? TextViewerApplet)
+
+    applet.close()
+  }
+
+  /// Catches a payload that cannot be read being forgiven because the undo state is forgiven. A
+  /// payload that fails still throws from the build, for the host's placeholder.
+  func testAPayloadThatDoesNotDecodeStillFailsThePreparedBuild() async throws {
+    let description = AppletDescription(
+      type: TextViewerDescription.typeID, version: TextViewerDescription.currentVersion,
+      payload: .string("not an object"))
+
+    let restorers = AppletRestorers([
+      TextViewerApplet.restoration(
+        directories: DirectoryResolver.testing(), picker: { _, _ in [] })
+    ])
+
+    let prepared = await Task.detached { restorers.prepare(description) }.value
+
+    XCTAssertThrowsError(try prepared.build())
+  }
 }

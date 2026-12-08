@@ -408,7 +408,7 @@ early, and the deferral is inert in the app.
   off-main read, decode, and step took 114 ms, and the main thread's commit took 47 ms. At 50,000 tabs they took 1,030
   ms and 35 ms. The main thread's typed decodes were 0 at both sizes. The decode probe counts `decoded(as:)`, each
   step, and the layout decode on the main thread, in debug builds only.
-- Undo reopen runs the step and the build back to back on the main thread. M3 moves the step.
+- Undo reopen ran the step and the build back to back on the main thread until M3 moved the step.
 - The package tests are `LaunchReadTests`, `AppletRestorationTests`, the new cases in `LayoutStoreTests`,
   `LayoutSaverTests`, `LaunchGateTests`, `TerminalReopenTests`, and `BrowserLazyRestoreTests`. The two UI tests are in
   `LayoutUITests`: the menu bar while the read is held, a quit during it, and a repeated Cmd-Q after it that must not end the process before the release. The UI tests were
@@ -420,7 +420,7 @@ early, and the deferral is inert in the app.
 
 ### M3: Undo reopen prepares its restore value when the pane closes
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 It builds on M2's off-main step and main-thread build pair.
 
@@ -448,10 +448,52 @@ It builds on M2's off-main step and main-thread build pair.
 - A step or build that throws during an undo reopen gives a placeholder that keeps the description's exact bytes, and
   posts the restore warning
 - An entry evicted past the ledger's depth, and the entries of a closed window, drop their prepared values. A test
-  holding a weak reference to the entry's result box sees it freed once its step ends
+  holding a weak reference to the entry's result box sees it freed, both while its step is still held and after its
+  step has ended. Amended 2026-12-07; see Decision Log
 - The main thread's decode time for an undo reopen whose step has finished does not grow between a 5,000-tab and a
   50,000-tab browser pane with history. The timings, the step's off-main time per close, and the undo state's decode
   time are recorded in the As built block
+
+**As built:**
+
+- Each closed pane's ledger entry holds a box for its prepared applet. Every copy of the entry reads the same box, and
+  entries compare equal only when they share it. A pane closed because its applet ended starts its step too. A
+  launcher's pane has no entry and starts nothing.
+- The step runs on a thread of its own for each close, with the launch read's stack size and user-initiated priority. It
+  captures the description, the restorers, and the box weakly, never a controller. A box the ledger dropped is freed at
+  once, and a step that has not begun is skipped. The thread is made with `pthread_create`, whose result is checked. A
+  thread that cannot be made leaves the step to the first reopen, which runs it on the main thread. `Thread.start`
+  reports no failure, so a waiter could otherwise block for good. See the Decision Log entry on the thread per close.
+- The thread count is not bounded. A window that closes many panes at once starts that many threads, each with an 8 MiB
+  stack reserved. The user has not been asked about a cap or a pool, so none exists. That is a design call left open.
+- A reopen keeps its order: the fit check, then the wait, then the build. The wait blocks on a condition and is not a
+  run loop. An entry that does not fit keeps its box. So does an entry whose insert fails. A test makes the insert fail
+  by shrinking the window inside the build, which is how a layout change between the check and the insert looks.
+- The four applet steps already read their undo state, so none needed new code. The terminal and the browser take theirs
+  by a typed cast. The text viewer decodes its inline undo, and the map viewer decodes its base64 document. Both are in
+  the step, and both are forgiven when they fail.
+- The map viewer's build does not parse the unsaved document on the main thread. It stores the bytes and schedules a
+  read that runs off the main thread. The lookahead's concern is refuted, and no bug is filed.
+- Bug `20261122-undo-reopen-decodes-pane-on-main-thread` is fixed. The tab objects, adopted records, and views still
+  build on the main thread. UTERM-053 and bug `20261122-browser-tab-bar-builds-a-view-per-tab-on-main-thread` own that.
+- Retention: each ledger entry now holds the typed value beside the description. For the browser, the value shares the
+  payload's record trees and the history blobs with the description, and holds only the decoded tab list of its own. A
+  malloc measurement at 50,000 tabs put that at about 7 MB, under 1% of the description's tree. The measurement's absolute
+  size for the tree looks inflated by encoder garbage, so only the ratio is claimed. No bug is filed for it.
+- Timings, from a debug build over a browser pane with 512 bytes of history per tab and a stub build. At 5,000 tabs the
+  close took 2 ms on the main thread, the step 15 ms off it, and a reopen after the step 11 ms on the main thread. At
+  50,000 tabs they took 2 ms, 136 ms, and 10 ms. The same step with no history took 20 ms and 168 ms, so the history
+  costs nothing the timing can see. The browser's undo part is a typed cast, so its decode time is zero. The main thread's
+  typed decodes were 0 at both sizes. The 10 ms reopen is the stub build and the pane insert.
+- The held-step test queues a second Reopen Closed, a close, and a main-actor task while the main thread waits. Each ran
+  after the build. The task stands in for a script message, and no message goes through the script host.
+- The closed-tab history of the real terminal and browser pairs is checked through the prepared path by those applets'
+  own tests. The window-level tests use a fake applet for the same history. No test sends the real applets through the
+  window's ledger.
+- The regression tests were run with the reopen passing no prepared value, as the code did before M3. Three failed for
+  the reasons they name: the reopen decoded on the main thread, the step ran on it, and the main thread never waited.
+- Divergence: the release check now covers a held step and an ended one. See the Decision Log entry on the check.
+- No UI test changed.
 
 ## Decision Log
 
@@ -586,13 +628,13 @@ It builds on M2's off-main step and main-thread build pair.
   value's rule to keep UTERM-052 M2's tree reuse, kept the early wait after the corrected numbers, and accepted the
   terminal's deviation. Status stays accepted.
 - 2026-11-22: Scheduled as UTERM-051 M1-M3 in queue.md.
-- 2026-12-07: Best guesses made while building M2, with no question asked. The read holds after the marker write and
+- 2026-12-07 (autonomous, work-queue best guess): Best guesses made while building M2, with no question asked. The read holds after the marker write and
   before the steps, so a quit test exercises the marker restore. A launch that finds an unusable file and fails to move
   it puts the marker back to its earlier count. The release file is watched with a dispatch source. A second quit
   request during the read answers `terminateLater` and stores no second reply. An earlier choice, `terminateCancel`,
   could have cancelled the pending first quit. Two UI runs later showed a second Cmd-Q ended the process
   without reaching the delegate. `UnitermApplication.terminate(_:)` now drops a terminate while a quit is held. None of them changes a settled decision.
-- 2026-12-07: Hide is the one held command that does not replay in arrival order. It applies once after the other held
+- 2026-12-07 (autonomous, work-queue best guess): Hide is the one held command that does not replay in arrival order. It applies once after the other held
   commands replay. The settled decision "User commands during the read replay as today's launch runs them" said before:
   "They replay in arrival order after the launch has made its own window decision and activated the app." M1's first
   check said before: "Every command and entry point but Quit that arrives before the launch finishes replays after it,
@@ -602,6 +644,23 @@ It builds on M2's off-main step and main-thread build pair.
   fail. A Hide from outside the app already applied once at the end, so both now behave alike. This is a best guess
   made in the run, with no question asked. The decision carries no `**Decided by:**` line, so no user decision is
   amended.
+- 2026-12-07 (autonomous, work-queue best guess): Best guesses made while building M3, with no question asked. The
+  step runs on one thread per close, not on a shared serial worker, a dispatch queue, or a detached task. A shared
+  worker would make a reopen wait out the backlog of earlier closes. A dispatch queue and a detached task cannot set a
+  stack size, and the step decodes recursively. The thread is made with `pthread_create` and not `Thread`, so a failed
+  start is seen and the first reopen runs the step on the main thread instead of waiting forever. The thread count has
+  no cap, and a cap or a pool is a design call left to the user. The box is one condition and a stored result, because
+  an unfair lock cannot be waited on. The step holds the box weakly, so a dropped entry frees its box at once and a step
+  that has not begun is skipped. The ledger entry compares the box by identity. The step starts after `describe()`
+  returns, so the close's own encode stays on the main thread, which bug
+  `20261122-browser-close-encodes-every-tab-history-on-main-thread` tracks. The wait hook is a debug-only static. The
+  map viewer's unsaved-document parse is not on the main thread, so no bug was filed. None of them changes a settled
+  decision.
+- 2026-12-07 (autonomous, work-queue best guess): M3's release check said before: "A test holding a weak reference to
+  the entry's result box sees it freed once its step ends." It now says the box is freed both while its step is held and
+  after it has ended. The step holds the box weakly, so the box is freed when its entry leaves the ledger, whether the
+  step still runs or not. The ended case is checked with a signal that the step's thread block has returned, so no weak
+  read races the step's last store. The check carries no `**Decided by:**` line.
 
 ## References
 

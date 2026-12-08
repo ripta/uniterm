@@ -1506,9 +1506,12 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     guard let applet = paneArea.applet(for: pane), let removed = try? paneArea.remove(pane)
     else { return }
 
+    let description = applet.describe()
+
     let closed = ClosedPane(
-      stamp: issueCloseStamp(), placement: removed.placement, description: applet.describe(),
-      title: applet.title, exec: execAttachments[pane]?.declaration)
+      stamp: issueCloseStamp(), placement: removed.placement, description: description,
+      title: applet.title, preparation: ClosePreparation.start(description, restorers: restorers),
+      exec: execAttachments[pane]?.declaration)
 
     started.remove(ObjectIdentifier(applet))
     exitedApplets.remove(ObjectIdentifier(applet))
@@ -1607,13 +1610,17 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// The pane gets a new ID, and the applet starts fresh. A description this build cannot restore
   /// opens as a placeholder, which keeps its bytes.
   ///
-  /// The fit is checked before the applet is built. A pane that does not fit keeps its entry and
-  /// builds nothing. Only the reopened pane's own entry leaves the ledger.
+  /// The fit is checked before the entry's preparation is waited for. A pane that does not fit
+  /// keeps its entry and its preparation, and builds nothing. So does an entry whose insert fails.
+  /// Only the reopened pane's own entry leaves the ledger.
+  ///
+  /// The step ran off the main thread when the pane closed. A reopen typed before it ends blocks
+  /// here until it does.
   private func reopenPane(_ closed: ClosedPane) -> Bool {
     guard paneArea.canInsert(at: closed.placement) else { return false }
 
     let restored = PaneRestoration.applet(
-      for: closed.description, prepared: nil, restorers: restorers)
+      for: closed.description, prepared: closed.preparation.wait(), restorers: restorers)
     let applet = restored.applet
 
     adopt(applet)

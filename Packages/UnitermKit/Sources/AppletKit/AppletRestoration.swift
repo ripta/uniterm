@@ -77,6 +77,11 @@ public struct PreparedApplet: Sendable {
 /// main actor. It turns a description into a typed `Sendable` value. The build is main-actor
 /// isolated and turns that value into an applet. The step must not hop to the main thread, and it
 /// must have no effect a discarded launch would regret, since a quit throws its value away.
+///
+/// The description a step reads may carry an undo-only part, such as closed tabs. The step turns
+/// that part into its typed value too, so a reopen after a close decodes nothing on the main
+/// thread. A part that cannot be read costs the pane only that part. A payload that cannot be read
+/// fails the step.
 public struct AppletRestoration: Sendable {
   public let typeID: String
 

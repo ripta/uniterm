@@ -144,4 +144,34 @@ final class MapViewerDescriptionTests: XCTestCase {
       }
     }
   }
+
+  /// Catches an unsaved-pins part that fails to decode and takes the restore with it. The step
+  /// decodes the base64 document itself. A part that is not base64 gives no unsaved pins and no
+  /// error, a good one gives the exact bytes, and a payload that cannot be read still throws.
+  func testTheStepDecodesTheUnsavedDocumentAndForgivesOnlyThatPart() throws {
+    let base = try MapViewerDescription(startDirectory: "/work").appletDescription()
+
+    func described(_ undo: JSONValue) -> AppletDescription {
+      AppletDescription(
+        type: base.type, version: base.version, payload: base.payload,
+        undoState: AppletUndoState(undo))
+    }
+
+    let document = Data(#"{"type":"FeatureCollection","features":[]}"#.utf8)
+
+    let good = try MapRestoreValue(
+      described(.object([MapViewerApplet.unsavedKey: .string(document.base64EncodedString())])))
+
+    XCTAssertEqual(good.unsaved?.document, document)
+
+    let bad = try MapRestoreValue(
+      described(.object([MapViewerApplet.unsavedKey: .string("%% not base64 %%")])))
+
+    XCTAssertNil(bad.unsaved)
+    XCTAssertEqual(bad.record.startDirectory, "/work")
+
+    XCTAssertThrowsError(
+      try MapRestoreValue(
+        AppletDescription(type: base.type, version: base.version, payload: .string("x"))))
+  }
 }

@@ -12,8 +12,8 @@ carries the run state.
 | Milestone | Run status |
 | --- | --- |
 | UTERM-051 M1 | DONE |
-| UTERM-051 M2 | IN PROGRESS |
-| UTERM-051 M3 | QUEUED |
+| UTERM-051 M2 | DONE |
+| UTERM-051 M3 | IN PROGRESS |
 
 No row is held or blocked.
 
@@ -280,3 +280,103 @@ ADR-06, ADR-08, and proposed ADR-18.
 
 A read-only planner wrote M3's plan while M2 was in review. It wrote no file in the repo. It found that all four M2
 steps already read the undo state inside the step.
+
+### The test scope rule changed mid-run
+
+The user asked why the full UI suite ran. Nothing required it. The plan read "app-wide code" in `CLAUDE.md` "Test
+Scope" too broadly, and the rule's own text saved a full run for a milestone. The rule now says a milestone and a
+review run the classes that check the changed behavior. Commit: "Scope UI runs at milestones and reviews to the
+changed behavior". M1's full run, about 50 minutes, had already been spent.
+
+## M3: Undo reopen prepares its restore value when the pane closes
+
+Commit: "Prepare a closed pane's restore value off the main thread".
+
+### What was built
+
+- `ClosePreparation` is a reference-type box. One condition guards the prepared applet.
+- A pane close starts the step on its own thread, with the launch read's stack size and user-initiated priority. It
+  captures the description and the restorers, holds the box weakly, and captures no controller.
+- `reopenPane` checks the fit, waits on the box only if the result is absent, then builds. The wait is a true block.
+- An entry that does not fit, or whose insert fails, keeps its box. Eviction, removal, and a window close drop it.
+- The spawn calls `pthread_create` directly, which reports failure. If the thread cannot start, the first reopen
+  runs the step itself. That fallback decodes on the main thread.
+- The four steps already covered their undo state, so no step changed.
+
+### Timings
+
+Debug build, browser pane, 512 bytes of history per tab, stub build. Recorded, not asserted.
+
+| Browser tabs | Main-thread close | Step off the main thread | Main-thread reopen | Main-thread typed decodes |
+| --- | --- | --- | --- | --- |
+| 5,000 | 2 ms | 15 ms | 11 ms | 0 |
+| 50,000 | 2 ms | 136 ms | 10 ms | 0 |
+
+### Checks
+
+| Check | Result |
+| --- | --- |
+| `make fmt-check`, `make lint`, `make check` | pass, after each round |
+| `proposals.py check` | the two lifecycle findings the row's finish clears; the UTERM-048 one stands |
+| full `caffeinate -dimsu make test-package`, before the review fixes | pass, 5,987 tests |
+| the same, twice after the review fixes | 2 failures each, both in `ImageZoomTests`; see below |
+| the same, a third time, run by the coordinator | pass |
+| `xcodebuild build-for-testing` | TEST BUILD SUCCEEDED |
+| `make test-app-select` on `PaneTreeUITests`, `TabsUITests`, `MapViewerUITests`, `BrowserUITests`, `PlaceholderPaneReviewUITests` | 60 of 60, 355 s |
+
+Scope: UI classes that reopen a closed pane. The implementer reverted the change once, and three tests failed for the
+reasons they name.
+
+### Unowned failure
+
+`ImageZoomTests` failed in two full package runs, a different test each run:
+`testAZoomedFrameInAnHDRSpaceIsChargedAtHalfFloatSize`, then
+`testAFrameForAnOldLevelArrivingLateIsNeitherShownNorKept`. Both timed out on a 20 s wait for sharp frames.
+
+- M3 does not touch the image viewer. The class passes alone, and with M3's new test classes.
+- Other sessions ran UI tests and builds on the machine during both runs. A third full run, with less beside it,
+  passed. That does not prove the cause.
+- A separate agent could not confirm the cause. Its hypothesis for the first failure: the wait needs three zoomed
+  frames held while the animation plays, and a slow decode keeps that window from filling. The second failure has no
+  named cause.
+- Commit: "Stop two image zoom tests from waiting on a playing animation". The two tests stop the animation first.
+  Every sharp-frame assertion now prints the zoom state and the warnings. The entry is in `spec/flaky-tests.md` under
+  "Potential", unresolved.
+- Uncertain: whether M3's new tests add the load that tips the wait over.
+
+### Best guesses
+
+- **One thread per close, with no cap.** A shared worker would make a reopen wait out earlier closes, past the bound
+  of one pane's decode in the ADR-08 deviation. If wrong: a script that closes thousands of panes at once spawns that
+  many threads, each with an 8 MiB virtual stack. A cap or a pool is a design call the run did not make.
+- **A thread that cannot start falls back to the reopen running the step.** If wrong: that reopen decodes on the main
+  thread, which the milestone exists to prevent. The other choice was a reopen that could hang.
+- **The step holds the box weakly.** A dropped entry frees its value at once, and a step that has not begun is skipped.
+- **The step starts after `describe()` returns.** The close's own encode stays on the main thread. Bug
+  `20261122-browser-close-encodes-every-tab-history-on-main-thread` tracks it.
+
+### Review findings
+
+| Finding | Disposition |
+| --- | --- |
+| Five check bullets had no test or a partial one | fixed: failed insert, throwing build, priority, controller release, and a filled box freed after its step |
+| The implementer amended the release check to "while its step is held" | restored to cover both the held and the ended case, each with a race-free test |
+| If thread creation fails, the reopen blocks forever (PLAUSIBLE) | trace could not confirm what `Thread.start()` does; fixed by the fallback above |
+| Each entry keeps the description and the typed value (PLAUSIBLE) | traced: storage is shared; the value adds about 7 MB at 50,000 tabs; no bug |
+| One thread per close has no bound (PLAUSIBLE) | recorded in As built; left as a design call |
+| As built listed test symbols; Decision Log entries had no tag | fixed; the run's entries carry `(autonomous, work-queue best guess)` |
+| The held-step test assumes `reopenClosed` does not suspend after the build | stated in the test's comment |
+| ADR check | no conflict; the wait stays inside the ADR-08 deviation accepted on 2026-11-22 |
+
+Left untested: the real `pthread_create` failure, a script message through the script host, and the real terminal
+and browser applets through the window's ledger. Their own pair tests cover the prepared path.
+
+### ADR candidates
+
+None. The ADR check called the thread-per-close box an implementation choice under ADR-08's recorded deviation.
+
+### Bugs found
+
+- Closed: `spec/bugs/20261122-undo-reopen-decodes-pane-on-main-thread.md` is marked fixed.
+- Refuted: the lookahead's worry that the map viewer parses its unsaved document on the main thread. The parse runs
+  in a concurrent function.
