@@ -36,6 +36,7 @@ final class DocumentWireFuzzTests: XCTestCase {
       DocumentHelperMessage.pong(nonce: 9).frame(),
       DocumentAppMessage.decode(request: 1, kind: .rtf).frame(),
       DocumentAppMessage.ping(nonce: 2).frame(),
+      DocumentAppMessage.drawPage(request: 1, page: 2, width: 40, height: 30).frame(),
     ]
   }
 
@@ -67,6 +68,20 @@ final class DocumentWireFuzzTests: XCTestCase {
 
         if let message = try? DocumentHelperMessage.decode(type: type, body: body) {
           messages.append(message)
+        }
+      }
+
+      var page = PageReplyAssembler(request: 1, width: 8, height: 8, maxPixels: 64)
+
+      for message in messages {
+        guard let step = try? page.accept(message) else { break }
+
+        if case .complete(let image) = step {
+          XCTAssertEqual(
+            image.pixels.count, image.width * image.height * DocumentProtocol.bytesPerPixel,
+            "seed \(seed), iteration \(iteration), page")
+          XCTAssertTrue(
+            image.width <= 8 && image.height <= 8, "seed \(seed), iteration \(iteration), page")
         }
       }
 

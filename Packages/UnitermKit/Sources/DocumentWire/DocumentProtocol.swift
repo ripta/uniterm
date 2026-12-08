@@ -4,7 +4,10 @@ import Foundation
 /// What the protocol version and its sizes mean for both sides. A mismatch is refused before any
 /// document moves.
 public enum DocumentProtocol {
-  public static let version: UInt16 = 1
+  /// The app's own pairing with the helper in its bundle, and no program's contract. The page
+  /// request moved it from 1 to 2, so a helper left over from an older build reads as a mismatch
+  /// and not as a crash on a message it does not know.
+  public static let version: UInt16 = 2
 
   /// The descriptor the helper finds its end of the socketpair on.
   public static let socketDescriptor: Int32 = HelperChannel.socketDescriptor
@@ -32,6 +35,9 @@ public enum DocumentProtocol {
   public static let maxImages = 64
 
   public static let maxMessageBytes = 512
+
+  /// The most pages a request may name. A page number is a count from 1.
+  public static let maxPage = 1_000_000
 }
 
 /// The reader to use. The app picks it from the file type, and the helper never guesses it from
@@ -63,11 +69,16 @@ public enum DocumentAppMessage: Equatable, Sendable {
 
   case ping(nonce: UInt32)
 
+  /// Draws one page of the PDF whose descriptor travels beside this message in the same send. The
+  /// page counts from 1. The reply is one image that fits inside `width` by `height` pixels.
+  case drawPage(request: UInt32, page: UInt32, width: UInt32, height: UInt32)
+
   var wireType: UInt8 {
     switch self {
     case .hello: return 1
     case .decode: return 2
     case .ping: return 3
+    case .drawPage: return 4
     }
   }
 
@@ -82,6 +93,12 @@ public enum DocumentAppMessage: Equatable, Sendable {
       body.put(kind.rawValue)
 
     case .ping(let nonce): body.put(nonce)
+
+    case .drawPage(let request, let page, let width, let height):
+      body.put(request)
+      body.put(page)
+      body.put(width)
+      body.put(height)
     }
 
     return FrameHeader.frame(type: wireType, body: body.bytes)
@@ -104,6 +121,23 @@ public enum DocumentAppMessage: Equatable, Sendable {
       message = .decode(request: request, kind: kind)
 
     case 3: message = .ping(nonce: try reader.u32())
+
+    case 4:
+      let request = try reader.u32()
+      let page = try reader.u32()
+      let width = try reader.u32()
+      let height = try reader.u32()
+
+      guard page >= 1, Int(page) <= DocumentProtocol.maxPage else {
+        throw WireError.badValue("a page that does not count from 1")
+      }
+
+      guard width > 0, height > 0,
+        UInt64(width) * UInt64(height) <= UInt64(DocumentProtocol.maxImagePixels)
+      else { throw WireError.badValue("a page box with impossible dimensions") }
+
+      message = .drawPage(request: request, page: page, width: width, height: height)
+
     default: throw WireError.unknownType(type)
     }
 

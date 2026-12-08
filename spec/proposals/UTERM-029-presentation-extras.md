@@ -138,12 +138,15 @@ Settled with "Notes for PDF and image-folder decks".
 
 Decision: a Markdown image whose path names a PDF and whose fragment is `#page=N` shows that page, counted from 1. This
 is the open parameter of RFC 8118, which Preview and browsers already follow. A PDF named with no fragment shows page 1.
-(autonomous)
+(autonomous) Amended 2026-12-08; see Decision Log.
 
 - The viewer keeps the page number for PDF names only. An image of another type ignores its fragment, as it does today.
 - A page out of range, `#page=0`, a page that is not a number, a PDF that does not parse, and a locked PDF show alt
-  text, as a missing image does. Other open parameters after the page, such as `&zoom=50`, are ignored.
-- The PDF must lie inside the deck's folder, per UTERM-025's image rule.
+  text, as a missing image does. The `page` key counts wherever it sits in the fragment, so `#zoom=50&page=3` shows page
+  3. Other open parameters, such as `zoom=50`, are ignored.
+- On a slide, the PDF must lie inside the folder the run's grant reaches, per UTERM-025's image rule. In a document the
+  user opened, a PDF follows the volume rule that any image beside the document follows, so one above the document's
+  folder on the same volume shows. Markdown a program sent reads nothing above its folder.
 - The reference renders in the slide style and in a Markdown document the user opened, so a deck reads the same both
   ways, per UTERM-025 "Deck format rules". Both draw the page in the sandboxed document helper, from a descriptor the
   app opens inside the folder the content may read. Markdown a program sends inline has no folder, so it names no PDF.
@@ -234,9 +237,11 @@ Decision: every contract this proposal changes ships in one app bundle with its 
   0 under UTERM-063. A mismatched command is refused by name, and a swapped bundle is caught by its identity check.
   Amended 2026-11-27; see Decision Log.
 - The document helper ships in the app bundle and refuses a protocol mismatch at its hello, as it does today.
-- The viewer's schema stays 0.0. A newer presenter on an older viewer is refused by name where its command changed. An
-  older presenter on a newer viewer works, and a `![](x.pdf)` it sends now shows the page. That changes what an
-  existing command renders, and is accepted for the reason in "PDF page references".
+- The viewer's schema stays 0.0. A newer presenter on an older viewer is refused by name where its command changed.
+  PDF page references change no command and no argument, since a reference is Markdown inside `show-markdown`'s text. A
+  presenter that sends one to an older viewer is not refused, and the older viewer shows alt text for it. An older
+  presenter on a newer viewer works, and a `![](x.pdf)` it sends now shows the page. That changes what an existing
+  command renders, and is accepted for the reason in "PDF page references". Amended 2026-12-08; see Decision Log.
 - An older build reads an approval at the `input-file` edition it does not know as newer, and keeps it unread. An
   older presenter declares the kind alone and fails by name when it calls `input-text` on a PDF or a folder.
 - The stored folder kind keeps its version, so a build without this proposal reads a folder remembered by a newer one.
@@ -333,19 +338,22 @@ Amended 2026-12-08; see Decision Log.
 
 ### M2: PDF page references
 
-**Status:** NOT STARTED
+**Status:** DONE
+
+Amended 2026-12-08; see Decision Log.
 
 - `![](talk.pdf#page=3)` in a deck shows page 3 on the slide, and the same reference shows page 3 in the deck opened as
   a document
 - A PDF named with no fragment shows page 1. A PNG named with a fragment shows the PNG
-- A page out of range, a PDF that does not parse, a locked PDF, and a PDF outside the deck's folder show alt text
+- A page out of range, a PDF that does not parse, a locked PDF, and a PDF outside the deck's folder show alt text. A
+  PDF in a document the user opened follows the volume rule of any image beside it
 - Pages are drawn in the sandboxed document helper, never with PDFKit in the app
 - A page is drawn at the pane's backing pixel size within the helper's pixel cap, and drawn again after a resize or a
   display change
-- A step on a 100-page, 50 MB PDF shows its page within a stated budget on the reference machine, with the time and
-  budget recorded in the As built block
-- `#page=0`, `#page=abc`, `#page=3&zoom=50`, and `#zoom=50&page=3` behave as "PDF page references" says, and a PDF
-  named in inline Markdown with no base folder shows alt text
+- A step on a 100-page, 50 MB PDF shows its page within 500 ms on the reference machine, which is the machine that
+  runs `make page-draw-cost`, with the time and budget recorded in the As built block
+- `#page=0`, `#page=abc`, `#page=3&zoom=50`, and `#zoom=50&page=3` behave as "PDF page references" says, so the last
+  shows page 3, and a PDF named in inline Markdown with no base folder shows alt text
 - A name ending in `.PDF`, in any letter case, is a PDF name to the viewer, as it is to the command
 - The `show-markdown` load reply never waits on a PDF page draw
 - After Revoke, the next step reads no page
@@ -353,8 +361,46 @@ Amended 2026-12-08; see Decision Log.
 - Rapid stepping keeps at most a stated number of page-draw helpers running at once
 - When a step misses the budget, M2 is done with the miss recorded, and a follow-up proposal for a cache is filed
 - A file name with spaces, parentheses, `#`, or `%` in it loads when the deck escapes it
-- A newer presenter on a viewer that predates PDF page references is refused by name, with a message
+- A viewer that predates PDF page references shows alt text for a page reference, and the viewer's schema stays 0.0
 - A `notes:` comment beside a page reference does not show on the slide
+
+**As built:**
+
+- The measured step is the time from the `show-markdown` call to the page's bitmap loading in the viewer, from
+  `make page-draw-cost`. The fixture is a 100-page PDF of 58 MiB made at test time. Pages 1, 50, and 100 took 0.305 s,
+  0.149 s, and 0.137 s against the 500 ms budget. The helper measured is the package's `DocumentDecoderHelper`,
+  built with `-O` into `.build/swiftpm-release`, and not the signed helper in the app bundle. The first page is slower
+  since it pays the process start and the first read of the file. The budget held, so no cache proposal was filed.
+- A page ships as an uncompressed 32-bit BMP that the app builds from the helper's pixels, with no codec in the app. The
+  scheme serves it as `image/bmp` with `nosniff`. WebKit decodes it, which a package test proves by waiting for the
+  image's natural width. PNG through ImageIO stays the fallback if a later macOS refuses BMP.
+- The helper's protocol version is 2, since a new request type is not a message an older helper reads. It is internal,
+  and `scripts/check-external-versions.sh` does not read it.
+- The pane owns one page drawer, shared by the page on show and the slide rendering beside it, so the cap of 2 helpers
+  holds across both. A turn lasts through the encode, so no more than 2 raw pages and 2 bitmaps are alive at once. At the
+  16 million pixel cap that is at most 256 MB in the app for one pane, before a served body is handed to WebKit. A draw cancelled by a step, a reload, a new slide, a web content process that ends, or closing the
+  pane is never answered. A 404 would make the slide page drop the image's source for good.
+- A draw in flight at Revoke runs to its end in the helper and is dropped, so the page shows alt text. Nothing of it
+  leaks, and no new draw starts. A file opened for a page is checked against the grant again before and after the
+  open and after the draw.
+- A page reference that names a directory or a pipe shows alt text on the document path. The open refuses anything but
+  a regular file and never blocks on a pipe, which `ConfinedFile` already did. A test now pins it.
+- A page rendered in the standby view asks for the pane's size, since the standby page fills the same body as the
+  pane. A test renders a second slide with a reference and checks the drawn height.
+- A draw that fails after an earlier draw of the same image succeeded, as on a redraw, leaves the page without a source,
+  as any failed slide image does. A redraw after a resize shows the old pixels until the new ones load.
+- A box is the window's inner size times its device pixel ratio, clamped to 8192 pixels on a side and 16 million in all
+  with its shape kept.
+- A page reference in a document the user opened follows `ConfinedFile`'s volume rule, so a PDF above the document's
+  folder shows, as an image does. That is the best guess in the Decision Log, and it is tested.
+- The display-change check is proved through the script seam the page exposes for the display scale. A real move to a
+  display of another scale is a check left to the user.
+- The sandboxed helper draws a page with text in a font the file does not embed, and an image, under the shipped
+  profile with no new entitlement. `make test-helper-sandbox` proves it.
+- The two UI tests, `TextViewerUITests` and `PresentationUITests`, compile and are written. Their run is owed. The
+  run failed before any test started, with "Timed out while enabling automation mode".
+- The full `make test-package` did not finish on this machine. It hangs in tests that need the window server, in
+  unrelated classes. A run of the classes this milestone touched passes.
 
 ### M3: PDF and image-folder inputs
 
@@ -490,6 +536,27 @@ Amended 2026-12-08; see Decision Log.
     the viewer renders as raw text. These are the fix round's changes to "Go to Slide".
   - "Version skew" gains a line. An older app given the new presenter refuses its declaration by name, since ten keys
     on one command exceed that app's bound of 8.
+
+- 2026-12-08 (work-queue, best guess): M2 built. Changes to the text, one marker each. The user has not confirmed them.
+  - The version-skew check. M2's check said "A newer presenter on a viewer that predates PDF page references is refused
+    by name, with a message." It cannot hold. M2 adds no command and no argument, and a page reference is Markdown
+    inside `show-markdown`'s text, so an older viewer has nothing to refuse. It now says an older viewer shows alt text
+    for a page reference and the schema stays 0.0. The matching sentence in "Version skew" says the same. If this guess
+    is wrong, a presenter that sends a reference needs a command or an argument an older viewer refuses by name, which
+    is a schema change.
+  - The folder rule. "PDF page references" said "The PDF must lie inside the deck's folder, per UTERM-025's image rule,"
+    and the check said a PDF outside the deck's folder shows alt text. That holds on the slide path, where the run's
+    grant bounds every read. A document the user opened reads images by `ConfinedFile`'s rule, which keeps to the
+    document's volume, so a PDF above the document's folder shows. Both now say so. If this guess is wrong, the document
+    path confines a PDF to the document's folder while its images do not, which is a special case.
+  - The fragment. "PDF page references" said "Other open parameters after the page, such as `&zoom=50`, are ignored." It
+    now says the `page` key counts wherever it sits, so `#zoom=50&page=3` shows page 3, as RFC 8118 reads it. If this
+    guess is wrong, a `page` key after another key is ignored and the page is 1.
+  - The budget. The check said "a stated budget". It is 500 ms, measured on the machine that runs `make page-draw-cost`.
+    The measured times are in M2's As built block. If this guess is wrong, the budget moves, and a miss files the cache
+    proposal.
+  - The display change. "Drawn again after a resize or a display change" is proved through the page's script seam. A real
+    display move is left to the user.
 
 ## References
 

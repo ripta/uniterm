@@ -14,6 +14,7 @@ final class DocumentCodecTests: XCTestCase {
   func testEveryMessageRoundTrips() throws {
     let app: [DocumentAppMessage] = [
       .hello(version: 1), .decode(request: 7, kind: .wordXML), .ping(nonce: 3),
+      .drawPage(request: 7, page: 3, width: 1280, height: 720),
     ]
 
     for message in app {
@@ -54,6 +55,46 @@ final class DocumentCodecTests: XCTestCase {
     XCTAssertThrowsError(try DocumentHelperMessage.decode(type: 99, body: Data()))
     XCTAssertThrowsError(try DocumentHelperMessage.decode(type: 4, body: Data([0, 0, 0, 1, 9])))
     XCTAssertThrowsError(try DocumentAppMessage.decode(type: 2, body: Data([0, 0, 0, 1, 77])))
+  }
+
+  /// Catches a page request that the helper's decoder takes at face value. The decoder refuses
+  /// page 0, a zero side, and a box past the pixel cap, whatever the app meant to send.
+  func testAPageRequestWithAnImpossibleFieldIsRefused() throws {
+    func body(page: UInt32, width: UInt32, height: UInt32) -> Data {
+      var writer = ByteWriter()
+      writer.put(UInt32(1))
+      writer.put(page)
+      writer.put(width)
+      writer.put(height)
+
+      return writer.bytes
+    }
+
+    XCTAssertNoThrow(
+      try DocumentAppMessage.decode(type: 4, body: body(page: 1, width: 4, height: 4)))
+
+    let side = UInt32(DocumentProtocol.maxImagePixels)
+
+    for (page, width, height) in [
+      (0, 4, 4), (1, 0, 4), (1, 4, 0), (1, 4001, 4000), (1, side, 2), (UInt32.max, 4, 4),
+      (UInt32(DocumentProtocol.maxPage + 1), 4, 4), (1, UInt32.max, UInt32.max),
+    ] as [(UInt32, UInt32, UInt32)] {
+      XCTAssertThrowsError(
+        try DocumentAppMessage.decode(
+          type: 4, body: body(page: page, width: width, height: height)),
+        "\(page) \(width) \(height)")
+    }
+
+    XCTAssertNoThrow(
+      try DocumentAppMessage.decode(type: 4, body: body(page: 1, width: 4000, height: 4000)))
+    XCTAssertThrowsError(try DocumentAppMessage.decode(type: 4, body: Data([0, 0, 0, 1])))
+  }
+
+  /// Catches a helper left over from an older build that the app takes for a current one. The
+  /// page request moved the version, so version 1 reads as a mismatch.
+  func testAHelperFromBeforePageDrawsIsRefusedAtItsHello() {
+    XCTAssertEqual(DocumentProtocol.version, 2)
+    XCTAssertThrowsError(try DocumentHelperMessage.validateHello(.hello(version: 1)))
   }
 
   func testAHelloOfAnotherVersionIsRefused() {

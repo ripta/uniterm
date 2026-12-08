@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 
 /// Runs the presentation example in the real app: a Janet script, started by the bundled command
@@ -190,9 +191,11 @@ final class PresentationUITests: UnitermUITestCase {
   /// With `taggedNotes`, the first slide carries a speaker notes comment, so the presenter wants a
   /// notes window.
   private func startPresenter(
-    in app: XCUIApplication, taggedNotes: Bool = false
+    in app: XCUIApplication, taggedNotes: Bool = false, pageDeck: Bool = false
   ) throws -> (run: ScriptRun, page: XCUIElement) {
     let folder = try makeDeckFolder()
+
+    if pageDeck { try writePageDeckPDF(to: folder.appendingPathComponent("pages.pdf")) }
 
     try solidPNG(width: 400, height: 200, red: 255, green: 0, blue: 0)
       .write(to: folder.appendingPathComponent("red.png"))
@@ -202,8 +205,20 @@ final class PresentationUITests: UnitermUITestCase {
     let deck = folder.appendingPathComponent("deck.md")
     let notes = taggedNotes ? "\n<!-- notes: Greet the room. -->\n" : ""
 
-    try Data(
+    let text =
+      pageDeck
+      ? """
+      # Synthetic Talk
+
+      Step with the keys.
+
+      ---
+
+      ## Page
+
+      ![page](pages.pdf#page=2)
       """
+      : """
       # Synthetic Talk
 
       Step with the keys.
@@ -228,8 +243,9 @@ final class PresentationUITests: UnitermUITestCase {
 
       [red]: red.png
       [blue]: blue.png
-      """.utf8
-    ).write(to: deck)
+      """
+
+    try Data(text.utf8).write(to: deck)
 
     let window = mainWindow(in: app)
 
@@ -249,7 +265,7 @@ final class PresentationUITests: UnitermUITestCase {
       pollUntil(timeout: 60) {
         started = try? String(contentsOfFile: run.output, encoding: .utf8)
 
-        return started?.contains("Presenting 3 slides") == true
+        return started?.contains("Presenting \(pageDeck ? 2 : 3) slides") == true
           && started?.contains("Stop Presentation") == true
       }, "\(started ?? "no output"). \(errorText(run))")
 
@@ -262,6 +278,27 @@ final class PresentationUITests: UnitermUITestCase {
       "the slide pane never took the keyboard. \(focusReport(app))")
 
     return (run, page)
+  }
+
+  /// A two-page PDF: page 1 is blue and page 2 is red.
+  private func writePageDeckPDF(to url: URL) throws {
+    let data = NSMutableData()
+    var box = CGRect(x: 0, y: 0, width: 400, height: 200)
+
+    let consumer = CGDataConsumer(data: data as CFMutableData)!
+    let context = CGContext(consumer: consumer, mediaBox: &box, nil)!
+
+    for color in [
+      CGColor(red: 0, green: 0, blue: 1, alpha: 1), CGColor(red: 1, green: 0, blue: 0, alpha: 1),
+    ] {
+      context.beginPDFPage(nil)
+      context.setFillColor(color)
+      context.fill(box)
+      context.endPDFPage()
+    }
+
+    context.closePDF()
+    try (data as Data).write(to: url)
   }
 
   /// The pane the presenter opened, which is any pane but the terminal's.
@@ -378,6 +415,42 @@ final class PresentationUITests: UnitermUITestCase {
     XCTAssertEqual(waitForFile(run.status), "exit=0\n", errorText(run))
     XCTAssertTrue(showsRed(), "the pane lost the last slide when the presenter ended")
     keepElementScreenshot(window, named: "presenter-after-stop")
+  }
+
+  /// Catches a slide with a page reference that never shows its page in the presenter. The deck's
+  /// second slide names page 2 of a PDF beside it, whose first page is blue and second is red. The
+  /// first key steps onto the slide, and the pane must show red from that page and no blue, from
+  /// the folder the run's grant reaches.
+  ///
+  /// Attaches `presenter-pdf-page`.
+  func testAPresenterSlideShowsThePDFPageItNames() throws {
+    try write("PROMPT='%% '\nRPROMPT=''\n", to: scratch + "-shell/.zshrc")
+
+    let app = launchApp(environment: Self.oneDisplay)
+    let window = mainWindow(in: app)
+    let (run, _) = try startPresenter(in: app, pageDeck: true)
+
+    func showsRed() -> Bool { share(of: window, matching: isRed).pixels > 0.01 }
+    func showsBlue() -> Bool { share(of: window, matching: isBlue).pixels > 0.01 }
+
+    XCTAssertFalse(showsRed() || showsBlue(), "the first slide shows a page")
+
+    app.typeKey(.rightArrow, modifierFlags: [])
+
+    let arrived = pollUntil(timeout: 30) { showsRed() && !showsBlue() }
+
+    keepElementScreenshot(window, named: "presenter-pdf-page")
+
+    XCTAssertTrue(arrived, "the slide did not show page 2. \(errorText(run))")
+
+    app.typeKey("k", modifierFlags: .command)
+
+    let palette = app.descendants(matching: .any)["command-palette"]
+
+    XCTAssertTrue(palette.appears(timeout: 5), "the palette never showed")
+    app.typeText("Stop Presentation")
+    app.typeKey(.return, modifierFlags: [])
+    XCTAssertEqual(waitForFile(run.status), "exit=0\n", errorText(run))
   }
 
   /// Catches Go to Slide that does not work in the real app: a digit key that never reaches the

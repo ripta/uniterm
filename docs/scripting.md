@@ -826,7 +826,19 @@ holds its own cursor, so two readers never take each other's events.
   a reply says which images exist, so `scroll` and `find` stay refused on a slide.
   A script that also holds `pane-capture` can capture the pane after it shows an image. The capture tells it whether
   the image exists and what it looks like.
-- Remote, root-relative, and data-URI images stay refused. An image that names a PDF page shows alt text for now.
+- Remote, root-relative, and data-URI images stay refused.
+- An image that names a `.pdf`, in any letter case, shows one page of it. `![](talk.pdf#page=3)` shows page 3, and no
+  fragment shows page 1. The fragment follows RFC 8118, so `page` counts wherever it sits: `#zoom=50&page=3` shows page
+  3, and other keys are ignored. A page that is zero, not a number, or past the end of the file, a PDF that does not
+  parse, and a PDF that asks for a password all show alt text. A PDF outside the input folder shows alt text, like any
+  other image.
+- A page is drawn by the document helper, in the sandbox, at the size of the pane in device pixels. It is drawn again
+  when the pane resizes or the window moves to a display of another scale. A page draws at most 8192 pixels on a side
+  and 16 million in all. At most 2 pages draw at a time across the slide on show and the one being prepared, and the
+  rest wait. A draw ends with its slide: a step, a reload, a new slide, or closing the pane ends its helper.
+- A Markdown file the user opens shows a PDF page the same way when the PDF lies in the file's own folder. It follows
+  the same rule as any image beside the document, which keeps to the file's volume. Markdown sent with no
+  `base-folder` has no folder, so its page references show alt text.
 - The grant lasts as long as the run. Once the run ends, or the user revokes it, a slide that renders again reads no
   image. That covers Reload after the page's process ends, and a slide an undo reopens.
 - An image loads when the slide shows, even below the fold. A slide that grows when an image arrives shrinks to fit

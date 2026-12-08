@@ -171,21 +171,23 @@ final class MarkdownView: NSView, WKNavigationDelegate, WKUIDelegate, Controller
   /// Builds the view, or nil when the rule list cannot be compiled. A view without it is never
   /// built.
   static func make(
-    assets: MarkdownAssets, limits: TextViewerLimits, sanitizerBypass: Bool = false
+    assets: MarkdownAssets, limits: TextViewerLimits, pageDrawer: PageDrawer? = nil,
+    sanitizerBypass: Bool = false
   ) async -> MarkdownView? {
     guard let rules = await MarkdownRules.compiled() else { return nil }
 
     return MarkdownView(
-      assets: assets, limits: limits, rules: rules, sanitizerBypass: sanitizerBypass)
+      assets: assets, limits: limits, pageDrawer: pageDrawer, rules: rules,
+      sanitizerBypass: sanitizerBypass)
   }
 
   private init(
-    assets: MarkdownAssets, limits: TextViewerLimits, rules: WKContentRuleList,
-    sanitizerBypass: Bool
+    assets: MarkdownAssets, limits: TextViewerLimits, pageDrawer: PageDrawer?,
+    rules: WKContentRuleList, sanitizerBypass: Bool
   ) {
     self.assets = assets
 
-    scheme = MarkdownSchemeHandler(assets: assets, limits: limits)
+    scheme = MarkdownSchemeHandler(assets: assets, limits: limits, pageDrawer: pageDrawer)
     controller = WKUserContentController()
 
     let configuration = WKWebViewConfiguration()
@@ -527,6 +529,7 @@ final class MarkdownView: NSView, WKNavigationDelegate, WKUIDelegate, Controller
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
     guard !closed else { return }
 
+    scheme.cancelDraws()
     pageReady = false
     isRendered = false
     onTerminated?()

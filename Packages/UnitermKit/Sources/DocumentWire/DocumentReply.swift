@@ -40,6 +40,75 @@ public struct DocumentReply: Equatable, Sendable {
   }
 }
 
+/// Checks the helper's messages against one page request and assembles its reply: exactly one
+/// image, then `done`.
+///
+/// The image must fit inside the box the app asked for and inside the pixel cap, with pixels that
+/// match its own dimensions. A second image, an archive, or a `done` before the image is a
+/// violation, and the caller ends the helper.
+public struct PageReplyAssembler: Sendable {
+  public enum Step: Equatable, Sendable {
+    case pending
+    case complete(RawImage)
+    case failed(DocumentFailureKind, String)
+  }
+
+  private let request: UInt32
+  private let width: Int
+  private let height: Int
+  private let maxPixels: Int
+  private var image: RawImage?
+
+  public init(request: UInt32, width: Int, height: Int, maxPixels: Int) {
+    self.request = request
+    self.width = width
+    self.height = height
+    self.maxPixels = maxPixels
+  }
+
+  public mutating func accept(_ message: DocumentHelperMessage) throws -> Step {
+    switch message {
+    case .image(let id, let index, let drawnWidth, let drawnHeight, let pixels):
+      try expect(id)
+
+      guard image == nil, index == 0 else { throw WireError.badValue("a second page image") }
+
+      let (area, overflow) = Int(drawnWidth).multipliedReportingOverflow(by: Int(drawnHeight))
+
+      guard !overflow, drawnWidth > 0, drawnHeight > 0, Int(drawnWidth) <= width,
+        Int(drawnHeight) <= height, area <= maxPixels
+      else { throw WireError.badValue("a page image outside the box it was asked for") }
+
+      guard pixels.count == area * DocumentProtocol.bytesPerPixel else {
+        throw WireError.badValue("an image's pixels do not match its dimensions")
+      }
+
+      image = RawImage(width: Int(drawnWidth), height: Int(drawnHeight), pixels: pixels)
+
+      return .pending
+
+    case .done(let id):
+      try expect(id)
+
+      guard let image else { throw WireError.badValue("a reply ended before its image") }
+
+      return .complete(image)
+
+    case .failure(let id, let kind, let text):
+      try expect(id)
+
+      return .failed(kind, text)
+
+    case .archive, .hello, .pong:
+      throw WireError.badValue("a message nobody asked for")
+    }
+  }
+
+  private func expect(_ id: UInt32) throws {
+    guard id == request else { throw WireError.badValue("a reply answers a different request") }
+  }
+}
+
 /// Checks the helper's messages against the one request in flight and assembles the reply.
 ///
 /// The archive comes first, naming how many images follow. Each image arrives in order, with pixels

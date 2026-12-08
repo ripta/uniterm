@@ -104,4 +104,42 @@ final class HelperSandboxTests: XCTestCase {
       }
     }
   }
+
+  /// Catches a page draw that the helper's sandbox stops. A PDF with text in a font it does not
+  /// embed, and an image, must draw under the profile with no added entitlement. The text needs the
+  /// system's fonts and the image needs its decoders. Both must leave marks on the white page.
+  func testAPageWithPlainTextAndAnImageDrawsUnderTheShippedSandbox() async throws {
+    guard let helper = shippedHelper else {
+      throw XCTSkip(
+        "UNITERM_DOCUMENT_HELPER names no shipped helper. Run make test-helper-sandbox.")
+    }
+
+    try await assertPlainTextAndImageDraw(with: helper)
+  }
+
+  /// Catches a fixture that draws nothing, which would let the sandboxed run above pass or fail for
+  /// the wrong reason. The package's own helper draws the same page, unsandboxed.
+  func testTheSandboxPageFixtureDrawsWithTheUnsandboxedHelper() async throws {
+    try await assertPlainTextAndImageDraw(with: DocumentFixtures.packageHelper())
+  }
+
+  private func assertPlainTextAndImageDraw(with helper: URL) async throws {
+    let scratch = try Scratch(self)
+    let file = try scratch.write("page.pdf", DocumentFixtures.pdfWithPlainTextAndImage())
+    let opened = try OpenedDocumentFile.open(path: file.path).get()
+    let job = DocumentHelperJob(settings: Harness.settings(location: HelperLocation(url: helper)))
+
+    switch await job.drawPage(file: opened, page: 1, width: 400, height: 400) {
+    case .success(let image):
+      let probe = PixelProbe(width: image.width, height: image.height, pixels: image.pixels)
+
+      XCTAssertEqual(image.width, 400)
+      XCTAssertEqual(image.height, 200)
+      XCTAssertGreaterThan(probe.darkCount, 200, "the text drew no marks under the sandbox")
+      XCTAssertGreaterThan(probe.count(mostly: 0), 100, "the image's red square did not draw")
+
+    case .failure(let end):
+      XCTFail("a page did not draw under the sandbox: \(end)")
+    }
+  }
 }

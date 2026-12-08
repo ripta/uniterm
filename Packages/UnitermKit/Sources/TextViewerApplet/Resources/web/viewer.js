@@ -97,10 +97,52 @@
     if (!tags || !tags.has(node.nodeName.toLowerCase())) data.keepAttr = false;
   });
 
+  const PDF_NAME = /\.pdf$/i;
+  const MAX_PAGE_DIGITS = 9;
+  const REDRAW_MILLISECONDS = 150;
+
+  // The page a reference's fragment names, counted from 1, or null when the fragment names none. The
+  // fragment is RFC 8118's open parameters, joined by `&`. The `page` key counts wherever it sits,
+  // and any other key is ignored. No fragment, or none with a `page` key, names page 1. A value
+  // that is not plain digits, is zero, or has more than nine digits names no page, so the image
+  // shows its alt text.
+  function pageFromFragment(fragment) {
+    if (fragment === '') return 1;
+
+    for (const part of fragment.split('&')) {
+      const equals = part.indexOf('=');
+
+      if (equals === -1 || part.slice(0, equals) !== 'page') continue;
+
+      const value = part.slice(equals + 1);
+
+      if (!/^[0-9]+$/.test(value) || value.length > MAX_PAGE_DIGITS) return null;
+
+      const page = Number(value);
+
+      return page >= 1 ? page : null;
+    }
+
+    return 1;
+  }
+
+  // What the page asks of the host for one page of a PDF. The box is the pane's size in backing
+  // pixels, from the window and not from the image's own box, which is zero before it has a source.
+  function pageURL(path, page) {
+    const scale = Number(api.display.scale()) || 1;
+    const width = Math.max(1, Math.round(window.innerWidth * scale));
+    const height = Math.max(1, Math.round(window.innerHeight * scale));
+
+    return IMAGE_URL + encodeURIComponent(path) + '&page=' + page + '&w=' + width + '&h=' + height;
+  }
+
   // A plain relative path becomes a request the scheme handler serves from the document's folder.
   // The path stays whole in one encoded query value, so a `..` reaches the handler intact. Anything
   // else, such as a root-relative path, a `file:` URL, or a remote URL, has no image to show.
-  function imageURL(reference) {
+  //
+  // A path that names a PDF keeps its fragment, which picks the page. Only an image's own source
+  // draws pages, so a `srcset` candidate that names a PDF has no image to show.
+  function resolveReference(reference, allowPages) {
     // Inline content has no folder. Without a granted folder the image shows its alt text. The
     // host decides what a request finds, and refuses every path outside the grant the same way as
     // a missing file.
@@ -116,6 +158,9 @@
 
     if (path === '') return null;
 
+    const hash = trimmed.indexOf('#');
+    const fragment = hash === -1 ? '' : trimmed.slice(hash + 1);
+
     try {
       path = decodeURIComponent(path);
     } catch (error) {
@@ -124,7 +169,19 @@
 
     if (/^[/\\]/.test(path)) return null;
 
-    return IMAGE_URL + encodeURIComponent(path);
+    if (!PDF_NAME.test(path)) return { url: IMAGE_URL + encodeURIComponent(path), page: null };
+
+    const page = pageFromFragment(fragment);
+
+    if (!allowPages || page === null) return null;
+
+    return { url: pageURL(path, page), page: { path: path, page: page } };
+  }
+
+  function imageURL(reference, allowPages) {
+    const resolved = resolveReference(reference, allowPages);
+
+    return resolved ? resolved.url : null;
   }
 
   function rewriteSourceSet(value) {
@@ -152,7 +209,7 @@
         url = url.replace(/,+$/, '');
       }
 
-      const rewritten = imageURL(url);
+      const rewritten = imageURL(url, false);
 
       if (rewritten) candidates.push(descriptor === '' ? rewritten : rewritten + ' ' + descriptor);
     }
@@ -168,10 +225,14 @@
     }
 
     for (const image of fragment.querySelectorAll('img[src]')) {
-      const rewritten = imageURL(image.getAttribute('src'));
+      const resolved = resolveReference(image.getAttribute('src'), true);
 
-      if (rewritten) {
-        image.setAttribute('src', rewritten);
+      if (resolved) {
+        image.setAttribute('src', resolved.url);
+
+        if (resolved.page) {
+          state.pageImages.push({ image: image, path: resolved.page.path, page: resolved.page.page });
+        }
       } else {
         image.removeAttribute('src');
       }
@@ -198,7 +259,13 @@
 
   // Every insertion goes through api.sanitize. A debug build replaces that one member to prove the
   // policy holds without the sanitizer. Release builds never do.
-  const api = { sanitize: sanitizeMarkup };
+  //
+  // `display.scale` is the pane's backing scale, and `displayChanged` draws the pages again at the
+  // size the pane has now. Both are members so a test can stand in for a move to another display.
+  const api = {
+    sanitize: sanitizeMarkup,
+    display: { scale: function () { return window.devicePixelRatio || 1; } },
+  };
 
   const md = markdownit({ html: true, linkify: true, typographer: false });
 
@@ -230,6 +297,7 @@
     generation: 0,
     inline: false,
     images: false,
+    pageImages: [],
   };
 
   function slug(text) {
@@ -962,7 +1030,48 @@
     document.documentElement.classList.add('um-slide');
   }
 
+  // Asks the host for each PDF page again at the size the pane has now. Setting a new source keeps
+  // the old pixels on screen until the new ones load, and the host ends a draw that the change
+  // outlived. An image that has no source shows alt text, and stays that way.
+  function redrawPages() {
+    for (const entry of state.pageImages) {
+      if (!entry.image.isConnected || !entry.image.hasAttribute('src')) continue;
+
+      const url = pageURL(entry.path, entry.page);
+
+      if (entry.image.getAttribute('src') !== url) entry.image.setAttribute('src', url);
+    }
+  }
+
+  // A resize, or a move to a display of another scale, redraws once the change settles.
+  let redrawTimer = 0;
+
+  function scheduleRedraw() {
+    if (state.pageImages.length === 0) return;
+
+    window.clearTimeout(redrawTimer);
+
+    redrawTimer = window.setTimeout(function () {
+      redrawTimer = 0;
+      api.displayChanged();
+    }, REDRAW_MILLISECONDS);
+  }
+
+  function watchResolution() {
+    if (typeof window.matchMedia !== 'function') return;
+
+    const query = window.matchMedia('(resolution: ' + (window.devicePixelRatio || 1) + 'dppx)');
+
+    query.addEventListener('change', function onChange() {
+      query.removeEventListener('change', onChange);
+      watchResolution();
+      scheduleRedraw();
+    });
+  }
+
   window.addEventListener('resize', scheduleSlideFit);
+  window.addEventListener('resize', scheduleRedraw);
+  watchResolution();
   window.addEventListener('scroll', function () { if (slide.on) slideCue(); }, { passive: true });
 
   async function start(options) {
@@ -971,6 +1080,7 @@
     state.token = options.generation;
     state.inline = options.inline === true;
     state.images = options.images === true;
+    state.pageImages = [];
     state.root = document.getElementById('um-root');
     state.blocks = [];
     state.headings = [];
@@ -1141,6 +1251,8 @@
   }, true);
 
   api.start = start;
+  api.displayChanged = redrawPages;
+  api.pageFromFragment = pageFromFragment;
   api.setTheme = applyTheme;
   api.find = find;
   api.clearFind = clearFind;

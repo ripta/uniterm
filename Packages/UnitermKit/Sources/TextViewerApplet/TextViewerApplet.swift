@@ -166,10 +166,15 @@ public final class TextViewerApplet: Applet, SourceReplacing {
   private var linkLifetime = LinkLifetime()
   let settings: DocumentHelperSettings
 
+  /// Draws the PDF pages the pane's Markdown names. The page on screen and the one that renders
+  /// beside it share it, so its limit on helpers holds across both.
+  let pageDrawer: PageDrawer
+
   /// The message the pane shows now, for tests.
   private(set) var messageText: String?
 
-  /// How many helper processes this pane has started. A PDF pane starts none.
+  /// How many helper processes this pane has started to decode a document. A PDF pane starts none.
+  /// The page draws of a Markdown pane count in `pageDrawer`.
   var helperStarts = 0
 
   /// The helper decoding now, if one is.
@@ -208,6 +213,7 @@ public final class TextViewerApplet: Applet, SourceReplacing {
     restoreWaitsForStart = false
     describesFromRecord = false
     self.settings = settings
+    pageDrawer = PageDrawer(settings: settings)
 
     content = TextViewerView()
     finder = FindCoordinator(content: content)
@@ -244,6 +250,7 @@ public final class TextViewerApplet: Applet, SourceReplacing {
     restoreWaitsForStart = record.path != nil || restoredInline != nil
     describesFromRecord = true
     self.settings = settings
+    pageDrawer = PageDrawer(settings: settings)
 
     content = TextViewerView()
     finder = FindCoordinator(content: content)
@@ -827,7 +834,7 @@ public final class TextViewerApplet: Applet, SourceReplacing {
 
     guard case .success(let assets) = MarkdownAssets.shared else { return nil }
 
-    return await MarkdownView.make(assets: assets, limits: limits)
+    return await MarkdownView.make(assets: assets, limits: limits, pageDrawer: pageDrawer)
   }
 
   @concurrent

@@ -77,6 +77,175 @@ final class DocumentHelperServerTests: XCTestCase {
         ], from: reply.archive) as? NSAttributedString)
   }
 
+  private func draw(
+    _ data: Data, named name: String = "p.pdf", page: Int = 1, width: Int, height: Int,
+    pixelCap: Int = 1 << 20
+  ) throws -> Result<PixelProbe, WireError> {
+    let url = try DocumentFixtures.write(data, named: name, in: folder)
+    let descriptor = open(url.path, O_RDONLY)
+
+    defer { close(descriptor) }
+
+    try app.send(
+      DocumentAppMessage.drawPage(
+        request: 1, page: UInt32(page), width: UInt32(width), height: UInt32(height)
+      ).frame(), descriptor: descriptor)
+
+    var assembler = PageReplyAssembler(
+      request: 1, width: width, height: height, maxPixels: pixelCap)
+
+    while true {
+      switch try assembler.accept(try read()) {
+      case .pending: continue
+
+      case .complete(let image):
+        return .success(PixelProbe(width: image.width, height: image.height, pixels: image.pixels))
+
+      case .failed(_, let text): return .failure(.badValue(text))
+      }
+    }
+  }
+
+  /// Catches a page that is drawn upside down, mirrored, or at the wrong size. A 400 by 200 page
+  /// with a red corner at its top-left fits a 200 by 100 box exactly, with the corner top-left.
+  func testAPageDrawsOnItsOwnWithItsTopLeftTopLeft() throws {
+    _ = try read()
+
+    let image = try draw(DocumentFixtures.pdfWithRedCorner(), width: 300, height: 100).get()
+
+    XCTAssertEqual(image.width, 200)
+    XCTAssertEqual(image.height, 100)
+    XCTAssertTrue(image.isMostly(0, x: 2, y: 2), "\(image.color(x: 2, y: 2))")
+    XCTAssertTrue(image.isMostly(2, x: 190, y: 90))
+    XCTAssertTrue(image.isMostly(2, x: 2, y: 90))
+    XCTAssertTrue(image.isMostly(2, x: 190, y: 2))
+  }
+
+  /// Catches a turned page that is drawn unturned. A page turned 90 degrees clockwise shows its
+  /// top-left corner at the top-right, and its sides swap.
+  func testATurnedPageIsDrawnTurned() throws {
+    _ = try read()
+
+    let turned = DocumentFixtures.pdfWithRedCorner(rotation: 90)
+    let image = try draw(turned, width: 100, height: 200).get()
+
+    XCTAssertEqual(image.width, 100)
+    XCTAssertEqual(image.height, 200)
+    XCTAssertTrue(image.isMostly(0, x: 97, y: 2), "\(image.color(x: 97, y: 2))")
+    XCTAssertTrue(image.isMostly(2, x: 2, y: 2))
+    XCTAssertTrue(image.isMostly(2, x: 2, y: 197))
+
+    let upsideDown = try draw(
+      DocumentFixtures.pdfWithRedCorner(rotation: 180), width: 400, height: 400
+    ).get()
+
+    XCTAssertEqual(upsideDown.width, 400)
+    XCTAssertEqual(upsideDown.height, 200)
+    XCTAssertTrue(upsideDown.isMostly(0, x: upsideDown.width - 3, y: upsideDown.height - 3))
+
+    let thirdTurn = try draw(
+      DocumentFixtures.pdfWithRedCorner(rotation: 270), width: 400, height: 400
+    ).get()
+
+    XCTAssertEqual(thirdTurn.width, 200)
+    XCTAssertEqual(thirdTurn.height, 400)
+    XCTAssertTrue(thirdTurn.isMostly(0, x: 2, y: thirdTurn.height - 3))
+  }
+
+  /// Catches a page drawn from its media box when it has a crop box. The green outside the crop box
+  /// never shows, and the crop box's own top-left corner is the red one.
+  func testACropBoxIsTheWholePageThatShows() throws {
+    _ = try read()
+
+    let cropped = DocumentFixtures.pdfWithRedCorner(
+      width: 400, height: 400, cropBox: CGRect(x: 100, y: 100, width: 200, height: 100))
+    let image = try draw(cropped, width: 200, height: 100).get()
+
+    XCTAssertEqual(image.width, 200)
+    XCTAssertEqual(image.height, 100)
+    XCTAssertEqual(image.count(mostly: 1), 0, "the media box showed outside the crop box")
+    XCTAssertTrue(image.isMostly(0, x: 2, y: 2))
+    XCTAssertTrue(image.isMostly(2, x: 150, y: 50))
+  }
+
+  /// Catches a page drawn past the box it was asked for, or past the pixel cap. The box and the cap
+  /// bound the picture, and the page keeps its shape.
+  func testAPageNeverPassesItsBoxOrThePixelCap() throws {
+    _ = try read()
+
+    let image = try draw(
+      DocumentFixtures.pdfWithRedCorner(), width: 4000, height: 4000, pixelCap: 16_000_000
+    ).get()
+
+    XCTAssertEqual(image.width, 4000)
+    XCTAssertEqual(image.height, 2000)
+
+    let small = try XCTUnwrap(
+      PDFPageReader.fit(
+        CGSize(width: 400, height: 200), width: 4000, height: 4000, maxPixels: 100_000)
+    )
+
+    XCTAssertLessThanOrEqual(small.width * small.height, 100_000)
+    XCTAssertEqual(Double(small.width) / Double(small.height), 2, accuracy: 0.02)
+  }
+
+  /// Catches a page request that reads past the end, a file that is not a PDF, and a locked PDF,
+  /// each of which must fail without ending the helper.
+  func testAPageThatCannotBeDrawnFailsWithoutEndingTheHelper() throws {
+    _ = try read()
+
+    let cases: [(String, Data, Int)] = [
+      ("past the end", DocumentFixtures.pdf(pages: ["a", "b"]), 3),
+      ("not a pdf", Data("plain text, no pdf here".utf8), 1),
+      ("locked", DocumentFixtures.lockedPDF(), 1),
+    ]
+
+    for (name, data, page) in cases {
+      switch try draw(data, page: page, width: 100, height: 100) {
+      case .success: XCTFail("\(name) drew")
+      case .failure: break
+      }
+    }
+
+    try app.send(DocumentAppMessage.ping(nonce: 4).frame())
+
+    XCTAssertEqual(try read(), .pong(nonce: 4))
+
+    let second = try draw(
+      DocumentFixtures.pdf(pages: ["a", "b"]), page: 2, width: 100, height: 100
+    )
+    .get()
+
+    XCTAssertGreaterThan(second.width, 0)
+  }
+
+  /// Catches a page request with no descriptor that is answered with silence.
+  func testAPageRequestWithoutAFileFails() throws {
+    _ = try read()
+
+    try app.send(DocumentAppMessage.drawPage(request: 1, page: 1, width: 4, height: 4).frame())
+
+    XCTAssertEqual(
+      try read(), .failure(request: 1, kind: .noSource, text: "No file came with the request."))
+  }
+
+  /// Catches a helper that draws a folder, or a device, as a PDF.
+  func testAPageOfAFolderIsNotDrawn() throws {
+    _ = try read()
+
+    let descriptor = open(folder.path, O_RDONLY)
+
+    defer { close(descriptor) }
+
+    try app.send(
+      DocumentAppMessage.drawPage(request: 1, page: 1, width: 4, height: 4).frame(),
+      descriptor: descriptor)
+
+    guard case .failure(_, let kind, _) = try read() else { return XCTFail("expected a failure") }
+
+    XCTAssertEqual(kind, .unreadable)
+  }
+
   /// Catches a helper that does not start with a hello of this protocol's version.
   func testTheHelperSaysHelloFirst() throws {
     XCTAssertEqual(try read(), .hello(version: DocumentProtocol.version))

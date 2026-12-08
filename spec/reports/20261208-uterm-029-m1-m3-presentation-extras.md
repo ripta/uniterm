@@ -14,8 +14,8 @@ other rows' reports are `20261208-uterm-052-m1-m2-browser-description-off-main.m
 | Milestone | Run status |
 | --- | --- |
 | UTERM-029 M1 | DONE |
-| UTERM-029 M2 | IN PROGRESS |
-| UTERM-029 M3 | QUEUED |
+| UTERM-029 M2 | DONE |
+| UTERM-029 M3 | IN PROGRESS |
 | UTERM-052 M1 | QUEUED |
 | UTERM-052 M2 | QUEUED |
 | UTERM-053 M1 | QUEUED |
@@ -59,6 +59,26 @@ first unlock, and a failure it finds is fixed in a commit of its own.
 | Milestone | UI classes owed | State |
 | --- | --- | --- |
 | UTERM-029 M1 | `PresentationUITests`, on the tree after the review fixes | owed |
+| UTERM-029 M2 | `PresentationUITests`, `TextViewerUITests` | owed |
+
+The runner's failure changed during M2. It now stops before any test starts, with "Timed out while enabling
+automation mode". The screen is still locked.
+
+## Package runs owed
+
+The full `make test-package` aborts while the screen is locked. A test hangs, the 120 s limit trips, and the process
+exits with signal 6. Four full runs hung in four places: `DebuggerTests` twice, `DirectoryResolverTests`, and
+`ConsoleGateTests`. Partial runs hung in `ExecLayoutTests` and `FileOpenCommandsTests`. Each of those classes passes
+when run alone, and the slice of classes named A to D passes whole. None of the hung tests reaches M2's code. Most
+drive a real web view or a real window.
+
+The cause is not proved. The locked screen is the likely one, since the hangs started with the lock and move between
+window-backed tests. The base commit was not tried, because that needs a second checkout. A passing rerun would prove
+nothing, so none is claimed.
+
+| Milestone | Package run owed | Run in its place |
+| --- | --- | --- |
+| UTERM-029 M2 | full `make test-package` | the 14 classes the change touches, plus the reach check's classes |
 
 ## M1: Go to Slide
 
@@ -141,3 +161,89 @@ those commands.
 `proposals.py freeze` reports hunks in UTERM-003, UTERM-017, and UTERM-042, all with origin `other`. This run did
 not make them, and left them alone. `proposals.py check` reports a Pending override in implemented UTERM-048, also
 not this run's.
+
+## M2: PDF page references
+
+Commit: "Draw a PDF page a slide or a document names".
+
+### What was built
+
+- A slide or a Markdown document shows `![](talk.pdf#page=N)` as that page. A name ending `.pdf` in any letter case
+  counts. With no `page` key the page is 1. The key counts wherever it sits in the fragment.
+- The document helper draws the page with CoreGraphics, under its sandbox. The app never parses the PDF. The app
+  opens the file under the folder grant and hands the helper the descriptor.
+- One helper runs per draw. At most 2 run at once for a pane, across the shown view and its standby view.
+- The app wraps the returned pixels as an uncompressed 32-bit BMP, so it needs no codec. WebKit decodes it.
+- A step, a reload, a new document, a closed pane, and a web content process ending all end running draws. A
+  cancelled draw is never answered, so the slide keeps its image source.
+- The page is drawn again after a resize or a display-scale change, 150 ms after the last event.
+- The internal document wire moves from version 1 to 2, so a stale helper is refused at its hello.
+- Peak memory for one pane is 256 MB at the 16 million pixel cap: 2 raw pages and 2 bitmaps.
+
+### Step time
+
+`make page-draw-cost` measures from `show-markdown` to the image's load, on a 100-page, 58 MiB PDF made at test time.
+The budget, stated first, is 500 ms.
+
+| Page | Time |
+| --- | --- |
+| 1 | 0.305 s |
+| 50 | 0.149 s |
+| 100 | 0.137 s |
+
+No step missed the budget, so no cache proposal was filed. The helper measured is the package build with `-O`, not
+the signed helper in the app bundle.
+
+### Checks
+
+- `make fmt-check`, `make lint`, `make check`: pass.
+- `make test-package-select` over the 14 touched classes: pass, 215 tests, rerun by the coordinator after the fixes.
+- Reach check: a fresh critic named `TextAsideLoadTests`, `SlideImageWindowTests`, and `TextViewerAppletTests` as
+  classes the change reaches beyond those 14. They pass, in a run of 301 tests that also took `LiveReloadTests` and
+  the rest of the text viewer's test target.
+- `make test-helper-sandbox`: pass. The shipped helper draws text in a font the PDF does not embed, and an image.
+  No new entitlement was needed.
+- `make page-draw-cost`: pass.
+- `proposals.py check`: one finding, in UTERM-048, not this run's.
+- Full `make test-package`: owed, above.
+- `PresentationUITests` and `TextViewerUITests`: owed, above. Two new UI tests are written and compile.
+
+### Best guesses
+
+Each is amended into the proposal with a 2026-12-08 Decision Log entry.
+
+- An older viewer shows alt text for a page reference, and the schema stays 0.0. The check said a newer presenter is
+  refused by name. M2 adds no command and no argument, so nothing exists to refuse.
+- A PDF outside the deck's folder shows alt text on the slide path. A document the user opened follows the existing
+  volume rule, so a PDF above its folder shows. Markdown a program sent shows alt text for every PDF.
+- `#zoom=50&page=3` shows page 3.
+- The budget is 500 ms, with this machine as the reference.
+- The redraw after a display change is proved through a script seam.
+
+### Review
+
+The reviewer found no confirmed defect in shipped code. The ADR check found no conflict with ADR-07, ADR-08, ADR-10,
+or ADR-13.
+
+- Fixed: the grant's two live checks had no test that failed without them. Four tests now do, and each was seen to
+  fail with its check removed.
+- Fixed: the reload test cancelled the draws by hand. It now reloads and watches the first helper die.
+- Fixed: the bitmap encode made one extra 64 MB copy, and ran after the draw's turn ended. It now writes once and
+  runs inside the turn, so the cap of 2 bounds it.
+- Fixed: the bitmap's size arithmetic now reports overflow.
+- Fixed: the Decision Log entry lacked its tag, a test line asserted nothing, and the document-path test did not
+  prove which page drew.
+- Traced, no change: a directory or a FIFO named like a PDF is already refused on the document path. A slide
+  rendered first in the standby view is drawn at the pane's size.
+- Dismissed: a draw in flight at Revoke runs to its end and is dropped, and the slide shows alt text. That is the
+  intended end.
+
+### ADR note
+
+ADR-07 lists PDF as an exception that parses in the app. That covers the PDF viewer. Page references now parse in the
+helper, which is stricter. The ADR's wording does not mention this path. No ADR was changed.
+
+### Left to the user
+
+- A real move of the window to a display of another scale.
+- An optional look at a real PDF deck on a projector.

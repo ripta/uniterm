@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import SourceAccess
 
@@ -15,6 +16,26 @@ public struct ImageFolderRead: Sendable {
 /// Reads one image off the main actor. The reader owns every disk check, so the grant holds none.
 public typealias ImageFolderReader = @Sendable (ImageFolderRead) async -> Data?
 
+/// A regular file the grant opened, for a reader that takes a descriptor and not bytes. It owns the
+/// descriptor and closes it with the last reference. The path is not kept.
+public final class GrantedFile: @unchecked Sendable {
+  public let descriptor: Int32
+  public let size: Int
+
+  public init(descriptor: Int32, size: Int) {
+    self.descriptor = descriptor
+    self.size = size
+  }
+
+  deinit {
+    Darwin.close(descriptor)
+  }
+}
+
+/// Opens one file for a reader that takes a descriptor. A file past `limit` bytes, a file that is
+/// not a regular file, and any file outside the grant are nil, with no way to tell them apart.
+public typealias ImageFolderOpener = @Sendable (ImageFolderRead) async -> GrantedFile?
+
 /// The input file's folder a run holds, as the window hands it to dispatch with a command's caller.
 ///
 /// The folder is canonical, and its comparison and protected list are what the run's own approval
@@ -25,17 +46,39 @@ public struct AppletInputFolder: Sendable, Equatable {
   public let protected: ProtectedLocations
 
   let reader: ImageFolderReader
+  let opener: ImageFolderOpener
 
-  /// A reader other than the default is for a caller that wants to see each read, such as a test
-  /// that holds one open. The default walks the disk under `ScopedOpen`.
+  /// A reader or an opener other than the default is for a caller that wants to see each read, such
+  /// as a test that holds one open. The defaults walk the disk under `ScopedOpen`.
   public init(
     folder: String, comparison: PathComparison = .exact, protected: ProtectedLocations = .current,
-    reader: ImageFolderReader? = nil
+    reader: ImageFolderReader? = nil, opener: ImageFolderOpener? = nil
   ) {
     self.folder = folder
     self.comparison = comparison
     self.protected = protected
     self.reader = reader ?? Self.scopedRead
+    self.opener = opener ?? Self.scopedOpen
+  }
+
+  @concurrent
+  private static func scopedOpen(_ request: ImageFolderRead) async -> GrantedFile? {
+    switch ScopedOpen.open(
+      relative: request.relative, name: request.name, underCanonical: request.folder,
+      comparison: request.comparison, protected: request.protected)
+    {
+    case .failure:
+      return nil
+
+    case .success(let opened):
+      guard case .file(let info) = opened.kind, info.size <= request.limit else { return nil }
+
+      let descriptor = opened.takeDescriptor()
+
+      guard descriptor >= 0 else { return nil }
+
+      return GrantedFile(descriptor: descriptor, size: info.size)
+    }
   }
 
   public static func == (lhs: Self, rhs: Self) -> Bool {
@@ -100,6 +143,29 @@ public final class ImageFolderGrant: Equatable {
     guard isLive() else { return nil }
 
     return data
+  }
+
+  /// Opens the file `name` names below the base folder and gives it to `use` while the grant
+  /// stands. Nil covers every failure alike, as `readImage` does, and covers a grant that ended
+  /// before the open or while `use` ran. A result that finished after the grant ended is dropped, so
+  /// a step after Revoke reads and shows nothing.
+  public func withFile<Result: Sendable>(
+    named name: String, limit: Int, _ use: (GrantedFile) async -> Result?
+  ) async -> Result? {
+    guard isLive() else { return nil }
+
+    let file = await input.opener(
+      ImageFolderRead(
+        folder: input.folder, relative: relative, name: name, comparison: input.comparison,
+        protected: input.protected, limit: limit))
+
+    guard let file, isLive() else { return nil }
+
+    let result = await use(file)
+
+    guard isLive() else { return nil }
+
+    return result
   }
 
   nonisolated public static func == (lhs: ImageFolderGrant, rhs: ImageFolderGrant) -> Bool {

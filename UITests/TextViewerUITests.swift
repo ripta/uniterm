@@ -296,6 +296,51 @@ final class TextViewerUITests: UnitermUITestCase {
     }
   }
 
+  /// Catches a Markdown page reference that never reaches the screen. A Markdown file opened by the
+  /// user names page 2 of a PDF beside it, and page 1 is blue while page 2 is red. The pane must
+  /// show red pixels from the second page and none of the first page's blue. Attaches the window as
+  /// `markdown-pdf-page`.
+  func testAMarkdownFileShowsThePDFPageItNames() throws {
+    let folder = try makeFolder()
+    let data = NSMutableData()
+    var box = CGRect(x: 0, y: 0, width: 400, height: 300)
+
+    let consumer = CGDataConsumer(data: data as CFMutableData)!
+    let context = CGContext(consumer: consumer, mediaBox: &box, nil)!
+
+    for color in [
+      CGColor(red: 0, green: 0, blue: 1, alpha: 1), CGColor(red: 1, green: 0, blue: 0, alpha: 1),
+    ] {
+      context.beginPDFPage(nil)
+      context.setFillColor(color)
+      context.fill(box)
+      context.endPDFPage()
+    }
+
+    context.closePDF()
+
+    try (data as Data).write(to: folder.appendingPathComponent("slides.pdf"))
+
+    let file = folder.appendingPathComponent("notes.md")
+
+    try Data("# Page two\n\n![the second page](slides.pdf#page=2)\n".utf8).write(to: file)
+    try plantViewer(path: file.path)
+
+    let app = launchApp()
+    let window = mainWindow(in: app)
+
+    XCTAssertTrue(viewer(in: window).appears(timeout: 20), "no text viewer pane")
+
+    let shown = pollUntil(timeout: 30) {
+      self.share(of: window, matching: self.isRed).pixels > 0.01
+    }
+
+    keepElementScreenshot(window, named: "markdown-pdf-page")
+
+    XCTAssertTrue(shown, "the named page never showed")
+    XCTAssertEqual(share(of: window, matching: isBlue).pixels, 0, accuracy: 0.0005)
+  }
+
   /// Catches a Markdown pane that loses its place over a relaunch. A planted pane restores a long
   /// README at a source line, and the layout a quit saves holds the line and no document text.
   func testARestoredREADMEKeepsItsSourceLineAcrossAQuit() throws {
