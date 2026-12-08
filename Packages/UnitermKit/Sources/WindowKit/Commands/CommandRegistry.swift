@@ -1,3 +1,4 @@
+import AppKit
 import AppletKit
 import PaneModel
 
@@ -37,6 +38,9 @@ public struct AppCommandHooks {
   /// Tells the user something about the app's commands, such as a key an applet could not have.
   public var warn: @MainActor (String) -> Void
 
+  /// Quits the app.
+  public var quitApp: @MainActor () -> Void
+
   public init(
     newWindow: @escaping @MainActor () -> Void = {},
     showSettings: @escaping @MainActor () -> Void = {},
@@ -50,7 +54,8 @@ public struct AppCommandHooks {
     openFile: @escaping @MainActor (RouteAnchor?) -> Void = { _ in },
     openFileWith: @escaping @MainActor (RouteAnchor?) -> Void = { _ in },
     canQuit: @escaping @MainActor () -> Bool = { true },
-    warn: @escaping @MainActor (String) -> Void = { _ in }
+    warn: @escaping @MainActor (String) -> Void = { _ in },
+    quitApp: @escaping @MainActor () -> Void = { NSApp.terminate(nil) }
   ) {
     self.newWindow = newWindow
     self.showSettings = showSettings
@@ -65,6 +70,7 @@ public struct AppCommandHooks {
     self.openFileWith = openFileWith
     self.canQuit = canQuit
     self.warn = warn
+    self.quitApp = quitApp
   }
 }
 
@@ -100,6 +106,26 @@ public final class CommandRegistry {
 
   /// The menu built from this registry, once the app installs it.
   weak var menu: CommandMenu?
+
+  /// Runs an app command in the active window, past the launch gate. The command menu sets it. It
+  /// is read when a held command replays, so the menu and the gate may be set in either order.
+  var appCommandRunner: (@MainActor (CommandID) -> Void)?
+
+  /// Holds app commands until the launch finishes. The registry owns the replay: each held command
+  /// runs through the menu's runner, or with no window when no menu runs commands.
+  public var launchGate: LaunchGate? {
+    didSet {
+      launchGate?.runCommand = { [weak self] id in
+        guard let self else { return }
+
+        if let runner = appCommandRunner {
+          runner(id)
+        } else {
+          runWithoutWindowNow(id)
+        }
+      }
+    }
+  }
 
   /// The drops already announced this session, so a repeat of one is silent.
   private var announced = Set<AnnouncedDrop>()
@@ -270,10 +296,28 @@ public final class CommandRegistry {
     return .ran
   }
 
+  /// Holds an app command for the launch gate, and says whether it did. A held command replays
+  /// when the launch finishes. Pane and window commands are never held, since no window can take
+  /// them during a launch.
+  func holdForLaunch(_ id: CommandID) -> Bool {
+    guard let launchGate, command(id)?.scope == .app else { return false }
+
+    return launchGate.hold(id)
+  }
+
   /// Runs an app command when there is no window to run it in. A command that needs a window or
-  /// a pane does nothing.
+  /// a pane does nothing. A command that arrives before the launch finishes is held, so it has
+  /// not run and this says false.
   @discardableResult
   public func runWithoutWindow(_ id: CommandID) -> Bool {
+    guard !holdForLaunch(id) else { return false }
+
+    return runWithoutWindowNow(id)
+  }
+
+  /// Runs an app command with no window, past the launch gate. The gate's replay comes here.
+  @discardableResult
+  func runWithoutWindowNow(_ id: CommandID) -> Bool {
     guard let command = command(id), command.scope == .app else { return false }
 
     return run(id, in: CommandContext(controller: nil, pane: nil))

@@ -31,6 +31,50 @@ final class BrowserLazyRestoreTests: XCTestCase {
     }
   }
 
+  /// Catches a restore pair that drops the closed tabs, the saved history, or a record's tree. The
+  /// registered step runs off the main thread. The value carries every record's tree for a build
+  /// that adopts them, and the build keeps the closed tab that undo carries.
+  func testTheRegisteredPairKeepsTheClosedTabsAndCarriesEachRecordsTree() async throws {
+    let tabs: [BrowserDescription.Tab] = [
+      .init(url: "https://example.test/a", title: "A"),
+      .init(url: "https://example.test/b", title: "B"),
+    ]
+
+    let closed = BrowserDescription.ClosedTab(
+      stamp: 7, index: 1, title: "Gone", tab: .init(url: "https://example.test/c", title: "C"),
+      interactionState: nil)
+
+    let description = AppletDescription(
+      type: BrowserDescription.typeID, version: BrowserDescription.currentVersion,
+      payload: try JSONValue(encoding: BrowserDescription(tabs: tabs, selected: 1)),
+      undoState: AppletUndoState(BrowserDescription.UndoState(closedTabs: [closed])))
+
+    let value = try await Task.detached { try BrowserRestoreValue(description) }.value
+
+    XCTAssertEqual(value.recordTrees.count, 2)
+    XCTAssertEqual(value.recordTrees[1], try JSONValue(encoding: tabs[1]))
+
+    let restorers = AppletRestorers([
+      BrowserApplet.restoration(dataStore: .nonPersistent(), services: .testing())
+    ])
+
+    let prepared = await Task.detached { restorers.prepare(description) }.value
+
+    MainThreadDecodeProbe.reset()
+
+    let applet = try XCTUnwrap(try prepared.build() as? BrowserApplet)
+    defer { applet.close() }
+
+    XCTAssertEqual(MainThreadDecodeProbe.count, 0, "the build decoded on the main thread")
+
+    let state = try XCTUnwrap(
+      applet.describe().undoState?.value(as: BrowserDescription.UndoState.self))
+
+    XCTAssertEqual(state.closedTabs.map(\.stamp), [7])
+    XCTAssertEqual(applet.tabs.count, 2)
+    XCTAssertEqual(applet.selectedIndex, 1)
+  }
+
   /// Catches a refused stored address that leaves the pane blank and silent. The pane shows an
   /// explanation that names the address. The history gets one warning with no turn on the bar,
   /// since the pane already says it, and the description keeps the address through a save.

@@ -127,3 +127,16 @@ public struct TerminalDescription: Codable, Equatable, Sendable {
     return decoded
   }
 }
+
+/// What a terminal's restore step hands its build: the decoded description and the closed tabs an
+/// undo reopen carries. It holds nothing the build still decodes. The step does no filesystem
+/// check, since the session start owns the directory check.
+public struct TerminalRestoreValue: Sendable {
+  let description: TerminalDescription
+  let closedTabs: [TerminalDescription.ClosedTab]
+
+  public init(_ description: AppletDescription) throws {
+    self.description = try TerminalDescription.decode(description)
+    closedTabs = TerminalDescription.closedTabs(in: description)
+  }
+}

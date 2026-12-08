@@ -16,6 +16,9 @@ enum UnitermMain {
     let application = UnitermApplication.shared
     let delegate = AppDelegate(debugEnvironment: debugEnvironment)
     application.delegate = delegate
+    (application as? UnitermApplication)?.holdsQuit = { [weak delegate] in
+      delegate?.isHoldingQuit == true
+    }
     application.setActivationPolicy(.regular)
     application.run()
   }

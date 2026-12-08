@@ -74,18 +74,20 @@ import Theme
       host?.appletTabsDidChange(self)
     }
 
-    public convenience init(restoring description: AppletDescription) throws {
+    nonisolated static func restoreValue(_ description: AppletDescription) throws -> Int {
       guard description.type == Self.typeID else {
         throw AppletRestoreError.wrongType(expected: Self.typeID, found: description.type)
       }
 
-      var tabs = 1
-
       if case .object(let fields) = description.payload, case .number(let count)? = fields["tabs"] {
-        tabs = Int(count)
+        return Int(count)
       }
 
-      self.init(tabs: tabs)
+      return 1
+    }
+
+    public convenience init(restoring description: AppletDescription) throws {
+      self.init(tabs: try Self.restoreValue(description))
     }
 
     public func start(origin: StartOrigin) {}

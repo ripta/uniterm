@@ -9,6 +9,42 @@ import PaneModel
 /// description that cannot be restored becomes a placeholder pane that keeps the saved bytes.
 public struct RestoredWindow: Sendable {
   let saved: SavedWindow
+
+  /// The applets the launch prepared off the main thread, by pane. A pane with no entry is
+  /// prepared on the main thread when the window builds it.
+  let prepared: [NodeID: PreparedApplet]
+
+  init(saved: SavedWindow, prepared: [NodeID: PreparedApplet] = [:]) {
+    self.saved = saved
+    self.prepared = prepared
+  }
+
+  /// Prepares every pane of a saved window. It runs each type's off-main step, so the launch calls
+  /// it off the main thread. It moves and starts nothing.
+  static func preparing(_ saved: SavedWindow, restorers: AppletRestorers) -> RestoredWindow {
+    var prepared: [NodeID: PreparedApplet] = [:]
+
+    collect(saved.tree, restorers: restorers, into: &prepared)
+
+    return RestoredWindow(saved: saved, prepared: prepared)
+  }
+
+  private static func collect(
+    _ node: SavedNode, restorers: AppletRestorers, into prepared: inout [NodeID: PreparedApplet]
+  ) {
+    switch node {
+    case .pane(let id, let description, _):
+      prepared[id] = restorers.prepare(description)
+
+    case .split(_, _, let children):
+      for child in children {
+        collect(child.node, restorers: restorers, into: &prepared)
+      }
+
+    case .group(_, _, _, _, let inner):
+      collect(inner, restorers: restorers, into: &prepared)
+    }
+  }
 }
 
 /// The panes of a restored window: the tree, one applet per pane, and the focus.
@@ -34,9 +70,9 @@ enum PaneRestoration {
   /// placeholder. Nothing is started.
   ///
   /// The window starts these applets with the restore origin. A pane reopened by undo goes through
-  /// `applet(for:restorer:)` alone and starts with the user origin.
+  /// `applet(for:prepared:restorers:)` alone and starts with the user origin.
   static func restore(
-    _ window: RestoredWindow, restorer: AppletRestorer, metrics: PaneMetrics = .standard
+    _ window: RestoredWindow, restorers: AppletRestorers, metrics: PaneMetrics = .standard
   ) throws -> RestoredPanes {
     var applets: [NodeID: any Applet] = [:]
     var placeholders = 0
@@ -44,7 +80,8 @@ enum PaneRestoration {
     var records: [NodeID: SavedGroupRecord] = [:]
 
     let root = node(
-      from: window.saved.tree, restorer: restorer, applets: &applets, placeholders: &placeholders,
+      from: window.saved.tree, window: window, restorers: restorers, applets: &applets,
+      placeholders: &placeholders,
       intents: &intents, records: &records)
 
     let tree = try PaneTree(
@@ -56,31 +93,29 @@ enum PaneRestoration {
       records: records)
   }
 
-  /// The applet for a description. The launcher lives in WindowKit, and the app's restorer does
-  /// not know its type, so the window restores it first. A description the restorer refuses becomes a placeholder that keeps
-  /// its bytes.
+  /// The applet for a description, from its prepared form when the launch made one. Without one,
+  /// the step runs here first, on the main thread. A description whose step or build throws
+  /// becomes a placeholder that keeps its bytes.
   static func applet(
-    for description: AppletDescription, restorer: AppletRestorer
+    for description: AppletDescription, prepared: PreparedApplet?, restorers: AppletRestorers
   ) -> (applet: any Applet, isPlaceholder: Bool) {
     do {
-      if description.type == LauncherApplet.identifier {
-        return (try LauncherApplet(restoring: description), false)
-      }
-
-      return (try restorer(description), false)
+      return (try (prepared ?? restorers.prepare(description)).build(), false)
     } catch {
       return (PlaceholderApplet(keeping: description, reason: reason(for: error)), true)
     }
   }
 
   private static func node(
-    from saved: SavedNode, restorer: AppletRestorer, applets: inout [NodeID: any Applet],
+    from saved: SavedNode, window: RestoredWindow, restorers: AppletRestorers,
+    applets: inout [NodeID: any Applet],
     placeholders: inout Int, intents: inout [NodeID: SavedPaneControl],
     records: inout [NodeID: SavedGroupRecord]
   ) -> Node {
     switch saved {
     case .pane(let id, let description, let control):
-      let restored = applet(for: description, restorer: restorer)
+      let restored = applet(
+        for: description, prepared: window.prepared[id], restorers: restorers)
       applets[id] = restored.applet
 
       if restored.isPlaceholder {
@@ -95,7 +130,8 @@ enum PaneRestoration {
       let nodes = children.map {
         Child(
           node: node(
-            from: $0.node, restorer: restorer, applets: &applets, placeholders: &placeholders,
+            from: $0.node, window: window, restorers: restorers, applets: &applets,
+            placeholders: &placeholders,
             intents: &intents, records: &records),
           weight: $0.weight)
       }
@@ -105,7 +141,8 @@ enum PaneRestoration {
     // A restored group has no owner. A live connection must be granted it again by the user.
     case .group(let id, let source, let members, let record, let inner):
       let content = node(
-        from: inner, restorer: restorer, applets: &applets, placeholders: &placeholders,
+        from: inner, window: window, restorers: restorers, applets: &applets,
+        placeholders: &placeholders,
         intents: &intents, records: &records)
 
       if let record { records[id] = record }

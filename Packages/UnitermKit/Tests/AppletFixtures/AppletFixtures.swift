@@ -46,6 +46,29 @@ import AppletKit
       }
     }
 
+    /// The restore pair of each fixture, as the debug app registers them. The two fixtures with no
+    /// saved state check the type and build a fresh one.
+    public static var restorations: [AppletRestoration] {
+      [
+        AppletRestoration(
+          typeID: SlidesFixture.typeID, step: { try SlidesFixture.restoreValue($0) },
+          build: { SlidesFixture(restored: $0) }),
+        AppletRestoration(
+          typeID: NotesFixture.typeID, step: { try NotesFixture.restoreValue($0) },
+          build: { NotesFixture(restored: $0) }),
+        AppletRestoration(
+          typeID: ChartFixture.typeID, step: { try ChartFixture.restoreValue($0) },
+          build: { ChartFixture(restored: $0) }),
+        AppletRestoration(
+          typeID: PathsFixture.typeID, step: { _ in () }, build: { _ in PathsFixture() }),
+        AppletRestoration(
+          typeID: PoweredFixture.typeID, step: { _ in () }, build: { _ in PoweredFixture() }),
+        AppletRestoration(
+          typeID: MarkedFixture.typeID, step: { try MarkedFixture.restoreValue($0) },
+          build: { MarkedFixture(tabs: $0) }),
+      ]
+    }
+
     /// Restores a fixture from its description. It throws for a type that is not a fixture.
     @MainActor
     public static func restore(_ description: AppletDescription) throws -> any Applet {

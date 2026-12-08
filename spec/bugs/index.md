@@ -28,11 +28,11 @@
 | [20261122-bounded-status-text-keeps-line-separators](20261122-bounded-status-text-keeps-line-separators.md) | Bounded status text keeps U+2028 and U+2029 line breaks | fixed |
 | [20261122-terminal-directory-check-blocks-main-thread](20261122-terminal-directory-check-blocks-main-thread.md) | An applet's current directory checks the file system on the main thread | fixed |
 | [20261122-layout-save-runs-on-main-thread](20261122-layout-save-runs-on-main-thread.md) | The layout save encodes and writes every tab on the main thread | fixed |
-| [20261122-layout-launch-read-runs-on-main-thread](20261122-layout-launch-read-runs-on-main-thread.md) | The launch reads and decodes the whole layout file on the main thread | proposed |
+| [20261122-layout-launch-read-runs-on-main-thread](20261122-layout-launch-read-runs-on-main-thread.md) | The launch reads and decodes the whole layout file on the main thread | fixed |
 | [20261122-browser-describe-reencodes-tabs-on-main-thread](20261122-browser-describe-reencodes-tabs-on-main-thread.md) | The browser re-encodes every tab record on the main thread at each change | proposed |
 | [20261122-browser-tab-bar-builds-a-view-per-tab-on-main-thread](20261122-browser-tab-bar-builds-a-view-per-tab-on-main-thread.md) | The browser's tab bar builds and updates one view per tab on the main thread | proposed |
 | [20261122-optimized-build-crashes-compiler-in-status-queue](20261122-optimized-build-crashes-compiler-in-status-queue.md) | An optimized build of the package crashes the Swift compiler in StatusKit | fixed |
-| [20261122-undo-reopen-decodes-pane-on-main-thread](20261122-undo-reopen-decodes-pane-on-main-thread.md) | Undo reopen of a closed pane decodes its description on the main thread | proposed |
+| [20261122-undo-reopen-decodes-pane-on-main-thread](20261122-undo-reopen-decodes-pane-on-main-thread.md) | Undo reopen of a closed pane decodes its description on the main thread | fixed |
 | [20261122-save-tabs-defers-reply-after-write](20261122-save-tabs-defers-reply-after-write.md) | UTERM-049's `save-tabs` reply waits for a file write, against ADR-11 | fixed |
 | [20261122-native-controller-refused-after-scriptwire-change](20261122-native-controller-refused-after-scriptwire-change.md) | A native controller is refused at hello after any ScriptWire change | proposed |
 | [20261122-script-open-pane-leaves-first-tab-unowned](20261122-script-open-pane-leaves-first-tab-unowned.md) | A pane a script opens with open-pane leaves its first tab unowned | fixed |
@@ -123,3 +123,6 @@
 | [20261207-interrupted-repl-entries-leave-tasks-behind](20261207-interrupted-repl-entries-leave-tasks-behind.md) | An interrupted REPL entry leaves its fibers in Janet's task table | open |
 | [20261207-ev-wait-in-an-imported-file-returns-at-once](20261207-ev-wait-in-an-imported-file-returns-at-once.md) | An `ev/` wait at the top of a file loaded by Janet's `import` still returns at once | open |
 | [20261207-controller-click-opens-pop-ups-with-no-budget](20261207-controller-click-opens-pop-ups-with-no-budget.md) | A controller's click can open selected pop-up tabs and spend no budget | open, not confirmed |
+| [20261207-palette-ui-test-open-tab-wait-proves-nothing](20261207-palette-ui-test-open-tab-wait-proves-nothing.md) | The palette UI tests' wait for a new tab's prompt may pass on the first tab's prompt | open, not confirmed |
+| [20261207-terminal-restore-reads-scrollback-files-on-main-thread](20261207-terminal-restore-reads-scrollback-files-on-main-thread.md) | A restored terminal reads and deletes its scrollback files on the main thread | open |
+| [20261208-pane-close-starts-a-thread-with-no-cap](20261208-pane-close-starts-a-thread-with-no-cap.md) | Each pane close starts its own thread, with no cap on how many run at once | fixed |

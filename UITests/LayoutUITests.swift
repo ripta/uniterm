@@ -404,6 +404,144 @@ final class LayoutUITests: UnitermUITestCase {
     XCTAssertLessThanOrEqual(window.frame.maxX, right)
   }
 
+  // MARK: A held layout read
+
+  /// The layout of one window with one shell pane.
+  private var oneShellLayout: String {
+    """
+    {"version":1,"windows":[{"frame":{"x":100,"y":100,"width":1000,"height":600},"highWaterMark":1,
+    "focusedPane":1,"tree":{"kind":"pane","id":1,"applet":\(shellDescription)}}]}
+    """
+  }
+
+  /// The file that releases the read. The app's debug hook holds the read until it exists.
+  private var releaseFile: URL { URL(fileURLWithPath: scratch + "-release-read") }
+
+  /// Catches a restored window that gives the keyboard to the pane AppKit picks, not the pane the
+  /// layout saved as focused. A window that opens while the app is already active becomes key as it
+  /// shows. AppKit then hands its responder to the first view that takes one, here the browser's
+  /// address field, and the focus mark followed it.
+  ///
+  /// The held read makes that order certain: the app is frontmost before the read ends, so the
+  /// window opens into an active app. Without the hold, the order is a race the launch usually wins.
+  func testARestoredWindowOpeningIntoAnActiveAppKeepsTheSavedFocus() throws {
+    let browser =
+      #"{"type":"browser","version":1,"payload":{"tabs":[{"url":"about:blank","title":"Notes"}],"selected":0}}"#
+
+    try plantLayout(
+      """
+      {"version":1,"windows":[{"frame":{"x":100,"y":100,"width":1200,"height":700},"highWaterMark":3,
+      "focusedPane":1,"tree":{"kind":"split","id":3,"axis":"row","children":[
+      {"weight":0.5,"node":{"kind":"pane","id":1,"applet":\(shellDescription)}},
+      {"weight":0.5,"node":{"kind":"pane","id":2,"applet":\(browser)}}]}}]}
+      """)
+    addTeardownBlock { [releaseFile] in try? FileManager.default.removeItem(at: releaseFile) }
+
+    let app = launchApp(environment: ["UNITERM_TEST_HOLD_LAYOUT_READ": releaseFile.path])
+
+    XCTAssertEqual(app.windows.count, 0, "a window opened while the read was held")
+    XCTAssertTrue(waitForForeground(app, activating: true), "the app never became frontmost")
+
+    try Data().write(to: releaseFile)
+
+    let window = mainWindow(in: app)
+    let shellPane = window.groups["pane-1"]
+    let browserPane = window.groups["pane-2"]
+
+    XCTAssertTrue(browserPane.appears(timeout: 20), "the restored window has no browser pane")
+    _ = waitForTerminal(in: app)
+
+    XCTAssertEqual(
+      shellPane.value as? String, "focused", "the saved focus did not survive the show")
+    XCTAssertEqual(browserPane.value as? String, "unfocused")
+  }
+
+  /// Catches a launch that freezes the menu bar while the layout reads. The read is held, no window
+  /// exists, and the app menu must still open. Releasing the read then restores the saved window.
+  /// It proves the menu opens, and it cannot prove the menu's commands run, since they wait.
+  func testTheMenuBarRespondsWhileTheLayoutReadIsHeld() throws {
+    try plantLayout(oneShellLayout)
+    addTeardownBlock { [releaseFile] in try? FileManager.default.removeItem(at: releaseFile) }
+
+    let app = launchApp(
+      environment: ["UNITERM_TEST_HOLD_LAYOUT_READ": releaseFile.path])
+
+    XCTAssertEqual(app.windows.count, 0, "a window opened while the read was held")
+
+    app.menuBars.menuBarItems["uniterm"].click()
+
+    XCTAssertTrue(
+      app.menuBars.menuItems["Quit uniterm"].appears(timeout: 15),
+      "the app menu did not open while the read was held")
+
+    app.typeKey(.escape, modifierFlags: [])
+
+    try Data().write(to: releaseFile)
+    _ = waitForTerminal(in: app)
+  }
+
+  /// The file the app writes when its hold has answered the nth quit.
+  private func quitSignal(_ number: Int) -> String { releaseFile.path + ".quit-\(number)" }
+
+  /// Sends Cmd-Q while the read is held and waits for the app to say it took the quit. It then sends
+  /// `repeats` more Cmd-Q, releases the read, and expects the process to exit with `layout.json`
+  /// holding the same bytes.
+  private func quitDuringTheHeldRead(repeats: Int) throws {
+    try plantLayout(oneShellLayout)
+    addTeardownBlock { [releaseFile] in
+      try? FileManager.default.removeItem(at: releaseFile)
+
+      for number in 1...2 {
+        try? FileManager.default.removeItem(atPath: releaseFile.path + ".quit-\(number)")
+      }
+    }
+
+    let file = layoutDirectory.appendingPathComponent("layout.json")
+    let original = try Data(contentsOf: file)
+
+    let app = launchApp(environment: ["UNITERM_TEST_HOLD_LAYOUT_READ": releaseFile.path])
+
+    app.typeKey("q", modifierFlags: .command)
+
+    XCTAssertTrue(
+      pollUntil(timeout: 20) { FileManager.default.fileExists(atPath: quitSignal(1)) },
+      "the app never took the quit during the held read")
+
+    for _ in 0..<repeats {
+      app.typeKey("q", modifierFlags: .command)
+    }
+
+    XCTAssertNotEqual(app.state, .notRunning, "the app quit before the read ended")
+
+    try Data().write(to: releaseFile)
+
+    XCTAssertTrue(app.wait(for: .notRunning, timeout: 30), "the quit did not end the process")
+    XCTAssertEqual(try Data(contentsOf: file), original)
+
+    let names = try FileManager.default.contentsOfDirectory(atPath: layoutDirectory.path)
+    XCTAssertFalse(names.contains("launch.marker"), "the quit left a launch marker")
+    XCTAssertFalse(names.contains { $0.hasPrefix("layout.aside-") })
+  }
+
+  /// Catches a quit during the read that waits forever, saves over the file, or leaves a marker.
+  /// The app signals when it took the quit, and only then is the read released. The launch cannot
+  /// finish normally first, so the process must exit with the file untouched.
+  func testAQuitDuringTheHeldReadExitsAndLeavesTheLayoutFileUnchanged() throws {
+    try quitDuringTheHeldRead(repeats: 0)
+  }
+
+  /// Catches a repeated Cmd-Q that ends the process while the read is held. Without the guard in
+  /// `UnitermApplication.terminate(_:)`, the second Cmd-Q exited the app at once, with no
+  /// call to `applicationShouldTerminate` and no launch end. A second key follows the one the app
+  /// took. The app must still run until the read is released. It must then exit with `layout.json`
+  /// unchanged, no file moved aside, and no launch marker, which is the count before the launch.
+  /// The test waits for nothing after the second key, since the assertion that the app still runs
+  /// holds whether the key was dropped before or after the check. It cannot say which route the
+  /// key took. The package test on `requestQuit` owns the contract of the second request.
+  func testARepeatedQuitKeyDuringTheHeldReadStillEndsInTheFirstQuit() throws {
+    try quitDuringTheHeldRead(repeats: 1)
+  }
+
   // MARK: Helpers
 
   private func paneGroups(in window: XCUIElement) -> XCUIElementQuery {

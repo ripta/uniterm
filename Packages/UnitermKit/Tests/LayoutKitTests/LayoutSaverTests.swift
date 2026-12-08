@@ -269,6 +269,46 @@ final class LayoutSaverTests: XCTestCase {
     XCTAssertTrue(log.waitForWrite(timeout: 10), "no write happened")
     XCTAssertEqual(log.onMainThread, [false])
   }
+
+  /// Catches a before-save job that runs on the main thread, after the write queued behind it, or
+  /// that the quit's wait skips. The job runs first, off the main thread, and `waitForWrites` does
+  /// not return until it ends. It cannot show that no other queue is involved.
+  func testAJobRunsOffTheMainThreadAheadOfALaterWriteAndTheWaitCoversIt() {
+    let scheduler = ManualScheduler()
+    let order = TitleLog()
+    let threads = WriteLog()
+
+    let saver = LayoutSaver(
+      debounce: 1, scheduler: scheduler.schedule,
+      snapshot: { SavedLayout(windows: []) },
+      write: { _ in order.record(2) },
+      onFailure: { _ in })
+    saver.enable()
+
+    saver.runBeforeSaves {
+      threads.record(onMainThread: Thread.isMainThread)
+      order.record(1)
+    }
+
+    saver.layoutDidChange()
+    scheduler.fire()
+    saver.waitForWrites()
+
+    XCTAssertEqual(order.values, [1, 2])
+    XCTAssertEqual(threads.onMainThread, [false])
+  }
+
+  /// Catches a wait that returns while only a job is queued.
+  func testWaitForWritesWaitsForAJobWithNoWrite() {
+    let log = TitleLog()
+    let saver = LayoutSaver(
+      snapshot: { SavedLayout(windows: []) }, write: { _ in }, onFailure: { _ in })
+
+    saver.runBeforeSaves { log.record(1) }
+    saver.waitForWrites()
+
+    XCTAssertEqual(log.values, [1])
+  }
 }
 
 final class TitleLog: @unchecked Sendable {

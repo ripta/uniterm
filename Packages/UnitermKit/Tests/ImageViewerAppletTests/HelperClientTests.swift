@@ -602,17 +602,23 @@ final class HelperClientTests: XCTestCase {
     let image = ImageFixtures.png(width: 3000, height: 2000)
 
     client.open(try openedFile(image, named: "large.png", in: folder))
-    await expectEventually { log.opened != nil }
+    await expectEventually("the open, with events \(log.events), running \(client.isRunning)") {
+      log.opened != nil
+    }
 
     client.decode(maxPixel: 0, frame: 0, kind: .still)
-    await expectEventually { !log.images.isEmpty }
+    await expectEventually("the decode, with events \(log.events), running \(client.isRunning)") {
+      !log.images.isEmpty
+    }
 
     let pixels = 3000 * 2000 * 4
     let peak = client.peakFootprint ?? 0
 
     print("large decode: image \(pixels >> 20) MiB, helper peak \(peak >> 20) MiB")
 
-    XCTAssertLessThan(peak, pixels * 4)
+    XCTAssertLessThan(
+      peak, pixels * 4,
+      "helper peak \(peak) bytes against an image of \(pixels) bytes, bound \(pixels * 4)")
   }
 
   /// Records the helper's spawn time and resting footprint for the milestone's notes. The numbers

@@ -1,6 +1,7 @@
 # Undo reopen of a closed pane decodes its description on the main thread
 
-**Status:** proposed, UTERM-051 M3
+**Status:** fixed 2026-12-07, by [UTERM-051](../proposals/UTERM-051-launch-reads-the-layout-off-the-main-thread.md) M3
+**Fixed:** 2026-12-07
 **Triaged:** 2026-11-22 (still reproduces by trace; design question opened in UTERM-051)
 **Estimate:** large; one non-trivial design decision. Reopen becomes asynchronous, so the window must say what it shows and accepts while the reopen is pending.
 **Found:** 2026-11-22, during the UTERM-051 review
@@ -43,3 +44,13 @@ restoring init got a description whose undo part held 10,000 tabs' history. It t
 1.59 s with 20 pages of history per tab. That fix stops converting the browser's undo part, so the init no longer
 decodes the history. The same init now takes 1.32 s and 1.22 s. The undo-part decode was never the main cost.
 Building the tabs is.
+
+## Fixed 2026-12-07
+
+UTERM-051 M3 starts each applet type's off-main step when a pane closes. A reopen builds from the prepared value. A
+reopen typed before the step ends waits for it on the main thread, as the user accepted. Package tests in
+`ClosePreparationTests` prove that a close and a finished reopen decode nothing on the main thread, at 5,000 and 50,000
+tabs.
+
+The build still makes the tab objects, the adopted records, and the views on the main thread. Bug
+`20261122-browser-tab-bar-builds-a-view-per-tab-on-main-thread` and UTERM-053 own that.

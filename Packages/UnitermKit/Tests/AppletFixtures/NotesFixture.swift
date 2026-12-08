@@ -56,12 +56,22 @@ import AppletKit
       configure()
     }
 
-    public init(restoring description: AppletDescription) throws {
+    nonisolated static func restoreValue(_ description: AppletDescription) throws -> String? {
       let fields = try Self.object(of: description, type: Self.typeID)
 
+      if case .string(let saved)? = fields["text"] { return saved }
+
+      return nil
+    }
+
+    public convenience init(restoring description: AppletDescription) throws {
+      self.init(restored: try Self.restoreValue(description))
+    }
+
+    public init(restored saved: String?) {
       super.init(typeID: Self.typeID, title: "Notes fixture", buttonTitle: "Done")
 
-      if case .string(let saved)? = fields["text"] { text = saved }
+      if let saved { text = saved }
 
       configure()
     }

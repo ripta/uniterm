@@ -73,7 +73,7 @@ final class RestoreNoticeTests: XCTestCase {
     return try MainWindowController(
       appearance: AppearanceController(store: store), settings: store, statusCenter: center,
       restoring: RestoredWindow(saved: saved),
-      restoreApplet: { description in
+      restorers: .testing { description in
         let applet = LoadingApplet()
 
         if case .string(let name) = description.payload { applet.title = name }

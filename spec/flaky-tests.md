@@ -79,6 +79,66 @@ fixed ones.
   artifact. At the next sighting, the report names the crashed process, its version, and the faulting stack.
 - Status: unresolved.
 
+### `ControllerTrustTests.FilePolicyTests.testReadingAStoreNearTheBoundIsFast`, a wall-clock bound under load
+
+- Seen: 2026-12-08, once, in a full local `make test-package` run under `caffeinate`, while another session ran
+  `make ci` on the machine. The run had 5,995 tests and 2 failures. `FilePolicyTests.swift:308` read "5.0865 seconds
+  is not less than 3.0 seconds - read 8500 approvals in 5.0865 seconds". It did not run in CI, so it adds nothing to N.
+- Evidence: the class passed alone right after, in 43 tests with the other failing class. On an idle machine the read
+  takes 1.11 s of CPU time and 1.11 s of wall time. The read waits on nothing, so the 5.09 s was the same work
+  stretched by a busy machine.
+- Cause: the test bounded wall time. A wall bound fails under load by construction.
+- Changed: the bound is the same 3 s, now on the calling thread's CPU time. A busy machine does not stretch CPU time
+  the way it stretches wall time. The failure message prints the CPU time, the wall time, and the load averages. A
+  work counter in the reader, such as bytes scanned per entry, would pin linearity exactly. It needs a seam in the
+  product, which is a design call, so none was added. The date parser test already pins per-entry setup.
+- Tracing: at the next sighting, CPU time near 1 s with a long wall time and high load averages means the change did
+  not apply to that failure's cause. A CPU time over 3 s means the reader itself slowed down.
+- Status: fixed locally, awaiting a clean full run and clean CI runs.
+
+### `ImageViewerAppletTests.HelperClientTests.testThePeakFootprintOfALargeDecodeStaysNearTheImage`, a wait that ran out
+
+- Seen: 2026-12-08, once, in the same full local run as the entry above. `HelperClientTests.swift:608` failed with a
+  bare `XCTAssertTrue failed` after 26.8 s. Line 608 is the wait for the decoded image, not the footprint bound. The
+  20 s wait ran out. It did not run in CI, so it adds nothing to N.
+- Evidence: the class passed alone right after. The assertion printed nothing, so the helper's state at the time is
+  unknown.
+- Suspected cause, not confirmed: the same as `HelperClientTests.testAClientOpensAndDecodesThroughARealHelper`. A
+  loaded machine can leave the helper's pong late. The harness then ends the helper as unresponsive, and the decode
+  never answers. A 3000 by 2000 decode under a concurrent `make ci` may also run past 20 s. Neither is checked.
+- Changed: both waits in the test print the helper's events and whether it still runs, as the open test's waits do.
+  The footprint assertion prints the peak, the image size, and the bound.
+- Tracing: at the next sighting, an unresponsive end among the events confirms the pong lead. A running helper with no
+  `.image` event means the decode was slow. A refusal or other end names its own cause.
+- Status: unresolved.
+
+### `ImageZoomTests`, a wait for sharp zoomed frames that never held
+
+- Seen: 2026-12-07, twice, both in full local `make test-package` runs under `caffeinate`, while other sessions ran
+  UI tests and builds on the machine. At 23:16, `testAZoomedFrameInAnHDRSpaceIsChargedAtHalfFloatSize` failed at
+  `ImageZoomTests.swift:614`, the `framesAreSharp` wait, and again at line 628 with a held size of 1,440,128 where
+  7,200,128 was expected. At 23:33, `testAFrameForAnOldLevelArrivingLateIsNeitherShownNorKept` failed at line 587, the
+  same wait, then at line 589 with an `XCTUnwrap` of a nil `zoomLevel`. Both ran about 21 to 24 s, so the 20 s wait
+  ran out. Neither ran in CI, so neither adds to N.
+- Evidence: the next full run passed, and `ImageZoomTests` alone passes. The changes in the tree touched no image
+  viewer code.
+- Suspected cause, not confirmed: `framesAreSharp` asks for a window of three zoomed frames held at once while the
+  animation plays. A playing animation drops each frame it leaves. When a 1200 pixel decode takes longer than the
+  60 ms frame delay, each frame is shown as it arrives and the window never fills. This fits the first sighting.
+  It does not explain the second, where `zoomLevel` was nil. A nil level means the zoom was refused or reverted to
+  fit, which needs a warning, a failed frame, or a helper end that the failure did not print.
+- Changed: the two tests stop the animation before they zoom, and wait for the window at the zoom's level through
+  `zoomedWindowIsHeld`. Neither test is about playback, and a stopped animation holds the window it fills. Every wait
+  for sharp frames in the file now prints `zoomTrace` on failure. It shows the zoom level, the phase, whether the
+  animation plays, the current frame, the frames held with their levels, the requests out, the fit state, and the
+  warnings the pane posted.
+- Tracing: read the `zoomTrace` text in the failing assertion. A nil `zoomLevel` with a "zoom limit was reached"
+  warning means a zoom was refused, and the warning's wording names the limit. A nil `zoomLevel` with no warning means
+  something else reverted it. A non-nil level with `animating=true` and fewer than three frames at that level in
+  `frames` means a slow decode starved the window. That would also mean the two changed tests are not the only ones
+  exposed, since the other waits still poll a playing animation.
+- Status: unresolved. The first mode has a suspected cause and a change. The second mode has neither.
+
 ### `ScriptReplTests.testEndingAReplHelperSignalsItByItsToken`, exit 74 after a signal that succeeded
 
 - Seen: 2026-12-07, once, in CI `package` attempt 1 of #212, run 47779690985. It was the one failure among 5,709
@@ -1055,6 +1115,14 @@ Fixed by: "Wait for the form's focus before typing its answers" and "Give the Qu
 - Seen again: 2026-11-22, in a local `make test-app-select UI_TESTS=CommandPaletteUITests` run while landing the
   palette's Control-K and Control-A keys. It was the class's first test. It failed at `CommandPaletteUITests.swift:353`
   with "the title was not neutralized", after 10 s of row checks. It passed 3 of 3 alone on the same tree.
+- Seen again: 2026-12-07, once in a full local `make test-app` run of 412 tests. It failed at
+  `CommandPaletteUITests.swift:382` with "the title was not neutralized". No key stalled, and every synthesized key
+  has a record. The kept log shows two `keyDown` records with `source_pid=0` in the terminal, 120 ms apart, just
+  before the test typed its `printf`. Those are hardware keys, not the test's. A hardware Command press followed, and
+  WezTerm took the front 2.2 s later, while the test polled for the row. The keys most likely mangled the `printf`
+  line, so the title was never set. That is not proven: the recorder keeps no key code for a hardware key, and nothing
+  logs the terminal's contents or the palette's rows. The class passed 22 of 22 alone right after. This sighting is
+  outside input during a local run, not the stall the earlier sightings guessed at.
 - Status: unresolved. A single keystroke that takes about 20 s also shows in the `ControllerRunUITests` and
   `ExecPaneUITests` entries above. The app may stall now and then in a long run. That is not confirmed.
 - Next sighting: when a key stalls, as Cmd-K did, the kept log shows which of its four numbered events timed out. The

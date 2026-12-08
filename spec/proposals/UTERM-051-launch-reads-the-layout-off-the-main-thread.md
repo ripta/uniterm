@@ -1,8 +1,8 @@
 # UTERM-051: The Launch Reads the Layout Off the Main Thread
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-22
-**Updated:** 2026-11-22
+**Updated:** 2026-12-08
 
 ## Dependencies
 
@@ -143,11 +143,12 @@ the synchronous launch runs it today.
 
 Decision: every command and entry point except Quit waits for the launch. That covers Cmd-N, a Dock click, File >
 Open, Open With, Hide, Settings, Install Command Line Tool, Pending Requests, and Controllers & Permissions. They replay
-in arrival order after the launch has made its own window decision and activated the app. Nothing about them counts as
+in arrival order after the launch has made its own window decision and activated the app. Hide is the one exception.
+It applies once after the other held commands have replayed. Nothing about them counts as
 pending, so the default window decision is today's. Each replay reads the active controller and anchor when it runs,
 not when it arrived. A queued Dock click tells AppKit it was handled. The deferral sits where the commands are
 registered, so a menu click and a key equivalent wait alike. Quit runs at once; see Risks. Pane-scope and window-scope
-commands and the command palette need a key window, so none of them can run during the read. Amended 2026-11-22; see
+commands and the command palette need a key window, so none of them can run during the read. Amended 2026-12-07; see
 Decision Log.
 
 Rationale: today's synchronous launch holds every input in the event queue until the restore ends. Replaying after the
@@ -232,9 +233,9 @@ None.
   A release build of the package crashed the compiler during the review, so the review's numbers are from a debug
   build. Bug `20261122-optimized-build-crashes-compiler-in-status-queue` tracks the crash.
 - **Quitting during the read** — likelihood: low, impact: medium.
-  `beginLaunch` writes the launch marker after the file decode. A quit that ends the process between that write and the
+  `readForLaunch` writes the launch marker after the file decode. A quit that ends the process between that write and the
   completion counts as a launch that never finished. `applicationWillTerminate` would also release the store on the main
-  thread while `beginLaunch` may still run off it, and the store allows only `save` across threads.
+  thread while `readForLaunch` may still run off it, and the store allows only `save` across threads.
   Mitigation: a quit that arrives during the read answers `terminateLater`. The completion sees the quit. It opens no
   window, moves nothing aside, replays no held command, and skips `launchFinished`, the activate, and the post-launch
   hooks. It puts the marker back to its count before this launch, releases the store, and lets the quit go on. A quit
@@ -272,14 +273,15 @@ None.
 
 ### M1: User commands wait for the launch
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 The deferral lands first, so the async read never ships without it. While the launch is synchronous, nothing arrives
 early, and the deferral is inert in the app.
 
-- Every command and entry point but Quit that arrives before the launch finishes replays after it, in arrival order. The
-  deferral lives in WindowKit, and a package test drives each entry point through it before `launchFinished`. The app
-  delegate only forwards
+- Every command and entry point but Quit that arrives before the launch finishes replays after it, in arrival order,
+  except Hide, which applies once after the others replay. The deferral lives in WindowKit, and a package test drives
+  each entry point through it before `launchFinished`. The app delegate only forwards. Amended 2026-12-07; see Decision
+  Log.
 - Held commands replay after the launch activates the app. A held Hide leaves the app hidden once the windows are up.
   So does a Hide from outside the app during the read, such as the Dock menu's
 - A replay reads the active controller and anchor when it runs. A File > Open replayed after a restore shows its panel
@@ -293,9 +295,35 @@ early, and the deferral is inert in the app.
   instance, each replay held commands and routed opens
 - Quit runs at once before the launch finishes
 
+**As built:**
+
+- The deferral is `LaunchGate` in WindowKit. The registry holds an app-scope command's ID where menu clicks and key
+  equivalents meet it, and the replay runs it through the active window. Pane and window commands are not held, since
+  no window is key during a launch.
+- The gate owns the order of the finish. `finish` activates the app, then replays the held items in arrival order. The
+  delegate only calls it, where it activated before. The registry owns the replay closure and reads the menu's runner
+  when a command replays, so the gate and the menu can be wired in either order.
+- A held Hide, and a Hide from outside the app seen through `NSApplication.didHideNotification`, apply once after the
+  whole replay. Settings, Controllers & Permissions, and the open coordinator's `bringForward` each call
+  `NSApp.activate()`, which unhides a hidden app. A Hide replayed at its arrival position would be undone by a later
+  command.
+- The delegate's early-open array moved into the gate, which hands those opens to the coordinator when it connects.
+- The Quit command gained a hook in the app command hooks, so a package test never terminates the test runner. The
+  default is the same call as before.
+- A command that arrives during the replay goes to the end of the line.
+- The placement check compares one launch run twice: Cmd-N pressed just after the launch, and Cmd-N held. The first run
+  is a model of today's order. In the real app a Finder open's drain starts as a task when the launch finishes, and
+  whether it runs before or after the next event is not settled by package tests.
+- The lock that cannot be taken and the second instance run the real layout object. The missing folder is the
+  delegate's own branch, so its test models that branch with the same calls and cannot prove the delegate takes it.
+- The status bar's `onCommand`, `onActivate`, and `onDismiss`, and the palette's `attempt`, reach app-scope commands
+  without the gate. Each needs a live window, which cannot take events before `finish` while the launch is
+  synchronous. The async launch must open its windows and finish the gate in one main-actor turn, or gate those paths.
+- No bugs found.
+
 ### M2: The launch reads and decodes off the main thread
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - `beginLaunch`'s read and file decode, and each applet's typed decode, run off the main thread. No `LayoutCodec.decode`
   or `decoded(as:)` runs on the main thread at launch. No successfully prepared restore value holds a `JSONValue` that
@@ -330,9 +358,72 @@ early, and the deferral is inert in the app.
   debug hook and opens the app menu. A second run quits during the held read: the process exits, and `layout.json` is
   byte for byte unchanged
 
+**As built:**
+
+- The pair is `AppletRestoration` in AppletKit. Its init takes a `@Sendable` synchronous step to a `Sendable` value and
+  a `@MainActor` build from that value, so a type cannot register half of it and an `async` step does not compile.
+  `AppletRestorers` holds the pairs by type ID. `prepare` never throws. A step that throws, and a type with no pair,
+  give a `PreparedApplet` whose build throws that error, and the host keeps the description's bytes in a placeholder.
+  The build closure is main-actor isolated, so the compiler treats it as `Sendable` and lets only the main actor call
+  it. It may capture main-actor services that are not `Sendable`. No `@unchecked` wrapper is needed.
+- Every applet type registers a pair with a static `restoration` factory. The terminal's value is the decoded
+  description and the closed tabs, with no filesystem check. The browser's value carries each record's `JSONValue`
+  tree in `recordTrees`, and nothing adopts the trees yet, since UTERM-052 M2 has not landed. The map viewer's step
+  decodes the unsaved pins' base64 document. The text viewer's step decodes the inline undo part. The launcher
+  registers from WindowKit, which adds it to the app's restorers. The debug fixtures register through
+  `AppletFixtures.restorations`. Each applet's `init(restoring:)` stays as the step followed by the build, so the
+  applet tests that call it are unchanged. A review of every step found no `DispatchQueue.main.sync` or other
+  synchronous main-thread hop.
+- `LayoutStore.beginLaunch` is gone. `readForLaunch` runs off the main thread in this order: read the marker, read the
+  file, decode it, write the marker, call a hook, then prepare every pane. It moves nothing. The main thread's
+  `commitMoveAside` moves an unusable file or a file at the crash bound and returns the notice. `abandonLaunch` puts the
+  marker back to its earlier count. A failed move for an unusable file does the same. At the crash bound a failed move
+  leaves the marker as it was, so the next launch reaches the bound again, and a move that works writes 1.
+- `LayoutPersistence.launch(hasPendingOpen:completion:)` takes the lock on the main thread. The read runs on a `Thread`
+  whose stack is the larger of the main thread's and 8 MiB, at user-initiated priority. The commit runs back on the
+  main thread. It opens the restored windows and calls the completion in one main-actor turn, with no suspension
+  between, so the status bar's and the palette's paths into app commands cannot reach a window before the gate
+  finishes. A test queues a block while the first restored window builds and sees it run after the completion. The
+  completion runs at once on the paths that never read. The marker clears in a main-queue hop after the completion.
+- The app delegate's completion runs `launchFinished`, the palette sync, the gate's finish, which activates and
+  replays, the debug error post, and the questions and browser hooks. The no-layout-folder branch runs them directly.
+  `applicationShouldTerminate` asks `requestQuit` first and answers `terminateLater` for the first quit during the
+  read. A second request through `requestQuit` answers
+  `terminateLater` too and stores no second reply. A package test owns that contract.
+  At the AppKit level, two UI runs showed more. A second Cmd-Q while the first `terminateLater` was pending reached
+  the app, which dequeued it, and then ended the process at once. The delegate was not called again, the launch did not
+  end, and no crash report was written. So the delegate's repeat branch is not what a repeat key reaches. Cmd-Q goes
+  through the Quit menu item to `NSApp.terminate`, and the launch gate does not hold it. `UnitermApplication` now
+  overrides `terminate(_:)` and drops a call while `LayoutPersistence.isHoldingQuit` is true, so no route to
+  `terminate(_:)` can end the process while the read runs. The first quit still goes through
+  `applicationShouldTerminate`. The reply clears the hold before it runs, so a terminate that the reply starts is not
+  dropped. Whether every quit Apple event, such as a logout's, passes through `terminate(_:)` rests on AppKit's
+  routing, which is not documented here. In the debug hold hook, the first quit the hold answers writes
+  `<release file>.quit-1`, so a UI test waits for the app to take it before it sends the repeat key.
+- The kept-aside copy goes on the saver's write queue before saving turns on, so it finishes before any save and before
+  `saveForQuit` releases the store. Its notice names the copy, so it posts once the copy is made.
+- `UNITERM_TEST_HOLD_LAYOUT_READ` is a debug hook that holds the read, after the marker write and before the steps,
+  until the file it names exists. A dispatch source on the file's folder wakes the wait.
+- Timings, from a debug build over a browser pane with a stub build, so view building is not counted. At 5,000 tabs the
+  off-main read, decode, and step took 114 ms, and the main thread's commit took 47 ms. At 50,000 tabs they took 1,030
+  ms and 35 ms. The main thread's typed decodes were 0 at both sizes. The decode probe counts `decoded(as:)`, each
+  step, and the layout decode on the main thread, in debug builds only.
+- Undo reopen ran the step and the build back to back on the main thread until M3 moved the step.
+- The package tests are `LaunchReadTests`, `AppletRestorationTests`, the new cases in `LayoutStoreTests`,
+  `LayoutSaverTests`, `LaunchGateTests`, `TerminalReopenTests`, and `BrowserLazyRestoreTests`. The three UI tests are in
+  `LayoutUITests`. They cover the menu bar while the read is held, a quit during it, and a repeated Cmd-Q after it that
+  must not end the process before the release. All three ran and pass. The menu bar responds during a held read. A quit
+  during the held read exits with `layout.json` unchanged. A repeated Cmd-Q still ends in the first quit. The repeated
+  Cmd-Q test found that a second terminate ended the process at once, which the `terminate(_:)` guard fixes. A probe
+  assertion of zero main-thread decodes across the real build of the browser, terminal, and
+  text viewer pairs sits in their own test targets. The probe counts only its three entry points, so a build that made
+  its own decoder on the main thread would not show.
+- Bug found: a restored terminal's build still reads and deletes its scrollback files on the main thread. It is filed
+  as `20261207-terminal-restore-reads-scrollback-files-on-main-thread`.
+
 ### M3: Undo reopen prepares its restore value when the pane closes
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 It builds on M2's off-main step and main-thread build pair.
 
@@ -360,10 +451,52 @@ It builds on M2's off-main step and main-thread build pair.
 - A step or build that throws during an undo reopen gives a placeholder that keeps the description's exact bytes, and
   posts the restore warning
 - An entry evicted past the ledger's depth, and the entries of a closed window, drop their prepared values. A test
-  holding a weak reference to the entry's result box sees it freed once its step ends
+  holding a weak reference to the entry's result box sees it freed, both while its step is still held and after its
+  step has ended. Amended 2026-12-07; see Decision Log
 - The main thread's decode time for an undo reopen whose step has finished does not grow between a 5,000-tab and a
   50,000-tab browser pane with history. The timings, the step's off-main time per close, and the undo state's decode
   time are recorded in the As built block
+
+**As built:**
+
+- Each closed pane's ledger entry holds a box for its prepared applet. Every copy of the entry reads the same box, and
+  entries compare equal only when they share it. A pane closed because its applet ended starts its step too. A
+  launcher's pane has no entry and starts nothing.
+- The step runs on a thread of its own for each close, with the launch read's stack size and user-initiated priority. It
+  captures the description, the restorers, and the box weakly, never a controller. A box the ledger dropped is freed at
+  once, and a step that has not begun is skipped. The thread is made with `pthread_create`, whose result is checked. A
+  thread that cannot be made leaves the step to the first reopen, which runs it on the main thread. `Thread.start`
+  reports no failure, so a waiter could otherwise block for good. See the Decision Log entry on the thread per close.
+- The thread count is not bounded. A window that closes many panes at once starts that many threads, each with an 8 MiB
+  stack reserved. The user has not been asked about a cap or a pool, so none exists. That is a design call left open.
+- A reopen keeps its order: the fit check, then the wait, then the build. The wait blocks on a condition and is not a
+  run loop. An entry that does not fit keeps its box. So does an entry whose insert fails. A test makes the insert fail
+  by shrinking the window inside the build, which is how a layout change between the check and the insert looks.
+- The four applet steps already read their undo state, so none needed new code. The terminal and the browser take theirs
+  by a typed cast. The text viewer decodes its inline undo, and the map viewer decodes its base64 document. Both are in
+  the step, and both are forgiven when they fail.
+- The map viewer's build does not parse the unsaved document on the main thread. It stores the bytes and schedules a
+  read that runs off the main thread. The lookahead's concern is refuted, and no bug is filed.
+- Bug `20261122-undo-reopen-decodes-pane-on-main-thread` is fixed. The tab objects, adopted records, and views still
+  build on the main thread. UTERM-053 and bug `20261122-browser-tab-bar-builds-a-view-per-tab-on-main-thread` own that.
+- Retention: each ledger entry now holds the typed value beside the description. For the browser, the value shares the
+  payload's record trees and the history blobs with the description, and holds only the decoded tab list of its own. A
+  malloc measurement at 50,000 tabs put that at about 7 MB, under 1% of the description's tree. The measurement's absolute
+  size for the tree looks inflated by encoder garbage, so only the ratio is claimed. No bug is filed for it.
+- Timings, from a debug build over a browser pane with 512 bytes of history per tab and a stub build. At 5,000 tabs the
+  close took 2 ms on the main thread, the step 15 ms off it, and a reopen after the step 11 ms on the main thread. At
+  50,000 tabs they took 2 ms, 136 ms, and 10 ms. The same step with no history took 20 ms and 168 ms, so the history
+  costs nothing the timing can see. The browser's undo part is a typed cast, so its decode time is zero. The main thread's
+  typed decodes were 0 at both sizes. The 10 ms reopen is the stub build and the pane insert.
+- The held-step test queues a second Reopen Closed, a close, and a main-actor task while the main thread waits. Each ran
+  after the build. The task stands in for a script message, and no message goes through the script host.
+- The closed-tab history of the real terminal and browser pairs is checked through the prepared path by those applets'
+  own tests. The window-level tests use a fake applet for the same history. No test sends the real applets through the
+  window's ledger.
+- The regression tests were run with the reopen passing no prepared value, as the code did before M3. Three failed for
+  the reasons they name: the reopen decoded on the main thread, the step ran on it, and the main thread never waited.
+- Divergence: the release check now covers a held step and an ended one. See the Decision Log entry on the check.
+- No UI test changed.
 
 ## Decision Log
 
@@ -498,6 +631,45 @@ It builds on M2's off-main step and main-thread build pair.
   value's rule to keep UTERM-052 M2's tree reuse, kept the early wait after the corrected numbers, and accepted the
   terminal's deviation. Status stays accepted.
 - 2026-11-22: Scheduled as UTERM-051 M1-M3 in queue.md.
+- 2026-12-07 (autonomous, work-queue best guess): Best guesses made while building M2, with no question asked. The read holds after the marker write and
+  before the steps, so a quit test exercises the marker restore. A launch that finds an unusable file and fails to move
+  it puts the marker back to its earlier count. The release file is watched with a dispatch source. A second quit
+  request during the read answers `terminateLater` and stores no second reply. An earlier choice, `terminateCancel`,
+  could have cancelled the pending first quit. Two UI runs later showed a second Cmd-Q ended the process
+  without reaching the delegate. `UnitermApplication.terminate(_:)` now drops a terminate while a quit is held. None of them changes a settled decision.
+- 2026-12-07 (autonomous, work-queue best guess): Hide is the one held command that does not replay in arrival order. It applies once after the other held
+  commands replay. The settled decision "User commands during the read replay as today's launch runs them" said before:
+  "They replay in arrival order after the launch has made its own window decision and activated the app." M1's first
+  check said before: "Every command and entry point but Quit that arrives before the launch finishes replays after it,
+  in arrival order." The review traced why a Hide in its arrival position fails: Settings, Controllers & Permissions,
+  and the open coordinator's routed opens each call `NSApp.activate()`, and activating a hidden app unhides it. A later
+  held command would undo the Hide, and M1's check "A held Hide leaves the app hidden once the windows are up" would
+  fail. A Hide from outside the app already applied once at the end, so both now behave alike. This is a best guess
+  made in the run, with no question asked. The decision carries no `**Decided by:**` line, so no user decision is
+  amended.
+- 2026-12-07 (autonomous, work-queue best guess): Best guesses made while building M3, with no question asked. The
+  step runs on one thread per close, not on a shared serial worker, a dispatch queue, or a detached task. A shared
+  worker would make a reopen wait out the backlog of earlier closes. A dispatch queue and a detached task cannot set a
+  stack size, and the step decodes recursively. The thread is made with `pthread_create` and not `Thread`, so a failed
+  start is seen and the first reopen runs the step on the main thread instead of waiting forever. The thread count has
+  no cap, and a cap or a pool is a design call left to the user. The box is one condition and a stored result, because
+  an unfair lock cannot be waited on. The step holds the box weakly, so a dropped entry frees its box at once and a step
+  that has not begun is skipped. The ledger entry compares the box by identity. The step starts after `describe()`
+  returns, so the close's own encode stays on the main thread, which bug
+  `20261122-browser-close-encodes-every-tab-history-on-main-thread` tracks. The wait hook is a debug-only static. The
+  map viewer's unsaved-document parse is not on the main thread, so no bug was filed. None of them changes a settled
+  decision.
+- 2026-12-07 (autonomous, work-queue best guess): M3's release check said before: "A test holding a weak reference to
+  the entry's result box sees it freed once its step ends." It now says the box is freed both while its step is held and
+  after it has ended. The step holds the box weakly, so the box is freed when its entry leaves the ledger, whether the
+  step still runs or not. The ended case is checked with a signal that the step's thread block has returned, so no weak
+  read races the step's last store. The check carries no `**Decided by:**` line.
+
+- 2026-12-08: Correction of fact: the risk "Quitting during the read" named `beginLaunch`, which M2 replaced with
+  `readForLaunch`. It said "`beginLaunch` writes the launch marker after the file decode" and "while `beginLaunch` may
+  still run off it". Both now name `readForLaunch`. M2's As built block said "The UI tests were built and not run." The
+  three `LayoutUITests` for the held read ran and pass, so the block now says so. No decision changed.
+- 2026-12-08: Implemented. Every milestone is `DONE`.
 
 ## References
 

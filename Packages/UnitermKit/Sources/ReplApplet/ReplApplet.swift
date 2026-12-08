@@ -169,11 +169,31 @@ public final class ReplApplet: Applet, InputOwning, ControllerSuspending {
     engine: any TerminalEngine, services: ReplServices, restoring description: AppletDescription,
     directories: DirectoryResolver
   ) throws {
-    let decoded = try ReplDescription.decode(description)
+    self.init(
+      engine: engine, services: services, restored: try ReplDescription.decode(description),
+      directories: directories)
+  }
 
+  /// The restore a launch uses. The record came from the step, which ran off the main thread.
+  public convenience init(
+    engine: any TerminalEngine, services: ReplServices, restored decoded: ReplDescription,
+    directories: DirectoryResolver
+  ) {
     self.init(
       engine: engine, services: services, history: ReplHistory(restoring: decoded.history),
       directories: directories)
+  }
+
+  /// The restore pair the app registers.
+  public static func restoration(
+    engine: any TerminalEngine, services: ReplServices, directories: DirectoryResolver
+  ) -> AppletRestoration {
+    AppletRestoration(
+      typeID: ReplDescription.typeID,
+      step: { try ReplDescription.decode($0) },
+      build: {
+        ReplApplet(engine: engine, services: services, restored: $0, directories: directories)
+      })
   }
 
   // MARK: Applet

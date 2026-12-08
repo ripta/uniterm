@@ -20,11 +20,6 @@ import Theme
 /// choice. The window controller owns what it returns.
 public typealias AppletFactory = @MainActor (AppletChoice, StartDirectory?) throws -> any Applet
 
-/// Makes an applet from the description of a closed pane. It throws when the description is
-/// unknown, newer than this build, or unreadable. The applet must start nothing until the window
-/// starts it, and a restored program waits for the user to run it.
-public typealias AppletRestorer = @MainActor (AppletDescription) throws -> any Applet
-
 /// Hosts one window with a full-size content view. Content extends under the title bar, and the
 /// standard traffic lights stay. The content area holds a tree of panes, and each pane runs one
 /// applet.
@@ -40,7 +35,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   private let palettePlacement: PalettePlacement
   private let makeApplet: AppletFactory
   private let places: PlaceServices
-  private let restoreApplet: AppletRestorer
+  private let restorers: AppletRestorers
   private var appearanceToken: UUID?
   private var statusToken: UUID?
   private var started = Set<ObjectIdentifier>()
@@ -379,9 +374,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     startingWith routed: (any Applet)? = nil,
     preservingPane movedPane: NodeID? = nil,
     opening prepared: PreparedWindowPanes? = nil,
-    restoreApplet: @escaping AppletRestorer = { _ in
-      throw AppletRestoreError.unsupported("this window cannot reopen a closed pane")
-    },
+    restorers: AppletRestorers = AppletRestorers([]),
     places: PlaceServices = .none,
     directories: DirectoryResolver,
     makeApplet: @escaping AppletFactory
@@ -391,14 +384,17 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     self.appearance = appearance
     self.statusCenter = statusCenter
     self.makeApplet = makeApplet
-    self.restoreApplet = restoreApplet
+    let restorers = restorers.adding(LauncherApplet.restoration)
+    self.restorers = restorers
     self.commands = commands
     self.appletTypes = appletTypes
     ledger = CloseUndoLedger(policy: undoPolicy)
     placement = StatusBarPlacement(store: settings, statusCenter: statusCenter)
     palettePlacement = PalettePlacement(store: settings, statusCenter: statusCenter)
 
-    let panes = try restored.map { try PaneRestoration.restore($0, restorer: restoreApplet) }
+    let panes = try restored.map {
+      try PaneRestoration.restore($0, restorers: restorers)
+    }
 
     for (pane, intent) in panes?.intents ?? [:] {
       paneControls.remember(SavedPaneControl(access: intent.access, driver: .none), for: pane)
@@ -556,12 +552,20 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     fatalError("init(coder:) is not supported")
   }
 
+  /// Shows the window and gives the marked pane the keyboard.
+  ///
+  /// The marked pane is read before the window shows. A window that shows into an active app
+  /// becomes key at once, and AppKit then hands its responder to the first view that takes one.
+  /// The mark follows a key window's responder, so a read after the show would find the pane
+  /// AppKit picked, not the one the window was built with.
   public override func showWindow(_ sender: Any?) {
+    let marked = paneArea.focusedPane
+
     super.showWindow(sender)
 
     contentController.view.layoutSubtreeIfNeeded()
     startPendingApplets()
-    paneArea.focus(paneArea.focusedPane)
+    paneArea.focus(marked)
   }
 
   /// True when the window was shown without being made key.
@@ -570,12 +574,14 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// Shows the window in front without making it key, so a program's new window never takes the
   /// keyboard while uniterm is in the background.
   func showWindowWithoutKey() {
+    let marked = paneArea.focusedPane
+
     shownWithoutKey = true
     window?.orderFront(nil)
 
     contentController.view.layoutSubtreeIfNeeded()
     startPendingApplets()
-    paneArea.focus(paneArea.focusedPane)
+    paneArea.focus(marked)
   }
 
   private func apply(_ palette: ThemePalette) {
@@ -1510,9 +1516,12 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     guard let applet = paneArea.applet(for: pane), let removed = try? paneArea.remove(pane)
     else { return }
 
+    let description = applet.describe()
+
     let closed = ClosedPane(
-      stamp: issueCloseStamp(), placement: removed.placement, description: applet.describe(),
-      title: applet.title, exec: execAttachments[pane]?.declaration)
+      stamp: issueCloseStamp(), placement: removed.placement, description: description,
+      title: applet.title, preparation: ClosePreparation.start(description, restorers: restorers),
+      exec: execAttachments[pane]?.declaration)
 
     started.remove(ObjectIdentifier(applet))
     exitedApplets.remove(ObjectIdentifier(applet))
@@ -1611,12 +1620,17 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// The pane gets a new ID, and the applet starts fresh. A description this build cannot restore
   /// opens as a placeholder, which keeps its bytes.
   ///
-  /// The fit is checked before the applet is built. A pane that does not fit keeps its entry and
-  /// builds nothing. Only the reopened pane's own entry leaves the ledger.
+  /// The fit is checked before the entry's preparation is waited for. A pane that does not fit
+  /// keeps its entry and its preparation, and builds nothing. So does an entry whose insert fails.
+  /// Only the reopened pane's own entry leaves the ledger.
+  ///
+  /// The step ran off the main thread when the pane closed. A reopen typed before it ends blocks
+  /// here until it does.
   private func reopenPane(_ closed: ClosedPane) -> Bool {
     guard paneArea.canInsert(at: closed.placement) else { return false }
 
-    let restored = PaneRestoration.applet(for: closed.description, restorer: restoreApplet)
+    let restored = PaneRestoration.applet(
+      for: closed.description, prepared: closed.preparation.wait(), restorers: restorers)
     let applet = restored.applet
 
     adopt(applet)

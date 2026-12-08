@@ -21,9 +21,19 @@ struct ClosedPane: Equatable {
   let description: AppletDescription
   let title: String
 
+  /// The description's restore value, prepared off the main thread since the pane closed. Entries
+  /// are values, and their copies share this box. The ledger drops it with the entry.
+  let preparation: ClosePreparation
+
   /// The pane's exec declaration, with no environment value. A reopened pane gets it back inert,
   /// and runs nothing until the user chooses Run.
   var exec: ExecDeclaration? = nil
+
+  static func == (left: ClosedPane, right: ClosedPane) -> Bool {
+    left.stamp == right.stamp && left.placement == right.placement
+      && left.description == right.description && left.title == right.title
+      && left.preparation === right.preparation && left.exec == right.exec
+  }
 }
 
 /// One window's stack of closed panes, newest last.

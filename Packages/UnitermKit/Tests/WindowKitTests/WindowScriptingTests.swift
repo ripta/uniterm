@@ -97,7 +97,7 @@ final class ScriptingFixture {
         try MainWindowController(
           appearance: appearance, settings: store, identifier: identifier,
           appletTypes: declarations, restoring: restored,
-          restoreApplet: { _ in FakeApplet() },
+          restorers: .testing { _ in FakeApplet() },
           directories: directories,
           makeApplet: { choice, directory in try factory(choice, directory) }
         ).detachFromRealScreen()

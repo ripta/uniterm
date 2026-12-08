@@ -40,14 +40,24 @@ import AppletKit
       configure()
     }
 
-    public init(restoring description: AppletDescription) throws {
+    nonisolated static func restoreValue(_ description: AppletDescription) throws -> [Double] {
       let fields = try Self.object(of: description, type: Self.typeID)
 
+      if case .array(let saved)? = fields["values"] {
+        return saved.compactMap { if case .number(let number) = $0 { number } else { nil } }
+      }
+
+      return []
+    }
+
+    public convenience init(restoring description: AppletDescription) throws {
+      self.init(restored: try Self.restoreValue(description))
+    }
+
+    public init(restored saved: [Double]) {
       super.init(typeID: Self.typeID, title: "Chart fixture", buttonTitle: "Next Point")
 
-      if case .array(let saved)? = fields["values"] {
-        values = saved.compactMap { if case .number(let number) = $0 { number } else { nil } }
-      }
+      values = saved
 
       configure()
     }

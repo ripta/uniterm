@@ -267,17 +267,27 @@ public final class MapViewerApplet: Applet, SourceReplacing {
 
   /// Restores a pane from its description. The region and style come back with no work on the
   /// disk or the network. A description this build cannot read is refused.
-  public init(
+  public convenience init(
     restoring description: AppletDescription, places: PlaceServices = .none,
     directories: DirectoryResolver, picker: @escaping OpenPicker = SystemOpenPanel.pick
   ) throws {
+    self.init(
+      restored: try MapRestoreValue(description), places: places, directories: directories,
+      picker: picker)
+  }
+
+  /// The restore a launch uses. The value came from the step, which ran off the main thread.
+  init(
+    restored value: MapRestoreValue, places: PlaceServices = .none,
+    directories: DirectoryResolver, picker: @escaping OpenPicker = SystemOpenPanel.pick
+  ) {
     openPicker = picker
     directoryResolver = directories
     self.places = PlaceNamer(lookup: places.names)
     services = places
-    record = try MapViewerDescription.decode(description)
+    record = value.record
     restoreWaitsForStart = record.path != nil
-    unsavedFromUndo = Self.unsavedPins(in: description)
+    unsavedFromUndo = value.unsaved
     publishedTabs = AppletTabList(first: AppletTab(id: .make(), title: Self.untitled))
 
     wire()
@@ -293,6 +303,18 @@ public final class MapViewerApplet: Applet, SourceReplacing {
       unsavedFromUndo = nil
       replaceDocument(with: unsaved.document, registeringUndo: false)
     }
+  }
+
+  /// The restore pair the app registers.
+  public static func restoration(
+    places: PlaceServices, directories: DirectoryResolver, picker: @escaping OpenPicker
+  ) -> AppletRestoration {
+    AppletRestoration(
+      typeID: MapViewerDescription.typeID,
+      step: { try MapRestoreValue($0) },
+      build: {
+        MapViewerApplet(restored: $0, places: places, directories: directories, picker: picker)
+      })
   }
 
   /// The factory behind the router and the launcher: a pane that starts in `startDirectory` and
@@ -1053,7 +1075,7 @@ public final class MapViewerApplet: Applet, SourceReplacing {
 // MARK: - Editing
 
 /// Unsaved pins a closed pane carried in its description's undo-only part.
-struct UnsavedPins: Equatable {
+struct UnsavedPins: Equatable, Sendable {
   let document: Data
   let base: Data?
   let path: String?
@@ -1074,7 +1096,7 @@ enum SaveConflictChoice: Equatable {
 }
 
 extension MapViewerApplet {
-  static let unsavedKey = "unsavedDocument"
+  nonisolated static let unsavedKey = "unsavedDocument"
 
   /// True when the pins differ from the file on disk, or a pane with no file holds pins.
   var isDirty: Bool { document != nil && document != savedDocument }
@@ -1721,10 +1743,10 @@ extension MapViewerApplet {
     return Self.undoState(document: document, base: savedDocument, path: record.path)
   }
 
-  static let unsavedBaseKey = "unsavedBase"
-  static let unsavedPathKey = "unsavedPath"
+  nonisolated static let unsavedBaseKey = "unsavedBase"
+  nonisolated static let unsavedPathKey = "unsavedPath"
 
-  static func unsavedPins(in description: AppletDescription) -> UnsavedPins? {
+  nonisolated static func unsavedPins(in description: AppletDescription) -> UnsavedPins? {
     guard case .object(let fields)? = description.undoState?.value(as: JSONValue.self),
       case .string(let encoded)? = fields[unsavedKey],
       let document = Data(base64Encoded: encoded)
@@ -1836,5 +1858,17 @@ extension MapViewerApplet {
           .text("file-notice-origin", "File notice origin", "\(fileNoticeOrigin)"),
         ])
     ]
+  }
+}
+
+/// What a map viewer's restore step hands its build: the decoded record, and the unsaved pins an
+/// undo reopen carries. The pins' document is decoded from base64 in the step.
+struct MapRestoreValue: Sendable {
+  let record: MapViewerDescription
+  let unsaved: UnsavedPins?
+
+  init(_ description: AppletDescription) throws {
+    record = try MapViewerDescription.decode(description)
+    unsaved = MapViewerApplet.unsavedPins(in: description)
   }
 }

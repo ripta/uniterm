@@ -47,7 +47,7 @@ enum StandardCommands {
         .quit, "Quit uniterm", scope: .app, key: KeyChord("q"),
         menu: MenuPlacement(.app, section: 2),
         isAvailable: { _ in app.canQuit() },
-        run: { _ in NSApp.terminate(nil) }
+        run: { _ in app.quitApp() }
       ),
       Command(
         .newWindow, "New Window", scope: .app, key: KeyChord("n"),

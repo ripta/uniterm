@@ -82,7 +82,7 @@ final class ExecPaneFixture {
         try MainWindowController(
           appearance: appearance, settings: store, identifier: identifier,
           appletTypes: ExecPaneFixture.declarations, restoring: restored,
-          restoreApplet: { try AppletFixtures.restore($0) },
+          restorers: AppletRestorers(AppletFixtures.restorations),
           directories: .testing(),
           makeApplet: { choice, directory in try factory(choice, directory) }
         ).detachFromRealScreen()
@@ -579,6 +579,52 @@ final class ExecPaneTests: XCTestCase {
 
     await waitUntil("the driver writes its environment") {
       (try? String(contentsOf: output, encoding: .utf8))?.contains("SYNTHETIC_TOKEN=fresh") == true
+    }
+  }
+
+  /// Catches an undo reopen that loses a pane's exec declaration. The declaration survives a close
+  /// and a reopen, with no run attached, and a save writes it again. The pane is restored through
+  /// the registered step and build, as undo does.
+  func testAnExecDeclarationSurvivesACloseAReopenAndASave() async throws {
+    let fixture = try makeFixture()
+    let first = try fixture.openWindow()
+
+    first.openPane(.terminalShell, axis: .row)
+
+    let restored = try fixture.windows.open(
+      restoring: RestoredWindow(saved: try XCTUnwrap(first.savedWindow())))
+    fixture.prepare(restored)
+
+    let pane = try XCTUnwrap(restored.paneIDs.last)
+    let declaration = try fixture.declaration("ignore-term")
+
+    try restored.declareExecDriver(declaration, for: pane)
+    restored.paneArea.focus(pane)
+    restored.dispatch(.close)
+
+    XCTAssertNil(restored.execAttachments[pane])
+
+    await restored.reopenClosed()
+
+    let reopened = try XCTUnwrap(restored.paneIDs.last)
+
+    XCTAssertNotEqual(reopened, pane)
+    XCTAssertEqual(restored.execAttachments[reopened]?.declaration, declaration)
+    XCTAssertNil(restored.execAttachments[reopened]?.channel, "the reopened pane ran something")
+    XCTAssertEqual(
+      try savedExecDeclarations(XCTUnwrap(restored.savedWindow()).tree), [declaration])
+  }
+
+  private func savedExecDeclarations(_ node: SavedNode) -> [ExecDeclaration] {
+    switch node {
+    case .pane(_, _, let control):
+      return control.exec.map { [$0] } ?? []
+
+    case .split(_, _, let children):
+      return children.flatMap { savedExecDeclarations($0.node) }
+
+    case .group(_, _, _, _, let inner):
+      return savedExecDeclarations(inner)
     }
   }
 

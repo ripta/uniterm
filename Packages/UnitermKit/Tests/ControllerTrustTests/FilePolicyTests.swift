@@ -285,6 +285,10 @@ final class FilePolicyTests: XCTestCase {
   /// cannot catch a per-entry setup, which the test above pins. A debug build runs about ten times
   /// slower than a release build, so the bound is loose. The sub-second figure for a store near the
   /// bound is a one-off release measurement.
+  ///
+  /// The bound is on the CPU time the read uses, not on the wall clock. The read does no waiting,
+  /// so its CPU time is the work it does. A busy machine stretches the wall time of the same work
+  /// to several times as long, and a wall bound failed at 5.1 s against 3 s once under load.
   func testReadingAStoreNearTheBoundIsFast() throws {
     var policies: [ControllerPolicy] = []
     var index = 0
@@ -301,11 +305,38 @@ final class FilePolicyTests: XCTestCase {
     let bytes = ControllerPolicyFile.encode(policies)
     let clock = ContinuousClock()
     var document = ControllerPolicyDocument()
-    let elapsed = try clock.measure { document = try ControllerPolicyFile.read(bytes) }
+    var wall = Duration.zero
+    let ran = try Self.threadCPUTime {
+      wall = try clock.measure { document = try ControllerPolicyFile.read(bytes) }
+    }
 
     XCTAssertEqual(document.policies.count, policies.count)
     XCTAssertGreaterThan(bytes.count, ControllerPolicyFile.maxBytes * 8 / 10)
-    XCTAssertLessThan(elapsed, .seconds(3), "read \(policies.count) approvals in \(elapsed)")
+    XCTAssertLessThan(
+      ran, .seconds(3),
+      "read \(policies.count) approvals in \(ran) of CPU time and \(wall) of wall time, with load "
+        + "averages \(Self.loadAverages())")
+  }
+
+  /// The CPU time the calling thread uses while `body` runs.
+  private static func threadCPUTime(_ body: () throws -> Void) rethrows -> Duration {
+    func now() -> Duration {
+      var time = timespec()
+      clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time)
+
+      return .seconds(time.tv_sec) + .nanoseconds(time.tv_nsec)
+    }
+
+    let start = now()
+    try body()
+
+    return now() - start
+  }
+
+  private static func loadAverages() -> [Double] {
+    var loads = [Double](repeating: 0, count: 3)
+
+    return getloadavg(&loads, 3) == 3 ? loads : []
   }
 
   /// Catches a fast path for approval times that accepts a time the date formatter refuses, which
