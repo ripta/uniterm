@@ -131,10 +131,35 @@ jobs:
           cache-key: ${{ needs.swiftpm.outputs.cache-key }}
           cache-hit: ${{ needs.swiftpm.outputs.cache-hit }}
 
+      # A check script once died with a bus error and left no record of which process crashed. Marking
+      # the job's start lets a failed job keep only the crash reports it caused.
+      - name: Mark the job start for crash reports
+        run: touch "$RUNNER_TEMP/package-job-start"
+
       - name: make ci-package
         env:
           GIT_ALLOW_PROTOCOL: file
         run: make ci-package
+
+      - name: Collect crash reports from this job
+        if: failure() || cancelled()
+        run: |
+          mkdir -p .build/crash-reports
+          for dir in "$HOME/Library/Logs/DiagnosticReports" /Library/Logs/DiagnosticReports; do
+            [[ -d "$dir" ]] || continue
+            find "$dir" -type f -newer "$RUNNER_TEMP/package-job-start" \
+              \( -name '*.ips' -o -name '*.crash' \) -exec cp {} .build/crash-reports/ \;
+          done
+          ls -l .build/crash-reports
+
+      - name: Keep the crash reports
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-crash-reports-attempt-${{ github.run_attempt }}
+          path: .build/crash-reports
+          retention-days: 7
+          if-no-files-found: ignore
 
   app:
     needs: [changes, swiftpm]
