@@ -79,6 +79,33 @@ fixed ones.
   artifact. At the next sighting, the report names the crashed process, its version, and the faulting stack.
 - Status: unresolved.
 
+### `ImageZoomTests`, a wait for sharp zoomed frames that never held
+
+- Seen: 2026-12-07, twice, both in full local `make test-package` runs under `caffeinate`, while other sessions ran
+  UI tests and builds on the machine. At 23:16, `testAZoomedFrameInAnHDRSpaceIsChargedAtHalfFloatSize` failed at
+  `ImageZoomTests.swift:614`, the `framesAreSharp` wait, and again at line 628 with a held size of 1,440,128 where
+  7,200,128 was expected. At 23:33, `testAFrameForAnOldLevelArrivingLateIsNeitherShownNorKept` failed at line 587, the
+  same wait, then at line 589 with an `XCTUnwrap` of a nil `zoomLevel`. Both ran about 21 to 24 s, so the 20 s wait
+  ran out. Neither ran in CI, so neither adds to N.
+- Evidence: the next full run passed, and `ImageZoomTests` alone passes. The changes in the tree touched no image
+  viewer code.
+- Suspected cause, not confirmed: `framesAreSharp` asks for a window of three zoomed frames held at once while the
+  animation plays. A playing animation drops each frame it leaves. When a 1200 pixel decode takes longer than the
+  60 ms frame delay, each frame is shown as it arrives and the window never fills. This fits the first sighting.
+  It does not explain the second, where `zoomLevel` was nil. A nil level means the zoom was refused or reverted to
+  fit, which needs a warning, a failed frame, or a helper end that the failure did not print.
+- Changed: the two tests stop the animation before they zoom, and wait for the window at the zoom's level through
+  `zoomedWindowIsHeld`. Neither test is about playback, and a stopped animation holds the window it fills. Every wait
+  for sharp frames in the file now prints `zoomTrace` on failure. It shows the zoom level, the phase, whether the
+  animation plays, the current frame, the frames held with their levels, the requests out, the fit state, and the
+  warnings the pane posted.
+- Tracing: read the `zoomTrace` text in the failing assertion. A nil `zoomLevel` with a "zoom limit was reached"
+  warning means a zoom was refused, and the warning's wording names the limit. A nil `zoomLevel` with no warning means
+  something else reverted it. A non-nil level with `animating=true` and fewer than three frames at that level in
+  `frames` means a slow decode starved the window. That would also mean the two changed tests are not the only ones
+  exposed, since the other waits still poll a playing animation.
+- Status: unresolved. The first mode has a suspected cause and a change. The second mode has neither.
+
 ### `ScriptReplTests.testEndingAReplHelperSignalsItByItsToken`, exit 74 after a signal that succeeded
 
 - Seen: 2026-12-07, once, in CI `package` attempt 1 of #212, run 47779690985. It was the one failure among 5,709

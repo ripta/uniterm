@@ -102,7 +102,23 @@ final class ImageZoomTests: XCTestCase {
 
   /// True when the window of frames is held at the zoom's level and the animation plays.
   private func framesAreSharp(_ applet: ImageViewerApplet) -> Bool {
-    guard let level = applet.zoomLevel, applet.isAnimating else { return false }
+    applet.isAnimating && zoomedWindowIsHeld(applet)
+  }
+
+  /// What a failed wait for sharp frames needs to name its cause: the zoom, the playback, the
+  /// frames held, the requests out, and the warnings the pane posted.
+  private func zoomTrace(_ applet: ImageViewerApplet, _ host: RecordingHost) -> String {
+    "zoomLevel=\(String(describing: applet.zoomLevel)) phase=\(applet.phase) "
+      + "animating=\(applet.isAnimating) current=\(applet.currentFrame) "
+      + "frames=\(frameSummary(applet)) outstanding=\(applet.client.outstandingFrames) "
+      + "isFit=\(String(describing: applet.content.viewport?.isFit)) warnings=\(warnings(host))"
+  }
+
+  /// True when the window of frames is held at the zoom's level, whether or not it plays. A playing
+  /// animation drops each frame it leaves, so the window is held in full only while decodes keep
+  /// ahead of the delays.
+  private func zoomedWindowIsHeld(_ applet: ImageViewerApplet) -> Bool {
+    guard let level = applet.zoomLevel else { return false }
 
     let sharp = applet.frames.values.filter { $0.zoomLevel == level && $0.image.width == level }
 
@@ -233,7 +249,7 @@ final class ImageZoomTests: XCTestCase {
   /// still. The pinch scales what the view holds and asks for the new size only when the fingers
   /// lift, and zoom to fit brings the fit-size frames back.
   func testAPinchZoomsAnAnimationAndZoomToFitBringsTheFitFramesBack() async throws {
-    let (animated, _) = try await openAnimation(size: 1200)
+    let (animated, host) = try await openAnimation(size: 1200)
     let center = CGPoint(x: 150, y: 150)
 
     animated.content.pinch(.began, magnification: 0, at: center)
@@ -249,7 +265,7 @@ final class ImageZoomTests: XCTestCase {
     XCTAssertTrue(animated.isZoomedPastFit)
 
     let sharp = await Harness.eventually { self.framesAreSharp(animated) }
-    XCTAssertTrue(sharp)
+    XCTAssertTrue(sharp, zoomTrace(animated, host))
 
     XCTAssertTrue(animated.content.zoom(.fit), "zoom to fit toggles back")
     XCTAssertNil(animated.zoomLevel)
@@ -381,13 +397,13 @@ final class ImageZoomTests: XCTestCase {
   /// Catches an animation off screen that keeps its zoomed frames. Leaving the screen pauses and gives back every
   /// frame made for the zoom, leaving the backdrop, and coming back asks for the zoomed frames again.
   func testLeavingTheScreenReleasesTheZoomedFramesAndReturningRestoresThem() async throws {
-    let (animated, _) = try await openAnimation(size: 1200)
+    let (animated, host) = try await openAnimation(size: 1200)
     let backdrop = try XCTUnwrap(animated.shot).bytes
 
     animated.zoomToActualSize()
 
     let sharp = await Harness.eventually { self.framesAreSharp(animated) }
-    XCTAssertTrue(sharp)
+    XCTAssertTrue(sharp, zoomTrace(animated, host))
     XCTAssertGreaterThan(animated.bitmapBudget.held(by: animated.lease), backdrop)
 
     animated.leaveScreen()
@@ -494,7 +510,7 @@ final class ImageZoomTests: XCTestCase {
     animated.zoomToActualSize()
 
     let sharp = await Harness.eventually { self.framesAreSharp(animated) }
-    XCTAssertTrue(sharp)
+    XCTAssertTrue(sharp, zoomTrace(animated, host))
 
     let loads = animated.navGeneration
 
@@ -517,12 +533,12 @@ final class ImageZoomTests: XCTestCase {
   /// sharper fit still of the animation. The zoomed frames stay valid when it arrives, so the
   /// display does not flip to the scaled fit image.
   func testASharperBackdropDoesNotReplaceTheZoomedFrames() async throws {
-    let (animated, _) = try await openAnimation(size: 1200)
+    let (animated, host) = try await openAnimation(size: 1200)
 
     animated.zoomToActualSize()
 
     let sharp = await Harness.eventually { self.framesAreSharp(animated) }
-    XCTAssertTrue(sharp)
+    XCTAssertTrue(sharp, zoomTrace(animated, host))
 
     final class Tally { var stills = 0, flips = 0 }
     let tally = Tally()
@@ -579,12 +595,13 @@ final class ImageZoomTests: XCTestCase {
   /// Catches a frame for a level the pane left being shown or kept. A frame made for half the
   /// current level arrives after a retarget. It is not stored and the budget does not change.
   func testAFrameForAnOldLevelArrivingLateIsNeitherShownNorKept() async throws {
-    let (animated, _) = try await openAnimation(size: 1200)
+    let (animated, host) = try await openAnimation(size: 1200)
 
+    animated.stopAnimating()
     animated.zoomToActualSize()
 
-    let sharp = await Harness.eventually { self.framesAreSharp(animated) }
-    XCTAssertTrue(sharp)
+    let sharp = await Harness.eventually { self.zoomedWindowIsHeld(animated) }
+    XCTAssertTrue(sharp, zoomTrace(animated, host))
 
     let level = try XCTUnwrap(animated.zoomLevel)
     let index = animated.plan.next(after: animated.currentFrame)
@@ -606,12 +623,13 @@ final class ImageZoomTests: XCTestCase {
   /// arrives as sixteen-bit floats, and the budget is charged for the bytes it holds. The size the
   /// app predicts for the level uses the same pixel width.
   func testAZoomedFrameInAnHDRSpaceIsChargedAtHalfFloatSize() async throws {
-    let (animated, _) = try await openAnimation(size: 1200)
+    let (animated, host) = try await openAnimation(size: 1200)
 
+    animated.stopAnimating()
     animated.zoomToActualSize()
 
-    let sharp = await Harness.eventually { self.framesAreSharp(animated) }
-    XCTAssertTrue(sharp)
+    let sharp = await Harness.eventually { self.zoomedWindowIsHeld(animated) }
+    XCTAssertTrue(sharp, zoomTrace(animated, host))
 
     let level = try XCTUnwrap(animated.zoomLevel)
     let index = animated.plan.next(after: animated.currentFrame)
