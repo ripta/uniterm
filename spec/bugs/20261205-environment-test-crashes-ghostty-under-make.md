@@ -1,6 +1,6 @@
 # The scrubbed environment test crashes the test process when a scrubbed variable was set at launch
 
-**Status:** proposed (see [UTERM-074](../proposals/UTERM-074-the-terminal-engine-leaves-the-apps-environment-alone.md)); cause not confirmed
+**Status:** proposed (see [UTERM-074](../proposals/UTERM-074-the-terminal-engine-leaves-the-apps-environment-alone.md)); cause traced to libghostty's source, not yet run as a probe
 **Estimate:** medium; one non-trivial decision, shared with UTERM-074. Test-only fixes have no single correct form, and the engine-level fix belongs to that proposal.
 **Observed:** 2026-12-05, locally on macOS 26.7.3 (25G342), on `upstream/main` at "Merge pull request #174"
 
@@ -70,3 +70,13 @@ Verified 2026-12-05 by an unattended sweep.
   the first engine, but `setUp` builds one for every test. A class-level scrub works only if this class starts the first
   engine in the process. A child-process shell changes what the test proves. A guard in `scrubProcess` changes public
   behavior. These options are equally correct, and the choice shapes UTERM-074. So the decision is non-trivial.
+
+Traced 2026-12-08, during the review of UTERM-074.
+
+- The `environ` slice is real. Ghostty 1.4.0's `ghostty_init` keeps a slice of libc's `environ` array, with the length
+  counted at that moment. On macOS it re-reads the array only once, inside that start.
+- libghostty reads the slice at every config load and every new surface. The second engine's config load is where lldb
+  stopped.
+- The faulting read itself was not run as a probe. The Zig standard library that walks the slice was not read.
+- UTERM-074 is accepted. Its patch makes libghostty copy the environment at start, and its M1 adds the regression test
+  this file's "Next step" asks for.
