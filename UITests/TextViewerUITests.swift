@@ -544,7 +544,15 @@ final class TextViewerUITests: UnitermUITestCase {
 
     addTeardownBlock { server.stop() }
 
-    _ = waitForTerminal(in: app)
+    let terminal = waitForTerminal(in: app)
+
+    // The empty viewer's Open button takes the keyboard at launch, whatever pane the layout
+    // focuses, so the server's start command would be typed into the viewer.
+    terminal.click()
+    XCTAssertTrue(
+      waitFor(window.groups["pane-1"], timeout: 10) { $0 == "focused" },
+      "the click did not focus the terminal. \(focusReport(app))")
+
     try server.write(
       page: "linked.html", "<!doctype html><title>Linked</title><p>Linked fixture</p>")
 

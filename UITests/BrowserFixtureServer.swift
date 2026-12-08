@@ -202,10 +202,27 @@ struct BrowserFixtureServer {
     test.runInTerminal(root + "/start.sh", in: app)
 
     let port = try XCTUnwrap(
-      test.waitForFile(portFile, timeout: 30), "the fixture server never listened", file: file,
+      test.waitForFile(portFile, timeout: 30),
+      "the fixture server never listened. \(startReport(app: app, test: test))", file: file,
       line: line)
 
     return port.trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  /// What a start that never produced a port left behind: the server's own error output, the files
+  /// the start wrote, and the end of the terminal's text, so a failure names which step stopped.
+  @MainActor
+  private func startReport(app: XCUIApplication, test: UnitermUITestCase) -> String {
+    func read(_ path: String) -> String {
+      (try? String(contentsOfFile: path, encoding: .utf8)) ?? "none"
+    }
+
+    let files = (try? FileManager.default.contentsOfDirectory(atPath: root))?.sorted() ?? []
+    let terminal = app.textViews["terminal"]
+    let text = terminal.exists ? (terminal.value as? String ?? "no text") : "no terminal"
+
+    return "The folder holds \(files). The server's error output: \(read(log + ".err")) "
+      + "The terminal ends: \(String(text.suffix(600))) \(test.focusReport(app))"
   }
 
   /// The logged requests, oldest first.
