@@ -1,8 +1,8 @@
 # UTERM-048: Pane Inspector
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-22
-**Updated:** 2026-11-27
+**Updated:** 2026-12-07
 
 ## Dependencies
 
@@ -13,7 +13,8 @@
 - UTERM-041 M1, for M3: the tab IDs its tab bar items carry, and for M5: the markers a published tab carries
 - For M2: the fixes of `bugs/20261122-terminal-directory-check-blocks-main-thread.md`, so `currentDirectory` does no
   blocking file-system work on the main thread, and of `bugs/20261122-approval-text-leaves-zero-width-scalars-raw.md`,
-  so the shared escape helper covers zero-width scalars
+  so the shared escape helper covers zero-width scalars. Both are fixed. UTERM-050, which is implemented, fixed the
+  first. Amended 2026-12-07; see Decision Log
 
 ## Impacts
 
@@ -74,6 +75,11 @@ Decision: the inspector is one app-wide floating panel, not an applet in a pane 
   watches focus reports, such as an editor that saves on focus loss, would then act.
 - Since the panel is never key, keys typed while it is in front still reach the key window. Cmd-C always copies the
   key window's selection. Only pick mode installs an app-level key monitor, and only for Esc.
+  **Pending override:** "Only pick mode intercepts input app-wide, and the only key it takes is Esc." The substance
+  holds: pick mode is the only thing that intercepts keys app-wide, and it takes only Esc. The mechanism is named
+  neutrally, since M3 built a gate in the application's event dispatch, not a monitor. Local monitors run in no stable
+  order, so the interception moved into `sendEvent`. The gate also swallows pick mode's mouse events, which "What a pick
+  click does" requires. Recommended by the M2-M5 row review (autonomous).
 - It opens from a Window menu item and a palette command, registered as an app-scoped command like Show Controllers
   (`StandardCommands.swift`, about lines 150-157).
 - AppDelegate owns it, as it owns the Controllers window (`AppDelegate.swift`, about lines 849-865).
@@ -117,12 +123,20 @@ Pane level:
 - From the applet contract: type ID, title, status segments, `isRunningSomething`, `runningLabels`, `unsavedWork`,
   `currentDirectory`, and `closedTabStamps`
 - The description: type, version, the payload, the undo-only part, and the verbatim bytes of a pane that could not be
-  restored. `AppletDescription`'s Codable form drops the last two, so the panel encodes each part itself
+  restored. `AppletDescription`'s Codable form drops the last two, so the panel encodes each part itself. The undo-only
+  part is still stored as the applet's own value. `AppletUndoState` requires `Encodable` of every producer, so the
+  compiler enforces that every part can be shown. Only the panel and Copy encode it, off the main thread. The panel's
+  encode is under the per-field cap. Copy's is the whole value. Chosen by the user on 2026-12-07. Amended 2026-12-07;
+  see Decision Log
 
 Tab level:
 
 - ID, title, details, and whether it is selected
-- Markers, once UTERM-041 adds them (M5)
+- Markers: each marker's kind and actions as raw words, the grants an authority marker names, and the controller names
+  a chip carries
+
+Pane level, markers: the markers the pane draws beside its badge, in a section after the controllers. They include a
+driver's chip, which no tab carries. Amended 2026-12-07; see Decision Log
 
 Titles, details, directories, labels, segments, controller names, payloads, and applet sections are untrusted text,
 since a program may set them. How the panel draws them is open, per "Drawing untrusted text raw".
@@ -198,7 +212,7 @@ autonomously on 2026-11-22.
   newline shows as one escape and not as `\\n`.
 - The panel calls the shared helper, so one escape set serves every window that shows program text. The helper's
   missing zero-width escapes are `bugs/20261122-approval-text-leaves-zero-width-scalars-raw.md`. M2 lands after that
-  fix. Amended 2026-11-22; see Decision Log.
+  fix. That fix is in. Amended 2026-12-07; see Decision Log.
 
 ### What a pick click does
 
@@ -349,7 +363,8 @@ once a second, so it would turn an on-demand hang into one that needs no action.
 Decision: M2 depends on the fix of `bugs/20261122-terminal-directory-check-blocks-main-thread.md`. That fix makes it a
 rule of the applet contract that `currentDirectory` does no blocking file-system work on the main thread. The panel
 shows whatever the fixed property returns, including an unknown state if the fix brings one. Decided autonomously on
-2026-11-22.
+2026-11-22. The fix shipped with UTERM-050. The property returns the path the applet holds, with no file-system work,
+and the panel shows exactly that. Amended 2026-12-07; see Decision Log.
 
 - The fix is a dependency, not part of this proposal. It closes the same hang for `list-panes`, new panes, and new
   tabs. How each applet meets the rule is the bug's own design call.
@@ -401,17 +416,16 @@ None.
   UTERM-041 M1, UTERM-042, and this proposal's M3 all change `AppletTabBar`.
   Mitigation: M3 depends on UTERM-041 M1 and lands after it, so its lookup reads the item IDs M1 adds and never
   rebuilds them.
-- **M2 waits on two bug fixes outside this proposal** — likelihood: medium, impact: medium.
-  The directory-check bug's fix still needs a design call: no existence check in the property, or a cached verdict.
-  No proposal or queue row owns that call yet. M2 cannot land until it is made and the fix ships.
-  Mitigation: both bugs are filed with their options. M1 waits on neither, so the shared snapshot can land first.
-  The queue row for M2, once scheduled, names both bugs as its blockers, so the wait shows where the work is planned.
-- **A pick click still raises or keys the window under it** — likelihood: low, impact: medium.
-  The design relies on an app-level event monitor dropping the click before the window handles it. The window server
-  might reorder windows on a mouse-down before that.
-  Mitigation: M3's UI test observes it. If it fails, pick mode places a transparent window that never becomes key or
-  activates just above each main window, and that window takes the click. Where two uniterm windows overlap, the
-  click picks the front one.
+- **M2 waited on two bug fixes outside this proposal** — closed on 2026-12-07.
+  Both are fixed. UTERM-050 made `currentDirectory` do no file-system work on the main thread, and the shared escape
+  helper covers zero-width scalars. Amended 2026-12-07; see Decision Log.
+- **A pick click still raises or keys the window under it** — closed on 2026-12-07.
+  The design relied on an app-level event monitor dropping the click before the window handled it. M3 later moved that
+  filter into the application's event dispatch. See the Decision Log. M3's UI test showed that
+  the window server raises the window under a mouse-down before the app sees it. The window did not become key. M3
+  built the mitigation: pick mode places a transparent window that never becomes key or activates just above each main
+  window, and that window takes the click. Where two uniterm windows overlap, the click picks the front one. Amended
+  2026-12-07; see Decision Log.
 - **The inspection member becomes a contract every applet must keep** — likelihood: high, impact: low.
   Accepted: the member is optional with an empty default, and its sections are for display only. Nothing parses them,
   so a section's shape can change freely. It is not a wire.
@@ -440,7 +454,8 @@ None.
   named, and asking for a field that was not read traps in debug builds and answers a safe default in release. It
   holds the window and node IDs, the type, the window's state for the pane (focus, control, owning group,
   controllers), every contract field the panel lists, the description with its undo-only and verbatim parts, and the
-  tabs with their applet-side IDs. The section members and the markers of M4 and M5 are not in it yet.
+  tabs with their applet-side IDs. Each tab carries its markers. The section members came in M4, and the pane-level
+  markers in M5.
 - `list-panes` and the `adopt-group` member records now build from it through one projection, which names the fields a
   script may see and is the only place that cleans and bounds untrusted text or mints a script identity. The projection
   reads neither the description nor the controllers. A pane the caller is not shown is read for no title and no
@@ -462,7 +477,7 @@ None.
 
 ### M2: The panel, following focus
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - A Window menu item and a palette command open and close the panel, and the item's title does not change between
   the two states
@@ -503,9 +518,58 @@ None.
 - The panel shows over a full-screen uniterm window
 - A UI test captures the panel beside a terminal pane and a browser pane with two tabs
 
+**As built:**
+
+- The panel is a non-activating floating `NSPanel` that refuses key and main status, hides when the app is inactive, and
+  joins full-screen Spaces. The app delegate shows it with `orderFront` and never makes it key. Its controls take the
+  first click, since the window is never key. One app-scoped command, titled "Pane Inspector" in the Window menu and
+  the palette, toggles it. It has no default key, and the title never changes. A UI test proves a remap of the item
+  opens it from a terminal and from a browser pane.
+- One app-level feed on the window set carries focus, title and segment, tab, control, key-window, window-close, and
+  adoption-request changes. The panel's model marks itself dirty on each and reads once at the end of the turn. A
+  once-a-second timer marks it dirty too. A read that finds the inspection equal draws nothing. While the panel is
+  hidden, or the app is inactive, the model holds no observer and no timer. Package tests count the reads and the
+  timers with an injected clock and end of turn.
+- The target is the focused pane of the window that was key last, held by the window's script ID and the node ID. The
+  model also holds a picked target the same way, so a closed window shows as gone and never lands on a later one. Pick
+  mode itself is M3's.
+- The snapshot gains four panel-only fields: each controller's identity row, the saved controller record of the pane's
+  group, the adoption request waiting on that group, and the control the pane had when its layout was saved. A pin test
+  shows `list-panes` names none of them. See the Decision Log.
+- A new `ControllerAuthority` member reports a live run's identity and whether it is a direct client. A controller
+  package run is verified. A script file is verified only when signed. A direct client, a connection with no run, and
+  a driver from a bare executable are labeled not verified. A driver from a package shows the package's ID, version, and
+  key from the verified copy. A name is always labeled as the controller's own claim.
+- Each value draws in its own cell under a label the panel draws. Text goes through `LaunchApprovalText.escaped`. A JSON
+  value is walked, and each key and string is escaped once, with a quote drawn as a backslash and a quote. A field is
+  capped at 256 KB of source bytes on a scalar boundary before it is escaped, and a note beside the cell says how many
+  bytes were cut. Verbatim bytes show as text when they are UTF-8 and as hex when they are not. The kind is judged on the
+  bytes the cap keeps.
+- `AppletUndoState` now requires `Encodable`. The terminal's closed tabs, the browser's undo part, and the map's unsaved
+  pins each encode, and a test per producer proves it. The panel encodes the part off the main thread under the cap,
+  with a budgeted encoder that stops building once the budget is spent and counts what it skips. It shows a
+  placeholder until the encode finishes, and says how many bytes it cut. Copy encodes the whole value.
+- A hidden panel holds nothing it drew: closing it, or the app going inactive, removes the cells and drops the encoded
+  parts and any running encode. A redraw reuses the cell of each field whose source did not change.
+- The panel opens 460 by 620 points at the top right of the main screen. The Decision Log records the guess.
+- Copy writes the full raw value to an injected pasteboard. The text is made off the main thread. Only the latest press
+  writes, and a press whose text is ready after the pasteboard changed writes nothing. UI tests name a private
+  pasteboard through a debug-only environment variable and never touch the general one.
+- The UI tests prove that opening the panel, clicking it, scrolling it, and pressing Copy send the terminal no focus
+  change. The terminal program turns on focus reports and logs what it reads, and a second window's focus-out is the
+  positive control. They also prove the menu and palette routes, following within and across windows, and the panel over
+  a full-screen window. The review captures are of the panel beside a terminal pane and beside a browser pane with two
+  tabs.
+- Accepted cost: each read builds the host fields (ID, title, details, markers) for every tab, collapsed ones included,
+  so the poll's main-thread work grows with the tab count. Applet sections are read only for open tabs, and every field
+  is capped. The Decision Log records the guess.
+- Residual: a verbatim value whose first 256 KB is UTF-8 and whose tail is not shows as text and copies as hex. The
+  Decision Log records it.
+- Nothing was found that needed its own bug file.
+
 ### M3: Pick mode
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - The target button enters pick mode, and the pointer shows it
 - A click on a pane picks it, and a click on a tab in a tab bar picks that tab and expands it
@@ -516,8 +580,9 @@ None.
 - A click on the panel itself during pick mode reaches the panel, and a click on a window that holds no pane picks
   nothing
 - No pointer motion or scroll reaches a terminal with mouse reporting on, or a web page, while pick mode is on
-- If the overlay fallback is built, each overlay takes clicks over its clear pixels, joins a full-screen window's Space,
-  stays below the panel, follows its main window's frame and order, and stays out of the Window menu
+- Each overlay takes clicks over its nearly clear pixels, joins a full-screen window's Space, stays below the panel,
+  follows its main window's frame and order, and stays out of the Window menu. The overlay is built. Amended 2026-12-07;
+  see Decision Log
 - A picked tab ID the applet no longer publishes shows as gone, as a closed tab does
 - Esc leaves pick mode without picking, and the focused applet receives no key
 - Pick mode swallows every mouse-down, right-clicks included, so no tab menu or applet action runs
@@ -532,9 +597,49 @@ None.
 - A pick in another uniterm window works the same way
 - A UI test picks a background tab and shows it expanded without selecting it in its pane
 
+**As built:**
+
+- Pick mode is `PanePicker`. The target button in a fixed header row of the panel toggles it. Its value reads on or off,
+  and a second press cancels. Pick mode starts only while the app is active, and it ends when the app goes inactive, the
+  panel closes, a window it covers closes under the pointer, a pick lands, or Esc is pressed.
+- The filter sits ahead of every local monitor. The app's `NSApplication` subclass hands each event to a gate before
+  `super.sendEvent`, and the picker installs its filter in that gate. Local monitors run inside `sendEvent`, and a probe
+  showed their order differs between runs, so a monitor an applet added earlier, such as the map's, could act on a pick
+  click first. The debug input recorder subclasses the same class, so input recording still works. The principal class is
+  set in the Info.plist.
+- While pick mode is on, every mouse press, drag, release, motion, enter, exit, cursor update, and scroll in a main
+  window is dropped. Only a primary press picks. Its drags and release are dropped after pick mode has ended, so a
+  terminal with mouse reporting gets no release. Events in the panel pass. Esc ends pick mode, and its repeats and its
+  release are dropped. Other keys pass.
+- A press that lands in a window with no pane picks nothing and leaves pick mode on. The hit-test resolves the pane
+  first, from the whole pane frame, so a click on a badge or a marker cluster picks the pane. Only then does it ask
+  AppletKit for the tab. `AppletTabBar.tabID(under:within:)` is the one public function. It walks up from the hit view to
+  the first tab item and stops at the applet's view.
+- A picked tab is held by its ID beside the pane. It opens when picked, whatever the user did by hand before, and the
+  selection never moves. A picked tab that closes shows a note that it is gone, and the pane's sections stay. A picked
+  pane that closes shows as gone, and the target stays the picked one. The follow toggle is on while following, and
+  pressing it shows the focused pane at once.
+- The overlay fallback is built. A pick click on a window that was not in front raised it, though it did not key it. Each
+  main window gets a separate transparent panel just above it while pick mode runs. It cannot become key or main, it
+  takes the click over its nearly clear pixels, and it holds the crosshair pointer over every pixel. It leaves the
+  screen when its window closes or minimizes. It is not a child window, because a click on a child raised the parent
+  with it.
+- Tests: package tests cover the tab lookup in a scrolled bar, the pane-first resolve, the picker's event rules, the
+  overlay's properties, the model, and the controller. UI tests cover the pick by click, the background tab, the
+  mouse-reporting terminal, Esc, the non-key window, the panel and a paneless window, the endings, the gone cases, the
+  map's own monitor, and a full-screen window. A scrolled bar and a marker are covered by package tests, and the close
+  button by a UI test. A web page that reports pointer events is not covered by a UI test. The same filter drops
+  its events, and the terminal's mouse reports prove the path.
+- Residual: a controller's synthesized input does not pass through the event queue, so pick mode does not block it. A
+  window opened while pick mode runs gets no overlay. The hand check is the pick pointer, since the runner cannot read
+  the pointer. With pick mode on, the pointer is a crosshair over a terminal, a web view, a divider, and the status bar.
+  It is an arrow again once pick mode ends.
+- Found and fixed in this milestone: picking the pane the panel already showed left the line that says what the panel
+  follows unchanged. A menu's pop-up window closing under the pointer also ended pick mode. Both have tests.
+
 ### M4: Per-applet inspection
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - The applet contract has a pane-level member and a per-tab member for inspection sections, each with an empty default
 - Every applet type publishes what it holds. The terminal shows each tab's PID, start time, OSC 7 directory, remote
@@ -553,13 +658,98 @@ None.
 - Reading a section is synchronous and starts no outside work
 - `list-panes` output does not change
 
+**As built:**
+
+- The contract gains `inspectionSections()` and `inspectionSections(of:)`, declared in the `Applet` protocol so a
+  subclass override is reached through `any Applet`, with an empty default for each. A section is a heading and a list
+  of fields. Headings, field IDs, and labels are `StaticString`, so no program text can reach a label cell. A value is
+  text, JSON, a flag, or none. Both types are `Sendable` and `Equatable`. The panel draws a flag and a none as its own
+  notes, so they carry no Copy control, and text and JSON copy like any other field.
+- The snapshot has two panel-only fields for sections. The tab sections are read only for the tabs that draw open,
+  from the one `publishedTabs` read, so a collapsed tab and a gone picked tab are never asked. Expansion now has one
+  owner, the model. It decides both what the snapshot reads and what the inspection draws open, so the two cannot
+  disagree. A hand toggle reads and draws before the action returns. `list-panes` and `adopt-group` name neither field,
+  and tests pin it.
+- Pane-level sections draw right after the pane's own section under their own IDs. A tab's values draw inside its
+  section, after "Selected", each labeled "Heading: label".
+- Each applet's fields:
+  - Terminal, per tab, section "Terminal": process ID, process start time as the raw integer, the directory the shell
+    reported through OSC 7, the directory the tab started in, the remote source as "client: name" or "host: name", the
+    last failed exit code, whether it waits for its directory, whether it awaits its first run, whether its session
+    exited, and the grant that opened it. The OSC 7 value is none until the shell reports, and never shows the launch
+    directory. Pane level: the mode.
+  - Browser, per tab, section "Browser": current address, committed address, security warning, load state, stored
+    history size in bytes, loading now, load origin, error page as a record, whether the web view is built, content
+    generation, the owning grant, and the grant whose page opened the tab. The read touches stored properties only, and
+    a test shows a lazily restored background tab stays unbuilt and unloaded.
+  - Text viewer, pane level: the file, the stored position, the position waiting to apply, whether it is applied, the
+    watched path, whether the file moved or was deleted, and the load origin.
+  - Image viewer, pane level: the stored source, the stored current image, the stored sort, the zoom decode level, the
+    shown image and its real path, the phase, the position in the listing, how many images it lists, whether the
+    listing is complete, and the load origin. The listing itself is never published.
+  - Map viewer, pane level: the file, the stored region as a record, the stored style, the file failure, the tile
+    failure, how many pins the file gave, and the file notice origin. The pins are never published.
+  - Data viewer, pane level: the shown file, sheet, sort as a record, and filter, the file in the pane's own record, the
+    load origin, and the sort origin.
+  - REPL, pane level: the phase and why it ended, the helper's process ID and start time, its capabilities as a sorted
+    list, whether it is evaluating, whether the suspended view shows, and the history's line count. Phase, helper
+    process, and capabilities show nowhere else.
+  - Questions, pane level: open forms, tabs held, the cap, and the requester keys as one list. Per tab: the requester's
+    key and name, the line naming the pane that asked, and whether the form is open or resolved. The pane's empty tab
+    and an unknown ID answer nothing.
+  - Launcher, pane level: the filter, the selected entry, the typed command, why the last open was refused, whether it
+    offers a place search, and the directory it opens in. The typed text is not saved, so the panel is the one place it
+    shows.
+  - Placeholder, pane level: why it was not restored, the kept type, the kept version, and the kept bytes as a count.
+- Tests: one class per applet type pins its exact field IDs and values, that an unknown or closed tab answers nothing,
+  and that two reads are equal. The panel's tests show a collapsed tab's values draw on the turn it expands, that an
+  applet value draws escaped and capped with a Copy control, that the poll redraws a changed section and nothing else,
+  and that the panel never asks for a gone picked tab. UI tests show a terminal's process ID, its directory following a
+  `cd`, its failed exit code, a collapsed tab expanding, a browser tab's address and load state, Copy of an applet value
+  to the test's own pasteboard, and the launcher's filter. Review captures are of a terminal and a browser tab with
+  their sections. No test sleeps on the clock.
+- Copy's write is not asserted in a package test, since it lands on a task the controller does not expose. The UI test
+  covers it, and a package test covers the text Copy would write.
+- The decisions are in the Decision Log as run best guesses.
+- Nothing was found that needed its own bug file.
+
 ### M5: Markers
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - The snapshot carries each tab's markers, with their kind and actions, once UTERM-041 M1 adds them
-- The panel shows them in each tab's section
+- The panel shows them in each tab's section, and the pane's own beside its badge in a section of its own. Amended
+  2026-12-07; see Decision Log. It said before: "The panel shows them in each tab's section"
 - `list-panes` output does not change
+
+**As built:**
+
+- Each tab's markers were already in the snapshot, since it stores the tabs the applet publishes and each tab carries
+  its marker set. No field was added for them. A test pins that a tab's kinds, their order, and their actions come
+  through, and that another tab's are empty.
+- The snapshot gains one panel-only field, for the markers beside the pane's badge. It holds the list the window draws,
+  built from the same one read of the published tabs plus the window's driver names. A driver's chip is on no tab, so
+  this is the only place the snapshot holds it. A test holds it equal to the drawn list for a one-tab fake, and for a
+  real exec driver.
+- A tab's section lists its markers after "Selected", before the applet's own fields. Each marker gives its kind and its
+  actions as raw words, such as `runEnded` and `rebuildTab`. An authority marker adds the sorted grants it names, and a
+  chip adds the controller names in order. A tab with no markers says "none". The markers are host fields, so a
+  collapsed tab builds them and draws them only when it opens. A change in a collapsed tab's markers redraws once.
+- The pane gets a "Markers beside the badge" section after the controllers and before the description.
+- A marker is never drawn as an indicator. No marker view, symbol, color, or meaning text is in the panel.
+- Grants and names are claims. A chip's names show under "Chip: controller names (claims, as the badge shows them)",
+  and an authority marker's grants show under "Authority: grants (as the applet published them)". Under each grant, a
+  note says what the controller row with that same grant string is: the standing label the Controllers sections use,
+  or "Not a controller of this pane now" when no row holds it. The join is by the host-minted grant
+  string and never by a name.
+- `list-panes` is unchanged. A test lists a pane with and without all three marker kinds and finds equal records, with no
+  kind, grant, or name in the output. The panel-only field is added to the test that keeps such fields out of the
+  projections.
+- Tests: package tests for the snapshot, the section's exact IDs and values, the claim labels, the escaped, capped, and
+  copyable drawing, no marker view in the panel, and the announced and polled redraws. UI tests show a tab's markers in
+  its expanded section, their removal after Rebuild Tab, and the pane-level section. The review capture is of the tab's
+  marker fields.
+- The decisions are in the Decision Log as run best guesses.
 
 ## Decision Log
 
@@ -666,6 +856,115 @@ None.
   M1's As built.
 - 2026-12-06 (autonomous): M1 ruling 7: an unread snapshot field traps in debug builds and answers a safe default in
   release, for every accessor alike, so a forgotten field never crashes a release build.
+- 2026-12-07 (user): M2 planning. The user decided that `AppletUndoState` requires `Encodable` on its initializer, so
+  every producer can be shown, enforced at compile time. The value is still stored as it is, so a close and a reopen
+  cost no conversion. Only the panel and Copy encode it, off the main thread, under the cap. "What the panel shows"
+  amended. It said before: "`AppletDescription`'s
+  Codable form drops the last two, so the panel encodes each part itself", with no rule for how the undo part becomes
+  encodable.
+- 2026-12-07 (run best guess, addition): the snapshot gains UTERM-033's per-pane state for the panel only: the pane's
+  group record, its pending adoption request, and its saved control intent. M1 left the choice to M2. The panel shows
+  hidden state raw as a goal, so each is shown. `list-panes` reads none, and a test pins it. Scripts therefore see no
+  more than before.
+- 2026-12-07 (run best guess): controller rows come from a new `ControllerAuthority` member that reports a live run and
+  whether it is a direct client. A bare `controllerRun` identity would label three cases wrong: a direct client's
+  identity is a claim, a revoked run is gone, and an unsigned script file's ID is a claim. The label comes from the
+  report's kind. A run that ended shows as a plain script with no run.
+- 2026-12-07 (run best guess): a payload's quote is drawn as a backslash and a quote, added on top of the shared helper,
+  since the helper's escape set has no quote. The helper itself is unchanged, so no second escape set exists.
+- 2026-12-07 (run best guess): the panel's encode of the undo part is under the cap, as the user decided. A budgeted
+  encoder turns the typed value into JSON on a background task. Each string, key, element, and byte of data takes
+  from the 256 KB budget, and once it is spent the encoder builds nothing more and only counts what it skips. Memory
+  and the result stay within the budget, and the cell says how many bytes were cut. The typed value is still walked
+  to count, off the main thread. Copy encodes the whole value with no budget. An earlier build encoded the whole part
+  for the panel. That was a shortcut the plan did not approve, and it is replaced. The panel holds no encoded part,
+  drawn text, or running encode while it is hidden.
+- 2026-12-07 (run best guess): verbatim bytes are judged as text or hex on the bytes the cap keeps, so the main thread
+  validates no more than the cap. Copy judges the whole value. A value whose kept prefix is UTF-8 and whose tail is not
+  shows as text and copies as hex. This is rare and is left as a residual.
+- 2026-12-07 (run best guess): the tab sections are collapsible by a disclosure button. The selected tab starts open and
+  the rest start closed, and a hand toggle survives a redraw. Pick mode's expansion of a picked tab is M3's.
+- 2026-12-07 (run best guess): the panel opens 460 by 620 points, resizes down to 360 by 240, and sits at the top right of
+  the main screen's visible frame, so it covers the inspected window as little as it can.
+- 2026-12-07 (run best guess): "Pane Inspector" has no ellipsis in the menu. It opens no dialog that asks for input.
+- 2026-12-07 (autonomous, correction of fact): amended "Dependencies", the "Drawing untrusted text raw" and "The current directory in the polled
+  snapshot" decisions, and the Risks entry on the two bug fixes. They said both fixes were still to come. Both are in.
+  The Risks entry said before: "M2 waits on two bug fixes outside this proposal. The directory-check bug's fix still needs
+  a design call." UTERM-050 made that call.
+- 2026-12-07 (run best guess): M3 built. One pick ends pick mode, as an eyedropper does. A user who wants a second pick
+  presses the target button again.
+- 2026-12-07 (run best guess): only a primary press picks, a Control-click included. A right or other press is dropped
+  with its drag and release, picks nothing, and leaves pick mode on. A press on a window with no pane, such as the
+  Controllers window, the status bar, a divider, or the title bar, is dropped the same way.
+- 2026-12-07 (run best guess): a picked tab starts expanded, over a hand collapse. A tab that is both selected and picked
+  reads "(selected, picked)". The follow toggle can only turn following on, and it is disabled while following.
+- 2026-12-07 (run best guess): while pick mode is on, every window but the panel has its motion, enter, exit, cursor
+  update, and scroll dropped. Every key but an unmodified Esc passes to the focused applet.
+- 2026-12-07 (run best guess, override pending): the filter that drops pick-mode events sits in an `NSApplication` subclass ahead of
+  `super.sendEvent`, not in a local monitor. Evidence: local monitors run inside `sendEvent`, and a probe of two monitors
+  ran the first-added one first in one run and the second-added one first in another. The map's monitor takes focus on a
+  left press and opens a menu on a right press, so order decides whether a pick click edits the map. A shared filter
+  means no applet can forget to yield. The work keeps Esc as the only key pick mode intercepts, as "A floating panel"
+  says, and the gate does nothing outside pick mode. Only the mechanism changed. A monitor became a `sendEvent` gate,
+  because the order of local monitors is not stable. The gate also owns pick mode's mouse events, which "What a pick
+  click does" requires. The user's line in "A floating panel" is left as written, and a `**Pending override:**` line
+  beside it recommends mechanism-neutral wording.
+- 2026-12-07 (run best guess, addition): the overlay fallback is built, since its trigger fired. With two overlapping
+  windows and the second key, a pick click on the first window's bare strip came back with the first window in front,
+  though no focus-out reached the second. A child overlay failed the same way, since a click on a child raises its parent.
+  A separate transparent panel ordered just above each main window held. Its pixels carry an alpha of 0.01, since a pixel
+  with no alpha lets the click through. "Takes clicks over its clear pixels" in the M3 check now reads "nearly clear". The
+  risk entry is closed. A window opened while pick mode runs gets no overlay. The M3 overlay bullet was conditional
+  before: "If the overlay fallback is built, ...". The fallback is built, so the bullet now holds unconditionally.
+- 2026-12-07 (run best guess): pick mode ending from outside while the app stays active keeps draining a held press
+  until its release arrives. Only the app deactivating forgets it, since the release may never come then.
+- 2026-12-07 (run best guess): the window-under-the-pointer ending counts only a main window pick mode covered. A menu's
+  pop-up window closed under the pointer and ended pick mode, which the UI test found.
+- 2026-12-07 (run best guess): a controller's synthesized input is not blocked by pick mode. It does not pass through
+  the event queue. A web page's pointer events are not covered by a UI test, since the same filter drops them.
+- 2026-12-07 (run best guess): M4's section labels are `StaticString`. The compiler then keeps a title, a path, or any
+  other program text out of a label cell, as "Drawing untrusted text raw" asks. A list, such as a book's requester keys or
+  a helper's capabilities, is one JSON field.
+- 2026-12-07 (run best guess): no raw-bytes value exists in a section. No field needs one. The browser's history is a byte
+  count, and the placeholder's verbatim bytes already show under Description.
+- 2026-12-07 (run best guess): a tab's applet fields draw inside the tab's section, after "Selected", each labeled
+  "Heading: label". A section needs no subheading row. The IDs carry the tab section's ID, so the selected tab and a picked
+  tab can publish the same keys without a clash.
+- 2026-12-07 (run best guess): each applet publishes its own owning grant, such as a terminal tab's opener and a browser
+  tab's owner. The host does not add one generic field from the snapshot's tab owners. An applet that tracks no owner
+  publishes none.
+- 2026-12-07 (run best guess): tab expansion moved from the panel's controller to the model. Which tabs draw open decides
+  which tabs the snapshot reads, so one owner holds it. A hand toggle then reads and draws at once, which is how a
+  collapsed tab shows its values on the turn it opens. The M2 entry on collapsible tab sections is unchanged.
+- 2026-12-07 (run best guess): test fixtures keep the empty default for both members. The base fixture class declares them,
+  so a fixture that publishes sections is reached through `any Applet`.
+- 2026-12-07 (run best guess, addition): M5 puts the pane-level markers in a panel-only snapshot field and a section of their own,
+  "Markers beside the badge". The proposal listed markers only at tab level. A driver's chip is on no tab, and a one-tab
+  pane draws its tab's markers at the pane, so a tab-only listing would leave the badge's chip out of the panel. "What
+  the panel shows" is amended to say so. Its tab-level bullet said before: "Markers, once UTERM-041 adds them (M5)", and
+  it had no pane-level markers. M5's second bullet is amended the same way.
+- 2026-12-07 (run best guess): the poll's reads build the host fields (ID, title, details, markers) for every tab,
+  collapsed ones included, so the main-thread work grows with the tab count. This is accepted. Applet sections are read
+  only for open tabs, and every field is capped. Skipping collapsed tabs' host fields would need a second read path, and
+  the cost is small next to the `describe()` call the host already makes at every applet change.
+- 2026-12-07 (run best guess): the panel shows a marker's raw kind and action words, such as `runEnded` and
+  `rebuildTab`, on purpose. They are diagnostic raw state, not uniterm's own wording for the marker. This bears on
+  proposed ADR-17 P1. An accepted ADR-17 would need to exempt this panel from it, or the panel would need to change.
+- 2026-12-07 (run best guess): a tab's markers ride the tabs the snapshot already holds, with no new mask bit.
+  `list-panes` names its fields one by one, so markers stay out of its output, and a test pins it.
+- 2026-12-07 (run best guess, addition): the panel shows more than a marker's kind and actions. It also shows the grants an
+  authority marker names and the controller names a chip carries, each under a label that says it is a claim. A grant
+  also shows the standing of the controller row with the same grant string. The markers carry these values, and the
+  panel shows hidden state raw as a goal. No name is ever joined to a row, since a name proves nothing.
+- 2026-12-07 (run best guess): markers show as raw words and never as indicators, as the Impacts entry on UTERM-041 says.
+  A marker's meaning text and symbol appear nowhere in the panel.
+- 2026-12-07: ADR candidate (cuts across the system): app-level input suppression is enforced by uniterm
+  ahead of every applet and every applet's own monitor, so a pick click reaches no applet whatever monitor it installs.
+  Undecided. Found in UTERM-048 M3.
+- 2026-12-07 (autonomous, correction of fact): the ADR candidate above overstates what was built. The gate acts only
+  while pick mode is on, and a controller's synthesized input does not pass through it. Read the candidate as: while
+  pick mode is on, uniterm drops pointer events and Esc in the application's event dispatch, ahead of every applet and
+  every applet's own monitor, so a pick click reaches no applet whatever monitor it installs. It stays Undecided.
 
 ## References
 

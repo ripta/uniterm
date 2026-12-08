@@ -367,6 +367,32 @@ final class ExecLayoutTests: XCTestCase {
     XCTAssertEqual(driverChips(controller, pane), [], "the revoked driver kept its chip")
   }
 
+  /// Catches a pane-level marker list that disagrees with the badge. A driver's chip is on no
+  /// published tab, so the snapshot builds it at pane level, the same list the pane draws. It is
+  /// gone once the driver is revoked.
+  func testTheSnapshotHoldsTheDriversChipThatNoTabCarries() async throws {
+    let fixture = try makeFixture()
+    let controller = try fixture.openWindow()
+    let (pane, members) = try await presented(fixture, controller)
+
+    await waitUntil("the driver's chip shows") {
+      driverChips(controller, pane) == [[driverName(controller, pane)]]
+    }
+
+    let snapshot = try XCTUnwrap(controller.snapshot(of: pane, reading: .all))
+
+    XCTAssertEqual(snapshot.paneMarkers, controller.paneArea.paneView(for: pane)?.paneMarkers)
+    XCTAssertEqual(snapshot.paneMarkers.map(\.kind), [.chip])
+    XCTAssertEqual(snapshot.paneMarkers.first?.controllers, [driverName(controller, pane)])
+    XCTAssertTrue(snapshot.tabs.all.allSatisfy { $0.markers[.chip] == nil })
+
+    controller.revokeController(members[0])
+
+    let after = try XCTUnwrap(controller.snapshot(of: pane, reading: .all))
+
+    XCTAssertEqual(after.paneMarkers, [])
+  }
+
   /// Catches a one-controller revoke that misses a driver, or ends more than the driver's grant.
   /// A member of the driver's group lists the driver with its owner number and its reach. Revoking
   /// it takes the group and marks the run revoked. The driver keeps the channel to its own pane,

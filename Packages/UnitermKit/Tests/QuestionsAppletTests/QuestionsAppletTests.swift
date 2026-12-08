@@ -204,6 +204,55 @@ final class QuestionsAppletTests: XCTestCase {
         restoring: AppletDescription(type: "questions", version: 2, payload: .object([:]))))
   }
 
+  /// Catches a pane that publishes only counts and no requester. The pane shows how full it is
+  /// with the requester keys as one list. Each tab shows its requester, the pane that asked, and
+  /// whether its form is open or resolved. The empty tab and an unknown ID answer nothing.
+  func testItPublishesTheBookAndEachRequestersTab() throws {
+    let (applet, _) = makeApplet(cap: 4)
+
+    func pane() -> [String: AppletInspectionField.Value] {
+      var found: [String: AppletInspectionField.Value] = [:]
+
+      for section in applet.inspectionSections() {
+        for field in section.fields { found[field.id] = field.value }
+      }
+
+      return found
+    }
+
+    XCTAssertEqual(pane()["open-forms"], .text("0"))
+    XCTAssertEqual(pane()["cap"], .text("4"))
+    XCTAssertEqual(pane()["requester-keys"], .json(.array([])))
+    XCTAssertEqual(applet.inspectionSections(of: applet.publishedTabs.selected), [])
+
+    var asking = requester("a", name: "Build script")
+
+    asking.askingPane = .open(label: "Pane 3")
+
+    guard case .opened(let tab, _) = applet.open(simple, for: asking, resolved: { _ in }) else {
+      return XCTFail("did not open")
+    }
+
+    applet.open(simple, for: requester("b")) { _ in }
+
+    XCTAssertEqual(pane()["open-forms"], .text("2"))
+    XCTAssertEqual(pane()["entries"], .text("2"))
+    XCTAssertEqual(pane()["requester-keys"], .json(.array([.string("a"), .string("b")])))
+
+    var shown: [String: AppletInspectionField.Value] = [:]
+
+    for section in applet.inspectionSections(of: tab) {
+      for field in section.fields { shown[field.id] = field.value }
+    }
+
+    XCTAssertEqual(shown["requester-key"], .text("a"))
+    XCTAssertEqual(shown["requester-name"], .text("Build script"))
+    XCTAssertEqual(shown["asking-pane"], .text("Asked from Pane 3"))
+    XCTAssertEqual(shown["entry-phase"], .text("open"))
+    XCTAssertEqual(applet.inspectionSections(of: tab), applet.inspectionSections(of: tab))
+    XCTAssertEqual(applet.inspectionSections(of: AppletTabID(epoch: 0, serial: 0)), [])
+  }
+
   /// Catches a tab title or header that the script could write, and a status line that carries the
   /// script's own text. The tab names the requester as the host gave it.
   func testTheTabNamesTheRequesterAndArrivalPostsAStatusLine() throws {

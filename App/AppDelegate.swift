@@ -57,6 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private var settingsWindowController: SettingsWindowController?
   private var pendingRequestsWindowController: PendingRequestsWindowController?
   private var controllersWindowController: ControllersWindowController?
+  private var paneInspector: PaneInspectorController?
   private let clipboard = PasteboardClipboard()
   private var pendingObserver: ChangeObservers.Token?
   private var adoptionObserver: ChangeObservers.Token?
@@ -483,6 +484,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         showSettings: { [weak self] in self?.presentSettings() },
         showPendingRequests: { [weak self] in self?.presentPendingRequests() },
         showControllers: { [weak self] in self?.presentControllers() },
+        showPaneInspector: { [weak self] in self?.togglePaneInspector() },
         suspendAllControllers: { [weak self] in self?.windowSet?.suspendAllControllers() },
         resumeAllControllers: { [weak self] in self?.windowSet?.resumeAllControllers() },
         showSuspendedControllers: { [weak self] in
@@ -1070,6 +1072,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       controllersWindowController ?? ControllersWindowController(scriptHost: scriptHost)
     controllersWindowController = controller
     controller.present()
+  }
+
+  /// Opens the Pane Inspector, or closes it when it is open. The panel never takes key status.
+  private func togglePaneInspector() {
+    guard let windows = windowSet else { return }
+
+    let inspector =
+      paneInspector ?? PaneInspectorController(windows: windows, pasteboard: inspectorPasteboard())
+    paneInspector = inspector
+    inspector.toggle()
+  }
+
+  /// Where the inspector's Copy writes. UI tests set `UNITERM_TEST_INSPECTOR_PASTEBOARD` to the
+  /// name of a private pasteboard, so no test touches the clipboard the developer is using. Only
+  /// debug builds honor it.
+  private func inspectorPasteboard() -> NSPasteboard {
+    #if DEBUG
+      if let name = debugEnvironment["UNITERM_TEST_INSPECTOR_PASTEBOARD"],
+        name.hasPrefix("uniterm-test-")
+      {
+        return NSPasteboard(name: NSPasteboard.Name(name))
+      }
+    #endif
+
+    return .general
   }
 
   private func presentPendingRequests() {

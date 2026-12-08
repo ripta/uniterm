@@ -835,6 +835,12 @@ final class FakeControllerAuthority: ControllerAuthority {
 
   func controllerAdoptionFacts(_ id: UInt64) -> ControllerAdoptionFacts? { facts[id] }
 
+  /// What each connection's live run says it is, direct clients included. A connection with none
+  /// has no run.
+  var reports: [UInt64: ControllerRunReport] = [:]
+
+  func controllerRunReport(_ id: UInt64) -> ControllerRunReport? { reports[id] }
+
   func controllers(actingIn window: UInt64) -> Set<UInt64> { acting[window] ?? [] }
 
   func revokeControllers(_ ids: Set<UInt64>) {}

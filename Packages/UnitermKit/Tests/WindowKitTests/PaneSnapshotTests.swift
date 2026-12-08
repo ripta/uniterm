@@ -100,11 +100,15 @@ final class PaneSnapshotTests: XCTestCase {
 
     let before = Observed(controller, pane, applet)
     applet.describeCalls = 0
+    applet.paneSectionCalls = 0
+    applet.tabSectionCalls = []
 
     _ = controller.snapshot(of: pane, reading: .all)
 
     XCTAssertEqual(Observed(controller, pane, applet), before)
     XCTAssertEqual(applet.describeCalls, 1)
+    XCTAssertEqual(applet.paneSectionCalls, 1)
+    XCTAssertEqual(applet.tabSectionCalls, [applet.tabID(0)])
   }
 
   /// Catches a projection that depends on how much the snapshot read. The record built from the
@@ -160,12 +164,16 @@ final class PaneSnapshotTests: XCTestCase {
 
       XCTAssertFalse(fields.contains(.description))
       XCTAssertFalse(fields.contains(.controllers))
+      XCTAssertFalse(fields.contains(.paneSections))
+      XCTAssertFalse(fields.contains(.tabSections))
       XCTAssertEqual(fields.contains(.title), shown)
       XCTAssertEqual(fields.contains(.directory), shown)
 
       let member = ListPanesProjection.memberFields(shown: shown)
 
       XCTAssertFalse(member.contains(.description))
+      XCTAssertFalse(member.contains(.paneSections))
+      XCTAssertFalse(member.contains(.tabSections))
       XCTAssertFalse(member.contains(.directory))
     }
   }

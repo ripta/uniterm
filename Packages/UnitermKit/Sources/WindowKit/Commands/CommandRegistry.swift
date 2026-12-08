@@ -9,6 +9,9 @@ public struct AppCommandHooks {
   public var showPendingRequests: @MainActor () -> Void
   public var showControllers: @MainActor () -> Void
 
+  /// Opens the Pane Inspector, or closes it when it is open.
+  public var showPaneInspector: @MainActor () -> Void
+
   /// Suspends every REPL helper and exec driver in every window.
   public var suspendAllControllers: @MainActor () -> Void
 
@@ -39,6 +42,7 @@ public struct AppCommandHooks {
     showSettings: @escaping @MainActor () -> Void = {},
     showPendingRequests: @escaping @MainActor () -> Void = {},
     showControllers: @escaping @MainActor () -> Void = {},
+    showPaneInspector: @escaping @MainActor () -> Void = {},
     suspendAllControllers: @escaping @MainActor () -> Void = {},
     resumeAllControllers: @escaping @MainActor () -> Void = {},
     showSuspendedControllers: @escaping @MainActor () -> Void = {},
@@ -52,6 +56,7 @@ public struct AppCommandHooks {
     self.showSettings = showSettings
     self.showPendingRequests = showPendingRequests
     self.showControllers = showControllers
+    self.showPaneInspector = showPaneInspector
     self.suspendAllControllers = suspendAllControllers
     self.resumeAllControllers = resumeAllControllers
     self.showSuspendedControllers = showSuspendedControllers

@@ -1597,3 +1597,23 @@ final class LinkHandler: NSObject, NSTextViewDelegate, @preconcurrency PDFViewDe
     onOpen?(url)
   }
 }
+
+extension TextViewerApplet {
+  /// The file the pane shows and its position in it, as the pane stores them. The live scroll
+  /// position is a read of the view and stays out. The stored anchor is what the layout saves.
+  public func inspectionSections() -> [AppletInspectionSection] {
+    [
+      AppletInspectionSection(
+        id: "text-viewer", heading: "Text viewer",
+        fields: [
+          .text("path", "File", record.path),
+          .encoded("anchor", "Stored position", record.anchor),
+          .encoded("pending-anchor", "Position waiting to apply", pendingAnchor),
+          .flag("anchor-applied", "Position applied", anchorApplied),
+          .text("watched-path", "Watched path", watchedPath),
+          .flag("file-gone", "File moved or deleted", fileGone),
+          .text("load-origin", "Load origin", "\(loadOrigin)"),
+        ])
+    ]
+  }
+}

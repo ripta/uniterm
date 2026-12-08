@@ -61,7 +61,7 @@ public struct TerminalDescription: Codable, Equatable, Sendable {
 
   /// A tab the user closed, as undo needs it. The stamp orders it against every other close in the
   /// window. The index is where the tab sat after the close dialog returned.
-  public struct ClosedTab: Equatable, Sendable {
+  public struct ClosedTab: Equatable, Sendable, Encodable {
     public var stamp: UInt64
     public var index: Int
     public var title: String
@@ -80,9 +80,10 @@ public struct TerminalDescription: Codable, Equatable, Sendable {
     }
   }
 
-  /// Held as the value itself, never encoded, since a closed tab's scrollback can be large and a
-  /// description is made on every layout save.
-  struct UndoState: Equatable, Sendable {
+  /// Held as the value itself, since a closed tab's scrollback can be large and a description is
+  /// made on every layout save. It is `Encodable` so the Pane Inspector can show it. Only the
+  /// inspector encodes it, off the main thread.
+  struct UndoState: Equatable, Sendable, Encodable {
     var closedTabs: [ClosedTab]
   }
 

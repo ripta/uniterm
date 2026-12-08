@@ -77,6 +77,16 @@ public final class WindowSet {
 
   private var lastDriverOwner: UInt64 = 0
 
+  /// Tells observers that something the Pane Inspector shows may have changed, in any window: a
+  /// focus move, a title or segment change, a tab change, a control change, a window becoming key,
+  /// a window closing, or an adoption request filed or answered.
+  ///
+  /// It fires in the middle of the change, so an observer marks itself dirty and reads once the
+  /// turn ends. It carries no payload, since the reader asks for what it shows.
+  public let paneChanges = ChangeObservers()
+
+  private var adoptionToken: ChangeObservers.Token?
+
   /// The open windows' controllers, oldest first. A window leaves the list the moment it closes.
   public private(set) var controllers: [MainWindowController] = []
 
@@ -229,6 +239,8 @@ public final class WindowSet {
     self.makePreparedController = makePreparedController
     self.makePoppedController = makePoppedController
     self.makeController = makeController
+
+    adoptionToken = adoptionRequests.changes.add { [weak self] in self?.paneChanges.notify() }
   }
 
   /// The screens attached now. The first is the main screen.
@@ -312,6 +324,7 @@ public final class WindowSet {
 
     keyOrder.removeAll { $0 === controller }
     keyOrder.append(controller)
+    paneChanges.notify()
   }
 
   /// The focused pane of the window that was key last. Nil when no window is open.
@@ -755,8 +768,10 @@ public final class WindowSet {
       self?.windowDidClose(controller)
     }
     controller.onLayoutChange = { [weak self] in
+      self?.paneChanges.notify()
       self?.onLayoutChange?()
     }
+    controller.onInspectableChange = { [weak self] in self?.paneChanges.notify() }
     controller.onBecomeKey = { [weak self] controller in
       self?.noteKey(controller)
     }
@@ -1022,6 +1037,7 @@ public final class WindowSet {
 
     keyOrder.removeAll { $0 === controller }
     closing.append(controller)
+    paneChanges.notify()
     onLayoutChange?()
 
     Task { @MainActor [weak self] in

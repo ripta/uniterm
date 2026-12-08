@@ -25,6 +25,7 @@ extension CommandID {
   public static let showSettings: CommandID = "uniterm.settings"
   public static let showPendingRequests: CommandID = "uniterm.show-pending-requests"
   public static let showControllers: CommandID = "uniterm.show-controllers"
+  public static let showPaneInspector: CommandID = "uniterm.show-pane-inspector"
   public static let suspendControllers: CommandID = "uniterm.suspend-controllers"
   public static let resumeControllers: CommandID = "uniterm.resume-controllers"
   public static let suspendAllControllers: CommandID = "uniterm.suspend-all-controllers"

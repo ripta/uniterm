@@ -95,3 +95,25 @@ final class LauncherApplet: Applet {
     launcher.apply(palette)
   }
 }
+
+extension LauncherApplet {
+  /// What the launcher holds: the filter and command the user typed, which entry is selected, why
+  /// the last open was refused, and where it opens. The typed text is not saved, so this is the
+  /// only place it shows.
+  func inspectionSections() -> [AppletInspectionSection] {
+    let model = launcher.model
+
+    return [
+      AppletInspectionSection(
+        id: "launcher", heading: "Launcher",
+        fields: [
+          .text("filter", "Filter", model.filter),
+          .text("selected", "Selected entry", model.selection.map { "\($0.kind)" }),
+          .text("command", "Typed command", model.command),
+          .text("refusal", "Why the last open was refused", model.refusal?.reason),
+          .flag("offers-place", "Offers a place search", model.offersPlace),
+          .text("opens-in", "Opens in", currentDirectory),
+        ])
+    ]
+  }
+}

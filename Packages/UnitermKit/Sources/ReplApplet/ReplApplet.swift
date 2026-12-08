@@ -774,3 +774,35 @@ public final class ReplApplet: Applet, InputOwning, ControllerSuspending {
     }
   }
 }
+
+extension ReplApplet {
+  /// The helper's phase and process, and what it was started with. The history itself is never
+  /// published, only its size. The helper's start time is the raw integer the applet holds.
+  public func inspectionSections() -> [AppletInspectionSection] {
+    var reason: String?
+    let phaseName: String
+
+    switch phase {
+    case .idle: phaseName = "idle"
+    case .running: phaseName = "running"
+    case .ended(let why):
+      phaseName = "ended"
+      reason = why
+    }
+
+    return [
+      AppletInspectionSection(
+        id: "repl", heading: "REPL",
+        fields: [
+          .text("phase", "Phase", phaseName),
+          .text("ended-reason", "Why the helper ended", reason),
+          .number("pid", "Helper process ID", processIdentity.map { Int($0.pid) }),
+          .number("started", "Helper start time", processIdentity?.started),
+          .list("capabilities", "Helper capabilities", helperCapabilities.sorted()),
+          .flag("evaluating", "Evaluating", evaluating),
+          .flag("suspended", "Showing the suspended view", showsSuspended),
+          .number("history-lines", "History lines", history.lines.count),
+        ])
+    ]
+  }
+}

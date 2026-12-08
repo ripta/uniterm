@@ -14,10 +14,10 @@ row's report is `20261207-uterm-048-m2-m5-pane-inspector.md`.
 | UTERM-050 M1 | DONE |
 | UTERM-050 M2 | DONE |
 | UTERM-050 M3 | DONE |
-| UTERM-048 M2 | QUEUED |
-| UTERM-048 M3 | QUEUED |
-| UTERM-048 M4 | QUEUED |
-| UTERM-048 M5 | QUEUED |
+| UTERM-048 M2 | DONE |
+| UTERM-048 M3 | DONE |
+| UTERM-048 M4 | DONE |
+| UTERM-048 M5 | DONE |
 
 No row is held or blocked. UTERM-048 M2-M5 waits in-run on this row, since its M2 needs UTERM-050 M1's fix.
 
@@ -282,3 +282,27 @@ Commit: "Mark UTERM-050's interim M1 notes as superseded by M2".
   - ADVISORY, against ADR-16, which is still proposed: a script's `open-tab` held on a dead mount has no handle and no
     bound. `open-pane` and `open-window` answer with an ID at once. Revisit if ADR-16 is accepted.
 - The fixes changed only the proposal text, so no tests ran.
+
+## Final review
+
+Commit: "Correct two notes in the UTERM-050 and UTERM-048 proposals".
+
+The final review covered the whole run.
+
+- Reviewer: no correctness, security, or plan defects across both rows. It checked how the two rows meet:
+  - The inspector's directory reads go through `currentDirectory` and stored terminal fields, with no file-system work.
+  - Both proposals agree with each other, and the bug files and indexes are closed consistently.
+  - No scratch or debug artifacts are left outside `#if DEBUG`.
+- Two corrections of fact, each with its Decision Log entry:
+  - UTERM-050's M1 As built had its "Superseded by M2" text spliced mid-sentence. It was reordered.
+  - UTERM-048's ADR candidate overstated the gate. A correction entry gives the narrower reading: pick mode only.
+- adr-impact over the whole run: no conflicts, and the range edits no ADR.
+  - ADVISORY, ADR-17, which is proposed: the inspector, the status bar, and the wire word the directory differently.
+  - Uncovered decisions, deduplicated across both rows:
+    - An accessor or observer reports held state and does no I/O.
+    - A resolved type gates a launch at compile time.
+    - Pick mode's app-wide input gate. This one is recorded as Undecided in UTERM-048.
+    - The `Encodable` undo requirement, a weaker candidate.
+- `proposals.py check` leaves one finding, the UTERM-048 Pending override, which awaits the user.
+
+The run is done. No row is held or blocked, and nothing was stashed.

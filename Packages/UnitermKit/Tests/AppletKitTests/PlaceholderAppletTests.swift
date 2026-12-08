@@ -122,4 +122,24 @@ final class PlaceholderAppletTests: XCTestCase {
 
     XCTAssertTrue(host.exited)
   }
+
+  /// Catches a placeholder that tells the panel nothing of why it exists. The reason is the one
+  /// value shown nowhere else, and the kept type and size come with it. A tab ID answers nothing,
+  /// and two reads are equal, so an unchanged poll draws nothing.
+  func testItPublishesWhyItWasNotRestored() {
+    let kept = AppletDescription(
+      type: "synthetic-future-applet", version: 7, payload: .null, verbatim: Data([1, 2, 3]))
+    let placeholder = PlaceholderApplet(keeping: kept, reason: "Too new.")
+    let sections = placeholder.inspectionSections()
+
+    XCTAssertEqual(sections.map(\.id), ["placeholder"])
+    XCTAssertEqual(
+      sections[0].fields.map(\.id), ["reason", "kept-type", "kept-version", "kept-bytes"])
+    XCTAssertEqual(
+      sections[0].fields.map(\.value),
+      [.text("Too new."), .text("synthetic-future-applet"), .text("7"), .text("3")])
+    XCTAssertEqual(placeholder.inspectionSections(), sections)
+    XCTAssertEqual(placeholder.inspectionSections(of: AppletTabID(epoch: 0, serial: 0)), [])
+    XCTAssertEqual(placeholder.inspectionSections(of: placeholder.publishedTabs.selected), [])
+  }
 }

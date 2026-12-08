@@ -366,8 +366,8 @@ Amended 2026-12-07; see Decision Log.
   whose open file has no absolute folder falls to its start directory by the same string test. The test lives in one
   helper in the applet contract's module, `AppletDirectory.absolute`.
 - A terminal's new tab with no directory named checks the reported directory itself, on the main thread, as the other
-  call sites do until M2. Superseded by M2: the terminal's own check is gone. It falls back to the directory the tab started in, then to home. This changes today's
-  fallback, which went from the reported directory straight to home.
+  call sites do until M2. This changes today's fallback, which went from the reported directory straight to home.
+  Superseded by M2: the terminal's own check is gone. It falls back to the directory the tab started in, then to home.
 - Script `open-tab` now passes no directory to the applet when the call names none. The terminal chooses its own start.
   Before, the window passed the pane's reported directory, which the applet treated as checked. Superseded by M2: with
   none named, `open-tab` resolves the applet's hint first and passes the answer to the applet.
@@ -669,6 +669,12 @@ Amended 2026-12-07; see Decision Log.
   The patch count reads in full: the "three patches" and "fourth patch" text predates patches 004 and 005. It now reads
   five patches, and M3's is the sixth, 006.
   The decision's bullet for the patch now names the `/` outcome. The text is amended in place.
+- 2026-12-07 (autonomous, correction of fact): reordered M1's As built bullet on a terminal's new tab. The text said
+  before: "...as the other call sites do until M2. Superseded by M2: the terminal's own check is gone. It falls back to
+  the directory the tab started in, then to home. This changes today's fallback, which went from the reported directory
+  straight to home." The "Superseded by M2" sentences were spliced before "This changes today's fallback", so the
+  fallback sentence read as part of the M2 text. The M1 description and its fallback sentence now come first, and the
+  M2 note ends the bullet. No meaning changed.
 
 ## References
 

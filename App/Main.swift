@@ -13,7 +13,7 @@ enum UnitermMain {
       RecordingApplication.startIfAsked(by: debugEnvironment)
     #endif
 
-    let application = NSApplication.shared
+    let application = UnitermApplication.shared
     let delegate = AppDelegate(debugEnvironment: debugEnvironment)
     application.delegate = delegate
     application.setActivationPolicy(.regular)

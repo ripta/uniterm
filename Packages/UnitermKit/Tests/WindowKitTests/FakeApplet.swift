@@ -121,6 +121,8 @@ class FakeApplet: Applet {
       var tab = authority.applyingChip(
         to: AppletTab(id: id, title: title, details: tabDetails[index] ?? []))
 
+      for marker in tabMarkers[id] ?? [] { tab.markers.insert(marker) }
+
       if !tabOwners.isEmpty {
         if let marker = authority.marker(forTabOwnedBy: tabOwners[id]) {
           tab.markers.insert(marker)
@@ -326,6 +328,29 @@ class FakeApplet: Applet {
   var canFind = true
   var finds = 0
 
+  /// The sections the fake publishes, at pane level and for each tab. A test sets them.
+  var paneSections: [AppletInspectionSection] = []
+  var tabSections: [AppletTabID: [AppletInspectionSection]] = [:]
+
+  /// How the host read them. A read of a tab the applet does not publish now is an unpublished ask.
+  var paneSectionCalls = 0
+  var tabSectionCalls: [AppletTabID] = []
+  var unpublishedAsks = 0
+
+  func inspectionSections() -> [AppletInspectionSection] {
+    paneSectionCalls += 1
+
+    return paneSections
+  }
+
+  func inspectionSections(of tab: AppletTabID) -> [AppletInspectionSection] {
+    tabSectionCalls.append(tab)
+
+    if !tabIDs.contains(tab) { unpublishedAsks += 1 }
+
+    return tabSections[tab] ?? []
+  }
+
   func start(origin: StartOrigin) {
     started = true
     startOrigin = origin
@@ -336,6 +361,10 @@ class FakeApplet: Applet {
   var extraMarkers: [AppletMarker] = [] {
     didSet { host?.appletTabsDidChange(self) }
   }
+
+  /// Markers a tab carries whatever the tab count, set without telling the host, so a test shows
+  /// what a poll finds that no change announced.
+  var tabMarkers: [AppletTabID: [AppletMarker]] = [:]
 
   /// Every marker action the host asked the fake to perform, oldest first.
   var performedMarkerActions: [AppletMarkerAction] = []
