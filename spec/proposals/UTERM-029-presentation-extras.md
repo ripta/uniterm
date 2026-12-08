@@ -16,8 +16,8 @@
 ## Impacts
 
 - UTERM-032 — "The declaration and the host functions", "The input file is read by the command", "Calls without an
-  input file", and the sheet line: a PDF and an image folder join text as input kinds, under a new edition of the declarable
-  `input-file` kind. The command opens a PDF and passes its descriptor instead of reading text. The UTF-8 check and the
+  input file", and the sheet line: a PDF and an image folder join text as input kinds of the declarable
+  `input-file` kind, with no new edition. Amended 2026-12-08; see Decision Log. The command opens a PDF and passes its descriptor instead of reading text. The UTF-8 check and the
   size cap apply to text input only. New host functions return the kind, the input's base name, a PDF's pages, and a
   folder's images, which amends "No function returns the file's own path". `input-text` raises for a PDF or folder
   input. The sheet line and the stored folder kind's meaning name PDF pages, with no change to the stored version.
@@ -101,9 +101,10 @@ rules as they are. (autonomous)
 
 - A `.pdf` that does not parse, or is locked, ends the run after approval with a message, before any pane opens. A text
   file that holds PDF bytes fails UTERM-032's UTF-8 check, as it does today.
-- A script declares `{:kind :input-file}`, and the kind's edition moves with the new inputs, so an approval made at the
-  earlier edition no longer covers it and the user is asked again. A script written for text only that is given a PDF
-  fails by name when it calls `input-text`, and one given a folder fails the same way.
+- A script declares `{:kind :input-file}`. The kind is never stored, since a run that takes an input file asks for the
+  folder kind. An approval is stored as `input-folder`, which keeps its edition, so the new inputs ask no one again. A
+  script written for text only that is given a PDF fails by name when it calls `input-text`, and one given a folder
+  fails the same way. Amended 2026-12-08; see Decision Log.
 - `(uniterm/input-kind)` returns `:text`, `:pdf`, or `:folder`. `(uniterm/input-name)` returns the input's canonical
   base name, not its path, so a generated reference names the file inside the granted folder.
 - `(uniterm/input-pages)` returns a PDF input's page count and its outline titles by page. `(uniterm/input-images)`
@@ -234,16 +235,16 @@ Decision: every contract this proposal changes ships in one app bundle with its 
 (autonomous) Amended 2026-11-27; see Decision Log.
 
 - ScriptWire, between the `uniterm` command and the app, gains the descriptor message in place, since ScriptWire is at
-  0 under UTERM-063. A mismatched command is refused by name, and a swapped bundle is caught by its identity check.
-  Amended 2026-11-27; see Decision Log.
+  0 under UTERM-063. A swapped or mismatched command is refused by its identity check before any message changes
+  meaning. A message tag this build does not read is refused by name. Amended 2026-12-08; see Decision Log.
 - The document helper ships in the app bundle and refuses a protocol mismatch at its hello, as it does today.
 - The viewer's schema stays 0.0. A newer presenter on an older viewer is refused by name where its command changed.
   PDF page references change no command and no argument, since a reference is Markdown inside `show-markdown`'s text. A
   presenter that sends one to an older viewer is not refused, and the older viewer shows alt text for it. An older
   presenter on a newer viewer works, and a `![](x.pdf)` it sends now shows the page. That changes what an existing
   command renders, and is accepted for the reason in "PDF page references". Amended 2026-12-08; see Decision Log.
-- An older build reads an approval at the `input-file` edition it does not know as newer, and keeps it unread. An
-  older presenter declares the kind alone and fails by name when it calls `input-text` on a PDF or a folder.
+- No approval stores the `input-file` kind, so no older build reads one as newer. An older presenter declares the kind
+  alone and fails by name when it calls `input-text` on a PDF or a folder. Amended 2026-12-08; see Decision Log.
 - The stored folder kind keeps its version, so a build without this proposal reads a folder remembered by a newer one.
   That older build shows images only, which is narrower.
 - An older app given the new presenter refuses its declaration by name, since ten digits on one command exceed that app's
@@ -277,8 +278,8 @@ None.
   there is an amendment that names this proposal.
 - **The new host functions are a published script API** — likelihood: low, impact: medium. Example scripts and users'
   copies will call `input-kind`, `input-name`, `input-pages`, and `input-images`. Mitigation: they exist only under
-  the `input-file` kind, so a change in meaning moves its edition, and an older script fails by name on a kind it never
-  read.
+  the `input-file` kind. That kind is never stored, so a change in meaning moves no edition, and an older script fails by
+  name on a kind it never read. Amended 2026-12-08; see Decision Log.
 
 ## Milestones
 
@@ -404,7 +405,7 @@ Amended 2026-12-08; see Decision Log.
 
 ### M3: PDF and image-folder inputs
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - `uniterm run presenter.janet talk.pdf` presents every page, one slide per page, with stepping and Go to Slide
 - `uniterm run presenter.janet ~/talks/pngs/` presents every image in natural name order and skips files that are not
@@ -431,11 +432,41 @@ Amended 2026-12-08; see Decision Log.
 - The input kind follows "Input kinds and host functions", and `input-text` raises for a PDF or a folder with a
   message naming the kind
 - The sheet line names images and PDF pages for every input kind
-- A mismatched command is refused by name at the first message that changed, and a swapped bundle by its identity
-  check. Amended 2026-11-27; see Decision Log
+- A swapped or mismatched command is refused by its identity check before any message changes meaning. A message tag
+  this build does not read is refused by name, proved at the codec. Amended 2026-12-08; see Decision Log
 - A PDF re-exported mid-rehearsal with fewer pages shows alt text past its end, never another file's page
 - A symlinked input names the canonical file in its generated references
-- An older build reads an approval at the new `input-file` edition as newer, and keeps it unread
+- A run that takes an input file stores the folder kind at its own edition and never the `input-file` kind, so the new
+  inputs ask no approval again. Amended 2026-12-08; see Decision Log
+
+**As built:**
+
+- A PDF input is not read by the command or by the app. The command opens it once, keeps the open descriptor, and sends
+  it to the app after admission. The app only checks that it is a regular file and hands it to the sandboxed document
+  helper, which returns the page count and the outline. A test pins that the descriptor stays at offset 0 and that the
+  wire carries no file bytes, which is how "reads no PDF bytes" is proved. A folder is listed by the command through a
+  duplicate of its descriptor, so the app reads nothing there.
+- The limits are best guesses. A title is cut at 240 bytes. The outline budget is 60000 bytes, counting 6 for each
+  title. The most pages is 5000, the most images is 5000, and the most folder entries looked at is 50000. Past a limit
+  the run ends with a message that names it. The outline travels in one message, so splitting it across frames is a
+  follow-up. `input-pages` returns `{:count n :titles {page title}}`, `input-images` returns a tuple of names, and
+  `input-kind` returns a keyword. An outline may nest 32 levels and hold 20000 entries, and the run ends past either.
+  Named destinations come from one pass over at most 2000 name tree nodes and 20000 pairs, and a name past those
+  resolves to nothing. The document helper's failure text is one fixed text per failure kind, and the host and the
+  command strip control characters from any refusal text before the terminal sees it.
+- The image rule is a fixed extension table in the command. A test checks that the viewer treats each listed extension
+  as a raster image. A `.pdf` in a folder is not listed. A name that is not UTF-8 or holds a control character is left
+  out, and a link is kept only when it resolves to a regular file inside the folder, outside the protected places.
+- The kind follows the canonical name, so a link named `deck.pdf` to a text file is text. A folder named `x.pdf` is a
+  folder.
+- The identity half of the mismatch check is reached end to end, since the command is identified before any message.
+  The decode half is proved at the codec, since a mismatched command is stopped first. The check text was amended.
+- The `input-file` edition stays at 0. No approval stores the kind, and a test pins that a run that takes an input file
+  stores only the folder kind at its own edition. That test proves the amended check.
+- UTERM-032 carries "Superseded in part by UTERM-029" at its refusal check and its As built line, with a Decision Log
+  entry. UTERM-007's marker was already in place.
+- The sheet line is one text for every kind, so one test of its wording covers all three. A full UI run is owed. The
+  screen was not usable for it. See the session report.
 
 ## Decision Log
 
@@ -557,6 +588,41 @@ Amended 2026-12-08; see Decision Log.
     proposal.
   - The display change. "Drawn again after a resize or a display change" is proved through the page's script seam. A real
     display move is left to the user.
+
+- 2026-12-08 (work-queue, best guess): M3 built. The user has not confirmed these.
+  - The mismatch check. M3's check said "A mismatched command is refused by name at the first message that changed, and a
+    swapped bundle by its identity check. Amended 2026-11-27". A mismatched command is stopped by its identity check
+    before any message, so the decode half cannot be reached end to end. The check now says a swapped or mismatched
+    command is refused by its identity check, and a message tag this build does not read is refused by name, proved at
+    the codec. If this guess is wrong, the check needs a command that passes the identity check and sends a tag the app
+    does not read, which only a test-only identity bypass gives.
+  - The edition. Four texts said the `input-file` edition moves. "Input kinds and host functions" said "the kind's
+    edition moves with the new inputs, so an approval made at the earlier edition no longer covers it and the user is
+    asked again". "Version skew" said "An older build reads an approval at the `input-file` edition it does not know as
+    newer, and keeps it unread". The Impacts line for UTERM-032 said "under a new edition of the declarable `input-file`
+    kind", and the new-functions risk said "a change in meaning moves its edition". M3's check said "An older build
+    reads an approval at the new `input-file` edition as newer, and keeps it unread". None of it holds. The swap in
+    `DeclaredFile.swift` replaces `input-file` with the folder kind before any request, review, or store, so no approval
+    holds the `input-file` edition. A move would change nothing and would mislead the next reader, so the edition stays
+    at 0. The texts now say the kind is never stored, an approval is stored as `input-folder` at its own edition, and no
+    approval is asked again. That matches the accepted risk that a remembered folder shows PDF pages with no new sheet.
+    The check now names what a test proves. If this guess is wrong, a stored approval would have to hold the edition,
+    which is a design change to the store.
+  - "Version skew" said "A mismatched command is refused by name, and a swapped bundle is caught by its identity check.
+    Amended 2026-11-27". It now matches the amended M3 check on the mismatch above.
+  - The limits. A title is cut at 240 bytes. The outline budget is 60000 bytes at 6 bytes of overhead per title. The most
+    pages and the most images are 5000 each, and the most folder entries looked at is 50000. An outline over its budget
+    ends the run, and does not split across frames. If a limit is wrong, it is a constant in the wire and the command.
+    The document helper also stops an outline at 32 levels of nesting or 20000 entries, and the run ends with a message
+    that names the bound. The checks say a huge outline "ends the run with a message", so the bounds refuse the deck and
+    do not keep the titles gathered so far. A name tree is read once, from at most 2000 nodes and 20000 pairs, and a
+    name past those bounds resolves to nothing, so its page lists by number and the deck still opens. If the refusal is
+    wrong, the walk stops and keeps the page count and the titles so far, which is a change to the helper alone.
+  - The image rule. A fixed table of png, jpg, jpeg, gif, webp, heic, tif, tiff, and bmp, with a test against the
+    viewer's own table. If it is wrong, a folder lists a name the viewer shows as alt text, or leaves out one it draws.
+  - Return shapes. `input-kind` is a keyword, `input-pages` is `{:count n :titles {page title}}`, and `input-images` is a
+    tuple of names. If any is wrong, the presenter and its tests change with it.
+  - UTERM-032 carries "Superseded in part by UTERM-029" at its refusal check and its As built line, with its own entry.
 
 ## References
 

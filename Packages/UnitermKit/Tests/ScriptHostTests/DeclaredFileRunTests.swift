@@ -38,6 +38,10 @@ final class DeclaredFileRunTests: XCTestCase {
   /// How the tests answer each startup review. A test that answers itself sets it to nil.
   private var reviewAnswer: ControllerReviewChoice? = .allowForSession
 
+  /// What the host's page indexer does in a PDF test. A test sets it, and the host calls it with the
+  /// descriptor the command passed.
+  private var indexer: ScriptHost.PageIndexer?
+
   override func setUp() async throws {
     directory = try ScriptFixtures.makeSocketDirectory()
     work = try ControllerFixtures.temporaryFolder()
@@ -59,7 +63,14 @@ final class DeclaredFileRunTests: XCTestCase {
   private func startHost() throws {
     host = try ScriptFixtures.makeFileHost(
       directory: directory, work: work, helper: nil, settings: settings.store,
-      center: center)
+      center: center,
+      pageIndexer: { [weak self] descriptor in
+        guard let indexer = self?.indexer else {
+          return .failure(.init(text: "no indexer in this test"))
+        }
+
+        return await indexer(descriptor)
+      })
     undeclaredWatch = host.answerUndeclaredReviews(with: .askEachUse)
     reviewWatch = host.changes.add { [weak self] in
       guard let self else { return }
@@ -1514,7 +1525,7 @@ final class DeclaredFileRunTests: XCTestCase {
       ([fifo.path], 65, "is a FIFO"),
       ([binary.path], 65, "not UTF-8"),
       (["/dev/null"], 65, "under /dev"),
-      ([good.folder], 65, "is a folder"),
+      (["/"], 65, "is the root folder"),
     ]
 
     for (arguments, status, fragment) in cases {
@@ -1529,6 +1540,151 @@ final class DeclaredFileRunTests: XCTestCase {
     XCTAssertEqual(seenReviews.count, 0, "a refused input reached a sheet")
     XCTAssertEqual(seenRuns.count, 0)
     XCTAssertTrue(runFolders.isEmpty, "a refused run wrote a copy")
+  }
+
+  /// A file that declares an input file and prints what each kind of input gives it.
+  private func inspector() throws -> URL {
+    try source(
+      """
+      (declare-permissions {:name "Inspector"} {:kind :input-file})
+      (import uniterm)
+      (print (uniterm/input-kind) " " (uniterm/input-name))
+      (case (uniterm/input-kind)
+        :pdf (let [pages (uniterm/input-pages)]
+               (print "pages " (pages :count) " " ((pages :titles) 1) " " ((pages :titles) 3)))
+        :folder (print "images " (string/join (uniterm/input-images) ",")))
+      (print (uniterm/input-folder))
+      (flush)
+      """, named: "inspector")
+  }
+
+  /// What the page indexer saw of the descriptor it was given.
+  private final class Sighting: @unchecked Sendable {
+    var calls = 0
+    var offset: off_t = -1
+    var size: off_t = -1
+    var regular = false
+  }
+
+  /// Catches a PDF input that is read by the command or the app, or whose answer never reaches the
+  /// script. The indexer gets a descriptor at offset 0 of the whole file, so no byte was read before
+  /// it. The script sees the kind, the canonical name, the count, and the titles. The grant is the
+  /// PDF's folder, and the sheet names it.
+  func testAPDFInputIsIndexedFromItsUnreadDescriptorAndReachesTheScript() async throws {
+    let talk = try deck()
+    let pdf = URL(fileURLWithPath: talk.folder).appendingPathComponent("Slides.PDF")
+    let bytes = Data("%PDF-1.4 synthetic bytes the command must not read".utf8)
+    let sighting = Sighting()
+
+    try bytes.write(to: pdf)
+
+    indexer = { descriptor in
+      var info = stat()
+
+      sighting.calls += 1
+      sighting.offset = lseek(descriptor, 0, SEEK_CUR)
+      sighting.regular = fstat(descriptor, &info) == 0 && info.st_mode & S_IFMT == S_IFREG
+      sighting.size = info.st_size
+
+      return .success(
+        .init(
+          pageCount: 7,
+          titles: [.init(page: 1, title: "Intro"), .init(page: 3, title: "Caf\u{E9}")]))
+    }
+
+    let result = try await run(try inspector(), arguments: [pdf.path])
+
+    XCTAssertEqual(result.status, 0, result.standardError)
+    XCTAssertEqual(
+      result.standardOutput, "pdf Slides.PDF\npages 7 Intro Caf\u{E9}\n\(talk.folder)\n")
+    XCTAssertEqual(sighting.calls, 1)
+    XCTAssertEqual(sighting.offset, 0)
+    XCTAssertEqual(Int(sighting.size), bytes.count)
+    XCTAssertTrue(sighting.regular)
+    XCTAssertEqual(seenReviews.first?.requested, [.inputFolder(talk.folder)])
+  }
+
+  /// Catches a PDF the helper cannot read that still starts the script, or a refusal that loses the
+  /// helper's reason. The run ends with the reason and the script prints nothing.
+  func testAPDFTheHelperCannotReadEndsTheRunWithItsReasonBeforeTheScriptRuns() async throws {
+    let talk = try deck()
+    let pdf = URL(fileURLWithPath: talk.folder).appendingPathComponent("locked.pdf")
+
+    try Data("x".utf8).write(to: pdf)
+
+    indexer = { _ in .failure(.init(text: "The PDF is locked.")) }
+
+    let result = try await run(try inspector(), arguments: [pdf.path])
+
+    XCTAssertNotEqual(result.status, 0)
+    XCTAssertTrue(result.standardError.contains("The PDF is locked."), result.standardError)
+    XCTAssertEqual(result.standardOutput, "")
+  }
+
+  /// Catches a refusal text that carries an escape or a line break to the user's terminal. An
+  /// indexer that fails with both ends the command with one plain line.
+  func testAHostileFailureTextReachesTheTerminalAsOnePlainLine() async throws {
+    let talk = try deck()
+    let pdf = URL(fileURLWithPath: talk.folder).appendingPathComponent("hostile.pdf")
+
+    try Data("x".utf8).write(to: pdf)
+
+    indexer = { _ in .failure(.init(text: "locked\u{1B}[31m\nforged line")) }
+
+    let result = try await run(try inspector(), arguments: [pdf.path])
+
+    XCTAssertNotEqual(result.status, 0)
+    let refusal = result.standardError.split(separator: "\n").filter {
+      $0.contains("cannot read the PDF")
+    }
+
+    XCTAssertFalse(result.standardError.contains("\u{1B}"), result.standardError)
+    XCTAssertEqual(refusal.count, 1, result.standardError)
+    XCTAssertTrue(refusal.first?.hasSuffix("locked [31m forged line") == true, "\(refusal)")
+  }
+
+  /// Catches an index the app forwards without checking. A helper that sent a count of zero is
+  /// refused by the app, and the script never runs.
+  func testAnIndexThatDoesNotHoldUpIsRefusedByTheApp() async throws {
+    let talk = try deck()
+    let pdf = URL(fileURLWithPath: talk.folder).appendingPathComponent("odd.pdf")
+
+    try Data("x".utf8).write(to: pdf)
+
+    indexer = { _ in .success(.init(pageCount: 0, titles: [])) }
+
+    let result = try await run(try inspector(), arguments: [pdf.path])
+
+    XCTAssertNotEqual(result.status, 0)
+    XCTAssertTrue(result.standardError.contains("did not hold up"), result.standardError)
+    XCTAssertEqual(result.standardOutput, "")
+  }
+
+  /// Catches a folder input that reaches the page indexer, or whose images are not in order. The
+  /// command lists the folder, the grant is the folder itself, and no descriptor is passed.
+  func testAFolderInputIsListedByTheCommandAndNeverIndexed() async throws {
+    let talk = try deck(folder: "images")
+    let folder = URL(fileURLWithPath: talk.folder)
+    let sighting = Sighting()
+
+    for name in ["b 10.png", "b 2.png", "a.jpg", "notes.txt"] {
+      try Data("x".utf8).write(to: folder.appendingPathComponent(name))
+    }
+
+    indexer = { _ in
+      sighting.calls += 1
+
+      return .failure(.init(text: "a folder reached the indexer"))
+    }
+
+    let result = try await run(try inspector(), arguments: [talk.folder])
+
+    XCTAssertEqual(result.status, 0, result.standardError)
+    XCTAssertEqual(
+      result.standardOutput,
+      "folder \(folder.lastPathComponent)\nimages a.jpg,b 2.png,b 10.png\n\(talk.folder)\n")
+    XCTAssertEqual(sighting.calls, 0)
+    XCTAssertEqual(seenReviews.first?.requested, [.inputFolder(talk.folder)])
   }
 
   /// Catches a file with no mark taking an argument as its input, and a marked file running

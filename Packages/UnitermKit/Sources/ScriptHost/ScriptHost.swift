@@ -17,6 +17,55 @@ public final class ScriptHost {
   /// Makes the producer of a script's source, or says why none came back.
   public typealias ProducerIssuer = @MainActor (_ request: ScriptSourceRequest) -> ProducerRequest
 
+  /// Why a PDF input's index was not made. The text is the user's to read.
+  public struct PageIndexFailure: Error, Equatable, Sendable {
+    public let text: String
+
+    public init(text: String) {
+      self.text = text
+    }
+  }
+
+  /// Reads the page count and outline titles of the PDF a descriptor holds, in the sandboxed
+  /// document helper. The host imports neither the document wire nor the text viewer, so the app
+  /// supplies this. The descriptor stays the host's. The indexer duplicates it for its own use and
+  /// ends its work when its task is cancelled.
+  public typealias PageIndexer =
+    @MainActor (_ descriptor: Int32) async -> Result<PageIndexResult, PageIndexFailure>
+
+  /// What the indexer found, before the host checks it. The host trusts none of it.
+  public struct PageIndexResult: Equatable, Sendable {
+    public struct Title: Equatable, Sendable {
+      public let page: Int
+      public let title: String
+
+      public init(page: Int, title: String) {
+        self.page = page
+        self.title = title
+      }
+    }
+
+    public let pageCount: Int
+    public let titles: [Title]
+
+    public init(pageCount: Int, titles: [Title]) {
+      self.pageCount = pageCount
+      self.titles = titles
+    }
+  }
+
+  /// How far a run's input file message has come. A run's calls end the window for it.
+  enum InputState {
+    /// The run declared an input file and was admitted, and no call has been made.
+    case awaiting
+
+    /// The descriptor arrived. A second one is refused.
+    case received
+
+    /// A call came before the descriptor, so none may follow.
+    case closed
+  }
+
   /// The longest producer name shown, in UTF-8 bytes.
   static let maxLabelBytes = 64
 
@@ -82,6 +131,15 @@ public final class ScriptHost {
   var boundRepls: [UInt64: ScriptReplChannel] = [:]
 
   let reaper: ProcessReaper
+
+  /// Reads a PDF input's index. Without it, a PDF input is refused.
+  let pageIndexer: PageIndexer?
+
+  /// The input file message state of each admitted run that declares an input file.
+  var inputStates: [UInt64: InputState] = [:]
+
+  /// The page index reads under way, by connection.
+  var indexTasks: [UInt64: Task<Void, Never>] = [:]
 
   /// What bounds a REPL helper, and how the app reads its footprint and the time.
   let replLimits: ReplLimits
@@ -333,8 +391,10 @@ public final class ScriptHost {
     reaper: ProcessReaper = .live, replLimits: ReplLimits = .live,
     replProbes: ReplProbes = .live, controllers: ControllerSettings? = nil,
     clipboard: (any ScriptClipboard)? = nil,
-    permissionRequests: PermissionRequests = PermissionRequests(), settings: SettingsStore? = nil
+    permissionRequests: PermissionRequests = PermissionRequests(), settings: SettingsStore? = nil,
+    pageIndexer: PageIndexer? = nil
   ) {
+    self.pageIndexer = pageIndexer
     self.settings = settings
     self.controllerSettings = controllers
     driverTrust = DriverTrust(store: controllers?.trust)
@@ -468,6 +528,9 @@ public final class ScriptHost {
     case .fileDeclared(let connection, let json, let inputFolder, let file):
       receiveDeclaration(connection, json: json, inputFolder: inputFolder, file: file)
 
+    case .inputDescribed(let connection, let descriptor):
+      receiveInput(connection, descriptor: descriptor)
+
     case .undeclaredBegun(let connection, let request):
       begin(connection, .undeclared(request))
 
@@ -514,6 +577,8 @@ public final class ScriptHost {
 
     case .request(let connection, let id, let call):
       guard sessions[connection.id]?.refused != true, !connection.isClosed else { return }
+
+      if inputStates[connection.id] == .awaiting { inputStates[connection.id] = .closed }
 
       if let held = heldRequests[connection.id] {
         guard held.count < Self.maxHeldCalls else {

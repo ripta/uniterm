@@ -248,6 +248,116 @@ public enum DocumentFixtures {
     return Data(text.utf8)
   }
 
+  /// A three-page PDF with an outline that reaches pages every way a reader may find them: a direct
+  /// destination with a child entry for the same page, a go-to action, and a named destination in
+  /// the catalog. The first title per page wins, so page 1 is `Intro` and not `Intro child`. The
+  /// cross-reference table is left out, so a reader rebuilds it.
+  public static func pdfWithOutline() -> Data {
+    let text = """
+      %PDF-1.4
+      1 0 obj<</Type/Catalog/Pages 2 0 R/Outlines 10 0 R/Dests<</Third[5 0 R/Fit]>>>>endobj
+      2 0 obj<</Type/Pages/Kids[3 0 R 4 0 R 5 0 R]/Count 3>>endobj
+      3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]>>endobj
+      4 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]>>endobj
+      5 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]>>endobj
+      10 0 obj<</Type/Outlines/First 11 0 R/Last 13 0 R/Count 4>>endobj
+      11 0 obj<</Title(Intro)/Parent 10 0 R/Next 12 0 R/Dest[3 0 R/Fit]/First 14 0 R/Last 14 0 R/Count 1>>endobj
+      14 0 obj<</Title(Intro child)/Parent 11 0 R/Dest[3 0 R/Fit]>>endobj
+      12 0 obj<</Title(Second)/Parent 10 0 R/Prev 11 0 R/Next 13 0 R/A<</S/GoTo/D[4 0 R/Fit]>>>>endobj
+      13 0 obj<</Title(Third)/Parent 10 0 R/Prev 12 0 R/Dest/Third>>endobj
+      trailer<</Root 1 0 R/Size 15>>
+      startxref
+      0
+      %%EOF
+      """
+
+    return Data(text.utf8)
+  }
+
+  /// A one-page PDF whose only outline entry names itself as its next entry, so a reader that
+  /// follows the chain without a bound never ends.
+  public static func pdfWithLoopingOutline() -> Data {
+    let text = """
+      %PDF-1.4
+      1 0 obj<</Type/Catalog/Pages 2 0 R/Outlines 10 0 R>>endobj
+      2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj
+      3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]>>endobj
+      10 0 obj<</Type/Outlines/First 11 0 R/Last 11 0 R>>endobj
+      11 0 obj<</Title(Loop)/Parent 10 0 R/Next 11 0 R/Dest[3 0 R/Fit]>>endobj
+      trailer<</Root 1 0 R/Size 12>>
+      startxref
+      0
+      %%EOF
+      """
+
+    return Data(text.utf8)
+  }
+
+  /// A one-page PDF whose outline nests `depth` levels, one entry in each, every entry naming the
+  /// page. The deepest entry sits at level `depth`.
+  public static func pdfWithOutlineDepth(_ depth: Int) -> Data {
+    var text = "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R/Outlines 10 0 R>>endobj\n"
+
+    text += "2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n"
+    text += "3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]>>endobj\n"
+    text += "10 0 obj<</Type/Outlines/First 11 0 R/Last 11 0 R>>endobj\n"
+
+    for level in 1...depth {
+      let child = level < depth ? "/First \(11 + level) 0 R/Last \(11 + level) 0 R" : ""
+
+      text += "\(10 + level) 0 obj<</Title(Level \(level))/Dest[3 0 R/Fit]\(child)>>endobj\n"
+    }
+
+    text += "trailer<</Root 1 0 R/Size \(11 + depth)>>\nstartxref\n0\n%%EOF\n"
+
+    return Data(text.utf8)
+  }
+
+  /// A one-page PDF whose outline is a flat chain of `count` entries, every one naming the page.
+  public static func pdfWithOutlineEntries(_ count: Int) -> Data {
+    var text = "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R/Outlines 10 0 R>>endobj\n"
+
+    text += "2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n"
+    text += "3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]>>endobj\n"
+    text += "10 0 obj<</Type/Outlines/First 11 0 R/Last \(10 + count) 0 R>>endobj\n"
+
+    for entry in 1...count {
+      let next = entry < count ? "/Next \(11 + entry) 0 R" : ""
+
+      text += "\(10 + entry) 0 obj<</Title(E\(entry))/Dest[3 0 R/Fit]\(next)>>endobj\n"
+    }
+
+    text += "trailer<</Root 1 0 R/Size \(11 + count)>>\nstartxref\n0\n%%EOF\n"
+
+    return Data(text.utf8)
+  }
+
+  /// A two-page PDF whose named destinations sit in one wide `Names` array of `pairs` pairs. The
+  /// name `first` names page 2, and every other name, `last` included, names page 1. The outline
+  /// has two entries: `Early` names `first` and `Late` names `last`.
+  public static func pdfWithWideNamesTree(pairs: Int) -> Data {
+    var text = "%PDF-1.4\n"
+
+    text += "1 0 obj<</Type/Catalog/Pages 2 0 R/Outlines 10 0 R/Names<</Dests 20 0 R>>>>endobj\n"
+    text += "2 0 obj<</Type/Pages/Kids[3 0 R 4 0 R]/Count 2>>endobj\n"
+    text += "3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]>>endobj\n"
+    text += "4 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]>>endobj\n"
+    text += "10 0 obj<</Type/Outlines/First 11 0 R/Last 12 0 R>>endobj\n"
+    text += "11 0 obj<</Title(Early)/Next 12 0 R/Dest(first)>>endobj\n"
+    text += "12 0 obj<</Title(Late)/Dest(last)>>endobj\n"
+
+    var names = "(first)[4 0 R/Fit]"
+
+    if pairs > 2 { for index in 1..<(pairs - 1) { names += "(n\(index))[3 0 R/Fit]" } }
+
+    if pairs > 1 { names += "(last)[3 0 R/Fit]" }
+
+    text += "20 0 obj<</Names[\(names)]>>endobj\n"
+    text += "trailer<</Root 1 0 R/Size 21>>\nstartxref\n0\n%%EOF\n"
+
+    return Data(text.utf8)
+  }
+
   /// A drawable PDF that the debug helper holds for `milliseconds` before it draws, so a test can
   /// end a grant while a draw is in flight. The marker line sits before the header, which the PDF
   /// reader skips.

@@ -185,7 +185,8 @@ enum ScriptFixtures {
     directory: URL, work: URL, helper: (any ControllerHelperIdentity)?,
     onRefusal: @escaping @MainActor (ScriptRefusal) -> Void = { _ in },
     clipboard: (any ScriptClipboard)? = nil, settings: SettingsStore? = nil,
-    windows: any ScriptWindowAPI = FakeWindowAPI(), center: StatusCenter = StatusCenter()
+    windows: any ScriptWindowAPI = FakeWindowAPI(), center: StatusCenter = StatusCenter(),
+    pageIndexer: ScriptHost.PageIndexer? = nil
   ) throws -> ScriptHost {
     let host = ScriptHost(
       listener: try ScriptListener.startWithoutCommandIdentityForTests(directory: directory),
@@ -195,7 +196,7 @@ enum ScriptFixtures {
         runsRoot: work.appendingPathComponent("runs"),
         helper: try helper ?? BundleHelperIdentity(helperURL: try HardenedHelper.url()),
         trustDirectory: work.appendingPathComponent("trust")),
-      clipboard: clipboard, settings: settings)
+      clipboard: clipboard, settings: settings, pageIndexer: pageIndexer)
 
     host.start()
     recordTestProcessAsSessionRoot(host)

@@ -64,6 +64,26 @@ enum DeclaredFileCommands {
       return ScriptHelperMain.connectionFailure(error, address: address)
     }
 
+    var input = prepared.input
+
+    if let pdf = input, pdf.kind == .pdf, let descriptor = pdf.descriptor {
+      defer { descriptor.close() }
+
+      do {
+        input?.pages = try session.passInput(descriptor)
+      } catch ScriptSessionError.failed(_, let text) {
+        session.close()
+
+        return ScriptHelperMain.fail(
+          printable("cannot read the PDF \(arguments.first ?? pdf.name): \(text)"),
+          status: ScriptHelperMain.Exit.dataError)
+      } catch {
+        session.close()
+
+        return ScriptHelperMain.connectionFailure(error, address: address)
+      }
+    }
+
     uniterm_janet_block_sigint()
 
     let watchdog = ScriptWatchdog.start(
@@ -82,13 +102,24 @@ enum DeclaredFileCommands {
     guard
       let failure = ScriptVM.runDeclared(
         name: name, source: prepared.bytes, session: session, sandbox: denied,
-        arguments: [script] + arguments, input: prepared.input)
+        arguments: [script] + arguments, input: input)
     else { return ScriptHelperMain.Exit.ok }
 
     return ScriptHelperMain.fail(
       failure.description,
       status: failure.kind == .interrupted
         ? ScriptHelperMain.Exit.interrupted : ScriptHelperMain.Exit.scriptFailed)
+  }
+
+  /// Replaces every control character, a line break included, with a space. The text reaches the
+  /// user's terminal, and the app's refusal text and the argument are not trusted to hold none.
+  static func printable(_ text: String) -> String {
+    String(
+      String.UnicodeScalarView(
+        text.unicodeScalars.map {
+          $0.properties.generalCategory == .control || $0 == "\u{2028}" || $0 == "\u{2029}"
+            ? " " : $0
+        }))
   }
 
   /// Settles a declared file from the bytes the routing read gave, with no connection. It refuses a

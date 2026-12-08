@@ -154,12 +154,47 @@ extension ScriptVM {
   ) -> Result {
     guard let input else { return body(nil) }
 
+    let outline = input.pages?.titles ?? []
+
+    // A title is the file's own data. A NUL in it would cut the C string short, so every control
+    // character becomes a space. The document helper cleans titles too, so this is a second guard.
+    // A C1 control takes two bytes and a space one, so the byte count can shrink.
+    let titles = outline.map { entry in
+      String(
+        String.UnicodeScalarView(
+          entry.title.unicodeScalars.map { $0.properties.generalCategory == .control ? " " : $0 }))
+    }
+    let titlePages = outline.map { UInt32($0.page) }
+    let kind: Int32
+
+    switch input.kind {
+    case .text: kind = UNITERM_INPUT_TEXT
+    case .pdf: kind = UNITERM_INPUT_PDF
+    case .folder: kind = UNITERM_INPUT_FOLDER
+    }
+
     return input.text.withUnsafeBytes { raw in
       input.folder.withCString { folder in
-        var shim = uniterm_input(
-          text: raw.bindMemory(to: UInt8.self).baseAddress, text_length: raw.count, folder: folder)
+        input.name.withCString { name in
+          withCStrings(titles) { titlePointers in
+            withCStrings(input.images) { imagePointers in
+              titlePages.withUnsafeBufferPointer { pages in
+                titlePointers.withUnsafeBufferPointer { titleBuffer in
+                  imagePointers.withUnsafeBufferPointer { imageBuffer in
+                    var shim = uniterm_input(
+                      kind: kind, text: raw.bindMemory(to: UInt8.self).baseAddress,
+                      text_length: raw.count, folder: folder, name: name,
+                      page_count: input.pages?.pageCount ?? 0, title_count: titles.count,
+                      title_pages: pages.baseAddress, titles: titleBuffer.baseAddress,
+                      image_count: input.images.count, images: imageBuffer.baseAddress)
 
-        return body(&shim)
+                    return body(&shim)
+                  }
+                }
+              }
+            }
+          }
+        }
       }
     }
   }

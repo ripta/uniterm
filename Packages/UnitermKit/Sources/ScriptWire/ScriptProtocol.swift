@@ -116,6 +116,21 @@ public enum ScriptProtocol {
   /// The largest payload a reply may carry. It leaves room in the frame for the reply's header.
   public static let maxReplyPayload = maxControlBody - 1024
 
+  /// The most pages a PDF input may have. A deck of more is refused by name, since the index must
+  /// fit one frame of this wire and one of the document helper's.
+  public static let maxInputPages = 5_000
+
+  /// The longest outline title an input index carries, in UTF-8 bytes. A longer title is cut by the
+  /// reader that makes the index, never refused here.
+  public static let maxInputTitleBytes = 240
+
+  /// The most bytes the titles of one input index may hold, counted as 6 bytes of framing and the
+  /// title's bytes for each. It leaves room in the control frame for the message's own header.
+  public static let maxInputOutlineBytes = 60_000
+
+  /// What one title costs against `maxInputOutlineBytes`, beyond its own bytes.
+  public static let inputTitleOverhead = 6
+
   /// The environment variable the app passes a REPL's token in. The helper reads it first and then
   /// drops the whole environment.
   public static let replTokenVariable = "UNITERM_REPL_TOKEN"
@@ -1040,6 +1055,62 @@ public struct OpenBegin: Equatable, Sendable {
   }
 }
 
+/// A PDF input's page count and the first outline title of each page that has one. The helper that
+/// read the PDF made it, so every rule is checked where an index is made and where one is read.
+///
+/// The count is 1 through `ScriptProtocol.maxInputPages`. The titles number no more than the count,
+/// name pages in strictly ascending order inside it, hold no title past the title cap, and together
+/// stay inside the outline budget.
+public struct ScriptInputIndex: Equatable, Sendable {
+  public struct Title: Equatable, Sendable {
+    public let page: Int
+    public let title: String
+
+    public init(page: Int, title: String) {
+      self.page = page
+      self.title = title
+    }
+  }
+
+  public let pageCount: Int
+  public let titles: [Title]
+
+  public init(pageCount: Int, titles: [Title]) throws {
+    guard pageCount >= 1, pageCount <= ScriptProtocol.maxInputPages else {
+      throw WireError.badValue("a page count outside 1 to \(ScriptProtocol.maxInputPages)")
+    }
+
+    guard titles.count <= pageCount else {
+      throw WireError.badValue("more outline titles than pages")
+    }
+
+    var last = 0
+    var budget = 0
+
+    for entry in titles {
+      guard entry.page > last, entry.page <= pageCount else {
+        throw WireError.badValue("an outline title out of page order or range")
+      }
+
+      let bytes = entry.title.utf8.count
+
+      guard bytes <= ScriptProtocol.maxInputTitleBytes else {
+        throw WireError.tooLong(declared: bytes, limit: ScriptProtocol.maxInputTitleBytes)
+      }
+
+      budget += bytes + ScriptProtocol.inputTitleOverhead
+      last = entry.page
+    }
+
+    guard budget <= ScriptProtocol.maxInputOutlineBytes else {
+      throw WireError.tooLong(declared: budget, limit: ScriptProtocol.maxInputOutlineBytes)
+    }
+
+    self.pageCount = pageCount
+    self.titles = titles
+  }
+}
+
 /// A message from a script helper. The app validates each one and trusts none of them.
 public enum ScriptHelperMessage: Equatable, Sendable {
   case hello(version: UInt16)
@@ -1105,6 +1176,12 @@ public enum ScriptHelperMessage: Equatable, Sendable {
   /// crosses. A folder too long for the frame is sent as an empty one, which the app refuses, since
   /// a folder that was cut would name another folder.
   case fileDeclaration(String, inputFolder: String?)
+
+  /// Hands over the input file of a PDF run, which is the one descriptor that travels beside this
+  /// message. It follows the declaration and the app's admission, once, and only for a run whose
+  /// declaration takes an input file. The body is empty, and the command reads no byte of the file.
+  /// The app answers with `inputIndex`, or with `controllerRefused` and ends the run.
+  case inputDescriptor
 
   /// Declares the connection a run of a script file that declares nothing, in place of `begin`.
   /// The app answers with `undeclaredAdmitted` or `controllerRefused`, and may first say the run
@@ -1180,6 +1257,7 @@ public enum ScriptHelperMessage: Equatable, Sendable {
     case .questionBegin: return 15
     case .identity: return 16
     case .directDeclaration: return 17
+    case .inputDescriptor: return 22
     }
   }
 
@@ -1193,7 +1271,7 @@ public enum ScriptHelperMessage: Equatable, Sendable {
 
     case .pong(let nonce): body.put(nonce)
 
-    case .memoryLimit, .questionBegin: break
+    case .memoryLimit, .questionBegin, .inputDescriptor: break
 
     case .controllerBegin(let begin):
       body.put(begin.entry.rawValue)
@@ -1327,6 +1405,7 @@ public enum ScriptHelperMessage: Equatable, Sendable {
     case 15: return "question begin"
     case 16: return "identity"
     case 17: return "declaration"
+    case 22: return "input descriptor"
     default: return "tag \(type)"
     }
   }
@@ -1494,6 +1573,8 @@ public enum ScriptHelperMessage: Equatable, Sendable {
 
     case 15: message = .questionBegin
 
+    case 22: message = .inputDescriptor
+
     case 16:
       let count = Int(try reader.u8())
 
@@ -1587,9 +1668,14 @@ public enum ScriptAppMessage: Equatable, Sendable {
   /// make form calls now.
   case questionOnlyAdmitted
 
+  /// The app's answer to `inputDescriptor`: the PDF's page count and outline titles, as the
+  /// sandboxed document helper read them. A PDF that could not be read gets `controllerRefused`.
+  case inputIndex(ScriptInputIndex)
+
   var wireType: UInt8 {
     switch self {
     case .hello: return 1
+    case .inputIndex: return 17
     case .reply: return 2
     case .attachRefused: return 3
     case .history: return 4
@@ -1629,6 +1715,15 @@ public enum ScriptAppMessage: Equatable, Sendable {
       body.put(string: text, limit: ScriptProtocol.maxFailureBytes)
 
     case .ping(let nonce): body.put(nonce)
+
+    case .inputIndex(let index):
+      body.put(UInt32(clamping: index.pageCount))
+      body.put(UInt32(clamping: index.titles.count))
+
+      for entry in index.titles {
+        body.put(UInt32(clamping: entry.page))
+        body.put(string: entry.title, limit: ScriptProtocol.maxInputTitleBytes)
+      }
 
     case .stop, .undeclaredAdmitted, .openDone, .questionOnlyAdmitted, .fileRunAdmitted: break
 
@@ -1690,6 +1785,7 @@ public enum ScriptAppMessage: Equatable, Sendable {
     case 12: return "open done"
     case 16: return "open rate-limited"
     case 13: return "question-only admitted"
+    case 17: return "input index"
     default: return "tag \(type)"
     }
   }
@@ -1820,6 +1916,27 @@ public enum ScriptAppMessage: Equatable, Sendable {
       try reader.finished()
 
       return .questionOnlyAdmitted
+
+    case 17:
+      let pageCount = Int(try reader.u32())
+      let count = Int(try reader.u32())
+
+      guard count <= ScriptProtocol.maxInputPages else {
+        throw WireError.tooLong(declared: count, limit: ScriptProtocol.maxInputPages)
+      }
+
+      var titles: [ScriptInputIndex.Title] = []
+
+      for _ in 0..<count {
+        let page = Int(try reader.u32())
+        let title = try reader.string(limit: ScriptProtocol.maxInputTitleBytes)
+
+        titles.append(ScriptInputIndex.Title(page: page, title: title))
+      }
+
+      try reader.finished()
+
+      return .inputIndex(try ScriptInputIndex(pageCount: pageCount, titles: titles))
 
     default:
       throw retired.refusal(messageTag: type, from: .app)

@@ -355,6 +355,9 @@ Superseded in part by UTERM-034; see Decision Log.
 - The approval sheet names the file's folder and any protected location it lies in, and the run starts only after
   approval
 - A missing, non-regular, FIFO, or `/dev/fd` input is refused before anything blocks
+
+  Superseded in part by UTERM-029; see Decision Log.
+
 - A file that gains the input-file mark between the command's first read and the snapshot is checked and opened by the
   snapshot's declaration
 - An argument in the input position that starts with `-` is refused with a message that the input file comes first
@@ -386,6 +389,7 @@ Superseded in part by UTERM-034; see Decision Log.
   `O_NONBLOCK`, and `O_NOCTTY`. It refuses a path under `/dev`, a FIFO, a folder, a file over 8 MiB, and text that is
   not UTF-8 before it sends the declaration, so no sheet names any of them. The cap, the canonical-path rule for links,
   the wire tag, and the denial comparison are run best guesses. See the Decision Log entry of 2026-12-01.
+  Superseded in part by UTERM-029; see Decision Log.
 - No test can make a terminal node outside `/dev`, and the `/dev` refusal comes first, so the controlling-terminal check
   is pinned by the open's flags and not by the bug. A test also cannot change the script between the command's first
   read and the app's snapshot. The check that the snapshot's declaration decides is pinned by where the command reads the
@@ -651,6 +655,15 @@ Superseded in part by UTERM-034; see Decision Log.
     opened by the snapshot's declaration". There is no second read, so a file cannot gain the mark between two reads.
     The command's one read decides the mark, and the test that pins it is the one for a file with no mark.
   - M1's As built sentences that name the snapshot are superseded the same way.
+
+- 2026-12-08 (work-queue, best guess): Superseded in part by UTERM-029. The command no longer refuses a folder as an
+  input. A folder is a folder input, listed for its images, and a `.pdf` file is a PDF input whose descriptor goes to
+  the app and is never read by the command. This replaces the part of two places that says a folder is refused:
+  - M1's check "A missing, non-regular, FIFO, or `/dev/fd` input is refused before anything blocks". A folder is
+    non-regular and is now accepted. A missing file, a FIFO, a socket, a device, a path under `/dev`, and the root
+    folder are still refused before anything blocks.
+  - M1's As built sentence "It refuses a path under `/dev`, a FIFO, a folder, a file over 8 MiB, and text that is not
+    UTF-8". A folder is not refused. The size cap and the UTF-8 check apply to text input only.
 
 ## References
 

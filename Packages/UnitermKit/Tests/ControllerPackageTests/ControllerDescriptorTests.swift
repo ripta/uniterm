@@ -281,8 +281,9 @@ final class ControllerDescriptorTests: XCTestCase {
   /// edition 2, since the capture calls joined it and PDF output and find in page joined it next.
   /// Browser cookies is at edition 1, since its commands joined it. Browser input is at edition 2,
   /// since script run with a user's activation joined it. Browser network read and browser
-  /// emulation are at edition 0, since each starts with one command. Every
-  /// other kind is at edition 0, since none has gained a part yet, and a kind the table lacks reads as unknown.
+  /// emulation are at edition 0, since each starts with one command. Input file stays at edition 0,
+  /// since a run that takes one stores the folder kind. Every other kind is at edition 0, since
+  /// none has gained a part yet, and a kind the table lacks reads as unknown.
   func testEveryKindIsAtItsEditionAndAnUnknownKindIsRefused() throws {
     XCTAssertEqual(ControllerDescriptor.format, 0)
     XCTAssertEqual(

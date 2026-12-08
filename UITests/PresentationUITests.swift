@@ -191,11 +191,14 @@ final class PresentationUITests: UnitermUITestCase {
   /// With `taggedNotes`, the first slide carries a speaker notes comment, so the presenter wants a
   /// notes window.
   private func startPresenter(
-    in app: XCUIApplication, taggedNotes: Bool = false, pageDeck: Bool = false
+    in app: XCUIApplication, taggedNotes: Bool = false, pageDeck: Bool = false,
+    input: PresenterInput = .markdown
   ) throws -> (run: ScriptRun, page: XCUIElement) {
     let folder = try makeDeckFolder()
 
-    if pageDeck { try writePageDeckPDF(to: folder.appendingPathComponent("pages.pdf")) }
+    if pageDeck || input == .pdf {
+      try writePageDeckPDF(to: folder.appendingPathComponent("pages.pdf"))
+    }
 
     try solidPNG(width: 400, height: 200, red: 255, green: 0, blue: 0)
       .write(to: folder.appendingPathComponent("red.png"))
@@ -247,13 +250,33 @@ final class PresentationUITests: UnitermUITestCase {
 
     try Data(text.utf8).write(to: deck)
 
+    let argument: String
+    let slideCount: Int
+
+    switch input {
+    case .markdown:
+      argument = deck.path
+      slideCount = pageDeck ? 2 : 3
+
+    case .pdf:
+      argument = folder.appendingPathComponent("pages.pdf").path
+      slideCount = 2
+
+    case .folder:
+      try FileManager.default.removeItem(at: deck)
+      try Data("not an image".utf8).write(to: folder.appendingPathComponent("notes.txt"))
+      try Data("not an image".utf8).write(to: folder.appendingPathComponent("._red.png"))
+      argument = folder.path
+      slideCount = 2
+    }
+
     let window = mainWindow(in: app)
 
     _ = waitForTerminal(in: app)
     enableRemoteControl(pane: 1, in: app)
 
     let run = try startScript(
-      try presenterExample, named: "presenter", arguments: [deck.path], in: app)
+      try presenterExample, named: "presenter", arguments: [argument], in: app)
 
     answerFirstReview(in: app, pressing: "pending-requests-allow-session")
 
@@ -265,7 +288,7 @@ final class PresentationUITests: UnitermUITestCase {
       pollUntil(timeout: 60) {
         started = try? String(contentsOfFile: run.output, encoding: .utf8)
 
-        return started?.contains("Presenting \(pageDeck ? 2 : 3) slides") == true
+        return started?.contains("Presenting \(slideCount) slides") == true
           && started?.contains("Stop Presentation") == true
       }, "\(started ?? "no output"). \(errorText(run))")
 
@@ -278,6 +301,13 @@ final class PresentationUITests: UnitermUITestCase {
       "the slide pane never took the keyboard. \(focusReport(app))")
 
     return (run, page)
+  }
+
+  /// What the presenter is given as its input.
+  private enum PresenterInput {
+    case markdown
+    case pdf
+    case folder
   }
 
   /// A two-page PDF: page 1 is blue and page 2 is red.
@@ -448,6 +478,81 @@ final class PresentationUITests: UnitermUITestCase {
     let palette = app.descendants(matching: .any)["command-palette"]
 
     XCTAssertTrue(palette.appears(timeout: 5), "the palette never showed")
+    app.typeText("Stop Presentation")
+    app.typeKey(.return, modifierFlags: [])
+    XCTAssertEqual(waitForFile(run.status), "exit=0\n", errorText(run))
+  }
+
+  /// Catches a bare PDF that does not present one slide per page, or a page that loses its colour
+  /// on the way through the command, the app, and the sandboxed helper. The presenter is given
+  /// the PDF itself, whose first page is blue and second is red. The first slide shows blue, one
+  /// step shows red, and a step past the end says so.
+  ///
+  /// Attaches `presenter-pdf-input-page-1` and `presenter-pdf-input-page-2`.
+  func testThePresenterTakesAPDFAsItsInputOnePagePerSlide() throws {
+    try write("PROMPT='%% '\nRPROMPT=''\n", to: scratch + "-shell/.zshrc")
+
+    let app = launchApp(environment: Self.oneDisplay)
+    let window = mainWindow(in: app)
+    let (run, _) = try startPresenter(in: app, input: .pdf)
+
+    func showsRed() -> Bool { share(of: window, matching: isRed).pixels > 0.01 }
+    func showsBlue() -> Bool { share(of: window, matching: isBlue).pixels > 0.01 }
+
+    let first = pollUntil(timeout: 30) { showsBlue() && !showsRed() }
+
+    keepElementScreenshot(window, named: "presenter-pdf-input-page-1")
+    XCTAssertTrue(first, "the first slide did not show page 1. \(errorText(run))")
+
+    app.typeKey(.rightArrow, modifierFlags: [])
+
+    let second = pollUntil(timeout: 30) { showsRed() && !showsBlue() }
+
+    keepElementScreenshot(window, named: "presenter-pdf-input-page-2")
+    XCTAssertTrue(second, "the next slide did not show page 2. \(errorText(run))")
+
+    app.typeKey(.rightArrow, modifierFlags: [])
+    XCTAssertTrue(
+      waitFor(window.staticTexts["status-message"], timeout: 10) {
+        $0.contains("This is the last slide")
+      }, "a step past the last page said nothing")
+
+    app.typeKey("k", modifierFlags: .command)
+    XCTAssertTrue(app.descendants(matching: .any)["command-palette"].appears(timeout: 5))
+    app.typeText("Stop Presentation")
+    app.typeKey(.return, modifierFlags: [])
+    XCTAssertEqual(waitForFile(run.status), "exit=0\n", errorText(run))
+  }
+
+  /// Catches a folder of images that does not present in name order, one slide per image, or a
+  /// file that is no image, or a dot file, that becomes a slide. The folder holds a red and a blue
+  /// image named so that red comes first, a text file, and an AppleDouble name. Two slides show.
+  ///
+  /// Attaches `presenter-folder-input-1` and `presenter-folder-input-2`.
+  func testThePresenterTakesAFolderOfImagesAsItsInput() throws {
+    try write("PROMPT='%% '\nRPROMPT=''\n", to: scratch + "-shell/.zshrc")
+
+    let app = launchApp(environment: Self.oneDisplay)
+    let window = mainWindow(in: app)
+    let (run, _) = try startPresenter(in: app, input: .folder)
+
+    func showsRed() -> Bool { share(of: window, matching: isRed).pixels > 0.01 }
+    func showsBlue() -> Bool { share(of: window, matching: isBlue).pixels > 0.01 }
+
+    let first = pollUntil(timeout: 30) { showsBlue() && !showsRed() }
+
+    keepElementScreenshot(window, named: "presenter-folder-input-1")
+    XCTAssertTrue(first, "the first slide did not show the first image. \(errorText(run))")
+
+    app.typeKey(.rightArrow, modifierFlags: [])
+
+    let second = pollUntil(timeout: 30) { showsRed() && !showsBlue() }
+
+    keepElementScreenshot(window, named: "presenter-folder-input-2")
+    XCTAssertTrue(second, "the next slide did not show the second image. \(errorText(run))")
+
+    app.typeKey("k", modifierFlags: .command)
+    XCTAssertTrue(app.descendants(matching: .any)["command-palette"].appears(timeout: 5))
     app.typeText("Stop Presentation")
     app.typeKey(.return, modifierFlags: [])
     XCTAssertEqual(waitForFile(run.status), "exit=0\n", errorText(run))

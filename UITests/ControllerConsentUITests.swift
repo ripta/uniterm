@@ -756,6 +756,61 @@ final class ControllerConsentUITests: UnitermUITestCase {
     XCTAssertNotEqual(waitForFile(run), "exit=0\n", "a denied review still ran")
   }
 
+  /// Catches a review that names a folder grant for one kind of input and not another. A script
+  /// that takes an input file asks for the folder of a PDF, or the image folder itself, and the
+  /// sheet says the text viewer may show images and PDF pages from it for either kind. The sheet
+  /// never names the input-file mark. Each review is denied, so no script runs.
+  ///
+  /// Attaches `input-pdf-review` and `input-folder-review`.
+  func testTheSheetNamesTheFolderGrantForAPDFInputAndAFolderInput() throws {
+    let app = launchApp()
+
+    _ = waitForTerminal(in: app)
+    enableRemoteControl(pane: 1, in: app)
+
+    let folder = URL(fileURLWithPath: NSTemporaryDirectory())
+      .appendingPathComponent("uniterm-input-review-\(UUID().uuidString)", isDirectory: true)
+      .resolvingSymlinksInPath()
+
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+    try Data("%PDF-1.4".utf8).write(to: folder.appendingPathComponent("talk.pdf"))
+
+    let source = """
+      (declare-permissions {:name "Synthetic Deck Reader"}
+        {:kind :input-file})
+
+      (import uniterm)
+
+      (print (uniterm/input-kind))
+      """
+
+    for (name, argument, shot) in [
+      ("input-pdf", folder.appendingPathComponent("talk.pdf").path, "input-pdf-review"),
+      ("input-folder", folder.path, "input-folder-review"),
+    ] {
+      let run = try startScript(source, named: name, arguments: [argument], in: app)
+      let panel = openPendingRequests(in: app)
+      let row = panel.tables["pending-requests-table"].tableRows.firstMatch
+
+      XCTAssertTrue(row.appears(timeout: 30), "\(name): the review never reached the panel")
+      row.click()
+
+      XCTAssertTrue(
+        waitFor(panel.staticTexts["pending-requests-detail"], timeout: 5) {
+          $0.contains("Synthetic Deck Reader")
+            && $0.contains("Let the text viewer show images and PDF pages from \(folder.path)")
+            && !$0.contains("input-file")
+        }, "\(name): the sheet does not name the folder grant. \(panelReport(panel))")
+
+      attach(panel, named: shot)
+      panel.buttons["Deny"].click()
+
+      XCTAssertNotEqual(waitForFile(run.status), "exit=0\n", "\(name): a denied review still ran")
+      XCTAssertEqual((try? String(contentsOfFile: run.output, encoding: .utf8)) ?? "", "")
+    }
+  }
+
   /// Catches a signed script file whose review omits the signer or hides Trust This Identity, and an
   /// identity approval that the window does not list. The signature is made here with a throwaway
   /// key over the file's bytes under the script-file domain line, as the signer writes it.

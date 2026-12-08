@@ -162,6 +162,23 @@ final class DocumentHelperJob {
     }
   }
 
+  /// Reads the page count and the outline titles of the PDF `file` holds. The helper starts for
+  /// this one request and is gone when it returns. The app reads no byte of the file.
+  func pageIndex(file: OpenedDocumentFile) async -> Result<PageIndex, DocumentDecodeEnd> {
+    let request: UInt32 = 1
+    var assembler = PageIndexReplyAssembler(request: request)
+
+    return await supervise(
+      frame: DocumentAppMessage.pageIndex(request: request).frame(), descriptor: file.descriptor
+    ) { message in
+      switch try assembler.accept(message) {
+      case .pending: return .pending
+      case .complete(let index): return .complete(index)
+      case .failed(let kind, let text): return .declined(kind, text)
+      }
+    }
+  }
+
   private func supervise<Value>(
     frame: Data, descriptor: Int32, accept: (DocumentHelperMessage) throws -> Progress<Value>
   ) async -> Result<Value, DocumentDecodeEnd> {

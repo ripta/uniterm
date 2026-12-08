@@ -91,10 +91,12 @@ final class DocumentCodecTests: XCTestCase {
   }
 
   /// Catches a helper left over from an older build that the app takes for a current one. The
-  /// page request moved the version, so version 1 reads as a mismatch.
+  /// page request moved the version, and the page index request moved it again, so versions 1 and
+  /// 2 read as a mismatch.
   func testAHelperFromBeforePageDrawsIsRefusedAtItsHello() {
-    XCTAssertEqual(DocumentProtocol.version, 2)
+    XCTAssertEqual(DocumentProtocol.version, 3)
     XCTAssertThrowsError(try DocumentHelperMessage.validateHello(.hello(version: 1)))
+    XCTAssertThrowsError(try DocumentHelperMessage.validateHello(.hello(version: 2)))
   }
 
   func testAHelloOfAnotherVersionIsRefused() {

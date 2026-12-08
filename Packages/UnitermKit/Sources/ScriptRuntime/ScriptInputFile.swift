@@ -1,24 +1,115 @@
 import ControllerPackage
 import Darwin
 import Foundation
+import ScriptWire
+import SourceAccess
 
-/// The input file of a declared script, read once by the command with the invoker's own access.
+/// An open descriptor the command keeps for a PDF input. It closes with its last reference, so
+/// every path out of the command closes it. The command never reads it.
+final class InputDescriptor: Equatable, @unchecked Sendable {
+  private(set) var raw: Int32
+
+  init(_ raw: Int32) {
+    self.raw = raw
+  }
+
+  deinit {
+    close()
+  }
+
+  /// Closes the descriptor now. Closing twice does nothing.
+  func close() {
+    guard raw >= 0 else { return }
+
+    Darwin.close(raw)
+    raw = -1
+  }
+
+  static func == (lhs: InputDescriptor, rhs: InputDescriptor) -> Bool {
+    lhs === rhs
+  }
+}
+
+/// The input file of a declared script, opened once by the command with the invoker's own access.
+///
+/// A regular file whose canonical name ends in `.pdf`, in any letter case, is a PDF input. The
+/// command reads none of its bytes. It keeps the open descriptor, and the app hands it to the
+/// sandboxed document helper for the page count and the outline. A directory is a folder input,
+/// listed here for its images. Every other regular file is text, read whole.
 ///
 /// The text stays in the command and reaches the script through the `uniterm` module. Only the
 /// canonical folder goes to the app, so the app never reads a path a program chose. Every refusal
 /// comes before the declaration is sent, so nothing waits on the file and no sheet names it.
 struct InputFile: Equatable {
-  /// The file's bytes, which are valid UTF-8.
+  /// What the input is, which the command decides from the open descriptor and the canonical name.
+  enum Kind: Equatable {
+    case text
+    case pdf
+    case folder
+
+    /// The keyword `uniterm/input-kind` returns.
+    var word: String {
+      switch self {
+      case .text: return "text"
+      case .pdf: return "pdf"
+      case .folder: return "folder"
+      }
+    }
+  }
+
+  let kind: Kind
+
+  /// The file's bytes, which are valid UTF-8. Empty for a PDF or a folder.
   let text: Data
 
   /// The canonical path the open descriptor names.
   let path: String
 
-  /// The parent of `path`. It is the folder the run asks to have granted.
+  /// The folder the run asks to have granted: the parent of `path`, or `path` itself for a folder
+  /// input.
   let folder: String
+
+  /// The canonical base name, the last component of `path`.
+  let name: String
+
+  /// A folder input's image names, in natural order. Empty for another kind.
+  let images: [String]
+
+  /// A PDF input's open descriptor, or nil for another kind.
+  let descriptor: InputDescriptor?
+
+  /// A PDF input's page count and outline, once the app has answered with them.
+  var pages: ScriptInputIndex?
+
+  init(
+    text: Data, path: String, folder: String, kind: Kind = .text, name: String? = nil,
+    images: [String] = [], descriptor: InputDescriptor? = nil, pages: ScriptInputIndex? = nil
+  ) {
+    self.kind = kind
+    self.text = text
+    self.path = path
+    self.folder = folder
+    self.name = name ?? InputFile.lastComponent(of: path)
+    self.images = images
+    self.descriptor = descriptor
+    self.pages = pages
+  }
 
   /// The most bytes an input file may hold. A deck is text, so the cap is far above any deck.
   static let maxBytes = 8 * 1024 * 1024
+
+  /// The most images a folder deck may list.
+  static let maxImages = 5_000
+
+  /// The most directory entries the listing looks at, which bounds a folder of any size.
+  static let maxFolderEntries = 50_000
+
+  /// The extensions of the files a folder deck lists, in lower case. The viewer must serve every
+  /// one as a raster image, which a test proves against its own table. A name with any other
+  /// extension is left out, and so is a `.pdf`, since a folder deck is images.
+  static let imageExtensions: Set<String> = [
+    "png", "jpg", "jpeg", "gif", "webp", "heic", "tif", "tiff", "bmp",
+  ]
 
   /// The flags of the one open. The open never follows a link on the resolved path, never blocks on
   /// a FIFO or a device, and never makes a terminal the command's controlling terminal.
@@ -33,7 +124,7 @@ struct InputFile: Equatable {
   ///
   /// The argument is resolved first, so a link or a hard link reaches the file it stands for. The
   /// resolved path is then opened, and the descriptor must be that path's own file and be named by
-  /// it. The folder is the parent of the path the descriptor names.
+  /// it. The folder is the parent of the path the descriptor names, or the folder itself.
   static func read(_ argument: String, limit: Int = maxBytes) throws -> InputFile {
     if argument.hasPrefix("-") {
       throw Refusal(
@@ -70,7 +161,9 @@ struct InputFile: Equatable {
         status: ScriptHelperMain.Exit.noInput)
     }
 
-    defer { close(descriptor) }
+    var keep = false
+
+    defer { if !keep { close(descriptor) } }
 
     var info = stat()
 
@@ -80,27 +173,45 @@ struct InputFile: Equatable {
         status: ScriptHelperMain.Exit.noInput)
     }
 
+    let isFolder: Bool
+
     switch info.st_mode & S_IFMT {
     case S_IFREG:
-      break
+      isFolder = false
+
+    case S_IFDIR:
+      isFolder = true
 
     case S_IFIFO:
       throw Refusal(
-        text: "\(argument) is a FIFO, which has no end to read. Name a regular file.",
-        status: ScriptHelperMain.Exit.dataError)
-
-    case S_IFDIR:
-      throw Refusal(
-        text: "\(argument) is a folder. The input file must be a regular file.",
+        text: "\(argument) is a FIFO, which has no end to read. Name a regular file or a folder.",
         status: ScriptHelperMain.Exit.dataError)
 
     default:
       throw Refusal(
-        text: "\(argument) is not a regular file. A pipe or a device cannot be an input file.",
+        text:
+          "\(argument) is not a regular file or a folder. A pipe or a device cannot be an input "
+          + "file.",
         status: ScriptHelperMain.Exit.dataError)
     }
 
     let path = try namedPath(of: descriptor, expected: resolved, info: info, argument: argument)
+    let name = lastComponent(of: path)
+
+    if isFolder {
+      return try folderInput(
+        descriptor: descriptor, path: path, name: name, argument: argument)
+    }
+
+    if isPDFName(name) {
+      let folder = try grantedFolder(parent(of: path), argument: argument)
+
+      keep = true
+
+      return InputFile(
+        text: Data(), path: path, folder: folder, kind: .pdf, name: name,
+        descriptor: InputDescriptor(descriptor))
+    }
 
     guard info.st_size <= limit else {
       throw tooLarge(argument, limit: limit)
@@ -114,8 +225,27 @@ struct InputFile: Equatable {
         status: ScriptHelperMain.Exit.dataError)
     }
 
-    let folder = parent(of: path)
+    return InputFile(
+      text: text, path: path, folder: try grantedFolder(parent(of: path), argument: argument),
+      kind: .text, name: name)
+  }
 
+  /// True when the name ends in `.pdf` in any letter case.
+  static func isPDFName(_ name: String) -> Bool {
+    name.lowercased().hasSuffix(".pdf")
+  }
+
+  /// True when a folder deck lists a file of this name: it does not start with a dot, and its last
+  /// extension is in the table.
+  static func isImageName(_ name: String) -> Bool {
+    guard !name.hasPrefix("."), let dot = name.lastIndex(of: "."), dot != name.startIndex else {
+      return false
+    }
+
+    return imageExtensions.contains(name[name.index(after: dot)...].lowercased())
+  }
+
+  private static func grantedFolder(_ folder: String, argument: String) throws -> String {
     do {
       try InputFolder.validate(folder)
     } catch {
@@ -126,7 +256,185 @@ struct InputFile: Equatable {
         status: ScriptHelperMain.Exit.dataError)
     }
 
-    return InputFile(text: text, path: path, folder: folder)
+    return folder
+  }
+
+  private static func folderInput(
+    descriptor: Int32, path: String, name: String, argument: String
+  ) throws -> InputFile {
+    guard path != "/" else {
+      throw Refusal(
+        text: "\(argument) is the root folder, which cannot be a deck. Name a folder inside it.",
+        status: ScriptHelperMain.Exit.dataError)
+    }
+
+    let folder = try grantedFolder(path, argument: argument)
+    let images = try listImages(in: descriptor, folder: folder, argument: argument)
+
+    return InputFile(
+      text: Data(), path: path, folder: folder, kind: .folder, name: name, images: images)
+  }
+
+  /// The image files of the folder `descriptor` holds, in natural name order.
+  ///
+  /// The listing goes through a duplicate of the descriptor, so the folder it names is the one the
+  /// open checked. It skips names that start with a dot, such as AppleDouble files. Each candidate
+  /// is opened with `openat`, which follows a link, and kept only when it is a regular file whose
+  /// real path lies inside the folder and outside the protected places. That is the rule
+  /// `ScopedOpen` applies, so a listed name opens under the grant. A FIFO is opened without
+  /// blocking and then left out, as are a folder, a socket, a dangling link, and a name that is not
+  /// UTF-8 or holds a control character.
+  static func listImages(
+    in descriptor: Int32, folder: String, argument: String, entryLimit: Int = maxFolderEntries,
+    imageLimit: Int = maxImages
+  ) throws -> [String] {
+    let copy = dup(descriptor)
+
+    guard copy >= 0, let directory = fdopendir(copy) else {
+      let code = errno
+
+      if copy >= 0 { close(copy) }
+
+      throw Refusal(
+        text: "cannot list the folder \(argument): \(String(cString: strerror(code)))",
+        status: ScriptHelperMain.Exit.noInput)
+    }
+
+    defer { closedir(directory) }
+
+    rewinddir(directory)
+
+    let folderNames = PathComparison.plainComponents(of: folder) ?? []
+    let comparison = PathComparison.ofVolume(at: folder)
+    let protected = ProtectedLocations.current.resolvingLinks()
+
+    var scanned = 0
+    var images: [String] = []
+
+    while let entry = readdir(directory) {
+      let raw = withUnsafePointer(to: &entry.pointee.d_name) {
+        $0.withMemoryRebound(to: CChar.self, capacity: Int(NAME_MAX) + 1) { String(cString: $0) }
+      }
+
+      if raw == "." || raw == ".." { continue }
+
+      scanned += 1
+
+      guard scanned <= entryLimit else {
+        throw Refusal(
+          text:
+            "the folder \(argument) holds more than \(entryLimit) entries, over the limit "
+            + "for a deck. Name a smaller folder.",
+          status: ScriptHelperMain.Exit.dataError)
+      }
+
+      guard isImageName(raw), isListable(rawName: entry, as: raw) else { continue }
+
+      let file = openat(dirfd(directory), raw, O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC)
+
+      guard file >= 0 else { continue }
+
+      defer { close(file) }
+
+      var info = stat()
+
+      guard fstat(file, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+        let real = descriptorPath(file), let names = PathComparison.plainComponents(of: real),
+        names.count > folderNames.count, comparison.isInside(names, folderNames),
+        protected.place(holding: names, strictlyInside: folderNames) == nil
+      else { continue }
+
+      images.append(raw)
+
+      guard images.count <= imageLimit else {
+        throw Refusal(
+          text:
+            "the folder \(argument) holds more than \(imageLimit) images, over the limit for a "
+            + "deck. Name a smaller folder.",
+          status: ScriptHelperMain.Exit.dataError)
+      }
+    }
+
+    return images.sorted(by: naturalLess)
+  }
+
+  /// True when the entry's name is valid UTF-8 as it stands and holds no control character, so the
+  /// name the script sees is the name the open used.
+  private static func isListable(rawName entry: UnsafeMutablePointer<dirent>, as text: String)
+    -> Bool
+  {
+    let bytes = withUnsafePointer(to: &entry.pointee.d_name) {
+      $0.withMemoryRebound(to: UInt8.self, capacity: Int(NAME_MAX) + 1) { pointer in
+        Array(UnsafeBufferPointer(start: pointer, count: Int(entry.pointee.d_namlen)))
+      }
+    }
+
+    guard String(validating: bytes, as: UTF8.self) == text else { return false }
+
+    return !text.unicodeScalars.contains { $0.properties.generalCategory == .control }
+  }
+
+  private static func descriptorPath(_ descriptor: Int32) -> String? {
+    var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+
+    guard fcntl(descriptor, F_GETPATH, &buffer) == 0 else { return nil }
+
+    return String(
+      decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+  }
+
+  /// Orders names the way a person counts: runs of digits by value, other text without regard to
+  /// ASCII case. It reads bytes only, so no locale or collation table decides it, and a tie falls
+  /// to the raw bytes. A name is never equal to a different one.
+  static func naturalLess(_ lhs: String, _ rhs: String) -> Bool {
+    let left = Array(lhs.utf8)
+    let right = Array(rhs.utf8)
+
+    func isDigit(_ byte: UInt8) -> Bool { byte >= 0x30 && byte <= 0x39 }
+
+    func folded(_ byte: UInt8) -> UInt8 { byte >= 0x41 && byte <= 0x5A ? byte + 0x20 : byte }
+
+    var i = 0
+    var j = 0
+
+    while i < left.count && j < right.count {
+      if isDigit(left[i]) && isDigit(right[j]) {
+        var iEnd = i
+        var jEnd = j
+
+        while iEnd < left.count && isDigit(left[iEnd]) { iEnd += 1 }
+        while jEnd < right.count && isDigit(right[jEnd]) { jEnd += 1 }
+
+        var iStart = i
+        var jStart = j
+
+        while iStart < iEnd - 1 && left[iStart] == 0x30 { iStart += 1 }
+        while jStart < jEnd - 1 && right[jStart] == 0x30 { jStart += 1 }
+
+        let iRun = left[iStart..<iEnd]
+        let jRun = right[jStart..<jEnd]
+
+        if iRun.count != jRun.count { return iRun.count < jRun.count }
+
+        for (a, b) in zip(iRun, jRun) where a != b { return a < b }
+
+        i = iEnd
+        j = jEnd
+        continue
+      }
+
+      let a = folded(left[i])
+      let b = folded(right[j])
+
+      if a != b { return a < b }
+
+      i += 1
+      j += 1
+    }
+
+    if left.count - i != right.count - j { return left.count - i < right.count - j }
+
+    return left.lexicographicallyPrecedes(right)
   }
 
   /// The path with every link resolved, or nil with `errno` set.
@@ -164,16 +472,12 @@ struct InputFile: Equatable {
   private static func namedPath(
     of descriptor: Int32, expected: String, info: stat, argument: String
   ) throws -> String {
-    var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
-
-    guard fcntl(descriptor, F_GETPATH, &buffer) == 0 else {
+    guard let named = descriptorPath(descriptor) else {
       throw Refusal(
         text: "cannot tell which file \(argument) opened: \(String(cString: strerror(errno)))",
         status: ScriptHelperMain.Exit.noInput)
     }
 
-    let named = String(
-      decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
     var current = stat()
     let now: FileIdentity? =
       lstat(expected, &current) == 0 ? FileIdentity(current.st_dev, current.st_ino) : nil
@@ -242,5 +546,11 @@ struct InputFile: Equatable {
     guard let slash = path.lastIndex(of: "/"), slash != path.startIndex else { return "/" }
 
     return String(path[..<slash])
+  }
+
+  static func lastComponent(of path: String) -> String {
+    guard let slash = path.lastIndex(of: "/") else { return path }
+
+    return String(path[path.index(after: slash)...])
   }
 }

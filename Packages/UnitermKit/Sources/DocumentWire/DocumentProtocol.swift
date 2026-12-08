@@ -5,9 +5,9 @@ import Foundation
 /// document moves.
 public enum DocumentProtocol {
   /// The app's own pairing with the helper in its bundle, and no program's contract. The page
-  /// request moved it from 1 to 2, so a helper left over from an older build reads as a mismatch
-  /// and not as a crash on a message it does not know.
-  public static let version: UInt16 = 2
+  /// request moved it from 1 to 2, and the page-index request from 2 to 3, so a helper left over
+  /// from an older build reads as a mismatch and not as a crash on a message it does not know.
+  public static let version: UInt16 = 3
 
   /// The descriptor the helper finds its end of the socketpair on.
   public static let socketDescriptor: Int32 = HelperChannel.socketDescriptor
@@ -38,6 +38,22 @@ public enum DocumentProtocol {
 
   /// The most pages a request may name. A page number is a count from 1.
   public static let maxPage = 1_000_000
+
+  /// The most pages a page index may report. A PDF past it is refused by name, since a title for
+  /// each page must fit one frame of this wire and of ScriptWire.
+  public static let maxIndexPages = 5_000
+
+  /// The longest outline title the helper reports, in UTF-8 bytes. A longer one is cut on a
+  /// scalar boundary, never refused.
+  public static let maxOutlineTitleBytes = 240
+
+  /// The most bytes the titles of one index may hold, counted as 6 bytes of framing and the
+  /// title's bytes for each. It leaves room in a 64 KiB frame for the index's own header, on this
+  /// wire and on ScriptWire.
+  public static let maxOutlineBytes = 60_000
+
+  /// What one title costs against `maxOutlineBytes`, beyond its own bytes.
+  public static let outlineEntryOverhead = 6
 }
 
 /// The reader to use. The app picks it from the file type, and the helper never guesses it from
@@ -73,12 +89,17 @@ public enum DocumentAppMessage: Equatable, Sendable {
   /// page counts from 1. The reply is one image that fits inside `width` by `height` pixels.
   case drawPage(request: UInt32, page: UInt32, width: UInt32, height: UInt32)
 
+  /// Reads the page count and the outline titles of the PDF whose descriptor travels beside this
+  /// message in the same send. The helper never reads the file's pages as pixels for it.
+  case pageIndex(request: UInt32)
+
   var wireType: UInt8 {
     switch self {
     case .hello: return 1
     case .decode: return 2
     case .ping: return 3
     case .drawPage: return 4
+    case .pageIndex: return 5
     }
   }
 
@@ -99,6 +120,8 @@ public enum DocumentAppMessage: Equatable, Sendable {
       body.put(page)
       body.put(width)
       body.put(height)
+
+    case .pageIndex(let request): body.put(request)
     }
 
     return FrameHeader.frame(type: wireType, body: body.bytes)
@@ -138,6 +161,8 @@ public enum DocumentAppMessage: Equatable, Sendable {
 
       message = .drawPage(request: request, page: page, width: width, height: height)
 
+    case 5: message = .pageIndex(request: try reader.u32())
+
     default: throw WireError.unknownType(type)
     }
 
@@ -164,6 +189,10 @@ public enum DocumentHelperMessage: Equatable, Sendable {
   case failure(request: UInt32, kind: DocumentFailureKind, text: String)
   case pong(nonce: UInt32)
 
+  /// The page count of a PDF and the first outline title of each page that has one, in page
+  /// order. The last message of a successful reply is `done`.
+  case pageIndex(request: UInt32, pageCount: UInt32, titles: [OutlineTitle])
+
   var wireType: UInt8 {
     switch self {
     case .hello: return 1
@@ -172,6 +201,7 @@ public enum DocumentHelperMessage: Equatable, Sendable {
     case .done: return 4
     case .failure: return 5
     case .pong: return 6
+    case .pageIndex: return 7
     }
   }
 
@@ -205,6 +235,16 @@ public enum DocumentHelperMessage: Equatable, Sendable {
       body.put(string: text, limit: DocumentProtocol.maxMessageBytes)
 
     case .pong(let nonce): body.put(nonce)
+
+    case .pageIndex(let request, let count, let titles):
+      body.put(request)
+      body.put(count)
+      body.put(UInt32(titles.count))
+
+      for entry in titles {
+        body.put(UInt32(clamping: entry.page))
+        body.put(string: entry.title, limit: DocumentProtocol.maxOutlineTitleBytes)
+      }
     }
 
     return body.bytes
@@ -311,6 +351,28 @@ public enum DocumentHelperMessage: Equatable, Sendable {
       try reader.finished()
 
       return .pong(nonce: nonce)
+
+    case 7:
+      let request = try reader.u32()
+      let pageCount = try reader.u32()
+      let count = Int(try reader.u32())
+
+      guard count <= DocumentProtocol.maxIndexPages else {
+        throw WireError.tooLong(declared: count, limit: DocumentProtocol.maxIndexPages)
+      }
+
+      var titles: [OutlineTitle] = []
+
+      for _ in 0..<count {
+        let page = Int(try reader.u32())
+        let title = try reader.string(limit: DocumentProtocol.maxOutlineTitleBytes)
+
+        titles.append(OutlineTitle(page: page, title: title))
+      }
+
+      try reader.finished()
+
+      return .pageIndex(request: request, pageCount: pageCount, titles: titles)
 
     default:
       throw WireError.unknownType(type)

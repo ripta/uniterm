@@ -659,6 +659,10 @@ outcome of either command exits 80, and `uniterm ask` keeps 75 for a pane that h
 | `discard-capture`    | A handle                              | Nothing                                          |
 | `input-text`         | Nothing                               | The text of the run's input file                 |
 | `input-folder`       | Nothing                               | The canonical folder of the run's input file     |
+| `input-kind`         | Nothing                               | `:text`, `:pdf`, or `:folder`                    |
+| `input-name`         | Nothing                               | The canonical base name of the input             |
+| `input-pages`        | Nothing                               | A PDF input's page count and outline titles      |
+| `input-images`       | Nothing                               | A folder input's image names                     |
 | `read-command-events` | A cursor, and a timeout in milliseconds | The command events, a cursor, and a drop count |
 | `command-events`     | Nothing                               | A reader that holds its own cursor               |
 | `next-command`       | A reader, and an optional timeout     | The next command event, or nil on timeout        |
@@ -671,9 +675,37 @@ file: `uniterm run slides.janet deck.md --start 3`. Everything after it is the s
 
 - The command reads the file with your own access before the script runs, and the script gets its text from
   `input-text`. The script gets no file access of its own.
-- The command refuses a missing file, a folder, a FIFO, a path under `/dev`, a file over 8 MiB, and text that is not
-  UTF-8. It also refuses an argument that starts with `-` in the input position. Nothing is shown for approval first.
-- `input-folder` returns the folder of the file's canonical path, with every link resolved. The approval sheet names it.
+- The command refuses a missing file, a FIFO, a socket, a device, a path under `/dev`, the root folder, a text file
+  over 8 MiB, and text that is not UTF-8. It also refuses an argument that starts with `-` in the input position.
+  Nothing is shown for approval first.
+- The kind of input follows the canonical name, after every link is resolved. A folder is a `:folder` input. A regular
+  file whose name ends in `.pdf`, in any letter case, is a `:pdf` input. Any other regular file is `:text`. A link
+  named `deck.pdf` that points at `notes.txt` is text, and one named `deck.txt` that points at `deck.pdf` is a PDF.
+  `input-kind` returns the keyword, and `input-name` returns the canonical base name, with no directory part.
+- A PDF input is not read by the command or by uniterm. The command opens it with your own access and passes the open
+  file to the sandboxed document reader, which returns the page count and the outline. `input-pages` returns
+  `{:count n :titles {page title}}`. A page with no outline entry has no title, and the first title that leads to a
+  page wins. A titled page is listed by it in Go to Slide, and an untitled page by its number. A locked PDF, one that
+  is not a PDF, and one over the viewer's size cap end the run after approval with a message, and the script never
+  starts.
+- A folder input is listed by the command. `input-images` returns a tuple of names in natural order, where digit runs
+  compare by value and letter case does not decide. The list skips names that start with a dot, such as AppleDouble
+  `._slide1.png` files, subfolders, and anything that is not a regular file, even with an image extension. A link is
+  listed when it resolves to a regular image file inside the folder, outside the protected places the sheet leaves
+  out. A name that is not UTF-8 or holds a control character is left out. A `.pdf` in a folder is not listed. The
+  image extensions are png, jpg, jpeg, gif, webp, heic, tif, tiff, and bmp.
+- The limits are 5000 pages, 5000 images, and 50000 folder entries looked at. An outline title is cut at 240 bytes, and
+  the outline as a whole stays within 60000 bytes, counting 6 bytes for each title. Past a limit the run ends with a
+  message that names it, before the script starts. The outline travels in one message, so an outline over its budget
+  ends the run. Splitting it across messages is a later change.
+- The outline walk has two more bounds. It follows at most 32 levels of nesting and 20000 entries, and a PDF past
+  either ends the run with a message that names it. A looping outline ends at the entry bound. Named destinations are
+  read once, from at most 2000 name tree nodes and 20000 pairs. A name past those bounds resolves to nothing, so its
+  page lists by number and the deck still opens.
+- `input-text` raises for a PDF or a folder input, and names the kind. `input-pages` and `input-images` raise for any
+  other kind. Check `input-kind` first.
+- `input-folder` returns the folder of the file's canonical path, with every link resolved, or the input folder itself
+  for a folder input. The approval sheet names it.
   Allowing the run lets the text viewer show images and PDF pages from that folder, in panes the run controls. It
   grants no path read. Allow Once and Allow for This Run grant it for that run only.
 - Trust This Version and Trust This Identity remember the folder. A later run of that file on the same folder, or a
@@ -687,8 +719,8 @@ file: `uniterm run slides.janet deck.md --start 3`. Everything after it is the s
   remember is refused with a message, and Allow Once and Allow for This Run still work. The Controllers & Permissions
   window lists each remembered folder under its approval, and revoking the approval ends the folder's grant in every
   live run it admitted.
-- A run with no input file raises an error from either function. The error says whether to declare `input-file`, to
-  move out of a package, or to use a declared file.
+- A run with no input file raises an error from any of the input functions. The error says whether to declare
+  `input-file`, to move out of a package, or to use a declared file.
 - A package's `controller.json` cannot declare `input-file`, and no declaration may name the folder kind.
 
 ## Commands
@@ -854,6 +886,10 @@ input file, pane control, pane zoom, window opening, window placement, and comma
 beside its terminal. The app does not bundle it. Run it with
 `uniterm run examples/presenter/presenter.janet examples/presenter/deck.md`.
 
+- The input may be a PDF or a folder of images instead. `uniterm run presenter.janet talk.pdf` shows one slide per
+  page, titled in Go to Slide by the page's outline entry when the PDF has one. `uniterm run presenter.janet pngs/`
+  shows one slide per image in natural name order, with the name as the alt text. A PDF that is locked or not a PDF ends
+  the run after approval with a message, and no pane opens. The limits are in "The Input File".
 - Enable remote control on the terminal first, with File, Enable Remote Control. The presenter opens its slide pane from
   that terminal. Once the first slide shows, the terminal may be disconnected again.
 - The slide pane takes focus. Right, Down, Page Down, and Space step forward. Left, Up, and Page Up step back. The

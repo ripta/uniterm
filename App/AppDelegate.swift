@@ -310,7 +310,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           windows?.programBudgets.end(source: key)
         },
         controllers: controllerSettings, clipboard: clipboard,
-        permissionRequests: windows.permissionRequests, settings: settings)
+        permissionRequests: windows.permissionRequests, settings: settings,
+        pageIndexer: { descriptor in
+          switch await PDFPageIndexer.index(descriptor: descriptor) {
+          case .success(let index):
+            return .success(
+              ScriptHost.PageIndexResult(
+                pageCount: index.pageCount,
+                titles: index.titles.map { .init(page: $0.page, title: $0.title) }))
+
+          case .failure(.declined(let text)), .failure(.helper(let text)):
+            return .failure(ScriptHost.PageIndexFailure(text: text))
+
+          case .failure(.cancelled):
+            return .failure(ScriptHost.PageIndexFailure(text: "The PDF read was cancelled."))
+          }
+        })
 
       host.installMenuBar(presenter: StatusItemMenuBar(route: menuBarTintRoute))
       host.onMenuBarIconHidden = { [weak windows] controller in

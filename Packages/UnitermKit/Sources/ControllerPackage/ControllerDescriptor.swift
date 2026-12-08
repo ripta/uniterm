@@ -278,7 +278,8 @@ public enum ControllerPermissionKind: Hashable, Sendable {
 /// Pane capture is at edition 2, since the capture calls joined it first, and PDF output and find
 /// in page joined it next. Browser cookies is at edition 1, since its commands joined it. Browser
 /// input is at edition 2, since script run with a user's activation joined it after its first
-/// commands. Every other kind is at edition 0.
+/// commands. Every other kind is at edition 0. An input file is never stored, since a run that
+/// takes one asks for the folder kind. A PDF or a folder joining it moves no edition.
 public struct ControllerPermissionEditions: Hashable, Sendable {
   private let table: [String: Int]
 

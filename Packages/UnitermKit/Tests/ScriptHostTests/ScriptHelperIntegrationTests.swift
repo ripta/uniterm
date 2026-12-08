@@ -448,6 +448,9 @@ final class ScriptHelperIntegrationTests: XCTestCase {
       case .questionBegun:
         XCTFail("a script helper asked for a question-only session")
 
+      case .inputDescribed:
+        XCTFail("a script helper passed an input file")
+
       case .pong:
         break
 

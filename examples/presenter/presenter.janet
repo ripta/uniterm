@@ -46,6 +46,17 @@
 # terminal moves out of its window with Pop Out Pane, uniterm revokes the run and the presenter
 # ends.
 #
+# The input may also be a PDF or a folder of images. A file whose name ends in .pdf shows one slide
+# per page, titled by the page's outline entry when the PDF has one. A folder shows one slide per
+# image, in natural name order, with each name as the alt text. A folder deck lists png, jpg, jpeg,
+# gif, webp, heic, tif, tiff, and bmp files. It skips names that start with a dot, links that leave
+# the folder, and anything that is not a regular file. The limits are 5000 pages, 5000 images,
+# 50000 folder entries looked at, 240 bytes of an outline title, and 60000 bytes of outline in all.
+# An outline may nest 32 levels and hold 20000 entries. Past a limit the run ends with a message
+# that names it, before any pane opens. A title is cut at its limit. An outline over its budget
+# ends the run, since it travels in one message. A name tree past 20000 pairs leaves the later
+# names unresolved, so their pages list by number.
+#
 # The presenter checks the whole deck before it opens a pane. It refuses a slide or its notes over
 # the text viewer's size limit, a control character other than tab and line breaks, and an empty deck.
 
@@ -1112,8 +1123,81 @@
 
         (pause failure-pause)))))
 
+# Every byte outside the unreserved set becomes %XX, so a name with a space, a #, a %, a ), or any
+# other byte reads back as one path in an image address. The #page= fragment is added after this,
+# so a # in a name never starts one.
+(defn- percent-encode [name]
+  (def out @"")
+
+  (each byte name
+    (if (or (<= 0x30 byte 0x39) (<= 0x41 byte 0x5a) (<= 0x61 byte 0x7a)
+            (= byte 0x2d) (= byte 0x2e) (= byte 0x5f) (= byte 0x7e))
+      (buffer/push-byte out byte)
+      (buffer/push out (string/format "%%%02X" byte))))
+
+  (string out))
+
+# A name a slide can carry: no control character, which the command already leaves out of a folder
+# listing and which a file's own name may still hold.
+(defn- plain-name? [name]
+  (nil? (peg/match first-control name)))
+
+# One slide per page of a PDF. A page with an outline title shows it as the slide's title in the
+# index, and a page with none lists by number. The slide shows the page as an image of the PDF in
+# the deck's folder.
+(defn- pdf-deck []
+  (def name (uniterm/input-name))
+  (def pages (uniterm/input-pages))
+  (def titles (pages :titles))
+  (def slides @[])
+
+  (when (plain-name? name)
+    (def address (percent-encode name))
+    (def alt (escape-markdown (visible name)))
+
+    (for at 0 (pages :count)
+      (def number (+ at 1))
+      (def text (string "![Page " number "](" address "#page=" number ")"))
+
+      (array/push slides {:number number :top number :bottom number :text text
+                          :title (get titles number) :notes "" :tagged false
+                          :own-bytes (length text) :extra-bytes 0})))
+
+  {:slides slides
+   :problems (if (plain-name? name)
+               (if (empty? slides) ["the PDF has no pages"] [])
+               ["the PDF's name holds a control character, so no slide can name it"])
+   :warnings [] :comments false})
+
+# One slide per image of a folder, in the order the command listed them. The alt text is the
+# escaped name, so a name shows as the characters it holds.
+(defn- folder-deck []
+  (def slides @[])
+
+  (each name (uniterm/input-images)
+    (def number (+ (length slides) 1))
+    (def text (string "![" (escape-markdown name) "](" (percent-encode name) ")"))
+
+    (array/push slides {:number number :top number :bottom number :text text :title nil
+                        :notes "" :tagged false :own-bytes (length text) :extra-bytes 0}))
+
+  {:slides slides
+   :problems (if (empty? slides)
+               ["the folder holds no image the viewer can show. A deck folder holds png, jpg, gif, webp, heic, tiff, or bmp files."]
+               [])
+   :warnings [] :comments false})
+
+# The deck for the input file's kind. Each kind is checked in full before any pane opens. The
+# command already ended the run for a PDF over 5000 pages, a folder over 5000 images or 50000
+# entries, and an outline title budget the wire holds.
+(defn- input-deck []
+  (case (uniterm/input-kind)
+    :text (check-deck (uniterm/input-text))
+    :pdf (pdf-deck)
+    :folder (folder-deck)))
+
 (defn- present []
-  (def deck (check-deck (uniterm/input-text)))
+  (def deck (input-deck))
   (def slides (deck :slides))
   (def problems (deck :problems))
   (def me (own-window))

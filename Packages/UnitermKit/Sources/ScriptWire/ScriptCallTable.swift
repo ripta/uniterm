@@ -206,5 +206,7 @@ public enum ScriptInputFunctions {
   public static let permission = "input-file"
 
   /// The function names, without a prefix.
-  public static let names: Set<String> = ["input-text", "input-folder"]
+  public static let names: Set<String> = [
+    "input-text", "input-folder", "input-kind", "input-name", "input-pages", "input-images",
+  ]
 }

@@ -15,7 +15,7 @@ other rows' reports are `20261208-uterm-052-m1-m2-browser-description-off-main.m
 | --- | --- |
 | UTERM-029 M1 | DONE |
 | UTERM-029 M2 | DONE |
-| UTERM-029 M3 | IN PROGRESS |
+| UTERM-029 M3 | DONE |
 | UTERM-052 M1 | QUEUED |
 | UTERM-052 M2 | QUEUED |
 | UTERM-053 M1 | QUEUED |
@@ -60,6 +60,7 @@ first unlock, and a failure it finds is fixed in a commit of its own.
 | --- | --- | --- |
 | UTERM-029 M1 | `PresentationUITests`, on the tree after the review fixes | owed |
 | UTERM-029 M2 | `PresentationUITests`, `TextViewerUITests` | owed |
+| UTERM-029 M3 | `PresentationUITests`, `ScriptRunUITests`, `ControllerConsentUITests`, and a hand run of the app | owed |
 
 The runner's failure changed during M2. It now stops before any test starts, with "Timed out while enabling
 automation mode". The screen is still locked.
@@ -79,6 +80,7 @@ nothing, so none is claimed.
 | Milestone | Package run owed | Run in its place |
 | --- | --- | --- |
 | UTERM-029 M2 | full `make test-package` | the 14 classes the change touches, plus the reach check's classes |
+| UTERM-029 M3 | full `make test-package` | the 28 classes the change touches, plus the reach check's classes |
 
 ## M1: Go to Slide
 
@@ -247,3 +249,93 @@ helper, which is stricter. The ADR's wording does not mention this path. No ADR 
 
 - A real move of the window to a display of another scale.
 - An optional look at a real PDF deck on a projector.
+
+## M3: PDF and image-folder inputs
+
+Commit: "Present a PDF or a folder of images".
+
+### What was built
+
+- `uniterm run presenter.janet talk.pdf` presents one slide per page. A folder presents one slide per image, in
+  natural name order.
+- The command decides the kind from the open descriptor and the canonical name. A directory is a folder input. A
+  regular file ending `.pdf` in any letter case is a PDF input. Anything else is text, as before.
+- The command never reads a PDF. It sends the open descriptor to the app once the run is admitted. The app checks
+  that it is a regular file and reads none of it. The sandboxed document helper reads the page count and outline.
+- The command lists a folder itself. It skips dotfiles, entries that are not regular files, and links that resolve
+  outside the folder.
+- Four script functions join `input-text`: `input-kind`, `input-name`, `input-pages`, and `input-images`. A script
+  written for text fails by name at `input-text` when given a PDF or a folder.
+- Outline titles fill Go to Slide's index. A page with no title lists by number.
+- ScriptWire gains two messages in place at version 0. The internal document wire moves from 2 to 3.
+
+### Limits, all best guesses
+
+| Limit | Value | Past it |
+| --- | --- | --- |
+| Pages | 5,000 | the run ends with a message |
+| Images | 5,000 | the run ends with a message |
+| Folder entries looked at | 50,000 | the run ends with a message |
+| Outline bytes | 60,000, so it fits one frame | the run ends with a message |
+| Outline entries | 20,000 | the run ends with a message |
+| Outline depth | 32 levels | the run ends with a message |
+| Title | 240 bytes | the title is cut |
+| Name tree | 2,000 nodes, 20,000 pairs | a name resolves to nothing, and the page lists by number |
+
+Image extensions are png, jpg, jpeg, gif, webp, heic, tif, tiff, and bmp. A PDF inside a folder deck is not listed.
+An image name that is not UTF-8, or holds a control character, is skipped.
+
+### The edition, a plan guess that proved wrong
+
+The plan said the `input-file` edition moves to 1, so an earlier approval is asked again. The move changes nothing.
+The `input-file` kind is swapped for the folder kind before any request, review, or store, so no approval holds its
+edition. The decision in the proposal was tagged autonomous, so the run decided it again. The edition stays at 0.
+The proposal now says an approval is stored as the folder kind, that kind keeps its edition, and nobody is asked
+again. That matches the proposal's own risk that a remembered folder shows PDF pages with no new sheet. A test pins
+it. The Decision Log entry quotes the five texts it replaced.
+
+### Checks
+
+- `make fmt-check`, `make lint`, `make check`: pass.
+- `make test-package-select` over the 28 touched classes: pass, 503 tests, rerun by the coordinator after the fixes.
+- Reach check: a fresh critic found no further class the change reaches. It named `ScriptListenerTests` and
+  `DocumentHelperTests` as the nearest owners. They pass, with `FramedSocketTests`.
+- `make test-helper-sandbox`: pass, with the command's sandbox tests.
+- `proposals.py check`: UTERM-029 shows only that every milestone is finished. UTERM-048's finding is not this run's.
+- Full `make test-package`: owed, above.
+- `PresentationUITests`, `ScriptRunUITests`, `ControllerConsentUITests`: owed, above. Four UI tests are written and
+  compile.
+- The plan's hand run of the built app with a PDF and a folder: owed, since it needs the screen.
+
+### Best guesses
+
+- The limits, the extension table, and the skipped names, above.
+- `input-kind` returns a keyword. `input-pages` returns `{:count n :titles {page title}}`. `input-images` returns a
+  tuple of names.
+- An outline past its entry or depth limit ends the run. The other choice keeps the pages and the titles read so
+  far. The M3 checks say a huge outline ends the run with a message, so the run followed them.
+- The mismatch check was amended. Only the identity check is reachable end to end, since it stops a mismatched
+  command before any message decodes. The refusal of an unknown message by name is proved at the codec.
+- "Reads no PDF bytes" is proved by the descriptor's offset staying 0 and by the wire carrying no file bytes.
+- UTERM-032 is frozen and said a folder input is refused. It takes "Superseded in part by UTERM-029" markers.
+
+### Review
+
+The reviewer found no blocking bug. The ADR check found no conflict.
+
+- Fixed: the helper's failure text reached the user's terminal unfiltered. A PDF that took over the helper could
+  have sent terminal escape sequences. The app now sends one fixed text per failure kind. The host and the command
+  both strip control characters from what they pass on.
+- Fixed: no test proved the app refuses a descriptor that is not a regular file. Six host-level tests now send a
+  folder, a pipe, a socket, and `/dev/null`, and cover a missing, extra, early, late, and stray descriptor, a
+  revoke, and a closed connection. Each counts the process's descriptors back to its baseline.
+- Fixed: the outline's entry and depth limits were stated nowhere, and the looping-outline test accepted either
+  outcome. The limits are in the docs, and each bound has a test at and past its edge. The name lookup no longer
+  rescans the name tree for every entry.
+- Fixed: four comments.
+- Traced, no bug: host sockets seemed to stay open after the peer closed. The new tests were holding their own
+  peer sockets while they counted. The tests now release them first, and count sockets too.
+
+### Left to the user
+
+- An optional look at a real PDF deck and a folder deck on a projector.

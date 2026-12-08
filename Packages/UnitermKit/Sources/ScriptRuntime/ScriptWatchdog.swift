@@ -85,7 +85,7 @@ final class ScriptWatchdog: @unchecked Sendable {
 
         case .hello, .attachRefused, .history, .controllerAdmitted, .controllerRefused,
           .controllerReviewing, .fileRunAdmitted, .undeclaredAdmitted, .openDone,
-          .openRateLimited, .questionOnlyAdmitted:
+          .openRateLimited, .questionOnlyAdmitted, .inputIndex:
           ScriptSession.endHelper(
             "the app sent a message the helper does not expect now", flushingOutput: false)
         }

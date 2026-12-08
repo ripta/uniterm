@@ -98,6 +98,58 @@ final class ScriptRunUITests: UnitermUITestCase {
       "the status bar never showed the script's message")
   }
 
+  /// Catches a PDF input that is garbage or locked starting the script anyway, opening a pane, or
+  /// ending with no reason. The run asks for approval first, since the PDF's folder is the grant.
+  /// After it, the sandboxed reader refuses the file and the command ends the run with a message
+  /// that names the PDF and why. The script prints nothing and opens no pane.
+  ///
+  /// Attaches `bad-pdf-input-ended`.
+  func testAPDFInputThatCannotBeReadEndsTheRunAfterApprovalWithAMessage() throws {
+    let app = launchApp()
+    let window = app.windows["main-window"]
+
+    _ = waitForTerminal(in: app)
+    enableRemoteControl(pane: 1, in: app)
+
+    let folder = URL(fileURLWithPath: NSTemporaryDirectory())
+      .appendingPathComponent("uniterm-bad-pdf-\(UUID().uuidString)", isDirectory: true)
+      .resolvingSymlinksInPath()
+
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+
+    let pdf = folder.appendingPathComponent("broken.pdf")
+
+    try Data("this is not a pdf".utf8).write(to: pdf)
+
+    let run = try startScript(
+      """
+      (declare-permissions {:name "Synthetic PDF Reader"}
+        {:kind :pane-control}
+        {:kind :input-file})
+
+      (import uniterm)
+
+      (print "ran with " (uniterm/input-kind))
+      (flush)
+      """, named: "bad-pdf", arguments: [pdf.path], in: app)
+
+    answerFirstReview(in: app, pressing: "pending-requests-allow-session")
+
+    let result = try XCTUnwrap(waitForFile(run.status), "the shell never finished the command")
+    let errors = (try? String(contentsOfFile: run.errors, encoding: .utf8)) ?? ""
+
+    keepElementScreenshot(window, named: "bad-pdf-input-ended")
+
+    XCTAssertNotEqual(result, "exit=0\n", "a PDF that cannot be read ran the script")
+    XCTAssertTrue(errors.contains("cannot read the PDF"), errors)
+    XCTAssertTrue(errors.contains("not a PDF"), errors)
+    XCTAssertEqual(
+      (try? String(contentsOfFile: run.output, encoding: .utf8)) ?? "", "",
+      "the script ran before the PDF was read")
+    XCTAssertFalse(window.groups["pane-2"].exists, "a pane opened for a PDF that cannot be read")
+  }
+
   /// Catches a command that hangs or misleads when no app listens, and a copy of the command that
   /// runs anyway. A missing socket is reported as no app with the status no other failure uses.
   /// A copy of the bundled command, outside any bundle, is refused with a message to reinstall.

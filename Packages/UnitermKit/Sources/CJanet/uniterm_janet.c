@@ -291,14 +291,109 @@ static void require_input(const char *function) {
                  function);
 }
 
+static const char *input_kind_word(int32_t kind) {
+    switch (kind) {
+    case UNITERM_INPUT_PDF: return "pdf";
+    case UNITERM_INPUT_FOLDER: return "folder";
+    default: return "text";
+    }
+}
+
+/*
+ * A function that reads one kind of input. Any other kind raises, and the message names both the
+ * kind this run has and what the function needs, so a script written for text only fails by name.
+ */
+static void require_input_kind(const char *function, int32_t wanted, const char *advice) {
+    require_input(function);
+
+    if (active_input->kind == wanted) return;
+
+    janet_panicf("uniterm/%s needs a %s input, and this run's input file is a %s input. %s",
+                 function, input_kind_word(wanted), input_kind_word(active_input->kind), advice);
+}
+
 static Janet cfun_input_text(int32_t argc, Janet *argv) {
     (void)argv;
     janet_fixarity(argc, 0);
-    require_input("input-text");
+    require_input_kind("input-text", UNITERM_INPUT_TEXT,
+                       "Check (uniterm/input-kind) first. A PDF's pages come from "
+                       "uniterm/input-pages, and a folder's images from uniterm/input-images.");
 
     if (active_input->text_length == 0) return janet_cstringv("");
 
     return janet_wrap_string(janet_string(active_input->text, (int32_t)active_input->text_length));
+}
+
+static Janet cfun_input_kind(int32_t argc, Janet *argv) {
+    (void)argv;
+    janet_fixarity(argc, 0);
+    require_input("input-kind");
+
+    return janet_ckeywordv(input_kind_word(active_input->kind));
+}
+
+static Janet cfun_input_name(int32_t argc, Janet *argv) {
+    (void)argv;
+    janet_fixarity(argc, 0);
+    require_input("input-name");
+
+    return janet_cstringv(active_input->name != NULL ? active_input->name : "");
+}
+
+/* {:count n :titles {page title ...}}, with only the pages that have a title. */
+static Janet cfun_input_pages(int32_t argc, Janet *argv) {
+    (void)argv;
+    janet_fixarity(argc, 0);
+    require_input_kind("input-pages", UNITERM_INPUT_PDF,
+                       "Check (uniterm/input-kind) first.");
+
+    size_t count = active_input->title_count;
+
+    if (count > INT32_MAX / 2 || (count > 0 && (active_input->title_pages == NULL ||
+                                                active_input->titles == NULL))) {
+        janet_panic("uniterm/input-pages has no outline in this run");
+    }
+
+    JanetKV *titles = janet_struct_begin((int32_t)count);
+
+    for (size_t index = 0; index < count; index++) {
+        const char *title = active_input->titles[index];
+
+        janet_struct_put(titles, janet_wrap_integer((int32_t)active_input->title_pages[index]),
+                         janet_cstringv(title != NULL ? title : ""));
+    }
+
+    JanetKV *result = janet_struct_begin(2);
+
+    janet_struct_put(result, janet_ckeywordv("count"),
+                     janet_wrap_integer((int32_t)active_input->page_count));
+    janet_struct_put(result, janet_ckeywordv("titles"), janet_wrap_struct(janet_struct_end(titles)));
+
+    return janet_wrap_struct(janet_struct_end(result));
+}
+
+/* A tuple of the image names, in the order the command listed them. */
+static Janet cfun_input_images(int32_t argc, Janet *argv) {
+    (void)argv;
+    janet_fixarity(argc, 0);
+    require_input_kind("input-images", UNITERM_INPUT_FOLDER,
+                       "Check (uniterm/input-kind) first.");
+
+    size_t count = active_input->image_count;
+
+    if (count > INT32_MAX / 2 || (count > 0 && active_input->images == NULL)) {
+        janet_panic("uniterm/input-images has no images in this run");
+    }
+
+    Janet *tuple = janet_tuple_begin((int32_t)count);
+
+    for (size_t index = 0; index < count; index++) {
+        const char *name = active_input->images[index];
+
+        tuple[index] = janet_cstringv(name != NULL ? name : "");
+    }
+
+    return janet_wrap_tuple(janet_tuple_end(tuple));
 }
 
 static Janet cfun_input_folder(int32_t argc, Janet *argv) {
@@ -2275,11 +2370,33 @@ static const JanetReg uniterm_cfuns[] = {
     {"input-text", cfun_input_text,
      "(uniterm/input-text)\n\nReturns the text of the input file, which uniterm read with your "
      "own access before the script ran. A file declares {:kind :input-file} to take one, and the "
-     "input file is the first argument after the script's file. Any other run gets an error."},
+     "input file is the first argument after the script's file. A PDF or a folder input gets an "
+     "error that names its kind. Any other run gets an error."},
     {"input-folder", cfun_input_folder,
      "(uniterm/input-folder)\n\nReturns the folder the input file is in, as an absolute path "
-     "with every link resolved. It is the folder the text viewer may show images and PDF pages "
-     "from, once you approve the run. Any run with no input file gets an error."},
+     "with every link resolved, or the input folder itself for a folder input. It is the folder "
+     "the text viewer may show images and PDF pages from, once you approve the run. Any run with "
+     "no input file gets an error."},
+    {"input-kind", cfun_input_kind,
+     "(uniterm/input-kind)\n\nReturns :text, :pdf, or :folder. A name ending in .pdf in any "
+     "letter case is a PDF, a folder is a folder, and any other file is text. The kind follows "
+     "the file's canonical name, so a link named deck.pdf to a file named otherwise is text. Any "
+     "run with no input file gets an error."},
+    {"input-name", cfun_input_name,
+     "(uniterm/input-name)\n\nReturns the canonical base name of the input file or folder, with "
+     "every link resolved and no directory part. Name a file inside input-folder by it. Any run "
+     "with no input file gets an error."},
+    {"input-pages", cfun_input_pages,
+     "(uniterm/input-pages)\n\nReturns {:count n :titles {page title ...}} for a PDF input. The "
+     "count is the number of pages. The titles hold the first outline title of each page that has "
+     "one, by page number from 1. A title is untrusted text, at most 240 bytes. A PDF of more "
+     "than 5000 pages ends the run before the script starts. Any other input gets an error."},
+    {"input-images", cfun_input_images,
+     "(uniterm/input-images)\n\nReturns a tuple of the image names of a folder input, in natural "
+     "name order. A name that is not UTF-8 or holds a control character, a name that starts with "
+     "a dot, and anything that is not a regular file inside the folder is left out. A folder of "
+     "more than 5000 images ends the run before the script starts. Any other input gets an "
+     "error."},
     {"list-windows", cfun_list_windows,
      "(uniterm/list-windows)\n\nReturns the script's own window, then the window the script "
      "opened, as an array. The own window is {:window-id id :pane-id id :control mode}, with "

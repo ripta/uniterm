@@ -298,8 +298,13 @@ final class PresenterExampleTests: XCTestCase {
         status = source.withUnsafeBufferPointer { code in
           bytes.withUnsafeBufferPointer { text in
             folder.withCString { path in
-              var input = uniterm_input(
-                text: text.baseAddress, text_length: text.count, folder: path)
+              var input = uniterm_input()
+
+              input.kind = Int32(UNITERM_INPUT_TEXT)
+              input.text = text.baseAddress
+              input.text_length = text.count
+              input.folder = path
+              input.name = path
 
               return uniterm_janet_run_declared(
                 &host, "presenter.janet", code.baseAddress, code.count,
@@ -1992,5 +1997,163 @@ final class PresenterExampleTests: XCTestCase {
 
     XCTAssertEqual(
       lines, ["- **\(slideStyleArrow) 1: Real One**", "- 2: Real Two", "- 3: Real Three"])
+  }
+
+  // MARK: PDF and folder inputs
+
+  /// Runs the presenter on a PDF or a folder input, as the command would pass it.
+  private func runInput(
+    kind: Int32, name: String, pageCount: Int = 0, titles: [(page: UInt32, title: String)] = [],
+    images: [String] = [], rig: Rig
+  ) throws -> Outcome {
+    let hook =
+      "(import uniterm)\n(setdyn :presenter-pause (fn [s] (print \"paused \" s) (flush)))\n"
+    let text = try XCTUnwrap(String(data: try Self.example(), encoding: .utf8))
+      .replacingOccurrences(of: "(import uniterm)\n", with: hook)
+    let source = Array(text.utf8)
+    var failure = uniterm_script_failure()
+    var status = UNITERM_SCRIPT_OK
+
+    let folderPointer = strdup(Self.folder)
+    let namePointer = strdup(name)
+    let titlePointers = titles.map { strdup($0.title) }
+    let imagePointers = images.map { strdup($0) }
+    let pages = titles.map(\.page)
+
+    defer {
+      free(folderPointer)
+      free(namePointer)
+      for pointer in titlePointers + imagePointers { free(pointer) }
+    }
+
+    let captured = capture {
+      withExtendedLifetime(rig) {
+        var host = uniterm_host(
+          userdata: Unmanaged.passUnretained(rig).toOpaque(), post_status: Self.statusCallback,
+          call: Self.callback)
+
+        status = source.withUnsafeBufferPointer { code in
+          pages.withUnsafeBufferPointer { pageBuffer in
+            titlePointers.map { UnsafePointer($0) }.withUnsafeBufferPointer { titleBuffer in
+              imagePointers.map { UnsafePointer($0) }.withUnsafeBufferPointer { imageBuffer in
+                var input = uniterm_input()
+
+                input.kind = kind
+                input.folder = UnsafePointer(folderPointer)
+                input.name = UnsafePointer(namePointer)
+                input.page_count = pageCount
+                input.title_count = titles.count
+                input.title_pages = pageBuffer.baseAddress
+                input.titles = titleBuffer.baseAddress
+                input.image_count = images.count
+                input.images = imageBuffer.baseAddress
+
+                return uniterm_janet_run_declared(
+                  &host, "presenter.janet", code.baseAddress, code.count,
+                  uniterm_janet_default_sandbox, nil, 0, &input, &failure)
+              }
+            }
+          }
+        }
+      }
+    }
+
+    let message = withUnsafeBytes(of: failure.message) {
+      String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self)
+    }
+
+    return Outcome(status: status, failure: message, out: captured.out, err: captured.err)
+  }
+
+  /// Catches a PDF deck that is not one slide per page, that shows a page by another address than
+  /// the percent-encoded canonical name with its page fragment, or that loses the outline titles
+  /// from the index. A name with a space, a hash, a percent sign, and a parenthesis needs every
+  /// one escaped, and the alt text keeps the name as it is with Markdown escaped.
+  func testAPDFDeckIsOneSlidePerPageNamedByItsEscapedAddress() throws {
+    let rig = Rig()
+
+    rig.reads = [
+      Self.events(
+        ["next-slide", "next-slide", "go-to-slide", "stop-presentation"], input: "palette")
+    ]
+
+    let outcome = try runInput(
+      kind: Int32(UNITERM_INPUT_PDF), name: "My #1 (100%).PDF", pageCount: 3,
+      titles: [(1, "Intro"), (3, "Caf\u{E9} [end]")], rig: rig)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.failure + outcome.err)
+
+    let texts = shown(rig).map(\.text)
+    let address = "My%20%231%20%28100%25%29.PDF"
+
+    XCTAssertEqual(
+      Array(texts.prefix(3)),
+      [
+        "![Page 1](\(address)#page=1)", "![Page 2](\(address)#page=2)",
+        "![Page 3](\(address)#page=3)",
+      ])
+    XCTAssertEqual(shown(rig).first?.folder, Self.folder)
+
+    let index = try XCTUnwrap(texts.last)
+
+    XCTAssertTrue(index.contains("1: Intro"), index)
+    XCTAssertTrue(index.contains("- 2"), index)
+    XCTAssertTrue(index.contains("3: Caf\u{E9} \\[end\\]"), index)
+    XCTAssertTrue(outcome.out.contains("Presenting 3 slides"), outcome.out)
+  }
+
+  /// Catches a name with every byte needing an escape, at the longest a name can be, producing a
+  /// slide the viewer would refuse for size or an address that decodes to another name.
+  func testAPDFNameOfEveryEscapedByteFitsAndRoundTrips() throws {
+    let rig = Rig()
+
+    rig.reads = [Self.events(["stop-presentation"])]
+
+    let name = String(repeating: "\u{E9}", count: 127) + ".pdf"
+    let outcome = try runInput(
+      kind: Int32(UNITERM_INPUT_PDF), name: name, pageCount: 1, rig: rig)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.failure + outcome.err)
+
+    let slide = try XCTUnwrap(shown(rig).first)
+
+    XCTAssertEqual(slide.text, "![Page 1](\(String(repeating: "%C3%A9", count: 127)).pdf#page=1)")
+    XCTAssertEqual(slide.text.removingPercentEncoding?.contains(name), true)
+    XCTAssertLessThan(slide.bytes, 12_288)
+  }
+
+  /// Catches a name with a control character reaching a slide, and a pane opening for it. The run
+  /// ends first, with the reason, so no pane is asked for.
+  func testAPDFNameWithAControlCharacterEndsTheRunBeforeAnyPane() throws {
+    let rig = Rig()
+    let outcome = try runInput(
+      kind: Int32(UNITERM_INPUT_PDF), name: "bad\u{1}.pdf", pageCount: 1, rig: rig)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_RUNTIME_ERROR)
+    XCTAssertTrue(outcome.err.contains("control character"), outcome.err)
+    XCTAssertTrue(layouts(rig).isEmpty)
+    XCTAssertTrue(shown(rig).isEmpty)
+  }
+
+  /// Catches a folder deck that is not one slide per image, in the order given, with each name as
+  /// its alt text, and an empty folder that opens a pane.
+  func testAFolderDeckIsOneSlidePerImageAndAnEmptyOneIsRefused() throws {
+    let rig = Rig()
+
+    rig.reads = [Self.events(["next-slide", "stop-presentation"], input: "right")]
+
+    let outcome = try runInput(
+      kind: Int32(UNITERM_INPUT_FOLDER), name: "talk", images: ["a b.png", "c_[1].jpg"], rig: rig)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.failure + outcome.err)
+    XCTAssertEqual(
+      shown(rig).map(\.text), ["![a b\\.png](a%20b.png)", "![c\\_\\[1\\]\\.jpg](c_%5B1%5D.jpg)"])
+
+    let empty = Rig()
+    let refused = try runInput(kind: Int32(UNITERM_INPUT_FOLDER), name: "talk", rig: empty)
+
+    XCTAssertEqual(refused.status, UNITERM_SCRIPT_RUNTIME_ERROR)
+    XCTAssertTrue(refused.err.contains("no image"), refused.err)
+    XCTAssertTrue(layouts(empty).isEmpty)
   }
 }

@@ -58,7 +58,40 @@ public final class DocumentHelperServer: @unchecked Sendable {
             request: request, page: Int(page), width: Int(width), height: Int(height),
             descriptor: descriptor)
         }
+
+      case .pageIndex(let request):
+        let descriptor = socket.takeDescriptor()
+
+        queue.async { [self] in pageIndex(request: request, descriptor: descriptor) }
       }
+    }
+  }
+
+  private func pageIndex(request: UInt32, descriptor: Int32?) {
+    guard let descriptor else {
+      reply(.failure(request: request, kind: .noSource, text: "No file came with the request."))
+      return
+    }
+
+    do {
+      let file = try MappedDocument(descriptor: descriptor)
+
+      #if DEBUG
+        if let fault = FaultInjection.fault(in: file.data) {
+          FaultInjection.perform(fault)
+        }
+      #endif
+
+      let index = try PDFOutlineReader.read(file)
+
+      reply(
+        .pageIndex(
+          request: request, pageCount: UInt32(index.pageCount), titles: index.titles))
+      reply(.done(request: request))
+    } catch let error as DocumentFailure {
+      reply(.failure(request: request, kind: error.kind, text: error.text))
+    } catch {
+      reply(.failure(request: request, kind: .unreadable, text: "The PDF could not be read."))
     }
   }
 

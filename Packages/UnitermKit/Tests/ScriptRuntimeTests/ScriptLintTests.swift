@@ -584,7 +584,10 @@ final class ScriptLintTests: XCTestCase {
   func testTheInputFunctionsCountAsUsingInputFile() {
     let declared = declaration(["input-file"]) + "(import uniterm)\n"
 
-    for call in ["(uniterm/input-text)", "(uniterm/input-folder)"] {
+    for call in [
+      "(uniterm/input-text)", "(uniterm/input-folder)", "(uniterm/input-kind)",
+      "(uniterm/input-name)", "(uniterm/input-pages)", "(uniterm/input-images)",
+    ] {
       XCTAssertEqual(summary(findings(declared + call)), [], call)
 
       let undeclared = findings("(declare-permissions)\n(import uniterm)\n" + call)

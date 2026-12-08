@@ -278,6 +278,36 @@ final class PDFPageReferenceTests: XCTestCase {
     XCTAssertGreaterThan(images.last?.width ?? 0, 0, "the good page did not load")
   }
 
+  /// Catches a PDF re-exported mid-rehearsal with fewer pages that serves a stale page, or another
+  /// file's page, past its end. Page 3 draws from the three-page file. After the file is replaced
+  /// by a one-page file, page 3 shows alt text and page 1 shows the new file's page, which has the
+  /// new file's shape.
+  func testAFileSwappedBetweenTwoDrawsServesNothingPastItsEnd() async throws {
+    let disk = try disk()
+    let rig = rig(disk)
+    defer { rig.applet.close() }
+
+    await rig.showSlide("![](talk.pdf#page=3)", base: disk.deck)
+
+    let first = await settled(rig)
+    let before = try XCTUnwrap(first.first)
+
+    XCTAssertGreaterThan(before.width, 0, "the first draw did not load")
+
+    try DocumentFixtures.pdfWithPageSizes([(width: 300, height: 150)])
+      .write(to: URL(fileURLWithPath: disk.deck + "/talk.pdf"))
+
+    await rig.showSlide("![](talk.pdf#page=3)\n\n![](talk.pdf#page=1)", base: disk.deck)
+
+    let after = await settled(rig)
+
+    XCTAssertEqual(after.count, 2)
+    XCTAssertTrue(isAltText(after[0]), "a page past the new end drew something")
+    XCTAssertNil(after[0].source)
+    XCTAssertGreaterThan(after[1].width, 0)
+    XCTAssertEqual(after[1].width / after[1].height, 2.0, accuracy: 0.05)
+  }
+
   /// Catches the grant's reach for a page. A PDF one level above the base folder but inside the
   /// grant loads, and one outside the grant does not, as for any slide image.
   func testAPDFAboveTheBaseFolderLoadsOnlyInsideTheGrant() async throws {

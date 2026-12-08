@@ -332,7 +332,7 @@ final class ScriptStrictDecodeTests: XCTestCase {
   /// Catches a declaration that reads as another message, takes a reused tag, or is read loosely.
   /// The declaration has its own tag, 17, and declares a role. A decoder that does not know the tag
   /// refuses it by name with text that says to update uniterm. The next unused tag stands in for
-  /// it here, since this build knows 21. Bytes after the text are refused by name.
+  /// it here, since this build knows 22. Bytes after the text are refused by name.
   func testTheDeclarationHasItsOwnTagAndAnUnknownTagIsRefusedByName() throws {
     let json = #"{"permissions":[]}"#
     let message = ScriptHelperMessage.directDeclaration(json)
@@ -350,10 +350,10 @@ final class ScriptStrictDecodeTests: XCTestCase {
       self.assertAdvises(self.text($0))
     }
 
-    XCTAssertThrowsError(try ScriptHelperMessage.decode(type: 22, body: body)) {
+    XCTAssertThrowsError(try ScriptHelperMessage.decode(type: 23, body: body)) {
       let said = self.text($0)
 
-      XCTAssertTrue(said.contains("tag 22"), said)
+      XCTAssertTrue(said.contains("tag 23"), said)
       self.assertAdvises(said)
     }
   }
