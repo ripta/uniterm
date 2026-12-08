@@ -76,6 +76,20 @@ The ADR check found no conflict and recommended no new ADR. Four per-tab scans w
 list. Each caller was traced. None runs per tab event: each runs once per command, per question, per pane close, or
 per inspection read. They are listed under ADR Deviations as a best-guess note.
 
+### Row review
+
+The row review found no must-fix. Two should-fix items were done.
+
+- The close-by-ID check had one assertion on the item's `tabID`. Two tests now fire the reused item's close control
+  after a tab is inserted before it. `AppletTabBarWindowingTests` asserts the bar's close callback names the inserted
+  tab. `TerminalAppletTests` closes the inserted terminal tab through the bar and asserts that tab's session closed and
+  the shifted tab stayed. Each failed against a temporary break that made the close name the ID the item first held, then
+  passed with the break removed.
+- `AppletTabStore.reconcile` now has a precondition that its IDs are unique, beside its non-empty precondition.
+- UTERM-053 M1's two checks that pass to UTERM-049 were missing there. Both are now UTERM-049 M2 checks, amended in
+  place with a Decision Log entry. UTERM-049 is `accepted`, so it is not frozen.
+- The row closed: UTERM-053 is `implemented`, and its queue row moved to `history.md`.
+
 ### Checks
 
 - `make fmt-check`, `make lint`, `make check`: pass.
@@ -97,3 +111,8 @@ onto this branch. The three tests pass with it.
 
 - A manual VoiceOver session, to record whether VoiceOver reads the bar's children by range.
 - Two Pending overrides on UTERM-053: the 7 ms restore figure, and where the revision moves.
+- The ADR candidate the Decision Log records: a read-through list that follows its applet's store weakly, with value
+  snapshots for readers that hold one, as the contract every applet's tab list follows. The ADR check declined it. It
+  is not written.
+- The wall time of 1,000 live web views. A 1,000-open run passed the 120-second package-test limit in a debug build.
+  The cause looks like WebKit's own cost, and it was not traced.

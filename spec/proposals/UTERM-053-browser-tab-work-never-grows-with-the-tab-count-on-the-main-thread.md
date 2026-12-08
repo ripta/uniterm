@@ -1,8 +1,8 @@
 # UTERM-053: The Browser's Per-Tab Work Never Grows with the Tab Count on the Main Thread
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-22
-**Updated:** 2026-11-23
+**Updated:** 2026-12-08
 
 ## Dependencies
 
@@ -605,6 +605,9 @@ rows at 1,000, 10,000, and 50,000 tabs are in the Decision Log entry for 2026-12
   tab it is about to close. (work-queue, best guess)
 - 2026-12-08: The element has no scroll-to-visible action, since Swift 6 offers no override for it on an accessibility
   element. (work-queue, best guess)
+- 2026-12-08: Row review. The two tab-set checks that passed to UTERM-049 are now in UTERM-049 M2, so the pass-on has a
+  home. `AppletTabStore.reconcile` now refuses duplicate IDs. Two new tests pin the close-by-ID check at the bar and in
+  the terminal. (work-queue, best guess)
 - 2026-12-08: ADR candidate for the user: a read-through list that follows its applet's store weakly, with value
   snapshots for readers that hold one, is a contract every applet's tab list now follows. Not written.
 

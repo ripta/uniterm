@@ -883,6 +883,40 @@ final class TerminalAppletTests: XCTestCase {
     XCTAssertEqual(engine.sessions.map(\.closed), [true, true, false, false])
   }
 
+  /// Catches a bar close that names the tab its item showed before a tab was inserted ahead of it.
+  /// The item stays in its place and shows the inserted tab. Its close control closes that tab, by
+  /// ID, and the tab that moved down stays open.
+  func testABarCloseAfterAnInsertClosesTheTabNowInTheItemsPlace() async throws {
+    let (applet, engine, _, _) = makeApplet()
+    let ids = openTabs(applet, engine, count: 3)
+
+    _ = applet.selectTab(id: ids[1])
+    applet.openResolvedTab()
+
+    let inserted = applet.publishedTabs.all[2].id
+    let bar = try tabBar(of: applet)
+
+    bar.layoutSubtreeIfNeeded()
+
+    XCTAssertNotEqual(inserted, ids[2])
+    XCTAssertEqual(applet.publishedTabs.all.map(\.id), [ids[0], ids[1], inserted, ids[2]])
+
+    let item = try XCTUnwrap(bar.tabItem(at: 2))
+    let button = try XCTUnwrap(item.subviews.compactMap { $0 as? NSButton }.first)
+
+    button.performClick(nil)
+
+    var turns = 0
+
+    while applet.tabCount > 3, turns < 1000 {
+      await Task.yield()
+      turns += 1
+    }
+
+    XCTAssertEqual(applet.publishedTabs.all.map(\.id), [ids[0], ids[1], ids[2]])
+    XCTAssertEqual(engine.sessions.map(\.closed), [false, false, false, true])
+  }
+
   /// Catches a new tab that reuses the first tab's session, so both would share one tty. Each tab
   /// gets its own session, and only the selected one is shown and visible.
   func testEachTabIsItsOwnSessionAndOnlyTheSelectedOneShows() {

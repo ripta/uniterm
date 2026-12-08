@@ -134,6 +134,37 @@ final class AppletTabBarWindowingTests: XCTestCase {
     XCTAssertEqual(item.tabID, survivor)
   }
 
+  /// Catches a close control that names the tab its item showed when it was built or last bound.
+  /// An item reused after a tab was inserted before it closes the tab now in its place, by ID.
+  func testAReusedItemsCloseNamesTheTabNowInItsPlaceAfterAnInsert() throws {
+    let backing = store(4)
+    let bar = makeBar(backing)
+    let window = NSWindow(
+      contentRect: bar.frame, styleMask: [.titled], backing: .buffered, defer: false)
+
+    window.isReleasedWhenClosed = false
+    window.contentView?.addSubview(bar)
+
+    defer { withExtendedLifetime(backing) {} }
+
+    let item = try XCTUnwrap(bar.tabItem(at: 2))
+    let inserted = AppletTabEntry(id: .make(), title: "inserted")
+    var closed: [AppletTabID] = []
+
+    bar.onClose = { closed.append($0) }
+    backing.insert([inserted], at: 2)
+    bar.update(list: AppletTabList(following: backing), canOpenTab: true)
+    bar.layoutSubtreeIfNeeded()
+
+    XCTAssertTrue(bar.tabItem(at: 2) === item, "the item did not stay in its place")
+
+    let button = try XCTUnwrap(item.subviews.compactMap { $0 as? NSButton }.first)
+
+    button.performClick(nil)
+
+    XCTAssertEqual(closed, [inserted.id])
+  }
+
   /// Catches a layout or scroll pass, after tabs closed and before the next update, that binds a
   /// position past the live count. The bar reads the live count at each pass.
   func testALayoutAfterARemovalBindsNoPositionPastTheCount() {

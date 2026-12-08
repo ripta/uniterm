@@ -177,6 +177,7 @@ public final class AppletTabStore {
   /// ID gets the entry `make` builds. Only the positions from the first change onward are written.
   public func reconcile(ids: [AppletTabID], make: (AppletTabID) -> AppletTabEntry) {
     precondition(!ids.isEmpty, "a tab store holds at least one tab")
+    precondition(Set(ids).count == ids.count, "a tab store holds each tab ID once")
 
     let current = entries.map(\.id)
 
