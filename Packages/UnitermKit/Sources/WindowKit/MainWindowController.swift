@@ -552,12 +552,20 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     fatalError("init(coder:) is not supported")
   }
 
+  /// Shows the window and gives the marked pane the keyboard.
+  ///
+  /// The marked pane is read before the window shows. A window that shows into an active app
+  /// becomes key at once, and AppKit then hands its responder to the first view that takes one.
+  /// The mark follows a key window's responder, so a read after the show would find the pane
+  /// AppKit picked, not the one the window was built with.
   public override func showWindow(_ sender: Any?) {
+    let marked = paneArea.focusedPane
+
     super.showWindow(sender)
 
     contentController.view.layoutSubtreeIfNeeded()
     startPendingApplets()
-    paneArea.focus(paneArea.focusedPane)
+    paneArea.focus(marked)
   }
 
   /// True when the window was shown without being made key.
@@ -566,12 +574,14 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// Shows the window in front without making it key, so a program's new window never takes the
   /// keyboard while uniterm is in the background.
   func showWindowWithoutKey() {
+    let marked = paneArea.focusedPane
+
     shownWithoutKey = true
     window?.orderFront(nil)
 
     contentController.view.layoutSubtreeIfNeeded()
     startPendingApplets()
-    paneArea.focus(paneArea.focusedPane)
+    paneArea.focus(marked)
   }
 
   private func apply(_ palette: ThemePalette) {

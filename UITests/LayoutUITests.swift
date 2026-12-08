@@ -417,6 +417,45 @@ final class LayoutUITests: UnitermUITestCase {
   /// The file that releases the read. The app's debug hook holds the read until it exists.
   private var releaseFile: URL { URL(fileURLWithPath: scratch + "-release-read") }
 
+  /// Catches a restored window that gives the keyboard to the pane AppKit picks, not the pane the
+  /// layout saved as focused. A window that opens while the app is already active becomes key as it
+  /// shows. AppKit then hands its responder to the first view that takes one, here the browser's
+  /// address field, and the focus mark followed it.
+  ///
+  /// The held read makes that order certain: the app is frontmost before the read ends, so the
+  /// window opens into an active app. Without the hold, the order is a race the launch usually wins.
+  func testARestoredWindowOpeningIntoAnActiveAppKeepsTheSavedFocus() throws {
+    let browser =
+      #"{"type":"browser","version":1,"payload":{"tabs":[{"url":"about:blank","title":"Notes"}],"selected":0}}"#
+
+    try plantLayout(
+      """
+      {"version":1,"windows":[{"frame":{"x":100,"y":100,"width":1200,"height":700},"highWaterMark":3,
+      "focusedPane":1,"tree":{"kind":"split","id":3,"axis":"row","children":[
+      {"weight":0.5,"node":{"kind":"pane","id":1,"applet":\(shellDescription)}},
+      {"weight":0.5,"node":{"kind":"pane","id":2,"applet":\(browser)}}]}}]}
+      """)
+    addTeardownBlock { [releaseFile] in try? FileManager.default.removeItem(at: releaseFile) }
+
+    let app = launchApp(environment: ["UNITERM_TEST_HOLD_LAYOUT_READ": releaseFile.path])
+
+    XCTAssertEqual(app.windows.count, 0, "a window opened while the read was held")
+    XCTAssertTrue(waitForForeground(app, activating: true), "the app never became frontmost")
+
+    try Data().write(to: releaseFile)
+
+    let window = mainWindow(in: app)
+    let shellPane = window.groups["pane-1"]
+    let browserPane = window.groups["pane-2"]
+
+    XCTAssertTrue(browserPane.appears(timeout: 20), "the restored window has no browser pane")
+    _ = waitForTerminal(in: app)
+
+    XCTAssertEqual(
+      shellPane.value as? String, "focused", "the saved focus did not survive the show")
+    XCTAssertEqual(browserPane.value as? String, "unfocused")
+  }
+
   /// Catches a launch that freezes the menu bar while the layout reads. The read is held, no window
   /// exists, and the app menu must still open. Releasing the read then restores the saved window.
   /// It proves the menu opens, and it cannot prove the menu's commands run, since they wait.
