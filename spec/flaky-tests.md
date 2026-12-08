@@ -2386,6 +2386,22 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
     The next sighting shows whether Shift was lost or the wheel went sideways.
 - Status: unresolved.
 
+### `ExecPaneUITests.testARestoredExecPaneRunsOnlyAfterValuesAndApprovalThenDrivesTheApplet`, the value line of the launch detail
+
+- Seen: 2026-12-08 at 15:02, once, in a local scoped run of `ReplUITests`, `ExecPaneUITests`, `TerminalUITests`, and
+  `ReplCapabilityUITests`, 39 tests. The run's tree added a child guard and changed no panel code. It was not a CI run,
+  so it adds nothing to N. The test did not run first. The run kept a log at `.build/DerivedData-test/ui-test-kept-log.txt.gz`
+  and this entry read none of it.
+- Evidence: `ExecPaneUITests.swift:116`, the assertion that the detail holds `SYNTHETIC_TOKEN=<value>`, failed right
+  after the wait for the `argv[0]` line had passed.
+- Checked: the test passed alone with `make test-app-select` on the same tree. A passing rerun proves nothing.
+- Suspected cause: the test waited for the `argv[0]` line, then read `detail.value` a second time without waiting. A
+  refresh of the panel between the two reads can change the text. The second read then holds a different state than
+  the first.
+- Fix made, not yet proven in CI: one wait now needs the detail to hold both the `argv[0]` line and the value, and the
+  assertion is on that same wait. It adds no retry and no longer timeout.
+- Status: fix made, awaiting clean CI runs.
+
 ## Fixed
 
 ### `PatternTests.testACatastrophicPatternStopsAtItsLimitAndStopsUsingCPU`
