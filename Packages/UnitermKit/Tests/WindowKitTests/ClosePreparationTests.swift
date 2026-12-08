@@ -77,6 +77,97 @@ final class StepGate: @unchecked Sendable {
   }
 }
 
+/// Steps told apart by the name in their description's payload. A held name waits for `openAll`.
+/// It records how often each ran, where, and how many were inside at once.
+final class NamedSteps: @unchecked Sendable {
+  private let condition = NSCondition()
+  private var isOpen: Bool
+  private let held: Set<String>
+  private var counts: [String: Int] = [:]
+  private var mainRuns: [String] = []
+  private var inside = 0
+  private var peak = 0
+  private let begun = DispatchSemaphore(value: 0)
+  private let ended = DispatchSemaphore(value: 0)
+
+  init(held: [String]) {
+    self.held = Set(held)
+    isOpen = held.isEmpty
+  }
+
+  func run(_ description: AppletDescription) -> AppletDescription {
+    var name = ""
+
+    if case .string(let value) = description.payload { name = value }
+
+    condition.lock()
+    counts[name, default: 0] += 1
+
+    if Thread.isMainThread { mainRuns.append(name) }
+
+    inside += 1
+    peak = max(peak, inside)
+    condition.unlock()
+
+    begun.signal()
+
+    condition.lock()
+
+    while held.contains(name), !isOpen { condition.wait() }
+
+    inside -= 1
+    condition.unlock()
+
+    ended.signal()
+
+    return description
+  }
+
+  func openAll() {
+    condition.lock()
+    isOpen = true
+    condition.broadcast()
+    condition.unlock()
+  }
+
+  func waitForBegun(_ count: Int) -> DispatchTimeoutResult {
+    wait(begun, count)
+  }
+
+  func waitForEnded(_ count: Int) -> DispatchTimeoutResult {
+    wait(ended, count)
+  }
+
+  private func wait(_ semaphore: DispatchSemaphore, _ count: Int) -> DispatchTimeoutResult {
+    for _ in 0..<count {
+      if semaphore.wait(timeout: .now() + 30) == .timedOut { return .timedOut }
+    }
+
+    return .success
+  }
+
+  var ranCounts: [String: Int] {
+    condition.lock()
+    defer { condition.unlock() }
+
+    return counts
+  }
+
+  var ranOnMain: [String] {
+    condition.lock()
+    defer { condition.unlock() }
+
+    return mainRuns
+  }
+
+  var maxInside: Int {
+    condition.lock()
+    defer { condition.unlock() }
+
+    return peak
+  }
+}
+
 /// Values that the main thread and other threads both add to.
 final class SharedLog<Value: Sendable>: @unchecked Sendable {
   private let lock = NSLock()
@@ -124,16 +215,20 @@ final class WindowShrinker {
 final class ClosePreparationTests: XCTestCase {
   private var fixtures: [UndoFixture] = []
   private var gates: [StepGate] = []
+  private var namedGates: [NamedSteps] = []
 
   override func tearDown() async throws {
     ClosePreparation.onMainThreadWait = nil
 
     for gate in gates { gate.open() }
 
+    for steps in namedGates { steps.openAll() }
+
     for fixture in fixtures { fixture.cleanUp() }
 
     fixtures = []
     gates = []
+    namedGates = []
   }
 
   private func makeGate(open: Bool) -> StepGate {
@@ -495,6 +590,123 @@ final class ClosePreparationTests: XCTestCase {
     XCTAssertEqual(gate.stepsRanOnMain, [false], "the step ran again for the second reopen")
   }
 
+  // MARK: The cap on preparation threads
+
+  /// Starts one box per name on the scheduler. Each step records itself and waits for its gate.
+  private func startBoxes(
+    _ names: [String], on scheduler: ClosePreparation.Scheduler, steps: NamedSteps
+  ) -> [ClosePreparation] {
+    let restorers = AppletRestorers([
+      AppletRestoration(
+        typeID: "fake", step: { steps.run($0) }, build: { _ in FakeApplet() })
+    ])
+
+    return names.map { name in
+      ClosePreparation.start(
+        AppletDescription(type: "fake", version: 1, payload: .string(name)),
+        restorers: restorers, scheduler: scheduler)
+    }
+  }
+
+  private func namedSteps(held: [String] = []) -> NamedSteps {
+    let steps = NamedSteps(held: held)
+    namedGates.append(steps)
+    return steps
+  }
+
+  /// Catches a close that starts a thread of its own past the cap. Five closes run against a cap
+  /// of two. Only two threads are made, and no more than two steps are ever inside at once. Every
+  /// step still runs, so the queued closes were not lost.
+  func testMoreClosesThanTheCapRunAtMostTheCapAtOnce() throws {
+    let steps = namedSteps(held: ["a", "b", "c", "d", "e"])
+    let spawns = SharedLog<Bool>()
+
+    let scheduler = ClosePreparation.Scheduler(limit: 2) { body in
+      spawns.add(true)
+      Thread { body() }.start()
+
+      return true
+    }
+
+    let boxes = startBoxes(["a", "b", "c", "d", "e"], on: scheduler, steps: steps)
+
+    XCTAssertEqual(spawns.values.count, 2, "a close past the cap made its own thread")
+    XCTAssertEqual(steps.waitForBegun(2), .success, "the first two steps never began")
+
+    steps.openAll()
+
+    XCTAssertEqual(steps.waitForEnded(5), .success, "a queued step never ran")
+    XCTAssertEqual(steps.maxInside, 2)
+    XCTAssertEqual(steps.ranCounts, ["a": 1, "b": 1, "c": 1, "d": 1, "e": 1])
+    XCTAssertEqual(boxes.count, 5)
+  }
+
+  /// Catches a reopen that waits behind another pane's step. The cap is one and the only thread
+  /// holds step "a". The reopen of "b", which has not begun, runs its step here and returns while
+  /// "a" is still held. The queued work for "b" later does nothing, so its step ran once.
+  func testAReopenOfAStepThatHasNotBegunRunsItOnTheCallingThreadAndTheQueuedWorkSkipsIt() throws {
+    let steps = namedSteps(held: ["a"])
+
+    let scheduler = ClosePreparation.Scheduler(limit: 1) { body in
+      Thread { body() }.start()
+
+      return true
+    }
+
+    let boxes = startBoxes(["a", "b", "c"], on: scheduler, steps: steps)
+
+    XCTAssertEqual(steps.waitForBegun(1), .success, "step a never began")
+
+    let waits = SharedLog<Bool>()
+
+    ClosePreparation.onMainThreadWait = { waits.add(true) }
+
+    _ = boxes[1].wait()
+
+    XCTAssertEqual(steps.ranOnMain, ["b"], "the reopen did not run its own step here")
+    XCTAssertTrue(waits.values.isEmpty, "the reopen waited behind another pane's step")
+    XCTAssertEqual(steps.ranCounts["b"], 1)
+
+    steps.openAll()
+
+    XCTAssertEqual(steps.waitForEnded(3), .success, "the steps after the held one never ran")
+    XCTAssertEqual(steps.ranCounts, ["a": 1, "b": 1, "c": 1], "the queued work ran b again")
+    XCTAssertEqual(steps.ranOnMain, ["b"])
+  }
+
+  /// Catches a scheduler that holds its queued boxes strongly. With a cap of one, "b" is queued
+  /// behind the held "a" and then dropped. The box must be freed at once, its step never runs, and
+  /// "c" behind it still gets the thread.
+  func testASchedulerDoesNotKeepADroppedQueuedBoxAliveOrRunItsStep() throws {
+    let steps = namedSteps(held: ["a"])
+
+    let scheduler = ClosePreparation.Scheduler(limit: 1) { body in
+      Thread { body() }.start()
+
+      return true
+    }
+
+    var boxes = startBoxes(["a"], on: scheduler, steps: steps)
+
+    XCTAssertEqual(steps.waitForBegun(1), .success, "step a never began")
+
+    weak var dropped: ClosePreparation?
+
+    do {
+      let queued = startBoxes(["b"], on: scheduler, steps: steps)
+      dropped = queued[0]
+    }
+
+    XCTAssertNil(dropped, "the scheduler keeps a dropped box alive")
+
+    boxes += startBoxes(["c"], on: scheduler, steps: steps)
+    steps.openAll()
+
+    XCTAssertEqual(steps.waitForEnded(2), .success, "step c never ran")
+    XCTAssertEqual(steps.ranCounts, ["a": 1, "c": 1], "the dropped entry's step ran")
+    XCTAssertEqual(boxes.count, 2)
+  }
+
   // MARK: A thread that cannot start
 
   /// Catches a close whose thread could not be made, which would leave a reopen waiting for a
@@ -509,7 +721,7 @@ final class ClosePreparationTests: XCTestCase {
 
     let box = ClosePreparation.start(
       AppletDescription(type: "fake", version: 1, payload: .string("x")), restorers: restorers,
-      spawn: { _ in false })
+      scheduler: ClosePreparation.Scheduler(limit: 1, spawn: { _ in false }))
 
     XCTAssertTrue(gate.stepsRanOnMain.isEmpty, "the step ran before any reopen")
 

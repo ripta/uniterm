@@ -1,6 +1,6 @@
 # Each pane close starts its own thread, with no cap on how many run at once
 
-**Status:** open, not confirmed
+**Status:** fixed 2026-12-08
 **Estimate:** small to medium; one non-trivial decision, whether closes share a bounded set of threads. A shared set changes the bound on the wait that ADR-08's recorded deviation names.
 **Found:** 2026-12-08, in the review of UTERM-051 M3
 
@@ -25,10 +25,28 @@ first reopen runs the step on the main thread, so the app decodes there and does
 
 ## Fix
 
-Not settled. Three options.
+The user chose the second option on 2026-12-08: cap the threads that run at once, and let a reopen run its own
+pane's step when that step has not begun.
 
-- Leave it. The fallback already covers a thread that cannot start. The cost is a main-thread decode in that case.
-- Cap the threads that run at once, and let a reopen run its own pane's step itself when that step has not begun.
-  The wait stays bounded by one pane's decode. The cost is a decode on the main thread for a reopen that arrives
-  during a burst.
-- Skip the thread for an entry that is evicted before its step starts. This trims the burst case only.
+A close now queues its step with `ClosePreparation.Scheduler`. The scheduler runs at most `limit` threads. A thread
+that finishes a step takes the next queued one, and ends when the queue is empty. The queue holds each box weakly, so
+a box the ledger dropped before its step began is skipped and never takes a thread. The threads keep the launch
+read's stack size and user-initiated priority.
+
+A box is in one of three states under its condition: not begun, running, or filled. A reopen reads a filled box and
+waits on a running one, as before. It claims a not-begun box and runs the step on its own thread. The claim is atomic
+under the condition, so a step runs once. A queued worker that finds the box claimed skips it. So a reopen never
+waits behind another pane's step, and the wait stays bounded by one pane's decode.
+
+A thread that cannot start uses the same path. The box stays not begun, and the first reopen claims it. The separate
+inline-step fallback is gone.
+
+The cap is the active processor count, with a floor of two. This is the implementer's choice, not the user's. A step
+is CPU-bound decoding, so more threads than processors only slow each other. The floor keeps one slow pane from
+holding the only thread on a one-processor machine. There is no setting for it. Tests pass a scheduler with a small
+limit.
+
+If a thread cannot start while closes are queued behind the cap, those queued steps wait for a thread that frees up,
+or for their reopen to run them. Nothing hangs, since a reopen runs any step that has not begun.
+
+Tests in `ClosePreparationTests` cover the cap, a reopen of a not-begun step, and a dropped not-begun entry.

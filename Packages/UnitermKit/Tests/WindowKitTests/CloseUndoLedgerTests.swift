@@ -8,7 +8,7 @@ import XCTest
 final class CloseUndoLedgerTests: XCTestCase {
   private func closed(
     _ number: Int, restorers: AppletRestorers = AppletRestorers([]),
-    spawn: ClosePreparation.Spawn? = nil
+    scheduler: ClosePreparation.Scheduler? = nil
   ) -> ClosedPane {
     ClosedPane(
       stamp: UInt64(number),
@@ -18,7 +18,7 @@ final class CloseUndoLedgerTests: XCTestCase {
       title: "Close \(number)",
       preparation: ClosePreparation.start(
         AppletDescription(type: "fake", version: 1, payload: .string("\(number)")),
-        restorers: restorers, spawn: spawn))
+        restorers: restorers, scheduler: scheduler))
   }
 
   /// Restorers whose step waits for the gate, so no entry's box has a result while a test looks.
@@ -118,7 +118,8 @@ final class CloseUndoLedgerTests: XCTestCase {
 
     var ledger = CloseUndoLedger(policy: .standard)
 
-    ledger.push(closed(1, spawn: spawn))
+    ledger.push(
+      closed(1, scheduler: ClosePreparation.Scheduler(limit: 1, spawn: spawn)))
 
     weak let box = ledger.entries[0].preparation
 
