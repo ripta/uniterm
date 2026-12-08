@@ -73,7 +73,7 @@
 | [UTERM-069](UTERM-069-external-programs-run-as-controllers.md) | A program uniterm cannot trace to a tab runs as a controller with an external source, replacing Grant Access | implemented |
 | [UTERM-070](UTERM-070-a-viewer-keeps-its-file-when-the-new-one-fails-to-load.md) | A viewer pane keeps its old file when the new one passes the open check and fails its load | implemented |
 | [UTERM-071](UTERM-071-the-layout-file-keeps-windows-and-nodes-it-cannot-read.md) | The layout file keeps the windows and nodes it cannot read, and a part a build does not hold survives a save | draft |
-| [UTERM-072](UTERM-072-the-hsts-store-keeps-entries-it-cannot-read.md) | The browser's HSTS file keeps the entries it cannot read, and one bad entry no longer empties the list | draft |
+| [UTERM-072](UTERM-072-the-hsts-store-keeps-entries-it-cannot-read.md) | The browser's HSTS file keeps the entries it cannot read, and one bad entry no longer empties the list | accepted |
 | [UTERM-073](UTERM-073-open-with-shows-the-choices-it-cannot-read.md) | The Open With chooser shows a saved choice it cannot read, and offers to clear it | accepted |
 | [UTERM-074](UTERM-074-the-terminal-engine-leaves-the-apps-environment-alone.md) | The terminal engine passes each child its environment and leaves the app's own alone | accepted |
 | [UTERM-075](UTERM-075-bound-how-often-a-controller-takes-your-keyboard-or-screen.md) | Bound how often a controller takes the user's keyboard or screen, with a refilling budget per kind of command | implemented |

@@ -23,6 +23,5 @@ the `catch` returns an empty list with `isNewer` false, so `persist()` writes ov
 
 ## Fix
 
-Pin one behavior for each case, with a test. UTERM-072 M1 carries the check. Which behavior an older version gets is a
-design call: read it, or keep it aside. UTERM-072's open question "How builds without this reader share the file"
-holds it.
+Keep both files aside and start a fresh list, as for a file that is not JSON. The user chose this on 2026-12-08, in
+UTERM-072's "How builds without this reader share the file". UTERM-072 M1 carries the check.
