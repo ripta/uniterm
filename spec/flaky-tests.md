@@ -65,6 +65,20 @@ fixed ones.
 
 ## Potential
 
+### `make check-resolved-directory`, bus error in the package job
+
+- Seen: 2026-12-08, once, in CI `package` attempt 1 of #220, run 47998307401. #220's head changed only
+  `UITests/PaneInspectorUITests.swift`. The same script passed on #220's previous head, on #219, and on main's push
+  after #219.
+- Evidence: `scripts/check-resolved-directory.sh --self-test` passed. The plain run then ended with
+  `make: *** [check-resolved-directory] Bus error: 10`. So the script's own bash process died from SIGBUS. No command
+  inside it reported an error.
+- Suspected cause: unknown. The script runs a `perl` scan per Swift file through nested process substitution. That is
+  heavy on file descriptors and forks, but nothing in it explains a SIGBUS. Not confirmed.
+- Tracing: the package job now keeps every crash report written during the job, as the `package-crash-reports`
+  artifact. At the next sighting, the report names the crashed process, its version, and the faulting stack.
+- Status: unresolved.
+
 ### `ScriptReplTests.testEndingAReplHelperSignalsItByItsToken`, exit 74 after a signal that succeeded
 
 - Seen: 2026-12-07, once, in CI `package` attempt 1 of #212, run 47779690985. It was the one failure among 5,709
