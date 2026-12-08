@@ -1055,6 +1055,14 @@ Fixed by: "Wait for the form's focus before typing its answers" and "Give the Qu
 - Seen again: 2026-11-22, in a local `make test-app-select UI_TESTS=CommandPaletteUITests` run while landing the
   palette's Control-K and Control-A keys. It was the class's first test. It failed at `CommandPaletteUITests.swift:353`
   with "the title was not neutralized", after 10 s of row checks. It passed 3 of 3 alone on the same tree.
+- Seen again: 2026-12-07, once in a full local `make test-app` run of 412 tests. It failed at
+  `CommandPaletteUITests.swift:382` with "the title was not neutralized". No key stalled, and every synthesized key
+  has a record. The kept log shows two `keyDown` records with `source_pid=0` in the terminal, 120 ms apart, just
+  before the test typed its `printf`. Those are hardware keys, not the test's. A hardware Command press followed, and
+  WezTerm took the front 2.2 s later, while the test polled for the row. The keys most likely mangled the `printf`
+  line, so the title was never set. That is not proven: the recorder keeps no key code for a hardware key, and nothing
+  logs the terminal's contents or the palette's rows. The class passed 22 of 22 alone right after. This sighting is
+  outside input during a local run, not the stall the earlier sightings guessed at.
 - Status: unresolved. A single keystroke that takes about 20 s also shows in the `ControllerRunUITests` and
   `ExecPaneUITests` entries above. The app may stall now and then in a long run. That is not confirmed.
 - Next sighting: when a key stalls, as Cmd-K did, the kept log shows which of its four numbered events timed out. The
