@@ -1,10 +1,8 @@
 # Scrolling a terminal in the alternate screen writes cursor keys while its input is off
 
 **Status:** open
-**Estimate:** small; one decision, how a scroll moves the view without reaching libghostty's input path.
+**Estimate:** small; one non-trivial decision, how a scroll moves the view without reaching libghostty's input path. See Triage notes.
 **Observed:** 2026-11-27, during the UTERM-043 M1 work on suspended REPLs
-**Validation:** confirmed in code, by tracing the scroll path into libghostty at the pinned commit. Not reproduced on
-screen.
 
 ## Observed
 
@@ -39,3 +37,37 @@ The C API has no call that says whether a scroll would write. `ghostty.h` at the
 In a REPL pane, print `ESC [ ? 1049 h` and leave the screen up. Suspend the helper with `kill -STOP` on its pid. Scroll
 over the pane, then continue the helper with `kill -CONT`. Expected: the helper reads nothing. Actual by the trace: it
 reads one cursor-key sequence per scrolled line.
+
+## Triage notes (2026-12-07)
+
+The bug still holds. This run traced it. It did not reproduce it on screen.
+
+The pin has moved since the filing. `ghostty.pin` now names v1.4.0, commit `83fb95624b04`. The trace below is against that
+source, from `.cache/ghostty/dl/83fb95624b0439ee660c2679b43b38c8b63769cd.tar.gz`.
+
+- `scrollWheel(with:)` in `GhosttySurfaceView.swift` passes `mouseMayReach`. With input off, that is true whenever
+  `ghostty_surface_mouse_captured` is false. It then calls `ghostty_surface_mouse_scroll`.
+- `ghostty_surface_mouse_scroll` in `src/apprt/embedded.zig` calls `Surface.scrollCallback`.
+- `scrollCallback` in `src/Surface.zig` writes `ESC [ A/B` or `ESC O A/B` through `queueIo(.write_stable ...)` when the
+  active screen is alternate, `mouse_event` is `.none`, and `mouse_alternate_scroll` is set. Mode 1007 defaults to on in
+  `src/terminal/modes.zig`.
+- `mouseCaptured` is `mouse_event != .none`. So `mouseMayReach` and the write condition are both true in the same state.
+- Outside the alternate screen, the same function only calls `terminal.scrollViewport`. That never writes to the pty.
+- `scroll_page_lines` in `Surface.zig` queues `scroll_viewport`, which also never writes. In the alternate screen there
+  is no scrollback, so skipping the wheel there loses nothing.
+
+Decisions the fix forces:
+
+- Which of the listed fixes to take. Two are complete and equal on correctness. Driving the viewport from Swift with
+  `scroll_page_lines` adds no patch. It must redo libghostty's pending-scroll accumulator, the precise versus discrete
+  scaling, and momentum, and it can drift from them. A small libghostty patch that exposes whether a scroll would write
+  keeps libghostty's scroll math exact, but adds a sixth patch to carry through every pin bump. Neither option is clearly
+  better, so the choice is the user's.
+- The other two listed options are not complete. Dropping every wheel loses the scrollback the comment promises.
+  Rewriting the comment withdraws the contract.
+
+The regression test would fail on the current code. Start `/bin/sh -c 'printf "\033[?1049h"; exec cat -v'` in a session
+with `acceptsInput = false`. Send a wheel event to the view with a synthesized `CGEvent` scroll. The tty echoes `^[[A`
+for each cursor key, so the screen shows it. Assert the screen has no `^[[`. This sits beside
+`testASessionThatTakesNoInputSendsNothingToTheChild` in `TerminalSessionIntegrationTests.swift`. Whether the view can be
+built in a package test is not checked.

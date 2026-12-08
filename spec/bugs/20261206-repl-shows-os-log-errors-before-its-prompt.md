@@ -1,7 +1,9 @@
 # A REPL pane shows macOS log errors before its first prompt
 
 **Status:** open
-**Estimate:** small; no open design decisions. The fix clears `OS_ACTIVITY_DT_MODE` in the UI tests' app launch, in `UITests/UnitermUITestCase.swift`. The product code is right, so changing the product to hide a log line would be the worse option.
+**Estimate:** small to medium; one non-trivial decision: where uniterm unsets `OS_ACTIVITY_DT_MODE`, in the app's
+startup scrub for every pane, or in the REPL helper alone, or nowhere. The test-side fix triage chose cannot work.
+The 2026-12-07 sweep's critic disputed the triage (see "Sweep critique").
 **Observed:** 2026-12-06, in every REPL screenshot that UI tests kept
 
 ## Observed
@@ -51,3 +53,24 @@ Fix would be to set `app.launchEnvironment["OS_ACTIVITY_DT_MODE"]` to an empty v
 variables. The regression test asserts that the REPL pane text in `ReplUITests` never holds `logging-persist`. If
 XCTest re-injects the variable after the launch environment, this route fails. The next route is the helper's own
 spawn environment, which is a product change and would need a decision.
+
+## Sweep critique
+
+A design critic checked the triage estimate on 2026-12-07 and disputed it.
+
+- The test-side fix cannot work. The critic reran the probe. With `OS_ACTIVITY_DT_MODE` set to `YES`, to empty, or to
+  `NO`, both lines print. Only an unset variable prints nothing. `app.launchEnvironment` can set a variable but not
+  remove it. `InheritedEnvironment.swift` near line 5 says the same of a launch's environment.
+- The lines come from the REPL helper. `ScriptSession.connect` calls `codeDirectoryHash()` in the `uniterm` command,
+  and the helper's stderr is the pane's pty. The variable reaches it through implicit inheritance of the app's whole
+  environment. Under CLAUDE.md "Applet Attributes", keeping or scrubbing it is the user's decision.
+- Option A: add the variable to `InheritedEnvironment.names`, the list of variables that describe the process that
+  started uniterm. It covers shells and the REPL. It may also stop the app's own log lines mirroring to Xcode's console
+  or a `make run` terminal. It may also trip `20261205-environment-test-crashes-ghostty-under-make.md`, if the package
+  test process holds the variable. UTERM-074 may replace the scrub mechanism.
+- Option B: unset it in the helper's `main`, beside the `DYLD_` scrub in `ScriptHelper/main.swift`. Shells keep it.
+  Whether an in-process `unsetenv` stops the mirroring was not tested.
+- Option C: change nothing in the product, and accept the lines in test screenshots.
+- Not verified: that XCTest sets the variable. The scheme sets no environment, and nothing in the repo sets it.
+- Checks to run first: whether the package test process holds the variable, whether an in-process `unsetenv` stops
+  the mirroring, and whether the scrub changes the app's own console logging under Xcode.

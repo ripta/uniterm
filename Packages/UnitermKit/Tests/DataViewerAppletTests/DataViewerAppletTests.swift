@@ -196,6 +196,84 @@ final class DataViewerAppletTests: XCTestCase {
     XCTAssertTrue(text.contains("not enough memory"), text)
   }
 
+  /// Catches a file of empty objects that says it has no rows while the status bar counts them.
+  /// Each object is a row, and the table has no columns to draw.
+  func testAFileOfEmptyObjectsSaysItsRowsHaveNoColumns() async throws {
+    let scratch = try Scratch(self)
+    let file = try scratch.write("data.json", "[{}, {}]")
+    let applet = DataViewerApplet(startDirectory: nil, budget: makeBudget())
+
+    try applet.replaceSource(with: file, startDirectory: scratch.url.path)
+    _ = await loaded(applet)
+    XCTAssertEqual(applet.session.snapshot.rowCount, 2)
+
+    guard case .message(let text) = applet.content.body else { return XCTFail("no message") }
+
+    XCTAssertEqual(text, "\u{201C}data.json\u{201D} has 2 rows and no columns.")
+  }
+
+  /// Catches a singular count that reads "1 rows".
+  func testAFileOfOneEmptyObjectSaysOneRow() async throws {
+    let scratch = try Scratch(self)
+    let file = try scratch.write("data.json", "[{}]")
+    let applet = DataViewerApplet(startDirectory: nil, budget: makeBudget())
+
+    try applet.replaceSource(with: file, startDirectory: scratch.url.path)
+    _ = await loaded(applet)
+
+    guard case .message(let text) = applet.content.body else { return XCTFail("no message") }
+
+    XCTAssertEqual(text, "\u{201C}data.json\u{201D} has 1 row and no columns.")
+  }
+
+  /// Catches a file with no rows that gains the columns wording.
+  func testAnEmptyArrayStillSaysItHasNoRows() async throws {
+    let scratch = try Scratch(self)
+    let file = try scratch.write("data.json", "[]")
+    let applet = DataViewerApplet(startDirectory: nil, budget: makeBudget())
+
+    try applet.replaceSource(with: file, startDirectory: scratch.url.path)
+    _ = await loaded(applet)
+
+    guard case .message(let text) = applet.content.body else { return XCTFail("no message") }
+
+    XCTAssertEqual(text, "\u{201C}data.json\u{201D} has no rows.")
+  }
+
+  /// Catches a nested value of empty objects that says it is empty while its cell shows the objects.
+  func testANestedValueOfEmptyObjectsSaysItsRowsHaveNoColumns() async throws {
+    let table = NestedTable(
+      bytes: Array(#"[{}, {}]"#.utf8), title: "items", budget: makeBudget(), palette: .latte)
+    addTeardownBlock { table.close() }
+
+    _ = await eventually { table.session.phase == .loaded }
+    XCTAssertEqual(table.session.snapshot.rowCount, 2)
+
+    guard case .message(let text) = table.view.body else { return XCTFail("no message") }
+
+    XCTAssertEqual(text, "\u{201C}items\u{201D} has 2 rows and no columns.")
+  }
+
+  /// Catches a stop that kept rows with no columns and still says no rows are shown, while the
+  /// status bar reports the first rows.
+  func testAStoppedLoadOfEmptyObjectsDoesNotSayNoRowsAreShown() async throws {
+    let scratch = try Scratch(self)
+    let file = try scratch.write(
+      "data.json", "[" + Array(repeating: "{}", count: 20_000).joined(separator: ",") + "]")
+    let applet = DataViewerApplet(
+      startDirectory: nil, budget: TableBudget(limit: 40_000, floor: 8_000), pageTarget: 2_000)
+
+    try applet.replaceSource(with: file, startDirectory: scratch.url.path)
+    _ = await eventually { applet.session.phase == .stoppedAtBudget }
+    XCTAssertEqual(applet.session.phase, .stoppedAtBudget)
+    XCTAssertGreaterThan(applet.session.snapshot.rowCount, 0)
+
+    guard case .message(let text) = applet.content.body else { return XCTFail("no message") }
+
+    XCTAssertFalse(text.contains("no rows are shown"), text)
+    XCTAssertTrue(text.contains("no columns"), text)
+  }
+
   /// Catches a folder, which the loader must refuse without reading it.
   func testAFolderShowsAMessage() async throws {
     let scratch = try Scratch(self)

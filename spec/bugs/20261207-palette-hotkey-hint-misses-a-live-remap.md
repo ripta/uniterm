@@ -2,6 +2,7 @@
 
 **Status:** open
 **Estimate:** small; one decision, how the menu tells the window that a key changed.
+**Triaged:** 2026-12-07 (not reproduced; AppKit probe suggests the premise is false; see investigation notes)
 **Observed:** 2026-11-02, as a residual of UTERM-002 M3
 **Validation:** not confirmed. The code has no refresh on a key change. Whether AppKit applies an App Shortcuts remap
 to a live menu item while the window stays key was not checked.
@@ -37,3 +38,18 @@ a key change. Options:
 Dock the palette. In a terminal pane of the same window, run
 `defaults write dev.uniterm.app NSUserKeyEquivalents '{"Show Command Palette"="@$o";}'`. Expected: the placeholder
 names Shift-Command-O. Suspected: it keeps the old key until the window loses and regains key.
+
+## Investigation Notes
+
+Triaged 2026-12-07. The bug stays open because the check ran outside the real app.
+
+The open question in the validation line was whether AppKit applies a remap to a live menu item. A throwaway probe answered it for a standalone AppKit process. The probe built an `NSMenu` with an item titled "Show Command Palette" and set it as `NSApp.mainMenu`.
+
+- With `NSUserKeyEquivalents` already set before the item was added, the item's `keyEquivalent` read `o` with Shift and Command. AppKit applied the remap.
+- With the remap written after the item was added, the item kept `p` and Command. Nothing changed after a run loop turn, after `menu.update()`, or after setting `NSApp.mainMenu` again.
+
+So AppKit applies a remap when it adds an item, and not to an item already in a menu. `refreshPaletteHotkeyHint()` reads `keyEquivalent(of:)`, which returns the live item's `keyEquivalent`. A mid-session `defaults write` therefore leaves the menu on the old key, and the hint agrees with the menu. The stale hint the bug describes does not appear in this model. The remap takes effect at the next launch or when the menu is rebuilt.
+
+`CommandMenu.refreshKeys()` rewrites `keyEquivalent` only for applet items that have no `userKeyEquivalent`. It does not touch the palette item. So the app adds no path that would apply the remap live.
+
+What the probe does not cover: the real app's menu, where `CommandMenu.build()` creates the items and AppKit may apply remaps at another point, such as when a menu opens. A UI test that remaps after launch and reads the live item would settle it. If it confirms the probe, close the bug as not a bug, and amend the UTERM-002 residual note.

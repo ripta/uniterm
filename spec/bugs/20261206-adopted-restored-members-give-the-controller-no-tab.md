@@ -1,10 +1,8 @@
 # A restored terminal or browser pane that a controller adopts gives it no tab to command
 
 **Status:** open
-**Estimate:** small to medium; one design call on which tabs a hand-over gives the controller.
+**Estimate:** small to medium; one non-trivial design decision: which restored tabs a hand-over gives the controller.
 **Observed:** 2026-12-06, traced in code while building the adopt call for restored groups
-**Validation:** traced in code. Not run in the app, since the adopt call is new and Give Group has no test that
-commands a restored terminal or browser tab afterward.
 
 ## Observed
 
@@ -40,3 +38,28 @@ Whichever is chosen applies to both the adopt call and Give Group, and the reque
 ## Workarounds
 
 The controller can open a new tab in the adopted pane with `open-tab`, which it owns.
+
+## Triage notes
+
+Triaged by trace on 2026-12-07. The bug is real. It was not run in the app.
+
+- `completeAdoption` and `adoptGroup` in `MainWindowController+Adoption.swift` and `MainWindowController+Layout.swift`
+  call `paneArea.adopt`, enable the members, and refresh the marks. Neither calls `adoptFirstTab`.
+- The only callers of `adoptFirstTab` are the three new-pane paths in `MainWindowController.swift`: open pane, claim
+  only pane, and layout controls. All three build a pane the controller made.
+- A restored applet starts with `tabOwners` empty in both `TerminalApplet` and `BrowserApplet`. For both,
+  `tabScope(of:in:for:)` keeps only tabs where `tabOwner(of:) == finder.grant`. So an adopted pane yields an empty scope.
+
+The fix is small. It adds a loop over the adopted members at the end of both paths, plus the row text. The decision is
+not trivial, for these reasons.
+
+- Each option grants a different reach. ADR-14 P3 lets the user widen a run's targets explicitly. P1 keeps what the user
+  made out of reach unless handed over. A restored terminal tab can hold a live shell. A restored browser tab can hold a
+  logged-in session. Giving every tab lets the controller read and drive all of them.
+- First tab only is not neutral either. A restored pane's first tab is not marked as the one the earlier run opened.
+- Give none is the only option that leaves today's behavior. It makes adoption place panes it cannot drive.
+- Every option changes what the request's row and Give Group's menu must say, which is consent text the user reads.
+- The options are not equal on correctness and robustness, but no option is clearly the complete one. "Every tab" and
+  "none" trade usefulness against the user's data. The user decides that trade.
+
+No other bug found.

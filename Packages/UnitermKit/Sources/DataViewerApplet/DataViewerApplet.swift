@@ -559,9 +559,25 @@ public final class DataViewerApplet: Applet, SourceReplacing {
         return .message("The sheet \u{201C}\(sheet)\u{201D} has no rows.")
       }
 
+      let count = session.snapshot.rowCount
+
+      if count > 0 {
+        return .message(
+          "\u{201C}\(title)\u{201D} has \(count.formatted()) \(count == 1 ? "row" : "rows") and no columns."
+        )
+      }
+
       return .message("\u{201C}\(title)\u{201D} has no rows.")
 
     case .stoppedAtBudget, .stoppedLowMemory:
+      let count = session.snapshot.rowCount
+
+      if count > 0 {
+        return .message(
+          "Loading stopped because memory is in short supply. The first \(count.formatted()) \(count == 1 ? "row" : "rows") of \u{201C}\(title)\u{201D} \(count == 1 ? "has" : "have") no columns."
+        )
+      }
+
       return .message(Self.stoppedBeforeAnyRowText)
 
     case .failed:

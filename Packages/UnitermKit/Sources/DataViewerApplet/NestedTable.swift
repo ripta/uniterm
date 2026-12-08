@@ -142,6 +142,14 @@ final class NestedTable: NSObject, NSPopoverDelegate {
       return .message("Loading\u{2026}")
 
     case .loaded:
+      let count = session.snapshot.rowCount
+
+      if count > 0 {
+        return .message(
+          "\u{201C}\(title)\u{201D} has \(count.formatted()) \(count == 1 ? "row" : "rows") and no columns."
+        )
+      }
+
       return .message("\u{201C}\(title)\u{201D} is empty.")
 
     case .stoppedAtBudget, .stoppedLowMemory:
