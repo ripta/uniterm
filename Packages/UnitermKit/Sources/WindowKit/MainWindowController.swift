@@ -20,11 +20,6 @@ import Theme
 /// choice. The window controller owns what it returns.
 public typealias AppletFactory = @MainActor (AppletChoice, StartDirectory?) throws -> any Applet
 
-/// Makes an applet from the description of a closed pane. It throws when the description is
-/// unknown, newer than this build, or unreadable. The applet must start nothing until the window
-/// starts it, and a restored program waits for the user to run it.
-public typealias AppletRestorer = @MainActor (AppletDescription) throws -> any Applet
-
 /// Hosts one window with a full-size content view. Content extends under the title bar, and the
 /// standard traffic lights stay. The content area holds a tree of panes, and each pane runs one
 /// applet.
@@ -40,7 +35,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   private let palettePlacement: PalettePlacement
   private let makeApplet: AppletFactory
   private let places: PlaceServices
-  private let restoreApplet: AppletRestorer
+  private let restorers: AppletRestorers
   private var appearanceToken: UUID?
   private var statusToken: UUID?
   private var started = Set<ObjectIdentifier>()
@@ -379,9 +374,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     startingWith routed: (any Applet)? = nil,
     preservingPane movedPane: NodeID? = nil,
     opening prepared: PreparedWindowPanes? = nil,
-    restoreApplet: @escaping AppletRestorer = { _ in
-      throw AppletRestoreError.unsupported("this window cannot reopen a closed pane")
-    },
+    restorers: AppletRestorers = AppletRestorers([]),
     places: PlaceServices = .none,
     directories: DirectoryResolver,
     makeApplet: @escaping AppletFactory
@@ -391,14 +384,17 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     self.appearance = appearance
     self.statusCenter = statusCenter
     self.makeApplet = makeApplet
-    self.restoreApplet = restoreApplet
+    let restorers = restorers.adding(LauncherApplet.restoration)
+    self.restorers = restorers
     self.commands = commands
     self.appletTypes = appletTypes
     ledger = CloseUndoLedger(policy: undoPolicy)
     placement = StatusBarPlacement(store: settings, statusCenter: statusCenter)
     palettePlacement = PalettePlacement(store: settings, statusCenter: statusCenter)
 
-    let panes = try restored.map { try PaneRestoration.restore($0, restorer: restoreApplet) }
+    let panes = try restored.map {
+      try PaneRestoration.restore($0, restorers: restorers)
+    }
 
     for (pane, intent) in panes?.intents ?? [:] {
       paneControls.remember(SavedPaneControl(access: intent.access, driver: .none), for: pane)
@@ -1616,7 +1612,8 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   private func reopenPane(_ closed: ClosedPane) -> Bool {
     guard paneArea.canInsert(at: closed.placement) else { return false }
 
-    let restored = PaneRestoration.applet(for: closed.description, restorer: restoreApplet)
+    let restored = PaneRestoration.applet(
+      for: closed.description, prepared: nil, restorers: restorers)
     let applet = restored.applet
 
     adopt(applet)

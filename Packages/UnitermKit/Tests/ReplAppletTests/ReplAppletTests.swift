@@ -962,7 +962,7 @@ final class ReplAppletTests: XCTestCase {
         let controller = try MainWindowController(
           appearance: appearance, settings: store, identifier: identifier, startingIn: directory,
           appletTypes: [ReplApplet.typeDeclaration],
-          restoreApplet: { description in
+          restorers: .testing { description in
             try ReplApplet(
               engine: engine, services: services, restoring: description,
               directories: .testing(home: "/synthetic/home"))

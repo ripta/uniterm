@@ -38,7 +38,7 @@ final class PendingRequestsTests: XCTestCase {
       makeRestoredController: { identifier, restored in
         try MainWindowController(
           appearance: appearance, settings: store, identifier: identifier, restoring: restored,
-          restoreApplet: { _ in FakeApplet() }, directories: .testing(),
+          restorers: .testing { _ in FakeApplet() }, directories: .testing(),
           makeApplet: { _, _ in FakeApplet() }
         ).detachFromRealScreen()
       },

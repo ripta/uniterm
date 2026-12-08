@@ -559,50 +559,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     let directories = self.directories
 
-    let restoreApplet: AppletRestorer = { description in
-      switch description.type {
-      case TerminalDescription.typeID:
-        return try TerminalApplet(
-          engine: engine, restoring: description, directories: directories,
-          scrollbackStore: scrollbackStore)
+    let restorationList: [AppletRestoration] = [
+      TerminalApplet.restoration(
+        engine: engine, directories: directories, scrollbackStore: scrollbackStore),
+      DataViewerApplet.restoration(directories: directories, picker: picker),
+      MapViewerApplet.restoration(places: places, directories: directories, picker: picker),
+      ImageViewerApplet.restoration(directories: directories, picker: picker),
+      TextViewerApplet.restoration(directories: directories, picker: picker),
+      BrowserApplet.restoration(dataStore: websiteData.store, services: browserServices),
+      ReplApplet.restoration(engine: engine, services: replServices, directories: directories),
+      QuestionsApplet.restoration(),
+    ]
 
-      case DataViewerDescription.typeID:
-        return try DataViewerApplet(
-          restoring: description, directories: directories, picker: picker)
-
-      case MapViewerDescription.typeID:
-        return try MapViewerApplet(
-          restoring: description, places: places, directories: directories, picker: picker)
-
-      case ImageViewerDescription.typeID:
-        return try ImageViewerApplet(
-          restoring: description, directories: directories, picker: picker)
-
-      case TextViewerDescription.typeID:
-        return try TextViewerApplet(
-          restoring: description, directories: directories, picker: picker)
-
-      case BrowserApplet.descriptionTypeID:
-        return try BrowserApplet(
-          restoring: description, dataStore: websiteData.store, services: browserServices)
-
-      case ReplDescription.typeID:
-        return try ReplApplet(
-          engine: engine, services: replServices, restoring: description, directories: directories)
-
-      case QuestionsApplet.descriptionTypeID:
-        return try QuestionsApplet(restoring: description)
-
-      default:
-        #if DEBUG
-          if testApplets, AppletFixtures.typeIDs.contains(description.type) {
-            return try AppletFixtures.restore(description)
-          }
-        #endif
-
-        throw AppletRestoreError.unsupported("the applet type \"\(description.type)\" is unknown")
-      }
-    }
+    #if DEBUG
+      let restorers = AppletRestorers(
+        restorationList + (testApplets ? AppletFixtures.restorations : []))
+    #else
+      let restorers = AppletRestorers(restorationList)
+    #endif
 
     let makeApplet: AppletFactory = { choice, directory in
       switch choice {
@@ -656,35 +630,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         try MainWindowController(
           appearance: appearance, settings: settings, identifier: identifier,
           commands: commands, appletTypes: declarations, restoring: restored,
-          restoreApplet: restoreApplet,
+          restorers: restorers,
           places: places, directories: directories, makeApplet: makeApplet)
       },
       makeRoutedController: { identifier, applet in
         try MainWindowController(
           appearance: appearance, settings: settings, identifier: identifier,
           commands: commands, appletTypes: declarations, startingWith: applet,
-          restoreApplet: restoreApplet,
+          restorers: restorers,
           places: places, directories: directories, makeApplet: makeApplet)
       },
       makePreparedController: { identifier, panes in
         try MainWindowController(
           appearance: appearance, settings: settings, identifier: identifier,
           commands: commands, appletTypes: declarations, opening: panes,
-          restoreApplet: restoreApplet,
+          restorers: restorers,
           places: places, directories: directories, makeApplet: makeApplet)
       },
       makePoppedController: { identifier, pane, applet in
         try MainWindowController(
           appearance: appearance, settings: settings, identifier: identifier,
           commands: commands, appletTypes: declarations, startingWith: applet,
-          preservingPane: pane, restoreApplet: restoreApplet,
+          preservingPane: pane, restorers: restorers,
           places: places, directories: directories, makeApplet: makeApplet)
       },
       makeController: { identifier, directory in
         try MainWindowController(
           appearance: appearance, settings: settings, identifier: identifier,
           startingIn: directory, commands: commands, appletTypes: declarations,
-          restoreApplet: restoreApplet,
+          restorers: restorers,
           places: places, directories: directories, makeApplet: makeApplet)
       })
     windowSet = windows
@@ -754,10 +728,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     commandMenu = menu
     menu.install()
 
+    let finishLaunch: @MainActor () -> Void = { [weak self] in
+      guard let self else { return }
+
+      launchOpens?.launchFinished()
+
+      let sync = TerminalPaletteSync(engine: engine) { [weak self] error in
+        self?.paletteDidNotApply(error)
+      }
+      paletteSync = sync
+      appearanceToken = appearance.addObserver { palette in
+        sync.apply(palette)
+      }
+
+      launchGate.finish()
+
+      if let controller = windows.activeController {
+        postDebugError(to: controller)
+      }
+
+      startQuestionsTestHook(windows: windows)
+      startBrowserTestHook(windows: windows)
+    }
+
     let persistence: LayoutPersistence?
     do {
       persistence = LayoutPersistence(
-        directory: try layoutDirectory(), windows: windows, debounce: layoutDebounce())
+        directory: try layoutDirectory(), windows: windows, restorers: restorers,
+        debounce: layoutDebounce(), readHold: layoutReadHold())
     } catch {
       logger.error("the layout folder is not available: \(String(describing: error))")
       persistence = nil
@@ -779,33 +777,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     layoutPersistence = persistence
 
-    do {
-      try persistence?.launch(hasPendingOpen: { [weak self] in self?.launchOpens?.hasPending == true
-      })
-    } catch {
-      logger.error("the first window did not open: \(String(describing: error))")
-      failLaunch("uniterm could not open its first window", detail: error)
+    guard let persistence else {
+      finishLaunch()
       return
     }
 
-    launchOpens?.launchFinished()
+    persistence.launch(
+      hasPendingOpen: { [weak self] in self?.launchOpens?.hasPending == true },
+      completion: { [weak self] end in
+        switch end {
+        case .finished:
+          finishLaunch()
 
-    let sync = TerminalPaletteSync(engine: engine) { [weak self] error in
-      self?.paletteDidNotApply(error)
-    }
-    paletteSync = sync
-    appearanceToken = appearance.addObserver { palette in
-      sync.apply(palette)
-    }
+        case .quit:
+          break
 
-    launchGate.finish()
+        case .failed(let error):
+          self?.logger.error("the first window did not open: \(String(describing: error))")
+          self?.failLaunch("uniterm could not open its first window", detail: error)
+        }
+      })
+  }
 
-    if let controller = windows.activeController {
-      postDebugError(to: controller)
-    }
-
-    startQuestionsTestHook(windows: windows)
-    startBrowserTestHook(windows: windows)
+  /// The hold a UI test puts on the layout read. Release builds never hold.
+  private func layoutReadHold() -> @Sendable () -> Void {
+    #if DEBUG
+      return LayoutReadHoldTestHook.hold(environment: debugEnvironment)
+    #else
+      return {}
+    #endif
   }
 
   /// UI tests set `UNITERM_TEST_BROWSER_DIR` to end a browser page's content process from a file,
@@ -857,6 +857,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     #endif
   }
 
+  /// Whether a quit already waits for the layout read.
+  var isHoldingQuit: Bool { layoutPersistence?.isHoldingQuit == true }
+
   /// `WindowSet.shouldQuit` decides whether to ask, and what about. It answers at once when
   /// nothing is unsaved and nothing runs. The answer may come later, so AppKit waits for it. A
   /// second Cmd-Q while the question is open does not stack another one.
@@ -864,6 +867,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// A confirmed quit then waits, within a short bound, for WebKit to write the browser's cookies.
   /// WebKit writes them on its own schedule, so a login made just before Cmd-Q is otherwise lost.
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    // A quit during the layout read has no window to ask about. The launch ends first, and then
+    // it answers for the quit.
+    //
+    // A second `terminate(_:)` while the first answer is pending ended the process at once in two
+    // UI runs, with no call here. `UnitermApplication.terminate(_:)` drops it while a quit is held.
+    // The repeat branch below stays safe for any caller that reaches this method anyway. It answers
+    // `.terminateLater` and stores no second reply.
+    switch layoutPersistence?.requestQuit({
+      sender.reply(toApplicationShouldTerminate: true)
+    }) {
+    case .holding?, .alreadyHolding?:
+      logger.log("A quit during the layout read waits for the read to end")
+
+      #if DEBUG
+        LayoutReadHoldTestHook.noteQuit(environment: debugEnvironment)
+      #endif
+
+      return .terminateLater
+
+    case .notReading?, nil:
+      break
+    }
+
     guard let windowSet else { return .terminateNow }
 
     guard !askingToQuit else { return .terminateCancel }
@@ -891,6 +917,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationWillTerminate(_ notification: Notification) {
+    logger.log("The app is terminating")
+
     windowSet?.settleAppletsForQuit()
     windowSet?.endDriversForQuit()
     scriptHost?.stop()

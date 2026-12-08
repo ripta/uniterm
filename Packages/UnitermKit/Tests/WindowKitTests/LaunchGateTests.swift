@@ -50,6 +50,7 @@ private final class GateFixture {
   let menu: CommandMenu
   let gate: LaunchGate
   let coordinator: LaunchOpenCoordinator
+  private(set) var restorers = AppletRestorers([])
   private(set) var stores: [LayoutStore] = []
 
   static let screens = [
@@ -91,7 +92,7 @@ private final class GateFixture {
         pasteboard: NSPasteboard(name: NSPasteboard.Name("uniterm-test-\(UUID().uuidString)"))))
     self.registry = registry
 
-    let restore: AppletRestorer = { description in
+    let restore = AppletRestorers.testing { description in
       guard case .string(let title) = description.payload else {
         throw AppletRestoreError.corrupt("no title")
       }
@@ -100,6 +101,7 @@ private final class GateFixture {
       applet.title = title
       return applet
     }
+    restorers = restore
 
     let make: AppletFactory = { _, _ in
       let applet = FakeApplet()
@@ -113,7 +115,7 @@ private final class GateFixture {
       makeRestoredController: { identifier, restored in
         try MainWindowController(
           appearance: appearance, settings: settings, identifier: identifier, commands: registry,
-          restoring: restored, restoreApplet: restore, directories: .testing(), makeApplet: make
+          restoring: restored, restorers: restore, directories: .testing(), makeApplet: make
         ).detachFromRealScreen()
       },
       makeRoutedController: { identifier, applet in
@@ -125,7 +127,7 @@ private final class GateFixture {
       makeController: { identifier, directory in
         try MainWindowController(
           appearance: appearance, settings: settings, identifier: identifier,
-          startingIn: directory, commands: registry, restoreApplet: restore,
+          startingIn: directory, commands: registry, restorers: restore,
           directories: .testing(), makeApplet: make
         ).detachFromRealScreen()
       })
@@ -208,18 +210,29 @@ private final class GateFixture {
 
   /// A launch over `layoutDirectory`, with the open coordinator's pending answer wired as the app
   /// wires it.
-  func persistence(over layoutDirectory: URL) -> LayoutPersistence {
+  func persistence(
+    over layoutDirectory: URL, readHold: @escaping @Sendable () -> Void = {}
+  ) -> LayoutPersistence {
     let store = LayoutStore(directory: layoutDirectory)
     stores.append(store)
 
     return LayoutPersistence(
-      store: store, windows: windows, scheduler: WakeScheduler().schedule,
-      afterLaunch: { $0() })
+      store: store, windows: windows, restorers: restorers, scheduler: WakeScheduler().schedule,
+      afterLaunch: { $0() }, readHold: readHold)
   }
 
   @discardableResult
-  func launch(_ persistence: LayoutPersistence) throws -> LayoutPersistence.Outcome {
-    try persistence.launch(hasPendingOpen: { [coordinator] in coordinator.hasPending })
+  func launch(_ persistence: LayoutPersistence) async throws -> LayoutPersistence.Outcome {
+    switch await persistence.launch(hasPendingOpen: { [coordinator] in coordinator.hasPending }) {
+    case .finished(let outcome):
+      return outcome
+
+    case .failed(let error):
+      throw error
+
+    case .quit:
+      throw XCTSkip("the launch ended on a quit")
+    }
   }
 
   func folder(_ name: String) throws -> URL {
@@ -357,13 +370,13 @@ final class LaunchGateTests: XCTestCase {
 
   /// Catches a Dock click that replays as a plain new window. A restored launch must end with only
   /// its saved windows.
-  func testARestoredLaunchWithADockClickHeldEndsWithOnlyTheSavedWindows() throws {
+  func testARestoredLaunchWithADockClickHeldEndsWithOnlyTheSavedWindows() async throws {
     let fixture = try makeFixture()
     let layout = try fixture.plantLayout(windows: 2)
 
     XCTAssertFalse(fixture.gate.shouldHandleReopen())
 
-    let outcome = try fixture.launch(fixture.persistence(over: layout))
+    let outcome = try await fixture.launch(fixture.persistence(over: layout))
     fixture.coordinator.launchFinished()
     fixture.gate.finish()
 
@@ -483,7 +496,7 @@ final class LaunchGateTests: XCTestCase {
       XCTAssertTrue(fixture.coordinator.hasPending)
 
       let layout = fixture.directory.appendingPathComponent("layout", isDirectory: true)
-      try fixture.launch(fixture.persistence(over: layout))
+      try await fixture.launch(fixture.persistence(over: layout))
       fixture.coordinator.launchFinished()
 
       if held {
@@ -509,14 +522,14 @@ final class LaunchGateTests: XCTestCase {
 
   /// Catches a held command counted as a pending open. A fresh launch makes its default window,
   /// and the replayed Cmd-N adds its own beside it.
-  func testAFreshLaunchWithANewWindowHeldEndsWithTheDefaultAndTheNewWindow() throws {
+  func testAFreshLaunchWithANewWindowHeldEndsWithTheDefaultAndTheNewWindow() async throws {
     let fixture = try makeFixture()
 
     try fixture.perform(.newWindow)
     XCTAssertFalse(fixture.coordinator.hasPending)
 
     let layout = fixture.directory.appendingPathComponent("layout", isDirectory: true)
-    let outcome = try fixture.launch(fixture.persistence(over: layout))
+    let outcome = try await fixture.launch(fixture.persistence(over: layout))
     fixture.coordinator.launchFinished()
 
     XCTAssertEqual(outcome, .fresh)
@@ -526,6 +539,54 @@ final class LaunchGateTests: XCTestCase {
 
     XCTAssertEqual(fixture.windows.controllers.count, 2)
     XCTAssertEqual(fixture.probe.log, ["new window"])
+  }
+
+  // MARK: Quit during the read
+
+  /// Catches a quit that replays a held command, opens a window for a routed open, or finishes the
+  /// gate. With a Cmd-N held and a routed open queued, a quit during the read ends the launch with
+  /// no window, nothing replayed, and the layout file byte for byte as it was.
+  func testAQuitDuringTheReadReplaysNothingAndOpensNoWindow() async throws {
+    let fixture = try makeFixture()
+    let layout = try fixture.plantLayout(windows: 1)
+    let file = layout.appendingPathComponent("layout.json")
+    let original = try Data(contentsOf: file)
+    let folder = try fixture.folder("project")
+
+    try fixture.perform(.newWindow)
+    fixture.coordinator.receive([folder], from: finder)
+
+    let arrived = XCTestExpectation(description: "the read reached its hold")
+    let release = DispatchSemaphore(value: 0)
+    let persistence = fixture.persistence(
+      over: layout,
+      readHold: {
+        arrived.fulfill()
+        release.wait()
+      })
+
+    var replies = 0
+    let ended = XCTestExpectation(description: "the launch ended")
+
+    persistence.launch(
+      hasPendingOpen: { [coordinator = fixture.coordinator] in coordinator.hasPending },
+      completion: { end in
+        if case .quit = end { ended.fulfill() }
+      })
+
+    await fulfillment(of: [arrived], timeout: 60)
+
+    XCTAssertEqual(persistence.requestQuit { replies += 1 }, .holding)
+    release.signal()
+    await fulfillment(of: [ended], timeout: 60)
+
+    XCTAssertEqual(replies, 1)
+    XCTAssertTrue(fixture.windows.controllers.isEmpty)
+    XCTAssertEqual(fixture.probe.log, [], "the held Cmd-N did not replay")
+    XCTAssertFalse(fixture.gate.isFinished)
+    XCTAssertTrue(fixture.coordinator.hasPending, "the routed open is still waiting")
+    XCTAssertEqual(try Data(contentsOf: file), original)
+    XCTAssertTrue(fixture.box.entries.isEmpty)
   }
 
   // MARK: Launches with no saved layout
@@ -551,16 +612,16 @@ final class LaunchGateTests: XCTestCase {
         let notFolder = fixture.directory.appendingPathComponent("not-a-folder")
         try Data("x".utf8).write(to: notFolder)
 
-        let outcome = try fixture.launch(fixture.persistence(over: notFolder))
+        let outcome = try await fixture.launch(fixture.persistence(over: notFolder))
         XCTAssertEqual(outcome, .unavailable)
 
       case .secondInstance:
         let shared = fixture.directory.appendingPathComponent("shared", isDirectory: true)
 
         let other = try makeFixture()
-        try other.launch(other.persistence(over: shared))
+        try await other.launch(other.persistence(over: shared))
 
-        let outcome = try fixture.launch(fixture.persistence(over: shared))
+        let outcome = try await fixture.launch(fixture.persistence(over: shared))
         XCTAssertEqual(outcome, .secondInstance)
       }
 

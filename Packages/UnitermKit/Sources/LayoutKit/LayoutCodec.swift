@@ -277,6 +277,8 @@ public enum LayoutCodec {
   public static func decode(
     _ data: Data, migrations: LayoutMigrations = .standard
   ) throws -> SavedLayout {
+    MainThreadDecodeProbe.record()
+
     do {
       _ = try JSONSerialization.jsonObject(with: data, options: [])
     } catch {

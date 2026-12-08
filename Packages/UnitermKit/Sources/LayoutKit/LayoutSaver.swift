@@ -104,6 +104,13 @@ public final class LayoutSaver {
     }
   }
 
+  /// Runs `job` on the write queue, off the main thread. It runs before any save that is submitted
+  /// after this call, and `waitForWrites` waits for it. A copy of the file that must exist before a
+  /// save replaces the file, and before a quit lets go of the store, goes through here.
+  public func runBeforeSaves(_ job: @escaping @Sendable () -> Void) {
+    writer.submitJob(job)
+  }
+
   /// Starts a write of the layout now. A save pending from a change is dropped, since this one
   /// covers it. The write finishes on its own time. `waitForWrites` waits for it.
   public func saveNow() {
@@ -151,6 +158,7 @@ private final class LayoutWriteQueue: @unchecked Sendable {
 
   private var waiting: SavedLayout?
   private var running = false
+  private var jobs = 0
   private var finished: [(any Error)?] = []
 
   init(write: @escaping @Sendable (SavedLayout) throws -> Void) {
@@ -169,6 +177,22 @@ private final class LayoutWriteQueue: @unchecked Sendable {
 
     running = true
     queue.async { [self] in drain(notify) }
+  }
+
+  /// Queues `job` on the same serial queue as the writes, ahead of every write queued after it.
+  func submitJob(_ job: @escaping @Sendable () -> Void) {
+    condition.lock()
+    jobs += 1
+    condition.unlock()
+
+    queue.async { [self] in
+      job()
+
+      condition.lock()
+      jobs -= 1
+      condition.broadcast()
+      condition.unlock()
+    }
   }
 
   /// The outcome of each write since the last call, oldest first. A nil is a write that worked.
@@ -192,7 +216,7 @@ private final class LayoutWriteQueue: @unchecked Sendable {
     condition.lock()
     defer { condition.unlock() }
 
-    while running { condition.wait() }
+    while running || jobs > 0 { condition.wait() }
   }
 
   private func drain(_ notify: @Sendable () -> Void) {

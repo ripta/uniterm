@@ -46,16 +46,33 @@ import AppletKit
       configure()
     }
 
-    public init(restoring description: AppletDescription) throws {
-      let fields = try Self.object(of: description, type: Self.typeID)
+    /// What the restore step reads from a description.
+    public struct Restored: Sendable {
+      let titles: [String]
+      let index: Int?
+    }
 
-      super.init(typeID: Self.typeID, title: "Slides fixture", buttonTitle: "Next")
+    nonisolated static func restoreValue(_ description: AppletDescription) throws -> Restored {
+      let fields = try Self.object(of: description, type: Self.typeID)
+      var titles: [String] = []
 
       if case .array(let saved)? = fields["titles"] {
         titles = saved.compactMap { if case .string(let text) = $0 { text } else { nil } }
       }
 
-      if let saved = fields["index"]?.integerValue, titles.indices.contains(saved) {
+      return Restored(titles: titles, index: fields["index"]?.integerValue)
+    }
+
+    public convenience init(restoring description: AppletDescription) throws {
+      self.init(restored: try Self.restoreValue(description))
+    }
+
+    public init(restored value: Restored) {
+      super.init(typeID: Self.typeID, title: "Slides fixture", buttonTitle: "Next")
+
+      titles = value.titles
+
+      if let saved = value.index, titles.indices.contains(saved) {
         index = saved
       }
 

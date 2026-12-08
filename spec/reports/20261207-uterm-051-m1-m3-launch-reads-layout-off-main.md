@@ -163,3 +163,120 @@ None.
 
 A read-only planner wrote M2's plan while M1 was in review. It wrote no file in the repo. The M2 implementer gets the
 plan, and reads M1's commit before it writes.
+
+## M2: The launch reads and decodes off the main thread
+
+Commit: "Read and decode the layout off the main thread at launch".
+
+### What was built
+
+- `AppletRestoration` in AppletKit pairs a `@Sendable`, synchronous step with a `@MainActor` build, in one
+  registration. An `async` step does not compile. `AppletRestorers.prepare` never throws. A step that throws, or an
+  unregistered type, gives a build that throws, and the host makes a placeholder that keeps the exact bytes.
+- All eight applet types, the launcher, and the debug fixtures register pairs. The browser's and the launcher's
+  decodes moved out of their inits. `BrowserRestoreValue` carries each record's `JSONValue` tree in `recordTrees`.
+- `LayoutStore.readForLaunch` runs off the main thread: marker, file, decode, marker write, then every pane's step.
+  It moves nothing aside. `commitMoveAside` and `abandonLaunch` run on the main thread. `beginLaunch` is gone.
+- The read runs on a thread whose stack is the larger of the main thread's and 8 MiB.
+- `LayoutPersistence.launch` takes a completion. The restored windows open and the completion runs in one main-thread
+  turn. The completion runs `launchFinished`, the palette sync, the gate's finish, the debug error post, and the hooks.
+- A quit during the read answers `terminateLater`. The completion then opens no window, moves nothing, replays
+  nothing, restores the marker's count, releases the store, and replies.
+- `UnitermApplication.terminate(_:)` drops a repeated terminate while that quit is held. See "A bug the UI run found".
+- The kept-aside copy runs on the saver's queue through `LayoutSaver.runBeforeSaves`, ahead of any save.
+- Undo reopen runs the step and the build back to back on the main thread, until M3.
+- `App/LayoutReadHoldTestHook.swift`, DEBUG only, holds the read until a release file exists. It watches with a
+  dispatch source. It also writes a file when the delegate takes a quit, so a UI test can wait for it.
+
+### Timings
+
+Debug build, with a stub build, so view building is not counted. Recorded, not asserted.
+
+| Browser tabs | Off the main thread | Main-thread commit | Main-thread typed decodes |
+| --- | --- | --- | --- |
+| 5,000 | 114 ms | 47 ms | 0 |
+| 50,000 | 1,030 ms | 35 ms | 0 |
+
+### Checks
+
+| Check | Result |
+| --- | --- |
+| `make fmt-check`, `make lint`, `make check` | pass, after each fix round |
+| `proposals.py check` | no finding on UTERM-051; the UTERM-048 one stands |
+| full `caffeinate -dimsu make test-package` | pass, 845 s; after the review fixes, 880 s; after the quit fix, 851 s |
+| `xcodebuild build-for-testing` | TEST BUILD SUCCEEDED |
+| `make test-app-select UI_TESTS=LayoutUITests`, first run | 14 of 15; the second-quit test asked for a signal that never comes |
+| the same, second run | 14 of 15; the reshaped test found the bug below |
+| the same, after the fix | 15 of 15, 52 s |
+| `make test-app-select` on `RestoredGroupAdoptionUITests`, `PlaceholderPaneReviewUITests`, `WindowsUITests`, `BrowserUITests` | 28 of 28, 169 s |
+
+The plan named the full UI suite for M2. The user objected when it started, so it was stopped after about 12
+minutes. The run used the classes that restore a layout, show a placeholder, or restore browser tabs. CI runs the
+full suite on the pull request.
+
+Scope: the planned one. The file list stayed inside the assumed paths, plus `App/Main.swift` and
+`App/UnitermApplication.swift` for the quit fix, which `App/**` already covered.
+
+### A bug the UI run found
+
+A second Cmd-Q during the launch read ended the process at once, while the read still ran.
+
+- How it showed: `testARepeatedQuitKeyDuringTheHeldReadStillEndsInTheFirstQuit` failed with "the app quit before the
+  read ended". There was no crash report, so it was an exit.
+- Why it matters: the completion never ran. The marker was not put back, so a quit counted as an unfinished launch.
+  It broke M2's check that a second quit "neither cancels nor repeats the first".
+- Evidence: the first run's test waited for the delegate to be called a second time, and it never was. The app's input
+  record of the second Cmd-Q was the last line the process logged.
+- Fix: `UnitermApplication.terminate(_:)` returns while `LayoutPersistence.isHoldingQuit` is true. The first quit
+  still goes through `applicationShouldTerminate`.
+- Unresolved: the exact point where AppKit exits is inferred, not observed. A second `terminate(_:)` with a
+  `terminateLater` reply pending ends the process without asking the delegate. Whether a logout's quit event also
+  goes through `terminate(_:)` is not confirmed. The As built block says both.
+- The test failed on the unfixed code for the reason the bug describes, and passes after the fix.
+
+### Best guesses
+
+- **The hold sits after the marker write and before the steps.** That way the quit tests exercise the marker's
+  restore. If wrong: the hold moves ahead of the read, and the app's quit tests no longer cover the restore.
+- **A failed move restores the marker's earlier count.** Today a launch that throws never counts. If wrong: a failed
+  move counts toward the crash bound.
+- **The repeat branch in the delegate answers `terminateLater` and stores no second reply.** The keyboard cannot
+  reach it after the fix. It rests on M2's "neither cancels nor repeats". If wrong: a caller that reaches it leaves
+  AppKit waiting for a reply that the first quit's reply already gave.
+- **The marker clears in a main-queue hop after the completion.** It rests on M2's "cleared only after the launch
+  finishes".
+
+### Review findings
+
+| Finding | Disposition |
+| --- | --- |
+| A second quit answered `terminateCancel`, which may cancel the first (PLAUSIBLE) | trace could not settle it by reading; changed to an answer that cannot cancel; the UI run then found the real defect above |
+| The quit UI test released the read before the app had handled Cmd-Q (PLAUSIBLE) | fixed: the hook writes a file when the delegate takes the quit, and the test waits for it |
+| No test ran a real applet build under the decode probe | fixed: browser, terminal, and text viewer builds assert a count of 0 |
+| Two `@unchecked Sendable` wrappers looked unneeded (PLAUSIBLE) | trace confirmed; removed, and it compiles under Swift 6 |
+| The probe counts three entry points only (PLAUSIBLE, low) | its doc comment now says the count is a convention |
+| M2 marked `DONE` with its UI checks unrun | the commit waits for the UI run instead |
+| The windows open and the gate finishes in one main-thread turn, M1's condition | satisfied; `testTheRestoredWindowsOpenAndTheCompletionRunsInOneMainTurn` pins it |
+| ADR check | no conflict; ADR-08 deviates as the proposal records; ADR-03, 05, 06, 07, and 18 consistent |
+
+The delegate's completion wiring has no test of its own. Only `LayoutPersistence` is pinned. The reviewer read the
+delegate and found no suspension between the windows opening and the gate's finish.
+
+### ADR candidates
+
+None passed the bar. The implementer named three: the restore pair contract, quit during the launch read, and the
+read and commit split. The ADR check found each one either internal to one component or already stated by ADR-03,
+ADR-06, ADR-08, and proposed ADR-18.
+
+### Bugs found
+
+- Fixed, in M2's commit: the second quit that ended the process, above.
+- Filed: `spec/bugs/20261207-terminal-restore-reads-scrollback-files-on-main-thread.md`. The terminal's build reads
+  and deletes scrollback files on the main thread. Confirmed by reading the code. It needs a design call on where the
+  read happens. The ADR check notes that the proposal's ADR Deviations entry does not name this file I/O.
+- Closed: `spec/bugs/20261122-layout-launch-read-runs-on-main-thread.md` is marked fixed.
+
+### M3 lookahead
+
+A read-only planner wrote M3's plan while M2 was in review. It wrote no file in the repo. It found that all four M2
+steps already read the undo state inside the step.

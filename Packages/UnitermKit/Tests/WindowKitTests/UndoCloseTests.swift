@@ -37,7 +37,7 @@ final class UndoFixture {
 
     controller = try MainWindowController(
       appearance: AppearanceController(store: store), settings: store, undoPolicy: policy,
-      restoreApplet: { description in
+      restorers: .testing { description in
         guard case .string(let title) = description.payload else {
           throw AppletRestoreError.corrupt("no title")
         }

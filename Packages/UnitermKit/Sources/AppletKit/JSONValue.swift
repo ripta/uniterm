@@ -49,6 +49,8 @@ public indirect enum JSONValue: Sendable, Equatable, Codable {
 
   /// Converts a JSON value into a Codable type.
   public func decoded<T: Decodable>(as type: T.Type) throws -> T {
+    MainThreadDecodeProbe.record()
+
     let data = try JSONEncoder().encode(self)
     return try JSONDecoder().decode(type, from: data)
   }

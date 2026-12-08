@@ -48,13 +48,35 @@ public struct LayoutStorePolicy: Sendable, Equatable {
   public static let standard = LayoutStorePolicy(crashedLaunchBound: 3, keepAsideLimit: 5)
 }
 
-/// What a launch found.
-public enum LaunchResult: Sendable, Equatable {
-  /// A layout to restore.
-  case restored(SavedLayout)
+/// What the off-main half of a launch found. It moved nothing. The main thread commits the launch
+/// after it has seen that no quit is pending.
+///
+/// `markerBefore` is the launch marker's count before this launch wrote it. A launch that ends
+/// without finishing puts it back, so a quit erases no count of real crashes.
+public enum LaunchRead<Prepared: Sendable>: Sendable {
+  /// A layout to restore, with whatever the caller prepared from it off the main thread.
+  case restored(SavedLayout, prepared: Prepared, markerBefore: Int)
 
-  /// Start a default layout. The notice, when there is one, says why a saved file was set aside.
-  case fresh(notice: String?)
+  /// The file could not be used. Committing moves it aside and starts a default layout.
+  case unusable(reason: String, markerBefore: Int)
+
+  /// Too many launches in a row ended unfinished. Committing moves the file aside and starts a
+  /// default layout. The marker is not written until the move works.
+  case crashBound(unfinished: Int)
+
+  /// There is no file. A default layout starts.
+  case fresh(markerBefore: Int)
+
+  /// The launch marker's count before this launch.
+  public var markerBefore: Int {
+    switch self {
+    case .restored(_, _, let before), .unusable(_, let before), .fresh(let before):
+      return before
+
+    case .crashBound(let unfinished):
+      return unfinished
+    }
+  }
 }
 
 /// The layout file in `~/Library/Application Support/uniterm/`, and everything that keeps it safe.
@@ -154,38 +176,33 @@ public final class LayoutStore: @unchecked Sendable {
 
   // MARK: Launch
 
-  /// Starts a launch. It reads the layout, then sets the launch marker. Call `finishLaunch()` once
-  /// the windows are up.
+  /// The off-main half of a launch. It reads the marker and the layout, decodes the file, writes
+  /// the marker, calls `afterMarker`, and then calls `prepare` on the decoded layout. It moves
+  /// nothing aside, so a quit that arrives before the commit leaves the file where it is.
   ///
-  /// The marker counts launches that never finished. At the bound, the layout is moved aside and
-  /// the launch starts fresh. A layout that is unreadable or newer is moved aside too.
-  public func beginLaunch() throws -> LaunchResult {
+  /// The marker is written before `prepare` runs, so a payload whose decode crashes still counts
+  /// toward the crash bound. A launch at the bound writes no marker. The commit writes it once the
+  /// file has moved. Every failure that throws comes before the marker is written, because a launch
+  /// that threw never started and must not count toward the bound.
+  ///
+  /// Call `finishLaunch()` once the windows are up.
+  public func readForLaunch<Prepared: Sendable>(
+    afterMarker: () -> Void = {}, prepare: (SavedLayout) -> Prepared
+  ) throws -> LaunchRead<Prepared> {
     guard isWriter else { throw LayoutStoreError.notWriter }
 
     let unfinished = readMarker()
 
     if unfinished >= policy.crashedLaunchBound {
-      let kept = try moveLayoutAside()
-      try writeMarker(1)
-
-      return .fresh(
-        notice: kept.map {
-          "uniterm did not finish starting \(unfinished) times in a row, so the saved layout was kept as \($0.lastPathComponent) and a new layout started."
-        })
+      afterMarker()
+      return .crashBound(unfinished: unfinished)
     }
 
-    let result = try readLayout()
-
-    try writeMarker(unfinished + 1)
-    return result
-  }
-
-  /// Reads the layout file. A file that cannot be used is moved aside, and the launch starts fresh.
-  /// Every failure here comes before the marker is written, because a launch that threw never
-  /// started and must not count toward the crash bound.
-  private func readLayout() throws -> LaunchResult {
     guard FileManager.default.fileExists(atPath: layoutURL.path) else {
-      return .fresh(notice: nil)
+      try writeMarker(unfinished + 1)
+      afterMarker()
+
+      return .fresh(markerBefore: unfinished)
     }
 
     let data: Data
@@ -195,16 +212,70 @@ public final class LayoutStore: @unchecked Sendable {
       throw LayoutStoreError.read(layoutURL.path, error)
     }
 
+    let layout: SavedLayout
     do {
-      return .restored(try LayoutCodec.decode(data, migrations: migrations))
+      layout = try LayoutCodec.decode(data, migrations: migrations)
     } catch {
-      let kept = try moveLayoutAside()
+      try writeMarker(unfinished + 1)
+      afterMarker()
+
+      return .unusable(reason: "\(error)", markerBefore: unfinished)
+    }
+
+    try writeMarker(unfinished + 1)
+    afterMarker()
+
+    return .restored(layout, prepared: prepare(layout), markerBefore: unfinished)
+  }
+
+  /// The main-thread half for a read that found a file it cannot use, or a launch at the crash
+  /// bound. It moves the file aside and returns the notice for the user. A read of any other kind
+  /// does nothing and returns nil.
+  ///
+  /// When the move fails, the file stays where it was. A launch that found an unusable file puts
+  /// the marker back to its count before the launch. A launch at the bound leaves the marker
+  /// alone, so the next launch reaches the bound again.
+  public func commitMoveAside<Prepared: Sendable>(_ read: LaunchRead<Prepared>) throws -> String? {
+    guard isWriter else { throw LayoutStoreError.notWriter }
+
+    switch read {
+    case .restored, .fresh:
+      return nil
+
+    case .unusable(let reason, let before):
+      let kept: URL?
+
+      do {
+        kept = try moveLayoutAside()
+      } catch {
+        abandonLaunch(markerBefore: before)
+        throw error
+      }
+
       let name = kept?.lastPathComponent ?? "layout.json"
 
-      return .fresh(
-        notice:
-          "The saved layout could not be used (\(error)). It was kept as \(name), and a new layout started."
-      )
+      return
+        "The saved layout could not be used (\(reason)). It was kept as \(name), and a new layout started."
+
+    case .crashBound(let unfinished):
+      let kept = try moveLayoutAside()
+      try writeMarker(1)
+
+      return kept.map {
+        "uniterm did not finish starting \(unfinished) times in a row, so the saved layout was kept as \($0.lastPathComponent) and a new layout started."
+      }
+    }
+  }
+
+  /// Puts the launch marker back to its count before the launch. A launch that ends without
+  /// finishing calls it, such as one a quit cut short.
+  public func abandonLaunch(markerBefore: Int) {
+    guard isWriter else { return }
+
+    if markerBefore <= 0 {
+      try? FileManager.default.removeItem(at: markerURL)
+    } else {
+      try? writeMarker(markerBefore)
     }
   }
 

@@ -827,7 +827,7 @@ final class LauncherTests: XCTestCase {
         [(savedPane(1), 0.5), (.pane(id: NodeID(rawValue: 2), applet: launcher), 0.5)]),
       focus: 1, mark: 3)
 
-    let restorer: AppletRestorer = { _ in FakeApplet() }
+    let restorers = AppletRestorers.testing { _ in FakeApplet() }
     let factory: AppletFactory = { [unowned self] choice, directory in
       requests.append((choice, directory))
 
@@ -838,7 +838,7 @@ final class LauncherTests: XCTestCase {
 
     return try MainWindowController(
       appearance: AppearanceController(store: store), settings: store,
-      restoring: RestoredWindow(saved: saved), restoreApplet: restorer, directories: .testing(),
+      restoring: RestoredWindow(saved: saved), restorers: restorers, directories: .testing(),
       makeApplet: factory)
   }
 
@@ -896,7 +896,9 @@ final class LauncherTests: XCTestCase {
       type: "launcher", version: LauncherApplet.currentVersion + 1, payload: .object([:]))
     XCTAssertThrowsError(try LauncherApplet(restoring: newer))
 
-    let result = PaneRestoration.applet(for: description) { _ in throw ProgramRefused() }
+    let refusing = AppletRestorers.testing { _ in throw ProgramRefused() }
+      .adding(LauncherApplet.restoration)
+    let result = PaneRestoration.applet(for: description, prepared: nil, restorers: refusing)
     XCTAssertFalse(result.isPlaceholder)
     XCTAssertTrue(result.applet is LauncherApplet)
   }

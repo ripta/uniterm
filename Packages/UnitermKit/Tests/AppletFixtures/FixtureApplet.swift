@@ -120,7 +120,8 @@ import Theme
       view.layer?.backgroundColor = palette[.base].cgColor
     }
 
-    static func object(of description: AppletDescription, type: String) throws -> [String:
+    nonisolated static func object(of description: AppletDescription, type: String) throws
+      -> [String:
       JSONValue]
     {
       guard description.type == type else {

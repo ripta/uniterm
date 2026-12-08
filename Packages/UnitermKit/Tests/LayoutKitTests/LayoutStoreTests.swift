@@ -4,6 +4,28 @@ import XCTest
 
 @testable import LayoutKit
 
+/// What a launch found, as the app's two halves of a launch give it together.
+private enum LaunchResult: Equatable {
+  case restored(SavedLayout)
+  case fresh(notice: String?)
+}
+
+extension LayoutStore {
+  /// The whole launch on one thread: the read, then the commit that moves a file aside.
+  fileprivate func beginLaunch() throws -> LaunchResult {
+    let read = try readForLaunch(prepare: { _ in () })
+    let notice = try commitMoveAside(read)
+
+    switch read {
+    case .restored(let layout, _, _):
+      return .restored(layout)
+
+    case .fresh, .unusable, .crashBound:
+      return .fresh(notice: notice)
+    }
+  }
+}
+
 final class LayoutStoreTests: XCTestCase {
   private func makeStore(
     _ directory: URL, policy: LayoutStorePolicy = .standard
@@ -313,5 +335,95 @@ final class LayoutStoreTests: XCTestCase {
     XCTAssertTrue(FileManager.default.fileExists(atPath: store.layoutURL.path))
     XCTAssertEqual(try Data(contentsOf: kept!), try Data(contentsOf: store.layoutURL))
     XCTAssertEqual(try permissions(of: kept!), 0o600)
+  }
+
+  // MARK: The two halves of a launch
+
+  /// Catches a read that moves the file. The read of an unusable file, and of a launch at the
+  /// bound, leaves the file where it is and writes the marker where the design says.
+  func testTheReadMovesNothingAsideAndTheCommitDoes() throws {
+    let directory = try makeScratch(self)
+    let store = makeStore(directory)
+    XCTAssertTrue(try store.acquire())
+
+    let file = directory.appendingPathComponent("layout.json")
+    try Data("not a layout".utf8).write(to: file)
+
+    let read = try store.readForLaunch(prepare: { _ in () })
+
+    guard case .unusable(_, let before) = read else { return XCTFail("expected unusable") }
+
+    XCTAssertEqual(before, 0)
+    XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+    XCTAssertEqual(try String(contentsOf: store.markerURL, encoding: .utf8), "1\n")
+
+    let notice = try store.commitMoveAside(read)
+
+    XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    XCTAssertEqual(store.keptAsideFiles.count, 1)
+    XCTAssertTrue(try XCTUnwrap(notice).contains("could not be used"))
+  }
+
+  /// Catches a marker written at the bound before the move works.
+  func testALaunchAtTheBoundWritesNoMarkerUntilTheCommitMovesTheFile() throws {
+    let directory = try makeScratch(self)
+    let seed = makeStore(directory)
+    XCTAssertTrue(try seed.acquire())
+    _ = try seed.beginLaunch()
+    try seed.save(sample)
+    seed.release()
+
+    try Data("3\n".utf8).write(to: seed.markerURL)
+
+    let store = makeStore(directory)
+    XCTAssertTrue(try store.acquire())
+
+    let read = try store.readForLaunch(prepare: { _ in () })
+
+    guard case .crashBound(let unfinished) = read else { return XCTFail("expected the bound") }
+
+    XCTAssertEqual(unfinished, 3)
+    XCTAssertEqual(try String(contentsOf: store.markerURL, encoding: .utf8), "3\n")
+    XCTAssertTrue(FileManager.default.fileExists(atPath: store.layoutURL.path))
+
+    _ = try store.commitMoveAside(read)
+
+    XCTAssertEqual(try String(contentsOf: store.markerURL, encoding: .utf8), "1\n")
+    XCTAssertFalse(FileManager.default.fileExists(atPath: store.layoutURL.path))
+  }
+
+  /// Catches a marker restore that leaves a count behind or writes one that never existed.
+  func testAbandoningALaunchPutsTheMarkerBackToItsEarlierCount() throws {
+    let directory = try makeScratch(self)
+    let store = makeStore(directory)
+    XCTAssertTrue(try store.acquire())
+
+    _ = try store.readForLaunch(prepare: { _ in () })
+    XCTAssertTrue(FileManager.default.fileExists(atPath: store.markerURL.path))
+
+    store.abandonLaunch(markerBefore: 0)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: store.markerURL.path))
+
+    store.abandonLaunch(markerBefore: 2)
+    XCTAssertEqual(try String(contentsOf: store.markerURL, encoding: .utf8), "2\n")
+  }
+
+  /// Catches an `afterMarker` hook that runs before the marker is written, and steps that run
+  /// before the hook.
+  func testTheHookRunsAfterTheMarkerAndBeforeThePreparation() throws {
+    let directory = try makeScratch(self)
+    let store = makeStore(directory)
+    XCTAssertTrue(try store.acquire())
+    try LayoutCodec.encode(sample).write(to: store.layoutURL)
+
+    let log = TitleLog()
+
+    _ = try store.readForLaunch(
+      afterMarker: {
+        log.record(FileManager.default.fileExists(atPath: store.markerURL.path) ? 1 : 0)
+      },
+      prepare: { _ in log.record(2) })
+
+    XCTAssertEqual(log.values, [1, 2])
   }
 }

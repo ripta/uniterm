@@ -13,8 +13,8 @@ import Theme
 /// user split. The filter and the typed command are not saved and start over.
 @MainActor
 final class LauncherApplet: Applet {
-  static let identifier = "launcher"
-  static let currentVersion = 1
+  nonisolated static let identifier = "launcher"
+  nonisolated static let currentVersion = 1
 
   let typeID = LauncherApplet.identifier
   let title = "New pane"
@@ -53,23 +53,32 @@ final class LauncherApplet: Applet {
   /// Restores a launcher from its description. The description is refused when it is another type
   /// or a newer version.
   convenience init(restoring description: AppletDescription) throws {
-    guard description.type == Self.identifier else {
-      throw AppletRestoreError.wrongType(expected: Self.identifier, found: description.type)
+    self.init(directory: try Self.restoreDirectory(description))
+  }
+
+  /// The launcher's restore step. It reads the saved directory and checks nothing on disk.
+  nonisolated static func restoreDirectory(_ description: AppletDescription) throws -> String? {
+    guard description.type == identifier else {
+      throw AppletRestoreError.wrongType(expected: identifier, found: description.type)
     }
 
-    guard description.version <= Self.currentVersion else {
-      throw AppletRestoreError.newerVersion(
-        found: description.version, supported: Self.currentVersion)
+    guard description.version <= currentVersion else {
+      throw AppletRestoreError.newerVersion(found: description.version, supported: currentVersion)
     }
 
-    var directory: String?
     if case .object(let fields) = description.payload, case .string(let path)? = fields["directory"]
     {
-      directory = path
+      return path
     }
 
-    self.init(directory: directory)
+    return nil
   }
+
+  /// The restore pair the windows register for the launcher, whose type the app does not know.
+  static let restoration = AppletRestoration(
+    typeID: identifier,
+    step: { try LauncherApplet.restoreDirectory($0) },
+    build: { LauncherApplet(directory: $0) })
 
   func start(origin: StartOrigin) {}
 

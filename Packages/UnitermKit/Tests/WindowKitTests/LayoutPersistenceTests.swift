@@ -11,7 +11,7 @@ import XCTest
 @testable import WindowKit
 
 @MainActor
-private final class LaunchControls {
+final class LaunchControls {
   var finishers: [@MainActor () -> Void] = []
 
   /// The number of the restored window whose controller fails to build. Counts from 1.
@@ -20,6 +20,9 @@ private final class LaunchControls {
   /// Makes the default window fail to build as well, so the launch throws.
   var failingDefault = false
   var restoredWindows = 0
+
+  /// Runs as each restored window's controller is built.
+  var onRestoredWindow: (@MainActor () -> Void)?
 }
 
 /// A window set over fake applets that saves and restores through a layout folder.
@@ -27,7 +30,7 @@ private final class LaunchControls {
 /// Every fixture over the same folder stands in for one launch of the app. The folder is a scratch
 /// directory, the debounce is held by hand, and nothing waits on a real timer.
 @MainActor
-private final class LaunchFixture {
+final class LaunchFixture {
   static let main = ScreenArea(
     frame: CGRect(x: 0, y: 0, width: 1440, height: 900),
     visibleFrame: CGRect(x: 0, y: 0, width: 1440, height: 875))
@@ -42,7 +45,8 @@ private final class LaunchFixture {
 
   init(
     directory: URL, screens: [ScreenArea] = [LaunchFixture.main],
-    visible: NSRect = NSRect(x: 0, y: 0, width: 4000, height: 3000)
+    visible: NSRect = NSRect(x: 0, y: 0, width: 4000, height: 3000),
+    restorers extra: [AppletRestoration] = [], readHold: @escaping @Sendable () -> Void = {}
   ) {
     let defaults = testDefaults.defaults
     let settings = SettingsStore(defaults: defaults)
@@ -50,23 +54,27 @@ private final class LaunchFixture {
     let controls = controls
     self.defaults = defaults
 
-    let restore: AppletRestorer = { description in
-      guard description.type == "fake" else {
-        throw AppletRestoreError.wrongType(expected: "fake", found: description.type)
-      }
+    let restore = AppletRestorers(
+      extra + [
+        AppletRestoration(
+          typeID: "fake",
+          step: { description -> String in
+            guard description.version <= 1 else {
+              throw AppletRestoreError.newerVersion(found: description.version, supported: 1)
+            }
 
-      guard description.version <= 1 else {
-        throw AppletRestoreError.newerVersion(found: description.version, supported: 1)
-      }
+            guard case .string(let title) = description.payload else {
+              throw AppletRestoreError.corrupt("no title")
+            }
 
-      guard case .string(let title) = description.payload else {
-        throw AppletRestoreError.corrupt("no title")
-      }
-
-      let applet = FakeApplet()
-      applet.title = title
-      return applet
-    }
+            return title
+          },
+          build: { title in
+            let applet = FakeApplet()
+            applet.title = title
+            return applet
+          })
+      ])
 
     let make: AppletFactory = { _, _ in
       let applet = FakeApplet()
@@ -78,6 +86,7 @@ private final class LaunchFixture {
       visibleFrame: { _ in visible }, screens: { screens },
       makeRestoredController: { identifier, restored in
         controls.restoredWindows += 1
+        controls.onRestoredWindow?()
 
         if controls.restoredWindows == controls.failingWindow {
           throw AppletRestoreError.unsupported("test failure")
@@ -85,7 +94,7 @@ private final class LaunchFixture {
 
         return try MainWindowController(
           appearance: appearance, settings: settings, identifier: identifier,
-          restoring: restored, restoreApplet: restore, directories: .testing(), makeApplet: make
+          restoring: restored, restorers: restore, directories: .testing(), makeApplet: make
         ).detachFromRealScreen()
       },
       makeController: { identifier, _ in
@@ -95,7 +104,7 @@ private final class LaunchFixture {
 
         return try MainWindowController(
           appearance: appearance, settings: settings, identifier: identifier,
-          restoreApplet: restore, directories: .testing(), makeApplet: make
+          restorers: restore, directories: .testing(), makeApplet: make
         ).detachFromRealScreen()
       })
 
@@ -104,8 +113,24 @@ private final class LaunchFixture {
     self.windows = windows
     self.store = store
     persistence = LayoutPersistence(
-      store: store, windows: windows, scheduler: scheduler.schedule,
-      afterLaunch: { controls.finishers.append($0) })
+      store: store, windows: windows, restorers: restore, scheduler: scheduler.schedule,
+      afterLaunch: { controls.finishers.append($0) }, readHold: readHold)
+  }
+
+  /// The launch, waited for. A launch that ends with no window throws, and a quit never comes here.
+  func launched(hasPendingOpen: @escaping @MainActor () -> Bool = { false }) async throws
+    -> LayoutPersistence.Outcome
+  {
+    switch await persistence.launch(hasPendingOpen: hasPendingOpen) {
+    case .finished(let outcome):
+      return outcome
+
+    case .failed(let error):
+      throw error
+
+    case .quit:
+      throw XCTSkip("the launch ended on a quit")
+    }
   }
 
   func cleanUp() {
@@ -119,6 +144,14 @@ private final class LaunchFixture {
 
   func messages(of controller: MainWindowController) -> [String] {
     controller.statusCenter.history.map(\.text)
+  }
+}
+
+/// Returns after every block already queued on the main queue has run.
+@MainActor
+func mainQueueTurn() async {
+  await withCheckedContinuation { continuation in
+    DispatchQueue.main.async { continuation.resume() }
   }
 }
 
@@ -138,11 +171,11 @@ final class LayoutPersistenceTests: XCTestCase {
   private func launch(
     screens: [ScreenArea] = [LaunchFixture.main],
     visible: NSRect = NSRect(x: 0, y: 0, width: 4000, height: 3000)
-  ) throws -> (LaunchFixture, LayoutPersistence.Outcome) {
+  ) async throws -> (LaunchFixture, LayoutPersistence.Outcome) {
     let fixture = LaunchFixture(directory: directory, screens: screens, visible: visible)
     addTeardownBlock { @MainActor in fixture.cleanUp() }
 
-    let outcome = try fixture.persistence.launch()
+    let outcome = try await fixture.launched()
     return (fixture, outcome)
   }
 
@@ -171,8 +204,8 @@ final class LayoutPersistenceTests: XCTestCase {
   /// Catches a relaunch that loses the tree, a weight, an applet description, or the focus. One
   /// launch builds a row of two with the second split into a column, moves the divider, and quits.
   /// The next launch must show the same tree.
-  func testQuitAndRelaunchRestoreTheSplitLayout() throws {
-    let (first, firstOutcome) = try launch()
+  func testQuitAndRelaunchRestoreTheSplitLayout() async throws {
+    let (first, firstOutcome) = try await launch()
     XCTAssertEqual(firstOutcome, .fresh)
 
     let controller = first.first
@@ -188,7 +221,7 @@ final class LayoutPersistenceTests: XCTestCase {
 
     first.persistence.saveForQuit()
 
-    let (second, secondOutcome) = try launch()
+    let (second, secondOutcome) = try await launch()
     XCTAssertEqual(secondOutcome, .restored(windows: 1))
 
     let restored = second.first
@@ -201,7 +234,7 @@ final class LayoutPersistenceTests: XCTestCase {
 
   /// Catches a restore that gives every pane the description of a fresh pane. The descriptions
   /// are planted by hand with distinct titles, in a two-window layout.
-  func testEveryWindowAndPaneComesBackWithItsOwnDescription() throws {
+  func testEveryWindowAndPaneComesBackWithItsOwnDescription() async throws {
     try plant(
       SavedLayout(windows: [
         savedWindow(
@@ -211,7 +244,7 @@ final class LayoutPersistenceTests: XCTestCase {
           tree: savedPane(1, "c"), mark: 1, frame: CGRect(x: 300, y: 300, width: 700, height: 500)),
       ]))
 
-    let (fixture, outcome) = try launch()
+    let (fixture, outcome) = try await launch()
 
     XCTAssertEqual(outcome, .restored(windows: 2))
     XCTAssertEqual(fixture.windows.controllers.count, 2)
@@ -222,10 +255,10 @@ final class LayoutPersistenceTests: XCTestCase {
   }
 
   /// A saved layout with no windows opens one default window.
-  func testZeroSavedWindowsOpensOneDefaultWindow() throws {
+  func testZeroSavedWindowsOpensOneDefaultWindow() async throws {
     try plant(SavedLayout(windows: []))
 
-    let (fixture, outcome) = try launch()
+    let (fixture, outcome) = try await launch()
 
     XCTAssertEqual(outcome, .restored(windows: 0))
     XCTAssertEqual(fixture.windows.controllers.count, 1)
@@ -233,8 +266,8 @@ final class LayoutPersistenceTests: XCTestCase {
   }
 
   /// Catches a window that AppKit would restore a second time.
-  func testNoWindowIsLeftToAppKitRestoration() throws {
-    let (fixture, _) = try launch()
+  func testNoWindowIsLeftToAppKitRestoration() async throws {
+    let (fixture, _) = try await launch()
 
     XCTAssertEqual(fixture.windows.controllers.map { $0.window?.isRestorable }, [false])
   }
@@ -244,8 +277,8 @@ final class LayoutPersistenceTests: XCTestCase {
   /// Catches the reuse of an ID retired before the quit. The first launch splits twice and closes the
   /// newest pane. The closed ID is below the saved mark. After the relaunch, that ID is retired,
   /// and the next split uses a larger ID than anything handed out before.
-  func testIDsRetiredBeforeTheQuitAreNeverReissued() throws {
-    let (first, _) = try launch()
+  func testIDsRetiredBeforeTheQuitAreNeverReissued() async throws {
+    let (first, _) = try await launch()
     let controller = first.first
 
     let second = controller.openPane(.terminalShell, axis: .row)!
@@ -260,7 +293,7 @@ final class LayoutPersistenceTests: XCTestCase {
 
     first.persistence.saveForQuit()
 
-    let (relaunched, _) = try launch()
+    let (relaunched, _) = try await launch()
     let restored = relaunched.first
 
     XCTAssertFalse(restored.paneIDs.contains(third))
@@ -276,7 +309,7 @@ final class LayoutPersistenceTests: XCTestCase {
 
   /// Catches a description that is rewritten, dropped, or run through a double. The planted bytes
   /// hold a number that a double rounds, odd spacing, and a type this build does not know.
-  func testAnUnreadableDescriptionBecomesAPlaceholderAndIsWrittenBackUnchanged() throws {
+  func testAnUnreadableDescriptionBecomesAPlaceholderAndIsWrittenBackUnchanged() async throws {
     let raw = #"{ "type":"future", "version":3,  "payload":{"n":12345678901234567890,"z":[1, 2]} }"#
 
     let future = AppletDescription(
@@ -297,7 +330,7 @@ final class LayoutPersistenceTests: XCTestCase {
             ]), mark: 4)
       ]))
 
-    let (fixture, _) = try launch()
+    let (fixture, _) = try await launch()
     let controller = fixture.first
 
     XCTAssertEqual(
@@ -320,11 +353,11 @@ final class LayoutPersistenceTests: XCTestCase {
   // MARK: Recovery
 
   /// An unreadable file is kept aside, a default window opens, and the user is told.
-  func testAnUnreadableFileStartsADefaultLayoutAndSaysSo() throws {
+  func testAnUnreadableFileStartsADefaultLayoutAndSaysSo() async throws {
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     try Data("garbage".utf8).write(to: layoutFile)
 
-    let (fixture, outcome) = try launch()
+    let (fixture, outcome) = try await launch()
 
     XCTAssertEqual(outcome, .fresh)
     XCTAssertEqual(fixture.windows.controllers.count, 1)
@@ -335,14 +368,14 @@ final class LayoutPersistenceTests: XCTestCase {
 
   /// Catches a restore that crashes again and again. The marker says three launches began and
   /// never finished, so the next launch keeps the file aside and starts a default layout.
-  func testALaunchAfterRepeatedCrashesStartsFreshAndKeepsTheFile() throws {
+  func testALaunchAfterRepeatedCrashesStartsFreshAndKeepsTheFile() async throws {
     try plant(
       SavedLayout(windows: [
         savedWindow(tree: savedPane(1, "a")), savedWindow(tree: savedPane(1, "b")),
       ]))
     try Data("3\n".utf8).write(to: directory.appendingPathComponent("launch.marker"))
 
-    let (fixture, outcome) = try launch()
+    let (fixture, outcome) = try await launch()
 
     XCTAssertEqual(outcome, .fresh)
     XCTAssertEqual(fixture.windows.controllers.count, 1)
@@ -352,8 +385,8 @@ final class LayoutPersistenceTests: XCTestCase {
   }
 
   /// The marker is set before the restore and cleared only once the launch is done.
-  func testTheLaunchMarkerIsClearedOnlyAfterTheLaunchFinishes() throws {
-    let (fixture, _) = try launch()
+  func testTheLaunchMarkerIsClearedOnlyAfterTheLaunchFinishes() async throws {
+    let (fixture, _) = try await launch()
     let marker = directory.appendingPathComponent("launch.marker")
 
     XCTAssertTrue(FileManager.default.fileExists(atPath: marker.path))
@@ -365,7 +398,7 @@ final class LayoutPersistenceTests: XCTestCase {
 
   /// A saved window that cannot open is replaced by nothing silently. The file is copied aside
   /// before the next save can overwrite it, and the user is told.
-  func testAWindowThatFailsToRestoreKeepsACopyOfTheFile() throws {
+  func testAWindowThatFailsToRestoreKeepsACopyOfTheFile() async throws {
     try plant(
       SavedLayout(windows: [
         savedWindow(tree: savedPane(1, "a")), savedWindow(tree: savedPane(1, "b")),
@@ -376,8 +409,13 @@ final class LayoutPersistenceTests: XCTestCase {
     addTeardownBlock { @MainActor in fixture.cleanUp() }
     fixture.controls.failingWindow = 2
 
-    XCTAssertEqual(try fixture.persistence.launch(), .restored(windows: 1))
+    let restoredOutcome = try await fixture.launched()
+    XCTAssertEqual(restoredOutcome, .restored(windows: 1))
     XCTAssertEqual(fixture.windows.controllers.count, 1)
+
+    fixture.persistence.waitForWrites()
+    await mainQueueTurn()
+
     XCTAssertEqual(try Data(contentsOf: keptAsideFiles()[0]), original)
     XCTAssertTrue(
       fixture.messages(of: fixture.first).contains { $0.contains("did not reopen") })
@@ -385,7 +423,7 @@ final class LayoutPersistenceTests: XCTestCase {
 
   /// Catches a launch that throws after the marker was set. The app quits, and three such
   /// launches in a row would move a valid layout aside as if the app had crashed.
-  func testALaunchThatCannotOpenAnyWindowLeavesNoMarker() throws {
+  func testALaunchThatCannotOpenAnyWindowLeavesNoMarker() async throws {
     try plant(SavedLayout(windows: [savedWindow(tree: savedPane(1, "a"))]))
 
     let fixture = LaunchFixture(directory: directory)
@@ -393,7 +431,11 @@ final class LayoutPersistenceTests: XCTestCase {
     fixture.controls.failingWindow = 1
     fixture.controls.failingDefault = true
 
-    XCTAssertThrowsError(try fixture.persistence.launch())
+    do {
+      _ = try await fixture.launched()
+      XCTFail("expected the launch to fail")
+    } catch {}
+
     XCTAssertFalse(
       FileManager.default.fileExists(atPath: directory.appendingPathComponent("launch.marker").path)
     )
@@ -404,56 +446,58 @@ final class LayoutPersistenceTests: XCTestCase {
   /// Catches a cold launch that opens a default shell beside a routed open. Each launch outcome
   /// that would open a default window must open none while an open waits. The caller then makes
   /// the window from the open.
-  func testAPendingOpenSkipsTheDefaultWindowOnEveryOutcome() throws {
-    func launchWithPending(_ directory: URL) throws -> (LaunchFixture, LayoutPersistence.Outcome) {
+  func testAPendingOpenSkipsTheDefaultWindowOnEveryOutcome() async throws {
+    func launchWithPending(_ directory: URL) async throws -> (
+      LaunchFixture, LayoutPersistence.Outcome
+    ) {
       let fixture = LaunchFixture(directory: directory)
       addTeardownBlock { @MainActor in fixture.cleanUp() }
 
-      return (fixture, try fixture.persistence.launch(hasPendingOpen: { true }))
+      return (fixture, try await fixture.launched(hasPendingOpen: { true }))
     }
 
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     try Data("garbage".utf8).write(to: layoutFile)
-    let (fresh, freshOutcome) = try launchWithPending(directory)
+    let (fresh, freshOutcome) = try await launchWithPending(directory)
     XCTAssertEqual(freshOutcome, .fresh)
     XCTAssertTrue(fresh.windows.controllers.isEmpty)
     fresh.persistence.saveForQuit()
 
     try FileManager.default.removeItem(at: directory)
     try plant(SavedLayout(windows: []))
-    let (empty, emptyOutcome) = try launchWithPending(directory)
+    let (empty, emptyOutcome) = try await launchWithPending(directory)
     XCTAssertEqual(emptyOutcome, .restored(windows: 0))
     XCTAssertTrue(empty.windows.controllers.isEmpty)
     empty.persistence.saveForQuit()
 
-    let (_, secondOutcome) = try launchWithPending(directory)
-    let (second, secondInstance) = try launchWithPending(directory)
+    let (_, secondOutcome) = try await launchWithPending(directory)
+    let (second, secondInstance) = try await launchWithPending(directory)
     XCTAssertEqual(secondOutcome, .restored(windows: 0))
     XCTAssertEqual(secondInstance, .secondInstance)
     XCTAssertTrue(second.windows.controllers.isEmpty)
   }
 
   /// Catches a pending open that suppresses saved windows. They still restore as saved.
-  func testAPendingOpenStillRestoresSavedWindows() throws {
+  func testAPendingOpenStillRestoresSavedWindows() async throws {
     try plant(SavedLayout(windows: [savedWindow(tree: savedPane(1, "a"))]))
 
     let fixture = LaunchFixture(directory: directory)
     addTeardownBlock { @MainActor in fixture.cleanUp() }
 
-    let outcome = try fixture.persistence.launch(hasPendingOpen: { true })
+    let outcome = try await fixture.launched(hasPendingOpen: { true })
 
     XCTAssertEqual(outcome, .restored(windows: 1))
     XCTAssertEqual(fixture.windows.controllers.count, 1)
   }
 
   /// Catches a layout folder that cannot be used, which must also leave the window to the open.
-  func testAPendingOpenSkipsTheDefaultWindowWhenTheLayoutIsUnavailable() throws {
+  func testAPendingOpenSkipsTheDefaultWindowWhenTheLayoutIsUnavailable() async throws {
     try Data("not a folder".utf8).write(to: directory)
 
     let fixture = LaunchFixture(directory: directory)
     addTeardownBlock { @MainActor in fixture.cleanUp() }
 
-    let outcome = try fixture.persistence.launch(hasPendingOpen: { true })
+    let outcome = try await fixture.launched(hasPendingOpen: { true })
 
     XCTAssertEqual(outcome, .unavailable)
     XCTAssertTrue(fixture.windows.controllers.isEmpty)
@@ -463,20 +507,20 @@ final class LayoutPersistenceTests: XCTestCase {
 
   /// Catches a launch that saves a half-restored layout. Restoring two windows changes the
   /// layout twice, and no save may be pending afterwards.
-  func testRestoringSchedulesNoSave() throws {
+  func testRestoringSchedulesNoSave() async throws {
     try plant(
       SavedLayout(windows: [
         savedWindow(tree: savedPane(1, "a")), savedWindow(tree: savedPane(1, "b")),
       ]))
 
-    let (fixture, _) = try launch()
+    let (fixture, _) = try await launch()
 
     XCTAssertTrue(fixture.scheduler.pending.isEmpty)
   }
 
   /// A change waits for the debounce and then lands in the file.
-  func testALayoutChangeIsWrittenAfterTheDebounce() throws {
-    let (fixture, _) = try launch()
+  func testALayoutChangeIsWrittenAfterTheDebounce() async throws {
+    let (fixture, _) = try await launch()
 
     fixture.first.openPane(.terminalShell, axis: .row)
 
@@ -492,22 +536,22 @@ final class LayoutPersistenceTests: XCTestCase {
 
   /// Catches a quit that drops a change made an instant before it. The change is never given
   /// time to debounce.
-  func testAChangeMadeJustBeforeQuitStillRestores() throws {
-    let (first, _) = try launch()
+  func testAChangeMadeJustBeforeQuitStillRestores() async throws {
+    let (first, _) = try await launch()
     first.first.openPane(.terminalShell, axis: .row)
 
     XCTAssertFalse(first.scheduler.pending.isEmpty, "the debounce has not fired")
 
     first.persistence.saveForQuit()
 
-    let (second, _) = try launch()
+    let (second, _) = try await launch()
     XCTAssertEqual(second.first.paneIDs.count, 2)
   }
 
   /// Catches a quit that saves before applets hear of it, or that never tells them. Each applet in
   /// each window hears once, and what one changes then is in the next launch.
-  func testAppletsHearOfTheQuitBeforeTheLastSave() throws {
-    let (first, _) = try launch()
+  func testAppletsHearOfTheQuitBeforeTheLastSave() async throws {
+    let (first, _) = try await launch()
     first.first.openPane(.terminalShell, axis: .row)
     _ = try first.windows.open()
 
@@ -521,14 +565,14 @@ final class LayoutPersistenceTests: XCTestCase {
 
     XCTAssertEqual(applets.map(\.willQuitCount), [1, 1, 1])
 
-    let (second, _) = try launch()
+    let (second, _) = try await launch()
     XCTAssertTrue(titles(of: second.first).contains("saved at quit"), "\(titles(of: second.first))")
   }
 
   /// Catches a second instance that tells its applets to save for a layout it never writes.
-  func testASecondInstanceDoesNotTellItsAppletsOfTheQuit() throws {
-    let (first, _) = try launch()
-    let (second, outcome) = try launch()
+  func testASecondInstanceDoesNotTellItsAppletsOfTheQuit() async throws {
+    let (first, _) = try await launch()
+    let (second, outcome) = try await launch()
     XCTAssertEqual(outcome, .secondInstance)
 
     let applet = try XCTUnwrap(second.first.paneArea.applets.first as? FakeApplet)
@@ -540,8 +584,8 @@ final class LayoutPersistenceTests: XCTestCase {
 
   /// Catches a title that animates starving the saver. A title change that leaves the saved
   /// description the same is not a layout change. A change to the description still is.
-  func testATitleOnlyChangeIsNotALayoutChange() throws {
-    let (fixture, _) = try launch()
+  func testATitleOnlyChangeIsNotALayoutChange() async throws {
+    let (fixture, _) = try await launch()
     let controller = fixture.first
     var changes = 0
     fixture.windows.onLayoutChange = { changes += 1 }
@@ -565,29 +609,29 @@ final class LayoutPersistenceTests: XCTestCase {
   }
 
   /// Closing every window and quitting saves no windows, and the next launch opens one.
-  func testClosingEveryWindowThenQuittingOpensOneDefaultWindowNextTime() throws {
-    let (first, _) = try launch()
+  func testClosingEveryWindowThenQuittingOpensOneDefaultWindowNextTime() async throws {
+    let (first, _) = try await launch()
     first.first.window?.close()
     first.persistence.saveForQuit()
 
     let saved = try LayoutCodec.decode(try Data(contentsOf: layoutFile))
     XCTAssertTrue(saved.windows.isEmpty)
 
-    let (second, outcome) = try launch()
+    let (second, outcome) = try await launch()
     XCTAssertEqual(outcome, .restored(windows: 0))
     XCTAssertEqual(second.windows.controllers.count, 1)
   }
 
   /// Catches a second instance that overwrites the first one's layout.
-  func testASecondInstanceNeverOverwritesTheFirstInstancesLayout() throws {
-    let (first, _) = try launch()
+  func testASecondInstanceNeverOverwritesTheFirstInstancesLayout() async throws {
+    let (first, _) = try await launch()
     first.first.openPane(.terminalShell, axis: .row)
     first.scheduler.fire()
     first.persistence.waitForWrites()
 
     let written = try Data(contentsOf: layoutFile)
 
-    let (second, outcome) = try launch()
+    let (second, outcome) = try await launch()
     XCTAssertEqual(outcome, .secondInstance)
     XCTAssertEqual(
       second.windows.windowStates.text(of: .layoutNotSaved), LayoutPersistence.secondInstanceText)
@@ -610,10 +654,10 @@ final class LayoutPersistenceTests: XCTestCase {
   /// Catches a second instance that says "layout not saved" for five seconds and then forgets. The
   /// slot shows in the first window and in a window opened later, and stays with no message on
   /// the bar.
-  func testASecondInstanceShowsTheLayoutSlotInEveryWindow() throws {
-    _ = try launch()
+  func testASecondInstanceShowsTheLayoutSlotInEveryWindow() async throws {
+    _ = try await launch()
 
-    let (second, outcome) = try launch()
+    let (second, outcome) = try await launch()
     XCTAssertEqual(outcome, .secondInstance)
 
     let later = try second.windows.open()
@@ -631,8 +675,8 @@ final class LayoutPersistenceTests: XCTestCase {
   /// Catches a window state that leaks into the file. The first instance owns the file, so it
   /// can set every state. The layout it would save, and the bytes on disk after a save, are the
   /// same with the states set as without them.
-  func testWindowStatesNeverEnterTheLayoutFile() throws {
-    let (fixture, _) = try launch()
+  func testWindowStatesNeverEnterTheLayoutFile() async throws {
+    let (fixture, _) = try await launch()
     let before = try LayoutCodec.encode(fixture.windows.savedLayout())
 
     fixture.windows.setWindowState(.layoutNotSaved, text: "layout-state-marker")
@@ -655,14 +699,14 @@ final class LayoutPersistenceTests: XCTestCase {
   // MARK: Placement
 
   /// Catches a window restored onto a screen that is gone. It must land fully on the one left.
-  func testAWindowFromAGoneScreenOpensFullyOnAVisibleScreen() throws {
+  func testAWindowFromAGoneScreenOpensFullyOnAVisibleScreen() async throws {
     try plant(
       SavedLayout(windows: [
         savedWindow(
           tree: savedPane(1), frame: CGRect(x: 3200, y: 400, width: 800, height: 600))
       ]))
 
-    let (fixture, _) = try launch()
+    let (fixture, _) = try await launch()
     let frame = try XCTUnwrap(fixture.first.window?.frame)
 
     XCTAssertTrue(LaunchFixture.main.visibleFrame.contains(frame), "\(frame)")
@@ -671,7 +715,7 @@ final class LayoutPersistenceTests: XCTestCase {
 
   /// A tree that needs more room than the screen has still opens inside the screen. The window
   /// does not demand a size beyond the visible area.
-  func testATreeWiderThanTheScreenStillOpensInsideTheScreen() throws {
+  func testATreeWiderThanTheScreenStillOpensInsideTheScreen() async throws {
     let panes = (1...6).map { (savedPane(UInt64($0)), 1.0 / 6) }
     let tree = savedSplit(7, .row, panes)
 
@@ -681,7 +725,7 @@ final class LayoutPersistenceTests: XCTestCase {
       ]))
 
     let visible = NSRect(x: 0, y: 0, width: 1000, height: 700)
-    let (fixture, _) = try launch(
+    let (fixture, _) = try await launch(
       screens: [ScreenArea(frame: visible, visibleFrame: visible)], visible: visible)
     let controller = fixture.first
     let frameWindow = try XCTUnwrap(controller.window)

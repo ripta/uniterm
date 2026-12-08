@@ -219,16 +219,28 @@ public final class TextViewerApplet: Applet, SourceReplacing {
     refresh()
   }
 
-  init(
+  convenience init(
     restoring description: AppletDescription, settings: DocumentHelperSettings,
     directories: DirectoryResolver, picker: @escaping OpenPicker = SystemOpenPanel.pick
   ) throws {
-    record = try TextViewerDescription.decode(description)
+    self.init(
+      restored: try TextRestoreValue(description), settings: settings, directories: directories,
+      picker: picker)
+  }
+
+  /// The restore a launch uses. The value came from the step, which ran off the main thread.
+  init(
+    restored value: TextRestoreValue, settings: DocumentHelperSettings,
+    directories: DirectoryResolver, picker: @escaping OpenPicker = SystemOpenPanel.pick
+  ) {
+    record = value.record
     openPicker = picker
     directoryResolver = directories
 
-    restoredInline =
-      record.path == nil && record.inlineContent ? Self.keptInline(in: description) : nil
+    restoredInline = value.inline.map {
+      InlineContent(
+        restoring: $0.undo, text: $0.text, slide: $0.slide ? SlideContent(images: nil) : nil)
+    }
     restoreWaitsForStart = record.path != nil || restoredInline != nil
     describesFromRecord = true
     self.settings = settings
@@ -250,6 +262,18 @@ public final class TextViewerApplet: Applet, SourceReplacing {
     }
 
     refresh()
+  }
+
+  /// The restore pair the app registers.
+  public static func restoration(
+    directories: DirectoryResolver, picker: @escaping OpenPicker
+  ) -> AppletRestoration {
+    AppletRestoration(
+      typeID: TextViewerDescription.typeID,
+      step: { try TextRestoreValue($0) },
+      build: {
+        TextViewerApplet(restored: $0, settings: .bundled, directories: directories, picker: picker)
+      })
   }
 
   /// The factory behind the router and the launcher: a pane that starts in `startDirectory` and
@@ -505,7 +529,7 @@ public final class TextViewerApplet: Applet, SourceReplacing {
   /// What the undo-only part holds for inline content: the text, and whether it was sent with the
   /// slide style. The style is absent for a document, so an older build reads the part unchanged.
   /// It never reaches the layout record.
-  private struct InlineUndo: Codable {
+  private struct InlineUndo: Codable, Sendable {
     var text: String
     var slide: Bool?
   }
@@ -513,15 +537,13 @@ public final class TextViewerApplet: Applet, SourceReplacing {
   static let inlineNotRestoredText =
     "This pane showed content that a program sent. uniterm does not save that content, so it was not restored."
 
-  private static func keptInline(in description: AppletDescription) -> InlineContent? {
+  nonisolated static func keptInline(in description: AppletDescription) -> KeptInline? {
     guard let state = description.undoState?.value(as: JSONValue.self),
       let kept = try? state.decoded(as: InlineUndo.self),
       kept.text.utf8.count <= TextViewerLimits.maxInlineMarkdownBytes
     else { return nil }
 
-    return InlineContent(
-      restoring: state, text: kept.text, slide: kept.slide == true ? SlideContent(images: nil) : nil
-    )
+    return KeptInline(undo: state, text: kept.text, slide: kept.slide == true)
   }
 
   /// A remote scroll to a PDF page or an RTF character. It goes through the pane's anchor path,
@@ -1615,5 +1637,27 @@ extension TextViewerApplet {
           .text("load-origin", "Load origin", "\(loadOrigin)"),
         ])
     ]
+  }
+}
+
+/// Inline Markdown that an undo reopen carries back. The undo part is kept as it is, so the reopened
+/// pane describes itself from it without an encode.
+struct KeptInline: Sendable {
+  let undo: JSONValue
+  let text: String
+  let slide: Bool
+}
+
+/// What a text viewer's restore step hands its build: the decoded record, and the inline content
+/// an undo reopen carries.
+struct TextRestoreValue: Sendable {
+  let record: TextViewerDescription
+  let inline: KeptInline?
+
+  init(_ description: AppletDescription) throws {
+    record = try TextViewerDescription.decode(description)
+    inline =
+      record.path == nil && record.inlineContent
+      ? TextViewerApplet.keptInline(in: description) : nil
   }
 }

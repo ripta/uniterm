@@ -140,13 +140,25 @@ public final class DataViewerApplet: Applet, SourceReplacing {
 
   /// Restores a pane from its description. The file is found and read when the pane starts, so
   /// restoring touches nothing on disk. A description this build cannot read is refused.
-  public init(
+  public convenience init(
     restoring description: AppletDescription, budget: TableBudget = .shared,
     pageTarget: Int = TableLoader.defaultPageTarget,
     directories: DirectoryResolver, picker: @escaping OpenPicker = SystemOpenPanel.pick,
     pasteboard: NSPasteboard = .general
   ) throws {
-    record = try DataViewerDescription.decode(description)
+    self.init(
+      restored: try DataViewerDescription.decode(description), budget: budget,
+      pageTarget: pageTarget, directories: directories, picker: picker, pasteboard: pasteboard)
+  }
+
+  /// The restore a launch uses. The record came from the step, which ran off the main thread.
+  public init(
+    restored record: DataViewerDescription, budget: TableBudget = .shared,
+    pageTarget: Int = TableLoader.defaultPageTarget,
+    directories: DirectoryResolver, picker: @escaping OpenPicker = SystemOpenPanel.pick,
+    pasteboard: NSPasteboard = .general
+  ) {
+    self.record = record
     openPicker = picker
     directoryResolver = directories
     self.pasteboard = pasteboard
@@ -161,6 +173,16 @@ public final class DataViewerApplet: Applet, SourceReplacing {
 
     wire()
     refresh()
+  }
+
+  /// The restore pair the app registers.
+  public static func restoration(
+    directories: DirectoryResolver, picker: @escaping OpenPicker
+  ) -> AppletRestoration {
+    AppletRestoration(
+      typeID: DataViewerDescription.typeID,
+      step: { try DataViewerDescription.decode($0) },
+      build: { DataViewerApplet(restored: $0, directories: directories, picker: picker) })
   }
 
   /// The factory behind the router and the launcher: a pane that starts in `startDirectory` and

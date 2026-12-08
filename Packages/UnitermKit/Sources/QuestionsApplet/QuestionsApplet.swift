@@ -106,6 +106,15 @@ public final class QuestionsApplet: Applet {
     self.init()
   }
 
+  /// The restore pair the app registers. The step only checks that the description is readable,
+  /// since the pane has nothing to restore.
+  public static func restoration() -> AppletRestoration {
+    AppletRestoration(
+      typeID: descriptionTypeID,
+      step: { try QuestionsDescription.decode($0) },
+      build: { _ in QuestionsApplet() })
+  }
+
   public var view: NSView { content }
 
   /// An open form is not work a close would lose. The program that asked is told the form was

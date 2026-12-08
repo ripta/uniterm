@@ -246,14 +246,37 @@ public final class ImageViewerApplet: Applet, SourceReplacing {
       helperBudget: .shared, bitmapBudget: .shared, directories: directories, picker: picker)
   }
 
-  init(
+  /// The restore a launch uses. The record came from the step, which ran off the main thread.
+  public convenience init(
+    restored record: ImageViewerDescription, directories: DirectoryResolver,
+    picker: @escaping OpenPicker = SystemOpenPanel.pick
+  ) {
+    self.init(
+      restored: record, settings: HelperSettings(location: .bundledImageDecoder),
+      helperBudget: .shared, bitmapBudget: .shared, directories: directories, picker: picker)
+  }
+
+  convenience init(
     restoring description: AppletDescription, settings: HelperSettings,
     helperBudget: ImageHelperBudget, bitmapBudget: ImageBitmapBudget,
     scanPace: ScanPace = ScanPace(),
     slideshowSleep: @escaping SlideshowSleep = ImageViewerApplet.realSleep,
     directories: DirectoryResolver, picker: @escaping OpenPicker = SystemOpenPanel.pick
   ) throws {
-    record = try ImageViewerDescription.decode(description)
+    self.init(
+      restored: try ImageViewerDescription.decode(description), settings: settings,
+      helperBudget: helperBudget, bitmapBudget: bitmapBudget, scanPace: scanPace,
+      slideshowSleep: slideshowSleep, directories: directories, picker: picker)
+  }
+
+  init(
+    restored record: ImageViewerDescription, settings: HelperSettings,
+    helperBudget: ImageHelperBudget, bitmapBudget: ImageBitmapBudget,
+    scanPace: ScanPace = ScanPace(),
+    slideshowSleep: @escaping SlideshowSleep = ImageViewerApplet.realSleep,
+    directories: DirectoryResolver, picker: @escaping OpenPicker = SystemOpenPanel.pick
+  ) {
+    self.record = record
     openPicker = picker
     directoryResolver = directories
     restoreWaitsForStart = record.path != nil
@@ -270,6 +293,16 @@ public final class ImageViewerApplet: Applet, SourceReplacing {
 
     wire()
     refresh()
+  }
+
+  /// The restore pair the app registers.
+  public static func restoration(
+    directories: DirectoryResolver, picker: @escaping OpenPicker
+  ) -> AppletRestoration {
+    AppletRestoration(
+      typeID: ImageViewerDescription.typeID,
+      step: { try ImageViewerDescription.decode($0) },
+      build: { ImageViewerApplet(restored: $0, directories: directories, picker: picker) })
   }
 
   /// The factory behind the router and the launcher: a pane that starts in `startDirectory` and

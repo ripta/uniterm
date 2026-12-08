@@ -82,7 +82,7 @@ final class ExecPaneFixture {
         try MainWindowController(
           appearance: appearance, settings: store, identifier: identifier,
           appletTypes: ExecPaneFixture.declarations, restoring: restored,
-          restoreApplet: { try AppletFixtures.restore($0) },
+          restorers: AppletRestorers(AppletFixtures.restorations),
           directories: .testing(),
           makeApplet: { choice, directory in try factory(choice, directory) }
         ).detachFromRealScreen()

@@ -303,8 +303,18 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     engine: any TerminalEngine, restoring description: AppletDescription,
     directories: DirectoryResolver, scrollbackStore: ScrollbackStore? = nil
   ) throws {
-    let decoded = try TerminalDescription.decode(description)
-    let carried = TerminalDescription.closedTabs(in: description)
+    try self.init(
+      engine: engine, restored: TerminalRestoreValue(description), directories: directories,
+      scrollbackStore: scrollbackStore)
+  }
+
+  /// The restore a launch uses. The value came from the step, which ran off the main thread.
+  public convenience init(
+    engine: any TerminalEngine, restored value: TerminalRestoreValue,
+    directories: DirectoryResolver, scrollbackStore: ScrollbackStore? = nil
+  ) throws {
+    let decoded = value.description
+    let carried = value.closedTabs
 
     let starts = decoded.tabs.map {
       TabStart.waiting(
@@ -348,6 +358,20 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     }
 
     closedTabs = Array(carried.prefix(Self.closedTabDepth))
+  }
+
+  /// The restore pair the app registers: the step decodes off the main thread, and the build makes
+  /// the tabs.
+  public static func restoration(
+    engine: any TerminalEngine, directories: DirectoryResolver, scrollbackStore: ScrollbackStore?
+  ) -> AppletRestoration {
+    AppletRestoration(
+      typeID: TerminalDescription.typeID,
+      step: { try TerminalRestoreValue($0) },
+      build: {
+        try TerminalApplet(
+          engine: engine, restored: $0, directories: directories, scrollbackStore: scrollbackStore)
+      })
   }
 
   private init(

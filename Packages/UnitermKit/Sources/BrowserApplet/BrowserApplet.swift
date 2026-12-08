@@ -227,49 +227,32 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     restoring description: AppletDescription, dataStore: WKWebsiteDataStore,
     services: BrowserServices
   ) throws {
-    guard description.type == BrowserDescription.typeID else {
-      throw AppletRestoreError.wrongType(
-        expected: BrowserDescription.typeID, found: description.type)
-    }
+    try self.init(
+      restored: BrowserRestoreValue(description), dataStore: dataStore, services: services)
+  }
 
-    guard description.version <= BrowserDescription.currentVersion else {
-      throw AppletRestoreError.newerVersion(
-        found: description.version, supported: BrowserDescription.currentVersion)
-    }
-
-    let decoded: BrowserDescription
-
-    do {
-      decoded = try description.payload.decoded(as: BrowserDescription.self)
-        .validated(version: description.version)
-    } catch let failure as BrowserDescription.Failure {
-      switch failure {
-      case .newerVersion(let found, let supported):
-        throw AppletRestoreError.newerVersion(found: found, supported: supported)
-
-      case .corrupt(let reason):
-        throw AppletRestoreError.corrupt(reason)
-      }
-    } catch {
-      throw AppletRestoreError.corrupt("browser description: \(error)")
-    }
-
-    let undo = description.undoState?.value(as: BrowserDescription.UndoState.self)
-
-    // The records line up with the tabs only when the shapes match. Anything else is a description
-    // this pane did not write, and its tabs load fresh.
-    let states =
-      undo?.tabStates.count == decoded.tabs.count
-      ? undo?.tabStates ?? [] : [Data?](repeating: nil, count: decoded.tabs.count)
-
+  /// The restore a launch uses. The value came from the step, which ran off the main thread.
+  convenience init(
+    restored value: BrowserRestoreValue, dataStore: WKWebsiteDataStore, services: BrowserServices
+  ) {
     self.init(
       dataStore: dataStore, services: services,
-      tabs: zip(decoded.tabs, states).map { record, state in
+      tabs: zip(value.description.tabs, value.tabStates).map { record, state in
         BrowserTab(
           id: .make(), record: record, dataStore: dataStore, hsts: services.hsts,
           clock: services.clock, restoredState: state, hang: services.hang)
       },
-      selected: decoded.selected, closed: undo?.closedTabs ?? [])
+      selected: value.description.selected, closed: value.closedTabs)
+  }
+
+  /// The restore pair the app registers.
+  public static func restoration(
+    dataStore: WKWebsiteDataStore, services: BrowserServices
+  ) -> AppletRestoration {
+    AppletRestoration(
+      typeID: descriptionTypeID,
+      step: { try BrowserRestoreValue($0) },
+      build: { BrowserApplet(restored: $0, dataStore: dataStore, services: services) })
   }
 
   private init(
