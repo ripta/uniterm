@@ -46,6 +46,17 @@ the gap is still a gap.
 
 ## Design Decisions (Settled)
 
+### What this proposal builds
+
+Decision: the user chose four directions at the review gate. The decisions below hold the mechanism under each.
+
+- The chooser says when a stored choice is not used, and offers to clear it, over saying so with no clear
+- The line shows for a value this build cannot read, and also for a choice it reads and will not use
+- The save that replaces a whole value this build cannot read is fixed here, not left to a bug
+- Nothing more is built for a choice saved for a type no applet in this build declares
+
+**Decided by:** user, 2026-12-08
+
 ### What the user sees for an entry this build cannot read
 
 Original question: what does the user see for an entry this build cannot read? The candidates were to treat a stored
@@ -65,7 +76,7 @@ names an applet that no longer declares the type. The line tells the user three 
 The line never says a newer version wrote the choice. A build cannot tell a newer build's value from a damaged one,
 as UTERM-067 settled for the trust store.
 
-**Decided by:** user, 2026-12-08
+**Decided by:** proposal-reviewer (autonomous), 2026-12-08
 
 Rationale: ADR-18 P5 asks that the user can see the entry exists. A bare Clear button shows a choice is stored, but
 not that this build ignores it. Clearing then changes nothing here, since the file already opens by rank, and its only
@@ -111,7 +122,7 @@ The store also carries a rule for its writers: the key always holds a dictionary
 needs another shape for the whole value takes a new defaults key. Builds from before this proposal replace a
 non-dictionary value on a save, and only the writer's rule protects a newer build from them.
 
-**Decided by:** user, 2026-12-08
+**Decided by:** proposal-reviewer (autonomous), 2026-12-08
 
 Rationale: ADR-18 P2 keeps data a build cannot read exactly as written, and the store's own test says this value
 stays. Writing nothing is the one choice that is safe whether the value is newer or damaged, which a build cannot tell
@@ -219,6 +230,10 @@ None.
 - 2026-12-08: Review gate: kept all. The user chose the line with Clear over the line without it, chose to fix the
   whole-value save here, and chose to add nothing for a choice saved for a type no applet in this build declares. ADR-18
   P5 stays in force for Open With, with the two chooser lines as its cases.
+- 2026-12-08: Review gate, second call: kept. The user chose to show the line for a choice this build reads and will not
+  use, as well as for a value it cannot read. The four directions the user chose are recorded as their own decision.
+  The mechanisms stay the review's.
+- 2026-12-08: The user chose to correct UTERM-067's As built row for Open With, which said P1 to P4 meet.
 - 2026-12-08: No decision earns an ADR. The writers' rule for the key applies ADR-18's Consequences, and the rest
   applies ADR-18 P2, P3, and P5.
 - 2026-12-08: Accepted by the user.

@@ -2,7 +2,7 @@
 
 **Status:** implemented
 **Created:** 2026-11-26
-**Updated:** 2026-11-27
+**Updated:** 2026-12-08
 
 ## Dependencies
 
@@ -321,7 +321,7 @@ later launch. Results are P1 to P5, then the fix.
 | Applet payloads inside the layout: terminal tabs, REPL history, browser tabs, viewer records, map documents | Meet P1 to P5. An unknown type, a newer version, or an unreadable description becomes a placeholder pane that keeps its exact bytes and says so | None |
 | Browser HSTS list: `uniterm/Browser/hsts.json` | P1 falls short, since one bad entry empties the list. P2 falls short, since the next change overwrites the file. A version other than 1 leaves the file untouched, which meets P2. P4 falls short, since `Codable` drops unknown keys. P5 falls short. P3 meets | UTERM-072 |
 | Settings in `UserDefaults`: appearance, search engine, script-file mode, status bar, palette | Meets. Each key is one entry. An invalid value falls back in memory and the stored value stays. The Settings window and a status notice show an invalid value | None |
-| Open With choices: the `openWithChoices` key | P1 to P4 meet. Each entry reads alone, and a save writes back every other entry as stored. P5 falls short: `choices()` drops a value that is not a string, so the chooser can neither show nor clear it | UTERM-073 |
+| Open With choices: the `openWithChoices` key | P1, P3, and P4 meet. Each entry reads alone, and a save writes back every other entry as stored. P2 falls short for one case: a save replaces a whole value under the key that is not a dictionary. P5 falls short: `choices()` drops a value that is not a string, so the chooser neither shows it nor offers to clear it. Saving a new choice for the same type still replaces it | UTERM-073 |
 | Terminal scrollback: `uniterm/terminal/scrollback/<id>.txt` | Meets. Each file stands alone and holds plain text, and a restore reads it once and deletes it by design, so P2 does not apply to the file. The sweep of files older than 30 days leaves a layout kept aside past 30 days naming a file that is gone. That is a gap in how long a kept-aside layout stays usable, not in this store, and UTERM-071's question on kept-aside copies holds it | None, see UTERM-071 |
 | Signing keys in the login Keychain | Meets. Each key is one item. A bad item errors for that key alone, and uniterm never replaces one | None |
 | Terminal config `uniterm/terminal/ghostty-<pid>.conf`, sent content `uniterm/sent/`, socket folder `uniterm/run/`, controller runs under `Caches/dev.uniterm.app/controller-runs` | Not stores. Each is written by a running instance for itself, regenerated or deleted when its instance ends, and never read by a later build | None |
@@ -588,6 +588,11 @@ The Decision Log has the amendments to UTERM-066 and the guesses above.
   question on kept-aside copies now covers both. M1's As built row has an "After M2" note. (run best guess)
 - 2026-11-27: UTERM-066's four mentions of format 2 for the policy store were amended to UTERM-067's format 3, since
   format 2 belongs to UTERM-063 and every entry now names its kind. (run best guess)
+- 2026-12-08: Correction of fact, chosen by the user. M1's As built row for Open With said "P1 to P4 meet. Each entry
+  reads alone, and a save writes back every other entry as stored. P5 falls short: `choices()` drops a value that is
+  not a string, so the chooser can neither show nor clear it". A save replaces a whole value that is not a dictionary,
+  so P2 falls short for that case. Saving a new choice also replaces an entry the chooser does not show. UTERM-073's
+  review found both.
 
 ## References
 
