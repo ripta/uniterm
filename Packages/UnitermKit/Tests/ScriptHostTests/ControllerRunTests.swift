@@ -463,6 +463,30 @@ final class ControllerRunTests: XCTestCase {
     }
   }
 
+  /// Catches a package entry that drops the rest of a function at `ev/sleep`, and a module that
+  /// waits while it loads. The entry runs its forms on the loop. A module is loaded inside the
+  /// importing form's fiber, so a wait there cannot finish, and it must fail the import by name.
+  func testAPackageEntryWaitsOnTheLoopAndAModuleThatWaitsFailsItsImport() async throws {
+    let waiting = try janetPackage([
+      "main.janet": "(defn f [] (ev/sleep 0.1) (print \"after\"))\n(f)\n(print \"end\")\n"
+    ])
+    let entry = try await runJanet(waiting)
+
+    XCTAssertEqual(entry.status, 0, entry.standardError)
+    XCTAssertEqual(entry.standardOutput, "after\nend\n")
+
+    let module = try janetPackage([
+      "main.janet": "(import ./lib/wait)\n(print \"not reached\")\n",
+      "lib/wait.janet": "(ev/sleep 0.1)\n",
+    ])
+    let failed = try await runJanet(module)
+
+    XCTAssertEqual(failed.status, 1, failed.standardError)
+    XCTAssertTrue(
+      failed.standardError.contains("cannot wait on the event loop"), failed.standardError)
+    XCTAssertFalse(failed.standardOutput.contains("not reached"), failed.standardOutput)
+  }
+
   // MARK: Native
 
   private func nativePackage(_ entry: Data, permissions: [String] = [#"{"kind": "pane-control"}"#])

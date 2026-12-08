@@ -717,7 +717,7 @@ final class MessageHistoryUITests: UnitermUITestCase {
   private func post(_ level: Level, count: Int, in app: XCUIApplication) throws {
     let command = try bundledCommand()
     let name = "post-\(level.rawValue)-\(count)"
-    let fixture = scratch + "-\(name).janet"
+    let fixture = try scriptFile(name)
     let shell = scratch + "-\(name).sh"
     let status = scratch + "-\(name).status"
 
@@ -772,7 +772,7 @@ final class MessageHistoryUITests: UnitermUITestCase {
   /// remote control on.
   private func startLoop(lines count: Int, in app: XCUIApplication) throws -> String {
     let command = try bundledCommand()
-    let fixture = scratch + "-ticker.janet"
+    let fixture = try scriptFile("ticker")
     let shell = scratch + "-ticker.sh"
     let status = scratch + "-ticker.status"
 

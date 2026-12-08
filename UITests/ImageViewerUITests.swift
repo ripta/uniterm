@@ -475,6 +475,12 @@ final class ImageViewerUITests: UnitermUITestCase {
 
     attachScreenshot("load-failure-banner", of: window)
 
+    // At the window's minimum width the banner wraps its lines and grows, so the run's reader sees
+    // the whole sentence in a narrow pane.
+    resize(window, toWidth: 0)
+    settleForScreenshot()
+    attachScreenshot("load-failure-banner-narrow", of: window)
+
     dismiss.click()
     XCTAssertTrue(waitUntilGone(banner), "the dismiss left the banner up")
   }

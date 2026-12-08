@@ -495,6 +495,8 @@ extension MainWindowController {
       mark.ownerOrigin = controllerAuthority?.controllerOriginLine(owner.id)
     }
 
+    mark.ownerMenuName = owner.map(controllerMenuName)
+
     mark.controllers = controllers(of: pane).sorted().map(controllerName)
     mark.controllerLines = controllerLines(for: pane)
     mark.revocations = revocations(for: pane)
@@ -527,7 +529,7 @@ extension MainWindowController {
       let target = suspendTarget(of: owner)
 
       return PaneControlMark.Revocation(
-        owner: owner, name: controllerName(owner),
+        owner: owner, name: controllerName(owner), menuName: controllerMenuName(owner),
         reach: revocationReach(of: owner, from: pane),
         suspend: target.flatMap { target in lines.first { $0.target == target } })
     }
@@ -552,6 +554,42 @@ extension MainWindowController {
     }
 
     return "\(place) \(PaneControlMark.connectionRevocationReach)"
+  }
+
+  /// What a menu item calls an owner: its name alone for the title, and what tells it apart, its
+  /// kind, ID, driver number, and PID, for the item's second line. A title alone may match another
+  /// controller's, so the detail always shows beside it.
+  func controllerMenuName(_ owner: GroupOwner) -> ControllerMenuName {
+    switch owner.kind {
+    case .connection:
+      guard let parts = controllerAuthority?.controllerNameParts(owner.id) else {
+        return ControllerMenuName(title: controllerName(owner), detail: nil)
+      }
+
+      var detail: [String] = []
+
+      if let kind = parts.kind {
+        let words = kind + (parts.id.map { " " + $0 } ?? "")
+        detail.append(words.prefix(1).uppercased() + words.dropFirst())
+      }
+
+      if let pid = parts.pid { detail.append("PID \(pid)") }
+
+      return ControllerMenuName(
+        title: parts.name, detail: detail.isEmpty ? nil : detail.joined(separator: " \u{00B7} "))
+
+    case .driver:
+      guard let attachment = execAttachments.values.first(where: { $0.owner == owner }) else {
+        return ControllerMenuName(title: "\(owner)", detail: nil)
+      }
+
+      var detail = ["Driver \(owner.id)"]
+
+      if let pid = attachment.channel?.pid { detail.append("PID \(pid)") }
+
+      return ControllerMenuName(
+        title: attachment.program, detail: detail.joined(separator: " \u{00B7} "))
+    }
   }
 
   /// What pane chrome calls an owner: a connection's script and PID, or a driver's program.

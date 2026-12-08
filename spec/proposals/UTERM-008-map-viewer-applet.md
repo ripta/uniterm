@@ -401,6 +401,13 @@ None.
   raises the pane's banner with the same sentence, in the map, data, and text viewers. UTERM-017's Decision Log has the
   choice. The skipped-shapes warning stays on the status bar alone. No one has dropped files on the built app since,
   because a UI test cannot start a drag from Finder. Package tests cover each viewer's drop and the banner.
+- On 2026-12-07 user28 ran the hand check `uterm-008-m2-drop-file-on-map` and saw no banner. The run used a build of
+  "Give every command in a hand check a copy button, and drop the duplicate launch box", which predates "Show a refused
+  drop in the pane's banner too", so the banner could not show. `launch.sh` had reused its own copy of the app after the
+  tester's `make build`. The check stays outstanding.
+- On 2026-12-07 user28 ran the hand check `uterm-008-m2-drop-file-on-map` on "Record user28's hand-check results", in
+  the Debug build on macOS 26.7.3, and it passed. Every expected item showed. The tester noted that the banner's text is
+  cut off in a narrow pane.
 
 ### M3: Pins from programs
 

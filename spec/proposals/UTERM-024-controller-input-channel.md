@@ -640,6 +640,12 @@ Amended 2026-11-20; see Decision Log.
 - A controller's key that no menu item holds can reach it, such as a key the system keeps for itself without a menu
   item. A controller that binds Tab keeps the key from moving focus out of the page. The bound that ADR-14 P15 needs is in the Decision Log entry of 2026-12-01.
 - The run best guesses are in the Decision Log entry of 2026-12-01.
+- On 2026-12-07 user28 ran the hand check `uterm-024-m2-parked-key-no-beep` on "Record user28's hand-check results", in
+  the Debug build on macOS 26.7.3, and it failed. No alert sound played, but the `j` presses typed into the terminal
+  pane, so the text viewer did not hold the keyboard. The check stays outstanding.
+- On 2026-12-07 user28 ran the hand check `uterm-024-m2-parked-key-no-beep` on "Record the user's review of the reworked
+  menus, strip, and history labels", in the Debug build on macOS 26.7.3, and it passed. No key beeped, and no `j`
+  reached the terminal. The earlier failure did not recur. The focus log added since would name its cause if it does.
 
 ## Decision Log
 

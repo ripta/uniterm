@@ -393,6 +393,8 @@ None.
 - On 2026-12-06 user03 reviewed the screenshots of `uterm-017-m1-window-slots-both-edges` and
   `uterm-017-m1-window-slots-narrow`, taken on "Collect review screenshots from tests that hold an expected failure"
   with 29 uncommitted files, and they look right.
+- On 2026-12-07 user28 reviewed the same screenshots of `uterm-017-m1-window-slots-both-edges` and
+  `uterm-017-m1-window-slots-narrow`, and they look right.
 
 ### M2: The queue
 

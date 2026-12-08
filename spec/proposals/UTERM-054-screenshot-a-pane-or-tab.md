@@ -708,6 +708,8 @@ Amended 2026-11-28; see Decision Log.
 - Each of the four applets has a capture test class that reads pixels. One UI test saves through a DEBUG save panel hook.
   Copy runs in no UI test, so no test touches the developer's clipboard.
 - The check that a user takes a screenshot of each applet in the real app is left to the user.
+- On 2026-12-07 user28 reviewed the screenshots of `uterm-054-m1-captures-beside-their-panes`, taken on "File the
+  accessibility stall under a page's dialog" with 7 uncommitted files, and they look right.
 
 ### M2: Browser
 
@@ -766,6 +768,9 @@ Amended 2026-11-28; see Decision Log.
   a fixture program caller, each return their own image. The per-pane refusal rule belongs to M5.
 - UI test: `BrowserUITests/testTheFileMenuOffersFullPageScreenshotsForABrowserOnly` checks the menu in the real app. The
   check that the user takes a viewport and a full-page screenshot of a long page in the real app is left to the user.
+- On 2026-12-07 user28 ran the hand check `uterm-054-m2-long-page-screenshots` on "Record user28's hand-check results",
+  in the Debug build on macOS 26.7.3, and it passed. Every expected item showed. The tester asked that the save panel
+  remember the last folder instead of starting at the Desktop each time.
 
 ### M3: Map viewer
 
@@ -806,6 +811,10 @@ Amended 2026-11-28; see Decision Log.
   marker under the failed-file box, the pin list in the pane and not the tab, the refused states, and MapKit's own
   failed-load delegate call with a fake error. No UI test was added, since a tile check needs the network.
 - The check that the user takes a screenshot of the map and its pins in the real app, with tiles, is left to the user.
+- On 2026-12-07 user28 ran the hand check `uterm-054-m3-map-offline-notice` on "Record user28's hand-check results", in
+  the Debug build on macOS 26.7.3, and it passed.
+- On 2026-12-07 user28 ran the hand check `uterm-054-m3-map-real-tiles-pins` on "Record user28's hand-check results", in
+  the Debug build on macOS 26.7.3, and it passed.
 
 ### M4: Terminal and REPL
 

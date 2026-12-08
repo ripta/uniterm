@@ -363,7 +363,7 @@ final class PendingRequestsUITests: UnitermUITestCase {
     let started = app.menuItems["Started: Not traced to a uniterm tab"]
 
     XCTAssertTrue(
-      owner.title.contains("Synthetic Outside Program") && owner.title.contains("external")
+      owner.title.contains("Synthetic Outside Program") && owner.title.contains("External")
         && owner.title.contains("PID"), "the Owner line reads \"\(owner.title)\"")
     XCTAssertTrue(started.exists, "the badge's menu does not say where the program started")
     keepForReview(window, check: Self.externalReview, name: "pane-badge-menu")

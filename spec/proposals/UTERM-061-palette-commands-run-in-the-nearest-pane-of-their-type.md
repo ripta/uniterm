@@ -452,6 +452,9 @@ it, "Title the viewers' pane-local Open 'Open in This Pane…'". The checks mean
   are kept by the UI tests for a person to review. The look of the outline is the person's to judge.
 - Left to the user: VoiceOver read by ear. The tests prove the announced text and each row's value, and a hand check
   proves how VoiceOver speaks them. M2 is the user's own check in the running app.
+- On 2026-12-07 user28 reviewed the screenshots of `uterm-061-m1-foreign-row-outline` and
+  `uterm-061-m1-palette-rows-look`, taken on "Add UI tests for the hand-check reviews and the checks a test can read",
+  and they look right.
 
 ### M2: The user's check
 
@@ -468,6 +471,10 @@ it, "Title the viewers' pane-local Open 'Open in This Pane…'". The checks mean
   check the outline and the target, and select by hover and click on layouts without a web view.
 - Still waiting for the user: whether hover selection works with a browser pane open, and how the rows read by eye
   and to VoiceOver.
+- On 2026-12-07 user28 ran the hand check `uterm-061-m2-hover-with-browser-pane` on "Record user28's hand-check
+  results", in the Debug build on macOS 26.7.3, and it passed.
+- On 2026-12-07 user28 ran the hand check `uterm-061-m2-voiceover-reads-rows` on "Record user28's hand-check results",
+  in the Debug build on macOS 26.7.3, and it passed.
 
 ## Decision Log
 

@@ -1323,6 +1323,110 @@ final class TextViewerUITests: UnitermUITestCase {
       "next right\nnext j\nprevious left\n")
   }
 
+  // MARK: A stopped page
+
+  private static let sentence = "A sentence to click before the page stops."
+
+  /// Lays out a terminal beside a text viewer that shows a Markdown file, clicks a sentence in the
+  /// page, and ends the page's content process through the app's debug hook. With `fromBehind`,
+  /// Calculator comes forward before the kill, and uniterm comes back only once the stopped message
+  /// shows, as a user who switched away and back would see it. It then types j five times and
+  /// checks that the terminal shows none of them.
+  private func checkTheKeysStayWithAStoppedPage(fromBehind: Bool) throws {
+    try write("PROMPT='%% '\nRPROMPT=''\n", to: scratch + "-shell/.zshrc")
+
+    let folder = try makeFolder()
+    let file = folder.appendingPathComponent("notes.md")
+
+    try Data("# Notes\n\n\(Self.sentence)\n".utf8).write(to: file)
+    try plantLayout(
+      """
+      {"version":1,"windows":[{"frame":{"x":100,"y":100,"width":1200,"height":700},"highWaterMark":3,
+      "focusedPane":1,"tree":{"kind":"split","id":3,"axis":"row","children":[
+      {"weight":0.5,"node":{"kind":"pane","id":1,"applet":{"type":"terminal","version":1,
+      "payload":{"mode":"shell","tabs":[{"workingDirectory":null}],"selectedTab":0}}}},
+      {"weight":0.5,"node":{"kind":"pane","id":2,"applet":{"type":"text-viewer","version":1,
+      "payload":{"startDirectory":"\(folder.path)","path":"\(file.path)"}}}}]}}]}
+      """)
+
+    let app = launchApp(environment: ["UNITERM_TEST_BROWSER_DIR": scratch + "-browser-hook"])
+    let window = mainWindow(in: app)
+    let terminal = waitForTerminal(in: app)
+    let page = window.descendants(matching: .any)["text-viewer-markdown"]
+    let words = page.staticTexts[Self.sentence]
+
+    XCTAssertTrue(words.appears(timeout: 30), "the Markdown page never showed its sentence")
+    words.click()
+    XCTAssertTrue(
+      waitFor(window.groups["pane-2"], timeout: 10) { $0 == "focused" },
+      "the click did not focus the text viewer. \(focusReport(app))")
+
+    if fromBehind {
+      let other = "com.apple.calculator"
+      let calculator = XCUIApplication(bundleIdentifier: other)
+
+      if calculator.state == .notRunning {
+        calculator.launch()
+
+        addTeardownBlock {
+          if calculator.state != .notRunning {
+            calculator.terminate()
+          }
+        }
+      } else {
+        calculator.activate()
+      }
+
+      XCTAssertTrue(
+        pollUntil(timeout: 10) {
+          NSWorkspace.shared.frontmostApplication?.bundleIdentifier == other
+        }, "Calculator never came forward")
+    }
+
+    let answer = killShownPage()
+
+    XCTAssertTrue(answer?.hasPrefix("killed ") ?? false, "the hook did not kill: \(answer ?? "")")
+    XCTAssertTrue(
+      waitFor(window.staticTexts["text-viewer-message"], timeout: 15) { $0.contains("stopped") },
+      "the pane never said its page stopped")
+    XCTAssertTrue(window.buttons["text-viewer-reload"].exists, "the message has no Reload")
+
+    if fromBehind {
+      XCTAssertTrue(waitForForeground(app, activating: true), "uniterm never came back")
+    }
+
+    let before = terminal.value as? String ?? ""
+
+    for _ in 1...5 { app.typeKey("j", modifierFlags: []) }
+
+    let typed = pollUntil(timeout: 3) {
+      (terminal.value as? String ?? "").filter { $0 == "j" }.count
+        > before.filter { $0 == "j" }.count
+    }
+
+    XCTAssertFalse(
+      typed, "the j keys reached the terminal beside the stopped page. \(focusReport(app))")
+    XCTAssertEqual(
+      window.groups["pane-2"].value as? String, "focused",
+      "the text viewer lost focus. \(focusReport(app))")
+  }
+
+  /// Catches a stopped Markdown page that hands the keyboard to the terminal beside it. The user
+  /// clicks a sentence in the page, the page's content process ends while uniterm stays in front,
+  /// and j typed five times reaches no terminal. The body host keeps the keyboard while the page
+  /// is hidden. The package tests prove the parking in a window that is never key. This proves it
+  /// after a real click in the real app.
+  func testAStoppedPageKeepsTheKeyboardFromTheTerminalBesideIt() throws {
+    try checkTheKeysStayWithAStoppedPage(fromBehind: false)
+  }
+
+  /// Catches the same handoff when the page stops while uniterm is in the background. Calculator
+  /// is in front when the process ends, and uniterm comes back after the stopped message shows.
+  /// The j keys typed then reach no terminal. A hand check found them typed into the terminal.
+  func testAPageThatStopsWhileUnitermIsBehindKeepsTheKeyboardOnReturn() throws {
+    try checkTheKeysStayWithAStoppedPage(fromBehind: true)
+  }
+
   // MARK: Slides
 
   /// A declared file that lays out a text viewer beside the source pane and shows `text` in it

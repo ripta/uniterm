@@ -26,7 +26,7 @@ final class MarkerUITests: UnitermUITestCase {
     janet: String, named name: String, before: String = "", in app: XCUIApplication
   ) throws {
     let command = try bundledCommand()
-    let script = scratch + "-\(name).janet"
+    let script = try scriptFile(name)
     let shell = scratch + "-\(name).sh"
     let requests = scratch + "-\(name).requests"
 
@@ -127,7 +127,7 @@ final class MarkerUITests: UnitermUITestCase {
           waited=$((waited + 1))
           sleep 0.1
         done
-        sed "s/__PORT__/$(cat "\(portFile)")/g" "\(template)" > "\(scratch)-markers.janet"
+        sed "s/__PORT__/$(cat "\(portFile)")/g" "\(template)" > "\(try scriptFile("markers"))"
         """, in: app)
 
     let pane = try openedPane(in: window)
@@ -255,7 +255,7 @@ final class MarkerUITests: UnitermUITestCase {
     XCTAssertTrue(
       revoke.title.hasPrefix("Revoke Synthetic Badge Controller"),
       "the item does not name the controller: \(revoke.title)")
-    XCTAssertTrue(revoke.title.contains("(PID "), "the item has no PID: \(revoke.title)")
+    XCTAssertTrue(revoke.title.contains(" PID "), "the item has no PID: \(revoke.title)")
     XCTAssertEqual(app.menuItems["pane-control-revoke"].title, "Revoke All Controllers")
     XCTAssertFalse(app.menuItems["pane-control-revoke-1"].exists, "a second controller is listed")
     XCTAssertTrue(
@@ -702,7 +702,7 @@ final class MarkerUITests: UnitermUITestCase {
           waited=$((waited + 1))
           sleep 0.1
         done
-        sed "s/__PORT__/$(cat "\(portFile)")/g" "\(template)" > "\(scratch)-goto.janet"
+        sed "s/__PORT__/$(cat "\(portFile)")/g" "\(template)" > "\(try scriptFile("goto"))"
         """, in: app)
 
     let pane = try openedPane(in: window)

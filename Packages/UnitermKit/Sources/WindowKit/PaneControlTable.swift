@@ -25,6 +25,10 @@ public protocol ControllerAuthority: AnyObject {
   /// What pane chrome calls a connection, or nil when it is gone.
   func controllerName(_ id: UInt64) -> String?
 
+  /// The parts of that name, so a menu item can title a controller by its name and put the rest on
+  /// its second line. Nil when the connection is gone, or the host keeps no parts.
+  func controllerNameParts(_ id: UInt64) -> ControllerNameParts?
+
   /// Where the connection's program started, as one line for the badge's details. It is never read
   /// to decide anything. Nil when the connection is gone.
   func controllerOriginLine(_ id: UInt64) -> String?
@@ -94,6 +98,7 @@ extension ControllerAuthority {
 
   func controllerAdoptionFacts(_ id: UInt64) -> ControllerAdoptionFacts? { nil }
   func controllerOriginLine(_ id: UInt64) -> String? { nil }
+  func controllerNameParts(_ id: UInt64) -> ControllerNameParts? { nil }
   func controllerSessionRoot(_ id: UInt64) -> ProcessIdentity? { nil }
   func controllerProcessState(_ id: UInt64) -> ControllerProcessState { .other(stopped: false) }
   func suspendController(_ id: UInt64) {}

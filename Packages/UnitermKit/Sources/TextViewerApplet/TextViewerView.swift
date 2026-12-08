@@ -95,6 +95,8 @@ final class BodyHostView: NSView {
   override func resignFirstResponder() -> Bool {
     isParking = false
 
+    FocusTrace.log("the text viewer's body host gives up the keyboard")
+
     return super.resignFirstResponder()
   }
 
@@ -327,15 +329,28 @@ final class TextViewerView: NSView {
   /// Hiding or removing the view that holds the keyboard lets AppKit pass it to the next key view,
   /// which can be a neighbor pane. The body host takes it first, and the next body that shows takes
   /// it from there. A keyboard that is anywhere else is never touched, so a user's move stays.
+  ///
+  /// Each outcome is logged, since a key that reaches a neighbor pane after a page stops leaves no
+  /// other record of whether the keyboard was parked.
   private func parkKeyboard(ifHeldBy views: [NSView?]) {
-    guard views.contains(where: { keyboard(isIn: $0) }) else { return }
+    guard views.contains(where: { keyboard(isIn: $0) }) else {
+      FocusTrace.log(
+        "the text viewer leaves the keyboard where it is as its body changes. "
+          + FocusTrace.describe(window: window))
+      return
+    }
 
     bodyHost.isParking = true
 
     guard window?.makeFirstResponder(bodyHost) == true else {
       bodyHost.isParking = false
+      FocusTrace.log(
+        "the text viewer could not park the keyboard on its body host. "
+          + FocusTrace.describe(window: window))
       return
     }
+
+    FocusTrace.log("the text viewer parks the keyboard on its body host")
 
     focusWanted = true
     focusWaitsOn = bodyHost

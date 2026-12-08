@@ -266,8 +266,8 @@ Decision: the REPL applet hosts a terminal session whose child is the REPL helpe
   form runs. A second Ctrl-C, at least half a second after the first and within five seconds of it, with the form still
   running, ends the helper. The pane then says so, keeps its history, and offers Restart.
 - The helper runs the loop itself, with Janet's parser and Janet's line editor. An error in a form is printed and the
-  prompt returns, and the definitions stay. It does not run Janet's event loop, so a function that waits on the event
-  loop, such as `ev/sleep`, does not run its fiber.
+  prompt returns, and the definitions stay. After each entry it runs Janet's event loop until the entry's fibers are
+  done, so `ev/sleep` waits and Ctrl-C ends the wait. Amended 2026-12-07; see Decision Log.
 - The REPL applet has its own description type. It saves the REPL's history as inert text and never re-evaluates it.
   A restored REPL starts a fresh helper with that history to recall, per ADR-03. The app keeps the newest 500 lines or
   256 KiB of them, whichever is less, and the line editor recalls the newest 100.
@@ -1003,6 +1003,13 @@ Amended 2026-11-09; see Decision Log.
   References no longer list the first two as proposed. Replaces "- ADR-07 (proposed): Failure Isolation. A failure
   ends only what failed" and "- ADR-08 (proposed): UI Responsiveness. The UI never waits on unbounded work". ADR-10
   is a new line in References.
+- 2026-12-07: Amended the REPL's loop for a bug. No run path drove Janet's event loop, so `ev/sleep` returned at once
+  and dropped the rest of its function, in a REPL and in a script run alike. The As built notes here recorded only the
+  REPL side, and the deferred work was never tracked. The user chose to run the loop. After each top-level form, a
+  script run, a package entry, and a REPL entry each run Janet's event loop until the form's fibers are done, and
+  Ctrl-C ends the wait. A module that waits while it loads fails its import. The notes of 2026-11-09 and the As built
+  lines that say the loop never runs describe the code before this fix. See
+  `bugs/20261206-ev-sleep-returns-at-once-in-scripts.md`.
 
 ## References
 
