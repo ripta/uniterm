@@ -47,6 +47,7 @@ allow:
   - prefix: [swift, build]
   - prefix: [swift, package]
   - prefix: [swift, package, resolve]
+  - prefix: [swift, run]
   - prefix: [swift, test]
   - prefix: [swiftc]
   - prefix: [tar, -tf]
