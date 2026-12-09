@@ -65,6 +65,26 @@ fixed ones.
 
 ## Potential
 
+### `SessionLeaderSignalTests.testAnOrdinaryProcessCanStopContinueAndEndTheWholeSession`, a member read as unreached
+
+- Seen: 2026-12-09, once, in a full local `caffeinate -dimsu make test-package` run. It did not run in CI, so it adds
+  nothing to N. The run's change touched only the data viewer and table code. The class passed alone right after, 3 of 3.
+- Evidence: `SessionLeaderSignalTests.swift:194`, the SIGKILL loop, read `unreached` where anything else was expected.
+  The earlier SIGSTOP and SIGCONT loops, which have their own message, passed. The test failed on its first sighting
+  with no timing or stderr to add.
+- Lead, not confirmed: the loop lists the session's members once and kills them in turn. Killing one member ends
+  others, such as `login` after its shell. A member that is exiting has lost its task before it reads as a zombie.
+  `signal` then reads a token, gets ESRCH, reads no token on the retry, and still sees a matching start time, so it
+  returns `unreached` for a process nothing can stop. A zombie alone does not do it, since `startTimeMicroseconds`
+  reads nil for one and the result is `gone`. The window between the task's end and the zombie is not measured.
+- Not known: which member it was, and whether the guard's token read or its signal failed.
+- Tracing added 2026-12-09: the SIGKILL loop's failure message lists the members in order, and for each signalled
+  member the result, the start time read right after, and `kill(pid, 0)`. At the next sighting, a nil start read with
+  ESRCH after the `unreached` fits the lead, and the fix is then a design call in `ProcessInspection.signal` on what a
+  task-less process that still has a start time reports. A matching start read means the member still lived, which
+  points at the token read or at a permission refusal.
+- Status: cause unknown, tracing in place.
+
 ### `InspectorConnectionTests.testAFailedCleanupNamesItsCause`, a time limit that started after the clock moved
 
 - Seen: 2026-12-09, once, in CI `package` attempt 2 of #229, run 48297601941, at 12:30. `run-swift-tests` aborted it
