@@ -255,7 +255,23 @@ final class InspectorConnectionTests: XCTestCase {
     let ending = Task { await silent.end() }
 
     await link.waitUntilHeld()
+
+    // The cleanup's time limit sleeps in a task of its own, which can start after the dispose is
+    // held. A sleep that starts after the advance takes its deadline from the advanced time, and
+    // nothing advances the clock again.
+    let limited = await until { clock.sleeping == 1 }
+
+    XCTAssertTrue(limited, "the cleanup's time limit never waited on the clock")
+
     clock.advance(by: .seconds(4))
+
+    // The manual clock bounds none of the cleanup's own waits, so this one fails by name.
+    let ended = await until { silent.lastCleanup != nil }
+
+    XCTAssertTrue(ended, "the cleanup never ended after its time limit passed")
+
+    guard ended else { return }
+
     await ending.value
 
     XCTAssertEqual(silent.lastCleanup, .failed)
@@ -283,4 +299,17 @@ final class InspectorConnectionTests: XCTestCase {
 
   static let busy =
     #"{"expression":"(function(){var t=Date.now();while(Date.now()-t<600){}return 1})()"}"#
+
+  /// Polls in real time until `condition` holds or `seconds` pass. The pauses only pace the polling.
+  private func until(_ seconds: Double = 20, _ condition: @MainActor () -> Bool) async -> Bool {
+    let end = Date().addingTimeInterval(seconds)
+
+    while Date() < end {
+      if condition() { return true }
+
+      try? await Task.sleep(for: .milliseconds(25))
+    }
+
+    return condition()
+  }
 }

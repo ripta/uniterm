@@ -65,6 +65,29 @@ fixed ones.
 
 ## Potential
 
+### `InspectorConnectionTests.testAFailedCleanupNamesItsCause`, a time limit that started after the clock moved
+
+- Seen: 2026-12-09, once, in CI `package` attempt 2 of #229, run 48297601941, at 12:30. `run-swift-tests` aborted it
+  at the 120 s limit, after the test started at 12:29:56. #229's head touched no browser inspector code. The same test
+  passed in 1.073 s in attempt 1 of #229, run 48286540640, whose head differed by one ExecDriver test file.
+- Evidence: the hang file in the job log shows the main thread idle in XCTest's wait for the async test, in
+  `-[XCTWaiter _synchronouslyWaitForTimeInterval:]`. No dispatch thread was blocked, and the counts stayed between 4
+  and 8 threads, so the process had not run out of dispatch threads. Graphics was on and the console unlocked.
+- Likely cause: an advance of the manual clock before the cleanup's time limit started to sleep. The cleanup starts its
+  3 s limit in a task of its own, and delivers the dispose in another. The test waited for the dispose to be held,
+  then advanced the clock 4 s. A limit task that ran after that advance took its deadline from the advanced time, 7 s.
+  Nothing advanced the clock again, and the held dispose never answers, so the cleanup waited for good.
+- Checked: a temporary probe delayed the limit task by 2 s in real time. The old test then hung until a 30 s limit
+  aborted it. The fixed test passed with the same probe, in 3.17 s. The probe shows the mechanism, not that CI hit it.
+- Not ruled out: a stall in `connect()`. The same manual clock carries its load and ready limits, so a WebKit stall
+  there would also never time out. The sample cannot tell the two apart, since an async test's awaits show no frames.
+- Fix: the test waits until one sleep waits on the clock before it advances, as `NetworkControlTests` already does. The
+  wait for the cleanup's end is now bounded in real time and fails by name. No other test advances the clock right
+  after `waitUntilHeld`.
+- At the next sighting, "the cleanup's time limit never waited on the clock" or "the cleanup never ended after its
+  time limit passed" names the step. A hang with neither message points at `connect()`.
+- Status: fixed. It moves to Fixed once its clean CI runs count.
+
 ### `BrowserConsoleTests.testAFloodPastTheBurstIsCountedAsLost`, no flood line and no loss arrived
 
 - Seen: 2026-12-09, once, in CI `package` attempt 1 of #224, run 48230779890, at 04:53. #224's head touched no browser
