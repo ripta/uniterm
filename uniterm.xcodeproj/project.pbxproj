@@ -27,6 +27,8 @@
 		7A000000000000000000005C /* ImageDecoder in Embed helpers */ = {isa = PBXBuildFile; fileRef = 7A0000000000000000000050 /* ImageDecoder */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
 		7A0000000000000000000060 /* DocumentDecoding in Frameworks */ = {isa = PBXBuildFile; productRef = 7A0000000000000000000061 /* DocumentDecoding */; };
 		7A0000000000000000000062 /* DocumentDecoder in Embed helpers */ = {isa = PBXBuildFile; fileRef = 7A0000000000000000000063 /* DocumentDecoder */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
+		7A00000000000000000000B0 /* ListConverter in Embed helpers */ = {isa = PBXBuildFile; fileRef = 7A00000000000000000000B2 /* ListConverter */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
+		7A00000000000000000000B1 /* ListConverting in Frameworks */ = {isa = PBXBuildFile; productRef = 7A00000000000000000000BC /* ListConverting */; };
 		7A0000000000000000000064 /* TextViewerApplet in Frameworks */ = {isa = PBXBuildFile; productRef = 7A0000000000000000000065 /* TextViewerApplet */; };
 		7A0000000000000000000070 /* ScriptRuntime in Frameworks */ = {isa = PBXBuildFile; productRef = 7A0000000000000000000071 /* ScriptRuntime */; };
 		7A0000000000000000000072 /* uniterm in Embed helpers */ = {isa = PBXBuildFile; fileRef = 7A0000000000000000000073 /* uniterm */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
@@ -75,6 +77,13 @@
 			remoteGlobalIDString = 7A00000000000000000000A4;
 			remoteInfo = ChildGuard;
 		};
+		7A00000000000000000000B3 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 7A0000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 7A00000000000000000000B5;
+			remoteInfo = ListConverter;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -86,6 +95,7 @@
 			files = (
 				7A000000000000000000005C /* ImageDecoder in Embed helpers */,
 				7A0000000000000000000062 /* DocumentDecoder in Embed helpers */,
+				7A00000000000000000000B0 /* ListConverter in Embed helpers */,
 				7A0000000000000000000072 /* uniterm in Embed helpers */,
 				7A00000000000000000000A1 /* ChildGuard in Embed helpers */,
 			);
@@ -101,6 +111,7 @@
 		7A0000000000000000000063 /* DocumentDecoder */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = DocumentDecoder; sourceTree = BUILT_PRODUCTS_DIR; };
 		7A0000000000000000000073 /* uniterm */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = uniterm; sourceTree = BUILT_PRODUCTS_DIR; };
 		7A00000000000000000000A0 /* ChildGuard */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = ChildGuard; sourceTree = BUILT_PRODUCTS_DIR; };
+		7A00000000000000000000B2 /* ListConverter */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = ListConverter; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -119,6 +130,8 @@
 				DocumentDecoder/DocumentDecoder.entitlements,
 				DocumentDecoder/main.swift,
 				ImageDecoder/ImageDecoder.entitlements,
+				ListConverter/ListConverter.entitlements,
+				ListConverter/main.swift,
 				UnitermCLI/UnitermCLI.entitlements,
 				UnitermCLI/main.swift,
 			);
@@ -132,6 +145,8 @@
 				DocumentDecoder/DocumentDecoder.entitlements,
 				ImageDecoder/ImageDecoder.entitlements,
 				ImageDecoder/main.swift,
+				ListConverter/ListConverter.entitlements,
+				ListConverter/main.swift,
 				UnitermCLI/UnitermCLI.entitlements,
 				UnitermCLI/main.swift,
 			);
@@ -146,6 +161,8 @@
 				DocumentDecoder/main.swift,
 				ImageDecoder/ImageDecoder.entitlements,
 				ImageDecoder/main.swift,
+				ListConverter/ListConverter.entitlements,
+				ListConverter/main.swift,
 				UnitermCLI/UnitermCLI.entitlements,
 			);
 			target = 7A0000000000000000000077 /* UnitermCLI */;
@@ -158,10 +175,27 @@
 				DocumentDecoder/main.swift,
 				ImageDecoder/ImageDecoder.entitlements,
 				ImageDecoder/main.swift,
+				ListConverter/ListConverter.entitlements,
+				ListConverter/main.swift,
 				UnitermCLI/UnitermCLI.entitlements,
 				UnitermCLI/main.swift,
 			);
 			target = 7A00000000000000000000A4 /* ChildGuard */;
+		};
+		7A00000000000000000000B4 /* Exceptions for "Helpers" folder in "ListConverter" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				ChildGuard/ChildGuard.entitlements,
+				ChildGuard/main.swift,
+				DocumentDecoder/DocumentDecoder.entitlements,
+				DocumentDecoder/main.swift,
+				ImageDecoder/ImageDecoder.entitlements,
+				ImageDecoder/main.swift,
+				ListConverter/ListConverter.entitlements,
+				UnitermCLI/UnitermCLI.entitlements,
+				UnitermCLI/main.swift,
+			);
+			target = 7A00000000000000000000B5 /* ListConverter */;
 		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
@@ -186,6 +220,7 @@
 				7A0000000000000000000067 /* Exceptions for "Helpers" folder in "DocumentDecoder" target */,
 				7A0000000000000000000075 /* Exceptions for "Helpers" folder in "UnitermCLI" target */,
 				7A00000000000000000000AC /* Exceptions for "Helpers" folder in "ChildGuard" target */,
+				7A00000000000000000000B4 /* Exceptions for "Helpers" folder in "ListConverter" target */,
 			);
 			path = Helpers;
 			sourceTree = "<group>";
@@ -245,6 +280,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		7A00000000000000000000BA /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				7A00000000000000000000B1 /* ListConverting in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		7A0000000000000000000076 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -281,6 +324,7 @@
 				7A0000000000000000000007 /* uniterm UITests.xctest */,
 				7A0000000000000000000050 /* ImageDecoder */,
 				7A0000000000000000000063 /* DocumentDecoder */,
+				7A00000000000000000000B2 /* ListConverter */,
 				7A0000000000000000000073 /* uniterm */,
 				7A00000000000000000000A0 /* ChildGuard */,
 			);
@@ -306,6 +350,7 @@
 			dependencies = (
 				7A000000000000000000005A /* PBXTargetDependency */,
 				7A000000000000000000006C /* PBXTargetDependency */,
+				7A00000000000000000000BB /* PBXTargetDependency */,
 				7A000000000000000000007C /* PBXTargetDependency */,
 				7A00000000000000000000AA /* PBXTargetDependency */,
 			);
@@ -408,6 +453,28 @@
 			productReference = 7A0000000000000000000063 /* DocumentDecoder */;
 			productType = "com.apple.product-type.tool";
 		};
+		7A00000000000000000000B5 /* ListConverter */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 7A00000000000000000000B6 /* Build configuration list for PBXNativeTarget "ListConverter" */;
+			buildPhases = (
+				7A00000000000000000000B9 /* Sources */,
+				7A00000000000000000000BA /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				7A0000000000000000000051 /* Helpers */,
+			);
+			name = ListConverter;
+			packageProductDependencies = (
+				7A00000000000000000000BC /* ListConverting */,
+			);
+			productName = ListConverter;
+			productReference = 7A00000000000000000000B2 /* ListConverter */;
+			productType = "com.apple.product-type.tool";
+		};
 		7A0000000000000000000077 /* UnitermCLI */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 7A0000000000000000000079 /* Build configuration list for PBXNativeTarget "UnitermCLI" */;
@@ -475,6 +542,9 @@
 					7A0000000000000000000069 = {
 						CreatedOnToolsVersion = 26.0;
 					};
+					7A00000000000000000000B5 = {
+						CreatedOnToolsVersion = 26.0;
+					};
 					7A0000000000000000000077 = {
 						CreatedOnToolsVersion = 26.0;
 					};
@@ -504,6 +574,7 @@
 				7A0000000000000000000009 /* uniterm UITests */,
 				7A0000000000000000000055 /* ImageDecoder */,
 				7A0000000000000000000069 /* DocumentDecoder */,
+				7A00000000000000000000B5 /* ListConverter */,
 				7A0000000000000000000077 /* UnitermCLI */,
 				7A00000000000000000000A4 /* ChildGuard */,
 			);
@@ -603,6 +674,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		7A00000000000000000000B9 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		7A0000000000000000000078 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -644,6 +722,11 @@
 			isa = PBXTargetDependency;
 			target = 7A00000000000000000000A4 /* ChildGuard */;
 			targetProxy = 7A00000000000000000000AB /* PBXContainerItemProxy */;
+		};
+		7A00000000000000000000BB /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 7A00000000000000000000B5 /* ListConverter */;
+			targetProxy = 7A00000000000000000000B3 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -906,6 +989,38 @@
 			};
 			name = Release;
 		};
+		7A00000000000000000000B7 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Helpers/ListConverter/ListConverter.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CREATE_INFOPLIST_SECTION_IN_BINARY = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.uniterm.app.ListConverter;
+				PRODUCT_NAME = ListConverter;
+				SKIP_INSTALL = YES;
+			};
+			name = Debug;
+		};
+		7A00000000000000000000B8 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Helpers/ListConverter/ListConverter.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CREATE_INFOPLIST_SECTION_IN_BINARY = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.uniterm.app.ListConverter;
+				PRODUCT_NAME = ListConverter;
+				SKIP_INSTALL = YES;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -968,6 +1083,15 @@
 			buildConfigurations = (
 				7A00000000000000000000A8 /* Debug */,
 				7A00000000000000000000A9 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		7A00000000000000000000B6 /* Build configuration list for PBXNativeTarget "ListConverter" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7A00000000000000000000B7 /* Debug */,
+				7A00000000000000000000B8 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
@@ -1053,6 +1177,10 @@
 		7A0000000000000000000061 /* DocumentDecoding */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = DocumentDecoding;
+		};
+		7A00000000000000000000BC /* ListConverting */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ListConverting;
 		};
 		7A0000000000000000000065 /* TextViewerApplet */ = {
 			isa = XCSwiftPackageProductDependency;

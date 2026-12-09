@@ -41,6 +41,8 @@ let package = Package(
     .library(name: "BrowserModel", targets: ["BrowserModel"]),
     .library(name: "BrowserInspector", targets: ["BrowserInspector"]),
     .library(name: "BrowserApplet", targets: ["BrowserApplet"]),
+    .library(name: "ListWire", targets: ["ListWire"]),
+    .library(name: "ListConverting", targets: ["ListConverting"]),
     .library(name: "DirectoryResolution", targets: ["DirectoryResolution"]),
     .library(name: "HelperWire", targets: ["HelperWire"]),
     .library(name: "HelperHost", targets: ["HelperHost"]),
@@ -192,11 +194,20 @@ let package = Package(
     // The browser's pure rules: which URL schemes load from which source, where a scheme-less
     // address goes, and the description payload. It has no AppKit and no WebKit, so the policy
     // tests without a web view.
-    .target(name: "BrowserModel"),
+    .target(name: "BrowserModel", dependencies: ["ListWire"]),
+    // The list converter's wire: the protocol version and bounds, the messages, and the report that
+    // says what a conversion left out. The app and the helper share it, and the app converts
+    // nothing, so it links this and never the converter. It has no AppKit and no WebKit.
+    .target(name: "ListWire", dependencies: ["HelperWire"]),
     // Converts EasyList-style filters to a WebKit content rule list. It reads text and writes
-    // bytes, and it has no dependencies, so a sandboxed helper can link it later. The starter list
-    // is generated with it offline, and the app does not link it.
-    .target(name: "EasyListConversion"),
+    // bytes. The sandboxed list converter links it, and so does the maintainer tool that makes the
+    // starter list. The app does not link it, since the text it reads is untrusted.
+    .target(name: "EasyListConversion", dependencies: ["ListWire"]),
+    // The helper side of EasyList conversion: it reads the filter text from the app's socket and
+    // runs the converter. The shipped helper is the Xcode target ListConverter, and
+    // ListConverterHelper is the unsandboxed build that the package's tests start.
+    .target(name: "ListConverting", dependencies: ["EasyListConversion", "ListWire"]),
+    .executableTarget(name: "ListConverterHelper", dependencies: ["ListConverting"]),
     // The maintainer tool that runs the converter and checks its output the way the browser
     // checks an imported list. It is not a product, and nothing the app links depends on it.
     .executableTarget(
@@ -217,7 +228,7 @@ let package = Package(
       name: "BrowserApplet",
       dependencies: [
         "AtomicFile", "DirectoryResolution", "AppletKit", "BrowserInspector", "BrowserModel",
-        "Preferences", "ProcessInspection",
+        "HelperHost", "ListWire", "Preferences", "ProcessInspection",
         "StatusKit", "Theme",
       ],
       // The starter list and the sidecar that names it. Both come from starter-list.pin, through
@@ -474,7 +485,12 @@ let package = Package(
       ]),
     .testTarget(name: "BrowserModelTests", dependencies: ["BrowserModel"]),
     .testTarget(
-      name: "EasyListConversionTests", dependencies: ["EasyListConversion", "BrowserModel"]),
+      name: "EasyListConversionTests",
+      dependencies: ["EasyListConversion", "BrowserModel", "ListWire"]),
+    .testTarget(name: "ListWireTests", dependencies: ["ListWire", "TableTestSupport"]),
+    .testTarget(
+      name: "ListConvertingTests",
+      dependencies: ["ListConverting", "ListWire", "EasyListConversion"]),
     // Generates image files in code for the image tests, and finds the unsandboxed helper that
     // SwiftPM builds beside the test bundle.
     .target(name: "ImageTestSupport", path: "Tests/ImageTestSupport"),
@@ -501,7 +517,7 @@ let package = Package(
       dependencies: [
         "BrowserApplet", "BrowserInspector", "BrowserModel", "AppletKit", "AppletFixtures",
         "DirectoryTestSupport", "Preferences", "ProcessInspection", "ProcessTestSupport",
-        "StatusKit", "Theme",
+        "StatusKit", "Theme", "HelperHost", "ListWire", "ListConverterHelper", "EasyListConversion",
         "BrowserTestSupport", "AppletTestSupport", "LogTestSupport",
       ]),
     .testTarget(

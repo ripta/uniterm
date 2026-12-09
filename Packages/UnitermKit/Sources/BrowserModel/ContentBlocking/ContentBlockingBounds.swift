@@ -71,6 +71,9 @@ public enum ContentBlockingError: Error, Equatable, LocalizedError, Sendable {
   case duplicateSubscription
   case subscriptionsUnavailable
   case fetchFailed(String)
+  case notAFilterList(String)
+  case conversionFailed(String)
+  case convertersUnavailable
 
   public var errorDescription: String? {
     switch self {
@@ -129,6 +132,15 @@ public enum ContentBlockingError: Error, Equatable, LocalizedError, Sendable {
 
     case .fetchFailed(let reason):
       return "The list could not be fetched: \(reason)"
+
+    case .notAFilterList(let reason):
+      return reason
+
+    case .conversionFailed(let reason):
+      return "The list could not be converted: \(reason)"
+
+    case .convertersUnavailable:
+      return "This browser has no way to convert a filter list."
     }
   }
 }

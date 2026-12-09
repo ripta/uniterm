@@ -71,8 +71,15 @@ do {
   fail("cannot write the report: \(error)")
 }
 
-guard result.report.unboundedExceptions == 0 else {
+switch result.verdict {
+case .accepted:
+  break
+
+case .rejectedUnbounded:
   fail("\(result.report.unboundedExceptions) exceptions cannot be bounded. See the report.")
+
+case .rejectedEmpty:
+  fail("no filter converts to a rule. See the report.")
 }
 
 let output = Data(result.output)

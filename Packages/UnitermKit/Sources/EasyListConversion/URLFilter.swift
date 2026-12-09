@@ -1,8 +1,21 @@
-/// Why a filter is left out.
-struct Skip: Error {
-  let reason: String
+import ListWire
 
-  init(_ reason: String) { self.reason = reason }
+/// Why a filter is left out, and what that does to the other rules.
+struct Skip: Error {
+  /// How far a skipped filter reaches. An inert one changes no other rule. An unbounded exception
+  /// leaves a block active that the filter meant to lift, and the effect cannot be bounded.
+  enum Effect {
+    case inert
+    case unbounded
+  }
+
+  let reason: SkipReason
+  let effect: Effect
+
+  init(_ reason: SkipReason, _ effect: Effect = .inert) {
+    self.reason = reason
+    self.effect = effect
+  }
 }
 
 /// Turns an Adblock-style address pattern into the regular expression subset WebKit compiles.
@@ -34,7 +47,7 @@ enum URLFilter {
 
   static func build(pattern: String, matchCase: Bool) throws(Skip) -> Built {
     for scalar in pattern.unicodeScalars where scalar.value <= 0x20 || scalar.value >= 0x7F {
-      throw Skip("pattern holds a blank, control, or non-ASCII character")
+      throw Skip(.patternCharacters)
     }
 
     var body = Substring(matchCase ? pattern : pattern.lowercased())

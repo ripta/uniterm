@@ -20,11 +20,15 @@
   of 2026-12-08 on ADR-07 states the work, why no helper is used, and the bounds. A subscription's HTTP exchange
   also runs in the app's process, through `URLSession`. The Decision Log entry of 2026-12-08 on the fetch states
   the bounds.
-- ADR-08, "the main thread never does work that can take more than 100 ms": a list that WebKit compiles on the
-  main thread can take more than 100 ms to start. The worst measured call is 210 ms for 150,000 rules, and no
-  check bounds it below 100 ms for every list shape. A subscription makes it reachable without a user at the
-  keyboard. The Decision Log entry of 2026-12-09 on the compile cost of a fetched list states who can trigger
-  it, when, and what bounds it.
+- ADR-08, "The main thread never waits on work whose duration uniterm does not bound": the compile call runs
+  on the main thread, and no check bounds it for every list shape. The worst measured call is 210 ms for
+  150,000 rules. The 100 ms figure is this proposal's own budget for that call, and ADR-08 sets no number.
+  A subscription makes the call reachable without a user at the keyboard, and so does the pass that converts
+  saved lists again after a converter bump. The Decision Log entry of 2026-12-09 on the compile cost of a
+  fetched list states who can trigger it, when, and what bounds it. The entry of 2026-12-09 on the starter
+  list's re-record gives the starter asset's samples and says no cold sample of it was taken.
+
+Amended 2026-12-09; see the Decision Log entry of 2026-12-09 on the compile cost of a fetched list.
 
 ## Summary
 
@@ -90,12 +94,13 @@ This supports useful cosmetic coverage while preserving the intended scope of bl
 
 ### Which starter list should ship?
 
-Amended 2026-12-08; see Decision Log.
+Amended 2026-12-09; see Decision Log.
 
 Generate an ad-only WebKit JSON starter list offline from a pinned EasyList snapshot. Pin the converter
 version and options. Ship the generated list as a separate resource with its source provenance, license,
 and attribution. Use an EasyList snapshot eligible for redistribution under CC BY-SA. Normal builds and
-M2 runtime use the checked-in JSON. The converter remains a maintainer tool until M4.
+M2 runtime use the checked-in JSON. The starter list is still converted offline by a maintainer tool. The app's own
+converter runs only for sources a user adds.
 
 Release a candidate only after the exact packaged asset passes the supported macOS compatibility checks.
 Keep related blocks and exceptions in one compiled list. If a later candidate fails, keep the previous
@@ -206,7 +211,8 @@ Amended 2026-12-08; see Decision Log. The proofs that need macOS 26.0 moved to M
 
 **Status:** DONE
 
-Amended 2026-12-08; see Decision Log.
+Amended 2026-12-09; see the Decision Log entries of 2026-12-08 on the exemption and of 2026-12-09 on the
+starter list's re-record.
 
 - A clean installation blocks a resource covered by the starter list without a manual import.
 - The starter list uses the same compilation and activation path as a custom list, and both sources can be active.
@@ -222,9 +228,9 @@ Amended 2026-12-08; see Decision Log.
   catalog file, cannot be removed, and counts toward the 16-source and 32 MiB bounds. It is prepared on every
   load path, including a catalog that could not be read and one from a newer build. A missing or damaged asset
   shows as a failed row and fails readiness.
-- The converter is `EasyListConversion`, run by `EasyListTool` through `make starter-list`. The asset is 62,574
-  rules in 7,909,067 bytes. The compile ran on macOS 26.7.3 only. The macOS 26.0 run is M5's. See the Decision
-  Log entry of 2026-12-08 on the fit.
+- The converter is `EasyListConversion`, run by `EasyListTool` through `make starter-list`. The asset is 62,573
+  rules in 8,048,017 bytes. The compile ran on macOS 26.7.3 only. The macOS 26.0 run is M5's. See the Decision
+  Log entry of 2026-12-09 on the starter list's re-record.
 - The packaged-asset test routes real hosts to the fixture server through a test proxy, because the asset's
   rules are host-anchored. It first evaluates the asset's rules against its URLs, so a pin bump that removes
   one fails with a message to pick another.
@@ -236,8 +242,9 @@ Amended 2026-12-08; see Decision Log.
   rule never stops a page from loading as the top document, on the first load or a later one. See the Decision
   Log entry of 2026-12-08 on the exemption.
 - UI tests launch with the starter list off by default, so no UI test waits for its compile.
-- Nothing is bounded-dropped yet. A converter run that meets an exception it cannot bound fails. M4 makes the
-  choice to drop the affected rules.
+- Nothing is bounded-dropped yet. A converter run that meets an exception it cannot bound fails. M4 made the
+  choice to drop the affected rules, and recorded the list again. See the Decision Log entry of 2026-12-09 on the
+  starter list's figures.
 - A sidecar file beside the asset carries its hash, bytes, rules, snapshot, and converter version, so a launch
   can show the row and find the compiled copy without reading 7.5 MiB.
 
@@ -288,19 +295,65 @@ Amended 2026-12-08; see Decision Log.
 
 ### M4: EasyList-style sources
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - A supported EasyList-style list converts to WebKit JSON and uses the same compilation and activation path.
 - Representative tests cover request exceptions, a cosmetic exception beside an unrelated selector, and an
   unsupported exception that would otherwise leave a broader block active. Tests also cover independent
   sources and a conversion failure retaining the last accepted version.
 
+**As built:**
+
+- Filter text converts in a sandboxed helper, `ListConverter`, which holds the App Sandbox and no file or network
+  entitlement. The app sends the text over a socket and takes back JSON, a report, or a failure. The wire is
+  `ListWire`, an internal wire with an exact-match version. The JSON takes the path an imported list takes: the
+  shallow check, then WebKit's compile, then the published set. No conversion runs on the readiness path.
+- The format comes from the first bytes, per source and per response. A web page, a binary file, and a plain-text
+  error body for a subscription are refused by name. A JSON list is never converted.
+- A catalog entry of kind `easylist` or `easylist-subscription` describes the converted JSON in `hash`, `bytes`, and
+  `rules`, so a launch runs no helper. A `conversion` record holds the hash and size of the kept text, the converter
+  version, the last reconversion attempt, and its problem. The catalog version stays 1. See the Decision Log entry
+  of 2026-12-09 on the files.
+- The converter classes each exception. An inert one is skipped and counted. A pattern whose narrowing the JSON
+  cannot state is emitted without it. A cosmetic exception that names no usable domain removes that selector's
+  hiding. A page exception cancels the rules on matching pages. An option the converter does not know, or a pattern
+  with nothing to bound it, rejects the list. See the Decision Log entry of 2026-12-09 on the bounds.
+- The converter's version is 3. The starter list was recorded again with it. The report reasons are a closed set,
+  and examples are bounded and escaped.
+- A reconversion pass runs once per converter version after the catalog settles. A failure keeps the rules and
+  shows "Ready, conversion failed".
+- The helper's limits are 60 seconds, 512 MiB, a 5 second answer grace, and a 0.25 second probe. See the Decision
+  Log entry of 2026-12-09 on the limits.
+- The user docs are in `docs/browser-content-blocking.md`. The tests that load pages are in
+  `BrowserListConversionTests`. The catalog tests are in `BrowserCatalogConversionTests`, the helper tests in
+  `ListConverterJobTests` and `ListHelperSandboxTests`, and two UI tests are in `BrowserBlockingUITests`.
+- Found and fixed along the way: the hiding grouping in the converter was quadratic in the number of selectors under
+  one key. It now groups in place, and a regression test pins linear time.
+- A page exception lifts only what its options lift. `$document` lifts every rule before it on its pages, and only
+  it lifts blocks. `$generichide` and `$elemhide` on one host turn the hiding off through the hiding rules' own domain
+  conditions. A hiding option on a pattern that names no one host is left out and counted, so the hiding stays. A
+  `$document` pattern that is not anchored to a scheme or a host is refused as unbounded, since it could match inside a
+  query. Hosts and `://` patterns are anchored at the scheme, keep `@` out of what precedes the host, and end the host
+  at an optional port and then `/`, `?`, or `#`, so a query, a userinfo, or a longer host never matches. A `$document`
+  pattern that stops inside a host is refused as unbounded. The starter tests use plain loopback pages.
+  `BrowserPageExceptionTests` loads real pages for each case, including a userinfo that names the host.
+- A removal cancels the whole check or conversion of the source, so the converter stops with it. A source holds one
+  operation at a time. A second check is refused, and a reconversion waits its turn, so no handle is overwritten. An
+  import or a subscription in progress has no id to remove, and its caller's own cancellation reaches the converter.
+- The manager's window is as wide as its columns, so the status column shows "Ready, update failed" whole. The detail
+  reads in the singular for a count of one.
+- A reconversion writes its attempt before the converter runs, and a failure to compile is recorded for an import as
+  for a subscription. A source made by a newer converter is kept as it is.
+- A source counts its report toward the 32 MiB total at the longest report the converter may write, 64 KiB, since the
+  record does not hold the length.
+
 ### M5: Proofs on macOS 26.0
 
 **Status:** NOT STARTED
 
 Amended 2026-12-08; see Decision Log. Split from M1 and M2, which ran on a machine newer than the supported
-baseline.
+baseline. Amended 2026-12-09; see the Decision Log entry of 2026-12-09 on the starter list's re-record, which
+notes the cold-start risk to the compile criterion.
 
 - The navigation boundary proof passes on macOS 26.0. `BrowserBlockingBoundaryTests` covers the two attach
   points, and `BrowserBlockingTests` covers history, redirects, downloads, failed loads, sub-frames, pop-ups, and
@@ -308,8 +361,10 @@ baseline.
   of 2026-12-08 on the attach point states, so the run expects no block of it on the first load or on any
   later load in the tab, and none of a pop-up's. The run also checks that a frame document at an address a
   rule covers is still blocked.
-- The compile call for the largest admitted input and for the starter list stays inside the ADR-08 budget on
-  macOS 26.0. `BrowserBlockingCostTests` prints the numbers, with `UNITERM_BROWSER_TAB_COST` set.
+- The compile call for the largest admitted input and for the starter list stays inside the 100 ms budget of
+  this proposal on macOS 26.0. This is at risk on a cold start. An earlier cold sample of the starter asset took
+  101.2 ms, and no cold sample has been taken of the current one. The run reads the first launch after a boot
+  apart from the warm ones. `BrowserBlockingCostTests` prints the numbers, with `UNITERM_BROWSER_TAB_COST` set.
 - The exact packaged starter asset compiles on macOS 26.0, blocks the fixture on the first eligible
   navigation, honors a matching exception, and leaves unrelated content loadable. The UI stays responsive
   while the list initializes.
@@ -601,6 +656,113 @@ history, redirects, pop-ups, and the outgoing page through a successful handoff.
   WebKit's store does not allow. The exposure is bounded by 150,000 rules and 8 MiB per list, one fetch at a
   time, and at most one compile per check. The worst stall is about 210 ms, once per check, for a list the
   user chose to subscribe to.
+- 2026-12-09: (run best guess) The decision on starter list shipping said the converter stays a maintainer tool
+  until M4. It said so before M4 chose where the converter runs. The text now says the starter list is still
+  converted offline, and the app's converter runs only for user sources, in a sandboxed helper.
+- 2026-12-09: (run best guess) Exceptions are bounded by class. The settled decision says to omit affected rules
+  when the effect can be bounded. Omitting whole block rules needs overlap analysis between patterns, and it
+  would lose generic blocks. So an exception whose pattern converts but whose narrowing condition cannot be stated
+  is emitted without the condition. It lifts the block on its own address pattern in that source only. A cosmetic
+  exception with no usable domain removes that selector's hiding. A page exception cancels rules on matching pages.
+  The list is rejected only when nothing bounds the effect, as for an unknown option or an unconvertible pattern with
+  no included domain. The pinned starter inputs convert with no rejection. If this reading is wrong, the exception
+  emitters change and the starter list is recorded again.
+- 2026-12-09: (run best guess) Page exceptions. Probes in real WebKit showed that `ignore-previous-rules` with
+  `if-top-url` lifts every earlier rule on the pages whose top address matches, hiding and blocks alike. A lift
+  that names `document`, `popup`, or any other resource type no longer reaches hiding, so a hiding lift cannot be
+  told apart from a block lift by type. The exemption rule is such a rule, so hiding stays after it. Only order is
+  left, and a lift of hiding that follows the blocks also lifts them. So a page exception that names no one host
+  lifts blocks only when it is `$document`. A `$generichide` or `$elemhide` filter on a pattern that names no one
+  host is left out and counted, and the hiding stays. This was chosen over repeating the page address on every generic
+  hiding rule. That repeats about 180 domains in each of 329 rules, and the asset grew past the 8 MiB bound. If this
+  is wrong, a loopback or private address page keeps its generic hiding, and no block is lifted. The page address of
+  a host or a `://` pattern is anchored at the scheme, and a `$document` pattern that is not anchored is refused as
+  unbounded. A first form that left the pattern open lifted every block on a page whose query held the pattern, and
+  `BrowserPageExceptionTests` failed on it first. An address keeps `@` out of what precedes the host, so a userinfo cannot stand for it, and ends the host at an
+  optional numeric port and then `/`, `?`, or `#`. WebKit takes no alternation and writes the `/` after a bare host,
+  which a real WebKit test reads back. A `$document` pattern that stops inside a host, such as `|http://10.0.0.`,
+  also names a longer host, so it is refused as unbounded. A pattern with a port ends at the port.
+- 2026-12-09: (run best guess) One converter and one version. The version is 3, the starter list was recorded
+  again with it, and `StarterListPinTests` and a `ListWire` agreement test pin the version. The record grew the
+  asset from 62,574 rules in 7,909,067 bytes to 62,586 rules in 8,049,653 bytes, because exceptions that M2 skipped
+  or dropped are now emitted. The size pin's ceiling was raised from 8,000,000 to 8,100,000 bytes. The compile cost
+  of the asset, debug build, six samples: 86.4 to 94.4 ms with a median near 89 ms. A first cold sample took 101.2 ms,
+  over the 100 ms point. The margin against ADR-08 stays thin, and
+  M5 measures it on macOS 26.0. The entry of 2026-12-09 on the re-record supersedes these figures.
+- 2026-12-09: (run best guess) The catalog keeps both the filter text and the converted JSON, and counts both against
+  the 32 MiB total. This keeps the helper off the launch path, and a lost compiled copy rebuilds from the JSON with
+  no helper. The cost is that one large subscription and its staged replacement take most of the room beside the
+  starter list. The files in `Sources/` are `<id>-<hash16>.json` for the JSON, `<id>-<texthash16>.txt` for the text,
+  and `<id>-<texthash16>-c<converter>.report` for the display-only report. All are written before the catalog names
+  them. A compare-and-swap names both hashes, since new text can convert to the same JSON. A missing report shows as
+  unavailable, and a failed attempt never replaces it. The plan said `.report.json`. The report is a display-only
+  summary the strict decoder reads, so the shorter name stands.
+- 2026-12-09: (run best guess) Format detection and the subscription guard. The format comes from a bounded prefix:
+  a byte order mark is ignored, `[` followed by a letter is text, any other `[` and a leading `{` are JSON, `<` is
+  a web page, and a NUL in the first 4 KiB is binary. Empty and oversized input keep their old errors. A
+  subscription's text must also show `[Adblock` or a `!` line in its first 64 lines, so a short error body never
+  converts into a tiny list that replaces the accepted one. The kind follows each accepted response, and a response
+  of another kind than the subscription's is refused. The plan read `[` followed by `{` or `]` as JSON. It was
+  changed so a malformed JSON list gets the JSON check's own message, and a test pins it.
+- 2026-12-09: (run best guess) The helper's limits come from measurement in a debug helper through a gated test, with
+  the sandbox off. The starter list's inputs, 2.1 MiB of text, took 4.3 to 5.5 seconds at a peak footprint of 61 to
+  66 MiB. 7 MiB of hiding filters took 3.3 seconds at 142 MiB. The slowest text the 8 MiB bound admits, dense network
+  filters, takes about 20 seconds in proportion. So the bounds are 60 seconds of work, 512 MiB of footprint, a 5
+  second grace for answering a ping, and a probe every 0.25 seconds. The footprint figure is read from the helper's
+  process. A release helper in the sandbox converted a 2 MiB mixed text in 0.97 seconds at 58 MiB. The plan's
+  provisional figures were 30 seconds and a 3 second grace. They were raised for the margin over the slowest
+  admitted text. A conversion is one process, one at a time, and a removal cancels it. No fallback on size exists. A
+  list over 8 MiB is refused by name.
+- 2026-12-09: (run best guess) ADR-07 and ADR-10 are met by a helper under the App Sandbox with no file or network
+  entitlement, a socket the app hands it, and exact-match internal wire version. The output stays untrusted and takes
+  the same shallow check and compile as an import. ADR-18 is met by two new entry kinds at version 1, and an older
+  build keeps them as bytes. No new deviation. A decision that may need an ADR is a shared helper supervisor for
+  the three helpers, since this is the third copy of the probe, the fault marker, and the liveness code.
+- 2026-12-09: (run best guess) Reconversion. A catalog whose `converter` is below the build's version converts the
+  kept text again after it settles. A serial pass writes `attempted` first, so one attempt runs per source per
+  version. Same JSON writes the record only. Different JSON validates, compiles, and publishes through the
+  replacement path. A failure writes `problem` and keeps the rules, and an attempt more than a day old that failed
+  tries again. A converter version above the build's is used as is.
+- 2026-12-09: (run best guess) A measurement the run could not take: no driver script ran outside the gated test,
+  so the helper's time and footprint come only from the gated `ListConverterJobTests` measurement. The limits above
+  stay provisional for text shapes that the test did not generate.
+- 2026-12-09: (run best guess) The converter's hiding grouping took quadratic time in the number of selectors under
+  one key, found when the starter inputs converted slowly. It groups in place now. A regression test failed before
+  the change.
+- 2026-12-09: (run best guess) The starter list was recorded again after the page exceptions changed. It supersedes the
+  figures of the 2026-12-08 entry on the fit and of the entry that moved the size pin to 8,100,000. The asset is
+  62,573 rules in 8,048,017 bytes. The 2026-12-08 entry said no bound was raised and the margin was about 7 ms, and
+  that stays true of its own asset. Six runs of the gated starter test in separate processes gave a compile call of
+  84.230, 84.385, 84.604, 85.113, 85.209, and 85.847 ms. That is a count of 6, a minimum of 84.2 ms, a median of
+  84.9 ms, and a maximum of 85.8 ms. None was taken on a cold start, and the run cannot tell which one came first
+  after a boot. The earlier asset's cold sample of 101.2 ms is the only cold measurement, so the starter list is not
+  shown inside the 100 ms budget on a cold start. M5 measures that on macOS 26.0. The wall time was 1.71 to 1.74 s,
+  and the compiled store is 27,720,876 bytes. `StarterListPinTests` now holds 8,050,000 bytes and 62,600 rules, just
+  over this asset, and its failure message says the six samples. The ceiling is not an acceptance of the cold
+  sample, and a larger asset needs the gated test run again before it moves.
+- 2026-12-09: (run best guess) A removal cancels every operation of the source. `remove` cancelled only the fetch,
+  which the fetch cleared when it returned, so a converter that was running for an update or a reconversion went on
+  with the text of a source nobody keeps. Each check and each reconversion now runs as one tracked task per id, and
+  a removal cancels it. A source holds one tracked operation at a time. A second check is refused before it touches
+  the handle, and a reconversion waits for the one running, since a check and a reconversion can overlap. A test holds the converter in each case and checks it was cancelled. An import and a first
+  subscription have no id until they are saved, so a removal cannot name them. Their caller's cancellation reaches
+  the converter through their own task.
+- 2026-12-09: (run best guess) A converter version above the build's is used as is, in the reconversion pass and in an
+  update that sees the same text. A failure of any step of a reconversion, including a compile that WebKit refuses, is
+  recorded as the source's problem for an import as for a subscription, since `fail` returned early for a source with
+  no subscription. A reconversion writes `attempted` and a placeholder problem before the converter runs, so a helper
+  that ends the app leaves the mark, and the next launch waits the day. A test reads the file while the converter is
+  held.
+- 2026-12-09: (run best guess) A source counts its report toward the 32 MiB total at 64 KiB, the longest report the wire
+  allows. The record does not hold the length, and the orphan count already counted report files that no entry names. A
+  test checks the entry's count covers the files it names.
+- 2026-12-09: (run best guess) Compile cost of a fetched list, amended. The entry above said ADR-08 is a recorded
+  deviation, and that the exposure is the daily timer, launch, and a wake. Two parts changed. ADR-08's text is "the
+  main thread never waits on work whose duration uniterm does not bound", and it sets no number, so 100 ms is this
+  proposal's own budget for the compile call, and the deviation is that the compile call is not bounded for every
+  list shape. The pass that converts saved lists again after a converter bump also reaches the compile call with no
+  one waiting, so it joins the triggers. The entry of 2026-12-09 on the starter list's re-record gives the current
+  asset's samples. The figures of the entry above stand for the asset they measured.
 
 ## References
 

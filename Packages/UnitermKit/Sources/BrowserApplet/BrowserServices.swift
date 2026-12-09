@@ -157,6 +157,7 @@ extension BrowserServices {
     let subscriptionURLs: SubscriptionURLPolicy =
       loopbackSubscriptions ? .httpsOrLoopbackHTTP : .httpsOnly
     let fetcher = URLSessionContentFetcher(policy: subscriptionURLs)
+    let converter = LiveListConverter()
 
     let wakeSubscriber: ContentBlockingCatalog.WakeSubscriber = { handler in
       let center = NSWorkspace.shared.notificationCenter
@@ -175,7 +176,8 @@ extension BrowserServices {
       catalog = ContentBlockingCatalog(
         directory: file.deletingLastPathComponent()
           .appending(path: "ContentBlocking", directoryHint: .isDirectory),
-        builtIn: builtIn, now: now, fetcher: fetcher, urlPolicy: subscriptionURLs,
+        builtIn: builtIn, now: now, fetcher: fetcher, converter: converter,
+        urlPolicy: subscriptionURLs,
         subscribeToWake: wakeSubscriber)
     } catch {
       Logger(subsystem: "dev.uniterm.app", category: "browser")
@@ -183,7 +185,8 @@ extension BrowserServices {
 
       store = HSTSStore()
       catalog = ContentBlockingCatalog(
-        builtIn: builtIn, now: now, fetcher: fetcher, urlPolicy: subscriptionURLs,
+        builtIn: builtIn, now: now, fetcher: fetcher, converter: converter,
+        urlPolicy: subscriptionURLs,
         subscribeToWake: wakeSubscriber)
     }
 

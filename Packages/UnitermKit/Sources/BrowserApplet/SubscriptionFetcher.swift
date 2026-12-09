@@ -88,7 +88,8 @@ private final class FetchJob: NSObject, URLSessionDataDelegate, @unchecked Senda
         timeoutInterval: ContentBlockingBounds.fetchIdleSeconds)
 
       urlRequest.httpShouldHandleCookies = false
-      urlRequest.setValue("application/json", forHTTPHeaderField: "Accept")
+      urlRequest.setValue(
+        "application/json, text/plain;q=0.9, */*;q=0.1", forHTTPHeaderField: "Accept")
 
       if let etag = request.etag { urlRequest.setValue(etag, forHTTPHeaderField: "If-None-Match") }
 

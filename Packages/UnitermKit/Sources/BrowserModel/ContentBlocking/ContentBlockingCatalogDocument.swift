@@ -112,7 +112,7 @@ public struct ContentBlockingCatalogDocument: Equatable, Sendable {
 
     let held = items.reduce(reserve.bytes) { total, item in
       switch item {
-      case .source(let source): return total + source.byteCount
+      case .source(let source): return total + source.storedBytes
       case .unreadable(let raw): return total + raw.count
       }
     }
@@ -134,7 +134,9 @@ public struct ContentBlockingCatalogDocument: Equatable, Sendable {
     let all = Set(sources.map { $0.id.uuidString.lowercased() })
 
     let subscribed = Set(
-      sources.filter { $0.subscription != nil }.map { $0.id.uuidString.lowercased() })
+      sources.filter { $0.subscription != nil || $0.conversion != nil }.map {
+        $0.id.uuidString.lowercased()
+      })
 
     let skip = builtIn?.uuidString.lowercased()
 

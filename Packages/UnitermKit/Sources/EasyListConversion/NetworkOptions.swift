@@ -1,3 +1,5 @@
+import ListWire
+
 /// The options after `$` on a network filter, read into what the rule needs.
 struct NetworkOptions {
   var types: [String] = []
@@ -7,6 +9,10 @@ struct NetworkOptions {
   var ifDomains: [String] = []
   var unlessDomains: [String] = []
   var matchCase = false
+
+  /// Set on an exception whose domain condition WebKit cannot express. The condition is dropped, so
+  /// the exception covers its whole address pattern. The report counts it as bounded.
+  var widened: SkipReason?
 
   /// Page-level exceptions that the rule form cannot express as a request rule.
   var genericHide = false
@@ -78,9 +84,19 @@ struct NetworkOptions {
         }
 
       case "domain":
-        guard let value, !negated else { throw Skip("unsupported option: domain") }
+        guard let value, !negated else {
+          throw isException ? Skip(.unknownExceptionOption, .unbounded) : Skip(.unsupportedOption)
+        }
 
-        try options.readDomains(value)
+        do throws(Skip) {
+          try options.readDomains(value)
+        } catch {
+          guard isException else { throw error }
+
+          options.widened = error.reason
+          options.ifDomains = []
+          options.unlessDomains = []
+        }
 
       case "generichide" where isException && !negated:
         options.genericHide = true
@@ -92,7 +108,7 @@ struct NetworkOptions {
         options.document = true
 
       case _ where typesWebKitNeverLoads.contains(name):
-        if !negated { throw Skip("option for a type WebKit does not load: \(name)") }
+        if !negated { throw Skip(.typeWebKitNeverLoads) }
 
       default:
         if let mapped = typeNames[name] {
@@ -102,19 +118,17 @@ struct NetworkOptions {
             options.types.append(contentsOf: mapped)
           }
         } else if isException, inertOnExceptions.contains(name) {
-          throw Skip("exception for a feature that stops no request: \(name)")
+          throw Skip(.featureStopsNoRequest)
         } else if isException {
-          throw Skip(unboundedReason)
+          throw Skip(.unknownExceptionOption, .unbounded)
         } else {
-          throw Skip("unsupported option: \(name)")
+          throw Skip(.unsupportedOption)
         }
       }
     }
 
     return options
   }
-
-  static let unboundedReason = "exception that cannot be bounded"
 
   private mutating func readDomains(_ value: String) throws(Skip) {
     var included: [String] = []
@@ -127,7 +141,7 @@ struct NetworkOptions {
       if negated { name.removeFirst() }
 
       guard let domain = Domain.normalized(name) else {
-        throw Skip("domain outside WebKit's matching")
+        throw Skip(.domainOutsideMatching)
       }
 
       if negated {
@@ -138,7 +152,7 @@ struct NetworkOptions {
     }
 
     guard included.isEmpty || excluded.isEmpty else {
-      throw Skip("domain option mixes included and excluded domains")
+      throw Skip(.domainOptionMixesDomains)
     }
 
     ifDomains = included

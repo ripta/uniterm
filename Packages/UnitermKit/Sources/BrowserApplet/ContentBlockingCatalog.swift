@@ -1,5 +1,6 @@
 import BrowserModel
 import Foundation
+import ListWire
 import OSLog
 import WebKit
 
@@ -33,6 +34,10 @@ public final class ContentBlockingCatalog {
     public let isChecking: Bool
 
     public var id: UUID { source.id }
+
+    /// Why the last text for a source made from filter text did not take, when it did not. The
+    /// rules it had before stay in force.
+    public var conversionProblem: String? { source.conversion?.problem }
   }
 
   /// A list that ships in the app. The catalog treats it like any other source, except that its
@@ -114,6 +119,15 @@ public final class ContentBlockingCatalog {
   private let ownedFolder: URL?
   let now: @Sendable () -> Date
 
+  /// How filter text becomes rules. Nil in a catalog that cannot take filter text.
+  let converter: (any ContentBlockingConverting)?
+
+  /// What each conversion left out, by the name of its report file.
+  var reports: [String: ConversionSummary] = [:]
+
+  /// The pass that converts saved lists again after a converter revision.
+  var reconversion: Task<Void, Never>?
+
   /// How a subscription is fetched. Nil in a catalog that cannot subscribe.
   let fetcher: (any ContentBlockingFetching)?
   let urlPolicy: SubscriptionURLPolicy
@@ -121,9 +135,12 @@ public final class ContentBlockingCatalog {
   let subscribeToWake: WakeSubscriber?
   let fetchDeadline: Double
 
-  /// The subscriptions whose check runs now, and the fetch of each, which a removal cancels.
+  /// The subscriptions whose check runs now.
   var checking: Set<UUID> = []
-  var fetchTasks: [UUID: Task<Result<SubscriptionResponse, SubscriptionFetchError>, Never>] = [:]
+
+  /// The check or conversion that runs for each source, from its fetch to its publication. A
+  /// removal cancels it, so the converter and the fetch stop with it.
+  var operations: [UUID: Task<Void, Never>] = [:]
 
   /// The one armed timer, and whether the loop that runs due checks is going.
   var cancelTimer: (@MainActor () -> Void)?
@@ -148,6 +165,7 @@ public final class ContentBlockingCatalog {
   public init(
     builtIn: BuiltIn? = nil, now: @escaping @Sendable () -> Date = { Date() },
     fetcher: (any ContentBlockingFetching)? = nil,
+    converter: (any ContentBlockingConverting)? = nil,
     urlPolicy: SubscriptionURLPolicy = .httpsOnly,
     scheduler: @escaping BrowserWaitScheduler = BrowserServices.realWaitScheduler,
     subscribeToWake: WakeSubscriber? = nil,
@@ -163,6 +181,7 @@ public final class ContentBlockingCatalog {
     self.settled = builtIn == nil
     self.now = now
     self.fetcher = fetcher
+    self.converter = converter
     self.urlPolicy = urlPolicy
     self.scheduler = scheduler
     self.subscribeToWake = subscribeToWake
@@ -176,6 +195,7 @@ public final class ContentBlockingCatalog {
   public init(
     directory: URL, builtIn: BuiltIn? = nil, now: @escaping @Sendable () -> Date = { Date() },
     fetcher: (any ContentBlockingFetching)? = nil,
+    converter: (any ContentBlockingConverting)? = nil,
     urlPolicy: SubscriptionURLPolicy = .httpsOnly,
     scheduler: @escaping BrowserWaitScheduler = BrowserServices.realWaitScheduler,
     subscribeToWake: WakeSubscriber? = nil,
@@ -190,6 +210,7 @@ public final class ContentBlockingCatalog {
     self.settled = false
     self.now = now
     self.fetcher = fetcher
+    self.converter = converter
     self.urlPolicy = urlPolicy
     self.scheduler = scheduler
     self.subscribeToWake = subscribeToWake
@@ -363,6 +384,7 @@ public final class ContentBlockingCatalog {
     rebuildRows()
     resolveWaiters()
     scheduleChecks()
+    startReconversion()
   }
 
   // MARK: Readiness
@@ -476,9 +498,9 @@ public final class ContentBlockingCatalog {
 
   // MARK: Changing
 
-  /// Admits a list the user chose. It validates the bytes off the main thread, compiles the list,
-  /// and only then saves it and publishes the new set. A list that fails at any step changes
-  /// nothing.
+  /// Admits a list the user chose, in WebKit's JSON or as filter text. It validates the bytes off
+  /// the main thread, converts filter text in the list converter, compiles the list, and only then
+  /// saves it and publishes the new set. A list that fails at any step changes nothing.
   @discardableResult
   public func importList(
     _ data: Data, name: String
@@ -489,19 +511,24 @@ public final class ContentBlockingCatalog {
 
     try document.checkRoom(adding: data.count, reserve: reserve)
 
-    let validated = try await Self.validated(data)
+    let seconds = Int(now().timeIntervalSince1970)
+    let admitted = try await admit(data, forSubscription: false, attempt: seconds)
+    let validated = admitted.validated
 
     let source = ContentBlockingSource(
       id: UUID(), name: name, hash: validated.hash, byteCount: validated.byteCount,
-      ruleCount: validated.ruleCount, added: Int(now().timeIntervalSince1970))
+      ruleCount: validated.ruleCount, added: seconds, conversion: admitted.conversion)
 
     let list = try await compile(validated, as: source.compiledIdentifier)
 
     do {
       if let storage {
-        try await storage.apply(.add(source, data: data, reserve: reserve))
+        try await storage.apply(
+          .add(
+            source, data: admitted.json, companions: admitted.companions(for: source),
+            reserve: reserve))
       } else {
-        try document.checkRoom(adding: data.count, reserve: reserve)
+        try document.checkRoom(adding: admitted.totalBytes, reserve: reserve)
       }
     } catch {
       await discardCompiled(source)
@@ -511,6 +538,7 @@ public final class ContentBlockingCatalog {
     document.items.append(.source(source))
     lists[source.id] = list
     statuses[source.id] = .ready
+    remember(admitted, for: source)
 
     publish()
 
@@ -528,7 +556,7 @@ public final class ContentBlockingCatalog {
 
     guard let source = document.sources.first(where: { $0.id == id }) else { return }
 
-    fetchTasks[id]?.cancel()
+    operations[id]?.cancel()
 
     try await storage?.apply(.remove(id))
 
@@ -544,7 +572,7 @@ public final class ContentBlockingCatalog {
     publish()
     scheduleChecks()
 
-    await storage?.removeSource(named: source.sourceFileName)
+    await storage?.removeFiles(of: source)
     await discardCompiled(source)
     await cleanUp()
   }

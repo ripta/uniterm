@@ -562,6 +562,19 @@ final class BrowserStarterListTests: XCTestCase {
 
       if trigger["load-context"] != nil { return false }
 
+      if let tops = trigger["if-top-url"] as? [String] {
+        let top = "http://\(page)/"
+
+        let hit = tops.contains {
+          guard let expression = try? NSRegularExpression(pattern: $0, options: [.caseInsensitive])
+          else { return false }
+
+          return expression.firstMatch(in: top, range: NSRange(top.startIndex..., in: top)) != nil
+        }
+
+        if !hit { return false }
+      }
+
       let thirdParty = Self.site(host) != Self.site(page)
 
       if let load = (trigger["load-type"] as? [String])?.first {

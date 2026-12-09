@@ -2,6 +2,7 @@ import AtomicFile
 import BrowserModel
 import Darwin
 import Foundation
+import ListWire
 
 /// The catalog's files, and the only code that touches them. Every call is a file operation, so
 /// each runs on this actor and never on the main thread.
@@ -49,23 +50,31 @@ actor ContentBlockingStorage {
   /// another instance's entries survive it.
   enum Change: Sendable {
     case add(
-      ContentBlockingSource, data: Data,
+      ContentBlockingSource, data: Data, companions: [Companion] = [],
       reserve: ContentBlockingCatalogDocument.Reserve = .none)
     case remove(UUID)
 
     /// A new subscription. A second one for the same address is refused.
     case subscribe(
-      ContentBlockingSource, data: Data,
+      ContentBlockingSource, data: Data, companions: [Companion] = [],
       reserve: ContentBlockingCatalogDocument.Reserve = .none)
 
     /// A replacement for the accepted version `expecting` names. It never adds a removed
-    /// subscription back, and it never replaces a version it did not expect.
+    /// subscription back, and it never replaces a version it did not expect. For a source made
+    /// from filter text, `expectingText` names the accepted text too, so a replacement made from
+    /// a text that another change has since replaced is refused.
     case replace(
-      ContentBlockingSource, data: Data, expecting: String,
-      reserve: ContentBlockingCatalogDocument.Reserve = .none)
+      ContentBlockingSource, data: Data, companions: [Companion] = [], expecting: String,
+      expectingText: String? = nil, reserve: ContentBlockingCatalogDocument.Reserve = .none)
 
     /// The fields of one attempt. The validators apply only to the version `expecting` names.
     case note(UUID, expecting: String, Note)
+  }
+
+  /// A file written beside the source's rules: the filter text and the report of its conversion.
+  struct Companion: Equatable, Sendable {
+    let name: String
+    let data: Data
   }
 
   /// What a change did. `gone` and `superseded` wrote nothing.
@@ -85,12 +94,25 @@ actor ContentBlockingStorage {
       case clear
     }
 
+    enum ConversionChange: Equatable, Sendable {
+      case keep
+
+      /// A text was refused or failed to convert. The accepted text stays.
+      case problem(String, attempted: Int)
+
+      /// The accepted text was confirmed or replaced, so no problem stays.
+      case clear(attempted: Int)
+    }
+
     var checked: Int?
     var failures: Int
     var retry: Int?
     var error: ErrorChange = .keep
     var updated: Int?
     var validators: SubscriptionValidators?
+
+    /// How the attempt changes the conversion record of a source made from filter text.
+    var conversion: ConversionChange = .keep
 
     func applied(to subscription: ContentBlockingSubscription, matches: Bool)
       -> ContentBlockingSubscription
@@ -112,6 +134,27 @@ actor ContentBlockingStorage {
       if matches, let validators {
         result.etag = validators.etag
         result.modified = validators.modified
+      }
+
+      return result
+    }
+
+    func applied(to conversion: ContentBlockingConversion?, matches: Bool)
+      -> ContentBlockingConversion?
+    {
+      guard var result = conversion, matches else { return conversion }
+
+      switch self.conversion {
+      case .keep:
+        break
+
+      case .problem(let message, let attempted):
+        result.problem = message
+        result.attempted = attempted
+
+      case .clear(let attempted):
+        result.problem = nil
+        result.attempted = attempted
       }
 
       return result
@@ -232,19 +275,20 @@ actor ContentBlockingStorage {
 
     do {
       switch change {
-      case .add(let source, let data, let reserve):
+      case .add(let source, let data, let companions, let reserve):
         guard !document.sources.contains(where: { $0.id == source.id }) else { return .applied }
 
-        let named = Set(document.sources.map(\.sourceFileName))
+        let named = Set(document.sources.flatMap(\.fileNames))
 
         try document.checkRoom(
-          adding: data.count, reserve: reserve, orphanBytes: orphanBytes(excluding: named))
+          adding: data.count + companions.reduce(0) { $0 + $1.data.count }, reserve: reserve,
+          orphanBytes: orphanBytes(excluding: named))
 
-        try AtomicFile.write(data, to: sourceFolder.appending(path: source.sourceFileName))
+        try write(data, companions, for: source)
 
         document.items.append(.source(source))
 
-      case .subscribe(let source, let data, let reserve):
+      case .subscribe(let source, let data, let companions, let reserve):
         guard !document.sources.contains(where: { $0.id == source.id }) else { return .applied }
 
         guard
@@ -253,39 +297,46 @@ actor ContentBlockingStorage {
           })
         else { return .duplicate }
 
-        let named = Set(document.sources.map(\.sourceFileName))
+        let named = Set(document.sources.flatMap(\.fileNames))
 
         try document.checkRoom(
-          adding: data.count, reserve: reserve,
-          orphanBytes: orphanBytes(excluding: named.union([source.sourceFileName])))
+          adding: data.count + companions.reduce(0) { $0 + $1.data.count }, reserve: reserve,
+          orphanBytes: orphanBytes(excluding: named.union(source.fileNames)))
 
-        try AtomicFile.write(data, to: sourceFolder.appending(path: source.sourceFileName))
+        try write(data, companions, for: source)
 
         document.items.append(.source(source))
 
-      case .replace(let source, let data, let expecting, let reserve):
+      case .replace(
+        let source, let data, let companions, let expecting, let expectingText, let reserve):
         guard let at = index(of: source.id), let current = held(at: at) else { return .gone }
 
-        guard current.hash == expecting, current.subscription != nil else { return .superseded }
+        guard current.hash == expecting, current.subscription != nil || current.conversion != nil,
+          current.conversion?.textHash == expectingText
+        else { return .superseded }
 
-        let named = Set(document.sources.map(\.sourceFileName))
+        let named = Set(document.sources.flatMap(\.fileNames))
 
         try document.checkRoom(
-          adding: data.count, reserve: reserve,
-          orphanBytes: orphanBytes(excluding: named.union([source.sourceFileName])),
-          replacing: true)
+          adding: data.count + companions.reduce(0) { $0 + $1.data.count }, reserve: reserve,
+          orphanBytes: orphanBytes(excluding: named.union(source.fileNames)), replacing: true)
 
-        try AtomicFile.write(data, to: sourceFolder.appending(path: source.sourceFileName))
+        try write(data, companions, for: source)
 
         document.items[at] = .source(source)
 
       case .note(let id, let expecting, let note):
         guard let at = index(of: id), var source = held(at: at),
-          let subscription = source.subscription
+          source.subscription != nil || source.conversion != nil
         else { return .gone }
 
-        source.subscription = note.applied(
-          to: subscription, matches: source.hash == expecting)
+        if let subscription = source.subscription {
+          source.subscription = note.applied(
+            to: subscription, matches: source.hash == expecting)
+        }
+
+        source.conversion = note.applied(
+          to: source.conversion, matches: source.hash == expecting)
 
         document.items[at] = .source(source)
 
@@ -305,12 +356,24 @@ actor ContentBlockingStorage {
     }
   }
 
+  private func write(
+    _ data: Data, _ companions: [Companion], for source: ContentBlockingSource
+  ) throws {
+    try AtomicFile.write(data, to: sourceFolder.appending(path: source.sourceFileName))
+
+    for companion in companions {
+      try AtomicFile.write(companion.data, to: sourceFolder.appending(path: companion.name))
+    }
+  }
+
   private func sweepLocked(keeping extra: Set<String>) throws(ContentBlockingError) -> [String] {
     let document = try currentDocument()
-    let named = Set(document.sources.map(\.sourceFileName)).union(extra)
+    let named = Set(document.sources.flatMap(\.fileNames)).union(extra)
 
     let known = Set(
-      document.sources.filter { $0.subscription != nil }.map { $0.id.uuidString.lowercased() })
+      document.sources.filter { $0.subscription != nil || $0.conversion != nil }.map {
+        $0.id.uuidString.lowercased()
+      })
 
     let urls =
       (try? FileManager.default.contentsOfDirectory(
@@ -321,7 +384,9 @@ actor ContentBlockingStorage {
     for url in urls {
       let name = url.lastPathComponent
 
-      guard name.hasSuffix(".json") || name.contains(AtomicFile.tempMarker), !named.contains(name),
+      let owned = [".json", ".txt", ".report"].contains { name.hasSuffix($0) }
+
+      guard owned || name.contains(AtomicFile.tempMarker), !named.contains(name),
         (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true
       else { continue }
 
@@ -335,6 +400,29 @@ actor ContentBlockingStorage {
 
   func removeSource(named name: String) {
     try? FileManager.default.removeItem(at: sourceFolder.appending(path: name))
+  }
+
+  func removeFiles(of source: ContentBlockingSource) {
+    for name in source.fileNames { removeSource(named: name) }
+  }
+
+  /// The filter text kept for a source made from filter text.
+  func readText(_ source: ContentBlockingSource) throws(ContentBlockingError) -> Data {
+    guard let name = source.textFileName,
+      let data = try Self.readBounded(
+        sourceFolder.appending(path: name), maxBytes: ContentBlockingBounds.maxListBytes)
+    else { throw .unreadable("the saved text of \(source.name) is missing") }
+
+    return data
+  }
+
+  /// The report of a source's conversion. A missing or unreadable report is nil, since the manager
+  /// can show the source with no report.
+  func readReport(_ source: ContentBlockingSource) -> Data? {
+    guard let name = source.reportFileName else { return nil }
+
+    return try? Self.readBounded(
+      sourceFolder.appending(path: name), maxBytes: ListProtocol.maxReportBytes)
   }
 
   /// Moves a catalog file this build cannot read out of the way, so the next write does not

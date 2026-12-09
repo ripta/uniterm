@@ -1,5 +1,6 @@
 import BrowserModel
 import Foundation
+import ListWire
 import WebKit
 
 /// Subscriptions: lists the catalog fetches from a web address and refreshes on a schedule.
@@ -41,7 +42,7 @@ extension ContentBlockingCatalog {
 
     let response: SubscriptionResponse
 
-    switch await fetch(request, with: fetcher, tracking: nil) {
+    switch await fetch(request, with: fetcher) {
     case .success(let found): response = found
     case .failure(let failure): throw .fetchFailed(failure.message)
     }
@@ -63,9 +64,10 @@ extension ContentBlockingCatalog {
 
     try document.checkRoom(adding: data.count, reserve: reserve)
 
-    let validated = try await Self.validated(data)
     let moment = now()
     let seconds = Int(moment.timeIntervalSince1970)
+    let admitted = try await admit(data, forSubscription: true, attempt: seconds)
+    let validated = admitted.validated
 
     let source = ContentBlockingSource(
       id: UUID(), name: Self.name(for: url), hash: validated.hash, byteCount: validated.byteCount,
@@ -73,7 +75,8 @@ extension ContentBlockingCatalog {
       subscription: ContentBlockingSubscription(
         url: url.absoluteString, etag: validators.etag, modified: validators.modified,
         updated: seconds, checked: seconds, failures: 0,
-        retry: Int(SubscriptionBackoff.nextDaily(now: moment).timeIntervalSince1970)))
+        retry: Int(SubscriptionBackoff.nextDaily(now: moment).timeIntervalSince1970)),
+      conversion: admitted.conversion)
 
     let list = try await compile(validated, as: source.compiledIdentifier)
 
@@ -81,9 +84,12 @@ extension ContentBlockingCatalog {
 
     do {
       if let storage {
-        applied = try await storage.apply(.subscribe(source, data: data, reserve: reserve))
+        applied = try await storage.apply(
+          .subscribe(
+            source, data: admitted.json, companions: admitted.companions(for: source),
+            reserve: reserve))
       } else {
-        try document.checkRoom(adding: data.count, reserve: reserve)
+        try document.checkRoom(adding: admitted.totalBytes, reserve: reserve)
       }
     } catch {
       await discardCompiled(source)
@@ -98,6 +104,7 @@ extension ContentBlockingCatalog {
     document.items.append(.source(source))
     lists[source.id] = list
     statuses[source.id] = .ready
+    remember(admitted, for: source)
 
     publish()
     scheduleChecks()
@@ -119,10 +126,10 @@ extension ContentBlockingCatalog {
   }
 
   /// Runs the fetch off the main thread, under the total deadline from the injected scheduler. A
-  /// removal cancels it through `fetchTasks`. The response is untrusted bytes, and the caller
+  /// removal cancels it through `operations`. The response is untrusted bytes, and the caller
   /// decides what it means.
   func fetch(
-    _ request: SubscriptionRequest, with fetcher: any ContentBlockingFetching, tracking id: UUID?
+    _ request: SubscriptionRequest, with fetcher: any ContentBlockingFetching
   ) async -> Result<SubscriptionResponse, FetchFailure> {
     let task = Task { () -> Result<SubscriptionResponse, SubscriptionFetchError> in
       do throws(SubscriptionFetchError) {
@@ -131,8 +138,6 @@ extension ContentBlockingCatalog {
         return .failure(error)
       }
     }
-
-    if let id { fetchTasks[id] = task }
 
     final class Flag { var timedOut = false }
 
@@ -150,8 +155,6 @@ extension ContentBlockingCatalog {
     }
 
     stop()
-
-    if let id { fetchTasks[id] = nil }
 
     switch result {
     case .success(let response):
@@ -185,7 +188,12 @@ extension ContentBlockingCatalog {
     document.sources.first { $0.id == id && $0.subscription != nil }
   }
 
-  private func replaceInMemory(_ source: ContentBlockingSource) {
+  /// A source whose record the catalog keeps current: a subscription, or one made from filter text.
+  func trackedSource(_ id: UUID) -> ContentBlockingSource? {
+    document.sources.first { $0.id == id && ($0.subscription != nil || $0.conversion != nil) }
+  }
+
+  func replaceInMemory(_ source: ContentBlockingSource) {
     guard
       let index = document.items.firstIndex(where: {
         if case .source(let held) = $0 { return held.id == source.id }
@@ -197,7 +205,7 @@ extension ContentBlockingCatalog {
     document.items[index] = .source(source)
   }
 
-  private enum Recorded {
+  enum Recorded {
     case written
     case gone
     case notSaved(String)
@@ -207,7 +215,7 @@ extension ContentBlockingCatalog {
   /// answers `gone`. A disk failure answers its message, and the memory still takes the record so
   /// the backoff holds in this run.
   @discardableResult
-  private func record(
+  func record(
     _ id: UUID, expecting hash: String, _ note: ContentBlockingStorage.Note
   ) async -> Recorded {
     var problem: String?
@@ -222,11 +230,13 @@ extension ContentBlockingCatalog {
       }
     }
 
-    guard var source = subscriptionSource(id), let subscription = source.subscription else {
-      return .gone
+    guard var source = trackedSource(id) else { return .gone }
+
+    if let subscription = source.subscription {
+      source.subscription = note.applied(to: subscription, matches: source.hash == hash)
     }
 
-    source.subscription = note.applied(to: subscription, matches: source.hash == hash)
+    source.conversion = note.applied(to: source.conversion, matches: source.hash == hash)
 
     replaceInMemory(source)
     rebuildRows()
@@ -234,11 +244,42 @@ extension ContentBlockingCatalog {
     return problem.map { .notSaved($0) } ?? .written
   }
 
-  private func seconds(_ date: Date) -> Int { Int(date.timeIntervalSince1970) }
+  func seconds(_ date: Date) -> Int { Int(date.timeIntervalSince1970) }
+
+  /// Runs `work` as the one operation of a source, so a removal can cancel all of it. The caller's
+  /// own cancellation reaches it too. A source holds one operation at a time. With `waiting` false
+  /// a second one is refused before it touches the handle, and with it true it waits its turn.
+  func tracked(
+    _ id: UUID, waiting: Bool = false, _ work: @escaping @MainActor () async -> Void
+  ) async {
+    while let running = operations[id] {
+      guard waiting else { return }
+
+      await running.value
+    }
+
+    // The task clears its own entry, so a waiter that wakes on its end finds the entry gone.
+    let task = Task { @MainActor in
+      await work()
+      operations[id] = nil
+    }
+
+    operations[id] = task
+
+    await withTaskCancellationHandler {
+      await task.value
+    } onCancel: {
+      task.cancel()
+    }
+  }
 
   /// Checks one subscription. Nothing here waits on a tab, and the rules in force stay in force
   /// until a replacement is published.
   func check(_ id: UUID) async {
+    await tracked(id) { [self] in await performCheck(id) }
+  }
+
+  private func performCheck(_ id: UUID) async {
     guard let fetcher, !isReadOnly, !checking.contains(id), let start = subscriptionSource(id),
       let subscription = start.subscription
     else { return }
@@ -290,7 +331,7 @@ extension ContentBlockingCatalog {
       url: url, etag: subscription.etag, modified: subscription.modified,
       maxBytes: ContentBlockingBounds.maxListBytes)
 
-    let result = await fetch(request, with: fetcher, tracking: id)
+    let result = await fetch(request, with: fetcher)
 
     guard let current = subscriptionSource(id), current.hash == start.hash else { return }
 
@@ -312,66 +353,110 @@ extension ContentBlockingCatalog {
     }
   }
 
-  private static func bounded(_ message: String) -> String {
+  static func bounded(_ message: String) -> String {
     String(message.prefix(ContentBlockingBounds.maxErrorLength))
   }
 
-  /// Ends an attempt that gave nothing to keep. The accepted version and its validators stay.
-  private func fail(
-    _ id: UUID, hash: String, message: String, retryAfter: TimeInterval? = nil
+  /// Ends an attempt that gave nothing to keep. The accepted version and its validators stay. A
+  /// source with no subscription keeps only the conversion problem.
+  func fail(
+    _ id: UUID, hash: String, message: String, retryAfter: TimeInterval? = nil,
+    conversionProblem: Bool = false
   ) async {
-    guard let source = subscriptionSource(id), let subscription = source.subscription else {
-      return
-    }
+    guard let source = trackedSource(id) else { return }
 
     let moment = now()
 
-    let note = ContentBlockingStorage.Note(
-      checked: subscription.checked, failures: subscription.failures,
-      retry: seconds(
-        SubscriptionBackoff.notBefore(
-          now: moment, failures: subscription.failures, retryAfter: retryAfter)),
-      error: .set(Self.bounded(message)))
+    var note: ContentBlockingStorage.Note
+
+    if let subscription = source.subscription {
+      note = ContentBlockingStorage.Note(
+        checked: subscription.checked, failures: subscription.failures,
+        retry: seconds(
+          SubscriptionBackoff.notBefore(
+            now: moment, failures: subscription.failures, retryAfter: retryAfter)),
+        error: .set(Self.bounded(message)))
+    } else {
+      note = ContentBlockingStorage.Note(checked: nil, failures: 0, retry: nil)
+    }
+
+    if conversionProblem {
+      note.conversion = .problem(Self.bounded(message), attempted: seconds(moment))
+    }
 
     await record(id, expecting: hash, note)
 
-    Self.logger.error("subscription \(source.name, privacy: .public) did not update: \(message)")
+    Self.logger.error("list \(source.name, privacy: .public) was not updated: \(message)")
   }
 
   /// Ends an attempt that confirmed the accepted version. A 304 never changes the validators. A
   /// 200 with the accepted bytes takes the validators the server named for them.
-  private func succeed(_ id: UUID, hash: String, validators: SubscriptionValidators?) async {
+  func succeed(_ id: UUID, hash: String, validators: SubscriptionValidators?) async {
     let moment = now()
 
     let note = ContentBlockingStorage.Note(
       checked: subscriptionSource(id)?.subscription?.checked, failures: 0,
       retry: seconds(SubscriptionBackoff.nextDaily(now: moment)), error: .clear,
-      updated: seconds(moment), validators: validators)
+      updated: seconds(moment), validators: validators,
+      conversion: .clear(attempted: seconds(moment)))
 
     await record(id, expecting: hash, note)
   }
 
-  /// Takes a body: checks it, compiles it under a new name, and publishes it in one catalog write.
-  /// Any step that fails ends the attempt with the validators of the accepted version untouched.
-  private func accept(
+  /// Takes a body: checks it, converts it when it is filter text, compiles it under a new name, and
+  /// publishes it in one catalog write. Any step that fails ends the attempt with the validators of
+  /// the accepted version untouched. For a source made from filter text, the failure is kept in
+  /// its record, so the manager says why the update did not take.
+  func accept(
     _ id: UUID, current: ContentBlockingSource, data: Data, validators: SubscriptionValidators
   ) async {
     guard let subscription = current.subscription else { return }
 
-    let validated: ValidatedRuleList
+    let mentions = current.conversion != nil
+
+    func refuse(_ error: any Error) async {
+      let message = ContentBlockingError(error).errorDescription ?? ""
+
+      await fail(id, hash: current.hash, message: message, conversionProblem: mentions)
+    }
+
+    let textHash: String?
+
+    if let accepted = current.conversion {
+      let hash = await Self.hashed(data)
+
+      if hash == accepted.textHash, accepted.converter >= Int(ListProtocol.converterVersion) {
+        await succeed(id, hash: current.hash, validators: validators)
+
+        return
+      }
+
+      textHash = hash
+    } else {
+      textHash = nil
+    }
+
+    let admitted: Admitted
 
     do {
       try document.checkRoom(adding: data.count, reserve: reserve, replacing: true)
 
-      validated = try await Self.validated(data)
+      admitted = try await admit(
+        data, forSubscription: true, attempt: seconds(now()), textHash: textHash)
+
+      guard (admitted.conversion != nil) == mentions else {
+        throw ContentBlockingError.notAFilterList(
+          "The address now serves another kind of list than the one subscribed to.")
+      }
     } catch {
-      await fail(
-        id, hash: current.hash, message: ContentBlockingError(error).errorDescription ?? "")
+      await refuse(error)
 
       return
     }
 
-    if validated.hash == current.hash {
+    let validated = admitted.validated
+
+    if validated.hash == current.hash, admitted.conversion == nil {
       await succeed(id, hash: current.hash, validators: validators)
 
       return
@@ -389,57 +474,92 @@ extension ContentBlockingCatalog {
     next.retry = seconds(SubscriptionBackoff.nextDaily(now: moment))
     next.error = nil
 
-    let replacement = current.accepting(validated, subscription: next)
-    let list: WKContentRuleList
+    let replacement = current.accepting(
+      validated, subscription: next, conversion: admitted.conversion)
 
-    do {
-      list = try await compile(validated, as: replacement.compiledIdentifier)
-    } catch {
-      await fail(
-        id, hash: current.hash, message: ContentBlockingError(error).errorDescription ?? "")
-
+    guard await publishReplacement(replacement, replacing: current, admitted: admitted) else {
       return
+    }
+
+    await cleanUp()
+  }
+
+  /// Compiles and publishes `replacement` for `current`. A replacement with the same rules as the
+  /// accepted version compiles nothing and keeps its list. It returns false when the replacement
+  /// did not take, after it has recorded why.
+  func publishReplacement(
+    _ replacement: ContentBlockingSource, replacing current: ContentBlockingSource,
+    admitted: Admitted
+  ) async -> Bool {
+    let id = current.id
+    let mentions = current.conversion != nil
+
+    func refuse(_ error: any Error) async {
+      let message = ContentBlockingError(error).errorDescription ?? ""
+
+      await fail(id, hash: current.hash, message: message, conversionProblem: mentions)
+    }
+
+    let sameRules = replacement.hash == current.hash
+    var list: WKContentRuleList?
+
+    if !sameRules {
+      do {
+        list = try await compile(admitted.validated, as: replacement.compiledIdentifier)
+      } catch {
+        await refuse(error)
+
+        return false
+      }
     }
 
     do {
       if let storage {
         let applied = try await storage.apply(
-          .replace(replacement, data: data, expecting: current.hash, reserve: reserve))
+          .replace(
+            replacement, data: admitted.json, companions: admitted.companions(for: replacement),
+            expecting: current.hash, expectingText: current.conversion?.textHash,
+            reserve: reserve))
 
         guard applied == .applied else {
-          await discardCompiled(replacement)
+          if !sameRules { await discardCompiled(replacement) }
 
-          return
+          return false
         }
       }
     } catch {
-      await discardCompiled(replacement)
-      await fail(
-        id, hash: current.hash, message: ContentBlockingError(error).errorDescription ?? "")
+      if !sameRules { await discardCompiled(replacement) }
 
-      return
+      await refuse(error)
+
+      return false
     }
 
-    guard let held = subscriptionSource(id), held.hash == current.hash else {
-      await discardCompiled(replacement)
+    guard let held = trackedSource(id), held.hash == current.hash,
+      held.conversion?.textHash == current.conversion?.textHash
+    else {
+      if !sameRules { await discardCompiled(replacement) }
 
-      return
+      return false
     }
 
-    retire(lists[id], identifier: held.compiledIdentifier)
+    if let list {
+      retire(lists[id], identifier: held.compiledIdentifier)
+      lists[id] = list
+      statuses[id] = .ready
+    }
 
     replaceInMemory(replacement)
-    lists[id] = list
-    statuses[id] = .ready
+    remember(admitted, for: replacement)
 
-    publish()
+    if list != nil { publish() } else { rebuildRows() }
 
-    await cleanUp()
+    return true
   }
 
   // MARK: Cleaning up
 
-  private func retire(_ list: WKContentRuleList?, identifier: String) {
+  func retire(_ list: WKContentRuleList?, identifier: String) {
     guard let list else { return }
 
     retired.append(Retired(identifier: identifier, list: list))
@@ -450,7 +570,7 @@ extension ContentBlockingCatalog {
   /// the rules it started with. Anything still held waits for the next pass.
   func cleanUp() async {
     if let storage {
-      let names = Set(document.sources.map(\.sourceFileName))
+      let names = Set(document.sources.flatMap(\.fileNames))
 
       _ = try? await storage.sweep(keeping: names)
     }
@@ -475,7 +595,7 @@ extension ContentBlockingCatalog {
     guard !isReadOnly, !loadFailed else { return }
 
     if let storage {
-      let names = Set(document.sources.map(\.sourceFileName))
+      let names = Set(document.sources.flatMap(\.fileNames))
 
       _ = try? await storage.sweep(keeping: names)
     }

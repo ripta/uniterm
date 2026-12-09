@@ -141,12 +141,12 @@ final class StarterListPinTests: XCTestCase {
     let checked = try ContentBlockingRules.validate(data)
 
     XCTAssertLessThanOrEqual(
-      data.count, 8_000_000,
-      "the starter list grew past the size the compile call was measured at. Rerun the gated cost test and record the result before raising this."
+      data.count, 8_050_000,
+      "the starter list grew past 8,048,017 bytes, the size the compile call was measured at. Six runs in separate processes took 84.2 to 85.8 ms, median 84.9 ms, against the 100 ms budget. Rerun the gated cost test and record the result before raising this."
     )
     XCTAssertLessThanOrEqual(
-      checked.ruleCount, 63_000,
-      "the starter list grew past the rule count the compile call was measured at. Rerun the gated cost test and record the result before raising this."
+      checked.ruleCount, 62_600,
+      "the starter list grew past 62,573 rules, the count the compile call was measured at. Rerun the gated cost test and record the result before raising this."
     )
   }
 

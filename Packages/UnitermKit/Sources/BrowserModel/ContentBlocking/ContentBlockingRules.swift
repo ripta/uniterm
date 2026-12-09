@@ -67,9 +67,11 @@ public enum ContentBlockingRules {
   /// without it a bare rule would stop a page from loading as the top document. Filter lists mean
   /// such a rule for what the page asks for.
   ///
-  /// `ignore-previous-rules` reaches the rules before it in its own list, and every kind of rule
-  /// among them, hiding rules too. So the rule goes right after the last `block`. Hiding rules that
-  /// stood before that point move to just after it, and everything else keeps its place.
+  /// `ignore-previous-rules` reaches the rules of its own list, and every kind of rule in it, so a
+  /// hiding rule that stood before it would lose to it on the same page. Hiding rules from before
+  /// the last `block` therefore move to just after the rule. A rule that names a resource type
+  /// does not reach hiding, and the hiding lifts of a list have no type, so the converter keeps
+  /// them apart from the blocks with a condition on the page address instead of with order.
   public static let topDocumentExemption =
     #"{"trigger":{"url-filter":".*","resource-type":["document","popup"],"#
     + #""load-context":["top-frame"]},"action":{"type":"ignore-previous-rules"}}"#
@@ -91,16 +93,15 @@ public enum ContentBlockingRules {
       throw .notARuleList("the list could not be prepared for the compile")
     }
 
-    let hiding = (0...last).filter { action(rules[$0]) == "css-display-none" }
-    let hidingSet = Set(hiding)
+    func hides(_ index: Int) -> Bool { action(rules[index]) == "css-display-none" }
 
     var order: [ArraySlice<UInt8>] = []
 
-    for index in 0...last where !hidingSet.contains(index) { order.append(bytes[spans[index]]) }
+    for index in 0...last where !hides(index) { order.append(bytes[spans[index]]) }
 
     order.append(ArraySlice(Array(topDocumentExemption.utf8)))
 
-    for index in hiding { order.append(bytes[spans[index]]) }
+    for index in 0...last where hides(index) { order.append(bytes[spans[index]]) }
 
     for index in (last + 1)..<spans.count { order.append(bytes[spans[index]]) }
 

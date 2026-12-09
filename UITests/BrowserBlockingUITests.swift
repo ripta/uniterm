@@ -333,6 +333,66 @@ final class BrowserBlockingUITests: UnitermUITestCase {
 
   }
 
+  /// Catches an import of filter text that shows no row, blocks nothing, or hides what the
+  /// conversion left out. One filter converts and one is unsupported, so the note counts it.
+  func testAFilterListImportShowsWhatTheConversionLeftOut() throws {
+    let app = launchApp()
+
+    _ = waitForTerminal(in: app)
+
+    let list = URL(fileURLWithPath: scratch + "-filters.txt")
+
+    try Data("[Adblock Plus 2.0]\n||ads.example^\nexample.com#?#.a:has(b)\n".utf8).write(to: list)
+
+    let manager = openManager(in: app)
+
+    manager.buttons["content-blocking-import"].click()
+    answerOpenPanel(choosing: [list])
+
+    let message = manager.staticTexts["content-blocking-message"]
+
+    XCTAssertTrue(
+      waitFor(message, timeout: 30) { $0.contains("1 filter was left out") },
+      "the manager never counted what was left out: \(message.value ?? "nothing")")
+    XCTAssertTrue(manager.staticTexts["content-blocking-name-0"].exists)
+
+    manager.staticTexts["content-blocking-name-0"].click()
+
+    let detail = manager.staticTexts["content-blocking-detail"]
+
+    XCTAssertTrue(
+      waitFor(detail, timeout: 15) { $0.contains("Converted by") },
+      "the detail never reported the conversion: \(detail.value ?? "nothing")")
+
+    keepForReview(manager, check: "browser-blocking", name: "manager-filter-list")
+  }
+
+  /// Catches a web page saved as a list, which would otherwise convert to nothing. The manager
+  /// names the problem and adds no row.
+  func testAWebPageImportedAsAListShowsWhyAndAddsNoRow() throws {
+    let app = launchApp()
+
+    _ = waitForTerminal(in: app)
+
+    let page = URL(fileURLWithPath: scratch + "-page.txt")
+
+    try Data("<!doctype html><html><body>Sign in</body></html>".utf8).write(to: page)
+
+    let manager = openManager(in: app)
+
+    manager.buttons["content-blocking-import"].click()
+    answerOpenPanel(choosing: [page])
+
+    let message = manager.staticTexts["content-blocking-message"]
+
+    XCTAssertTrue(
+      waitFor(message, timeout: 15) { $0.contains("Did not import") && $0.contains("web page") },
+      "the manager never said why: \(message.value ?? "nothing")")
+    XCTAssertFalse(manager.staticTexts["content-blocking-name-0"].exists)
+
+    keepForReview(manager, check: "browser-blocking", name: "manager-refused-page")
+  }
+
   // MARK: Subscriptions
 
   /// Catches a manager that cannot subscribe, a subscription that adds no row, and one that does
@@ -436,6 +496,20 @@ final class BrowserBlockingUITests: UnitermUITestCase {
       waitFor(manager.staticTexts["content-blocking-status-0"], timeout: 15) {
         $0 == "Ready, update failed"
       }, "the status never said the update failed")
+
+    let status = manager.staticTexts["content-blocking-status-0"]
+    let needed = ("Ready, update failed" as NSString).size(
+      withAttributes: [.font: NSFont.systemFont(ofSize: NSFont.systemFontSize)]
+    ).width
+
+    XCTAssertGreaterThanOrEqual(
+      status.frame.width, needed, "the status cell is narrower than \"Ready, update failed\"")
+
+    // The table is wider than the scroll view when its columns do not fit, and the scroll view
+    // clips what runs past its edge.
+    XCTAssertLessThanOrEqual(
+      status.frame.maxX, manager.scrollViews.firstMatch.frame.maxX,
+      "the status column runs past the edge of the scroll view, so its text is cut")
 
     name.click()
 

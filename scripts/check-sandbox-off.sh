@@ -6,11 +6,11 @@
 # The check reads the Xcode project and any entitlements file. A built app can be checked as well:
 #   scripts/check-sandbox-off.sh path/to/uniterm.app
 #
-# The helpers are the executables that must be sandboxed: the image decoder and the document
-# decoder. Each entitlements file lives outside App/, so the check on the app stays as strict as
-# before. The check also asserts that each helper holds the sandbox and no file or network
-# entitlement, in the source file and in the copy inside a built app. A new sandboxed helper is
-# added to HELPERS and nowhere else.
+# The helpers are the executables that must be sandboxed: the image decoder, the document
+# decoder, and the list converter. Each entitlements file lives outside App/, so the check on the
+# app stays as strict as before. The check also asserts that each helper holds the sandbox and no
+# file or network entitlement, in the source file and in the copy inside a built app. A new
+# sandboxed helper is added to HELPERS and nowhere else.
 #
 # The `uniterm` command is the one helper that is deliberately not sandboxed, and it is named in
 # COMMANDS. `uniterm run` is the user's own process. It reads the script by path, connects to a
@@ -51,7 +51,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PROJECT="$ROOT/uniterm.xcodeproj/project.pbxproj"
 status=0
 
-HELPERS="ImageDecoder DocumentDecoder"
+HELPERS="ImageDecoder DocumentDecoder ListConverter"
 COMMANDS="uniterm"
 GUARDS="ChildGuard"
 COMMAND_ENTITLEMENTS="Helpers/UnitermCLI/UnitermCLI.entitlements"

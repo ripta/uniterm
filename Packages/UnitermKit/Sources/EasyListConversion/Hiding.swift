@@ -1,4 +1,5 @@
 import Foundation
+import ListWire
 
 /// A line that splits at a cosmetic marker, such as `example.com##.banner`.
 struct CosmeticLine {
@@ -52,14 +53,13 @@ struct CosmeticLine {
 
 extension ConversionState {
   mutating func readCosmetic(_ line: CosmeticLine) throws(Skip) {
-    if case .extended(let marker) = line.kind {
-      throw Skip("extended cosmetic filter \(marker)")
-    }
+    if case .extended = line.kind { throw Skip(.extendedCosmetic) }
 
-    if options.hiding == .none { throw Skip("hiding left out by the options") }
+    if options.hiding == .none { throw Skip(.hidingLeftOutByOptions) }
 
     var includes: [String] = []
     var excludes: [String] = []
+    var unmatchable = false
 
     for part in line.domains.split(separator: ",", omittingEmptySubsequences: true) {
       var name = String(part)
@@ -68,7 +68,8 @@ extension ConversionState {
       if negated { name.removeFirst() }
 
       guard let domain = Domain.normalized(name) else {
-        throw Skip("domain outside WebKit's matching")
+        unmatchable = true
+        continue
       }
 
       if negated {
@@ -79,25 +80,36 @@ extension ConversionState {
     }
 
     guard SelectorCheck.isPlain(line.selector) else {
-      if case .exception = line.kind { throw Skip("exception for a selector left out") }
+      if case .exception = line.kind { throw Skip(.exceptionSelectorLeftOut) }
 
-      throw Skip("selector is not plain CSS")
+      throw Skip(.selectorNotPlain)
     }
 
     switch line.kind {
     case .hide:
+      if unmatchable { throw Skip(.domainOutsideMatching) }
+
       if options.hiding == .generic, !includes.isEmpty {
-        throw Skip("domain-specific hiding left out by the options")
+        throw Skip(.domainHidingLeftOutByOptions)
       }
 
-      hideEntries.append(HideEntry(selector: line.selector, includes: includes, excludes: excludes))
+      hideEntries.append(
+        HideEntry(
+          line: currentLine, selector: line.selector, includes: includes, excludes: excludes))
 
     case .exception:
-      guard !includes.isEmpty || excludes.isEmpty else {
-        throw Skip("hiding exception with only excluded domains")
+      // A domain WebKit cannot name, or a list of excluded domains alone, leaves the places the
+      // exception applies unknown. Removing the selector's hiding everywhere bounds it, since a
+      // removed hide never blocks content.
+      if unmatchable || (includes.isEmpty && !excludes.isEmpty) {
+        report.bound(
+          unmatchable ? .domainOutsideMatching : .hidingExceptionOnlyExcluded, line: currentLine)
+
+        hideExceptions.append(HideException(selector: line.selector, domains: []))
+      } else {
+        hideExceptions.append(HideException(selector: line.selector, domains: includes))
       }
 
-      hideExceptions.append(HideException(selector: line.selector, domains: includes))
       report.hidingExceptionFilters += 1
 
     case .extended:
@@ -111,7 +123,7 @@ extension ConversionState {
   /// An exception that WebKit cannot express as a per-rule exclusion removes the hiding it names.
   /// Removing a hide never blocks content, so the exception stays faithful in the direction that
   /// matters.
-  mutating func buildHiding() -> [String] {
+  mutating func buildHiding() -> (generic: [String], specific: [String]) {
     var everywhereOff: Set<String> = []
     var exceptedOn: [String: Set<String>] = [:]
 
@@ -130,7 +142,7 @@ extension ConversionState {
 
     for entry in hideEntries {
       guard !everywhereOff.contains(entry.selector) else {
-        report.skip("hiding filter removed by an exception")
+        report.skip(.hidingRemovedByException, line: entry.line)
         continue
       }
 
@@ -142,7 +154,7 @@ extension ConversionState {
         template.unlessDomains = unless.sorted()
       } else {
         guard entry.excludes.isEmpty else {
-          report.skip("hiding filter mixes included and excluded domains")
+          report.skip(.hidingMixesDomains, line: entry.line)
           continue
         }
 
@@ -153,7 +165,7 @@ extension ConversionState {
         }
 
         guard !kept.isEmpty else {
-          report.skip("hiding filter removed by an exception")
+          report.skip(.hidingRemovedByException, line: entry.line)
           continue
         }
 
@@ -165,20 +177,27 @@ extension ConversionState {
         ? "u:" + template.unlessDomains.joined(separator: ",")
         : "i:" + template.ifDomains.joined(separator: ",")
 
-      var group = groups[key] ?? (template, [], [])
+      if groups[key] == nil {
+        order.append(key)
+        groups[key] = (template, [], [])
+      }
 
-      if group.seen.insert(entry.selector).inserted { group.selectors.append(entry.selector) }
+      // The group is changed where it sits. A copy taken out and put back would copy a group of
+      // many selectors for every filter, which takes minutes for a list at the size bound.
+      if groups[key]!.seen.insert(entry.selector).inserted {
+        groups[key]!.selectors.append(entry.selector)
+      }
 
-      if groups[key] == nil { order.append(key) }
-
-      groups[key] = group
       report.hidingFilters += 1
     }
 
-    var rules: [String] = []
+    var generic: [String] = []
+    var specific: [String] = []
 
     for key in order {
       guard let group = groups[key] else { continue }
+
+      let isGeneric = key.hasPrefix("u:")
 
       var start = 0
 
@@ -187,11 +206,13 @@ extension ConversionState {
         var rule = group.rule
 
         rule.action = .hide(selector: group.selectors[start..<end].joined(separator: ","))
-        rules.append(rule.json)
+
+        if isGeneric { generic.append(rule.json) } else { specific.append(rule.json) }
+
         start = end
       }
     }
 
-    return rules
+    return (generic, specific)
   }
 }

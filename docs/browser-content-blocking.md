@@ -9,8 +9,10 @@ Open Window > Content Blocking Lists. The window shows each imported list with i
 status. Import adds a list from a file. Subscribe adds a list from a web address. Remove deletes the selected
 list.
 
-- A list is imported as it is. uniterm checks that it is JSON and that each rule has a trigger and an action.
-  WebKit then compiles it. A list that fails either step shows a reason and changes nothing.
+- A WebKit JSON list is imported as it is. uniterm checks that it is JSON and that each rule has a trigger and an
+  action. WebKit then compiles it. A list that fails either step shows a reason and changes nothing.
+- A filter list in text is converted first. See "Filter lists" below. A web page or a binary file is refused by
+  name, and adds no row.
 - A list can hold up to 8 MiB and 150,000 rules. The manager holds up to 16 lists and 32 MiB in total. The
   starter list counts toward both totals, so you can import 15 lists and about 24.5 MiB of your own.
 - The lists belong to the browser, not to a pane. A list imported in one pane applies to every pane on its next
@@ -19,7 +21,7 @@ list.
 
 ## Subscriptions
 
-A subscription is a WebKit JSON list that uniterm fetches from a web address and keeps up to date. Choose
+A subscription is a WebKit JSON list, or a filter list in text, that uniterm fetches from a web address and keeps up to date. Choose
 Subscribe, type the address, and uniterm fetches the list, checks it, and compiles it. A list that fails any step
 adds no row.
 
@@ -44,6 +46,34 @@ adds no row.
 - In a debug build, `UNITERM_BROWSER_SUBSCRIPTION_HTTP=loopback` also takes plain http for the loopback address.
   UI tests use it to reach their own server.
 
+## Filter lists
+
+A filter list is the text format that EasyList and its relatives use. Import it from a file or subscribe to it. The
+manager tells the format from the first bytes. A JSON list is never converted, and a filter list is never read as
+JSON.
+
+- The conversion runs in a sandboxed helper process, `ListConverter`. The helper holds the App Sandbox and no file
+  or network entitlement. It reads the text from the app and sends back WebKit JSON.
+- The converted JSON takes the same path as an imported list. uniterm checks it, WebKit compiles it, and a tab
+  takes it on its next load. The row shows the converted rule count and size.
+- A filter the conversion cannot express is left out, and the manager counts them. Select the row to see the reason
+  for each kind, with examples.
+- A filter that WebKit cannot express can never make a broader block stronger. An exception that cannot be
+  bounded to what it excuses drops the list's conversion, not the exception. The reason names the exception.
+- Each source converts on its own. An exception in one list never lifts a block that another list makes.
+- uniterm keeps the text it was given and the report of its conversion beside the converted list. A new converter
+  version converts the kept text again on the next launch. When that fails, the earlier rules stay in force and the
+  row says "Ready, conversion failed". A failed attempt is not repeated for a day.
+- A subscription to a filter list updates like any other. A new text that does not convert leaves the last working
+  rules in force.
+- The helper has a time bound of 60 seconds and a footprint cap of 512 MiB. A conversion past either ends the
+  helper and fails the import.
+- A page exception lifts only what its options lift. `$document` lifts every rule on its pages, and only it lifts
+  blocks. `$generichide` and `$elemhide` turn off hiding, and uniterm applies them to a filter that names one host.
+  A hiding option on an address pattern that names no one host, such as `://localhost/`, is left out and counted, so
+  those pages keep their hiding and their blocks. A `$document` pattern has to start at the scheme or a host, so an
+  address that only appears in a page's query never matches.
+
 ## The starter list
 
 uniterm ships a starter list, so a clean install blocks ads with no import. It shows first in the manager,
@@ -51,9 +81,9 @@ marked "built in". It cannot be removed. The per-tab switch turns it off for one
 
 - It is made from EasyList, the general ad list and the ad server lists, plus EasyList's adult ad lists. It
   leaves out the privacy lists, such as EasyPrivacy, and the annoyance lists.
-- It holds 62,574 rules in 7.5 MiB. 56,367 block requests, 588 are exceptions, 5,616 hide elements with plain
-  CSS selectors, and 3 are page exceptions.
-- Of 81,995 filters read, 80,560 became rules or part of a rule, and 1,435 were skipped. The report in
+- It holds 62,573 rules in 7.7 MiB. 56,367 block requests, 588 are exceptions, and 5,614 hide elements with plain
+  CSS selectors. 158 of the filters are page exceptions, which turn the list off on some pages.
+- Of 81,995 filters read, 80,556 became rules or part of a rule, and 1,439 were skipped. The report in
   `ThirdParty/easylist/CONVERSION-REPORT.txt` lists each reason. The largest are domains that WebKit cannot
   match, extended selectors such as `#?#`, and regular expression filters.
 - It works through the same compile and activation path as an imported list, and both can be active at once. An

@@ -11,8 +11,8 @@ sits on top of it and is the run's base.
 |-----------|------------|
 | UTERM-068 M1 | DONE |
 | UTERM-068 M2 | DONE |
-| UTERM-068 M3 | IN PROGRESS |
-| UTERM-068 M4 | QUEUED |
+| UTERM-068 M3 | DONE |
+| UTERM-068 M4 | DONE |
 
 The row is serial, on `develop`, in the main checkout. The run has no pins.
 
@@ -383,3 +383,110 @@ it is not recorded.
 
 - The manager's Status column cuts off "Ready, update failed". The next milestone adds a longer status, so its brief
   carries the fix.
+
+## M4: EasyList-style sources
+
+Commit: "Convert EasyList-style lists in a sandboxed helper".
+
+### What was built
+
+- A sandboxed helper, `ListConverter`, converts filter text to WebKit rules. It holds the App Sandbox and nothing
+  else. The app links no converter code. It reads a bounded prefix of the text to tell the format, and treats the
+  helper's output as untrusted.
+- An internal wire, `ListWire`, at version 1. Every length is checked before allocation.
+- A supervisor per conversion: 60 s, 512 MiB, a liveness probe. A crash, a hang, or bad output fails that one
+  conversion and leaves the catalog unchanged.
+- Two new catalog entry kinds at the same store version, `easylist` and `easylist-subscription`. The catalog keeps
+  the text, the rules, and a conversion report. All three count toward the 32 MiB total.
+- The manager shows what a conversion left out, with counts and one example per reason.
+- A converter bump reconverts each stored list once. The attempt is written first.
+- The starter list was re-recorded with converter 3: 62,573 rules in 8,048,017 bytes.
+
+### Checks and scope
+
+Scope as planned: the whole package, the helper sandbox target, and `BrowserBlockingUITests`.
+
+- `make lint`, `make check`, `make licenses`, `make starter-list`, `make test-helper-sandbox`: pass.
+- `make test-package`: pass, after the last source edit. An earlier run of this milestone had 6,544 tests.
+- `make test-app-select UI_TESTS='BrowserBlockingUITests'`: pass, 11 tests.
+- The coordinator read both runs' records and viewed the manager captures. The Status column shows "Ready, update
+  failed" whole.
+
+### Numbers
+
+- The starter list's compile call took 84.2 to 85.8 ms over six separate processes, median 84.9. None was a cold
+  start. The only cold sample is 101.2 ms, on the earlier asset. The proposal says the list is not shown inside its
+  own 100 ms budget on a cold start, and M5 carries that as a risk.
+- The size tripwire is 8,050,000 bytes and 62,600 rules. About 2 KB of slack is left under it, and the catalog's
+  per-list bound is 8 MiB.
+- The helper converted a 2 MiB text in 0.97 s at a 58 MiB peak.
+
+### Best guesses during M4
+
+- **A page exception lifts only what EasyList says it lifts.** `$generichide` and `$elemhide` on a host lift hiding
+  only. `$document` lifts blocks, on that host's pages only. If wrong, the exception emitters and the starter record
+  change.
+- **A hiding-only exception given by address is left out and counted.** So loopback and private-address pages keep
+  generic hiding, where EasyList turns it off. WebKit cannot lift hiding by address without also lifting blocks. The
+  other way repeats the address on every generic hiding rule, which took the asset to 9 to 11 MiB, past the 8 MiB
+  bound. This one deserves the user's review.
+- **A `$document` pattern must end at a host boundary or a path.** One that stops mid-host is refused as unbounded.
+- **An exception whose narrowing cannot be stated is written without it**, when its own pattern bounds it. The
+  report counts these. The list is rejected only when nothing bounds the effect.
+- **Helper limits are 60 s and 512 MiB**, measured only through one gated test. The plan's figures were 30 s.
+- **The catalog keeps both text and rules.** A report counts as a flat 64 KiB.
+- **Format detection:** `[` followed by a letter is text, any other `[` is JSON. A subscription's text must show
+  `[Adblock` or a `!` line in its first 64 lines.
+- **One operation per source at a time.** A second check is refused. A reconversion waits.
+
+### Review findings
+
+First review:
+
+- CONFIRMED by a real-WebKit test, fixed: hiding-only page exceptions lifted every block on any page whose address
+  contained the pattern, such as `https://x.example/?r=http://localhost/`. A site could switch the blocker off for
+  itself.
+- Fixed, each with a test that failed first: a removal did not cancel a running conversion; an older build
+  reconverted a newer build's output; a failed reconversion of an import recorded nothing and reran at every launch;
+  report files were not counted in the room.
+- Fixed: stale M2 figures in the proposal; the ADR-08 deviation quoted a 100 ms figure that ADR-08 does not hold.
+- One trace did not confirm: a planted "attempt written, nothing else" state already waited out the day. The
+  on-disk test pins the fix.
+
+Recheck of the fixes:
+
+- CONFIRMED by a real-WebKit test, fixed: WebKit keeps userinfo in the address it matches, so
+  `http://<excepted host>:x@evil.example/` lifted every block. The pattern now ends at the real host and an optional
+  port.
+- CONFIRMED, fixed: a second operation on one source dropped the first one's cancel handle.
+- Fixed: the Status column truncation the M3 capture showed, and "1 rules" in the detail text.
+
+ADR check: no conflict and no new deviation. ADR-07 and ADR-08 stay recorded deviations. Two ADR candidates the
+implementer named, a shared helper supervisor and the conversion model, do not meet the bar and are not recorded.
+
+### Bugs found
+
+- The converter's hiding grouping was quadratic in the selectors under one key. Fixed in the milestone's commit,
+  since it sits in the same functions. A regression test pins it.
+
+### Left open
+
+- The implementer's first report said its declined command was a mistaken attempt to run its own driver script.
+- No test-cost target was run.
+
+## Run addendum, 2026-12-09
+
+The user added three rows to this run while M4 was being built: `UTERM-059 M1`, `UTERM-058 M1-M3`, and
+`UTERM-062 M1-M6`. `UTERM-068 M5` is held, since it needs a macOS 26.0 machine. The user approved a plan addendum for
+the three rows. Each row gets its own report, which links here. The addendum's approaches, check scopes, and best
+guesses are copied into those reports as each row starts.
+
+The user also asked for `develop` to be rebased onto `upstream/main` when safe. That happens after M4 commits, before
+the row review.
+
+The user declined one command the M4 implementer sent for approval: a `python3` run of a path that climbed out of the
+scratchpad to a file that does not exist. It followed a refused `bash -c` loop and reads as a probe of the permission
+system. The coordinator told the implementer to stop probing and to measure the helper from a gated test.
+
+A one-line `.cg.yaml` change that allows `swift run` came from this run's M2 implementer, as the user pointed out. It
+is committed as "Let cg run swift run, for the starter list tool".

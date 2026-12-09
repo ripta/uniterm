@@ -12,6 +12,7 @@ struct Rule: Hashable {
   var resourceTypes: [String]?
   var loadType: String?
   var childFrameOnly = false
+  var ifTopURL: [String] = []
   var ifDomains: [String] = []
   var unlessDomains: [String] = []
   var action: Action
@@ -29,6 +30,8 @@ struct Rule: Hashable {
     if let loadType { text += ",\"load-type\":[\"\(loadType)\"]" }
 
     if childFrameOnly { text += ",\"load-context\":[\"child-frame\"]" }
+
+    if !ifTopURL.isEmpty { text += ",\"if-top-url\":" + RuleJSON.array(ifTopURL) }
 
     if !ifDomains.isEmpty {
       text += ",\"if-domain\":" + RuleJSON.array(ifDomains.map { "*" + $0 })
