@@ -88,6 +88,25 @@ fixed ones.
   time limit passed" names the step. A hang with neither message points at `connect()`.
 - Status: fixed. It moves to Fixed once its clean CI runs count.
 
+### `CommandPaletteUITests.testClearScreenFromABrowserClearsTheOutlinedTerminal`, typed text never showed in the first terminal
+
+- Seen: 2026-12-09, once, in CI `app (0)` attempt 3 of #229, run 48314104541, at 15:04. It was not the shard's first
+  test. #229 changed no palette, pane, or terminal input code. Attempt 2 of #229's earlier head, run 48297601941, passed
+  the whole shard with the same app code.
+- Evidence: `CommandPaletteUITests.swift:820` timed out after 20 s waiting for `far-marker` in terminal 0. The kept
+  log holds an `input-recording` line for the click on pane 1 and for every key of `echo far-marker`. Each names the
+  main window as key and a `terminal` as first responder. No event went unconfirmed, and the log has no quarantine line.
+  So uniterm took every key, and a terminal was first responder.
+- Not known: which terminal took the keys, and whether the shell echoed them. Every terminal shares the `terminal`
+  identifier, in the test and in the input record.
+- Also seen: a `SPRoundedWindow` from SafariPlatformSupport became key in uniterm 1.2 s before the click. That window
+  shows 17 times in the shard, in tests that passed too, so it does not by itself explain the failure.
+- Tracing added 2026-12-09: both marker waits now fail with each terminal's focus and the end of its text, then the
+  shared focus report. At the next sighting, the marker in terminal 1 means the click did not move the keyboard. The
+  command line with no marker line means the shell took the keys and never ran them. Neither means the keys went
+  nowhere a terminal shows.
+- Status: cause unknown, tracing in place.
+
 ### `BrowserConsoleTests.testAFloodPastTheBurstIsCountedAsLost`, no flood line and no loss arrived
 
 - Seen: 2026-12-09, once, in CI `package` attempt 1 of #224, run 48230779890, at 04:53. #224's head touched no browser
