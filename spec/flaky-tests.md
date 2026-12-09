@@ -107,6 +107,21 @@ fixed ones.
   nowhere a terminal shows.
 - Status: cause unknown, tracing in place.
 
+### `ClosePreparationTests.testAnInsertThatFailsAfterTheFitCheckKeepsTheEntryAndItsPreparation`, a reopen that claimed the step first
+
+- Seen: 2026-12-09, once, in a full local `make test-package` run under `caffeinate`. It did not run in CI, so it adds
+  nothing to N. The test passed alone right after.
+- Evidence: `ClosePreparationTests.swift:590` read `[true]` where `[false]` was expected, so the one step ran on the
+  main thread. The test closed a pane and reopened it at once, with no wait for the close's step to begin. A reopen
+  that finds the box not begun claims the step and runs it on the calling thread, by design, as
+  `testAThreadThatCannotStartLeavesTheStepToTheFirstReopen` pins. Under a slow schedule the preparation thread had not
+  claimed the box yet.
+- Cause: the test, not the product. It assumed the worker thread had claimed the step before the reopen. The class's
+  other tests wait for the step first.
+- Fix 2026-12-09: the test now settles the entry's preparation before the first reopen, as its neighbors do. That is a
+  signal, not a longer wait. The race was not forced in a test, since the controller takes the shared scheduler.
+- Status: fixed in the test, awaiting clean runs. No CI failure, so no N and no streak count.
+
 ### `BrowserConsoleTests.testAFloodPastTheBurstIsCountedAsLost`, no flood line and no loss arrived
 
 - Seen: 2026-12-09, once, in CI `package` attempt 1 of #224, run 48230779890, at 04:53. #224's head touched no browser
