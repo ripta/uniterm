@@ -141,7 +141,7 @@ extension BrowserServices {
   ///
   /// The starter list ships in the app and is the catalog's built-in list. The app turns it on
   /// with `starterList: true`. The default is off, so a caller that does not ask never compiles
-  /// the 7.9 MB list.
+  /// the large starter list.
   ///
   /// Subscriptions fetch with `URLSession`. They take https addresses only, unless a debug build
   /// asks for the loopback exception with `loopbackSubscriptions`. The catalog checks them once a

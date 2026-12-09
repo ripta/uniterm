@@ -390,15 +390,21 @@ extension ContentBlockingCatalog {
   }
 
   /// Ends an attempt that confirmed the accepted version. A 304 never changes the validators. A
-  /// 200 with the accepted bytes takes the validators the server named for them.
+  /// 200 with the accepted bytes takes the validators the server named for them. A confirmation
+  /// does not touch the conversion record of rules an older converter made. Their problem and
+  /// attempt time stay, so the row keeps saying it and the next launch tries again on schedule.
   func succeed(_ id: UUID, hash: String, validators: SubscriptionValidators?) async {
     let moment = now()
+
+    let converted = subscriptionSource(id)?.conversion.map {
+      $0.converter >= Int(ListProtocol.converterVersion)
+    }
 
     let note = ContentBlockingStorage.Note(
       checked: subscriptionSource(id)?.subscription?.checked, failures: 0,
       retry: seconds(SubscriptionBackoff.nextDaily(now: moment)), error: .clear,
       updated: seconds(moment), validators: validators,
-      conversion: .clear(attempted: seconds(moment)))
+      conversion: converted == false ? .keep : .clear(attempted: seconds(moment)))
 
     await record(id, expecting: hash, note)
   }

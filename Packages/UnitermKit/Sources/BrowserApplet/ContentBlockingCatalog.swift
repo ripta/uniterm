@@ -13,8 +13,9 @@ import WebKit
 /// that is not loading does nothing about it.
 ///
 /// Every file read and parse runs off the main thread. The main thread does what WebKit requires of
-/// it: the compile call, whose time grows with the list's size and is bounded by
-/// `ContentBlockingBounds`, and the lookup of a list compiled earlier.
+/// it: the compile call, whose time grows with the list's size, and the lookup of a list compiled
+/// earlier. `ContentBlockingBounds` caps the size of what reaches the compile call. It does not
+/// bound the call's time.
 @MainActor
 public final class ContentBlockingCatalog {
   public enum Status: Equatable, Sendable {

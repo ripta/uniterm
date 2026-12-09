@@ -100,29 +100,6 @@ final class BrowserBlockingTests: XCTestCase {
     }
   }
 
-  private var folders: [URL] = []
-
-  override func tearDown() async throws {
-    for folder in folders { try? FileManager.default.removeItem(at: folder) }
-
-    folders = []
-  }
-
-  private func folder() -> URL {
-    let url = FileManager.default.temporaryDirectory.appending(
-      path: "uniterm-blocking-test-\(UUID().uuidString)", directoryHint: .isDirectory)
-
-    folders.append(url)
-
-    return url
-  }
-
-  private func settle(_ catalog: ContentBlockingCatalog) async {
-    await withCheckedContinuation { continuation in
-      catalog.whenSettled { _ in continuation.resume() }
-    }
-  }
-
   /// A catalog over `directory`, started and settled, with the standard list imported.
   private func catalog(
     in directory: URL, importing: Bool = true

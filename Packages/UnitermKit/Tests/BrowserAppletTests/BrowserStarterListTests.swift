@@ -13,29 +13,6 @@ import XCTest
 final class BrowserStarterListTests: XCTestCase {
   private static let fakeID = UUID(uuidString: "00000000-0000-4000-8000-0000000000aa")!
 
-  private var folders: [URL] = []
-
-  override func tearDown() async throws {
-    for folder in folders { try? FileManager.default.removeItem(at: folder) }
-
-    folders = []
-  }
-
-  private func folder() -> URL {
-    let url = FileManager.default.temporaryDirectory.appending(
-      path: "uniterm-starter-test-\(UUID().uuidString)", directoryHint: .isDirectory)
-
-    folders.append(url)
-
-    return url
-  }
-
-  private func settle(_ catalog: ContentBlockingCatalog) async {
-    await withCheckedContinuation { continuation in
-      catalog.whenSettled { _ in continuation.resume() }
-    }
-  }
-
   private final class Reads: @unchecked Sendable {
     private let lock = NSLock()
     private var count = 0
@@ -376,7 +353,7 @@ final class BrowserStarterListTests: XCTestCase {
   }
 
   /// Catches a default that gives every caller the starter list, as the tests that build the live
-  /// services once did, each compiling the 7.9 MB list and leaving its store behind.
+  /// services once did, each compiling the starter list and leaving its store behind.
   func testTheLiveServicesHaveNoBuiltInListUnlessAskedFor() {
     let directory = folder()
 

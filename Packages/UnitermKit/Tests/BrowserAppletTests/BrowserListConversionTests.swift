@@ -10,28 +10,6 @@ import XCTest
 /// shows here.
 @MainActor
 final class BrowserListConversionTests: XCTestCase {
-  private var folders: [URL] = []
-
-  override func tearDown() async throws {
-    for folder in folders { try? FileManager.default.removeItem(at: folder) }
-
-    folders = []
-  }
-
-  private func folder() -> URL {
-    let url = FileManager.default.temporaryDirectory.appending(
-      path: "uniterm-conversion-test-\(UUID().uuidString)", directoryHint: .isDirectory)
-
-    folders.append(url)
-
-    return url
-  }
-
-  private func settle(_ catalog: ContentBlockingCatalog) async {
-    await withCheckedContinuation { continuation in
-      catalog.whenSettled { _ in continuation.resume() }
-    }
-  }
 
   private nonisolated static func handler() -> FixtureServer.Handler {
     { request in

@@ -2,7 +2,7 @@
 
 **Status:** accepted
 **Created:** 2026-11-26
-**Updated:** 2026-11-26
+**Updated:** 2026-12-09
 
 ## Dependencies
 
@@ -24,8 +24,11 @@
   on the main thread, and no check bounds it for every list shape. The worst measured call is 210 ms for
   150,000 rules. The 100 ms figure is this proposal's own budget for that call, and ADR-08 sets no number.
   A subscription makes the call reachable without a user at the keyboard, and so does the pass that converts
-  saved lists again after a converter bump. The Decision Log entry of 2026-12-09 on the compile cost of a
-  fetched list states who can trigger it, when, and what bounds it. The entry of 2026-12-09 on the starter
+  saved lists again after a converter bump. So does the launch path. `prepare` compiles every saved source on
+  the main actor when WebKit's store holds no compiled copy of it, up to 16 sources one after another, with no
+  user waiting. The bound of at most one compile per check does not cover that path. No mitigation is built
+  for it. The Decision Log entry of 2026-12-09 on the compile cost of a
+  fetched list states who can trigger the other two, when, and what bounds them. The entry of 2026-12-09 on the starter
   list's re-record gives the starter asset's samples and says no cold sample of it was taken.
 
 Amended 2026-12-09; see the Decision Log entry of 2026-12-09 on the compile cost of a fetched list.
@@ -231,20 +234,18 @@ starter list's re-record.
 - The converter is `EasyListConversion`, run by `EasyListTool` through `make starter-list`. The asset is 62,573
   rules in 8,048,017 bytes. The compile ran on macOS 26.7.3 only. The macOS 26.0 run is M5's. See the Decision
   Log entry of 2026-12-09 on the starter list's re-record.
-- The packaged-asset test routes real hosts to the fixture server through a test proxy, because the asset's
-  rules are host-anchored. It first evaluates the asset's rules against its URLs, so a pin bump that removes
-  one fails with a message to pick another.
+- Most of the asset's rules are host-anchored. The packaged-asset test and the UI exception check route real hosts
+  to the fixture server through a test proxy. The UI block check uses a host-free rule. Each test first evaluates
+  the asset's rules against its URLs, so a pin bump that removes one fails with a message to pick another.
 - The UI tests cover a clean install blocking a generic path rule on the first load, and the manager
-  showing the built-in row ready and not removable. Most rules are host-anchored, so the exception check
-  routes real hosts to the fixture server through a test proxy, and the block check uses a host-free rule.
-  Both tests first evaluate the asset's rules, so a pin bump that removes a fixture says to pick another.
+  showing the built-in row ready and not removable.
 - Every compiled list ends its blocks with a rule that exempts top-frame documents and pop-ups, so a bare
   rule never stops a page from loading as the top document, on the first load or a later one. See the Decision
   Log entry of 2026-12-08 on the exemption.
 - UI tests launch with the starter list off by default, so no UI test waits for its compile.
-- Nothing is bounded-dropped yet. A converter run that meets an exception it cannot bound fails. M4 made the
-  choice to drop the affected rules, and recorded the list again. See the Decision Log entry of 2026-12-09 on the
-  starter list's figures.
+- The converter as M2 built it failed a run that met an exception it could not bound. M4 replaced that with its
+  exception classes, which skip, narrow, or drop by class, and the starter list was recorded again with them. See
+  M4's As built, and the Decision Log entries of 2026-12-09 on the bounds and on the starter list's re-record.
 - A sidecar file beside the asset carries its hash, bytes, rules, snapshot, and converter version, so a launch
   can show the row and find the compiled copy without reading 7.5 MiB.
 
@@ -739,7 +740,9 @@ history, redirects, pop-ups, and the outgoing page through a successful handoff.
   shown inside the 100 ms budget on a cold start. M5 measures that on macOS 26.0. The wall time was 1.71 to 1.74 s,
   and the compiled store is 27,720,876 bytes. `StarterListPinTests` now holds 8,050,000 bytes and 62,600 rules, just
   over this asset, and its failure message says the six samples. The ceiling is not an acceptance of the cold
-  sample, and a larger asset needs the gated test run again before it moves.
+  sample, and a larger asset needs the gated test run again before it moves. It also supersedes the starter asset's
+  figure of 87.4 to 93.4 ms in the 2026-12-08 entry on ADR-07. That entry's figure of 70 ms for 50,000 rules is
+  superseded by the per-shape samples of the 2026-12-09 entry on the compile cost of a fetched list.
 - 2026-12-09: (run best guess) A removal cancels every operation of the source. `remove` cancelled only the fetch,
   which the fetch cleared when it returned, so a converter that was running for an update or a reconversion went on
   with the text of a source nobody keeps. Each check and each reconversion now runs as one tracked task per id, and
@@ -763,6 +766,16 @@ history, redirects, pop-ups, and the outgoing page through a successful handoff.
   list shape. The pass that converts saved lists again after a converter bump also reaches the compile call with no
   one waiting, so it joins the triggers. The entry of 2026-12-09 on the starter list's re-record gives the current
   asset's samples. The figures of the entry above stand for the asset they measured.
+- 2026-12-09: (run best guess) Compile cost at launch, amended. The ADR-08 deviation named two unattended triggers
+  for the compile call, a subscription check and the reconversion pass. A third is the launch path. `prepare`
+  compiles every saved source on the main actor when WebKit's store holds no compiled copy of it, up to 16 sources
+  one after another, with no user waiting. The entry on the compile cost of a fetched list said "at most one
+  compile per check". That bound does not cover this path. No mitigation is built. The deviation now states the path.
+- 2026-12-09: (run best guess) A confirmation of a subscription's accepted version leaves the conversion record alone
+  when an older converter made the rules. A 304 once cleared the problem and the attempt time of a failed
+  reconversion, so the row stopped saying "conversion failed" while the rules still came from the old converter. The
+  next launch then converted again before the day was out. The record clears only when the stored converter is
+  current. A regression test failed on the old behavior.
 
 ## References
 

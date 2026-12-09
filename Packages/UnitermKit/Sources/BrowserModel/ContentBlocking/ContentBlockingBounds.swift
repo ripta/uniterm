@@ -3,10 +3,10 @@ import Foundation
 /// The bounds on what the browser admits as rule lists, and the budget they come from.
 ///
 /// WebKit parses a rule list for the compile call on the calling thread, so the main thread pays for
-/// every byte handed over. The cost grows in a line: about 9 ms for each MiB in a debug build, and
-/// 40 ms for a 4.5 MiB list the size of a starter list. The budget is 100 ms of one uninterrupted
-/// main-thread turn, the point past which a window stops feeling immediate. An 8 MiB list takes
-/// about 70 ms of that.
+/// every byte handed over. The cost grows with the list's size, and it depends on the list's shape.
+/// The budget is 100 ms of one uninterrupted
+/// main-thread turn, the point past which a window stops feeling immediate. These bounds cap the
+/// input. They do not hold the call under the budget for every list shape.
 ///
 /// A compiled list takes about 1.8 times its source on disk, so the stored bounds count source bytes
 /// and leave room for the compiled copies.

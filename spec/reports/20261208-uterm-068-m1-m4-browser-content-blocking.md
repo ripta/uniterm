@@ -490,3 +490,42 @@ system. The coordinator told the implementer to stop probing and to measure the 
 
 A one-line `.cg.yaml` change that allows `swift run` came from this run's M2 implementer, as the user pointed out. It
 is committed as "Let cg run swift run, for the starter list tool".
+
+## Rebase and row review, 2026-12-09
+
+### Rebase
+
+`develop` was rebased onto `upstream/main` after the M4 commit, as the user asked. Four commits were already
+upstream and dropped out. A fifth, "Make the directory check sharing test certain its callers have joined", became
+empty and dropped too. Git reused recorded resolutions for two conflicts, in `spec/flaky-tests.md` and
+`UITests/ControllerConsentUITests.swift`. A third, in `spec/flaky-tests.md`, kept both entries. One snip became
+redundant and was dropped. The tree matched before and after that drop.
+
+On the rebased tree, `make lint` and `make check` passed. `make test-package` ran 6,552 tests with one failure,
+`ListConverterJobTests.testAHelperPastTheFootprintCapIsEnded`, which read a footprint of 0.
+
+### Row review
+
+Commit: "Keep a failed conversion's note through an unchanged update, and a helper's last footprint".
+
+The review found nothing blocking. All four kinds of list go through one validate, compile, and publish path. The
+user's two decisions hold. The ADR check found no conflict after the rebase.
+
+- CONFIRMED by a test that failed first, fixed: a subscription check answered 304 cleared the note of a failed
+  reconversion and its attempt time. The row read "Ready" while its rules still came from the old converter.
+- Cause found, fixed: the failing footprint test exposed a product race. A tick after the cap had ended the helper
+  read the dead helper's footprint as 0 and overwrote the recorded one. A new test forces that order and failed
+  before the fix. `spec/flaky-tests.md` has the entry.
+- Fixed: a milestone ID in a test comment; stale size and cost figures in three comments; `folder()` and `settle()`
+  copied across seven test classes, now shared in `BrowserHarness.swift`; two doc statements.
+- Proposal: the ADR-08 deviation now names the launch path. `prepare` compiles every saved source on the main actor
+  when WebKit holds no compiled copy, up to 16 in a row, with no user waiting. Nothing mitigates it. This deserves
+  the user's review.
+- Best guess: on an unchanged answer with an old converter, the whole conversion record is kept, attempt time
+  included. So the retry waits out its day.
+
+Checks after the fixes: `make fmt`, `make lint`, `make check`, `proposals.py check`, and the full `make test-package`
+passed. The harness change is in the package tests only, so no shared UI helper changed.
+
+Freeze hunks with origin `other` exist in UTERM-003, UTERM-017, and UTERM-042. The run did not make them and did
+not touch them.

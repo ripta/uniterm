@@ -173,25 +173,9 @@ final class BrowserSubscriptionTests: XCTestCase {
     }
   }
 
-  private var folders: [URL] = []
   private let clock = Clock()
   private let timers = Timers()
   private let fetcher = ScriptedFetcher()
-
-  override func tearDown() async throws {
-    for folder in folders { try? FileManager.default.removeItem(at: folder) }
-
-    folders = []
-  }
-
-  private func folder() -> URL {
-    let url = FileManager.default.temporaryDirectory.appending(
-      path: "uniterm-subscription-test-\(UUID().uuidString)", directoryHint: .isDirectory)
-
-    folders.append(url)
-
-    return url
-  }
 
   private func open(
     _ directory: URL, fetcher: (any ContentBlockingFetching)? = nil,

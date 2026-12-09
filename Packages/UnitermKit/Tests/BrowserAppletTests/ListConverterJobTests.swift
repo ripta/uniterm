@@ -170,6 +170,31 @@ final class ListConverterJobTests: XCTestCase, ScaleMeasuring {
     XCTAssertGreaterThan(job.lastFootprint ?? 0, 150 << 20)
   }
 
+  /// Catches a tick after the cap ended the helper that reads the dying process again. A helper
+  /// that is killed but not yet reaped can report no footprint, and that read replaced the one
+  /// that passed the cap. The test makes the two ticks run back to back, so no helper event can
+  /// land between them.
+  func testATickAfterTheCapEndedTheHelperKeepsTheFootprintThatEndedIt() async throws {
+    let url = try script("exec sleep 30")
+    var reads = [200 << 20, 0]
+
+    let job = ListConverterJob(
+      settings: settings(url, footprintCap: 150 << 20), scheduler: silent,
+      footprint: { _ in reads.isEmpty ? 0 : reads.removeFirst() })
+
+    let finished = Task { @MainActor in await job.run(text: Self.sample) }
+
+    while job.processID == nil { await Task.yield() }
+
+    job.tick()
+    job.tick()
+
+    let result = await finished.value
+
+    XCTAssertEqual(failure(of: result), .helper(.overFootprint))
+    XCTAssertEqual(job.lastFootprint, 200 << 20)
+  }
+
   func testGarbageFromTheHelperIsRefusedAsMisbehavior() async throws {
     let url = try script(#"printf '\377\377\377\377\377\377\377\377' >&3"#)
     let (result, _) = await runLimited(Self.sample, settings: settings(url))

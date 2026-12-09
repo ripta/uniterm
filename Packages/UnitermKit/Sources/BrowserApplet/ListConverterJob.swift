@@ -267,8 +267,11 @@ final class ListConverterJob {
 
   /// One look at the helper. A send that has not finished cannot carry a ping, so until it does the
   /// helper is held to the time bound alone. A helper that never reads is ended at it.
+  ///
+  /// Once a tick has ended the helper, later ticks do nothing. A killed helper that is not yet
+  /// reaped can read as zero, and that read would replace the footprint that ended it.
   func tick() {
-    guard let process, !cancelled else { return }
+    guard let process, !cancelled, ended == nil else { return }
 
     let moment = clock()
 

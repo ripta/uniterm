@@ -320,3 +320,23 @@ enum Pages {
       body: Data("<title>\(title)</title><body>\(body)</body>".utf8))
   }
 }
+
+extension XCTestCase {
+  /// A scratch folder that the test removes when it ends. The folder is not created.
+  func folder() -> URL {
+    let url = FileManager.default.temporaryDirectory.appending(
+      path: "uniterm-browser-test-\(UUID().uuidString)", directoryHint: .isDirectory)
+
+    addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+
+    return url
+  }
+
+  /// Returns once the catalog has loaded its saved lists and published the first set.
+  @MainActor
+  func settle(_ catalog: ContentBlockingCatalog) async {
+    await withCheckedContinuation { continuation in
+      catalog.whenSettled { _ in continuation.resume() }
+    }
+  }
+}

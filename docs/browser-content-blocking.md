@@ -14,7 +14,7 @@ list.
 - A filter list in text is converted first. See "Filter lists" below. A web page or a binary file is refused by
   name, and adds no row.
 - A list can hold up to 8 MiB and 150,000 rules. The manager holds up to 16 lists and 32 MiB in total. The
-  starter list counts toward both totals, so you can import 15 lists and about 24.5 MiB of your own.
+  starter list counts toward both totals, so you can import 15 lists and about 24.3 MiB of your own.
 - The lists belong to the browser, not to a pane. A list imported in one pane applies to every pane on its next
   load. Clearing website data leaves the lists in place.
 - The imported file is kept, so a list can be compiled again. A compiled list is reused after a relaunch.
@@ -125,5 +125,5 @@ you are on does not wait for the lists.
 
 ## A catalog from a newer uniterm
 
-A catalog file written by a newer uniterm is not changed. The manager says so and refuses imports and removals
+A catalog file written by a newer uniterm is not changed. The manager says so and refuses imports, subscriptions, and removals
 until it runs on that version.

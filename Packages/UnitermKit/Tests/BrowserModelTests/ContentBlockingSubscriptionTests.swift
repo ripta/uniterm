@@ -208,8 +208,9 @@ final class ContentBlockingSubscriptionTests: XCTestCase {
     XCTAssertEqual(again, document)
   }
 
-  /// An M1 reader reads an entry only when its keys are exactly the M1 keys and its kind is
-  /// `webkit-json`. A subscription entry has neither, so an older build keeps it as bytes.
+  /// A build from before subscriptions reads an entry only when its keys are exactly the keys it
+  /// wrote and its kind is `webkit-json`.
+  /// A subscription entry has neither, so an older build keeps it as bytes.
   func testAnOlderReaderKeepsASubscriptionEntryUnread() {
     let older: Set<String> = ["added", "bytes", "hash", "id", "kind", "name", "rules"]
     let written = entry()

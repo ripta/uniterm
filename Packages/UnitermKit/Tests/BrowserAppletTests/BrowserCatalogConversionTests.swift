@@ -128,26 +128,10 @@ final class BrowserCatalogConversionTests: XCTestCase {
 
   private static let day: TimeInterval = 24 * 3600
 
-  private var folders: [URL] = []
   private let clock = BrowserSubscriptionTests.Clock()
   private let timers = BrowserSubscriptionTests.Timers()
   private let fetcher = ScriptedFetcher()
   private let converter = LibraryConverter()
-
-  override func tearDown() async throws {
-    for folder in folders { try? FileManager.default.removeItem(at: folder) }
-
-    folders = []
-  }
-
-  private func folder() -> URL {
-    let url = FileManager.default.temporaryDirectory.appending(
-      path: "uniterm-conversion-test-\(UUID().uuidString)", directoryHint: .isDirectory)
-
-    folders.append(url)
-
-    return url
-  }
 
   private func open(
     _ directory: URL, converter: (any ContentBlockingConverting)? = nil, withConverter: Bool = true
@@ -735,6 +719,38 @@ final class BrowserCatalogConversionTests: XCTestCase {
     XCTAssertEqual(converter.calls, 3)
     XCTAssertNil(try entry(later).conversion?.problem)
     XCTAssertEqual(try entry(later).conversion?.converter, Int(ListProtocol.converterVersion))
+  }
+
+  /// Catches a 304 that wipes the problem of a failed reconversion. The rules still come from the
+  /// older converter, so the row has to keep saying so and the next launch has to try again.
+  func testAnUnchangedAnswerKeepsTheProblemOfAFailedReconversion() async throws {
+    let directory = folder()
+    let (first, _) = try await subscribed(directory)
+
+    XCTAssertNil(try entry(first).conversion?.problem)
+
+    try plantOlderConverter(directory)
+
+    converter.failNext("The converter stopped.")
+
+    let again = await open(directory)
+    let failed = try XCTUnwrap(try entry(again).conversion)
+
+    XCTAssertEqual(failed.converter, 1)
+    XCTAssertNotNil(failed.problem)
+
+    fetcher.script(.answer(SubscriptionResponse(status: 304)))
+
+    await runDailyCheck(again)
+
+    let held = try XCTUnwrap(try entry(again).conversion)
+
+    XCTAssertEqual(held.converter, 1)
+    XCTAssertEqual(held.problem, failed.problem)
+    XCTAssertEqual(held.attempted, failed.attempted)
+    XCTAssertEqual(
+      ContentBlockingWindowController.statusText(for: try XCTUnwrap(again.rows.first)),
+      "Ready, conversion failed")
   }
 
   /// Catches a converter revision that is reconverted again and again. The attempt has to reach
