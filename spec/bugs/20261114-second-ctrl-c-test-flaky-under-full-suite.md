@@ -60,3 +60,11 @@ On 2026-11-27 at 15:00 local time the test failed in a full `make test-package`,
 controller trust store's reader. The same three assertions failed, at `ScriptLimitsTests.swift:136`, `:137`, and `:142`.
 The other 3374 tests passed. `ScriptLimitsTests` passed alone right after. Six other full runs that day, on nearby
 trees, passed this test.
+
+## Fourth sighting
+
+On 2026-12-08 at 21:30 local time the test failed during `make ci-package`, in the landing worktree for the
+presentation extras batch. The head's last change touched only one UI test file, which the package tests do not build.
+The same three assertions failed, at `ScriptLimitsTests.swift:136`, `:137`, and `:142`. The test took 1.038 s. Every
+other package test passed. Two other sessions were running a full UI suite and a full `make test` on the same machine at
+the time, so the machine was under heavy load. A `make ci-package` on the previous head passed an hour earlier.

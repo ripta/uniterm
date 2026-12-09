@@ -65,6 +65,23 @@ fixed ones.
 
 ## Potential
 
+### `BrowserConsoleTests.testAFloodPastTheBurstIsCountedAsLost`, no flood line and no loss arrived
+
+- Seen: 2026-12-09, once, in CI `package` attempt 1 of #224, run 48230779890, at 04:53. #224's head touched no browser
+  code. Both waits ran their full 30 s. `BrowserConsoleTests.swift:430` timed out waiting for a loss, line 442 for
+  `flood 1499`, and line 461 found no `rate` reason. So none of the 1,500 lines reached the watch, as message or as loss.
+  The tests before and after it in the class passed. Main's CI passed it on the same day, and so did a local
+  `make ci-package` on #224's head.
+- Not known: whether the page ran the flood, and whether the watch was in place. The test dropped the page's
+  evaluation error. Its `watch` helper also took a failed read of the tab's events as a ready watch, so a watch that
+  never came up could pass as ready. The log holds no WebKit process line near the failure.
+- Tracing added 2026-12-09: the test keeps the evaluation's error. Both waits' failure messages now name the
+  evaluation's outcome, every `console-watch` state and reason, and the count and newest of the messages that arrived.
+  The `watch` helper keeps waiting on a failed read and names the last read error if it times out. At the next sighting,
+  an evaluation failure points at the page, a watch with no `ready` points at the bridge, and a ready watch with no
+  messages points at the relay from WebKit.
+- Status: cause unknown, tracing in place.
+
 ### `DirectoryResolverTests.testChecksOfOnePathShareOneCheckInFlight`, a gate opened before every caller joined
 
 - Seen: 2026-12-08, once, at 15:32, in a full local `make test-package` run under `caffeinate`. It did not run in CI,
@@ -110,7 +127,20 @@ fixed ones.
   heavy on file descriptors and forks, but nothing in it explains a SIGBUS. Not confirmed.
 - Tracing: the package job now keeps every crash report written during the job, as the `package-crash-reports`
   artifact. At the next sighting, the report names the crashed process, its version, and the faulting stack.
-- Status: unresolved.
+- Seen again: 2026-12-09, in CI `package` attempt 1 of #225, run 48242386219. #225 changed only a browser test and
+  spec files. Again `--self-test` passed and the plain run ended with `Bus error: 10`, about 10 s in.
+- Evidence from the crash reports: the artifact `package-crash-reports-attempt-1` held 18 reports, all for `/bin/bash`,
+  written from 06:18:12 to 06:18:19. Every one is `EXC_BAD_ACCESS`, SIGBUS, `KERN_PROTECTION_FAILURE` inside
+  `libsystem_malloc.dylib`, in `mfm_alloc` under `malloc_type_realloc` or a direct allocation from bash. macOS marks
+  each one a possible pointer authentication failure. All 18 fault at the same address, `0x102e3fce0`, in a `MALLOC`
+  region. The crashed processes include bash children of bash and the top-level bash that `make` started.
+- What that shows: the script runs under `/bin/bash`, the system's bash 3.2, since its `#!/usr/bin/env bash` finds
+  that one first on the runner. A forked child inherits its parent's heap. So the heap was already corrupt when the
+  children forked, and every later fork crashed on the same block. The fault is in bash 3.2's memory handling under
+  this script's load, or in the system allocator under bash 3.2. It is not in what the script checks.
+- Open for the user: the fix is a design call. The script could run under a current bash in CI and locally, or it
+  could drop the nested process substitution that drives bash 3.2 this hard. Both would also work together.
+- Status: unresolved, cause narrowed to `/bin/bash`'s heap.
 
 ### `ControllerTrustTests.FilePolicyTests.testReadingAStoreNearTheBoundIsFast`, a wall-clock bound under load
 
