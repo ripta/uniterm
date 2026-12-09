@@ -4,6 +4,14 @@ SHELL := bash -o pipefail
 .SUFFIXES:
 MAKEFLAGS += --warn-undefined-variables
 
+# The recipes and the repo's scripts run the first bash on PATH. The system bash 3.2 corrupted its
+# own heap under check-resolved-directory.sh and died with a bus error, so make refuses it here
+# rather than fail at random later.
+BASH_MAJOR := $(shell bash -c 'echo $${BASH_VERSINFO[0]}')
+ifneq ($(filter 0 1 2 3,$(BASH_MAJOR)),)
+$(error The first bash on PATH is version $(BASH_MAJOR), and the scripts need bash 4 or later. Install one with `brew install bash`, and put its bin directory ahead of /bin on PATH)
+endif
+
 # Everything the build writes stays under the repo, so a sandboxed shell can run it.
 
 # Xcode build output, including the .app bundle.

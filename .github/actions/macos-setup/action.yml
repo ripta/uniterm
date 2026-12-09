@@ -21,6 +21,17 @@ runs:
         sudo dscl . -create "/Users/$USER" UserShell /bin/zsh
         dscl . -read "/Users/$USER" UserShell
 
+    # The repo's scripts start with `#!/usr/bin/env bash`, and the image puts the system bash 3.2
+    # first. Under check-resolved-directory.sh that bash's heap broke: its crash reports show every
+    # bash process faulting inside malloc at one address. Homebrew's bash goes first on PATH for
+    # every later step, and the Makefile refuses a bash older than 4.
+    - name: Put a current bash first on PATH
+      shell: bash
+      run: |
+        [[ -x /opt/homebrew/bin/bash ]] || brew install bash
+        /opt/homebrew/bin/bash --version | head -1
+        echo /opt/homebrew/bin >> "$GITHUB_PATH"
+
     - name: Install the Metal toolchain
       shell: bash
       run: xcodebuild -downloadComponent MetalToolchain
