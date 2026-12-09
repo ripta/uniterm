@@ -217,6 +217,29 @@ final class ContentBlockingTests: XCTestCase {
     XCTAssertThrowsError(try document.checkRoom(adding: 1))
   }
 
+  /// The starter list takes a source and its bytes from the room a user's lists have.
+  func testTheReserveTakesASourceAndItsBytesFromTheRoom() {
+    let document = ContentBlockingCatalogDocument(
+      items: (0..<(ContentBlockingBounds.maxSources - 1)).map { _ in .unreadable(Data("{}".utf8)) })
+
+    XCTAssertNoThrow(try document.checkRoom(adding: 1))
+    XCTAssertThrowsError(
+      try document.checkRoom(adding: 1, reserve: .init(items: 1, bytes: 0)))
+
+    let empty = ContentBlockingCatalogDocument()
+    let total = ContentBlockingBounds.maxTotalBytes
+
+    XCTAssertNoThrow(try empty.checkRoom(adding: total))
+    XCTAssertThrowsError(try empty.checkRoom(adding: total, reserve: .init(items: 1, bytes: 1)))
+    XCTAssertNoThrow(try empty.checkRoom(adding: total - 5, reserve: .init(items: 1, bytes: 5)))
+  }
+
+  func testTheBuiltInErrorSaysTheListIsPartOfTheApp() {
+    XCTAssertEqual(
+      ContentBlockingError.builtInList.errorDescription,
+      "The starter list is part of uniterm. It cannot be removed.")
+  }
+
   /// A document nested far past Foundation's own limit fails the shape check, so it never reaches
   /// WebKit's compiler.
   func testADeeplyNestedListFailsTheCheckBeforeWebKitSeesIt() {

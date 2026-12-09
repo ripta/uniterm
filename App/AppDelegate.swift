@@ -421,6 +421,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     return nil
   }
 
+  /// UI tests set `UNITERM_BROWSER_STARTER_LIST` to `off`, so the browser starts with no bundled
+  /// list and a test that plants its own list does not wait on the starter's compile. Only debug
+  /// builds honor it, for the same reason as the other folders. Any other value, and no value, leave
+  /// the starter list on.
+  private func browserStarterListEnabled() -> Bool {
+    #if DEBUG
+      if debugEnvironment["UNITERM_BROWSER_STARTER_LIST"] == "off" { return false }
+    #endif
+
+    return true
+  }
+
   /// UI tests set `UNITERM_BROWSER_STORE` to `memory`, so the browser keeps its cookies and site data
   /// in memory and never reaches the developer's real store. The app's bundle identifier scopes the
   /// real store, and a UI test runs under the same one. Only debug builds honor it, for the same
@@ -556,7 +568,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // Every browser pane, new or restored, gets these. The engine is read at each search, so a
     // change in Settings applies to the next search in every open pane.
     var browserServices = BrowserServices.live(
-      searchEngine: { settings.value(of: .searchEngine) }, directory: browserDirectory())
+      searchEngine: { settings.value(of: .searchEngine) }, directory: browserDirectory(),
+      starterList: browserStarterListEnabled())
 
     if let downloads = browserDownloadsDirectory() {
       browserServices.downloadsDirectory = { downloads }

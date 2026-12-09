@@ -204,6 +204,11 @@ class UnitermUITestCase: XCTestCase {
     // other test keeps the store in memory, so none reaches the developer's real store.
     app.launchEnvironment["UNITERM_BROWSER_STORE"] =
       environment["UNITERM_BROWSER_STORE"] ?? "memory"
+
+    // The starter list compiles at every launch with a fresh browser folder, and it blocks
+    // hosts of its own. A test that checks the starter list turns it on.
+    app.launchEnvironment["UNITERM_BROWSER_STARTER_LIST"] =
+      environment["UNITERM_BROWSER_STARTER_LIST"] ?? "off"
     app.launchEnvironment["UNITERM_SCRIPT_DIR"] = scriptDirectory
     app.launchEnvironment["UNITERM_CONTROLLER_RUNS_DIR"] = scratch + "-controller-runs"
     app.launchEnvironment["UNITERM_CONTROLLER_POLICY_DIR"] = scratch + "-controller-policy"

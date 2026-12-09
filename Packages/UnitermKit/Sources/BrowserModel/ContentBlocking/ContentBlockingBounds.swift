@@ -44,6 +44,7 @@ public enum ContentBlockingError: Error, Equatable, LocalizedError, Sendable {
   case storedByNewerBuild
   case writeFailed(String)
   case unreadable(String)
+  case builtInList
 
   public var errorDescription: String? {
     switch self {
@@ -87,6 +88,9 @@ public enum ContentBlockingError: Error, Equatable, LocalizedError, Sendable {
 
     case .unreadable(let reason):
       return "The list could not be read: \(reason)"
+
+    case .builtInList:
+      return "The starter list is part of uniterm. It cannot be removed."
     }
   }
 }

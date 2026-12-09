@@ -83,8 +83,10 @@ This supports useful cosmetic coverage while preserving the intended scope of bl
 
 ### Which starter list should ship?
 
+Amended 2026-12-08; see Decision Log.
+
 Generate an ad-only WebKit JSON starter list offline from a pinned EasyList snapshot. Pin the converter
-revision and options. Ship the generated list as a separate resource with its source provenance, license,
+version and options. Ship the generated list as a separate resource with its source provenance, license,
 and attribution. Use an EasyList snapshot eligible for redistribution under CC BY-SA. Normal builds and
 M2 runtime use the checked-in JSON. The converter remains a maintainer tool until M4.
 
@@ -180,7 +182,9 @@ Amended 2026-12-08; see Decision Log. The proofs that need macOS 26.0 moved to M
   main-frame response is allowed, after the document's request is sent, so only the new document's
   subresources and later requests are under the new set. Attaching earlier would stop the document's own
   request, but a response that is then canceled leaves the retained page blocked. See the Decision Log entry
-  of 2026-12-08 on the attach point.
+  of 2026-12-08 on the attach point. The same holds for every later load in the tab, since each compiled
+  list ends in a rule that exempts top-frame documents and pop-ups. A rule that names the document type for
+  child frames still blocks a frame. See the Decision Log entry of 2026-12-08 on the exemption.
 - The navigation proof passes on macOS 26.7.3 only. The macOS 26.0 run is M5. See the Decision Log entries of
   2026-12-08 for the attach point, the bounds, and the compile numbers.
 - A page restored from the page cache sends no request, so the response decision never sees it. The tab
@@ -193,7 +197,7 @@ Amended 2026-12-08; see Decision Log. The proofs that need macOS 26.0 moved to M
 
 ### M2: Bundled starter list
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 Amended 2026-12-08; see Decision Log.
 
@@ -204,6 +208,31 @@ Amended 2026-12-08; see Decision Log.
   responsive while the list initializes. The same checks on macOS 26.0 are M5's.
 - The asset has reproducible inputs and conversion options, documented coverage and omissions, and verified
   licensing and attribution.
+
+**As built:**
+
+- The starter list is the catalog's built-in source. It has a fixed id, comes first, is never written to the
+  catalog file, cannot be removed, and counts toward the 16-source and 32 MiB bounds. It is prepared on every
+  load path, including a catalog that could not be read and one from a newer build. A missing or damaged asset
+  shows as a failed row and fails readiness.
+- The converter is `EasyListConversion`, run by `EasyListTool` through `make starter-list`. The asset is 62,574
+  rules in 7,909,067 bytes. The compile ran on macOS 26.7.3 only. The macOS 26.0 run is M5's. See the Decision
+  Log entry of 2026-12-08 on the fit.
+- The packaged-asset test routes real hosts to the fixture server through a test proxy, because the asset's
+  rules are host-anchored. It first evaluates the asset's rules against its URLs, so a pin bump that removes
+  one fails with a message to pick another.
+- The UI tests cover a clean install blocking a generic path rule on the first load, and the manager
+  showing the built-in row ready and not removable. Most rules are host-anchored, so the exception check
+  routes real hosts to the fixture server through a test proxy, and the block check uses a host-free rule.
+  Both tests first evaluate the asset's rules, so a pin bump that removes a fixture says to pick another.
+- Every compiled list ends its blocks with a rule that exempts top-frame documents and pop-ups, so a bare
+  rule never stops a page from loading as the top document, on the first load or a later one. See the Decision
+  Log entry of 2026-12-08 on the exemption.
+- UI tests launch with the starter list off by default, so no UI test waits for its compile.
+- Nothing is bounded-dropped yet. A converter run that meets an exception it cannot bound fails. M4 makes the
+  choice to drop the affected rules.
+- A sidecar file beside the asset carries its hash, bytes, rules, snapshot, and converter version, so a launch
+  can show the row and find the compiled copy without reading 7.5 MiB.
 
 ### M3: WebKit JSON subscriptions
 
@@ -239,12 +268,18 @@ baseline.
 - The navigation boundary proof passes on macOS 26.0. `BrowserBlockingBoundaryTests` covers the two attach
   points, and `BrowserBlockingTests` covers history, redirects, downloads, failed loads, sub-frames, pop-ups, and
   restores through the real tab. The document's own request is outside the boundary, as the Decision Log entry
-  of 2026-12-08 on the attach point states, so the run expects no block of it.
+  of 2026-12-08 on the attach point states, so the run expects no block of it on the first load or on any
+  later load in the tab, and none of a pop-up's. The run also checks that a frame document at an address a
+  rule covers is still blocked.
 - The compile call for the largest admitted input and for the starter list stays inside the ADR-08 budget on
   macOS 26.0. `BrowserBlockingCostTests` prints the numbers, with `UNITERM_BROWSER_TAB_COST` set.
 - The exact packaged starter asset compiles on macOS 26.0, blocks the fixture on the first eligible
   navigation, honors a matching exception, and leaves unrelated content loadable. The UI stays responsive
   while the list initializes.
+- The starter list compiles on every clean launch, so a deterministic WebKit compile fault on the shipped
+  asset would end the app at each launch of a fresh install on that macOS version. The run compiles the
+  packaged asset from an empty store on macOS 26.0 in a launched app, and the app stays running. M2 proved
+  this on macOS 26.7.3 only.
 
 ## Decision Log
 
@@ -293,7 +328,9 @@ history, redirects, pop-ups, and the outgoing page through a successful handoff.
 - 2026-12-08: (run best guess) M1 bounds: 8 MiB per list, 32 MiB total, 16 sources, 150,000 rules, a 4 MiB
   catalog file, and 80-character names. The compile call on macOS 26.7.3 in a debug build took 1.5 ms for
   1,000 rules, 14 ms for 10,000, 70 ms for 50,000, 140 ms for 100,000, and 210 ms for 150,000 (22.9 MB). The
-  per-list bound of 8 MiB sits near 70 ms against ADR-08's 100 ms budget. Lookup took 0.01 to 0.03 ms and
+  cost test's 50,000 rules took 70 ms. The starter asset, with 62,574 rules in 7.9 MB, took 87.4 to 93.4
+  ms over five runs, so the 8 MiB bound alone does not set the figure. The rule shape does. Against ADR-08's
+  100 ms budget, the byte and rule bounds are not shown to hold under 100 ms for every list shape. Lookup took 0.01 to 0.03 ms and
   attach took under 0.01 ms. The longest busy run-loop turn after the call returned was 0.04 to 0.13 ms.
   Compile wall time ran off the main thread at 2.3 to 2.6 s for 150,000 rules. The compiled store is about
   1.8 times the source. No input missed the budget, so no helper process was built.
@@ -319,9 +356,13 @@ history, redirects, pop-ups, and the outgoing page through a successful handoff.
   processes. This was not verified here. No helper process is used, because the compile call and the store are
   WebKit APIs that need the app's own store object, and a helper would need the compiled list moved back across
   a process boundary that WebKit does not offer. The exposure is bounded by 8 MiB and 150,000 rules for one
-  list, 32 MiB and 16 sources in all, and a 4 MiB catalog file. The checks bound the time of the main-thread
-  part to about 70 ms at the per-list limit. A fault inside WebKit's compile would end the app, since nothing
-  contains it. If the user wants isolation, the compile moves to a helper that returns a compiled file,
+  list, 32 MiB and 16 sources in all, and a 4 MiB catalog file. The measured main-thread part is 70 ms for
+  50,000 rules and 87.4 to 93.4 ms for the starter asset at 99% of the per-list byte limit. No check bounds
+  it below 100 ms for every shape of list within the limits. A fault inside WebKit's compile would end the
+  app, since nothing contains it. For an import, that is the user's own action. The starter list is
+  different. It compiles on every clean launch, so a deterministic compile fault on the shipped asset
+  would end the app at each launch of a fresh install on that macOS version. The asset is proven only on
+  macOS 26.7.3 until the macOS 26.0 run in M5, which carries a check for it. If the user wants isolation, the compile moves to a helper that returns a compiled file,
   and the bounds above stay.
 - 2026-12-08: (run best guess) ADR-18 P1 and a newer catalog version. A catalog with a newer `version` uses
   none of its entries. A newer version means the envelope or an entry's meaning changed, so this build cannot
@@ -352,6 +393,98 @@ history, redirects, pop-ups, and the outgoing page through a successful handoff.
 - 2026-12-08: (run best guess) The manager is a Window menu command, "Content Blocking Lists...", and the
   toggle is a Browser menu command plus a toolbar button. The toolbar button shows blocking on or off for the
   selected tab only.
+- 2026-12-08: (run best guess) The starter list is made from the EasyList general, ad server, third-party,
+  specific, and allowlist files, with the adult list's ad server, third-party, specific, and allowlist files.
+  25 files in all, each pinned by hash at one commit. EasyPrivacy, the annoyance lists, and the adult lists'
+  non-ad files are left out. "Ad-only" read as ads and ad servers. The adult ad lists are ad lists, and a clean
+  install should cover the sites that use them. If the user wants them out, drop five inputs from the pin.
+- 2026-12-08: (run best guess) The EasyList repository has no licence file. The terms are on the licence page,
+  read on 2026-12-08, which offers CC BY-SA 3.0 or GPL v3 or later. The starter list takes CC BY-SA 3.0. The
+  pin records the page, the date, and the choice. `ThirdParty/easylist/LICENSE` holds the page's statement and
+  the legalcode, fetched and hash-checked. `NOTICE` holds the attribution, the changes, and that uniterm's own
+  licence does not cover the list. `make licenses` copies both into the app's licence folder and fails when the
+  licence hash differs from the pin. The terms can be met, so the milestone needed no review before shipping.
+- 2026-12-08: (run best guess) A block with no `resource-type` and a block that is only third-party omit the
+  type list. WebKit then matches every type, including pop-ups and child frames, which is what the filters mean.
+  Writing every type out put the asset over the 8 MiB bound. `$subdocument` filters become a `document` rule
+  with `load-context` `child-frame`, plus the typed rule, since WebKit has no sub-document type. A filter for
+  the `object` type is skipped, since WebKit never loads one, and a `$~object` is read as no option.
+- 2026-12-08: (run best guess) A host-anchored pattern, `||host^`, becomes `^[^:]+://([^/]+\.)?host[:/]`. It
+  uses no alternation and no `{n}`, which WebKit's regex subset does not take. Domains in `$domain=` become
+  `if-domain` or `unless-domain` with a leading `*`. A filter that mixes the two forms, or one with a domain
+  WebKit cannot match, is skipped and counted in the report.
+- 2026-12-08: (run best guess) A converter run fails when an exception cannot be bounded to the rules it
+  affects. This run had none, so the report reads "unbounded exceptions: 0". The bounded drop, which omits the
+  affected rules, is M4's, since this milestone's converter stays a maintainer tool.
+- 2026-12-08: (run best guess) Hiding rules are grouped by their domain set and split into 250 selectors per
+  rule. A hiding exception becomes its own rule after the group it covers. A selector outside the plain CSS
+  list is skipped and counted.
+- 2026-12-08: (run best guess) Fit of the starter list on macOS 26.7.3 in a debug build, compiled as the
+  catalog compiles it, with the exemption rule added. The asset is 7,909,067 bytes against the 8 MiB bound,
+  with 62,574 rules. Five runs of `BrowserBlockingCostTests` in separate processes gave a compile call on
+  the main thread of 87.425, 89.402, 89.858, 92.342, and 93.392 ms against ADR-08's 100 ms. That is a
+  count of 5, a minimum of 87.4 ms, a median of 89.9 ms, and a maximum of 93.4 ms. An earlier set of five,
+  taken before the compile text kept each rule's own bytes, gave 85.6 to 90.0 ms. The wall time was 1.79 to
+  1.87 s against the 10 s wait. The longest busy run-loop turn after the call was 0.053 to 0.839 ms, a
+  lookup 0.014 to 0.020 ms, and the compiled store 27,552,627 bytes. The first measurement, before the
+  exemption and the trailing-separator fix, was 84.5 ms for 62,544 rules in 7,905,331 bytes. No bound was
+  raised and no fallback, such as tighter grouping or dropping hiding rules, was needed. The margin to the
+  100 ms budget is about 7 ms at the maximum. `StarterListPinTests` holds a ceiling of 8,000,000 bytes and 63,000 rules
+  with no gate, so a pin bump that grows the asset says to rerun the gated cost test and record it
+  before the ceiling moves.
+- 2026-12-08: (run best guess) The starter id is a fixed UUID and its name is "Starter list (EasyList)". Its
+  compiled copy is named by the id and the asset hash, so a changed asset leaves a stale copy, and the next
+  launch removes it unless the catalog is read-only. A user's quota is 15 lists, with the starter list's bytes
+  taken from the 32 MiB total. The debug environment value `UNITERM_BROWSER_STARTER_LIST=off` leaves the list
+  out, and UI tests set it unless a test asks for it, so no UI test waits for a 2 second compile. The
+  variable exists in debug builds only.
+
+- 2026-12-08: (run best guess) A rule list no longer blocks a page's own document, on any load. The work
+  found that M1's attach point only delayed the effect. The lists stay installed in the tab after the first
+  response, so every later top-level request, a clicked link for one, was matched too. A rule that names no
+  resource type matches the document type in WebKit, and 52,138 of the starter list's 56,340 block rules named
+  none. A trace test loaded one page and then navigated the top level to an address that a bare rule
+  matched. On the unchanged code it failed, even for the first load, since a tab built with the lists installed
+  has them for its first request. In EasyList a bare filter never matches the main document, so the shipped
+  behavior contradicted the text of M1's As built block, this log, M5, and the user doc. The choice is to
+  make the text true for every source. The compile text of every list that holds a `block` rule gets one rule
+  right after its last `block`. It is `ignore-previous-rules` for `document` and `popup` loads in the top
+  frame. A pop-up needed `popup` in the type list, since a bare rule matched it too. `ignore-previous-rules`
+  reaches the rules of its own list only, and every kind of rule in it, so a hiding rule that stood before
+  it lost to it on the same page. Trying the exemption at the end of the list hid nothing, and the hiding
+  test failed, so the rule goes after the last `block` and hiding rules from before that point move to just
+  after it. Other rules before the exemption that match a top document, such as `make-https`, lose to it
+  too. A list with no `block` rule is compiled as it is. The stored source, its hash, its byte count, and its
+  rule count stay as written, so the bounds apply to the source. The compiled name carries a format number,
+  so a copy compiled earlier is never reused, and the starter list's old copy is dropped at the next
+  launch. A rule for child-frame documents still blocks the frame, and so does a bare rule. If this is wrong,
+  a WebKit JSON author can no longer block a whole page from loading as the top document, and a
+  `make-https` rule placed before a `block` loses to the exemption for top documents. Tests:
+  `BrowserBlockingTopLevelTests` and the starter asset's top-level and frame checks in
+  `BrowserStarterListTests`.
+- 2026-12-08: (run best guess) The starter list's separator gap is closed. An ABP separator, `^`, also
+  matches the end of the address. The converter's class `[^a-zA-Z0-9_.%-]` does not, so a pattern that ends
+  in a separator missed an address that ends there. Of the 53,240 patterns in the pinned inputs that end in
+  `^`, 53,215 are a host followed by `^`, where an address always has a path, so nothing is lost. The other
+  25 are 22 blocks and 3 exceptions. One exception is a request exception for a `Promo-Banner-Ad.png`
+  address that ends in `^`, and the other two are pop-up exceptions. A block stayed active for an
+  address that ends at `.png`, which over-blocks against EasyList. Each such
+  pattern now yields a second rule that ends the address in place of the separator. The converter version
+  moved to 2, the asset gained 30 rules and 3,736 bytes, and the pin was recorded again. The counts come
+  from a scan of the inputs that ignores a few option forms, so they are close and not exact.
+- 2026-12-08: (run best guess) Amended "Which starter list should ship?". It said "Pin the converter
+  revision and options". The work pins a converter version number, which `EasyListConverter` carries and
+  the pin and the sidecar record, together with the canonical options. The reading of "ad-only" is
+  EasyList proper, with its adult-site ad sections included, and nothing from EasyPrivacy or the annoyance
+  lists. Dropping the adult sections means removing the five `easylist_adult` inputs from the pin and
+  recording the list again. The pin test holds the exact list of input paths, so a widening needs a person
+  to change the test.
+- 2026-12-08: (run best guess) Input 25, `easylist_adult/adult_allowlist_popup.txt`, is empty at the pinned
+  commit, and the repository's template still includes it. It stays in the pin with the hash of the empty
+  string and a comment that says so. A later snapshot that fills it is then read by the bump.
+- 2026-12-08: (run best guess) `BrowserServices.live` defaults to no starter list. Three package tests that
+  build the live services compiled the 7.9 MB asset and left a 27 MB store each run. Only the app asks for
+  the list, with `starterList: true`.
 
 ## References
 

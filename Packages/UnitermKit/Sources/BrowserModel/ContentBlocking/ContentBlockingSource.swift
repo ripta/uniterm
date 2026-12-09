@@ -30,9 +30,10 @@ public struct ContentBlockingSource: Equatable, Sendable, Identifiable {
 
   /// The name WebKit stores the compiled list under. It carries a prefix of the content hash, so
   /// the compiled list of one set of bytes is found again after a relaunch and never mistaken for
-  /// the compiled list of other bytes.
+  /// the compiled list of other bytes. The format number does the same for the text compiled from the
+  /// bytes.
   public var compiledIdentifier: String {
-    "\(id.uuidString.lowercased())-\(hash.prefix(16))"
+    "\(id.uuidString.lowercased())-\(hash.prefix(16))-f\(ContentBlockingRules.compileFormat)"
   }
 
   /// The name of the file that holds the source bytes, inside the catalog's folder for them.

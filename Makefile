@@ -324,6 +324,14 @@ vendor-janet: ## Fetch the pinned Janet release, verify it, build the amalgamati
 licenses: ## Collect the license notices for Ghostty, its libraries, the Swift packages, and the web assets into Licenses/
 	scripts/collect-licenses.sh
 
+.PHONY: starter-list
+starter-list: ghostty ## Generate the browser's starter list from the pinned EasyList snapshot and check it against starter-list.pin. Needs the network
+	scripts/fetch-starter-list.sh
+
+.PHONY: record-starter-list
+record-starter-list: ghostty ## Generate the starter list and write its hashes into starter-list.pin. Needs the network
+	scripts/fetch-starter-list.sh --record
+
 .PHONY: web-assets
 web-assets: ## Fetch the pinned Markdown parser and sanitizer, verify them, and copy them in. Needs the network
 	scripts/fetch-web-assets.sh

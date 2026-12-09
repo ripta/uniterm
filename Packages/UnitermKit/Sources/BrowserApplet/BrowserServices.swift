@@ -138,11 +138,17 @@ extension BrowserServices {
   /// under `directory`, or under Application Support when `directory` is nil. A folder that cannot
   /// be named leaves the list in memory, which only costs the hint it carries. The app never names
   /// the list's type, so it needs no more than this product.
+  ///
+  /// The starter list ships in the app and is the catalog's built-in list. The app turns it on
+  /// with `starterList: true`. The default is off, so a caller that does not ask never compiles
+  /// the 7.9 MB list.
   public static func live(
-    searchEngine: @escaping @MainActor () -> SearchEngine, directory: URL? = nil
+    searchEngine: @escaping @MainActor () -> SearchEngine, directory: URL? = nil,
+    starterList: Bool = false
   ) -> BrowserServices {
     let store: HSTSStore
     let catalog: ContentBlockingCatalog
+    let builtIn = starterList ? StarterList.builtIn() : nil
 
     do {
       let file = try HSTSStore.defaultFile(in: directory)
@@ -150,13 +156,14 @@ extension BrowserServices {
       store = HSTSStore(file: file)
       catalog = ContentBlockingCatalog(
         directory: file.deletingLastPathComponent()
-          .appending(path: "ContentBlocking", directoryHint: .isDirectory))
+          .appending(path: "ContentBlocking", directoryHint: .isDirectory),
+        builtIn: builtIn)
     } catch {
       Logger(subsystem: "dev.uniterm.app", category: "browser")
         .error("the HSTS list has no folder, so it stays in memory: \(String(describing: error))")
 
       store = HSTSStore()
-      catalog = ContentBlockingCatalog()
+      catalog = ContentBlockingCatalog(builtIn: builtIn)
     }
 
     catalog.start()

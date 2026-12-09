@@ -10,7 +10,7 @@ sits on top of it and is the run's base.
 | Milestone | Run status |
 |-----------|------------|
 | UTERM-068 M1 | DONE |
-| UTERM-068 M2 | IN PROGRESS |
+| UTERM-068 M2 | DONE |
 | UTERM-068 M3 | QUEUED |
 | UTERM-068 M4 | QUEUED |
 
@@ -158,3 +158,133 @@ No ADR candidate passed the bar. No bug outside the milestone was found.
 - The freeze check flags amendments to UTERM-003, UTERM-017, and UTERM-042 with origin `other`. This run did not make
   them and did not touch them.
 - `proposals.py check` reports Pending overrides on UTERM-048, UTERM-052, and UTERM-053, which are `implemented`.
+
+## M2: Bundled starter list
+
+Commit: "Ship an EasyList starter list, and keep rules off a page's own load".
+
+### What was built
+
+- `EasyListConversion` and the `EasyListTool` maintainer executable convert EasyList to WebKit JSON. The app links
+  neither.
+- `starter-list.pin` pins 25 EasyList inputs at one commit, with hashes, the licence text's hash, the converter
+  version, and the options. `make starter-list` verifies them and reproduces the asset. `make record-starter-list`
+  rewrites the pin.
+- The asset ships as a `BrowserApplet` resource with a sidecar. It is the catalog's built-in source: a fixed id,
+  first in the set, never written to the catalog file, not removable, and counted against the user's room. Users get
+  15 lists.
+- `BrowserServices.live` leaves the starter off by default. Only the app turns it on. A debug-only
+  `UNITERM_BROWSER_STARTER_LIST=off` turns it off, and `launchApp` in the UI tests sets that unless a test asks.
+- Licence: EasyList's licence page offers CC BY-SA 3.0 or GPL v3 or later. The run took CC BY-SA 3.0.
+  `ThirdParty/easylist/` holds `LICENSE`, `NOTICE`, and `CONVERSION-REPORT.txt`, and `make licenses` copies the first
+  two into the app's licences.
+
+### Numbers
+
+- Asset: 7,909,067 bytes against the 8 MiB bound, 62,574 rules, converter version 2.
+- Conversion: 81,995 filters read, about 80,560 converted, about 1,435 skipped, none with an exception whose effect
+  could not be bounded. The skipped counts by reason are in `CONVERSION-REPORT.txt`.
+- Compile call on the main thread, five samples in separate processes, macOS 26.7.3, debug build: minimum 87.4 ms,
+  median 89.9 ms, maximum 93.4 ms, against a 100 ms budget. Wall time 1.79 to 1.87 s. Compiled store 27.6 MB.
+
+The margin is thin. An ungated test holds the asset under 8,000,000 bytes and 63,000 rules, and says to rerun the
+gated measurement before raising either.
+
+Reproduce with `UNITERM_BROWSER_TAB_COST=1 make test-package-select PACKAGE_TESTS='BrowserBlockingCostTests'`.
+
+### A correction to M1
+
+M1 recorded that a rule never stops a page's own document request. The review of M2 showed that was false. A tab's
+web view is built with the lists installed, so a rule with no resource type blocked the top document, on the first
+load and on later ones. 52,138 of the starter's block rules carry no type. A real-tab test failed on the unfixed
+code with no request reaching the server.
+
+The fix makes the recorded behavior true for every source. When a list has a block rule, its compile text gains one
+rule after the last block that exempts top-frame `document` and `popup` loads. Hiding rules from before that point
+move after it, since an exemption at the end cancelled hiding. The stored source, its hash, and its counts are
+unchanged, and each rule's original bytes are kept. Compiled identifiers gained a suffix, so no earlier copy is
+reused. M1's As built bullet, M5, the Decision Log, and the user doc are corrected.
+
+### Checks and scope
+
+The scope widened from the plan's list. M2 edits `UITests/UnitermUITestCase.swift`, a shared UI helper, so the full
+UI suite ran once, as the project's rule and the plan's worst case say.
+
+- `make lint`, `make check`, `make licenses`, `make starter-list`: pass on the final tree.
+- `make test-package`: pass, about 16 minutes, after the last source edit. A one-word comment edit followed.
+- `make test-app`: 59 minutes, 8 failures in 162 tests, on the tree before the review fixes. See below.
+- The three browser UI classes on the final tree: recorded under "UI classes on the final tree".
+
+### Unowned failures in the full UI suite
+
+The full suite failed these eight. Each class passed when rerun alone.
+
+- `BrowserBlockingUITests.testAListImportedInTheManagerReachesAnOpenPaneOnItsNextLoadAndRemovalEndsIt`: no browser
+  pane opened.
+- `BrowserPageUITests.testACommandClickOnALinkOpensASelectedTabRightAfterItsOpener`: the Cmd-click opened no tab.
+- `MarkerUITests.testTheBadgeMenuNamesItsControllerForReview`: the badge menu listed no controller.
+- `MessageHistoryUITests.testTheLossStripCountsWhatAnInfoFloodDroppedInDark`: the shell never finished its notes.
+- `PendingRequestsUITests.testAnOutsideProgramsFirstPaneOpensWithoutBringingUnitermForward`.
+- `ScriptRunUITests.testAScriptCapturesItsTerminalInAMinimizedWindowAndAViewerIsRefused`: the review never reached
+  the panel.
+- `TabsUITests.testAHiddenTabsShellSeesTheWindowSize`: the hidden tab's shell kept 119 columns.
+- `TerminalLinkUITests.testCommandClickOnARelativePathOpensNothingAndSaysWhy`: the message did not say why.
+
+Evidence that M2 does not own them: seven are in classes M2 does not reach, every UI test launches with the starter
+off, and each class passed alone. Another terminal app was frontmost at the start of at least one failing test. The
+failures began in the suite's first minute and ran through it. Another session's `make ci-package` overlapped the
+last 26 minutes.
+
+What stays uncertain: no reproduction in the original order, and no run on the base commit. A passing rerun does not
+prove a fix. The crash report folder was not read.
+
+### Best guesses during M2
+
+- **The top-frame exemption**, above. If wrong, a WebKit JSON author regains the power to block a whole page from
+  loading as the top document, and the appended rule goes. A side effect: a `make-https` or other rule before the last
+  block also loses to the exemption for top documents.
+- **"Ad-only" is EasyList proper, adult ad files included.** Nothing from EasyPrivacy or the annoyance lists. A
+  default install therefore carries rules that name adult sites. Dropping them means removing the five
+  `easylist_adult` inputs from the pin. The reviewer left this to the user.
+- **The starter cannot be removed or disabled.** The per-tab toggle is the way out. A stored "off" needs a catalog
+  format change.
+- **The starter counts toward the bounds**, and it activates when the catalog file is unreadable or from a newer build.
+- **Blocks with no type carry no `resource-type`.** Writing every type out put the asset over 8 MiB. The exemption
+  above is what keeps them off top documents.
+- **A trailing `^`** yields a second rule that ends the address there. One request exception in the pinned inputs
+  needed it, or its block stayed active.
+- **The exception test routes real hosts to the fixture server through a test proxy**, since the asset has almost no
+  host-free exceptions.
+- **The pin holds a converter version constant**, not a revision. The starter-list decision is amended in place.
+
+### Review findings
+
+All fixed unless noted.
+
+- Bare blocks matched top documents. CONFIRMED by a failing test, fixed as above.
+- Three unrelated package tests compiled the real asset, since `live` defaulted the starter on.
+- Nothing ungated guarded a pin bump against the budget.
+- The starter-list decision still said "converter revision".
+- The ADR-07 deviation quoted 70 ms and reasoned only about imports. It now gives the measured range and the
+  every-clean-launch exposure, proven only on macOS 26.7.3 until M5. M5 gained a check for it.
+- `ConnectRelay` listened on all interfaces. It binds to loopback.
+- Input 25 of the pin is empty upstream at the pinned commit. It stays, with a comment, and the pin test asserts the
+  exact input list.
+- The adult ad inputs: disposition `user`. Not changed.
+- Licence gaps the reviewer called non-blocking, not changed: the EasyList file headers' own copyright lines are not
+  carried into the asset, and the asset has no notice beside it inside the bundle.
+- A list that repeats the key `action` on a rule could misplace the exemption, since placement uses Foundation's
+  reading. It does not change what WebKit blocks. Not filed.
+
+ADR candidates checked against the bar: a numeric 100 ms main-thread budget is the proposal's figure, not ADR-08's.
+It did not pass the bar here and is not recorded.
+
+### Left for the user
+
+- Whether a default install should carry the adult ad files.
+- `.cg.yaml` has a one-line change this run did not make. It is not committed by this run.
+
+### UI classes on the final tree
+
+`make test-app-select UI_TESTS='BrowserBlockingUITests BrowserUITests BrowserPageUITests'` ran on the final tree,
+after the review fixes: 31 tests, 0 failures, 193 seconds.

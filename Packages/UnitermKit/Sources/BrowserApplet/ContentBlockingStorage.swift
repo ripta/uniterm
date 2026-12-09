@@ -48,7 +48,9 @@ actor ContentBlockingStorage {
   /// One change to the catalog. A change is applied to the file as it is when the lock is held, so
   /// another instance's entries survive it.
   enum Change: Sendable {
-    case add(ContentBlockingSource, data: Data)
+    case add(
+      ContentBlockingSource, data: Data,
+      reserve: ContentBlockingCatalogDocument.Reserve = .none)
     case remove(UUID)
   }
 
@@ -112,10 +114,10 @@ actor ContentBlockingStorage {
 
     do {
       switch change {
-      case .add(let source, let data):
+      case .add(let source, let data, let reserve):
         guard !document.sources.contains(where: { $0.id == source.id }) else { return }
 
-        try document.checkRoom(adding: data.count)
+        try document.checkRoom(adding: data.count, reserve: reserve)
 
         try AtomicFile.write(data, to: sourceFolder.appending(path: source.sourceFileName))
 

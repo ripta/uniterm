@@ -25,6 +25,15 @@ final class BrowserBlockingUITests: UnitermUITestCase {
     <script>addEventListener('load', () => { new Image().src = '/done-img.png'; })</script>
     """
 
+  /// The starter list's generic rule for a path that holds `-banner-ads-` reaches a loopback server,
+  /// since it has no host to anchor to.
+  private static let starterPage = """
+    <!doctype html><title>Starter page</title>
+    <p>Starter page</p>
+    <img src="/img/top-banner-ads-1.png" width=4 height=4><img src="/img/ok-img.png" width=4 height=4>
+    <script>addEventListener('load', () => { new Image().src = '/done-img.png'; })</script>
+    """
+
   override func setUpWithError() throws {
     try super.setUpWithError()
 
@@ -74,11 +83,13 @@ final class BrowserBlockingUITests: UnitermUITestCase {
   }
 
   /// Launches the app, starts the server from its terminal, and opens a browser pane at `path`.
-  private func launchWithPage(_ path: String) throws -> (app: XCUIApplication, window: XCUIElement)
-  {
-    try server.write(page: "blocking.html", Self.page)
+  private func launchWithPage(
+    _ path: String, environment: [String: String] = [:], page: String? = nil,
+    named name: String = "blocking.html"
+  ) throws -> (app: XCUIApplication, window: XCUIElement) {
+    try server.write(page: name, page ?? Self.page)
 
-    let app = launchApp()
+    let app = launchApp(environment: environment)
     let window = mainWindow(in: app)
 
     _ = waitForTerminal(in: app)
@@ -180,6 +191,46 @@ final class BrowserBlockingUITests: UnitermUITestCase {
     app.menuBars.menuItems["Toggle Content Blocking in This Tab"].click()
 
     XCTAssertTrue(waitFor(button, timeout: 5) { $0 == "off" }, "the menu command changed nothing")
+  }
+
+  /// Catches a starter list that does not reach a clean install. The app starts with the starter
+  /// list on and nothing planted. The manager shows it as the built-in row, ready, with no way to
+  /// remove it.
+  func testACleanInstallShowsTheStarterListReadyAndCannotRemoveIt() throws {
+    let app = launchApp(environment: ["UNITERM_BROWSER_STARTER_LIST": "on"])
+
+    _ = waitForTerminal(in: app)
+
+    let manager = openManager(in: app)
+    let name = manager.staticTexts["content-blocking-name-0"]
+
+    XCTAssertTrue(name.appears(timeout: 15), "the starter list never showed")
+    XCTAssertTrue(
+      (name.value as? String ?? "").hasSuffix("built in"), "the row is not marked built in")
+    XCTAssertTrue(
+      waitFor(manager.staticTexts["content-blocking-status-0"], timeout: 60) { $0 == "Ready" },
+      "the starter list never became ready")
+
+    name.click()
+
+    XCTAssertFalse(manager.buttons["content-blocking-remove"].isEnabled)
+
+    keepForReview(manager, check: "browser-blocking", name: "manager-starter")
+  }
+
+  /// Catches a starter list that does not block on a clean install. The app starts with the starter
+  /// list on and nothing planted. The first load blocks the image the list covers and loads the other.
+  func testACleanInstallBlocksWhatTheStarterListCoversOnTheFirstLoad() throws {
+    let (_, window) = try launchWithPage(
+      "/starter.html", environment: ["UNITERM_BROWSER_STARTER_LIST": "on"], page: Self.starterPage,
+      named: "starter.html")
+
+    XCTAssertTrue(server.waitForRequest("GET /img/ok-img.png"), "the unrelated image never loaded")
+    XCTAssertEqual(
+      server.requests("GET /img/top-banner-ads-1.png").count, 0,
+      "the first load was not blocked")
+
+    keepForReview(browser(in: window), check: "browser-blocking", name: "starter-blocks")
   }
 
   /// Catches a manager that cannot import, one that does not show the list, a list that does not

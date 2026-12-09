@@ -1,0 +1,85 @@
+# The starter list that the browser bundles, and where it came from.
+# scripts/fetch-starter-list.sh reads this file. Bump it deliberately, run the script with --record,
+# then run make licenses.
+#
+# The list is generated offline. The inputs are the section files of the EasyList repository at one
+# commit, in the order that the repository's easylist.template includes them. This is EasyList
+# proper, with its adult-site sections. Nothing comes from EasyPrivacy or the annoyance lists. The
+# repository holds no assembled easylist.txt and no licence file, so the inputs are the section
+# files and the licence terms come from the licence page named below.
+#
+# The converter is Packages/UnitermKit/Sources/EasyListConversion. CONVERTER_VERSION moves with any
+# change that alters its output for an input. CONVERTER_OPTIONS is the canonical form of the
+# options. The OUTPUT_ lines pin the generated file, so a change to an input, the converter, or the
+# options fails the script until the pin is recorded again.
+#
+# A test hashes the shipped files against this file.
+EASYLIST_REPOSITORY=https://github.com/easylist/easylist
+EASYLIST_RAW_URL=https://raw.githubusercontent.com/easylist/easylist
+EASYLIST_COMMIT=42cccd1d119328d0d7e6f336da2eec002922990a
+EASYLIST_COMMIT_DATE=2026-12-09
+INPUT_COUNT=25
+INPUT_01_PATH=easylist/easylist_general_block.txt
+INPUT_01_SHA256=a3ea084536d912107cbb75e0887a72a4ab477def59857115ddbaffc1bed497fd
+INPUT_02_PATH=easylist/easylist_general_block_dimensions.txt
+INPUT_02_SHA256=7ace812fc0cc8ae9080816970fe5f69c22989aaec154aa510428ac08dab21ca6
+INPUT_03_PATH=easylist/easylist_general_block_popup.txt
+INPUT_03_SHA256=7fc211fe028499c385c42c52fce8ab6e26b2621f26c10ac9389534db399d6784
+INPUT_04_PATH=easylist/easylist_general_hide.txt
+INPUT_04_SHA256=2382fd47a2a754c7d6a014e8bd7372a553c4964d274f32c323a8a7dbbd4c3aff
+INPUT_05_PATH=easylist/easylist_allowlist_general_hide.txt
+INPUT_05_SHA256=9a562b47478f059b514e34d026dfe24b825cd041903944c2a188205f9e8f36f6
+INPUT_06_PATH=easylist/easylist_adservers.txt
+INPUT_06_SHA256=e99314515a0f39aacfc372d89f5239b3f8aae4cb2bb6f1015f27ff60e39ebb71
+INPUT_07_PATH=easylist/easylist_adservers_popup.txt
+INPUT_07_SHA256=d0e2884f8e13f6fb2c4e505d0312e603ddf71dd3ea3dc17bdfd627b2c3a72b8c
+INPUT_08_PATH=easylist_adult/adult_adservers.txt
+INPUT_08_SHA256=0061e05d59f428f4abaee0d5a9b010a2a200b0f7202da68b23397cf048986be9
+INPUT_09_PATH=easylist_adult/adult_adservers_popup.txt
+INPUT_09_SHA256=a19aebae217b016aaf3456363d8014970a1ef26180e82f40fbbad947c417641d
+INPUT_10_PATH=easylist/easylist_thirdparty.txt
+INPUT_10_SHA256=c34254adfddac1b27d7c1cdd24e62bd70e2315cd5a2cea7447c5d3a36d4feb7b
+INPUT_11_PATH=easylist/easylist_thirdparty_popup.txt
+INPUT_11_SHA256=2a9ebf6cceecb6e62dd9afb30ad469465fa58dc04f65cc7c37c9451e88256f3d
+INPUT_12_PATH=easylist_adult/adult_thirdparty.txt
+INPUT_12_SHA256=20698d9e841fca2cd5b2bc6204142e9aac39e2d576a57a3494373d4a0acf22c7
+INPUT_13_PATH=easylist_adult/adult_thirdparty_popup.txt
+INPUT_13_SHA256=e7a619a478a3fd1a7d7fc178053aca2434b20176735e89a4d00e7753fe34904d
+INPUT_14_PATH=easylist/easylist_specific_block.txt
+INPUT_14_SHA256=d6cf2f5dc252ca3e09b8dca52411e00af4d7a0c09530bac313c13c452ca80eeb
+INPUT_15_PATH=easylist/easylist_specific_block_popup.txt
+INPUT_15_SHA256=f61a3d600785cff30b36b2b6a9e7ee967321b822f9476294cf2ca2ce4b7ffd34
+INPUT_16_PATH=easylist_adult/adult_specific_block.txt
+INPUT_16_SHA256=a6e666d47b956bbd3a0ae7416ef260dac279c27527af05cdc1b92a95b9e0defa
+INPUT_17_PATH=easylist_adult/adult_specific_block_popup.txt
+INPUT_17_SHA256=b9423beb5794132d68de0e4b9f59570c5d25c7952cdb91b3a9285d680f730814
+INPUT_18_PATH=easylist/easylist_specific_hide.txt
+INPUT_18_SHA256=68d45e103816fb0d3a85588b4e76ccc09088b1ea784b6f2877085cfb36f63cf3
+INPUT_19_PATH=easylist/easylist_specific_hide_abp.txt
+INPUT_19_SHA256=051793cf719481bb9c84e928702caaed219330aec9f59fbe92003f1d518db602
+INPUT_20_PATH=easylist_adult/adult_specific_hide.txt
+INPUT_20_SHA256=4107e258219d3617dd921f00c5e59664af0b698b762a9cdddaa8c55e52dad358
+INPUT_21_PATH=easylist/easylist_allowlist.txt
+INPUT_21_SHA256=bde64b1d292b91dfe5769e1adacad7a43179b76647a159cbc1e8a852de6782ea
+INPUT_22_PATH=easylist/easylist_allowlist_dimensions.txt
+INPUT_22_SHA256=c6883a360bad74d22493cb5a644d1dafd9dff43932b9547f870b483ed63f1b2a
+INPUT_23_PATH=easylist/easylist_allowlist_popup.txt
+INPUT_23_SHA256=e8a5dc04c65be4482fd6617c724e02b4faac66fafc4a128015407d28c7c48b41
+INPUT_24_PATH=easylist_adult/adult_allowlist.txt
+INPUT_24_SHA256=79e8ea566e5a85b894a0c0fae64327bbeca7efd32532e1709dc7ce8abd5a1e84
+# This file is empty at the pinned commit, and the repository's template still includes it. It stays
+# in the list so a later snapshot that fills it is picked up by the bump, and so its hash shows the
+# emptiness was read and not skipped.
+INPUT_25_PATH=easylist_adult/adult_allowlist_popup.txt
+INPUT_25_SHA256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+LICENCE_PAGE_URL=https://easylist.to/pages/licence.html
+LICENCE_VERIFIED=2026-12-08
+LICENCE_CHOSEN=CC-BY-SA-3.0
+CC_BY_SA_URL=https://creativecommons.org/licenses/by-sa/3.0/legalcode.txt
+CC_BY_SA_SHA256=3f941b3b89cf7b8370ceb83cc76d2120d471b58735d8ca60238a751a48d7f72f
+LICENSE_SHA256=067916a8e9ba85a46e2055fd0baa713abc8d520b601eabbeebabb37e2f95ad65
+CONVERTER_VERSION=2
+CONVERTER_OPTIONS=hiding=all;selectors-per-rule=250
+OUTPUT_SHA256=179ee47d384d382decc6c01ad0d45c1f590a31a133bc68dda873b4cbb55002b7
+OUTPUT_BYTES=7909067
+OUTPUT_RULES=62574

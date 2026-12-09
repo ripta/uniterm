@@ -81,15 +81,32 @@ public struct ContentBlockingCatalogDocument: Equatable, Sendable {
     return .document(ContentBlockingCatalogDocument(items: items))
   }
 
+  /// What the catalog holds that this file does not: the starter list that ships in the app. It
+  /// takes one of the sources and its bytes of the total, so a user's lists never push the sum
+  /// past a bound once it is counted.
+  public struct Reserve: Equatable, Sendable {
+    public var items: Int
+    public var bytes: Int
+
+    public static let none = Reserve(items: 0, bytes: 0)
+
+    public init(items: Int, bytes: Int) {
+      self.items = items
+      self.bytes = bytes
+    }
+  }
+
   /// Whether the catalog has room for one more list of `bytes`. A catalog counts the entries it
   /// cannot read too, since they take room in the file.
-  public func checkRoom(adding bytes: Int) throws(ContentBlockingError) {
-    guard items.count < ContentBlockingBounds.maxSources else {
+  public func checkRoom(
+    adding bytes: Int, reserve: Reserve = .none
+  ) throws(ContentBlockingError) {
+    guard items.count + reserve.items < ContentBlockingBounds.maxSources else {
       throw .catalogFull(
         "The browser keeps at most \(ContentBlockingBounds.maxSources) lists. Remove one first.")
     }
 
-    let held = items.reduce(0) { total, item in
+    let held = items.reduce(reserve.bytes) { total, item in
       switch item {
       case .source(let source): return total + source.byteCount
       case .unreadable(let raw): return total + raw.count

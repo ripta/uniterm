@@ -1,6 +1,9 @@
 import AppKit
+import BrowserModel
 import WebKit
 import XCTest
+
+@testable import BrowserApplet
 
 /// What compiling and applying a content rule list costs the main thread. WebKit parses the list on
 /// the main run loop, so the compile's own wall time is not the cost. The cost is the longest turn of
@@ -177,5 +180,36 @@ final class BrowserBlockingCostTests: XCTestCase, ScaleMeasuring {
     for count in [1_000, 10_000, 30_000, 50_000, 100_000, 150_000] {
       print("BLOCKING COST \(try await measure(count, in: folder))")
     }
+  }
+
+  /// The exact asset the app ships, as the catalog compiles it, with the rule that exempts top
+  /// documents added. It prints the same figures as the rows above, so the starter
+  /// list is read against the budget the bounds came from: the compile call is the main thread's
+  /// cost, and the wall time is what the first protected load can wait for.
+  func testTheShippedStarterListCompilesWithinTheBudget() async throws {
+    try requireCostGate(Self.gate)
+
+    let data = try StarterListResource.readAsset().get()
+    let meta = try StarterListResource.readMeta().get()
+
+    XCTAssertEqual(data.count, meta.bytes)
+
+    let folder = FileManager.default.temporaryDirectory.appending(
+      path: "uniterm-blocking-cost-\(UUID().uuidString)", directoryHint: .isDirectory)
+
+    defer { try? FileManager.default.removeItem(at: folder) }
+
+    let store = try XCTUnwrap(WKContentRuleListStore(url: folder))
+    let source = try ContentBlockingRules.validate(data).text
+
+    let compiled = try await compile(source, id: "starter", in: store)
+    let found = try await lookup(id: "starter", in: store)
+
+    print(
+      "STARTER LIST COST rules \(meta.rules) bytes \(data.count) store \(Self.size(of: folder)) bytes; compile call \(format(compiled.call)) ms, wall \(format(compiled.wall)) ms, longest busy turn \(format(compiled.busy)) ms; lookup call \(format(found.call)) ms, longest busy turn \(format(found.busy)) ms"
+    )
+
+    XCTAssertLessThan(compiled.call, 100, "the compile call is past the main-thread budget")
+    XCTAssertLessThan(compiled.wall, 10_000, "the compile is past the first load's wait")
   }
 }

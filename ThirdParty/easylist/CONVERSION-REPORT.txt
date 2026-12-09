@@ -1,0 +1,25 @@
+filters read: 81995
+filters converted: 80560
+  blocks: 56311
+  request exceptions: 578
+  hiding: 23169
+  hiding exceptions: 340
+  page exceptions: 162
+filters skipped: 1435
+  domain outside WebKit's matching: 317
+  exception for a feature that stops no request: csp: 1
+  extended cosmetic filter #?#: 293
+  hiding filter removed by an exception: 1
+  option for a type WebKit does not load: object: 3
+  page exception that does not name one host: 8
+  page exception with other conditions: 1
+  pattern holds a blank, control, or non-ASCII character: 2
+  regular expression filter: 23
+  selector is not plain CSS: 779
+  unsupported option: rewrite: 7
+rules written: 62574
+  blocks: 56367
+  request exceptions: 588
+  hiding: 5616
+  page exceptions: 3
+unbounded exceptions: 0

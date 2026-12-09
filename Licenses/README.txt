@@ -5,6 +5,7 @@ ghostty-dependencies/     the libraries that Ghostty's build fetched, one folder
 swift-packages/           the Swift packages that uniterm pins, one folder each
 web-assets/               the parser and sanitizer that the Markdown viewer bundles, and the packages the parser inlines
 janet/                    Janet v1.43.0, which the script helper embeds
+easylist/                 the EasyList terms and attribution for the browser's starter list
 Catppuccin/               the Catppuccin color palette
 
 The Swift packages are:

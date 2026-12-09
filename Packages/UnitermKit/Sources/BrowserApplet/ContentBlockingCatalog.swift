@@ -26,7 +26,27 @@ public final class ContentBlockingCatalog {
     public let source: ContentBlockingSource
     public let status: Status
 
+    /// True for the list that ships in the app. The user cannot remove it.
+    public let isBuiltIn: Bool
+
     public var id: UUID { source.id }
+  }
+
+  /// A list that ships in the app. The catalog treats it like any other source, except that its
+  /// record lives in the app, its bytes come from `read`, and it is not written to the catalog
+  /// file. It comes first in the rows and in the published set, counts toward the bounds, and
+  /// cannot be removed.
+  ///
+  /// `read` runs off the main thread. It runs only when no compiled copy of this exact content
+  /// exists, so a relaunch reads nothing.
+  public struct BuiltIn: Sendable {
+    public let source: ContentBlockingSource
+    public let read: @Sendable () throws -> Data
+
+    public init(source: ContentBlockingSource, read: @escaping @Sendable () throws -> Data) {
+      self.source = source
+      self.read = read
+    }
   }
 
   /// Whether the catalog has read its files and prepared every list it holds. A tab waits on it
@@ -81,6 +101,7 @@ public final class ContentBlockingCatalog {
   private var started = false
 
   private let storage: ContentBlockingStorage?
+  private let builtIn: BuiltIn?
   private let store: WKContentRuleListStore
   private let ownedFolder: URL?
   private let now: @Sendable () -> Date
@@ -89,28 +110,56 @@ public final class ContentBlockingCatalog {
   private var waiters: [UUID: @MainActor (Readiness) -> Void] = [:]
 
   /// A catalog that keeps nothing on disk beyond a scratch folder for WebKit's compiled lists,
-  /// which goes away with the catalog. It starts settled and empty.
-  public init(now: @escaping @Sendable () -> Date = { Date() }) {
+  /// which goes away with the catalog. With no built-in list it starts settled and empty. With one
+  /// it is not settled until `start` has prepared the list.
+  public init(builtIn: BuiltIn? = nil, now: @escaping @Sendable () -> Date = { Date() }) {
     let folder = FileManager.default.temporaryDirectory.appending(
       path: "uniterm-rules-\(UUID().uuidString)", directoryHint: .isDirectory)
 
     self.storage = nil
+    self.builtIn = builtIn
     self.store = Self.makeStore(at: folder)
     self.ownedFolder = folder
-    self.settled = true
+    self.settled = builtIn == nil
     self.now = now
+
+    startWithBuiltIn()
   }
 
   /// A catalog kept in `directory`. It reads the folder when `start` runs, and it is not settled
   /// until the read and every list's preparation end.
-  public init(directory: URL, now: @escaping @Sendable () -> Date = { Date() }) {
+  public init(
+    directory: URL, builtIn: BuiltIn? = nil, now: @escaping @Sendable () -> Date = { Date() }
+  ) {
     let storage = ContentBlockingStorage(directory: directory)
 
     self.storage = storage
+    self.builtIn = builtIn
     self.store = Self.makeStore(at: storage.compiledFolder)
     self.ownedFolder = nil
     self.settled = false
     self.now = now
+
+    startWithBuiltIn()
+  }
+
+  private func startWithBuiltIn() {
+    guard let builtIn else { return }
+
+    statuses[builtIn.source.id] = .compiling
+    rebuildRows()
+  }
+
+  /// The built-in list and the user's, in the order a tab reads them.
+  private var allSources: [ContentBlockingSource] {
+    (builtIn.map { [$0.source] } ?? []) + document.sources
+  }
+
+  /// What the built-in list takes from the bounds.
+  private var reserve: ContentBlockingCatalogDocument.Reserve {
+    guard let builtIn else { return .none }
+
+    return .init(items: 1, bytes: builtIn.source.byteCount)
   }
 
   deinit {
@@ -128,9 +177,10 @@ public final class ContentBlockingCatalog {
 
   // MARK: Reading
 
-  /// Reads the catalog folder and prepares every list in it. Calling it again does nothing.
+  /// Reads the catalog folder and prepares every list in it. Calling it again does nothing. A
+  /// catalog with no folder and no built-in list has nothing to do.
   public func start() {
-    guard storage != nil, !started else { return }
+    guard storage != nil || builtIn != nil, !started else { return }
 
     started = true
 
@@ -138,9 +188,11 @@ public final class ContentBlockingCatalog {
   }
 
   private func load() async {
-    guard let storage else { return }
-
     defer { finishPreparing() }
+
+    if let builtIn { await prepare(builtIn.source) }
+
+    guard let storage else { return }
 
     let data: Data?
 
@@ -185,6 +237,23 @@ public final class ContentBlockingCatalog {
     rebuildRows()
 
     for source in document.sources { await prepare(source) }
+
+    await dropStaleBuiltInLists()
+  }
+
+  /// Removes the compiled copies of the built-in list that carry an older hash. A shipped list
+  /// that changes leaves its earlier compiled copy behind, and nothing else would ever remove
+  /// it. A catalog that a newer build wrote leaves them, since that build may still use one.
+  private func dropStaleBuiltInLists() async {
+    guard let builtIn, !isReadOnly, statuses[builtIn.source.id] == .ready else { return }
+
+    let prefix = builtIn.source.id.uuidString.lowercased() + "-"
+    let current = builtIn.source.compiledIdentifier
+
+    for identifier in await store.availableIdentifiers() ?? []
+    where identifier.hasPrefix(prefix) && identifier != current {
+      try? await store.removeContentRuleList(forIdentifier: identifier)
+    }
   }
 
   /// Brings one list to a compiled state. It finds the list compiled earlier, or compiles the
@@ -202,9 +271,16 @@ public final class ContentBlockingCatalog {
     }
 
     do {
-      guard let storage else { throw ContentBlockingError.storeUnavailable }
+      let data: Data
 
-      let data = try await storage.readSource(source)
+      if let builtIn, builtIn.source.id == source.id {
+        data = try await Self.read(builtIn)
+      } else {
+        guard let storage else { throw ContentBlockingError.storeUnavailable }
+
+        data = try await storage.readSource(source)
+      }
+
       let validated = try await Self.validated(data)
 
       guard validated.hash == source.hash else {
@@ -294,7 +370,7 @@ public final class ContentBlockingCatalog {
   /// page is the retry of the catalog. A catalog file that could not be read is read again. Lists
   /// that failed to prepare are prepared again.
   public func retryFailed() {
-    guard settled, storage != nil else { return }
+    guard settled else { return }
 
     if loadFailed {
       loadFailed = false
@@ -307,9 +383,7 @@ public final class ContentBlockingCatalog {
       return
     }
 
-    guard !isReadOnly else { return }
-
-    let failed = document.sources.filter {
+    let failed = allSources.filter {
       if case .failed = statuses[$0.id] { return true }
 
       return false
@@ -323,6 +397,7 @@ public final class ContentBlockingCatalog {
     Task { @MainActor in
       for source in failed { await prepare(source) }
 
+      await dropStaleBuiltInLists()
       finishPreparing()
     }
   }
@@ -353,7 +428,7 @@ public final class ContentBlockingCatalog {
 
     guard !isReadOnly else { throw .storedByNewerBuild }
 
-    try document.checkRoom(adding: data.count)
+    try document.checkRoom(adding: data.count, reserve: reserve)
 
     let validated = try await Self.validated(data)
 
@@ -365,9 +440,9 @@ public final class ContentBlockingCatalog {
 
     do {
       if let storage {
-        try await storage.apply(.add(source, data: data))
+        try await storage.apply(.add(source, data: data, reserve: reserve))
       } else {
-        try document.checkRoom(adding: data.count)
+        try document.checkRoom(adding: data.count, reserve: reserve)
       }
     } catch {
       await discardCompiled(source)
@@ -386,6 +461,8 @@ public final class ContentBlockingCatalog {
   /// Removes a source, its saved copy, and its compiled list. A list in use by a page that already
   /// loaded keeps working there. Every page that loads afterward leaves it out.
   public func remove(_ id: UUID) async throws(ContentBlockingError) {
+    guard id != builtIn?.source.id else { throw .builtInList }
+
     await awaitSettled()
 
     guard !isReadOnly else { throw .storedByNewerBuild }
@@ -414,6 +491,19 @@ public final class ContentBlockingCatalog {
   }
 
   // MARK: Compiling
+
+  nonisolated private static func read(
+    _ builtIn: BuiltIn
+  ) async throws(ContentBlockingError) -> Data {
+    let result = await Task.detached(priority: .userInitiated) {
+      () -> Result<Data, ContentBlockingError> in
+      do { return .success(try builtIn.read()) } catch {
+        return .failure(ContentBlockingError(error))
+      }
+    }.value
+
+    return try result.get()
+  }
 
   nonisolated private static func validated(
     _ data: Data
@@ -462,7 +552,7 @@ public final class ContentBlockingCatalog {
   private func publish() {
     published = Published(
       generation: published.generation + 1,
-      lists: document.sources.compactMap { lists[$0.id] })
+      lists: allSources.compactMap { lists[$0.id] })
 
     rebuildRows()
   }
@@ -470,7 +560,11 @@ public final class ContentBlockingCatalog {
   private func rebuildRows() {
     unreadableCount = document.unreadableCount
 
-    rows = document.sources.map { Row(source: $0, status: statuses[$0.id] ?? .compiling) }
+    rows = allSources.map {
+      Row(
+        source: $0, status: statuses[$0.id] ?? .compiling,
+        isBuiltIn: $0.id == builtIn?.source.id)
+    }
 
     for handler in observers.values { handler() }
   }

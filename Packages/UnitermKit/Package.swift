@@ -193,6 +193,14 @@ let package = Package(
     // address goes, and the description payload. It has no AppKit and no WebKit, so the policy
     // tests without a web view.
     .target(name: "BrowserModel"),
+    // Converts EasyList-style filters to a WebKit content rule list. It reads text and writes
+    // bytes, and it has no dependencies, so a sandboxed helper can link it later. The starter list
+    // is generated with it offline, and the app does not link it.
+    .target(name: "EasyListConversion"),
+    // The maintainer tool that runs the converter and checks its output the way the browser
+    // checks an imported list. It is not a product, and nothing the app links depends on it.
+    .executableTarget(
+      name: "EasyListTool", dependencies: ["EasyListConversion", "BrowserModel"]),
     // The one module that reaches private WebKit API: the hidden Web Inspector frontend that
     // carries protocol commands for a controller's tab, the direct private methods, the startup
     // probe, and the compatibility record. Every private call here checks its class, selector, and
@@ -211,6 +219,11 @@ let package = Package(
         "AtomicFile", "DirectoryResolution", "AppletKit", "BrowserInspector", "BrowserModel",
         "Preferences", "ProcessInspection",
         "StatusKit", "Theme",
+      ],
+      // The starter list and the sidecar that names it. Both come from starter-list.pin, through
+      // scripts/fetch-starter-list.sh.
+      resources: [
+        .copy("Resources/starter-list.json"), .copy("Resources/starter-list-meta.json"),
       ]),
     // What every helper's wire shares: frame headers, the framed socket with descriptor passing,
     // big-endian field coding, and zero-filled page buffers. It has no AppKit.
@@ -460,6 +473,8 @@ let package = Package(
         "BrowserTestSupport",
       ]),
     .testTarget(name: "BrowserModelTests", dependencies: ["BrowserModel"]),
+    .testTarget(
+      name: "EasyListConversionTests", dependencies: ["EasyListConversion", "BrowserModel"]),
     // Generates image files in code for the image tests, and finds the unsandboxed helper that
     // SwiftPM builds beside the test bundle.
     .target(name: "ImageTestSupport", path: "Tests/ImageTestSupport"),

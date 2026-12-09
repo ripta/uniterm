@@ -196,7 +196,8 @@ public final class ContentBlockingWindowController: NSWindowController {
 
   private func updateButtons() {
     importButton.isEnabled = !isBusy && !catalog.isReadOnly
-    removeButton.isEnabled = !isBusy && !catalog.isReadOnly && selectedRow != nil
+    removeButton.isEnabled =
+      !isBusy && !catalog.isReadOnly && selectedRow.map { !$0.isBuiltIn } == true
   }
 
   private func show(_ text: String) {
@@ -251,7 +252,7 @@ public final class ContentBlockingWindowController: NSWindowController {
       let data = try read.get()
       let source = try await catalog.importList(data, name: name)
 
-      show("Imported \(source.name) with \(source.ruleCount) rules.")
+      show(Self.importedNote(for: source))
     } catch {
       show(
         "Did not import \(url.lastPathComponent). "
@@ -259,8 +260,15 @@ public final class ContentBlockingWindowController: NSWindowController {
     }
   }
 
+  /// What the manager says after an import. One rule reads as one rule.
+  static func importedNote(for source: ContentBlockingSource) -> String {
+    let count = source.ruleCount
+
+    return "Imported \(source.name) with \(count) \(count == 1 ? "rule" : "rules")."
+  }
+
   @objc private func removePressed() {
-    guard !isBusy, let row = selectedRow else { return }
+    guard !isBusy, let row = selectedRow, !row.isBuiltIn else { return }
 
     isBusy = true
     updateButtons()
@@ -300,7 +308,7 @@ extension ContentBlockingWindowController: NSTableViewDataSource, NSTableViewDel
 
     switch identifier.rawValue {
     case "name":
-      text = entry.source.name
+      text = entry.isBuiltIn ? "\(entry.source.name), built in" : entry.source.name
 
     case "rules":
       text = entry.source.ruleCount.formatted()
