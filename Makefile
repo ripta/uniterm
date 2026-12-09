@@ -194,6 +194,17 @@ page-draw-cost: ghostty ## Measure the time to show a page of a large PDF in an 
 		swift test -Xswiftc -O --scratch-path ../../$(MAP_COST_SCRATCH) \
 		--filter PageDrawCostTests
 
+# The command palette lists every tab of every pane on the main thread, so its cost grows with the tab
+# count. This builds one browser pane of 1,000 and then 10,000 tabs in a window, with the palette's
+# wake injected, then prints one rebuild, one keystroke, and the main-thread cost of a background
+# title change, each as min/median/max over seven samples. It builds the package tests with -O.
+# Each run is one process, so run it again for more samples.
+.PHONY: palette-cost
+palette-cost: ghostty ## Measure the palette's rebuild, keystroke, and title-change costs at 1,000 and 10,000 tabs in an optimized build. Prints numbers, asserts counts
+	cd $(PACKAGE_DIR) && UNITERM_PALETTE_COST=1 \
+		swift test -Xswiftc -O --scratch-path ../../$(MAP_COST_SCRATCH) \
+		--filter PaletteCostTests
+
 # A failing UI test would otherwise attach a recording of the whole screen, with whatever else is
 # on it. The tests keep screenshots of uniterm's own elements instead. The scheme also keeps no
 # system attachments and captures screenshots, not recordings, so a direct xcodebuild test

@@ -78,6 +78,20 @@ final class AppletLog {
   var requested: [String?] = []
 }
 
+/// Hands out a test's own applet for the window's first pane, once.
+@MainActor
+private final class PendingFirstApplet {
+  private var make: (@MainActor () -> any Applet)?
+
+  init(_ make: (@MainActor () -> any Applet)?) { self.make = make }
+
+  func take() -> (any Applet)? {
+    defer { make = nil }
+
+    return make?()
+  }
+}
+
 /// One window over an isolated defaults suite, a manual clock, and fake applets. The first applet
 /// is the first pane's.
 @MainActor
@@ -98,7 +112,8 @@ final class WindowFixture {
   init(
     storedPosition: String? = nil, stored: [String: String] = [:],
     commands: CommandRegistry = .testing(),
-    appletTypes: [AppletTypeDeclaration] = [WindowFixture.fakeType]
+    appletTypes: [AppletTypeDeclaration] = [WindowFixture.fakeType],
+    firstApplet: (@MainActor () -> any Applet)? = nil
   ) throws {
     let defaults = testDefaults.defaults
     if let storedPosition {
@@ -120,10 +135,14 @@ final class WindowFixture {
     self.center = center
     self.log = log
 
+    let pendingFirst = PendingFirstApplet(firstApplet)
+
     controller = try MainWindowController(
       appearance: AppearanceController(store: store), settings: store, statusCenter: center,
       commands: commands, appletTypes: appletTypes, directories: .testing()
     ) { _, _ in
+      if let applet = pendingFirst.take() { return applet }
+
       let applet = FakeApplet()
       log.made.append(applet)
       return applet

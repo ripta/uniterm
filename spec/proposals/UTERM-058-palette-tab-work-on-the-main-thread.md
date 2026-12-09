@@ -134,9 +134,9 @@ after its own retitle and a remove never lands before its insert.
 - The field shows a pending state only once a reply is overdue by a fixed delay, per ADR-08's Consequences.
 
 Rationale: a fuzzy subsequence match cannot be made sublinear in general. A one-letter query matches nearly every tab.
-Only moving the match and the sort off the main thread bounds the main thread's work per keystroke. That is the request
-and later reply that ADR-08 prescribes. Every tab stays reachable by name, so UTERM-002's "one keyboard path to every
-tab" holds.
+Only moving the per-tab listing, the match, and the sort off the main thread bounds the main thread's work per
+keystroke. That is the request and later reply that ADR-08 prescribes. Every tab stays reachable by name, so
+UTERM-002's "one keyboard path to every tab" holds. Amended 2026-12-09; see Decision Log.
 
 The index is a second copy of each tab's derived text, kept by the window. UTERM-002's live query rejected a second
 copy because it drifts. Here the change report and a per-applet contract test keep it current, and the count check
@@ -221,15 +221,47 @@ None.
 
 ### M1: Measure the palette's tab work
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 The baseline that M3's numbers are compared against, taken after UTERM-053 M1 so it measures the read-through view.
 
-- The cost of one palette rebuild, including ranking, is recorded for 1,000 and 10,000 tabs in one browser pane, in a
-  release build with the injected palette wake, in the As built block
+- The cost of one palette rebuild, including ranking, is recorded for 1,000 and 10,000 tabs in one browser pane, in an
+  optimized test build with the injected palette wake, in the As built block. Amended 2026-12-09; see Decision Log.
 - The cost of one keystroke, as rebuild plus rank plus the view's update, is recorded for the same counts
 - The main-thread cost per second is recorded while a background page changes its title on a timer and the palette
   shows
+
+**As built:**
+
+Measured with `make palette-cost`, which runs the gated `PaletteCostTests` in an `-O` package test build in its own
+scratch path, which it shares with `map-cost` and `page-draw-cost`. Two of these targets cannot run at once. The build is the debug configuration with optimization on, so asserts stay.
+Machine: Apple silicon arm64, 14 cores, 36 GiB, macOS 26.7.3 (25G342). Command:
+`caffeinate -dimsu make palette-cost`, run three times in separate processes on 2026-12-09. Each process takes 7 samples
+of each row and reports its median. Below, each figure is min / median / max of the three processes' medians, in ms.
+The new numbers in M3 compare against these.
+
+- One rebuild at an empty query, which lists every tab and command, ranks, and hands the rows to the view. 1,000 tabs:
+  3.72 / 3.81 / 3.86. 10,000 tabs: 35.3 / 36.0 / 37.7. At a one-letter query that matches nearly every tab, 1,000 tabs:
+  4.47 / 4.52 / 4.67. 10,000 tabs: 43.5 / 43.9 / 46.3.
+- One keystroke, through the field's own delegate call, so rebuild plus rank plus the view's update. 1,000 tabs:
+  4.88 / 5.00 / 5.65. 10,000 tabs: 46.1 / 47.1 / 48.8. The view's own update is 0.003 to 0.004 at both counts, because
+  the selected entry sits first and the view shows only its top rows. Its cost would grow with the selection's position.
+- A background retitle, by pieces. The applet's report to the window costs 0.11 / 0.12 / 0.15 at 1,000 tabs and
+  1.02 / 1.03 / 1.14 at 10,000. It is linear in the tabs, since the window's report handler walks every tab. The wake
+  that follows runs the in-place update, which lists every tab and ranks none. It costs 3.94 / 4.03 / 4.33 at 1,000 and
+  39.1 / 39.9 / 42.1 at 10,000.
+- Main-thread cost per second under a background title change, derived and not timed. Each change costs one report. The
+  wake runs at most once per 100 ms. So the cost per second is rate times report plus min(rate, 10) times wake, from the
+  medians. At 10 changes a second: 1,000 tabs, 40.5 / 41.5 / 44.8 ms a second. 10,000 tabs, 401 / 409 / 433 ms a second,
+  which is about 40 percent of the main thread. At 1 change a second: about 4.0 to 4.5 ms at 1,000 tabs, and 40 to 43 ms
+  at 10,000.
+
+No real timer runs. The test drives the title change through the applet's own refresh after moving the tab's entry off
+its title, since a restored background tab has no page to retitle, and a page's title change takes the same refresh. The
+window and the injected wake are real. No product code changed. The window fixture gained an optional first applet, so
+the test can put a real browser pane in the first pane.
+
+Nothing in M1 can cancel M2 or M3.
 
 ### M2: The tab report names what changed
 
@@ -364,6 +396,21 @@ The baseline that M3's numbers are compared against, taken after UTERM-053 M1 so
   since it is the per-report walk this proposal removes. A separate close callback was rejected, since it gives one
   fact two vocabularies. The bug's pane-level half landed at that triage: a pane that leaves the window drops its tabs'
   numbers.
+
+- 2026-12-09: (run best guess) M1's measurement build amended from "a release build" to "an optimized test build". The
+  package's gated cost targets, `map-cost` and `page-draw-cost`, build the tests with `-O` in the debug configuration,
+  since the test fixtures need it. `palette-cost` follows them, and a release test build of the window fixtures is not
+  supported here. Optimization is on, and asserts stay on. A later run that compares against these numbers must use the
+  same target. Two other guesses: "a rebuild" is `refreshCommandPalette`, and a background retitle is driven through
+  the applet's refresh with the entry moved off its title, since a restored background tab has no page to retitle. The
+  current code already updates a background change in place without ranking, per UTERM-061, so the retitle's wake costs
+  a rebuild's listing and no rank.
+- 2026-12-09: The rationale of "The palette ranks tabs off the main thread" is amended. (run best guess) It said "Only
+  moving the match and the sort off the main thread bounds the main thread's work per keystroke". M1's figures show the
+  per-tab listing dominates: at 10,000 tabs a rebuild costs about 36 ms and a keystroke about 47 ms, and the retitle's
+  wake lists every tab and ranks none, at about 40 ms. So the sentence now names the per-tab listing with the match and
+  the sort. The decision stands, since the index already moves the listing off the main thread. The passage carries no
+  `**Decided by:** user` line.
 
 ## References
 
