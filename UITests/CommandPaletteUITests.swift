@@ -818,12 +818,14 @@ final class CommandPaletteUITests: UnitermUITestCase {
     pane(1, in: app).click()
     app.typeText("echo far-marker\n")
     XCTAssertTrue(
-      waitFor(terminals.element(boundBy: 0), timeout: 20) { $0.contains("\nfar-marker") })
+      waitFor(terminals.element(boundBy: 0), timeout: 20) { $0.contains("\nfar-marker") },
+      "the farther terminal never showed its marker. \(terminalReport(terminals, in: app))")
 
     pane(2, in: app).click()
     app.typeText("echo near-marker\n")
     XCTAssertTrue(
-      waitFor(terminals.element(boundBy: 1), timeout: 20) { $0.contains("\nnear-marker") })
+      waitFor(terminals.element(boundBy: 1), timeout: 20) { $0.contains("\nnear-marker") },
+      "the nearer terminal never showed its marker. \(terminalReport(terminals, in: app))")
 
     pane(3, in: app).click()
     showPalette(in: app)
@@ -844,5 +846,34 @@ final class CommandPaletteUITests: UnitermUITestCase {
     XCTAssertTrue(
       terminals.element(boundBy: 0).value.map { "\($0)".contains("far-marker") } ?? false,
       "the farther terminal was cleared")
+  }
+
+  /// Which terminal holds the keyboard and how each one's text ends, for typed text that never
+  /// showed. Every terminal shares one identifier, so the shared focus report cannot tell them
+  /// apart. The failure then says whether the keys reached the other terminal, reached the right
+  /// one and went unechoed, or reached none.
+  private func terminalReport(_ terminals: XCUIElementQuery, in app: XCUIApplication) -> String {
+    let focused = terminals.matching(NSPredicate(format: "hasKeyboardFocus == true")).firstMatch
+    let focusedFrame = focused.exists ? focused.frame : nil
+    var parts: [String] = []
+
+    for index in 0..<terminals.count {
+      let terminal = terminals.element(boundBy: index)
+
+      guard terminal.exists else {
+        parts.append("Terminal \(index) is gone.")
+
+        continue
+      }
+
+      let text = (terminal.value as? String) ?? ""
+      let tail = String(text.suffix(160)).debugDescription
+      let focus =
+        terminal.frame == focusedFrame ? "holds the keyboard" : "does not hold the keyboard"
+
+      parts.append("Terminal \(index) \(focus), and its text ends \(tail).")
+    }
+
+    return (parts + [focusReport(app)]).joined(separator: " ")
   }
 }
