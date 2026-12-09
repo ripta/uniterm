@@ -151,6 +151,12 @@ public final class AppletMarkerView: NSView {
   /// outside a tab swallows its click instead.
   public var forwardsClicks = true
 
+  /// False when something else vends the marker to assistive clients, such as a tab bar that owns
+  /// one element per tab.
+  public var exposesAccessibility = true {
+    didSet { setAccessibilityElement(exposesAccessibility) }
+  }
+
   /// Opens the menu of the tab the marker stands for. A right-click, a Control-click, and
   /// VoiceOver's show-menu action call it. The marker has no menu of its own, so a marker with none
   /// set passes a right-click on.
@@ -189,7 +195,7 @@ public final class AppletMarkerView: NSView {
 
   private func refresh() {
     toolTip = marker.toolTip
-    setAccessibilityElement(true)
+    setAccessibilityElement(exposesAccessibility)
     setAccessibilityRole(.image)
     setAccessibilityLabel(kind.accessibilityLabel)
     setAccessibilityValue(

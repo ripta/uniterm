@@ -189,7 +189,7 @@ extension BrowserApplet {
 
     let size = results.complete(handle, with: bytes)
 
-    tabs.first { $0.id == tab }?.recordRawResult(
+    tabByID[tab]?.recordRawResult(
       handle, size: size, reason: size == nil ? "run-budget" : nil)
   }
 
@@ -207,6 +207,6 @@ extension BrowserApplet {
 
     results.fail(handle, with: .object(fields))
 
-    tabs.first { $0.id == tab }?.recordRawResult(handle, size: nil, reason: name)
+    tabByID[tab]?.recordRawResult(handle, size: nil, reason: name)
   }
 }

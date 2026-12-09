@@ -14,19 +14,27 @@ import OSLog
 extension BrowserApplet {
   /// The tabs the run owned, and the pop-ups its scripted pages opened.
   private func tabs(endedBy caller: AppletCaller?) -> [BrowserTab] {
-    tabs.filter { tab in
-      guard let caller else { return tabOwners[tab.id] != nil || popupOwners[tab.id] != nil }
+    var ids: Set<AppletTabID>
 
-      return tabOwners[tab.id] == caller || popupOwners[tab.id] == caller
+    if let caller {
+      ids = Set(ownedTabs(of: caller))
+      ids.formUnion(popupOwners.filter { $0.value == caller }.keys)
+    } else {
+      ids = Set(ownerTable.keys)
+      ids.formUnion(popupOwners.keys)
     }
+
+    return ids.compactMap { tabByID[$0] }.sorted { $0.entry.position < $1.entry.position }
   }
 
   /// A grant's run ended, or the pane's control moved on, so every grant's did. `caller` is nil for
   /// the second. The run's injections go first, so a fresh document runs none of them, and its
   /// results and its record of workers end. Every ended tab gets its user agent, zoom, and media
   /// type back, since a tab that is spared or never scripted keeps its web view. Then each scripted
-  /// tab is rebuilt or marked.
-  func endRun(of caller: AppletCaller?) {
+  /// tab is rebuilt or marked. The call returns the tabs it marked and did not rebuild, which a
+  /// rebuild would have refreshed, so the caller can report them.
+  @discardableResult
+  func endRun(of caller: AppletCaller?) -> [BrowserTab] {
     let ended = tabs(endedBy: caller)
 
     for tab in ended { tab.scripts.removeInjections() }
@@ -45,6 +53,8 @@ extension BrowserApplet {
       tab.endDirectControl()
     }
 
+    var marked: [BrowserTab] = []
+
     for tab in ended where tab.scriptedThisRun {
       popupOwners[tab.id] = nil
 
@@ -53,14 +63,18 @@ extension BrowserApplet {
         // marker then follows it, and returns with it from the back-forward cache.
         tab.noteScripted()
         sparedTabs.insert(tab.id)
+        marked.append(tab)
       } else if dialogs.first(for: tab) != nil {
         rebuildWaiting.insert(tab.id)
+        marked.append(tab)
       } else {
         rebuild(tab)
       }
     }
 
     for tab in ended { popupOwners[tab.id] = nil }
+
+    return marked
   }
 
   /// Starts the removal of the registrations a run added. It never waits, and it is bounded, so a
@@ -91,7 +105,7 @@ extension BrowserApplet {
     rebuildWaiting.remove(tab.id)
 
     tab.rebuildAfterRun()
-    refresh()
+    refresh(.tab(tab))
   }
 
   /// Whether the run-end marker shows on a tab: its run ended, the tab was spared or waits for a
@@ -106,13 +120,13 @@ extension BrowserApplet {
     _ action: AppletMarkerAction, kind: AppletMarkerKind, on id: AppletTabID
   ) -> Bool {
     guard !closed, action == .rebuildTab, kind == .runEnded,
-      let target = tabs.first(where: { $0.id == id }), showsRunEnded(target)
+      let target = tabByID[id], showsRunEnded(target)
     else { return false }
 
     // The call returns at once. The question about unsent input waits for the user in a task, so
     // it never holds the menu or the palette that asked.
     Task { @MainActor [weak self, weak target] in
-      guard let self, let target, !closed, tabs.contains(where: { $0 === target }),
+      guard let self, let target, !closed, holds(target),
         showsRunEnded(target)
       else { return }
 
@@ -131,7 +145,7 @@ extension BrowserApplet {
         confirmTitle: "Rebuild Tab", cancelTitle: "Keep Tab")
 
       guard await host.applet(self, confirm: request), !closed,
-        tabs.contains(where: { $0 === target }), showsRunEnded(target)
+        holds(target), showsRunEnded(target)
       else { return }
 
       rebuild(target)

@@ -182,6 +182,9 @@ public final class MapViewerApplet: Applet, SourceReplacing {
   /// file's bytes the edits were made over, and the file's path. They apply only to that file.
   private var unsavedFromUndo: UnsavedPins?
 
+  /// How many times the undo part was built. A test reads it to show a save builds none.
+  private(set) var undoPartBuilds = 0
+
   /// What the patcher can address in the document the last read accepted: the features whose pins
   /// it can change, and the stored ID that alone names a pin. A pin the user selects is named from
   /// it, so the address a program gets is the one a listing gives.
@@ -948,15 +951,21 @@ public final class MapViewerApplet: Applet, SourceReplacing {
   }
 
   public func describe() -> AppletDescription {
+    let description = savedDescription()
+
+    guard let undo = undoOnlyPart() else { return description }
+
+    return AppletDescription(
+      type: description.type, version: description.version, payload: description.payload,
+      undoState: AppletUndoState(undo))
+  }
+
+  /// The description a layout file holds. A dirty pane's edited document and its base are the undo
+  /// part, and the window's save and change check never need them, so this builds neither.
+  public func savedDescription() -> AppletDescription {
     // The payload always encodes. The fields are plain values, so a failure is a programming error.
     // A release build falls back to an empty payload, which restores as a default map.
-    if let description = try? record.appletDescription() {
-      guard let undo = undoOnlyPart() else { return description }
-
-      return AppletDescription(
-        type: description.type, version: description.version, payload: description.payload,
-        undoState: AppletUndoState(undo))
-    }
+    if let description = try? record.appletDescription() { return description }
 
     assertionFailure("the map viewer description failed to encode")
 
@@ -1738,6 +1747,8 @@ extension MapViewerApplet {
   /// It holds the unsaved pins of a dirty pane. A stored part from a build that also kept command
   /// layers is read for its pins and its other fields are ignored.
   func undoOnlyPart() -> JSONValue? {
+    undoPartBuilds += 1
+
     guard isDirty, let document else { return nil }
 
     return Self.undoState(document: document, base: savedDocument, path: record.path)

@@ -49,8 +49,42 @@ private final class PublishingApplet: Applet {
   }
 }
 
+/// An applet whose description carries an undo-only part, to show what the default drops.
+@MainActor
+private final class UndoApplet: Applet {
+  let typeID = "undo"
+  let view = NSView()
+  let title = "Undo"
+  let segments: [AppletSegment] = []
+  let publishedTabs = AppletTabList(first: AppletTab(id: .make(), title: "Undo"))
+  let isRunningSomething = false
+  weak var host: (any AppletHost)?
+
+  func start(origin: StartOrigin) {}
+  func close() {}
+  func focus() {}
+  func describe() -> AppletDescription {
+    AppletDescription(
+      type: "undo", version: 1, payload: .string("saved"),
+      undoState: AppletUndoState(JSONValue.string("undo only")))
+  }
+}
+
 @MainActor
 final class AppletInspectionTests: XCTestCase {
+  /// Catches a default saved description that keeps the undo-only part, which a layout file never
+  /// holds, and a default revision that is not nil, which would stop the window from comparing
+  /// descriptions for an applet that keeps none.
+  func testTheSavedDescriptionDefaultsToTheDescriptionWithoutItsUndoPartAndNoRevision() {
+    let applet: any Applet = UndoApplet()
+
+    XCTAssertNotNil(applet.describe().undoState)
+    XCTAssertNil(applet.savedDescription().undoState)
+    XCTAssertEqual(applet.savedDescription(), applet.describe().withoutUndoState)
+    XCTAssertEqual(applet.savedDescription().payload, .string("saved"))
+    XCTAssertNil(applet.savedStateRevision)
+  }
+
   /// Catches a default that publishes something, and a contract call that skips an override. An
   /// applet that overrides nothing answers empty at both levels. One that overrides both is
   /// reached through the existential.

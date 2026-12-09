@@ -201,10 +201,9 @@ final class AppletTabBarTests: XCTestCase {
   /// Catches a click on a run-end marker in a tab that opens a menu. The click selects the tab,
   /// and the marker carries no menu.
   func testAClickOnARunEndMarkerInATabSelectsTheTabAndOpensNoMenu() throws {
-    let bar = makeBar(
-      width: 400,
-      tabs: tabs(2, markers: [1: [AppletMarker(kind: .runEnded, actions: [.rebuildTab])]]))
-    var selected: [Int] = []
+    let list = tabs(2, markers: [1: [AppletMarker(kind: .runEnded, actions: [.rebuildTab])]])
+    let bar = makeBar(width: 400, tabs: list)
+    var selected: [AppletTabID] = []
 
     bar.onSelect = { selected.append($0) }
 
@@ -216,7 +215,7 @@ final class AppletTabBarTests: XCTestCase {
 
     marker.mouseDown(with: event)
 
-    XCTAssertEqual(selected, [1])
+    XCTAssertEqual(selected, [list[1].id])
     XCTAssertNil(marker.menu)
     XCTAssertEqual(marker.kind, .runEnded)
   }
@@ -278,20 +277,22 @@ final class AppletTabBarTests: XCTestCase {
     let markers = bar.descendants(ofType: AppletMarkerView.self)
 
     XCTAssertEqual(markers.map(\.kind), [.authority, .runEnded])
+    XCTAssertTrue(markers.allSatisfy { !$0.isAccessibilityElement() })
+
+    let images = try XCTUnwrap(
+      bar.element(at: 1)?.accessibilityChildren() as? [NSAccessibilityElement]
+    )
+    .filter { $0.accessibilityRole() == .image }
+
     XCTAssertEqual(
-      markers.map { $0.accessibilityIdentifier() },
+      images.map { $0.accessibilityIdentifier() },
       ["tab-1-marker-authority", "tab-1-marker-runEnded"])
     XCTAssertEqual(
-      markers.map { $0.accessibilityLabel() }, markers.map { $0.kind.accessibilityLabel })
+      images.map { $0.accessibilityLabel() }, markers.map { $0.kind.accessibilityLabel })
     XCTAssertEqual(markers.map { $0.toolTip ?? "" }, markers.map { $0.kind.meaning })
-    XCTAssertTrue(markers.allSatisfy { $0.accessibilityRole() == .image })
 
-    let item = try XCTUnwrap(bar.descendants(ofType: AppletTabItem.self).last)
-
-    XCTAssertEqual(item.accessibilityValue() as? String, "selected")
-    XCTAssertEqual(
-      bar.descendants(ofType: AppletTabItem.self).first?.accessibilityValue() as? String,
-      "unselected")
+    XCTAssertEqual(bar.element(at: 1)?.accessibilityValue() as? String, "selected")
+    XCTAssertEqual(bar.element(at: 0)?.accessibilityValue() as? String, "unselected")
   }
 
   /// Catches a tab with no marker that changes. An unmarked tab has no marker views, so it draws
@@ -329,8 +330,9 @@ final class AppletTabBarTests: XCTestCase {
   /// Catches a marker that swallows its click. A click on a marker in a tab selects the tab and
   /// opens no menu.
   func testAClickOnAMarkerSelectsItsTab() throws {
-    let bar = makeBar(width: 400, tabs: tabs(2, markers: [1: [AppletMarker(kind: .authority)]]))
-    var selected: [Int] = []
+    let list = tabs(2, markers: [1: [AppletMarker(kind: .authority)]])
+    let bar = makeBar(width: 400, tabs: list)
+    var selected: [AppletTabID] = []
 
     bar.onSelect = { selected.append($0) }
 
@@ -342,7 +344,7 @@ final class AppletTabBarTests: XCTestCase {
 
     marker.mouseDown(with: event)
 
-    XCTAssertEqual(selected, [1])
+    XCTAssertEqual(selected, [list[1].id])
   }
 
   // MARK: Kinds
@@ -598,7 +600,7 @@ extension AppletTabBarTests {
 
     let list = tabs(2, markers: [1: [chip]])
     let bar = makeBar(width: 400, tabs: list)
-    var selected: [Int] = []
+    var selected: [AppletTabID] = []
 
     bar.onSelect = { selected.append($0) }
 
@@ -607,7 +609,11 @@ extension AppletTabBarTests {
     XCTAssertEqual(view.toolTip, chip.toolTip)
     XCTAssertEqual(view.accessibilityValue() as? String, names.joined(separator: ", "))
     XCTAssertEqual(view.accessibilityLabel(), AppletMarkerKind.chip.accessibilityLabel)
-    XCTAssertEqual(view.accessibilityIdentifier(), "tab-1-marker-chip")
+    let chipElement = try XCTUnwrap(
+      (bar.element(at: 1)?.accessibilityChildren() as? [NSAccessibilityElement])?
+        .first { $0.accessibilityRole() == .image })
+
+    XCTAssertEqual(chipElement.accessibilityIdentifier(), "tab-1-marker-chip")
     XCTAssertNil(view.menu)
 
     let event = try XCTUnwrap(
@@ -617,7 +623,7 @@ extension AppletTabBarTests {
 
     view.mouseDown(with: event)
 
-    XCTAssertEqual(selected, [1])
+    XCTAssertEqual(selected, [list[1].id])
   }
 
   /// Catches a one-tab applet that leaves out its driver's chip, or keeps it after the driver goes.
@@ -675,7 +681,7 @@ extension AppletTabBarTests {
 
   @MainActor
   private final class Selections {
-    var indexes: [Int] = []
+    var indexes: [AppletTabID] = []
   }
 
   @MainActor
@@ -707,7 +713,7 @@ extension AppletTabBarTests {
   func testARightClickOpensTheTabsMenuByIDWithoutSelectingIt() throws {
     let opened = menuBar()
 
-    opened.bar.tabItem(at: 2).rightMouseDown(with: try mouse(.rightMouseDown))
+    opened.bar.boundItem(at: 2).rightMouseDown(with: try mouse(.rightMouseDown))
 
     XCTAssertEqual(opened.presented.asked, [opened.list[2].id])
     XCTAssertEqual(opened.presented.shown.count, 1)
@@ -719,23 +725,23 @@ extension AppletTabBarTests {
   func testAControlClickOpensTheMenuAndAPlainClickSelects() throws {
     let opened = menuBar()
 
-    opened.bar.tabItem(at: 1).mouseDown(with: try mouse(.leftMouseDown, flags: .control))
+    opened.bar.boundItem(at: 1).mouseDown(with: try mouse(.leftMouseDown, flags: .control))
 
     XCTAssertEqual(opened.presented.asked, [opened.list[1].id])
     XCTAssertEqual(opened.selects.indexes, [])
 
-    opened.bar.tabItem(at: 1).mouseDown(with: try mouse(.leftMouseDown))
+    opened.bar.boundItem(at: 1).mouseDown(with: try mouse(.leftMouseDown))
 
-    XCTAssertEqual(opened.selects.indexes, [1])
+    XCTAssertEqual(opened.selects.indexes, [opened.list[1].id])
     XCTAssertEqual(opened.presented.shown.count, 1)
   }
 
   /// Catches a tab whose menu VoiceOver cannot reach. The show-menu action opens the same menu on
   /// the same tab with no event, and selects nothing.
-  func testShowMenuOpensTheTabsMenuWithoutSelecting() {
+  func testShowMenuOpensTheTabsMenuWithoutSelecting() throws {
     let opened = menuBar()
 
-    XCTAssertTrue(opened.bar.tabItem(at: 1).accessibilityPerformShowMenu())
+    XCTAssertTrue(try XCTUnwrap(opened.bar.element(at: 1)).accessibilityPerformShowMenu())
     XCTAssertEqual(opened.presented.asked, [opened.list[1].id])
     XCTAssertEqual(opened.selects.indexes, [])
   }
@@ -745,10 +751,10 @@ extension AppletTabBarTests {
   func testAHostWithNoMenuOpensNothing() throws {
     let opened = menuBar(offering: nil)
 
-    opened.bar.tabItem(at: 0).rightMouseDown(with: try mouse(.rightMouseDown))
+    opened.bar.boundItem(at: 0).rightMouseDown(with: try mouse(.rightMouseDown))
 
     XCTAssertEqual(opened.presented.shown.count, 0)
-    XCTAssertFalse(opened.bar.tabItem(at: 0).accessibilityPerformShowMenu())
+    XCTAssertFalse(try XCTUnwrap(opened.bar.element(at: 0)).accessibilityPerformShowMenu())
   }
 
   /// Catches a marker in a tab that behaves differently from the tab. A right-click or a
@@ -757,7 +763,7 @@ extension AppletTabBarTests {
   func testAMarkerInATabOpensTheTabsMenuAndALeftClickSelectsTheTab() throws {
     let marker = AppletMarker(kind: .runEnded, actions: [.rebuildTab])
     let opened = menuBar(markers: [1: [marker]])
-    let view = try XCTUnwrap(opened.bar.tabItem(at: 1).markerViews.first)
+    let view = try XCTUnwrap(opened.bar.boundItem(at: 1).markerViews.first)
 
     view.rightMouseDown(with: try mouse(.rightMouseDown))
     view.mouseDown(with: try mouse(.leftMouseDown, flags: .control))
@@ -775,7 +781,7 @@ extension AppletTabBarTests {
   /// its bottom is `minY`. A view whose axis runs down has its bottom at `maxY`.
   func testAMenuWithNoClickHangsFromTheViewsBottomEdge() {
     let bar = makeBar(width: 400, tabs: tabs(2))
-    let item = bar.tabItem(at: 0)
+    let item = bar.boundItem(at: 0)
 
     XCTAssertFalse(item.isFlipped)
     XCTAssertEqual(AppletContextMenu.anchor(under: item), NSPoint(x: 0, y: item.bounds.minY))
@@ -786,17 +792,17 @@ extension AppletTabBarTests {
   /// tab and opens no menu.
   func testTheCloseButtonStillClosesItsTab() throws {
     let opened = menuBar()
-    var closed: [Int] = []
+    var closed: [AppletTabID] = []
 
     opened.bar.onClose = { closed.append($0) }
     opened.bar.update(tabs: opened.list, selected: 0, canOpenTab: false)
 
     let button = try XCTUnwrap(
-      opened.bar.tabItem(at: 2).subviews.compactMap { $0 as? NSButton }.first)
+      opened.bar.boundItem(at: 2).subviews.compactMap { $0 as? NSButton }.first)
 
     button.performClick(nil)
 
-    XCTAssertEqual(closed, [2])
+    XCTAssertEqual(closed, [opened.list[2].id])
     XCTAssertEqual(opened.presented.shown.count, 0)
   }
 
@@ -831,11 +837,11 @@ extension AppletTabBarTests {
       XCTAssertEqual(AppletTabBar.tabID(under: title, within: root), list[index].id)
     }
 
-    let markerView = try XCTUnwrap(bar.tabItem(at: 1).markerViews.first)
+    let markerView = try XCTUnwrap(bar.boundItem(at: 1).markerViews.first)
 
     XCTAssertEqual(AppletTabBar.tabID(under: markerView, within: root), list[1].id)
 
-    let close = try XCTUnwrap(bar.tabItem(at: 2).subviews.compactMap { $0 as? NSButton }.first)
+    let close = try XCTUnwrap(bar.boundItem(at: 2).subviews.compactMap { $0 as? NSButton }.first)
 
     XCTAssertEqual(AppletTabBar.tabID(under: close, within: root), list[2].id)
 
@@ -916,14 +922,33 @@ extension AppletTabBarTests {
 
     for index in list.indices {
       XCTAssertEqual(
-        AppletTabBar.tabID(under: bar.tabItem(at: index), within: root), list[index].id)
+        AppletTabBar.tabID(under: bar.boundItem(at: index), within: root), list[index].id)
     }
 
     let named = list.indices.compactMap {
-      AppletTabBar.tabID(under: bar.tabItem(at: $0), within: root)
+      AppletTabBar.tabID(under: bar.boundItem(at: $0), within: root)
     }
 
     XCTAssertFalse(named.contains(closed))
+  }
+}
+
+extension AppletTabBar {
+  /// The old array-shaped update, for tests that build a tab array and a selected index.
+  func update(tabs: [AppletTab], selected: Int, canOpenTab: Bool) {
+    let list = AppletTabList(
+      first: tabs[0], rest: Array(tabs.dropFirst()),
+      selected: tabs.indices.contains(selected) ? tabs[selected].id : nil)
+
+    update(list: list, canOpenTab: canOpenTab)
+  }
+
+  func boundItem(at position: Int) -> AppletTabItem {
+    guard let item = tabItem(at: position) else {
+      preconditionFailure("tab \(position) is not bound")
+    }
+
+    return item
   }
 }
 

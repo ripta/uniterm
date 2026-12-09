@@ -479,13 +479,24 @@ final class BrowserRemoteTests: XCTestCase {
     content.frame = NSRect(x: 0, y: 0, width: 600, height: 400)
     content.layoutSubtreeIfNeeded()
 
-    func ids(_ view: NSView) -> [String] {
-      view.subviews.flatMap {
-        ($0 as? AppletMarkerView).map { [$0.accessibilityIdentifier()] } ?? ids($0)
-      }
+    func drawn(_ view: NSView) -> Int {
+      view.subviews.reduce(0) { $0 + ($1 is AppletMarkerView ? 1 : drawn($1)) }
     }
 
-    XCTAssertEqual(ids(content.tabBar), ["tab-1-marker-authority"])
+    func ids(at position: Int) -> [String] {
+      let tab =
+        content.tabBar.accessibilityArrayAttributeValues(
+          .children, index: position, maxCount: 1
+        ).first as? NSAccessibilityElement
+
+      return (tab?.accessibilityChildren() as? [NSAccessibilityElement])?
+        .filter { $0.accessibilityRole() == .image }.compactMap { $0.accessibilityIdentifier() }
+        ?? []
+    }
+
+    XCTAssertEqual(drawn(content.tabBar), 1)
+    XCTAssertEqual(ids(at: 0), [])
+    XCTAssertEqual(ids(at: 1), ["tab-1-marker-authority"])
   }
 
   /// Catches a pane a layout created whose first tab is not its controller's, and one that keeps

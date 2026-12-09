@@ -241,8 +241,8 @@ final class BrowserView: NSView, NSTextFieldDelegate {
   }
 
   /// Shows one item for each tab. The bar takes no room while the shared rule hides it.
-  func show(tabs: [AppletTab], selected: Int) {
-    tabBar.update(tabs: tabs, selected: selected, canOpenTab: true)
+  func show(tabs: AppletTabList) {
+    tabBar.update(list: tabs, canOpenTab: true)
     tabBarHeight?.constant =
       AppletTabList.barShows(forTabCount: tabs.count) ? AppletTabBar.height : 0
   }

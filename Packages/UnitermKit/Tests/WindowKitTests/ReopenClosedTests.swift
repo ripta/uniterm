@@ -139,12 +139,12 @@ final class ReopenClosedTests: XCTestCase {
     fixture.controller.paneArea.focus(id(1))
     fixture.controller.dispatch(.close)
     fixture.made[0].failingReopens = [1]
-    let tabs = fixture.made[0].publishedTabs
+    let tabs = fixture.made[0].publishedTabs.snapshot()
 
     await fixture.controller.reopenClosed()
 
     XCTAssertEqual(fixture.controller.focusedPane, id(1))
-    XCTAssertEqual(fixture.made[0].publishedTabs, tabs)
+    XCTAssertEqual(fixture.made[0].publishedTabs.snapshot(), tabs)
     XCTAssertEqual(fixture.made[0].closedTabStamps, [1])
     XCTAssertEqual(
       lastMessage(fixture),

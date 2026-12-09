@@ -1,6 +1,7 @@
 # A map pane encodes its undo part at every save and change check
 
-**Status:** proposed
+**Status:** fixed
+**Fixed:** 2026-12-08, by [UTERM-052](../proposals/UTERM-052-browser-description-never-encodes-tabs-on-the-main-thread.md) M2. The map answers the saved description alone and builds no undo part.
 **Found:** 2026-11-22, during the design review of UTERM-052
 **Triaged:** 2026-11-23
 **Estimate:** small; no open design decisions. Fixed by UTERM-052 M2, which adds the contract call for the saved

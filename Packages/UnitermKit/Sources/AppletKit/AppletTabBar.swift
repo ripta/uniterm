@@ -20,13 +20,18 @@ public enum AppletContextMenu {
   }
 }
 
-/// One tab in the bar: a title, its markers, and a control that closes it.
+/// One tab's view in the bar. The bar pools these and binds each to the tab it shows, so a bar
+/// with thousands of tabs holds only the views that fit. The view carries the ID of the tab it
+/// shows, and every action it takes names that ID.
+///
+/// The view hides itself from assistive clients. The bar vends one element per tab instead, so a
+/// tab's element never hands off to a view as the bar scrolls.
 @MainActor
 final class AppletTabItem: NSView {
   private let label = NSTextField(labelWithString: "")
   private let closeButton = NSButton()
   private(set) var markerViews: [AppletMarkerView] = []
-  private var palette: ThemePalette = .latte
+  private(set) var palette: ThemePalette = .latte
 
   /// The markers the tab shows between its title and its close button, in kind order. They sit in
   /// a region the title cannot reach, so a title cannot imitate one.
@@ -39,22 +44,23 @@ final class AppletTabItem: NSView {
     }
   }
 
-  var index = 0 {
-    didSet { refreshAccessibility() }
-  }
-
-  /// The ID of the tab this item shows, set each time the bar updates.
+  /// The ID of the tab this item shows. Nil while the item waits in the pool.
   var tabID: AppletTabID?
 
   var title = "" {
     didSet {
+      guard title != oldValue else { return }
+
       label.stringValue = title
-      refreshAccessibility()
     }
   }
 
   var isSelected = false {
-    didSet { refresh() }
+    didSet {
+      guard isSelected != oldValue else { return }
+
+      refresh()
+    }
   }
 
   var onSelect: (() -> Void)?
@@ -65,6 +71,13 @@ final class AppletTabItem: NSView {
 
   var present: (NSMenu, NSEvent?, NSView) -> Void = { menu, event, view in
     AppletContextMenu.present(menu, event: event, from: view)
+  }
+
+  /// True while the close button holds the keyboard. A bar never recycles such an item.
+  var holdsFocus: Bool {
+    guard let responder = window?.firstResponder as? NSView else { return false }
+
+    return responder === closeButton || responder.isDescendant(of: self)
   }
 
   override var mouseDownCanMoveWindow: Bool { false }
@@ -99,10 +112,10 @@ final class AppletTabItem: NSView {
     closeButton.isBordered = false
     closeButton.target = self
     closeButton.action = #selector(closeClicked(_:))
+    closeButton.setAccessibilityElement(false)
     addSubview(closeButton)
 
-    setAccessibilityElement(true)
-    setAccessibilityRole(.button)
+    setAccessibilityElement(false)
     refresh()
   }
 
@@ -111,25 +124,46 @@ final class AppletTabItem: NSView {
     fatalError("init(coder:) is not supported")
   }
 
+  /// Where the close button and the markers sit in a tab of this size, in the tab's own
+  /// coordinates, and the title's area. The item lays itself out by it, and the bar's accessibility
+  /// elements read it for their frames.
+  static func slots(in bounds: NSRect, markerCount: Int) -> (
+    close: NSRect, markers: [NSRect], label: NSRect
+  ) {
+    let side: CGFloat = 16
+    let close = NSRect(
+      x: bounds.maxX - side - 6, y: (bounds.height - side) / 2, width: side, height: side)
+
+    var slotEdge = close.minX
+    var frames: [NSRect] = []
+
+    for _ in 0..<markerCount {
+      let size = AppletMarkerView.size
+      slotEdge -= size.width + markerGap
+      frames.append(
+        NSRect(
+          x: slotEdge, y: (bounds.height - size.height) / 2, width: size.width,
+          height: size.height))
+    }
+
+    let label = NSRect(x: 10, y: 0, width: max(0, slotEdge - 14), height: bounds.height)
+
+    return (close, frames.reversed(), label)
+  }
+
   override func layout() {
     super.layout()
 
-    let side: CGFloat = 16
-    closeButton.frame = NSRect(
-      x: bounds.maxX - side - 6, y: (bounds.height - side) / 2, width: side, height: side)
+    let slots = Self.slots(in: bounds, markerCount: markerViews.count)
 
-    var slotEdge = closeButton.frame.minX
+    closeButton.frame = slots.close
 
-    for view in markerViews.reversed() {
-      let size = AppletMarkerView.size
-      slotEdge -= size.width + Self.markerGap
-      view.frame = NSRect(
-        x: slotEdge, y: (bounds.height - size.height) / 2, width: size.width, height: size.height)
-    }
+    for (view, frame) in zip(markerViews, slots.markers) { view.frame = frame }
 
     let height = label.intrinsicContentSize.height
     label.frame = NSRect(
-      x: 10, y: (bounds.height - height) / 2, width: max(0, slotEdge - 14), height: height)
+      x: slots.label.minX, y: (bounds.height - height) / 2, width: slots.label.width,
+      height: height)
   }
 
   private static let markerGap: CGFloat = 2
@@ -141,6 +175,7 @@ final class AppletTabItem: NSView {
 
     while markerViews.count < markers.count {
       let view = AppletMarkerView(markers[markerViews.count], palette: palette)
+      view.exposesAccessibility = false
       view.onContextMenu = { [weak self] event in self?.showMenu(event) ?? false }
       addSubview(view)
       markerViews.append(view)
@@ -149,8 +184,6 @@ final class AppletTabItem: NSView {
     for (view, marker) in zip(markerViews, markers) {
       view.configure(marker)
     }
-
-    refreshAccessibility()
   }
 
   override func mouseDown(with event: NSEvent) {
@@ -165,16 +198,7 @@ final class AppletTabItem: NSView {
     super.rightMouseDown(with: event)
   }
 
-  override func accessibilityPerformShowMenu() -> Bool {
-    showMenu(nil)
-  }
-
   var markerFrames: [NSRect] { markerViews.map(\.frame) }
-
-  override func accessibilityPerformPress() -> Bool {
-    onSelect?()
-    return true
-  }
 
   @objc private func closeClicked(_ sender: Any?) {
     onClose?()
@@ -191,37 +215,46 @@ final class AppletTabItem: NSView {
     closeButton.contentTintColor = palette[.overlay1].nsColor
 
     for view in markerViews { view.apply(palette) }
-
-    refreshAccessibility()
-  }
-
-  private func refreshAccessibility() {
-    setAccessibilityIdentifier("tab-\(index)")
-    setAccessibilityLabel(title)
-    setAccessibilityValue(isSelected ? "selected" : "unselected")
-    closeButton.setAccessibilityIdentifier("tab-close-\(index)")
-    closeButton.setAccessibilityLabel("Close \(title)")
-
-    for (view, marker) in zip(markerViews, markers) {
-      view.setAccessibilityIdentifier("tab-\(index)-marker-\(marker.kind.rawValue)")
-    }
   }
 }
 
 /// The strip of tabs above an applet's content. It hides itself below two tabs, by the rule every
 /// applet shares. When the tabs do not fit it scrolls sideways, and it shows a fade at each edge
 /// that has more tabs past it.
+///
+/// The bar holds the applet's tab list and reads it as it draws. It keeps views only for the tabs
+/// in view and a margin, binds them from the list at each update, scroll, and layout, and finds
+/// each tab's frame by arithmetic, since every tab has one width. Its select, close, and menu
+/// calls name a tab by ID, so a stale position never acts on the wrong tab. It also vends one
+/// accessibility element per tab, built when a query first reaches the tab.
 @MainActor
 public final class AppletTabBar: NSView {
   public static let height: CGFloat = 28
 
-  private static let gap: CGFloat = 2
-  private static let inset: CGFloat = 4
+  static let gap: CGFloat = 2
+  static let inset: CGFloat = 4
   private static let narrowest: CGFloat = 80
   private static let widest: CGFloat = 200
   private static let fadeWidth: CGFloat = 14
 
-  private var items: [AppletTabItem] = []
+  /// How many tabs past each edge of the view stay bound, so a scroll step shows no blank tab.
+  private static let margin = 2
+
+  /// The bar's running totals: items made, items bound, frames set, palettes applied, and
+  /// accessibility elements built.
+  struct Counts: Equatable {
+    var itemsCreated = 0
+    var itemsBound = 0
+    var framesSet = 0
+    var paletteApplies = 0
+    var elementsBuilt = 0
+  }
+
+  private(set) var counts = Counts()
+
+  private var bound: [Int: AppletTabItem] = [:]
+  private var pool: [AppletTabItem] = []
+  private var list: AppletTabList?
   private let scrollView = AppletTabScrollView()
   private let strip = NSView()
   private let leadingFade = AppletTabBarFade(leading: true)
@@ -234,8 +267,9 @@ public final class AppletTabBar: NSView {
   private var revealPending = false
   private var laidOutWidth: CGFloat = -1
 
-  public var onSelect: ((Int) -> Void)?
-  public var onClose: ((Int) -> Void)?
+  /// Each of these names the tab by ID. The applet resolves the ID when the call arrives.
+  public var onSelect: ((AppletTabID) -> Void)?
+  public var onClose: ((AppletTabID) -> Void)?
   public var onNew: (() -> Void)?
 
   /// Builds the menu of the tab with this ID as the user opens it. The applet forwards it to its
@@ -277,6 +311,7 @@ public final class AppletTabBar: NSView {
     scrollView.contentView.postsBoundsChangedNotifications = true
     scrollView.setAccessibilityElement(false)
     scrollView.onShiftScroll = { [weak self] delta in self?.scroll(by: delta) }
+    strip.setAccessibilityElement(false)
     addSubview(scrollView)
     addSubview(leadingFade)
     addSubview(trailingFade)
@@ -303,49 +338,30 @@ public final class AppletTabBar: NSView {
     fatalError("init(coder:) is not supported")
   }
 
-  /// Shows one item for each tab, with its markers, and marks the selected one. The bar hides
-  /// itself while it has fewer than two tabs. The new-tab control shows only when the applet can
-  /// open a tab. A selection that changed, or a tab that opened, scrolls the selected tab into
-  /// view.
-  public func update(tabs: [AppletTab], selected: Int, canOpenTab: Bool) {
-    while items.count > tabs.count {
-      items.removeLast().removeFromSuperview()
-    }
+  /// Follows `list`. The bar hides itself while the list has fewer than two tabs. The new-tab
+  /// control shows only when the applet can open a tab. A selection that changed, or a tab that
+  /// opened, scrolls the selected tab into view. The call binds only the tabs in view.
+  public func update(list: AppletTabList, canOpenTab: Bool) {
+    self.list = list
 
-    while items.count < tabs.count {
-      let item = AppletTabItem(frame: .zero)
-      item.apply(palette)
-      strip.addSubview(item)
-      items.append(item)
-    }
+    let count = list.count
+    let selected = list.selectedPosition ?? 0
 
-    for (index, item) in items.enumerated() {
-      item.index = index
-      item.tabID = tabs[index].id
-      item.title = tabs[index].title
-      item.markers = tabs[index].markers.ordered
-      item.isSelected = index == selected
-      item.onSelect = { [weak self] in self?.onSelect?(index) }
-      item.onClose = { [weak self] in self?.onClose?(index) }
-
-      let id = tabs[index].id
-      item.onMenu = { [weak self] in self?.onMenu?(id) }
-      item.present = { [weak self] menu, event, view in
-        guard let self else { return }
-
-        presenter(menu, event, view)
-      }
-    }
-
-    if selected != selectedIndex || tabs.count != shownCount {
+    if selected != selectedIndex || count != shownCount {
       revealPending = true
     }
 
+    let countChanged = count != shownCount
+
     selectedIndex = selected
-    shownCount = tabs.count
-    isHidden = !AppletTabList.barShows(forTabCount: tabs.count)
+    shownCount = count
+    isHidden = !AppletTabList.barShows(forTabCount: count)
     newButton.isHidden = !canOpenTab
     needsLayout = true
+
+    rebind()
+
+    if countChanged { NSAccessibility.post(element: self, notification: .layoutChanged) }
   }
 
   /// Scrolls the selected tab into view at the next layout, though nothing about it changed. An
@@ -359,9 +375,29 @@ public final class AppletTabBar: NSView {
   /// How far the tabs are scrolled in from the leading edge.
   public var scrollOffset: CGFloat { scrollView.contentView.bounds.minX }
 
-  /// The frame of a tab, in the bar's own coordinates, with the scroll applied.
-  public func frame(ofTab index: Int) -> NSRect {
-    convert(items[index].frame, from: strip)
+  /// The one width every tab has, and the width of the area the tabs scroll in.
+  private var geometry: (tab: CGFloat, viewport: CGFloat) {
+    let side: CGFloat = 22
+    let trailing = newButton.isHidden ? 0 : side + Self.inset
+    let viewportWidth = max(0, bounds.width - 2 * Self.inset - trailing - trailingReserve)
+    let count = CGFloat(max(shownCount, 1))
+    let width = min(
+      Self.widest, max(Self.narrowest, (viewportWidth - Self.gap * (count - 1)) / count))
+
+    return (width, viewportWidth)
+  }
+
+  private func stripFrame(ofTab position: Int) -> NSRect {
+    let width = geometry.tab
+
+    return NSRect(
+      x: CGFloat(position) * (width + Self.gap), y: 3, width: width, height: bounds.height - 6)
+  }
+
+  /// The frame of a tab, in the bar's own coordinates, with the scroll applied. It follows from the
+  /// position and the one tab width, so a tab with no view has one.
+  public func frame(ofTab position: Int) -> NSRect {
+    convert(stripFrame(ofTab: position), from: strip)
   }
 
   /// The visible part of the bar, in its own coordinates. Tabs and their markers show only here.
@@ -369,11 +405,17 @@ public final class AppletTabBar: NSView {
 
   var frameOfNewButton: NSRect { newButton.frame }
 
-  func tabItem(at index: Int) -> AppletTabItem { items[index] }
+  /// The view bound to the tab at `position`. Nil while the tab is out of view.
+  func tabItem(at position: Int) -> AppletTabItem? { bound[position] }
 
-  func markerFrames(inTab index: Int) -> [NSRect] {
-    items[index].markerFrames
+  func markerFrames(inTab position: Int) -> [NSRect] {
+    bound[position]?.markerFrames ?? []
   }
+
+  /// How many views the bar holds, bound or waiting in the pool.
+  var viewCount: Int { bound.count + pool.count }
+
+  var boundPositions: [Int] { bound.keys.sorted() }
 
   var isLeadingFadeShowing: Bool { !leadingFade.isHidden }
   var isTrailingFadeShowing: Bool { !trailingFade.isHidden }
@@ -408,27 +450,16 @@ public final class AppletTabBar: NSView {
     super.layout()
 
     let side: CGFloat = 22
-    let trailing = newButton.isHidden ? 0 : side + Self.inset
-    let viewportWidth = max(0, bounds.width - 2 * Self.inset - trailing - trailingReserve)
-    let count = CGFloat(max(items.count, 1))
-    let width = min(
-      Self.widest, max(Self.narrowest, (viewportWidth - Self.gap * (count - 1)) / count))
-
-    var x: CGFloat = 0
-    let itemHeight = bounds.height - 6
-
-    for item in items {
-      item.frame = NSRect(x: x, y: 3, width: width, height: itemHeight)
-      x += width + Self.gap
-    }
-
-    let contentWidth = max(0, x - Self.gap)
+    let (width, viewportWidth) = geometry
+    let count = CGFloat(max(shownCount, 1))
+    let contentWidth = max(0, count * width + Self.gap * (count - 1))
+    let shown = shownCount > 0 ? contentWidth : 0
 
     scrollView.frame = NSRect(x: Self.inset, y: 0, width: viewportWidth, height: bounds.height)
-    strip.frame = NSRect(x: 0, y: 0, width: max(contentWidth, viewportWidth), height: bounds.height)
+    strip.frame = NSRect(x: 0, y: 0, width: max(shown, viewportWidth), height: bounds.height)
 
     newButton.frame = NSRect(
-      x: Self.inset + min(contentWidth + Self.gap, viewportWidth + Self.inset),
+      x: Self.inset + min(shown + Self.gap, viewportWidth + Self.inset),
       y: (bounds.height - side) / 2, width: side, height: side)
 
     leadingFade.frame = NSRect(
@@ -445,20 +476,21 @@ public final class AppletTabBar: NSView {
     }
 
     setScrollOffset(scrollOffset)
+    rebind()
     refreshFades()
   }
 
   /// Scrolls the selected tab fully into view, clear of the fade at an edge that has more tabs
   /// past it.
   private func scrollSelectedIntoView() {
-    guard items.indices.contains(selectedIndex) else { return }
+    guard selectedIndex >= 0, selectedIndex < shownCount else { return }
 
-    let item = items[selectedIndex].frame
+    let item = stripFrame(ofTab: selectedIndex)
     let width = scrollView.frame.width
     var offset = scrollOffset
 
     let leadingMargin = selectedIndex > 0 ? Self.fadeWidth : 0
-    let trailingMargin = selectedIndex < items.count - 1 ? Self.fadeWidth : 0
+    let trailingMargin = selectedIndex < shownCount - 1 ? Self.fadeWidth : 0
 
     if item.maxX + trailingMargin > offset + width {
       offset = item.maxX + trailingMargin - width
@@ -488,8 +520,120 @@ public final class AppletTabBar: NSView {
     trailingFade.isHidden = scrollOffset >= limit - 0.5
   }
 
+  /// The positions that hold a view: the tabs in view and a margin each side, within the live
+  /// count.
+  private var wantedRange: Range<Int> {
+    let count = list?.count ?? 0
+
+    guard count > 0 else { return 0..<0 }
+
+    let (width, viewportWidth) = geometry
+    let step = width + Self.gap
+    let first = Int((scrollOffset / step).rounded(.down)) - Self.margin
+    let last = Int(((scrollOffset + max(viewportWidth, 1)) / step).rounded(.down)) + Self.margin
+    let low = min(max(0, first), count - 1)
+    let high = min(max(low, last), count - 1)
+
+    return low..<(high + 1)
+  }
+
+  /// Binds a view to each tab in the wanted range and frees the views outside it. A view that
+  /// holds the keyboard stays where it is until it loses it, unless its tab is gone. Then the
+  /// keyboard goes to the window and the view is freed. Every setter the bind reaches does
+  /// nothing for an unchanged value, so a pass over the range costs the range alone.
+  private func rebind() {
+    guard let list else { return }
+
+    let range = wantedRange
+
+    for (position, item) in bound where !range.contains(position) {
+      let showsItsTab = list.entry(at: position)?.id == item.tabID
+
+      if item.holdsFocus {
+        guard !showsItsTab else { continue }
+
+        window?.makeFirstResponder(nil)
+      }
+
+      release(item, at: position)
+    }
+
+    for position in range {
+      guard let entry = list.entry(at: position) else { continue }
+
+      let item = bound[position] ?? dequeue(at: position)
+
+      counts.itemsBound += 1
+      item.tabID = entry.id
+      item.title = entry.title
+      item.markers = entry.markers.ordered
+      item.isSelected = position == selectedIndex
+
+      let frame = stripFrame(ofTab: position)
+
+      if item.frame != frame {
+        item.frame = frame
+        counts.framesSet += 1
+      }
+    }
+  }
+
+  private func release(_ item: AppletTabItem, at position: Int) {
+    bound[position] = nil
+    item.tabID = nil
+    item.isHidden = true
+    pool.append(item)
+  }
+
+  private func dequeue(at position: Int) -> AppletTabItem {
+    let item: AppletTabItem
+
+    if let recycled = pool.popLast() {
+      item = recycled
+      item.isHidden = false
+    } else {
+      item = AppletTabItem(frame: .zero)
+      counts.itemsCreated += 1
+      strip.addSubview(item)
+
+      item.onSelect = { [weak self, weak item] in
+        guard let id = item?.tabID else { return }
+
+        self?.onSelect?(id)
+      }
+
+      item.onClose = { [weak self, weak item] in
+        guard let id = item?.tabID else { return }
+
+        self?.onClose?(id)
+      }
+
+      item.onMenu = { [weak self, weak item] in
+        guard let id = item?.tabID else { return nil }
+
+        return self?.onMenu?(id)
+      }
+
+      item.present = { [weak self] menu, event, view in self?.presenter(menu, event, view) }
+    }
+
+    item.apply(palette)
+    counts.paletteApplies += 1
+    bound[position] = item
+
+    return item
+  }
+
   @objc private func scrolled(_ note: Notification) {
     refreshFades()
+    rebind()
+  }
+
+  /// The button the way an assistive client sees it. Vended as a view from an element that is not
+  /// a view, AppKit wraps it in a second element with the same identifier, so the unwrapped
+  /// button is vended instead.
+  private var newButtonElement: Any {
+    NSAccessibility.unignoredDescendant(of: newButton) ?? newButton
   }
 
   @objc private func newClicked(_ sender: Any?) {
@@ -499,7 +643,10 @@ public final class AppletTabBar: NSView {
   public func apply(_ palette: ThemePalette) {
     self.palette = palette
 
-    for item in items { item.apply(palette) }
+    for item in bound.values {
+      item.apply(palette)
+      counts.paletteApplies += 1
+    }
 
     refreshColors()
   }
@@ -509,6 +656,162 @@ public final class AppletTabBar: NSView {
     newButton.contentTintColor = palette[.overlay1].nsColor
     leadingFade.color = palette[.mantle].nsColor
     trailingFade.color = palette[.mantle].nsColor
+  }
+
+  // MARK: Actions by ID
+
+  func selectTab(id: AppletTabID) { onSelect?(id) }
+
+  func closeTab(id: AppletTabID) { onClose?(id) }
+
+  /// Opens the menu of the tab with this ID. It anchors on the tab's view when it has one, and on
+  /// the bar when it has none. False when the host offers no menu.
+  @discardableResult
+  func showMenu(forTab id: AppletTabID) -> Bool {
+    guard let menu = onMenu?(id) else { return false }
+
+    let anchor = list?.position(of: id).flatMap { bound[$0] } ?? self
+
+    presenter(menu, nil, anchor)
+    return true
+  }
+
+  // MARK: Accessibility
+
+  /// The tab's element, built on the first query that reaches it. It hangs on the tab's entry, so
+  /// it stays the same object as the tab scrolls and as other tabs open and close.
+  func element(at position: Int) -> AppletTabElement? {
+    guard let entry = list?.entry(at: position) else { return nil }
+
+    if let element = entry.element { return element }
+
+    let element = AppletTabElement(entry: entry, bar: self)
+    entry.element = element
+    counts.elementsBuilt += 1
+
+    return element
+  }
+
+  /// Scrolls the bar so the tab at `position` shows, as the scroll-to-visible action asks.
+  func scrollTabIntoView(at position: Int) {
+    let item = stripFrame(ofTab: position)
+    let width = scrollView.frame.width
+    var offset = scrollOffset
+
+    if item.maxX > offset + width { offset = item.maxX - width }
+
+    if item.minX < offset { offset = item.minX }
+
+    setScrollOffset(offset)
+  }
+
+  func isSelectedTab(_ id: AppletTabID) -> Bool { list?.selected == id }
+
+  func markerKinds(of id: AppletTabID) -> [AppletMarker] {
+    list?.entry(for: id)?.markers.ordered ?? []
+  }
+
+  /// Where a tab sits on screen, from its position and the one tab width.
+  func screenFrame(ofTab position: Int) -> NSRect {
+    screenFrame(of: frame(ofTab: position))
+  }
+
+  func screenFrame(of rect: NSRect) -> NSRect {
+    guard let window else { return rect }
+
+    return window.convertToScreen(convert(rect, to: nil))
+  }
+
+  /// The close button's and markers' frames for a tab, on screen.
+  func childFrames(ofTab position: Int, markerCount: Int) -> (close: NSRect, markers: [NSRect]) {
+    let tab = frame(ofTab: position)
+    let slots = AppletTabItem.slots(
+      in: NSRect(origin: .zero, size: tab.size), markerCount: markerCount)
+
+    func placed(_ rect: NSRect) -> NSRect {
+      screenFrame(of: rect.offsetBy(dx: tab.minX, dy: tab.minY))
+    }
+
+    return (placed(slots.close), slots.markers.map(placed))
+  }
+
+  private var vendsChildren: Bool { !isHidden && shownCount > 0 }
+
+  private var childCount: Int {
+    guard vendsChildren else { return 0 }
+
+    return shownCount + (newButton.isHidden ? 0 : 1)
+  }
+
+  override public func isAccessibilityElement() -> Bool { true }
+
+  override public func accessibilityRole() -> NSAccessibility.Role? { .group }
+
+  override public func accessibilityChildren() -> [Any]? {
+    onMain { accessibilityChildrenOnMain(index: 0, maxCount: childCount) }
+  }
+
+  override public func accessibilityArrayAttributeCount(_ attribute: NSAccessibility.Attribute)
+    -> Int
+  {
+    guard attribute == .children else { return super.accessibilityArrayAttributeCount(attribute) }
+
+    return onMain { childCount }
+  }
+
+  override public func accessibilityArrayAttributeValues(
+    _ attribute: NSAccessibility.Attribute, index: Int, maxCount: Int
+  ) -> [Any] {
+    guard attribute == .children else {
+      return super.accessibilityArrayAttributeValues(attribute, index: index, maxCount: maxCount)
+    }
+
+    return onMain { accessibilityChildrenOnMain(index: index, maxCount: maxCount) }
+  }
+
+  private func accessibilityChildrenOnMain(index: Int, maxCount: Int) -> [Any] {
+    let total = childCount
+    let start = max(0, index)
+    let end = min(total, start + max(0, maxCount))
+
+    guard start < end else { return [] }
+
+    var children: [Any] = []
+
+    for position in start..<end {
+      if position < shownCount {
+        if let element = element(at: position) { children.append(element) }
+      } else {
+        children.append(newButtonElement)
+      }
+    }
+
+    return children
+  }
+
+  override public func accessibilityHitTest(_ point: NSPoint) -> Any? {
+    onMain { hitTestOnMain(point) } ?? super.accessibilityHitTest(point)
+  }
+
+  private func hitTestOnMain(_ point: NSPoint) -> Any? {
+    guard vendsChildren, let window else { return nil }
+
+    let local = convert(
+      window.convertFromScreen(NSRect(origin: point, size: .zero)).origin, from: nil)
+
+    if !newButton.isHidden, newButton.frame.contains(local) { return newButtonElement }
+
+    guard viewport.contains(local) else { return self }
+
+    let stripPoint = strip.convert(local, from: self)
+    let step = geometry.tab + Self.gap
+    let position = Int((stripPoint.x / step).rounded(.down))
+
+    guard position >= 0, position < shownCount, let element = element(at: position) else {
+      return self
+    }
+
+    return element.model.hitChild(atScreen: point) ?? element
   }
 }
 

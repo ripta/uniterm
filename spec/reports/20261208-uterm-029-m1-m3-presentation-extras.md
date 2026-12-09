@@ -1,8 +1,8 @@
 # UTERM-029 M1-M3: presentation extras
 
 This is the first row of the `/work-queue next 3` run that started on 2026-12-08. It carries the run state. The
-other rows' reports are `20261208-uterm-052-m1-m2-browser-description-off-main.md` and
-`20261208-uterm-053-m1-bounded-tab-bar-and-refresh.md`, each created when its row starts.
+other rows have their own reports: `20261208-uterm-052-m1-m2-browser-description-off-main.md` and
+`20261208-uterm-053-m1-bounded-tab-bar-and-refresh.md`.
 
 ## Run state
 
@@ -16,11 +16,13 @@ other rows' reports are `20261208-uterm-052-m1-m2-browser-description-off-main.m
 | UTERM-029 M1 | DONE |
 | UTERM-029 M2 | DONE |
 | UTERM-029 M3 | DONE |
-| UTERM-052 M1 | QUEUED |
-| UTERM-052 M2 | QUEUED |
-| UTERM-053 M1 | QUEUED |
+| UTERM-052 M1 | DONE |
+| UTERM-052 M2 | DONE |
+| UTERM-053 M1 | DONE |
 
-No row is held or blocked. UTERM-053 M1 waits in-run on UTERM-052 M2.
+No row was held or blocked. The three later milestones landed as "Measure what the browser's description costs at
+1,000 to 50,000 tabs", "Keep each browser tab's saved record, and save on a revision", and "Window the tab bar, and
+bound the browser's refresh by the change". UTERM-053 M1's wait on UTERM-052 M2 is over.
 
 Planning notes:
 
@@ -51,23 +53,40 @@ The guesses for UTERM-052 and UTERM-053 are in their rows' reports.
 
 ## UI runs owed
 
-The screen locked at about 02:40 local time on 2026-12-08, while the user was away. Every UI test then fails at
-launch with "Failed to activate application", and the runner's frontmost record names `loginwindow`. The run cannot
-unlock the screen. It keeps building on package-tested work and lists each UI run it owes here. Each one runs at the
-first unlock, and a failure it finds is fixed in a commit of its own.
+The screen locked at about 02:40 local time on 2026-12-08, while the user was away. Every UI test then failed at
+launch. The run built on package-tested work and listed each UI run it owed. The screen unlocked later that day, and
+the owed classes ran. The record below comes from the `cg` runs of `make test-app-select` made on 2026-12-08.
 
 | Milestone | UI classes owed | State |
 | --- | --- | --- |
-| UTERM-029 M1 | `PresentationUITests`, on the tree after the review fixes | owed |
-| UTERM-029 M2 | `PresentationUITests`, `TextViewerUITests` | owed |
-| UTERM-029 M3 | `PresentationUITests`, `ScriptRunUITests`, `ControllerConsentUITests`, and a hand run of the app | owed |
+| UTERM-029 M1 | `PresentationUITests`, on the tree after the review fixes | run, 8 of 8 pass |
+| UTERM-029 M2 | `PresentationUITests`, `TextViewerUITests` | run, see below |
+| UTERM-029 M3 | `PresentationUITests`, `ScriptRunUITests`, `ControllerConsentUITests` | run, see below |
+| UTERM-029 M3 | a hand run of the app with a PDF and an image folder | owed |
 
-The runner's failure changed during M2. It now stops before any test starts, with "Timed out while enabling
-automation mode". The screen is still locked.
+Run RA2YGY ran the four classes first: 58 tests, with 3 failures. `PresentationUITests` passed 8 of 8 and
+`ScriptRunUITests` passed 5 of 5. Two `TextViewerUITests` link tests failed, and so did
+`ControllerConsentUITests.testADeclaredFilesReviewAndApprovalReachThePanelAndTheWindow`. The cause was a product
+regression from the earlier commit "Read and decode the layout off the main thread at launch". A restored window gave
+the keyboard to a pane AppKit picked. The fix is the cherry-picked upstream commit "Keep a restored window's saved
+focus when it opens into an active app".
 
-## Package runs owed
+Run 7TVTHA ran `ControllerConsentUITests` and `TextViewerUITests` after the fix. `TextViewerUITests` passed 31 of 31.
+`ControllerConsentUITests` lost one test. A real Cmd-key press on the hardware keyboard reached the app at 13:32:03
+and quit it. The input recording in the kept log shows `source_pid=0`, so no test or script sent it. Run S3GR9T ran
+`ControllerConsentUITests` alone, and 14 of 14 passed.
 
-The full `make test-package` aborts while the screen is locked. A test hangs, the 120 s limit trips, and the process
+No run of `PresentationUITests` or `ScriptRunUITests` followed RA2YGY. Their passes in RA2YGY came before the focus
+fix. Neither class failed there, and the fix touched no code they exercise.
+
+The hand run of the built app with a PDF and an image folder stays owed. It needs the screen and a person.
+
+## Package runs
+
+The full `make test-package` is no longer owed. It passed after UTERM-029, as the subsection below says. It passed
+twice more during UTERM-053 M1. The paragraphs that follow record how it stood while the screen was locked.
+
+The full `make test-package` aborted while the screen was locked. A test hangs, the 120 s limit trips, and the process
 exits with signal 6. Four full runs hung in four places: `DebuggerTests` twice, `DirectoryResolverTests`, and
 `ConsoleGateTests`. Partial runs hung in `ExecLayoutTests` and `FileOpenCommandsTests`. Each of those classes passes
 when run alone, and the slice of classes named A to D passes whole. None of the hung tests reaches M2's code. Most
@@ -81,6 +100,23 @@ nothing, so none is claimed.
 | --- | --- | --- |
 | UTERM-029 M2 | full `make test-package` | the 14 classes the change touches, plus the reach check's classes |
 | UTERM-029 M3 | full `make test-package` | the 28 classes the change touches, plus the reach check's classes |
+
+### The full suite passed later
+
+At about 09:45 local time the full `make test-package` ran to its end on the tree that holds all of UTERM-029, plus
+UTERM-052 M1's new test file. It ran 6,125 tests with 0 failures and 19 skips, in 871 s. That pays the two rows
+above.
+
+### The hangs: what is known now
+
+This subsection supersedes the earlier one, which called the hangs unexplained and left the locked screen as the
+likely cause. All six aborted package runs show the test process at the 70 dispatch-thread soft limit. Each thread is
+blocked in `-[NSAnimation _runBlocking]`. What starts those animations is still unknown. The locked screen is not the
+cause, since the suite passed while the screen was still locked.
+
+The test runner now logs thread counts and keeps a capture under `.build/test-hangs`. That is the commit "Keep a hung
+package test's evidence and log its dispatch threads". The next hang will name the animation's owner. A passing rerun
+proves no fix. This stays an open flake, listed for the user in the final report.
 
 ## M1: Go to Slide
 
@@ -207,8 +243,9 @@ the signed helper in the app bundle.
   No new entitlement was needed.
 - `make page-draw-cost`: pass.
 - `proposals.py check`: one finding, in UTERM-048, not this run's.
-- Full `make test-package`: owed, above.
-- `PresentationUITests` and `TextViewerUITests`: owed, above. Two new UI tests are written and compile.
+- Full `make test-package`: passed later, above.
+- `PresentationUITests` and `TextViewerUITests`: owed when the milestone landed. They ran later, above. Two new UI
+  tests were written and compiled.
 
 ### Best guesses
 
@@ -302,10 +339,10 @@ it. The Decision Log entry quotes the five texts it replaced.
   `DocumentHelperTests` as the nearest owners. They pass, with `FramedSocketTests`.
 - `make test-helper-sandbox`: pass, with the command's sandbox tests.
 - `proposals.py check`: UTERM-029 shows only that every milestone is finished. UTERM-048's finding is not this run's.
-- Full `make test-package`: owed, above.
-- `PresentationUITests`, `ScriptRunUITests`, `ControllerConsentUITests`: owed, above. Four UI tests are written and
-  compile.
-- The plan's hand run of the built app with a PDF and a folder: owed, since it needs the screen.
+- Full `make test-package`: passed later, above.
+- `PresentationUITests`, `ScriptRunUITests`, `ControllerConsentUITests`: owed when the milestone landed. They ran
+  later, above. Four UI tests were written and compiled.
+- The plan's hand run of the built app with a PDF and a folder: still owed, since it needs a person at the screen.
 
 ### Best guesses
 
@@ -357,4 +394,30 @@ Commit: "Share one terminal-text filter, and finish the presentation extras".
   skew" carried five markers. It now carries one.
 - The reviewer could not run `proposals.py freeze`. The fix round ran it. UTERM-029 is not flagged.
 
-UTERM-029 is `implemented`. Its queue row moved to `history.md`. The checks whose proof is a UI run stay owed, above.
+UTERM-029 is `implemented`. Its queue row moved to `history.md`. The one check still owed is the hand run, above.
+
+## Side work in this run
+
+These commits are not part of a milestone. Each came from a failure the run met.
+
+- "Keep a hung package test's evidence and log its dispatch threads". It answers the package hangs above.
+- "End test fixtures and stopped sessions that outlive their test process".
+- "Give the terminal focus before three UI tests type into it". It worked around the focus regression in the three
+  failing tests.
+- The cherry-pick of the upstream commit "Keep a restored window's saved focus when it opens into an active app". It
+  fixes the regression itself.
+- "Drop the terminal click the link tests no longer need". It undoes part of the focus commit once the launch fix was
+  in. `ControllerConsentUITests` keeps its focus step, because a panel really holds the keys there.
+
+A known bug stays open. `TerminalSessionIntegrationTests.testShellSeesTheScrubbedEnvironmentAndUnitermsIdentity`
+kills the test process when selected alone. UTERM-074 owns it.
+
+## Best guesses with no Decision Log entry
+
+UTERM-029 is `implemented`, so it is frozen. The freeze allows no new Decision Log entry for a guess made during the
+run. These three guesses sit here instead.
+
+- Setext headings are not titles. Such a slide lists by number. From M1.
+- "Reads no PDF bytes" is proved by the descriptor's offset staying 0 and by the wire carrying no file bytes. From M3.
+- Markdown a program sent shows alt text for every PDF. The Decision Log entry for M2 covers only the path where the
+  user opened the document.

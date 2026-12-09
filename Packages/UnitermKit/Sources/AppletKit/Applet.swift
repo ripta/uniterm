@@ -396,6 +396,33 @@ public protocol Applet: AnyObject {
 
   func describe() -> AppletDescription
 
+  /// The description as a layout file holds it: `describe()` without its undo-only part. The
+  /// window's save calls it, and so does its change check for an applet with no
+  /// `savedStateRevision`. The default builds `describe()` and drops the undo part. An applet
+  /// whose undo part costs work overrides it and builds none.
+  ///
+  /// This is a protocol requirement, not only an extension member. A call through `any Applet`
+  /// then reaches an applet's own answer instead of the default.
+  func savedDescription() -> AppletDescription
+
+  /// A counter of the applet's saved changes, or nil for an applet that keeps none.
+  ///
+  /// An applet that adopts it moves it before every `appletDidChange` report of a change to its
+  /// saved description.
+  ///
+  /// The window records the value at each save and treats any other value at a later report as a
+  /// layout change. It compares for inequality, so the step size means nothing.
+  ///
+  /// A move with no saved change is allowed and costs one save. Reading the value, and describing
+  /// the applet, never move it. An applet never switches between nil and a value.
+  ///
+  /// A report that arrives before the move is a lost save. The window sees no difference, and the
+  /// layout file keeps the old state until another change or quit.
+  ///
+  /// An applet with no revision keeps the older behavior. The window compares `savedDescription()`
+  /// with the last saved one.
+  var savedStateRevision: UInt64? { get }
+
   /// Tells the applet the palette to draw its own chrome with. The host calls it when the applet
   /// is installed and whenever the palette changes.
   func apply(_ palette: ThemePalette)
@@ -450,6 +477,10 @@ public protocol Applet: AnyObject {
 }
 
 extension Applet {
+  public func savedDescription() -> AppletDescription { describe().withoutUndoState }
+
+  public var savedStateRevision: UInt64? { nil }
+
   public func willQuit() {}
 
   public func controlDidChange(_ control: PaneControl) {}

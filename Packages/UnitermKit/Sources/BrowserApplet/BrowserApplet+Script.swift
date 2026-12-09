@@ -534,7 +534,7 @@ extension BrowserApplet {
     }
 
     syncDialog(restoringFocus: false)
-    refresh()
+    refresh(.noTab)
 
     return .immediate(.object([:]))
   }

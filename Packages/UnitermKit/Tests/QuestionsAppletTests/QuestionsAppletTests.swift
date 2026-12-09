@@ -1,10 +1,10 @@
 import AppKit
-import AppletKit
 import AppletTestSupport
 import QuestionForm
 import StatusKit
 import XCTest
 
+@testable import AppletKit
 @testable import QuestionsApplet
 
 /// Proves the Questions applet's contract with its host: how a form opens, which tab it takes,
@@ -151,6 +151,62 @@ final class QuestionsAppletTests: XCTestCase {
     XCTAssertEqual(bar.frame.height, 0)
   }
 
+  /// Catches a tab list rebuilt on each read. The applet keeps one store and updates it in place, so
+  /// a tab's accessibility element is the same object after a selection change and a close ahead of
+  /// it, and its position follows.
+  func testATabKeepsItsElementThroughASelectionChangeAndAClose() throws {
+    let (applet, _) = makeApplet()
+    let window = hold(applet)
+    defer { window.close() }
+
+    for key in ["a", "b", "c"] { _ = applet.open(simple, for: requester(key)) { _ in } }
+
+    applet.view.layoutSubtreeIfNeeded()
+
+    let bar = applet.content.tabBar
+    let element = try XCTUnwrap(bar.element(at: 1))
+    let entry = applet.publishedTabs.entry(at: 1)
+    let id = try XCTUnwrap(entry?.id)
+
+    applet.selectTab(at: 2)
+    applet.selectTab(at: 1)
+
+    XCTAssertTrue(bar.element(at: 1) === element, "the tab's element was rebuilt")
+    XCTAssertTrue(applet.publishedTabs.entry(at: 1) === entry)
+
+    applet.closeTab(at: 0)
+    applet.view.layoutSubtreeIfNeeded()
+
+    XCTAssertEqual(applet.publishedTabs.position(of: id), 0)
+    XCTAssertTrue(bar.element(at: 0) === element, "the element did not follow its tab")
+    XCTAssertEqual(applet.publishedTabs.all.count, 2)
+
+    for position in 0..<applet.publishedTabs.count {
+      let each = try XCTUnwrap(bar.element(at: position))
+
+      XCTAssertEqual(each.accessibilityIdentifier(), "tab-\(position)")
+      XCTAssertEqual(each.accessibilityFrame(), bar.screenFrame(ofTab: position))
+      XCTAssertEqual(applet.publishedTabs.entry(at: position)?.position, position)
+    }
+  }
+
+  /// Catches a bar list that keeps a closed pane's applet alive. A caller holds the list, as the
+  /// bar does. The applet goes when its owner lets it go, and the list then holds no tabs.
+  func testTheBarsListDoesNotKeepTheApplet() {
+    var list: AppletTabList?
+    weak var watched: QuestionsApplet?
+
+    autoreleasepool {
+      let (applet, _) = makeApplet()
+
+      watched = applet
+      list = applet.publishedTabs
+    }
+
+    XCTAssertNil(watched, "the tab list kept the applet alive")
+    XCTAssertEqual(list?.count, 0)
+  }
+
   /// Catches a reselect that leaves the selected question's tab out of view. The user scrolls the
   /// selected tab off the bar, then selects it again from the keyboard or the palette. The tab is
   /// already selected, yet it comes back into view.
@@ -280,12 +336,12 @@ final class QuestionsAppletTests: XCTestCase {
 
     _ = applet.open(simple, for: requester("a")) { _ in }
 
-    let tabs = applet.publishedTabs
+    let tabs = applet.publishedTabs.snapshot()
     let posts = host.posts.count
     let result = applet.open(simple, for: requester("a")) { _ in XCTFail("refused form ran") }
 
     XCTAssertEqual(result, .busy(.requesterHasOpenForm))
-    XCTAssertEqual(applet.publishedTabs, tabs)
+    XCTAssertEqual(applet.publishedTabs.snapshot(), tabs)
     XCTAssertEqual(host.posts.count, posts)
 
     XCTAssertNotEqual(

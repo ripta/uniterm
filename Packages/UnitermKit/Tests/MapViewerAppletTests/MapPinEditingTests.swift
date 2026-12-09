@@ -502,6 +502,46 @@ final class MapPinEditingTests: XCTestCase {
     XCTAssertTrue(reopened.isDirty)
   }
 
+  /// Catches a save or a change check that encodes a dirty pane's document and its base, which the
+  /// layout file never holds, or that drops a field the layout does hold. The saved description
+  /// alone equals `describe()` without its undo part, for a dirty pane and for a clean one, and it
+  /// builds no undo part. The window calls it through the applet type it holds, so the call goes
+  /// through `any Applet`, which reaches the map's own answer and not the default's.
+  func testTheSavedDescriptionAloneBuildsNoUndoPart() async throws {
+    let scratch = try GeoScratch(self)
+    let file = try mixedFile(scratch)
+    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+    await load(applet, file)
+
+    let held: any Applet = applet
+
+    XCTAssertFalse(applet.isDirty)
+
+    let builds = applet.undoPartBuilds
+    let clean = held.savedDescription()
+
+    XCTAssertEqual(applet.undoPartBuilds, builds, "a clean pane's save built an undo part")
+    XCTAssertEqual(clean, applet.describe().withoutUndoState)
+    XCTAssertEqual(applet.undoPartBuilds, builds + 1, "describe builds the undo part once")
+
+    applet.addPin(at: GeoCoordinate(latitude: 7, longitude: 7))
+    await settle(applet)
+
+    XCTAssertTrue(applet.isDirty)
+
+    let dirtyBuilds = applet.undoPartBuilds
+    let dirty = held.savedDescription()
+
+    XCTAssertEqual(applet.undoPartBuilds, dirtyBuilds, "a dirty pane's save built an undo part")
+    XCTAssertNil(dirty.undoState)
+
+    let full = applet.describe()
+
+    XCTAssertNotNil(full.undoState, "a close still carries the unsaved pins")
+    XCTAssertEqual(dirty, full.withoutUndoState)
+    XCTAssertNil(held.savedStateRevision, "the map keeps no revision, so the window compares")
+  }
+
   /// Catches lost pins reported as a warning, which clears in seconds. Pins left unsaved at close
   /// that cannot come back are lost work, so the status bar keeps them as an error.
   func testUnsavedPinsThatCannotComeBackPostAnError() async throws {

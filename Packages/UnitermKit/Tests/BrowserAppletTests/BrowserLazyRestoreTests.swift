@@ -75,6 +75,66 @@ final class BrowserLazyRestoreTests: XCTestCase {
     XCTAssertEqual(applet.selectedIndex, 1)
   }
 
+  /// Catches a restore that encodes each tab's record again, or a first save that does. A stored
+  /// tree that equals the canonical tree for its record is adopted as it is, so the step encodes
+  /// nothing, the build encodes nothing, and the first save encodes nothing. A tree with an
+  /// explicit null or a key this build does not know is not canonical. The step encodes that one
+  /// tab, off the main thread, and the saved payload holds the fresh encode and not the stored tree.
+  func testARestoreEncodesNoRecordOnTheMainThreadAndTheFirstSaveEncodesNone() async throws {
+    let tabs: [BrowserDescription.Tab] = [
+      .init(url: "https://example.test/a", title: "A"),
+      .init(url: "https://example.test/b"),
+      .init(title: "C"),
+    ]
+
+    let canonical = AppletDescription(
+      type: BrowserDescription.typeID, version: BrowserDescription.currentVersion,
+      payload: try JSONValue(encoding: BrowserDescription(tabs: tabs, selected: 1)))
+
+    let value = try await Task.detached { try BrowserRestoreValue(canonical) }.value
+
+    XCTAssertEqual(value.reencoded, 0)
+    XCTAssertEqual(value.recordTrees, try tabs.map { try JSONValue(encoding: $0) })
+
+    let applet = BrowserApplet(
+      restored: value, dataStore: .nonPersistent(), services: .testing())
+    defer { applet.close() }
+
+    XCTAssertEqual(applet.tabs.map(\.recordEncodes), [0, 0, 0])
+
+    let saved = applet.savedDescription()
+
+    XCTAssertEqual(saved.payload, canonical.payload)
+    XCTAssertEqual(applet.tabs.map(\.recordEncodes), [0, 0, 0], "the first save encoded")
+
+    let messy = AppletDescription(
+      type: BrowserDescription.typeID, version: BrowserDescription.currentVersion,
+      payload: .object([
+        "selected": .number(0),
+        "tabs": .array([
+          .object(["url": .string("https://example.test/a"), "title": .string("A")]),
+          .object([
+            "url": .string("https://example.test/b"), "title": .null, "extra": .number(1),
+          ]),
+        ]),
+      ]))
+
+    let reencoded = try await Task.detached { try BrowserRestoreValue(messy) }.value
+
+    XCTAssertEqual(reencoded.reencoded, 1)
+    XCTAssertEqual(reencoded.recordTrees[0], try JSONValue(encoding: reencoded.description.tabs[0]))
+    XCTAssertEqual(reencoded.recordTrees[1], try JSONValue(encoding: reencoded.description.tabs[1]))
+
+    let rebuilt = BrowserApplet(
+      restored: reencoded, dataStore: .nonPersistent(), services: .testing())
+    defer { rebuilt.close() }
+
+    XCTAssertEqual(rebuilt.tabs.map(\.recordEncodes), [0, 0])
+    XCTAssertEqual(
+      rebuilt.savedDescription().payload,
+      try JSONValue(encoding: BrowserDescription(tabs: reencoded.description.tabs, selected: 0)))
+  }
+
   /// Catches a refused stored address that leaves the pane blank and silent. The pane shows an
   /// explanation that names the address. The history gets one warning with no turn on the bar,
   /// since the pane already says it, and the description keeps the address through a save.

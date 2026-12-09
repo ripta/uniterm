@@ -67,11 +67,14 @@ extension BrowserApplet {
       !tab.directSettings.watchesRaw
     else { return }
 
-    let held = tabs.filter {
-      tabOwners[$0.id] == caller
-        && ($0.directSettings.watchesConsole || $0.directSettings.watchesNetwork
-          || $0.directSettings.controlsNetwork || $0.directSettings.debugs
-          || $0.directSettings.watchesRaw)
+    let candidates =
+      caller.map { ownedTabs(of: $0).compactMap { tabByID[$0] } }
+      ?? tabs.filter { ownerTable[$0.id] == nil }
+
+    let held = candidates.filter {
+      ($0.directSettings.watchesConsole || $0.directSettings.watchesNetwork
+        || $0.directSettings.controlsNetwork || $0.directSettings.debugs
+        || $0.directSettings.watchesRaw)
     }.count
 
     guard held < BrowserEventLimits.inspectorTabsPerRun else {

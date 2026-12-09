@@ -1,6 +1,7 @@
 # The browser re-encodes every tab record on the main thread at each change
 
-**Status:** proposed
+**Status:** fixed
+**Fixed:** 2026-12-08, by [UTERM-052](../proposals/UTERM-052-browser-description-never-encodes-tabs-on-the-main-thread.md) M2. Each tab keeps its encoded record, and the window saves from a revision. A change encodes one tab.
 **Proposal:** UTERM-052
 **Triaged:** 2026-11-22 (still reproduces; proposal filed)
 **Found:** 2026-11-22, during the design critique of UTERM-051

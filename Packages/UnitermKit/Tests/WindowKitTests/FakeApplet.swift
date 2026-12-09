@@ -469,6 +469,18 @@ class FakeApplet: Applet {
         undoState: undoState.map(AppletUndoState.init))
   }
 
+  /// What the window's save and change check ask for. A test sets `savedStateRevision` to make the
+  /// applet one that keeps a revision, and reads the count to show how often the window asked.
+  var savedStateRevision: UInt64?
+  var savedDescriptionCalls = 0
+
+  func savedDescription() -> AppletDescription {
+    savedDescriptionCalls += 1
+
+    return fixedDescription?.withoutUndoState
+      ?? AppletDescription(type: "fake", version: 1, payload: .string(title))
+  }
+
   /// The undo-only part of the description: the closed tabs, newest first, as a terminal carries
   /// them.
   var undoState: JSONValue? {

@@ -2,7 +2,7 @@
 
 **Status:** accepted
 **Created:** 2026-11-22
-**Updated:** 2026-11-27
+**Updated:** 2026-12-08
 
 ## Dependencies
 
@@ -523,6 +523,10 @@ None.
   shortened for display
 - An entry with no `url` opens as a blank tab with its title, and keeps its position and the selection
 - A plain `.json` file still opens in the data viewer, and an `.html` file opens where it did before
+- Opening a 10,000-address tab set creates a bounded number of tab bar item views, the same bound a restore of 10,000
+  tabs meets. Amended 2026-12-08; see Decision Log.
+- The open of a 32 MiB tab-set file is timed from the file read to the pane's first tab shown, and the time is recorded
+  in the As built block. Amended 2026-12-08; see Decision Log.
 
 ### M3: Program save and open
 
@@ -687,6 +691,10 @@ Starts after UTERM-018 M5, which builds the script file open.
 - 2026-12-05: Amended for UTERM-075, whose M2 checks that each path where a program opens or asks joins a kind. M3 gained
   two checks. `save-tabs` shows a panel that asks the user, so it spends the questions kind, and the tab-file open spends
   the opening kind through UTERM-018 M5's script open. M3 is not started. (autonomous, addition)
+- 2026-12-08: M2 gained two checks that arrive from UTERM-053 M1: opening a 10,000-address tab set creates a bounded
+  number of item views, and the 32 MiB tab-set open is timed. UTERM-053 M1 built the windowed tab bar before any tab-set
+  open existed, so it could not check them. The tab-set open belongs to this proposal, so its checks do too. The held
+  tabs' single splice stays checked in UTERM-053. (work-queue, best guess)
 
 ## References
 

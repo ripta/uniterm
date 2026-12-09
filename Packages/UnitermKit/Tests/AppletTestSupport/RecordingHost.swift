@@ -79,7 +79,14 @@ public final class RecordingHost: AppletHost {
 
   public func appletDidExit(_ applet: any Applet) { exited = true }
 
-  public func appletDidChange(_ applet: any Applet) { changes += 1 }
+  /// Runs inside each change report, as the window's own handler does. A test reads the applet's
+  /// state there to show what the window would have seen at the moment of the report.
+  public var onChange: ((any Applet) -> Void)?
+
+  public func appletDidChange(_ applet: any Applet) {
+    changes += 1
+    onChange?(applet)
+  }
 
   public func appletTabsDidChange(_ applet: any Applet) { tabChanges += 1 }
 

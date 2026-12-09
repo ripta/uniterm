@@ -43,7 +43,7 @@ final class PanePickTests: XCTestCase {
 
     bar.frame = NSRect(
       x: 0, y: 0, width: min(400, secondApplet.view.bounds.width), height: AppletTabBar.height)
-    bar.update(tabs: secondApplet.publishedTabs.all, selected: 0, canOpenTab: true)
+    bar.update(list: secondApplet.publishedTabs, canOpenTab: true)
     bar.layoutSubtreeIfNeeded()
 
     return Rig(
@@ -133,7 +133,9 @@ final class PanePickTests: XCTestCase {
     var tabs = rig.secondApplet.publishedTabs.all
 
     tabs[1] = AppletTab(id: .make(), title: "Stale")
-    rig.bar.update(tabs: tabs, selected: 0, canOpenTab: true)
+    rig.bar.update(
+      list: AppletTabList(first: tabs[0], rest: Array(tabs.dropFirst()), selected: tabs[0].id),
+      canOpenTab: true)
     rig.bar.layoutSubtreeIfNeeded()
 
     XCTAssertEqual(

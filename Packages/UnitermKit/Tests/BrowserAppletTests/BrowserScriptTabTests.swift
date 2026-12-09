@@ -143,6 +143,31 @@ final class BrowserScriptTabTests: XCTestCase {
     XCTAssertEqual(harness.host.recording.confirmations.count, 1)
   }
 
+  /// Catches held tabs that open one at a time. A yes opens five held tabs ahead of a tab that sits
+  /// after the group. The five go in with one splice, so the tab after them is renumbered once.
+  func testYesOpensTheHeldTabsInOneSplice() async throws {
+    let harness = try await make()
+    defer { harness.stop() }
+
+    let page = harness.tab
+
+    harness.applet.openTab()
+    harness.applet.selectTab(at: 0)
+
+    try await open(15, in: page, harness)
+    await waitForQuestion(harness)
+
+    XCTAssertEqual(harness.applet.tabCount, 12)
+
+    let written = harness.applet.store.positionWrites
+
+    answer(true, harness)
+
+    await harness.host.until("the rest open") { harness.applet.tabCount == 17 }
+
+    XCTAssertEqual(harness.applet.store.positionWrites - written, 5 + 1)
+  }
+
   /// The pane's tabs by title, left to right.
   private func order(_ harness: BrowserHarness) -> [String] {
     harness.applet.tabs.map { $0.pageTitle ?? "" }

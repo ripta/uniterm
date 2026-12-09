@@ -42,6 +42,45 @@ final class BrowserDescribeCostTests: XCTestCase {
     XCTAssertEqual(web.interactionStateReads, before)
   }
 
+  /// Catches a save that builds the undo part. The window's save asks for the saved description
+  /// alone, so after a history change it reads no WebKit history and builds no undo part. A close
+  /// still builds the part once, and a rebuilt pane gets each tab's history back from it.
+  func testASaveBuildsNoUndoPartAndAReopenStillBringsBackTheHistory() async throws {
+    let harness = try await BrowserHarness.make(handler: Self.handler())
+    defer { harness.stop() }
+
+    await harness.load("/a", expecting: "A")
+
+    let web = try XCTUnwrap(harness.tab.webView as? BrowserWebView)
+    let held: any Applet = harness.applet
+
+    let reads = web.interactionStateReads
+
+    _ = held.savedDescription()
+    await harness.load("/b", expecting: "B")
+    _ = held.savedDescription()
+
+    XCTAssertEqual(harness.applet.undoPartBuilds, 0)
+    XCTAssertEqual(web.interactionStateReads, reads, "a save read WebKit's history")
+
+    let closed = harness.applet.describe()
+
+    XCTAssertEqual(harness.applet.undoPartBuilds, 1)
+    XCTAssertGreaterThan(web.interactionStateReads, reads)
+
+    harness.applet.close()
+
+    let rebuilt = try BrowserApplet(
+      restoring: closed, dataStore: .nonPersistent(), services: .testing())
+    let second = BrowserHarness(server: harness.server, applet: rebuilt, starting: false)
+    defer { rebuilt.close() }
+
+    rebuilt.start(origin: .restore)
+    await second.host.until("the reopened pane has its history") {
+      rebuilt.tab.pageTitle == "B" && rebuilt.canGoBack && !rebuilt.tab.isLoading
+    }
+  }
+
   /// Catches a cache that never refreshes. A new page is history, so the next description reads it
   /// and carries the new record.
   func testANewPageIsReadOnceAndThenCached() async throws {

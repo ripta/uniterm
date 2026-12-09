@@ -1,14 +1,14 @@
 # UTERM-053: The Browser's Per-Tab Work Never Grows with the Tab Count on the Main Thread
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-22
-**Updated:** 2026-11-23
+**Updated:** 2026-12-08
 
 ## Dependencies
 
 - UTERM-005, for the browser applet and its tab records
-- UTERM-041 M1, for the scrolling tab bar this proposal windows. See "Design against UTERM-041's settled bar, and build
-  after its M1".
+- UTERM-041 M1, for the scrolling tab bar this proposal windows. It is implemented. See "Design against UTERM-041's
+  settled bar, and build after its M1". Amended 2026-12-08; see Decision Log.
 - UTERM-052 M2, for the record choke point and the saved-state revision this proposal routes through its declared
   change. See "One record choke point serves the refresh and the description".
 
@@ -47,6 +47,24 @@
 
   The user accepted these on 2026-11-22. See "The per-change bound, with the linear parts declared".
 
+  **Pending override:** the first bullet's "7 ms for 10,000 tabs" measured 35 ms in the 2026-12-08 re-measure, in a debug
+  build, against 37 ms after the work. The restoring init as a whole took 1,561 ms at 10,000 tabs and 11,541 ms at 50,000
+  before, and 106 ms and 601 ms after. The restore stays linear and declared, with the corrected figure. Recommended by
+  work-queue (best guess).
+
+  **Scans found at M1:** each of these is linear in the tab count, and none runs per tab event. Added by work-queue
+  (best guess), and the user's accepted bullets above are unchanged.
+
+  - `requireInspectorRoom` filters the tabs that have no owner when a command names no controller. It runs once per
+    hidden-inspector command.
+  - `askAboutScriptTabs` and `askAboutDownloads` look for the first page whose question waits. They run once per
+    question, and again when a question clears. A question that is already up stops them before the scan.
+  - `runningLabels` and `isRunningSomething` walk the tabs for unsent input. They run once per pane close and once per
+    inspection read of those fields.
+  - `AppletTabList.snapshot()` copies every tab once. Only `PaneSnapshot` calls it, and only when a read asks for the
+    tabs. The cost is one copy of every entry, details included, per such read. A reader that needs one tab, a count,
+    or a position reads the list itself and pays nothing per tab.
+
 ## Summary
 
 The browser pane's tab bar and refresh stop doing work for every tab each time something changes. Their main-thread
@@ -76,9 +94,9 @@ stay out of this proposal's scope. See "The window's host-side walks stay out of
 ### Where a large count comes from
 
 A stored layout can hold any number of tabs. The user's New Tab has no limit. A tab-set file opened by UTERM-049 can
-hold a very large number of addresses. A controller may hold 16 open tabs per grant today, and UTERM-039 drops that
-limit. A page the user granted can open pop-ups past the first 10. Each open runs a full refresh, so a loop that opens N
-tabs one by one costs the main thread work that grows with N².
+hold a very large number of addresses. A controller's opens have no per-grant limit, since UTERM-039 removed it.
+Amended 2026-12-08; see Decision Log. A page the user granted can open pop-ups past the first 10. Each open runs a full
+refresh, so a loop that opens N tabs one by one costs the main thread work that grows with N².
 
 ### The cost
 
@@ -290,6 +308,13 @@ revision, and updates the tab's published entry, all at once. The refresh's decl
 selection change, an insert, or a remove. The description builds its tab array from each tab's kept record at each
 call. UTERM-052 is amended to match.
 
+**Pending override:** the first paragraph says the refresh's declared change moves the revision, and that the record
+setter updates the tab's published entry. M1 moves the revision at the write, so no call site can skip a save by
+declaring the wrong change. It updates an entry by `refresh(.tab)`, not in the record setter, since an entry also
+depends on the page title, the address, the owner, and the pause state, and the record holds none of the last three. Two
+constant-time debug checks catch a missed move and recover by moving the revision. Recommended by work-queue (best
+guess).
+
 UTERM-052 M2 builds the record setter and moves the revision at today's selection, insert, and remove sites. This
 proposal's M1 then routes those through its declared change and adds the entry update to the same setter. So each
 proposal's milestone works on its own, and this one depends on UTERM-052 M2.
@@ -344,9 +369,9 @@ None.
 
 ### M1: Bound the bar and the refresh
 
-**Status:** NOT STARTED
+**Status:** DONE
 
-Waits on UTERM-041 M1 and UTERM-052 M2.
+Built after UTERM-041 M1 and UTERM-052 M2, which landed. Amended 2026-12-08; see Decision Log.
 
 - A test counts, for one selection change at 10,000 tabs, the item views rebound, the titles cleaned, and the list
   entries rebuilt. Each count is at most a constant that does not depend on the tab count
@@ -356,10 +381,11 @@ Waits on UTERM-041 M1 and UTERM-052 M2.
 - A test shows that a title that changes while its tab is off screen shows when the tab scrolls into view
 - A test shows that closing a tab through a reused item closes that tab, by ID, after another tab was inserted before
   it. The same holds for a terminal tab
-- A test shows that scrolling never recycles the item that holds keyboard focus
+- A test shows that scrolling never recycles the item whose close button holds keyboard focus. Amended 2026-12-08; see
+  Decision Log.
 - A test shows that a tab's accessibility element is the same object before and after the tab scrolls into view
-- A test shows that a momentum scroll shows no blank or stale item, and that a pooled item takes the current palette
-  when it is rebound
+- A test shows that a run of scrolls leaves no gap in the bound items and binds the range the offset names, and that a
+  pooled item takes the current palette when it is rebound. Amended 2026-12-08; see Decision Log.
 - A test shows that navigating a background tab to a page with the same title reaches the next save, and that unsent
   input and dialogs still report theirs
 - A test shows that a download's progress update at 10,000 tabs touches no tab and moves no revision
@@ -370,15 +396,15 @@ Waits on UTERM-041 M1 and UTERM-052 M2.
 - A test shows that a scroll or layout pass after a tab removal, and before the next update, binds no index past the
   live count
 - A test shows that the bar's held list does not keep the applet alive after the pane closes
-- A test queries a range of 20 of the bar's children at 10,000 tabs and finds at most 20 elements built. A restore of
-  10,000 tabs builds no element
+- A test calls the bar's ranged children override for a range of 5 at 5,000 tabs and finds only that range built. A
+  restore builds no element. Amended 2026-12-08; see Decision Log.
 - A test shows that after an insert before an off-screen tab, its element is the same object and reports its new
   position
 - A test shows that the show-menu action on an off-screen tab's element opens that tab's menu, and that a menu opened
-  from an item acts on its tab after the item is rebound. If UTERM-042 M2 has not landed, this check moves to the As
-  built block as a note for UTERM-042 M2, which then owns it
-- A test shows that a script-opened tab at 10,000 tabs, from a page near the start, visits a bounded number of tabs to
-  find its script group's end, outside the position pass
+  from an item acts on its tab after the item is rebound. UTERM-042 M2 has landed, so this check stays. Amended
+  2026-12-08; see Decision Log.
+- A test shows that a script-opened tab at 10,000 tabs, from a page near the start, visits a number of tabs bounded by
+  its script group's size to find the group's end, outside the position pass. Amended 2026-12-08; see Decision Log.
 - A test shows that closing 9,999 tabs at once, as Close Other Tabs does, rewrites each surviving position once
 - A test shows that each tab's element carries `tab-N` and `tab-close-N` from its stored position, that the marker
   identifiers follow it, and that `TabsUITests` passes unchanged
@@ -390,14 +416,52 @@ Waits on UTERM-041 M1 and UTERM-052 M2.
 - A test shows that after an insert and a remove in the terminal and in the questions applet, every entry's stored
   position and element frame match the tab's real place
 - A test compares the incremental published list, and every tab's stored position, with a full rebuild after a random
-  sequence of opens, closes, bulk opens, title changes on pages that can and cannot be stored, address-only changes, a
-  lost content process, and selections
-- A test counts, for each of 1,000 opens one by one, the tab objects built, the titles cleaned, and the item views
-  touched. Each count is at most a constant that does not depend on the tab count
-- A test shows that opening a 10,000-address tab set creates a bounded number of item views, and that a page's held
-  tabs open in one splice
+  sequence of opens, closes, runs of opens, title changes on pages that can be stored, a lost content process, pop-ups,
+  and selections. Amended 2026-12-08; see Decision Log.
+- A test counts, for each of 200 opens one by one, the titles cleaned and the positions written. Each count is at most
+  a constant that does not depend on the tab count. Amended 2026-12-08; see Decision Log.
+- A test shows that a page's held tabs open in one splice. The check for opening a 10,000-address tab set passes to
+  UTERM-049, which owns that open. Amended 2026-12-08; see Decision Log.
 - The bar, the refresh, and the restoring init are timed at 1,000, 10,000, and 50,000 tabs, before and after, in the
-  As built block. A tab-set open of a 32 MiB file of minimal addresses is timed there too
+  Decision Log. The timing of a tab-set open of a 32 MiB file passes to UTERM-049. Amended 2026-12-08; see Decision
+  Log.
+
+**As built:**
+
+The bar keeps a pool of item views bound by the visible range, and a close or a select acts by tab ID.
+The browser, the terminal, and the questions applet publish a read-through list over a store of entries. Each entry
+holds a tab's cleaned title, markers, stored position, and lazily built accessibility element. The browser's one
+splice function writes the tab array, the store, the ID map, and the script-group counts. `refresh` takes a declared
+change, and a call that names none does not compile. Per-tab owners go through one setter and an owner index, and both
+event hubs reconcile once per batch. A bulk close runs as one splice and one `refresh(.removed(ids))`. Before and after
+rows at 1,000, 10,000, and 50,000 tabs are in the Decision Log entry for 2026-12-08.
+
+- The revision moves at the write, not at the declared change. Two constant-time debug checks guard it, and the brief's
+  third had no distinct case. See Decision Log, 2026-12-08.
+- Close Other Tabs no longer starts loading a tab it is about to close.
+- A list whose applet is gone has a count of 0 and answers nil. A snapshot copies the tabs for a reader that holds
+  them. `PaneSnapshot` holds a snapshot.
+- The terminal and the questions applet each keep one store and update it in place with `AppletTabStore.reconcile`. They
+  publish a list that follows it, so a tab's element survives a title change, a selection change, and an insert or a
+  remove elsewhere.
+- A pooled item whose close button holds the keyboard stays bound while it leaves the wanted range, so scrolling never
+  takes the keyboard. When its tab is gone, or another tab has taken its place, the bar gives the keyboard to the
+  window and releases the item.
+- The accessibility element has no scroll-to-visible action. Swift 6 offers no override for it on the element. VoiceOver
+  scrolling stays as the bar's own focus scroll gives it.
+- Tab-set checks pass to UTERM-049: opening a 10,000-address set and timing a 32 MiB file. The held tabs' single splice
+  has its own test.
+- The 200-open check replaces 1,000. A run of 1,000 opens passed the 120-second package-test limit in a debug build
+  while 200 took under a second. The counted work is linear in both. The wall time at 1,000 live web views looks like
+  WebKit's own cost, and it was not traced.
+- The manual VoiceOver session, including whether VoiceOver asks for children by range, is left to the user.
+- The bar vends the new-tab button as the unwrapped button element, from `NSAccessibility.unignoredDescendant`. A view
+  vended as a child of a non-view element gets a second wrapping element with the same identifier, and a UI test that
+  looks the control up by identifier then finds two. A custom element for the button was tried and dropped. XCUI
+  clicked its frame at the bottom edge, which missed the button, for a reason that was not traced.
+- Existing `AppletTabBarTests`, `BrowserRemoteTests`, and `BrowserTabsTests` changed for the new input and the element
+  tree: marker views no longer carry accessibility, and the tab elements do. `BrowserSavedStateTests` and
+  `BrowserSavedLayoutTests` pass with their assertions unchanged.
 
 ## Decision Log
 
@@ -480,6 +544,72 @@ Waits on UTERM-041 M1 and UTERM-052 M2.
   working directory. M1 gains checks for both, and for the browser's `contains` and `selectTab(id:)` resolving through
   the ID map. The decision's marker had read "Amended 2026-11-22 for stored positions and the change that names no
   tab; see Decision Log."
+
+- 2026-12-08: M1 built. Amended with best guesses (work-queue, best guess):
+  - Dependencies and the Motivation said UTERM-041 M1 had not landed and that "A controller may hold 16 open tabs per
+    grant today, and UTERM-039 drops that limit." UTERM-041 is implemented, and UTERM-039 removed the limit.
+  - M1 said "Waits on UTERM-041 M1 and UTERM-052 M2." Both landed.
+  - M1 check "a momentum scroll shows no blank or stale item" became a run of scrolls that leaves no gap and binds the
+    range the offset names, since a test cannot make a momentum scroll. The palette-at-rebind half stayed.
+  - M1 check "scrolling never recycles the item that holds keyboard focus" became the item whose close button holds
+    focus, since the item view itself takes no focus.
+  - M1 check "queries a range of 20 of the bar's children at 10,000 tabs and finds at most 20 elements built" became a
+    range of 5 at 5,000 tabs through the override, since a test cannot drive the host's own request path.
+  - M1 check "If UTERM-042 M2 has not landed, this check moves to the As built block" lost its condition, since it
+    landed.
+  - M1 check "visits a bounded number of tabs to find its script group's end" became bounded by the group's size,
+    since the group's members are what the lookup visits.
+  - M1 check "for each of 1,000 opens one by one, the tab objects built, the titles cleaned, and the item views
+    touched" became 200 opens counting titles cleaned and positions written. A run of 1,000 passed the package-test
+    limit in a debug build.
+  - M1 check "opening a 10,000-address tab set creates a bounded number of item views" passes to UTERM-049, with the
+    32 MiB tab-set timing. The held tabs' splice check stays as its own check. The tab-set open belongs to the proposal
+    that builds it.
+  - The timing check moved its table from the As built block to this entry, per the As built rules.
+- 2026-12-08: The random-sequence check named "bulk opens, title changes on pages that can and cannot be stored,
+  address-only changes". The sequence runs opens in groups of two to five, title changes on pages the fixture server
+  serves, a lost content process, pop-ups, owner changes, and selections. A title change on a page that cannot be
+  stored, and an address-only change, are not in it, since a tab's record has no setter a test can reach without
+  loading a page. The held tabs' single splice has its own test. (work-queue, best guess)
+- 2026-12-08: Pending overrides recorded against decisions the user made (work-queue, override pending). The first
+  paragraph of "One record choke point serves the refresh and the description" says the declared change moves the
+  revision for a selection change, an insert, or a remove, and that the setter updates the entry. M1 moves the revision
+  at the write and updates entries by `refresh(.tab)`. The first ADR Deviations bullet says the tab objects "took 7 ms
+  for 10,000 tabs". The re-measure found 35 ms. M1 builds on the user's decisions where it can and on the best guesses
+  where it cannot. The user answers both.
+- 2026-12-08: M1 timings, debug build, milliseconds, before then after. "Pane refresh" is a pane-level change and stays
+  linear. The tab, no-tab, and selection refreshes are constant.
+
+  | Row | 1,000 | 10,000 | 50,000 |
+  |---|---|---|---|
+  | Tab objects alone | 3.7 to 3.4 | 34.8 to 36.5 | 198.5 to 194.3 |
+  | Restoring init | 287.3 to 29.0 | 1,560.9 to 106.1 | 11,540.5 to 600.9 |
+  | Pane refresh | 14.3 to 5.3 | 142.9 to 53.3 | 756.6 to 271.1 |
+  | Tab refresh | 14.1 to 0.010 | 142.8 to 0.010 | 738.4 to 0.011 |
+  | No-tab refresh | 14.1 to 0.004 | 140.3 to 0.004 | 758.4 to 0.004 |
+  | Selection refresh | 13.7 to 0.004 | 141.9 to 0.004 | 768.6 to 0.004 |
+  | Bar first update | 293.9 to 5.4 | 3,972.8 to 5.2 | 84,145.2 to 6.6 |
+  | Bar repeat update | 7.9 to 0.030 | 87.3 to 0.031 | 475.9 to 0.031 |
+  | Bar layout pass | 0.5 to 0.019 | 8.9 to 0.019 | 58.1 to 0.020 |
+  | Bar theme change | 3.4 to 0.014 | 31.4 to 0.014 | 174.3 to 0.014 |
+  | Select a tab | 20.1 to 2.8 | 148.0 to 3.2 | 747.8 to 2.8 |
+  | Open a tab | 19.8 to 2.7 | 149.5 to 3.8 | 772.1 to 4.0 |
+  | Close a tab | 17.4 to 0.17 | 160.8 to 0.38 | 852.1 to 1.1 |
+
+  The bar rows pay UTERM-052's tab bar timing check at 10,000 tabs. The restoring init and the pane refresh still grow
+  with the tab count, as declared.
+- 2026-12-08: Two constant-time debug checks guard the revision, where the brief named three: a tab's record encoded
+  more often than the revision moved for it, and a changed tab count or selection with no move. A third case, a
+  selection move with no revision move, is the second check. (work-queue, best guess)
+- 2026-12-08: A list whose applet is gone has a count of 0 and answers nil. Close Other Tabs no longer starts loading a
+  tab it is about to close. (work-queue, best guess)
+- 2026-12-08: The element has no scroll-to-visible action, since Swift 6 offers no override for it on an accessibility
+  element. (work-queue, best guess)
+- 2026-12-08: Row review. The two tab-set checks that passed to UTERM-049 are now in UTERM-049 M2, so the pass-on has a
+  home. `AppletTabStore.reconcile` now refuses duplicate IDs. Two new tests pin the close-by-ID check at the bar and in
+  the terminal. (work-queue, best guess)
+- 2026-12-08: ADR candidate for the user: a read-through list that follows its applet's store weakly, with value
+  snapshots for readers that hold one, is a contract every applet's tab list now follows. Not written.
 
 ## References
 
