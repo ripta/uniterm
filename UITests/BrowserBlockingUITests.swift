@@ -10,9 +10,13 @@ import XCTest
 /// one it does not, and the server's log says which reached it. The list manager imports through the
 /// app's open-panel answer file, so no system panel shows. Three screenshots are kept with the test
 /// results for a person to review: the toolbar with blocking on and off, and the manager with a row.
+/// Two more show the manager after a subscription and with a failed update.
 @MainActor
 final class BrowserBlockingUITests: UnitermUITestCase {
   private var server: BrowserFixtureServer!
+
+  /// The port the fixture server listens on, set once a test has launched the app.
+  private var port = ""
 
   private static let rules = #"""
     [{"trigger":{"url-filter":"blocked-img"},"action":{"type":"block"}}]
@@ -82,6 +86,30 @@ final class BrowserBlockingUITests: UnitermUITestCase {
       to: folder.appending(path: "catalog.json"))
   }
 
+  /// Plants a catalog with one subscription whose last update failed, so a test that is about the
+  /// detail the manager shows starts with it in place. The next check is two days away, so the app
+  /// never reaches for the network at launch.
+  private func plantSubscription() throws {
+    let folder = URL(fileURLWithPath: scratch + "-browser/ContentBlocking", isDirectory: true)
+    let sources = folder.appending(path: "Sources", directoryHint: .isDirectory)
+    let id = UUID().uuidString.lowercased()
+    let bytes = Data(Self.rules.utf8)
+    let hash = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+    let retry = Int(Date().timeIntervalSince1970) + 2 * 24 * 3600
+
+    try FileManager.default.createDirectory(at: sources, withIntermediateDirectories: true)
+    try bytes.write(to: sources.appending(path: "\(id)-\(hash.prefix(16)).json"))
+
+    let entry =
+      #"{"added":1700000000,"bytes":\#(bytes.count),"checked":1700000100,"error":"The server answered 500.","#
+      + #""etag":"\"v1\"","failures":1,"hash":"\#(hash)","id":"\#(id)","#
+      + #""kind":"webkit-json-subscription","modified":null,"name":"lists.example/ads.json","#
+      + #""retry":\#(retry),"rules":1,"updated":1700000100,"url":"https://lists.example/ads.json"}"#
+
+    try Data(#"{"version":1,"entries":[\#(entry)]}"#.utf8).write(
+      to: folder.appending(path: "catalog.json"))
+  }
+
   /// Launches the app, starts the server from its terminal, and opens a browser pane at `path`.
   private func launchWithPage(
     _ path: String, environment: [String: String] = [:], page: String? = nil,
@@ -94,7 +122,7 @@ final class BrowserBlockingUITests: UnitermUITestCase {
 
     _ = waitForTerminal(in: app)
 
-    let port = try server.start(in: self, app: app)
+    port = try server.start(in: self, app: app)
 
     app.typeKey("d", modifierFlags: .command)
     XCTAssertTrue(launcher(in: window).appears(timeout: 5), "no launcher. \(focusReport(app))")
@@ -303,5 +331,123 @@ final class BrowserBlockingUITests: UnitermUITestCase {
       "the manager never said why: \(message.value ?? "nothing")")
     XCTAssertFalse(manager.staticTexts["content-blocking-name-0"].exists)
 
+  }
+
+  // MARK: Subscriptions
+
+  /// Catches a manager that cannot subscribe, a subscription that adds no row, and one that does
+  /// not reach a pane that was already open. The pane loads the page with no list. The manager
+  /// subscribes to a list the fixture server serves, and the row shows ready with its address and
+  /// last update in the detail. The pane's next load blocks the listed image.
+  func testSubscribingInTheManagerAddsARowThatBlocksOnTheNextLoad() throws {
+    try server.write(page: "rules.json", Self.rules)
+
+    let (app, window) = try launchWithPage(
+      "/blocking.html", environment: ["UNITERM_BROWSER_SUBSCRIPTION_HTTP": "loopback"])
+
+    XCTAssertEqual(server.requests("GET /blocked-img.png").count, 1, "no list yet, so it loads")
+
+    let manager = openManager(in: app)
+
+    manager.buttons["content-blocking-subscribe"].click()
+
+    let field = manager.descendants(matching: .any)["content-blocking-url-field"]
+
+    XCTAssertTrue(field.appears(timeout: 10), "the subscribe sheet never opened")
+
+    keepForReview(manager, check: "browser-blocking", name: "subscribe-sheet")
+
+    field.click()
+    field.typeText("http://127.0.0.1:\(port)/rules.json")
+    manager.sheets.buttons["Subscribe"].click()
+
+    let name = manager.staticTexts["content-blocking-name-0"]
+
+    XCTAssertTrue(name.appears(timeout: 15), "the subscription never showed")
+    XCTAssertEqual(name.value as? String, "127.0.0.1/rules.json")
+    XCTAssertTrue(
+      waitFor(manager.staticTexts["content-blocking-status-0"], timeout: 15) { $0 == "Ready" },
+      "the subscription never became ready")
+    XCTAssertTrue(server.waitForRequest("GET /rules.json"), "the list was never fetched")
+
+    name.click()
+
+    let detail = manager.staticTexts["content-blocking-detail"]
+
+    XCTAssertTrue(
+      waitFor(detail, timeout: 10) {
+        $0.contains("Address: http://127.0.0.1:\(self.port)/rules.json")
+          && $0.contains("Last successful update: 20") && $0.contains("Next check: 20")
+      }, "the detail showed: \(detail.value ?? "nothing")")
+
+    keepForReview(manager, check: "browser-blocking", name: "subscription-detail")
+
+    window.click()
+    reload(window, count: 2)
+
+    XCTAssertEqual(
+      server.requests("GET /blocked-img.png").count, 1, "the pane's next load took the list")
+  }
+
+  /// Catches a subscription to an address that answers with an error that adds a row, or one that
+  /// does not say why. The manager shows the status the server gave and no row.
+  func testASubscriptionTheServerRefusesShowsWhyAndAddsNoRow() throws {
+    let app = launchApp(environment: ["UNITERM_BROWSER_SUBSCRIPTION_HTTP": "loopback"])
+
+    _ = waitForTerminal(in: app)
+
+    port = try server.start(in: self, app: app)
+
+    let manager = openManager(in: app)
+
+    manager.buttons["content-blocking-subscribe"].click()
+
+    let field = manager.descendants(matching: .any)["content-blocking-url-field"]
+
+    XCTAssertTrue(field.appears(timeout: 10), "the subscribe sheet never opened")
+
+    field.click()
+    field.typeText("http://127.0.0.1:\(port)/missing.json")
+    manager.sheets.buttons["Subscribe"].click()
+
+    let message = manager.staticTexts["content-blocking-message"]
+
+    XCTAssertTrue(
+      waitFor(message, timeout: 20) { $0.contains("Did not subscribe") && $0.contains("404") },
+      "the manager never said why: \(message.value ?? "nothing")")
+    XCTAssertFalse(manager.staticTexts["content-blocking-name-0"].exists)
+  }
+
+  /// Catches a manager that hides a failed update. A saved subscription whose last check failed
+  /// shows its rules ready, says the update failed, and shows the error and the next check in the
+  /// detail.
+  func testAFailedUpdateShowsInTheStatusAndTheDetail() throws {
+    try plantSubscription()
+
+    let app = launchApp()
+
+    _ = waitForTerminal(in: app)
+
+    let manager = openManager(in: app)
+    let name = manager.staticTexts["content-blocking-name-0"]
+
+    XCTAssertTrue(name.appears(timeout: 15), "the saved subscription never showed")
+    XCTAssertTrue(
+      waitFor(manager.staticTexts["content-blocking-status-0"], timeout: 15) {
+        $0 == "Ready, update failed"
+      }, "the status never said the update failed")
+
+    name.click()
+
+    let detail = manager.staticTexts["content-blocking-detail"]
+
+    XCTAssertTrue(
+      waitFor(detail, timeout: 10) {
+        $0.contains("Address: https://lists.example/ads.json")
+          && $0.contains("Last successful update: 2023-11-1")
+          && $0.contains("Current error: The server answered 500.") && $0.contains("Next check:")
+      }, "the detail showed: \(detail.value ?? "nothing")")
+
+    keepForReview(manager, check: "browser-blocking", name: "subscription-failed-update")
   }
 }

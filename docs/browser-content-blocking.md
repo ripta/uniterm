@@ -6,7 +6,8 @@ blocker format. This page covers the lists, the per-tab switch, and when a chang
 ## The list manager
 
 Open Window > Content Blocking Lists. The window shows each imported list with its name, rule count, size, and
-status. Import adds a list from a file. Remove deletes the selected list.
+status. Import adds a list from a file. Subscribe adds a list from a web address. Remove deletes the selected
+list.
 
 - A list is imported as it is. uniterm checks that it is JSON and that each rule has a trigger and an action.
   WebKit then compiles it. A list that fails either step shows a reason and changes nothing.
@@ -15,6 +16,33 @@ status. Import adds a list from a file. Remove deletes the selected list.
 - The lists belong to the browser, not to a pane. A list imported in one pane applies to every pane on its next
   load. Clearing website data leaves the lists in place.
 - The imported file is kept, so a list can be compiled again. A compiled list is reused after a relaunch.
+
+## Subscriptions
+
+A subscription is a WebKit JSON list that uniterm fetches from a web address and keeps up to date. Choose
+Subscribe, type the address, and uniterm fetches the list, checks it, and compiles it. A list that fails any step
+adds no row.
+
+- Only https addresses are taken. An address with a user name or password is refused. A redirect must stay on
+  https, and at most five are followed.
+- uniterm checks again once a day while it runs. It also checks once when a check is due after it starts, or after
+  the Mac wakes. A check that is not due waits.
+- A check asks the server only whether the list changed, when the last accepted version has an entity tag or a
+  modified date. A server that answers "not modified" for a list uniterm does not hold is an error.
+- A new list is checked and compiled before it replaces the old one. A list that fails to download, to check, or
+  to compile leaves the last working rules in force, with their entity tag and modified date as they were.
+- A tab takes a new list when it next loads. A check never changes a page on screen, and it never visits a tab.
+- After a failure the next attempt waits 1, 2, 4, 8, and 16 hours, then a day. A server's `Retry-After` can make
+  the wait longer, up to 7 days, and never shorter. The wait holds across a relaunch.
+- A response may hold at most 8 MiB after decompression. A fetch takes at most 2 minutes. uniterm sends no cookie
+  and no credential, and keeps no cache.
+- The detail under the table shows the address, the last successful update, the current error, and the time of the
+  next check. "Ready, update failed" means the rules still work and the last check failed.
+- The old version's files are removed after the new one is in place. The manager counts the files of a version
+  that is staged or left behind toward the 32 MiB total. A launch removes what no entry names.
+- Removing a subscription ends a check in flight. Its answer is ignored.
+- In a debug build, `UNITERM_BROWSER_SUBSCRIPTION_HTTP=loopback` also takes plain http for the loopback address.
+  UI tests use it to reach their own server.
 
 ## The starter list
 

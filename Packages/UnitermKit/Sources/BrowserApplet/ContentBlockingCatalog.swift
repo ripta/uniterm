@@ -29,6 +29,9 @@ public final class ContentBlockingCatalog {
     /// True for the list that ships in the app. The user cannot remove it.
     public let isBuiltIn: Bool
 
+    /// True while a check of a subscription runs. The rules in force do not change meanwhile.
+    public let isChecking: Bool
+
     public var id: UUID { source.id }
   }
 
@@ -48,6 +51,11 @@ public final class ContentBlockingCatalog {
       self.read = read
     }
   }
+
+  /// Subscribes to the system's wake notification. The handler runs on each wake, and the returned
+  /// closure stops it. A test calls the handler by hand.
+  public typealias WakeSubscriber =
+    @MainActor (_ handler: @escaping @MainActor () -> Void) -> @MainActor () -> Void
 
   /// Whether the catalog has read its files and prepared every list it holds. A tab waits on it
   /// before it loads the first protected page.
@@ -74,7 +82,7 @@ public final class ContentBlockingCatalog {
     }
   }
 
-  private static let logger = Logger(subsystem: "dev.uniterm.app", category: "content-blocking")
+  static let logger = Logger(subsystem: "dev.uniterm.app", category: "content-blocking")
 
   public private(set) var rows: [Row] = []
   public private(set) var published = Published(generation: 0, lists: [])
@@ -92,19 +100,44 @@ public final class ContentBlockingCatalog {
 
   /// Set when the catalog file exists and could not be read at all. A load then fails readiness,
   /// since the user's lists are configured and none of them is active.
-  private var loadFailed = false
+  var loadFailed = false
 
-  private var document = ContentBlockingCatalogDocument()
-  private var lists: [UUID: WKContentRuleList] = [:]
-  private var statuses: [UUID: Status] = [:]
-  private var settled: Bool
+  var document = ContentBlockingCatalogDocument()
+  var lists: [UUID: WKContentRuleList] = [:]
+  var statuses: [UUID: Status] = [:]
+  var settled: Bool
   private var started = false
 
-  private let storage: ContentBlockingStorage?
-  private let builtIn: BuiltIn?
-  private let store: WKContentRuleListStore
+  let storage: ContentBlockingStorage?
+  let builtIn: BuiltIn?
+  let store: WKContentRuleListStore
   private let ownedFolder: URL?
-  private let now: @Sendable () -> Date
+  let now: @Sendable () -> Date
+
+  /// How a subscription is fetched. Nil in a catalog that cannot subscribe.
+  let fetcher: (any ContentBlockingFetching)?
+  let urlPolicy: SubscriptionURLPolicy
+  let scheduler: BrowserWaitScheduler
+  let subscribeToWake: WakeSubscriber?
+  let fetchDeadline: Double
+
+  /// The subscriptions whose check runs now, and the fetch of each, which a removal cancels.
+  var checking: Set<UUID> = []
+  var fetchTasks: [UUID: Task<Result<SubscriptionResponse, SubscriptionFetchError>, Never>] = [:]
+
+  /// The one armed timer, and whether the loop that runs due checks is going.
+  var cancelTimer: (@MainActor () -> Void)?
+  var runningChecks = false
+  var idleWaiters: [CheckedContinuation<Void, Never>] = []
+  var cancelWake: (@MainActor () -> Void)?
+
+  /// Compiled lists a replacement left behind. Each is removed once nothing holds the list.
+  var retired: [Retired] = []
+
+  struct Retired {
+    let identifier: String
+    weak var list: WKContentRuleList?
+  }
 
   private var observers: [UUID: @MainActor () -> Void] = [:]
   private var waiters: [UUID: @MainActor (Readiness) -> Void] = [:]
@@ -112,7 +145,14 @@ public final class ContentBlockingCatalog {
   /// A catalog that keeps nothing on disk beyond a scratch folder for WebKit's compiled lists,
   /// which goes away with the catalog. With no built-in list it starts settled and empty. With one
   /// it is not settled until `start` has prepared the list.
-  public init(builtIn: BuiltIn? = nil, now: @escaping @Sendable () -> Date = { Date() }) {
+  public init(
+    builtIn: BuiltIn? = nil, now: @escaping @Sendable () -> Date = { Date() },
+    fetcher: (any ContentBlockingFetching)? = nil,
+    urlPolicy: SubscriptionURLPolicy = .httpsOnly,
+    scheduler: @escaping BrowserWaitScheduler = BrowserServices.realWaitScheduler,
+    subscribeToWake: WakeSubscriber? = nil,
+    fetchDeadline: Double = ContentBlockingBounds.fetchSeconds
+  ) {
     let folder = FileManager.default.temporaryDirectory.appending(
       path: "uniterm-rules-\(UUID().uuidString)", directoryHint: .isDirectory)
 
@@ -122,6 +162,11 @@ public final class ContentBlockingCatalog {
     self.ownedFolder = folder
     self.settled = builtIn == nil
     self.now = now
+    self.fetcher = fetcher
+    self.urlPolicy = urlPolicy
+    self.scheduler = scheduler
+    self.subscribeToWake = subscribeToWake
+    self.fetchDeadline = fetchDeadline
 
     startWithBuiltIn()
   }
@@ -129,7 +174,12 @@ public final class ContentBlockingCatalog {
   /// A catalog kept in `directory`. It reads the folder when `start` runs, and it is not settled
   /// until the read and every list's preparation end.
   public init(
-    directory: URL, builtIn: BuiltIn? = nil, now: @escaping @Sendable () -> Date = { Date() }
+    directory: URL, builtIn: BuiltIn? = nil, now: @escaping @Sendable () -> Date = { Date() },
+    fetcher: (any ContentBlockingFetching)? = nil,
+    urlPolicy: SubscriptionURLPolicy = .httpsOnly,
+    scheduler: @escaping BrowserWaitScheduler = BrowserServices.realWaitScheduler,
+    subscribeToWake: WakeSubscriber? = nil,
+    fetchDeadline: Double = ContentBlockingBounds.fetchSeconds
   ) {
     let storage = ContentBlockingStorage(directory: directory)
 
@@ -139,6 +189,11 @@ public final class ContentBlockingCatalog {
     self.ownedFolder = nil
     self.settled = false
     self.now = now
+    self.fetcher = fetcher
+    self.urlPolicy = urlPolicy
+    self.scheduler = scheduler
+    self.subscribeToWake = subscribeToWake
+    self.fetchDeadline = fetchDeadline
 
     startWithBuiltIn()
   }
@@ -151,12 +206,12 @@ public final class ContentBlockingCatalog {
   }
 
   /// The built-in list and the user's, in the order a tab reads them.
-  private var allSources: [ContentBlockingSource] {
+  var allSources: [ContentBlockingSource] {
     (builtIn.map { [$0.source] } ?? []) + document.sources
   }
 
   /// What the built-in list takes from the bounds.
-  private var reserve: ContentBlockingCatalogDocument.Reserve {
+  var reserve: ContentBlockingCatalogDocument.Reserve {
     guard let builtIn else { return .none }
 
     return .init(items: 1, bytes: builtIn.source.byteCount)
@@ -230,6 +285,8 @@ public final class ContentBlockingCatalog {
       }
     }
 
+    clampRetries()
+
     unreadableCount = document.unreadableCount
 
     for source in document.sources { statuses[source.id] = .compiling }
@@ -239,6 +296,7 @@ public final class ContentBlockingCatalog {
     for source in document.sources { await prepare(source) }
 
     await dropStaleBuiltInLists()
+    await recoverSubscriptions()
   }
 
   /// Removes the compiled copies of the built-in list that carry an older hash. A shipped list
@@ -258,7 +316,7 @@ public final class ContentBlockingCatalog {
 
   /// Brings one list to a compiled state. It finds the list compiled earlier, or compiles the
   /// saved source again.
-  private func prepare(_ source: ContentBlockingSource) async {
+  func prepare(_ source: ContentBlockingSource) async {
     statuses[source.id] = .compiling
     rebuildRows()
 
@@ -304,6 +362,7 @@ public final class ContentBlockingCatalog {
     settled = true
     rebuildRows()
     resolveWaiters()
+    scheduleChecks()
   }
 
   // MARK: Readiness
@@ -405,7 +464,7 @@ public final class ContentBlockingCatalog {
   /// Returns once the catalog has read its files and prepared its lists. A catalog nothing has
   /// started starts here, so a change never waits for a read that no one began. A change made
   /// before this point could be dropped when the read replaces the catalog in memory.
-  private func awaitSettled() async {
+  func awaitSettled() async {
     start()
 
     guard !settled else { return }
@@ -469,6 +528,8 @@ public final class ContentBlockingCatalog {
 
     guard let source = document.sources.first(where: { $0.id == id }) else { return }
 
+    fetchTasks[id]?.cancel()
+
     try await storage?.apply(.remove(id))
 
     document.items.removeAll {
@@ -481,12 +542,14 @@ public final class ContentBlockingCatalog {
     statuses[id] = nil
 
     publish()
+    scheduleChecks()
 
     await storage?.removeSource(named: source.sourceFileName)
     await discardCompiled(source)
+    await cleanUp()
   }
 
-  private func discardCompiled(_ source: ContentBlockingSource) async {
+  func discardCompiled(_ source: ContentBlockingSource) async {
     try? await store.removeContentRuleList(forIdentifier: source.compiledIdentifier)
   }
 
@@ -505,7 +568,7 @@ public final class ContentBlockingCatalog {
     return try result.get()
   }
 
-  nonisolated private static func validated(
+  nonisolated static func validated(
     _ data: Data
   ) async throws(ContentBlockingError) -> ValidatedRuleList {
     let result = await Task.detached(priority: .userInitiated) {
@@ -518,7 +581,7 @@ public final class ContentBlockingCatalog {
     return try result.get()
   }
 
-  private func compile(
+  func compile(
     _ validated: ValidatedRuleList, as identifier: String
   ) async throws(ContentBlockingError) -> WKContentRuleList {
     do {
@@ -535,7 +598,7 @@ public final class ContentBlockingCatalog {
     }
   }
 
-  private static func reason(of error: any Error) -> String {
+  static func reason(of error: any Error) -> String {
     let nsError = error as NSError
 
     return (nsError.userInfo[NSLocalizedFailureReasonErrorKey] as? String)
@@ -543,13 +606,13 @@ public final class ContentBlockingCatalog {
       ?? nsError.localizedDescription
   }
 
-  private static func message(for error: any Error) -> String {
+  static func message(for error: any Error) -> String {
     (error as? ContentBlockingError)?.errorDescription ?? String(describing: error)
   }
 
   // MARK: Publishing
 
-  private func publish() {
+  func publish() {
     published = Published(
       generation: published.generation + 1,
       lists: allSources.compactMap { lists[$0.id] })
@@ -557,13 +620,13 @@ public final class ContentBlockingCatalog {
     rebuildRows()
   }
 
-  private func rebuildRows() {
+  func rebuildRows() {
     unreadableCount = document.unreadableCount
 
     rows = allSources.map {
       Row(
         source: $0, status: statuses[$0.id] ?? .compiling,
-        isBuiltIn: $0.id == builtIn?.source.id)
+        isBuiltIn: $0.id == builtIn?.source.id, isChecking: checking.contains($0.id))
     }
 
     for handler in observers.values { handler() }

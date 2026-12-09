@@ -421,6 +421,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     return nil
   }
 
+  /// Subscriptions take https addresses only. A debug build also takes plain http on the loopback
+  /// address when `UNITERM_BROWSER_SUBSCRIPTION_HTTP` is `loopback`, so a UI test reaches its own
+  /// server. The variable does nothing in a release build.
+  private func browserLoopbackSubscriptions() -> Bool {
+    #if DEBUG
+      return debugEnvironment["UNITERM_BROWSER_SUBSCRIPTION_HTTP"] == "loopback"
+    #else
+      return false
+    #endif
+  }
+
   /// UI tests set `UNITERM_BROWSER_STARTER_LIST` to `off`, so the browser starts with no bundled
   /// list and a test that plants its own list does not wait on the starter's compile. Only debug
   /// builds honor it, for the same reason as the other folders. Any other value, and no value, leave
@@ -569,7 +580,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // change in Settings applies to the next search in every open pane.
     var browserServices = BrowserServices.live(
       searchEngine: { settings.value(of: .searchEngine) }, directory: browserDirectory(),
-      starterList: browserStarterListEnabled())
+      starterList: browserStarterListEnabled(),
+      loopbackSubscriptions: browserLoopbackSubscriptions())
 
     if let downloads = browserDownloadsDirectory() {
       browserServices.downloadsDirectory = { downloads }

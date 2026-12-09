@@ -212,4 +212,79 @@ final class BrowserBlockingCostTests: XCTestCase, ScaleMeasuring {
     XCTAssertLessThan(compiled.call, 100, "the compile call is past the main-thread budget")
     XCTAssertLessThan(compiled.wall, 10_000, "the compile is past the first load's wait")
   }
+
+  /// Rule shapes that differ in what the compile does for each rule. Each takes the rule's number.
+  private static let shapes: [(name: String, rule: (Int) -> String)] = [
+    (
+      "plain",
+      { #"{"trigger":{"url-filter":"/ad\#($0)/"},"action":{"type":"block"}}"# }
+    ),
+    (
+      "host",
+      {
+        #"{"trigger":{"url-filter":"^[a-z]+://([^/]+\\.)?ad\#($0)host\\.example\\.com[/:]","#
+          + #""resource-type":["image","script"],"load-type":["third-party"]},"action":{"type":"block"}}"#
+      }
+    ),
+    (
+      "wild",
+      {
+        #"{"trigger":{"url-filter":".*ad\#($0).*banner.*[0-9]+x[0-9]+","#
+          + #""resource-type":["image"]},"action":{"type":"block"}}"#
+      }
+    ),
+    (
+      "domains",
+      {
+        #"{"trigger":{"url-filter":"/promo\#($0)/","if-domain":["*a\#($0).example.org","#
+          + #""*b\#($0).example.org","*c\#($0).example.org"]},"action":{"type":"block"}}"#
+      }
+    ),
+    (
+      "hiding",
+      {
+        #"{"trigger":{"url-filter":".*"},"action":{"type":"css-display-none","#
+          + #""selector":".ad-slot-\#($0), #promo-\#($0), div[data-ad-\#($0)] > a"}}"#
+      }
+    ),
+  ]
+
+  /// The compile call's time on the main thread for each rule shape at several rule counts, five
+  /// samples each. A fetched list reaches the compile with no one waiting, so the figure that sets
+  /// the bound for a fetched list is the longest call among the shapes at each count. Every sample
+  /// compiles in a store of its own, so no sample reuses another's result.
+  func testCompileCallForPlainRules() async throws { try await sweepShape("plain") }
+  func testCompileCallForHostRules() async throws { try await sweepShape("host") }
+  func testCompileCallForWildcardRules() async throws { try await sweepShape("wild") }
+  func testCompileCallForDomainRules() async throws { try await sweepShape("domains") }
+  func testCompileCallForHidingRules() async throws { try await sweepShape("hiding") }
+
+  private func sweepShape(_ only: String) async throws {
+    try requireCostGate(Self.gate)
+
+    let folder = FileManager.default.temporaryDirectory.appending(
+      path: "uniterm-blocking-shape-\(UUID().uuidString)", directoryHint: .isDirectory)
+
+    defer { try? FileManager.default.removeItem(at: folder) }
+
+    let store = try XCTUnwrap(WKContentRuleListStore(url: folder))
+
+    for (name, rule) in Self.shapes where name == only {
+      for count in [10_000, 25_000, 50_000, 75_000] {
+        let source = "[" + (0..<count).map(rule).joined(separator: ",") + "]"
+        var samples: [Double] = []
+
+        for sample in 0..<5 {
+          let id = "shape-\(name)-\(count)-\(sample)"
+
+          samples.append(try await compile(source, id: id, in: store).call)
+          try await store.removeContentRuleList(forIdentifier: id)
+        }
+
+        let line = samples.sorted().map { format($0) }.joined(separator: " ")
+
+        print("SHAPE COST \(name) rules \(count) bytes \(source.utf8.count) call ms \(line)")
+      }
+    }
+  }
 }

@@ -28,6 +28,28 @@ public enum ContentBlockingBounds {
   public static let maxCatalogBytes = 4 * 1024 * 1024
 
   public static let maxNameLength = 80
+
+  /// The longest address a subscription may name.
+  public static let maxSubscriptionURLBytes = 2048
+
+  /// The longest entity tag and modified date a subscription keeps. A longer one is not kept, and
+  /// the next request carries no validator of that kind.
+  public static let maxETagBytes = 512
+  public static let maxModifiedBytes = 64
+
+  /// The longest error a subscription keeps for the manager.
+  public static let maxErrorLength = 200
+
+  /// The most failures in a row a subscription counts. Backoff stops growing long before it.
+  public static let maxFailures = 1000
+
+  /// The most redirects one fetch follows.
+  public static let maxRedirects = 5
+
+  /// How long one fetch may take, from the request to the last byte, and how long it may wait with
+  /// no byte arriving.
+  public static let fetchSeconds: Double = 120
+  public static let fetchIdleSeconds: Double = 30
 }
 
 /// Why a list was not admitted, or why the catalog could not do what the user asked.
@@ -45,6 +67,10 @@ public enum ContentBlockingError: Error, Equatable, LocalizedError, Sendable {
   case writeFailed(String)
   case unreadable(String)
   case builtInList
+  case subscriptionURL(String)
+  case duplicateSubscription
+  case subscriptionsUnavailable
+  case fetchFailed(String)
 
   public var errorDescription: String? {
     switch self {
@@ -91,6 +117,18 @@ public enum ContentBlockingError: Error, Equatable, LocalizedError, Sendable {
 
     case .builtInList:
       return "The starter list is part of uniterm. It cannot be removed."
+
+    case .subscriptionURL(let reason):
+      return reason
+
+    case .duplicateSubscription:
+      return "That address is already subscribed."
+
+    case .subscriptionsUnavailable:
+      return "This browser has no way to fetch a list."
+
+    case .fetchFailed(let reason):
+      return "The list could not be fetched: \(reason)"
     }
   }
 }

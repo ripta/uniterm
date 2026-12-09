@@ -98,10 +98,14 @@ public struct ContentBlockingCatalogDocument: Equatable, Sendable {
 
   /// Whether the catalog has room for one more list of `bytes`. A catalog counts the entries it
   /// cannot read too, since they take room in the file.
+  ///
+  /// `orphanBytes` is what the folder holds that no entry names, such as a version staged and never
+  /// published. It counts toward the total, so a failing update cannot grow the folder past it.
+  /// A replacement takes no new entry, so it passes `replacing: true` and skips the count of lists.
   public func checkRoom(
-    adding bytes: Int, reserve: Reserve = .none
+    adding bytes: Int, reserve: Reserve = .none, orphanBytes: Int = 0, replacing: Bool = false
   ) throws(ContentBlockingError) {
-    guard items.count + reserve.items < ContentBlockingBounds.maxSources else {
+    guard replacing || items.count + reserve.items < ContentBlockingBounds.maxSources else {
       throw .catalogFull(
         "The browser keeps at most \(ContentBlockingBounds.maxSources) lists. Remove one first.")
     }
@@ -113,10 +117,39 @@ public struct ContentBlockingCatalogDocument: Equatable, Sendable {
       }
     }
 
-    guard held + bytes <= ContentBlockingBounds.maxTotalBytes else {
+    guard held + orphanBytes + bytes <= ContentBlockingBounds.maxTotalBytes else {
       let limit = ContentBlockingBounds.maxTotalBytes / (1024 * 1024)
 
       throw .catalogFull("The lists together may hold \(limit) MiB. Remove one first.")
+    }
+  }
+
+  /// The compiled lists in `available` that nothing needs. A copy of a subscription other than the
+  /// accepted one is stale, which covers a replacement staged and never published, and a version
+  /// that publication replaced. A copy of an id the catalog does not hold is stale too, unless an
+  /// entry this build cannot read may own it. The built-in list's copies are left to its own
+  /// cleanup.
+  public func staleCompiled(among available: [String], builtIn: UUID?) -> [String] {
+    let current = Set(sources.map(\.compiledIdentifier))
+    let all = Set(sources.map { $0.id.uuidString.lowercased() })
+
+    let subscribed = Set(
+      sources.filter { $0.subscription != nil }.map { $0.id.uuidString.lowercased() })
+
+    let skip = builtIn?.uuidString.lowercased()
+
+    return available.filter { identifier in
+      guard !current.contains(identifier), identifier.count > 37,
+        identifier[identifier.index(identifier.startIndex, offsetBy: 36)] == "-"
+      else { return false }
+
+      let prefix = String(identifier.prefix(36))
+
+      guard UUID(uuidString: prefix) != nil, prefix != skip else { return false }
+
+      if subscribed.contains(prefix) { return true }
+
+      return unreadableCount == 0 && !all.contains(prefix)
     }
   }
 

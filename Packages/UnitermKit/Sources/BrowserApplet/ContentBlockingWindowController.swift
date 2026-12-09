@@ -4,7 +4,7 @@ import BrowserModel
 import UniformTypeIdentifiers
 
 /// The browser-wide list manager. It shows every source and how it is doing, imports a WebKit rule
-/// list from a file, and removes a source.
+/// list from a file, subscribes to one at a web address, and removes a source.
 ///
 /// It reads and changes the catalog and nothing else. A change never reaches into a tab, so a page
 /// already open keeps the lists it loaded under, and a tab picks the new set up on its next load.
@@ -17,13 +17,15 @@ public final class ContentBlockingWindowController: NSWindowController {
 
   private let tableView = NSTableView()
   private let importButton = NSButton(title: "Import\u{2026}", target: nil, action: nil)
+  private let subscribeButton = NSButton(title: "Subscribe\u{2026}", target: nil, action: nil)
   private let removeButton = NSButton(title: "Remove", target: nil, action: nil)
+  private let detail = NSTextField(wrappingLabelWithString: "")
   private let message = NSTextField(wrappingLabelWithString: "")
   private let sign = NSTextField(wrappingLabelWithString: "")
   private let emptyNote = NSTextField(
     wrappingLabelWithString:
-      "No lists yet. Import a WebKit content rule list in JSON, and every browser pane blocks "
-      + "with it on its next load.")
+      "No lists yet. Import a WebKit content rule list in JSON, or subscribe to one at a web "
+      + "address, and every browser pane blocks with it on its next load.")
 
   private var observation: ContentBlockingCatalog.Wait?
   private var isBusy = false
@@ -39,7 +41,7 @@ public final class ContentBlockingWindowController: NSWindowController {
     self.homeDirectory = homeDirectory
 
     let window = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 620, height: 360),
+      contentRect: NSRect(x: 0, y: 0, width: 620, height: 420),
       styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
 
     window.title = "Content Blocking Lists"
@@ -109,6 +111,10 @@ public final class ContentBlockingWindowController: NSWindowController {
     sign.isHidden = true
     sign.setAccessibilityIdentifier("content-blocking-unreadable")
 
+    detail.textColor = .secondaryLabelColor
+    detail.isSelectable = true
+    detail.setAccessibilityIdentifier("content-blocking-detail")
+
     message.textColor = .secondaryLabelColor
     message.setAccessibilityIdentifier("content-blocking-message")
 
@@ -116,12 +122,19 @@ public final class ContentBlockingWindowController: NSWindowController {
     importButton.action = #selector(importPressed)
     importButton.setAccessibilityIdentifier("content-blocking-import")
 
+    subscribeButton.target = self
+    subscribeButton.action = #selector(subscribePressed)
+    subscribeButton.setAccessibilityIdentifier("content-blocking-subscribe")
+
     removeButton.target = self
     removeButton.action = #selector(removePressed)
     removeButton.setAccessibilityIdentifier("content-blocking-remove")
     removeButton.isEnabled = false
 
-    for view in [heading, scrollView, emptyNote, sign, message, importButton, removeButton] {
+    for view in [
+      heading, scrollView, detail, emptyNote, sign, message, importButton, subscribeButton,
+      removeButton,
+    ] {
       view.translatesAutoresizingMaskIntoConstraints = false
       contentView.addSubview(view)
     }
@@ -136,7 +149,11 @@ public final class ContentBlockingWindowController: NSWindowController {
       scrollView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -20),
       scrollView.heightAnchor.constraint(greaterThanOrEqualToConstant: 120),
 
-      emptyNote.topAnchor.constraint(equalTo: scrollView.bottomAnchor, constant: 8),
+      detail.topAnchor.constraint(equalTo: scrollView.bottomAnchor, constant: 8),
+      detail.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 20),
+      detail.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -20),
+
+      emptyNote.topAnchor.constraint(equalTo: detail.bottomAnchor, constant: 8),
       emptyNote.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 20),
       emptyNote.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -20),
 
@@ -151,7 +168,9 @@ public final class ContentBlockingWindowController: NSWindowController {
 
       removeButton.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -20),
       removeButton.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -20),
-      importButton.trailingAnchor.constraint(equalTo: removeButton.leadingAnchor, constant: -8),
+      subscribeButton.trailingAnchor.constraint(equalTo: removeButton.leadingAnchor, constant: -8),
+      subscribeButton.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -20),
+      importButton.trailingAnchor.constraint(equalTo: subscribeButton.leadingAnchor, constant: -8),
       importButton.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -20),
     ])
   }
@@ -185,7 +204,36 @@ public final class ContentBlockingWindowController: NSWindowController {
     sign.stringValue = lines.joined(separator: "\n")
     sign.isHidden = lines.isEmpty
 
+    detail.stringValue = selectedRow.map(Self.detailText(for:)) ?? ""
+
     updateButtons()
+  }
+
+  /// The lines under the table for the selected source. A source imported once has none.
+  static func detailText(for row: ContentBlockingCatalog.Row) -> String {
+    guard let subscription = row.source.subscription else { return "" }
+
+    return SubscriptionDetail.lines(for: subscription, isChecking: row.isChecking)
+      .joined(separator: "\n")
+  }
+
+  /// The status column. A subscription that is ready keeps its rules while a check runs or after
+  /// one fails, and says so.
+  static func statusText(for row: ContentBlockingCatalog.Row) -> String {
+    switch row.status {
+    case .compiling:
+      return "Preparing"
+
+    case .failed(let reason):
+      return "Failed: \(reason)"
+
+    case .ready:
+      guard let subscription = row.source.subscription else { return "Ready" }
+
+      if row.isChecking { return "Ready, checking" }
+
+      return subscription.error == nil ? "Ready" : "Ready, update failed"
+    }
   }
 
   private var selectedRow: ContentBlockingCatalog.Row? {
@@ -196,6 +244,7 @@ public final class ContentBlockingWindowController: NSWindowController {
 
   private func updateButtons() {
     importButton.isEnabled = !isBusy && !catalog.isReadOnly
+    subscribeButton.isEnabled = !isBusy && !catalog.isReadOnly
     removeButton.isEnabled =
       !isBusy && !catalog.isReadOnly && selectedRow.map { !$0.isBuiltIn } == true
   }
@@ -267,6 +316,63 @@ public final class ContentBlockingWindowController: NSWindowController {
     return "Imported \(source.name) with \(count) \(count == 1 ? "rule" : "rules")."
   }
 
+  @objc private func subscribePressed() {
+    guard !isBusy, let window else { return }
+
+    let field = NSTextField(string: "")
+
+    field.frame = NSRect(x: 0, y: 0, width: 360, height: 22)
+    field.placeholderString = "https://example.com/rules.json"
+    field.setAccessibilityIdentifier("content-blocking-url-field")
+
+    let alert = NSAlert()
+
+    alert.messageText = "Subscribe to a list"
+    alert.informativeText =
+      "The address of a WebKit content rule list in JSON. uniterm fetches it now, then checks "
+      + "for a newer one once a day."
+    alert.accessoryView = field
+    alert.addButton(withTitle: "Subscribe")
+    alert.addButton(withTitle: "Cancel")
+    alert.window.initialFirstResponder = field
+    alert.beginSheetModal(for: window) { [weak self] response in
+      guard response == .alertFirstButtonReturn else { return }
+
+      let address = field.stringValue
+
+      Task { @MainActor [weak self] in await self?.subscribe(to: address) }
+    }
+  }
+
+  /// Subscribes to `address`, with the manager busy while the list is fetched and compiled.
+  func subscribe(to address: String) async {
+    guard !isBusy else { return }
+
+    isBusy = true
+    updateButtons()
+    show("Fetching the list\u{2026}")
+
+    defer {
+      isBusy = false
+      updateButtons()
+    }
+
+    do {
+      let source = try await catalog.subscribe(address)
+
+      show(Self.subscribedNote(for: source))
+    } catch {
+      show("Did not subscribe. " + (ContentBlockingError(error).errorDescription ?? ""))
+    }
+  }
+
+  /// What the manager says after a subscription. One rule reads as one rule.
+  static func subscribedNote(for source: ContentBlockingSource) -> String {
+    let count = source.ruleCount
+
+    return "Subscribed to \(source.name) with \(count) \(count == 1 ? "rule" : "rules")."
+  }
+
   @objc private func removePressed() {
     guard !isBusy, let row = selectedRow, !row.isBuiltIn else { return }
 
@@ -318,11 +424,7 @@ extension ContentBlockingWindowController: NSTableViewDataSource, NSTableViewDel
         fromByteCount: Int64(entry.source.byteCount), countStyle: .file)
 
     default:
-      switch entry.status {
-      case .compiling: text = "Preparing"
-      case .ready: text = "Ready"
-      case .failed(let reason): text = "Failed: \(reason)"
-      }
+      text = Self.statusText(for: entry)
     }
 
     let field = NSTextField(labelWithString: text)
@@ -335,6 +437,7 @@ extension ContentBlockingWindowController: NSTableViewDataSource, NSTableViewDel
   }
 
   public func tableViewSelectionDidChange(_ notification: Notification) {
+    detail.stringValue = selectedRow.map(Self.detailText(for:)) ?? ""
     updateButtons()
   }
 }

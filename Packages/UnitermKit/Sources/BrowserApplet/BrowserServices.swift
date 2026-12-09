@@ -142,13 +142,31 @@ extension BrowserServices {
   /// The starter list ships in the app and is the catalog's built-in list. The app turns it on
   /// with `starterList: true`. The default is off, so a caller that does not ask never compiles
   /// the 7.9 MB list.
+  ///
+  /// Subscriptions fetch with `URLSession`. They take https addresses only, unless a debug build
+  /// asks for the loopback exception with `loopbackSubscriptions`. The catalog checks them once a
+  /// day and after a wake.
   public static func live(
     searchEngine: @escaping @MainActor () -> SearchEngine, directory: URL? = nil,
-    starterList: Bool = false
+    starterList: Bool = false, loopbackSubscriptions: Bool = false,
+    now: @escaping @Sendable () -> Date = { Date() }
   ) -> BrowserServices {
     let store: HSTSStore
     let catalog: ContentBlockingCatalog
     let builtIn = starterList ? StarterList.builtIn() : nil
+    let subscriptionURLs: SubscriptionURLPolicy =
+      loopbackSubscriptions ? .httpsOrLoopbackHTTP : .httpsOnly
+    let fetcher = URLSessionContentFetcher(policy: subscriptionURLs)
+
+    let wakeSubscriber: ContentBlockingCatalog.WakeSubscriber = { handler in
+      let center = NSWorkspace.shared.notificationCenter
+
+      let token = center.addObserver(
+        forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+      ) { _ in MainActor.assumeIsolated { handler() } }
+
+      return { center.removeObserver(token) }
+    }
 
     do {
       let file = try HSTSStore.defaultFile(in: directory)
@@ -157,13 +175,16 @@ extension BrowserServices {
       catalog = ContentBlockingCatalog(
         directory: file.deletingLastPathComponent()
           .appending(path: "ContentBlocking", directoryHint: .isDirectory),
-        builtIn: builtIn)
+        builtIn: builtIn, now: now, fetcher: fetcher, urlPolicy: subscriptionURLs,
+        subscribeToWake: wakeSubscriber)
     } catch {
       Logger(subsystem: "dev.uniterm.app", category: "browser")
         .error("the HSTS list has no folder, so it stays in memory: \(String(describing: error))")
 
       store = HSTSStore()
-      catalog = ContentBlockingCatalog(builtIn: builtIn)
+      catalog = ContentBlockingCatalog(
+        builtIn: builtIn, now: now, fetcher: fetcher, urlPolicy: subscriptionURLs,
+        subscribeToWake: wakeSubscriber)
     }
 
     catalog.start()

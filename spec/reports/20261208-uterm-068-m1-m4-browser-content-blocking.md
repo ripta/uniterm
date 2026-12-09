@@ -11,7 +11,7 @@ sits on top of it and is the run's base.
 |-----------|------------|
 | UTERM-068 M1 | DONE |
 | UTERM-068 M2 | DONE |
-| UTERM-068 M3 | QUEUED |
+| UTERM-068 M3 | IN PROGRESS |
 | UTERM-068 M4 | QUEUED |
 
 The row is serial, on `develop`, in the main checkout. The run has no pins.
@@ -288,3 +288,98 @@ It did not pass the bar here and is not recorded.
 
 `make test-app-select UI_TESTS='BrowserBlockingUITests BrowserUITests BrowserPageUITests'` ran on the final tree,
 after the review fixes: 31 tests, 0 failures, 193 seconds.
+
+## M3: WebKit JSON subscriptions
+
+Commit: "Subscribe to content blocking lists by address, and check them daily".
+
+### What was built
+
+- A subscription is a catalog entry of a new kind, `webkit-json-subscription`, at the same store version. It carries
+  the accepted version, its address, its validators, and its retry state. An older build keeps the entry as bytes.
+- The app's first network client, `URLSessionContentFetcher`. The session keeps no cookies, credentials, or cache.
+  Redirects pass the address policy, at most five. The size cap counts decoded bytes while the body streams.
+  Timeouts are 30 s idle and 120 s total. Nothing runs on the main thread.
+- Storage gained `.subscribe`, `.replace` as a compare-and-swap on the accepted hash, `.note`, and a sweep. All run
+  under the catalog's lock. Publication is one atomic write.
+- A daily check on the injected clock and scheduler, one when due after launch, and one after wake. Checks run one at
+  a time and never walk tabs. The attempt start is written before the fetch.
+- The manager has a Subscribe button and a sheet for the address. A detail area shows the address, the last
+  successful update, the current error, and the next check.
+
+The opening proof passed: `URLSession` reaches a plain-http fixture on loopback, in the test process and in the app.
+
+### Checks and scope
+
+The plan's scope ran, with nothing widened. No shared UI helper changed.
+
+- `make lint`, `make check`: pass.
+- `make test-package`: pass, 919 s, after the last source edit.
+- `make test-app-select UI_TESTS='BrowserBlockingUITests'`: 9 tests, 0 failures, on the final tree. The coordinator
+  viewed the `subscribe-sheet`, `subscription-detail`, and `subscription-failed-update` captures.
+
+No unowned failures.
+
+### Main-thread cost by list shape
+
+Review asked whether a fetched list could stall the main thread. The compile call was measured in a debug build on
+macOS 26.7.3, five samples each. Cost is close to linear in rule count, and the slope depends on the shape.
+
+| Shape | Rules | Compile call (ms) |
+|-------|-------|-------------------|
+| Plain | 100,000 | 76.6 to 77.4 |
+| Plain | 150,000 | 114.1 to 116.7 |
+| Host, third-party | 75,000 | 95.6 to 98.4 |
+| Host, third-party | 150,000 | 191.9 to 193.2 |
+| Three domain conditions | 50,000 | 98.8 to 105.5 |
+| Three hiding selectors | 50,000 | 84.3 to 86.0 |
+| Three hiding selectors | 75,000 | 127.6 to 131.8 |
+
+The 100 ms point falls near 50,000 domain rules, 58,000 hiding rules, 78,000 host rules, and 130,000 plain rules. The
+starter list has 62,574 real rules and takes about 90 ms. No bound on bytes, rules, or one rule kind keeps every
+shape under 100 ms and still admits an EasyList-sized list. So no bound was built.
+
+Reproduce with `UNITERM_BROWSER_TAB_COST=1 make test-package-select PACKAGE_TESTS='BrowserBlockingCostTests'`.
+
+### Best guesses during M3
+
+- **ADR-08 is recorded as a deviation.** A server that sends a valid list of a costly shape can stall the main thread
+  for about 210 ms at worst, on the daily check, at launch, or after wake. The bounds are 150,000 rules and 8 MiB a
+  list, one fetch at a time, and one compile a check. The options not taken are in the Decision Log. If wrong, fetched
+  lists need a compile that does not run in the app's main thread, which WebKit's public API does not offer.
+- **The fetch runs in the app, not in a helper.** A fetching helper needs network access, so it could not hold the
+  plain App Sandbox, and the compile would still run in the app. The ADR-07 deviation says so and names the helper as
+  the option not taken.
+- **https only.** Loopback http works in debug builds, behind `UNITERM_BROWSER_SUBSCRIPTION_HTTP=loopback`, for tests.
+- **A replacement needs room for the old version, the new one, and every unnamed file under 32 MiB.** A catalog near
+  the bound cannot update and says so.
+- **Retry state lives in the catalog entry.** A saved retry time is clamped to seven days, at load and at every
+  scheduling pass.
+- **A failed add leaves no row.** There is no Check Now command.
+- **Source identity is the id plus the address as typed.** A redirect never changes it. A duplicate is refused.
+- **The schedule runs from launch with no pane open**, only while a subscription exists.
+- **Two running instances check on their own.** The loser of a compare-and-swap keeps its version until relaunch. One
+  instance can cost the other a compiled copy, which the next launch rebuilds from the saved source.
+- **An import's room check now counts unnamed files too.** This changes M1's behavior slightly.
+
+### Review findings
+
+All fixed unless noted.
+
+- Temp files a killed write left were counted against the room and never swept. CONFIRMED by a failing test. The
+  sweep now removes them.
+- A clock set forward and then corrected could park a subscription until relaunch. Traced and confirmed by a failing
+  test. The clamp runs at every scheduling pass, and the manager's rows follow it. The implementer first dropped the
+  row assertion when it failed. The coordinator sent it back, and the row rebuild and the assertion are in.
+- The ADR-07 entry for the fetch stated a choice, not why isolation was not possible. Reworded.
+- The subscribe message rewrote "Imported" inside a list name. It is built from parts now.
+- A doc line ran to 120 columns.
+- ADR-13 does not apply, as the plan guessed: `adr-impact` read the ADR's text and agreed.
+
+ADR candidate checked against the bar: a rule for the app's own unattended network requests. One client exists, so
+it is not recorded.
+
+### Left open
+
+- The manager's Status column cuts off "Ready, update failed". The next milestone adds a longer status, so its brief
+  carries the fix.
