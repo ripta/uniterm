@@ -1,4 +1,5 @@
 import AppKit
+import ChildGuardWire
 internal import GhosttyKit
 import OSLog
 import ProcessInspection
@@ -38,6 +39,12 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
   /// them to continue the child's group first.
   private var child: (pid: pid_t, startedMicroseconds: Int)?
 
+  /// What ends the child's session if the app dies, and the guard's handle for this child. The
+  /// child leads a session of its own, and the shell it starts leads a group inside it, so the
+  /// guard works by session.
+  private let registrar: (any ChildRegistrar)?
+  private var guardRegistration: UInt32?
+
   private(set) var clipboardPolicy: TerminalClipboardPolicy
 
   /// The clipboard that copies, pastes, and programs' clipboard requests use. The app passes the
@@ -62,10 +69,11 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
   /// and picks shell integration for. A program launch ignores it.
   init(
     app: ghostty_app_t, launch: TerminalLaunch, clipboardPolicy: TerminalClipboardPolicy,
-    pasteboard: NSPasteboard, shellCommand: String? = nil
+    pasteboard: NSPasteboard, shellCommand: String? = nil, registrar: (any ChildRegistrar)? = nil
   ) throws {
     self.clipboardPolicy = clipboardPolicy
     self.pasteboard = pasteboard
+    self.registrar = registrar
     super.init(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
     setAccessibilityIdentifier("terminal")
 
@@ -283,6 +291,15 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
     }
   }
 
+  /// Tells the guard the child is done. Its pid may be handed on once the child is reaped, so the
+  /// guard drops it when the session ends or closes.
+  private func releaseGuard() {
+    guard let registrar, let guardRegistration else { return }
+
+    self.guardRegistration = nil
+    registrar.unregister(guardRegistration)
+  }
+
   func close() {
     guard let surface else { return }
 
@@ -300,6 +317,7 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
     }
 
     ghostty_surface_free(surface)
+    releaseGuard()
     FrameCaptureLedger.shared.failAll(owner: ObjectIdentifier(self))
     Unmanaged.passUnretained(self).release()
   }
@@ -366,6 +384,11 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
 
       if let microseconds = ProcessInspection.startTimeMicroseconds(of: pid_t(pid)) {
         child = (pid_t(pid), microseconds)
+
+        if let registrar, guardRegistration == nil {
+          guardRegistration = registrar.register(
+            leader: pid_t(pid), startedMicroseconds: microseconds, kind: .terminal)
+        }
       }
 
       onEvent?(
@@ -417,6 +440,7 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
       guard !hasExited else { return }
 
       hasExited = true
+      releaseGuard()
       onEvent?(.exited)
     }
   }

@@ -1,4 +1,5 @@
 import AppletKit
+import ChildGuardWire
 import Darwin
 import Foundation
 import ProcessInspection
@@ -106,7 +107,7 @@ final class ExecTransport: @unchecked Sendable {
   /// threads until `start`.
   static func spawn(
     arguments: [String], directory: String, environment: [String: String],
-    killGrace: DispatchTimeInterval = .seconds(2),
+    killGrace: DispatchTimeInterval = .seconds(2), registrar: (any ChildRegistrar)? = nil,
     notify: @escaping @Sendable (ExecTransportEvent) -> Void
   ) throws -> ExecTransport {
     var input: [Int32] = [-1, -1]
@@ -186,10 +187,23 @@ final class ExecTransport: @unchecked Sendable {
       throw ExecSpawnError.spawn(arguments[0], status)
     }
 
-    return ExecTransport(
+    let transport = ExecTransport(
       pid: pid, stdin: input[1], stdout: output[0], stderr: errors[0], killGrace: killGrace,
       notify: notify)
+
+    // A crash between the spawn and this call leaves the driver unguarded. The window is the span of
+    // these few calls.
+    if let registrar, let started = ProcessInspection.startTimeMicroseconds(of: pid) {
+      transport.registrar = registrar
+      transport.registration = registrar.register(
+        leader: pid, startedMicroseconds: started, kind: .exec)
+    }
+
+    return transport
   }
+
+  private var registrar: (any ChildRegistrar)?
+  private var registration: UInt32?
 
   private static func closeAll(_ descriptors: [Int32]) {
     for descriptor in descriptors where descriptor >= 0 { Darwin.close(descriptor) }
@@ -613,6 +627,10 @@ final class ExecTransport: @unchecked Sendable {
     reaped = true
     state.broadcast()
     state.unlock()
+
+    // The group is ended and the leader is still unreaped, so its pid is still the driver's. The
+    // guard forgets it before the pid can be handed on.
+    if let registration { registrar?.unregister(registration) }
 
     var status: Int32 = 0
     var result: pid_t

@@ -1,4 +1,5 @@
 import AppKit
+import ChildGuardWire
 import Foundation
 internal import GhosttyKit
 import OSLog
@@ -40,6 +41,7 @@ public final class GhosttyTerminalEngine: TerminalEngine {
   private let sessions = NSHashTable<GhosttySurfaceView>.weakObjects()
   private var notificationTokens: [any NSObjectProtocol] = []
   private let helperDirectory: URL
+  private let registrar: (any ChildRegistrar)?
 
   /// True once this instance has written the replay launchers. A later uniterm build may change
   /// them, so each instance writes them once before its first replay.
@@ -56,11 +58,16 @@ public final class GhosttyTerminalEngine: TerminalEngine {
   ///     integration finds it through `GHOSTTY_BIN_DIR`. See `launchEnvironment`.
   /// `pasteboard` is the clipboard every session copies to, pastes from, and answers programs
   /// with. The app uses the system's.
+  ///
+  /// `registrar` is told of every session's child, so the child ends if the app dies. Nil leaves
+  /// the sessions unguarded.
   public init(
     configStore: TerminalConfigStore, resourcesDirectory: URL, helperDirectory: URL,
-    palette: ThemePalette, pasteboard: NSPasteboard = .general
+    palette: ThemePalette, pasteboard: NSPasteboard = .general,
+    registrar: (any ChildRegistrar)? = nil
   ) throws {
     self.pasteboard = pasteboard
+    self.registrar = registrar
     self.store = configStore
     self.palette = palette
     self.helperDirectory = helperDirectory
@@ -139,7 +146,7 @@ public final class GhosttyTerminalEngine: TerminalEngine {
     do {
       view = try GhosttySurfaceView(
         app: app, launch: launch, clipboardPolicy: clipboardPolicy, pasteboard: pasteboard,
-        shellCommand: replay?.command)
+        shellCommand: replay?.command, registrar: registrar)
     } catch {
       if let file = replay?.file { try? FileManager.default.removeItem(at: file) }
       throw error
