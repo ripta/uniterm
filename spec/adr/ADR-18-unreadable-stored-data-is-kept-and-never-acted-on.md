@@ -39,9 +39,10 @@ where one is needed.
   entry the build otherwise reads and acts on. An entry read with a part of it dropped is acted on with a meaning its
   writer did not give it. A reader can also drop unknown parts silently, as Swift's `Codable` drops unknown keys by
   default, so the loss would go unseen.
-- **P5**: The user can see that a store holds data this build cannot read. An older build cannot edit or revoke what it
-  cannot read. Without a sign of it, a user could believe an approval revoked, or a setting gone, while a newer build
-  still holds it.
+- **P5**: Where the user can see, edit, or revoke single entries in a store, the user can see that the store holds data
+  this build cannot read. An older build cannot edit or revoke what it cannot read. Without a sign of it, a user could
+  believe an approval revoked, or a setting gone, while a newer build still holds it. A store the user can only erase
+  whole needs no sign, since the erase covers that data under C2.
 
 ## Carve-outs
 
@@ -49,6 +50,9 @@ where one is needed.
   whole, and the build starts that store fresh. A pane nested inside a node of a kind the build does not know is one
   example. The readable entries have no meaning apart from the unreadable one, so there is nothing to keep using. P2
   still holds: the store is kept, not discarded.
+- **C2** (relaxes P2): when the user asks to erase a whole store, the erase covers the data this build cannot read.
+  The user asked for the data to be gone. Data kept through an erase would leave behind what the user meant to remove,
+  and the user could not tell. P3 still holds: the build acts on nothing it cannot read, and removes it unread.
 
 ## Consequences
 
@@ -56,7 +60,7 @@ where one is needed.
 - The trust store now reads each approval on its own, and meets P1 through P5 for them. The layout file meets P1 for
   applet payloads. Its envelope keeps the whole file aside on any newer version, which meets P1 only where C1 applies.
 - Entries a build cannot read stay until a build that reads them rewrites or removes them. A user who wants one gone
-  removes it in a build that understands it.
+  removes it in a build that understands it, or erases the whole store under C2.
 - Adding a new kind of entry no longer needs a new file or a new store version. A change to what an existing kind
   means still does.
 - Stores a build keeps for itself are covered. Files a user saves and exchanges, such as exported tab sets, are
@@ -72,6 +76,14 @@ where one is needed.
   for applet payloads: every reader must carry unknown parts through, and one careless reader loses data.
 - **Bump the store's version on every addition.** An older build then refuses every store a newer build touched, which
   is the loss P1 forbids.
+
+## Amendments
+
+- 2026-12-08: Added C2, which lets a user's erase of a whole store cover data the build cannot read. P2 as written
+  left that data on disk after the user asked for the store to be emptied. Nothing was removed.
+- 2026-12-08: Narrowed P5 to stores where the user can see, edit, or revoke single entries. Its reason is a user who
+  believes one entry revoked or gone. That cannot happen in a store the user never sees and can only erase whole.
+  Removed: "The user can see that a store holds data this build cannot read."
 
 ## References
 

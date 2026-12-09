@@ -12,40 +12,25 @@ understands.
 Builds of different ages read the same file. A user may run a newer build, then an older one, then the newer one again.
 Each applet's description also changes on its own schedule.
 
-## Decision
+## Principles
 
-The file has two layers. Each layer has one owner and its own version.
-
-- uniterm owns the envelope. The envelope is the top-level schema version, the windows, the pane tree, and the wrapper
-  around each pane's description: its applet type, its version, and its payload.
-- Each applet type owns its payload and the payload's version.
-
-Envelope versioning:
-
-- The envelope carries an integer schema version.
-- A reader upgrades an older envelope one version at a time.
-- An envelope upgrade never reads or changes an applet payload.
-- Any envelope change that an older reader cannot read back and write unchanged bumps the schema version. A new node
-  kind is such a change.
-- A reader that finds a newer schema version keeps the file aside unchanged and starts a default layout.
-
-Payload versioning:
-
-- An applet upgrades its own older payload versions when it reads them.
-- Any payload change that an older reader cannot read back and write unchanged bumps that applet's version. This
-  includes adding a field that an older reader would drop.
-- A description whose type is unknown, whose version is newer, or that cannot be read is kept as its exact bytes. It is
-  written back unchanged.
-
-So version skew is lossless per pane. A newer applet's state survives a round trip through an older build.
-
-## Rationale
-
-One owner per layer keeps each migration local. uniterm never has to understand an applet's payload, and an applet
-never has to understand the tree.
-
-Bumping on any change that cannot round-trip turns a silent loss into a kept description. An older reader that sees a
-newer version keeps the bytes instead of dropping the fields it does not know.
+- **P1**: The file has two layers, and each layer has one owner and its own version. uniterm owns the envelope: the
+  top-level schema version, the windows, the pane tree, and the wrapper around each pane's description, which is its
+  applet type, its version, and its payload. Each applet type owns its payload and the payload's version. One owner
+  per layer keeps each migration local. uniterm never has to understand an applet's payload, and an applet never has
+  to understand the tree.
+- **P2**: The envelope carries an integer schema version, and a reader upgrades an older envelope one version at a
+  time. An envelope upgrade never reads or changes an applet payload.
+- **P3**: Any envelope change that an older reader cannot read back and write unchanged bumps the schema version.
+  Bumping on any change that cannot round-trip turns a silent loss into a kept description.
+- **P4**: A reader that finds a newer schema version keeps the file aside unchanged and starts a default layout.
+- **P5**: An applet upgrades its own older payload versions when it reads them.
+- **P6**: Any payload change that an older reader cannot read back and write unchanged bumps that applet's version.
+  This includes adding a field that an older reader would drop. An older reader that sees a newer version keeps the
+  bytes instead of dropping the fields it does not know.
+- **P7**: A description whose type is unknown, whose version is newer, or that cannot be read is kept as its exact
+  bytes. It is written back unchanged. So version skew is lossless per pane, and a newer applet's state survives a
+  round trip through an older build.
 
 ## Consequences
 
@@ -64,8 +49,17 @@ newer version keeps the bytes instead of dropping the fields it does not know.
   applet loses data.
 - **uniterm migrates every payload.** That ties the host to every applet's internals.
 
+## Amendments
+
+- 2026-12-08: Decision and Rationale rewritten as principles P1 to P7 with handles. This is clarifying wording and keeps
+  every meaning. Nothing was added or removed.
+- 2026-12-08: P3 no longer names a new node kind as a change that bumps the version. A reader that keeps a node it
+  cannot read as its exact bytes, and writes it back, can read back and write unchanged a file that holds a new node
+  kind. P3's rule then does not ask for a bump. Removed: "A new node kind is such a change."
+
 ## References
 
 - UTERM-001: "What layout persistence restores, and in what format"
+- UTERM-071: the reader that keeps a node it cannot read
 - ADR-02
 - ADR-03
