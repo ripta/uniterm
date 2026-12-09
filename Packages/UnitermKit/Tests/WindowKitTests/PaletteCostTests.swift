@@ -43,7 +43,8 @@ private final class NoReveal: FileRevealing {
 /// - `worker_update`: applying one title change to the index.
 ///
 /// `title_change_per_second` is derived, not timed: at a stated rate of changes per second, each
-/// change costs one report, and the wake runs at most once per refresh interval.
+/// change costs one report. The wake runs at most once per refresh interval, and costs `wake_send`
+/// plus `in_place_apply`.
 @MainActor
 final class PaletteCostTests: XCTestCase {
   private static let gate = "UNITERM_PALETTE_COST"
@@ -261,10 +262,11 @@ final class PaletteCostTests: XCTestCase {
 
     let reportMedian = summary(report).median
     let wakeMedian = summary(wakes).median
+    let applyMedian = summary(inPlaceApply).median
 
     for rate in [1.0, 10.0] {
       let wakesPerSecond = min(rate, 1 / MainWindowController.paletteRefreshInterval)
-      let perSecond = rate * reportMedian + wakesPerSecond * wakeMedian
+      let perSecond = rate * reportMedian + wakesPerSecond * (wakeMedian + applyMedian)
 
       print(
         "PALETTE-COST tabs=\(count) title_change_per_second "

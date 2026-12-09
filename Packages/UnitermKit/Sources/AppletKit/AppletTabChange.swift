@@ -12,7 +12,7 @@ import Foundation
 /// and inserts the question, and the count stays one. Reports sent one form at a time would show the
 /// host a list that never existed.
 ///
-/// A value is built only through the factories, `merging`, or an `AppletTabStore`, so no value can
+/// A value is built only through the factories or an `AppletTabStore`, so no value can
 /// name a position and an ID that disagree. A call to `appletTabsDidChange` has no form without one.
 public struct AppletTabChange: Sendable, Equatable {
   /// True when the list may differ anywhere. It is the only form that names no ID. Every other field
@@ -89,22 +89,4 @@ public struct AppletTabChange: Sendable, Equatable {
 
   /// True when the value says nothing changed.
   public var isNone: Bool { namesNoTab && !selectionMoved }
-
-  /// The value for this event followed by `other`, as one.
-  ///
-  /// The result is exact unless the first inserts and the second inserts or removes. The positions of
-  /// the first no longer hold after the second then, so the result is the whole list. That costs the
-  /// host a full read and never a wrong one.
-  public func merging(_ other: AppletTabChange) -> AppletTabChange {
-    if isWholeList || other.isWholeList { return .all }
-
-    if !inserted.isEmpty, !other.inserted.isEmpty || !other.removed.isEmpty { return .all }
-
-    let gone = removed.union(other.removed)
-
-    return AppletTabChange(
-      removed: gone, inserted: inserted + other.inserted,
-      changed: changed.union(other.changed).subtracting(gone),
-      selectionMoved: selectionMoved || other.selectionMoved)
-  }
 }

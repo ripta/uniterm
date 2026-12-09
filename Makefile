@@ -194,13 +194,14 @@ page-draw-cost: ghostty ## Measure the time to show a page of a large PDF in an 
 		swift test -Xswiftc -O --scratch-path ../../$(MAP_COST_SCRATCH) \
 		--filter PageDrawCostTests
 
-# The command palette lists every tab of every pane on the main thread, so its cost grows with the tab
-# count. This builds one browser pane of 1,000 and then 10,000 tabs in a window, with the palette's
-# wake injected, then prints one rebuild, one keystroke, and the main-thread cost of a background
-# title change, each as min/median/max over seven samples. It builds the package tests with -O.
-# Each run is one process, so run it again for more samples.
+# The palette ranks tabs on a worker, and the main thread sends and applies. This builds one browser
+# pane of 1,000 and then 10,000 tabs in a window, with the palette's wake injected and the worker
+# stepped. It prints the main thread's send and apply for a rebuild, a keystroke, and a background
+# change, the worker's time for each, and a report, each as min/median/max over seven samples. It
+# also prints the derived main-thread cost per second of a title change. It builds the package tests
+# with -O. Each run is one process, so run it again for more samples.
 .PHONY: palette-cost
-palette-cost: ghostty ## Measure the palette's rebuild, keystroke, and title-change costs at 1,000 and 10,000 tabs in an optimized build. Prints numbers, asserts counts
+palette-cost: ghostty ## Measure the palette's main-thread send and apply, the worker's time, and the applet's report at 1,000 and 10,000 tabs in an optimized build. Prints numbers, asserts counts
 	cd $(PACKAGE_DIR) && UNITERM_PALETTE_COST=1 \
 		swift test -Xswiftc -O --scratch-path ../../$(MAP_COST_SCRATCH) \
 		--filter PaletteCostTests

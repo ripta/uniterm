@@ -360,4 +360,44 @@ final class TerminalTabReportTests: XCTestCase {
     XCTAssertEqual(big, small)
     XCTAssertGreaterThan(small, 0)
   }
+
+  /// Catches a restored program tab whose launch directory is a fallback, when running it changes
+  /// the directory and no report names the tab. The saved path is gone, so the shell starts in home.
+  /// The reports alone must rebuild the published list, details included.
+  func testRunningARestoredProgramReportsADirectoryThatFellBackToHome() async throws {
+    let description = try TerminalDescription(
+      mode: .program, command: "./deploy.sh", tabs: [.init(workingDirectory: "/synthetic/gone")]
+    ).appletDescription()
+
+    host = RecordingHost()
+    host.answer = true
+
+    applet = try TerminalApplet(
+      engine: engine, restoring: description,
+      directories: .testing(home: "/home-x", exists: { $0 != "/synthetic/gone" }))
+    applet.host = host
+    applet.start(origin: .user)
+
+    replayer = TabReportReplayer(applet.publishedTabs)
+    problems = []
+
+    host.onTabChange = { [unowned self] applet, change in
+      if let problem = replayer.replay(change, from: applet.publishedTabs) {
+        problems.append(problem)
+      }
+    }
+    host.forgetReports()
+
+    let id = applet.tabs[0].id
+
+    XCTAssertEqual(applet.publishedTabs.details(of: id), ["/synthetic/gone"])
+
+    applet.runPendingProgram()
+    await applet.settleStarts()
+
+    XCTAssertEqual(applet.publishedTabs.details(of: id), ["/home-x"])
+    XCTAssertNil(replayer.mismatch(against: applet.publishedTabs))
+    XCTAssertEqual(reports, [.changed(id)])
+    XCTAssertTrue(problems.isEmpty, "\(problems)")
+  }
 }

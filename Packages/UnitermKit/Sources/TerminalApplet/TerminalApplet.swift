@@ -836,6 +836,7 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     refreshTabs()
     updateSegments()
     host?.appletDidChange(self)
+    reportTabs()
     focus()
   }
 

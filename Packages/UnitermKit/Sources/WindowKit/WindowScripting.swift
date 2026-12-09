@@ -1487,7 +1487,7 @@ public final class WindowScripting: ScriptWindowAPI {
       let applet = controller.paneArea.applet(for: pane)
     else { return ScriptTabFacts() }
 
-    let title = applet.publishedTabs.all.first { $0.id == tab }?.title
+    let title = applet.publishedTabs.title(of: tab)
 
     // A pane a program opened without remote control owns no tab, and its group still names the
     // program. Either way the program owns what runs in the pane.

@@ -238,3 +238,40 @@ fetch with the same production behavior, and a narrower trigger for rebuilding g
   since the worker answers in under a frame.
 - The three UI classes on the final tree.
 - Freeze hunks in UTERM-003, UTERM-017, and UTERM-042 with origin `other`. The run did not make them.
+
+## Row review
+
+Commit: "Report a restored program's run, and correct the palette work's record". Then "Mark the palette tab work
+implemented".
+
+A fresh reviewer read the three commits as one change, with an ADR check beside it.
+
+- Traced clean: every applet's real report sequences leave the index equal to its published list. No correct
+  report triggers a re-read. No path sends two reports for one pane out of order. UTERM-061 has no diff in the row.
+- Not confirmed, guarded anyway: a restored program tab's Run could change its directory with no report after it.
+  A new test builds the real fallback case and passed before any change, since that path already reports. The
+  write batch in the Run path now ends with a report too. That call has no failing test, because the state cannot
+  be built through the applet's inputs.
+- Removed: a merge function on the change type that no product code called.
+- Fixed: one more by-ID read, in window scripting's tab facts. With it, the bug
+  `20261122-palette-rebuild-walks-every-tab` is fixed in full and marked so.
+- Fixed in the proposal before it froze: a pointer to a passage that was only in this report; one decline entry
+  with no best-guess tag; a rationale that still called in-place updates rejected; "bulk open" named as an ingest;
+  the whole-list form described too narrowly; M1's numbers with no warning that M3's rows mean something else.
+- Corrected: the derived per-second figure at 10 retitles a second is 0.46 ms, not 0.40. The first figure left out
+  the main thread's apply. The cost test's derived line had the same gap.
+- Fixed: the `palette-cost` comment and help text in the Makefile described the old synchronous rebuild.
+- ADR check: no conflict, and no ADR file changed.
+
+Checks after the fixes: `make fmt`, `make lint`, `make check`, the full `make test-package` with 6,679 tests and no
+failure, and `CommandPaletteUITests`, `DockedPaletteUITests`, `TabsUITests` with 40 tests and no failure. The UI
+run started this time, so the three classes have now passed on the row's final tree.
+
+### For a hand check
+
+Only a real run shows these:
+
+- The pending spinner at the field's trailing edge, in light and dark, and what VoiceOver says.
+- Keys typed fast into the real field while a reply is pending.
+- Scroll and selection position after more rows are fetched in a long list.
+- A controller tab's go-to rows, which now hold until the next show or marker change.

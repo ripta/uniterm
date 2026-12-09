@@ -28,44 +28,6 @@ final class AppletTabChangeTests: XCTestCase {
     XCTAssertFalse(AppletTabChange.all.namesNoTab)
   }
 
-  /// Catches a whole-list value that also names tabs, which a host would read twice.
-  func testTheWholeListNamesNothingElse() {
-    let id = AppletTabID.make()
-    let merged = AppletTabChange.changed(id).merging(.all)
-
-    XCTAssertEqual(merged, .all)
-    XCTAssertTrue(merged.changed.isEmpty)
-    XCTAssertTrue(merged.removed.isEmpty)
-    XCTAssertTrue(merged.inserted.isEmpty)
-  }
-
-  /// Catches a merge that keeps a changed tab the same event removed, or drops a part. Removes and
-  /// changes combine, and a tab that left is not also read as changed.
-  func testMergingCombinesPartsAndDropsAChangeToARemovedTab() {
-    let kept = AppletTabID.make()
-    let gone = AppletTabID.make()
-
-    let merged = AppletTabChange.changed([kept, gone])
-      .merging(.removed(gone))
-      .merging(.selection)
-
-    XCTAssertEqual(merged.changed, [kept])
-    XCTAssertEqual(merged.removed, [gone])
-    XCTAssertTrue(merged.selectionMoved)
-  }
-
-  /// Catches a merge that keeps positions a later insert or remove moved. Inserts read by position,
-  /// so two of them, or an insert and a later remove, can only be exact as the whole list.
-  func testMergingInsertsThatCouldDisagreeAboutPositionsGivesTheWholeList() {
-    XCTAssertEqual(AppletTabChange.inserted(1..<2).merging(.inserted(3..<4)), .all)
-    XCTAssertEqual(AppletTabChange.inserted(1..<2).merging(.removed(.make())), .all)
-
-    let exact = AppletTabChange.removed(.make()).merging(.inserted(1..<2))
-
-    XCTAssertEqual(exact.inserted, [1..<2])
-    XCTAssertFalse(exact.isWholeList)
-  }
-
   // MARK: The journal
 
   /// Catches writes at construction that a host would hear of later. A store starts with nothing to

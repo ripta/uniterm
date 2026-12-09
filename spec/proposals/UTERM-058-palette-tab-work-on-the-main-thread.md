@@ -27,11 +27,14 @@
 
 ## ADR Deviations
 
-- ADR-08, no carve-out: a pane's first ingest into the palette's index reads each of its tabs once on the main thread.
-  It runs once per restore, bulk open, or applet swap, and rides on work that is already linear in the tabs it brings.
-  UTERM-053 declares the applet's own share of that work. This entry covers the window's share.
+- ADR-08, no carve-out: an ingest into the palette's index reads each of a pane's tabs once on the main thread. It runs
+  at a pane's first bind, at an applet swap, and at a re-read. A bulk open is an update, which reads the tabs it
+  inserts. Each read is linear in the tabs the event brings, and rides on work that is already linear in them. UTERM-053
+  declares the applet's own share of that work. This entry covers the window's share. Amended 2026-12-09; see Decision
+  Log.
 - ADR-08, no carve-out: a pane is read again in full after a pane-level event, such as a terminal's authority change,
-  after the index finds its count disagrees with the pane's, and after any whole-list report. The window reads every tab
+  after the index finds its count disagrees with the pane's, after a report names a tab the index lacks, and after any
+  whole-list report. The window reads every tab
   of the pane once for each such report, so the cost is linear in the pane's tabs and happens once per report. A
   pane-level event already walks every tab once, per UTERM-053. A count mismatch happens only after an applet reports a
   change wrongly. The terminal's start is no longer such an event, since it reports the tabs it dropped by ID. Today a
@@ -120,9 +123,10 @@ after its own retitle and a remove never lands before its insert.
   applet. At each tree change the window diffs each pane's applet identity against the last one it sent. So a replaced
   applet, which keeps its pane ID, reads as a swap. A tree change also sends the pane order. Each message costs
   main-thread work in proportion to the change.
-- A pane's first ingest reads each of its tabs once on the main thread. This rides on the pane's restore, bulk open, or
-  applet swap. The window's first panes, which arrive before any tree change, get the same ingest. It is declared under
-  ADR Deviations.
+- A pane's first ingest reads each of its tabs once on the main thread. It runs at the pane's first bind, at an applet
+  swap, and at a re-read. A bulk open is an update that reads the tabs it inserts. The window's first panes, which
+  arrive before any tree change, get the same ingest. It is declared under ADR Deviations. Amended 2026-12-09; see
+  Decision Log.
 - Each report also carries the pane's live tab count. When it disagrees with the index, the window reads that pane
   again in full. Choosing a tab that turns out to be gone also sends a remove for it. So a wrong report that changes the
   count heals at the pane's next report. A report that names a tab the index lacks reads the pane again too. A wrong
@@ -164,8 +168,9 @@ heals a wrong report that changes the count. See "A change report that an applet
 A kept set that still ranked on the main thread was rejected. Its per-keystroke scan grows with a tab count that no cap
 or rate bound limits, per UTERM-039. UTERM-053's declared linear parts all run once per event, never per keystroke.
 Time-sliced ranking on the main thread was rejected. It needs the same key queue and pending state, and still spends
-main-thread time per keystroke in proportion to the tab count. Not re-ranking on a background change was rejected. It
-supersedes part of UTERM-002 and still rebuilds per keystroke. "No rule" and "measure first" were rejected, since with no
+main-thread time per keystroke in proportion to the tab count. Not re-ranking on a background change was rejected as the
+only measure, since a keystroke would still walk every tab. The decision keeps it for a background change, which updates
+the rows in place. Amended 2026-12-09; see Decision Log. "No rule" and "measure first" were rejected, since with no
 cap a threshold met at one count bounds nothing at a larger one. M1 still records the cost. A bound on the candidates
 was rejected, since it breaks UTERM-002's reach to every tab and UTERM-053 M1's working-directory check. A per-pane tab
 cap was rejected. It reopens UTERM-039 and UTERM-053's "No tab cap", and a stored pane over the cap loses tabs.
@@ -186,13 +191,17 @@ forgets fails to compile.
   a terminal open inserts a tab and moves the selection. Removes name IDs, never positions, since the index is keyed by
   ID and a positional remove would delete the wrong entry after one missed message. A change that names nothing is
   never sent to the host. Amended 2026-12-09; see Decision Log.
-- The whole-list form is for applets with one tab, where it costs one tab, and for pane-level events, where it reads
-  the pane again in full as ADR Deviations declares. A terminal's start reports the tabs it dropped by ID, so it is not
-  such an event. Amended 2026-12-09; see Decision Log. A multi-tab applet reports a change to some of its tabs by ID.
+- The whole-list form is for applets with one tab, where it costs one tab. It is also for a report that may change a
+  multi-tab applet's list anywhere, such as the browser's reorder in `reconcile` and a terminal's pane-level event.
+  There it reads the pane again in full, as ADR Deviations declares. A terminal's start reports the tabs it dropped by
+  ID, so it is not such an event. A multi-tab applet reports a change to some of its tabs by ID. Amended 2026-12-09; see
+  Decision Log.
 - The host's change value is an AppletKit type that UTERM-053's refresh declares. An applet's tab store journals its own
   writes, and the applet drains the journal into the value it reports. The browser's refresh still declares what it
-  means to publish, and the journal is what the host hears. So one fact has one vocabulary. Amended 2026-12-09; see
-  Decision Log.
+  means to publish, and the journal is what the host hears. So one fact has one vocabulary. Every multi-tab applet's
+  contract test replays its reports with `TabReportReplayer`. A forgotten `markChanged` reports nothing, so only that
+  test catches it. A multi-tab applet that reports `.all` is correct, and costs a whole-pane read per report. Amended
+  2026-12-09; see Decision Log.
 - The window reads each named tab's title and details from the published list by ID, then sends them to the index. The
   published list stays the only source of each tab's text.
 - A lookup by ID in an applet with no tab cap must not scan. An applet with a cap, such as the questions applet, may
@@ -268,7 +277,7 @@ scratch path, which it shares with `map-cost` and `page-draw-cost`. Two of these
 Machine: Apple silicon arm64, 14 cores, 36 GiB, macOS 26.7.3 (25G342). Command:
 `caffeinate -dimsu make palette-cost`, run three times in separate processes on 2026-12-09. Each process takes 7 samples
 of each row and reports its median. Below, each figure is min / median / max of the three processes' medians, in ms.
-The new numbers in M3 compare against these.
+The new numbers in M3 compare against these. M3's rows time the main thread's send and apply only, and the worker's ranking is its own row.
 
 - One rebuild at an empty query, which lists every tab and command, ranks, and hands the rows to the view. 1,000 tabs:
   3.72 / 3.81 / 3.86. 10,000 tabs: 35.3 / 36.0 / 37.7. At a one-letter query that matches nearly every tab, 1,000 tabs:
@@ -329,7 +338,7 @@ Nothing in M1 can cancel M2 or M3.
 
 Every applet reports an `AppletTabChange` and a call without one fails to compile. The value is a struct in AppletKit
 that carries any of: the whole list, a set of removed IDs, inserted position ranges, a set of changed IDs, and a
-selection move. It is built only through factories, `merging`, or the tab store, so no caller writes the parts by hand.
+selection move. It is built only through the factories or the tab store, so no caller writes the parts by hand.
 A consumer applies removes, then inserts by position, then changes by ID. The empty value never reaches the host.
 
 `AppletTabStore` journals its own writes, and the applet drains the journal with `takeChange()` into what it reports.
@@ -354,11 +363,13 @@ per-pane index in `PlaceIdentities`, so no other pane is asked. `chooseTab` no l
 production nothing reads it until M3, so the window's `paneTabUpdateSink` stays unset. Tests set it.
 
 The shared `TabReportReplayer` in `AppletTestSupport` keeps a copy of a pane's list from the reports alone, and says
-where the copy and the published list differ, selection included. It is for any applet's tests.
+where the copy and the published list differ, selection included. It is for any applet's tests. Every multi-tab
+applet's contract test uses it, since a forgotten `markChanged` reports nothing and only that test catches it. An
+applet that reports `.all` is correct, and costs a whole-pane read per report.
 
 Cost, from `make palette-cost` on 2026-12-09, one run, same machine as M1. The applet's report to the window, at 10,000
 tabs, `report_ms` min / median / max: 0.098 / 0.120 / 0.218, against M1's 1.03 median. At 1,000 tabs: 0.014 / 0.015 /
-0.133, against M1's 0.12. The report no longer grows with the tab count. The wake's in-place update still lists every
+0.133, against M1's 0.12. That was one run, and its 0.120 at 10,000 tabs is noise against 0.015 at 1,000. It does not show the report stops growing. M3's rows are the evidence, 0.016 at both counts over three processes. The wake's in-place update still lists every
 tab and is M3's work.
 
 Not built: the plan's bound that collapses a journal larger than the tab count to the whole list. The journal's size is
@@ -457,15 +468,15 @@ Walks the window still makes, each once per event: the ingest, a re-read, and th
 from show, from an explicit update, and from a target-pane report that may change the target tab, so a keystroke and a
 wake build none. The one walk left at show, for a controller's tab, is declared under ADR Deviations and filed as bug
 `20261209-palette-go-tos-walk-every-tab-of-controlled-panes`. The by-ID fixes landed too. Go-to's `authorityOwners` and
-`targetInfo`, the control handler's source-tab check, and the tab menu's selected-tab and availability checks read one
+`targetInfo`, the control handler's source-tab check, scripting's title for a session root's tab, and the tab menu's selected-tab and availability checks read one
 tab by ID, or the count, instead of copying every tab. `PaletteText.neutralized` stops reading at its cap, and a lazy
 join does the same for details, so neutralizing a 100,000-scalar title reads about 2,000 scalars. It runs on the worker.
 `FakeApplet` now reports its changes as a real applet does, and holds a multi-step change to one report.
 
-Traced from M2's Left open: the window reads 13 entries per pair of reports at 10 tabs and 17 at 100 and 1,000. The
-window's own share of one retitle is 1 entry at 10, 100, and 1,000 tabs. The applet's refresh reads 12 entries at 10
-tabs and 16 at 100 and after. The step is the applet's, so it is not a palette read, and `PaletteMainThreadReadTests`
-pins the window's share at 1. An audit of `publishedTabs.all` and `snapshot()` in the sources found walks only on user
+The question left open after M2 is answered here. Two reports cost 13 entry reads at 10 tabs and 17 at 100 and 1,000.
+The step belongs to the browser applet's own refresh, which reads 12 entries at 10 tabs and 16 at 100 and after. The
+window's share is 1 entry at 10, 100, and 1,000 tabs, and `PaletteMainThreadReadTests` pins it at 1. So the step is not
+a palette read. An audit of `publishedTabs.all` and `snapshot()` in the sources found walks only on user
 actions: the tab menu, find, scripting, capture, and the inspector's snapshot. None runs on a keystroke, a wake, or a
 focus, layout, or divider change.
 
@@ -490,7 +501,9 @@ three processes' medians, in ms.
 
 Against M1 at 10,000 tabs: a rebuild went from 36.0 to 0.057 on the main thread, a keystroke from 47.1 to 0.28, the
 wake's in-place update from 39.9 to 0.030, and a report from 1.03 to 0.016. At 10 title changes a second the derived
-main-thread cost is about 0.40 ms a second, against M1's 409. The send rows barely move between 1,000 and 10,000 tabs.
+main-thread cost is about 0.46 ms a second, against M1's 409. The formula is rate times `report`, plus min(rate, 10)
+times the wake's `wake_send` and `in_place_apply`, from the medians. At either count that is 10 times 0.016, plus 10
+times 0.024 plus 0.006. The test's own derived line left out the wake's apply until this correction. The send rows barely move between 1,000 and 10,000 tabs.
 The worker's rank is the only row that grows, near linearly, and it runs off the main thread. `worker_rank` is timed at
 the empty query. The worker's rank at a one-letter query is not timed apart. The gated test also asserts that one
 retitle reads one tab and a keystroke reads at most 16 entries at 10,000 tabs.
@@ -640,7 +653,7 @@ and the fuller fix is the bug above.
   `rebuild_send`, `rebuild_apply`, the keystroke pair, the in-place pair, `report`, and `wake_send`, plus the worker's
   `worker_rank`, `worker_refresh`, and `worker_update`. A comparison with M1 adds the send and the apply to match a
   rebuild. The check was amended to say so.
-- 2026-12-09: ADR candidate "A list that holds still while a worker ranks": Declined. ADR-08 already covers the request
+- 2026-12-09: (run best guess) ADR candidate "A list that holds still while a worker ranks": Declined. ADR-08 already covers the request
   and the reply, and UTERM-061 already states the list's behavior.
 - 2026-12-09: Deviation 2 under ADR Deviations extended to any whole-list report. (run best guess) The window reads a
   whole-list report's pane in full on the main thread, so the deviation named only a pane-level event and a count
@@ -672,13 +685,45 @@ and the fuller fix is the bug above.
   fake. The fixture's executor is inline by default, so a synchronous test sees the finished ranking. Every test of
   order, pending, queued keys, or generations steps instead. The tests whose counts shifted: none shifted in value. The
   tests that built a window without the inline executor, in `ExecPaneTests` and `WindowScriptingTests`, now pass it.
-- 2026-12-09: M2's untraced step traced. (run best guess) The 13 and 17 entries per pair of reports belong to the
-  applet's refresh, at 12 and 16, plus the window's 1 each. The applet reads more near a small count. M3's checks count
-  the window's share, which is 1 at 10, 100, and 1,000 tabs.
+- 2026-12-09: A question left open after M2 is answered in M3's As built. (run best guess) Two reports cost 13 entry
+  reads at 10 tabs and 17 at 100 and 1,000. The step belongs to the browser applet's own refresh, at 12 and 16, plus the
+  window's 1. The applet reads more near a small count. M3's checks count the window's share, which is 1 at 10, 100, and
+  1,000 tabs. An earlier wording said M2's As built held the question. It was in the session report.
 - 2026-12-09: The spinner's screenshot is left to a hand check. (run best guess) The brief asked a UI test to attach a
   light and dark screenshot of the pending state if a deterministic seam exists. The UI classes have none. The
   production worker answers in well under a frame, and a stall needs a launch hook in product code. No shared helper
   changed.
+
+- 2026-12-09: The rejection of "not re-ranking on a background change" is reworded. (run best guess) It said "It
+  supersedes part of UTERM-002 and still rebuilds per keystroke". The row ships in-place updates on a background change,
+  per UTERM-061, so the option is kept for that case. It was rejected as the only measure, since a keystroke would still
+  walk every tab. If the user reads the old sentence as a rule against in-place updates, UTERM-061 already settles it.
+- 2026-12-09: The first-ingest deviation names what runs. (run best guess) It said an ingest "runs once per restore,
+  bulk open, or applet swap". In the code a bulk open is an update that reads the tabs it inserts. The ingest runs at a
+  pane's first bind, at an applet swap, and at a re-read. The bound holds, since each read is linear in the tabs the
+  event brings.
+- 2026-12-09: The whole-list form's scope and deviation 2's triggers are aligned with the code. (run best guess) The
+  decision said the whole-list form is for one-tab applets and pane-level events. A reorder in a multi-tab applet's
+  `reconcile` sends it too, so the text now names a report that may change the list anywhere. Deviation 2 listed a count
+  mismatch but not a report that names a tab the index lacks, which also reads the pane again. It names both.
+- 2026-12-09: Every multi-tab applet's contract test uses `TabReportReplayer`. (run best guess) The journal reports
+  what the store was told. A forgotten `markChanged` reports nothing, and only the replayer test sees the drift. An
+  applet that reports `.all` stays correct and costs a whole-pane read per report. If a multi-tab applet has no such
+  test, a forgotten mark would leave the palette stale until the pane is read again.
+- 2026-12-09: M3's derived main-thread cost per second is corrected. (run best guess) It said about 0.40 ms a second at
+  10 changes. That was 10 times the report plus 10 times the wake's send, and left out the wake's apply. With the apply
+  it is 10 times 0.016 plus 10 times 0.030, which is about 0.46. The test's derived line now includes the apply.
+- 2026-12-09: M2's "the report no longer grows" is qualified. (run best guess) It rested on one run, 0.015 ms at 1,000
+  tabs and 0.120 at 10,000, and the 10,000 figure is noise. M3's three-process rows, 0.016 at both counts, are the
+  evidence.
+- 2026-12-09: `AppletTabChange.merging` is removed. (run best guess) It had no product caller, only its tests. M2's As
+  built and the type's doc comment named it. A later change can add it back with a caller.
+- 2026-12-09: A restored program tab's start reports its directory. (run best guess) The review doubted that
+  `runPendingProgram` could change a tab's directory with no report after it. A test restores a program tab whose saved
+  path is gone, runs it, and finds the report the fallback needs. That report comes from the directory check's reply,
+  which already drains. The `.ready` start in `runPendingProgram` cannot occur, since only a restore sets the flag and
+  every restored tab waits for a check. The call now drains after that batch too, since a drain after every write batch
+  is the contract and it reports nothing when nothing changed.
 
 ## References
 
