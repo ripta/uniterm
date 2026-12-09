@@ -32,6 +32,7 @@ public struct TerminalDescription: Codable, Equatable, Sendable {
       self.startDirectory = startDirectory
       self.scrollback = scrollback
     }
+
     private enum CodingKeys: String, CodingKey {
       case workingDirectory
       case startDirectory

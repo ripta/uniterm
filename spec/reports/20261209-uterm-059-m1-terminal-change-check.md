@@ -89,3 +89,25 @@ All three come from the addendum the user approved, and the proposal's text is a
 package run and passed alone. Cause: the test reopened a pane before the worker had claimed the close step, so the
 step ran on the calling thread, as designed. The test now waits for the claim. The order could not be forced, so
 the fix is pinned and the failure is not reproduced. `spec/flaky-tests.md` has the entry. It is its own commit.
+
+## Row review
+
+Commit: "Mark the terminal change check work implemented".
+
+One finding, fixed by the coordinator: the amended cost check and its Decision Log line still named the old unit of
+counted work. Both now say tab encodes. A blank line was added before the tab entry's coding keys.
+
+Clean: the hand-written tab encoding writes what the synthesized one did, and decoding is unchanged. The cost test
+fails if a save encodes every tab, and it fails if the window stops reading the revision first. The flaky test's
+cause checks out against `ClosePreparation.wait()`. The added wait is a completion signal. If the worker has not
+claimed the step, the wait's own off-main thread claims it, so the step runs off the main thread either way.
+
+The reviewer weighed the encode counter in product code and would keep it. Package tests run one at a time in a
+process, so another test cannot disturb the count. It costs one lock per tab encode in release builds. This stays
+on the list for the user's review.
+
+`LayoutUITests` and `TabsUITests` passed on the final tree, 25 tests. `make lint` and the terminal's package tests
+ran after the blank-line edit.
+
+The row is finished. The proposal is `implemented`, and the row moved to the end of `history.md`. A snip commit
+follows.

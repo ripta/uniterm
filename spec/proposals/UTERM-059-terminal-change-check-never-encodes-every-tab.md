@@ -1,6 +1,6 @@
 # UTERM-059: The Terminal's Change Check Never Encodes Every Tab
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-24
 **Updated:** 2026-12-09
 
@@ -226,7 +226,7 @@ None.
 **Status:** DONE
 
 - A test shows that a burst of title changes on the selected tab costs the window's change check no more per change at
-  1,000 tabs than at 10 tabs. It compares counted work, the records built and the saved descriptions assembled, which is
+  1,000 tabs than at 10 tabs. It compares counted work, the tab encodes counted at the tab's coding, which is
   equal at both counts. It records wall-clock figures for a save without asserting on them. Amended 2026-12-09; see
   Decision Log
 - A test changes a background tab's directory, the selection, and opens, reopens, and closes tabs. Each one moves the
@@ -335,7 +335,7 @@ None.
   directory, the start, and the scrollback ID. If wrong, the rebuild sites narrow to the directory and quit's
   scrollback is lost. 2. The restore check said each record is built "once". It now says once when the tab is made,
   with one more rebuild when the start directory resolves, since that is a real change. 3. The timing check said
-  `describe()` is "timed apart". It now compares counted work and records wall-clock figures without asserting on them,
+  `describe()` is "timed apart". It now compares tab encodes, counted at the tab's coding, and records wall-clock figures without asserting on them,
   since a 10 against 1,000 tab wall-clock comparison would flake.
 
 ## References
