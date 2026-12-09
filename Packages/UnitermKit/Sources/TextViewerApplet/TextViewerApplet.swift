@@ -38,18 +38,21 @@ import UniformTypeIdentifiers
 /// content that fails leaves the pane's document and its saved description alone. The standby
 /// Markdown page renders the new page while the old one stays in view.
 @MainActor
-public final class TextViewerApplet: Applet, SourceReplacing {
+public final class TextViewerApplet: Applet, SourceReplacing, ViewerTabOwning, TabOpenRefusing {
   public let typeID = TextViewerDescription.typeID
   public weak var host: (any AppletHost)?
   public let isRunningSomething = false
 
   public private(set) var title = TextViewerApplet.untitled
   public private(set) var segments: [AppletSegment] = []
-  public private(set) var publishedTabs: AppletTabList
+  public internal(set) var publishedTabs: AppletTabList
+
+  /// Who owns each tab, in a pane a program reaches as a member of its group.
+  var tabOwners = ViewerTabOwners()
 
   /// The grants that can act on the pane now. The one tab carries the authority marker while any
   /// can.
-  private var authority = PaneAuthority.none
+  var authority = PaneAuthority.none
   public let openPicker: OpenPicker
 
   public let directoryResolver: DirectoryResolver

@@ -27,6 +27,9 @@ import AppletKit
       AppletTypeDeclaration(
         typeID: MarkedFixture.typeID, displayName: "Marked fixture", symbolName: "gearshape.2",
         opens: [], controlSupport: ControlCombination.all),
+      AppletTypeDeclaration(
+        typeID: TabbedViewerFixture.typeID, displayName: "Tabbed viewer fixture",
+        symbolName: "square.stack", opens: [], controlSupport: ControlCombination.all),
     ]
 
     public static let typeIDs: Set<String> = Set(declarations.map(\.typeID))
@@ -41,6 +44,7 @@ import AppletKit
       case PathsFixture.typeID: return PathsFixture()
       case PoweredFixture.typeID: return PoweredFixture()
       case MarkedFixture.typeID: return MarkedFixture()
+      case TabbedViewerFixture.typeID: return TabbedViewerFixture()
       case CaptureFixture.typeID: return CaptureFixture()
       default: return nil
       }
@@ -66,6 +70,9 @@ import AppletKit
         AppletRestoration(
           typeID: MarkedFixture.typeID, step: { try MarkedFixture.restoreValue($0) },
           build: { MarkedFixture(tabs: $0) }),
+        AppletRestoration(
+          typeID: TabbedViewerFixture.typeID, step: { _ in () },
+          build: { _ in TabbedViewerFixture() }),
       ]
     }
 
@@ -79,6 +86,7 @@ import AppletKit
       case PathsFixture.typeID: return PathsFixture()
       case PoweredFixture.typeID: return PoweredFixture()
       case MarkedFixture.typeID: return try MarkedFixture(restoring: description)
+      case TabbedViewerFixture.typeID: return TabbedViewerFixture()
       default:
         throw AppletRestoreError.unsupported("the applet type \"\(description.type)\" is unknown")
       }

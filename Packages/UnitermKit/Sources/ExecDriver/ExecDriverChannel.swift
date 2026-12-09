@@ -381,7 +381,9 @@ public final class ExecDriverChannel: AppletEventSink {
         fields, deliveredTo: driverSchemaVersion ?? schema.version, of: schema)
     else { return }
 
-    transport?.send(ExecWire.frame(.event(name: name, data: .object(sent))))
+    // An event that names a tab carries the applet's own ID. The driver names a tab by identity,
+    // so the window turns it into one, as it does for a reply.
+    transport?.send(ExecWire.frame(.event(name: name, data: places.describe(.object(sent)))))
   }
 
   /// The access the driver holds now, which the applet builds each event with. A channel that is

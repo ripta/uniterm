@@ -39,7 +39,7 @@ extension MapViewerApplet: PaneCapturing {
 
     let root: NSView = request.target == .pane ? content : content.mapView
 
-    completion(draw(request, root: root))
+    completion(renderingCapture(request) { draw(request, root: root) })
   }
 
   private func draw(_ request: CaptureRequest, root: NSView) -> CaptureResult {

@@ -27,7 +27,7 @@ import UniformTypeIdentifiers
 /// Stepping, the slideshow, and the prefetch live in extensions beside this file. They share the
 /// state below, which is why it is not private.
 @MainActor
-public final class ImageViewerApplet: Applet, SourceReplacing {
+public final class ImageViewerApplet: Applet, SourceReplacing, ViewerTabOwning, TabOpenRefusing {
   public let typeID = ImageViewerDescription.typeID
   public weak var host: (any AppletHost)?
   public let isRunningSomething = false
@@ -38,7 +38,10 @@ public final class ImageViewerApplet: Applet, SourceReplacing {
 
   /// The grants that can act on the pane now. The one tab carries the authority marker while any
   /// can.
-  private var authority = PaneAuthority.none
+  var authority = PaneAuthority.none
+
+  /// Who owns each tab, in a pane a program reaches as a member of its group.
+  var tabOwners = ViewerTabOwners()
   public let openPicker: OpenPicker
 
   public let directoryResolver: DirectoryResolver
@@ -1314,4 +1317,29 @@ public final class ImageViewerApplet: Applet, SourceReplacing {
 
 extension ImageViewerApplet: UserFileSourcing {
   public var userFileSource: String? { record.path }
+
+  public func userFileSource(of tab: AppletTabID) -> String? { record.path }
+}
+
+extension ImageViewerApplet {
+  public var programTabOpenRefusal: String {
+    ViewerOpen.tabOpenRefusal(
+      viewer: "image viewer", empty: "image", replacing: "show to change a tab's image")
+  }
+
+  public func adoptFirstTab(for caller: AppletCaller) {
+    tabOwners.set(caller, for: publishedTabs.first.id)
+  }
+
+  public func handOverTabs(to caller: AppletCaller) {
+    tabOwners.handOver(publishedTabs.all.map(\.id), to: caller)
+  }
+
+  public func tabOwner(of tab: AppletTabID) -> AppletCaller? {
+    tabOwners.owner(of: tab)
+  }
+
+  public func grantDidEnd(_ caller: AppletCaller) {
+    tabOwners.grantEnded(caller)
+  }
 }

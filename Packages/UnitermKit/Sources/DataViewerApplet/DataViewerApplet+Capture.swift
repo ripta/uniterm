@@ -13,10 +13,11 @@ extension DataViewerApplet: PaneCapturing {
       return
     }
 
-    let rendered =
+    let rendered = renderingCapture(request) {
       request.target == .tab
-      ? content.contentImage(scale: request.scale)
-      : ViewCapture.image(of: content, scale: request.scale)
+        ? content.contentImage(scale: request.scale)
+        : ViewCapture.image(of: content, scale: request.scale)
+    }
 
     completion(rendered.map { CapturedImage(image: $0, scale: request.scale) })
   }

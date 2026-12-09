@@ -29,6 +29,7 @@ final class TextViewerRemoteWindowTests: XCTestCase {
     let pane = controller.focusedPane
 
     controller.enableRemoteControl(pane)
+    fixture.adopt(controller, pane, as: fixture.caller(controller, pane))
 
     return (pane, try XCTUnwrap(controller.paneArea.applet(for: pane) as? TextViewerApplet))
   }
@@ -95,7 +96,16 @@ final class TextViewerRemoteWindowTests: XCTestCase {
         fixture, controller, pane, "show-markdown", ##"{"text":"# Window notes\n\nbody"}"##)
     }
 
-    XCTAssertEqual(try shown?.get(), .record(["handle": .integer(1)]))
+    XCTAssertEqual(
+      try shown?.get(),
+      .record([
+        "handle": .integer(1),
+        "window-id": .string(fixture.windows.windowIdentity(controller.scriptWindowID)),
+        "pane-id": .string(fixture.windows.paneIdentity(pane, in: controller.scriptWindowID)),
+        "tab-id": .string(
+          fixture.windows.placeIdentities.tab(
+            viewer.publishedTabs.selected, in: pane, of: controller.scriptWindowID)),
+      ]), "a reply names the tab it filled")
 
     let waited = await settled("the wait") {
       try await self.command(fixture, controller, pane, "wait", #"{"handle":1}"#)
@@ -192,11 +202,9 @@ final class TextViewerRemoteWindowTests: XCTestCase {
 
     try Data("# Sent by a script\n".utf8).write(to: file)
 
-    let reference = ScriptPaneReference(window: controller.scriptWindowID, pane: pane.rawValue)
-
     XCTAssertEqual(
       try fixture.scripting.send(
-        to: fixture.windows.target(reference), file: file,
+        to: fixture.commandTarget(controller, pane), file: file,
         caller: fixture.caller(controller, pane)
       ).reply,
       .record([
@@ -249,8 +257,7 @@ final class TextViewerRemoteWindowTests: XCTestCase {
 
       let viewer = try XCTUnwrap(
         controller.paneArea.applet(for: id) as? TextViewerApplet)
-      let target = fixture.windows.target(
-        ScriptPaneReference(window: controller.scriptWindowID, pane: id.rawValue))
+      let target = fixture.commandTarget(controller, id)
 
       let shown = await settled("the show") {
         try await fixture.scripting.sendCommand(

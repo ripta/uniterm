@@ -32,6 +32,15 @@ extension FakeApplet: SourceReplacing {
       of: beginAsideLoad(of: file, startDirectory: startDirectory), for: file)
   }
 
+  /// The fake holds several tabs and shows one source, so a send into any tab it holds fills it.
+  func replaceSource(withSent file: URL, startDirectory: String, intoTab tab: AppletTabID) throws
+    -> AsideLoad
+  {
+    guard publishedTabs.contains(tab) else { throw UnknownTabError() }
+
+    return try replaceSource(withSent: file, startDirectory: startDirectory)
+  }
+
   var shownSourceName: String? { shownName }
 
   // The tests hand `SourceOpening.open` a scripted picker of their own, and a window test reads the

@@ -26,7 +26,7 @@ import UniformTypeIdentifiers
 /// file reads and parses off the main thread, and the pane swaps only once it has parsed. A file
 /// that cannot be opened leaves the pins, the edits, and the saved path alone.
 @MainActor
-public final class MapViewerApplet: Applet, SourceReplacing {
+public final class MapViewerApplet: Applet, SourceReplacing, ViewerTabOwning, TabOpenRefusing {
   public let typeID = MapViewerDescription.typeID
   public weak var host: (any AppletHost)?
   public let isRunningSomething = false
@@ -36,11 +36,14 @@ public final class MapViewerApplet: Applet, SourceReplacing {
 
   public private(set) var title = MapViewerApplet.untitled
   public private(set) var segments: [AppletSegment] = []
-  public private(set) var publishedTabs: AppletTabList
+  public internal(set) var publishedTabs: AppletTabList
+
+  /// Who owns each tab, in a pane a program reaches as a member of its group.
+  var tabOwners = ViewerTabOwners()
 
   /// The grants that can act on the pane now. The one tab carries the authority marker while any
   /// can.
-  private var authority = PaneAuthority.none
+  var authority = PaneAuthority.none
   public let openPicker: OpenPicker
 
   public let directoryResolver: DirectoryResolver
@@ -80,6 +83,11 @@ public final class MapViewerApplet: Applet, SourceReplacing {
 
   /// The file the aside load is opening, while it runs. The status bar names it.
   private var openingFile: URL?
+
+  /// True while the pane holds no file, no document, and no load. That is the placeholder tab.
+  var holdsNothing: Bool {
+    record.path == nil && document == nil && openingFile == nil && opening == nil
+  }
   private var restoreWaitsForStart = false
   private var filePins: [GeoPin] = []
   private var fileNotices: [String] = []
@@ -931,6 +939,7 @@ public final class MapViewerApplet: Applet, SourceReplacing {
 
   public func grantDidEnd(_ caller: AppletCaller) {
     listings.end(caller, because: "the caller's grant ended, so the listing ended")
+    tabOwners.grantEnded(caller)
   }
 
   public func authorityDidChange(_ authority: PaneAuthority) {
@@ -1850,6 +1859,27 @@ extension MapViewerApplet {
 
 extension MapViewerApplet: UserFileSourcing {
   public var userFileSource: String? { record.path }
+
+  public func userFileSource(of tab: AppletTabID) -> String? { record.path }
+}
+
+extension MapViewerApplet {
+  public var programTabOpenRefusal: String {
+    ViewerOpen.tabOpenRefusal(
+      viewer: "map viewer", empty: "map file", replacing: "send to a tab to replace its file")
+  }
+
+  public func adoptFirstTab(for caller: AppletCaller) {
+    tabOwners.set(caller, for: publishedTabs.first.id)
+  }
+
+  public func handOverTabs(to caller: AppletCaller) {
+    tabOwners.handOver(publishedTabs.all.map(\.id), to: caller)
+  }
+
+  public func tabOwner(of tab: AppletTabID) -> AppletCaller? {
+    tabOwners.owner(of: tab)
+  }
 }
 
 extension MapViewerApplet {

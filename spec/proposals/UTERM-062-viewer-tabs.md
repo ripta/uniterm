@@ -43,8 +43,9 @@
   wholly its own", and a pane capture shows every title in the tab bar. Viewers now keep per-tab owners in group panes,
   so that rule needs amending: a driver's own pane counts as wholly its own, and a group pane's tab scope is the tabs
   the program owns. Its open question "What a program's capture shows of a file the program may not read" decides
-  whether a capture shows the titles of tabs outside the program's scope. The open bug `20261122-capture-bypasses-image-viewer-read-scope`
-  is related.
+  whether a capture shows the titles of tabs outside the program's scope. UTERM-054 settled it: a capture never shows a
+  file the program may not read. The bug `20261122-capture-bypasses-image-viewer-read-scope` is fixed, and M1 extends
+  that rule to the title of each tab. Amended 2026-12-09; see Decision Log.
 - UTERM-041 — accepted, not started. It exempts a driver's pane from the per-tab authority marker because "Only the
   image and map viewers accept a driver ... and each has one tab", and says the exclusion "needs another look" if a
   multi-tab applet accepts a driver. It also puts the marker on a viewer's one tab. Both premises end here. Under "What
@@ -57,6 +58,14 @@
 - UTERM-061 — the viewers' tab commands join the titles shared across applet types.
 - UTERM-070 — its aside loads for the user's open end at M2 to M5. Its aside loads for `send`, `show`, and
   `show-markdown` carry into named tabs. M2 replaces its paired leases.
+
+## ADR Deviations
+
+- ADR-15, no carve-out (run best guess): a program's `open` on a pane that already shows a file is refused until the
+  viewer holds several tabs, while the user's Open… replaces the document there. The work reads `open` as matching the
+  user's add-a-tab. That act has no user counterpart on a one-tab viewer, so under ADR-15's last bullet there is no
+  user behavior to match yet. The deviation ends as each viewer gains tabs in M3 to M5, when `open` adds a tab beside
+  the file like the user's open.
 
 ## Summary
 
@@ -244,6 +253,12 @@ makes a new pane today, so a tool that opens a file on every save already floods
 external wire is at version 0 under UTERM-063, so these commands change meaning in place. See "Callers that cannot name a tab".
 Leaves undone: the data viewer has no command schema, so no program command adds a data tab. A program fills one with
 `send` into a tab it names. It brings in an `open` command in three viewer schemas.
+
+**Decided by:** user, 2026-11-26
+**Pending override:** until a viewer holds several tabs, `open` works on a pane that shows no file and is refused on a
+pane that shows one, and M3 to M5 restore add-beside. A viewer holds one tab until its own milestone, so a literal add
+has no tab to sit beside and would replace the document, which `open` does not mean. Recommended by the run that built
+M1 (run best guess).
 
 ### What a program addresses in a viewer pane
 
@@ -434,17 +449,18 @@ None. Every question is settled.
 
 ### M1: Shared tab groundwork and the program boundary
 
-**Status:** NOT STARTED
+**Status:** DONE
 
-Amended 2026-11-27; see Decision Log.
+Amended 2026-12-09; see Decision Log.
 
 - Read scope is checked per tab for titles, content, and pending waits. A program scoped to one folder never reads the
   title of a tab whose file is elsewhere. The pane-level title and directory follow the selected tab's check
 - A pending wait checks the source of the tab its handle belongs to, not the selected tab
-- The source-swap path takes each open as its own tab: N rapid opens, or N dropped files, add N tabs in order, and
-  none supersedes another
+- The shared add path takes each open as its own tab: N rapid opens, or N dropped files, add N tabs in order, and
+  none supersedes another. No viewer holds several tabs yet, so M1 builds it as a shared piece and proves it on a
+  multi-tab fixture, and each viewer's milestone adopts it
 - Each tab keeps its own notices. A hidden tab's load notice names its file, and a new tab's load never drops another
-  tab's notices
+  tab's notices. M1 builds the shared record and proves it on the same fixture, and each viewer's milestone adopts it
 - Each viewer records each tab's owner in group panes. Give Group and reclaim give the new owner every tab the pane holds
   at that moment, Enable and Run hand over nothing, and tabs the user adds later stay the user's
 - A program-opened pane's first tab is the program's from creation, whether the pane starts enabled or disconnected
@@ -455,11 +471,18 @@ Amended 2026-11-27; see Decision Log.
 - Every program command to a viewer names its tab, as UTERM-064 requires
 - `show`, `show-markdown`, and `send` replace the named tab, never the selected tab, and a replace into a hidden tab does
   not select it. `send` carries the caller's grant and passes the named tab through
-- The new `open` command on the text, image, and map viewers adds a tab and selects it
+- The new `open` command on the text, image, and map viewers reads a file in the caller's read scope into a pane that
+  shows no file. The placeholder tab gives way to a new tab owned by the opener. On a pane that already shows a file,
+  `open` is refused with a message, and never replaces the document. Adding a tab beside an existing one lands with the
+  viewer's own milestone
 - The viewers' `open`, `show`, `show-markdown`, and `send` answer with the identity of the tab they opened or filled, and
   a viewer's events carry their tab's identity
 - UTERM-064's find query and pane listing see viewer tabs and their owners
-- A tab brought back by Reopen Closed Tab is the user's, whoever owned it before
+- A tab brought back by Reopen Closed Tab is the user's, whoever owned it before. M1 builds the owner record's forget
+  step and proves it on the fixture, and each viewer's milestone calls it when it adds tab close and reopen
+- A capture draws a blank title for each tab whose file the caller may not read, and is not refused for it. Each
+  viewer's capture renders through the shared wrapper, and the wrapper blanks the titles in the tab bar the viewer
+  returns. A viewer draws a tab bar only from its own milestone, so M1 proves the path on the fixture's real capture
 - The viewer `open` spends UTERM-075's opening kind, keyed by source, and an `open` past it is refused as
   `rate-limited`. A driver's open in its own pane keys on its run, so a revoked driver whose commands still run keeps
   its bound. The user's own opens are never limited. Amended 2026-12-05; see Decision Log.
@@ -472,13 +495,39 @@ Amended 2026-11-27; see Decision Log.
 - A pane's placeholder tab exists only while it holds no file. The first open removes it and adds a tab with a new ID
   owned by the opener, and a map placeholder that holds pins is never removed this way
 
+**As built:**
+
+The viewers share one owner contract, `ViewerTabOwning`, built on `TabOwning` for the host's tab scope. It is not the
+caller-owning contract, whose owners end with any change of control. Terminal and browser keep that one. A viewer's
+first tab is owned from creation, and Give Group and reclaim hand over the tabs a pane holds. Enable and Run hand over
+nothing. See the Decision Log for the choice.
+
+A viewer's command names its tab through `TabAddressing`, and `send` no longer falls back to the selected tab. A program's
+tab open on a viewer is refused through `TabOpenRefusing`. The text, image, and map viewers answer `open` with the new
+tab's identity, and the image and map events carry a tab. Exec drivers name a tab with `tab-id`. Sent files are kept
+per tab in the script host, and the fake window layer in its tests names tabs.
+
+The multi-tab pieces have no viewer that uses them yet. They are `SourceAdds`, `TabAdding`, `TabNotices`, and the owner
+record's prune on every tab report. A fixture viewer with several tabs, built on the tab store and its drained reports,
+proves each. The capture wrapper is called by all four viewers' captures, and it blanks titles once a viewer returns its
+tab bar. The fixture's capture runs that production path and proves it. The defaults that assume one tab, the file a
+tab shows and a send into a tab, now fail closed for an applet with several tabs and log the miss. M2 to M5 adopt the
+pieces, and M3 to M5 add `open` beside an existing file. M2 to M5 also remove the send path's cancel of a user's waiting swap,
+which stays while a viewer replaces on a user open.
+
+Found and fixed: the text viewer's remote schema listed no `open`, which the window tests caught. Nothing else beyond
+the checks.
+
 ### M2: Data viewer tabs
 
 **Status:** NOT STARTED
 
-Amended 2026-11-27; see Decision Log.
+Amended 2026-12-09; see Decision Log.
 
 - A data viewer pane holds several files as tabs, draws the shared tab bar, and hides it with one tab
+- The viewer adopts M1's shared pieces: the ordered add, the per-tab notices, its tab bar returned for capture title
+  blanking, and the owner record's prune on every tab report. It overrides the per-tab file and the send into a tab.
+  Its send path no longer cancels a user's waiting swap
 - The pane-local Open…, Cmd-T, and a drop each add a tab and select it. The "Drop one file at a time" refusal is gone,
   and a drop of several files adds one tab per file and selects the last dropped file's tab. A new pane holds no empty
   tab beside its first file
@@ -505,16 +554,20 @@ Amended 2026-11-27; see Decision Log.
 - A load stopped by memory pressure says so, and resumes on its own once the level returns to normal. A lease's floor
   is granted under pressure. Filters run under pressure. A sort past its floor is refused with a notice that names
   memory pressure, not the row count, and runs once the level is normal
-- Under the state guard and under its fallback alike, a tab loaded before a warning sorts again, which closes
-  `20261126-memory-warning-stops-sorting-in-open-data-panes`
+- Under the state guard and under its fallback alike, a tab loaded before a warning sorts again, as
+  `20261126-memory-warning-stops-sorting-in-open-data-panes` fixed for one file. Amended 2026-12-09; see Decision Log
 
 ### M3: Text viewer tabs
 
 **Status:** NOT STARTED
 
-Amended 2026-11-27; see Decision Log.
+Amended 2026-12-09; see Decision Log.
 
 - A text viewer pane holds several documents as tabs, with the same open, select, close, and reopen behavior as M2
+- The viewer adopts M1's shared pieces: the ordered add, the per-tab notices, its tab bar returned for capture title
+  blanking, and the owner record's prune on every tab report. It overrides the per-tab file and the send into a tab.
+  Its send path no longer cancels a user's waiting swap
+- `open` on a pane that already shows a file adds a tab beside it, owned by the opener, and selects it
 - Each tab keeps its own scroll position, find, and contents sidebar state
 - A decoder helper exit shows a failure in the tab it was serving. The other tabs decode again on their next request
 - Each tab keeps its own web view, and a web content process that ends reports to its own tab
@@ -529,10 +582,14 @@ Amended 2026-11-27; see Decision Log.
 
 **Status:** NOT STARTED
 
-Amended 2026-11-27; see Decision Log.
+Amended 2026-12-09; see Decision Log.
 
 - An image viewer pane holds several images or folders as tabs, with the same open, select, close, and reopen behavior
   as M2
+- The viewer adopts M1's shared pieces: the ordered add, the per-tab notices, its tab bar returned for capture title
+  blanking, and the owner record's prune on every tab report. It overrides the per-tab file and the send into a tab.
+  Its send path no longer cancels a user's waiting swap
+- `open` on a pane that already shows an image adds a tab beside it, owned by the opener, and selects it
 - Each tab keeps its own zoom, position, and folder place
 - A hidden tab keeps its fit backdrop and the frame on screen, and releases its tiles, zoomed frames, the helper's
   level, and its cached neighbors through the viewer's existing off-screen code
@@ -554,9 +611,13 @@ Amended 2026-11-27; see Decision Log.
 
 **Status:** NOT STARTED
 
-Amended 2026-11-27; see Decision Log.
+Amended 2026-12-09; see Decision Log.
 
 - A map viewer pane holds several map files as tabs, with the same open, select, close, and reopen behavior as M2
+- The viewer adopts M1's shared pieces: the ordered add, the per-tab notices, its tab bar returned for capture title
+  blanking, and the owner record's prune on every tab report. It overrides the per-tab file and the send into a tab.
+  Its send path no longer cancels a user's waiting swap
+- `open` on a pane that already shows a map adds a tab beside it, owned by the opener, and selects it
 - Each tab keeps its own region, style, and pins, including what UTERM-040 leaves of program pins
 - Unsaved work is reported per tab. Close Tab, a pane close, a window close, quit, and UTERM-042's set closes each ask
   one Save, Don't Save, or Cancel question listing every tab with edits it would close
@@ -709,6 +770,45 @@ Amended 2026-11-27; see Decision Log.
   - M1's check said the rate bound on `open` keys on the run's grant and refuses as busy. The viewer `open` now spends
     the opening kind keyed by source, and past it is refused as `rate-limited`. UTERM-075 M2 builds it. M1 is not
     started. (user decision, UTERM-075)
+- 2026-12-09: Built M1. Four guesses carry the run, and each is recorded here for the user's review. Nothing here
+  records a choice of the user's.
+  - (run best guess) Viewers have one tab until M2 to M5, so `open` cannot add a tab beside a file. A literal build
+    would have made `open` replace the document on a pane that shows one, and a replace is not what `open` means. So
+    `open` works only on a pane that shows no file, and it replaces the placeholder tab with a new tab owned by the
+    opener. On a pane that shows a file it is refused with a message. If the guess is wrong, `open` replaces the
+    document on an occupied pane, and the refusal and its test go. It narrows the user's kept decision "What a
+    program's open does", so that decision carries a `**Pending override:**` line, and "ADR Deviations" lists the
+    ADR-15 reading. (run best guess, override pending)
+    - M1's check said "The new `open` command on the text, image, and map viewers adds a tab and selects it". It now
+      says `open` reads a file into a pane that shows none, is refused on an occupied pane, and adds beside a file
+      once the viewer holds several tabs.
+    - M1's check said "The source-swap path takes each open as its own tab: N rapid opens, or N dropped files, add N
+      tabs in order, and none supersedes another". It now builds the shared add path and proves it on a multi-tab
+      fixture, since no viewer holds several tabs yet.
+    - M1's check said "Each tab keeps its own notices. A hidden tab's load notice names its file, and a new tab's load
+      never drops another tab's notices". It now builds the shared record and proves it on the same fixture.
+    - M1's check said "A tab brought back by Reopen Closed Tab is the user's, whoever owned it before". It now builds
+      the shared owner prune on every tab report, and proves it on the fixture, which brings a tab back under its
+      old ID.
+    - M3 to M5 each gained the add-beside check for `open`. M2 to M5 each gained the check that the viewer adopts the
+      shared pieces. Neither check existed before. (run best guess)
+  - (run best guess) Viewers have an owner contract of their own, `ViewerTabOwning`, and the caller-owning contract is
+    not amended. M1's check allowed either. If the guess is wrong, `CallerOwning` gains a mode, and the viewers adopt it.
+  - (run best guess) "A viewer has tabs" means `TabAddressing`, a command that names a tab, and not `TabOpening`, an
+    applet that can open a tab. A viewer cannot yet open a tab, but its commands already name one, so `send` must
+    require it. If the guess is wrong, `send` keeps a selected-tab fallback for viewers until they gain tabs, which
+    UTERM-064 forbids.
+  - (run best guess) A capture draws a blank title for each tab whose file the caller may not read. M1 gained the check.
+    The "Read scope applies to each tab" decision left captures to UTERM-054, which settled that a capture never shows
+    a file the caller may not read. A title names the file, so this follows from that answer and adds no scope. If the
+    guess is wrong, a capture shows every title, which reopens UTERM-054's rule for tab bars.
+  - (correction of fact) The Impacts entry for UTERM-054 and UTERM-055 said `20261122-capture-bypasses-image-viewer-read-scope`
+    was an open bug. The bug file and the index say it is fixed, for all four viewers. The entry now says so.
+  - (correction of fact) M2's last check said a sort after a warning "closes"
+    `20261126-memory-warning-stops-sorting-in-open-data-panes`. That bug is fixed, so the check now says M2 keeps the
+    fix for several files.
+  - The viewers' `open` and `send` take the file as the host opened it in the caller's read scope, so no path crosses
+    to the viewer as text. The text viewer's remote schema listed no `open` until a window test caught it.
 
 ## References
 

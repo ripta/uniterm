@@ -17,6 +17,14 @@ enum ListPanesProjection {
     access.mayShow(source: (applet as? any UserFileSourcing)?.userFileSource)
   }
 
+  /// Whether the caller may be told the text of one tab. The pane's own title and directory follow
+  /// the selected tab's answer, and every other tab is judged by its own file.
+  static func shown(_ applet: any Applet, tab: AppletTabID, access: ReadAccess) -> Bool {
+    guard let sourcing = applet as? any UserFileSourcing else { return true }
+
+    return sourcing.mayShow(access, tab: tab)
+  }
+
   /// The fields a pane record needs. A pane that is not shown has no title and no directory, so
   /// neither is read.
   static func fields(shown: Bool) -> PaneSnapshot.Fields {
@@ -48,8 +56,8 @@ enum ListPanesProjection {
   }
 
   static func record(
-    _ snapshot: PaneSnapshot, shown: Bool, controller: MainWindowController, finder: PlaceFinder,
-    identities: PlaceIdentities
+    _ snapshot: PaneSnapshot, shown: Bool, tabShown: ((AppletTabID) -> Bool)? = nil,
+    controller: MainWindowController, finder: PlaceFinder, identities: PlaceIdentities
   ) -> ScriptValue {
     var fields = idFields(window: snapshot.window, pane: snapshot.pane, identities: identities)
 
@@ -70,7 +78,9 @@ enum ListPanesProjection {
         let owner = controller.ownerKind(
           tabOwner: snapshot.tabOwners[tab.id], paneOwner: paneOwner, for: finder)
 
-        fields["title"] = .string(shown ? WindowScripting.reported(tab.title) : "")
+        let tabIsShown = tabShown?(tab.id) ?? shown
+
+        fields["title"] = .string(tabIsShown ? WindowScripting.reported(tab.title) : "")
         fields["owner"] = .string(owner.rawValue)
         fields["selected"] = .bool(tab.id == tabs.selected)
 

@@ -199,8 +199,10 @@ extension MainWindowController {
         for tab in tabs.all where scope.contains(tab.id) {
           let tabOwner = ownerKind(ofTab: tab.id, in: applet, paneOwner: paneOwner, for: finder)
 
+          let tabShown = ListPanesProjection.shown(applet, tab: tab.id, access: access)
+
           guard query.owner == nil || query.owner == tabOwner,
-            Self.titleMatches(tab.title, query: query, shown: shown)
+            Self.titleMatches(tab.title, query: query, shown: tabShown)
           else { continue }
 
           results.append(
@@ -208,7 +210,7 @@ extension MainWindowController {
               window: placeIdentities.window(scriptWindowID),
               pane: placeIdentities.pane(pane, in: scriptWindowID),
               tab: placeIdentities.tab(tab.id, in: pane, of: scriptWindowID),
-              applet: applet.typeID, title: shown ? Self.reported(tab.title) : "",
+              applet: applet.typeID, title: tabShown ? Self.reported(tab.title) : "",
               owner: tabOwner, selected: tab.id == tabs.selected, control: nil))
         }
       }
@@ -232,7 +234,7 @@ extension MainWindowController {
       return scoping.tabScope(of: CaptureCaller(identity: finder.grant, sourceTab: sourceTab))
     }
 
-    if let owning = applet as? any CallerOwning {
+    if let owning = applet as? any TabOwning {
       return Set(
         applet.publishedTabs.all.map(\.id).filter { owning.tabOwner(of: $0) == finder.grant })
     }
@@ -266,7 +268,7 @@ extension MainWindowController {
     for finder: PlaceFinder
   ) -> PlaceQuery.Owner {
     ownerKind(
-      tabOwner: (applet as? any CallerOwning)?.tabOwner(of: tab), paneOwner: paneOwner, for: finder)
+      tabOwner: (applet as? any TabOwning)?.tabOwner(of: tab), paneOwner: paneOwner, for: finder)
   }
 
   private static func titleMatches(_ title: String, query: PlaceQuery, shown: Bool) -> Bool {

@@ -12,6 +12,8 @@ import XCTest
 @MainActor
 private final class SourcedApplet: FakeApplet, UserFileSourcing {
   var userFileSource: String?
+
+  func userFileSource(of tab: AppletTabID) -> String? { userFileSource }
 }
 
 /// Stands in for a browser, whose tabs belong to the grants that opened them.

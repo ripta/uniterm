@@ -44,6 +44,19 @@ public protocol SourceReplacing: Applet {
   @discardableResult
   func replaceSource(withSent file: URL, startDirectory: String) throws -> AsideLoad
 
+  /// Fills the tab the program named with a file it sent, and leaves every other tab as it was.
+  /// A replace into a hidden tab does not select it. A program's send never reaches the selected
+  /// tab by default, so the tab arrives by name.
+  ///
+  /// An applet with one tab answers through `replaceSource(withSent:startDirectory:)`, which is
+  /// what the default does once it has checked the tab is that one tab. An applet with several
+  /// tabs adopts the protocol's contract by overriding it, since the default cannot tell tabs
+  /// apart. A default that reaches an applet with several tabs refuses with `UnknownTabError`, so
+  /// a viewer that forgot the override changes nothing.
+  @discardableResult
+  func replaceSource(withSent file: URL, startDirectory: String, intoTab tab: AppletTabID) throws
+    -> AsideLoad
+
   /// Starts loading `file` beside what the pane shows, and returns the load at once. See
   /// `AsideLoad`. A later load supersedes an earlier one, which then throws a cancellation, and a
   /// closing pane cancels the one running.
@@ -69,8 +82,24 @@ public protocol SourceReplacing: Applet {
   var shownSourceName: String? { get }
 }
 
+/// A send named a tab the applet does not hold.
+public struct UnknownTabError: Error, LocalizedError, Equatable {
+  public init() {}
+
+  public var errorDescription: String? { "the tab is not open" }
+}
+
 extension SourceReplacing {
   public var openPanelContentTypes: [UTType]? { nil }
+
+  @discardableResult
+  public func replaceSource(withSent file: URL, startDirectory: String, intoTab tab: AppletTabID)
+    throws -> AsideLoad
+  {
+    guard publishedTabs.count == 1, publishedTabs.first.id == tab else { throw UnknownTabError() }
+
+    return try replaceSource(withSent: file, startDirectory: startDirectory)
+  }
 
   @discardableResult
   public func replaceSource(withSent file: URL, startDirectory: String) throws -> AsideLoad {

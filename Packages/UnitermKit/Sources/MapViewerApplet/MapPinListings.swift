@@ -61,6 +61,9 @@ final class MapPinListings {
     self.currentPath = currentPath
   }
 
+  /// How many callers hold a listing.
+  var heldCount: Int { listings.count }
+
   // MARK: Beginning and ending
 
   /// Takes a snapshot for `caller`, replacing the one it held, and starts building. Returns the

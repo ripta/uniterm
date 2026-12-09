@@ -25,10 +25,11 @@ extension ImageViewerApplet: PaneCapturing {
       return
     }
 
-    let rendered =
+    let rendered = renderingCapture(request) {
       content.showsImage
-      ? ViewCapture.layerImage(of: content, scale: request.scale)
-      : ViewCapture.image(of: content, scale: request.scale)
+        ? ViewCapture.layerImage(of: content, scale: request.scale)
+        : ViewCapture.image(of: content, scale: request.scale)
+    }
 
     completion(rendered.map { CapturedImage(image: $0, scale: request.scale) })
   }

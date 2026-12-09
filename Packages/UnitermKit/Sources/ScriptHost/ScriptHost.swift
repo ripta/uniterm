@@ -161,17 +161,23 @@ public final class ScriptHost {
     var size: Int
   }
 
-  /// The files a pane may still read from a script's sends. The pane reads `shown`, the last one
-  /// whose load committed. The pane is still loading each file in `loading`, and a load that
+  /// The files a tab may still read from a script's sends. The tab reads `shown`, the last one
+  /// whose load committed. The tab is still loading each file in `loading`, and a load that
   /// fails or is superseded leaves `shown` as it was.
   private struct PaneFiles {
     var shown: Held?
     var loading: [UUID: Held] = [:]
   }
 
+  /// A place that holds sent files: a tab of a pane. Each tab keeps its own, so a second send into
+  /// one tab never deletes a file another open tab reads. The window always names the tab a send
+  /// reached, so a key for sent files has one. A nil tab stands for the whole pane. A key that
+  /// finds a pane's session roots has none, and so does the reference of a window layer that does
+  /// not model tabs.
   struct PaneKey: Hashable {
     var window: UInt64
     var pane: UInt64
+    var tab: String? = nil
   }
 
   private var held: [PaneKey: PaneFiles] = [:]
@@ -1273,7 +1279,7 @@ public final class ScriptHost {
       throw error
     }
 
-    let key = PaneKey(window: pane.window, pane: pane.pane)
+    let key = PaneKey(window: pane.window, pane: pane.pane, tab: pane.tab)
     let new = Held(file: file, size: content.count)
     let load = sent.load
 
@@ -1320,13 +1326,14 @@ public final class ScriptHost {
     held[key] = files
   }
 
-  /// Removes every file of each pane that has closed, and gives its bytes back. A pane that is
-  /// open keeps what it may still read: the file it shows, and each file it is loading.
+  /// Removes every file of each tab that has closed, and gives its bytes back. A tab that is open
+  /// keeps what it may still read: the file it shows, and each file it is loading. A pane that
+  /// closed takes all its tabs with it.
   private func releaseFilesOfClosedPanes() {
     guard let windows, let sentContent else { return }
 
     for (key, files) in held
-    where !windows.isOpen(ScriptPaneReference(window: key.window, pane: key.pane)) {
+    where !windows.isOpen(ScriptPaneReference(window: key.window, pane: key.pane, tab: key.tab)) {
       for file in Array(files.loading.values) + (files.shown.map { [$0] } ?? []) {
         sentContent.discard(file.file, size: file.size)
       }
@@ -1451,19 +1458,19 @@ public final class ScriptHost {
     endExternals(inWindow: window)
   }
 
-  /// A pane moved into a window of its own and kept its ID. The files a script sent to it follow it,
-  /// since the pane still shows them. The host would otherwise take the pane for closed and give
-  /// the files back at the next call. A load that has yet to settle commits under the new window.
+  /// A pane moved into a window of its own and kept its ID. The files a script sent to any of its
+  /// tabs follow it, since the pane still shows them. The host would otherwise take the pane for
+  /// closed and give the files back at the next call. A load that has yet to settle commits under
+  /// the new window.
   ///
   /// The session roots are not moved here. The panes report each one ending in the old window and
   /// starting in the new one.
   public func paneMoved(from window: UInt64, pane: NodeID, to destination: UInt64) {
-    let old = PaneKey(window: window, pane: pane.rawValue)
-    let new = PaneKey(window: destination, pane: pane.rawValue)
+    for key in held.keys where key.window == window && key.pane == pane.rawValue {
+      guard let files = held.removeValue(forKey: key) else { continue }
 
-    guard let files = held.removeValue(forKey: old) else { return }
-
-    held[new] = files
+      held[PaneKey(window: destination, pane: pane.rawValue, tab: key.tab)] = files
+    }
   }
 
   /// The session root a grant to the pane binds to, or nil when the pane runs no recorded session.

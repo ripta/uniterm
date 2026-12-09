@@ -28,6 +28,13 @@ final class CheckLog: @unchecked Sendable {
   var paths: [String] { lock.withLock { seen } }
 }
 
+/// The maker of the applets a restored layout builds, which a fixture's init can name before every
+/// property is set.
+@MainActor
+final class RestoredAppletBox {
+  var make: @MainActor () -> FakeApplet = { FakeApplet() }
+}
+
 @MainActor
 final class ScriptingFixture {
   let testDefaults = TestDefaults(prefix: "uniterm-scripting-test")
@@ -36,6 +43,10 @@ final class ScriptingFixture {
   let windows: WindowSet
   let scripting: WindowScripting
   let directories: DirectoryResolver
+
+  /// Makes the applet for each pane a restored layout holds. A test replaces it to restore panes
+  /// that record who owns their tabs.
+  let restoredBox: RestoredAppletBox
 
   /// The choices the factory was asked for, oldest first.
   private(set) var choices: [AppletChoice] = []
@@ -90,6 +101,7 @@ final class ScriptingFixture {
     self.directories = directories
 
     var factory: AppletFactory = { _, _ in FakeApplet() }
+    let restoredBox = RestoredAppletBox()
 
     windows = WindowSet(
       visibleFrame: { _ in NSRect(x: 0, y: 0, width: 4000, height: 3000) },
@@ -97,7 +109,7 @@ final class ScriptingFixture {
         try MainWindowController(
           appearance: appearance, settings: store, identifier: identifier,
           appletTypes: declarations, restoring: restored,
-          restorers: .testing { _ in FakeApplet() },
+          restorers: .testing { _ in restoredBox.make() },
           paletteExecutor: InlinePaletteExecutor.make(), directories: directories,
           makeApplet: { choice, directory in try factory(choice, directory) }
         ).detachFromRealScreen()
@@ -132,6 +144,7 @@ final class ScriptingFixture {
       declarations: declarations,
       makeApplet: { choice, directory in try factory(choice, directory) })
     scripting = WindowScripting(windows: windows, directories: directories)
+    self.restoredBox = restoredBox
 
     factory = { [unowned self] choice, directory in
       choices.append(choice)
@@ -256,7 +269,7 @@ final class ScriptingFixture {
   private func sendTarget(_ pane: ScriptPaneReference) -> ScriptTarget {
     guard let controller = windows.controller(forScriptWindow: pane.window),
       let applet = controller.paneArea.applet(for: NodeID(rawValue: pane.pane)),
-      applet is any TabOpening
+      applet is any TabAddressing
     else { return target(pane) }
 
     return target(pane, tab: applet.publishedTabs.selected)

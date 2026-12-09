@@ -364,6 +364,40 @@ public final class AppletTabBar: NSView {
     if countChanged { NSAccessibility.post(element: self, notification: .layoutChanged) }
   }
 
+  /// The title each tab in view draws now. A test reads it inside a capture to show which titles
+  /// the image carries.
+  public var drawnTitles: [AppletTabID: String] {
+    var titles: [AppletTabID: String] = [:]
+
+    for item in bound.values {
+      if let id = item.tabID { titles[id] = item.title }
+    }
+
+    return titles
+  }
+
+  /// The tabs whose titles draw blank. A capture for a program sets it to the tabs whose files the
+  /// program may not read, so the image never carries a name the program's read scope withholds.
+  /// It is empty for the user's own capture and for the screen.
+  private var blankedTitles: Set<AppletTabID> = []
+
+  /// Draws the bar with the titles of `tabs` blank while `render` runs, then draws it as it was.
+  /// A capture wraps its view render in it. The bar is hidden with one tab, and then there is
+  /// nothing to blank.
+  public func rendering<T>(blankingTitlesOf tabs: Set<AppletTabID>, _ render: () -> T) -> T {
+    guard !tabs.isEmpty, !isHidden else { return render() }
+
+    blankedTitles = tabs
+    rebind()
+
+    defer {
+      blankedTitles = []
+      rebind()
+    }
+
+    return render()
+  }
+
   /// Scrolls the selected tab into view at the next layout, though nothing about it changed. An
   /// applet calls this when the user selects the tab that is already selected, since that is the
   /// way back to a tab the user scrolled out of view.
@@ -565,7 +599,7 @@ public final class AppletTabBar: NSView {
 
       counts.itemsBound += 1
       item.tabID = entry.id
-      item.title = entry.title
+      item.title = blankedTitles.contains(entry.id) ? "" : entry.title
       item.markers = entry.markers.ordered
       item.isSelected = position == selectedIndex
 

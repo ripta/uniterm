@@ -59,4 +59,14 @@ final class DataViewerInspectionTests: XCTestCase {
     XCTAssertEqual(shown["sort"], AppletInspectionField.Value.none)
     XCTAssertEqual(shown["filter"], AppletInspectionField.Value.none)
   }
+
+  /// Catches a refusal that sends a program to a command the data viewer does not have. The data
+  /// viewer has no open, so the message names send.
+  func testAProgramsTabOpenIsRefusedAndNamesSend() {
+    let applet = DataViewerApplet(
+      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing())
+
+    XCTAssertTrue(applet.programTabOpenRefusal.contains("no open command"))
+    XCTAssertTrue(applet.programTabOpenRefusal.contains("Use send"))
+  }
 }

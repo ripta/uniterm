@@ -231,6 +231,8 @@ extension MainWindowController {
 
     let members = group.members.sorted()
 
+    handOverTabs(ofMembers: members, to: owner)
+
     for member in members where canEnableRemoteControl(member) { enableRemoteControl(member) }
 
     refreshControlMarks()

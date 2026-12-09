@@ -420,9 +420,12 @@ final class FakeWindowAPI: ScriptWindowAPI {
     return Self.placed(window: pane.window, pane: pane.pane, tab: 5)
   }
 
+  /// Tabs that closed, named as a send named them.
+  var closedTabs: Set<String> = []
+
   func isOpen(_ pane: ScriptPaneReference) -> Bool {
     pane.window == (movedPanes[pane.pane] ?? 7) && pane.pane != 404
-      && !closedPanes.contains(pane.pane)
+      && !closedPanes.contains(pane.pane) && !(pane.tab.map(closedTabs.contains) ?? false)
   }
 
   /// An alias stands for pane 2 of window 7. An identity is read as the class comment says.
@@ -437,7 +440,7 @@ final class FakeWindowAPI: ScriptWindowAPI {
       let window = parts.count > 1 ? UInt64(parts[1]) ?? 0 : 7
 
       switch text.first {
-      case "t": return ScriptPaneReference(window: window, pane: 1)
+      case "t": return ScriptPaneReference(window: window, pane: 1, tab: text)
       case "w": return ScriptPaneReference(window: number, pane: 1)
       default: return ScriptPaneReference(window: window, pane: number)
       }

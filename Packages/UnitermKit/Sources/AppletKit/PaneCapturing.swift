@@ -274,12 +274,33 @@ extension CaptureRequest {
 }
 
 extension UserFileSourcing {
-  /// The refusal for a program whose read scope does not hold the pane's user file, or nil. The
-  /// user's own capture and a pane that shows no file of the user's are never refused. It asks the
+  /// The refusal for a program whose read scope does not hold the file of the tab the request
+  /// shows, or nil. A tab capture shows the tab it names, or the selected one. A pane capture shows
+  /// the selected tab's content, and its bar's titles are blanked by `titlesToBlank`. The user's
+  /// own capture and a pane that shows no file of the user's are never refused. It asks the
   /// predicate the viewers' replies ask, so a capture and a reply agree on what a caller may see.
   public func readRefusal(for request: CaptureRequest) -> CaptureFailure? {
     guard let access = request.caller.readAccess else { return nil }
 
-    return access.mayShow(source: userFileSource) ? nil : CaptureFailure(.outsideReadScope)
+    let shown = request.tab ?? publishedTabs.selected
+
+    return mayShow(access, tab: shown) ? nil : CaptureFailure(.outsideReadScope)
+  }
+
+  /// Draws `render` with the tab bar's titles blank for every tab the request's caller may not
+  /// read. Every capture of an applet that adopts `UserFileSourcing` wraps the render of its view
+  /// in it, so the image never carries a name the program's read scope withholds.
+  public func renderingCapture<T>(_ request: CaptureRequest, _ render: () -> T) -> T {
+    guard let bar = captureTabBar else { return render() }
+
+    return bar.rendering(blankingTitlesOf: titlesToBlank(for: request), render)
+  }
+
+  /// The tabs whose titles a capture of this request must draw blank: every tab whose file the
+  /// program's read scope does not hold. Empty for the user's own capture.
+  public func titlesToBlank(for request: CaptureRequest) -> Set<AppletTabID> {
+    guard let access = request.caller.readAccess else { return [] }
+
+    return Set(publishedTabs.all.map(\.id).filter { !mayShow(access, tab: $0) })
   }
 }

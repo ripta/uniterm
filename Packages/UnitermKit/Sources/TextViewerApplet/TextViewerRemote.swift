@@ -58,9 +58,14 @@ final class TextViewerRemote {
   var scheduler: WaitScheduler = TextViewerRemote.realScheduler
 
   private var waiters: [Int: [Waiter]] = [:]
+  private var tabs: [Int: AppletTabID] = [:]
   private var nextSerial = 0
 
   var hasRoom: Bool { table.hasRoom }
+
+  /// How many handles still have a tab on record. A test reads it to show the record never grows
+  /// past the table.
+  var tabRecordCount: Int { tabs.count }
 
   var waitCount: Int { waiters.values.reduce(0) { $0 + $1.count } }
 
@@ -70,9 +75,19 @@ final class TextViewerRemote {
 
   /// Makes a handle. The caller checked `hasRoom` before it changed anything. A held handle
   /// belongs to content that loads beside what the pane shows, and `settleLoad` never ends it.
-  func begin(_ kind: RemoteHandleTable.Kind, held: Bool = false) -> Int? {
-    table.open(kind, held: held)
+  func begin(_ kind: RemoteHandleTable.Kind, held: Bool = false, tab: AppletTabID? = nil) -> Int? {
+    guard let id = table.open(kind, held: held) else { return nil }
+
+    tabs = tabs.filter { table.entry($0.key) != nil }
+
+    if let tab { tabs[id] = tab }
+
+    return id
   }
+
+  /// The tab a handle was made for. A wait on it is judged by that tab's file, which may not be the
+  /// one the pane shows now.
+  func tab(of id: Int) -> AppletTabID? { tabs[id] }
 
   /// Ends a handle and answers every wait on it.
   func settle(_ id: Int, _ outcome: RemoteOutcome) {
@@ -161,11 +176,14 @@ extension TextViewerApplet {
   /// The text viewer's remote commands, at schema 1.0.
   ///
   /// Show, reload, scroll, and find change the pane, so each answers at once with a handle. A
-  /// separate wait command holds a pending reply until a handle ends. No command opens a file by
-  /// path. Nothing here answers with document text, heading text, the query, or a path.
+  /// separate wait command holds a pending reply until a handle ends. Open reads a file by path,
+  /// inside the caller's read scope, into an empty pane. Nothing here answers with document text,
+  /// heading text, the query, or a path.
   public nonisolated static let remoteSchema = AppletCommandSchema(
     appletType: TextViewerDescription.typeID, version: AppletSchemaVersion(0, 0),
     commands: [
+      ViewerOpen.schema(
+        opening: "a text, Markdown, PDF, RTF, or Word file", example: "/Users/me/notes/a.md"),
       AppletMessageSchema(
         name: "show-markdown",
         summary:

@@ -123,10 +123,10 @@ extension TextViewerApplet {
 
   /// Loads Markdown a program sent beside what the pane shows. The handle stays held until the
   /// page has rendered, and a failure fails only that handle.
-  func beginInlineAside(_ text: String, slide: SlideContent? = nil) throws(AppletCommandError)
-    -> Int
+  func beginInlineAside(_ text: String, slide: SlideContent? = nil, tab: AppletTabID? = nil)
+    throws(AppletCommandError) -> Int
   {
-    guard let handle = remote.begin(.load, held: true) else {
+    guard let handle = remote.begin(.load, held: true, tab: tab) else {
       throw AppletCommandError(.failed, "the pane could not keep a result for the command")
     }
 

@@ -175,9 +175,14 @@ public struct ScriptPaneReference: Sendable, Equatable {
   public var window: UInt64
   public var pane: UInt64
 
-  public init(window: UInt64, pane: UInt64) {
+  /// The applet's own ID of the tab, as its reply spells it, when the reference names one. Nil
+  /// names the pane.
+  public var tab: String?
+
+  public init(window: UInt64, pane: UInt64, tab: String? = nil) {
     self.window = window
     self.pane = pane
+    self.tab = tab
   }
 }
 

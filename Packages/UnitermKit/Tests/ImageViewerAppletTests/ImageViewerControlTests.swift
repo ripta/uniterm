@@ -145,7 +145,7 @@ final class ImageViewerControlTests: XCTestCase {
       submission, to: applet, authority: { nil },
       reads: CommandReads(
         opened: opened, access: { ReadAccess(scope: granted) }, grant: grant),
-      reply: { call.result = $0 })
+      tab: applet.publishedTabs.selected, reply: { call.result = $0 })
 
     let bodies = turns
     turns = []
@@ -542,7 +542,11 @@ final class ImageViewerControlTests: XCTestCase {
 
     for event in recorder.events {
       XCTAssertEqual(event.name, "shown")
-      XCTAssertEqual(event.data, .object(["outside-scope": .bool(true)]))
+      XCTAssertEqual(
+        event.data,
+        .object([
+          "tab": .string(applet.publishedTabs.selected.replyText), "outside-scope": .bool(true),
+        ]))
 
       guard case .object(let fields) = event.data else { return XCTFail("not an object") }
 
@@ -588,13 +592,21 @@ final class ImageViewerControlTests: XCTestCase {
 
     _ = try await run("next", to: applet)
 
-    XCTAssertEqual(recorder.events.last?.data, .object(["outside-scope": .bool(true)]))
+    XCTAssertEqual(
+      recorder.events.last?.data,
+      .object([
+        "tab": .string(applet.publishedTabs.selected.replyText), "outside-scope": .bool(true),
+      ]))
 
     recorder.readAccess = .none
 
     _ = try await run("next", to: applet)
 
-    XCTAssertEqual(recorder.events.last?.data, .object(["outside-scope": .bool(true)]))
+    XCTAssertEqual(
+      recorder.events.last?.data,
+      .object([
+        "tab": .string(applet.publishedTabs.selected.replyText), "outside-scope": .bool(true),
+      ]))
     XCTAssertEqual(applet.events.access, .none)
 
     applet.events.disconnect(recorder)
@@ -694,7 +706,11 @@ final class ImageViewerControlTests: XCTestCase {
     applet.events.sinkAttached(recorder)
 
     XCTAssertEqual(recorder.events.count, 1)
-    XCTAssertEqual(recorder.events.first?.data, .object(["outside-scope": .bool(true)]))
+    XCTAssertEqual(
+      recorder.events.first?.data,
+      .object([
+        "tab": .string(applet.publishedTabs.selected.replyText), "outside-scope": .bool(true),
+      ]))
   }
 
   // MARK: Zoom

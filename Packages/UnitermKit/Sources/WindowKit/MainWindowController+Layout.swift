@@ -174,6 +174,8 @@ extension MainWindowController {
 
     guard paneArea.adopt(group.id, by: owner) else { return }
 
+    handOverTabs(ofMembers: group.members.sorted(), to: owner)
+
     groupRecords[group.id] = recordSelector(for: owner, source: group.source)
     restoredGroups.remove(group.id)
     adoptionRequests.withdraw { $0.window == scriptWindowID && $0.group == group.id }

@@ -243,7 +243,7 @@ struct PaneSnapshot: Sendable, Equatable {
       }
     }
 
-    if fields.contains(.tabOwners), let owning = applet as? any CallerOwning {
+    if fields.contains(.tabOwners), let owning = applet as? any TabOwning {
       for tab in published.all {
         if let owner = owning.tabOwner(of: tab.id) { storedTabOwners[tab.id] = owner }
       }

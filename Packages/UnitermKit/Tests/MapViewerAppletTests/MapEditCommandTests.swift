@@ -61,7 +61,8 @@ final class MapEditCommandTests: XCTestCase {
         appletType: MapViewerDescription.typeID, schemaVersion: AppletSchemaVersion(0, 0),
         name: name, arguments: .object(arguments)),
       to: applet, authority: { nil },
-      reads: CommandReads(access: { [unowned self] in self.access }), reply: { call.result = $0 })
+      reads: CommandReads(access: { [unowned self] in self.access }),
+      tab: applet.publishedTabs.selected, reply: { call.result = $0 })
 
     return call
   }

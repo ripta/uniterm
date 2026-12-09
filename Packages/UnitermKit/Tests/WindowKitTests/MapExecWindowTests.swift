@@ -68,6 +68,8 @@ final class MapExecWindowTests: XCTestCase {
 
     let pane = controller.focusedPane
 
+    fixture.adopt(controller, pane, as: fixture.caller(controller, pane))
+
     return (pane, try XCTUnwrap(controller.paneArea.applet(for: pane) as? MapViewerApplet))
   }
 
@@ -180,7 +182,16 @@ final class MapExecWindowTests: XCTestCase {
       #"{"id":"trucks/e","coordinate":{"latitude":9,"longitude":10}}"#, type: "map-viewer",
       version: ScriptSchemaVersion(major: 0))
 
-    XCTAssertEqual(reply, .record(["created": .bool(true)]))
+    XCTAssertEqual(
+      reply,
+      .record([
+        "created": .bool(true),
+        "window-id": .string(fixture.windows.windowIdentity(controller.scriptWindowID)),
+        "pane-id": .string(fixture.windows.paneIdentity(pane, in: controller.scriptWindowID)),
+        "tab-id": .string(
+          fixture.windows.placeIdentities.tab(
+            map.publishedTabs.selected, in: pane, of: controller.scriptWindowID)),
+      ]), "a reply names the tab it acted on")
     XCTAssertEqual(Set(map.storedPinIDs), ["trucks/c", "trucks/e", "drones/d"])
 
     for version in [
@@ -414,7 +425,7 @@ final class MapExecWindowTests: XCTestCase {
   func testAConnectionEndingFreesItsListing() async throws {
     let fixture = try makeFixture()
     let controller = try fixture.openWindow()
-    let (pane, _) = try mapPane(fixture, controller)
+    let (pane, map) = try mapPane(fixture, controller)
 
     controller.enableRemoteControl(pane)
 
@@ -427,13 +438,17 @@ final class MapExecWindowTests: XCTestCase {
 
     _ = try await program(fixture, controller, pane, "read-pins", read)
 
+    XCTAssertEqual(map.listings.heldCount, 1, "another connection ending left the listing")
+
     controller.controllerEnded(1)
+
+    XCTAssertEqual(map.listings.heldCount, 0, "the ended connection's listing was freed")
 
     do {
       _ = try await program(fixture, controller, pane, "read-pins", read)
       XCTFail("a connection that ended still read its listing")
     } catch let error as ScriptCallError {
-      XCTAssertTrue(error.text.contains("no listing"), error.text)
+      XCTAssertEqual(error.kind, .notFound, "the ended connection's tab is no longer its own")
     }
   }
 
@@ -457,7 +472,8 @@ final class MapExecWindowTests: XCTestCase {
         appletType: MapViewerDescription.typeID, schemaVersion: AppletSchemaVersion(0, 0),
         name: "read-pins", arguments: .object(["handle": .string(handle)])),
       to: map, authority: { nil }, reads: CommandReads(access: { .none }),
-      caller: { CommandCaller(identity: grant, kind: .driver) }, reply: { box.result = $0 })
+      caller: { CommandCaller(identity: grant, kind: .driver) },
+      tab: map.publishedTabs.selected, reply: { box.result = $0 })
 
     let deadline = Date().addingTimeInterval(5)
 

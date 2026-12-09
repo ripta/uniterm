@@ -226,6 +226,23 @@ final class ScriptHostAPITests: XCTestCase {
     XCTAssertEqual(try sentBytes(), 5)
   }
 
+  /// Catches a second send into one tab that deletes a file another open tab of the pane reads, and
+  /// a file kept for a tab that closed. Tab 1 keeps its file when tab 2 is sent two files. The
+  /// file of a tab that closed goes at the next call, and the pane's other tab keeps its own.
+  func testSentFilesAreKeptPerTabAndGoWhenTheirTabCloses() async throws {
+    try await run("send-tabs")
+
+    XCTAssertEqual(
+      try sentFiles(), ["a.txt", "c.txt"],
+      "tab 1's file was deleted, or tab 2's earlier file stayed")
+
+    windows.closedTabs.insert("t:1@7")
+
+    try await run("list-windows")
+
+    XCTAssertEqual(try sentFiles(), ["c.txt"], "a closed tab's file stayed")
+  }
+
   /// Catches a failed send that removes the file the pane still shows, or one that keeps its own
   /// file. The failed file goes, and the earlier file stays.
   func testAFailedSendRemovesItsOwnFileAndKeepsTheShownOne() async throws {

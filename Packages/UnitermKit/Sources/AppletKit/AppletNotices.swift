@@ -70,3 +70,46 @@ public struct AppletNotices: Sendable {
     posted = []
   }
 }
+
+/// The notices of an applet with several tabs, kept for each tab so a tab's load never drops what
+/// another tab has posted.
+///
+/// A tab's notice posts once per load of that tab. Opening a new tab starts an empty record for it
+/// and touches no other. A tab that is not the selected one is hidden, so its notice names its
+/// file. The user would otherwise read a sentence about a tab they cannot see.
+public struct TabNotices: Sendable {
+  private var byTab: [AppletTabID: AppletNotices] = [:]
+
+  public init() {}
+
+  /// The notices of `notices` not yet posted for `tab`, in order. A hidden tab's notices carry its
+  /// file name in front, so the status line says which file they are about. `file` names the
+  /// tab's file, or nil for a tab with none, which then needs no name.
+  public mutating func unposted(
+    _ notices: [AppletNotice], for tab: AppletTabID, file: String?, isSelected: Bool
+  ) -> [AppletNotice] {
+    let fresh = byTab[tab, default: AppletNotices()].unposted(notices)
+
+    guard !isSelected, let file else { return fresh }
+
+    return fresh.map { notice in
+      var named = notice
+
+      named.text = "\u{201C}\(file)\u{201D}: \(notice.text)"
+
+      return named
+    }
+  }
+
+  /// Forgets what was posted for `tab`, as when its file loads again.
+  public mutating func reset(_ tab: AppletTabID) {
+    byTab[tab]?.reset()
+  }
+
+  /// Drops a closed tab's record.
+  public mutating func forget(_ tab: AppletTabID) {
+    byTab[tab] = nil
+  }
+
+  public var tabCount: Int { byTab.count }
+}

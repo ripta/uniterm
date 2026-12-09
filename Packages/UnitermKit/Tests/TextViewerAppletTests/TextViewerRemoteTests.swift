@@ -131,6 +131,7 @@ final class RemoteRig {
           identity: self?.identity, kind: self?.callerKind ?? .script,
           inputFolder: self?.inputFolder)
       },
+      tab: applet.publishedTabs.selected,
       reply: { result in
         box.result = result
         box.onReply?()
@@ -290,7 +291,12 @@ final class TextViewerRemoteTests: XCTestCase {
     let box = rig.send("show-markdown", .object(["text": .string("# Notes\n\nthe deadline\n")]))
 
     XCTAssertNotNil(box.result, "the reply did not come at once")
-    XCTAssertEqual(box.result, .success(.object(["handle": .number(1)])))
+    XCTAssertEqual(
+      box.result,
+      .success(
+        .object([
+          "handle": .number(1), "tab": .string(rig.applet.publishedTabs.selected.replyText),
+        ])))
 
     let waited = await rig.waited(1)
 
@@ -1456,5 +1462,30 @@ final class TextViewerRemoteTests: XCTestCase {
     XCTAssertNil(relaunched.content.markdownView)
 
     relaunched.close()
+  }
+
+  /// Catches a tab record kept for every handle ever made. The table trims to its capacity, so the
+  /// record of which tab each handle belongs to must trim with it.
+  func testTheTabRecordsNeverOutgrowTheHandleTable() {
+    let remote = TextViewerRemote()
+    let tab = AppletTabID.make()
+
+    for _ in 0..<(RemoteHandleTable.capacity * 3) {
+      guard let handle = remote.begin(.scroll, tab: tab) else { return XCTFail("no room") }
+
+      remote.settle(handle, .done(RemoteLanding()))
+    }
+
+    XCTAssertLessThanOrEqual(remote.tabRecordCount, RemoteHandleTable.capacity)
+  }
+
+  /// Catches a refusal that tells a program to use open to add a tab, which open refuses on a pane
+  /// that shows a file. The message states the empty-pane rule and names send for an occupied one.
+  func testAProgramsTabOpenRefusalStatesTheEmptyPaneRule() {
+    let text = Harness.applet().programTabOpenRefusal
+
+    XCTAssertTrue(text.contains("cannot add a tab"), text)
+    XCTAssertTrue(text.contains("Use open on a pane that shows no file"), text)
+    XCTAssertTrue(text.contains("send"), text)
   }
 }

@@ -273,7 +273,7 @@ extension AppletCommandSchema {
         ? nil : "The \(command) command acts on a pane, so name the pane, not a tab."
     }
 
-    guard tab == nil, applet is any TabOpening else { return nil }
+    guard tab == nil, applet is any TabAddressing else { return nil }
 
     return "This pane's applet has tabs, so the \(command) command names one. Find a tab to name."
   }

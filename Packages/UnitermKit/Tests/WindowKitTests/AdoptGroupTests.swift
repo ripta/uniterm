@@ -15,6 +15,20 @@ import XCTest
 @MainActor
 private final class SourcedApplet: FakeApplet, UserFileSourcing {
   var userFileSource: String?
+
+  func userFileSource(of tab: AppletTabID) -> String? { userFileSource }
+}
+
+/// A member whose tabs have owners, as a viewer's do. It records each hand-over the window makes.
+@MainActor
+private final class OwningMember: FakeApplet, ViewerTabOwning {
+  private(set) var handedTo: [AppletCaller] = []
+
+  func adoptFirstTab(for caller: AppletCaller) {}
+
+  func handOverTabs(to caller: AppletCaller) { handedTo.append(caller) }
+
+  func tabOwner(of tab: AppletTabID) -> AppletCaller? { nil }
 }
 
 /// A relaunched controller asks to take back the group its earlier run left. Real windows restore a
@@ -67,10 +81,13 @@ final class AdoptGroupTests: XCTestCase {
   private func makeRig(
     members: [UInt64] = [2, 3], record: String? = fileRecord,
     memberAccess: String = "remote-controlled",
-    extra: String = "", memberControl: String? = nil, enableSource: Bool = true
+    extra: String = "", memberControl: String? = nil, enableSource: Bool = true,
+    owningMembers: Bool = false
   ) throws -> Rig {
     let fixture = ScriptingFixture()
     addTeardownBlock { @MainActor in fixture.cleanUp() }
+
+    if owningMembers { fixture.restoredBox.make = { OwningMember() } }
 
     func pane(_ id: UInt64, _ control: String = "") -> String {
       #"{"weight":1,"node":{"kind":"pane","id":\#(id)\#(control),"#
@@ -649,6 +666,58 @@ final class AdoptGroupTests: XCTestCase {
 
     try await expectEqual(try outcome(try await task.value), "allowed")
     XCTAssertEqual(rig.group?.members, [NodeID(rawValue: 2)])
+  }
+
+  /// Catches an Allow that adopts the group and hands no member's tabs to the connection. Each member
+  /// gets the connection's grant once. The source, which the user owns, is left alone, and enabling
+  /// a pane afterwards hands nothing over.
+  func testAllowHandsEveryMemberTheControllersTabs() async throws {
+    let rig = try makeRig(owningMembers: true)
+
+    try await expectEqual(try await decide(rig, .allow), "allowed")
+
+    let grant = AppletCaller(grant: GroupOwner(connection: 5).description)
+
+    for id: UInt64 in [2, 3] {
+      let member = try XCTUnwrap(
+        rig.restored.paneArea.applet(for: NodeID(rawValue: id)) as? OwningMember)
+
+      XCTAssertEqual(member.handedTo, [grant], "pane \(id)")
+    }
+
+    let source = try XCTUnwrap(rig.restored.paneArea.applet(for: rig.source) as? OwningMember)
+
+    XCTAssertEqual(source.handedTo, [], "the source pane's tabs were handed over")
+
+    rig.restored.enableRemoteControl(NodeID(rawValue: 2))
+
+    let member = try XCTUnwrap(
+      rig.restored.paneArea.applet(for: NodeID(rawValue: 2)) as? OwningMember)
+
+    XCTAssertEqual(member.handedTo, [grant], "Enable handed tabs over again")
+  }
+
+  /// Catches a Give Group that adopts the group for a controller and leaves its members' tabs
+  /// with no owner, so the controller cannot reach them.
+  func testGiveGroupHandsEveryMemberTheNewOwnersTabs() async throws {
+    let rig = try makeRig(owningMembers: true)
+
+    rig.authority.acting[rig.restored.scriptWindowID] = [5, 6]
+
+    let task = ask(rig)
+
+    _ = try await waitForRequest(rig)
+    rig.restored.adoptGroup(of: NodeID(rawValue: 2), by: GroupOwner(connection: 6))
+    _ = try await task.value
+
+    let grant = AppletCaller(grant: GroupOwner(connection: 6).description)
+
+    for id: UInt64 in [2, 3] {
+      let member = try XCTUnwrap(
+        rig.restored.paneArea.applet(for: NodeID(rawValue: id)) as? OwningMember)
+
+      XCTAssertEqual(member.handedTo, [grant], "pane \(id)")
+    }
   }
 
   /// Catches Give Group to another connection that leaves the request waiting. It withdraws it.

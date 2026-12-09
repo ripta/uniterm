@@ -599,4 +599,15 @@ final class ImageViewerAppletTests: XCTestCase {
       XCTAssertTrue(shown, "\(String(describing: pane.phase))")
     }
   }
+
+  /// Catches a refusal that tells a program to use open to add a tab, which open refuses on a pane
+  /// that shows an image. The message states the empty-pane rule and names show for an occupied one.
+  func testAProgramsTabOpenRefusalStatesTheEmptyPaneRule() {
+    let (applet, _) = make()
+    let text = applet.programTabOpenRefusal
+
+    XCTAssertTrue(text.contains("cannot add a tab"), text)
+    XCTAssertTrue(text.contains("Use open on a pane that shows no image"), text)
+    XCTAssertTrue(text.contains("show"), text)
+  }
 }

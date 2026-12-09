@@ -12,6 +12,8 @@ import XCTest
 @MainActor
 private final class FileApplet: FakeApplet, UserFileSourcing {
   var userFileSource: String?
+
+  func userFileSource(of tab: AppletTabID) -> String? { userFileSource }
 }
 
 /// The snapshot a pane inspector and `list-panes` both build from. These tests prove what a

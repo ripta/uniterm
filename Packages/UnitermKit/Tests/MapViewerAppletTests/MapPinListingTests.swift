@@ -117,7 +117,8 @@ final class MapPinListingTests: XCTestCase {
         name: name, arguments: .object(arguments)),
       to: applet, authority: { nil },
       reads: CommandReads(access: { [unowned self] in self.access }),
-      caller: { CommandCaller(identity: caller ?? self.first) }, reply: { call.result = $0 })
+      caller: { CommandCaller(identity: caller ?? self.first) },
+      tab: applet.publishedTabs.selected, reply: { call.result = $0 })
 
     while !turns.isEmpty {
       let bodies = turns
@@ -391,7 +392,7 @@ final class MapPinListingTests: XCTestCase {
         appletType: MapViewerDescription.typeID, schemaVersion: AppletSchemaVersion(0, 0),
         name: "pins", arguments: .object([:])),
       to: applet, authority: { nil }, reads: CommandReads(access: { [unowned self] in access }),
-      reply: { anonymous.result = $0 })
+      tab: applet.publishedTabs.selected, reply: { anonymous.result = $0 })
 
     while !turns.isEmpty {
       let bodies = turns

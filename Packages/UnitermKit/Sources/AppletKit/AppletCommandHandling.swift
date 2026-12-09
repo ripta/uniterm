@@ -1,6 +1,7 @@
 import Foundation
 import SourceAccess
 import StatusKit
+import os
 
 /// A command that shared dispatch has checked against the applet's schema. Only the dispatcher
 /// makes one, so an applet that takes it knows the name is declared and every argument fits.
@@ -67,16 +68,62 @@ public struct ValidatedAppletCommand: Sendable, Equatable {
   }
 }
 
-/// An applet that shows a file or folder the user chose, and says which path it is.
+/// An applet that shows a file or folder the user chose, and says which path each tab shows.
 ///
 /// The host asks before it tells a controller about the pane. A controller whose read scope does
 /// not hold the path is told nothing that comes from the file: not its name, its folder, or what
-/// is in it.
+/// is in it. The check runs for each tab, since a program scoped to one folder must never read the
+/// name of a file the user opened in another tab from elsewhere.
 @MainActor
 public protocol UserFileSourcing: Applet {
-  /// The path of the file or folder the pane shows, or nil when it shows none. The host tells
-  /// content a controller sent apart by the folder it waits in, and shows that to the controller.
+  /// The path of the file or folder the selected tab shows, or nil when it shows none. The pane's
+  /// title and directory follow this tab's check. The host tells content a controller sent apart by
+  /// the folder it waits in, and shows that to the controller.
   var userFileSource: String? { get }
+
+  /// The path of the file or folder `tab` shows, or nil when it shows none. An applet with one
+  /// tab answers `userFileSource`, which is what the default does. An applet with several tabs
+  /// must override it, and a default that reaches one answers a path no read scope holds. That
+  /// hides the tab from every program and logs the miss, so a viewer that forgot the override fails
+  /// closed.
+  func userFileSource(of tab: AppletTabID) -> String?
+
+  /// The tab bar a capture of this applet draws, or nil when the applet has none or hides it with
+  /// one tab. A capture blanks the titles of tabs the caller may not read inside it.
+  var captureTabBar: AppletTabBar? { get }
+}
+
+/// What a default `userFileSource(of:)` answers for a tab it cannot vouch for. The path is
+/// relative, so no read scope holds it.
+public enum UnreadableTabSource {
+  public static let path = "unreadable-tab-source"
+
+  fileprivate static let logger = Logger(subsystem: "dev.uniterm.app", category: "tabs")
+}
+
+extension UserFileSourcing {
+  public var captureTabBar: AppletTabBar? { nil }
+
+  public func userFileSource(of tab: AppletTabID) -> String? {
+    guard publishedTabs.count == 1, publishedTabs.first.id == tab else {
+      UnreadableTabSource.logger.fault(
+        "\(self.typeID, privacy: .public) holds several tabs and did not override userFileSource(of:)"
+      )
+
+      return UnreadableTabSource.path
+    }
+
+    return userFileSource
+  }
+
+  /// True when the caller may be told about `tab`: its title, its content, and a result that
+  /// belongs to it. A tab the applet no longer holds is told to nobody, so a handle that outlives
+  /// its tab reveals nothing.
+  public func mayShow(_ access: ReadAccess, tab: AppletTabID) -> Bool {
+    guard publishedTabs.contains(tab) else { return false }
+
+    return access.mayShow(source: userFileSource(of: tab))
+  }
 }
 
 /// How an applet answers one command.

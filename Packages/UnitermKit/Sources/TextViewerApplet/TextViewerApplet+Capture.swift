@@ -32,11 +32,15 @@ extension TextViewerApplet: PaneCapturing {
       return
     }
 
-    var rendered = ViewCapture.image(of: source, scale: request.scale)
+    var rendered = renderingCapture(request) {
+      ViewCapture.image(of: source, scale: request.scale)
+    }
 
     if content.body == .pdf, case .success(let base) = rendered {
-      rendered = PDFPageOverlay.draw(
-        pagesOf: content.pdfView, over: base, in: source, scale: request.scale)
+      rendered = renderingCapture(request) {
+        PDFPageOverlay.draw(
+          pagesOf: content.pdfView, over: base, in: source, scale: request.scale)
+      }
     }
 
     completion(rendered.map { CapturedImage(image: $0, scale: request.scale) })
@@ -55,7 +59,7 @@ extension TextViewerApplet {
 
     let base: CGImage
 
-    switch ViewCapture.image(of: source, scale: request.scale) {
+    switch renderingCapture(request, { ViewCapture.image(of: source, scale: request.scale) }) {
     case .success(let image): base = image
     case .failure(let failure):
       completion(.failure(failure))

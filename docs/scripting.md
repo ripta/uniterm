@@ -20,6 +20,11 @@ Every call that opens or fills a place answers with that place's identity. `open
 `open-form` answer the same way for what they made or filled. A command to an applet answers as the applet's schema
 says. The browser's `open` command answers with the new tab's `:tab-id`, `:pane-id`, and `:window-id`.
 
+A reply or an event from an applet with tabs names the tab it is about. A viewer's reply to a command carries
+`:tab-id`, `:pane-id`, and `:window-id`. The image viewer's `shown` event and the map viewer's `map-clicked` and
+`pin-selected` events carry the same three keys. An exec driver reads them as strings. A program learns a tab's
+identity from the call that made or found it, and sends it back with every later command.
+
 A reply uses the keys `:window-id`, `:pane-id`, and `:tab-id`. The keys `:window`, `:pane`, and `:tab` are retired, and
 no reply carries them.
 
@@ -30,7 +35,10 @@ A call names its target. A call with no target, or one that names an old numeric
 - A pane-level call takes a pane identity. These are `open-pane`, `open-tab`, and `request-layout`, and an applet
   command that acts on the pane as a whole, such as the browser's `open`.
 - A call on an applet with tabs takes a tab identity. This holds for `send-command` and `send`. A pane identity is
-  refused for such an applet, and the refusal says to name a tab.
+  refused for such an applet, and the refusal says to name a tab. Nothing falls back to the tab the user has selected.
+  The text, image, map, and data viewers are such applets.
+- A viewer's `open` command acts on a pane, so it takes a pane identity. A tab identity is refused, and the refusal says
+  to name the pane.
 - A call on an applet with one tab takes the pane identity or the tab identity.
 - `list-panes` takes a window identity, which is the program's own window or the one it opened.
 - `zoom-pane` and `unzoom-pane` take a pane identity.
@@ -650,8 +658,8 @@ outcome of either command exits 80, and `uniterm ask` keeps 75 for a pane that h
 | `find-panes`         | An optional query                     | Pane results                                     |
 | `open-pane`          | A kind, and a pane identity or `:own-window` | The new pane and its first tab           |
 | `open-tab`           | A pane identity                       | The new tab                                      |
-| `send`               | A tab or pane identity, a name, content | The pane and tab it filled                     |
-| `send-command`       | A tab or pane identity, and the command | The applet's reply                             |
+| `send`               | A tab identity, a name, content       | The pane and tab it filled                       |
+| `send-command`       | A tab identity, or a pane identity for an applet with one tab, and the command | The applet's reply |
 | `request-layout`     | A pane identity, and a layout         | The panes of the layout                          |
 | `open-form`          | A form                                | The form's handle, and its pane and tab          |
 | `capture`            | A tab or pane identity, and `:of`     | A handle, the PNG's size, and whether it was cut |
@@ -821,6 +829,30 @@ holds its own cursor, so two readers never take each other's events.
 - Ctrl-C ends a script that waits in `next-command`, and tells the app to drop the read, so a connection that goes on,
   such as a REPL, keeps its slot.
 
+## Viewer Tabs
+
+The text, image, and map viewers take an `open` command. It reads a file the program names, inside the read scope its
+run holds, and shows it in a tab the program owns. The data viewer takes no `open`, and `send` fills it.
+
+- `(uniterm/send-command pane :text-viewer 0 :open {:path "/Users/me/notes/a.md"})` answers with the new tab's
+  `:tab-id`, `:pane-id`, and `:window-id`. The image viewer opens an image or a folder of images. The map viewer opens
+  a GeoJSON file. The path is read through the host and never reaches the viewer as text.
+- A viewer holds one file per tab, and each of these viewers has one tab for now. So `open` works on a pane that shows
+  no file yet. The empty tab gives way to a new tab with a new identity, which the opener owns. On a pane that already
+  shows a file, `open` is refused with `refused`, and the file stays. The program sends a replacement with `send`, or
+  opens another pane.
+- `open` spends an `opening` turn of the program's budget, so a program past it is refused with `rate-limited`.
+- A program reaches only the tabs it owns. A viewer's tabs belong to the program that made the pane. A tab the user
+  opens belongs to the user. Giving a group to a controller hands the controller every tab the members hold then.
+  Reclaiming a group for a controller does the same. Enabling or running a pane hands over nothing. A tab the user adds
+  later stays the user's. Reopening a closed tab makes it the user's.
+- `send` and every viewer command name a tab. A command that names none is refused with `bad-argument`, and one that
+  names a tab the viewer does not hold is refused with `not-found`.
+- A file sent to a tab is kept for that tab. A second send into one tab never deletes a file another tab reads. The
+  file goes when its tab closes.
+- A program may not read the title of a tab whose file lies outside its read scope. `list-panes` and `find-tabs` give
+  such a tab an empty title, and so does a pane list for the pane's own title while that tab is selected.
+
 ## Text Viewer Slides
 
 `show-markdown` on a text viewer takes an optional `style` argument. Its one value is `"slide"`:
@@ -923,6 +955,8 @@ beside its terminal. The app does not bundle it. Run it with
 - The call waits until the image is ready, for at most ten seconds. The user sees the pane as pending and may cancel it.
 - An image shows only tabs the program opened and the tab it runs in. A pane capture also shows every title in the tab
   bar, so each of them must be the program's own. A refusal for this carries the reason `outside-tab-scope`.
+- A capture of a viewer pane shows the tab bar's titles only for tabs the program may read. The title of a tab whose
+  file lies outside the program's read scope is drawn blank, and the capture is not refused for it.
 - An image shows a file of the user's only where the program's read scope holds the file. Otherwise the capture is
   refused with `outside-read-scope`. That includes a map that shows such a file, since the map's region is fitted to the
   file's pins and shows the file's extent. A map with no file captures whole. It shows the pins the pane holds, the user's and any program's, since both edit the same unsaved document.

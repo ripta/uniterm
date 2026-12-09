@@ -22,14 +22,17 @@ import Theme
 /// The description holds the file's path and bookmark, never its rows. `describe()` reads memory
 /// only.
 @MainActor
-public final class DataViewerApplet: Applet, SourceReplacing {
+public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, TabOpenRefusing {
   public let typeID = DataViewerDescription.typeID
   public weak var host: (any AppletHost)?
   public let isRunningSomething = false
 
   public private(set) var title = DataViewerApplet.untitled
   public private(set) var segments: [AppletSegment] = []
-  public private(set) var publishedTabs: AppletTabList
+  public internal(set) var publishedTabs: AppletTabList
+
+  /// Who owns each tab, in a pane a program reaches as a member of its group.
+  var tabOwners = ViewerTabOwners()
 
   /// The grants that can act on the pane now. The one tab carries the authority marker while any
   /// can.
@@ -761,6 +764,31 @@ public final class DataViewerApplet: Applet, SourceReplacing {
   }
 }
 
+extension DataViewerApplet {
+  public var programTabOpenRefusal: String {
+    "A program cannot add a tab to the data viewer. The data viewer has no open command. "
+      + "Use send to fill a tab it already holds."
+  }
+
+  public func adoptFirstTab(for caller: AppletCaller) {
+    tabOwners.set(caller, for: publishedTabs.first.id)
+  }
+
+  public func handOverTabs(to caller: AppletCaller) {
+    tabOwners.handOver(publishedTabs.all.map(\.id), to: caller)
+  }
+
+  public func tabOwner(of tab: AppletTabID) -> AppletCaller? {
+    tabOwners.owner(of: tab)
+  }
+
+  public func grantDidEnd(_ caller: AppletCaller) {
+    tabOwners.grantEnded(caller)
+  }
+}
+
 extension DataViewerApplet: UserFileSourcing {
+  public func userFileSource(of tab: AppletTabID) -> String? { displayed.path }
+
   public var userFileSource: String? { displayed.path }
 }

@@ -16,7 +16,7 @@ import Theme
     public let segments: [AppletSegment] = []
     public let isRunningSomething = false
     public weak var host: (any AppletHost)?
-    public private(set) var publishedTabs: AppletTabList
+    public internal(set) var publishedTabs: AppletTabList
     public let events = AppletEventOutlet()
 
     let stack = NSStackView()

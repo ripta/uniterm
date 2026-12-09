@@ -1137,11 +1137,10 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     if access != .disconnected {
-      let control = paneControls.set(access, for: created)
-      applet.controlDidChange(control)
-
-      (applet as? any CallerOwning)?.adoptFirstTab(for: AppletCaller(grant: owner.description))
+      applet.controlDidChange(paneControls.set(access, for: created))
     }
+
+    adoptFirstTab(of: applet, for: owner, controlled: access != .disconnected)
 
     refreshControlMarks()
     startPendingApplets()
@@ -1161,15 +1160,34 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     else { return nil }
 
     if access != .disconnected {
-      let control = paneControls.set(access, for: pane)
-      applet.controlDidChange(control)
-
-      (applet as? any CallerOwning)?.adoptFirstTab(for: AppletCaller(grant: owner.description))
+      applet.controlDidChange(paneControls.set(access, for: pane))
     }
+
+    adoptFirstTab(of: applet, for: owner, controlled: access != .disconnected)
 
     refreshControlMarks()
 
     return pane
+  }
+
+  /// Records the program as the owner of a new pane's first tab. An applet whose owners end with any
+  /// change of control is adopted only once its pane is controlled. A viewer's owners survive the
+  /// change, so its first tab is the program's from creation, enabled or disconnected.
+  func adoptFirstTab(of applet: any Applet, for owner: GroupOwner, controlled: Bool) {
+    guard let owning = applet as? any TabOwning, controlled || owning.ownersSurviveControlChange
+    else { return }
+
+    owning.adoptFirstTab(for: AppletCaller(grant: owner.description))
+  }
+
+  /// Gives every tab of each member pane to the owner of the group it just joined. Only an applet
+  /// that records owners for groups takes it. Enable and Run never come here.
+  func handOverTabs(ofMembers members: [NodeID], to owner: GroupOwner) {
+    let grant = AppletCaller(grant: owner.description)
+
+    for member in members {
+      (paneArea.applet(for: member) as? any ViewerTabOwning)?.handOverTabs(to: grant)
+    }
   }
 
   /// The panes of the groups `owner` owns in this window, as members, oldest first.
@@ -1247,9 +1265,9 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
 
       if request.access != .disconnected {
         applet.controlDidChange(paneControls.set(request.access, for: pane))
-        (applet as? any CallerOwning)?.adoptFirstTab(
-          for: AppletCaller(grant: owner.description))
       }
+
+      adoptFirstTab(of: applet, for: owner, controlled: request.access != .disconnected)
 
       if let exec = request.exec {
         do {
