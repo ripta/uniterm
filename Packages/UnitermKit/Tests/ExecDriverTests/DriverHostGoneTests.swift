@@ -65,13 +65,17 @@ final class DriverHostGoneTests: XCTestCase {
     let shellPid = "\(scratch)/\(item.mode).shell.pid"
     let arguments = ExecTestDriver.arguments(item.mode, type: "fixture", item.rest)
 
-    // The shell starts the fixture in the background and waits, so the shell is the fixture's
-    // parent, and killing it leaves the fixture's process behind.
+    // The shell starts the fixture in the background, so the shell is the fixture's parent, and
+    // killing it leaves the fixture's process behind.
+    //
+    // The shell then becomes a sleep that only the kill ends. A shell that waited on the fixture
+    // would end by itself when the fixture exits, as a fixture reading an empty stdin does at once.
     let host = Process()
 
     host.executableURL = URL(fileURLWithPath: "/bin/sh")
     host.arguments =
-      ["-c", "\"$@\" </dev/null >/dev/null 2>&1 & echo $! >\"$0\"; wait", shellPid] + arguments
+      ["-c", "\"$@\" </dev/null >/dev/null 2>&1 & echo $! >\"$0\"; exec sleep 3600", shellPid]
+      + arguments
     try host.run()
 
     addTeardownBlock { [host] in
@@ -101,6 +105,10 @@ final class DriverHostGoneTests: XCTestCase {
     guard let target else { return }
 
     addTeardownBlock { ProcessSender.signal(SIGKILL, target, expecting: .token) }
+
+    // A host that ended by itself proves nothing about a kill, and a fixture that watches it can be
+    // gone before the poll above reads its pid.
+    XCTAssertTrue(host.isRunning, "\(item.mode): the host ended before the test killed it")
 
     kill(host.processIdentifier, SIGKILL)
     host.waitUntilExit()
