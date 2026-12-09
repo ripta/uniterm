@@ -140,7 +140,11 @@ fixed ones.
   this script's load, or in the system allocator under bash 3.2. It is not in what the script checks.
 - Open for the user: the fix is a design call. The script could run under a current bash in CI and locally, or it
   could drop the nested process substitution that drives bash 3.2 this hard. Both would also work together.
-- Status: unresolved, cause narrowed to `/bin/bash`'s heap.
+- Fix: "Run the scripts under a current bash, in CI and through make". The macOS setup action puts Homebrew's bash
+  first on PATH, and the Makefile refuses a bash older than 4. The crash came from bash 3.2's own heap, so the fix
+  removes that bash rather than the script's load. Whether a current bash holds up under the same script is what the
+  clean runs show.
+- Status: fixed, awaiting clean CI runs.
 
 ### `ControllerTrustTests.FilePolicyTests.testReadingAStoreNearTheBoundIsFast`, a wall-clock bound under load
 
