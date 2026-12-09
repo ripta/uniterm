@@ -506,7 +506,7 @@ On the rebased tree, `make lint` and `make check` passed. `make test-package` ra
 
 ### Row review
 
-Commit: "Keep a failed conversion's note through an unchanged update, and a helper's last footprint".
+Commit: "Keep a failed conversion's note, and an ended helper's footprint".
 
 The review found nothing blocking. All four kinds of list go through one validate, compile, and publish path. The
 user's two decisions hold. The ADR check found no conflict after the rebase.
@@ -529,3 +529,6 @@ passed. The harness change is in the package tests only, so no shared UI helper 
 
 Freeze hunks with origin `other` exist in UTERM-003, UTERM-017, and UTERM-042. The run did not make them and did
 not touch them.
+
+The row is finished. It moved from `queue.md` to the end of `history.md`. The proposal stays `accepted`, since M5
+waits for a macOS 26.0 machine. A snip commit follows the row.
