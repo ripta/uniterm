@@ -19,7 +19,10 @@ class FakeApplet: Applet {
       titleReads += 1
       return storedTitle
     }
-    set { storedTitle = newValue }
+    set {
+      storedTitle = newValue
+      reportTabs()
+    }
   }
 
   /// How often the host read each getter. A test resets them right before the call it counts.
@@ -90,19 +93,49 @@ class FakeApplet: Applet {
   }
 
   /// Each tab's ID and title, in order. A test sets `tabCount` or `tabTitles` and the tabs follow.
+  ///
+  /// Changing them tells the host, as a real applet does. The report names the whole list, which is
+  /// the form for an applet that does not track what changed. A test that wants a tab to close with
+  /// no report calls `removeTab(at:)`.
   private(set) var tabIDs: [AppletTabID] = [.make()]
-  var tabTitles: [String] = []
-  var tabDetails: [Int: [String]] = [:]
+
+  var tabTitles: [String] = [] {
+    didSet { reportTabs() }
+  }
+
+  var tabDetails: [Int: [String]] = [:] {
+    didSet { reportTabs() }
+  }
 
   var tabCount: Int {
     get { tabIDs.count }
     set {
       while tabIDs.count < newValue { tabIDs.append(.make()) }
       tabIDs.removeLast(tabIDs.count - max(newValue, 1))
+      reportTabs()
     }
   }
 
-  var selectedTabIndex = 0
+  var selectedTabIndex = 0 {
+    didSet { if selectedTabIndex != oldValue { reportTabs(.selection) } }
+  }
+
+  /// How many reports a multi-step change holds back. The report goes out once, when the change is
+  /// done, so the host never reads a list that was half written.
+  private var heldReports = 0
+
+  private func reportTabs(_ change: AppletTabChange = .all) {
+    guard heldReports == 0 else { return }
+
+    host?.appletTabsDidChange(self, change: change)
+  }
+
+  private func holdingReports(_ body: () -> Void) {
+    heldReports += 1
+    body()
+    heldReports -= 1
+    reportTabs()
+  }
 
   /// Whether a program's scope holds the tab it runs in, as a terminal's does. A plain fake leaves it
   /// out, so a test can scope a program to others' tabs alone.
@@ -110,7 +143,9 @@ class FakeApplet: Applet {
 
   /// The grant each tab belongs to, as a browser's tabs do. While any is set, a tab carries the
   /// authority marker of its own grant instead of the one-tab marker.
-  var tabOwners: [AppletTabID: AppletCaller] = [:]
+  var tabOwners: [AppletTabID: AppletCaller] = [:] {
+    didSet { reportTabs() }
+  }
 
   /// The first tab shows the applet's title, and the rest show their own or a numbered name.
   var publishedTabs: AppletTabList {
@@ -144,13 +179,43 @@ class FakeApplet: Applet {
 
   /// A tab that closed without telling the host, so the palette's list is stale.
   func removeTab(at index: Int) {
+    heldReports += 1
+    defer { heldReports -= 1 }
+
     tabIDs.remove(at: index)
     selectedTabIndex = min(selectedTabIndex, tabIDs.count - 1)
+  }
+
+  /// A title that changed without telling the host, for a test that then sends the precise report.
+  func retitleWithoutReport(at index: Int, to title: String) {
+    heldReports += 1
+    defer { heldReports -= 1 }
+
+    var titles = tabTitles
+
+    while titles.count <= index { titles.append("\(self.title) \(titles.count + 1)") }
+
+    titles[index] = title
+    tabTitles = titles
+  }
+
+  /// A tab that opened without telling the host, so the palette's index misses it.
+  @discardableResult
+  func openTabWithoutReport() -> AppletTabID {
+    heldReports += 1
+    defer { heldReports -= 1 }
+
+    let id = AppletTabID.make()
+
+    tabIDs.append(id)
+
+    return id
   }
 
   /// Every tab becomes a new tab, as when an applet is restored from its description.
   func renewTabIDs() {
     tabIDs = tabIDs.map { _ in .make() }
+    reportTabs()
   }
 
   /// The ID of the tab at an index, for a test that aims at it.
@@ -190,8 +255,11 @@ class FakeApplet: Applet {
 
   func openTab() {
     openedTabs += 1
-    tabIDs.append(.make())
-    selectedTabIndex = tabCount - 1
+
+    holdingReports {
+      tabIDs.append(.make())
+      selectedTabIndex = tabCount - 1
+    }
   }
 
   func selectTab(at index: Int) {
@@ -220,9 +288,12 @@ class FakeApplet: Applet {
         at: 0)
     }
 
-    tabIDs.remove(at: selectedTabIndex)
-    tabTitles = tabTitles.enumerated().filter { $0.offset != selectedTabIndex }.map(\.element)
-    selectedTabIndex = min(selectedTabIndex, tabCount - 1)
+    holdingReports {
+      tabIDs.remove(at: selectedTabIndex)
+      tabTitles = tabTitles.enumerated().filter { $0.offset != selectedTabIndex }.map(\.element)
+      selectedTabIndex = min(selectedTabIndex, tabCount - 1)
+    }
+
     return .closed
   }
 
@@ -243,9 +314,13 @@ class FakeApplet: Applet {
     tabsClosed += doomed.count
 
     let kept = tabIDs.indices.filter { !doomed.contains(tabIDs[$0]) }
-    tabTitles = tabTitles.enumerated().filter { kept.contains($0.offset) }.map(\.element)
-    tabIDs = kept.map { tabIDs[$0] }
-    selectedTabIndex = min(selectedTabIndex, tabCount - 1)
+
+    holdingReports {
+      tabTitles = tabTitles.enumerated().filter { kept.contains($0.offset) }.map(\.element)
+      tabIDs = kept.map { tabIDs[$0] }
+      selectedTabIndex = min(selectedTabIndex, tabCount - 1)
+    }
+
     return .closed
   }
 
@@ -313,9 +388,12 @@ class FakeApplet: Applet {
     reopened.append(stamp)
     reopenedDirectories[stamp] = directory
     reopenedSelection[stamp] = select
-    tabIDs.append(.make())
 
-    if select { selectedTabIndex = tabCount - 1 }
+    holdingReports {
+      tabIDs.append(.make())
+
+      if select { selectedTabIndex = tabCount - 1 }
+    }
 
     return .reopened(title: closed.title)
   }

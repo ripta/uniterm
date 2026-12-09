@@ -129,3 +129,4 @@
 | [20261208-a-second-instance-brings-back-cleared-hsts-hosts](20261208-a-second-instance-brings-back-cleared-hsts-hosts.md) | A second running instance brings back the HTTPS-only hosts another instance cleared | open, not confirmed |
 | [20261208-hsts-file-with-no-version-is-overwritten](20261208-hsts-file-with-no-version-is-overwritten.md) | An HSTS file with no version is overwritten, and version 0 reads as newer | open, not confirmed |
 | [20261208-new-tab-and-restored-tab-can-run-different-shells](20261208-new-tab-and-restored-tab-can-run-different-shells.md) | A new tab and a restored tab can run different shells when uniterm is started from a terminal | open |
+| [20261209-palette-go-tos-walk-every-tab-of-controlled-panes](20261209-palette-go-tos-walk-every-tab-of-controlled-panes.md) | Showing the palette on a controller's tab walks every tab of each pane the controller can act on | open |

@@ -222,7 +222,7 @@ extension MainWindowController {
   func sourceTab(ofSessionRoot root: ProcessIdentity, in pane: NodeID) -> AppletTabID? {
     guard let entry = sessionTabs[root], entry.pane == pane,
       let applet = paneArea.applet(for: pane),
-      applet.publishedTabs.all.contains(where: { $0.id == entry.tab })
+      applet.publishedTabs.contains(entry.tab)
     else { return nil }
 
     return entry.tab

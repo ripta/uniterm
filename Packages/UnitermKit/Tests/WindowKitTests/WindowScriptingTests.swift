@@ -98,7 +98,7 @@ final class ScriptingFixture {
           appearance: appearance, settings: store, identifier: identifier,
           appletTypes: declarations, restoring: restored,
           restorers: .testing { _ in FakeApplet() },
-          directories: directories,
+          paletteExecutor: InlinePaletteExecutor.make(), directories: directories,
           makeApplet: { choice, directory in try factory(choice, directory) }
         ).detachFromRealScreen()
       },
@@ -106,7 +106,7 @@ final class ScriptingFixture {
         try MainWindowController(
           appearance: appearance, settings: store, identifier: identifier,
           appletTypes: declarations, opening: prepared,
-          directories: directories,
+          paletteExecutor: InlinePaletteExecutor.make(), directories: directories,
           makeApplet: { choice, directory in try factory(choice, directory) }
         ).detachFromRealScreen()
       },
@@ -114,7 +114,7 @@ final class ScriptingFixture {
         try MainWindowController(
           appearance: appearance, settings: store, identifier: identifier,
           appletTypes: declarations, startingWith: applet, preservingPane: pane,
-          directories: directories,
+          paletteExecutor: InlinePaletteExecutor.make(), directories: directories,
           makeApplet: { choice, directory in try factory(choice, directory) }
         ).detachFromRealScreen()
       },
@@ -123,7 +123,7 @@ final class ScriptingFixture {
         try MainWindowController(
           appearance: appearance, settings: store, identifier: identifier, startingIn: directory,
           appletTypes: declarations,
-          directories: directories,
+          paletteExecutor: InlinePaletteExecutor.make(), directories: directories,
           makeApplet: { choice, directory in try factory(choice, directory) }
         ).detachFromRealScreen()
       })

@@ -49,6 +49,9 @@ final class CommandPaletteView: NSView, NSTextFieldDelegate, NSTableViewDataSour
       height: 22, fontSize: 13, cornerRadius: 6, textInset: 10, chipHeight: 18, chipFontSize: 11)
   }
 
+  /// The room the field gives up at its trailing edge while it shows the pending state.
+  static let pendingRoom: CGFloat = 20
+
   /// The gap between the chip and the text after it.
   static let chipGap: CGFloat = 6
 
@@ -85,8 +88,52 @@ final class CommandPaletteView: NSView, NSTextFieldDelegate, NSTableViewDataSour
   /// palette names it in its placeholder while it is inactive.
   private(set) var hotkeyHint: String?
 
-  /// The entries on show, best first.
+  /// How many rows the view asks for at a time. The worker ranks every tab, and the view holds a
+  /// prefix of the ranking so a list of 10,000 tabs never reaches the main thread whole. A page
+  /// holds all of uniterm's commands with room to spare, so only a long list of tabs pages.
+  static let defaultPageSize = 200
+
+  /// The rows asked for at a time. A test sets a small one to page through a short list.
+  var pageSize = CommandPaletteView.defaultPageSize
+
+  /// Runs the check for more rows after the table finishes building the row it is in. The table
+  /// must not reload from inside its own callback, so the check waits for the next turn of the main
+  /// run loop. A test replaces it to run the check at a moment it picks.
+  var deferFetch: (@escaping @MainActor () -> Void) -> Void = { work in
+    DispatchQueue.main.async { MainActor.assumeIsolated { work() } }
+  }
+
+  /// The entries on show, best first. They are a prefix of the ranking. `totalCount` says how long
+  /// the whole ranking is.
   private(set) var entries: [PaletteEntry] = []
+
+  /// How many rows the ranking holds, of which the view holds `entries.count`.
+  private(set) var totalCount = 0
+
+  /// True from the moment the window asks for a ranking until the answer lands. The rows on show
+  /// are the previous query's meanwhile, so keys that read the list wait.
+  private(set) var isAwaitingRows = false
+
+  /// True while more rows of the current ranking are on their way.
+  private(set) var isFetchingRows = false
+
+  /// How many rows the view holds or has asked for. A refresh of the rows on show covers that many.
+  private(set) var requestedRowCount = 0
+
+  /// True while the field shows that an answer is overdue.
+  private(set) var isPending = false
+
+  /// A key that reads the list, held until the list it reads arrives.
+  enum QueuedKey: Equatable {
+    case down
+    case up
+    case enter
+    case tab
+  }
+
+  private(set) var queuedKeys: [QueuedKey] = []
+
+  private let pendingIndicator = NSProgressIndicator()
 
   /// The entry Return would run. It is an ID, so a list that re-sorts keeps the same entry
   /// highlighted.
@@ -116,6 +163,9 @@ final class CommandPaletteView: NSView, NSTextFieldDelegate, NSTableViewDataSour
 
   /// Runs when the search text changes, with the new text.
   var onQueryChange: ((String) -> Void)?
+
+  /// Runs when the view needs more rows of the ranking, with where they start and how many.
+  var onFetch: ((_ offset: Int, _ count: Int) -> Void)?
 
   /// Runs when the user chooses an enabled entry, with Return or a click.
   var onChoose: ((PaletteEntry) -> Void)?
@@ -174,6 +224,19 @@ final class CommandPaletteView: NSView, NSTextFieldDelegate, NSTableViewDataSour
     chip.onRemove = { [weak self] in self?.setFilter(nil) }
     addSubview(chip)
 
+    pendingIndicator.style = .spinning
+    pendingIndicator.controlSize = .small
+    pendingIndicator.isIndeterminate = true
+    pendingIndicator.isDisplayedWhenStopped = false
+    pendingIndicator.isHidden = true
+    pendingIndicator.translatesAutoresizingMaskIntoConstraints = false
+    pendingIndicator.setAccessibilityElement(true)
+    pendingIndicator.setAccessibilityRole(.progressIndicator)
+    pendingIndicator.setAccessibilityLabel("Searching")
+    pendingIndicator.setAccessibilityValueDescription("Searching")
+    pendingIndicator.setAccessibilityIdentifier("command-palette-pending")
+    addSubview(pendingIndicator)
+
     let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("entry"))
     column.resizingMask = .autoresizingMask
     table.addTableColumn(column)
@@ -222,6 +285,8 @@ final class CommandPaletteView: NSView, NSTextFieldDelegate, NSTableViewDataSour
       chipStart,
       chipTall,
       chip.centerYAnchor.constraint(equalTo: centerYAnchor),
+      pendingIndicator.centerYAnchor.constraint(equalTo: centerYAnchor),
+      pendingIndicator.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
     ])
 
     setAccessibilityElement(true)
@@ -237,7 +302,7 @@ final class CommandPaletteView: NSView, NSTextFieldDelegate, NSTableViewDataSour
     field.font = .systemFont(ofSize: style.fontSize)
     layer?.cornerRadius = style.cornerRadius
     textLeading?.constant = style.textInset
-    textTrailing?.constant = -style.textInset
+    textTrailing?.constant = -style.textInset - (isPending ? Self.pendingRoom : 0)
     chipLeading?.constant = style.textInset
     chipHeight?.constant = style.chipHeight
     chip.apply(fontSize: style.chipFontSize)
@@ -355,6 +420,7 @@ final class CommandPaletteView: NSView, NSTextFieldDelegate, NSTableViewDataSour
       field.stringValue = text
     }
 
+    queuedKeys = []
     selection = nil
     onQueryChange?(field.stringValue)
   }
@@ -393,23 +459,40 @@ final class CommandPaletteView: NSView, NSTextFieldDelegate, NSTableViewDataSour
 
   // MARK: Entries
 
-  /// Shows a fresh list. The selection stays on its entry when the entry is still there and can
-  /// run. Otherwise it moves to the first entry that can run.
+  /// Shows a fresh list, as a whole ranking.
+  func setEntries(_ entries: [PaletteEntry]) {
+    setEntries(
+      entries, total: entries.count,
+      firstChoice: PaletteListing.firstChoice(
+        in: entries, emptyQuery: PaletteRanking.isEmpty(query)))
+  }
+
+  /// Shows the top rows of a fresh ranking. The selection stays on its entry when the entry is still
+  /// there and can run. Otherwise it moves to `firstChoice`, which the worker found over the whole
+  /// ranking, so the choice does not depend on how many rows the view holds.
   ///
   /// With no query, the first choice is the most recent tab other than the current one, so Return
   /// goes back to where the user was. With no other tab it is the first other entry that can run.
-  func setEntries(_ entries: [PaletteEntry]) {
+  ///
+  /// The keys that waited for this list replay against it, in the order they were pressed.
+  func setEntries(_ entries: [PaletteEntry], total: Int, firstChoice: PaletteEntryID?) {
     self.entries = entries
+    totalCount = max(total, entries.count)
+    requestedRowCount = entries.count
     dimmedSelection = nil
+    isAwaitingRows = false
+    isFetchingRows = false
+    setPending(false)
 
     // The same entry stays highlighted, wherever it sorted to.
     if selection.map({ id in !entries.contains { $0.id == id && $0.isSelectable } }) ?? true {
-      selection = Self.firstChoice(in: entries, emptyQuery: PaletteRanking.isEmpty(query))
+      selection = firstChoice
     }
 
     showRows()
     scrollToSelection()
     onSelectionChange?(selectedEntry)
+    drainKeys()
   }
 
   /// Brings the rows on show up to date where they stand. The caller keeps every row in its
@@ -418,8 +501,11 @@ final class CommandPaletteView: NSView, NSTextFieldDelegate, NSTableViewDataSour
   /// A selected row that dims loses the selection, and no row takes it, so Return runs nothing.
   /// Moving the selection to another row would make a second Return run a command the user never
   /// looked at.
-  func updateEntriesInPlace(_ entries: [PaletteEntry]) {
+  func updateEntriesInPlace(_ entries: [PaletteEntry], total: Int? = nil) {
     self.entries = entries
+    totalCount = max(total ?? totalCount, entries.count)
+
+    if !isFetchingRows { requestedRowCount = entries.count }
 
     if let id = selection, !entries.contains(where: { $0.id == id && $0.isSelectable }) {
       selection = nil
@@ -430,6 +516,41 @@ final class CommandPaletteView: NSView, NSTextFieldDelegate, NSTableViewDataSour
     onSelectionChange?(selectedEntry)
   }
 
+  /// Adds the next rows of the ranking, as the rows the view asked for arrive. The keys that waited
+  /// for them replay.
+  func appendEntries(_ rows: [PaletteEntry], total: Int) {
+    entries += rows
+    totalCount = max(total, entries.count)
+    requestedRowCount = entries.count
+    isFetchingRows = false
+
+    showRows()
+    onSelectionChange?(selectedEntry)
+    drainKeys()
+  }
+
+  /// Notes that a ranking was asked for. The rows on show are the previous query's until it lands.
+  /// Reading keys wait, and a click acts at once on the row seen.
+  func expectRows() {
+    isAwaitingRows = true
+    isFetchingRows = false
+  }
+
+  /// Shows or hides the pending state at the field's trailing edge. The old rows stay.
+  func setPending(_ pending: Bool) {
+    guard pending != isPending else { return }
+
+    isPending = pending
+    textTrailing?.constant = -style.textInset - (pending ? Self.pendingRoom : 0)
+    pendingIndicator.isHidden = !pending
+
+    if pending {
+      pendingIndicator.startAnimation(nil)
+    } else {
+      pendingIndicator.stopAnimation(nil)
+    }
+  }
+
   private func showRows() {
     let rows = min(entries.count, Self.maximumVisibleRows)
     resultsHeight?.constant = CGFloat(rows) * Self.rowHeight + 2 * Self.resultsPadding
@@ -438,18 +559,15 @@ final class CommandPaletteView: NSView, NSTextFieldDelegate, NSTableViewDataSour
     table.reloadData()
   }
 
-  private static func firstChoice(in entries: [PaletteEntry], emptyQuery: Bool) -> PaletteEntryID? {
-    let enabled = entries.filter(\.isSelectable)
-
-    guard emptyQuery else { return enabled.first?.id }
-
-    let others = enabled.filter { !$0.isCurrent }
-
-    return (others.first { $0.kind == .tab } ?? others.first ?? enabled.first)?.id
-  }
-
-  /// Clears the text and the selection for the next time the palette shows.
+  /// Clears the text and the selection for the next time the palette shows. Every way the palette
+  /// hides comes here, so no queued key outlives the list it was pressed against.
   func reset() {
+    queuedKeys = []
+    isAwaitingRows = false
+    isFetchingRows = false
+    totalCount = 0
+    requestedRowCount = 0
+    setPending(false)
     field.stringValue = ""
     selection = nil
     lastAnnounced = nil
@@ -465,34 +583,60 @@ final class CommandPaletteView: NSView, NSTextFieldDelegate, NSTableViewDataSour
     entries.first { $0.id == selection }
   }
 
-  private func moveSelection(by step: Int) {
-    if selection == nil, let dimmed = dimmedSelection,
-      let row = entries.firstIndex(where: { $0.id == dimmed })
-    {
-      moveSelection(from: row, by: step)
-      return
+  /// Moves the selection one selectable row in the direction of `step`. It starts from the selected
+  /// row, or from the row that dimmed, or from an end of the list. A move that runs off the rows the
+  /// view holds asks for more and waits. A move that runs off the whole ranking wraps.
+  ///
+  /// Returns false when the move needs rows the view does not hold yet.
+  @discardableResult
+  private func moveSelection(by step: Int) -> Bool {
+    let row = (selection ?? dimmedSelection).flatMap { id in entries.firstIndex { $0.id == id } }
+    let more = entries.count < totalCount
+
+    if step < 0, row == nil, more {
+      requestRows(count: Int.max)
+      return false
     }
 
-    let enabled = entries.filter(\.isSelectable)
+    let beyond: Int?
 
-    guard !enabled.isEmpty else { return }
+    if step > 0 {
+      beyond = entries.indices.dropFirst((row ?? -1) + 1).first { entries[$0].isSelectable }
+    } else {
+      beyond = entries.indices.prefix(row ?? entries.count).last { entries[$0].isSelectable }
+    }
 
-    let current = enabled.firstIndex { $0.id == selection } ?? (step > 0 ? -1 : enabled.count)
-    let next = (current + step + enabled.count) % enabled.count
+    if let beyond {
+      select(entries[beyond].id)
+      return true
+    }
 
-    select(enabled[next].id)
+    if more {
+      requestRows(count: step > 0 ? pageSize : Int.max)
+      return false
+    }
+
+    let wrapped =
+      step > 0 ? entries.first(where: \.isSelectable) : entries.last(where: \.isSelectable)
+
+    if let wrapped { select(wrapped.id) }
+
+    return true
   }
 
-  /// Selects the first row that can run beyond `row` in the direction of `step`. With none on that
-  /// side, the selection wraps to the first or last row that can run, as it does from a row.
-  private func moveSelection(from row: Int, by step: Int) {
-    let beyond = step > 0 ? Array(entries[(row + 1)...]) : Array(entries[..<row].reversed())
-    let wrapped = step > 0 ? entries : entries.reversed()
+  private func requestRows(count: Int) {
+    isFetchingRows = true
+    requestedRowCount = count >= totalCount - entries.count ? totalCount : entries.count + count
+    onFetch?(entries.count, count)
+  }
 
-    guard let next = beyond.first(where: \.isSelectable) ?? wrapped.first(where: \.isSelectable)
+  /// Asks for the next page when the rows on show run near their end, as the user scrolls.
+  private func fetchNearEnd(row: Int) {
+    guard !isAwaitingRows, !isFetchingRows, entries.count < totalCount,
+      row >= entries.count - max(pageSize / 5, 1)
     else { return }
 
-    select(next.id)
+    requestRows(count: pageSize)
   }
 
   /// Moves the selection onto a row the user chose by key, pointer, or click. Any selection that
@@ -564,27 +708,63 @@ final class CommandPaletteView: NSView, NSTextFieldDelegate, NSTableViewDataSour
   // MARK: Field delegate
 
   func controlTextDidChange(_ notification: Notification) {
-    // New text picks the first choice again. Only a re-list from the tabs keeps the highlight.
+    // New text picks the first choice again, and the keys pressed against the old text are void.
+    queuedKeys = []
     selection = nil
     onQueryChange?(field.stringValue)
+  }
+
+  // MARK: Keys
+
+  /// A key that reads the list acts at once when the list is the one the user sees, and waits when
+  /// the answer to the current text is still on its way. It then acts on the entry highlighted for
+  /// that text, as the user meant.
+  func press(_ key: QueuedKey) {
+    if isAwaitingRows || isFetchingRows {
+      queuedKeys.append(key)
+    } else {
+      perform(key)
+    }
+  }
+
+  private func perform(_ key: QueuedKey) {
+    switch key {
+    case .down:
+      if !moveSelection(by: 1) { queuedKeys.insert(.down, at: 0) }
+
+    case .up:
+      if !moveSelection(by: -1) { queuedKeys.insert(.up, at: 0) }
+
+    case .enter:
+      chooseSelection()
+
+    case .tab:
+      completeWithTab()
+    }
+  }
+
+  private func drainKeys() {
+    while !isAwaitingRows, !isFetchingRows, !queuedKeys.isEmpty {
+      perform(queuedKeys.removeFirst())
+    }
   }
 
   func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
     switch selector {
     case #selector(NSResponder.moveDown(_:)):
-      moveSelection(by: 1)
+      press(.down)
 
     case #selector(NSResponder.moveUp(_:)):
-      moveSelection(by: -1)
+      press(.up)
 
     case #selector(NSResponder.insertNewline(_:)):
-      chooseSelection()
+      press(.enter)
 
     case #selector(NSResponder.cancelOperation(_:)):
       onDismiss?()
 
     case #selector(NSResponder.insertTab(_:)):
-      completeWithTab()
+      press(.tab)
 
     case #selector(NSResponder.insertBacktab(_:)):
       break
@@ -613,6 +793,11 @@ final class CommandPaletteView: NSView, NSTextFieldDelegate, NSTableViewDataSour
   {
     let view = PaletteRowView()
     view.configure(entries[row], selected: entries[row].id == selection, palette: palette)
+
+    if entries.count < totalCount {
+      deferFetch { [weak self] in self?.fetchNearEnd(row: row) }
+    }
+
     return view
   }
 }

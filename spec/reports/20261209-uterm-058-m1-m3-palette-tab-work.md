@@ -157,3 +157,84 @@ failure. `make check` passed before the last test-only edit. `make palette-cost`
 - The window reads 13 entries per pair of reports at 10 tabs and 17 at 100 and 1,000. It is flat after, so it is
   not a scan. The cause of the step is not traced.
 - Seven older lines in the proposal run past 120 columns. The run did not touch them.
+
+## M3: The palette ranks tabs off the main thread
+
+Commit: "Rank the palette's tabs off the main thread".
+
+### What was built
+
+- The window keeps an index of every pane's tabs for its life. A worker on one serial queue owns it. M2's reports
+  feed it.
+- A keystroke sends a query to the worker. The worker lists, neutralizes, and ranks. Stale replies are dropped by
+  generation.
+- The list holds still. The worker keeps the ranking of the last typed query. A background change updates a row
+  where it stands. A closed tab's row stays and says it has closed when chosen.
+- The view holds a page of 200 rows and fetches more near the end. Keys pressed while a reply is pending queue up
+  and replay. A spinner shows when a reply is 0.25 s overdue.
+- Go-to links are built when the palette shows, and again only when the target tab's markers or the selection
+  change.
+- The tab menu's availability checks, go-to's owner lookups, and the control handler's source-tab check read by ID.
+
+### Numbers
+
+`caffeinate -dimsu make palette-cost`, three processes, median of medians, ms of main thread at 10,000 tabs:
+
+| | M1 | M3 |
+|---|---|---|
+| Rebuild | 36.0 | 0.057 |
+| One keystroke | 47.1 | 0.28 |
+| A background retitle's update | 39.9 | 0.030 |
+| A report to the window | 1.03 | 0.016 |
+| Per second at 10 retitles a second, derived | 409 | 0.40 |
+
+The rows changed meaning. M1 timed a synchronous rebuild. M3 times the main thread's send plus its apply of the
+reply. The worker's ranking is its own row: 0.48 ms at 1,000 tabs and 4.52 ms at 10,000.
+
+### Checks and scope
+
+Scope as planned, and no file under `UITests/` changed. After the last edit: `make fmt`, `make lint`,
+`make check`, and the full `make test-package` with 6,681 tests and no failure.
+
+**UI classes not run on the final tree.** `CommandPaletteUITests`, `DockedPaletteUITests`, and `TabsUITests` passed
+with 40 tests before the review fixes. After the fixes the run could not start, three times: "Timed out while
+enabling automation mode". No test ran. The fixes changed two things those classes reach: a seam for the near-end
+fetch with the same production behavior, and a narrower trigger for rebuilding go-to links.
+
+### Best guesses and deviations
+
+- **Eleven checks and three design passages amended to UTERM-061's "the palette list holds still".** If wrong, the
+  worker re-ranks on every index change, as M3 first said.
+- **The fake applet in the window tests now reports its changes.** An index fed by reports would be stale without
+  it. No existing test's expected count changed.
+- **Go-to links are cached.** One walk of a controller's tabs stays at show. It is declared under ADR Deviations
+  and filed as `spec/bugs/20261209-palette-go-tos-walk-every-tab-of-controlled-panes.md`. The full fix needs an
+  index shared across windows.
+- **Page size 200**, not the plan's 50, so every command fits on the first page.
+- **Up on the first row still wraps to the last.** It fetches the whole ranking once.
+- **A text change clears every queued key.** A Return pressed before it runs nothing.
+- **A report for a pane not yet ingested ingests it.**
+- **A controller-only refresh returns rows only when a controller row left.**
+- **The cost rows changed meaning**, as above.
+
+### Review findings
+
+- Traced clean: holds still, generations, thread safety, the re-read protocol, the key queue, the go-to recheck at
+  choose.
+- Fixed: a check with no test, for a click outside the palette. Two tests that ended on "the palette is hidden",
+  which any choice satisfies. A join test that compared a count and not the ranking. A test that did not show the
+  main thread neutralized nothing. Six more tests strengthened the same way, one of which never tested its swap.
+- Fixed: ADR-08 deviation 2 now names any whole-list report, since each reads its pane on the main thread.
+- Fixed: a Decision Log entry spoke for the user. It now cites the run's approved plan.
+- Confirmed by trace and fixed: any change to the selected tab rebuilt the go-to links at each wake. A title
+  cannot change a link, so only a marker change does now. The test was not run against the old trigger, so it pins
+  the fix and not the bug.
+- Fixed: the near-end fetch hopped on the real run loop. It goes through an injected seam now.
+- ADR candidate "a list that holds still while a worker ranks": declined. It applies ADR-08 and restates UTERM-061.
+
+### Left to the user
+
+- **The pending spinner's look, in light and dark.** No UI test can catch it without a new hook in product code,
+  since the worker answers in under a frame.
+- The three UI classes on the final tree.
+- Freeze hunks in UTERM-003, UTERM-017, and UTERM-042 with origin `other`. The run did not make them.

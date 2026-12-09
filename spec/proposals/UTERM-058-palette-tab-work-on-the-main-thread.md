@@ -31,9 +31,19 @@
   It runs once per restore, bulk open, or applet swap, and rides on work that is already linear in the tabs it brings.
   UTERM-053 declares the applet's own share of that work. This entry covers the window's share.
 - ADR-08, no carve-out: a pane is read again in full after a pane-level event, such as a terminal's authority change,
-  and after the index finds its count disagrees with the pane's. A pane-level event already walks every tab once, per
-  UTERM-053. A count mismatch happens only after an applet reports a change wrongly. The terminal's start is no longer
-  such an event, since it reports the tabs it dropped by ID. Amended 2026-12-09; see Decision Log.
+  after the index finds its count disagrees with the pane's, and after any whole-list report. The window reads every tab
+  of the pane once for each such report, so the cost is linear in the pane's tabs and happens once per report. A
+  pane-level event already walks every tab once, per UTERM-053. A count mismatch happens only after an applet reports a
+  change wrongly. The terminal's start is no longer such an event, since it reports the tabs it dropped by ID. Today a
+  large pane can send a whole-list report from the browser, whose `reconcile` reports a reorder that way, and from the
+  terminal, for a pane-level event. The viewers and the Repl send it too, with one or a few tabs. Amended 2026-12-09;
+  see Decision Log.
+- ADR-08, no carve-out: when the tab the palette opens on carries a controller's chip, the go-to rows for the tabs that
+  controller can act on read every tab of each pane it reaches, in every window it reaches. The window builds them once
+  per show, once per explicit palette update, and once per report from the target pane that may change the target tab.
+  It never builds them per keystroke or per background wake. The bound is the tabs the controller reaches, once per
+  those events. Bug `20261209-palette-go-tos-walk-every-tab-of-controlled-panes` files the fuller fix, which derives the
+  links from an index across windows. Added 2026-12-09; see Decision Log.
 
 ## Summary
 
@@ -119,22 +129,28 @@ after its own retitle and a remove never lands before its insert.
   report that keeps the count, such as a remove that names the wrong tab, heals only when the pane is next read in
   full. M2's contract test is what guards against it.
 - Layout, focus, and divider changes no longer rebuild anything. Only a tab change or a pane change touches the index.
-- Each keystroke sends the query and a generation number. The query also carries the selected entry's ID, the recency
-  lists, the target pane and its selected tab, the filter, and the applet types. It also carries the command
-  candidates. Their availability is computed on the main thread, and there are a bounded number of them.
+- Each keystroke sends the query and a generation number. The query also carries the recency lists, the target pane and
+  its selected tab, the filter, the applet types, and the page size. It also carries the command candidates. Their
+  availability is computed on the main thread, and there are a bounded number of them. Amended 2026-12-09; see Decision
+  Log.
 - The worker ranks tabs and commands together with today's ranking. It replies with the top rows, the total count, and
-  the selected entry's position. The view fetches more rows as the user scrolls. So the view's selection, first-choice,
-  arrow, and scroll lookups scan only the rows it holds.
-- A reply older than the current generation is dropped. While the palette shows, a change to the index re-runs the
-  current query, coalesced, and posts fresh rows. So a tab that closes under an idle palette leaves the list. A hidden
-  palette runs no ranking.
-- A tree change, or a tab change in the target pane, re-sends the query with fresh command availability. It rides on
-  the coalesced re-rank. So a command a closed pane or a closed tab made available shows as it can run now.
+  the ID of the first choice, and the rows reach at least as far as that entry. The view fetches more rows as the user
+  scrolls. So the view's selection, first-choice, arrow, and scroll lookups scan only the rows it holds. Amended
+  2026-12-09; see Decision Log.
+- A reply older than the current generation is dropped. While the palette shows, a change to the index updates the rows
+  on show where they stand, coalesced. It adds no row, removes no row, and moves no row, per UTERM-061. So a tab that
+  closes under an idle palette keeps its row, and choosing it says it has closed. A controller's command row whose
+  controller ended is the one row that leaves. A hidden palette runs no ranking. Amended 2026-12-09; see Decision Log.
+- A tree change, or a tab change in the target pane, refreshes the rows on show with fresh command availability. It
+  rides on the coalesced update. So a command a closed pane or a closed tab made available shows as it can run now, in
+  the row it already has. Amended 2026-12-09; see Decision Log.
 - Keys that read the list, such as the arrows, Return, and Tab completion, queue while the reply for the current query
   is pending. They replay in order against that reply. A text change discards queued selection moves but keeps a later
   Return. Every path that hides the palette clears the queue. So Return acts on the entry the user highlighted for the
   query they typed, as UTERM-002 requires.
-- The field shows a pending state only once a reply is overdue by a fixed delay, per ADR-08's Consequences.
+- The field shows a pending state only once a reply is overdue by a fixed delay, per ADR-08's Consequences. The state is
+  a small spinner at the field's trailing edge with an accessibility value, and the old rows stay. Amended 2026-12-09;
+  see Decision Log.
 
 Rationale: a fuzzy subsequence match cannot be made sublinear in general. A one-letter query matches nearly every tab.
 Only moving the per-tab listing, the match, and the sort off the main thread bounds the main thread's work per
@@ -357,7 +373,7 @@ would make those sites say `.none` and lose the check.
 
 ### M3: The palette ranks tabs off the main thread
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - A test shows that retitling one background tab in a 10,000-tab pane while the palette shows reads one tab on the main
   thread, not every tab
@@ -377,14 +393,15 @@ would make those sites say `.none` and lose the check.
   that query, and that a text change discards queued arrow presses but keeps a later Return
 - A test shows that each way of hiding the palette clears the queued keys: Escape, a click outside, closing, the
   hotkey, and a change of placement
-- A test shows that the highlight stays on its entry across a background re-rank, including when that entry sits below
-  the rows the view holds
-- A test shows that an arrow press between a re-rank's request and its reply keeps the arrowed entry, and Return opens
-  it
+- A test shows that the highlight stays on its entry across a background update in place, including when that entry
+  sits below the rows the view holds. Amended 2026-12-09; see Decision Log.
+- A test shows that an arrow press between an update's request and its reply keeps the arrowed entry, and Return opens
+  it. Amended 2026-12-09; see Decision Log.
 - A test shows that Down past the held rows fetches more rows and moves onto the next one
 - A test shows that the rows fetched as the user scrolls join into exactly the full ranking, with commands interleaved,
-  including when a re-rank lands between two fetches
-- A test shows that a tab that closes under an idle palette leaves the list
+  including when an update in place lands between two fetches. Amended 2026-12-09; see Decision Log.
+- A test shows that a tab that closes under an idle palette keeps its row, and that choosing the row says the tab has
+  closed. Amended 2026-12-09; see Decision Log.
 - A test shows that a hidden palette runs no ranking while a background page retitles in a loop
 - A test shows that a burst of keystrokes ranks only the newest query
 - A test shows that a pane closing under the palette updates which commands can run, with no keystroke
@@ -393,12 +410,95 @@ would make those sites say `.none` and lose the check.
 - A test shows that one wrong report costs one full re-read of its pane, even with other reports for that pane in
   flight
 - A test shows that Return pressed while a fetch for more rows is pending acts on the row Down reached, which is the row
-  after the highlighted entry in the ranking the fetch answers from, even when a background re-rank lands first
+  after the highlighted entry in the ranking the fetch answers from, even when a background update in place lands
+  first. Amended 2026-12-09; see Decision Log.
 - A test with an injected clock shows that the pending state appears only once a reply is overdue
 - A test shows that neutralizing a long title stops reading at its cap, and neutralizing runs on the worker
 - A test shows that a terminal tab is still found by its working directory
 - UTERM-002's palette checks still pass
-- The costs M1 recorded are recorded again for the same counts, in the As built block
+- The costs M1 recorded are recorded again for the same counts, in the As built block. A rebuild's cost is now the
+  main thread's send and apply, with the worker's time as its own rows. Amended 2026-12-09; see Decision Log.
+
+**As built:**
+
+The window keeps a tab index for its life, owned by a worker on one serial queue. `PaletteTabIndex` is a value type
+keyed by pane and tab ID. It stores each tab's neutralized entry, built when the tab arrives or changes. It applies a
+report in the order M2 fixed: removes, inserts by position, then changes by ID. It answers `applied` or `needsReread`.
+It takes any applet's reports, including the whole-list form, so the viewer applets that report that form need no new
+path. `PaletteRankWorker` owns the index and the frozen listing of the query on show. `PaletteWorkExecutor` is the one
+seam. Production runs the worker on a serial queue and answers on the main queue. Tests inject an inline executor, or a
+stepped one that holds each hop until the test runs it.
+
+The main thread sends. A pane's first ingest reads its tabs once with `list.all`, at bind and at an applet swap. The
+window diffs each pane's applet identity at a tree change, so a replaced applet is a swap. Each report sends an update
+read by ID, with the pane's live count. A count that disagrees with the index, or a report that names a tab the index
+lacks, makes the worker ask for one re-read of that pane and skip the pane's later reports until it arrives. A report
+that reaches a pane the index has not ingested ingests it. A tree change sends the pane order, so tied entries follow
+the tree.
+
+Each keystroke sends a query with a generation. The worker skips a query a newer one has passed, ranks the rest, and
+freezes the listing. It replies with the first 200 rows, extended to reach the first choice, the total, and the first
+choice's ID. The view holds that prefix and fetches pages as the selection nears the end. Down on the last row and Up
+on the first wrap over the whole ranking. Keys that read the list queue while a query reply or a fetch is pending, and
+replay in order. A text change clears the queue, and `reset`, which every hide path calls, clears it too. One wake
+shows the pending state, armed once per burst. When it fires for an older query it arms again for the newer one. The
+state is a small spinner at the field's trailing edge with an accessibility value, and the old rows stay.
+
+The list holds still, per UTERM-061. A background change sends the worker a refresh, which updates the frozen rows where
+they stand through an ID-to-position map. It adds, removes, and reorders no row. A closed tab's row stays and choosing
+it says it has closed. A new tab waits for the next keystroke. The one row that leaves is a controller command whose
+controller ended. A controller-only refresh drops those rows and returns nothing else. A hidden palette has no listing,
+so the worker ranks nothing for it.
+
+When a controller ends under a listing longer than one page, its row leaves. The first row past the held window slides
+into view at the tail. That is the one allowed row removal.
+
+Walks the window still makes, each once per event: the ingest, a re-read, and the go-to links. The links are cached
+from show, from an explicit update, and from a target-pane report that may change the target tab, so a keystroke and a
+wake build none. The one walk left at show, for a controller's tab, is declared under ADR Deviations and filed as bug
+`20261209-palette-go-tos-walk-every-tab-of-controlled-panes`. The by-ID fixes landed too. Go-to's `authorityOwners` and
+`targetInfo`, the control handler's source-tab check, and the tab menu's selected-tab and availability checks read one
+tab by ID, or the count, instead of copying every tab. `PaletteText.neutralized` stops reading at its cap, and a lazy
+join does the same for details, so neutralizing a 100,000-scalar title reads about 2,000 scalars. It runs on the worker.
+`FakeApplet` now reports its changes as a real applet does, and holds a multi-step change to one report.
+
+Traced from M2's Left open: the window reads 13 entries per pair of reports at 10 tabs and 17 at 100 and 1,000. The
+window's own share of one retitle is 1 entry at 10, 100, and 1,000 tabs. The applet's refresh reads 12 entries at 10
+tabs and 16 at 100 and after. The step is the applet's, so it is not a palette read, and `PaletteMainThreadReadTests`
+pins the window's share at 1. An audit of `publishedTabs.all` and `snapshot()` in the sources found walks only on user
+actions: the tab menu, find, scripting, capture, and the inspector's snapshot. None runs on a keystroke, a wake, or a
+focus, layout, or divider change.
+
+Cost changed meaning. M1's rows timed a synchronous rebuild on the main thread. It listed, ranked, and handed the rows
+to the view. Now the main thread sends and later applies, and the worker's time is its own row. So `rebuild_send` plus
+`rebuild_apply` replace M1's rebuild, and `worker_rank` is the ranking M1 included. `make palette-cost` ran on
+2026-12-09 on the same machine as M1, three times in separate processes. Each figure is min / median / max of the
+three processes' medians, in ms.
+
+- 1,000 tabs, main thread. `rebuild_send` 0.031 / 0.031 / 0.036. `rebuild_send_one_letter` 0.029 / 0.031 / 0.034.
+  `rebuild_apply` 0.009 / 0.009 / 0.011. `keystroke_send` 0.185 / 0.191 / 0.205. `keystroke_apply` 0.009 / 0.009 /
+  0.013. `in_place_send` 0.024 / 0.024 / 0.024. `in_place_apply` 0.006 / 0.006 / 0.006. `report` 0.015 / 0.016 / 0.016.
+  `wake_send` 0.024 / 0.024 / 0.025. `view_update` 0.031 / 0.034 / 0.041.
+- 1,000 tabs, worker. `worker_rank` 0.445 / 0.481 / 0.482. `worker_refresh` 0.018 / 0.018 / 0.018. `worker_update`
+  0.004 / 0.004 / 0.004.
+- 10,000 tabs, main thread. `rebuild_send` 0.043 / 0.044 / 0.045. `rebuild_send_one_letter` 0.037 / 0.042 / 0.053.
+  `rebuild_apply` 0.012 / 0.013 / 0.017. `keystroke_send` 0.258 / 0.263 / 0.288. `keystroke_apply` 0.020 / 0.020 /
+  0.025. `in_place_send` 0.024 / 0.024 / 0.024. `in_place_apply` 0.006 / 0.006 / 0.006. `report` 0.015 / 0.016 / 0.020.
+  `wake_send` 0.024 / 0.024 / 0.024. `view_update` 0.032 / 0.033 / 0.033.
+- 10,000 tabs, worker. `worker_rank` 4.51 / 4.52 / 4.64. `worker_refresh` 0.018 / 0.018 / 0.018. `worker_update` 0.004 /
+  0.004 / 0.004.
+
+Against M1 at 10,000 tabs: a rebuild went from 36.0 to 0.057 on the main thread, a keystroke from 47.1 to 0.28, the
+wake's in-place update from 39.9 to 0.030, and a report from 1.03 to 0.016. At 10 title changes a second the derived
+main-thread cost is about 0.40 ms a second, against M1's 409. The send rows barely move between 1,000 and 10,000 tabs.
+The worker's rank is the only row that grows, near linearly, and it runs off the main thread. `worker_rank` is timed at
+the empty query. The worker's rank at a one-letter query is not timed apart. The gated test also asserts that one
+retitle reads one tab and a keystroke reads at most 16 entries at 10,000 tabs.
+
+Not built: a spinner screenshot. No UI test seam can stall the worker, and the production worker answers in well under a
+frame. The UI classes would need a launch hook that delays the worker, which is product code for a test. The look of
+the spinner is left to a hand check. The go-to links for a controller still walk the controlled panes once per show,
+and the fuller fix is the bug above.
 
 ## Decision Log
 
@@ -511,6 +611,74 @@ would make those sites say `.none` and lose the check.
   and "one tab, a set of tabs", and that the window's tab report shares the type. UTERM-053 is implemented and frozen.
   Its decision text is not an As built block or a claim about what shipped, so a correction needs the user to say which
   side is wrong. This entry records the difference for that decision.
+
+- 2026-12-09: M3's background re-rank and closed-tab checks amended to match UTERM-061. (run best guess) The decision
+  and the checks said a background change re-runs the query and posts fresh rows, so a tab that closes leaves the list.
+  UTERM-061 (the user, 2026-11-26) says the list holds still. A change the user did not cause updates a row where it
+  stands. A closed tab's row stays, and choosing it says it has closed. A new tab waits for the next keystroke. The
+  later decision wins, so the text now says update in place, and the checks name an update where they named a re-rank.
+  The run's approved plan for this row lists this as a best guess, and the amendment rests on UTERM-061's own text.
+  One exception stays: a controller command whose
+  controller ended leaves, since nothing can run it. The worker keeps a frozen listing and an ID-to-position map, so an
+  update costs the rows held, not the ranking.
+- 2026-12-09: The query's payload and the reply amended. (run best guess) The decision said the query carries the
+  selected entry's ID and the reply carries the selected entry's position. The view keeps its selection as an ID and
+  looks it up in the rows it holds, so neither is needed. The reply carries the first choice's ID, and the rows reach at
+  least as far as that entry. The query carries the page size. If a later change needs the selection's position from the
+  worker, the reply would add it.
+- 2026-12-09: The page is 200 rows. (run best guess) The proposal said the view fetches more rows as the user scrolls
+  and gave no size. 200 holds all of uniterm's commands with room to spare, so only a long list of tabs pages. A smaller
+  page would fetch during ordinary use. Down on the last held row fetches the next page and moves onto its first row. Up
+  on the first row fetches the whole ranking and wraps to its last row, keeping the wrap over the whole ranking.
+- 2026-12-09: The pending state is a spinner. (run best guess) The decision said a pending state shows once a reply is
+  overdue. It is now a small spinner at the field's trailing edge with an accessibility value, and the old rows stay.
+  One wake is armed for a burst of keystrokes. When it fires for an older query it arms again, so a query is overdue
+  only after its own full delay. It uses its own injected seam, apart from the refresh wake, so a test fires each alone.
+  A text-only state would be less visible. If the spinner reads wrong in use, the state is one view and one string.
+- 2026-12-09: M3's cost rows changed meaning. (run best guess) M1's rows timed a synchronous rebuild. Now the main
+  thread sends a query and later applies the answer, and the worker's ranking is off the main thread. The rows are
+  `rebuild_send`, `rebuild_apply`, the keystroke pair, the in-place pair, `report`, and `wake_send`, plus the worker's
+  `worker_rank`, `worker_refresh`, and `worker_update`. A comparison with M1 adds the send and the apply to match a
+  rebuild. The check was amended to say so.
+- 2026-12-09: ADR candidate "A list that holds still while a worker ranks": Declined. ADR-08 already covers the request
+  and the reply, and UTERM-061 already states the list's behavior.
+- 2026-12-09: Deviation 2 under ADR Deviations extended to any whole-list report. (run best guess) The window reads a
+  whole-list report's pane in full on the main thread, so the deviation named only a pane-level event and a count
+  mismatch before. A browser reorder in `reconcile` is a whole-list report too. The bound is one read of the pane's
+  tabs for each report. If a large pane's applet sent whole-list reports often, the cost would be a walk each time, and
+  the fix would be a finer report from that applet.
+- 2026-12-09: A go-to rebuild follows markers, not titles. (run best guess) A report that names the selected tab used to
+  mark the go-to links stale. A title cannot change a link, since a link names its target tab's title and the origin
+  tab is not shown. Only a different marker set on the selected tab can, so the report is compared with the markers the
+  links were found with. A controller's own tab that retitles often no longer reruns the walk. If a link also followed
+  something else on the origin tab, a change to that would show at the next show.
+- 2026-12-09: The go-to links are cached, and the walk left at show is declared. (run best guess) The go-to links read
+  every tab of each pane a controller reaches, on every rebuild. They are now built at show, at an explicit update, and
+  at a target-pane report that may change the target tab, and kept between them, so a keystroke and a wake build none.
+  The walk that remains runs only when the target tab carries a controller's chip. A new ADR Deviations entry gives its
+  bound. Bug `20261209-palette-go-tos-walk-every-tab-of-controlled-panes` files the fuller fix, which derives the links
+  from an index across windows. The fuller fix was not built, since it needs an owner for a cross-window index. If a
+  link must follow a marker change that no report names, the cache would go stale until the next event.
+- 2026-12-09: A report before a pane's ingest ingests the pane. (run best guess) The checks said such a report is not
+  lost. The window reads the applet whole and sends the ingest, so the report's own content is in it. The alternative,
+  holding the report until the ingest, would keep a second queue.
+- 2026-12-09: A controller-only refresh drops stale controller rows and returns nothing else. (run best guess) A control
+  mark refresh used to leave rows alone, per the existing test. Dropping a controller row needs a reply, but the reply
+  would carry every retitle the worker has already folded in. So the worker answers only when a controller row left. If
+  that is wrong, a retitle shows a step early in the same moment a controller row leaves.
+- 2026-12-09: The fake applet reports honestly. (run best guess) `FakeApplet` changed its tabs without telling the
+  host, and tests leaned on a rebuild at show. The fake now reports a title, a detail, a count, a selection, and an
+  owner change, and holds a multi-step change to one report. The window does not rebuild the index at show to cover a
+  fake. The fixture's executor is inline by default, so a synchronous test sees the finished ranking. Every test of
+  order, pending, queued keys, or generations steps instead. The tests whose counts shifted: none shifted in value. The
+  tests that built a window without the inline executor, in `ExecPaneTests` and `WindowScriptingTests`, now pass it.
+- 2026-12-09: M2's untraced step traced. (run best guess) The 13 and 17 entries per pair of reports belong to the
+  applet's refresh, at 12 and 16, plus the window's 1 each. The applet reads more near a small count. M3's checks count
+  the window's share, which is 1 at 10, 100, and 1,000 tabs.
+- 2026-12-09: The spinner's screenshot is left to a hand check. (run best guess) The brief asked a UI test to attach a
+  light and dark screenshot of the pending state if a deterministic seam exists. The UI classes have none. The
+  production worker answers in well under a frame, and a stall needs a launch hook in product code. No shared helper
+  changed.
 
 ## References
 

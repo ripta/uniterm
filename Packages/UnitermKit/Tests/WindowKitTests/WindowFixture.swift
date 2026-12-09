@@ -113,7 +113,8 @@ final class WindowFixture {
     storedPosition: String? = nil, stored: [String: String] = [:],
     commands: CommandRegistry = .testing(),
     appletTypes: [AppletTypeDeclaration] = [WindowFixture.fakeType],
-    firstApplet: (@MainActor () -> any Applet)? = nil
+    firstApplet: (@MainActor () -> any Applet)? = nil,
+    paletteExecutor: PaletteWorkExecutor = InlinePaletteExecutor.make()
   ) throws {
     let defaults = testDefaults.defaults
     if let storedPosition {
@@ -139,7 +140,8 @@ final class WindowFixture {
 
     controller = try MainWindowController(
       appearance: AppearanceController(store: store), settings: store, statusCenter: center,
-      commands: commands, appletTypes: appletTypes, directories: .testing()
+      commands: commands, appletTypes: appletTypes, paletteExecutor: paletteExecutor,
+      directories: .testing()
     ) { _, _ in
       if let applet = pendingFirst.take() { return applet }
 
@@ -149,7 +151,28 @@ final class WindowFixture {
     }
 
     controller.windowShowsContentOverride = { true }
+
+    let deferred = deferredFetches
+
+    controller.contentController.commandPalette.deferFetch = { work in deferred.queue.append(work) }
     controller.window?.contentView?.layoutSubtreeIfNeeded()
+  }
+
+  /// The palette's checks for more rows, held until a test runs them. A table row built while the
+  /// list is longer than the rows held queues one, so no fetch lands at a moment the test did not
+  /// pick.
+  final class DeferredFetches {
+    var queue: [@MainActor () -> Void] = []
+  }
+
+  let deferredFetches = DeferredFetches()
+
+  func runDeferredFetches() {
+    let work = deferredFetches.queue
+
+    deferredFetches.queue = []
+
+    for item in work { item() }
   }
 
   func cleanUp() {

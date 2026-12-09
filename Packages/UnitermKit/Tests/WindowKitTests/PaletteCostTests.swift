@@ -14,27 +14,33 @@ private final class NoReveal: FileRevealing {
   func reveal(_ url: URL) {}
 }
 
-/// What the command palette's tab work costs on the main thread as one browser pane grows. Each row
-/// prints milliseconds and asserts counts, never times. The printed numbers go in the proposal's
-/// As built block, where a later change compares against them.
+/// What the command palette's tab work costs as one browser pane grows. Each row prints
+/// milliseconds and asserts counts, never times. The printed numbers go in the proposal's As built
+/// block, where a later change compares against them.
 ///
 /// The test runs only when `UNITERM_PALETTE_COST` is set, so an ordinary package run skips it. It
-/// belongs in an optimized build, which `make palette-cost` makes. The palette wake is injected, so
-/// nothing arms a real timer or sleeps.
+/// belongs in an optimized build, which `make palette-cost` makes. The palette wake is injected and
+/// the worker runs under a stepped executor, so nothing arms a real timer or sleeps, and the main
+/// thread's share is timed apart from the worker's.
 ///
-/// The rows:
-/// - `rebuild`: one `refreshCommandPalette` at an empty query. It lists every tab and command,
-///   ranks them, and hands the rows to the view.
-/// - `rebuild_one_letter`: the same at a one-letter query that matches nearly every tab.
-/// - `view_update`: the view taking its own rows again, which is the view's share of a rebuild.
-/// - `keystroke`: one edit of the field, through the field's own delegate call. It is the rebuild,
-///   the ranking, and the view's update together.
-/// - `in_place`: the refresh a background change runs after the wake, which lists every tab and
-///   updates the rows where they stand, with no ranking.
+/// The main-thread rows:
+/// - `rebuild_send`: one `refreshCommandPalette` at an empty query, which sends the query to the
+///   worker. The window hands over the commands and the recency, and ranks nothing.
+/// - `rebuild_send_one_letter`: the same at a one-letter query that matches nearly every tab.
+/// - `rebuild_apply`: the window taking the worker's first page of rows and the view setting them.
+/// - `view_update`: the view taking its own rows again, which is the view's share of an apply.
+/// - `keystroke_send` and `keystroke_apply`: one edit of the field through the field's own delegate
+///   call, sent, then applied.
+/// - `in_place_send` and `in_place_apply`: the refresh a background change runs after the wake.
 /// - `report`: one title change in a background tab, from the applet's refresh through the window's
-///   `appletTabsDidChange`. The window hears of the change without the page, so the tab's entry is
-///   moved off its title first and the refresh puts it back. A page's title change takes the same
-///   refresh path.
+///   `appletTabsDidChange`, which reads the named tab and sends the update. The window hears of the
+///   change without the page, so the tab's entry is moved off its title first and the update puts it
+///   back.
+///
+/// The worker rows, off the main thread:
+/// - `worker_rank`: ranking every tab for a query and freezing the listing.
+/// - `worker_refresh`: updating the frozen rows where they stand.
+/// - `worker_update`: applying one title change to the index.
 ///
 /// `title_change_per_second` is derived, not timed: at a stated rate of changes per second, each
 /// change costs one report, and the wake runs at most once per refresh interval.
@@ -95,8 +101,11 @@ final class PaletteCostTests: XCTestCase {
 
     let browser = try BrowserApplet(restoring: description, dataStore: store, services: services)
 
+    let stepped = SteppedPaletteExecutor()
+
     fixture = try WindowFixture(
-      appletTypes: [BrowserApplet.typeDeclaration], firstApplet: { browser })
+      appletTypes: [BrowserApplet.typeDeclaration], firstApplet: { browser },
+      paletteExecutor: stepped.executor)
     wake = WakeScheduler()
 
     let wake = wake!
@@ -110,48 +119,126 @@ final class PaletteCostTests: XCTestCase {
       palette.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
     }
 
+    func send(_ work: () -> Void) -> Double {
+      milliseconds(ContinuousClock().measure(work))
+    }
+
+    func step() -> (worker: Double, apply: Double) {
+      let worker = milliseconds(
+        ContinuousClock().measure { stepped.runWorker(stepped.pendingWorkerJobs) })
+      let apply = milliseconds(
+        ContinuousClock().measure { stepped.runMain(stepped.pendingAnswers) })
+
+      return (worker, apply)
+    }
+
     controller.showCommandPalette()
     type("")
+    stepped.drain()
 
-    XCTAssertEqual(palette.entries.filter { $0.kind == .tab }.count, count)
+    XCTAssertEqual(
+      palette.totalCount,
+      count + controller.paletteNonTabCandidates(target: controller.focusedPane).count)
     XCTAssertEqual(browser.publishedTabs.count, count)
+    XCTAssertEqual(palette.entries.count, palette.pageSize, "the view holds one page")
 
-    let rebuild = sample { controller.refreshCommandPalette() }
+    var rebuildSend: [Double] = []
+    var rebuildApply: [Double] = []
+    var rank: [Double] = []
+
+    for _ in 0..<Self.samples {
+      rebuildSend.append(send { controller.refreshCommandPalette() })
+
+      let (worker, apply) = step()
+
+      rank.append(worker)
+      rebuildApply.append(apply)
+    }
+
     let viewUpdate = sample { palette.setEntries(palette.entries) }
 
     type("t")
-    let rebuildOneLetter = sample { controller.refreshCommandPalette() }
+    stepped.drain()
+
+    var oneLetterSend: [Double] = []
+
+    for _ in 0..<Self.samples {
+      oneLetterSend.append(send { controller.refreshCommandPalette() })
+      _ = step()
+    }
 
     var flip = false
+    var keystrokeSend: [Double] = []
+    var keystrokeApply: [Double] = []
 
-    let keystroke = sample {
+    for _ in 0..<Self.samples {
       flip.toggle()
-      type(flip ? "t" : "ta")
+      keystrokeSend.append(send { type(flip ? "t" : "ta") })
+
+      let (_, apply) = step()
+
+      keystrokeApply.append(apply)
     }
 
     type("")
+    stepped.drain()
 
-    let inPlace = sample { controller.updateCommandPaletteInPlace() }
+    var inPlaceSend: [Double] = []
+    var inPlaceApply: [Double] = []
+    var refresh: [Double] = []
+
+    for _ in 0..<Self.samples {
+      inPlaceSend.append(send { controller.updateCommandPaletteInPlace() })
+
+      let (worker, apply) = step()
+
+      refresh.append(worker)
+      inPlaceApply.append(apply)
+    }
 
     let target = browser.tabs[count / 2]
 
+    _ = target.entry.update(title: "moved off the title", markers: AppletMarkerSet())
+
+    let readsBefore = browser.store.entryReads
+
+    controller.appletTabsDidChange(browser, change: .changed(target.id))
+    XCTAssertEqual(browser.store.entryReads - readsBefore, 1, "one retitle reads one tab")
+    stepped.drain()
+    wake.fire()
+    stepped.drain()
+
+    let typingReads = browser.store.entryReads
+
+    type("ta")
+    stepped.drain()
+    XCTAssertLessThanOrEqual(browser.store.entryReads - typingReads, 16, "typing walks no tabs")
+
+    let before = controller.paletteWorker.probes
+
     var report: [Double] = []
+    var update: [Double] = []
     var wakes: [Double] = []
 
     for _ in 0..<Self.samples {
       _ = target.entry.update(title: "moved off the title", markers: AppletMarkerSet())
 
-      report.append(
-        milliseconds(
-          ContinuousClock().measure { browser.refresh(.changed(target.id)) }))
+      report.append(send { browser.refresh(.changed(target.id)) })
       XCTAssertEqual(wake.pending.count, 1, "a change schedules one wake")
 
-      wakes.append(milliseconds(ContinuousClock().measure { wake.fire() }))
+      update.append(step().worker)
+
+      wakes.append(send { wake.fire() })
+      _ = step()
       XCTAssertTrue(wake.pending.isEmpty)
     }
 
-    let reportMedian = summary(report).median
-    let wakeMedian = summary(wakes).median
+    let after = controller.paletteWorker.probes
+
+    XCTAssertEqual(after.updates - before.updates, Self.samples)
+    XCTAssertEqual(after.ranks, before.ranks, "a title change ranks nothing")
+    XCTAssertEqual(after.neutralizations - before.neutralizations, Self.samples)
+    XCTAssertEqual(after.rereads, before.rereads)
 
     let info = ProcessInfo.processInfo
 
@@ -161,9 +248,19 @@ final class PaletteCostTests: XCTestCase {
 
     print(
       "PALETTE-COST tabs=\(count) samples=\(Self.samples) "
-        + "(min/median/max) \(row("rebuild", rebuild)) \(row("rebuild_one_letter", rebuildOneLetter)) "
-        + "\(row("view_update", viewUpdate)) \(row("keystroke", keystroke)) "
-        + "\(row("in_place", inPlace)) \(row("report", report)) \(row("wake_in_place", wakes))")
+        + "(min/median/max) \(row("rebuild_send", rebuildSend)) "
+        + "\(row("rebuild_send_one_letter", oneLetterSend)) \(row("rebuild_apply", rebuildApply)) "
+        + "\(row("view_update", viewUpdate)) \(row("keystroke_send", keystrokeSend)) "
+        + "\(row("keystroke_apply", keystrokeApply)) \(row("in_place_send", inPlaceSend)) "
+        + "\(row("in_place_apply", inPlaceApply)) \(row("report", report)) "
+        + "\(row("wake_send", wakes))")
+
+    print(
+      "PALETTE-COST tabs=\(count) worker (min/median/max) \(row("worker_rank", rank)) "
+        + "\(row("worker_refresh", refresh)) \(row("worker_update", update))")
+
+    let reportMedian = summary(report).median
+    let wakeMedian = summary(wakes).median
 
     for rate in [1.0, 10.0] {
       let wakesPerSecond = min(rate, 1 / MainWindowController.paletteRefreshInterval)
