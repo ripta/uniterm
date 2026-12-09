@@ -77,9 +77,21 @@ final class BrowserConsoleTests: XCTestCase {
       try driver.fields(driver.send("watch-console", [:], on: tab))["watching"], .bool(true))
 
     var cursor = 0
+    var readError = "none"
 
-    await driver.harness.eventually("the watch is ready", seconds: 40) {
-      guard let batch = try? driver.events(on: tab, after: cursor) else { return true }
+    await driver.harness.eventually(
+      "the watch is ready. The last failed read of the tab's events was: \(readError)",
+      seconds: 40
+    ) {
+      let batch: (events: [[String: JSONValue]], cursor: Int)
+
+      do {
+        batch = try driver.events(on: tab, after: cursor)
+      } catch {
+        readError = "\(error)"
+
+        return false
+      }
 
       cursor = batch.cursor
 
@@ -117,8 +129,35 @@ final class BrowserConsoleTests: XCTestCase {
     }
   }
 
-  private func page(_ owned: BrowserTab, _ source: String) async {
-    _ = try? await owned.webView.evaluateJavaScript(source)
+  /// Runs `source` in the page. Returns why the evaluation failed, or nil when it ran, so a test
+  /// that waits on what the page logs can say whether the page ran at all.
+  @discardableResult
+  private func page(_ owned: BrowserTab, _ source: String) async -> String? {
+    do {
+      _ = try await owned.webView.evaluateJavaScript(source)
+
+      return nil
+    } catch {
+      return "\(error)"
+    }
+  }
+
+  /// What the tab's watch reported, for a failure message: the evaluation's outcome, each
+  /// `console-watch` event's state and reason, and how many messages arrived with the newest.
+  private func watchReport(
+    _ driver: ControllerDriver, _ tab: String, evaluation: String?
+  ) -> String {
+    let watches = events(driver, tab, kind: "console-watch").map { event in
+      let state = event["state"].map { "\($0)" } ?? "no state"
+      let reason = event["reason"].map { "\($0)" } ?? "no reason"
+
+      return "\(state)/\(reason)"
+    }
+    let messages = texts(events(driver, tab, kind: "console-message"))
+
+    return "The page's evaluation \(evaluation.map { "failed: \($0)" } ?? "ran"). "
+      + "The watch events were \(watches). \(messages.count) messages arrived, the newest "
+      + "\(messages.last ?? "none")."
   }
 
   private func refusal(_ result: Result<AppletReply, AppletCommandError>?) -> AppletCommandError? {
@@ -423,11 +462,15 @@ final class BrowserConsoleTests: XCTestCase {
     let (tab, owned) = try await opened(driver)
 
     try await watch(driver, tab)
-    await page(owned, "for (var i = 0; i < 1500; i++) console.log('flood ' + i); 0")
+
+    let evaluation = await page(
+      owned, "for (var i = 0; i < 1500; i++) console.log('flood ' + i); 0")
 
     var total = 0.0
 
-    await harness.eventually("a loss is reported", seconds: 30) {
+    await harness.eventually(
+      "a loss is reported. \(watchReport(driver, tab, evaluation: evaluation))", seconds: 30
+    ) {
       total = 0
 
       for event in self.events(driver, tab, kind: "console-watch") {
@@ -439,7 +482,11 @@ final class BrowserConsoleTests: XCTestCase {
       return total > 0
     }
 
-    await harness.eventually("the newest line arrives, which ends the flood", seconds: 30) {
+    await harness.eventually(
+      "the newest line arrives, which ends the flood. "
+        + watchReport(driver, tab, evaluation: evaluation),
+      seconds: 30
+    ) {
       self.texts(self.events(driver, tab, kind: "console-message")).contains("flood 1499")
     }
 

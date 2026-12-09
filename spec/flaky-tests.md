@@ -65,6 +65,23 @@ fixed ones.
 
 ## Potential
 
+### `BrowserConsoleTests.testAFloodPastTheBurstIsCountedAsLost`, no flood line and no loss arrived
+
+- Seen: 2026-12-09, once, in CI `package` attempt 1 of #224, run 48230779890, at 04:53. #224's head touched no browser
+  code. Both waits ran their full 30 s. `BrowserConsoleTests.swift:430` timed out waiting for a loss, line 442 for
+  `flood 1499`, and line 461 found no `rate` reason. So none of the 1,500 lines reached the watch, as message or as loss.
+  The tests before and after it in the class passed. Main's CI passed it on the same day, and so did a local
+  `make ci-package` on #224's head.
+- Not known: whether the page ran the flood, and whether the watch was in place. The test dropped the page's
+  evaluation error. Its `watch` helper also took a failed read of the tab's events as a ready watch, so a watch that
+  never came up could pass as ready. The log holds no WebKit process line near the failure.
+- Tracing added 2026-12-09: the test keeps the evaluation's error. Both waits' failure messages now name the
+  evaluation's outcome, every `console-watch` state and reason, and the count and newest of the messages that arrived.
+  The `watch` helper keeps waiting on a failed read and names the last read error if it times out. At the next sighting,
+  an evaluation failure points at the page, a watch with no `ready` points at the bridge, and a ready watch with no
+  messages points at the relay from WebKit.
+- Status: cause unknown, tracing in place.
+
 ### `DirectoryResolverTests.testChecksOfOnePathShareOneCheckInFlight`, a gate opened before every caller joined
 
 - Seen: 2026-12-08, once, at 15:32, in a full local `make test-package` run under `caffeinate`. It did not run in CI,
