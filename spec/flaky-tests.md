@@ -65,6 +65,39 @@ fixed ones.
 
 ## Potential
 
+### `DirectoryResolverTests.testChecksOfOnePathShareOneCheckInFlight`, a gate opened before every caller joined
+
+- Seen: 2026-12-08, once, at 15:32, in a full local `make test-package` run under `caffeinate`. It did not run in CI,
+  so it adds nothing to N. No commit of that day touched the directory resolver, its tests, or the gate.
+- Evidence: `DirectoryResolverTests.swift:97` read `["/share", "/share"]` where `["/share"]` was expected. The test
+  took 11.063 s. Every other test of the class took at most 1 ms. The class passed alone right after.
+- Cause found: a test that did not hold the first check open until the other callers had joined. It started three
+  callers with `async let`, waited until one check parked in the gate, and opened the gate. Nothing showed that the
+  second and third callers had reached the resolver. A caller that arrived after the first check answered started a
+  check of its own. That check parked with no `open()` left, until the gate's own 10 s limit. A second `/share` and
+  about 11 s fit that.
+- Not known: what held the second and third callers back that long. The run kept no load figures.
+- The product keeps its contract. `DirectoryResolver.isDirectory` looks for a running check of the path and adds its
+  caller, or starts one, under one lock with no suspension before it. `finish` removes the entry under the same lock.
+  So a second check of one path can start only after the first one answered. The test shares no state with another
+  test: the gate and the resolver are locals.
+- Checked: a temporary copy of the old test started the second and third callers after the first answer. Its one
+  run failed with the same message at the same assertion, in 10.788 s.
+- Fix: the test starts each caller with `Task.immediate`. An immediate task runs on the starting thread up to its
+  first suspension, which here is the wait for the answer, after the caller joined. So every caller has joined before
+  the test opens the gate. A temporary probe showed a caller's check already sent to the resolver's queue when its
+  task returned, in 2,000 of 2,000 tries. The probe saw a caller that starts a check, not one that joins a running
+  one. Both go through the same locked block.
+  `testACallerInAnImmediateTaskHasJoinedBeforeTheTaskReturns` keeps that check, so a change that breaks it fails by
+  name and the sharing test never races in silence.
+- Also changed: `testALateAnswerNeitherMovesThePanelNorStartsAnother` had a gap of the same kind, never seen to fail.
+  `panelStart` can answer before its detached check reaches the gate. The live path could then take the only slot
+  first and reverse the order the test expects. The test now waits for the check to park first. That order could not
+  be forced without a seam in the product, so the change pins the fix, not the bug.
+- Open for the user: the resolver has no signal that says a caller joined a running check. A test seam for it is a
+  design call, so none was added.
+- Status: fixed locally. It moves to Fixed once its clean CI runs count. It has no N, since no CI failure was seen.
+
 ### `make check-resolved-directory`, bus error in the package job
 
 - Seen: 2026-12-08, once, in CI `package` attempt 1 of #220, run 47998307401. #220's head changed only

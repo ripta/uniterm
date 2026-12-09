@@ -82,19 +82,42 @@ final class DirectoryResolverTests: XCTestCase {
     let gate = DirectoryGate()
     let resolver = gate.resolver()
 
-    async let first = resolver.check("/share")
-    async let second = resolver.check("/share")
-    async let third = resolver.check("/share")
+    // A caller that arrives after the first check answered starts a check of its own, and rightly.
+    // An immediate task runs on this thread up to its first suspension, which is the wait for the
+    // answer. So each caller has joined by the time its task is made, and the gate opens after.
+    let first = Task.immediate { await resolver.check("/share") }
 
     let parked = await gate.waitForCheck()
     XCTAssertTrue(parked)
 
+    let second = Task.immediate { await resolver.check("/share") }
+    let third = Task.immediate { await resolver.check("/share") }
+
     gate.open()
 
-    let answers = await [first, second, third]
+    let answers = await [first.value, second.value, third.value]
 
     XCTAssertEqual(answers.compactMap(\.?.path), ["/share", "/share", "/share"])
     XCTAssertEqual(gate.checkedPaths, ["/share"])
+  }
+
+  /// Guards what the sharing test stands on. If a caller stopped joining before its immediate task
+  /// returns, that test would race its own gate again and still pass most runs.
+  ///
+  /// The resolver's queue is serial here, so the empty block runs after any check already sent to it.
+  /// This sees a caller that starts a check. A caller that joins a running one takes the same locked
+  /// step in the resolver, which this cannot see.
+  func testACallerInAnImmediateTaskHasJoinedBeforeTheTaskReturns() async {
+    let gate = DirectoryGate(parking: { _ in false })
+    let queue = DispatchQueue(label: "test.resolver.serial")
+    let resolver = DirectoryResolver(exists: gate.check, home: "/home", queue: queue)
+
+    let caller = Task.immediate { await resolver.check("/share") }
+    queue.sync {}
+
+    XCTAssertEqual(gate.checkedPaths, ["/share"])
+
+    _ = await caller.value
   }
 
   func testALiveCheckAnswersWhileOtherPathsAreParked() async {
@@ -176,6 +199,10 @@ final class DirectoryResolverTests: XCTestCase {
 
     let start = await resolver.panelStart(for: "/dead/share", wait: {})
     XCTAssertEqual(start, .home(resolver.home, didNotAnswer: "/dead/share"))
+
+    // The panel can answer before its check reaches the gate, so wait for the check to park.
+    let parked = await gate.waitForCheck()
+    XCTAssertTrue(parked)
 
     // The check is still parked, and it holds the only slot. A live path waits for it.
     let live = Task { await resolver.check("/live") }
