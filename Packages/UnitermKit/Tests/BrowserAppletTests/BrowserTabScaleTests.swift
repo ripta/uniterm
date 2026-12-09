@@ -32,7 +32,7 @@ final class BrowserTabScaleTests: XCTestCase, ScaleMeasuring {
       let built = zip(source, trees).map { record, tree in
         BrowserTab(
           id: .make(), record: record, encoded: tree, dataStore: store, hsts: services.hsts,
-          clock: services.clock, hang: services.hang)
+          blocking: services.makeTabBlocking(), clock: services.clock, hang: services.hang)
       }
 
       XCTAssertEqual(built.count, count)

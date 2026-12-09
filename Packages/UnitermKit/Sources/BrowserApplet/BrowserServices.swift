@@ -35,6 +35,14 @@ public struct BrowserServices {
   /// The list of hosts that asked for HTTPS only, shared by every browser pane.
   public var hsts: HSTSStore
 
+  /// The rule lists every browser pane blocks with. One catalog serves all panes and survives
+  /// Clear Website Data, which never touches it. A pane hands its tabs this explicitly.
+  public var contentBlocking: ContentBlockingCatalog
+
+  /// How long a load waits for the catalog's lists to be ready before it fails with a message. A
+  /// test fires the bound by hand through the wait scheduler.
+  var contentBlockingWait: Double = 10
+
   /// The folder downloads land in. A closure, so a change of folder applies to the next download.
   /// It has no default at construction, so a test cannot reach the user's Downloads folder by
   /// omission.
@@ -93,6 +101,7 @@ public struct BrowserServices {
 
   public init(
     searchEngine: @escaping @MainActor () -> SearchEngine, hsts: HSTSStore,
+    contentBlocking: ContentBlockingCatalog = ContentBlockingCatalog(),
     downloadsDirectory: @escaping @MainActor () -> URL?, reveal: any FileRevealing,
     downloadFiles: DownloadFileOperations = .live,
     downloadSweeper: DownloadSweeper = DownloadSweeper(),
@@ -104,6 +113,7 @@ public struct BrowserServices {
   ) {
     self.searchEngine = searchEngine
     self.hsts = hsts
+    self.contentBlocking = contentBlocking
     self.downloadsDirectory = downloadsDirectory
     self.reveal = reveal
     self.downloadFiles = downloadFiles
@@ -118,6 +128,12 @@ public struct BrowserServices {
 }
 
 extension BrowserServices {
+  /// The blocking policy of a new tab. Every construction site calls it, so a tab never builds its
+  /// own catalog.
+  func makeTabBlocking() -> TabBlocking {
+    TabBlocking(catalog: contentBlocking, schedule: waitScheduler, timeout: contentBlockingWait)
+  }
+
   /// The services a running app gives its panes. The HSTS list lives in the browser's folder
   /// under `directory`, or under Application Support when `directory` is nil. A folder that cannot
   /// be named leaves the list in memory, which only costs the hint it carries. The app never names
@@ -126,18 +142,27 @@ extension BrowserServices {
     searchEngine: @escaping @MainActor () -> SearchEngine, directory: URL? = nil
   ) -> BrowserServices {
     let store: HSTSStore
+    let catalog: ContentBlockingCatalog
 
     do {
-      store = HSTSStore(file: try HSTSStore.defaultFile(in: directory))
+      let file = try HSTSStore.defaultFile(in: directory)
+
+      store = HSTSStore(file: file)
+      catalog = ContentBlockingCatalog(
+        directory: file.deletingLastPathComponent()
+          .appending(path: "ContentBlocking", directoryHint: .isDirectory))
     } catch {
       Logger(subsystem: "dev.uniterm.app", category: "browser")
         .error("the HSTS list has no folder, so it stays in memory: \(String(describing: error))")
 
       store = HSTSStore()
+      catalog = ContentBlockingCatalog()
     }
 
+    catalog.start()
+
     return BrowserServices(
-      searchEngine: searchEngine, hsts: store,
+      searchEngine: searchEngine, hsts: store, contentBlocking: catalog,
       downloadsDirectory: {
         FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
       },

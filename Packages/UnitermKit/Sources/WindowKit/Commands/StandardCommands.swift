@@ -232,6 +232,10 @@ enum StandardCommands {
         menu: MenuPlacement(.window, section: 0, title: "Controllers & Permissions\u{2026}")
       ) { _ in app.showControllers() },
       Command(
+        .showContentBlocking, "Content Blocking Lists", scope: .app,
+        menu: MenuPlacement(.window, section: 0, title: "Content Blocking Lists\u{2026}")
+      ) { _ in app.showContentBlocking() },
+      Command(
         .showPaneInspector, "Pane Inspector", scope: .app,
         menu: MenuPlacement(.window, section: 0)
       ) { _ in app.showPaneInspector() },

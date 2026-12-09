@@ -63,6 +63,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private var settingsWindowController: SettingsWindowController?
   private var pendingRequestsWindowController: PendingRequestsWindowController?
   private var controllersWindowController: ControllersWindowController?
+  private var contentBlockingWindowController: ContentBlockingWindowController?
+  private var browserServicesForManager: BrowserServices?
+  private var pickerForManager: OpenPicker?
   private var paneInspector: PaneInspectorController?
   private let clipboard = PasteboardClipboard()
   private var pendingObserver: ChangeObservers.Token?
@@ -510,6 +513,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         showSettings: { [weak self] in self?.presentSettings() },
         showPendingRequests: { [weak self] in self?.presentPendingRequests() },
         showControllers: { [weak self] in self?.presentControllers() },
+        showContentBlocking: { [weak self] in self?.presentContentBlocking() },
         showPaneInspector: { [weak self] in self?.togglePaneInspector() },
         suspendAllControllers: { [weak self] in self?.windowSet?.suspendAllControllers() },
         resumeAllControllers: { [weak self] in self?.windowSet?.resumeAllControllers() },
@@ -557,6 +561,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     if let downloads = browserDownloadsDirectory() {
       browserServices.downloadsDirectory = { downloads }
     }
+
+    browserServicesForManager = browserServices
+    pickerForManager = picker
 
     // Every browser pane shares this store. It is never WebKit's default store.
     let websiteData = makeBrowserWebsiteData(services: browserServices)
@@ -1124,6 +1131,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let controller =
       controllersWindowController ?? ControllersWindowController(scriptHost: scriptHost)
     controllersWindowController = controller
+    controller.present()
+  }
+
+  /// Opens the browser's list manager. One window serves every pane, since the lists are the
+  /// browser's and not a pane's.
+  private func presentContentBlocking() {
+    guard let services = browserServicesForManager, let picker = pickerForManager else { return }
+
+    let controller =
+      contentBlockingWindowController
+      ?? ContentBlockingWindowController(catalog: services.contentBlocking, picker: picker)
+
+    contentBlockingWindowController = controller
     controller.present()
   }
 

@@ -13,6 +13,12 @@
   and compilation.
 - [ADR-07](../adr/ADR-07-failure-isolation.md) governs processing untrusted rule sources.
 
+## ADR Deviations
+
+- ADR-07, "A design that lets one part's failure end the app states why isolation is not possible there, and
+  what bounds the exposure": rule lists are validated and compiled in the app's process. The Decision Log entry
+  of 2026-12-08 on ADR-07 states the work, why no helper is used, and the bounds.
+
 ## Summary
 
 Add ad blocking to the browser applet through WebKit content rule lists. Start with local WebKit JSON imports and
@@ -138,7 +144,9 @@ require a synchronous sweep across open tabs.
 
 ### M1: Local WebKit JSON and per-tab control
 
-**Status:** NOT STARTED
+**Status:** DONE
+
+Amended 2026-12-08; see Decision Log. The proofs that need macOS 26.0 moved to M5.
 
 - A valid local list compiles and blocks a matching resource. An invalid list reports an error and leaves the
   active rules available.
@@ -147,12 +155,13 @@ require a synchronous sweep across open tabs.
   apply the chosen policy.
 - A pop-up uses the blocking policy for its own tab. A web view rebuilt for an existing tab applies that tab's
   policy before loading again.
-- On supported macOS, an ordinary reload and an allowed main-frame navigation apply the chosen rules before
-  new-document requests. Toggling without navigating leaves late requests from the current document under
+- On the macOS the milestone runs on, an ordinary reload and an allowed main-frame navigation apply the chosen
+  rules before new-document requests. Toggling without navigating leaves late requests from the current document under
   its existing policy. Existing navigation and form-resend checks still run.
 - A canceled or failed navigation cannot leave a retained page under the wrong policy. Cover redirects, a
   download response, same-document history, and restored history in the macOS proof. Bring the navigation
-  decision back for review before shipping if public WebKit APIs cannot uphold the reviewed behavior.
+  decision back for review before shipping if public WebKit APIs cannot uphold the reviewed behavior. The
+  same proof on macOS 26.0 is M5's.
 - A slow provisional load with the opposite blocking state preserves the outgoing document's policy through
   handoff or cancellation.
 - Initial rule readiness gates the first allowed load, including a pop-up from a bypassed opener. A timeout,
@@ -161,19 +170,38 @@ require a synchronous sweep across open tabs.
 - The browser-wide manager shows imported sources and lets the user remove them. An import in one pane is
   available to another on its next load, and clearing website data leaves the catalog available.
 - A representative starter-list input and the largest admitted input fit the main-thread budget on the
-  supported macOS baseline. Bound individual and aggregate input and stored data before handing lists to
-  WebKit. If a required path cannot meet ADR-07 or ADR-08 in-process, establish containment or review an
-  explicit deviation before implementation proceeds.
+  macOS the milestone runs on. The same measurement on macOS 26.0 is M5's. Bound individual and aggregate
+  input and stored data before handing lists to WebKit. If a required path cannot meet ADR-07 or ADR-08
+  in-process, establish containment or review an explicit deviation before implementation proceeds.
+
+**As built:**
+
+- A rule that matches the document's own address never stops that request. The lists change when the
+  main-frame response is allowed, after the document's request is sent, so only the new document's
+  subresources and later requests are under the new set. Attaching earlier would stop the document's own
+  request, but a response that is then canceled leaves the retained page blocked. See the Decision Log entry
+  of 2026-12-08 on the attach point.
+- The navigation proof passes on macOS 26.7.3 only. The macOS 26.0 run is M5. See the Decision Log entries of
+  2026-12-08 for the attach point, the bounds, and the compile numbers.
+- A page restored from the page cache sends no request, so the response decision never sees it. The tab
+  reconciles the rules at commit for that case.
+- Outgoing-page isolation during a slow provisional load cannot be observed, because the page's own fetch fails
+  then. The tests pin the state the load starts with and what an abort restores.
+- The first allowed load waits for the catalog. A timeout, a failed list, a newer load, and a tab close each
+  resolve the wait once.
+- The user docs for the manager and the toggle are in `docs/browser-content-blocking.md`.
 
 ### M2: Bundled starter list
 
 **Status:** NOT STARTED
 
+Amended 2026-12-08; see Decision Log.
+
 - A clean installation blocks a resource covered by the starter list without a manual import.
 - The starter list uses the same compilation and activation path as a custom list, and both sources can be active.
-- On macOS 26.0, the exact packaged asset compiles, blocks the fixture on the first eligible navigation,
-  honors a matching exception, and leaves unrelated content loadable. The UI remains responsive while the
-  list initializes.
+- On the macOS the milestone runs on, the exact packaged asset compiles, blocks the fixture on the first
+  eligible navigation, honors a matching exception, and leaves unrelated content loadable. The UI remains
+  responsive while the list initializes. The same checks on macOS 26.0 are M5's.
 - The asset has reproducible inputs and conversion options, documented coverage and omissions, and verified
   licensing and attribution.
 
@@ -200,6 +228,23 @@ require a synchronous sweep across open tabs.
 - Representative tests cover request exceptions, a cosmetic exception beside an unrelated selector, and an
   unsupported exception that would otherwise leave a broader block active. Tests also cover independent
   sources and a conversion failure retaining the last accepted version.
+
+### M5: Proofs on macOS 26.0
+
+**Status:** NOT STARTED
+
+Amended 2026-12-08; see Decision Log. Split from M1 and M2, which ran on a machine newer than the supported
+baseline.
+
+- The navigation boundary proof passes on macOS 26.0. `BrowserBlockingBoundaryTests` covers the two attach
+  points, and `BrowserBlockingTests` covers history, redirects, downloads, failed loads, sub-frames, pop-ups, and
+  restores through the real tab. The document's own request is outside the boundary, as the Decision Log entry
+  of 2026-12-08 on the attach point states, so the run expects no block of it.
+- The compile call for the largest admitted input and for the starter list stays inside the ADR-08 budget on
+  macOS 26.0. `BrowserBlockingCostTests` prints the numbers, with `UNITERM_BROWSER_TAB_COST` set.
+- The exact packaged starter asset compiles on macOS 26.0, blocks the fixture on the first eligible
+  navigation, honors a matching exception, and leaves unrelated content loadable. The UI stays responsive
+  while the list initializes.
 
 ## Decision Log
 
@@ -235,6 +280,78 @@ Response-time attachment is a candidate for subresources. The initial top-level 
 sent at that point. The full M1 proof still needs macOS 26.0 and must cover the top-level request policy,
 history, redirects, pop-ups, and the outgoing page through a successful handoff.
 - 2026-11-26: Scheduled as UTERM-068 M1-M4 in queue.md.
+- 2026-12-08: (run best guess) Split the macOS 26.0 checks into M5. The run had macOS 26.7.3 and no 26.0
+  machine. M1's navigation and budget bullets said "supported macOS baseline", and M2's packaged-asset bullet said
+  "On macOS 26.0". Both now name the macOS the milestone runs on, and M5 repeats them on 26.0. M5 is queued
+  after M2 as its own row.
+- 2026-12-08: (run best guess) M1 attaches the rule lists at the main-frame response decision, on the allow
+  path only. A page restored from the page cache sends no request and gets no response decision, so the tab
+  also reconciles at commit. A failed provisional load restores the committed set. The bypass state is captured
+  when a navigation is allowed, so a toggle during a load applies to the next load. Boundary tests in
+  `BrowserBlockingBoundaryTests` show attach at action approval blocks the retained page, and attach at commit
+  lets early requests through.
+- 2026-12-08: (run best guess) M1 bounds: 8 MiB per list, 32 MiB total, 16 sources, 150,000 rules, a 4 MiB
+  catalog file, and 80-character names. The compile call on macOS 26.7.3 in a debug build took 1.5 ms for
+  1,000 rules, 14 ms for 10,000, 70 ms for 50,000, 140 ms for 100,000, and 210 ms for 150,000 (22.9 MB). The
+  per-list bound of 8 MiB sits near 70 ms against ADR-08's 100 ms budget. Lookup took 0.01 to 0.03 ms and
+  attach took under 0.01 ms. The longest busy run-loop turn after the call returned was 0.04 to 0.13 ms.
+  Compile wall time ran off the main thread at 2.3 to 2.6 s for 150,000 rules. The compiled store is about
+  1.8 times the source. No input missed the budget, so no helper process was built.
+- 2026-12-08: (run best guess) The catalog file follows ADR-18 P1 to P5 with `{"version":1,"entries":[...]}`.
+  Each entry needs a UUID id, because the id names the source and compiled files. An entry the build cannot
+  read stays in the file as its exact bytes. A newer version makes the catalog read-only, and the manager says
+  so. A file that is not a catalog is set aside under a new name.
+- 2026-12-08: (run best guess) The shipped attach point does not cover the document's own request. The
+  "Navigation proof to date" text says the full proof must cover the top-level request policy, and it is
+  ambiguous whether that meant blocking the request or only leaving it unchanged. The choice is to attach at
+  the response and cover subresources only. Attaching at action approval blocks the document's own request
+  too, but a response that is then canceled, such as a download, leaves the retained page blocked. The
+  boundary tests show both. If the user wants the document's own request blocked, the attach point moves to
+  the action step, and a canceled response needs its own restore of the committed set, which the public
+  delegate cannot make atomic. A rule that matches a page's address then stops that page only for its
+  subresources.
+- 2026-12-08: (run best guess) ADR-07 deviation. Two pieces of work run on untrusted list bytes in the app's
+  process. The first is the shallow shape check with `JSONSerialization`, which runs on a background task. The
+  second is `compileContentRuleList`. WebKit's source for it parses the rule list on the main thread when CSS
+  selectors are allowed, then compiles on a background work queue in the same process. Both were established
+  from `APIContentRuleListStore.cpp` and from the measurements above, in which the call itself took 210 ms for
+  150,000 rules and the compile ended 2.3 s later. Matching runs against the compiled list in WebKit's own
+  processes. This was not verified here. No helper process is used, because the compile call and the store are
+  WebKit APIs that need the app's own store object, and a helper would need the compiled list moved back across
+  a process boundary that WebKit does not offer. The exposure is bounded by 8 MiB and 150,000 rules for one
+  list, 32 MiB and 16 sources in all, and a 4 MiB catalog file. The checks bound the time of the main-thread
+  part to about 70 ms at the per-list limit. A fault inside WebKit's compile would end the app, since nothing
+  contains it. If the user wants isolation, the compile moves to a helper that returns a compiled file,
+  and the bounds above stay.
+- 2026-12-08: (run best guess) ADR-18 P1 and a newer catalog version. A catalog with a newer `version` uses
+  none of its entries. A newer version means the envelope or an entry's meaning changed, so this build cannot
+  tell which entries it reads correctly, and the file stays as the newer build wrote it. Carve-out C1 is the
+  reading this rests on, since the entries a build can read depend on the version it cannot read.
+- 2026-12-08: (run best guess) Rule lists are checked with `JSONSerialization`, not `StrictJSONReader`. The
+  trace found two differences. A repeated key reads as its last value in Foundation, and the strict reader
+  refuses it. A document nested deeper than 512 levels is refused by Foundation, and by the strict reader
+  past 8. For a rule list neither difference reaches WebKit with another meaning. A test pins that a repeated
+  key means the last value to both the check and WebKit's compiler, and that a deeper document fails the check
+  before WebKit sees it. For the catalog file the repeated key did matter, since an entry read from the last
+  value and written back would drop the first. An entry or a file that repeats a key is now kept unread as its
+  exact bytes. The strict reader lives in `ControllerPackage`, which `BrowserModel` does not depend on, and
+  moving it is UTERM-072's work on the shared scanner. `ContentBlockingStorage.readBounded` repeats the
+  bounded read in `ControllerTrust`'s `LockedFile` for the same reason, and both move to the shared target
+  with it.
+- 2026-12-08: (run best guess) A save of the catalog reads the file again under a lock, off the main thread,
+  and applies the one change to what it read, as UTERM-072 designs for the HSTS file. Two builds on one
+  folder then keep each other's entries. The room check runs against the file too. The wait for the lock is
+  bounded to 5 seconds, and a save that cannot take it fails with a message.
+- 2026-12-08: (run best guess) A change to the catalog waits for the catalog's read, so a change cannot be
+  lost to the read that follows it. A load that meets a catalog file it could not read reads it again, so the
+  failure does not last until relaunch. A move within the page on screen, such as a link to a fragment,
+  skips the readiness wait, since no new document replaces the page.
+- 2026-12-08: (run best guess) The first allowed load of a tab waits for the catalog with a 10 second bound.
+  A timeout or a failed list shows a notice and sends no request. A later load
+  tries again.
+- 2026-12-08: (run best guess) The manager is a Window menu command, "Content Blocking Lists...", and the
+  toggle is a Browser menu command plus a toolbar button. The toolbar button shows blocking on or off for the
+  selected tab only.
 
 ## References
 

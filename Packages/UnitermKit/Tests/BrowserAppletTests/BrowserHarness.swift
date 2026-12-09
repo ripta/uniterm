@@ -127,6 +127,7 @@ extension BrowserServices {
   static func testing(
     engine: @escaping @MainActor () -> SearchEngine = { .duckDuckGo },
     hsts: HSTSStore = HSTSStore(),
+    contentBlocking: ContentBlockingCatalog = ContentBlockingCatalog(),
     downloads: URL = FileManager.default.temporaryDirectory.appending(
       path: "uniterm-test-downloads-\(UUID().uuidString)", directoryHint: .isDirectory),
     reveal: FakeRevealer = FakeRevealer(), files: DownloadFileOperations = .live,
@@ -138,7 +139,8 @@ extension BrowserServices {
     waitScheduler: @escaping BrowserWaitScheduler = BrowserServices.realWaitScheduler
   ) -> BrowserServices {
     BrowserServices(
-      searchEngine: engine, hsts: hsts, downloadsDirectory: { downloads }, reveal: reveal,
+      searchEngine: engine, hsts: hsts, contentBlocking: contentBlocking,
+      downloadsDirectory: { downloads }, reveal: reveal,
       downloadFiles: files, downloadSweeper: sweeper,
       downloadCancelGrace: cancelGrace, clock: clock, hang: hang,
       capabilities: capabilities ?? BrowserCapabilities.set(adding: privateCapabilities),

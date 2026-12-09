@@ -208,8 +208,8 @@ let package = Package(
     .target(
       name: "BrowserApplet",
       dependencies: [
-        "DirectoryResolution", "AppletKit", "BrowserInspector", "BrowserModel", "Preferences",
-        "ProcessInspection",
+        "AtomicFile", "DirectoryResolution", "AppletKit", "BrowserInspector", "BrowserModel",
+        "Preferences", "ProcessInspection",
         "StatusKit", "Theme",
       ]),
     // What every helper's wire shares: frame headers, the framed socket with descriptor passing,
