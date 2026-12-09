@@ -33,7 +33,7 @@ private final class SessionRecordingHost: AppletHost {
 
   func appletDidExit(_ applet: any Applet) {}
   func appletDidChange(_ applet: any Applet) {}
-  func appletTabsDidChange(_ applet: any Applet) {}
+  func appletTabsDidChange(_ applet: any Applet, change: AppletTabChange) {}
   func applet(_ applet: any Applet, confirm request: AppletConfirmation, lifetime: LinkLifetime?)
     async -> Bool
   { false }

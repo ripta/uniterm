@@ -104,10 +104,12 @@ public protocol AppletHost: AnyObject {
   /// The title or the segments changed.
   func appletDidChange(_ applet: any Applet)
 
-  /// The applet's tab list changed: a tab opened, closed, or was selected, or a tab's title or
-  /// details changed. It fires for tabs in the background too, which `appletDidChange` does not
-  /// report.
-  func appletTabsDidChange(_ applet: any Applet)
+  /// The applet's tab list changed. `change` says what: the tabs that opened, closed, or changed
+  /// their title, details, or markers, and whether the selection moved. It fires for tabs in the
+  /// background too, which `appletDidChange` does not report. The call has no form without a
+  /// change, so a report that forgets to say what changed does not compile. An applet reports a
+  /// change that names no tab and no selection move as nothing.
+  func appletTabsDidChange(_ applet: any Applet, change: AppletTabChange)
 
   /// Asks the user. Nothing happens until the user answers. The question ends as a cancel when the
   /// lifetime does, so an answer never reaches an asker that moved on. A question that carries a
@@ -296,7 +298,7 @@ public protocol Applet: AnyObject {
   var segments: [AppletSegment] { get }
 
   /// The tabs the palette finds. It is never empty. An applet with nothing to switch between
-  /// publishes one tab for its whole session. The applet tells the host when it changes, with
+  /// publishes one tab for its whole session. The applet tells the host what changed, with
   /// `appletTabsDidChange`.
   var publishedTabs: AppletTabList { get }
 
@@ -446,7 +448,7 @@ public protocol Applet: AnyObject {
   /// Tells the applet which grants can act on its pane now. The host calls it as the applet takes
   /// a pane, and on every control change, before the applet's tabs next publish. An applet that
   /// marks its tabs publishes the markers in `publishedTabs` and tells the host with
-  /// `appletTabsDidChange`.
+  /// `appletTabsDidChange`, as a change to every tab.
   func authorityDidChange(_ authority: PaneAuthority)
 
   /// Gives the applet the accounting its window keeps for the results programs hold. An applet that

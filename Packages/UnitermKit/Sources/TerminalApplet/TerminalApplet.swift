@@ -35,6 +35,11 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     /// Names the tab to the palette. A restored tab is a new tab, so it gets a new ID.
     let id = AppletTabID.make()
 
+    /// The tab's published entry. The applet owns it and changes it in place, so the tab's
+    /// accessibility element stays the same object for as long as the tab lives. The applet's store
+    /// holds it while the tab is open.
+    let entry: AppletTabEntry
+
     /// What the tab has to start. A tab whose directory is still being checked has no launch yet.
     /// The launch exists once the check answers, and the session starts from it. Only `started`
     /// writes it, so the saved record cannot go stale.
@@ -103,6 +108,7 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     init(start: TabStart, title: String) {
       self.start = start
       self.title = title
+      self.entry = AppletTabEntry(id: id, title: title)
       self.workingDirectory = start.reportedPath
 
       let first = TerminalDescription.Tab(
@@ -249,13 +255,21 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
   /// Where shell tabs keep their scrollback from a quit to the next launch. Nil keeps none.
   private let scrollbackStore: ScrollbackStore?
 
-  private(set) var tabs: [Tab] {
+  private var table: TerminalTabTable {
     didSet { savedStateChanged() }
   }
+
+  /// Every tab, in the order the bar shows them. It is never empty. Only `splice` writes the table.
+  var tabs: [Tab] { table.list }
+
+  /// The tab with this ID, or nil when it closed. A hash, never a scan.
+  func tabByID(_ id: AppletTabID) -> Tab? { table.byID[id] }
 
   private var selectedIndex: Int {
     didSet {
       if selectedIndex != oldValue { savedStateChanged() }
+
+      if tabs.indices.contains(selectedIndex) { tabStore.selected = tabs[selectedIndex].id }
     }
   }
 
@@ -489,10 +503,20 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     self.view = container
 
     let title = Self.initialTitle(for: programWords)
+    let first = starts.map { Tab(start: $0, title: title) }
+    let store = AppletTabStore(
+      entries: first.map(\.entry),
+      selected: first.indices.contains(selected) ? first[selected].id : nil)
 
-    tabs = starts.map { Tab(start: $0, title: title) }
+    table = TerminalTabTable(first)
+    tabStore = store
+    publishedTabs = AppletTabList(following: store)
 
-    for tab in tabs { watch(tab) }
+    store.details = { [weak self] id in
+      self?.table.byID[id]?.workingDirectory.map { [$0] } ?? []
+    }
+
+    for tab in first { watch(tab) }
 
     container.setAccessibilityIdentifier("terminal-applet")
     container.addSubview(tabBar)
@@ -508,13 +532,13 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     container.onResize = { [weak self] in self?.layoutContents() }
 
     tabBar.onSelect = { [weak self] id in
-      guard let self, let index = self.tabs.firstIndex(where: { $0.id == id }) else { return }
+      guard let self, let index = self.tabByID(id)?.entry.position else { return }
 
       self.selectTab(at: index)
     }
     tabBar.onNew = { [weak self] in self?.openTab() }
     tabBar.onClose = { [weak self] id in
-      guard let self, self.tabs.contains(where: { $0.id == id }) else { return }
+      guard let self, self.tabByID(id) != nil else { return }
 
       Task { @MainActor [weak self] in _ = await self?.closeTabs(ids: [id]) }
     }
@@ -585,38 +609,55 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
 
   /// Each tab with its title and the directory its shell last reported. The directory is shown as
   /// reported, even one from another machine, since it is only text to search.
-  public var publishedTabs: AppletTabList {
-    syncTabStore()
-
-    return AppletTabList(following: tabStore)
-  }
+  public let publishedTabs: AppletTabList
 
   /// The one store of published entries. It outlives every title and selection change, so a tab's
-  /// accessibility element is the same object throughout.
-  private lazy var tabStore: AppletTabStore = {
-    let store = AppletTabStore(
-      entries: tabs.map { AppletTabEntry(id: $0.id, title: $0.title) }, selected: selectedTab?.id)
+  /// accessibility element is the same object throughout. `splice` is its only writer of inserts and
+  /// removes. It journals each write, and `reportTabs` drains the journal to the host.
+  let tabStore: AppletTabStore
 
-    store.details = { [weak self] id in
-      self?.tabs.first { $0.id == id }?.workingDirectory.map { [$0] } ?? []
-    }
+  /// Recomputes a tab's entry from its title and the pane's authority. The entry notes the change in
+  /// the store only when it really differs.
+  private func publish(_ tab: Tab) {
+    let published = authority.applyingChip(to: AppletTab(id: tab.id, title: tab.title))
 
-    return store
-  }()
+    tab.entry.update(title: published.title, markers: published.markers)
+  }
 
-  /// Brings the store in line with the tabs: their order, titles, chips, and the selection.
-  private func syncTabStore() {
-    precondition(!tabs.isEmpty, "a terminal always holds a tab")
+  /// The one writer of the tab list, its map, and the store's entries. Nothing calls out between
+  /// the first write and the last, so no reader sees them disagree. `removing` is ascending, and
+  /// `at` counts from the tabs that stay. The caller writes the selection after it.
+  @discardableResult
+  private func splice(
+    removing indexes: [Int] = [], inserting new: [Tab] = [], at position: Int = 0
+  ) -> [Tab] {
+    let removed = table.splice(removing: indexes, inserting: new, at: position)
 
-    tabStore.reconcile(ids: tabs.map(\.id)) { id in AppletTabEntry(id: id, title: "") }
+    tabStore.remove(at: indexes)
+    tabStore.insert(new.map(\.entry), at: position)
 
-    for tab in tabs {
-      let published = authority.applyingChip(to: AppletTab(id: tab.id, title: tab.title))
+    for tab in new { publish(tab) }
 
-      tabStore.entry(for: tab.id)?.update(title: published.title, markers: published.markers)
-    }
+    return removed
+  }
 
-    if let selected = selectedTab?.id { tabStore.selected = selected }
+  /// Tells the host what changed in the tabs since the last report, and nothing when nothing did.
+  private func reportTabs() {
+    let change = tabStore.takeChange()
+
+    guard !change.isNone else { return }
+
+    host?.appletTabsDidChange(self, change: change)
+  }
+
+  /// Whether the applet holds this very tab.
+  private func holds(_ tab: Tab) -> Bool {
+    table.byID[tab.id] === tab
+  }
+
+  /// The position of a tab this applet holds. A tab that closed has none.
+  private func position(of tab: Tab) -> Int? {
+    holds(tab) ? tab.entry.position : nil
   }
 
   /// True when any tab is running something. A tab at an idle shell prompt is not.
@@ -659,22 +700,27 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
         origin: origin.loadOrigin, from: self, to: host)
     }
 
-    let live = tabs.filter { $0.session != nil || $0.awaitingRun || $0.isWaitingForDirectory }
+    let failed = tabs.indices.filter { index in
+      let tab = tabs[index]
 
-    guard !live.isEmpty else {
+      return tab.session == nil && !tab.awaitingRun && !tab.isWaitingForDirectory
+    }
+
+    guard failed.count < tabs.count else {
       host?.appletDidExit(self)
       return
     }
 
-    if live.count != tabs.count {
+    if !failed.isEmpty {
       let selected = selectedTab
-      tabs = live
-      selectedIndex = selected.flatMap { selected in tabs.firstIndex { $0 === selected } } ?? 0
+
+      splice(removing: failed)
+      selectedIndex = selected.flatMap { position(of: $0) } ?? 0
     }
 
     refreshTabs()
     updateSegments()
-    host?.appletTabsDidChange(self)
+    reportTabs()
   }
 
   public func close() {
@@ -742,8 +788,12 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     guard authority != self.authority else { return }
 
     self.authority = authority
+
+    for tab in tabs { publish(tab) }
+
+    tabStore.markWholeList()
     tabBar.update(list: publishedTabs, canOpenTab: canOpenTab)
-    host?.appletTabsDidChange(self)
+    reportTabs()
   }
 
   public func adoptFirstTab(for caller: AppletCaller) {
@@ -799,7 +849,7 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
 
   /// Removes a tab whose program is over, or the whole pane when it is the last tab.
   private func end(_ tab: Tab) {
-    guard let index = tabs.firstIndex(where: { $0 === tab }) else { return }
+    guard let index = position(of: tab) else { return }
 
     if let identity = tab.processIdentity {
       host?.applet(self, sessionEnded: tab.id, pid: identity.pid, started: identity.started)
@@ -941,7 +991,7 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     watch(tab)
 
     let position = min(selectedIndex + 1, tabs.count)
-    tabs.insert(tab, at: position)
+    splice(inserting: [tab], at: position)
     selectedIndex = position
     tabOwners[tab.id] = caller
 
@@ -950,7 +1000,7 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     refreshTabs()
     updateSegments()
     host?.appletDidChange(self)
-    host?.appletTabsDidChange(self)
+    reportTabs()
 
     if caller == nil || hadFocus { focus() }
 
@@ -973,13 +1023,13 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     refreshTabs()
     updateSegments()
     host?.appletDidChange(self)
-    host?.appletTabsDidChange(self)
+    reportTabs()
 
     if hadFocus { focus() }
   }
 
   public func selectTab(id: AppletTabID) -> Bool {
-    guard let index = tabs.firstIndex(where: { $0.id == id }) else { return false }
+    guard let index = tabByID(id)?.entry.position else { return false }
 
     selectTab(at: index)
     return true
@@ -1013,7 +1063,7 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
   private func closeTabs(_ targets: [Tab]) async -> TabCloseResult {
     guard tabs.count > 1 else { return .nothingToClose }
 
-    let live = targets.filter { target in tabs.contains { $0 === target } }
+    let live = targets.filter { holds($0) }
 
     guard !live.isEmpty else { return .declined }
 
@@ -1044,7 +1094,7 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
       }
     }
 
-    let remaining = live.filter { target in tabs.contains { $0 === target } }
+    let remaining = live.filter { holds($0) }
 
     guard tabs.count > 1, remaining.count < tabs.count else { return .nothingToClose }
 
@@ -1148,7 +1198,7 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     closedTabs.removeAll { $0.stamp == stamp }
 
     let position = min(max(entry.index, 0), tabs.count)
-    tabs.insert(tab, at: position)
+    splice(inserting: [tab], at: position)
 
     if select {
       selectedIndex = position
@@ -1159,7 +1209,7 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     refreshTabs()
     updateSegments()
     host?.appletDidChange(self)
-    host?.appletTabsDidChange(self)
+    reportTabs()
     return .reopened(title: entry.title)
   }
 
@@ -1172,14 +1222,19 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
 
   private func removeTab(at index: Int) {
     let hadFocus = hasFocus
-    let tab = tabs.remove(at: index)
+    let tab = splice(removing: [index])[0]
+
+    if index < selectedIndex {
+      selectedIndex -= 1
+    } else {
+      selectedIndex = min(selectedIndex, tabs.count - 1)
+    }
+
     tabOwners[tab.id] = nil
     pendingStarts[tab.id] = nil
     tab.lifetime.end()
 
-    if let question = closeQuestion,
-      !question.tabs.contains(where: { open in tabs.contains { $0 === open } })
-    {
+    if let question = closeQuestion, !question.tabs.contains(where: { holds($0) }) {
       question.lifetime.end()
     }
 
@@ -1193,16 +1248,10 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     tab.session?.close()
     tab.session = nil
 
-    if index < selectedIndex {
-      selectedIndex -= 1
-    } else {
-      selectedIndex = min(selectedIndex, tabs.count - 1)
-    }
-
     refreshTabs()
     updateSegments()
     host?.appletDidChange(self)
-    host?.appletTabsDidChange(self)
+    reportTabs()
 
     if hadFocus { focus() }
   }
@@ -1215,7 +1264,13 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
 
     let session = try engine.makeSession(launch: replaying, clipboardPolicy: clipboardPolicy)
     tab.pendingReplay = nil
+
+    let before = tab.workingDirectory
+
     tab.started(from: launch)
+
+    if tab.workingDirectory != before { tabStore.markChanged(tab.id) }
+
     tab.remoteWatcher?.stop()
     tab.remoteWatcher = nil
     tab.remoteSource = nil
@@ -1266,7 +1321,7 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
   private func finishCheck(id: AppletTabID, generation: Int, resolved: ResolvedDirectory) {
     pendingStarts[id] = nil
 
-    guard !closed, let tab = tabs.first(where: { $0.id == id }), tab.isWaitingForDirectory,
+    guard !closed, let tab = tabByID(id), tab.isWaitingForDirectory,
       tab.generation == generation
     else { return }
 
@@ -1286,7 +1341,7 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
 
       if tabs.count == 1 {
         host?.appletDidExit(self)
-      } else if let index = tabs.firstIndex(where: { $0 === tab }) {
+      } else if let index = position(of: tab) {
         removeTab(at: index)
       }
 
@@ -1296,7 +1351,7 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     refreshTabs()
     updateSegments()
     host?.appletDidChange(self)
-    host?.appletTabsDidChange(self)
+    reportTabs()
 
     if heldFocus { focus() }
   }
@@ -1322,7 +1377,7 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     refreshTabs()
     updateSegments()
     host?.appletDidChange(self)
-    host?.appletTabsDidChange(self)
+    reportTabs()
     focus()
   }
 
@@ -1408,16 +1463,22 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     case .titleChanged(let value):
       let cleaned = Self.sanitized(value, limit: 80)
       tab.title = cleaned.isEmpty ? Self.defaultTitle : cleaned
+      publish(tab)
       tabBar.update(list: publishedTabs, canOpenTab: canOpenTab)
 
       if isSelected { host?.appletDidChange(self) }
 
-      host?.appletTabsDidChange(self)
+      reportTabs()
 
     case .workingDirectoryChanged(let path):
+      let before = tab.workingDirectory
+
       tab.report(directory: path)
       tab.shellReportedDirectory = path
-      host?.appletTabsDidChange(self)
+
+      if tab.workingDirectory != before { tabStore.markChanged(tab.id) }
+
+      reportTabs()
 
       if isSelected {
         rebuildSegments()
@@ -1566,7 +1627,7 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
 
         tab.verifyingLink = false
 
-        guard let self, let tab = self.tabs.first(where: { $0.id == id }) else { return }
+        guard let self, let tab = self.tabByID(id) else { return }
 
         if let refusal {
           Self.linkLog.debug(
@@ -1603,7 +1664,7 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
 
     tab.remoteWatcher = makeRemoteWatcher(root) { [weak self] client in
       Task { @MainActor in
-        guard let self, let tab = self.tabs.first(where: { $0.id == id }) else { return }
+        guard let self, let tab = self.tabByID(id) else { return }
 
         self.markRemote(.client(client), in: tab)
       }

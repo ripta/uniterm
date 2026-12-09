@@ -1,3 +1,5 @@
+import AppletKit
+import AppletTestSupport
 import BrowserTestSupport
 import StatusKit
 import WebKit
@@ -166,6 +168,47 @@ final class BrowserScriptTabTests: XCTestCase {
     await harness.host.until("the rest open") { harness.applet.tabCount == 17 }
 
     XCTAssertEqual(harness.applet.store.positionWrites - written, 5 + 1)
+  }
+
+  /// Catches a bulk open reported tab by tab, or as the whole list. A yes opens five held tabs in one
+  /// splice, so the host hears one range insert at the place they went in, and a copy built from
+  /// the reports alone matches the pane afterward.
+  func testYesReportsTheFiveHeldTabsAsOneRangeInsert() async throws {
+    let harness = try await make()
+    defer { harness.stop() }
+
+    let page = harness.tab
+
+    harness.applet.openTab()
+    harness.applet.selectTab(at: 0)
+
+    try await open(15, in: page, harness)
+    await waitForQuestion(harness)
+
+    let recording = harness.host.recording
+    let replayer = TabReportReplayer(harness.applet.publishedTabs)
+    var problems: [String] = []
+
+    recording.onTabChange = { applet, change in
+      if let problem = replayer.replay(change, from: applet.publishedTabs) {
+        problems.append(problem)
+      }
+    }
+    recording.forgetReports()
+
+    answer(true, harness)
+
+    await harness.host.until("the rest open") { harness.applet.tabCount == 17 }
+
+    let inserts = recording.tabChangeValues.filter { !$0.inserted.isEmpty }
+    let range = try XCTUnwrap(inserts.first?.inserted.first)
+
+    XCTAssertEqual(inserts.count, 1)
+    XCTAssertEqual(inserts.first?.inserted.count, 1)
+    XCTAssertEqual(range.count, 5)
+    XCTAssertEqual(range.lowerBound, 11)
+    XCTAssertFalse(inserts.first?.isWholeList ?? true)
+    XCTAssertTrue(problems.isEmpty, "\(problems)")
   }
 
   /// The pane's tabs by title, left to right.

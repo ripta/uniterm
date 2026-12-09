@@ -105,7 +105,7 @@ extension BrowserApplet {
     rebuildWaiting.remove(tab.id)
 
     tab.rebuildAfterRun()
-    refresh(.tab(tab))
+    refresh(.changed(tab.id))
   }
 
   /// Whether the run-end marker shows on a tab: its run ended, the tab was spared or waits for a

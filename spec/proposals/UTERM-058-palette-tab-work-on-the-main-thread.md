@@ -20,7 +20,8 @@
   decisions and Decision Log.
 - Bug `20261122-terminal-tab-changes-walk-every-tab` — M2 fixes its lookups by tab ID. Its other walks stay with it.
 - Bug `20261123-script-tab-numbers-keep-closed-tabs` — "The tab report names what changed by ID" closes it. A reported
-  remove drops the removed tabs' script tab numbers. The bug's pane-level half is already fixed.
+  remove drops the removed tabs' identities. Amended 2026-12-09; see Decision Log. The bug's pane-level half is already
+  fixed.
 - UTERM-002 — "The palette ranks tabs off the main thread" replaces the live query's walk of the pane tree, and keeps a
   second copy of each tab's derived text. UTERM-002 is implemented, so it is superseded in part, not edited.
 
@@ -29,9 +30,10 @@
 - ADR-08, no carve-out: a pane's first ingest into the palette's index reads each of its tabs once on the main thread.
   It runs once per restore, bulk open, or applet swap, and rides on work that is already linear in the tabs it brings.
   UTERM-053 declares the applet's own share of that work. This entry covers the window's share.
-- ADR-08, no carve-out: a pane is read again in full after a pane-level event, such as a terminal's start, and after
-  the index finds its count disagrees with the pane's. A pane-level event already walks every tab once, per UTERM-053.
-  A count mismatch happens only after an applet reports a change wrongly.
+- ADR-08, no carve-out: a pane is read again in full after a pane-level event, such as a terminal's authority change,
+  and after the index finds its count disagrees with the pane's. A pane-level event already walks every tab once, per
+  UTERM-053. A count mismatch happens only after an applet reports a change wrongly. The terminal's start is no longer
+  such an event, since it reports the tabs it dropped by ID. Amended 2026-12-09; see Decision Log.
 
 ## Summary
 
@@ -59,7 +61,8 @@ Choosing a tab, and scripting's tab lookups in `WindowScripting.swift`, scan the
 
 So a background page in a large browser pane that changes its title in a loop costs up to 10 full rebuilds a second,
 while the palette shows. Typing costs one more full rebuild per keystroke. A pane has no tab cap, per UTERM-039 and
-UTERM-053.
+UTERM-053. Since UTERM-061 the wake updates the rows in place, which lists every tab and ranks none, so the cost is that
+listing and not a rebuild. Amended 2026-12-09; see Decision Log.
 
 UTERM-053 kept these walks out of its scope. It rejected bounding the rebuild there as an addition, since that leaves
 the per-keystroke filter linear and needs a per-tab change report from every applet to the host.
@@ -160,34 +163,45 @@ revision per tab that the palette compares. Either is a new host contract.
 Decision: `appletTabsDidChange` takes a change value. The call has no form that omits the change, so a call site that
 forgets fails to compile.
 
-- The forms are: a set of tab IDs whose title or details changed; an insert of a contiguous range at a position; a
-  remove of a set of tab IDs; a selection change; and the whole list. Removes name IDs, never positions, since the
-  index is keyed by ID and a positional remove would delete the wrong entry after one missed message.
+- The change is one value that carries any of these parts together: a set of tab IDs whose title or details changed;
+  inserts of contiguous ranges at positions; a remove of a set of tab IDs; a selection move; and the whole list. A
+  consumer applies removes first, then inserts read by position, then changes read by ID. Several parts are needed in
+  one value, since the questions applet's first open removes the placeholder and inserts the question in one report, and
+  a terminal open inserts a tab and moves the selection. Removes name IDs, never positions, since the index is keyed by
+  ID and a positional remove would delete the wrong entry after one missed message. A change that names nothing is
+  never sent to the host. Amended 2026-12-09; see Decision Log.
 - The whole-list form is for applets with one tab, where it costs one tab, and for pane-level events, where it reads
-  the pane again in full as ADR Deviations declares. A multi-tab applet reports a change to some of its tabs by ID.
-- The host's change value is the same AppletKit type as UTERM-053's refresh change value. UTERM-053's refresh change
-  is amended to name removed tabs by ID, which its ID map resolves with no scan. So one fact has one vocabulary.
+  the pane again in full as ADR Deviations declares. A terminal's start reports the tabs it dropped by ID, so it is not
+  such an event. Amended 2026-12-09; see Decision Log. A multi-tab applet reports a change to some of its tabs by ID.
+- The host's change value is an AppletKit type that UTERM-053's refresh declares. An applet's tab store journals its own
+  writes, and the applet drains the journal into the value it reports. The browser's refresh still declares what it
+  means to publish, and the journal is what the host hears. So one fact has one vocabulary. Amended 2026-12-09; see
+  Decision Log.
 - The window reads each named tab's title and details from the published list by ID, then sends them to the index. The
   published list stays the only source of each tab's text.
 - A lookup by ID in an applet with no tab cap must not scan. An applet with a cap, such as the questions applet, may
   scan, since its cap bounds the scan. The browser's goes through its map after UTERM-053 M1. The terminal's scans
-  today, and
+  today, and its every report rebuilt its store. Amended 2026-12-09; see Decision Log. The
   bug `20261122-terminal-tab-changes-walk-every-tab` has no owner. So M2 gives the terminal a map from ID to tab, which
   that bug calls no design call. The bug keeps its other walks.
 - The read-through view returns a tab's details by ID. UTERM-053's published entry holds no details, and the terminal's
   working directory is a detail the palette searches. This amends UTERM-053's view. See Impacts.
-- The window also drops each removed tab's script tab number when a report names the remove. Scripting gives a tab its
-  number the first time a script sees it, and today the window keeps the entry until the tab's pane leaves. A pane
-  that opens and closes tabs all day grows the entries without bound. Numbers still only grow, so a dropped number is
-  never issued again. See bug `20261123-script-tab-numbers-keep-closed-tabs`. Amended 2026-11-24; see Decision Log.
+- The window also drops each removed tab's identity when a report names the remove. Scripting gives a tab an opaque
+  identity the first time a script sees it, and the window kept the entry until the tab's pane left. A pane that opens
+  and closes tabs all day grew the entries without bound. A dropped identity is never issued again, since each is a
+  fresh random draw that the table checks against the ones it holds. A whole-list report drops the identities of tabs
+  the pane no longer lists, through a per-pane index. See bug `20261123-script-tab-numbers-keep-closed-tabs`. Amended
+  2026-11-24 and 2026-12-09; see Decision Log.
 
 Rationale: one source for each tab's text keeps UTERM-053's "no second copy to drift" rule. A report that carried the
 values was rejected. Each applet would state a tab's text twice, once in its published list and once in the report, and
 a fallback title built differently on one path would leave the palette showing text the bar does not. A revision per tab
 was rejected, since finding the changed tabs visits every tab per report. Re-reading the changed pane was rejected for
-the same cost, which is the retitle loop in the Motivation. Observing each published entry's setter was rejected. It
-needs a second mechanism for inserts, removes, and the selection, and its callbacks would fire partway through the
-browser's position pass.
+the same cost, which is the retitle loop in the Motivation. Observing each published entry's setter with a callback was
+rejected. It needs a second mechanism for inserts, removes, and the selection, and its callbacks would fire partway
+through the browser's position pass. A journal in the tab store, drained by the applet, is not that. The store is the
+one writer of inserts, removes, and the selection too. It has no callbacks, so nothing fires mid-pass. Amended
+2026-12-09; see Decision Log.
 
 ## Design Decisions (Open)
 
@@ -265,13 +279,14 @@ Nothing in M1 can cancel M2 or M3.
 
 ### M2: The tab report names what changed
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - Every applet that calls `appletTabsDidChange` passes a change value, and a call without one fails to compile
 - A test shows that a title change, a directory change, an open, a close, and a selection change in one tab of a large
   pane are each reported by ID, not as the whole list
 - A test shows that a bulk open is reported as one range insert, and that the terminal's start-time drop of failed
-  tabs is reported as one remove of their IDs
+  tabs is reported as one remove of their IDs. A terminal's multi-close reports one remove for each tab, so the
+  window's cost per report stays constant. Amended 2026-12-09; see Decision Log.
 - A per-applet contract test shows that after each kind of change, the tabs the reports describe match the published
   list
 - A test shows that the window reads a named tab's title and details by ID with no scan, for the browser and the
@@ -284,13 +299,61 @@ Nothing in M1 can cancel M2 or M3.
   by ID, both for adds and removes among several open questions and for the swap from its empty placeholder to the
   first question, which changes the tab's ID while the count stays one
 - The terminal's ID map has one owner: UTERM-053 M1's close-by-ID work does not build a second one
-- A random sequence of opens, closes, bulk opens, and the start-time drop of failed tabs leaves the terminal's ID map
-  matching its tabs, as UTERM-053 M1 tests the browser's
+- A random sequence of opens, runs of opens, closes, multi-closes, and the start-time drop of failed tabs leaves the
+  terminal's ID map matching its tabs, as UTERM-053 M1 tests the browser's. Amended 2026-12-09; see Decision Log.
 - `chooseTab` no longer checks `contains` before `selectTab(id:)`, and choosing a closed tab still takes the tab-gone
   path
-- A test shows that a reported remove drops the removed tabs' script tab numbers, in a pane that stays open, including a
-  Close Other Tabs over many tabs. A closed tab's number names nothing, the window keeps no entry for it, and a later
-  tab gets a number never issued before. Amended 2026-11-24; see Decision Log.
+- A test shows that a reported remove drops the removed tabs' identities, in a pane that stays open, including a Close
+  Other Tabs over many tabs. A closed tab's identity resolves to nothing, and the table holds no entry for it in either
+  direction. The pane's identity count equals its surviving listed tabs and does not grow over repeated open, list, and
+  close cycles. Surviving tabs keep their identities, and a later tab's identity is a fresh draw equal to none seen. A
+  report naming one tab at a large count reads no other tab. Amended 2026-11-24 and 2026-12-09; see Decision Log.
+
+**As built:**
+
+Every applet reports an `AppletTabChange` and a call without one fails to compile. The value is a struct in AppletKit
+that carries any of: the whole list, a set of removed IDs, inserted position ranges, a set of changed IDs, and a
+selection move. It is built only through factories, `merging`, or the tab store, so no caller writes the parts by hand.
+A consumer applies removes, then inserts by position, then changes by ID. The empty value never reaches the host.
+
+`AppletTabStore` journals its own writes, and the applet drains the journal with `takeChange()` into what it reports.
+An insert then an update reports as an insert only. An insert then a remove names neither. A returning ID is in both
+the removes and the inserts. A reorder in `reconcile` reports the whole list. The browser's `refresh` still takes a
+declared change, which says which entries to publish. The value the host hears is the drained journal. A debug check
+confirms the drain is not wider than the declaration. The check allows a nested refresh to drain inserts and removes
+first. The store counts its entry fetches in a probe, `entryReads`, which tests read.
+
+The terminal keeps its tabs and its ID map in one value, `TerminalTabTable`, with one splice that every open, close, and
+start-time drop goes through. Each tab owns its published entry, so the store's `syncTabStore` walk is gone. A title
+event publishes one entry. A directory event marks one tab changed, only when the directory really differs. A start that
+drops failed tabs reports one remove of their IDs. A start that drops none reports nothing. `contains`,
+`selectTab(id:)`, and the applet's own lookups read no tab but the one they name. A multi-close reports one remove for
+each tab.
+
+The questions applet reports its drained journal after each `reconcile`. The first open reports the placeholder's
+remove and the question's insert in one value. The viewers and the Repl report the whole list. The window drops the
+identities of removed tabs by key. A whole-list report drops the identities of tabs the pane no longer lists, through a
+per-pane index in `PlaceIdentities`, so no other pane is asked. `chooseTab` no longer checks `contains`. A pure reader,
+`PaneTabUpdate`, turns a report into the removed IDs, inserted tabs read by position, and changed tabs read by ID. In
+production nothing reads it until M3, so the window's `paneTabUpdateSink` stays unset. Tests set it.
+
+The shared `TabReportReplayer` in `AppletTestSupport` keeps a copy of a pane's list from the reports alone, and says
+where the copy and the published list differ, selection included. It is for any applet's tests.
+
+Cost, from `make palette-cost` on 2026-12-09, one run, same machine as M1. The applet's report to the window, at 10,000
+tabs, `report_ms` min / median / max: 0.098 / 0.120 / 0.218, against M1's 1.03 median. At 1,000 tabs: 0.014 / 0.015 /
+0.133, against M1's 0.12. The report no longer grows with the tab count. The wake's in-place update still lists every
+tab and is M3's work.
+
+Not built: the plan's bound that collapses a journal larger than the tab count to the whole list. The journal's size is
+bounded by the tab count at the last drain plus the current count. The changed and inserted sets hold only IDs the store
+holds. The removed set holds IDs held at the last drain. So 9,999 closes with no report between give one report of 9,999
+removed IDs, and a reader's cost follows the removed count. The by-ID scans in `WindowScripting` and the goto and
+control handlers stay as they were. They are scripting's own lookups and not the report's.
+
+The browser's declared change still names inserted and removed parts that only a debug check reads. The call sites name
+the real event, and the check confirms the declaration against the drain. Shrinking the declaration to the changed IDs
+would make those sites say `.none` and lose the check.
 
 ### M3: The palette ranks tabs off the main thread
 
@@ -393,9 +456,9 @@ Nothing in M1 can cancel M2 or M3.
   of bug `20261123-script-tab-numbers-keep-closed-tabs`. Before this, "The tab report names what changed by ID" served
   only the palette, and M2 had no check for scripting's numbers. The window has no per-tab close signal until M2's
   remove report, so the bug's tab-level half cannot be fixed sooner. Diffing a pane's tabs at every report was rejected,
-  since it is the per-report walk this proposal removes. A separate close callback was rejected, since it gives one
-  fact two vocabularies. The bug's pane-level half landed at that triage: a pane that leaves the window drops its tabs'
-  numbers.
+  since it is the per-report walk this proposal removes. A separate close callback was rejected, since it gives one fact
+  two vocabularies. The bug's pane-level half landed at that triage: a pane that leaves the window drops its tabs'
+  numbers.  Amended 2026-12-09; see Decision Log.
 
 - 2026-12-09: (run best guess) M1's measurement build amended from "a release build" to "an optimized test build". The
   package's gated cost targets, `map-cost` and `page-draw-cost`, build the tests with `-O` in the debug configuration,
@@ -411,6 +474,43 @@ Nothing in M1 can cancel M2 or M3.
   wake lists every tab and ranks none, at about 40 ms. So the sentence now names the per-tab listing with the match and
   the sort. The decision stands, since the index already moves the listing off the main thread. The passage carries no
   `**Decided by:** user` line.
+- 2026-12-09: "The tab report names what changed by ID" amended after M2. (run best guess) Six changes. First, the
+  forms. The list said one form per report. M2 needs several in one value, since the questions applet's first open
+  removes a tab and inserts one, and a terminal open inserts a tab and moves the selection. The value now carries any of
+  its parts, applied removes first, then inserts by position, then changes by ID. Second, a change that names nothing is
+  never sent, so the host has no empty-change case. Third, the shared type. The old text said the host's type was "the
+  same type as UTERM-053's refresh change, amended to name removed tabs by ID". Now UTERM-053's refresh declares what to
+  publish, and the host hears the drained journal of the tab store, which is exact. Fourth, the setter-observer
+  rejection did not cover a journal in the tab store. Its two reasons were a second mechanism for inserts, removes, and
+  the selection, and callbacks that fire mid-pass. The store is the one writer of all of them, and it has no callbacks,
+  so neither reason applies. Fifth, a terminal multi-close. The old text implied one remove of a set of IDs for a Close
+  Other Tabs. The browser does that. The terminal closes its tabs one at a time, so it reports one remove for each tab,
+  and the window's cost per report stays constant. Sixth, the terminal's start reports the tabs it dropped by ID, so the
+  pane-level re-read in ADR Deviations no longer names it. The journal bound in the plan was not built. The journal
+  holds at most the tab count at the last drain plus the current count, so a report can name every tab that closed since
+  the last one. If the journal guess is wrong, applets would declare each change by hand, and the browser's debug check
+  would be the only guard.
+- 2026-12-09: The terminal's lookup claim corrected. (run best guess) The decision said the terminal's `contains` and
+  `selectTab(id:)` were the scans. The walk that cost every report was the terminal's rebuild of its published store,
+  which every title and directory event ran. M2 removes that walk and gives the terminal one owner for its tabs and its
+  ID map. The terminal's "bulk opens" in the random-sequence check became runs of opens and multi-closes, since the
+  terminal has no single bulk open.
+- 2026-12-09: Script tab numbers are now identities. (run best guess) `ScriptTabNumbers` was replaced by
+  `PlaceIdentities`, which draws an opaque identity of 128 random bits for each place. So "numbers still only grow" no
+  longer holds. The table checks a new draw against the identities it holds, and it no longer holds a dropped one. A
+  dropped identity is therefore not reissued in practice, because a repeat is as unlikely as any 128-bit collision. A
+  whole-list report prunes the identities of tabs the pane no longer lists, bounded by the reporting pane through a
+  per-pane index. A reported remove drops identities by key and skips an ID the list still holds, since a returning ID
+  is in both the removes and the inserts. If the pruning guess is wrong, a whole-list report leaves stale identities
+  until the pane closes.
+- 2026-12-09: The Motivation's "up to 10 full rebuilds a second" amended. (run best guess) Since UTERM-061 the wake
+  updates the rows in place, which lists every tab and ranks none. The cost is that listing.
+- 2026-12-09: M2 leaves the optional by-ID scans in scripting and the goto and control handlers as they are. (run best
+  guess) They are scripting's own lookups, and no M2 check needs them.
+- 2026-12-09: UTERM-053's text is left alone. (run best guess) It says the refresh change has "an insert at a position"
+  and "one tab, a set of tabs", and that the window's tab report shares the type. UTERM-053 is implemented and frozen.
+  Its decision text is not an As built block or a claim about what shipped, so a correction needs the user to say which
+  side is wrong. This entry records the difference for that decision.
 
 ## References
 

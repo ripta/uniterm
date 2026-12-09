@@ -575,18 +575,15 @@ public final class QuestionsApplet: Applet {
       title: title, segments: segments, tabIDs: book.entries.map(\.id), titles: names,
       selected: book.selected)
 
-    guard shown != lastShown else { return }
+    if shown != lastShown {
+      lastShown = shown
 
-    let tabsChanged =
-      lastShown.map {
-        $0.titles != shown.titles || $0.tabIDs != shown.tabIDs || $0.selected != shown.selected
-      } ?? true
+      host?.appletDidChange(self)
+    }
 
-    lastShown = shown
+    let change = tabStore.takeChange()
 
-    host?.appletDidChange(self)
-
-    if tabsChanged { host?.appletTabsDidChange(self) }
+    if !change.isNone { host?.appletTabsDidChange(self, change: change) }
   }
 }
 

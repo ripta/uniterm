@@ -2166,12 +2166,15 @@ final class WindowScriptingTests: XCTestCase {
 
   /// Catches a tab closed inside a pane that stays open whose identity keeps naming it. A
   /// controller that opens and closes tabs in one long-lived pane would grow the table without
-  /// bound. The closed tab's identity must name nothing, the open tabs' must still resolve, and a
-  /// tab opened later must get an identity never issued before.
+  /// bound. The reported remove drops the closed tab's identity, so it resolves to nothing and the
+  /// table holds no entry for it in either direction. The pane's identity count equals its
+  /// surviving tabs and does not grow over repeated open, list, and close cycles. Surviving tabs
+  /// keep their identities, and every later tab gets an identity drawn fresh, equal to none seen.
   func testClosingATabDropsItsIdentityWhileThePaneStaysOpen() async throws {
     let fixture = makeFixture()
-    let (_, pane) = try fixture.openWindow()
+    let (controller, pane) = try fixture.openWindow()
     let applet = try XCTUnwrap(fixture.made.first)
+    let paneID = NodeID(rawValue: pane.pane)
     applet.tabCount = 3
 
     func tabIdentities() throws -> [String] {
@@ -2179,7 +2182,7 @@ final class WindowScriptingTests: XCTestCase {
 
       guard
         let entry = try listed.first(where: {
-          fixture.pane(of: try record($0)["pane-id"]) == NodeID(rawValue: pane.pane)
+          fixture.pane(of: try record($0)["pane-id"]) == paneID
         })
       else { return [] }
 
@@ -2189,26 +2192,81 @@ final class WindowScriptingTests: XCTestCase {
       }
     }
 
+    func held() -> Int {
+      controller.placeIdentities.tabIdentityCount(in: paneID, of: controller.scriptWindowID)
+    }
+
     let before = try tabIdentities()
     let closedID = applet.tabID(1)
 
     XCTAssertEqual(before.count, 3)
+    XCTAssertEqual(held(), 3)
 
     applet.removeTab(at: 1)
-    applet.tabsChanged()
+    applet.tabsChanged(.removed(closedID))
 
     XCTAssertNil(
       fixture.tab(of: .string(before[1])), "a closed tab's identity still names a tab")
     XCTAssertEqual(fixture.tab(of: .string(before[0])), applet.tabID(0))
     XCTAssertEqual(fixture.tab(of: .string(before[2])), applet.tabID(1))
     XCTAssertNotEqual(closedID, applet.tabID(1))
+    XCTAssertEqual(held(), 2)
 
-    applet.openTab()
+    var seen = Set(before)
 
-    let after = try tabIdentities()
+    for _ in 0..<4 {
+      applet.openTab()
 
-    XCTAssertEqual(after.count, 3)
-    XCTAssertFalse(before.contains(try XCTUnwrap(after.last)))
+      let listed = try tabIdentities()
+      let fresh = try XCTUnwrap(listed.last)
+
+      XCTAssertEqual(listed.count, 3)
+      XCTAssertEqual(held(), 3)
+      XCTAssertFalse(seen.contains(fresh), "an identity was issued twice")
+      seen.insert(fresh)
+
+      let leaving = applet.tabID(2)
+
+      applet.removeTab(at: 2)
+      applet.tabsChanged(.removed(leaving))
+
+      XCTAssertNil(fixture.tab(of: .string(fresh)))
+      XCTAssertEqual(held(), 2)
+    }
+
+    XCTAssertEqual(try tabIdentities().first, before[0])
+  }
+
+  /// Catches a Close Other Tabs whose identities stay behind. One report names every closed tab, and
+  /// the window drops each identity by its ID in that one pass. The kept tab keeps its own.
+  func testClosingManyTabsInOneReportDropsEveryIdentity() async throws {
+    let fixture = makeFixture()
+    let (controller, pane) = try fixture.openWindow()
+    let applet = try XCTUnwrap(fixture.made.first)
+    let paneID = NodeID(rawValue: pane.pane)
+    applet.tabCount = 6
+
+    let listed = try array(try fixture.listPanes(window: pane.window))
+    let entry = try XCTUnwrap(
+      listed.first { fixture.pane(of: try record($0)["pane-id"]) == paneID })
+    let identities = try array(try XCTUnwrap(try record(entry)["tabs"])).map { tab -> String in
+      guard case .string(let text)? = try record(tab)["tab-id"] else { return "" }
+      return text
+    }
+
+    XCTAssertEqual(identities.count, 6)
+
+    let closing = (1..<6).map { applet.tabID($0) }
+
+    for _ in 1..<6 { applet.removeTab(at: 1) }
+
+    applet.tabsChanged(.removed(Set(closing)))
+
+    XCTAssertEqual(
+      identities.dropFirst().map { fixture.tab(of: .string($0)) }, Array(repeating: nil, count: 5))
+    XCTAssertEqual(fixture.tab(of: .string(identities[0])), applet.tabID(0))
+    XCTAssertEqual(
+      controller.placeIdentities.tabIdentityCount(in: paneID, of: controller.scriptWindowID), 1)
   }
 
   // MARK: Popped-out panes

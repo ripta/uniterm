@@ -27,18 +27,29 @@ enum Place: Hashable, Sendable {
 ///
 /// An identity is a letter for the kind of place, a colon, and 128 random bits in hex. A program
 /// never builds one, and cannot read a window, a pane, or another place out of one. It holds the
-/// text it was given and passes it back. The same place has the same identity for the whole launch,
-/// and no identity is ever given to two places.
+/// text it was given and passes it back. The same place has the same identity for the whole launch.
+/// Two live places never share one. The table checks each draw against the identities it holds, so
+/// a dropped identity is not remembered. A new draw repeating one is as unlikely as any 128-bit
+/// collision.
 ///
 /// The table maps both ways, and keeps an entry until its tab closes or its pane or window leaves.
-/// The window prunes a pane's tabs each time the applet reports a tab change. An identity that the
-/// table does not know, or whose place has closed, names nothing, the same as one from an earlier
-/// launch.
+/// The window drops a tab's identity when the applet's report names the tab as removed, and prunes a
+/// pane's tabs when a report names the whole list. An identity that the table does not know, or
+/// whose place has closed, names nothing, the same as one from an earlier launch.
+///
+/// A second index holds each pane's tab identities, so a drop costs the tabs it drops and a prune
+/// costs the pane's own identities. Neither walks the identities of every other pane and window.
 @MainActor
 final class PlaceIdentities {
+  private struct PaneKey: Hashable {
+    let window: UInt64
+    let pane: NodeID
+  }
+
   private let draw: () -> UInt64
   private var identities: [Place: String] = [:]
   private var places: [String: Place] = [:]
+  private var tabsByPane: [PaneKey: Set<AppletTabID>] = [:]
 
   /// `draw` is only a test's to change. The default draws from the system generator.
   init(draw: @escaping () -> UInt64 = { .random(in: .min ... .max) }) {
@@ -66,6 +77,10 @@ final class PlaceIdentities {
     identities[place] = text
     places[text] = place
 
+    if case .tab(let window, let pane, let tab) = place {
+      tabsByPane[PaneKey(window: window, pane: pane), default: []].insert(tab)
+    }
+
     return text
   }
 
@@ -84,33 +99,49 @@ final class PlaceIdentities {
     places[identity]
   }
 
-  /// Forgets the pane and its tabs. Their identities name nothing from now on.
-  func forget(pane: NodeID, in window: UInt64) {
-    for place in identities.keys {
-      switch place {
-      case .pane(window, pane), .tab(window, pane, _): break
-      default: continue
-      }
-
-      if let text = identities.removeValue(forKey: place) { places[text] = nil }
-    }
+  /// How many tab identities the table holds for the pane.
+  func tabIdentityCount(in pane: NodeID, of window: UInt64) -> Int {
+    tabsByPane[PaneKey(window: window, pane: pane)]?.count ?? 0
   }
 
-  /// Forgets the tabs of a pane that its applet no longer publishes. The pane keeps its own
-  /// identity and its open tabs keep theirs.
-  func forgetTabs(in pane: NodeID, of window: UInt64, except open: Set<AppletTabID>) {
-    for place in identities.keys {
-      guard case .tab(window, pane, let tab) = place, !open.contains(tab) else { continue }
+  /// Forgets the pane and its tabs. Their identities name nothing from now on.
+  func forget(pane: NodeID, in window: UInt64) {
+    forget(tabs: tabsByPane[PaneKey(window: window, pane: pane)] ?? [], in: pane, of: window)
 
-      if let text = identities.removeValue(forKey: place) { places[text] = nil }
-    }
+    drop(.pane(window: window, pane: pane))
+  }
+
+  /// Forgets the identities of the tabs named. The pane keeps its own identity and its other tabs
+  /// keep theirs. A tab that never had an identity costs nothing.
+  func forget(tabs: some Sequence<AppletTabID>, in pane: NodeID, of window: UInt64) {
+    for tab in tabs { drop(.tab(window: window, pane: pane, tab: tab)) }
+  }
+
+  /// Forgets the tabs of a pane that `open` says its applet no longer publishes. The pane keeps its
+  /// own identity and its open tabs keep theirs. It reads only this pane's identities.
+  func forgetTabs(in pane: NodeID, of window: UInt64, keeping open: (AppletTabID) -> Bool) {
+    let known = tabsByPane[PaneKey(window: window, pane: pane)] ?? []
+
+    for tab in known where !open(tab) { drop(.tab(window: window, pane: pane, tab: tab)) }
   }
 
   /// Forgets the window and everything in it.
   func forget(window: UInt64) {
-    for place in identities.keys where place.window == window {
-      if let text = identities.removeValue(forKey: place) { places[text] = nil }
-    }
+    for place in identities.keys where place.window == window { drop(place) }
+  }
+
+  private func drop(_ place: Place) {
+    guard let text = identities.removeValue(forKey: place) else { return }
+
+    places[text] = nil
+
+    guard case .tab(let window, let pane, let tab) = place else { return }
+
+    let key = PaneKey(window: window, pane: pane)
+
+    tabsByPane[key]?.remove(tab)
+
+    if tabsByPane[key]?.isEmpty == true { tabsByPane[key] = nil }
   }
 
   private static func hex(_ value: UInt64) -> String {

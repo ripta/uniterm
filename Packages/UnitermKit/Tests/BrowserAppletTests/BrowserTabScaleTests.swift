@@ -52,9 +52,9 @@ final class BrowserTabScaleTests: XCTestCase, ScaleMeasuring {
     let built = try XCTUnwrap(applet)
     defer { built.close() }
 
-    let paneRefresh = fastest(3) { built.refresh(.pane) }
-    let tabRefresh = fastest(3) { built.refresh(.tab(built.tabs[count / 2])) }
-    let noTabRefresh = fastest(3) { built.refresh(.noTab) }
+    let paneRefresh = fastest(3) { built.refresh(.all) }
+    let tabRefresh = fastest(3) { built.refresh(.changed(built.tabs[count / 2].id)) }
+    let noTabRefresh = fastest(3) { built.refresh(.none) }
     let selectionRefresh = fastest(3) { built.refresh(.selection) }
 
     let bar = AppletTabBar(frame: NSRect(x: 0, y: 0, width: 1200, height: AppletTabBar.height))

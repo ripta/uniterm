@@ -143,7 +143,7 @@ final class PaletteCostTests: XCTestCase {
 
       report.append(
         milliseconds(
-          ContinuousClock().measure { browser.refresh(BrowserApplet.Change.tab(target)) }))
+          ContinuousClock().measure { browser.refresh(.changed(target.id)) }))
       XCTAssertEqual(wake.pending.count, 1, "a change schedules one wake")
 
       wakes.append(milliseconds(ContinuousClock().measure { wake.fire() }))

@@ -323,7 +323,7 @@ extension BrowserApplet: AppletCommandHandling {
       // The buffer starts here, so a reader that starts from this cursor sees the load below.
       let start = eventHub.log(for: id)?.newest ?? 0
 
-      refresh(.tab(opened))
+      refresh(.changed(opened.id))
 
       // The text passed every check in `typedText`, so a false answer is not expected. The caller
       // still gets the reference, since it owns the tab that now exists.
@@ -484,7 +484,7 @@ extension BrowserApplet: AppletCommandHandling {
     guard !closed else { return }
 
     setOwner(caller, for: tab.id)
-    refresh(.tab(tab))
+    refresh(.changed(tab.id))
   }
 
   public func tabOwner(of tab: AppletTabID) -> AppletCaller? {
@@ -496,7 +496,7 @@ extension BrowserApplet: AppletCommandHandling {
     let owned = ownedTabs(of: caller)
 
     setOwners(nil, for: owned)
-    refresh(.tabs(Self.union(owned.compactMap { tabByID[$0] }, marked)))
+    refresh(.changed(Set(owned).union(marked.map(\.id))))
   }
 
   private func releaseOwnedTabs() {
@@ -504,21 +504,14 @@ extension BrowserApplet: AppletCommandHandling {
     let owned = Array(ownerTable.keys)
 
     setOwners(nil, for: owned)
-    refresh(.tabs(Self.union(owned.compactMap { tabByID[$0] }, marked)))
-  }
-
-  /// The tabs of both lists, each once.
-  private static func union(_ first: [BrowserTab], _ second: [BrowserTab]) -> [BrowserTab] {
-    var seen = Set(first.map(\.id))
-
-    return first + second.filter { seen.insert($0.id).inserted }
+    refresh(.changed(Set(owned).union(marked.map(\.id))))
   }
 
   public func authorityDidChange(_ authority: PaneAuthority) {
     guard authority != self.authority else { return }
 
     self.authority = authority
-    refresh(.pane)
+    refresh(.all)
   }
 
   public func hostBadgeReachDidChange(_ width: CGFloat) {

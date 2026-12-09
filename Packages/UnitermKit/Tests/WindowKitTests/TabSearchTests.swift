@@ -114,7 +114,7 @@ final class TabSearchTests: XCTestCase {
     XCTAssertEqual(highlighted, .tab(pane: first, tab: firstApplet.tabID(1)))
 
     firstApplet.tabTitles = ["vim", "vim notes 2", "htop"]
-    firstApplet.tabsChanged()
+    firstApplet.tabsChanged(.changed([firstApplet.tabID(0), firstApplet.tabID(1)]))
     wake.fire()
 
     XCTAssertEqual(palette.entries.map(\.id), before)
@@ -137,7 +137,7 @@ final class TabSearchTests: XCTestCase {
     type("vim")
 
     firstApplet.tabTitles = ["vim", "vim notes", "htop"]
-    firstApplet.tabsChanged()
+    firstApplet.tabsChanged(.changed(firstApplet.tabID(0)))
     wake.fire()
     type("vi")
 
@@ -156,7 +156,7 @@ final class TabSearchTests: XCTestCase {
 
     for count in 0..<500 {
       firstApplet.tabTitles = ["shell", "vim \(count)", "htop"]
-      firstApplet.tabsChanged()
+      firstApplet.tabsChanged(.changed(firstApplet.tabID(1)))
     }
 
     XCTAssertEqual(wake.pending.count, 1)

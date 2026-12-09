@@ -40,8 +40,8 @@ final class EventHost: AppletHost {
     events.continuation.yield()
   }
 
-  func appletTabsDidChange(_ applet: any Applet) {
-    recording.appletTabsDidChange(applet)
+  func appletTabsDidChange(_ applet: any Applet, change: AppletTabChange) {
+    recording.appletTabsDidChange(applet, change: change)
     events.continuation.yield()
   }
 

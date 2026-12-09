@@ -1,9 +1,9 @@
 # A window's script tab numbers keep an entry for every tab ever seen
 
-**Status:** proposed. The pane-level half was fixed 2026-11-24.
-[UTERM-058](../proposals/UTERM-058-palette-tab-work-on-the-main-thread.md) M2 closes the tab-level half.
-**Estimate:** small for each half; no open design decisions. The tab-level half waits on UTERM-058 M2's remove report.
-See "Triage notes".
+**Status:** fixed 2026-12-09. The pane-level half was fixed 2026-11-24, and the tab-level half by
+[UTERM-058](../proposals/UTERM-058-palette-tab-work-on-the-main-thread.md) M2.
+**Fixed:** 2026-12-09
+**Estimate:** small for each half; no open design decisions. See "Triage notes".
 
 ## Observed
 
@@ -49,21 +49,32 @@ Files changed:
 The launcher swap needs no drop. The launcher has no applet type declaration, so its pane is never remote-controlled. A
 script can never see its tab, so the tab never gets a number.
 
-### Tab-level half, open
+### Tab-level half, fixed 2026-12-09
 
-A tab that closes in a pane that stays open keeps its entry until the pane leaves. This is the Observed case. The
-window has no per-tab close signal. `appletTabsDidChange` says only that a pane's tabs changed.
+By then `PlaceIdentities` had replaced `ScriptTabNumbers`. It draws an opaque identity at random for each place, so the
+"numbers" above are identities. The fix is the same: drop a tab's entry when the tab closes.
 
-UTERM-058 M2 gives that report a change value that names removed tabs by ID. The user chose to have M2 drop a removed
-tab's number there. M2 carries the check.
+The window now hears each closed tab by ID in the applet's tab report, and drops its identity by key. A whole-list
+report drops the identities of tabs the pane no longer lists, through a per-pane index, so no other pane is asked. An
+identity is never reissued, since each is a fresh draw checked against the table. A closed tab's identity resolves to
+nothing, and the table holds no entry for it in either direction.
+
+Files changed:
+
+- `Packages/UnitermKit/Sources/WindowKit/PlaceIdentities.swift`: the per-pane index, `forget(tabs:in:of:)`,
+  `forgetTabs(in:of:keeping:)`, and `tabIdentityCount(in:of:)`
+- `Packages/UnitermKit/Sources/WindowKit/MainWindowController.swift`: the report handler drops identities
+- `Packages/UnitermKit/Tests/WindowKitTests/WindowScriptingTests.swift`:
+  `testClosingATabDropsItsIdentityWhileThePaneStaysOpen` and `testClosingManyTabsInOneReportDropsEveryIdentity`
+- `Packages/UnitermKit/Tests/WindowKitTests/PlaceIdentitiesTests.swift`: the keyed drop, the pane prune, and the index
 
 ## Triage notes
 
 Triaged on 2026-11-24. The design calls were:
 
-- The close signal comes from UTERM-058 M2's remove report. Diffing a pane's tabs at every report would add the
-  per-report main-thread walk that UTERM-058 removes. A separate close callback would give one fact two vocabularies,
-  which UTERM-058 rejected.
+- The close signal comes from UTERM-058 M2's remove report. It is the tab store's journal, which the applet drains.
+  Diffing a pane's tabs at every report would add the per-report main-thread walk that UTERM-058 removes. A separate
+  close callback would give one fact two vocabularies, which UTERM-058 rejected.
 - Dropping a pair changes nothing a script sees. `locate` in `WindowScripting.swift` gives the same error for a number
   never issued and for a closed tab. The dispatcher's authority check re-resolves the tab before a command runs.
   Reopened tabs get new IDs in both the terminal and the browser, so a dropped number never needs to come back.

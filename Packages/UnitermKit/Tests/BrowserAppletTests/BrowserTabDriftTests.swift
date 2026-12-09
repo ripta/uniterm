@@ -115,7 +115,7 @@ final class BrowserTabDriftTests: XCTestCase {
       case 4:
         let index = Int.random(in: 0..<applet.tabs.count, using: &random)
 
-        applet.refresh(.tab(applet.tabs[index]))
+        applet.refresh(.changed(applet.tabs[index].id))
 
       case 5:
         let links = Int.random(in: 2...5, using: &random)

@@ -2011,12 +2011,31 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     refreshStatusBar()
   }
 
+  /// Where a pane's tab reports go once they are read back. Production sets none yet. The palette's
+  /// index will take it, and a test sets it to see what the window read.
+  var paneTabUpdateSink: (@MainActor (NodeID, PaneTabUpdate) -> Void)?
+
   /// Records the tab as recent when it is the focused pane's. A tab that changes in the
   /// background never counts as recent. Then the palette updates its rows in place, a moment later.
-  public func appletTabsDidChange(_ applet: any Applet) {
+  ///
+  /// The work follows the change. A report that names nothing returns at once. A reported remove
+  /// drops the removed tabs' identities by ID, and the whole-list form prunes only this pane's.
+  public func appletTabsDidChange(_ applet: any Applet, change: AppletTabChange) {
+    guard !change.isNone else { return }
+
     if let pane = paneArea.paneID(for: applet) {
-      placeIdentities.forgetTabs(
-        in: pane, of: scriptWindowID, except: Set(applet.publishedTabs.all.map(\.id)))
+      let tabs = applet.publishedTabs
+
+      if change.isWholeList {
+        placeIdentities.forgetTabs(in: pane, of: scriptWindowID, keeping: { tabs.contains($0) })
+      } else if !change.removed.isEmpty {
+        placeIdentities.forget(
+          tabs: change.removed.filter { !tabs.contains($0) }, in: pane, of: scriptWindowID)
+      }
+
+      if let paneTabUpdateSink {
+        paneTabUpdateSink(pane, PaneTabUpdate.read(change, from: tabs))
+      }
     }
 
     refreshPaneMarkers(of: applet)

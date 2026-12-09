@@ -90,3 +90,70 @@ test skipped in it. `make palette-cost` passed three times. No UI classes.
 - The implementer's `sysctl` and `sw_vers` calls sat on a permission prompt for 50 minutes. The coordinator stopped
   the agent and resumed it without them. The machine line comes from `ProcessInfo` inside the test.
 - The window builds a set of every tab ID on each report, about 1 ms at 10,000 tabs. M2 removes it.
+
+## M2: The tab report names what changed
+
+Commit: "Name what changed in every tab report".
+
+### What was built
+
+- `AppletTabChange` in AppletKit: one value that can carry a whole-list flag, removed IDs, inserted ranges, changed
+  IDs, and a selection move. `appletTabsDidChange` requires one. A consumer applies removes, then inserts by
+  position, then changes by ID.
+- The shared tab store journals its own writes. An applet drains the journal right before it sends the report.
+- The terminal has one owner for its tab list and its ID map, with one write path. Its walk of every tab at each
+  read of the published list is gone.
+- The window drops identities from a reported remove by key, through a per-pane index. It no longer compares every
+  tab at each report.
+- A reader, `PaneTabUpdate`, and a sink exist for M3. Production leaves the sink unset.
+- `TabReportReplayer` in the test support rebuilds a pane's list from reports alone. The viewer tabs row can reuse
+  it.
+
+A window report at 10,000 tabs costs 0.12 ms, against 1.03 ms in M1.
+
+### Checks and scope
+
+Scope as planned, and no file under `UITests/` changed. After the last edit: `make fmt`, `make lint`, the full
+`make test-package` with 6,623 tests and no failure, and `TabsUITests` with `CommandPaletteUITests`, 31 tests and no
+failure. `make check` passed before the last test-only edit. `make palette-cost` ran before the review fixes.
+
+### Best guesses and deviations
+
+- **One report carries several forms.** The questions applet swaps its placeholder for its first question in one
+  step. A single-form value cannot say that. If wrong, the type becomes an enum with a replace case.
+- **The store journals, and the applet drains.** The proposal rejected observing each entry's setter. The journal
+  has no callbacks, nothing fires mid-pass, and the store is the one writer. Details and pane-level events are
+  still marked by the applet. If wrong, applets build each value by hand.
+- **A whole-list report prunes identities for its pane only.** If wrong, stale identities stay until the pane
+  closes.
+- **A terminal multi-close sends one remove per tab.** Batching would change the closed-tab record's indexes.
+- **The terminal's start reports only the tabs it dropped.** The whole-list form is kept for an authority change.
+- **Twelve passages of the proposal were amended** where the code had moved: script tab numbers are identities
+  now, the terminal has no bulk open, and a background retitle no longer re-ranks.
+- **UTERM-053 was left unedited.** It is frozen, and its text is still true in substance.
+- **Not built from the lookahead plan:** a cap that collapses a large journal to the whole list. The journal is
+  bounded by the tab count at the last drain plus the current count. A reader's cost follows the removed count.
+- **Left as they are:** by-ID scans in window scripting, go-to, the control handlers, and the pane picker. No M2
+  check needs them. M3 takes the ones on the keystroke path.
+
+### Review findings
+
+- No correctness defect. The reviewer traced every write path of the journal, the terminal's table, and the
+  identity index.
+- Fixed: the browser and the questions applet drained the journal a few calls before the send. A callback that
+  re-entered could send its report first. The drain now sits right before the send. A new test fails on the old
+  order for the questions applet. The browser has no seam to re-enter, so its change is pinned, not proven.
+- Fixed: long lines, two Decision Log changes with no prior meaning, and three claims stated too strongly: the
+  journal's bound, "never reissued" for identities, and "the applet cannot name the wrong tab".
+- Fixed: a read-count test with a loose bound now asserts equal reads at 100 and 1,000 tabs.
+- Traced, not confirmed: a terminal's pending program changing a directory with no report. The value written is
+  equal, so nothing is marked.
+- Kept: the browser's refresh still takes a full declaration, though only its changed IDs drive work. Call sites
+  read better, and the debug check uses the rest.
+- ADR check: no conflict. ADR-08's two declared deviations still read true.
+
+### Left open
+
+- The window reads 13 entries per pair of reports at 10 tabs and 17 at 100 and 1,000. It is flat after, so it is
+  not a scan. The cause of the step is not traced.
+- Seven older lines in the proposal run past 120 columns. The run did not touch them.

@@ -116,11 +116,11 @@ final class BrowserTabsTests: XCTestCase {
 
     XCTAssertGreaterThan(away, 0)
 
-    harness.applet.refresh(.noTab)
+    harness.applet.refresh(.none)
     harness.applet.apply(.latte)
     harness.applet.hostBadgeReachDidChange(0)
     harness.applet.authorityDidChange(PaneAuthority(owners: [AppletCaller(grant: "connection 1")]))
-    harness.applet.refresh(.pane)
+    harness.applet.refresh(.all)
 
     XCTAssertEqual(TabBarProbe.offset(of: bar), away)
   }

@@ -128,7 +128,7 @@ final class PaneInspectorModelTests: XCTestCase {
 
     applet.title = "New title"
     controller.appletDidChange(applet)
-    controller.appletTabsDidChange(applet)
+    controller.appletTabsDidChange(applet, change: .all)
     controller.refreshControlMarks()
     controller.enableRemoteControl(pane)
 

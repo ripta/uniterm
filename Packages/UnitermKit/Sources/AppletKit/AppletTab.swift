@@ -67,8 +67,11 @@ public struct AppletTab: Sendable, Equatable, Identifiable {
 /// One tab's published facts: its ID, its cleaned title, its markers, and where it sits.
 ///
 /// The applet owns one entry per tab and changes it in place when the tab's own inputs change.
-/// The position is written only by the entry's store, in the one pass that follows an insert or a
-/// remove. The accessibility element for the tab hangs here, so it is the same object for as long
+/// An update that really differs is noted in the entry's store, which journals it for the host.
+///
+/// The position is written only by the store, in the one pass that follows an insert or a remove.
+///
+/// The accessibility element for the tab hangs on the entry, so it is the same object for as long
 /// as the tab lives.
 @MainActor
 public final class AppletTabEntry {
@@ -76,6 +79,10 @@ public final class AppletTabEntry {
   public private(set) var title: String
   public private(set) var markers: AppletMarkerSet
   public fileprivate(set) var position: Int
+
+  /// The store that holds this entry, or nil before it joins one and after it leaves. Weak, since
+  /// the store owns its entries.
+  fileprivate weak var store: AppletTabStore?
 
   /// Built on the first accessibility query that reaches the tab, and released with the entry.
   var element: AppletTabElement?
@@ -96,6 +103,8 @@ public final class AppletTabEntry {
     self.title = title
     self.markers = markers
 
+    store?.noteChanged(id)
+
     return true
   }
 }
@@ -104,10 +113,48 @@ public final class AppletTabEntry {
 ///
 /// The store is the only writer of the entries' positions. An insert or a remove rewrites the
 /// positions after the change point and nothing else.
+///
+/// The store also journals what happens to its entries, so the applet's report to the host names
+/// what changed. The journal records the store's own writes: an insert, a remove, an entry update
+/// that really differs, and a selection that moved. Details and pane-level events are not store
+/// writes, so the applet marks them with `markChanged` and `markWholeList`. The journal calls
+/// nothing, so nothing fires partway through a pass, and the store stays the one writer. The applet
+/// drains it with `takeChange` after the writes of one event finish. The journal starts empty, so
+/// writes at construction are never reported. A drain runs whether or not a host is set.
 @MainActor
 public final class AppletTabStore {
   public private(set) var entries: [AppletTabEntry]
   private var byID: [AppletTabID: AppletTabEntry]
+
+  /// What happened since the last `takeChange`. An ID in `removed` was held at the last drain. An
+  /// ID in `inserted` was not, or came back after leaving. A tab inserted and then removed before
+  /// a drain is in neither. A tab inserted and then changed is in `inserted` only.
+  private struct Journal {
+    var removed: Set<AppletTabID> = []
+    var inserted: Set<AppletTabID> = []
+    var changed: Set<AppletTabID> = []
+    var wholeList = false
+
+    mutating func insert(_ id: AppletTabID) {
+      inserted.insert(id)
+      changed.remove(id)
+    }
+
+    mutating func remove(_ id: AppletTabID) {
+      changed.remove(id)
+
+      if inserted.remove(id) == nil { removed.insert(id) }
+    }
+
+    mutating func change(_ id: AppletTabID) {
+      if !inserted.contains(id) { changed.insert(id) }
+    }
+  }
+
+  private var journal = Journal()
+
+  /// The selected ID as of the last drain.
+  private var reportedSelection: AppletTabID
 
   /// The selected tab's ID. It names an entry of the store, or the first when it names none.
   public var selected: AppletTabID
@@ -118,6 +165,10 @@ public final class AppletTabStore {
   /// How many entry positions the store has written since it was made.
   package private(set) var positionWrites = 0
 
+  /// How many entries readers have fetched since the store was made, counting each entry of a walk.
+  /// A test reads it to show a read by ID touches a constant number of entries.
+  package fileprivate(set) var entryReads = 0
+
   public init(entries: [AppletTabEntry], selected: AppletTabID? = nil) {
     precondition(!entries.isEmpty, "a tab store holds at least one tab")
 
@@ -125,14 +176,74 @@ public final class AppletTabStore {
 
     self.entries = entries
     self.byID = map
-    self.selected = selected.flatMap { map[$0] != nil ? $0 : nil } ?? entries[0].id
+    let chosen = selected.flatMap { map[$0] != nil ? $0 : nil } ?? entries[0].id
 
-    for (position, entry) in entries.enumerated() { entry.position = position }
+    self.selected = chosen
+    self.reportedSelection = chosen
+
+    for (position, entry) in entries.enumerated() {
+      entry.position = position
+      entry.store = self
+    }
   }
 
   public var count: Int { entries.count }
 
-  public func entry(for id: AppletTabID) -> AppletTabEntry? { byID[id] }
+  public func entry(for id: AppletTabID) -> AppletTabEntry? {
+    entryReads += 1
+
+    return byID[id]
+  }
+
+  /// Notes that the entry for `id` changed in a way the entry does not see, such as its details.
+  /// An ID the store does not hold is ignored.
+  public func markChanged(_ id: AppletTabID) {
+    noteChanged(id)
+  }
+
+  /// Notes that any tab may differ, for an event that touches every tab. The next drain is
+  /// the whole list.
+  public func markWholeList() {
+    journal.wholeList = true
+  }
+
+  fileprivate func noteChanged(_ id: AppletTabID) {
+    guard byID[id] != nil else { return }
+
+    journal.change(id)
+  }
+
+  /// Whether `takeChange` would return a change that names something.
+  public var hasPendingChange: Bool {
+    selected != reportedSelection || journal.wholeList || !journal.removed.isEmpty
+      || !journal.inserted.isEmpty || !journal.changed.isEmpty
+  }
+
+  /// What changed since the last call, as the host reads it. Empties the journal. Call it after the
+  /// writes of one event are finished, so the positions it reads are final.
+  public func takeChange() -> AppletTabChange {
+    let moved = selected != reportedSelection
+    let taken = journal
+
+    reportedSelection = selected
+    journal = Journal()
+
+    if taken.wholeList { return .all }
+
+    let positions = taken.inserted.compactMap { byID[$0]?.position }.sorted()
+    var ranges: [Range<Int>] = []
+
+    for position in positions {
+      if let last = ranges.last, last.upperBound == position {
+        ranges[ranges.count - 1] = last.lowerBound..<(position + 1)
+      } else {
+        ranges.append(position..<(position + 1))
+      }
+    }
+
+    return AppletTabChange(
+      removed: taken.removed, inserted: ranges, changed: taken.changed, selectionMoved: moved)
+  }
 
   /// Inserts `new` so the first of them sits at `position`, and rewrites the positions after it.
   public func insert(_ new: [AppletTabEntry], at position: Int) {
@@ -140,7 +251,11 @@ public final class AppletTabStore {
 
     entries.insert(contentsOf: new, at: position)
 
-    for entry in new { byID[entry.id] = entry }
+    for entry in new {
+      byID[entry.id] = entry
+      entry.store = self
+      journal.insert(entry.id)
+    }
 
     renumber(from: position)
   }
@@ -150,7 +265,7 @@ public final class AppletTabStore {
     guard let first = positions.first else { return }
 
     if positions.count == 1 {
-      byID[entries[first].id] = nil
+      forget(entries[first])
       entries.remove(at: first)
     } else {
       let dropped = Set(positions)
@@ -160,7 +275,7 @@ public final class AppletTabStore {
 
       for (position, entry) in entries.enumerated() {
         if dropped.contains(position) {
-          byID[entry.id] = nil
+          forget(entry)
         } else {
           kept.append(entry)
         }
@@ -194,6 +309,8 @@ public final class AppletTabStore {
 
     next.reserveCapacity(ids.count)
 
+    let reordered = current.filter(wanted.contains) != ids.filter { byID[$0] != nil }
+
     for id in ids {
       if let held = byID[id] {
         next.append(held)
@@ -201,14 +318,24 @@ public final class AppletTabStore {
         let made = make(id)
 
         byID[id] = made
+        made.store = self
+        journal.insert(id)
         next.append(made)
       }
     }
 
-    for entry in entries where !wanted.contains(entry.id) { byID[entry.id] = nil }
+    for entry in entries where !wanted.contains(entry.id) { forget(entry) }
+
+    if reordered { journal.wholeList = true }
 
     entries = next
     renumber(from: firstChange)
+  }
+
+  private func forget(_ entry: AppletTabEntry) {
+    byID[entry.id] = nil
+    entry.store = nil
+    journal.remove(entry.id)
   }
 
   private func renumber(from start: Int) {
@@ -315,11 +442,15 @@ public struct AppletTabList {
   public subscript(position: Int) -> AppletTab? {
     guard let store, store.entries.indices.contains(position) else { return nil }
 
+    store.entryReads += 1
+
     return value(of: store.entries[position], in: store)
   }
 
   public func entry(at position: Int) -> AppletTabEntry? {
     guard let store, store.entries.indices.contains(position) else { return nil }
+
+    store.entryReads += 1
 
     return store.entries[position]
   }
@@ -358,6 +489,8 @@ public struct AppletTabList {
   /// Every tab, copied. A reader that walks every tab pays for the copy.
   public var all: [AppletTab] {
     guard let store else { return [] }
+
+    store.entryReads += store.entries.count
 
     return store.entries.map { value(of: $0, in: store) }
   }

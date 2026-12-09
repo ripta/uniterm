@@ -519,9 +519,7 @@ extension MainWindowController {
   /// refuses to select, leaves the palette up with its row in place, and says so. The palette hides
   /// without taking the keyboard back, so the chosen tab ends up holding it.
   private func chooseTab(pane: NodeID, tab: AppletTabID, title: String) {
-    guard let applet = paneArea.applet(for: pane), applet.publishedTabs.contains(tab),
-      applet.selectTab(id: tab)
-    else {
+    guard let applet = paneArea.applet(for: pane), applet.selectTab(id: tab) else {
       updateCommandPaletteInPlace()
       postTabGone(for: title)
       return

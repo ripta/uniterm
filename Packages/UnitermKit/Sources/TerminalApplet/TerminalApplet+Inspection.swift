@@ -14,7 +14,7 @@ extension TerminalApplet {
   /// It starts no session, checks no directory, and reads no process table, so a tab that waits for
   /// its directory stays waiting.
   public func inspectionSections(of tab: AppletTabID) -> [AppletInspectionSection] {
-    guard let tab = tabs.first(where: { $0.id == tab }) else { return [] }
+    guard let tab = tabByID(tab) else { return [] }
 
     return [
       AppletInspectionSection(

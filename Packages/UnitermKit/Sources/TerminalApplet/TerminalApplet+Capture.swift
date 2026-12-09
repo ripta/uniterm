@@ -18,7 +18,7 @@ extension TerminalApplet: PaneCapturing, TabScoping {
 
     var scope = Set(tabOwners.filter { $0.value == identity }.keys)
 
-    if let source = caller.sourceTab, tabs.contains(where: { $0.id == source }) {
+    if let source = caller.sourceTab, tabByID(source) != nil {
       scope.insert(source)
     }
 
@@ -36,7 +36,7 @@ extension TerminalApplet: PaneCapturing, TabScoping {
     let tab: Tab
 
     if let named = request.tab {
-      guard let found = tabs.first(where: { $0.id == named }) else {
+      guard let found = tabByID(named) else {
         completion(.failure(CaptureFailure(.unknownTab)))
         return
       }

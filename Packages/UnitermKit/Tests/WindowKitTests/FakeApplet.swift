@@ -156,8 +156,8 @@ class FakeApplet: Applet {
   /// The ID of the tab at an index, for a test that aims at it.
   func tabID(_ index: Int) -> AppletTabID { tabIDs[index] }
 
-  /// Tells the host the tab list changed, as an applet would.
-  func tabsChanged() { host?.appletTabsDidChange(self) }
+  /// Tells the host the tab list changed, as an applet would. The caller names the true change.
+  func tabsChanged(_ change: AppletTabChange) { host?.appletTabsDidChange(self, change: change) }
 
   /// Makes `selectTab(id:)` return false even for a tab the applet lists.
   var refusesTabSelection = false
@@ -359,7 +359,7 @@ class FakeApplet: Applet {
 
   /// Markers the fake's one tab carries besides the authority marker, as a test publishes them.
   var extraMarkers: [AppletMarker] = [] {
-    didSet { host?.appletTabsDidChange(self) }
+    didSet { host?.appletTabsDidChange(self, change: .all) }
   }
 
   /// Markers a tab carries whatever the tab count, set without telling the host, so a test shows
@@ -406,7 +406,7 @@ class FakeApplet: Applet {
     guard authority != self.authority else { return }
 
     self.authority = authority
-    host?.appletTabsDidChange(self)
+    host?.appletTabsDidChange(self, change: .all)
   }
 
   /// Every control the host pushed, oldest first, and the one the applet had when it started.
