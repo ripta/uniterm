@@ -151,12 +151,20 @@ final class ProcessMembersTests: XCTestCase {
     var actions: posix_spawn_file_actions_t?
     var descriptors: [Int32] = [0, 0]
 
+    // The leader would exit as soon as it names its member, and a zombie has no start time to
+    // read. It waits instead for this pipe to close, which the test does once it has the time.
+    var release: [Int32] = [0, 0]
+
     XCTAssertEqual(pipe(&descriptors), 0)
+    XCTAssertEqual(pipe(&release), 0)
 
     posix_spawnattr_init(&attributes)
     posix_spawn_file_actions_init(&actions)
     posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSID))
     posix_spawn_file_actions_adddup2(&actions, descriptors[1], 1)
+    posix_spawn_file_actions_adddup2(&actions, release[0], 0)
+    posix_spawn_file_actions_addclose(&actions, release[1])
+    posix_spawn_file_actions_addclose(&actions, descriptors[0])
 
     defer {
       posix_spawnattr_destroy(&attributes)
@@ -165,13 +173,15 @@ final class ProcessMembersTests: XCTestCase {
 
     var leader: pid_t = 0
     let arguments = [
-      strdup("/bin/sh"), strdup("-c"), strdup("sleep 120 >/dev/null & echo $!"), nil,
+      strdup("/bin/sh"), strdup("-c"), strdup("sleep 120 </dev/null >/dev/null & echo $!; read _"),
+      nil,
     ]
 
     defer { for pointer in arguments { free(pointer) } }
 
     XCTAssertEqual(posix_spawn(&leader, "/bin/sh", &actions, &attributes, arguments, environ), 0)
     Darwin.close(descriptors[1])
+    Darwin.close(release[0])
 
     var buffer = [UInt8](repeating: 0, count: 32)
     let count = read(descriptors[0], &buffer, buffer.count)
@@ -185,11 +195,15 @@ final class ProcessMembersTests: XCTestCase {
 
     defer { kill(member, SIGKILL) }
 
-    let started = try XCTUnwrap(ProcessInspection.startTimeMicroseconds(of: leader))
+    let started = ProcessInspection.startTimeMicroseconds(of: leader)
+
+    Darwin.close(release[1])
 
     var status: Int32 = 0
 
     waitpid(leader, &status, 0)
+
+    let recorded = try XCTUnwrap(started, "the leader's start time could not be read")
 
     XCTAssertNil(ProcessInspection.startTimeMicroseconds(of: leader), "the leader still runs")
     XCTAssertEqual(getsid(member), leader, "the member does not keep the leader's session")
@@ -197,7 +211,7 @@ final class ProcessMembersTests: XCTestCase {
     let memberStarted = try XCTUnwrap(ProcessInspection.startTimeMicroseconds(of: member))
 
     XCTAssertEqual(
-      ProcessInspection.members(of: leader, scope: .session, recordedStartMicroseconds: started),
+      ProcessInspection.members(of: leader, scope: .session, recordedStartMicroseconds: recorded),
       [ProcessMember(pid: member, startedMicroseconds: memberStarted)])
   }
 }
