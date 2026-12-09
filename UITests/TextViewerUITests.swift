@@ -545,6 +545,11 @@ final class TextViewerUITests: UnitermUITestCase {
     addTeardownBlock { server.stop() }
 
     _ = waitForTerminal(in: app)
+
+    XCTAssertTrue(
+      waitFor(window.groups["pane-1"], timeout: 10) { $0 == "focused" },
+      "the terminal did not hold the focus. \(focusReport(app))")
+
     try server.write(
       page: "linked.html", "<!doctype html><title>Linked</title><p>Linked fixture</p>")
 

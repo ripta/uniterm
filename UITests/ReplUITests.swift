@@ -10,8 +10,33 @@ import XCTest
 /// A side effect that a restored line could repeat is a pane a script opens.
 @MainActor
 final class ReplUITests: UnitermUITestCase {
+  /// Resumes a REPL that a test left suspended, through the strip's own button.
+  ///
+  /// A failure ends a test where it stands, since `continueAfterFailure` is off. A test that failed
+  /// between its suspend and its resume would otherwise leave the helper's session stopped, and a
+  /// stopped `login` cannot act on the pty's hangup when the app ends. Only the app can continue
+  /// that session, so the teardown asks it to. Returns whether a suspended REPL was found.
+  @discardableResult
+  private func resumeASuspendedRepl(in app: XCUIApplication, window: XCUIElement) -> Bool {
+    guard app.state != .notRunning else { return false }
+
+    let resume = window.buttons["repl-resume-button"]
+
+    guard resume.exists else { return false }
+
+    // An open menu would take the click.
+    app.typeKey(.escape, modifierFlags: [])
+    resume.click()
+
+    return waitUntilGone(window.staticTexts["repl-suspended-message"], timeout: 10)
+  }
+
   private func openRepl(in app: XCUIApplication) -> (window: XCUIElement, terminal: XCUIElement) {
     let window = app.windows["main-window"]
+
+    addTeardownBlock { @MainActor [self] in
+      resumeASuspendedRepl(in: app, window: window)
+    }
 
     _ = waitForTerminal(in: app)
 
@@ -193,6 +218,25 @@ final class ReplUITests: UnitermUITestCase {
     resume.click()
 
     XCTAssertTrue(waitUntilGone(message, timeout: 20), "Resume in the badge did not resume it")
+  }
+
+  /// Catches a teardown that cannot resume a REPL its test left suspended. The test suspends with
+  /// a real Ctrl-Z, runs the teardown's own resume, and expects the strip and the window slot to
+  /// go. It cannot show that the teardown runs after a failure, which no passing test reaches.
+  func testTheTeardownsResumeEndsASuspendedRepl() {
+    let app = launchApp()
+    let (window, terminal) = openRepl(in: app)
+
+    terminal.click()
+    app.typeKey("z", modifierFlags: .control)
+
+    let message = window.staticTexts["repl-suspended-message"]
+
+    XCTAssertTrue(message.appears(timeout: 20), "Ctrl-Z showed no suspended message")
+    XCTAssertTrue(resumeASuspendedRepl(in: app, window: window), "the resume left the REPL stopped")
+    XCTAssertFalse(message.exists, "the strip stayed after the resume")
+    XCTAssertFalse(
+      resumeASuspendedRepl(in: app, window: window), "the resume found a suspension to end twice")
   }
 
   // MARK: A suspended REPL, for review

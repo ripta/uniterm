@@ -34,6 +34,9 @@
 		7A000000000000000000007F /* ReplApplet in Frameworks */ = {isa = PBXBuildFile; productRef = 7A0000000000000000000080 /* ReplApplet */; };
 		7A0000000000000000000081 /* AppletFixtures in Frameworks */ = {isa = PBXBuildFile; productRef = 7A0000000000000000000082 /* AppletFixtures */; };
 		7A0000000000000000000083 /* QuestionsApplet in Frameworks */ = {isa = PBXBuildFile; productRef = 7A0000000000000000000084 /* QuestionsApplet */; };
+		7A00000000000000000000A1 /* ChildGuard in Embed helpers */ = {isa = PBXBuildFile; fileRef = 7A00000000000000000000A0 /* ChildGuard */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
+		7A00000000000000000000A2 /* ChildGuardRuntime in Frameworks */ = {isa = PBXBuildFile; productRef = 7A00000000000000000000A3 /* ChildGuardRuntime */; };
+		7A00000000000000000000AD /* ChildGuard in Frameworks */ = {isa = PBXBuildFile; productRef = 7A00000000000000000000AE /* ChildGuard */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -65,6 +68,13 @@
 			remoteGlobalIDString = 7A0000000000000000000077;
 			remoteInfo = UnitermCLI;
 		};
+		7A00000000000000000000AB /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 7A0000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 7A00000000000000000000A4;
+			remoteInfo = ChildGuard;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -77,6 +87,7 @@
 				7A000000000000000000005C /* ImageDecoder in Embed helpers */,
 				7A0000000000000000000062 /* DocumentDecoder in Embed helpers */,
 				7A0000000000000000000072 /* uniterm in Embed helpers */,
+				7A00000000000000000000A1 /* ChildGuard in Embed helpers */,
 			);
 			name = "Embed helpers";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -89,6 +100,7 @@
 		7A0000000000000000000050 /* ImageDecoder */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = ImageDecoder; sourceTree = BUILT_PRODUCTS_DIR; };
 		7A0000000000000000000063 /* DocumentDecoder */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = DocumentDecoder; sourceTree = BUILT_PRODUCTS_DIR; };
 		7A0000000000000000000073 /* uniterm */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = uniterm; sourceTree = BUILT_PRODUCTS_DIR; };
+		7A00000000000000000000A0 /* ChildGuard */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = ChildGuard; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -102,6 +114,8 @@
 		7A0000000000000000000052 /* Exceptions for "Helpers" folder in "ImageDecoder" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
+				ChildGuard/ChildGuard.entitlements,
+				ChildGuard/main.swift,
 				DocumentDecoder/DocumentDecoder.entitlements,
 				DocumentDecoder/main.swift,
 				ImageDecoder/ImageDecoder.entitlements,
@@ -113,6 +127,8 @@
 		7A0000000000000000000067 /* Exceptions for "Helpers" folder in "DocumentDecoder" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
+				ChildGuard/ChildGuard.entitlements,
+				ChildGuard/main.swift,
 				DocumentDecoder/DocumentDecoder.entitlements,
 				ImageDecoder/ImageDecoder.entitlements,
 				ImageDecoder/main.swift,
@@ -124,6 +140,8 @@
 		7A0000000000000000000075 /* Exceptions for "Helpers" folder in "UnitermCLI" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
+				ChildGuard/ChildGuard.entitlements,
+				ChildGuard/main.swift,
 				DocumentDecoder/DocumentDecoder.entitlements,
 				DocumentDecoder/main.swift,
 				ImageDecoder/ImageDecoder.entitlements,
@@ -131,6 +149,19 @@
 				UnitermCLI/UnitermCLI.entitlements,
 			);
 			target = 7A0000000000000000000077 /* UnitermCLI */;
+		};
+		7A00000000000000000000AC /* Exceptions for "Helpers" folder in "ChildGuard" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				ChildGuard/ChildGuard.entitlements,
+				DocumentDecoder/DocumentDecoder.entitlements,
+				DocumentDecoder/main.swift,
+				ImageDecoder/ImageDecoder.entitlements,
+				ImageDecoder/main.swift,
+				UnitermCLI/UnitermCLI.entitlements,
+				UnitermCLI/main.swift,
+			);
+			target = 7A00000000000000000000A4 /* ChildGuard */;
 		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
@@ -154,6 +185,7 @@
 				7A0000000000000000000052 /* Exceptions for "Helpers" folder in "ImageDecoder" target */,
 				7A0000000000000000000067 /* Exceptions for "Helpers" folder in "DocumentDecoder" target */,
 				7A0000000000000000000075 /* Exceptions for "Helpers" folder in "UnitermCLI" target */,
+				7A00000000000000000000AC /* Exceptions for "Helpers" folder in "ChildGuard" target */,
 			);
 			path = Helpers;
 			sourceTree = "<group>";
@@ -186,6 +218,7 @@
 				7A000000000000000000007F /* ReplApplet in Frameworks */,
 				7A0000000000000000000081 /* AppletFixtures in Frameworks */,
 				7A0000000000000000000083 /* QuestionsApplet in Frameworks */,
+				7A00000000000000000000AD /* ChildGuard in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -220,6 +253,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		7A00000000000000000000A6 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				7A00000000000000000000A2 /* ChildGuardRuntime in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -241,6 +282,7 @@
 				7A0000000000000000000050 /* ImageDecoder */,
 				7A0000000000000000000063 /* DocumentDecoder */,
 				7A0000000000000000000073 /* uniterm */,
+				7A00000000000000000000A0 /* ChildGuard */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -265,6 +307,7 @@
 				7A000000000000000000005A /* PBXTargetDependency */,
 				7A000000000000000000006C /* PBXTargetDependency */,
 				7A000000000000000000007C /* PBXTargetDependency */,
+				7A00000000000000000000AA /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				7A0000000000000000000004 /* App */,
@@ -292,6 +335,7 @@
 				7A0000000000000000000080 /* ReplApplet */,
 				7A0000000000000000000082 /* AppletFixtures */,
 				7A0000000000000000000084 /* QuestionsApplet */,
+				7A00000000000000000000AE /* ChildGuard */,
 			);
 			productName = uniterm;
 			productReference = 7A0000000000000000000006 /* uniterm.app */;
@@ -386,6 +430,28 @@
 			productReference = 7A0000000000000000000073 /* uniterm */;
 			productType = "com.apple.product-type.tool";
 		};
+		7A00000000000000000000A4 /* ChildGuard */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 7A00000000000000000000A7 /* Build configuration list for PBXNativeTarget "ChildGuard" */;
+			buildPhases = (
+				7A00000000000000000000A5 /* Sources */,
+				7A00000000000000000000A6 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				7A0000000000000000000051 /* Helpers */,
+			);
+			name = ChildGuard;
+			packageProductDependencies = (
+				7A00000000000000000000A3 /* ChildGuardRuntime */,
+			);
+			productName = ChildGuard;
+			productReference = 7A00000000000000000000A0 /* ChildGuard */;
+			productType = "com.apple.product-type.tool";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -412,6 +478,9 @@
 					7A0000000000000000000077 = {
 						CreatedOnToolsVersion = 26.0;
 					};
+					7A00000000000000000000A4 = {
+						CreatedOnToolsVersion = 26.0;
+					};
 				};
 			};
 			buildConfigurationList = 7A0000000000000000000011 /* Build configuration list for PBXProject "uniterm" */;
@@ -436,6 +505,7 @@
 				7A0000000000000000000055 /* ImageDecoder */,
 				7A0000000000000000000069 /* DocumentDecoder */,
 				7A0000000000000000000077 /* UnitermCLI */,
+				7A00000000000000000000A4 /* ChildGuard */,
 			);
 		};
 /* End PBXProject section */
@@ -540,6 +610,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		7A00000000000000000000A5 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -562,6 +639,11 @@
 			isa = PBXTargetDependency;
 			target = 7A0000000000000000000077 /* UnitermCLI */;
 			targetProxy = 7A0000000000000000000074 /* PBXContainerItemProxy */;
+		};
+		7A00000000000000000000AA /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 7A00000000000000000000A4 /* ChildGuard */;
+			targetProxy = 7A00000000000000000000AB /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -786,6 +868,44 @@
 			};
 			name = Release;
 		};
+		7A00000000000000000000A8 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Helpers/ChildGuard/ChildGuard.entitlements;
+				CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO;
+				CODE_SIGN_STYLE = Automatic;
+				CREATE_INFOPLIST_SECTION_IN_BINARY = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 0.1.0;
+				OTHER_CODE_SIGN_FLAGS = "--options=runtime";
+				PRODUCT_BUNDLE_IDENTIFIER = dev.uniterm.app.ChildGuard;
+				PRODUCT_MODULE_NAME = ChildGuardTool;
+				PRODUCT_NAME = ChildGuard;
+				SKIP_INSTALL = YES;
+			};
+			name = Debug;
+		};
+		7A00000000000000000000A9 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Helpers/ChildGuard/ChildGuard.entitlements;
+				CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO;
+				CODE_SIGN_STYLE = Automatic;
+				CREATE_INFOPLIST_SECTION_IN_BINARY = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 0.1.0;
+				OTHER_CODE_SIGN_FLAGS = "--options=runtime";
+				PRODUCT_BUNDLE_IDENTIFIER = dev.uniterm.app.ChildGuard;
+				PRODUCT_MODULE_NAME = ChildGuardTool;
+				PRODUCT_NAME = ChildGuard;
+				SKIP_INSTALL = YES;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -839,6 +959,15 @@
 			buildConfigurations = (
 				7A000000000000000000007A /* Debug */,
 				7A000000000000000000007B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		7A00000000000000000000A7 /* Build configuration list for PBXNativeTarget "ChildGuard" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7A00000000000000000000A8 /* Debug */,
+				7A00000000000000000000A9 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
@@ -948,6 +1077,14 @@
 		7A0000000000000000000084 /* QuestionsApplet */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = QuestionsApplet;
+		};
+		7A00000000000000000000A3 /* ChildGuardRuntime */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ChildGuardRuntime;
+		};
+		7A00000000000000000000AE /* ChildGuard */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ChildGuard;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

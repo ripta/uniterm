@@ -1,4 +1,5 @@
 import AppletKit
+import ChildGuardWire
 import ControllerPackage
 import Darwin
 import Foundation
@@ -174,6 +175,9 @@ public final class ExecDriverChannel: AppletEventSink {
   private var producer: StatusProducer?
   private let onEnd: @MainActor (End) -> Void
   private let killGrace: DispatchTimeInterval
+
+  /// What ends the driver if the app dies. Nil runs the driver unguarded.
+  private let registrar: (any ChildRegistrar)?
   private let host: HostHandler?
   private let openPaths: PathOpener?
   private let currentReads: @MainActor () -> CommandReads
@@ -212,10 +216,12 @@ public final class ExecDriverChannel: AppletEventSink {
     paneIdentity: String, budget: ProgramBudgetSource, places: Places = .none,
     dispatcher: ControlDispatcher, authority: @escaping ControlDispatcher.Authority,
     producer: @escaping @MainActor (pid_t) -> StatusProducer?,
-    killGrace: DispatchTimeInterval = .seconds(2), host: HostHandler? = nil,
+    killGrace: DispatchTimeInterval = .seconds(2), registrar: (any ChildRegistrar)? = nil,
+    host: HostHandler? = nil,
     reads: PathOpener? = nil, currentReads: @escaping @MainActor () -> CommandReads = { .none },
     onEnd: @escaping @MainActor (End) -> Void
   ) {
+    self.registrar = registrar
     openPaths = reads
     self.currentReads = currentReads
     self.paneIdentity = paneIdentity
@@ -302,7 +308,8 @@ public final class ExecDriverChannel: AppletEventSink {
     do {
       transport = try ExecTransport.spawn(
         arguments: arguments, directory: launch.directory,
-        environment: environment.environment(adding: launch.environment), killGrace: killGrace
+        environment: environment.environment(adding: launch.environment), killGrace: killGrace,
+        registrar: registrar
       ) { [weak self] event in
         DispatchQueue.main.async {
           MainActor.assumeIsolated {

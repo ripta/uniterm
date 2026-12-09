@@ -1,5 +1,6 @@
 import AppKit
 import AppletKit
+import ChildGuardWire
 import DirectoryResolution
 import Foundation
 import LayoutKit
@@ -700,6 +701,14 @@ public final class WindowSet {
     }
   }
 
+  /// What ends a driver's process if the app dies. Every window gets it as it opens. Without one,
+  /// drivers run unguarded.
+  public var childRegistrar: (any ChildRegistrar)? {
+    didSet {
+      for controller in controllers { controller.childRegistrar = childRegistrar }
+    }
+  }
+
   /// Which connections act for which pane. Every window gets it as it opens.
   public weak var controllerAuthority: (any ControllerAuthority)? {
     didSet {
@@ -761,6 +770,7 @@ public final class WindowSet {
     controller.launchAuthority = launchAuthority
     controller.adoptionRequests = adoptionRequests
     controller.driverRunsRoot = driverRunsRoot
+    controller.childRegistrar = childRegistrar
     controller.permissionRequests = permissionRequests
     controller.clipboard = clipboard
     controller.routedOpener = routedOpener

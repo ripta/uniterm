@@ -28,6 +28,36 @@ public enum ProcessInspection {
     return Int(started.tv_sec) * 1_000_000 + Int(started.tv_usec)
   }
 
+  /// What a query about one process found.
+  public enum Liveness: Equatable, Sendable {
+    /// The process exists and is not a zombie.
+    case running(started: Int)
+
+    /// The system answered, and no running process has the ID.
+    case gone
+
+    /// The system refused or failed the query, so nothing is known.
+    case unreadable
+  }
+
+  /// Tells a process that is gone from one that cannot be read. `startTimeMicroseconds` returns nil
+  /// for both. A caller that acts on a death needs the difference.
+  public static func liveness(of pid: pid_t) -> Liveness {
+    var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+    var info = kinfo_proc()
+    var size = MemoryLayout<kinfo_proc>.size
+
+    guard sysctl(&mib, UInt32(mib.count), &info, &size, nil, 0) == 0 else { return .unreadable }
+
+    guard size == MemoryLayout<kinfo_proc>.size, info.kp_proc.p_pid == pid else { return .gone }
+
+    guard info.kp_proc.p_stat != CChar(SZOMB) else { return .gone }
+
+    let started = info.kp_proc.p_starttime
+
+    return .running(started: Int(started.tv_sec) * 1_000_000 + Int(started.tv_usec))
+  }
+
   /// The parent PID and start time of the given process. Returns nil when the process does not
   /// exist, has no parent, or the system refuses the query.
   public static func parent(of pid: pid_t) -> (pid: pid_t, started: Int)? {

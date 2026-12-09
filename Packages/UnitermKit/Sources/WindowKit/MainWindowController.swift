@@ -1,5 +1,6 @@
 import AppKit
 import AppletKit
+import ChildGuardWire
 import ControllerTrust
 import DirectoryResolution
 import ExecDriver
@@ -229,6 +230,10 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
 
   /// How long a driver has after SIGTERM before SIGKILL.
   var execKillGrace: DispatchTimeInterval = .seconds(2)
+
+  /// What ends a driver if the app dies. The window set gives every window the same one. Without
+  /// one, drivers run unguarded.
+  var childRegistrar: (any ChildRegistrar)?
 
   /// Asks the user for a driver's environment values. Tests replace it.
   var execValuesAsker: ExecValuesAsker = ExecValuesSheet.present

@@ -108,13 +108,13 @@ final class ExecPaneUITests: UnitermUITestCase {
     act("select the launch", app) { row.click() }
 
     let detail = panel.staticTexts["pending-requests-detail"]
-    XCTAssertTrue(
-      waitFor(detail, timeout: 5) { $0.contains("argv[0] /usr/bin/perl") },
-      "the panel did not show the launch's argv")
+    let token = value.map { "SYNTHETIC_TOKEN=\($0)" }
 
-    if let value {
-      XCTAssertTrue((detail.value as? String)?.contains("SYNTHETIC_TOKEN=\(value)") == true)
-    }
+    XCTAssertTrue(
+      waitFor(detail, timeout: 5) {
+        $0.contains("argv[0] /usr/bin/perl") && (token.map($0.contains) ?? true)
+      },
+      "the panel did not show the launch's argv and its value")
 
     keepScreenshot(of: panel, named: "pending-launch")
 

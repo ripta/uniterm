@@ -477,7 +477,7 @@ extension MainWindowController {
         return center.issueProducer(
           kind: .applet, name: Self.driverName(of: attachment, pid: pid))
       },
-      killGrace: execKillGrace,
+      killGrace: execKillGrace, registrar: childRegistrar,
       host: { [weak self] request, reply in
         guard let self else {
           return reply(.failure(AppletCommandError(.refused, "uniterm is quitting")))
@@ -891,7 +891,7 @@ extension MainWindowController {
                     "pane-id": .string(placeIdentities.pane(pane, in: scriptWindowID))
                   ]
 
-                  if let tab = paneArea.applet(for: pane)?.publishedTabs.all.first?.id {
+                  if let tab = paneArea.applet(for: pane)?.publishedTabs[0]?.id {
                     fields["tab-id"] = .string(
                       placeIdentities.tab(tab, in: pane, of: scriptWindowID))
                   }

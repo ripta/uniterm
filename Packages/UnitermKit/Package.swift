@@ -44,6 +44,9 @@ let package = Package(
     .library(name: "DirectoryResolution", targets: ["DirectoryResolution"]),
     .library(name: "HelperWire", targets: ["HelperWire"]),
     .library(name: "HelperHost", targets: ["HelperHost"]),
+    .library(name: "ChildGuardWire", targets: ["ChildGuardWire"]),
+    .library(name: "ChildGuardRuntime", targets: ["ChildGuardRuntime"]),
+    .library(name: "ChildGuard", targets: ["ChildGuard"]),
     .library(name: "DocumentWire", targets: ["DocumentWire"]),
     .library(name: "DocumentDecoding", targets: ["DocumentDecoding"]),
     .library(name: "TextViewerModel", targets: ["TextViewerModel"]),
@@ -114,7 +117,8 @@ let package = Package(
     .target(
       name: "ExecDriver",
       dependencies: [
-        "AppletKit", "ControllerPackage", "ProcessInspection", "SourceAccess", "StatusKit",
+        "AppletKit", "ChildGuardWire", "ControllerPackage", "ProcessInspection", "SourceAccess",
+        "StatusKit",
       ]),
     .target(
       name: "WindowKit",
@@ -123,13 +127,15 @@ let package = Package(
         "Theme", "Preferences", "AppletKit", "StatusKit", "PaneModel", "LayoutKit", "FileRouting",
         "GeoData", "PlaceSearch", "ScriptHost", "ScriptWire", "ExecDriver", "ControllerPackage",
         "ControllerTrust", "SourceAccess", "BrowserModel", "QuestionForm", "QuestionsApplet",
-        "ProcessInspection",
+        "ProcessInspection", "ChildGuardWire",
       ]),
     .target(name: "SettingsKit", dependencies: ["Preferences"]),
     .binaryTarget(name: "GhosttyKit", path: ghosttyKitPath),
     .target(
       name: "TerminalSurface",
-      dependencies: ["DirectoryResolution", "GhosttyKit", "ProcessInspection", "Theme"],
+      dependencies: [
+        "ChildGuardWire", "DirectoryResolution", "GhosttyKit", "ProcessInspection", "Theme",
+      ],
       // ghostty.h is an umbrella header that leaves out the headers beside it in the xcframework.
       // The artifact stays as Ghostty built it, so the warning is silenced here.
       swiftSettings: [.unsafeFlags(["-Xcc", "-Wno-incomplete-umbrella"])],
@@ -212,6 +218,22 @@ let package = Package(
     // What the app shares in supervising any helper: where the executable is, spawning and reaping
     // it, reading its footprint, and the rules that tell a hung helper from a slow one.
     .target(name: "HelperHost", dependencies: ["HelperWire"]),
+    // What the spawn sites share to have the app's children ended when the app dies: the kinds of
+    // child, the registrar protocol a site is handed, and the wire between the app and the guard.
+    // It has no AppKit and starts no process.
+    .target(name: "ChildGuardWire", dependencies: ["HelperWire"]),
+    // The guard helper's logic: the registry, the sweep, and the watch on the app. The shipped
+    // helper is the Xcode target ChildGuard, and ChildGuardHelper is the unsigned build that the
+    // package's tests start.
+    .target(
+      name: "ChildGuardRuntime",
+      dependencies: ["ChildGuardWire", "HelperWire", "ProcessInspection"]),
+    .executableTarget(name: "ChildGuardHelper", dependencies: ["ChildGuardRuntime"]),
+    // The app's side of the guard: starts the helper in a session of its own, and keeps it told of
+    // every child. Only the app and its tests use it. A spawn site sees only ChildGuardWire.
+    .target(
+      name: "ChildGuard",
+      dependencies: ["ChildGuardWire", "HelperHost", "HelperWire", "ProcessInspection"]),
     // The image helper's decode-only wire format: the protocol version, the named output color
     // spaces, the messages, and the checks on sizes. It has no AppKit and no ImageIO, so the app
     // and the helper share one codec and the fuzzers can reach it alone.
@@ -381,6 +403,17 @@ let package = Package(
     // An interpreter for the script driver tests that re-launches itself into perl, as a Homebrew
     // framework Python does. A test copies it to make a locally built interpreter.
     .executableTarget(name: "ExecInterpreterFixture", path: "Tests/ExecInterpreterFixture"),
+    // A stand-in for the app in the child guard's tests. It registers the children a test names
+    // through the real client, says when the guard holds them, and waits to be killed.
+    .executableTarget(
+      name: "ChildGuardHostFixture", dependencies: ["ChildGuard", "ChildGuardWire", "HelperHost"],
+      path: "Tests/ChildGuardHostFixture"),
+    .testTarget(
+      name: "ChildGuardTests",
+      dependencies: [
+        "ChildGuard", "ChildGuardHelper", "ChildGuardHostFixture", "ChildGuardRuntime",
+        "ChildGuardWire", "HelperHost", "HelperWire", "ProcessInspection",
+      ]),
     .testTarget(
       name: "ControllerPackageTests",
       dependencies: [
@@ -521,8 +554,8 @@ let package = Package(
     .testTarget(
       name: "ExecDriverTests",
       dependencies: [
-        "ExecDriver", "AppletKit", "AppletFixtures", "ControllerPackage", "SourceAccess",
-        "StatusKit", "TableTestSupport", "ExecTestSupport", "ProcessInspection",
+        "ExecDriver", "AppletKit", "AppletFixtures", "ChildGuardWire", "ControllerPackage",
+        "SourceAccess", "StatusKit", "TableTestSupport", "ExecTestSupport", "ProcessInspection",
         "ProcessTestSupport",
       ]),
     .testTarget(name: "LayoutKitTests", dependencies: ["LayoutKit", "AppletKit", "PaneModel"]),
@@ -540,8 +573,8 @@ let package = Package(
     .testTarget(
       name: "TerminalSurfaceTests",
       dependencies: [
-        "DirectoryTestSupport", "FileCallProbe", "TerminalSurface", "Theme", "ProcessInspection",
-        "ProcessTestSupport",
+        "ChildGuardWire", "DirectoryTestSupport", "FileCallProbe", "TerminalSurface", "Theme",
+        "ProcessInspection", "ProcessTestSupport",
       ]),
     .testTarget(
       name: "WindowKitTests",

@@ -20,6 +20,17 @@
 # built command exists, is signed, and holds no sandbox entitlement, so it can never be mistaken for
 # a sandboxed decoder.
 #
+# The child guard is the second helper that is deliberately not sandboxed, and it is named in
+# GUARDS. It ends the app's children when the app dies, so it signals processes of the user's own
+# that the app started. A probe signed with only `com.apple.security.app-sandbox` and run against a
+# sibling process read that process's start time with `proc_pidinfo` and `sysctl KERN_PROC`. It
+# found `proc_listallpids` empty, and `kill` with SIGCONT, SIGHUP, and SIGKILL failed each with
+# EPERM, "Operation not permitted". So a sandboxed guard can neither list nor signal the children.
+# It reads no file and opens
+# no socket by path, and it takes its one socket from the app. It holds no entitlement at all, so it
+# gets no exception, and the check insists on an empty entitlements file, the hardened runtime, and
+# no get-task-allow, in the source and in a built app.
+#
 # The command holds exactly one entitlement, for unsigned executable memory, so that
 # `--allow ffi-jit` code can run under the hardened runtime. Its entitlements file must hold that
 # key and no other. The built copy must carry it, and no file, network, exception, or other `cs.`
@@ -42,6 +53,7 @@ status=0
 
 HELPERS="ImageDecoder DocumentDecoder"
 COMMANDS="uniterm"
+GUARDS="ChildGuard"
 COMMAND_ENTITLEMENTS="Helpers/UnitermCLI/UnitermCLI.entitlements"
 COMMAND_ALLOWED="com.apple.security.cs.allow-unsigned-executable-memory"
 
@@ -66,7 +78,7 @@ fi
 while IFS= read -r problem; do
   fail "$problem"
 done < <(
-  python3 -I - "$PROJECT" "$COMMAND_ENTITLEMENTS" $HELPERS <<'PY'
+  python3 -I - "$PROJECT" "$COMMAND_ENTITLEMENTS" $HELPERS $GUARDS <<'PY'
 import re
 import sys
 
@@ -223,6 +235,90 @@ if [ "$#" -ge 1 ]; then
 
       if printf '%s\n' "$signed" | grep -q 'com.apple.security.get-task-allow'; then
         fail "the built $command_name carries get-task-allow, which lets dyld variables inject code."
+      fi
+    fi
+  done
+fi
+
+while IFS= read -r problem; do
+  fail "$problem"
+done < <(
+  python3 -I - "$PROJECT" $GUARDS <<'PY'
+import re
+import sys
+
+text = open(sys.argv[1]).read()
+blocks = re.split(r"(?=\n\t\t[0-9A-F]{24} /\* [A-Za-z]+ \*/ = \{\n\t\t\tisa = XCBuildConfiguration;)", text)
+
+for name in sys.argv[2:]:
+    seen = 0
+
+    for block in blocks:
+        if "isa = XCBuildConfiguration;" not in block or f"PRODUCT_NAME = {name};" not in block:
+            continue
+
+        seen += 1
+
+        if "ENABLE_HARDENED_RUNTIME = YES;" not in block:
+            print(f"a {name} build configuration does not enable the hardened runtime.")
+
+        if 'OTHER_CODE_SIGN_FLAGS = "--options=runtime";' not in block:
+            print(f"a {name} build configuration does not sign with --options=runtime.")
+
+        if "CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO;" not in block:
+            print(f"a {name} build configuration lets Xcode add get-task-allow.")
+
+        if "ENABLE_APP_SANDBOX = YES;" in block:
+            print(f"a {name} build configuration enables the App Sandbox.")
+
+    if seen == 0:
+        print(f"the project has no {name} build configuration.")
+PY
+)
+
+for guard_name in $GUARDS; do
+  guard_entitlements="$ROOT/Helpers/$guard_name/$guard_name.entitlements"
+
+  while IFS= read -r problem; do
+    fail "$problem"
+  done < <(
+    python3 -I - "$guard_entitlements" <<'PY'
+import plistlib
+import sys
+
+path = sys.argv[1]
+
+try:
+    with open(path, "rb") as source:
+        entitlements = plistlib.load(source)
+except (OSError, plistlib.InvalidFileException, ValueError) as error:
+    print(f"{path} cannot be read as a property list: {error}")
+    sys.exit(0)
+
+if entitlements != {}:
+    print(f"{path} holds entitlements. The child guard may hold none.")
+PY
+  )
+done
+
+if [ "$#" -ge 1 ]; then
+  for guard_name in $GUARDS; do
+    guard_path="$1/Contents/Helpers/$guard_name"
+    if [ ! -x "$guard_path" ]; then
+      fail "$guard_path is missing from the built app."
+    else
+      if ! codesign --verify "$guard_path" 2>/dev/null; then
+        fail "the built $guard_name is unsigned or its signature does not verify."
+      fi
+
+      details="$(codesign -dv "$guard_path" 2>&1 || true)"
+      if ! printf '%s\n' "$details" | grep -Eq '^CodeDirectory .*flags=0x[0-9a-f]*\([^)]*runtime'; then
+        fail "the built $guard_name does not carry the hardened runtime."
+      fi
+
+      signed="$(codesign -d --entitlements - "$guard_path" 2>/dev/null || true)"
+      if printf '%s\n' "$signed" | grep -q 'com.apple.'; then
+        fail "the built $guard_name carries an entitlement. It may hold none."
       fi
     fi
   done

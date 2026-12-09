@@ -138,6 +138,88 @@ fixed ones.
   design call, so none was added.
 - Status: fixed locally. It moves to Fixed once its clean CI runs count. It has no N, since no CI failure was seen.
 
+### Package tests past the 120 s limit, with every dispatch thread blocked in an animation
+
+- Seen: 2026-12-08, six times, between 04:36 and 05:53, in local `make test-package` and `make test-package-select`
+  runs of one session under `caffeinate`. Each time one test stopped, `scripts/run-swift-tests.sh` aborted it at the
+  120 s limit, and the test process ended with signal 6. None ran in CI, so none adds to N.
+  - 04:36, a full run: `BrowserInspectorTests.DebuggerTests.testABreakpointPausesTheFrameIsReportedAndResumeRunsThePageAgain`,
+    5 min 30 s after the test process started.
+  - 04:45, a full run that skipped `DebuggerTests`:
+    `DirectoryResolutionTests.DirectoryResolverTests.testACheckBeyondTheCapWaitsForASlotAndIsNeverRefused`, after
+    5 min 40 s.
+  - 04:57, the selection `^[E-Z]`: `WindowKitTests.ExecLayoutTests.testADriverRunEndingDuringPreparationPublishesNothing`,
+    after 4 min 14 s.
+  - 05:25, the same selection: the same `ExecLayoutTests` test, after 4 min 20 s. Three tests failed on their own waits
+    just before it. `ExecDriverChannelTests.testAnExitIsATypedWarningAndEndsTheChannel` took 19.9 s,
+    `ExecDriverChannelTests.testCloseReturnsAtOnceAndEndsAChildThatIgnoresTerm` took 15.0 s, and
+    `ExecLayoutTests.testADriverHasOneLayoutInPreparationAtATime` took 15.1 s.
+  - 05:28, a narrower selection: `WindowKitTests.FileOpenCommandsTests.testASecondOpenDuringTheWaitStartsNoSecondPanel`,
+    after 3 min 4 s.
+  - 05:53, a full run: `BrowserInspectorTests.ConsoleGateTests.testAChurnOfWorkersIsRateLimitedAndCounted`, after
+    4 min 55 s.
+- Evidence: the script sampled the test process each time. All six samples carry the same line: "Dispatch Thread Soft
+  Limit: 70 reached in 1950 of 1950 samples -- too many dispatch threads blocked in synchronous operations". The
+  sample counts differ, and every one is the whole sample. Each sample's summary counts 70 threads in
+  `-[NSAnimation _runBlocking]`.
+- Evidence: in the 05:53 sample, each of those threads is a dispatch worker on `com.apple.root.user-interactive-qos`.
+  It runs a block that calls `-[NSAnimation _runBlocking]`, which runs a run loop that waits in `mach_msg` for the
+  whole sample. The main thread waits in XCTest's own run loop, inside `+[XCTWaiter waitForExpectations:timeout:enforceOrder:]`.
+- Mechanism: the test process ran out of dispatch threads. A test that needs one to finish then waits forever. That
+  fits a different test each time, and it fits the waits that ran out just before the 05:25 hang.
+- Checked: each class passed alone. `FileOpenCommandsTests` passed alone at 05:48. The session reports that the full
+  suite passed at about 09:45, with 6,125 tests in 871 s.
+- Ruled out: the tree's change, since the same suite passed later with more code. Each test's own logic, since each
+  class passes alone and the stalled test changes. The locked screen alone, since the session reports the screen was
+  locked through the failing runs and through the passing one.
+- Not known: what starts the animations. A sample names only `NSAnimation`, never its subclass or its caller.
+- Not known: why they never end. A threaded animation that waits on a display that is asleep would fit. Not confirmed.
+  The runs kept no display state.
+- Not known: whether a passing run also holds blocked animation threads, only fewer. No passing run was sampled.
+- Not ruled out: a display that slept under the locked screen, another session's test or UI run on the machine at the
+  time, and a stuck window server.
+- The six samples were only in the runs' captured standard error. Nothing in the repo kept them.
+- Tracing: `scripts/run-swift-tests.sh` now keeps a trip's evidence in `.build/test-hangs/hang-DATE-TIME-PID.txt`.
+  `make test-package`, `test-package-select`, `test-helper-sandbox`, and `test-webkit-smoke` name that folder. It
+  holds the newest ten files. The script prints the file's path, and it prints the same text to standard error.
+- CI gap: `ci.yml` does not upload `.build/test-hangs`. After a CI sighting, the `package` job's log is the only copy.
+  Read the same sections there, between the "has run for" line and the "aborting test process" line.
+- Confirming or refuting the sleeping display, the leading suspect, at the next sighting. Read "display and session":
+  - The line `Current System Capabilities are:` without the word `Graphics` says the display had no power. With 70
+    threads in `-[NSAnimation _runBlocking]` in the same file, that confirms the suspect.
+  - The same line with `Graphics`, beside the same 70 threads, refutes it. The animations then stall with the display
+    on, and the "animation objects" section is the next lead.
+  - The line `"IOConsoleLocked" = Yes`, or a line `CGSSessionScreenIsLocked is set`, says the console was locked.
+    A locked console with `Graphics` present repeats what the session reported, a lock that alone does not stall.
+  - Under `Listed by owning process:`, a `powerd` assertion named "Powerd - Prevent sleep while display is on" is a
+    second sign of a powered display. It was there on the awake machine.
+  - Unchecked: nobody has read these lines on a machine that was locked, asleep, or both. The wording above for
+    those states is expected, not seen. If a sighting's lines fit neither reading, record them as they are.
+- What the file shows at the next sighting, section by section:
+  - "sample of test process". The soft limit line with threads in `-[NSAnimation _runBlocking]` is this entry
+    again. A sample without that line is another hang, and its main thread names the wait.
+  - "dispatch threads of each test process". The script reads the process's dispatch thread counts at every poll,
+    5 s apart, with the test running then. A blocked count that climbs across many tests names the classes that
+    leave an animation behind. A count that jumps inside one test names that test. A count that is high from the
+    first line points at the process's start, not at a test.
+  - "animation objects in test process". `heap` lists the classes whose names hold `Animation` or `DisplayLink`,
+    with counts. About 70 objects of one `NSAnimation` subclass name what starts them. An AppKit class points at a
+    control or a window the tests show. A uniterm class points at product code.
+  - "display and session". It holds `pmset -g systemstate`, `pmset -g assertions`, and the console's lock keys. On
+    an awake, unlocked machine they read `CPU Graphics Audio Network` and `"IOConsoleLocked" = No`. The point
+    above says how to read them.
+  - "load" and "processes that could contend". These give the load averages, and every `xctest`, `swift-build`,
+    `xcodebuild`, UI test runner, uniterm, WebKit, and window server process with its parent, age, and CPU share.
+    Another session's run shows here with its start time.
+- Checked: `make test-package-select PACKAGE_TESTS=BrowserInspectorTests.DebuggerTests TEST_TIME_LIMIT=1` trips the
+  limit on a real test. Its file held every section. The thread counts read 10 threads and 0 blocked, and `heap`
+  listed one `CVDisplayLink` and no `NSAnimation` object in that healthy process. `make test-ci` runs the script
+  against a hung fixture, and checks the kept file, the count kept, and the exit status.
+- Also changed: the abort signalled the test process alone, so a hung test's helpers outlived it. The 04:57 and
+  05:25 aborts each left a `driver.pl ignore-term fixture-slides` process under launchd. The script now ends every
+  process that was under an aborted test process. A helper whose own parent had already exited is not found.
+- Status: unresolved. The mechanism is known. The animations' source and what stops them from ending are not.
+
 ### `make check-resolved-directory`, bus error in the package job
 
 - Seen: 2026-12-08, once, in CI `package` attempt 1 of #220, run 47998307401. #220's head changed only
@@ -2326,6 +2408,22 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
     `delta=(x,y)`, and `precise=`. A Shift wheel that reached the bar reads `flags=0x20000` with only a y delta.
     The next sighting shows whether Shift was lost or the wheel went sideways.
 - Status: unresolved.
+
+### `ExecPaneUITests.testARestoredExecPaneRunsOnlyAfterValuesAndApprovalThenDrivesTheApplet`, the value line of the launch detail
+
+- Seen: 2026-12-08 at 15:02, once, in a local scoped run of `ReplUITests`, `ExecPaneUITests`, `TerminalUITests`, and
+  `ReplCapabilityUITests`, 39 tests. The run's tree added a child guard and changed no panel code. It was not a CI run,
+  so it adds nothing to N. The test did not run first. The run kept a log at `.build/DerivedData-test/ui-test-kept-log.txt.gz`
+  and this entry read none of it.
+- Evidence: `ExecPaneUITests.swift:116`, the assertion that the detail holds `SYNTHETIC_TOKEN=<value>`, failed right
+  after the wait for the `argv[0]` line had passed.
+- Checked: the test passed alone with `make test-app-select` on the same tree. A passing rerun proves nothing.
+- Suspected cause: the test waited for the `argv[0]` line, then read `detail.value` a second time without waiting. A
+  refresh of the panel between the two reads can change the text. The second read then holds a different state than
+  the first.
+- Fix made, not yet proven in CI: one wait now needs the detail to hold both the `argv[0]` line and the value, and the
+  assertion is on that same wait. It adds no retry and no longer timeout.
+- Status: fix made, awaiting clean CI runs.
 
 ## Fixed
 

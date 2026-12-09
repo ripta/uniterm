@@ -2,6 +2,7 @@ import AppKit
 import AppletCatalog
 import AppletKit
 import BrowserApplet
+import ChildGuard
 import DataViewerApplet
 import DirectoryResolution
 import FileRouting
@@ -37,6 +38,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private var appearanceToken: UUID?
   private var paletteSync: TerminalPaletteSync?
   private var terminalEngine: GhosttyTerminalEngine?
+
+  /// Ends the app's children if the app dies without cleaning up. An orderly quit stands it down.
+  private var childGuard: ChildGuardClient?
   private var windowSet: WindowSet?
   private var routedOpener: RoutedOpener?
   private var launchOpens: LaunchOpenCoordinator?
@@ -480,12 +484,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let appearance = AppearanceController(store: settings)
     self.appearance = appearance
 
+    // The guard starts before the first child does, so every terminal and driver is registered.
+    let childGuard = ChildGuardClient.bundled()
+    self.childGuard = childGuard
+
     let engine: GhosttyTerminalEngine
     do {
       engine = try GhosttyTerminalEngine(
         configStore: TerminalConfigStore(directory: try terminalConfigDirectory()),
         resourcesDirectory: Self.ghosttyResourcesDirectory(),
-        helperDirectory: Self.ghosttyHelperDirectory(), palette: appearance.palette)
+        helperDirectory: Self.ghosttyHelperDirectory(), palette: appearance.palette,
+        registrar: childGuard)
     } catch {
       logger.error("the terminal engine did not start: \(String(describing: error))")
 
@@ -677,6 +686,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           places: places, directories: directories, makeApplet: makeApplet)
       })
     windowSet = windows
+    windows.childRegistrar = childGuard
 
     // UI tests set `UNITERM_PRESENTER_DISPLAYS` to `one`. The presenter then sees one display, so a
     // test run never moves a window onto a second screen or into full screen on the host.
@@ -937,6 +947,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     scriptHost?.stop()
     layoutPersistence?.saveForQuit()
     terminalEngine?.removeConfigFile()
+
+    // Last, so the guard sweeps nothing of an app that ended in order. After a crash it does what an
+    // orderly quit does to a terminal: it continues and hangs up the session, then ends the login.
+    // Programs that ignore the hangup, such as one run under nohup, outlive both as they always have.
+    childGuard?.standDown()
   }
 
   /// uniterm restores its own layout on every launch, from its own file. AppKit's window
