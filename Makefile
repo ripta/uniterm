@@ -169,6 +169,16 @@ map-cost: ghostty ## Measure the map's decoder and edit costs in an optimized bu
 		swift test -Xswiftc -O --scratch-path ../../$(MAP_COST_SCRATCH) \
 		--filter MapEditCostTests
 
+# A PDF page is drawn by a helper that maps the file, so the time to show a page of a large file rests
+# on this run. It makes a 100-page PDF of at least 50 MB, then prints the time from the show-markdown
+# call to the page's bitmap loading, for pages 1, 50, and 100. It builds the package tests with -O,
+# so the helper is optimized too.
+.PHONY: page-draw-cost
+page-draw-cost: ghostty ## Measure the time to show a page of a large PDF in an optimized build. Prints numbers, asserts every page loads
+	cd $(PACKAGE_DIR) && UNITERM_PAGE_DRAW_COST=1 \
+		swift test -Xswiftc -O --scratch-path ../../$(MAP_COST_SCRATCH) \
+		--filter PageDrawCostTests
+
 # A failing UI test would otherwise attach a recording of the whole screen, with whatever else is
 # on it. The tests keep screenshots of uniterm's own elements instead. The scheme also keeps no
 # system attachments and captures screenshots, not recordings, so a direct xcodebuild test

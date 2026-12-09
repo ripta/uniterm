@@ -161,6 +161,18 @@ public final class FramedSocket: @unchecked Sendable {
     return received.isEmpty ? nil : received.removeFirst()
   }
 
+  /// Every descriptor that arrived and was not taken, oldest first. The caller owns them and must
+  /// close each one. A reader that expects a descriptor only beside one frame type calls it after
+  /// every other frame, so a descriptor sent early never waits to be mistaken for a later one.
+  public func drainDescriptors() -> [Int32] {
+    closeLock.lock()
+    defer { closeLock.unlock() }
+
+    defer { received = [] }
+
+    return received
+  }
+
   private func readExactly(_ count: Int) throws -> Data {
     var data = PageBuffer.data(count: count)
     var offset = 0

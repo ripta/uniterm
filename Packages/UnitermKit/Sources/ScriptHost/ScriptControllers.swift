@@ -520,7 +520,11 @@ extension ScriptHost {
       runArtifacts[connection.id] = KeptRun(artifact: artifact, claim: waiting.claim)
       sessions[connection.id, default: Session()].name = Self.label(for: file.name)
 
-      if !waiting.reasked { connection.send(.fileRunAdmitted) }
+      if !waiting.reasked {
+        if file.declaration.takesInputFile { inputStates[connection.id] = .awaiting }
+
+        connection.send(.fileRunAdmitted)
+      }
 
     case .direct(let client):
       var run = ControllerRun(
@@ -672,6 +676,7 @@ extension ScriptHost {
     controllerRuns[id] = nil
     runArtifacts[id] = nil
     directClients[id] = nil
+    endInput(of: id)
     dropWaitingAdmission(id)
     dropPendingDeclaration(id)
     dropPendingPackage(id)
@@ -682,6 +687,7 @@ extension ScriptHost {
   func controllerRunsRevoked(_ ids: Set<UInt64>) {
     for id in ids {
       controllerRuns[id] = nil
+      endInput(of: id)
       dropWaitingAdmission(id, refusal: "You revoked this run before it started.")
       dropPendingDeclaration(id, refusal: "You revoked this program before it started.")
       dropPendingPackage(id, refusal: "You revoked this run before it started.")
@@ -699,6 +705,10 @@ extension ScriptHost {
     runArtifacts = [:]
     directClients = [:]
     controllerAdmissions = []
+
+    for id in Array(indexTasks.keys) { endInput(of: id) }
+
+    inputStates = [:]
 
     for waiting in waitingAdmissions.values { waiting.artifact.remove() }
 

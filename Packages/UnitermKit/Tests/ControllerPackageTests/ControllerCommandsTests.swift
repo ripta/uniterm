@@ -135,6 +135,23 @@ final class ControllerCommandsTests: XCTestCase {
     XCTAssertTrue(text.contains("binds 72 keys"), text)
   }
 
+  /// Catches a bound on keys per command that is too small for one command to take the digit row.
+  /// Go to Slide binds all ten digits, so ten keys on one command are taken and eleven are refused.
+  func testOneCommandTakesTheTenDigitKeysAndNoMore() throws {
+    func command(_ keys: [String]) -> String {
+      #"{"name":"go-to-slide","title":"Go","keys":[\#(keys.map { "\"\($0)\"" }.joined(separator: ","))]}"#
+    }
+
+    let digits = (0...9).map { String($0) }
+    let declaration = try parse(paneControl + "," + commands(command(digits)))
+    let set = try XCTUnwrap(declaration.permissions.compactMap(\.commandSet).first)
+
+    XCTAssertEqual(set.commands[0].keys.map(\.spelling), digits)
+    XCTAssertTrue(
+      refusal(paneControl + "," + commands(command(digits + ["a"])))
+        .contains("the most one command takes is 10"))
+  }
+
   /// Catches a command name or a title that is not plain, and a command field that is missing or
   /// unknown.
   func testNamesTitlesAndFieldsAreChecked() {

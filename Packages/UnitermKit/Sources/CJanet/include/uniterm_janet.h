@@ -209,15 +209,33 @@ uniterm_script_status uniterm_janet_run_package(const uniterm_host *host, const 
                                                 size_t argument_count,
                                                 uniterm_script_failure *failure);
 
+/* The kinds of input file. The command decides the kind from the open descriptor and the name. */
+#define UNITERM_INPUT_TEXT 0
+#define UNITERM_INPUT_PDF 1
+#define UNITERM_INPUT_FOLDER 2
+
 /*
- * The input file a declared script file takes: the text the command read with the invoker's own
- * access, and the canonical folder of the file. `uniterm/input-text` and `uniterm/input-folder`
- * return them. The caller keeps the memory alive for the run.
+ * The input file a declared script file takes, as the command read it with the invoker's own
+ * access. `kind` says which of the fields below hold anything.
+ *
+ * Every kind has a canonical base `name` and the canonical `folder` the run asks to have granted.
+ * A text input holds its `text`. A PDF input holds its `page_count`, and the outline: `title_count`
+ * titles, each for the page at the same place in `title_pages`, in ascending page order. A folder
+ * input holds `image_count` image names in `images`, in order. The titles and names are
+ * NUL-terminated strings. The caller keeps the memory alive for the run.
  */
 typedef struct uniterm_input {
+    int32_t kind;
     const uint8_t *text;
     size_t text_length;
     const char *folder;
+    const char *name;
+    size_t page_count;
+    size_t title_count;
+    const uint32_t *title_pages;
+    const char *const *titles;
+    size_t image_count;
+    const char *const *images;
 } uniterm_input;
 
 /*

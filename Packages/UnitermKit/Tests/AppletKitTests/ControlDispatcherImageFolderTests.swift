@@ -251,6 +251,171 @@ final class ControlDispatcherImageFolderTests: XCTestCase {
     XCTAssertEqual(spy.reads.count, 1)
   }
 
+  /// Catches a file open that reaches the applet as a path, that skips the grant check, or that
+  /// goes through the byte reader. The opener sees the folder, the relative path, the name, and the
+  /// limit. An open that finds no file produces no result, and no open starts after the grant ended.
+  /// The two tests after it prove that a result finishing after the grant ended is dropped.
+  func testAFileOpenAsksTheCallersFolderAndNeverOutlivesTheGrant() async {
+    let spy = Spy()
+    let applet = PathsFixture()
+    let held = Cell<AppletInputFolder?>(nil)
+    let asked = Cell<[ImageFolderRead]>([])
+    let opener: ImageFolderOpener = { request in
+      await MainActor.run { asked.value.append(request) }
+
+      return nil
+    }
+
+    held.value = AppletInputFolder(
+      folder: "/g", comparison: .exact, protected: ProtectedLocations(home: "/g/home"),
+      reader: { await spy.read($0) }, opener: opener)
+
+    _ = submit(base("/g/talk/deck"), to: applet) {
+      CommandCaller(identity: nil, inputFolder: held.value)
+    }
+
+    var used = 0
+    let open = await applet.imageFolder?.withFile(named: "a.pdf", limit: 50) { _ in
+      used += 1
+
+      return 1
+    }
+
+    XCTAssertNil(open, "an open that found no file produced a result")
+    XCTAssertEqual(used, 0)
+    XCTAssertEqual(asked.value.count, 1)
+    XCTAssertEqual(asked.value.first?.folder, "/g")
+    XCTAssertEqual(asked.value.first?.relative, ["talk", "deck"])
+    XCTAssertEqual(asked.value.first?.name, "a.pdf")
+    XCTAssertEqual(asked.value.first?.limit, 50)
+    XCTAssertTrue(spy.reads.isEmpty, "an open went through the byte reader")
+
+    held.value = nil
+
+    let after = await applet.imageFolder?.withFile(named: "a.pdf", limit: 50) { _ in 1 }
+
+    XCTAssertNil(after)
+    XCTAssertEqual(asked.value.count, 1, "an open started after the grant ended")
+  }
+
+  /// A caller that holds each opener call, or each use, until a test opens it.
+  private final class Hold: @unchecked Sendable {
+    private let lock = NSLock()
+    private var waiting: CheckedContinuation<Void, Never>?
+    private var opened = false
+
+    var isWaiting: Bool { lock.withLock { waiting != nil } }
+
+    func wait() async {
+      await withCheckedContinuation { continuation in
+        let passes = lock.withLock { () -> Bool in
+          if opened { return true }
+
+          waiting = continuation
+
+          return false
+        }
+
+        if passes { continuation.resume() }
+      }
+    }
+
+    func open() {
+      let continuation = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+        opened = true
+
+        defer { waiting = nil }
+
+        return waiting
+      }
+
+      continuation?.resume()
+    }
+  }
+
+  private func heldFile(_ hold: Hold) -> ImageFolderOpener {
+    { _ in
+      await hold.wait()
+
+      let descriptor = Darwin.open("/dev/null", O_RDONLY)
+
+      return descriptor >= 0 ? GrantedFile(descriptor: descriptor, size: 0) : nil
+    }
+  }
+
+  /// Catches a file that is handed to the applet after the grant ended. The opener is held, the
+  /// caller's folder goes away, the opener returns a real file, and the applet never sees it.
+  func testAFileOpenedAfterTheGrantEndedIsNeverHandedOver() async {
+    let hold = Hold()
+    let applet = PathsFixture()
+    let held = Cell<AppletInputFolder?>(nil)
+
+    held.value = AppletInputFolder(
+      folder: "/g", comparison: .exact, protected: ProtectedLocations(home: "/g/home"),
+      opener: heldFile(hold))
+
+    _ = submit(base("/g/deck"), to: applet) {
+      CommandCaller(identity: nil, inputFolder: held.value)
+    }
+
+    var used = 0
+    let grant = applet.imageFolder
+    let task = Task { @MainActor in
+      await grant?.withFile(named: "a.pdf", limit: 10) { _ -> Int? in
+        used += 1
+
+        return 1
+      }
+    }
+
+    while !hold.isWaiting { await Task.yield() }
+
+    held.value = nil
+    hold.open()
+
+    let result = await task.value
+
+    XCTAssertNil(result)
+    XCTAssertEqual(used, 0, "the applet was handed a file the grant no longer allowed")
+  }
+
+  /// Catches a result that outlives the grant. The applet's use of the file is held, the caller's
+  /// folder goes away, the use finishes, and its result is dropped.
+  func testAResultThatFinishesAfterTheGrantEndedIsDropped() async {
+    let opened = Hold()
+    let using = Hold()
+    let applet = PathsFixture()
+    let held = Cell<AppletInputFolder?>(nil)
+
+    opened.open()
+
+    held.value = AppletInputFolder(
+      folder: "/g", comparison: .exact, protected: ProtectedLocations(home: "/g/home"),
+      opener: heldFile(opened))
+
+    _ = submit(base("/g/deck"), to: applet) {
+      CommandCaller(identity: nil, inputFolder: held.value)
+    }
+
+    let grant = applet.imageFolder
+    let task = Task { @MainActor in
+      await grant?.withFile(named: "a.pdf", limit: 10) { _ -> Int? in
+        await using.wait()
+
+        return 7
+      }
+    }
+
+    while !using.isWaiting { await Task.yield() }
+
+    held.value = nil
+    using.open()
+
+    let result = await task.value
+
+    XCTAssertNil(result, "a result that finished after the grant ended was handed back")
+  }
+
   /// Catches a read in flight that serves bytes after the run's authority ended. The read is held
   /// open, the authority is revoked, and the bytes are dropped.
   func testAReadInFlightWhenTheAuthorityEndsServesNothing() async {

@@ -354,6 +354,143 @@ final class MarkdownAppletTests: XCTestCase {
     XCTAssertFalse(sentSource.loaded, "a sent note loads no image above its folder")
   }
 
+  /// Catches a page reference in a Markdown file the user opened that does not draw, and one in
+  /// Markdown a script sent that does. A user's own file follows the volume rule of any image beside
+  /// it: a PDF beside it, below it, and above it on the same volume all show their page, and a PDF
+  /// that is missing shows alt text. Markdown a program sent reads nothing above its folder, so
+  /// every PDF it names shows alt text and starts no helper.
+  func testAUserOpenedFileShowsPDFPagesAndSentMarkdownShowsNone() async throws {
+    let scratch = try Scratch(self)
+    let manager = FileManager.default
+    let pdf = DocumentFixtures.pdfWithPageSizes([(300, 100), (100, 300)])
+    let notes = scratch.url.appendingPathComponent("notes", isDirectory: true)
+
+    try manager.createDirectory(
+      at: notes.appendingPathComponent("sub"), withIntermediateDirectories: true)
+    try pdf.write(to: notes.appendingPathComponent("here.pdf"))
+    try pdf.write(to: notes.appendingPathComponent("sub/below.pdf"))
+    try pdf.write(to: scratch.url.appendingPathComponent("above.pdf"))
+
+    let text = """
+      ![](here.pdf#page=2)
+
+      ![](sub/below.pdf)
+
+      ![](../above.pdf)
+
+      ![](missing.pdf)
+      """
+
+    let file = notes.appendingPathComponent("page.md")
+
+    try Data(text.utf8).write(to: file)
+
+    func shapes(_ applet: TextViewerApplet) async -> [[Int]]? {
+      let body = """
+        const images = Array.from(document.querySelectorAll('img'));
+
+        await Promise.all(images.map(function (image) {
+          if (image.complete) return 0;
+
+          return new Promise(function (resolve) {
+            image.addEventListener('load', resolve, { once: true });
+            image.addEventListener('error', resolve, { once: true });
+          });
+        }));
+
+        return images.map(function (image) { return [image.naturalWidth, image.naturalHeight]; });
+        """
+
+      let found = await applet.content.markdownView?.run(body) as? [[NSNumber]]
+
+      return found?.map { $0.map(\.intValue) }
+    }
+
+    let own = Harness.applet(startDirectory: notes.path)
+
+    host(own)
+    try own.replaceSource(with: file, startDirectory: notes.path)
+    defer { own.close() }
+
+    let ownRendered = await rendered(own)
+
+    XCTAssertTrue(ownRendered)
+
+    let ownFound = await shapes(own)
+    let ownShapes = try XCTUnwrap(ownFound)
+
+    XCTAssertEqual(ownShapes.map { $0[0] > 0 }, [true, true, true, false])
+    XCTAssertEqual(
+      Double(ownShapes[0][1]) / Double(max(ownShapes[0][0], 1)), 3, accuracy: 0.1,
+      "page 2 is the tall one")
+    XCTAssertEqual(
+      Double(ownShapes[1][0]) / Double(max(ownShapes[1][1], 1)), 3, accuracy: 0.1,
+      "page 1 is the wide one")
+    XCTAssertEqual(own.pageDrawer.helperStarts, 3)
+
+    let sent = Harness.applet(startDirectory: notes.path)
+
+    host(sent)
+    try sent.replaceSource(withSent: file, startDirectory: notes.path)
+    defer { sent.close() }
+
+    let sentRendered = await rendered(sent)
+
+    XCTAssertTrue(sentRendered)
+
+    let sentShapes = await shapes(sent)
+
+    XCTAssertEqual(sentShapes?.map { $0[0] > 0 }, [false, false, false, false])
+    XCTAssertEqual(sent.pageDrawer.helperStarts, 0, "sent Markdown started a helper")
+  }
+
+  /// Catches a page reference that opens something other than a regular file. A directory and a
+  /// pipe named like PDFs show alt text, start no helper, and never block the open. A pipe with no
+  /// writer would hold a blocking open forever, so the page after them must still load.
+  func testASpecialFileNamedLikeAPDFShowsAltTextAndBlocksNothing() async throws {
+    let scratch = try Scratch(self)
+    let notes = scratch.url.appendingPathComponent("special", isDirectory: true)
+
+    try FileManager.default.createDirectory(
+      at: notes.appendingPathComponent("dir.pdf"), withIntermediateDirectories: true)
+    XCTAssertEqual(mkfifo(notes.appendingPathComponent("pipe.pdf").path, 0o600), 0)
+    try DocumentFixtures.pdf(pages: ["one"]).write(to: notes.appendingPathComponent("ok.pdf"))
+
+    let file = notes.appendingPathComponent("page.md")
+
+    try Data("![](dir.pdf)\n\n![](pipe.pdf)\n\n![](ok.pdf)\n".utf8).write(to: file)
+
+    let applet = Harness.applet(startDirectory: notes.path)
+
+    host(applet)
+    try applet.replaceSource(with: file, startDirectory: notes.path)
+    defer { applet.close() }
+
+    let done = await rendered(applet)
+
+    XCTAssertTrue(done)
+
+    let body = """
+      const images = Array.from(document.querySelectorAll('img'));
+
+      await Promise.all(images.map(function (image) {
+        if (image.complete) return 0;
+
+        return new Promise(function (resolve) {
+          image.addEventListener('load', resolve, { once: true });
+          image.addEventListener('error', resolve, { once: true });
+        });
+      }));
+
+      return images.map(function (image) { return image.naturalWidth; });
+      """
+
+    let found = await applet.content.markdownView?.run(body) as? [NSNumber]
+
+    XCTAssertEqual(found?.map { $0.intValue > 0 }, [false, false, true])
+    XCTAssertEqual(applet.pageDrawer.helperStarts, 1)
+  }
+
   /// Catches a closed pane that keeps its web view alive.
   func testClosingThePaneEndsThePage() async throws {
     let scratch = try Scratch(self)

@@ -388,6 +388,35 @@ final class ScriptSession: @unchecked Sendable {
     }
   }
 
+  /// Hands the app a PDF input's descriptor and waits for the page count and the outline. The
+  /// command reads no byte of the file. The app answers once the sandboxed document helper has
+  /// read it, or refuses with a text that says why. It runs after the run was admitted and before
+  /// the script makes a call, so the watchdog has not started and this thread reads the socket.
+  func passInput(_ descriptor: InputDescriptor) throws -> ScriptInputIndex {
+    do {
+      try socket.send(ScriptHelperMessage.inputDescriptor.frame(), descriptor: descriptor.raw)
+    } catch {
+      throw refusalWaiting(or: error)
+    }
+
+    while true {
+      switch try readMessage() {
+      case .inputIndex(let index):
+        return index
+
+      case .controllerRefused(let text):
+        throw ScriptSessionError.failed(.refused, text)
+
+      // The stop request of a user who revoked the run ends it as any refusal does.
+      case .stop:
+        throw ScriptSessionError.failed(.refused, "The run was stopped before the PDF was read.")
+
+      default:
+        throw WireError.badValue("the app answered an input file with something else")
+      }
+    }
+  }
+
   /// Connects as a REPL's helper does. After the version, it presents the token and waits for the
   /// app to accept it. The app answers with the history to recall, oldest first, or with a refusal
   /// that says why. A refusal throws `ScriptSessionError.failed`.

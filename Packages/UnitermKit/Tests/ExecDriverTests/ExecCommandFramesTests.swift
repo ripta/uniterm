@@ -140,7 +140,7 @@ final class ExecCommandFramesTests: XCTestCase {
     .joined(separator: ",")
     let crowded = refusal(#"[{"name":"a","title":"A","keys":[\#(keys)]}]"#)
 
-    XCTAssertTrue(crowded.contains("the most one command takes is 8"), crowded)
+    XCTAssertTrue(crowded.contains("the most one command takes is 10"), crowded)
 
     var spread: [String] = []
 

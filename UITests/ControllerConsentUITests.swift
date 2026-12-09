@@ -91,6 +91,16 @@ final class ControllerConsentUITests: UnitermUITestCase {
       + "Standard error: \(read(status + ".err"))"
   }
 
+  /// What a script run left behind, for a failure message. An empty status is a run still waiting
+  /// or one that never started.
+  private func report(_ run: ScriptRun) -> String {
+    func read(_ path: String) -> String {
+      (try? String(contentsOfFile: path, encoding: .utf8)) ?? "none"
+    }
+
+    return "The shell wrote \(read(run.status)). Standard error: \(read(run.errors))"
+  }
+
   /// What the panel shows, for a failure message: its rows and the selected row's detail.
   private func panelReport(_ panel: XCUIElement) -> String {
     let rows = panel.tables["pending-requests-table"].tableRows.count
@@ -754,6 +764,72 @@ final class ControllerConsentUITests: UnitermUITestCase {
     panel.buttons["Deny"].click()
 
     XCTAssertNotEqual(waitForFile(run), "exit=0\n", "a denied review still ran")
+  }
+
+  /// Catches a review that names a folder grant for one kind of input and not another. A script
+  /// that takes an input file asks for the folder of a PDF, or the image folder itself, and the
+  /// sheet says the text viewer may show images and PDF pages from it for either kind. The sheet
+  /// never names the input-file mark. Each review is denied, so no script runs.
+  ///
+  /// The denied row keeps the panel open, so the terminal takes the keys back before each run.
+  ///
+  /// Attaches `input-pdf-review` and `input-folder-review`.
+  func testTheSheetNamesTheFolderGrantForAPDFInputAndAFolderInput() throws {
+    let app = launchApp()
+
+    _ = waitForTerminal(in: app)
+    enableRemoteControl(pane: 1, in: app)
+
+    let folder = URL(fileURLWithPath: NSTemporaryDirectory())
+      .appendingPathComponent("uniterm-input-review-\(UUID().uuidString)", isDirectory: true)
+      .resolvingSymlinksInPath()
+
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+    try Data("%PDF-1.4".utf8).write(to: folder.appendingPathComponent("talk.pdf"))
+
+    let source = """
+      (declare-permissions {:name "Synthetic Deck Reader"}
+        {:kind :input-file})
+
+      (import uniterm)
+
+      (print (uniterm/input-kind))
+      """
+
+    let cases = [
+      ("input-pdf", folder.appendingPathComponent("talk.pdf").path, "input-pdf-review"),
+      ("input-folder", folder.path, "input-folder-review"),
+    ]
+
+    for (pass, (name, argument, shot)) in cases.enumerated() {
+      try focusTerminal(in: app)
+
+      let run = try startScript(source, named: name, arguments: [argument], in: app)
+      let panel = openPendingRequests(in: app)
+      let rows = panel.tables["pending-requests-table"].tableRows
+
+      // Each earlier pass left a denied row, and a waiting review sorts above them. The review has
+      // arrived once the table holds one row more than the earlier passes left.
+      XCTAssertTrue(
+        rows.element(boundBy: pass).appears(timeout: 30),
+        "\(name): the review never reached the panel. \(panelReport(panel)) \(report(run))")
+      rows.firstMatch.click()
+
+      XCTAssertTrue(
+        waitFor(panel.staticTexts["pending-requests-detail"], timeout: 5) {
+          $0.contains("Synthetic Deck Reader")
+            && $0.contains("Let the text viewer show images and PDF pages from \(folder.path)")
+            && !$0.contains("input-file")
+        },
+        "\(name): the sheet does not name the folder grant. \(panelReport(panel)) \(report(run))")
+
+      attach(panel, named: shot)
+      panel.buttons["Deny"].click()
+
+      XCTAssertNotEqual(waitForFile(run.status), "exit=0\n", "\(name): a denied review still ran")
+      XCTAssertEqual((try? String(contentsOfFile: run.output, encoding: .utf8)) ?? "", "")
+    }
   }
 
   /// Catches a signed script file whose review omits the signer or hides Trust This Identity, and an

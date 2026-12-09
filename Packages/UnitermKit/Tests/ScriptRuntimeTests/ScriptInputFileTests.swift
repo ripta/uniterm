@@ -122,12 +122,13 @@ final class ScriptInputFileTests: XCTestCase {
 
   /// Catches a read that blocks on, or reads, what is not a file. A missing file, a folder, a FIFO
   /// with no writer, and a path under /dev are each refused before anything blocks. A descriptor of
-  /// a regular file reached through /dev/fd would pass the type check, so the path is refused.
+  /// a regular file reached through /dev/fd would pass the type check, so the path is refused. A
+  /// folder is a folder input and is not refused.
   func testWhatIsNotARegularFileIsRefusedBeforeAnythingBlocks() throws {
     XCTAssertTrue(
       try XCTUnwrap(refusal(root.appendingPathComponent("none.md").path)).text.contains(
         "cannot find the input file"))
-    XCTAssertTrue(try XCTUnwrap(refusal(root.path)).text.contains("is a folder"))
+    XCTAssertEqual(try InputFile.read(root.path).kind, .folder)
 
     let fifo = root.appendingPathComponent("p.fifo")
 
@@ -282,8 +283,12 @@ final class ScriptInputFileTests: XCTestCase {
 
         return bytes.withUnsafeBufferPointer { text in
           input.folder.withCString { folder in
-            var shim = uniterm_input(
-              text: text.baseAddress, text_length: text.count, folder: folder)
+            var shim = uniterm_input()
+
+            shim.kind = Int32(UNITERM_INPUT_TEXT)
+            shim.text = text.baseAddress
+            shim.text_length = text.count
+            shim.folder = folder
 
             return uniterm_janet_run_declared(
               &host, "input-test", buffer.baseAddress, buffer.count,

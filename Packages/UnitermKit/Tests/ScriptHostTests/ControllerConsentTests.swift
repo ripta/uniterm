@@ -1032,6 +1032,33 @@ final class ControllerConsentTests: XCTestCase {
     _ = try await running.value
   }
 
+  /// Catches a new-keys sheet that lists every key a controller binds, and one that lists none.
+  /// An approval that holds the earlier keys is asked again for the commands it lacks. The sheet's
+  /// permission is cut to the keys that approval does not hold, so Go to Slide's digits, Return,
+  /// Escape, Home, and End show and Right and Space do not.
+  func testARememberedApprovalAsksAgainForOnlyTheNewKeys() throws {
+    func permission(_ spellings: [String]) throws -> ControllerPermission {
+      .controllerCommands(
+        ControllerCommandSet(
+          approvedKeys: Set(try spellings.map { try ControllerKey(spelling: $0) })))
+    }
+
+    let earlier = ["right", "down", "page-down", "space", "left", "up", "page-up", "z"]
+    let added = [
+      "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "return", "escape", "home", "end",
+    ]
+    let asked = try permission(earlier + added)
+    let held = try permission(earlier)
+
+    XCTAssertFalse(try XCTUnwrap(asked.commandSet).isCovered(by: try XCTUnwrap(held.commandSet)))
+
+    let narrowed = ScriptHost.narrowedToNewKeys([asked], held: [.paneControl, held])
+
+    XCTAssertEqual(
+      narrowed.compactMap(\.commandSet).flatMap { $0.keys.map(\.spelling) }.sorted(),
+      added.sorted())
+  }
+
   /// Catches standing scopes that add up wrongly: none gives nothing, and two give both.
   func testStandingReadScopesAddUp() throws {
     XCTAssertNil(ScriptHost.readScope(of: [.paneControl]))

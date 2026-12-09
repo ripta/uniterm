@@ -474,7 +474,10 @@ extension TextViewerApplet {
 
     guard case .success(let assets) = MarkdownAssets.shared else { return nil }
 
-    guard let made = await MarkdownView.make(assets: assets, limits: settings.limits) else {
+    guard
+      let made = await MarkdownView.make(
+        assets: assets, limits: settings.limits, pageDrawer: pageDrawer)
+    else {
       return nil
     }
 

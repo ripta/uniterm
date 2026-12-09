@@ -390,6 +390,16 @@ public final class ScriptListener: @unchecked Sendable {
 
         let message = try ScriptHelperMessage.decode(type: frame.type, body: frame.body)
 
+        // Only the input descriptor message may carry a descriptor. One that rode in with any other
+        // frame is closed here, so a peer cannot leave a wrong descriptor waiting for that message.
+        var isInputDescriptor = false
+
+        if case .inputDescriptor = message { isInputDescriptor = true }
+
+        if !isInputDescriptor {
+          for stray in connection.socket.drainDescriptors() { Darwin.close(stray) }
+        }
+
         if message.declaresRole, role == .undeclared,
           refuseCommandIdentity(identity, of: connection, answeringAttach: message.isAttach)
         {
@@ -482,6 +492,22 @@ public final class ScriptListener: @unchecked Sendable {
           fileDeclared = true
           continuation.yield(
             .fileDeclared(connection, json: json, inputFolder: inputFolder, file: file))
+
+        case .inputDescriptor:
+          guard role == .script, received != nil, fileDeclared else {
+            throw WireError.badValue(
+              "an input descriptor from a connection that has not declared a script file")
+          }
+
+          let held = connection.socket.drainDescriptors()
+
+          if held.count == 1 {
+            continuation.yield(.inputDescribed(connection, ScriptInputDescriptor(held[0])))
+          } else {
+            for descriptor in held { Darwin.close(descriptor) }
+
+            continuation.yield(.inputDescribed(connection, nil))
+          }
 
         case .attach(let token):
           guard role == .undeclared else {

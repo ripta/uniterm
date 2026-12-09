@@ -1,4 +1,5 @@
 import CryptoKit
+import DocumentWire
 import XCTest
 
 @testable import TextViewerApplet
@@ -89,13 +90,57 @@ final class MarkdownPureTests: XCTestCase {
   /// Catches a non-image served as an image: only an extension that is an image type has a MIME
   /// type, so a link to a text file or a script loads nothing.
   func testOnlyImageExtensionsAreServed() {
-    XCTAssertEqual(MarkdownSchemeHandler.imageType(forName: "a.png"), "image/png")
-    XCTAssertEqual(MarkdownSchemeHandler.imageType(forName: "dir/B.JPG"), "image/jpeg")
-    XCTAssertEqual(MarkdownSchemeHandler.imageType(forName: "x.svg"), "image/svg+xml")
+    XCTAssertEqual(MarkdownSchemeHandler.imageKind(forName: "a.png"), .raster(mime: "image/png"))
+    XCTAssertEqual(
+      MarkdownSchemeHandler.imageKind(forName: "dir/B.JPG"), .raster(mime: "image/jpeg"))
+    XCTAssertEqual(
+      MarkdownSchemeHandler.imageKind(forName: "x.svg"), .raster(mime: "image/svg+xml"))
 
-    for name in ["notes.txt", "run.js", "page.html", "noext", "a.png.txt"] {
-      XCTAssertNil(MarkdownSchemeHandler.imageType(forName: name), name)
+    for name in ["notes.txt", "run.js", "page.html", "noext", "a.png.txt", "a.pdf.txt", "pdf"] {
+      XCTAssertNil(MarkdownSchemeHandler.imageKind(forName: name), name)
     }
+  }
+
+  /// Catches a PDF name that the viewer takes for another file type, or one that only a lowercase
+  /// extension reaches. The command treats `.PDF` as a PDF, so the viewer must too.
+  func testAPDFNameInAnyLetterCaseIsAPageNotARaster() {
+    for name in ["talk.pdf", "talk.PDF", "dir/Talk.Pdf", "a b (1) #%.pDf"] {
+      XCTAssertEqual(MarkdownSchemeHandler.imageKind(forName: name), .pdfPage, name)
+    }
+  }
+
+  /// Catches a page request that trusts its URL. The URL comes from a page that renders untrusted
+  /// Markdown, so a page that is zero, signed, or not digits refuses the request, and a box past the
+  /// bounds shrinks to them with its shape kept.
+  func testAPageRequestIsCheckedAndItsBoxClamped() throws {
+    let limits = TextViewerLimits.standard
+
+    func request(_ query: String) -> PageRequest? {
+      PageRequest(
+        url: URL(string: "uniterm-markdown://app/image?p=a.pdf&\(query)")!, limits: limits)
+    }
+
+    XCTAssertEqual(request("page=3&w=800&h=600")?.page, 3)
+    XCTAssertEqual(request("page=3&w=800&h=600")?.width, 800)
+    XCTAssertEqual(request("w=800&h=600")?.page, 1, "a missing page is page 1")
+
+    for bad in [
+      "page=0&w=8&h=8", "page=-1&w=8&h=8", "page=abc&w=8&h=8", "page=1.5&w=8&h=8",
+      "page=%2B1&w=8&h=8", "page=&w=8&h=8", "page=1&w=0&h=8", "page=1&w=8", "page=1&h=8",
+      "page=1&w=x&h=8", "page=9999999999&w=8&h=8", "page=1000001&w=8&h=8",
+    ] {
+      XCTAssertNil(request(bad), bad)
+    }
+
+    let huge = try XCTUnwrap(request("page=1&w=100000&h=100000"))
+
+    XCTAssertLessThanOrEqual(huge.width, limits.maxPageSide)
+    XCTAssertLessThanOrEqual(huge.height, limits.maxPageSide)
+    XCTAssertLessThanOrEqual(huge.width * huge.height, limits.maxImagePixels)
+
+    let wide = try XCTUnwrap(request("page=1&w=8192&h=4096"))
+
+    XCTAssertEqual(Double(wide.width) / Double(wide.height), 2, accuracy: 0.01)
   }
 
   // MARK: Pins
@@ -155,5 +200,27 @@ final class MarkdownPureTests: XCTestCase {
       XCTAssertTrue(assets.viewer.contains("umViewer"))
       XCTAssertTrue(assets.page.contains("um-root"))
     }
+  }
+
+  /// Catches a bitmap encode that traps on a size whose byte count overflows, and one that writes
+  /// the wrong channel order. A size past Int range is refused, and a 2 by 1 image comes out as a
+  /// top-down 32-bit BMP with blue first.
+  func testTheBitmapEncodeRefusesAnOverflowingSizeAndSwapsRedAndBlue() throws {
+    let huge = RawImage(width: Int(Int32.max), height: Int(Int32.max), pixels: Data())
+
+    XCTAssertNil(BitmapEncoding.encodeBlocking(huge))
+    XCTAssertNil(
+      BitmapEncoding.encodeBlocking(RawImage(width: 2, height: 1, pixels: Data(count: 7))))
+
+    let pixels = Data([1, 2, 3, 255, 4, 5, 6, 255])
+    let bitmap = try XCTUnwrap(
+      BitmapEncoding.encodeBlocking(RawImage(width: 2, height: 1, pixels: pixels)))
+
+    XCTAssertEqual(bitmap.count, 54 + 8)
+    XCTAssertEqual(Array(bitmap.prefix(2)), [0x42, 0x4D])
+    XCTAssertEqual(Array(bitmap[18..<22]), [2, 0, 0, 0])
+    XCTAssertEqual(Array(bitmap[22..<26]), [0xFF, 0xFF, 0xFF, 0xFF], "the height is not top-down")
+    XCTAssertEqual(Array(bitmap[28..<30]), [32, 0])
+    XCTAssertEqual(Array(bitmap[54...]), [3, 2, 1, 255, 6, 5, 4, 255])
   }
 }

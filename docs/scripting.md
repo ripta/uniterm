@@ -382,7 +382,7 @@ sent. A driver that never declares a command gets no command frame.
   after the hello. The `id` is required, as in every request.
 - A command has a `name` and a `title`, and may have `keys`. A key is the spelling under "Commands" above, written as a
   JSON string without the colon, such as `"cmd-shift-g"`. A different spelling of the same key is the same key. The
-  bounds are a script's: at most 32 commands, 8 keys on one command, and 64 keys in all. A name is at most 64 bytes of
+  bounds are a script's: at most 32 commands, 10 keys on one command, and 64 keys in all. A name is at most 64 bytes of
   lowercase letters, digits, hyphens, and underscores. A title is at most 80 bytes with no control character. A name
   or a key used twice is refused. So is a key the app does not know, and a field of a command other than `name`,
   `title`, and `keys`.
@@ -659,6 +659,10 @@ outcome of either command exits 80, and `uniterm ask` keeps 75 for a pane that h
 | `discard-capture`    | A handle                              | Nothing                                          |
 | `input-text`         | Nothing                               | The text of the run's input file                 |
 | `input-folder`       | Nothing                               | The canonical folder of the run's input file     |
+| `input-kind`         | Nothing                               | `:text`, `:pdf`, or `:folder`                    |
+| `input-name`         | Nothing                               | The canonical base name of the input             |
+| `input-pages`        | Nothing                               | A PDF input's page count and outline titles      |
+| `input-images`       | Nothing                               | A folder input's image names                     |
 | `read-command-events` | A cursor, and a timeout in milliseconds | The command events, a cursor, and a drop count |
 | `command-events`     | Nothing                               | A reader that holds its own cursor               |
 | `next-command`       | A reader, and an optional timeout     | The next command event, or nil on timeout        |
@@ -671,9 +675,37 @@ file: `uniterm run slides.janet deck.md --start 3`. Everything after it is the s
 
 - The command reads the file with your own access before the script runs, and the script gets its text from
   `input-text`. The script gets no file access of its own.
-- The command refuses a missing file, a folder, a FIFO, a path under `/dev`, a file over 8 MiB, and text that is not
-  UTF-8. It also refuses an argument that starts with `-` in the input position. Nothing is shown for approval first.
-- `input-folder` returns the folder of the file's canonical path, with every link resolved. The approval sheet names it.
+- The command refuses a missing file, a FIFO, a socket, a device, a path under `/dev`, the root folder, a text file
+  over 8 MiB, and text that is not UTF-8. It also refuses an argument that starts with `-` in the input position.
+  Nothing is shown for approval first.
+- The kind of input follows the canonical name, after every link is resolved. A folder is a `:folder` input. A regular
+  file whose name ends in `.pdf`, in any letter case, is a `:pdf` input. Any other regular file is `:text`. A link
+  named `deck.pdf` that points at `notes.txt` is text, and one named `deck.txt` that points at `deck.pdf` is a PDF.
+  `input-kind` returns the keyword, and `input-name` returns the canonical base name, with no directory part.
+- A PDF input is not read by the command or by uniterm. The command opens it with your own access and passes the open
+  file to the sandboxed document reader, which returns the page count and the outline. `input-pages` returns
+  `{:count n :titles {page title}}`. A page with no outline entry has no title, and the first title that leads to a
+  page wins. A titled page is listed by it in Go to Slide, and an untitled page by its number. A locked PDF, one that
+  is not a PDF, and one over the viewer's size cap end the run after approval with a message, and the script never
+  starts.
+- A folder input is listed by the command. `input-images` returns a tuple of names in natural order, where digit runs
+  compare by value and letter case does not decide. The list skips names that start with a dot, such as AppleDouble
+  `._slide1.png` files, subfolders, and anything that is not a regular file, even with an image extension. A link is
+  listed when it resolves to a regular image file inside the folder, outside the protected places the sheet leaves
+  out. A name that is not UTF-8 or holds a control character is left out. A `.pdf` in a folder is not listed. The
+  image extensions are png, jpg, jpeg, gif, webp, heic, tif, tiff, and bmp.
+- The limits are 5000 pages, 5000 images, and 50000 folder entries looked at. An outline title is cut at 240 bytes, and
+  the outline as a whole stays within 60000 bytes, counting 6 bytes for each title. Past a limit the run ends with a
+  message that names it, before the script starts. The outline travels in one message, so an outline over its budget
+  ends the run. Splitting it across messages is a later change.
+- The outline walk has two more bounds. It follows at most 32 levels of nesting and 20000 entries, and a PDF past
+  either ends the run with a message that names it. A looping outline ends at the entry bound. Named destinations are
+  read once, from at most 2000 name tree nodes and 20000 pairs. A name past those bounds resolves to nothing, so its
+  page lists by number and the deck still opens.
+- `input-text` raises for a PDF or a folder input, and names the kind. `input-pages` and `input-images` raise for any
+  other kind. Check `input-kind` first.
+- `input-folder` returns the folder of the file's canonical path, with every link resolved, or the input folder itself
+  for a folder input. The approval sheet names it.
   Allowing the run lets the text viewer show images and PDF pages from that folder, in panes the run controls. It
   grants no path read. Allow Once and Allow for This Run grant it for that run only.
 - Trust This Version and Trust This Identity remember the folder. A later run of that file on the same folder, or a
@@ -687,8 +719,8 @@ file: `uniterm run slides.janet deck.md --start 3`. Everything after it is the s
   remember is refused with a message, and Allow Once and Allow for This Run still work. The Controllers & Permissions
   window lists each remembered folder under its approval, and revoking the approval ends the folder's grant in every
   live run it admitted.
-- A run with no input file raises an error from either function. The error says whether to declare `input-file`, to
-  move out of a package, or to use a declared file.
+- A run with no input file raises an error from any of the input functions. The error says whether to declare
+  `input-file`, to move out of a package, or to use a declared file.
 - A package's `controller.json` cannot declare `input-file`, and no declaration may name the folder kind.
 
 ## Commands
@@ -709,7 +741,7 @@ event and acts on it. A key may be bound to a command too. See "Keys" below.
 - A command has a `:name`, a keyword, and a `:title`, a string. It may have `:keys`, a list of keywords. A string where a
   keyword belongs, or a keyword where a string belongs, refuses the file. So does a name used twice, a key bound twice,
   and an unknown key.
-- A declaration holds at most 32 commands, 8 keys on one command, and 64 keys in all. A name is at most 64 bytes of
+- A declaration holds at most 32 commands, 10 keys on one command, and 64 keys in all. A name is at most 64 bytes of
   lowercase letters, digits, hyphens, and underscores. A title is at most 80 bytes with no control character.
 - A package's `controller.json` cannot declare commands, and the error says so. A program that talks to the socket
   directly cannot either.
@@ -826,7 +858,19 @@ holds its own cursor, so two readers never take each other's events.
   a reply says which images exist, so `scroll` and `find` stay refused on a slide.
   A script that also holds `pane-capture` can capture the pane after it shows an image. The capture tells it whether
   the image exists and what it looks like.
-- Remote, root-relative, and data-URI images stay refused. An image that names a PDF page shows alt text for now.
+- Remote, root-relative, and data-URI images stay refused.
+- An image that names a `.pdf`, in any letter case, shows one page of it. `![](talk.pdf#page=3)` shows page 3, and no
+  fragment shows page 1. The fragment follows RFC 8118, so `page` counts wherever it sits: `#zoom=50&page=3` shows page
+  3, and other keys are ignored. A page that is zero, not a number, or past the end of the file, a PDF that does not
+  parse, and a PDF that asks for a password all show alt text. A PDF outside the input folder shows alt text, like any
+  other image.
+- A page is drawn by the document helper, in the sandbox, at the size of the pane in device pixels. It is drawn again
+  when the pane resizes or the window moves to a display of another scale. A page draws at most 8192 pixels on a side
+  and 16 million in all. At most 2 pages draw at a time across the slide on show and the one being prepared, and the
+  rest wait. A draw ends with its slide: a step, a reload, a new slide, or closing the pane ends its helper.
+- A Markdown file the user opens shows a PDF page the same way when the PDF lies in the file's own folder. It follows
+  the same rule as any image beside the document, which keeps to the file's volume. Markdown sent with no
+  `base-folder` has no folder, so its page references show alt text.
 - The grant lasts as long as the run. Once the run ends, or the user revokes it, a slide that renders again reads no
   image. That covers Reload after the page's process ends, and a slide an undo reopens.
 - An image loads when the slide shows, even below the fold. A slide that grows when an image arrives shrinks to fit
@@ -842,10 +886,22 @@ input file, pane control, pane zoom, window opening, window placement, and comma
 beside its terminal. The app does not bundle it. Run it with
 `uniterm run examples/presenter/presenter.janet examples/presenter/deck.md`.
 
+- The input may be a PDF or a folder of images instead. `uniterm run presenter.janet talk.pdf` shows one slide per
+  page, titled in Go to Slide by the page's outline entry when the PDF has one. `uniterm run presenter.janet pngs/`
+  shows one slide per image in natural name order, with the name as the alt text. A PDF that is locked or not a PDF ends
+  the run after approval with a message, and no pane opens. The limits are in "The Input File".
 - Enable remote control on the terminal first, with File, Enable Remote Control. The presenter opens its slide pane from
   that terminal. Once the first slide shows, the terminal may be disconnected again.
 - The slide pane takes focus. Right, Down, Page Down, and Space step forward. Left, Up, and Page Up step back. The
   palette has Next Slide, Previous Slide, Zoom Slide, and Stop Presentation.
+- Go to Slide takes the digit keys. Type a number and press Return to jump. The status bar shows the number as it
+  grows. Escape, a step key, or five seconds without a digit clears it. A number out of range leaves the slide and says
+  the range. Home and End show the first and last slide.
+- Go to Slide from the palette shows an index of slide numbers and titles, twelve to a page. A title is the slide's first
+  heading, and a slide with none lists by number. Up and Down move the highlight, the page keys turn the page, Return
+  jumps to the highlighted slide, and Escape closes the index. With a notes window open, the index and the typed number
+  show there. Without one, the index shows in the slide pane. On a layout whose digits need Shift, such as AZERTY, typed
+  numbers do not reach the presenter, and the index is the way to jump.
 - Zoom Slide, bound to Z, makes the slide pane fill its window, and the same command ends the zoom. A zoom the user or
   another program started is the user's to end with Zoom Pane.
 - With exactly two separate displays, the presenter moves its own window to the audience display with `place-window`.

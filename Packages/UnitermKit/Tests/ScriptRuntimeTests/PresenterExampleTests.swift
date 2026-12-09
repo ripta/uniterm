@@ -58,6 +58,10 @@ final class PresenterExampleTests: XCTestCase {
 
     var timeouts: [UInt32] = []
 
+    /// The seconds each successful read of command events sees on the presenter's clock. The last
+    /// one repeats, so a test that never sets it never lets a typed number expire.
+    var clock: [Double] = [0]
+
     func next(_ replies: [Reply], _ index: Int) -> Reply {
       replies[min(index, replies.count - 1)]
     }
@@ -72,6 +76,11 @@ final class PresenterExampleTests: XCTestCase {
       ]),
     ]))
 
+  private static let commandNames = [
+    "next-slide", "previous-slide", "stop-presentation", "zoom-slide", "go-to-slide",
+    "jump-to-typed-slide", "clear-typed-slide", "first-slide", "last-slide",
+  ]
+
   private static func events(_ names: [String], input: String = "palette") -> Reply {
     .value(
       .record([
@@ -81,7 +90,20 @@ final class PresenterExampleTests: XCTestCase {
           }),
         "cursor": .integer(UInt64(names.count)), "dropped": .integer(0),
         "commands": .array(
-          ["next-slide", "previous-slide", "stop-presentation", "zoom-slide"].map { .string($0) }),
+          Self.commandNames.map { .string($0) }),
+      ]))
+  }
+
+  /// Events that each carry their own input, as a key press or the palette does.
+  private static func keyed(_ presses: [(name: String, input: String)]) -> Reply {
+    .value(
+      .record([
+        "events": .array(
+          presses.map {
+            .record(["name": .string($0.name), "pane": .string("p:2"), "input": .string($0.input)])
+          }),
+        "cursor": .integer(UInt64(presses.count)), "dropped": .integer(0),
+        "commands": .array(Self.commandNames.map { .string($0) }),
       ]))
   }
 
@@ -90,7 +112,7 @@ final class PresenterExampleTests: XCTestCase {
       .record([
         "events": .array([]), "cursor": .integer(0), "dropped": .integer(0),
         "commands": .array(
-          ["next-slide", "previous-slide", "stop-presentation", "zoom-slide"].map { .string($0) }),
+          Self.commandNames.map { .string($0) }),
       ]))
   }
 
@@ -254,8 +276,12 @@ final class PresenterExampleTests: XCTestCase {
     deck: String, folder: String = PresenterExampleTests.folder, rig: Rig,
     file: StaticString = #filePath, line: UInt = #line
   ) throws -> Outcome {
+    let ticks = rig.clock.map { String($0) }.joined(separator: " ")
     let hook =
       "(import uniterm)\n(setdyn :presenter-pause (fn [s] (print \"paused \" s) (flush)))\n"
+      + "(def test-ticks @[\(ticks)])\n"
+      + "(setdyn :presenter-clock (fn [] (def t (first test-ticks))"
+      + " (when (> (length test-ticks) 1) (array/remove test-ticks 0)) t))\n"
     let text = try XCTUnwrap(String(data: try Self.example(), encoding: .utf8))
       .replacingOccurrences(of: "(import uniterm)\n", with: hook)
     let source = Array(text.utf8)
@@ -272,8 +298,13 @@ final class PresenterExampleTests: XCTestCase {
         status = source.withUnsafeBufferPointer { code in
           bytes.withUnsafeBufferPointer { text in
             folder.withCString { path in
-              var input = uniterm_input(
-                text: text.baseAddress, text_length: text.count, folder: path)
+              var input = uniterm_input()
+
+              input.kind = Int32(UNITERM_INPUT_TEXT)
+              input.text = text.baseAddress
+              input.text_length = text.count
+              input.folder = path
+              input.name = path
 
               return uniterm_janet_run_declared(
                 &host, "presenter.janet", code.baseAddress, code.count,
@@ -382,15 +413,28 @@ final class PresenterExampleTests: XCTestCase {
     let set = try XCTUnwrap(declared.permissions.compactMap(\.commandSet).first)
 
     XCTAssertEqual(
-      set.commands.map(\.name), ["next-slide", "previous-slide", "stop-presentation", "zoom-slide"])
+      set.commands.map(\.name),
+      [
+        "next-slide", "previous-slide", "stop-presentation", "zoom-slide", "go-to-slide",
+        "jump-to-typed-slide", "clear-typed-slide", "first-slide", "last-slide",
+      ])
     XCTAssertEqual(
       set.commands.map(\.title),
-      ["Next Slide", "Previous Slide", "Stop Presentation", "Zoom Slide"])
+      [
+        "Next Slide", "Previous Slide", "Stop Presentation", "Zoom Slide", "Go to Slide",
+        "Jump to Typed Slide", "Clear Typed Slide", "First Slide", "Last Slide",
+      ])
     XCTAssertEqual(
       set.commands[0].keys.map(\.spelling), ["right", "down", "page-down", "space"])
     XCTAssertEqual(set.commands[1].keys.map(\.spelling), ["left", "up", "page-up"])
     XCTAssertEqual(set.commands[2].keys, [], "Stop Presentation binds a key")
     XCTAssertEqual(set.commands[3].keys.map(\.spelling), ["z"])
+    XCTAssertEqual(
+      set.commands[4].keys.map(\.spelling), ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"])
+    XCTAssertEqual(set.commands[5].keys.map(\.spelling), ["return"])
+    XCTAssertEqual(set.commands[6].keys.map(\.spelling), ["escape"])
+    XCTAssertEqual(set.commands[7].keys.map(\.spelling), ["home"])
+    XCTAssertEqual(set.commands[8].keys.map(\.spelling), ["end"])
   }
 
   /// Catches the sample deck rotting against the presenter's own rules. It must start, every slide
@@ -1432,5 +1476,684 @@ final class PresenterExampleTests: XCTestCase {
     let again = try run(deck: "# One", rig: recovering)
 
     XCTAssertEqual(again.status, UNITERM_SCRIPT_OK, again.failure)
+  }
+
+  // MARK: Go to Slide
+
+  private func numbered(_ count: Int, title: (Int) -> String = { "Title \($0)" }) -> String {
+    (1...count).map { "# \(title($0))" }.joined(separator: "\n\n---\n\n")
+  }
+
+  private let slideStyleArrow = "\u{25B6}"
+
+  /// The index page the presenter should send: the entries from `first` through `last`, with the
+  /// one at `highlight` marked, under a header that names the highlighted slide.
+  private func indexPage(
+    page: Int, of pages: Int, first: Int, last: Int, highlight: Int,
+    title: (Int) -> String = { "Title \($0)" }
+  ) -> String {
+    let entries = (first...last).map {
+      $0 == highlight ? "- **\(slideStyleArrow) \($0): \(title($0))**" : "- \($0): \(title($0))"
+    }
+
+    return "**Go to slide.** Page \(page) of \(pages).\n\n"
+      + "Return jumps to **\(highlight): \(title(highlight))**.\n\n"
+      + entries.joined(separator: "\n")
+      + "\n\nUp and Down move. Left and Right turn the page. Escape closes."
+  }
+
+  /// Catches a typed number that never reaches Return, a jump that lands on the wrong slide, or a
+  /// status bar that does not show the number as it grows. Two digit presses and Return show the
+  /// slide the digits name, and the status bar reads the number after each press and the jump.
+  func testTypedDigitsAndReturnShowThatSlideAndTheStatusBarFollowsTheNumber() throws {
+    let rig = Rig()
+
+    rig.reads = [
+      Self.keyed([("go-to-slide", "1")]), Self.keyed([("go-to-slide", "2")]),
+      Self.keyed([("jump-to-typed-slide", "return")]),
+      Self.keyed([("stop-presentation", "palette")]),
+    ]
+
+    let outcome = try run(deck: numbered(30), rig: rig)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.failure + outcome.err)
+    XCTAssertEqual(shown(rig).map(\.text), ["# Title 1", "# Title 12"])
+    XCTAssertEqual(
+      rig.statuses.map(\.text),
+      [
+        "Go to slide: 1 of 30. Return jumps. Escape clears.",
+        "Go to slide: 12 of 30. Return jumps. Escape clears.",
+        "Slide 12 of 30.",
+      ])
+  }
+
+  /// Catches an out-of-range number that moves the slide, shows nothing, or lingers to fire on a
+  /// later Return. The slide stays, the status bar names the range, and a second Return does
+  /// nothing because the number was cleared.
+  func testANumberOutOfRangeLeavesTheSlideAndSaysTheRange() throws {
+    let rig = Rig()
+
+    rig.reads = [
+      Self.keyed([("go-to-slide", "9"), ("go-to-slide", "9"), ("jump-to-typed-slide", "return")]),
+      Self.keyed([("jump-to-typed-slide", "return"), ("go-to-slide", "0")]),
+      Self.keyed([("jump-to-typed-slide", "return"), ("stop-presentation", "palette")]),
+    ]
+
+    let outcome = try run(deck: numbered(30), rig: rig)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.failure + outcome.err)
+    XCTAssertEqual(shown(rig).map(\.text), ["# Title 1"])
+
+    let warnings = rig.statuses.filter { $0.level == .warning }.map(\.text)
+
+    XCTAssertEqual(
+      warnings,
+      [
+        "There is no slide 99. Slides run from 1 to 30.",
+        "There is no slide 0. Slides run from 1 to 30.",
+      ])
+  }
+
+  /// Catches a stale digit that survives a step and fires on a later Return. A step key clears the
+  /// number, says so, and the Return after it does nothing.
+  func testAStepKeyClearsATypedNumberSoALaterReturnDoesNothing() throws {
+    let rig = Rig()
+
+    rig.reads = [
+      Self.keyed([("go-to-slide", "3"), ("next-slide", "right"), ("jump-to-typed-slide", "return")]
+      ),
+      Self.keyed([("stop-presentation", "palette")]),
+    ]
+
+    let outcome = try run(deck: numbered(30), rig: rig)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.failure + outcome.err)
+    XCTAssertEqual(shown(rig).map(\.text), ["# Title 1", "# Title 2"])
+    XCTAssertEqual(
+      rig.statuses.map(\.text),
+      ["Go to slide: 3 of 30. Return jumps. Escape clears.", "Slide number cleared."])
+  }
+
+  /// Catches a typed number that never expires, one that expires on the read timeout, or digits
+  /// that join across a long pause. The presenter's clock decides, with its own five-second
+  /// interval measured from the last digit. A number left alone clears on a read that times out. A
+  /// digit after the interval starts a new number. Digits inside it keep growing the number.
+  func testATypedNumberClearsAfterItsOwnQuietIntervalAndNotTheReadTimeout() throws {
+    let idle = Rig()
+
+    idle.clock = [0, 100]
+    idle.reads = [
+      Self.keyed([("go-to-slide", "3")]), Self.quiet(),
+      Self.keyed([("jump-to-typed-slide", "return"), ("stop-presentation", "palette")]),
+    ]
+
+    var outcome = try run(deck: numbered(30), rig: idle)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.failure + outcome.err)
+    XCTAssertEqual(shown(idle).map(\.text), ["# Title 1"])
+    XCTAssertEqual(idle.statuses.last?.text, "Slide number cleared.")
+    XCTAssertTrue(idle.timeouts.allSatisfy { $0 == 1000 }, "\(idle.timeouts)")
+
+    let stale = Rig()
+
+    stale.clock = [0, 100]
+    stale.reads = [
+      Self.keyed([("go-to-slide", "1")]),
+      Self.keyed([("go-to-slide", "2"), ("jump-to-typed-slide", "return")]),
+      Self.keyed([("stop-presentation", "palette")]),
+    ]
+    outcome = try run(deck: numbered(30), rig: stale)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.failure + outcome.err)
+    XCTAssertEqual(shown(stale).map(\.text), ["# Title 1", "# Title 2"])
+
+    let growing = Rig()
+
+    growing.clock = [0, 4, 8]
+    growing.reads = [
+      Self.keyed([("go-to-slide", "1")]), Self.keyed([("go-to-slide", "2")]),
+      Self.keyed([("jump-to-typed-slide", "return"), ("stop-presentation", "palette")]),
+    ]
+    outcome = try run(deck: numbered(30), rig: growing)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.failure + outcome.err)
+    XCTAssertEqual(shown(growing).map(\.text), ["# Title 1", "# Title 12"])
+  }
+
+  /// Catches Return or Escape with nothing typed and no index doing anything. Neither shows a slide
+  /// or posts a status, so a Return meant for a tabbed link is never answered by the presenter.
+  func testReturnAndEscapeWithNothingTypedDoNothing() throws {
+    let rig = Rig()
+
+    rig.reads = [
+      Self.keyed([
+        ("jump-to-typed-slide", "return"), ("clear-typed-slide", "escape"),
+        ("stop-presentation", "palette"),
+      ])
+    ]
+
+    let outcome = try run(deck: numbered(5), rig: rig)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.failure + outcome.err)
+    XCTAssertEqual(shown(rig).map(\.text), ["# Title 1"])
+    XCTAssertEqual(rig.statuses.map(\.text), [])
+  }
+
+  /// Catches Escape on a typed number leaving it standing. Escape clears it and says so.
+  func testEscapeClearsATypedNumber() throws {
+    let rig = Rig()
+
+    rig.reads = [
+      Self.keyed([
+        ("go-to-slide", "4"), ("clear-typed-slide", "escape"), ("jump-to-typed-slide", "return"),
+        ("stop-presentation", "palette"),
+      ])
+    ]
+
+    let outcome = try run(deck: numbered(5), rig: rig)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.failure + outcome.err)
+    XCTAssertEqual(shown(rig).map(\.text), ["# Title 1"])
+    XCTAssertEqual(rig.statuses.last?.text, "Slide number cleared.")
+  }
+
+  /// Catches Home and End that step instead of jumping. Each shows the first or last slide from
+  /// wherever the talk is.
+  func testHomeAndEndShowTheFirstAndLastSlide() throws {
+    let rig = Rig()
+
+    rig.reads = [
+      Self.keyed([
+        ("next-slide", "right"), ("last-slide", "end"), ("first-slide", "home"),
+        ("stop-presentation", "palette"),
+      ])
+    ]
+
+    let outcome = try run(deck: numbered(30), rig: rig)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.failure + outcome.err)
+    XCTAssertEqual(
+      shown(rig).map(\.text), ["# Title 1", "# Title 2", "# Title 30", "# Title 1"])
+  }
+
+  /// Catches an index that the palette cannot open, one that does not open on the current slide, or
+  /// one that Down cannot walk across a page into the next. Go to Slide from the palette shows page
+  /// one with the first entry highlighted. Twelve Downs reach the first entry of page two, and
+  /// Return jumps to it.
+  func testTheIndexOpensFromThePaletteAndDownWalksAcrossPagesToAJump() throws {
+    let rig = Rig()
+
+    rig.reads = [
+      Self.keyed([("go-to-slide", "palette")]),
+      Self.keyed(Array(repeating: ("next-slide", "down"), count: 12)),
+      Self.keyed([("jump-to-typed-slide", "return"), ("stop-presentation", "palette")]),
+    ]
+
+    let outcome = try run(deck: numbered(30), rig: rig)
+    let sent = shown(rig)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.failure + outcome.err)
+    XCTAssertEqual(sent.count, 15)
+    XCTAssertEqual(sent[1].text, indexPage(page: 1, of: 3, first: 1, last: 12, highlight: 1))
+    XCTAssertEqual(sent[1].style, "slide")
+    XCTAssertEqual(sent[1].folder, Self.folder)
+    XCTAssertEqual(sent[12].text, indexPage(page: 1, of: 3, first: 1, last: 12, highlight: 12))
+    XCTAssertEqual(sent[13].text, indexPage(page: 2, of: 3, first: 13, last: 24, highlight: 13))
+    XCTAssertEqual(sent[14].text, "# Title 13")
+    XCTAssertEqual(rig.statuses.last?.text, "Slide 13 of 30.")
+  }
+
+  /// Catches an index that opens on the first slide instead of the current one, and an Escape that
+  /// leaves the index showing. The highlight opens on slide 14, which is on page two, and Escape
+  /// shows the current slide again with nothing posted.
+  func testTheHighlightOpensOnTheCurrentSlideAndEscapeReturnsToIt() throws {
+    let rig = Rig()
+
+    rig.reads = [
+      Self.keyed(
+        Array(repeating: ("next-slide", "right"), count: 13) + [("go-to-slide", "palette")]),
+      Self.keyed([("clear-typed-slide", "escape"), ("stop-presentation", "palette")]),
+    ]
+
+    let outcome = try run(deck: numbered(30), rig: rig)
+    let sent = shown(rig)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.failure + outcome.err)
+    XCTAssertEqual(sent.count, 16)
+    XCTAssertEqual(sent[14].text, indexPage(page: 2, of: 3, first: 13, last: 24, highlight: 14))
+    XCTAssertEqual(sent[15].text, "# Title 14")
+    XCTAssertEqual(sent[15].style, "slide")
+    XCTAssertEqual(rig.statuses.map(\.text), [])
+  }
+
+  /// Catches page keys that move the slide instead of the index, and ends of the index that wrap or
+  /// fail silently. Right and Space turn the page forward, Left turns it back, and a page past
+  /// either end says so. The highlight keeps its place in the page, clamped to the last entry.
+  func testPageKeysTurnTheIndexAndTheEndsSayWhichEnd() throws {
+    let rig = Rig()
+
+    rig.reads = [
+      Self.keyed([
+        ("go-to-slide", "palette"), ("next-slide", "right"), ("next-slide", "space"),
+        ("next-slide", "page-down"), ("previous-slide", "left"), ("previous-slide", "page-up"),
+        ("previous-slide", "left"), ("stop-presentation", "palette"),
+      ])
+    ]
+
+    let outcome = try run(deck: numbered(30), rig: rig)
+    let sent = shown(rig)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.failure + outcome.err)
+    XCTAssertEqual(sent.count, 6)
+    XCTAssertEqual(sent[2].text, indexPage(page: 2, of: 3, first: 13, last: 24, highlight: 13))
+    XCTAssertEqual(sent[3].text, indexPage(page: 3, of: 3, first: 25, last: 30, highlight: 25))
+    XCTAssertEqual(sent[4].text, indexPage(page: 2, of: 3, first: 13, last: 24, highlight: 13))
+    XCTAssertEqual(sent[5].text, indexPage(page: 1, of: 3, first: 1, last: 12, highlight: 1))
+    XCTAssertEqual(
+      rig.statuses.map(\.text),
+      ["This is the last page of the index.", "This is the first page of the index."])
+  }
+
+  /// Catches Home and End in the index that leave the slide instead of the highlight. While the
+  /// index shows they move the highlight to the first and last entry, and the slide stays.
+  func testHomeAndEndMoveTheHighlightWhileTheIndexShows() throws {
+    let rig = Rig()
+
+    rig.reads = [
+      Self.keyed([
+        ("go-to-slide", "palette"), ("last-slide", "end"), ("first-slide", "home"),
+        ("stop-presentation", "palette"),
+      ])
+    ]
+
+    let outcome = try run(deck: numbered(30), rig: rig)
+    let sent = shown(rig)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.failure + outcome.err)
+    XCTAssertEqual(sent.count, 4)
+    XCTAssertEqual(sent[2].text, indexPage(page: 3, of: 3, first: 25, last: 30, highlight: 30))
+    XCTAssertEqual(sent[3].text, indexPage(page: 1, of: 3, first: 1, last: 12, highlight: 1))
+  }
+
+  /// Catches a highlight that beats a typed number on Return, and a typed number that survives a
+  /// highlight move. A number typed in the index wins over the highlight. Moving the highlight
+  /// clears it, so the highlight wins after that.
+  func testATypedNumberBeatsTheHighlightUntilTheHighlightMoves() throws {
+    let typed = Rig()
+
+    typed.reads = [
+      Self.keyed([
+        ("go-to-slide", "palette"), ("go-to-slide", "7"), ("jump-to-typed-slide", "return"),
+        ("stop-presentation", "palette"),
+      ])
+    ]
+
+    var outcome = try run(deck: numbered(30), rig: typed)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.failure + outcome.err)
+    XCTAssertEqual(shown(typed).last?.text, "# Title 7")
+
+    let moved = Rig()
+
+    moved.reads = [
+      Self.keyed([
+        ("go-to-slide", "palette"), ("go-to-slide", "7"), ("next-slide", "down"),
+        ("jump-to-typed-slide", "return"), ("stop-presentation", "palette"),
+      ])
+    ]
+    outcome = try run(deck: numbered(30), rig: moved)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.failure + outcome.err)
+    XCTAssertEqual(shown(moved).last?.text, "# Title 2")
+  }
+
+  /// Catches a title that carries Markdown into the index, a title that runs past one line, a slide
+  /// that lists with a heading that is not its own, and slide numbers that count a slide the deck
+  /// drops. The title's image, tag, entity, emphasis, and link all show as text. A heading inside
+  /// a code fence is no title. A slide with no heading lists by number. A whitespace-only slide is
+  /// gone, so the last slide is number four.
+  func testTitlesShowAsEscapedTextOnOneLineAndSlidesWithoutOneListByNumber() throws {
+    let deck = [
+      "# ![x](https://e.example/a.png) <b>hi</b> &amp; *a* [l](u)",
+      "Just text, no heading.",
+      "```text\n# not a title\n```\n\n## Real ##",
+      "   ",
+      "# " + String(repeating: "x", count: 100),
+    ].joined(separator: "\n\n---\n\n")
+
+    let rig = Rig()
+
+    rig.reads = [Self.keyed([("go-to-slide", "palette"), ("stop-presentation", "palette")])]
+
+    let outcome = try run(deck: deck, rig: rig)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.failure + outcome.err)
+
+    let index = try XCTUnwrap(shown(rig).last).text
+    let lines = index.components(separatedBy: "\n").filter { $0.hasPrefix("- ") }
+
+    XCTAssertEqual(
+      lines,
+      [
+        "- **\(slideStyleArrow) 1: "
+          + #"\!\[x\]\(https\:\/\/e\.example\/a\.png\) \<b\>hi\<\/b\> \&amp\; \*a\* \[l\]\(u\)**"#,
+        "- 2",
+        "- 3: Real",
+        "- 4: " + String(repeating: "x", count: 60) + "...",
+      ])
+
+    XCTAssertTrue(index.contains("Page 1 of 1."))
+  }
+
+  /// Catches an index page over the size cap, or an entry that runs onto a second line, in the worst
+  /// case: titles of four-byte characters, and titles that are all punctuation. Every page of a
+  /// long deck fits the slide byte limit, and holds at most twelve entries of one line each.
+  func testEveryIndexPageFitsTheSizeCapWithOneLinePerEntry() throws {
+    let wide = String(repeating: "\u{1F600}", count: 100)
+    let marks = String(repeating: "*", count: 100)
+    let rig = Rig()
+
+    rig.reads = [
+      Self.keyed(
+        [("go-to-slide", "palette")] + Array(repeating: ("next-slide", "right"), count: 2)
+          + [("stop-presentation", "palette")])
+    ]
+
+    let outcome = try run(
+      deck: numbered(30, title: { $0 % 2 == 0 ? wide : marks }), rig: rig)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.failure + outcome.err)
+
+    let pages = shown(rig).dropFirst()
+
+    XCTAssertEqual(pages.count, 3)
+
+    for page in pages {
+      XCTAssertLessThanOrEqual(page.text.utf8.count, 12288)
+
+      let entries = page.text.components(separatedBy: "\n").filter { $0.hasPrefix("- ") }
+
+      XCTAssertLessThanOrEqual(entries.count, 12)
+      XCTAssertEqual(page.text.components(separatedBy: "\n\n").count, 4, "a blank line in an entry")
+    }
+  }
+
+  /// Catches the index or the typed number reaching the slide pane when a notes window is open, and
+  /// the notes failing to come back. With notes, the index and the typed number show in the notes
+  /// window, which the audience does not see. The slide pane keeps the slide until a jump. Escape
+  /// restores the slide's notes. A jump shows the new slide and its notes.
+  func testWithANotesWindowTheIndexAndTheTypedNumberShowThereAndNotInTheSlidePane() throws {
+    let rig = Rig()
+
+    rig.placement = .value(.record(["outcome": .string("full-screen")]))
+    rig.reads = [
+      Self.keyed([
+        ("go-to-slide", "palette"), ("next-slide", "down"), ("clear-typed-slide", "escape"),
+        ("go-to-slide", "2"), ("jump-to-typed-slide", "return"), ("stop-presentation", "palette"),
+      ])
+    ]
+
+    let deck = (1...3).map { "# Title \($0)\n\n<!-- notes: note \($0) -->" }
+      .joined(separator: "\n\n---\n\n")
+    let outcome = try run(deck: deck, rig: rig)
+    let sent = shown(rig)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.failure + outcome.err)
+    XCTAssertEqual(
+      sent.map(\.style), ["slide", nil, nil, nil, nil, nil, "slide", nil],
+      sent.map { $0.text }.joined(separator: " | "))
+
+    XCTAssertEqual(sent[1].text, "note 1")
+    XCTAssertEqual(
+      sent[2].text, indexPage(page: 1, of: 1, first: 1, last: 3, highlight: 1))
+    XCTAssertEqual(
+      sent[3].text, indexPage(page: 1, of: 1, first: 1, last: 3, highlight: 2))
+    XCTAssertEqual(sent[4].text, "note 1")
+    XCTAssertEqual(
+      sent[5].text, "**Go to slide:** 2 of 3\n\nReturn jumps. Escape clears.")
+    XCTAssertEqual(sent[6].text, "# Title 2\n\n<!--um-notes-->")
+    XCTAssertEqual(sent[7].text, "note 2")
+  }
+
+  /// Catches an index that is still open after the notes window it showed in is gone. The next
+  /// highlight move would draw the index in the slide pane, in front of the audience. When the
+  /// notes window is lost while the index shows there, the index closes and the status bar says so.
+  /// Down then steps the slide, and Go to Slide from the palette follows the rule for no notes
+  /// window and shows the index in the slide pane.
+  func testLosingTheNotesWindowWhileTheIndexShowsThereClosesTheIndex() throws {
+    let rig = Rig()
+    let ok: Reply = .value(.record(["handle": .integer(1)]))
+
+    rig.placement = .value(.record(["outcome": .string("full-screen")]))
+    rig.sends = [ok, ok, ok, .failure(.notFound, "the pane is not open in this launch"), ok]
+    rig.reads = [
+      Self.keyed([
+        ("go-to-slide", "palette"), ("next-slide", "down"), ("next-slide", "down"),
+        ("go-to-slide", "palette"), ("stop-presentation", "palette"),
+      ])
+    ]
+
+    let deck = (1...3).map { "# Title \($0)\n\n<!-- notes: note \($0) -->" }
+      .joined(separator: "\n\n---\n\n")
+    let outcome = try run(deck: deck, rig: rig)
+    let sent = shown(rig)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.failure + outcome.err)
+    XCTAssertEqual(sent.count, 6, sent.map { $0.text }.joined(separator: " | "))
+    XCTAssertEqual(sent[4].style, "slide")
+    XCTAssertEqual(sent[4].text, "# Title 2\n\n<!--um-notes-->", "the index drew in the slide pane")
+    XCTAssertEqual(sent[5].style, "slide")
+    XCTAssertEqual(sent[5].text, indexPage(page: 1, of: 1, first: 1, last: 3, highlight: 2))
+
+    let warnings = rig.statuses.filter { $0.level == .warning }.map(\.text)
+
+    XCTAssertEqual(warnings.count, 1, "\(rig.statuses)")
+    XCTAssertTrue(warnings[0].contains("no longer shown"), warnings[0])
+    XCTAssertTrue(warnings[0].contains("index closed"), warnings[0])
+  }
+
+  /// Catches an index that closes before the jump it leads to has drawn. A jump whose slide fails
+  /// to draw leaves the index showing, so the next Down moves the highlight and does not step.
+  func testAJumpWhoseSlideFailsToDrawLeavesTheIndexOpen() throws {
+    let rig = Rig()
+    let ok: Reply = .value(.record(["handle": .integer(1)]))
+
+    rig.sends = [ok, ok, .failure(.refused, "the viewer is busy"), ok]
+    rig.reads = [
+      Self.keyed([
+        ("go-to-slide", "palette"), ("jump-to-typed-slide", "return"), ("next-slide", "down"),
+        ("stop-presentation", "palette"),
+      ])
+    ]
+
+    let outcome = try run(deck: numbered(5), rig: rig)
+    let sent = shown(rig)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.failure + outcome.err)
+    XCTAssertEqual(sent.count, 4, sent.map { $0.text }.joined(separator: " | "))
+    XCTAssertEqual(sent[3].text, indexPage(page: 1, of: 1, first: 1, last: 5, highlight: 2))
+    XCTAssertEqual(rig.statuses.filter { $0.level == .error }.count, 1, "\(rig.statuses)")
+  }
+
+  /// Catches a title taken from a line the viewer renders as no heading. A line starting with a
+  /// hash inside a pre block or an HTML comment is raw text there, so the slide's title is its
+  /// first real heading after the block.
+  func testAHeadingLikeLineInsideAnHtmlBlockIsNoTitle() throws {
+    let deck = [
+      "<pre>\n# not a title\n\n# nor this\n</pre>\n\n## Real One",
+      "<!--\n# hidden\n-->\n\n## Real Two",
+      "<!-- one line -->\n# Real Three",
+    ].joined(separator: "\n\n---\n\n")
+    let rig = Rig()
+
+    rig.reads = [Self.keyed([("go-to-slide", "palette"), ("stop-presentation", "palette")])]
+
+    let outcome = try run(deck: deck, rig: rig)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.failure + outcome.err)
+
+    let lines = try XCTUnwrap(shown(rig).last).text.components(separatedBy: "\n")
+      .filter { $0.hasPrefix("- ") }
+
+    XCTAssertEqual(
+      lines, ["- **\(slideStyleArrow) 1: Real One**", "- 2: Real Two", "- 3: Real Three"])
+  }
+
+  // MARK: PDF and folder inputs
+
+  /// Runs the presenter on a PDF or a folder input, as the command would pass it.
+  private func runInput(
+    kind: Int32, name: String, pageCount: Int = 0, titles: [(page: UInt32, title: String)] = [],
+    images: [String] = [], rig: Rig
+  ) throws -> Outcome {
+    let hook =
+      "(import uniterm)\n(setdyn :presenter-pause (fn [s] (print \"paused \" s) (flush)))\n"
+    let text = try XCTUnwrap(String(data: try Self.example(), encoding: .utf8))
+      .replacingOccurrences(of: "(import uniterm)\n", with: hook)
+    let source = Array(text.utf8)
+    var failure = uniterm_script_failure()
+    var status = UNITERM_SCRIPT_OK
+
+    let folderPointer = strdup(Self.folder)
+    let namePointer = strdup(name)
+    let titlePointers = titles.map { strdup($0.title) }
+    let imagePointers = images.map { strdup($0) }
+    let pages = titles.map(\.page)
+
+    defer {
+      free(folderPointer)
+      free(namePointer)
+      for pointer in titlePointers + imagePointers { free(pointer) }
+    }
+
+    let captured = capture {
+      withExtendedLifetime(rig) {
+        var host = uniterm_host(
+          userdata: Unmanaged.passUnretained(rig).toOpaque(), post_status: Self.statusCallback,
+          call: Self.callback)
+
+        status = source.withUnsafeBufferPointer { code in
+          pages.withUnsafeBufferPointer { pageBuffer in
+            titlePointers.map { UnsafePointer($0) }.withUnsafeBufferPointer { titleBuffer in
+              imagePointers.map { UnsafePointer($0) }.withUnsafeBufferPointer { imageBuffer in
+                var input = uniterm_input()
+
+                input.kind = kind
+                input.folder = UnsafePointer(folderPointer)
+                input.name = UnsafePointer(namePointer)
+                input.page_count = pageCount
+                input.title_count = titles.count
+                input.title_pages = pageBuffer.baseAddress
+                input.titles = titleBuffer.baseAddress
+                input.image_count = images.count
+                input.images = imageBuffer.baseAddress
+
+                return uniterm_janet_run_declared(
+                  &host, "presenter.janet", code.baseAddress, code.count,
+                  uniterm_janet_default_sandbox, nil, 0, &input, &failure)
+              }
+            }
+          }
+        }
+      }
+    }
+
+    let message = withUnsafeBytes(of: failure.message) {
+      String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self)
+    }
+
+    return Outcome(status: status, failure: message, out: captured.out, err: captured.err)
+  }
+
+  /// Catches a PDF deck that is not one slide per page, that shows a page by another address than
+  /// the percent-encoded canonical name with its page fragment, or that loses the outline titles
+  /// from the index. A name with a space, a hash, a percent sign, and a parenthesis needs every
+  /// one escaped, and the alt text keeps the name as it is with Markdown escaped.
+  func testAPDFDeckIsOneSlidePerPageNamedByItsEscapedAddress() throws {
+    let rig = Rig()
+
+    rig.reads = [
+      Self.events(
+        ["next-slide", "next-slide", "go-to-slide", "stop-presentation"], input: "palette")
+    ]
+
+    let outcome = try runInput(
+      kind: Int32(UNITERM_INPUT_PDF), name: "My #1 (100%).PDF", pageCount: 3,
+      titles: [(1, "Intro"), (3, "Caf\u{E9} [end]")], rig: rig)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.failure + outcome.err)
+
+    let texts = shown(rig).map(\.text)
+    let address = "My%20%231%20%28100%25%29.PDF"
+
+    XCTAssertEqual(
+      Array(texts.prefix(3)),
+      [
+        "![Page 1](\(address)#page=1)", "![Page 2](\(address)#page=2)",
+        "![Page 3](\(address)#page=3)",
+      ])
+    XCTAssertEqual(shown(rig).first?.folder, Self.folder)
+
+    let index = try XCTUnwrap(texts.last)
+
+    XCTAssertTrue(index.contains("1: Intro"), index)
+    XCTAssertTrue(index.contains("- 2"), index)
+    XCTAssertTrue(index.contains("3: Caf\u{E9} \\[end\\]"), index)
+    XCTAssertTrue(outcome.out.contains("Presenting 3 slides"), outcome.out)
+  }
+
+  /// Catches a name with every byte needing an escape, at the longest a name can be, producing a
+  /// slide the viewer would refuse for size or an address that decodes to another name.
+  func testAPDFNameOfEveryEscapedByteFitsAndRoundTrips() throws {
+    let rig = Rig()
+
+    rig.reads = [Self.events(["stop-presentation"])]
+
+    let name = String(repeating: "\u{E9}", count: 127) + ".pdf"
+    let outcome = try runInput(
+      kind: Int32(UNITERM_INPUT_PDF), name: name, pageCount: 1, rig: rig)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.failure + outcome.err)
+
+    let slide = try XCTUnwrap(shown(rig).first)
+
+    XCTAssertEqual(slide.text, "![Page 1](\(String(repeating: "%C3%A9", count: 127)).pdf#page=1)")
+    XCTAssertEqual(slide.text.removingPercentEncoding?.contains(name), true)
+    XCTAssertLessThan(slide.bytes, 12_288)
+  }
+
+  /// Catches a name with a control character reaching a slide, and a pane opening for it. The run
+  /// ends first, with the reason, so no pane is asked for.
+  func testAPDFNameWithAControlCharacterEndsTheRunBeforeAnyPane() throws {
+    let rig = Rig()
+    let outcome = try runInput(
+      kind: Int32(UNITERM_INPUT_PDF), name: "bad\u{1}.pdf", pageCount: 1, rig: rig)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_RUNTIME_ERROR)
+    XCTAssertTrue(outcome.err.contains("control character"), outcome.err)
+    XCTAssertTrue(layouts(rig).isEmpty)
+    XCTAssertTrue(shown(rig).isEmpty)
+  }
+
+  /// Catches a folder deck that is not one slide per image, in the order given, with each name as
+  /// its alt text, and an empty folder that opens a pane.
+  func testAFolderDeckIsOneSlidePerImageAndAnEmptyOneIsRefused() throws {
+    let rig = Rig()
+
+    rig.reads = [Self.events(["next-slide", "stop-presentation"], input: "right")]
+
+    let outcome = try runInput(
+      kind: Int32(UNITERM_INPUT_FOLDER), name: "talk", images: ["a b.png", "c_[1].jpg"], rig: rig)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.failure + outcome.err)
+    XCTAssertEqual(
+      shown(rig).map(\.text), ["![a b\\.png](a%20b.png)", "![c\\_\\[1\\]\\.jpg](c_%5B1%5D.jpg)"])
+
+    let empty = Rig()
+    let refused = try runInput(kind: Int32(UNITERM_INPUT_FOLDER), name: "talk", rig: empty)
+
+    XCTAssertEqual(refused.status, UNITERM_SCRIPT_RUNTIME_ERROR)
+    XCTAssertTrue(refused.err.contains("no image"), refused.err)
+    XCTAssertTrue(layouts(empty).isEmpty)
   }
 }

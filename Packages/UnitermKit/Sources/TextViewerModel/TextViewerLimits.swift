@@ -33,6 +33,16 @@ public struct TextViewerLimits: Equatable, Sendable {
   /// each read holds up to `maxMarkdownImageBytes`, so the rest wait their turn.
   public var maxConcurrentSlideImageReads = 4
 
+  /// The most PDF page draws one pane runs at once, across the page it shows and the one that
+  /// renders beside it. Each draw is a helper process. A slide that names many pages, or a run of
+  /// quick steps, waits its turn for the rest.
+  public var maxConcurrentPageDraws = 2
+
+  /// The most pixels a page draw may ask for, on each side. A box past it is clamped before the
+  /// helper is asked, so a page reference on a huge display never asks for more than the helper
+  /// will draw.
+  public var maxPageSide = 8192
+
   /// The most image bytes one slide is served in all. A slide of 12 KiB can name hundreds of
   /// images, and an image past the budget shows as a missing one.
   public var maxSlideImageBytes = 64 << 20

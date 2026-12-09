@@ -1,3 +1,4 @@
+import AppletKit
 import Darwin
 import DocumentWire
 import Foundation
@@ -20,6 +21,23 @@ final class OpenedDocumentFile: @unchecked Sendable {
 
   deinit {
     Darwin.close(descriptor)
+  }
+
+  /// Takes over a regular file that another owner opened under a grant, from a descriptor it
+  /// duplicated. This file closes the duplicate, and the grant's own file closes the original.
+  static func adopting(_ granted: GrantedFile, path: String) -> OpenedDocumentFile? {
+    let copy = dup(granted.descriptor)
+
+    guard copy >= 0 else { return nil }
+
+    return OpenedDocumentFile(descriptor: copy, path: path, size: granted.size)
+  }
+
+  /// Takes over a descriptor `ConfinedFile` opened, which this file then closes.
+  init(adopting descriptor: Int32, path: String, size: Int) {
+    self.descriptor = descriptor
+    self.path = path
+    self.size = size
   }
 
   /// Opens `path`, accepting only a regular file after symlinks are followed. The app never reads
@@ -96,9 +114,74 @@ final class DocumentHelperJob {
     process?.kill()
   }
 
+  /// What the reply so far has settled, as the assembler of one kind of request reports it.
+  private enum Progress<Value> {
+    case pending
+    case complete(Value)
+    case declined(DocumentFailureKind, String)
+  }
+
   func run(kind: DocumentKind, file: OpenedDocumentFile) async -> Result<
     DocumentReply, DocumentDecodeEnd
   > {
+    let request: UInt32 = 1
+    var assembler = DocumentReplyAssembler(request: request, limits: settings.limits.replyLimits)
+
+    return await supervise(
+      frame: DocumentAppMessage.decode(request: request, kind: kind).frame(),
+      descriptor: file.descriptor
+    ) { message in
+      switch try assembler.accept(message) {
+      case .pending: return .pending
+      case .complete(let reply): return .complete(reply)
+      case .failed(let kind, let text): return .declined(kind, text)
+      }
+    }
+  }
+
+  /// Draws page `page` of the PDF `file` holds, counted from 1, to fit inside `width` by `height`
+  /// pixels. The helper starts for this one draw and is gone when it returns.
+  func drawPage(file: OpenedDocumentFile, page: Int, width: Int, height: Int) async -> Result<
+    RawImage, DocumentDecodeEnd
+  > {
+    let request: UInt32 = 1
+    var assembler = PageReplyAssembler(
+      request: request, width: width, height: height, maxPixels: settings.limits.maxImagePixels)
+
+    return await supervise(
+      frame: DocumentAppMessage.drawPage(
+        request: request, page: UInt32(page), width: UInt32(width), height: UInt32(height)
+      ).frame(),
+      descriptor: file.descriptor
+    ) { message in
+      switch try assembler.accept(message) {
+      case .pending: return .pending
+      case .complete(let image): return .complete(image)
+      case .failed(let kind, let text): return .declined(kind, text)
+      }
+    }
+  }
+
+  /// Reads the page count and the outline titles of the PDF `file` holds. The helper starts for
+  /// this one request and is gone when it returns. The app reads no byte of the file.
+  func pageIndex(file: OpenedDocumentFile) async -> Result<PageIndex, DocumentDecodeEnd> {
+    let request: UInt32 = 1
+    var assembler = PageIndexReplyAssembler(request: request)
+
+    return await supervise(
+      frame: DocumentAppMessage.pageIndex(request: request).frame(), descriptor: file.descriptor
+    ) { message in
+      switch try assembler.accept(message) {
+      case .pending: return .pending
+      case .complete(let index): return .complete(index)
+      case .failed(let kind, let text): return .declined(kind, text)
+      }
+    }
+  }
+
+  private func supervise<Value>(
+    frame: Data, descriptor: Int32, accept: (DocumentHelperMessage) throws -> Progress<Value>
+  ) async -> Result<Value, DocumentDecodeEnd> {
     guard !cancelled else { return .failure(.cancelled) }
 
     guard let url = settings.location.url else {
@@ -129,8 +212,6 @@ final class DocumentHelperJob {
         if case .exited = event { stream.continuation.finish() }
       })
 
-    let request: UInt32 = 1
-    var assembler = DocumentReplyAssembler(request: request, limits: settings.limits.replyLimits)
     var sawHello = false
 
     // A send fails only once the helper's end of the socket has closed. The reader then reports why
@@ -139,9 +220,7 @@ final class DocumentHelperJob {
     // makes sure the report comes.
     do {
       try spawned.socket.send(DocumentAppMessage.hello(version: DocumentProtocol.version).frame())
-      try spawned.socket.send(
-        DocumentAppMessage.decode(request: request, kind: kind).frame(),
-        descriptor: file.descriptor)
+      try spawned.socket.send(frame, descriptor: descriptor)
 
       liveness.markBusy()
       startWatchdog()
@@ -181,10 +260,10 @@ final class DocumentHelperJob {
         }
 
         do {
-          switch try assembler.accept(message) {
+          switch try accept(message) {
           case .pending: continue
-          case .complete(let reply): return .success(reply)
-          case .failed(let kind, let text): return .failure(.declined(kind, text))
+          case .complete(let value): return .success(value)
+          case .declined(let kind, let text): return .failure(.declined(kind, text))
           }
         } catch {
           return .failure(.helper(.misbehaved("\(error)")))

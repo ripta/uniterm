@@ -50,8 +50,8 @@ public struct ControllerCommandSet: Hashable, Sendable {
   /// The most commands one declaration holds.
   public static let maxCommands = 32
 
-  /// The most keys one command binds.
-  public static let maxKeysPerCommand = 8
+  /// The most keys one command binds. A command that takes the digit row binds ten.
+  public static let maxKeysPerCommand = 10
 
   /// The most keys one declaration binds in all, which is also the most an approval holds.
   public static let maxKeys = 64

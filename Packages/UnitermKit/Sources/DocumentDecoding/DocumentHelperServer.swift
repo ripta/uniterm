@@ -49,7 +49,79 @@ public final class DocumentHelperServer: @unchecked Sendable {
         let descriptor = socket.takeDescriptor()
 
         queue.async { [self] in decode(request: request, kind: kind, descriptor: descriptor) }
+
+      case .drawPage(let request, let page, let width, let height):
+        let descriptor = socket.takeDescriptor()
+
+        queue.async { [self] in
+          drawPage(
+            request: request, page: Int(page), width: Int(width), height: Int(height),
+            descriptor: descriptor)
+        }
+
+      case .pageIndex(let request):
+        let descriptor = socket.takeDescriptor()
+
+        queue.async { [self] in pageIndex(request: request, descriptor: descriptor) }
       }
+    }
+  }
+
+  private func pageIndex(request: UInt32, descriptor: Int32?) {
+    guard let descriptor else {
+      reply(.failure(request: request, kind: .noSource, text: "No file came with the request."))
+      return
+    }
+
+    do {
+      let file = try MappedDocument(descriptor: descriptor)
+
+      #if DEBUG
+        if let fault = FaultInjection.fault(in: file.data) {
+          FaultInjection.perform(fault)
+        }
+      #endif
+
+      let index = try PDFOutlineReader.read(file)
+
+      reply(
+        .pageIndex(
+          request: request, pageCount: UInt32(index.pageCount), titles: index.titles))
+      reply(.done(request: request))
+    } catch let error as DocumentFailure {
+      reply(.failure(request: request, kind: error.kind, text: error.text))
+    } catch {
+      reply(.failure(request: request, kind: .unreadable, text: "The PDF could not be read."))
+    }
+  }
+
+  private func drawPage(request: UInt32, page: Int, width: Int, height: Int, descriptor: Int32?) {
+    guard let descriptor else {
+      reply(.failure(request: request, kind: .noSource, text: "No file came with the request."))
+      return
+    }
+
+    do {
+      let file = try MappedDocument(descriptor: descriptor)
+
+      #if DEBUG
+        if let fault = FaultInjection.fault(in: file.data) {
+          FaultInjection.perform(fault)
+        }
+      #endif
+
+      let image = try PDFPageReader.draw(
+        file, page: page, width: width, height: height, maxPixels: DocumentProtocol.maxImagePixels)
+
+      send(
+        .image(
+          request: request, index: 0, width: UInt32(image.width), height: UInt32(image.height),
+          pixels: image.pixels))
+      reply(.done(request: request))
+    } catch let error as DocumentFailure {
+      reply(.failure(request: request, kind: error.kind, text: error.text))
+    } catch {
+      reply(.failure(request: request, kind: .unreadable, text: "The page could not be drawn."))
     }
   }
 

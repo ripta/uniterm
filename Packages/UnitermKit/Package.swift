@@ -489,7 +489,7 @@ let package = Package(
       name: "ScriptRuntimeTests",
       dependencies: [
         "ScriptRuntime", "ScriptWire", "CJanet", "ControllerPackage", "ControllerTestSupport",
-        "SourceAccess", "AppletKit", "TextViewerModel",
+        "SourceAccess", "AppletKit", "TextViewerModel", "TextViewerApplet",
       ]),
     .testTarget(
       name: "ScriptHostTests",
@@ -497,7 +497,7 @@ let package = Package(
         "ControllerNativeFixture", "ControllerPackage", "ControllerTrust", "ControllerTestSupport",
         "FileRouting", "Preferences", "ProcessInspection", "ProcessTestSupport", "ScriptHost",
         "ScriptWire", "ScriptHelper", "ScriptTestSupport", "SourceAccess", "StatusKit",
-        "DefaultsTestSupport", "LogTestSupport",
+        "DefaultsTestSupport", "LogTestSupport", "DocumentWire",
       ],
       resources: [.copy("Fixtures")]),
     .testTarget(

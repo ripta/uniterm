@@ -192,6 +192,26 @@ final class DeclaredFileTests: XCTestCase {
     XCTAssertNoThrow(try declaration.requested(inputFolder: "/"))
   }
 
+  /// Pins that a run that takes an input file stores the folder kind at edition 0 and never the
+  /// input-file kind. A PDF or a folder joining the kind moves no edition, so no approval is asked
+  /// again. It catches a request, review key, or stored approval that starts naming `input-file`,
+  /// which would make a later edition move re-ask the user.
+  func testAnInputFileRunStoresOnlyTheFolderKindAndAsksNobodyAgain() throws {
+    XCTAssertEqual(ControllerPermissionEditions.current.edition(of: "input-file"), 0)
+    XCTAssertEqual(ControllerPermissionEditions.current.edition(of: "input-folder"), 0)
+    XCTAssertEqual(ControllerPermission.inputFile.edition, 0)
+
+    let declaration = try parse(#"{"kind":"input-file"},{"kind":"pane-control"}"#)
+
+    for folder in ["/Users/synthetic/talks", "/"] {
+      let requested = try declaration.requested(inputFolder: folder)
+
+      XCTAssertTrue(requested.allSatisfy { $0.kindName != "input-file" })
+      XCTAssertEqual(
+        requested.map(\.edition), [ControllerPermission.paneControl.edition, 0], folder)
+    }
+  }
+
   /// Catches a denial that two spellings of one folder escape. APFS keeps a name's spelling and
   /// compares without regard to normalization, and a case-insensitive volume also without regard to
   /// case. Different folders keep different keys.

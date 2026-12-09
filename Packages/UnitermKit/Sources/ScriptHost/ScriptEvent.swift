@@ -1,4 +1,5 @@
 import ControllerPackage
+import Darwin
 import Foundation
 import ScriptWire
 
@@ -82,6 +83,52 @@ public struct ReceivedFile: Sendable, Equatable {
   }
 }
 
+/// The input file's descriptor of a PDF run, as the command passed it. It owns the descriptor and
+/// closes it when the last reference goes, so every path that drops the event, the run, or the
+/// connection closes it. The app only reads the descriptor's status. The sandboxed document helper
+/// is the one that reads the bytes.
+public final class ScriptInputDescriptor: @unchecked Sendable {
+  private let lock = NSLock()
+  private var descriptor: Int32?
+
+  public init(_ descriptor: Int32) {
+    self.descriptor = descriptor
+  }
+
+  deinit {
+    close()
+  }
+
+  /// The descriptor, or nil once closed. It stays valid while this object lives and is not closed.
+  public var raw: Int32? {
+    lock.lock()
+    defer { lock.unlock() }
+
+    return descriptor
+  }
+
+  public func close() {
+    lock.lock()
+    defer { lock.unlock() }
+
+    if let descriptor { Darwin.close(descriptor) }
+
+    descriptor = nil
+  }
+
+  /// True when the descriptor names a regular file. The check reads the file's status only.
+  public var isRegularFile: Bool {
+    lock.lock()
+    defer { lock.unlock() }
+
+    var info = stat()
+
+    guard let descriptor, fstat(descriptor, &info) == 0 else { return false }
+
+    return info.st_mode & S_IFMT == S_IFREG
+  }
+}
+
 /// A controller package as the app received it, every listed file hashed against the digest the
 /// descriptor lists. A native entry's files were written to a snapshot as they arrived. A Janet
 /// entry has no snapshot, since the command runs the bytes it already holds.
@@ -112,6 +159,10 @@ public enum ScriptEvent: Sendable {
   /// A helper reported what the file it sent declares, as JSON text. The app reads it strictly
   /// before it believes any of it. `file` is what the app received and hashed itself.
   case fileDeclared(ScriptConnection, json: String, inputFolder: String?, file: ReceivedFile)
+
+  /// The command passed a PDF input's descriptor. The descriptor is nil when the message came with
+  /// no descriptor or with more than one, which the app refuses by name.
+  case inputDescribed(ScriptConnection, ScriptInputDescriptor?)
 
   /// A helper declared the connection a run of a script file that declares nothing.
   case undeclaredBegun(ScriptConnection, UndeclaredBegin)

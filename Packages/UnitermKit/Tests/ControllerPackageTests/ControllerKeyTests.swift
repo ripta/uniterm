@@ -85,4 +85,25 @@ final class ControllerKeyTests: XCTestCase {
     XCTAssertThrowsError(try ControllerKey(key: ""))
     XCTAssertThrowsError(try ControllerKey(key: "ab"))
   }
+
+  /// Catches a digit, Return, Escape, Home, or End that a controller cannot bind as itself, and a
+  /// Shift-needing digit that matches the plain one. A layout whose digit row needs Shift, such as
+  /// AZERTY, sends Shift with the digit, which is another key than the plain digit the presenter
+  /// binds. That is why typed numbers do not reach it there.
+  func testTheDigitRowAndTheGoToSlideKeysSpellAsThemselvesAndAShiftedDigitIsAnotherKey() throws {
+    for digit in 0...9 {
+      let spelled = try key("\(digit)")
+
+      XCTAssertEqual(spelled.spelling, "\(digit)")
+      XCTAssertEqual(spelled.modifiers, [])
+      XCTAssertNotEqual(spelled, try ControllerKey(key: "\(digit)", modifiers: .shift))
+    }
+
+    for name in ["return", "escape", "home", "end"] {
+      XCTAssertEqual(try key(name).spelling, name)
+      XCTAssertEqual(try key(name).modifiers, [])
+    }
+
+    XCTAssertEqual(try ControllerKey(key: "&").spelling, "shift-7")
+  }
 }

@@ -77,6 +77,337 @@ final class DocumentHelperServerTests: XCTestCase {
         ], from: reply.archive) as? NSAttributedString)
   }
 
+  private func draw(
+    _ data: Data, named name: String = "p.pdf", page: Int = 1, width: Int, height: Int,
+    pixelCap: Int = 1 << 20
+  ) throws -> Result<PixelProbe, WireError> {
+    let url = try DocumentFixtures.write(data, named: name, in: folder)
+    let descriptor = open(url.path, O_RDONLY)
+
+    defer { close(descriptor) }
+
+    try app.send(
+      DocumentAppMessage.drawPage(
+        request: 1, page: UInt32(page), width: UInt32(width), height: UInt32(height)
+      ).frame(), descriptor: descriptor)
+
+    var assembler = PageReplyAssembler(
+      request: 1, width: width, height: height, maxPixels: pixelCap)
+
+    while true {
+      switch try assembler.accept(try read()) {
+      case .pending: continue
+
+      case .complete(let image):
+        return .success(PixelProbe(width: image.width, height: image.height, pixels: image.pixels))
+
+      case .failed(_, let text): return .failure(.badValue(text))
+      }
+    }
+  }
+
+  /// Catches a page that is drawn upside down, mirrored, or at the wrong size. A 400 by 200 page
+  /// with a red corner at its top-left fits a 200 by 100 box exactly, with the corner top-left.
+  func testAPageDrawsOnItsOwnWithItsTopLeftTopLeft() throws {
+    _ = try read()
+
+    let image = try draw(DocumentFixtures.pdfWithRedCorner(), width: 300, height: 100).get()
+
+    XCTAssertEqual(image.width, 200)
+    XCTAssertEqual(image.height, 100)
+    XCTAssertTrue(image.isMostly(0, x: 2, y: 2), "\(image.color(x: 2, y: 2))")
+    XCTAssertTrue(image.isMostly(2, x: 190, y: 90))
+    XCTAssertTrue(image.isMostly(2, x: 2, y: 90))
+    XCTAssertTrue(image.isMostly(2, x: 190, y: 2))
+  }
+
+  /// Catches a turned page that is drawn unturned. A page turned 90 degrees clockwise shows its
+  /// top-left corner at the top-right, and its sides swap.
+  func testATurnedPageIsDrawnTurned() throws {
+    _ = try read()
+
+    let turned = DocumentFixtures.pdfWithRedCorner(rotation: 90)
+    let image = try draw(turned, width: 100, height: 200).get()
+
+    XCTAssertEqual(image.width, 100)
+    XCTAssertEqual(image.height, 200)
+    XCTAssertTrue(image.isMostly(0, x: 97, y: 2), "\(image.color(x: 97, y: 2))")
+    XCTAssertTrue(image.isMostly(2, x: 2, y: 2))
+    XCTAssertTrue(image.isMostly(2, x: 2, y: 197))
+
+    let upsideDown = try draw(
+      DocumentFixtures.pdfWithRedCorner(rotation: 180), width: 400, height: 400
+    ).get()
+
+    XCTAssertEqual(upsideDown.width, 400)
+    XCTAssertEqual(upsideDown.height, 200)
+    XCTAssertTrue(upsideDown.isMostly(0, x: upsideDown.width - 3, y: upsideDown.height - 3))
+
+    let thirdTurn = try draw(
+      DocumentFixtures.pdfWithRedCorner(rotation: 270), width: 400, height: 400
+    ).get()
+
+    XCTAssertEqual(thirdTurn.width, 200)
+    XCTAssertEqual(thirdTurn.height, 400)
+    XCTAssertTrue(thirdTurn.isMostly(0, x: 2, y: thirdTurn.height - 3))
+  }
+
+  /// Catches a page drawn from its media box when it has a crop box. The green outside the crop box
+  /// never shows, and the crop box's own top-left corner is the red one.
+  func testACropBoxIsTheWholePageThatShows() throws {
+    _ = try read()
+
+    let cropped = DocumentFixtures.pdfWithRedCorner(
+      width: 400, height: 400, cropBox: CGRect(x: 100, y: 100, width: 200, height: 100))
+    let image = try draw(cropped, width: 200, height: 100).get()
+
+    XCTAssertEqual(image.width, 200)
+    XCTAssertEqual(image.height, 100)
+    XCTAssertEqual(image.count(mostly: 1), 0, "the media box showed outside the crop box")
+    XCTAssertTrue(image.isMostly(0, x: 2, y: 2))
+    XCTAssertTrue(image.isMostly(2, x: 150, y: 50))
+  }
+
+  /// Catches a page drawn past the box it was asked for, or past the pixel cap. The box and the cap
+  /// bound the picture, and the page keeps its shape.
+  func testAPageNeverPassesItsBoxOrThePixelCap() throws {
+    _ = try read()
+
+    let image = try draw(
+      DocumentFixtures.pdfWithRedCorner(), width: 4000, height: 4000, pixelCap: 16_000_000
+    ).get()
+
+    XCTAssertEqual(image.width, 4000)
+    XCTAssertEqual(image.height, 2000)
+
+    let small = try XCTUnwrap(
+      PDFPageReader.fit(
+        CGSize(width: 400, height: 200), width: 4000, height: 4000, maxPixels: 100_000)
+    )
+
+    XCTAssertLessThanOrEqual(small.width * small.height, 100_000)
+    XCTAssertEqual(Double(small.width) / Double(small.height), 2, accuracy: 0.02)
+  }
+
+  /// Catches a page request that reads past the end, a file that is not a PDF, and a locked PDF,
+  /// each of which must fail without ending the helper.
+  func testAPageThatCannotBeDrawnFailsWithoutEndingTheHelper() throws {
+    _ = try read()
+
+    let cases: [(String, Data, Int)] = [
+      ("past the end", DocumentFixtures.pdf(pages: ["a", "b"]), 3),
+      ("not a pdf", Data("plain text, no pdf here".utf8), 1),
+      ("locked", DocumentFixtures.lockedPDF(), 1),
+    ]
+
+    for (name, data, page) in cases {
+      switch try draw(data, page: page, width: 100, height: 100) {
+      case .success: XCTFail("\(name) drew")
+      case .failure: break
+      }
+    }
+
+    try app.send(DocumentAppMessage.ping(nonce: 4).frame())
+
+    XCTAssertEqual(try read(), .pong(nonce: 4))
+
+    let second = try draw(
+      DocumentFixtures.pdf(pages: ["a", "b"]), page: 2, width: 100, height: 100
+    )
+    .get()
+
+    XCTAssertGreaterThan(second.width, 0)
+  }
+
+  /// Catches a page request with no descriptor that is answered with silence.
+  func testAPageRequestWithoutAFileFails() throws {
+    _ = try read()
+
+    try app.send(DocumentAppMessage.drawPage(request: 1, page: 1, width: 4, height: 4).frame())
+
+    XCTAssertEqual(
+      try read(), .failure(request: 1, kind: .noSource, text: "No file came with the request."))
+  }
+
+  /// Catches a helper that draws a folder, or a device, as a PDF.
+  func testAPageOfAFolderIsNotDrawn() throws {
+    _ = try read()
+
+    let descriptor = open(folder.path, O_RDONLY)
+
+    defer { close(descriptor) }
+
+    try app.send(
+      DocumentAppMessage.drawPage(request: 1, page: 1, width: 4, height: 4).frame(),
+      descriptor: descriptor)
+
+    guard case .failure(_, let kind, _) = try read() else { return XCTFail("expected a failure") }
+
+    XCTAssertEqual(kind, .unreadable)
+  }
+
+  private func pageIndex(_ data: Data, named name: String = "p.pdf") throws
+    -> PageIndexReplyAssembler.Step
+  {
+    let url = try DocumentFixtures.write(data, named: name, in: folder)
+    let descriptor = open(url.path, O_RDONLY)
+
+    defer { close(descriptor) }
+
+    try app.send(DocumentAppMessage.pageIndex(request: 1).frame(), descriptor: descriptor)
+
+    var assembler = PageIndexReplyAssembler(request: 1)
+
+    while true {
+      let step = try assembler.accept(try read())
+
+      if step != .pending { return step }
+    }
+  }
+
+  /// Catches an outline read that misses a way to name a page, keeps the wrong title for a page,
+  /// or counts pages wrong. A direct destination, a go-to action, and a named destination each
+  /// reach their page, and the first title of page 1 wins over its child's.
+  func testTheOutlineGivesTheFirstTitleOfEachPage() throws {
+    _ = try read()
+
+    XCTAssertEqual(
+      try pageIndex(DocumentFixtures.pdfWithOutline()),
+      .complete(
+        PageIndex(
+          pageCount: 3,
+          titles: [
+            OutlineTitle(page: 1, title: "Intro"), OutlineTitle(page: 2, title: "Second"),
+            OutlineTitle(page: 3, title: "Third"),
+          ])))
+  }
+
+  /// Catches a PDF with no outline failing instead of listing by number.
+  func testAPDFWithNoOutlineHasACountAndNoTitles() throws {
+    _ = try read()
+
+    XCTAssertEqual(
+      try pageIndex(DocumentFixtures.pdf(pages: ["a", "b"])),
+      .complete(PageIndex(pageCount: 2, titles: [])))
+  }
+
+  /// Catches an outline whose entries loop never ending. The walk stops at the entry bound and the
+  /// request fails with a limit that names it, and the helper answers the next request.
+  func testALoopingOutlineFailsAtTheEntryBoundAndTheHelperStaysUp() throws {
+    _ = try read()
+
+    guard case .failed(let kind, let text) = try pageIndex(DocumentFixtures.pdfWithLoopingOutline())
+    else { return XCTFail("a looping outline was indexed") }
+
+    XCTAssertEqual(kind, .limit)
+    XCTAssertTrue(text.contains("more than \(PDFOutlineReader.maxNodes) entries"), text)
+
+    XCTAssertEqual(
+      try pageIndex(DocumentFixtures.pdf(pages: ["a"])),
+      .complete(PageIndex(pageCount: 1, titles: [])))
+  }
+
+  /// Catches a depth bound that is off by one, or a deep outline that is read without one. An
+  /// outline 32 levels deep is read, and one of 33 levels fails with a limit that names the bound.
+  func testAnOutlineIsReadToItsDepthBoundAndRefusedOnePast() throws {
+    _ = try read()
+
+    XCTAssertEqual(PDFOutlineReader.maxDepth, 32)
+    XCTAssertEqual(
+      try pageIndex(DocumentFixtures.pdfWithOutlineDepth(32)),
+      .complete(PageIndex(pageCount: 1, titles: [OutlineTitle(page: 1, title: "Level 1")])))
+
+    guard case .failed(let kind, let text) = try pageIndex(DocumentFixtures.pdfWithOutlineDepth(33))
+    else { return XCTFail("an outline past the depth bound was indexed") }
+
+    XCTAssertEqual(kind, .limit)
+    XCTAssertTrue(text.contains("deeper than 32 levels"), text)
+  }
+
+  /// Catches an entry bound that is off by one. An outline of 20000 entries is read, and one of
+  /// 20001 fails with a limit that names the bound.
+  func testAnOutlineIsReadToItsEntryBoundAndRefusedOnePast() throws {
+    _ = try read()
+
+    XCTAssertEqual(PDFOutlineReader.maxNodes, 20_000)
+    XCTAssertEqual(
+      try pageIndex(DocumentFixtures.pdfWithOutlineEntries(20_000)),
+      .complete(PageIndex(pageCount: 1, titles: [OutlineTitle(page: 1, title: "E1")])))
+
+    guard
+      case .failed(let kind, let text) = try pageIndex(
+        DocumentFixtures.pdfWithOutlineEntries(20_001))
+    else { return XCTFail("an outline past the entry bound was indexed") }
+
+    XCTAssertEqual(kind, .limit)
+    XCTAssertTrue(text.contains("more than 20000 entries"), text)
+  }
+
+  /// Catches a name tree read without a bound, or read once for each lookup. A `Names` array of
+  /// 20000 pairs resolves its first and its last name. One pair more drops the last name, so its
+  /// page lists by number and the deck still opens. The helper stays up.
+  func testAWideNamesTreeKeepsItsBoundAndNeverRefusesTheDeck() throws {
+    _ = try read()
+
+    XCTAssertEqual(PDFOutlineReader.maxNameEntries, 20_000)
+    XCTAssertEqual(
+      try pageIndex(DocumentFixtures.pdfWithWideNamesTree(pairs: 20_000)),
+      .complete(
+        PageIndex(
+          pageCount: 2,
+          titles: [OutlineTitle(page: 1, title: "Late"), OutlineTitle(page: 2, title: "Early")])))
+
+    XCTAssertEqual(
+      try pageIndex(DocumentFixtures.pdfWithWideNamesTree(pairs: 20_001)),
+      .complete(PageIndex(pageCount: 2, titles: [OutlineTitle(page: 2, title: "Early")])))
+
+    XCTAssertEqual(
+      try pageIndex(DocumentFixtures.pdf(pages: ["a"])),
+      .complete(PageIndex(pageCount: 1, titles: [])))
+  }
+
+  /// Catches a locked PDF or a file that is no PDF taken for an empty deck, and each failure
+  /// ending the helper.
+  func testALockedPDFAndGarbageFailByNameAndTheHelperStaysUp() throws {
+    _ = try read()
+
+    guard case .failed(let locked, let lockedText) = try pageIndex(DocumentFixtures.lockedPDF())
+    else { return XCTFail("a locked PDF was indexed") }
+
+    XCTAssertEqual(locked, .unreadable)
+    XCTAssertTrue(lockedText.contains("locked"), lockedText)
+
+    guard case .failed(let garbage, let garbageText) = try pageIndex(Data("not a pdf".utf8))
+    else { return XCTFail("garbage was indexed") }
+
+    XCTAssertEqual(garbage, .unreadable)
+    XCTAssertTrue(garbageText.contains("not a PDF"), garbageText)
+
+    XCTAssertEqual(
+      try pageIndex(DocumentFixtures.pdf(pages: ["a"])),
+      .complete(PageIndex(pageCount: 1, titles: [])))
+  }
+
+  /// Catches an index request with no descriptor, or with a folder, answered with silence or read.
+  func testAnIndexRequestNeedsARegularFile() throws {
+    _ = try read()
+
+    try app.send(DocumentAppMessage.pageIndex(request: 1).frame())
+
+    XCTAssertEqual(
+      try read(), .failure(request: 1, kind: .noSource, text: "No file came with the request."))
+
+    let descriptor = open(folder.path, O_RDONLY)
+
+    defer { close(descriptor) }
+
+    try app.send(DocumentAppMessage.pageIndex(request: 2).frame(), descriptor: descriptor)
+
+    guard case .failure(_, let kind, _) = try read() else { return XCTFail("expected a failure") }
+
+    XCTAssertEqual(kind, .unreadable)
+  }
+
   /// Catches a helper that does not start with a hello of this protocol's version.
   func testTheHelperSaysHelloFirst() throws {
     XCTAssertEqual(try read(), .hello(version: DocumentProtocol.version))

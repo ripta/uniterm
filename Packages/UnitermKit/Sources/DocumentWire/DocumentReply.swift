@@ -40,6 +40,183 @@ public struct DocumentReply: Equatable, Sendable {
   }
 }
 
+/// An outline title and the page it leads to, counted from 1.
+public struct OutlineTitle: Equatable, Sendable {
+  public var page: Int
+  public var title: String
+
+  public init(page: Int, title: String) {
+    self.page = page
+    self.title = title
+  }
+}
+
+/// A PDF's page count and the first outline title of each page that has one, by ascending page.
+public struct PageIndex: Equatable, Sendable {
+  public var pageCount: Int
+  public var titles: [OutlineTitle]
+
+  public init(pageCount: Int, titles: [OutlineTitle]) {
+    self.pageCount = pageCount
+    self.titles = titles
+  }
+}
+
+/// Checks the helper's messages against one page-index request and assembles its reply: exactly one
+/// index, then `done`.
+///
+/// The app trusts nothing in the index. The count must be 1 through `maxPages`. The titles must
+/// number no more than the count, name pages in strictly ascending order inside the count, hold no
+/// title past the title cap, and together stay inside the outline budget. Anything else is a
+/// violation, and the caller ends the helper.
+public struct PageIndexReplyAssembler: Sendable {
+  public enum Step: Equatable, Sendable {
+    case pending
+    case complete(PageIndex)
+    case failed(DocumentFailureKind, String)
+  }
+
+  private let request: UInt32
+  private let maxPages: Int
+  private var index: PageIndex?
+
+  public init(request: UInt32, maxPages: Int = DocumentProtocol.maxIndexPages) {
+    self.request = request
+    self.maxPages = maxPages
+  }
+
+  public mutating func accept(_ message: DocumentHelperMessage) throws -> Step {
+    switch message {
+    case .pageIndex(let id, let count, let titles):
+      try expect(id)
+
+      guard index == nil else { throw WireError.badValue("a second page index") }
+
+      guard count >= 1, Int(count) <= maxPages else {
+        throw WireError.badValue("a page count outside 1 to \(maxPages)")
+      }
+
+      guard titles.count <= Int(count) else {
+        throw WireError.badValue("more outline titles than pages")
+      }
+
+      var last = 0
+      var budget = 0
+
+      for entry in titles {
+        guard entry.page > last, entry.page <= Int(count) else {
+          throw WireError.badValue("an outline title out of page order or range")
+        }
+
+        let bytes = entry.title.utf8.count
+
+        guard bytes <= DocumentProtocol.maxOutlineTitleBytes else {
+          throw WireError.tooLong(declared: bytes, limit: DocumentProtocol.maxOutlineTitleBytes)
+        }
+
+        budget += bytes + DocumentProtocol.outlineEntryOverhead
+        last = entry.page
+      }
+
+      guard budget <= DocumentProtocol.maxOutlineBytes else {
+        throw WireError.tooLong(declared: budget, limit: DocumentProtocol.maxOutlineBytes)
+      }
+
+      index = PageIndex(pageCount: Int(count), titles: titles)
+
+      return .pending
+
+    case .done(let id):
+      try expect(id)
+
+      guard let index else { throw WireError.badValue("a reply ended before its page index") }
+
+      return .complete(index)
+
+    case .failure(let id, let kind, let text):
+      try expect(id)
+
+      return .failed(kind, text)
+
+    case .archive, .image, .hello, .pong:
+      throw WireError.badValue("a message nobody asked for")
+    }
+  }
+
+  private func expect(_ id: UInt32) throws {
+    guard id == request else { throw WireError.badValue("a reply answers a different request") }
+  }
+}
+
+/// Checks the helper's messages against one page request and assembles its reply: exactly one
+/// image, then `done`.
+///
+/// The image must fit inside the box the app asked for and inside the pixel cap, with pixels that
+/// match its own dimensions. A second image, an archive, or a `done` before the image is a
+/// violation, and the caller ends the helper.
+public struct PageReplyAssembler: Sendable {
+  public enum Step: Equatable, Sendable {
+    case pending
+    case complete(RawImage)
+    case failed(DocumentFailureKind, String)
+  }
+
+  private let request: UInt32
+  private let width: Int
+  private let height: Int
+  private let maxPixels: Int
+  private var image: RawImage?
+
+  public init(request: UInt32, width: Int, height: Int, maxPixels: Int) {
+    self.request = request
+    self.width = width
+    self.height = height
+    self.maxPixels = maxPixels
+  }
+
+  public mutating func accept(_ message: DocumentHelperMessage) throws -> Step {
+    switch message {
+    case .image(let id, let index, let drawnWidth, let drawnHeight, let pixels):
+      try expect(id)
+
+      guard image == nil, index == 0 else { throw WireError.badValue("a second page image") }
+
+      let (area, overflow) = Int(drawnWidth).multipliedReportingOverflow(by: Int(drawnHeight))
+
+      guard !overflow, drawnWidth > 0, drawnHeight > 0, Int(drawnWidth) <= width,
+        Int(drawnHeight) <= height, area <= maxPixels
+      else { throw WireError.badValue("a page image outside the box it was asked for") }
+
+      guard pixels.count == area * DocumentProtocol.bytesPerPixel else {
+        throw WireError.badValue("an image's pixels do not match its dimensions")
+      }
+
+      image = RawImage(width: Int(drawnWidth), height: Int(drawnHeight), pixels: pixels)
+
+      return .pending
+
+    case .done(let id):
+      try expect(id)
+
+      guard let image else { throw WireError.badValue("a reply ended before its image") }
+
+      return .complete(image)
+
+    case .failure(let id, let kind, let text):
+      try expect(id)
+
+      return .failed(kind, text)
+
+    case .archive, .hello, .pong, .pageIndex:
+      throw WireError.badValue("a message nobody asked for")
+    }
+  }
+
+  private func expect(_ id: UInt32) throws {
+    guard id == request else { throw WireError.badValue("a reply answers a different request") }
+  }
+}
+
 /// Checks the helper's messages against the one request in flight and assembles the reply.
 ///
 /// The archive comes first, naming how many images follow. Each image arrives in order, with pixels
@@ -126,7 +303,7 @@ public struct DocumentReplyAssembler: Sendable {
 
       return .failed(kind, text)
 
-    case .hello, .pong:
+    case .hello, .pong, .pageIndex:
       throw WireError.badValue("a message nobody asked for")
     }
   }
