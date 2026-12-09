@@ -106,6 +106,63 @@ final class DataViewerCaptureTests: XCTestCase {
     }
   }
 
+  /// Catches a capture that shows a title the program's read scope withholds, and one that refuses
+  /// the whole pane for it. Tabs in two folders and a caller that reads one: the pane capture
+  /// succeeds, the other folder's title is drawn blank and the readable one is not, and a tab
+  /// capture that names the other folder's tab is refused.
+  func testACaptureBlanksTheTitleOfATabOutsideTheCallersScope() async throws {
+    let scratch = try Scratch(self)
+    let applet = try await opened("region,amount\neast,3\n", scratch: scratch, name: "in.csv")
+    let elsewhere = try Scratch(self)
+    let other = elsewhere.url
+    let outside = try elsewhere.write("out.csv", "region,amount\nwest,5\n")
+
+    let outsideID = applet.addTab(opening: outside, startDirectory: other.path, for: nil)
+    let insideID = applet.publishedTabs.first.id
+
+    let done = await eventually { applet.tabs.allSatisfy { $0.session.phase == .loaded } }
+    XCTAssertTrue(done)
+
+    applet.select(applet.tabs[0])
+    applet.view.frame = NSRect(x: 0, y: 0, width: 420, height: 300)
+    applet.view.layoutSubtreeIfNeeded()
+
+    let grant = AppletCaller(grant: "connection 1")
+    let held = try ReadScope(directories: [scratch.url.path])
+
+    func caller(_ scope: ReadScope) -> CaptureCaller {
+      CaptureCaller(
+        identity: grant,
+        access: ReadAccess(scope: scope, resolvedDirectories: scope.resolvedDirectories()))
+    }
+
+    let narrow = CaptureRequest(target: .pane, caller: caller(held), scale: 2)
+    let wide = CaptureRequest(
+      target: .pane, caller: caller(try ReadScope(directories: [scratch.url.path, other.path])),
+      scale: 2)
+
+    XCTAssertEqual(applet.titlesToBlank(for: narrow), [outsideID])
+    XCTAssertFalse(applet.titlesToBlank(for: narrow).contains(insideID))
+    XCTAssertTrue(applet.titlesToBlank(for: wide).isEmpty)
+
+    let blanked = try XCTUnwrap(captureNow(applet, narrow)).get()
+    let whole = try XCTUnwrap(captureNow(applet, wide)).get()
+    let users = try XCTUnwrap(captureNow(applet, CaptureRequest(target: .pane, scale: 2))).get()
+
+    XCTAssertEqual(
+      CapturePixels(whole.image).differences(from: CapturePixels(users.image)), 0,
+      "a scope that holds every file changed the image")
+    XCTAssertGreaterThan(
+      CapturePixels(blanked.image).differences(from: CapturePixels(users.image)), 0,
+      "the withheld title was drawn")
+
+    applet.select(applet.tabs[1])
+
+    let tabRequest = CaptureRequest(target: .tab, caller: caller(held), tab: outsideID, scale: 2)
+
+    XCTAssertEqual(captureNow(applet, tabRequest)?.errorValue?.reason, .outsideReadScope)
+  }
+
   /// Catches a program that captures the user's table with no scope that holds its file. The
   /// viewer's replies withhold the file from such a caller, so its cells are withheld with a named
   /// reason. A scope that holds the file gets the image, and the user's own command is never

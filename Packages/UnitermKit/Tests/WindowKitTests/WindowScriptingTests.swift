@@ -1576,6 +1576,40 @@ final class WindowScriptingTests: XCTestCase {
     sent.commit()
   }
 
+  /// Catches a send that cancels the opens a tab-adding viewer is still waiting on. Such a viewer
+  /// never uses the swap, so a waiting open stays and lands after the send. A viewer that is not
+  /// tab-adding still has its waiting swap cancelled, which `testASendSupersedesAChosenSwapStillWaiting`
+  /// proves.
+  func testASendLeavesAWaitingOpenOfATabAddingViewerAlone() async throws {
+    let fixture = makeFixture()
+    fixture.make = { AddingFakeApplet() }
+
+    let (_, pane) = try fixture.openWindow()
+    let applet = try XCTUnwrap(fixture.made.first as? AddingFakeApplet)
+    let chosen = HeldAside(URL(fileURLWithPath: "/private/synthetic/chosen.csv"))
+    let sent = HeldAside(URL(fileURLWithPath: "/private/synthetic/spool/sent.csv"))
+    var begun = false
+
+    applet.beginsAside = { file, _ in
+      begun = true
+      return file == chosen.file ? chosen.task : sent.task
+    }
+
+    let swap = applet.replaceSource(withDropped: chosen.file)
+
+    for _ in 0..<50 where !begun { await Task.yield() }
+
+    XCTAssertTrue(begun, "the open never began its load")
+
+    _ = try fixture.send(to: pane, file: sent.file)
+
+    XCTAssertEqual(chosen.task?.isCancelled, false, "a send cancelled a waiting open")
+
+    chosen.commit()
+    sent.commit()
+    await swap.value
+  }
+
   /// Catches a send that reaches an applet that owns its input, even one that could also take a
   /// source. The refusal is the declared property, so it holds before the source check. A second
   /// applet that is not a source at all gets the other refusal.

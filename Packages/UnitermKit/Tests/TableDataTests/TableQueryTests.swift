@@ -107,30 +107,73 @@ final class TableQueryTests: XCTestCase {
 
     let sorted = TableQueryEngine.run(snapshot, query: query, memory: SortMemory(lease: lease))
 
-    XCTAssertEqual(sorted, .done(.rows([1, 0, 2]), sortSkipped: false))
+    XCTAssertEqual(sorted, .done(.rows([1, 0, 2]), sortSkipped: nil))
     XCTAssertEqual(budget.used, 0)
 
     let tight = TableBudget(limit: 8, floor: 0)
     let refused = TableQueryEngine.run(
       snapshot, query: query, memory: SortMemory(lease: tight.makeLease()))
 
-    XCTAssertEqual(refused, .done(.rows([0, 1, 2]), sortSkipped: true))
+    XCTAssertEqual(refused, .done(.rows([0, 1, 2]), sortSkipped: .noMemory))
     XCTAssertEqual(tight.used, 0)
   }
 
-  /// Catches a memory warning that stops sorting in a pane that is already open. A warning ends the
-  /// loads running at that moment. A later sort on the same lease still gets its key memory.
+  /// Catches a memory warning that stops sorting in a pane that is already open, under the
+  /// fallback rule. A warning ends the loads running at that moment. A later sort on the same lease
+  /// still gets its key memory.
   func testASortStillRunsAfterAMemoryWarning() throws {
     let snapshot = try table(self, "name,qty\nb,2\na,1\nc,3\n")
     let query = TableQuery(sort: SortSpec(column: qty, ascending: true))
-    let budget = TableBudget(limit: 1 << 20, floor: 0)
+    let budget = TableBudget(limit: 1 << 20, floor: 0, policy: .eventFallback)
     let lease = budget.makeLease()
 
-    budget.memoryPressureWarning()
+    budget.setPressureLevel(.warning)
 
     let sorted = TableQueryEngine.run(snapshot, query: query, memory: SortMemory(lease: lease))
 
-    XCTAssertEqual(sorted, .done(.rows([1, 0, 2]), sortSkipped: false))
+    XCTAssertEqual(sorted, .done(.rows([1, 0, 2]), sortSkipped: nil))
     XCTAssertEqual(budget.used, 0)
+  }
+
+  /// Catches a sort that runs under pressure past the file's floor, and a sort that never runs
+  /// again. Under the state guard the sort is skipped with the pressure reason while the level
+  /// holds, and the same lease sorts at normal.
+  func testASortPastTheFloorWaitsForNormalUnderTheStateGuard() throws {
+    let snapshot = try table(self, "name,qty\nb,2\na,1\nc,3\n")
+    let query = TableQuery(sort: SortSpec(column: qty, ascending: true))
+    let budget = TableBudget(limit: 1 << 20, floor: 0)
+    let memory = SortMemory(lease: budget.makeLease())
+
+    budget.setPressureLevel(.warning)
+
+    XCTAssertEqual(
+      TableQueryEngine.run(snapshot, query: query, memory: memory),
+      .done(.rows([0, 1, 2]), sortSkipped: .pressure))
+
+    budget.setPressureLevel(.normal)
+
+    XCTAssertEqual(
+      TableQueryEngine.run(snapshot, query: query, memory: memory),
+      .done(.rows([1, 0, 2]), sortSkipped: nil))
+    XCTAssertEqual(budget.used, 0)
+  }
+
+  /// Catches a floor that does not hold for a sort under pressure. A sort whose keys fit the file's
+  /// floor still runs while the level is not normal, and a filter reserves nothing.
+  func testASortWithinTheFloorAndAFilterRunUnderPressure() throws {
+    let snapshot = try table(self, "name,qty\nb,2\na,1\nc,3\n")
+    let budget = TableBudget(limit: 1 << 20, floor: 1 << 20)
+    let memory = SortMemory(lease: budget.makeLease())
+
+    budget.setPressureLevel(.critical)
+
+    XCTAssertEqual(
+      TableQueryEngine.run(
+        snapshot, query: TableQuery(sort: SortSpec(column: qty, ascending: true)), memory: memory),
+      .done(.rows([1, 0, 2]), sortSkipped: nil))
+
+    XCTAssertEqual(
+      TableQueryEngine.run(snapshot, query: TableQuery(filter: "a"), memory: memory),
+      .done(.rows([1]), sortSkipped: nil))
   }
 }

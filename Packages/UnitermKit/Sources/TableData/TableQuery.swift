@@ -52,20 +52,30 @@ public enum RowSelection: Sendable, Equatable {
 /// Where a sort gets the memory for its keys. The keys scale with the rows, and the rows already
 /// fill the budget, so the sort asks the same budget and gives the bytes back when it is done.
 public struct SortMemory: Sendable {
-  let reserve: @Sendable (Int) -> Bool
+  let reserve: @Sendable (Int) -> TableBudget.Reservation
   let giveBack: @Sendable (Int) -> Void
 
   public init(lease: TableBudget.Lease) {
-    reserve = { lease.reserveForWork($0) == .granted }
+    reserve = { lease.reserveForWork($0) }
     giveBack = { lease.giveBack($0) }
   }
 }
 
+/// Why a sort did not run.
+public enum SortSkipReason: Sendable, Equatable {
+  /// The keys did not fit the file's memory. A later run fails the same way until the rows change.
+  case noMemory
+
+  /// The system reported memory pressure, and the keys passed the file's floor. The sort runs again
+  /// once the level is normal.
+  case pressure
+}
+
 /// How a query ended.
 public enum QueryOutcome: Sendable, Equatable {
-  /// The rows to show. `sortSkipped` is true when the sort did not get the memory it needed, so the
-  /// rows are filtered and in file order.
-  case done(RowSelection, sortSkipped: Bool)
+  /// The rows to show. `sortSkipped` says why the sort did not get the memory it needed, so the
+  /// rows are filtered and in file order. It is nil when the sort ran or none was asked for.
+  case done(RowSelection, sortSkipped: SortSkipReason?)
 
   case cancelled
 }
@@ -109,7 +119,7 @@ public enum TableQueryEngine {
     }
 
     guard !query.filter.isEmpty || sortColumn != nil else {
-      return .done(.all(count: snapshot.rowCount), sortSkipped: false)
+      return .done(.all(count: snapshot.rowCount), sortSkipped: nil)
     }
 
     var rows: [UInt32] = []
@@ -142,7 +152,7 @@ public enum TableQueryEngine {
 
     if isCancelled() { return .cancelled }
 
-    var skipped = false
+    var skipped: SortSkipReason?
 
     if let sortColumn, let spec = query.sort {
       switch sort(rows, snapshot: snapshot, column: sortColumn, spec, isCancelled, memory) {
@@ -152,8 +162,8 @@ public enum TableQueryEngine {
       case .cancelled:
         return .cancelled
 
-      case .noMemory:
-        skipped = true
+      case .noMemory(let reason):
+        skipped = reason
       }
     }
 
@@ -163,7 +173,7 @@ public enum TableQueryEngine {
   private enum SortResult {
     case sorted([UInt32])
     case cancelled
-    case noMemory
+    case noMemory(SortSkipReason)
   }
 
   private enum Key {
@@ -230,7 +240,9 @@ public enum TableQueryEngine {
     let fixed = rows.count * (MemoryLayout<Key>.stride + 2 * MemoryLayout<Int>.stride + 4)
 
     if let memory {
-      guard memory.reserve(fixed) else { return .noMemory }
+      let answer = memory.reserve(fixed)
+
+      guard answer == .granted else { return .noMemory(skipReason(answer)) }
 
       reserved += fixed
     }
@@ -244,7 +256,9 @@ public enum TableQueryEngine {
         if isCancelled() { return .cancelled }
 
         if let memory, heap > 0 {
-          guard memory.reserve(heap) else { return .noMemory }
+          let answer = memory.reserve(heap)
+
+          guard answer == .granted else { return .noMemory(skipReason(answer)) }
 
           reserved += heap
           heap = 0
@@ -276,6 +290,10 @@ public enum TableQueryEngine {
     }
 
     return .sorted(sorted.map { rows[$0] })
+  }
+
+  private static func skipReason(_ answer: TableBudget.Reservation) -> SortSkipReason {
+    answer == .memoryPressure ? .pressure : .noMemory
   }
 
   private static func compare(_ left: Key, _ right: Key) -> ComparisonResult {

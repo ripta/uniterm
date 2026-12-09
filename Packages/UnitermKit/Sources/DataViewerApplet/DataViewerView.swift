@@ -81,6 +81,9 @@ final class DataViewerView: NSView, NSTableViewDataSource, NSTableViewDelegate,
   private(set) var colors = FilterFindColors(.latte)
   private let header = NSStackView()
   private var findVisible = false
+
+  /// True while this tab's find bar is shown. Each tab's view keeps its own.
+  var isFindVisible: Bool { findVisible }
   private let scrollView = NSScrollView()
   let tableView = NSTableView()
   private let messageLabel = NSTextField(wrappingLabelWithString: "")

@@ -1119,6 +1119,22 @@ Fixed by: "Wait for the form's focus before typing its answers" and "Give the Qu
 - Status: unresolved. The test now waits for the item to take a click, and the failure names the app's state, the
   frontmost app, and the focused element.
 
+### `DataViewerUITests.testADoubleClickOnALongTextCellShowsItsWholeValue`, a popover value that never ended in the cell's last word
+
+- Seen: 2026-12-09, once, in the first UI run of the viewer tabs work. The class ran with `LayoutUITests` and
+  `FileOpenUITests`.
+- Evidence: the value popover appeared, since the wait for `data-viewer-value-text` passed. Then the wait for a value
+  ending in "THE END" ran out after 5 s, at `DataViewerUITests.swift:301`. The test planted one tab, so the multi-tab
+  restore it ran beside is not a cause. The same run failed the two tab bar tests for a reason that was a missing bar on
+  restore, which a fix has since cleared. The long-text test passed on the next run.
+- Suspected cause: unknown. The popover text view takes its whole string at init, so the app never shows a cut value.
+  The accessibility value that XCUITest read may have been read before the text view laid out, or from a text view that
+  had not yet taken its full string.
+- Checked: the failure message of that run held no observed value, so the three readings could not be told apart.
+- Status: unresolved. The failure now names the observed value's length and last characters, the text view's frame, the
+  window's frame, and whether a popover exists. The next sighting shows whether the value was short, empty, or a stale
+  element.
+
 ### `PaneTreeUITests.testFocusMovesWithTheKeyboardAndInputReachesOnlyTheFocusedPane`
 
 - Seen: 2026-11-07, once in a full suite.

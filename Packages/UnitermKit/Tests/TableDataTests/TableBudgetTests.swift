@@ -2,19 +2,21 @@ import XCTest
 
 @testable import TableData
 
-/// The one budget that every data viewer pane shares.
+/// The memory budget of the data viewer's tables: a limit for each file, a guard that follows the
+/// system's pressure level, and a ceiling over every file together.
 final class TableBudgetTests: XCTestCase {
-  /// Catches a budget counted per pane. Two leases draw on one limit, and a lease that is over
-  /// the limit is refused beyond its floor.
-  func testLeasesShareOneLimit() {
+  /// Catches a budget counted across files. Each lease reaches the limit on its own, so a full file
+  /// never refuses another. A lease past its limit is refused beyond its floor.
+  func testEachLeaseHasItsOwnLimit() {
     let budget = TableBudget(limit: 1_000, floor: 100)
     let first = budget.makeLease()
     let second = budget.makeLease()
 
-    XCTAssertEqual(first.reserve(900), .granted)
-    XCTAssertEqual(second.reserve(100), .granted)
+    XCTAssertEqual(first.reserve(1_000), .granted)
+    XCTAssertEqual(first.reserve(1), .overBudget)
+    XCTAssertEqual(second.reserve(1_000), .granted)
     XCTAssertEqual(second.reserve(1), .overBudget)
-    XCTAssertEqual(budget.used, 1_000)
+    XCTAssertEqual(budget.used, 2_000)
   }
 
   /// Catches a close that does not give memory back, and a released lease that still grants. A
@@ -42,83 +44,129 @@ final class TableBudgetTests: XCTestCase {
     XCTAssertEqual(budget.used, 0)
   }
 
-  /// Catches a floor that does not hold when the budget is spent: the lease gets its floor and
-  /// nothing past it.
-  func testTheFloorHoldsWhenTheBudgetIsSpent() {
-    let budget = TableBudget(limit: 100, floor: 50)
-    let hog = budget.makeLease()
-    XCTAssertEqual(hog.reserve(100), .granted)
+  /// Catches a floor that does not hold past the limit: the lease gets its floor and nothing past
+  /// it.
+  func testTheFloorHoldsWhenTheLimitIsSmaller() {
+    let budget = TableBudget(limit: 10, floor: 50)
+    let lease = budget.makeLease()
 
-    let late = budget.makeLease()
-    XCTAssertEqual(late.reserve(50), .granted)
-    XCTAssertEqual(late.reserve(1), .overBudget)
+    XCTAssertEqual(lease.reserve(50), .granted)
+    XCTAssertEqual(lease.reserve(1), .overBudget)
   }
 
-  /// Catches a warning that spares the loads that exist, or one that blocks later leases. Work on
-  /// loaded rows is not a load, so a warning leaves it alone.
-  func testAMemoryWarningEndsExistingLoadsOnly() {
-    let budget = TableBudget(limit: 1_000, floor: 0)
+  /// Catches a warning that spares the loads that exist, or one that blocks later leases, under the
+  /// fallback rule. Work on loaded rows is not a load, so a warning leaves it alone. A return to
+  /// normal changes nothing.
+  func testTheFallbackRuleEndsExistingLoadsOnly() {
+    let budget = TableBudget(limit: 1_000, floor: 0, policy: .eventFallback)
     let before = budget.makeLease()
 
-    budget.memoryPressureWarning()
+    budget.setPressureLevel(.warning)
 
     XCTAssertEqual(before.reserve(1), .memoryPressure)
     XCTAssertEqual(before.reserveForWork(1), .granted)
     XCTAssertEqual(budget.makeLease().reserve(1), .granted)
+
+    budget.setPressureLevel(.normal)
+
+    XCTAssertEqual(before.reserve(1), .memoryPressure)
+  }
+
+  /// Catches a guard that is an event. Under the state guard a lease made during pressure gets no
+  /// byte past its floor, and a lease that was made before the warning is refused too. Back at
+  /// normal both reserve again.
+  func testTheStateGuardRefusesPastTheFloorWhileTheLevelHolds() {
+    let budget = TableBudget(limit: 1_000, floor: 100)
+    let before = budget.makeLease()
+
+    XCTAssertEqual(before.reserve(60), .granted)
+
+    budget.setPressureLevel(.warning)
+
+    let during = budget.makeLease()
+
+    XCTAssertEqual(during.reserve(100), .granted)
+    XCTAssertEqual(during.reserve(1), .memoryPressure)
+    XCTAssertEqual(before.reserve(40), .granted)
+    XCTAssertEqual(before.reserve(1), .memoryPressure)
+    XCTAssertEqual(before.reserveForWork(1), .memoryPressure)
+
+    budget.setPressureLevel(.critical)
+
+    XCTAssertEqual(during.reserve(1), .memoryPressure)
+
+    budget.setPressureLevel(.normal)
+
+    XCTAssertEqual(during.reserve(1), .granted)
+    XCTAssertEqual(before.reserveForWork(1), .granted)
+  }
+
+  /// Catches a level that is lost when it does not change, and an observer that outlives its
+  /// token. Each change of level reaches every observer once, and a repeat of the same level does
+  /// not.
+  func testObserversHearEachChangeOfLevelUntilTheirTokenIsDropped() {
+    let budget = TableBudget(limit: 1_000, floor: 0)
+    let heard = LevelLog()
+    var token: TableBudget.PressureObservation? = budget.observePressure { heard.add($0) }
+
+    budget.setPressureLevel(.warning)
+    budget.setPressureLevel(.warning)
+    budget.setPressureLevel(.normal)
+
+    XCTAssertEqual(heard.levels, [.warning, .normal])
+    XCTAssertNotNil(token)
+
+    token = nil
+    budget.setPressureLevel(.critical)
+
+    XCTAssertEqual(heard.levels, [.warning, .normal])
+    XCTAssertEqual(budget.level, .critical)
+  }
+
+  /// Catches a ceiling that does not bound every file together, and one that takes a file's floor.
+  /// Past the ceiling a lease past its floor is refused with its own reason. A lease within its
+  /// floor still reserves.
+  func testTheCeilingBoundsEveryLeaseTogetherButNotTheFloor() {
+    let budget = TableBudget(limit: 1_000, floor: 50, ceiling: 300)
+    let first = budget.makeLease()
+    let second = budget.makeLease()
+
+    XCTAssertEqual(first.reserve(200), .granted)
+    XCTAssertEqual(second.reserve(100), .granted)
+    XCTAssertEqual(second.reserve(1), .overCeiling)
+
+    let third = budget.makeLease()
+
+    XCTAssertEqual(third.reserve(50), .granted)
+    XCTAssertEqual(third.reserve(1), .overCeiling)
+
+    first.release()
+
+    XCTAssertEqual(second.reserve(1), .granted)
+  }
+
+  /// Catches a sort that cannot see why it was refused. A sort under pressure past the floor gets
+  /// the pressure answer, and a sort past the limit gets the budget answer.
+  func testWorkReservationsNameTheirRefusal() {
+    let budget = TableBudget(limit: 100, floor: 10)
+    let lease = budget.makeLease()
+
+    XCTAssertEqual(lease.reserveForWork(101), .overBudget)
+
+    budget.setPressureLevel(.warning)
+
+    XCTAssertEqual(lease.reserveForWork(11), .memoryPressure)
+    XCTAssertEqual(lease.reserveForWork(10), .granted)
   }
 }
 
-/// A pane that loads a file beside the table it shows holds two leases, budgeted as one pane.
-final class TablePairedLeaseTests: XCTestCase {
-  /// Catches a new file that is cut short by the table it replaces. A table of 900 beside a file of
-  /// 800 reaches every byte of it, since neither lease counts the other's bytes. A lease of another
-  /// pane counts both, so it gets nothing past its floor.
-  func testPairedLeasesDoNotCountEachOthersBytes() {
-    let budget = TableBudget(limit: 1_000, floor: 10)
-    let old = budget.makeLease()
-    let new = budget.makeLease(pairedWith: old)
-    let other = budget.makeLease()
+final class LevelLog: @unchecked Sendable {
+  private let lock = NSLock()
+  private var seen: [TableBudget.PressureLevel] = []
 
-    XCTAssertEqual(old.reserve(900), .granted)
-    XCTAssertEqual(new.reserve(800), .granted)
-    XCTAssertEqual(budget.used, 1_700)
-
-    XCTAssertEqual(new.reserve(200), .granted)
-    XCTAssertEqual(new.reserve(1), .overBudget)
-    XCTAssertEqual(other.reserve(10), .granted)
-    XCTAssertEqual(other.reserve(1), .overBudget)
+  func add(_ level: TableBudget.PressureLevel) {
+    lock.withLock { seen.append(level) }
   }
 
-  /// Catches an old table that is still loading and gets cut short by the file beside it. Both
-  /// leases keep reserving up to the limit, and the old lease is refused only at its own limit.
-  func testATableStillLoadingIsNotCutShortByTheFileBesideIt() {
-    let budget = TableBudget(limit: 1_000, floor: 10)
-    let old = budget.makeLease()
-    let new = budget.makeLease(pairedWith: old)
-
-    XCTAssertEqual(old.reserve(600), .granted)
-    XCTAssertEqual(new.reserve(600), .granted)
-    XCTAssertEqual(old.reserve(400), .granted)
-    XCTAssertEqual(old.reserve(1), .overBudget)
-  }
-
-  /// Catches a pairing that outlives the lease, which would let a later lease dodge the limit. A
-  /// released lease gives its bytes back and leaves the pair, and a lease made beside the survivor
-  /// pairs with it alone.
-  func testAReleasedLeaseLeavesItsPair() {
-    let budget = TableBudget(limit: 1_000, floor: 0)
-    let old = budget.makeLease()
-    let new = budget.makeLease(pairedWith: old)
-
-    XCTAssertEqual(old.reserve(900), .granted)
-    old.release()
-    XCTAssertEqual(budget.used, 0)
-
-    let next = budget.makeLease(pairedWith: new)
-    XCTAssertEqual(new.reserve(900), .granted)
-    XCTAssertEqual(next.reserve(900), .granted)
-
-    let stranger = budget.makeLease()
-    XCTAssertEqual(stranger.reserve(1), .overBudget)
-  }
+  var levels: [TableBudget.PressureLevel] { lock.withLock { seen } }
 }

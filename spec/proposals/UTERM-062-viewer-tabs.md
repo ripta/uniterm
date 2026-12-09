@@ -66,6 +66,14 @@
   user's add-a-tab. That act has no user counterpart on a one-tab viewer, so under ADR-15's last bullet there is no
   user behavior to match yet. The deviation ends as each viewer gains tabs in M3 to M5, when `open` adds a tab beside
   the file like the user's open.
+- ADR-18 P1 and P4, `proposed` (run best guess): one unreadable tab entry in a saved data viewer pane refuses the whole
+  pane, and the restore does not skip the entry. The work reads the pane as the entry that has a meaning of its own.
+  Restoring the other tabs and writing the pane back would drop a file the user opened. Nothing is lost on disk, since
+  a refused pane is written back as the layout held it.
+- ADR-15, `proposed` (run best guess): a program's `send` fills a named tab in place and never selects it, and the data
+  viewer has no `open` for a program. The work reads ADR-15's last bullet so that the user has no replace inside a tab
+  once the viewer holds tabs. The user's open adds a tab, and so a program's send into a tab matches no user behavior
+  to copy.
 
 ## Summary
 
@@ -205,13 +213,14 @@ normal included. While the level is warning or critical, it refuses reservations
 running loads. A lease's floor is still granted, so a small file still opens. Filters reserve nothing and still run. A
 sort whose key memory would pass its lease's floor is refused while the level holds, with a notice that names memory
 pressure, not the row count, and it runs once the level returns to normal. A load stopped this way resumes on its own
-once the level returns to normal, and says so while it waits. No sized ceiling is added. (autonomous, addition)
+once the level returns to normal, and says so while it waits. A ceiling on the bytes all leases hold together joins the
+guard as a backstop, sized against physical memory, for a machine whose pressure signal arrives late.
+(autonomous, addition) Amended 2026-12-09; see Decision Log.
 
-The first check of M2 measures, by dropping 20 large files, whether the system delivers the return to normal, how long
-a warning lasts on a busy machine, and whether the warning arrives before swapping slows the terminals. If the warning
-arrives late, an app-wide ceiling sized against physical memory joins the guard as a backstop. If the return to normal
-never comes, or resumed loads bring the warning straight back, the guard falls back to today's rule, which ends only the
-loads running at a warning. The result is recorded in M2's As built block.
+M2 measures without real pressure, as the user answered on 2026-12-09 ("Measure without real pressure"). It measures
+each file's footprint against the bytes its lease was charged, tests the guard with an injected level, and builds the
+physical-memory backstop. Whether the system delivers the return to normal, how long a warning lasts on a busy machine, and whether the warning arrives
+before swapping slows the terminals stay unobserved. They are a hand check left to the user.
 
 Rationale: today a warning ends only the loads running at that moment, and a file opened while pressure persists loads
 its full budget. So "the pressure stop is the only guard" names a weaker guard than it sounds. On traced facts, macOS
@@ -303,7 +312,8 @@ lowest version that holds what the pane has?
 
 Decision: add the tab array as a new field, and write the lowest version that holds what the pane has, as the text
 viewer's payload does. A one-tab pane still saves in today's format. A payload at the newer version holds the tab array
-alone, with no flat fields beside it. (autonomous)
+and no flat fields beside it. A data viewer's payload also holds the selected tab's index, as the browser's does.
+(autonomous) Amended 2026-12-09; see Decision Log.
 
 Rationale: both are lossless under ADR-06, and only this one keeps one-tab panes live when the user goes back to an older
 build. Under a bump, every viewer pane becomes a placeholder there. The text viewer and UTERM-040 already follow this
@@ -421,8 +431,9 @@ None. Every question is settled.
   macOS compresses and swaps memory rather than ending an app for its footprint, so the harm is swapping that slows
   every process, terminals included. Nothing already loaded is freed.
   Mitigation: the memory-pressure guard holds as a state, so no file loads past its floor while the system reports
-  pressure, unless M2's first check falls back to today's rule. That check measures whether the warning arrives in
-  time, and adds a physical-memory backstop if it does not.
+  pressure. A physical-memory backstop bounds the bytes all files hold when the warning arrives late. Whether the
+  warning arrives in time is not measured under real pressure, and is a hand check left to the user. Amended 2026-12-09;
+  see Decision Log.
 - **UTERM-018 M3 is built on the replace model first** — likelihood: medium, impact: medium.
   Mitigation: amend UTERM-018's batch rule and M3 checks when this proposal is accepted, before M3 is scheduled. The
   same holds for UTERM-041's driver-pane exemption, UTERM-042's set close, and UTERM-054 and UTERM-055's tab-scope rule
@@ -520,14 +531,14 @@ the checks.
 
 ### M2: Data viewer tabs
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 Amended 2026-12-09; see Decision Log.
 
 - A data viewer pane holds several files as tabs, draws the shared tab bar, and hides it with one tab
 - The viewer adopts M1's shared pieces: the ordered add, the per-tab notices, its tab bar returned for capture title
-  blanking, and the owner record's prune on every tab report. It overrides the per-tab file and the send into a tab.
-  Its send path no longer cancels a user's waiting swap
+  blanking, and the owner record's prune on every tab report. It overrides the per-tab file and the send into a tab. A
+  send into a data tab no longer cancels a user's waiting swap. The shared cancel stays for the viewers that still swap
 - The pane-local Open…, Cmd-T, and a drop each add a tab and select it. The "Drop one file at a time" refusal is gone,
   and a drop of several files adds one tab per file and selects the last dropped file's tab. A new pane holds no empty
   tab beside its first file
@@ -546,16 +557,61 @@ Amended 2026-12-09; see Decision Log.
 - `send` into a named tab loads aside, and a failed load keeps that tab's content, as UTERM-070 builds
 - The budget for each file replaces UTERM-070's paired leases
 - Relaunch restores every tab and the selected tab. A one-tab pane saves at today's payload version, and a payload at
-  the newer version holds only the tab array
-- The memory-pressure guard holds as a state. Its first check measures, by dropping 20 large files, whether the system
-  reports the return to normal, how long a warning lasts, whether resumed loads bring the warning straight back, and
-  whether the warning arrives before swapping slows the terminals. The result is recorded in the As built block. A late
-  warning adds the physical-memory backstop, and a missing return to normal or a warning loop falls back to today's rule
+  the newer version holds the tab array and the selected tab's index
+- The memory-pressure guard holds as a state, and a physical-memory backstop bounds the bytes all files hold. Its first
+  check measures each file's footprint against the bytes its lease was charged, and tests the guard, the fallback, and
+  the backstop with an injected level. It does not measure real pressure, as the user answered on 2026-12-09
+  ("Measure without real pressure"). The footprint numbers are recorded in the As built block. Whether the system
+  reports the return to normal, how long a warning lasts, and whether resumed loads bring the warning straight back
+  stay a hand check left to the user
 - A load stopped by memory pressure says so, and resumes on its own once the level returns to normal. A lease's floor
   is granted under pressure. Filters run under pressure. A sort past its floor is refused with a notice that names
   memory pressure, not the row count, and runs once the level is normal
 - Under the state guard and under its fallback alike, a tab loaded before a warning sorts again, as
   `20261126-memory-warning-stops-sorting-in-open-data-panes` fixed for one file. Amended 2026-12-09; see Decision Log
+
+**As built:**
+
+A data viewer pane holds a tab for each file. Each tab owns its table, view, aside, popovers, and kept saved record. The
+pane draws the shared tab bar, which shows from two tabs. A user open, the pane's Open button, Cmd-T, and a drop add
+tabs through `SourceAdds`, in order. A drop of several files adds one tab per file and selects the last. A pane that
+holds no file replaces its placeholder with the first file. The pane's picker no longer swaps the file under the
+current tab. The send path no longer cancels a user's waiting swap for a data viewer.
+
+Close, reopen, and selection work through the shared tab keys. Closing the last tab closes the pane. A closed tab keeps
+its sort and filter, and the pane keeps the last 20. A tab reads its file when first selected, so a restored pane loads
+only the selected tab. Each tab keeps its own notices, so a hidden tab's notice names its file. The owner record and the
+read scope work for each tab, and `send` names its tab.
+
+The saved form is version 1 for one tab and version 2 for several. Version 2 holds the tab array and the selected
+tab's index. One bad entry, an empty list, or a selection out of range makes the payload corrupt. A newer version is
+refused with its number. Each tab keeps its encoded record, and the pane moves its saved-state revision before each
+report, so a report that changes nothing builds no payload.
+
+The budget is per file. `TableBudget` charges each lease against its own limit, and a shared ceiling of half of
+physical memory bounds the bytes all leases hold. The memory-pressure state holds under the state guard. Reservations
+past a lease's floor are refused, running loads stop, and the loads resume when the level returns to normal. Under the
+event fallback only the loads running at the warning end. A sort past its floor is refused with a notice that names
+memory pressure. A load that reaches the ceiling ends with its rows and a notice, and does not resume on its own. A gate
+starts at most four loads at once, the selected tab's first, so dropped files never block the main thread. A session
+starts unselected, and the pane sets its flag where it makes a session and as the selection moves. A reopened tab reads
+with the user origin. A send into a named tab starts that tab's record in the tab's own folder.
+
+`make data-footprint` measured the process footprint a loaded file adds against the bytes its lease was charged. The
+table is in the Decision Log. The footprint exceeds the charge by 4 to 6 percent for files of 8 and 32 MiB, and falls
+to 0.77 to 0.79 of it for files of 128 and 512 MiB. So the charge undercounts small files slightly. The ceiling of half
+of physical memory in charge then bounds small files at about 0.53 of physical memory in footprint, plus the process
+baseline. It bounds large files lower.
+
+Real memory pressure was not measured, as the user answered on 2026-12-09. The injected level proves the state guard,
+the fallback, and the backstop. Whether the system reports the return to normal, how long a warning lasts, and whether
+the warning arrives before swapping slows the terminals stay a hand check left to the user.
+
+Tests: the package tests for the tabs, the saved forms, the budget, the pressure paths, and the footprint gate. The UI
+tests for the tab bar run in light and dark, and the screenshots stay out of the repository.
+
+Found and fixed: a pane restored with several tabs drew no tab bar until its first change. It now shows the bar on
+restore, and a test pins it.
 
 ### M3: Text viewer tabs
 
@@ -809,6 +865,70 @@ Amended 2026-12-09; see Decision Log.
     fix for several files.
   - The viewers' `open` and `send` take the file as the host opened it in the caller's read scope, so no path crosses
     to the viewer as text. The text viewer's remote schema listed no `open` until a window test caught it.
+- 2026-12-09: Built M2. The user answered the question of how M2 measures memory with "Measure without real
+  pressure (Recommended)". That answer changed the text below. The other choices are run best guesses for the user's
+  review. Only the first bullet records the user's answer. Every other choice is a run best guess.
+  - (user decision) "An app-wide ceiling for data files" said "No sized ceiling is added. (autonomous, addition)" and
+    "The first check of M2 measures, by dropping 20 large files, whether the system delivers the return to normal, how
+    long a warning lasts on a busy machine, and whether the warning arrives before swapping slows the terminals. If the
+    warning arrives late, an app-wide ceiling sized against physical memory joins the guard as a backstop." The user
+    answered "Measure without real pressure" on 2026-12-09. M2 measures each file's footprint, injects the pressure
+    signal in tests, and builds the physical-memory backstop. The 20-file observation is a hand check left to the
+    user.
+  - (run best guess) The footprint of a loaded file, measured by `make data-footprint` on a machine with 36 GiB of
+    physical memory and 14 cores, macOS 26.7.3 (25G342), built by `swift test -Xswiftc -O`. It compares the process
+    footprint a load adds with the bytes the lease was charged.
+
+    | File | Rows | Charged bytes | Footprint added | Ratio |
+    | ---- | ---- | ------------- | --------------- | ----- |
+    | 8 MiB | 140,000 | 11,559,813 | 12,075,032 | 1.045 |
+    | 32 MiB | 540,000 | 44,906,273 | 47,366,168 | 1.055 |
+    | 128 MiB | 2,080,000 | 174,372,493 | 136,839,264 | 0.785 |
+    | 512 MiB | 8,240,000 | 694,075,448 | 536,265,088 | 0.773 |
+
+  - (run best guess) The ceiling is half of physical memory in charged bytes, `sharedCeilingFraction`. The footprint
+    exceeds the charge by 4 to 6 percent on files of 8 and 32 MiB. So the ceiling bounds the footprint at about 0.53 of
+    physical memory on small files, plus the process baseline. On large files it bounds it lower. If the guess is
+    wrong, the fraction changes in one place.
+  - (run best guess) The production budget runs the state guard. The event fallback, which ends only the loads running
+    at a warning, stays in the budget as a policy chosen by an init value, and no build option or setting picks it
+    now. If the guess is wrong, the fallback goes, or a setting picks it.
+  - (run best guess) A load that pressure stopped resumes from the top of the file, so the file is read twice. The rows
+    already shown stay until the new read passes them. If the guess is wrong, the loader keeps its place and reads the
+    file once.
+  - (run best guess) Resumes run one at a time, the selected tab's first, after the level returns to normal. If the
+    guess is wrong, every stopped load resumes at once.
+  - (run best guess) At most 4 loads read at once across the pane's tabs, the selected tab's first. If the guess is
+    wrong, the limit changes in one place.
+  - (run best guess) A pane keeps the last 20 closed tabs, and they ride in the undo state, never in the saved
+    layout. If the guess is wrong, the depth changes in one place.
+  - (run best guess) A restored tab that was never selected reads its file when it is first selected, with the restore
+    origin, so its warnings are demoted as a restored pane's are. A reopened tab is the user's act and reads with the
+    user origin. If the guess is wrong, a restored hidden tab reads with the user origin.
+  - M2's memory-pressure check said the first check "measures, by dropping 20 large files, whether the system reports
+    the return to normal". It now measures each file's footprint and tests the guard with an injected level.
+  - The Risks bullet said the guard holds "unless M2's first check falls back to today's rule. That check measures
+    whether the warning arrives in time, and adds a physical-memory backstop if it does not." It now says the backstop is
+    built and the timing is a hand check.
+  - (run best guess) "The saved layout's tab list" said the payload holds the tab array "alone, with no flat fields
+    beside it". It now also holds the selected tab's index, since a restore must select the tab the user had. If the
+    guess is wrong, a restore selects the first tab.
+  - (run best guess) M2's send bullet said the viewer's "send path no longer cancels a user's waiting swap". It now
+    says that of a send into a data tab, and keeps the shared cancel for the viewers that still swap. If the guess is
+    wrong, the shared cancel goes now, and the text, image, and map viewers lose it before their own milestones.
+  - (run best guess) A load that reaches the ceiling ends with its rows and a notice, and does not resume on its own.
+    A resume would loop against the same ceiling. If the guess is wrong, a stopped load resumes at normal.
+  - (run best guess) A hidden tab reads its file when first selected, and a new tab starts its load at once. The gate
+    starts the selected tab's load first. If the guess is wrong, a new tab loads only when selected.
+  - (run best guess) The viewer's tab commands, next, previous, numbered, and last, are available only with more than
+    one tab. New Tab is always available.
+  - (run best guess) "ADR Deviations" gained two entries, for ADR-18 P1 and P4 and for ADR-15. Each reads the ADR for
+    the data viewer's tabs, and each says what ends the deviation.
+  - (run best guess) A program's send whose load pressure stops before any row ends the send with a warning and keeps
+    the old table. The abandoned file does not come back at normal. A resume after the program saw a failure would show
+    content nobody asked for then. If the guess is wrong, the send's load waits and resumes.
+  - Found and fixed: a pane restored with several tabs drew no bar until its first change. A send into a named tab
+    started the tab's record in the selected tab's folder. Every session competed in the load gate as selected.
 
 ## References
 

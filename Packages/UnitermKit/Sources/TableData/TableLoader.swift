@@ -44,12 +44,16 @@ public enum LoadEnd: Sendable, Equatable {
   /// The system warned about memory. The snapshot holds the first rows of the file.
   case stoppedLowMemory
 
+  /// Every open file together reached the budget's ceiling. The snapshot holds the first rows of
+  /// the file.
+  case stoppedAtCeiling
+
   case failed(TableLoadError)
   case cancelled
 
   /// True when the load ended early with the first rows of the file.
   var isStoppedEarly: Bool {
-    self == .stoppedAtBudget || self == .stoppedLowMemory
+    self == .stoppedAtBudget || self == .stoppedLowMemory || self == .stoppedAtCeiling
   }
 }
 
@@ -333,6 +337,10 @@ struct LoadRun {
       finish(.stoppedLowMemory)
       return false
 
+    case .overCeiling:
+      finish(.stoppedAtCeiling)
+      return false
+
     case .released:
       finish(.cancelled)
       return false
@@ -382,7 +390,7 @@ struct LoadRun {
     case .failed, .cancelled:
       emit(.finished(.empty, reason, progress))
 
-    case .completed, .stoppedAtBudget, .stoppedLowMemory:
+    case .completed, .stoppedAtBudget, .stoppedLowMemory, .stoppedAtCeiling:
       emit(.finished(snapshot(includingPartialPage: false), reason, progress))
     }
   }

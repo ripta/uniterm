@@ -140,6 +140,9 @@ extension LoadRun {
     case .refused(.memoryPressure):
       finish(.stoppedLowMemory)
 
+    case .refused(.overCeiling):
+      finish(.stoppedAtCeiling)
+
     case .refused(.released):
       finish(.cancelled)
 

@@ -103,3 +103,91 @@ classes passed: `TextViewerUITests`, `ImageViewerUITests`, `MapViewerUITests`, `
 - `WindowScripting.send` still cancels a viewer's waiting user swap. Each of M2 to M5 removes its viewer's part.
 - A pending wait judged by its handle's own tab cannot be reached with one tab. M3 proves it.
 - `open` end to end through Janet or an exec driver is proven only at the window layer.
+
+## M2: Data viewer tabs
+
+Commit: "Give the data viewer a tab for each file, and a memory budget for each".
+
+### What was built
+
+- The data viewer holds one tab per file, with the shared tab bar from two tabs up. Open, the Open button, Cmd-T,
+  and a drop each add a tab, in order. A drop of several files adds one tab each and selects the last.
+- Close, Reopen Closed Tab with sort and filter, and next, previous, numbered, and last-tab selection.
+- Each tab has its own notices, owner, and read scope. A `send` names its tab and never selects it.
+- A restored pane loads only the selected tab. One tab saves the old form unchanged. Several save the next
+  version, with the tab list and the selected index. A change check encodes nothing.
+- The memory budget is per file. A shared ceiling at half of physical memory is the backstop. Memory pressure is
+  kept as a level. Under pressure, loads stop past a floor and resume when the level returns to normal. A sort
+  past its floor is refused with a notice that names pressure.
+- At most four files load at once, the selected tab first.
+
+### Checks
+
+`make lint` and `make check` pass on the final tree. The full `make test-package` passed except one test outside
+this work, below. `DataViewerUITests`, `LayoutUITests`, and `FileOpenUITests` passed, 43 tests, and
+`DataViewerUITests` passed a second time alone. `FileOpenUITests` joined the scope because one of its tests pinned
+the data viewer's replace by name. The coordinator viewed the light and dark tab bar captures. Both show three
+tabs, the selected one raised, a long name cut with an ellipsis, a close button on each, and a "+" at the end.
+
+### Footprint
+
+`make data-footprint`, on a 36 GiB machine with an optimized build. The charge is the bytes the budget counts.
+
+| File | Rows | Charged | Footprint added | Footprint / charge |
+|---|---|---|---|---|
+| 8 MiB | 140,000 | 11.6 MB | 12.1 MB | 1.045 |
+| 32 MiB | 540,000 | 44.9 MB | 47.4 MB | 1.055 |
+| 128 MiB | 2,080,000 | 174.4 MB | 136.8 MB | 0.785 |
+| 512 MiB | 8,240,000 | 694.1 MB | 536.3 MB | 0.773 |
+
+The footprint runs 4 to 6 percent over the charge on small files, and about 22 percent under it on large ones.
+
+### Best guesses
+
+Each is a `(run best guess)` entry in the proposal's Decision Log.
+
+- **The backstop is on, at half of physical memory.** A load that reaches it ends with its rows and a notice, and
+  does not resume. The user's answer of 2026-12-09 said to build the backstop. Its size and its stop are guesses.
+- **A load stopped by pressure resumes by starting over.** It reads the file twice. Parking it would hold a pool
+  thread for as long as pressure lasts.
+- **Resumes run one at a time, selected tab first.** Many at once could bring the warning straight back.
+- **Four loads at once.** Twenty dropped files would otherwise start twenty blocking reads.
+- **The saved form holds the selected tab's index beside the tab list.**
+- **One unreadable tab entry refuses the whole pane.** The pane's bytes are kept and written back unchanged.
+- **Closed tabs are kept 20 deep and ride in the undo state.**
+- **A tab the user reopens loads as the user's**, so its warnings show in full. A restored tab first selected later
+  loads as restored.
+- **A send stopped by pressure before any row** keeps the old table, warns, and does not resume.
+- **The app runs the state guard.** The older event rule stays behind an init value, with no setting.
+
+### Review
+
+- Traced clean: read scope per tab, owners, the report drain, and the order of revision and report.
+- Fixed: eleven checks had no test that would fail on a regression. Tests were added for capture scope, ordered
+  adds, the same file twice, per-tab find and filter, whole-list reports, tab selection, an unselected restored
+  tab saving unchanged, a send beside a waiting open, and the other viewers still replacing on open. Two UI tests
+  drive the real tab keys and read the saved layout.
+- Fixed: one test had moved to the fallback policy to keep passing. The production policy has its test again.
+- Fixed: every table session counted as selected in the load gate. A hidden tab's load could start first.
+- Fixed: a send started the named tab's record in the selected tab's folder.
+- Fixed: the proposal said the charge never falls below the footprint. The table shows otherwise.
+- Fixed: a Decision Log entry filed a run choice under the user's answer.
+- Not fully done: the implementer removed the guard and saw the test fail for two of the new tests, not for all.
+- ADR check: no confirmed conflict. Two advisory notes are in "ADR Deviations", against ADR-18 and ADR-15, both
+  `proposed`. Two ADR candidates did not pass the bar.
+
+### Failures not caused by this work
+
+- `DataViewerUITests.testADoubleClickOnALongTextCellShowsItsWholeValue` failed once in the first UI run and has
+  passed three times since. It plants one tab, so the fix for the missing tab bar on restore does not explain it.
+  No cause was found. The test's failure message now carries tracing, and `spec/flaky-tests.md` has an entry.
+- `SessionLeaderSignalTests.testAnOrdinaryProcessCanStopContinueAndEndTheWholeSession` failed once in a full package
+  run, at line 194, reading "unreached". It passed alone, 3 of 3. This work touches nothing in that module. It is
+  handled as its own change, below the row's milestones.
+
+### Left open
+
+- An untracked scratch directory, `.build-m2/`, of 1.2 GB. The implementer made it and was denied its removal. It
+  is not committed.
+- Real memory pressure was not observed, by the user's answer. Whether the system reports the return to normal,
+  and whether the warning comes before swapping slows the terminals, stay a hand check.

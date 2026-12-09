@@ -266,8 +266,9 @@ extension AppletCommand {
   /// since Cmd-O belongs to the window's File > Open, which routes by type. A user can remap a key
   /// to it. Its title reads apart from that Open's, so a remap can name one of the two.
   ///
-  /// It replaces the source of the pane the command is aimed at. Choosing the file in the panel is
-  /// the user's act. The applet gets that one file and nothing more.
+  /// It adds a tab for the chosen file when the pane's applet holds a tab for each file, and
+  /// replaces the source of the pane the command is aimed at otherwise. Choosing the file in the
+  /// panel is the user's act. The applet gets that one file and nothing more.
   public static func openSource(section: Int = 0) -> AppletCommand {
     AppletCommand(
       name: openSourceName, title: "Open in This Pane\u{2026}", home: .file, section: section,
@@ -297,8 +298,10 @@ public enum SourceOpening {
     waiting.contains(ObjectIdentifier(applet))
   }
 
-  /// Asks for one file or folder and hands it to the applet. A failure goes to the pane's status
-  /// bar and in a banner across the pane, and the applet keeps the source it had.
+  /// Asks for one file or folder and hands it to the applet. An applet that holds a tab for each
+  /// file adds one, and the tab shows its own failure. Any other applet replaces its source. A
+  /// failure then goes to the pane's status bar and in a banner across the pane, and the applet
+  /// keeps the source it had.
   ///
   /// The panel's start folder is checked off the main thread first. It waits at most two seconds,
   /// then the panel opens in home and the status bar names the folder. A pane or window that
@@ -333,6 +336,11 @@ public enum SourceOpening {
     }
 
     guard let file = await picker(request, applet.view.window).first else { return }
+
+    if let adding = applet as? any TabAdding {
+      adding.addTab(chosen: file)
+      return
+    }
 
     do {
       try await target.replaceSource(withChosen: file)

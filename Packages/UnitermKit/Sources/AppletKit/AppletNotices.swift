@@ -111,5 +111,16 @@ public struct TabNotices: Sendable {
     byTab[tab] = nil
   }
 
+  /// What was posted for `tab`, for a viewer that sets it aside while another table covers the
+  /// tab's own and puts it back with `restore`.
+  public func posted(for tab: AppletTabID) -> AppletNotices {
+    byTab[tab] ?? AppletNotices()
+  }
+
+  /// Puts back what `posted(for:)` set aside.
+  public mutating func restore(_ posted: AppletNotices, for tab: AppletTabID) {
+    byTab[tab] = posted
+  }
+
   public var tabCount: Int { byTab.count }
 }

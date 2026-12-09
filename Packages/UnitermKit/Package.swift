@@ -462,7 +462,9 @@ let package = Package(
       dependencies: [
         "QuestionsApplet", "QuestionForm", "AppletKit", "StatusKit", "Theme", "AppletTestSupport",
       ]),
-    .testTarget(name: "TableDataTests", dependencies: ["TableData", "TableTestSupport"]),
+    .testTarget(
+      name: "TableDataTests",
+      dependencies: ["TableData", "TableTestSupport", "BrowserTestSupport"]),
     .testTarget(
       name: "DataViewerAppletTests",
       dependencies: [
@@ -617,7 +619,7 @@ let package = Package(
         "AppletFixtures", "ExecDriver", "ExecTestSupport", "ScriptHelper", "ControllerPackage",
         "ControllerTrust", "TestProcessGuard", "TextViewerApplet", "SourceAccess", "AtomicFile",
         "MapViewerApplet", "ImageViewerApplet", "BrowserApplet", "BrowserModel",
-        "BrowserTestSupport",
+        "BrowserTestSupport", "DataViewerApplet",
         "QuestionForm",
         "QuestionsApplet", "DefaultsTestSupport", "ProcessTestSupport", "ProcessInspection",
         "AppletTestSupport", "ControllerTestSupport", "ExecNativeFixture", "ExecInterpreterFixture",

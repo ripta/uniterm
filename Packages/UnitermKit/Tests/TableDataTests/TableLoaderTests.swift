@@ -154,23 +154,23 @@ final class TableLoaderTests: XCTestCase {
     XCTAssertEqual(loaded.rows.count, 2)
   }
 
-  /// Catches a memory warning that does not stop a load. The load running at the warning ends with
-  /// the rows it holds, and a load that starts afterward is not affected. The warning arrives
-  /// between two reads, from the cancellation check.
+  /// Catches a memory warning that does not stop a load, under the fallback rule. The load running
+  /// at the warning ends with the rows it holds, and a load that starts afterward is not affected.
+  /// The warning arrives between two reads, from the cancellation check.
   func testAMemoryWarningStopsTheLoadRunningAtThatMoment() throws {
     let scratch = try Scratch(self)
     var text = "id,v\n"
     for index in 0..<80_000 { text += "\(index),row-\(index)\n" }
 
     let file = try scratch.write("a.csv", text)
-    let budget = TableBudget(limit: 1 << 30, floor: 1 << 20)
+    let budget = TableBudget(limit: 1 << 30, floor: 1 << 20, policy: .eventFallback)
     var checks = 0
 
     let stopped = loadFile(
       file, budget: budget, pageTarget: 2_000,
       isCancelled: {
         checks += 1
-        if checks == 1 { budget.memoryPressureWarning() }
+        if checks == 1 { budget.setPressureLevel(.warning) }
         return false
       })
 
@@ -179,6 +179,48 @@ final class TableLoaderTests: XCTestCase {
     XCTAssertLessThan(stopped.snapshot.rowCount, 80_000)
 
     XCTAssertEqual(loadFile(file, budget: budget, pageTarget: 2_000).end, .completed)
+  }
+
+  /// Catches a state guard that spares a load that starts during pressure. The level holds, so the
+  /// load that starts under a warning gets its floor and stops past it, with the file's first rows.
+  /// At normal the same file loads whole.
+  func testALoadStartedUnderPressureStopsPastItsFloor() throws {
+    let scratch = try Scratch(self)
+    var text = "id,v\n"
+    for index in 0..<80_000 { text += "\(index),row-\(index)\n" }
+
+    let file = try scratch.write("a.csv", text)
+    let budget = TableBudget(limit: 1 << 30, floor: 4_000)
+
+    budget.setPressureLevel(.warning)
+
+    let stopped = loadFile(file, budget: budget, pageTarget: 2_000)
+
+    XCTAssertEqual(stopped.end, .stoppedLowMemory)
+    XCTAssertGreaterThan(stopped.snapshot.rowCount, 0)
+    XCTAssertLessThan(stopped.snapshot.rowCount, 80_000)
+
+    budget.setPressureLevel(.normal)
+
+    XCTAssertEqual(loadFile(file, budget: budget, pageTarget: 2_000).end, .completed)
+  }
+
+  /// Catches a ceiling that does not stop a load, and a stop that reads as a file's own budget.
+  /// Every lease together may hold the ceiling, so a second file stops past its floor, with its own
+  /// end.
+  func testALoadStopsAtTheCeilingWithItsOwnEnd() throws {
+    let scratch = try Scratch(self)
+    var text = "id,v\n"
+    for index in 0..<80_000 { text += "\(index),row-\(index)\n" }
+
+    let file = try scratch.write("a.csv", text)
+    let budget = TableBudget(limit: 1 << 30, floor: 1_000, ceiling: 50_000)
+
+    let stopped = loadFile(file, budget: budget, pageTarget: 2_000)
+
+    XCTAssertEqual(stopped.end, .stoppedAtCeiling)
+    XCTAssertGreaterThan(stopped.snapshot.rowCount, 0)
+    XCTAssertLessThan(stopped.snapshot.rowCount, 80_000)
   }
 
   /// Catches a load that ignores cancellation: it ends as cancelled at the next chunk.

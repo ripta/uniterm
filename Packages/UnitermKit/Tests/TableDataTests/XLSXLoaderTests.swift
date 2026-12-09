@@ -464,18 +464,25 @@ final class XLSXLoaderTests: XCTestCase {
   }
 
   /// Catches a memory-pressure warning during the shared strings that reads as a hostile file.
+  /// Both rules stop the load the same way. The state guard stops it past the floor, and the
+  /// fallback stops it at the event.
   func testSharedStringsStopOnMemoryPressureLikeAnyOtherLoad() throws {
     let table =
       Workbook.header + "<sst>"
       + String(repeating: "<si><t>some text</t></si>", count: 4_000) + "</sst>"
 
-    let loaded = try load(
-      rawWorkbook(
-        sheet: ZipPart("xl/worksheets/sheet1.xml", bytes: sheetXML("")),
-        strings: ZipPart("xl/sharedStrings.xml", table)),
-      afterLease: { $0.memoryPressureWarning() })
+    for budget in [
+      TableBudget(limit: 1 << 30, floor: 0),
+      TableBudget(limit: 1 << 30, floor: 1 << 20, policy: .eventFallback),
+    ] {
+      let loaded = try load(
+        rawWorkbook(
+          sheet: ZipPart("xl/worksheets/sheet1.xml", bytes: sheetXML("")),
+          strings: ZipPart("xl/sharedStrings.xml", table)),
+        budget: budget, afterLease: { $0.setPressureLevel(.warning) })
 
-    XCTAssertEqual(loaded.end, .stoppedLowMemory)
+      XCTAssertEqual(loaded.end, .stoppedLowMemory)
+    }
   }
 
   /// Catches a row that holds a cut shared string and is not counted. The notice counts rows, as it
