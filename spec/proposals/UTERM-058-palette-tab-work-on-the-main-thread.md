@@ -1,8 +1,8 @@
 # UTERM-058: The Palette's Tab Work on the Main Thread
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-23
-**Updated:** 2026-11-24
+**Updated:** 2026-12-09
 
 ## Dependencies
 
