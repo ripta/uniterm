@@ -36,8 +36,9 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     let id = AppletTabID.make()
 
     /// What the tab has to start. A tab whose directory is still being checked has no launch yet.
-    /// The launch exists once the check answers, and the session starts from it.
-    var start: TabStart
+    /// The launch exists once the check answers, and the session starts from it. Only `started`
+    /// writes it, so the saved record cannot go stale.
+    private(set) var start: TabStart
 
     /// Counts the presses of "Start in Home Folder". A check reply carries the generation it began
     /// under, and a reply from an earlier one starts nothing.
@@ -47,7 +48,10 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     let lifetime = LinkLifetime()
     var session: (any TerminalSession)?
     var title: String
-    var workingDirectory: String?
+
+    /// The directory the shell last reported, or the one the tab started in. Only `report` and
+    /// `started` write it.
+    private(set) var workingDirectory: String?
 
     /// What the shell itself last reported, such as through OSC 7. Unlike `workingDirectory`, it is
     /// never seeded from the launch or a restored description, so it is nil until a report arrives.
@@ -79,19 +83,80 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     var pendingReplay: String?
 
     /// The ID of the scrollback this tab saved as the app quit. The tab's description names it.
-    var savedScrollback: String?
+    /// Only `saveScrollback` writes it.
+    private(set) var savedScrollback: String?
+
+    /// The tab's saved part, encoded through `TerminalDescription.Tab`'s own coding. Every write to
+    /// a saved field ends in `refreshRecord`, which rebuilds it only when a saved value really
+    /// changed. A save copies it and encodes nothing.
+    private(set) var record: JSONValue
+
+    /// How many times the record was built. A test reads it to show a save builds none.
+    private(set) var recordBuilds = 0
+
+    /// What the record was built from, so an equal write rebuilds nothing.
+    private var recorded: TerminalDescription.Tab
+
+    /// Runs after the record changed, so the applet can move its saved-state revision.
+    var onSavedChange: (@MainActor () -> Void)?
 
     init(start: TabStart, title: String) {
       self.start = start
       self.title = title
       self.workingDirectory = start.reportedPath
+
+      let first = TerminalDescription.Tab(
+        workingDirectory: start.reportedPath, startDirectory: start.startPath)
+      recorded = first
+      record = Self.encode(first)
+      recordBuilds = 1
     }
 
     /// The directory the tab's shell started in, or the one it was asked for while it waits.
-    var startPath: String? {
-      switch start {
-      case .waiting(let hint): return hint.starting
-      case .ready(let launch): return launch.workingDirectory.path
+    var startPath: String? { start.startPath }
+
+    /// The tab as a description holds it. A closed tab's entry leaves the scrollback out, since
+    /// only a quit writes one.
+    func descriptionTab(withScrollback: Bool = true) -> TerminalDescription.Tab {
+      TerminalDescription.Tab(
+        workingDirectory: workingDirectory, startDirectory: startPath,
+        scrollback: withScrollback ? savedScrollback : nil)
+    }
+
+    /// Takes the directory the shell reported. An equal report changes nothing.
+    func report(directory: String?) {
+      workingDirectory = directory
+      refreshRecord()
+    }
+
+    /// Takes the launch the session starts from, and the directory it starts in.
+    func started(from launch: TerminalLaunch) {
+      start = .ready(launch)
+      workingDirectory = launch.workingDirectory.path
+      refreshRecord()
+    }
+
+    func saveScrollback(_ id: String?) {
+      savedScrollback = id
+      refreshRecord()
+    }
+
+    private func refreshRecord() {
+      let fresh = descriptionTab()
+
+      guard fresh != recorded else { return }
+
+      recorded = fresh
+      record = Self.encode(fresh)
+      recordBuilds += 1
+      onSavedChange?()
+    }
+
+    private static func encode(_ tab: TerminalDescription.Tab) -> JSONValue {
+      do {
+        return try JSONValue(encoding: tab)
+      } catch {
+        preconditionFailure("a terminal tab always encodes: \(error)")
       }
     }
 
@@ -120,6 +185,14 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     var reportedPath: String? {
       switch self {
       case .waiting(let hint): return hint.reported
+      case .ready(let launch): return launch.workingDirectory.path
+      }
+    }
+
+    /// The directory the shell starts in, or the one it was asked for while it waits.
+    var startPath: String? {
+      switch self {
+      case .waiting(let hint): return hint.starting
       case .ready(let launch): return launch.workingDirectory.path
       }
     }
@@ -176,8 +249,34 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
   /// Where shell tabs keep their scrollback from a quit to the next launch. Nil keeps none.
   private let scrollbackStore: ScrollbackStore?
 
-  private(set) var tabs: [Tab]
-  private var selectedIndex: Int
+  private(set) var tabs: [Tab] {
+    didSet { savedStateChanged() }
+  }
+
+  private var selectedIndex: Int {
+    didSet {
+      if selectedIndex != oldValue { savedStateChanged() }
+    }
+  }
+
+  /// Counts the saved changes. See `savedStateRevision`.
+  private(set) var revision: UInt64 = 0
+
+  public var savedStateRevision: UInt64? { revision }
+
+  /// How many undo parts were encoded. A test reads it to show a save encodes none.
+  private(set) var undoPartBuilds = 0
+
+  /// Moves the revision. Every write to the tab list, the selection, or a tab's record reaches it.
+  /// An extra move costs one save.
+  private func savedStateChanged() {
+    revision &+= 1
+  }
+
+  /// Wires a tab's record to the revision.
+  private func watch(_ tab: Tab) {
+    tab.onSavedChange = { [weak self] in self?.savedStateChanged() }
+  }
 
   /// The tab and the session view that showed as of the last refresh. A refresh hides only that
   /// tab and shows only the selected one, so its work does not grow with the tab count. The view
@@ -392,6 +491,8 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     let title = Self.initialTitle(for: programWords)
 
     tabs = starts.map { Tab(start: $0, title: title) }
+
+    for tab in tabs { watch(tab) }
 
     container.setAccessibilityIdentifier("terminal-applet")
     container.addSubview(tabBar)
@@ -729,34 +830,48 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     for tab in tabs {
       if let previous = tab.savedScrollback {
         scrollbackStore.remove(previous)
-        tab.savedScrollback = nil
+        tab.saveScrollback(nil)
       }
 
       guard let text = tab.session?.scrollbackText() ?? tab.pendingReplay else { continue }
 
       do {
-        tab.savedScrollback = try scrollbackStore.write(text)
+        tab.saveScrollback(try scrollbackStore.write(text))
       } catch {
         Self.scrollbackLog.error("a tab's scrollback was not saved: \(String(describing: error))")
       }
     }
   }
 
+  /// The saved description with the undo-only part. A pane close and the Pane Inspector call it.
+  /// The window's save and change check call `savedDescription()` instead.
   public func describe() -> AppletDescription {
-    let description = TerminalDescription(
-      mode: mode, command: commandLine,
-      tabs: tabs.map {
-        TerminalDescription.Tab(
-          workingDirectory: $0.workingDirectory, startDirectory: $0.startPath,
-          scrollback: $0.savedScrollback)
-      },
-      selectedTab: selectedIndex)
+    let saved = savedDescription()
 
-    do {
-      return try description.appletDescription(closedTabs: closedTabs)
-    } catch {
-      preconditionFailure("a terminal description always encodes: \(error)")
-    }
+    guard !closedTabs.isEmpty else { return saved }
+
+    undoPartBuilds += 1
+
+    return AppletDescription(
+      type: saved.type, version: saved.version, payload: saved.payload,
+      undoState: AppletUndoState(TerminalDescription.UndoState(closedTabs: closedTabs)))
+  }
+
+  /// The layout file's description, assembled from each tab's kept record. One pass over the tabs
+  /// copies a tree per tab, and nothing is encoded. The top level is written by hand to match
+  /// `TerminalDescription`'s coding, and a test holds the two together.
+  public func savedDescription() -> AppletDescription {
+    var payload: [String: JSONValue] = [
+      "mode": .string(mode.rawValue),
+      "tabs": .array(tabs.map(\.record)),
+      "selectedTab": .number(Double(selectedIndex)),
+    ]
+
+    if let commandLine { payload["command"] = .string(commandLine) }
+
+    return AppletDescription(
+      type: TerminalDescription.typeID, version: TerminalDescription.currentVersion,
+      payload: .object(payload))
   }
 
   // MARK: Text actions
@@ -822,6 +937,8 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     } else {
       tab = Tab(start: .waiting(newTabHint ?? DirectoryHint()), title: Self.defaultTitle)
     }
+
+    watch(tab)
 
     let position = min(selectedIndex + 1, tabs.count)
     tabs.insert(tab, at: position)
@@ -959,8 +1076,7 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     closedTabs.insert(
       TerminalDescription.ClosedTab(
         stamp: host.issueCloseStamp(), index: index, title: tab.title,
-        tab: TerminalDescription.Tab(
-          workingDirectory: tab.workingDirectory, startDirectory: tab.startPath),
+        tab: tab.descriptionTab(withScrollback: false),
         scrollback: tab.session?.scrollbackText()),
       at: 0)
 
@@ -1014,6 +1130,7 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     let reopened = launch(in: resolved)
     let tab = Tab(start: .ready(reopened), title: Self.defaultTitle)
     tab.pendingReplay = entry.scrollback
+    watch(tab)
 
     if started {
       do {
@@ -1098,8 +1215,7 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
 
     let session = try engine.makeSession(launch: replaying, clipboardPolicy: clipboardPolicy)
     tab.pendingReplay = nil
-    tab.start = .ready(launch)
-    tab.workingDirectory = launch.workingDirectory.path
+    tab.started(from: launch)
     tab.remoteWatcher?.stop()
     tab.remoteWatcher = nil
     tab.remoteSource = nil
@@ -1299,7 +1415,7 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
       host?.appletTabsDidChange(self)
 
     case .workingDirectoryChanged(let path):
-      tab.workingDirectory = path
+      tab.report(directory: path)
       tab.shellReportedDirectory = path
       host?.appletTabsDidChange(self)
 

@@ -1,6 +1,8 @@
 # The terminal encodes every tab and closed tab on the main thread at each change
 
-**Status:** proposed; see [UTERM-059](../proposals/UTERM-059-terminal-change-check-never-encodes-every-tab.md)
+**Status:** fixed
+**Fixed:** 2026-12-09, by [UTERM-059](../proposals/UTERM-059-terminal-change-check-never-encodes-every-tab.md) M1. Each tab keeps its encoded record, and the window saves from a revision. A title change encodes nothing.
+**Proposal:** UTERM-059
 **Found:** 2026-11-22, during the design review of UTERM-052
 **Estimate:** medium once UTERM-052 M2's contract exists; two non-trivial design decisions remain. See "Estimate
 notes".
