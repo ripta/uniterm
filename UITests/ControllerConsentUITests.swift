@@ -91,6 +91,16 @@ final class ControllerConsentUITests: UnitermUITestCase {
       + "Standard error: \(read(status + ".err"))"
   }
 
+  /// What a script run left behind, for a failure message. An empty status is a run still waiting
+  /// or one that never started.
+  private func report(_ run: ScriptRun) -> String {
+    func read(_ path: String) -> String {
+      (try? String(contentsOfFile: path, encoding: .utf8)) ?? "none"
+    }
+
+    return "The shell wrote \(read(run.status)). Standard error: \(read(run.errors))"
+  }
+
   /// What the panel shows, for a failure message: its rows and the selected row's detail.
   private func panelReport(_ panel: XCUIElement) -> String {
     let rows = panel.tables["pending-requests-table"].tableRows.count
@@ -761,6 +771,8 @@ final class ControllerConsentUITests: UnitermUITestCase {
   /// sheet says the text viewer may show images and PDF pages from it for either kind. The sheet
   /// never names the input-file mark. Each review is denied, so no script runs.
   ///
+  /// The denied row keeps the panel open, so the terminal takes the keys back before each run.
+  ///
   /// Attaches `input-pdf-review` and `input-folder-review`.
   func testTheSheetNamesTheFolderGrantForAPDFInputAndAFolderInput() throws {
     let app = launchApp()
@@ -785,23 +797,32 @@ final class ControllerConsentUITests: UnitermUITestCase {
       (print (uniterm/input-kind))
       """
 
-    for (name, argument, shot) in [
+    let cases = [
       ("input-pdf", folder.appendingPathComponent("talk.pdf").path, "input-pdf-review"),
       ("input-folder", folder.path, "input-folder-review"),
-    ] {
+    ]
+
+    for (pass, (name, argument, shot)) in cases.enumerated() {
+      try focusTerminal(in: app)
+
       let run = try startScript(source, named: name, arguments: [argument], in: app)
       let panel = openPendingRequests(in: app)
-      let row = panel.tables["pending-requests-table"].tableRows.firstMatch
+      let rows = panel.tables["pending-requests-table"].tableRows
 
-      XCTAssertTrue(row.appears(timeout: 30), "\(name): the review never reached the panel")
-      row.click()
+      // Each earlier pass left a denied row, and a waiting review sorts above them. The review has
+      // arrived once the table holds one row more than the earlier passes left.
+      XCTAssertTrue(
+        rows.element(boundBy: pass).appears(timeout: 30),
+        "\(name): the review never reached the panel. \(panelReport(panel)) \(report(run))")
+      rows.firstMatch.click()
 
       XCTAssertTrue(
         waitFor(panel.staticTexts["pending-requests-detail"], timeout: 5) {
           $0.contains("Synthetic Deck Reader")
             && $0.contains("Let the text viewer show images and PDF pages from \(folder.path)")
             && !$0.contains("input-file")
-        }, "\(name): the sheet does not name the folder grant. \(panelReport(panel))")
+        },
+        "\(name): the sheet does not name the folder grant. \(panelReport(panel)) \(report(run))")
 
       attach(panel, named: shot)
       panel.buttons["Deny"].click()
