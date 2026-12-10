@@ -122,6 +122,20 @@ fixed ones.
   signal, not a longer wait. The race was not forced in a test, since the controller takes the shared scheduler.
 - Status: fixed in the test, awaiting clean runs. No CI failure, so no N and no streak count.
 
+### `CloseUndoLedgerTests.testEveryWayAnEntryLeavesTheLedgerFreesItsBox`, a trim while the worker claimed the box
+
+- Seen: 2026-12-09, once in one CI attempt, in the package job of PR #233, run 48450532705. `CloseUndoLedgerTests.swift:79`
+  failed with `XCTAssertNil failed: "WindowKit.ClosePreparation" - a trimmed entry's box lives on` after 2.5 s. #233
+  touches no close or ledger code.
+- Cause, traced and not reproduced: a worker loads its box from the scheduler's weak reference while it claims the
+  step, and holds it strongly for that call. The test pushed the third close at once, with no wait for the first
+  step to begin. A trim during the first worker's claim left the box alive. The test also took the shared scheduler,
+  whose free threads depend on what earlier tests left.
+- Fix: the test gives each box its own thread through a private scheduler, and waits for each step to begin before
+  the ledger drops a box, as the class's neighbors in `ClosePreparationTests` do. The claim could not be paused in a
+  test, so this pins the fix and not the failure.
+- Status: fixed locally. Stays under Potential until CI runs are clean.
+
 ### `BrowserConsoleTests.testAFloodPastTheBurstIsCountedAsLost`, no flood line and no loss arrived
 
 - Seen: 2026-12-09, once, in CI `package` attempt 1 of #224, run 48230779890, at 04:53. #224's head touched no browser
