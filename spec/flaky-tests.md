@@ -65,6 +65,23 @@ fixed ones.
 
 ## Potential
 
+### `ScriptReplLimitsTests.testADeniedOperationFailsInTheReplToo`, denials counted before standard error caught up
+
+- Seen: 2026-12-10, once in CI, in the package job of PR #237's run 48664546627, attempt 2.
+  `ScriptReplLimitsTests.swift:1012` failed with `("2") is less than ("6")` after 0.049 s. N: this is its first CI
+  sighting. The CI attempts that ran it before were not counted.
+- Cause, traced and not reproduced: the test waited for `42` on standard output, then counted the sandbox's denials
+  on standard error once. The two are separate pipes, and the answer can be read before the denials written ahead of
+  it. The failure message read standard error a moment after the count, and it already held all six denials. The
+  order could not be forced in a test, so the change pins the fix and not the failure.
+- Fix: the test waits until standard error holds all six denials, then asserts exactly six. A REPL that let one
+  operation through still fails when the wait runs out.
+- The same race sat in `ScriptReplGrantTests.testAnUnknownCapabilityEndsTheReplBeforeItConnects` and
+  `ScriptReplLimitsTests.testARunawayAllocationEndsTheHelperWithANoticeTheAppHears`. Each read standard error once
+  after the process exited, and an exit does not mean the pipe was drained. Both now wait for their text. Neither has
+  been seen to fail.
+- Status: fixed locally. Stays under Potential until CI runs are clean.
+
 ### `HelperClientTests.testAnOversizeImageFrameIsRefusedOnItsHeader`, a real-time watchdog that outran a shell's start
 
 - Seen: 2026-12-10, once, in a full local `caffeinate -dimsu make ci-package` run on a branch that changed only
