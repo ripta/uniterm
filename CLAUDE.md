@@ -60,8 +60,9 @@ The full UI suite takes 25 to 40 minutes and needs the screen left alone. Run it
 ## UI Runs and Other Apps
 
 A local UI run can crash apps that are not uniterm. XCUITest loads Apple's `XCTAutomationSupport` into every app it
-reads. That covers Finder, which three tests bring forward, and whatever app was in front when the run started. On
-2026-12-09 a run crashed both as it ended. See `spec/bugs/20261209-ui-test-run-crashed-finder-and-the-frontmost-app.md`.
+reads. That covers any app a test brings forward, and whatever app the user left running in front. Two runs
+crashed Finder, WezTerm, and Chrome as they ended, and the second of them passed every test. See
+`spec/bugs/20261209-ui-test-run-crashed-finder-and-the-frontmost-app.md`.
 
 - After each local UI run, list `~/Library/Logs/DiagnosticReports` and its `Retired` folder. Look for reports
   newer than the run's start that are not uniterm's, such as `testmanagerd`, Finder, or another app.
@@ -69,8 +70,8 @@ reads. That covers Finder, which three tests bring forward, and whatever app was
   crashed thread's stack. Record the remaining UI classes as not run.
 - A session that cannot read that folder says so after the first UI run. It does not go on as if the folder were
   clean.
-- Check the bug file's status before a local UI run. Until it closes, both runs that held `PaneInspectorUITests`
-  ended in such a crash. That is a lead, not a proof.
+- Check the bug file's status before a local UI run. Until it closes, every run that held `PaneInspectorUITests`
+  ended in such a crash, three so far. That is a lead, not a proof.
 
 ## Flaky Tests
 

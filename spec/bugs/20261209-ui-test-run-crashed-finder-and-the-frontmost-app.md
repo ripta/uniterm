@@ -62,15 +62,16 @@ So the crash of an app the user left running repeats, at the end of the run, and
 Unknown. The crash is inside Apple's framework, loaded into other apps. Two things on uniterm's side put that
 framework into those apps:
 
-- A test drives Finder. `PaneInspectorUITests.swift:824` calls
-  `XCUIApplication(bundleIdentifier: "com.apple.finder").activate()`. So do `PendingRequestsUITests.swift:142` and
-  `QuestionsWireUITests.swift:375`. That test ran at 22:49:11, 51 seconds before the crash.
+- A test drove Finder. `PaneInspectorUITests.swift:824` called
+  `XCUIApplication(bundleIdentifier: "com.apple.finder").activate()`. So did `PendingRequestsUITests.swift:142` and
+  `QuestionsWireUITests.swift:375`. That test ran at 22:49:11, 51 seconds before the crash. These tests now bring
+  Calculator forward. See "Fix".
 - XCUITest reads the frontmost app on its own. It checks for "interrupting elements" before each event. Whatever
   app the user left in front gets an automation session. `UnitermUITestCase`'s own frontmost tracing reads
   `NSWorkspace` only, and starts no session.
 
-Both runs that ended in a crash held `PaneInspectorUITests`. The three that did not, did not. That is a lead, from
-five runs, and not a proof.
+All three runs that ended in a crash held `PaneInspectorUITests`. The three that did not, did not. That is a lead,
+from six runs, and not a proof.
 
 ## Evidence from CI
 
