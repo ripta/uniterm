@@ -89,7 +89,7 @@ final class BrowserDescribeScaleTests: XCTestCase, ScaleMeasuring {
 
     XCTAssertEqual(saved, described.withoutUndoState)
 
-    let refresh = fastest(3) { applet.refresh(.pane) }
+    let refresh = fastest(3) { applet.refresh(.all) }
 
     var encoded: JSONValue?
 
@@ -190,7 +190,7 @@ final class BrowserDescribeScaleTests: XCTestCase, ScaleMeasuring {
 
       XCTAssertEqual(tree, try JSONValue(encoding: record))
 
-      let refresh = fastest(3) { applet.refresh(.pane) }
+      let refresh = fastest(3) { applet.refresh(.all) }
 
       report(
         "record-change tabs=\(count) one_tab_encode_us=\(format(encode * 1000)) "

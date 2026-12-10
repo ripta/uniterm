@@ -102,6 +102,19 @@ enum PaletteListing {
     return shown.map { byID[$0.id] ?? $0 }
   }
 
+  /// The entry Return runs for a fresh list. With no query it is the most recent tab other than the
+  /// current one, so Return goes back to where the user was. With no other tab it is the first other
+  /// entry that can run. A query takes the first entry that can run.
+  static func firstChoice(in entries: [PaletteEntry], emptyQuery: Bool) -> PaletteEntryID? {
+    let enabled = entries.filter(\.isSelectable)
+
+    guard emptyQuery else { return enabled.first?.id }
+
+    let others = enabled.filter { !$0.isCurrent }
+
+    return (others.first { $0.kind == .tab } ?? others.first ?? enabled.first)?.id
+  }
+
   /// The fewest letters that offer a keyword. One letter would offer one on most queries.
   static let hintMinimumLength = 2
 

@@ -210,7 +210,7 @@ public final class ReplApplet: Applet, InputOwning, ControllerSuspending {
     guard authority != self.authority else { return }
 
     self.authority = authority
-    host?.appletTabsDidChange(self)
+    host?.appletTabsDidChange(self, change: .all)
   }
 
   /// True only while the helper reports a form evaluating. A REPL at its prompt holds nothing a

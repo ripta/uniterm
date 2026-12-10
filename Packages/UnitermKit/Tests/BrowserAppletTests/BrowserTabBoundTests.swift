@@ -51,17 +51,17 @@ final class BrowserTabBoundTests: XCTestCase {
 
     XCTAssertEqual(initial, Self.large)
 
-    applet.refresh(.tab(applet.tabs[5_000]))
+    applet.refresh(.changed(applet.tabs[5_000].id))
     XCTAssertEqual(applet.titleCleanings, initial + 1)
 
     let revision = applet.revision
 
-    applet.refresh(.noTab)
+    applet.refresh(.none)
     applet.refresh(.selection)
     XCTAssertEqual(applet.titleCleanings, initial + 1)
     XCTAssertEqual(applet.revision, revision, "a change that names no tab moved the revision")
 
-    applet.refresh(.pane)
+    applet.refresh(.all)
     XCTAssertEqual(applet.titleCleanings, initial + 1 + Self.large)
   }
 
@@ -230,13 +230,13 @@ final class BrowserTabBoundTests: XCTestCase {
     let host = RecordingHost()
 
     applet.host = host
-    applet.refresh(.tab(applet.tabs[7]))
+    applet.refresh(.changed(applet.tabs[7].id))
 
     let revision = applet.revision
     let reported = host.tabChanges
 
-    applet.refresh(.tab(applet.tabs[7]))
-    applet.refresh(.tabs(Array(applet.tabs[5..<10])))
+    applet.refresh(.changed(applet.tabs[7].id))
+    applet.refresh(.changed(Set(applet.tabs[5..<10].map(\.id))))
 
     XCTAssertEqual(applet.revision, revision)
     XCTAssertEqual(host.tabChanges, reported)

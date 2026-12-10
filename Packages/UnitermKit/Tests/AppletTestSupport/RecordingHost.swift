@@ -18,6 +18,13 @@ public final class RecordingHost: AppletHost {
 
   public var changes = 0
   public var tabChanges = 0
+
+  /// Every tab change the applet reported, in order.
+  public private(set) var tabChangeValues: [AppletTabChange] = []
+
+  /// Runs inside each tab report, as the window's own handler does, with the applet and the change.
+  /// A replayer applies the change here, so it reads the list at the moment of the report.
+  public var onTabChange: ((any Applet, AppletTabChange) -> Void)?
   public var exited = false
 
   /// The answer to a question, unless `holdsQuestions` is set.
@@ -46,6 +53,12 @@ public final class RecordingHost: AppletHost {
   /// Forgets what the applet sent so far, so a test reads only what comes after.
   public func forgetSent() {
     sent = []
+  }
+
+  /// Forgets the tab reports so far.
+  public func forgetReports() {
+    tabChanges = 0
+    tabChangeValues = []
   }
 
   /// What the applet delivered with a turn on the bar.
@@ -88,7 +101,11 @@ public final class RecordingHost: AppletHost {
     onChange?(applet)
   }
 
-  public func appletTabsDidChange(_ applet: any Applet) { tabChanges += 1 }
+  public func appletTabsDidChange(_ applet: any Applet, change: AppletTabChange) {
+    tabChanges += 1
+    tabChangeValues.append(change)
+    onTabChange?(applet, change)
+  }
 
   /// The menus the host hands out, by tab. A tab with none gets no menu, and every request is
   /// recorded.

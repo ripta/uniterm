@@ -252,8 +252,9 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// Counts permission questions with no scope, so each gets a key of its own.
   var lastPermissionScope: UInt64 = 0
 
-  /// The tabs that took focus, newest first. It lives in memory only. A tab ID is never reused,
-  /// so an entry for a tab that closed is harmless and the palette prunes it when it lists.
+  /// The tabs that took focus, newest first. It lives in memory only. A tab ID is never reused, so
+  /// an entry for a tab that closed is harmless. A reported remove and a pane that leaves prune it,
+  /// and the worker counts only the tabs it still holds.
   var tabRecency: [PaletteTabKey] = []
 
   static let maximumRecentTabs = 64
@@ -265,8 +266,62 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// True while a held-back refresh is waiting. A change that arrives meanwhile joins it.
   var paletteRefreshPending = false
 
+  /// How long an unanswered ranking waits before the field shows that it is pending. A reply that
+  /// comes sooner never shows it.
+  static let palettePendingDelay: TimeInterval = 0.25
+
+  /// Where the palette's worker runs. A test injects one that runs at once, or one it steps.
+  let paletteExecutor: PaletteWorkExecutor
+
+  /// Ranks the tabs and commands off the main thread, from an index of every tab of the window.
+  let paletteWorker = PaletteRankWorker()
+
+  /// The newest ranking asked for. A hidden palette bumps it too, so a late answer is dropped.
+  var paletteGeneration = 0
+
+  /// The ranking whose rows the view shows. Refreshes and pages answer to it.
+  var paletteShownGeneration: Int?
+
+  /// True when a change arrived while a ranking was in flight. The ranking's rows are then brought
+  /// up to date once they land.
+  var paletteChangedWhileRanking = false
+
+  /// True while the wake that shows the pending state is armed.
+  var paletteOverdueArmed = false
+
+  /// The applet each pane's tabs were last read from, so a replaced applet reads as a swap.
+  var paletteIngested: [NodeID: PaletteIngestedApplet] = [:]
+
+  /// The pane order the worker last heard.
+  var paletteSentOrder: [NodeID] = []
+
+  /// The go-to links of the palette's target tab. Finding them can walk the tabs of other panes, so
+  /// they are found when the palette shows and when an event changes them, and never per keystroke.
+  var paletteGoToLinks: [(link: GoToLink, owner: GroupOwner)]?
+
+  /// True when a report from the target pane may have changed the target tab's go-tos.
+  var paletteGoToStale = false
+
+  /// The markers the target tab carried when its go-tos were found. A retitle leaves them alone and
+  /// cannot change a link, so only a report that brings other markers makes the links stale.
+  var paletteGoToOriginMarkers: AppletMarkerSet?
+
+  /// How many times the go-to links were found. A test reads it to show a keystroke or a retitle
+  /// finds none.
+  var paletteGoToBuilds = 0
+
   /// Starts a wake after a delay. Tests replace it with one they fire by hand.
   var paletteWake: (TimeInterval, @escaping @MainActor () -> Void) -> Void = { delay, action in
+    Task { @MainActor in
+      try? await Task.sleep(for: .seconds(delay))
+      action()
+    }
+  }
+
+  /// Starts the wake that shows the pending state, apart from the refresh wake so a test fires each
+  /// by hand without the other.
+  var palettePendingWake: (TimeInterval, @escaping @MainActor () -> Void) -> Void = {
+    delay, action in
     Task { @MainActor in
       try? await Task.sleep(for: .seconds(delay))
       action()
@@ -391,10 +446,12 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     opening prepared: PreparedWindowPanes? = nil,
     restorers: AppletRestorers = AppletRestorers([]),
     places: PlaceServices = .none,
+    paletteExecutor: PaletteWorkExecutor = .production(),
     directories: DirectoryResolver,
     makeApplet: @escaping AppletFactory
   ) throws {
     self.directories = directories
+    self.paletteExecutor = paletteExecutor
     self.places = places
     self.appearance = appearance
     self.statusCenter = statusCenter
@@ -475,6 +532,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
       if let applet = paneArea.applet(for: pane) { bindHost(of: applet, to: pane) }
     }
 
+    syncPaletteTree()
     refreshControlMarks()
 
     for (pane, intent) in panes?.intents ?? [:] {
@@ -500,6 +558,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
       self?.recordNewGroups()
       self?.refreshControlMarks()
       self?.updateMinimumSize()
+      self?.syncPaletteTree()
       self?.updateCommandPaletteInPlace()
       self?.commands.menu?.sync()
 
@@ -818,6 +877,8 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
     paneArea.paneView(for: pane)?.execStatus = execStatus(of: pane)
     drawPaneMarkers(of: applet, in: pane)
+
+    if paletteIngested[pane]?.applet !== applet { ingestPaletteTabs(of: applet, in: pane) }
   }
 
   /// Redraws the pane markers of the pane that holds the applet.
@@ -1967,6 +2028,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     guard !panesClosed else { return }
 
     panesClosed = true
+    endPaletteWork()
 
     for pane in paneArea.tree.paneIDs { execPaneClosed(pane) }
 
@@ -2011,12 +2073,29 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     refreshStatusBar()
   }
 
+  /// Where a pane's tab reports go once they are read back, besides the palette's index. A test sets
+  /// it to see what the window read.
+  var paneTabUpdateSink: (@MainActor (NodeID, PaneTabUpdate) -> Void)?
+
   /// Records the tab as recent when it is the focused pane's. A tab that changes in the
   /// background never counts as recent. Then the palette updates its rows in place, a moment later.
-  public func appletTabsDidChange(_ applet: any Applet) {
+  ///
+  /// The work follows the change. A report that names nothing returns at once. A reported remove
+  /// drops the removed tabs' identities by ID, and the whole-list form prunes only this pane's.
+  public func appletTabsDidChange(_ applet: any Applet, change: AppletTabChange) {
+    guard !change.isNone else { return }
+
     if let pane = paneArea.paneID(for: applet) {
-      placeIdentities.forgetTabs(
-        in: pane, of: scriptWindowID, except: Set(applet.publishedTabs.all.map(\.id)))
+      let tabs = applet.publishedTabs
+
+      if change.isWholeList {
+        placeIdentities.forgetTabs(in: pane, of: scriptWindowID, keeping: { tabs.contains($0) })
+      } else if !change.removed.isEmpty {
+        placeIdentities.forget(
+          tabs: change.removed.filter { !tabs.contains($0) }, in: pane, of: scriptWindowID)
+      }
+
+      feedPaletteIndex(of: applet, in: pane, change: change)
     }
 
     refreshPaneMarkers(of: applet)

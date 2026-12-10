@@ -20,9 +20,28 @@ enum PaletteText {
   }
 
   static func neutralized(_ text: String) -> String {
+    neutralized(scalars: text.unicodeScalars)
+  }
+
+  /// A tab's details as one neutralized line, as if the parts were joined by a space. A space is a
+  /// break, so the join never reads more than the cap, however long a part is.
+  static func neutralized(joining parts: [String]) -> String {
+    neutralized(
+      scalars: parts.enumerated().lazy.flatMap { index, part in
+        (index == 0 ? "" : " ").unicodeScalars + part.unicodeScalars
+      })
+  }
+
+  /// Neutralizes a scalar sequence and stops reading once the cap is passed. A program can set a
+  /// title of any length, and a title that long must not cost a pass over all of it. The cut can
+  /// land on a space or a joiner, so the end is trimmed after the cut.
+  static func neutralized<S: Sequence>(scalars input: S) -> String
+  where S.Element == Unicode.Scalar {
     var scalars: [Unicode.Scalar] = []
 
-    for scalar in text.unicodeScalars {
+    for scalar in input {
+      if scalars.count > maximumLength { break }
+
       if isBidirectionalControl(scalar) { continue }
 
       if isBreak(scalar) {
@@ -40,12 +59,14 @@ enum PaletteText {
       scalars.append(scalar)
     }
 
-    while let last = scalars.last, last == " " || last.value == 0x200D {
-      scalars.removeLast()
+    var kept = scalars.prefix(maximumLength)
+
+    while let last = kept.last, last == " " || last.value == 0x200D {
+      kept.removeLast()
     }
 
     var result = ""
-    result.unicodeScalars.append(contentsOf: scalars.prefix(maximumLength))
+    result.unicodeScalars.append(contentsOf: kept)
     return result
   }
 

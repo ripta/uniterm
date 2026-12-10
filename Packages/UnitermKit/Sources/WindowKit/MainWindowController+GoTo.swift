@@ -80,7 +80,7 @@ extension MainWindowController {
   /// the owners the applet was told, and the window's own set says which of them still stand.
   func authorityOwners(of tab: AppletTabID, in pane: NodeID) -> [GroupOwner] {
     guard let applet = paneArea.applet(for: pane),
-      let marker = applet.publishedTabs.all.first(where: { $0.id == tab })?.markers[.authority]
+      let marker = applet.publishedTabs.tab(for: tab)?.markers[.authority]
     else { return [] }
 
     return grantedOwnerSet(for: pane, applet: applet)
@@ -165,13 +165,13 @@ extension MainWindowController {
   /// What a target looks like to the user now, or nil when it is gone.
   func targetInfo(_ target: GoToTarget) -> GoToTargetInfo? {
     guard let (window, applet) = resolve(target),
-      let tab = applet.publishedTabs.all.first(where: { $0.id == target.tab })
+      let tab = applet.publishedTabs.tab(for: target.tab)
     else { return nil }
 
     return GoToTargetInfo(
       window: window, title: PaletteText.tabTitle(tab.title),
       typeName: window.appletTypes.first { $0.typeID == applet.typeID }?.displayName,
-      details: PaletteText.neutralized(tab.details.joined(separator: " ")))
+      details: PaletteText.neutralized(joining: tab.details))
   }
 
   /// The go-to from a tab the controller can act on to the tab the controller runs in. Nil when the

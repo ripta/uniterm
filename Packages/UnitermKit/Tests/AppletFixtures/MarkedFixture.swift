@@ -75,7 +75,7 @@ import Theme
       publishedTabs = AppletTabList(
         first: tabs[0], rest: Array(tabs.dropFirst()), selected: tabs[index].id)
       bar.update(list: publishedTabs, canOpenTab: false)
-      host?.appletTabsDidChange(self)
+      host?.appletTabsDidChange(self, change: .selection)
     }
 
     nonisolated static func restoreValue(_ description: AppletDescription) throws -> Int {
@@ -124,7 +124,7 @@ import Theme
       publishedTabs = AppletTabList(
         first: tabs[0], rest: Array(tabs.dropFirst()), selected: publishedTabs.selected)
       bar.update(list: publishedTabs, canOpenTab: false)
-      host?.appletTabsDidChange(self)
+      host?.appletTabsDidChange(self, change: .changed(tab))
       return true
     }
 

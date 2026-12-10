@@ -83,7 +83,7 @@ final class ExecPaneFixture {
           appearance: appearance, settings: store, identifier: identifier,
           appletTypes: ExecPaneFixture.declarations, restoring: restored,
           restorers: AppletRestorers(AppletFixtures.restorations),
-          directories: .testing(),
+          paletteExecutor: InlinePaletteExecutor.make(), directories: .testing(),
           makeApplet: { choice, directory in try factory(choice, directory) }
         ).detachFromRealScreen()
       },
@@ -91,7 +91,7 @@ final class ExecPaneFixture {
         try MainWindowController(
           appearance: appearance, settings: store, identifier: identifier,
           appletTypes: ExecPaneFixture.declarations, startingWith: applet, preservingPane: pane,
-          directories: .testing(),
+          paletteExecutor: InlinePaletteExecutor.make(), directories: .testing(),
           makeApplet: { choice, directory in try factory(choice, directory) }
         ).detachFromRealScreen()
       },
@@ -99,7 +99,7 @@ final class ExecPaneFixture {
         try MainWindowController(
           appearance: appearance, settings: store, identifier: identifier, startingIn: directory,
           appletTypes: ExecPaneFixture.declarations,
-          directories: .testing(),
+          paletteExecutor: InlinePaletteExecutor.make(), directories: .testing(),
           makeApplet: { choice, directory in try factory(choice, directory) }
         ).detachFromRealScreen()
       })

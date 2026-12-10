@@ -1,7 +1,10 @@
 # The palette rebuilds and filters every tab of every pane while it shows
 
-**Status:** proposed. [UTERM-058](../proposals/UTERM-058-palette-tab-work-on-the-main-thread.md) settles the design,
-and its M1 measures the cost.
+**Status:** fixed 2026-12-09. [UTERM-058](../proposals/UTERM-058-palette-tab-work-on-the-main-thread.md) M3 fixed
+it, in the commit "Rank the palette's tabs off the main thread". The tab report that feeds it came with the commit
+"Name what changed in every tab report". The cost was measured in "Measure what the palette's tab work costs at 1,000
+and 10,000 tabs".
+**Fixed:** 2026-12-09
 **Estimate:** large; two non-trivial design decisions. See "Estimate notes".
 
 ## Observed
@@ -58,3 +61,20 @@ Decisions that are not trivial:
 
 The fix would touch `MainWindowController+Palette.swift`, `PaletteListing`, the applet tab-list contract, and every
 applet that publishes tabs.
+
+## Fixed
+
+Each cause was checked against the tree on 2026-12-09.
+
+- A rebuild no longer walks every tab. A worker owns an index of every tab's neutralized text, and the window sends it
+  one update for each change. A background change updates the rows on show in place, coalesced.
+- A keystroke sends the query to the worker, which ranks off the main thread. It walks no tab on the main thread.
+- A tree change, a focus change, and a divider step send the worker a refresh or the pane order. None reads a tab.
+- A pane's tab change reads the tabs it names, by ID, and not every pane of the window.
+- `chooseTab` no longer checks `contains` before `selectTab(id:)`. The lookups in `WindowScripting.swift` go through
+  the applets' maps from ID to tab. The one leftover scan, the tab title in `tabFacts`, now reads by ID.
+
+The palette still walks every tab of the panes a controller reaches once per show, once per explicit update, and once
+per report that can change the target tab. That walk is declared in UTERM-058 and filed as
+[20261209-palette-go-tos-walk-every-tab-of-controlled-panes](20261209-palette-go-tos-walk-every-tab-of-controlled-panes.md).
+It is a different cost from the one this bug names.

@@ -3,7 +3,7 @@ import AppletKit
 import PaneModel
 
 /// A tab in a pane of this window.
-struct PaletteTabKey: Hashable {
+struct PaletteTabKey: Hashable, Sendable {
   var pane: NodeID
   var tab: AppletTabID
 }
@@ -15,6 +15,9 @@ extension MainWindowController {
     let palette = contentController.commandPalette
 
     palette.onQueryChange = { [weak self] _ in self?.refreshCommandPalette() }
+    palette.onFetch = { [weak self] offset, count in
+      self?.fetchPaletteRows(offset: offset, count: count)
+    }
     palette.onChoose = { [weak self] entry in self?.choose(entry) }
     palette.onSelectionChange = { [weak self] entry in self?.showPaletteOutline(for: entry) }
     palette.onDismiss = { [weak self] in self?.hideCommandPalette(restoringFocus: true) }
@@ -41,6 +44,8 @@ extension MainWindowController {
         PaletteFocus.isContent(window.firstResponder, of: $0.view)
       } ?? false
     recordFocusedTab()
+    paletteGoToLinks = nil
+    paletteGoToStale = false
     palette.reset()
     palette.setActive(true)
     refreshCommandPalette()
@@ -70,6 +75,7 @@ extension MainWindowController {
     paletteTargetTypeID = nil
     paletteTargetName = nil
     paletteOpenedFromContent = false
+    endPaletteWork()
 
     if holdsKeyboard {
       window.makeFirstResponder(nil)
@@ -94,17 +100,13 @@ extension MainWindowController {
     return (responder as? NSView)?.isDescendant(of: palette) == true
   }
 
-  /// Sorts the list afresh for the current text and the current state of the window. Only the
-  /// user's own edits call it: showing the palette, typing, and choosing a filter.
+  /// Asks for the list sorted afresh for the current text and the current state of the window. Only
+  /// the user's own edits call it: showing the palette, typing, and choosing a filter. The ranking
+  /// runs off the main thread, and the rows land when it answers.
   func refreshCommandPalette() {
     guard let target = paletteTarget else { return }
 
-    let palette = contentController.commandPalette
-
-    palette.setEntries(
-      PaletteListing.entries(
-        paletteCandidates(target: target), query: palette.query, filter: palette.filter,
-        appletTypes: appletTypes.map(PaletteAppletType.init)))
+    sendPaletteQuery(target: target)
   }
 
   /// Brings the rows on show up to date without moving any of them. A change the user did not
@@ -113,31 +115,46 @@ extension MainWindowController {
   /// A row takes its entry's current title and state where it stands. A row whose tab or pane is
   /// gone stays, and choosing it says so. Nothing new is listed until the user types. A list that
   /// moved under the pointer would run whatever row slid there.
-  func updateCommandPaletteInPlace() {
+  ///
+  /// A controller's command whose controller ended is the one row that leaves. The coalesced wake
+  /// passes `rebuildingGoTos: false`, since a title change in the background changes no go-to.
+  /// Every other caller reports an event that can.
+  func updateCommandPaletteInPlace(rebuildingGoTos: Bool = true) {
     guard let target = paletteTarget else { return }
-
-    let palette = contentController.commandPalette
-    let current = paletteCandidates(target: target).map(\.entry)
 
     if let name = layoutName(of: target) { paletteTargetName = name }
 
-    palette.updateEntriesInPlace(PaletteListing.updatedInPlace(palette.entries, from: current))
-    dropStaleControllerRows()
+    if rebuildingGoTos { paletteGoToLinks = nil }
+
+    guard let generation = paletteShownGeneration,
+      !contentController.commandPalette.isAwaitingRows
+    else {
+      paletteChangedWhileRanking = true
+      return
+    }
+
+    sendPaletteRefresh(target: target, generation: generation)
   }
 
   /// Removes the rows of controller commands that are not live now, and no other row. A controller
   /// that ended while the palette showed leaves no row to choose. Nothing new is listed, so the
-  /// list never moves under the pointer.
+  /// list never moves under the pointer. The worker drops the rows when it brings the rest up to
+  /// date.
   func dropStaleControllerRows() {
     guard let target = paletteTarget else { return }
 
-    let palette = contentController.commandPalette
-    let live = Set(controllerCandidates(target: target, startingAt: 0).map(\.entry.id))
-    let kept = palette.entries.filter { $0.kind != .controller || live.contains($0.id) }
+    guard let generation = paletteShownGeneration,
+      !contentController.commandPalette.isAwaitingRows
+    else {
+      paletteChangedWhileRanking = true
+      return
+    }
 
-    guard kept.count != palette.entries.count else { return }
+    sendPaletteRefresh(target: target, generation: generation, controllersOnly: true)
+  }
 
-    palette.updateEntriesInPlace(kept)
+  func paletteControllerCandidates(target: NodeID) -> [PaletteCandidate] {
+    controllerCandidates(target: target, startingAt: 0)
   }
 
   /// The rows for the commands of the controllers that hold the target pane: the driver attached
@@ -169,14 +186,13 @@ extension MainWindowController {
     return candidates
   }
 
-  /// Every tab and every command the palette can list, in their natural order, before any query
-  /// or filter.
-  private func paletteCandidates(target: NodeID) -> [PaletteCandidate] {
+  /// Every candidate that is not a tab, in its natural order, before any query or filter. The
+  /// tabs come from the worker's index, which numbers them first. The work here follows the
+  /// commands, the controllers, and the tabs a controller reaches, and never the tabs of a pane.
+  func paletteNonTabCandidates(target: NodeID) -> [PaletteCandidate] {
     let context = CommandContext(controller: self, pane: target)
-    var candidates = tabCandidates(target: target)
+    var candidates = controllerCandidates(target: target, startingAt: 0)
     let focusedTypeID = paneArea.applet(for: target)?.typeID
-
-    candidates += controllerCandidates(target: target, startingAt: candidates.count)
 
     let walker = paletteWalker(from: target)
 
@@ -248,6 +264,37 @@ extension MainWindowController {
     return candidates
   }
 
+  /// The go-to links for the target pane's selected tab, found once and kept. Finding them can walk
+  /// the tabs of other panes and other windows, so a keystroke and a wake reuse the last result.
+  /// The palette showing, a controller or tree event, and a report from the target pane that may
+  /// change the target tab drop it.
+  private func goToLinks(target: NodeID) -> [(link: GoToLink, owner: GroupOwner)] {
+    if let paletteGoToLinks { return paletteGoToLinks }
+
+    var links: [(link: GoToLink, owner: GroupOwner)] = []
+
+    paletteGoToBuilds += 1
+    paletteGoToOriginMarkers = nil
+
+    if let applet = paneArea.applet(for: target) {
+      let origin = PaletteTabKey(pane: target, tab: applet.publishedTabs.selected)
+
+      paletteGoToOriginMarkers = applet.publishedTabs.tab(for: origin.tab)?.markers
+
+      for owner in authorityOwners(of: origin.tab, in: origin.pane) {
+        if let link = controllingLink(of: owner, from: origin) { links.append((link, owner)) }
+      }
+
+      for owner in chipOwners(of: origin.tab, in: origin.pane) {
+        for link in controlledLinks(of: owner, from: origin) { links.append((link, owner)) }
+      }
+    }
+
+    paletteGoToLinks = links
+
+    return links
+  }
+
   /// The go-to entries for the target pane's selected tab.
   ///
   /// One entry takes the user to the tab each controller behind the authority marker runs in.
@@ -259,21 +306,7 @@ extension MainWindowController {
   /// Every title names its controller, so typing the name finds them. The detail names the
   /// target's window and applet type.
   private func goToCandidates(target: NodeID, startingAt start: Int) -> [PaletteCandidate] {
-    guard let applet = paneArea.applet(for: target) else { return [] }
-
-    let origin = PaletteTabKey(pane: target, tab: applet.publishedTabs.selected)
-
-    var links: [(link: GoToLink, owner: GroupOwner)] = []
-
-    for owner in authorityOwners(of: origin.tab, in: origin.pane) {
-      if let link = controllingLink(of: owner, from: origin) { links.append((link, owner)) }
-    }
-
-    for owner in chipOwners(of: origin.tab, in: origin.pane) {
-      for link in controlledLinks(of: owner, from: origin) { links.append((link, owner)) }
-    }
-
-    return links.enumerated().compactMap { index, item in
+    goToLinks(target: target).enumerated().compactMap { index, item in
       guard let info = targetInfo(item.link.target), let window = windowLabel(of: info.window)
       else { return nil }
 
@@ -309,41 +342,6 @@ extension MainWindowController {
     }
   }
 
-  /// One entry for each tab of each pane, in tree order. The tree is the only source, so a pane
-  /// that closed takes its tabs with it.
-  private func tabCandidates(target: NodeID) -> [PaletteCandidate] {
-    var entries: [(key: PaletteTabKey, entry: PaletteEntry)] = []
-
-    for pane in paneArea.tree.paneIDs {
-      guard let applet = paneArea.applet(for: pane) else { continue }
-
-      let list = applet.publishedTabs
-      let type = appletTypes.first { $0.typeID == applet.typeID }
-
-      for tab in list.all {
-        let title = PaletteText.neutralized(tab.title)
-        let detail = PaletteText.neutralized(tab.details.joined(separator: " "))
-
-        let entry = PaletteEntry(
-          id: .tab(pane: pane, tab: tab.id), kind: .tab,
-          title: title.isEmpty ? "Untitled" : title, appletName: type?.displayName,
-          symbolName: type?.symbolName, appletTypeID: applet.typeID,
-          detail: detail.isEmpty ? nil : detail,
-          isEnabled: true, isCurrent: pane == target && tab.id == list.selected)
-
-        entries.append((PaletteTabKey(pane: pane, tab: tab.id), entry))
-      }
-    }
-
-    let live = Set(entries.map(\.key))
-    tabRecency.removeAll { !live.contains($0) }
-
-    return entries.enumerated().map { order, item in
-      PaletteCandidate(
-        entry: item.entry, recencyRank: tabRecency.firstIndex(of: item.key), order: order)
-    }
-  }
-
   /// Updates the rows in place after a short wait, so a burst of title changes costs one pass.
   func schedulePaletteRefresh() {
     guard isPaletteVisible, !paletteRefreshPending else { return }
@@ -354,7 +352,11 @@ extension MainWindowController {
       guard let self else { return }
 
       paletteRefreshPending = false
-      updateCommandPaletteInPlace()
+
+      let stale = paletteGoToStale
+
+      paletteGoToStale = false
+      updateCommandPaletteInPlace(rebuildingGoTos: stale)
     }
   }
 
@@ -519,9 +521,11 @@ extension MainWindowController {
   /// refuses to select, leaves the palette up with its row in place, and says so. The palette hides
   /// without taking the keyboard back, so the chosen tab ends up holding it.
   private func chooseTab(pane: NodeID, tab: AppletTabID, title: String) {
-    guard let applet = paneArea.applet(for: pane), applet.publishedTabs.contains(tab),
-      applet.selectTab(id: tab)
-    else {
+    guard let applet = paneArea.applet(for: pane), applet.selectTab(id: tab) else {
+      if paneArea.applet(for: pane)?.publishedTabs.contains(tab) != true {
+        forgetPaletteTab(pane: pane, tab: tab)
+      }
+
       updateCommandPaletteInPlace()
       postTabGone(for: title)
       return

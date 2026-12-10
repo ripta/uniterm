@@ -205,31 +205,6 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     var tabCount = 0
   }
 
-  /// What a `refresh` was told changed. Every call names its change, so a call that forgets to
-  /// does not compile. The saved-state revision moves where the write happens, and `refresh`
-  /// reports to the host whenever it moved, whatever the declared change says.
-  enum Change {
-    /// One tab's title, load state, markers, or record.
-    case tab(BrowserTab)
-
-    /// Several tabs, such as the tabs a grant's end changed.
-    case tabs([BrowserTab])
-
-    case selection
-
-    /// Tabs opened. Their entries are published as they join.
-    case inserted
-
-    /// Tabs closed, by ID.
-    case removed([AppletTabID])
-
-    /// A change that names no tab, such as a download's progress, a dialog, or the unsent marks.
-    case noTab
-
-    /// A change every tab may show, such as the pane's authority. It walks every tab once.
-    case pane
-  }
-
   /// The selected tab.
   var tab: BrowserTab { tabs[selectedIndex] }
 
@@ -316,10 +291,12 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
 
     for tab in tabs { publish(tab) }
 
+    _ = store.takeChange()
+
     downloads.delegate = self
 
     wire()
-    refresh(.noTab)
+    refresh(.none)
   }
 
   public var view: NSView { content }
@@ -716,7 +693,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     target.blocking.toggle()
 
     content.show(blockingBypassed: target.blocking.bypassed)
-    refresh(.tab(target))
+    refresh(.changed(target.id))
   }
 
   @discardableResult
@@ -789,7 +766,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     splice(inserting: [opened], at: position, selecting: position)
 
     showSelectedTab(replacingEdit: true)
-    refresh(.inserted)
+    refresh(.inserted(position..<position + 1))
     content.focusAddress()
 
     return opened.id
@@ -831,7 +808,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
 
     showSelectedTab(replacingEdit: true)
     syncDialog(restoringFocus: false)
-    refresh(.inserted)
+    refresh(.inserted(position..<position + 1))
 
     if started { opened.load(url) }
 
@@ -1073,7 +1050,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     if wasSelected { loadIfNeverLoaded() }
 
     syncDialog(restoringFocus: false)
-    refresh(.removed(Array(leavingIDs)))
+    refresh(.removed(leavingIDs))
 
     if hadFocus { focus() }
   }
@@ -1120,7 +1097,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
         inserting: [reopened], at: position,
         selecting: position <= selectedIndex ? selectedIndex + 1 : selectedIndex)
 
-      refresh(.inserted)
+      refresh(.inserted(position..<position + 1))
       return .reopened(title: entry.title)
     }
 
@@ -1130,7 +1107,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
 
     loadIfNeverLoaded()
 
-    refresh(.inserted)
+    refresh(.inserted(position..<position + 1))
     return .reopened(title: entry.title)
   }
 
@@ -1161,7 +1138,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
       content.show(address: Self.address(of: changed))
     }
 
-    refresh(.tab(changed))
+    refresh(.changed(changed.id))
   }
 
   func tab(_ tab: BrowserTab, notice level: StatusLevel, text: String) {
@@ -1208,7 +1185,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
 
   func tabUnsentInputDidChange(_ tab: BrowserTab) {
     unsentGeneration += 1
-    refresh(.noTab)
+    refresh(.none)
   }
 
   func tabHoldsDialog(_ tab: BrowserTab) -> Bool {
@@ -1261,7 +1238,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     }
 
     syncDialog(restoringFocus: false)
-    refresh(.tab(lost))
+    refresh(.changed(lost.id))
   }
 
   func tab(_ tab: BrowserTab, raw notice: RawNotice) {
@@ -1313,7 +1290,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     let held = dialogs.hold(dialog)
 
     syncDialog(restoringFocus: false)
-    refresh(.noTab)
+    refresh(.none)
 
     return held
   }
@@ -1328,7 +1305,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     }
 
     syncDialog(restoringFocus: true)
-    refresh(.noTab)
+    refresh(.none)
   }
 
   /// The user chose to stop a page's dialogs. The tab learns first, so a script that continues at
@@ -1338,7 +1315,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     if let tab = dialog.tab, rebuildWaiting.contains(tab.id) {
       rebuild(tab)
       syncDialog(restoringFocus: true)
-      refresh(.noTab)
+      refresh(.none)
       return
     }
 
@@ -1349,7 +1326,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     if let tab = dialog.tab { dialogs.dismissAll(for: tab) }
 
     syncDialog(restoringFocus: true)
-    refresh(.noTab)
+    refresh(.none)
   }
 
   /// Shows the selected tab's oldest waiting dialog, or hides the one on show when it is not that
@@ -1432,11 +1409,11 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
 
       showSelectedTab(replacingEdit: true)
       syncDialog(restoringFocus: false)
-      refresh(.inserted)
+      refresh(.inserted(position..<position + 1))
 
       if hadFocus { content.window?.makeFirstResponder(popup.webView) }
     } else {
-      refresh(.inserted)
+      refresh(.inserted(position..<position + 1))
       post(.info, "A page opened a new tab in the background.", from: opener)
     }
 
@@ -1617,7 +1594,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
 
     if started { for (held, url) in opened { held.load(url) } }
 
-    refresh(.inserted)
+    refresh(opened.isEmpty ? .none : .inserted(position..<position + opened.count))
 
     if attempts > addresses.count {
       post(
@@ -1663,7 +1640,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
   // MARK: Downloads
 
   func downloadsDidChange(_ downloads: BrowserDownloads) {
-    refresh(.noTab)
+    refresh(.none)
   }
 
   func downloads(_ downloads: BrowserDownloads, finished name: String, at url: URL) {
@@ -1925,30 +1902,19 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
   }
 
   /// Brings the published entries and the host up to date with `change`. The entries of the tabs
-  /// the change names are recomputed, and the bar and the host follow. The host hears about the
-  /// pane whenever the saved-state revision moved, whatever `change` says, so a write that missed
-  /// its declaration still reaches the next save.
-  func refresh(_ change: Change) {
+  /// `change` names are recomputed, or every entry when it names the whole list. `change` is a
+  /// declaration. The host hears what the store journaled, which is exact, and only when something
+  /// changed. The host also hears about the pane whenever the saved-state revision moved, whatever
+  /// `change` says, so a write that missed its declaration still reaches the next save.
+  func refresh(_ change: AppletTabChange) {
     guard !closed else { return }
 
-    var entriesChanged = false
-
-    switch change {
-    case .tab(let tab):
-      if holds(tab) { entriesChanged = publish(tab) }
-
-    case .tabs(let named):
-      for tab in named where holds(tab) {
-        if publish(tab) { entriesChanged = true }
+    if change.isWholeList {
+      for tab in tabs { publish(tab) }
+    } else {
+      for id in change.changed {
+        if let named = tabByID[id] { publish(named) }
       }
-
-    case .pane:
-      for tab in tabs {
-        if publish(tab) { entriesChanged = true }
-      }
-
-    case .selection, .inserted, .removed, .noTab:
-      break
     }
 
     verifyDeclaration(change)
@@ -1964,23 +1930,12 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
 
     content.show(tabs: publishedTabs)
 
-    let structural: Bool
-
-    switch change {
-    case .inserted, .removed: structural = true
-    default: structural = false
-    }
-
-    let tabsChanged =
-      entriesChanged || structural || selectedID != lastReported.selected
-      || tabs.count != lastReported.tabCount
-
     let dialogCount = dialogs.pending.count
 
     let changed =
       revision != lastReported.revision || title != lastReported.title
       || segments != lastReported.segments || unsentGeneration != lastReported.unsent
-      || dialogCount != lastReported.dialogs || tabsChanged
+      || dialogCount != lastReported.dialogs || store.hasPendingChange
 
     lastReported = Reported(
       revision: revision, title: title, segments: segments, unsent: unsentGeneration,
@@ -1990,14 +1945,20 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
 
     host?.appletDidChange(self)
 
-    if tabsChanged { host?.appletTabsDidChange(self) }
+    let reported = store.takeChange()
+
+    verifyDrain(reported, against: change)
+
+    if !reported.isNone { host?.appletTabsDidChange(self, change: reported) }
   }
 
-  /// Two checks that cost a constant. A record that changed with no move of the saved-state
-  /// revision, and a tab count or selection that changed since the last report with no move, would
-  /// each skip a save. Both trip in a debug build and are made good by moving the revision.
-  private func verifyDeclaration(_ change: Change) {
-    if case .tab(let tab) = change, holds(tab), tab.recordEncodes != tab.encodesAtRevisionMove {
+  /// Checks that cost a constant. A record that changed with no move of the saved-state revision,
+  /// and a tab count or selection that changed since the last report with no move, would each skip
+  /// a save. Both trip in a debug build and are made good by moving the revision.
+  private func verifyDeclaration(_ change: AppletTabChange) {
+    for id in change.changed {
+      guard let tab = tabByID[id], tab.recordEncodes != tab.encodesAtRevisionMove else { continue }
+
       assertionFailure("a tab's record changed without moving the saved-state revision")
       tab.encodesAtRevisionMove = tab.recordEncodes
       savedStateChanged()
@@ -2008,6 +1969,23 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     {
       assertionFailure("the tab list or the selection changed without moving the revision")
       savedStateChanged()
+    }
+  }
+
+  /// Checks the drained journal against the declaration. A declaration that names a removed tab
+  /// the pane still holds, an insert past the tab count, or leaves a changed tab undeclared trips.
+  /// A nested refresh may drain inserts and removes before the declaring one runs, so the drain is
+  /// not compared with the declaration's removes and inserts.
+  private func verifyDrain(_ drained: AppletTabChange, against change: AppletTabChange) {
+    guard !change.isWholeList else { return }
+
+    let inserted = change.inserted.allSatisfy { $0.upperBound <= tabs.count }
+    let removed = change.removed.allSatisfy { tabByID[$0] == nil }
+
+    if drained.isWholeList || !drained.changed.isSubset(of: change.changed) || !inserted
+      || !removed
+    {
+      assertionFailure("a refresh declared a tab change the tab list does not bear out")
     }
   }
 }

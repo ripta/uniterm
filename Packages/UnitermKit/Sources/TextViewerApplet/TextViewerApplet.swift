@@ -1462,7 +1462,7 @@ public final class TextViewerApplet: Applet, SourceReplacing {
     self.authority = authority
     publishedTabs = AppletTabList(
       first: authority.applyingOneTabMarker(to: publishedTabs.first))
-    host?.appletTabsDidChange(self)
+    host?.appletTabsDidChange(self, change: .all)
   }
 
   public func focus() {
@@ -1511,7 +1511,7 @@ public final class TextViewerApplet: Applet, SourceReplacing {
       publishedTabs = AppletTabList(
         first: authority.applyingOneTabMarker(
           to: AppletTab(id: publishedTabs.first.id, title: newTitle)))
-      host?.appletTabsDidChange(self)
+      host?.appletTabsDidChange(self, change: .all)
     }
 
     host?.appletDidChange(self)

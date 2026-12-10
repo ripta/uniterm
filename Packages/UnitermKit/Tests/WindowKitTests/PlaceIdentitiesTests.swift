@@ -98,4 +98,82 @@ final class PlaceIdentitiesTests: XCTestCase {
     XCTAssertEqual(gone.compactMap { identities.place(of: $0) }.count, 0)
     XCTAssertEqual(stays.compactMap { identities.place(of: $0) }.count, 2)
   }
+
+  /// Catches a keyed drop that takes the wrong tab's identity, or one that takes a neighbor's in
+  /// another pane. Dropping a named tab forgets only that identity, in that pane. The pane keeps
+  /// its own, a tab that never had one costs nothing, and the index count follows.
+  func testForgettingNamedTabsDropsOnlyThoseIdentities() {
+    let identities = PlaceIdentities()
+    let (pane, other) = (NodeID(rawValue: 1), NodeID(rawValue: 2))
+    let tabs = (0..<4).map { _ in AppletTabID.make() }
+
+    let paneText = identities.pane(pane, in: 7)
+    let texts = tabs.map { identities.tab($0, in: pane, of: 7) }
+    let sameTabElsewhere = identities.tab(tabs[0], in: other, of: 7)
+
+    XCTAssertEqual(identities.tabIdentityCount(in: pane, of: 7), 4)
+
+    identities.forget(tabs: [tabs[0], tabs[2], AppletTabID.make()], in: pane, of: 7)
+
+    XCTAssertNil(identities.place(of: texts[0]))
+    XCTAssertNil(identities.place(of: texts[2]))
+    XCTAssertNotNil(identities.place(of: texts[1]))
+    XCTAssertNotNil(identities.place(of: texts[3]))
+    XCTAssertNotNil(identities.place(of: paneText))
+    XCTAssertNotNil(identities.place(of: sameTabElsewhere))
+    XCTAssertEqual(identities.tabIdentityCount(in: pane, of: 7), 2)
+    XCTAssertEqual(identities.tabIdentityCount(in: other, of: 7), 1)
+    XCTAssertNotEqual(identities.tab(tabs[0], in: pane, of: 7), texts[0])
+  }
+
+  /// Catches a prune that walks identities of other panes or other windows. The predicate runs once
+  /// for each tab identity the pane holds, and for no other. A tab it keeps keeps its identity.
+  func testPruningAPaneAsksAboutItsOwnTabsOnly() {
+    let identities = PlaceIdentities()
+    let (pane, other) = (NodeID(rawValue: 1), NodeID(rawValue: 2))
+    let mine = (0..<3).map { _ in AppletTabID.make() }
+    let theirs = (0..<50).map { _ in AppletTabID.make() }
+
+    let texts = mine.map { identities.tab($0, in: pane, of: 7) }
+
+    for tab in theirs {
+      _ = identities.tab(tab, in: other, of: 7)
+      _ = identities.tab(tab, in: pane, of: 8)
+    }
+
+    var asked: [AppletTabID] = []
+
+    identities.forgetTabs(in: pane, of: 7) { tab in
+      asked.append(tab)
+
+      return tab == mine[1]
+    }
+
+    XCTAssertEqual(Set(asked), Set(mine))
+    XCTAssertEqual(asked.count, 3)
+    XCTAssertNil(identities.place(of: texts[0]))
+    XCTAssertNotNil(identities.place(of: texts[1]))
+    XCTAssertNil(identities.place(of: texts[2]))
+    XCTAssertEqual(identities.tabIdentityCount(in: other, of: 7), 50)
+    XCTAssertEqual(identities.tabIdentityCount(in: pane, of: 8), 50)
+  }
+
+  /// Catches an index that outlives the identities it counts. A pane's forget and a window's forget
+  /// both empty the pane's count, so a later tab of that pane starts a fresh count.
+  func testTheIndexEmptiesWithThePaneAndWithTheWindow() {
+    let identities = PlaceIdentities()
+    let (pane, other) = (NodeID(rawValue: 1), NodeID(rawValue: 2))
+
+    _ = identities.tab(.make(), in: pane, of: 7)
+    _ = identities.tab(.make(), in: other, of: 7)
+
+    identities.forget(pane: pane, in: 7)
+
+    XCTAssertEqual(identities.tabIdentityCount(in: pane, of: 7), 0)
+    XCTAssertEqual(identities.tabIdentityCount(in: other, of: 7), 1)
+
+    identities.forget(window: 7)
+
+    XCTAssertEqual(identities.tabIdentityCount(in: other, of: 7), 0)
+  }
 }

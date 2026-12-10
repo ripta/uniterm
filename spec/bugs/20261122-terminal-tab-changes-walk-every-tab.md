@@ -1,8 +1,8 @@
 # A terminal pane walks every tab at each title change and tab switch
 
-**Status:** fixed 2026-11-23, for the switch and resize walks. The title array and the published list stay with
-UTERM-053 M1, and the lookups by tab ID with UTERM-058 M2.
-**Fixed:** 2026-11-23
+**Status:** fixed 2026-12-09. The switch and resize walks were fixed 2026-11-23. The title array and the published list
+were fixed by UTERM-053 M1, and the walk at every report and the lookups by tab ID by UTERM-058 M2.
+**Fixed:** 2026-12-09
 **Estimate:** small to medium; the one non-trivial decision, how a resize reaches every live session, was settled by
 the user: a session area view.
 
@@ -53,5 +53,17 @@ Files changed:
 - `UITests/TabsUITests.swift`: `testAHiddenTabsShellSeesTheWindowSize` checks in the real app that a hidden tab's shell
   sees a window resize
 
-Still open, owned elsewhere: the title array in the title-change handler and the computed published list belong to
-UTERM-053 M1. The lookups by tab ID belong to UTERM-058 M2.
+### Fixed 2026-12-09 by UTERM-058 M2
+
+The terminal's tabs and its ID map now live in one value, `TerminalTabTable`, with one splice that every open, close,
+and start-time drop goes through. Each tab owns its published entry, so the applet no longer rebuilds its store at every
+report. A title or directory event publishes one entry and reports that tab's ID. `contains` and `selectTab(id:)` read
+only the tab they name.
+
+Files changed:
+
+- `Packages/UnitermKit/Sources/TerminalApplet/TerminalTabTable.swift`: new
+- `Packages/UnitermKit/Sources/TerminalApplet/TerminalApplet.swift`
+- `Packages/UnitermKit/Tests/TerminalAppletTests/TerminalTabReportTests.swift`: the reports by ID, and
+  `testLookupsByIDReadAConstantNumberOfEntries`
+- `Packages/UnitermKit/Tests/TerminalAppletTests/TerminalTabDriftTests.swift`: a seeded random sequence

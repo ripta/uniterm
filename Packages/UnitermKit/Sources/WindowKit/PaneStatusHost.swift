@@ -56,8 +56,8 @@ final class PaneStatusHost: AppletHost {
     window?.appletDidChange(applet)
   }
 
-  func appletTabsDidChange(_ applet: any Applet) {
-    window?.appletTabsDidChange(applet)
+  func appletTabsDidChange(_ applet: any Applet, change: AppletTabChange) {
+    window?.appletTabsDidChange(applet, change: change)
   }
 
   func applet(_ applet: any Applet, confirm request: AppletConfirmation, lifetime: LinkLifetime?)

@@ -310,24 +310,28 @@ extension MainWindowController {
 
   // MARK: Palette commands on the selected tab
 
+  /// The pane's selected tab, read by ID and position. A palette keystroke checks these commands,
+  /// so none of them copies the tabs.
   private func selectedTab(of pane: NodeID?) -> (applet: any Applet, tab: AppletTab, index: Int)? {
     guard let pane, let applet = paneArea.applet(for: pane) else { return nil }
 
     let list = applet.publishedTabs
 
-    guard let index = list.all.firstIndex(where: { $0.id == list.selected }) else { return nil }
+    guard let tab = list.tab(for: list.selected), let index = list.selectedPosition else {
+      return nil
+    }
 
-    return (applet, list.all[index], index)
+    return (applet, tab, index)
   }
 
   func canCloseOtherTabs(_ pane: NodeID?) -> Bool {
-    (selectedTab(of: pane)?.applet.publishedTabs.all.count ?? 0) > 1
+    (selectedTab(of: pane)?.applet.publishedTabs.count ?? 0) > 1
   }
 
   func canCloseTabsToTheRight(_ pane: NodeID?) -> Bool {
     guard let selected = selectedTab(of: pane) else { return false }
 
-    return selected.index < selected.applet.publishedTabs.all.count - 1
+    return selected.index < selected.applet.publishedTabs.count - 1
   }
 
   func canRebuildSelectedTab(_ pane: NodeID?) -> Bool {

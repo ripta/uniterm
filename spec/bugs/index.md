@@ -47,7 +47,7 @@
 | [20261122-map-save-reads-file-on-main-thread](20261122-map-save-reads-file-on-main-thread.md) | Saving a map reads its file on the main thread | fixed |
 | [20261122-closing-pane-on-dead-mount-may-join-io-thread](20261122-closing-pane-on-dead-mount-may-join-io-thread.md) | Closing a pane whose shell is stuck on a dead mount may freeze the app | not-reproducible |
 | [20261122-terminal-tab-changes-walk-every-tab](20261122-terminal-tab-changes-walk-every-tab.md) | A terminal pane walks every tab at each title change and tab switch | fixed |
-| [20261122-palette-rebuild-walks-every-tab](20261122-palette-rebuild-walks-every-tab.md) | The palette rebuilds and filters every tab of every pane while it shows | proposed |
+| [20261122-palette-rebuild-walks-every-tab](20261122-palette-rebuild-walks-every-tab.md) | The palette rebuilds and filters every tab of every pane while it shows | fixed |
 | [20261122-tab-close-button-may-close-a-shifted-tab](20261122-tab-close-button-may-close-a-shifted-tab.md) | A tab's close button may close a neighboring tab after the tabs shift | fixed |
 | [20261122-browser-close-encodes-every-tab-history-on-main-thread](20261122-browser-close-encodes-every-tab-history-on-main-thread.md) | Closing a browser pane encodes every tab's history on the main thread | fixed |
 | [20261122-map-describe-encodes-document-at-every-save](20261122-map-describe-encodes-document-at-every-save.md) | A map pane encodes its undo part at every save and change check | fixed |
@@ -57,7 +57,7 @@
 | [20261123-map-saved-through-a-symlink-stays-dirty](20261123-map-saved-through-a-symlink-stays-dirty.md) | A map saved through a symlink stays unsaved | fixed |
 | [20261123-map-file-change-reads-file-on-main-thread](20261123-map-file-change-reads-file-on-main-thread.md) | A map's file-change check reads the whole file on the main thread | fixed |
 | [20261123-package-admission-read-has-no-bound](20261123-package-admission-read-has-no-bound.md) | A controller package read that never returns leaves its admission pending forever | fixed |
-| [20261123-script-tab-numbers-keep-closed-tabs](20261123-script-tab-numbers-keep-closed-tabs.md) | A window's script tab numbers keep an entry for every tab ever seen | proposed |
+| [20261123-script-tab-numbers-keep-closed-tabs](20261123-script-tab-numbers-keep-closed-tabs.md) | A window's script tab numbers keep an entry for every tab ever seen | fixed |
 | [20261126-detached-image-zoom-wait-never-settles](20261126-detached-image-zoom-wait-never-settles.md) | A program's zoom wait on a detached image pane never settles until the pane comes back | fixed |
 | [20261126-memory-warning-stops-sorting-in-open-data-panes](20261126-memory-warning-stops-sorting-in-open-data-panes.md) | A memory-pressure warning stops sorting in every data pane already open | fixed |
 | [20261126-file-menu-shows-two-open-items-for-viewers](20261126-file-menu-shows-two-open-items-for-viewers.md) | The File menu shows two items titled "Open…" while a viewer is focused | fixed |
@@ -129,3 +129,4 @@
 | [20261208-a-second-instance-brings-back-cleared-hsts-hosts](20261208-a-second-instance-brings-back-cleared-hsts-hosts.md) | A second running instance brings back the HTTPS-only hosts another instance cleared | open, not confirmed |
 | [20261208-hsts-file-with-no-version-is-overwritten](20261208-hsts-file-with-no-version-is-overwritten.md) | An HSTS file with no version is overwritten, and version 0 reads as newer | open, not confirmed |
 | [20261208-new-tab-and-restored-tab-can-run-different-shells](20261208-new-tab-and-restored-tab-can-run-different-shells.md) | A new tab and a restored tab can run different shells when uniterm is started from a terminal | open |
+| [20261209-palette-go-tos-walk-every-tab-of-controlled-panes](20261209-palette-go-tos-walk-every-tab-of-controlled-panes.md) | Showing the palette on a controller's tab walks every tab of each pane the controller can act on | open |

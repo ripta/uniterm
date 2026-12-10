@@ -939,7 +939,7 @@ public final class MapViewerApplet: Applet, SourceReplacing {
     self.authority = authority
     publishedTabs = AppletTabList(
       first: authority.applyingOneTabMarker(to: publishedTabs.first))
-    host?.appletTabsDidChange(self)
+    host?.appletTabsDidChange(self, change: .all)
   }
 
   public func focus() {
@@ -1052,7 +1052,7 @@ public final class MapViewerApplet: Applet, SourceReplacing {
 
     if tab != publishedTabs.first {
       publishedTabs = AppletTabList(first: tab)
-      host?.appletTabsDidChange(self)
+      host?.appletTabsDidChange(self, change: .all)
     }
   }
 
@@ -1635,7 +1635,7 @@ extension MapViewerApplet {
       changedOnDisk = false
       refresh()
       host?.appletDidChange(self)
-      host?.appletTabsDidChange(self)
+      host?.appletTabsDidChange(self, change: .all)
 
       return true
 
