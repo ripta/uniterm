@@ -93,3 +93,4 @@
 | UTERM-059 M1 | UTERM-052 M2 | Needs UTERM-052 M2's saved-state revision. Placed after UTERM-053 M1, so every write to the terminal's tabs reaches the one place the revision observers watch |
 | UTERM-058 M1-M3 | UTERM-053 M1 | M1 measures after UTERM-053 M1's read-through view. Placed after UTERM-059 M1, so M2's terminal ID map joins a terminal whose writes already move the revision |
 | UTERM-068 M5 | UTERM-068 M2 | Split from M1-M4: needs a machine on macOS 26.0 to run M1's navigation and budget proofs and M2's packaged-asset checks |
+| UTERM-062 M1-M5 | UTERM-063, UTERM-064 | UTERM-006 M5 must name a tab before it is built, which UTERM-065 carries. Split from M6, the user's own check |
