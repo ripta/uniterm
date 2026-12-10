@@ -71,20 +71,28 @@ nothing else open.
 No fix can reach Apple's framework. The fixes limit which apps hold a session when a run ends. Each needs a design
 call.
 
-- **Drive a test-owned app in place of Finder.** The three tests need some other app to come forward. A small
-  helper app built with the UI test bundle could do it. `TextViewerUITests.swift:1506` and
-  `MenuBarUITests.swift:642` already launch Calculator for the same purpose, and quit it afterward. A crash would
-  then take down an app the test started. This does not cover the user's frontmost app.
+A partial fix landed with the subject "Bring Calculator forward in the tests that brought Finder". The three tests
+that drove Finder now bring Calculator forward through one helper, `UITests/OtherAppForeground.swift`. It launches
+Calculator when it is not running, and quits it only when the test launched it. No UI test drives Finder now. The
+frontmost app stays exposed. XCUITest still reads it on its own, and this fix does not touch that.
+
+- **Drive a test-owned app in place of Finder.** Done, with Calculator as the app. `TextViewerUITests.swift:1506` and
+  `MenuBarUITests.swift:642` already did the same. A crash would take down an app the test started. A small helper
+  app built with the UI test bundle is still an option, and does not cover the user's frontmost app either.
 - **Put a test-owned app in front before the run.** The Makefile's UI targets could bring a helper app forward
   before the first test, so XCUITest's own reads land on it. The user's frontmost app would then hold no session.
   Whether XCUITest reads only the frontmost app is unchecked.
 - **Run UI tests in their own login session.** A second user account, or a virtual machine, holds none of the
   user's apps. It is the only option that keeps every app of the user's out of reach. It changes how every local
-  UI run starts.
+  UI run starts. A macOS virtual machine is the complete fix. It costs no money. It costs 60 to 100 GB of disk and
+  the time to set it up. Three points are unchecked: which tool runs it, how much slower the UI suite gets, and
+  whether the display, WebKit, and MapKit tests behave the same inside it.
 - **Report it to Apple** with the three crash reports. This publishes them, so the user decides.
 
 ## Workarounds
 
 The work-queue run that saw this stopped running UI tests for the rest of the run, and recorded the classes as
 not run. Quitting other apps before a local UI run limits what a crash can take down. Finder cannot be quit that
-way, and it relaunches by itself.
+way, and it relaunches by itself. No test drives Finder any more, so the run no longer puts a session in it on
+purpose. The app the user left in front is still exposed. Close it, or leave a throwaway app in front, before a
+local UI run.
