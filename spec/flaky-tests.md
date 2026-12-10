@@ -317,6 +317,17 @@ fixed ones.
   under the 0.5 s bound that failed it before.
 - Status: fixed locally. Stays under Potential until CI runs are clean.
 
+### `BrowserRemoteTests.testNavigateReloadBackAndForwardMoveTheControllersTab`, a read during the reload
+
+- Seen: 2026-12-09, once in one CI attempt, in the package job of PR #232. `BrowserRemoteTests.swift:682` failed with
+  `("Optional(AppletKit.JSONValue.string("127.0.0.1"))") is not equal to ("Optional(AppletKit.JSONValue.string("B"))")`
+  after 3.7 s.
+- Cause, traced and not reproduced: the test read the tab as soon as the server saw the reload's request. A reloaded
+  document has no title until its head parses, and the read's title falls back to the address's host meanwhile.
+- Fix: the test waits for the reload to show `B` and stop loading before it reads. The order could not be forced in a
+  test, so this pins the fix and not the failure.
+- Status: fixed locally. Stays under Potential until CI runs are clean.
+
 ### `ImageViewerAppletTests.HelperClientTests.testThePeakFootprintOfALargeDecodeStaysNearTheImage`, a wait that ran out
 
 - Seen: 2026-12-08, once, in the same full local run as the entry above. `HelperClientTests.swift:608` failed with a
