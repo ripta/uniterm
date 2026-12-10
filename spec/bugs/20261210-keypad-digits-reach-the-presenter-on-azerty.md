@@ -33,7 +33,8 @@ are" (`spec/proposals/UTERM-024-controller-input-channel.md:863`). So the code l
 too broad. UTERM-029's milestone check at line 311 already says "the top row".
 
 `ControllerKeyTests/testTheDigitRowAndTheGoToSlideKeysSpellAsThemselvesAndAShiftedDigitIsAnotherKey` proves the digit
-row half. `ControllerKeyRouteTests` sends the numeric-pad flag with arrow keys only. No test sends a keypad digit.
+row half. `ControllerKeyRouteTests` sends the numeric-pad flag with arrow keys only, at line 122. The one other test
+file that names the flag is `HistoryPanelTests`. So no test sends a keypad digit to a controller's key.
 
 ## Repro
 

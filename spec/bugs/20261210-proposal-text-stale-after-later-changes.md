@@ -75,8 +75,8 @@ Line 900, M4 As built: "A screenshot of a terminal in the real app, with the use
 to the user." The user has no such setting. `TerminalConfig.make(palette:)` in
 `Packages/UnitermKit/Sources/TerminalSurface/TerminalConfig.swift:83-122` builds the whole terminal config from the
 Light or Dark palette. Its allow list at lines 19-25 holds no font key. ADR-04 says uniterm does not load the user's
-Ghostty config, and names fonts as a setting that does not exist yet. The user's only choices are Light or Dark, and a
-text size step. A hand check that asks for "your own colors and fonts" asks for nothing a tester can set.
+Ghostty config, and names fonts as a setting that does not exist yet. The colors come from uniterm's Light or Dark
+palette. A hand check that asks for "your own colors and fonts" asks for nothing a tester can set.
 
 ### UTERM-062: one hand check worded two ways
 

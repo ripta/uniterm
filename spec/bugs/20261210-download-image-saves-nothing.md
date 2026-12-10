@@ -25,9 +25,10 @@ No open bug tracked it. The linked-file bug closed as fixed and left this half b
 looks for one item, `WKMenuItemIdentifierDownloadLinkedFile`. `willOpenMenu` at lines 188-193 rewrites the new-window
 items and that one item, and nothing else. Download Image keeps WebKit's own action.
 
-uniterm takes a download only from the navigation delegate's two hooks, where `BrowserTab` adopts it. A download that
-WebKit starts from its own menu action starts no navigation. So it gets no delegate and no destination. That is the
-cause the linked-file bug proved for its item. It is not proved for this one.
+`BrowserTab` adopts a download in three places: the navigation delegate's two hooks at `BrowserTab.swift:1661` and
+`:1667`, and its own `downloadLinkedFile` at `:1766`. A download that WebKit starts from its own menu action starts no
+navigation and passes none of them. So it gets no delegate and no destination. That is the cause the linked-file bug
+proved for its item. It is not proved for this one.
 
 ## Repro
 
@@ -47,8 +48,8 @@ A design call, once a run confirms the flaw. The options match the linked-file b
 
 - Replace the item with the browser's own Download Image. A script in a client world finds the image under the
   click, and `BrowserTab` starts the download with `WKWebView.startDownload(using:)` and adopts it. The user chose
-  this route for Download Linked File on 2026-11-29. `LinkUnderPoint.script` finds links only, so the lookup needs an
-  image case. The linked-file limits would carry over: an image in a frame of another origin is not found, and the
+  this route for Download Linked File on 2026-11-29. `LinkUnderPoint.script` in `BrowserWebView.swift:74-86` matches
+  `a[href]` and `area[href]` only, so the lookup needs an image case. The linked-file limits would carry over: an image in a frame of another origin is not found, and the
   download sends no `Referer`. An image with a `blob:` or `data:` address needs its own answer.
 - Remove the item from the menu. The user saves an image another way. The menu loses an item users expect.
 - Implement the private `_webView:contextMenuDidCreateDownload:` and adopt the download there. The user turned this

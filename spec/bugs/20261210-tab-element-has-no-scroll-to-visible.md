@@ -6,8 +6,8 @@
 ## Observed
 
 UTERM-053's decision "The bar owns one accessibility element per tab" says of the element: "Its scroll-to-visible
-scrolls the bar" (`spec/proposals/UTERM-053-browser-tab-work-never-grows-with-the-tab-count-on-the-main-thread.md:289-290`).
-The Decision Log records the decision on 2026-11-22, and the user accepted the proposal that day.
+scrolls the bar". That is at lines 289-290 of
+`spec/proposals/UTERM-053-browser-tab-work-never-grows-with-the-tab-count-on-the-main-thread.md`. The Decision Log records the decision on 2026-11-22, and the user accepted the proposal that day.
 
 The element has no such action. The same proposal's As built says so at lines 450-451: "The accessibility element has
 no scroll-to-visible action. Swift 6 offers no override for it on the element. VoiceOver scrolling stays as the bar's
@@ -17,8 +17,8 @@ The decision rejected this outcome by name, at lines 293-295: "Relying on VoiceO
 a manual VoiceOver session can test it, and its fallback leaves off-screen markers unreachable, including UTERM-019's
 run-end warning."
 
-So the settled decision is unmet, the gap sits in As built as a best guess, and the decision's text has no marker. The
-user has not been asked.
+So the settled decision is unmet, the gap sits in As built as a best guess, and the decision's text has no marker.
+No entry records the user's answer to that best guess.
 
 ## Cause
 
@@ -28,8 +28,8 @@ show-menu, and nothing that scrolls. `AppletTabBar.scrollTabIntoView(at:)` in
 scroll-to-visible action asks". It has no caller in `Packages/`, `App/`, or `UITests/`.
 
 The bar scrolls for the selected tab only, in `scrollSelectedIntoView` at line 519. Nothing scrolls it when
-accessibility focus lands on another tab's element. "The bar's own focus scroll" in As built names no code I could
-find.
+accessibility focus lands on another tab's element. A search of `AppletTabElement.swift` and `AppletTabBar.swift` for
+"focus" and "scroll" finds no code that As built's "the bar's own focus scroll" could name.
 
 ## Repro
 

@@ -19,8 +19,8 @@ rule, so a PDF above the document's folder shows, as an image does"
 ## Cause
 
 The doc sentence was not updated when the rule was settled. A document the user opened reads its images through
-`ConfinedFile.open(name:in:)`, called from `Packages/UnitermKit/Sources/TextViewerApplet/MarkdownSchemeHandler.swift:391`
-and `:409`. The folder comes from `MarkdownLoading.swift:30`. The rule keeps a read to the document's volume, not to
+`ConfinedFile.open(name:in:)`. The calls are in
+`Packages/UnitermKit/Sources/TextViewerApplet/MarkdownSchemeHandler.swift:391` and `:409`. The folder comes from `MarkdownLoading.swift:30`. The rule keeps a read to the document's volume, not to
 its folder.
 
 `MarkdownAppletTests/testAUserOpenedFileShowsPDFPagesAndSentMarkdownShowsNone` pins the behavior. Its file names

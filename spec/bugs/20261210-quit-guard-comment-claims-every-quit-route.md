@@ -18,8 +18,8 @@ The comment states as fact what the proposal records as open. A reader of the co
 
 The guard was added after two UI runs showed that a second Cmd-Q ended the process while the first quit waited on the
 layout read. Cmd-Q goes through the Quit menu item to `terminate(_:)`, and the override at
-`App/UnitermApplication.swift:19-26` drops it. `LayoutUITests` proves that route. No test and no probe sends a quit
-Apple event, or a logout's, while a quit is held.
+`App/UnitermApplication.swift:19-26` drops it. `LayoutUITests` proves that route. UTERM-051's As built names no test
+and no probe that sends a quit Apple event, or a logout's, while a quit is held.
 
 If a logout's quit does not pass through `terminate(_:)`, the guard misses it. The same As built block says what
 follows: the process ends at once, the delegate is not called again, and the launch does not finish.

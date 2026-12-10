@@ -15,8 +15,9 @@ The next zoom action then goes the wrong way:
 - Zoom In halves the magnification. It asks for twice the scale, and the clamp answers with the new ceiling, which is
   half the scale on screen.
 - A pinch outward snaps the image down to the same ceiling.
-- For a file at 72 dots per inch, the status bar reads 3,200%. A program that asks for that same zoom is refused with
-  "the most this image zooms is 16 times actual size".
+- For a file at 72 dots per inch, the status bar reads 3,200%. A program that may see the image and asks for that same
+  zoom is refused with "the most this image zooms is 16 times actual size". A program that may not see it is not
+  refused (`ImageViewerApplet+Remote.swift:275`). Its request is held at the ceiling, so its zoom shrinks the image.
 
 A move the other way, from scale 2 to scale 1, breaks nothing. The image sits at half the new ceiling.
 
