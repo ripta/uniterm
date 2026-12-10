@@ -67,7 +67,7 @@ final class PaneSnapshotTests: XCTestCase {
     XCTAssertEqual(snapshot.segments, [])
     XCTAssertTrue(snapshot.isRunningSomething)
     XCTAssertEqual(snapshot.runningLabels, ["one", "two"])
-    XCTAssertNil(snapshot.unsavedWork)
+    XCTAssertTrue(snapshot.unsavedWork.isEmpty)
     XCTAssertEqual(snapshot.currentDirectory, "/synthetic/here")
     XCTAssertEqual(snapshot.closedTabStamps, [7])
 

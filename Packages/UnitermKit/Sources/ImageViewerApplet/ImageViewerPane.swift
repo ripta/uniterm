@@ -604,8 +604,7 @@ extension ImageViewerApplet: UserFileSourcing {
 extension ImageViewerApplet {
   public var programTabOpenRefusal: String {
     ViewerOpen.tabOpenRefusal(
-      viewer: "image viewer", empty: "file", replacing: "show to change a tab's image",
-      addsBeside: true)
+      viewer: "image viewer", empty: "file", replacing: "show to change a tab's image")
   }
 
   public func adoptFirstTab(for caller: AppletCaller) {

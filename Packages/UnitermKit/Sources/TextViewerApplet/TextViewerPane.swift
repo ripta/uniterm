@@ -71,7 +71,7 @@ public final class TextViewerApplet: Applet, SourceReplacing, TabAdding, ViewerT
 
   /// Holds a hidden tab's Markdown page while it renders. See `TextTab.parkWhileRendering`.
   let parkingLayer = ParkingLayer()
-  let loadGate = LoadGate()
+  let loadGate = ViewerLoadGate()
 
   /// The notices already posted to the status bar for each tab's file.
   var notices = TabNotices()
@@ -567,62 +567,6 @@ public final class TextViewerApplet: Applet, SourceReplacing, TabAdding, ViewerT
   var textLength: Int? { selected.textLength }
   var loadInFlight: Bool { selected.loadInFlight }
   var sidebarShown: Bool { selected.sidebarShown }
-}
-
-/// Bounds how many decoder helpers a pane's tabs run at once, so a drop of many files never starts
-/// them all together. A freed slot goes to the selected tab's waiting load first, then to the oldest.
-@MainActor
-final class LoadGate {
-  private struct Waiter {
-    var isSelected: () -> Bool
-    var admitted: () -> Void
-  }
-
-  let limit: Int
-  private(set) var running = 0
-  private var waiting: [Waiter] = []
-
-  init(limit: Int = 4) {
-    self.limit = limit
-  }
-
-  var waitingCount: Int { waiting.count }
-
-  /// Asks for a slot. `admitted` runs once the caller holds one, at once when one is free. The
-  /// caller releases it with `leave`.
-  func request(isSelected: @escaping () -> Bool, admitted: @escaping () -> Void) {
-    if running < limit, waiting.isEmpty {
-      running += 1
-      admitted()
-
-      return
-    }
-
-    waiting.append(Waiter(isSelected: isSelected, admitted: admitted))
-    onWaiting?()
-  }
-
-  /// Called each time a request has to wait, so a test learns that a load reached the gate without
-  /// polling for it.
-  var onWaiting: (() -> Void)?
-
-  /// Returns once the caller holds a slot.
-  func enter(isSelected: @escaping () -> Bool) async {
-    await withCheckedContinuation { continuation in
-      request(isSelected: isSelected) { continuation.resume() }
-    }
-  }
-
-  func leave() {
-    running -= 1
-
-    while running < limit, !waiting.isEmpty {
-      let at = waiting.firstIndex { $0.isSelected() } ?? 0
-
-      running += 1
-      waiting.remove(at: at).admitted()
-    }
-  }
 }
 
 /// The layer under the pane's views where a hidden tab's Markdown page renders. It is in the

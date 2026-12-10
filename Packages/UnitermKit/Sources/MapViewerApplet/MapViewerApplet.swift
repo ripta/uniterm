@@ -10,66 +10,70 @@ import StatusKit
 import Theme
 import UniformTypeIdentifiers
 
-/// Shows a map that the user can pan and zoom, in one of three styles, with the pins of a GeoJSON
-/// file on it.
+/// One map file in a tab of a map viewer pane: its pins, its edits and undo history, its region and
+/// style, and its map view.
 ///
-/// MapKit owns the map and its gestures. The applet keeps the visible region and the style in its
-/// description, and `describe()` reads memory only. The region is saved when the map settles, not
-/// at every frame.
+/// MapKit owns the map and its gestures. The tab keeps the visible region and the style in its
+/// record, and the record is read from memory only. The region is saved when the map settles, not at
+/// every frame.
 ///
-/// Every file load goes through `replaceSource`. The open panel, a drop, the router, and a restore
-/// reach the same path, which finds the file and parses it off the main thread. The file's pins are
-/// their own layer, so loading another file replaces them and nothing else. The description holds
-/// the file's path and bookmark, never its pins.
+/// The file's pins are their own layer, so loading another file replaces them and nothing else. The
+/// record holds the file's path and bookmark, never its pins. A file the user chooses, or a program
+/// sends, loads beside what the tab shows. The file reads and parses off the main thread, and the tab
+/// swaps only once it has parsed. A file that cannot be opened leaves the pins, the edits, and the
+/// saved path alone.
 ///
-/// A file the user chooses, from the panel or a drop, or a program sends, loads beside the map. The
-/// file reads and parses off the main thread, and the pane swaps only once it has parsed. A file
-/// that cannot be opened leaves the pins, the edits, and the saved path alone.
+/// A tab that was restored and never selected builds no map view. It keeps its record, and its
+/// description saves back exactly as it was read. The view is built the first time the tab is on
+/// screen, or something asks for the view itself.
+///
+/// The tab changes its own state and asks the pane to report it. The pane owns the list, the owners,
+/// the events, and every report to the host.
 @MainActor
-public final class MapViewerApplet: Applet, SourceReplacing, ViewerTabOwning, TabOpenRefusing {
-  public let typeID = MapViewerDescription.typeID
-  public weak var host: (any AppletHost)?
-  public let isRunningSomething = false
+final class MapTab: ViewerTab {
+  let id: AppletTabID
+  let entry: AppletTabEntry
 
-  /// Where the pane's events go. An attached exec driver is the only sink.
-  public let events = AppletEventOutlet()
+  /// The pane the tab belongs to. It is set before the tab does any work.
+  weak var pane: MapViewerApplet?
 
-  public private(set) var title = MapViewerApplet.untitled
-  public private(set) var segments: [AppletSegment] = []
-  public internal(set) var publishedTabs: AppletTabList
+  var host: (any AppletHost)? { pane?.host }
 
-  /// Who owns each tab, in a pane a program reaches as a member of its group.
-  var tabOwners = ViewerTabOwners()
+  private(set) var title = MapTab.untitled
+  private(set) var segments: [AppletSegment] = []
 
-  /// The grants that can act on the pane now. The one tab carries the authority marker while any
-  /// can.
-  var authority = PaneAuthority.none
-  public let openPicker: OpenPicker
-
-  public let directoryResolver: DirectoryResolver
-  public let sourceSwap = SourceSwap()
-
-  public var shownSourceName: String? {
+  var shownSourceName: String? {
     guard fileFailure == nil else { return nil }
 
     return record.path.map { ($0 as NSString).lastPathComponent }
   }
 
-  private static let untitled = "Map"
+  static let untitled = "Map"
+
   /// The bounds on a file the map reads and on a document the user edits. Tests replace it to reach
   /// a bound without building a file that size.
   var limits = GeoJSONLimits()
 
-  let content = MapViewerView()
+  /// The map view, once something needs it. See `content`.
+  private(set) var builtContent: MapViewerView?
+
   let places: PlaceNamer
   private let services: PlaceServices
   var record: MapViewerDescription
   private(set) var closed = false
 
-  /// The pin listings programs hold, one per caller. They end with the grant, with a new control
-  /// generation, and when the pane closes or drops its document.
+  /// True while the tab is not the selected one, or the pane's view is off screen. It follows from
+  /// the selection, so no call has to say it.
+  var isOffScreen: Bool { leftScreen || (pane != nil && !isSelectedTab) }
+
+  var isSelectedTab: Bool { pane?.selected === self }
+
+  /// Set while the pane's view is off screen, as in a closed window.
+  private var leftScreen = false
+
+  /// The pin listings programs hold in this tab, one per caller. They end with the grant, with a
+  /// new control generation, and when the tab drops its document.
   private(set) lazy var listings = MapPinListings(currentPath: { [weak self] in self?.record.path })
-  private var controlGeneration: UInt64?
 
   private(set) var opening: Task<Void, Never>?
   private var openGeneration = 0
@@ -78,13 +82,13 @@ public final class MapViewerApplet: Applet, SourceReplacing, ViewerTabOwning, Ta
   private var aside: AsideLoad?
   private var asideGeneration = 0
 
-  /// The lifetime of the discard question the pane has up. A later choice and a close end it.
+  /// The lifetime of the discard question the tab has up. A later choice and a close end it.
   private var question: LinkLifetime?
 
   /// The file the aside load is opening, while it runs. The status bar names it.
   private var openingFile: URL?
 
-  /// True while the pane holds no file, no document, and no load. That is the placeholder tab.
+  /// True while the tab holds no file, no document, and no load. That is the placeholder tab.
   var holdsNothing: Bool {
     record.path == nil && document == nil && openingFile == nil && opening == nil
   }
@@ -99,9 +103,6 @@ public final class MapViewerApplet: Applet, SourceReplacing, ViewerTabOwning, Ta
 
   /// The notices already posted to the status bar for the file shown now.
   private var posted = AppletNotices()
-
-  /// Reaches the status bar for every alert.
-  var alerts = AppletAlerts()
 
   /// The origin of the load that produced the file notices shown now. Each load, and each edit
   /// that reads pins back, sets its own when it settles. A later user edit never inherits a
@@ -125,8 +126,8 @@ public final class MapViewerApplet: Applet, SourceReplacing, ViewerTabOwning, Ta
   /// The file's bytes as they are on disk, as of the last load or save.
   private(set) var savedDocument: Data?
 
-  /// The pane's own undo stack, for pin edits. Cmd-Z reaches it while the map has focus. Each step
-  /// keeps a whole document, so the stack is bounded.
+  /// The tab's own undo stack, for pin edits. Cmd-Z reaches it while the tab's map has focus, since
+  /// the view answers with this manager. Each step keeps a whole document, so the stack is bounded.
   ///
   /// Each edit is its own step, since events do not group them. Several edits in one main-thread
   /// turn then undo one at a time.
@@ -190,8 +191,8 @@ public final class MapViewerApplet: Applet, SourceReplacing, ViewerTabOwning, Ta
   /// file's bytes the edits were made over, and the file's path. They apply only to that file.
   private var unsavedFromUndo: UnsavedPins?
 
-  /// How many times the undo part was built. A test reads it to show a save builds none.
-  private(set) var undoPartBuilds = 0
+  /// The origin a tab the user brought back starts with, whatever the pane started with.
+  var userStartOrigin: StartOrigin?
 
   /// What the patcher can address in the document the last read accepted: the features whose pins
   /// it can change, and the stored ID that alone names a pin. A pin the user selects is named from
@@ -213,20 +214,8 @@ public final class MapViewerApplet: Applet, SourceReplacing, ViewerTabOwning, Ta
   /// the newest file on disk is the one the pane compares.
   private var diskChangedDuringCheck = false
 
-  /// How long Save As waits for its start folder to answer before the panel opens in home. Tests
-  /// replace it, so no test sleeps.
-  var panelWait: PanelWait = DirectoryResolver.twoSeconds
-
   /// True while Save As waits for its start folder. A second Save As in that time starts nothing.
   private var waitingForSaveFolder = false
-
-  /// Asks where Save As writes, given a suggested name and a start folder. Tests replace it.
-  var chooseSaveLocation: @MainActor (String, String?, NSWindow?) async -> URL? =
-    MapViewerApplet.runSavePanel
-
-  /// Asks what Save does when the file changed on disk since it was read. Tests replace it.
-  var resolveConflict: @MainActor (String, NSWindow?) async -> SaveConflictChoice =
-    MapViewerApplet.runConflictAlert
 
   /// Writes a file's bytes to disk. Tests replace it to land an edit while a write is in flight.
   var writeFile: @Sendable (Data, URL) async -> Result<Void, any Error> =
@@ -234,9 +223,9 @@ public final class MapViewerApplet: Applet, SourceReplacing, ViewerTabOwning, Ta
 
   /// Reads the file for Save's check and the change check. Tests replace it to hold the read open.
   var readOnDisk: @Sendable (String) async -> (url: URL, bytes: Data?) =
-    MapViewerApplet.readSavedFile
+    MapTab.readSavedFile
 
-  /// Reads an edited document's pins back. Nil reads with the shipped reader and the pane's limits.
+  /// Reads an edited document's pins back. Nil reads with the shipped reader and the tab's limits.
   /// Tests replace it to refuse chosen bytes.
   var readLayer: (@Sendable (Data, String) async -> Result<GeoFileLayer, GeoJSONFileError>)?
 
@@ -247,66 +236,41 @@ public final class MapViewerApplet: Applet, SourceReplacing, ViewerTabOwning, Ta
       (layer: GeoFileLayer, bytes: Data), GeoJSONFileError
     > = { await GeoJSONFileReader.readDocument($0, limits: $1) }
 
-  /// An empty pane that starts in `startDirectory`. The directory is explicit, and the applet never
-  /// reads it from another pane.
+  /// An empty tab that starts in `startDirectory`. The directory is explicit, and the tab never
+  /// reads it from another one.
   ///
-  /// `region` is where the map starts, such as a place the user picked in the launcher. It is the
-  /// user's choice, so it is saved with the pane.
+  /// `region` and `style` are where the map starts, such as a place the user picked in the launcher
+  /// or the look of the placeholder this tab replaces. They are the user's choice, so they are saved.
   ///
-  /// `places` names the map's center for the palette and backs Go to Place. A pane given none asks
+  /// `places` names the map's center for the palette and backs Go to Place. A tab given none asks
   /// no one, shows no name, and offers no search.
-  public init(
-    startDirectory: String?, region: GeoRegion? = nil, places: PlaceServices = .none,
-    directories: DirectoryResolver, picker: @escaping OpenPicker = SystemOpenPanel.pick
+  init(
+    id: AppletTabID = .make(), startDirectory: String?, region: GeoRegion? = nil,
+    style: MapStyle = .standard, places: PlaceServices = .none
   ) {
-    openPicker = picker
-    directoryResolver = directories
+    self.id = id
+    entry = AppletTabEntry(id: id, title: Self.untitled)
     self.places = PlaceNamer(lookup: places.names)
     services = places
-    record = MapViewerDescription(startDirectory: startDirectory)
-    publishedTabs = AppletTabList(first: AppletTab(id: .make(), title: Self.untitled))
-
-    wire()
-
-    if let region {
-      record.region = region
-      content.show(region: region)
-    }
+    record = MapViewerDescription(startDirectory: startDirectory, region: region, style: style)
+    keptState = KeptRecord(record)
 
     refresh()
   }
 
-  /// Restores a pane from its description. The region and style come back with no work on the
-  /// disk or the network. A description this build cannot read is refused.
-  public convenience init(
-    restoring description: AppletDescription, places: PlaceServices = .none,
-    directories: DirectoryResolver, picker: @escaping OpenPicker = SystemOpenPanel.pick
-  ) throws {
-    self.init(
-      restored: try MapRestoreValue(description), places: places, directories: directories,
-      picker: picker)
-  }
-
-  /// The restore a launch uses. The value came from the step, which ran off the main thread.
+  /// A tab built from a saved record. Nothing reads its file until it is first selected, and no map
+  /// view is built until something needs one.
   init(
-    restored value: MapRestoreValue, places: PlaceServices = .none,
-    directories: DirectoryResolver, picker: @escaping OpenPicker = SystemOpenPanel.pick
+    id: AppletTabID = .make(), restored value: MapRestoreValue, places: PlaceServices = .none
   ) {
-    openPicker = picker
-    directoryResolver = directories
+    self.id = id
+    entry = AppletTabEntry(id: id, title: Self.title(of: value.record))
     self.places = PlaceNamer(lookup: places.names)
     services = places
     record = value.record
+    keptState = KeptRecord(record: value.record, tree: value.tree)
     restoreWaitsForStart = record.path != nil
     unsavedFromUndo = value.unsaved
-    publishedTabs = AppletTabList(first: AppletTab(id: .make(), title: Self.untitled))
-
-    wire()
-    content.show(style: record.style)
-
-    if let region = record.region {
-      content.show(region: region)
-    }
 
     refresh()
 
@@ -316,36 +280,100 @@ public final class MapViewerApplet: Applet, SourceReplacing, ViewerTabOwning, Ta
     }
   }
 
-  /// The restore pair the app registers.
-  public static func restoration(
-    places: PlaceServices, directories: DirectoryResolver, picker: @escaping OpenPicker
-  ) -> AppletRestoration {
-    AppletRestoration(
-      typeID: MapViewerDescription.typeID,
-      step: { try MapRestoreValue($0) },
-      build: {
-        MapViewerApplet(restored: $0, places: places, directories: directories, picker: picker)
-      })
+  /// The record the tab saves, as the layout file holds it. A change check copies a tree and
+  /// encodes nothing. A tab restored from a file and never loaded keeps the tree it was read from.
+  private var keptState: KeptRecord<MapViewerDescription>
+
+  var kept: JSONValue { keptState.tree }
+
+  /// Brings the kept record up to date. True when it changed, so the pane moves its revision.
+  func syncSaved() -> Bool {
+    keptState.sync(to: record)
   }
 
-  /// The factory behind the router and the launcher: a pane that starts in `startDirectory` and
-  /// opens `file`.
-  public static func opening(
-    _ file: URL, startDirectory: String, places: PlaceServices = .none,
-    directories: DirectoryResolver, picker: @escaping OpenPicker = SystemOpenPanel.pick
-  ) -> MapViewerApplet {
-    let applet = MapViewerApplet(
-      startDirectory: startDirectory, places: places, directories: directories, picker: picker)
-    applet.replaceSource(with: file, startDirectory: startDirectory)
-
-    return applet
+  /// The tab's name before it has loaded anything: the file's name from its saved path, else the
+  /// plain name of a map.
+  private static func title(of record: MapViewerDescription) -> String {
+    record.path.map { ($0 as NSString).lastPathComponent } ?? untitled
   }
 
-  public var view: NSView { content }
+  // MARK: The view
 
-  /// The open file's folder, or else the directory the pane started in, as held. Nothing checks that
+  /// The tab's map view. It is built on the first ask, and a tab nobody looks at never builds one.
+  var content: MapViewerView {
+    if let builtContent { return builtContent }
+
+    return build()
+  }
+
+  /// Makes the view and brings it up to what the tab holds: the style, the region, the file's pins,
+  /// the explanation, the palette, and the undo history. The view's own callbacks go to the tab.
+  private func build() -> MapViewerView {
+    let view = MapViewerView()
+
+    builtContent = view
+
+    view.onRegionSettled = { [weak self] region in self?.regionSettled(region) }
+    view.onTilesChanged = { [weak self] failure in self?.tilesChanged(failure) }
+    view.onDrop = { [weak self] urls in self?.pane?.handleDrop(urls) ?? false }
+    view.onRegionShown = { [weak self] region in self?.regionShown(region) }
+    view.onPlacePicked = { [weak self] region in self?.goTo(region) }
+    view.onAddPin = { [weak self] coordinate in self?.addPin(at: coordinate) }
+    view.onAddPinAtCenter = { [weak self] in self?.addPinAtCenter() }
+    view.onMapClicked = { [weak self] coordinate in self?.mapClicked(at: coordinate) }
+    view.onPinSelected = { [weak self] pin in self?.pinSelected(pin) }
+    view.onUpdatePin = { [weak self] old, new in self?.update(old, to: new) }
+    view.onRemovePin = { [weak self] pin in self?.remove(pin) }
+    view.ownUndoManager = undoManager
+    places.onName = { [weak self] _ in self?.nameChanged() }
+
+    view.apply(pane?.palette ?? .latte)
+    view.show(style: record.style)
+
+    if let region = record.region { view.show(region: region) }
+
+    showFilePins()
+    view.show(explanation: explanationLines)
+    view.setAccessibilityValue(accessibilitySummary())
+
+    return view
+  }
+
+  /// A region the map shows asks for the place's name, but only while the tab is on screen. A
+  /// hidden tab asks Apple for nothing, and asks once it is selected.
+  private func regionShown(_ region: GeoRegion) {
+    guard !isOffScreen else { return }
+
+    places.regionShown(region)
+  }
+
+  private func nameChanged() {
+    pane?.store.markChanged(id)
+    refresh()
+  }
+
+  /// The tab was selected, or the window came back. The name of the place on screen is asked for
+  /// now, since a hidden tab asked for none.
+  func returnToScreen() {
+    leftScreen = false
+
+    if let region = builtContent?.currentRegion { places.regionShown(region) }
+  }
+
+  /// The tab went off screen. Its place search and pin editor close, since they hang over a view
+  /// nobody sees. Its pin selection and its map stay.
+  func leaveScreen() {
+    leftScreen = true
+
+    guard let builtContent else { return }
+
+    builtContent.closeEditor()
+    builtContent.hidePlaceSearch()
+  }
+
+  /// The open file's folder, or else the directory the tab started in, as held. Nothing checks that
   /// either exists.
-  public var currentDirectory: String? {
+  var currentDirectory: String? {
     if let path = record.path,
       let folder = AppletDirectory.absolute((path as NSString).deletingLastPathComponent)
     {
@@ -355,26 +383,10 @@ public final class MapViewerApplet: Applet, SourceReplacing, ViewerTabOwning, Ta
     return AppletDirectory.absolute(record.startDirectory)
   }
 
-  private func wire() {
-    content.onRegionSettled = { [weak self] region in self?.regionSettled(region) }
-    content.onTilesChanged = { [weak self] failure in self?.tilesChanged(failure) }
-    content.onDrop = { [weak self] urls in self?.handleDrop(urls) ?? false }
-    content.onRegionShown = { [weak self] region in self?.places.regionShown(region) }
-    places.onName = { [weak self] _ in self?.refresh() }
-    content.onPlacePicked = { [weak self] region in self?.goTo(region) }
-    content.onAddPin = { [weak self] coordinate in self?.addPin(at: coordinate) }
-    content.onAddPinAtCenter = { [weak self] in self?.addPinAtCenter() }
-    content.onMapClicked = { [weak self] coordinate in self?.mapClicked(at: coordinate) }
-    content.onPinSelected = { [weak self] pin in self?.pinSelected(pin) }
-    content.onUpdatePin = { [weak self] old, new in self?.update(old, to: new) }
-    content.onRemovePin = { [weak self] pin in self?.remove(pin) }
-    content.ownUndoManager = undoManager
-  }
-
   // MARK: Style
 
-  /// The style the pane shows.
-  public var style: MapStyle { record.style }
+  /// The style the tab shows.
+  var style: MapStyle { record.style }
 
   /// Shows the map in `style`. The choice is in the description at once, so a reopen or a
   /// relaunch brings it back.
@@ -382,14 +394,13 @@ public final class MapViewerApplet: Applet, SourceReplacing, ViewerTabOwning, Ta
     guard style != record.style else { return }
 
     record.style = style
-    content.show(style: style)
+    builtContent?.show(style: style)
     refresh()
-    host?.appletDidChange(self)
   }
 
   // MARK: Region
 
-  /// Saves a region the pane was told to show. A program's move and the user's go through here
+  /// Saves a region the tab was told to show. A program's move and the user's go through here
   /// alike. MapKit's own report after a set never reaches it, since only a user gesture lets one
   /// through the map's gate.
   func regionSettled(_ region: GeoRegion) {
@@ -397,23 +408,22 @@ public final class MapViewerApplet: Applet, SourceReplacing, ViewerTabOwning, Ta
 
     record.region = region
     refresh()
-    host?.appletDidChange(self)
   }
 
   /// True when the file layer has pins for Zoom to Fit Pins to show.
   var canFitPins: Bool { !filePins.isEmpty }
 
-  /// Shows every pin of the file layer, as a load does, and saves that region with the pane.
+  /// Shows every pin of the file layer, as a load does, and saves that region with the tab.
   func fitPins() {
     guard let region = GeoRegion.fitting(filePins.map(\.coordinate)) else { return }
 
-    content.show(region: region)
+    builtContent?.show(region: region)
     regionSettled(region)
   }
 
   // MARK: Go to place
 
-  /// True when the pane has a place search to offer.
+  /// True when the tab has a place search to offer.
   var canGoToPlace: Bool { services.search != nil }
 
   /// Shows the place search over the map and puts the keyboard in it.
@@ -434,33 +444,15 @@ public final class MapViewerApplet: Applet, SourceReplacing, ViewerTabOwning, Ta
 
   /// Shows the pins of `file` in place of the file layer's, at once. The pins on the map go
   /// first. The new file is found and parsed off the main thread. A failure is a warning on the
-  /// status bar and a segment while it holds. When the map has no tiles and no command pins to
-  /// show, the pane says it instead, and the history keeps one entry. The map then fits the new
-  /// pins, and that region is saved with the pane.
+  /// status bar and a segment while it holds, and the tab says it too, whatever the tiles do. The
+  /// map then fits the new pins, and that region is saved with the tab.
   ///
-  /// This suits a pane that has no file to keep. A file the user chooses or a program sends goes
-  /// through `beginAsideLoad`, so a file that cannot be read leaves the pins in place.
-  public func replaceSource(with file: URL, startDirectory: String) {
+  /// This suits a tab that has no file to keep, which is every tab a user's open makes. A file a
+  /// program sends goes through `beginAsideLoad`, so a file that cannot be read leaves the pins in
+  /// place.
+  func replace(with file: URL, startDirectory: String) {
     supersedeAside()
-
-    guard isDirty else {
-      load(file, startDirectory: startDirectory)
-      return
-    }
-
-    let name = displayName
-
-    asking = Task { [weak self] in
-      guard let self else { return }
-
-      defer { asking = nil }
-
-      let request = discardQuestion(name: name, opening: file)
-
-      guard await host?.applet(self, confirm: request) == true, !closed else { return }
-
-      load(file, startDirectory: startDirectory)
-    }
+    load(file, startDirectory: startDirectory)
   }
 
   private func discardQuestion(name: String, opening file: URL) -> AppletConfirmation {
@@ -472,9 +464,9 @@ public final class MapViewerApplet: Applet, SourceReplacing, ViewerTabOwning, Ta
   }
 
   /// Loads `file` beside the map. The old pins, the document, its edits, and its undo steps stay
-  /// until the file has parsed. The discard question is asked then, when the pane has unsaved
+  /// until the file has parsed. The discard question is asked then, when the tab has unsaved
   /// edits, and a later choice makes its answer do nothing. A failure throws and changes nothing.
-  public func beginAsideLoad(of file: URL, startDirectory: String) -> AsideLoad {
+  func beginAsideLoad(of file: URL, startDirectory: String) -> AsideLoad {
     aside?.cancel()
     endQuestion()
     asideGeneration += 1
@@ -485,7 +477,6 @@ public final class MapViewerApplet: Applet, SourceReplacing, ViewerTabOwning, Ta
 
     openingFile = file
     refresh()
-    host?.appletDidChange(self)
 
     let task = Task { @MainActor [weak self] in
       guard let self else { throw CancellationError() }
@@ -533,7 +524,6 @@ public final class MapViewerApplet: Applet, SourceReplacing, ViewerTabOwning, Ta
 
     openingFile = nil
     refresh()
-    host?.appletDidChange(self)
   }
 
   private func requireCurrentAside(_ generation: Int) throws {
@@ -554,7 +544,7 @@ public final class MapViewerApplet: Applet, SourceReplacing, ViewerTabOwning, Ta
 
     let read: (layer: GeoFileLayer, bytes: Data)
 
-    switch await readDocument(source.file, limits) {
+    switch await readThroughGate(source.file, using: readDocument, limits: limits) {
     case .failure(let error): throw error
     case .success(let parsed): read = parsed
     }
@@ -565,9 +555,8 @@ public final class MapViewerApplet: Applet, SourceReplacing, ViewerTabOwning, Ta
 
     if isDirty {
       let confirmed =
-        await host?.applet(
-          self, confirm: discardQuestion(name: displayName, opening: file),
-          lifetime: beginQuestion()) == true
+        await pane?.confirm(
+          discardQuestion(name: displayName, opening: file), lifetime: beginQuestion()) == true
 
       try requireCurrentAside(generation)
 
@@ -642,7 +631,7 @@ public final class MapViewerApplet: Applet, SourceReplacing, ViewerTabOwning, Ta
           self.resolvedNotice = "Moved. Found at \(source.file.path)."
         }
 
-        let result = await read(source.file, limits)
+        let result = await self.readThroughGate(source.file, using: read, limits: limits)
 
         guard generation == self.openGeneration, !self.closed else { return }
 
@@ -664,7 +653,25 @@ public final class MapViewerApplet: Applet, SourceReplacing, ViewerTabOwning, Ta
     }
 
     refresh()
-    host?.appletDidChange(self)
+  }
+
+  /// Reads a file once the pane's gate lets this tab read. At most a few tabs read at once, so a
+  /// drop of many large files never holds all their bytes together. A freed slot goes to the
+  /// selected tab's waiting read first.
+  private func readThroughGate(
+    _ file: URL,
+    using read:
+      @Sendable (URL, GeoJSONLimits) async -> Result<
+        (layer: GeoFileLayer, bytes: Data), GeoJSONFileError
+      >, limits: GeoJSONLimits
+  ) async -> Result<(layer: GeoFileLayer, bytes: Data), GeoJSONFileError> {
+    let gate = pane?.loadGate
+
+    await gate?.enter(isSelected: { [weak self] in self?.isSelectedTab ?? false })
+
+    defer { gate?.leave() }
+
+    return await read(file, limits)
   }
 
   /// Forgets the file layer's pins, notices, and counts, as a load that replaces them starts by
@@ -677,7 +684,7 @@ public final class MapViewerApplet: Applet, SourceReplacing, ViewerTabOwning, Ta
     fileTruncated = false
     posted.reset()
     filePins = []
-    content.removePins(layer: .file)
+    builtContent?.removePins(layer: .file)
   }
 
   /// Takes a parsed file as the document and shows its pins.
@@ -711,7 +718,6 @@ public final class MapViewerApplet: Applet, SourceReplacing, ViewerTabOwning, Ta
     fileNoticeOrigin = origin
     fileFailure = failure ?? "The file could not be opened."
     refresh()
-    host?.appletDidChange(self)
   }
 
   private func finishOpen(layer: GeoFileLayer, fitsPins: Bool, origin: LoadOrigin) {
@@ -733,11 +739,10 @@ public final class MapViewerApplet: Applet, SourceReplacing, ViewerTabOwning, Ta
 
     if fitsPins, let region = GeoRegion.fitting(layer.pins.map(\.coordinate)) {
       record.region = region
-      content.show(region: region)
+      builtContent?.show(region: region)
     }
 
     refresh()
-    host?.appletDidChange(self)
   }
 
   static let changedOnDiskNotice =
@@ -785,16 +790,15 @@ public final class MapViewerApplet: Applet, SourceReplacing, ViewerTabOwning, Ta
     guard failure != tileFailure else { return }
 
     if let failure, tileFailure == nil {
-      alerts.deliver(.warning, failure, from: self, to: host)
+      post(AppletNotice(.warning, failure))
     }
 
     tileFailure = failure
     refresh()
-    host?.appletDidChange(self)
   }
 
   /// True when the file failed and nothing else is on the map: its tiles do not load and no pin
-  /// shows. The pane has room to explain itself then.
+  /// shows. The status bar then keeps the failure in its history only, since the tab says it.
   private var paneIsEmpty: Bool {
     fileFailure != nil && tileFailure != nil && filePins.isEmpty
   }
@@ -839,9 +843,7 @@ public final class MapViewerApplet: Applet, SourceReplacing, ViewerTabOwning, Ta
         detail: "Clearing the file's pins also drops the pins you have not saved.",
         confirmTitle: "Discard and Clear", cancelTitle: "Cancel")
 
-      guard await host?.applet(self, confirm: request, lifetime: lifetime) == true, !closed else {
-        return
-      }
+      guard await pane?.confirm(request, lifetime: lifetime) == true, !closed else { return }
 
       clearFileNow()
     }
@@ -862,128 +864,123 @@ public final class MapViewerApplet: Applet, SourceReplacing, ViewerTabOwning, Ta
     filePins = []
     record.path = nil
     record.bookmark = nil
-    content.removePins(layer: .file)
+    builtContent?.removePins(layer: .file)
     forgetDocument()
 
     refresh()
-    host?.appletDidChange(self)
   }
 
-  /// A drop of one file replaces the file layer. Several files are refused with a message, and the
-  /// pane keeps what it showed.
-  func handleDrop(_ urls: [URL]) -> Bool {
-    guard let file = urls.first else { return false }
+  // MARK: Lifecycle
 
-    guard urls.count == 1 else {
-      let refusal = "Drop one file at a time. The map shows one file in a pane."
-
-      alerts.deliver(.warning, refusal, from: self, to: host)
-      raiseRefusedDropBanner(refusal)
-
-      return false
-    }
-
-    replaceSource(withDropped: file)
-
-    return true
-  }
-
-  // MARK: Applet
-
-  public func start(origin: StartOrigin) {
+  /// Reads a restored tab's file, once. The pane calls it for the tab it shows, and again when the
+  /// tab is first selected, with the origin the pane started with.
+  func start(origin: StartOrigin) {
     guard restoreWaitsForStart, let path = record.path else { return }
 
     restoreWaitsForStart = false
     open(path: path, bookmark: record.bookmark, fitsPins: false, origin: origin.loadOrigin)
   }
 
-  public func close() {
+  /// Ends the tab's work and its hold on memory. Its loads, its watcher, its listings, and its undo
+  /// history go. A closed tab asks nothing and reports nothing.
+  func shutDown() {
     closed = true
-    listings.endAll(because: "the pane closed")
+    defer { resumeSettleWaiters() }
+
+    listings.endAll(because: "the tab closed")
     endQuestion()
-    sourceSwap.cancel()
     aside?.cancel()
     openingFile = nil
-    events.close()
     opening?.cancel()
     opening = nil
     editing?.cancel()
     editing = nil
     watcher?.stop()
     watcher = nil
-    content.closeEditor()
+    guard let view = builtContent else {
+      undoManager.removeAllActions()
+      places.cancel()
+
+      return
+    }
+
+    view.closeEditor()
     undoManager.removeAllActions()
-    content.onRegionSettled = nil
-    content.onTilesChanged = nil
-    content.onMapClicked = nil
-    content.onPinSelected = nil
-    content.onDrop = nil
-    content.onRegionShown = nil
-    content.onPlacePicked = nil
-    content.hidePlaceSearch()
+    view.onRegionSettled = nil
+    view.onTilesChanged = nil
+    view.onMapClicked = nil
+    view.onPinSelected = nil
+    view.onDrop = nil
+    view.onRegionShown = nil
+    view.onPlacePicked = nil
+    view.hidePlaceSearch()
     places.cancel()
-    content.stopObserving()
-    content.mapView.delegate = nil
+    view.stopObserving()
+    view.mapView.delegate = nil
+  }
+
+  /// The callers waiting for the tab to have no load and no read in flight.
+  private var settleWaiters: [CheckedContinuation<Void, Never>] = []
+
+  /// True while the tab opens a file, holds one beside the shown file, or reads the document's pins
+  /// back.
+  var isBusy: Bool { opening != nil || openingFile != nil || editing != nil }
+
+  /// Returns once the tab has no load and no read in flight. A tab already at rest returns at once,
+  /// and a tab that closes releases its waiters. Callers wait on this instead of polling.
+  func untilSettled() async {
+    guard isBusy, !closed else { return }
+
+    await withCheckedContinuation { settleWaiters.append($0) }
+  }
+
+  func resumeSettleWaiters() {
+    guard !isBusy || closed else { return }
+
+    let waiting = settleWaiters
+
+    settleWaiters = []
+
+    for waiter in waiting { waiter.resume() }
+  }
+
+  /// Starts a restored tab's read when it has not started, and returns once the pins the tab holds
+  /// are the file's and its own edits. Save and the close question need the pins, so a tab brought
+  /// back with unsaved pins reads before it saves them.
+  func loadForSave(origin: StartOrigin) async {
+    start(origin: origin)
+
+    // The load settles before the edits it restores begin their read, so a wake can find work again.
+    while isBusy, !closed { await untilSettled() }
   }
 
   /// A new generation of control ends every grant, so no listing outlives it.
-  public func controlDidChange(_ control: PaneControl) {
-    guard control.generation != controlGeneration else { return }
-
-    if controlGeneration != nil {
-      listings.endAll(because: "the pane's control changed, so the listing ended")
-    }
-
-    controlGeneration = control.generation
+  func controlGenerationChanged() {
+    listings.endAll(because: "the pane's control changed, so the listing ended")
   }
 
-  public func grantDidEnd(_ caller: AppletCaller) {
-    listings.end(caller, because: "the caller's grant ended, so the listing ended")
-    tabOwners.grantEnded(caller)
-  }
-
-  public func authorityDidChange(_ authority: PaneAuthority) {
-    guard authority != self.authority else { return }
-
-    self.authority = authority
-    publishedTabs = AppletTabList(
-      first: authority.applyingOneTabMarker(to: publishedTabs.first))
-    host?.appletTabsDidChange(self, change: .all)
-  }
-
-  public func focus() {
+  func focus() {
     content.window?.makeFirstResponder(content.mapView)
   }
 
-  public func apply(_ palette: ThemePalette) {
-    content.apply(palette)
-  }
-
-  public func describe() -> AppletDescription {
-    let description = savedDescription()
-
-    guard let undo = undoOnlyPart() else { return description }
-
-    return AppletDescription(
-      type: description.type, version: description.version, payload: description.payload,
-      undoState: AppletUndoState(undo))
-  }
-
-  /// The description a layout file holds. A dirty pane's edited document and its base are the undo
-  /// part, and the window's save and change check never need them, so this builds neither.
-  public func savedDescription() -> AppletDescription {
-    // The payload always encodes. The fields are plain values, so a failure is a programming error.
-    // A release build falls back to an empty payload, which restores as a default map.
-    if let description = try? record.appletDescription() { return description }
-
-    assertionFailure("the map viewer description failed to encode")
-
-    return AppletDescription(
-      type: MapViewerDescription.typeID, version: MapViewerDescription.currentVersion,
-      payload: .object([:]))
+  func apply(_ palette: ThemePalette) {
+    builtContent?.apply(palette)
   }
 
   // MARK: Display
+
+  /// What the tab's body says in place of the map's content: the wait while a file opens, or why the
+  /// file did not open when nothing else is on the map. Every other notice goes to the status bar
+  /// once, and stays in its history.
+  var explanationLines: [String] {
+    var lines: [String] = []
+
+    if paneIsEmpty, let fileFailure { lines.append(fileFailure) }
+
+    if opening != nil { lines.append("Opening\u{2026}") }
+
+    return lines
+  }
 
   func refresh() {
     guard !closed else { return }
@@ -1036,33 +1033,18 @@ public final class MapViewerApplet: Applet, SourceReplacing, ViewerTabOwning, Ta
 
     segments = newSegments
 
-    // The pane says only what stands in for the map's content: a failure when nothing else is
-    // on the map, or the wait while a file opens. Every other notice goes to the status bar once,
-    // and stays in its history.
-    var lines: [String] = []
-
-    if paneIsEmpty, let fileFailure { lines.append(fileFailure) }
-
-    if opening != nil { lines.append("Opening\u{2026}") }
-
-    content.show(explanation: lines)
+    builtContent?.show(explanation: explanationLines)
 
     for notice in posted.unposted(statusNotices) {
-      alerts.deliver(notice, origin: origin(of: notice), from: self, to: host)
+      pane?.post(notice, origin: origin(of: notice), from: self)
     }
-    content.setAccessibilityValue(accessibilitySummary())
 
-    let newTitle = displayName + (isDirty ? " \u{2014} Edited" : "")
-    let tab = authority.applyingOneTabMarker(
-      to: AppletTab(
-        id: publishedTabs.first.id, title: newTitle, details: places.name.map { [$0] } ?? []))
+    builtContent?.setAccessibilityValue(accessibilitySummary())
 
-    title = newTitle
+    title = displayName + (isDirty ? " \u{2014} Edited" : "")
 
-    if tab != publishedTabs.first {
-      publishedTabs = AppletTabList(first: tab)
-      host?.appletTabsDidChange(self, change: .all)
-    }
+    pane?.tabDidRefresh(self)
+    resumeSettleWaiters()
   }
 
   private static func name(of style: MapStyle) -> String {
@@ -1093,7 +1075,7 @@ public final class MapViewerApplet: Applet, SourceReplacing, ViewerTabOwning, Ta
 // MARK: - Editing
 
 /// Unsaved pins a closed pane carried in its description's undo-only part.
-struct UnsavedPins: Equatable, Sendable {
+struct UnsavedPins: Codable, Equatable, Sendable {
   let document: Data
   let base: Data?
   let path: String?
@@ -1113,10 +1095,10 @@ enum SaveConflictChoice: Equatable {
   case cancel
 }
 
-extension MapViewerApplet {
+extension MapTab {
   nonisolated static let unsavedKey = "unsavedDocument"
 
-  /// True when the pins differ from the file on disk, or a pane with no file holds pins.
+  /// True when the pins differ from the file on disk, or a tab with no file holds pins.
   var isDirty: Bool { document != nil && document != savedDocument }
 
   /// The file's name, or what an unsaved map is called.
@@ -1126,17 +1108,19 @@ extension MapViewerApplet {
     return document == nil ? "Map" : "Untitled"
   }
 
-  public var unsavedWork: AppletUnsavedWork? {
-    isDirty ? AppletUnsavedWork(label: displayName) : nil
+  /// True when closing the tab would lose pins. A reopened tab holds the pins it was closed with
+  /// until its file is read, and they are unsaved work in the meantime, so the question about a
+  /// close lists the tab without reading its file.
+  var hasUnsavedWork: Bool { isDirty || unsavedFromUndo != nil }
+
+  /// What the tab holds that a close would lose, as a close question lists it.
+  var unsavedWork: AppletUnsavedWork? {
+    hasUnsavedWork ? AppletUnsavedWork(label: displayName, tab: id) : nil
   }
 
-  public func saveUnsavedWork() async -> Bool {
-    await save()
-  }
-
-  /// Why the pane takes no edit now, or nil when it does.
+  /// Why the tab takes no edit now, or nil when it does.
   enum EditBlock: Equatable {
-    /// A file opens or reloads, which leaves the document unsettled. So does a restored pane that
+    /// A file opens or reloads, which leaves the document unsettled. So does a restored tab that
     /// has not started, since its first read drops whatever the document holds.
     case opening
 
@@ -1199,7 +1183,7 @@ extension MapViewerApplet {
     content.showEditor(for: pin)
   }
 
-  var hasSelectedPin: Bool { content.selectedFilePin != nil }
+  var hasSelectedPin: Bool { builtContent?.selectedFilePin != nil }
 
   /// Why an edit left the document as it was.
   enum EditRefusal: Error, Equatable {
@@ -1264,7 +1248,29 @@ extension MapViewerApplet {
     return .success(EditOutcome(patch: outcome, changedDocument: true))
   }
 
-  /// The user's edit. A refusal beeps when the pane or the pin has moved on, and says why.
+  func post(_ notice: AppletNotice, origin: LoadOrigin = .user) {
+    pane?.post(notice, origin: origin, from: self)
+  }
+
+  /// What a close keeps of the tab for Reopen: its record, and the pins it holds that its file does
+  /// not. A tab that has not read its file yet keeps the pins it was brought back with.
+  var closedRecord: MapClosedRecord {
+    guard isDirty, let document else {
+      return MapClosedRecord(record: record, unsaved: unsavedFromUndo)
+    }
+
+    return MapClosedRecord(
+      record: record,
+      unsaved: UnsavedPins(document: document, base: savedDocument, path: record.path))
+  }
+
+  /// Says something that has no load behind it. The pane delivers it and names the file when this
+  /// tab is hidden, so the status line says which map it is about.
+  func alert(_ level: StatusLevel, _ text: String) {
+    pane?.post(AppletNotice(level, text), origin: .user, from: self)
+  }
+
+  /// The user's edit. A refusal beeps when the tab or the pin has moved on, and says why.
   func apply(_ edit: PinEdit, named action: String) {
     switch applyEdit(edit, named: action) {
     case .success:
@@ -1277,14 +1283,13 @@ extension MapViewerApplet {
     case .failure(.pastTheBound(let limit)):
       NSSound.beep()
       showFilePins()
-      alerts.deliver(.warning, Self.pastTheBound(limit), from: self, to: host)
+      alert(.warning, Self.pastTheBound(limit))
 
     case .failure(.patch(let error)):
       if case .notFound = error { NSSound.beep() }
 
       showFilePins()
-      alerts.deliver(
-        .warning, error.errorDescription ?? error.localizedDescription, from: self, to: host)
+      alert(.warning, error.errorDescription ?? error.localizedDescription)
     }
   }
 
@@ -1363,7 +1368,10 @@ extension MapViewerApplet {
       if revision == self.revision { break }
     }
 
-    if epoch == readEpoch { editing = nil }
+    if epoch == readEpoch {
+      editing = nil
+      resumeSettleWaiters()
+    }
   }
 
   /// Reads `bytes` off the main thread, and finds which features the patcher can change.
@@ -1425,14 +1433,13 @@ extension MapViewerApplet {
       showFilePins()
 
       if announcesTruncation, layer.truncated {
-        alerts.deliver(.warning, Self.pastTheLimit(limits.maxPoints), from: self, to: host)
+        alert(.warning, Self.pastTheLimit(limits.maxPoints))
       }
 
       announcesTruncation = false
     }
 
     refresh()
-    host?.appletDidChange(self)
   }
 
   private func keepAccepted(_ bytes: Data, revision: Int) {
@@ -1461,7 +1468,6 @@ extension MapViewerApplet {
     readRefusal = nil
     accepted = AcceptedBytes(bytes: target, revision: revision)
     refresh()
-    host?.appletDidChange(self)
   }
 
   /// Drops the document and its undo stack, as when another file loads.
@@ -1519,7 +1525,11 @@ extension MapViewerApplet {
     guard generation == openGeneration, path == record.path, !closed else { return false }
 
     if onDisk != savedDocument {
-      switch await resolveConflict(displayName, content.window) {
+      guard let pane else { return false }
+
+      pane.select(self)
+
+      switch await pane.resolveConflict(displayName, pane.window) {
       case .overwrite: break
       case .saveAs: return await saveAs()
       case .revert:
@@ -1535,13 +1545,15 @@ extension MapViewerApplet {
   /// Writes the pins to a new file the user names, and makes it the pane's file.
   @discardableResult
   func saveAs() async -> Bool {
+    guard let pane else { return false }
+
     let suggested = record.path == nil ? "Pins.geojson" : displayName
 
     guard !waitingForSaveFolder else { return false }
 
     waitingForSaveFolder = true
 
-    let start = await directoryResolver.panelStart(for: currentDirectory, wait: panelWait)
+    let start = await pane.directoryResolver.panelStart(for: currentDirectory, wait: pane.panelWait)
 
     waitingForSaveFolder = false
 
@@ -1557,14 +1569,16 @@ extension MapViewerApplet {
       folder = home.path
 
       if let didNotAnswer {
-        alerts.deliver(
-          .info, OpenPanelRequest.didNotAnswerNotice(didNotAnswer), from: self, to: host)
+        post(AppletNotice(.info, OpenPanelRequest.didNotAnswerNotice(didNotAnswer)))
       }
     }
 
-    guard let url = await chooseSaveLocation(suggested, folder, content.window) else {
-      return false
-    }
+    pane.select(self)
+
+    let request = SaveLocationRequest(
+      suggestedName: suggested, folder: folder, message: "Save \u{201C}\(displayName)\u{201D}")
+
+    guard let url = await pane.chooseSaveLocation(request, pane.window) else { return false }
 
     let captured = document
     let revision = revision
@@ -1583,7 +1597,6 @@ extension MapViewerApplet {
     savedDocument = bytes
     watch(url)
     refresh()
-    host?.appletDidChange(self)
 
     return true
   }
@@ -1621,12 +1634,9 @@ extension MapViewerApplet {
       if revision == self.revision {
         refuse(reason)
         refresh()
-        host?.appletDidChange(self)
       }
 
-      alerts.deliver(
-        .warning, "Nothing was saved, since the map cannot read these edits: \(reason)", from: self,
-        to: host)
+      alert(.warning, "Nothing was saved, since the map cannot read these edits: \(reason)")
 
       return false
     }
@@ -1643,16 +1653,15 @@ extension MapViewerApplet {
 
       changedOnDisk = false
       refresh()
-      host?.appletDidChange(self)
-      host?.appletTabsDidChange(self, change: .all)
 
       return true
 
     case .failure(let error):
-      alerts.deliver(
-        .error,
-        "\u{201C}\(url.lastPathComponent)\u{201D} could not be saved: \(error.localizedDescription)",
-        from: self, to: host)
+      post(
+        AppletNotice(
+          .error,
+          "\u{201C}\(url.lastPathComponent)\u{201D} could not be saved: "
+            + error.localizedDescription))
 
       return false
     }
@@ -1740,29 +1749,9 @@ extension MapViewerApplet {
 
   // MARK: Restore
 
-  /// The undo-only part of a dirty pane's description: the edited bytes, and for a pane with a
-  /// file, the bytes the edits were made over and the file's path.
-  static func undoState(document: Data, base: Data?, path: String?) -> JSONValue {
-    var fields: [String: JSONValue] = [unsavedKey: .string(document.base64EncodedString())]
-
-    if let base { fields[unsavedBaseKey] = .string(base.base64EncodedString()) }
-
-    if let path { fields[unsavedPathKey] = .string(path) }
-
-    return .object(fields)
-  }
-
-  /// The undo-only part of the description, or nil when there is nothing for undo to bring back.
-  /// It holds the unsaved pins of a dirty pane. A stored part from a build that also kept command
-  /// layers is read for its pins and its other fields are ignored.
-  func undoOnlyPart() -> JSONValue? {
-    undoPartBuilds += 1
-
-    guard isDirty, let document else { return nil }
-
-    return Self.undoState(document: document, base: savedDocument, path: record.path)
-  }
-
+  /// The keys of the undo-only part a one-tab pane's description held before tabs. A stored part
+  /// from a build that also kept command layers is read for its pins and its other fields are
+  /// ignored.
   nonisolated static let unsavedBaseKey = "unsavedBase"
   nonisolated static let unsavedPathKey = "unsavedPath"
 
@@ -1787,32 +1776,36 @@ extension MapViewerApplet {
     guard unsavedFromUndo != nil else { return }
 
     unsavedFromUndo = nil
-    alerts.deliver(
-      .error,
-      "The pins left unsaved when this pane closed could not be restored, since their file did not open.",
-      from: self, to: host)
+    post(
+      AppletNotice(
+        .error,
+        "The pins left unsaved when this tab closed could not be restored, since their file did not open."
+      ))
   }
 
   /// Shows the file layer's pins as the last read gave them. A pin dragged off its place, or one
-  /// a refused edit moved, goes back to where the file holds it.
+  /// a refused edit moved, goes back to where the file holds it. A tab with no view yet has none to
+  /// show them on, and shows them when it builds one.
   func showFilePins() {
+    guard let view = builtContent else { return }
+
     let editable = addressIndex.editable
 
-    content.replacePins(layer: .file, pins: filePins, defaultAccent: fileAccent) { pin in
+    view.replacePins(layer: .file, pins: filePins, defaultAccent: fileAccent) { pin in
       pin.id.split(separator: ":").first.flatMap { Int($0) }.map(editable.contains) ?? false
     }
   }
 
   // MARK: Panels
 
-  static let runSavePanel: @MainActor (String, String?, NSWindow?) async -> URL? = {
-    name, directory, window in
+  static let runSavePanel: @MainActor (SaveLocationRequest, NSWindow?) async -> URL? = {
+    request, window in
     let panel = NSSavePanel()
-    panel.nameFieldStringValue = name
+    panel.nameFieldStringValue = request.suggestedName
+    panel.message = request.message
     panel.allowedContentTypes = [UTType("public.geojson") ?? .json]
     panel.canCreateDirectories = true
-
-    if let directory { panel.directoryURL = URL(fileURLWithPath: directory, isDirectory: true) }
+    panel.directoryURL = URL(fileURLWithPath: request.folder, isDirectory: true)
 
     let response: NSApplication.ModalResponse
 
@@ -1857,59 +1850,48 @@ extension MapViewerApplet {
   }
 }
 
-extension MapViewerApplet: UserFileSourcing {
-  public var userFileSource: String? { record.path }
-
-  public func userFileSource(of tab: AppletTabID) -> String? { record.path }
+/// Where Save As asks to write, and what its panel says. The message names the file, so a panel
+/// raised for a tab that is not on screen says which map it is for.
+struct SaveLocationRequest: Equatable {
+  let suggestedName: String
+  let folder: String
+  let message: String
 }
 
-extension MapViewerApplet {
-  public var programTabOpenRefusal: String {
-    ViewerOpen.tabOpenRefusal(
-      viewer: "map viewer", empty: "map file", replacing: "send to a tab to replace its file")
-  }
-
-  public func adoptFirstTab(for caller: AppletCaller) {
-    tabOwners.set(caller, for: publishedTabs.first.id)
-  }
-
-  public func handOverTabs(to caller: AppletCaller) {
-    tabOwners.handOver(publishedTabs.all.map(\.id), to: caller)
-  }
-
-  public func tabOwner(of tab: AppletTabID) -> AppletCaller? {
-    tabOwners.owner(of: tab)
-  }
-}
-
-extension MapViewerApplet {
-  /// The file the pane shows and where it looks. Pins are never published, since their number is
+extension MapTab {
+  /// The file the tab shows and where it looks. Pins are never published, since their number is
   /// not bounded. The count of the file's pins is.
-  public func inspectionSections() -> [AppletInspectionSection] {
+  var inspectionFields: [AppletInspectionField] {
     [
-      AppletInspectionSection(
-        id: "map-viewer", heading: "Map viewer",
-        fields: [
-          .text("path", "File", record.path),
-          .encoded("region", "Stored region", record.region),
-          .text("style", "Stored style", "\(record.style)"),
-          .text("file-failure", "File failure", fileFailure),
-          .text("tile-failure", "Tile failure", tileFailure),
-          .number("file-pins", "Pins from the file", filePins.count),
-          .text("file-notice-origin", "File notice origin", "\(fileNoticeOrigin)"),
-        ])
+      .text("path", "File", record.path),
+      .encoded("region", "Stored region", record.region),
+      .text("style", "Stored style", "\(record.style)"),
+      .text("file-failure", "File failure", fileFailure),
+      .text("tile-failure", "Tile failure", tileFailure),
+      .number("file-pins", "Pins from the file", filePins.count),
+      .text("file-notice-origin", "File notice origin", "\(fileNoticeOrigin)"),
     ]
   }
 }
 
-/// What a map viewer's restore step hands its build: the decoded record, and the unsaved pins an
-/// undo reopen carries. The pins' document is decoded from base64 in the step.
+/// What a map viewer tab's restore step hands its build: the decoded record, the tree it was read
+/// from, and the unsaved pins an undo reopen carries. The pins' document is decoded from base64 in
+/// the step.
 struct MapRestoreValue: Sendable {
   let record: MapViewerDescription
-  let unsaved: UnsavedPins?
+  let tree: JSONValue
+  var unsaved: UnsavedPins?
 
+  /// A one-tab description, with the unsaved pins its undo-only part held before tabs.
   init(_ description: AppletDescription) throws {
     record = try MapViewerDescription.decode(description)
-    unsaved = MapViewerApplet.unsavedPins(in: description)
+    tree = description.payload
+    unsaved = MapTab.unsavedPins(in: description)
+  }
+
+  init(record: MapViewerDescription, tree: JSONValue, unsaved: UnsavedPins? = nil) {
+    self.record = record
+    self.tree = tree
+    self.unsaved = unsaved
   }
 }

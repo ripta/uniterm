@@ -273,7 +273,7 @@ public final class WindowSet {
 
       case .save:
         for controller in controllers {
-          for applet in controller.paneArea.applets where applet.unsavedWork != nil {
+          for applet in controller.paneArea.applets where !applet.unsavedWork.isEmpty {
             guard await applet.saveUnsavedWork() else { return false }
           }
         }

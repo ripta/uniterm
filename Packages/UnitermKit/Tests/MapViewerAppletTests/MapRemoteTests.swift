@@ -103,8 +103,8 @@ final class MapRemoteTests: XCTestCase {
 
     applet.host = host
     applet.content.animatesCommands = false
-    applet.content.frame = NSRect(x: 0, y: 0, width: 600, height: 400)
-    applet.content.layoutSubtreeIfNeeded()
+    applet.view.frame = NSRect(x: 0, y: 0, width: 600, height: 400)
+    applet.view.layoutSubtreeIfNeeded()
     _ = applet.events.connect(recorder)
 
     return (applet, host, recorder)
@@ -243,7 +243,7 @@ final class MapRemoteTests: XCTestCase {
 
     for count in [2, -1] {
       let old = AppletDescription(
-        type: MapViewerDescription.typeID, version: MapViewerDescription.currentVersion,
+        type: MapViewerDescription.typeID, version: MapViewerDescription.baseVersion,
         payload: .object([
           "style": .string("standard"), "commandLayerCount": .number(Double(count)),
         ]))
@@ -262,9 +262,8 @@ final class MapRemoteTests: XCTestCase {
     _ = addPin("trucks/1", to: applet)
 
     let described = applet.describe()
-    guard case .object(var fields)? = described.undoState?.value(as: JSONValue.self) else {
-      return XCTFail("no undo part")
-    }
+    let document = try XCTUnwrap(applet.document)
+    var fields: [String: JSONValue] = [MapTab.unsavedKey: .string(document.base64EncodedString())]
 
     fields["commandLayers"] = .object([
       "version": .number(1), "counted": .array([]), "layers": .array([]),
@@ -634,14 +633,14 @@ final class MapRemoteTests: XCTestCase {
     XCTAssertTrue(applet.events.isClosed)
   }
 
-  /// Catches a refusal that tells a program to use open to add a tab, which open refuses on a map
-  /// that shows a file. The message states the empty-pane rule and names send for an occupied one.
-  func testAProgramsTabOpenRefusalStatesTheEmptyPaneRule() {
+  /// Catches a refusal that tells a program to use open on an empty pane only. Open adds a tab
+  /// beside the others, so the message says that and names send for replacing a tab's file.
+  func testAProgramsTabOpenRefusalNamesOpenAndSend() {
     let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
     let text = applet.programTabOpenRefusal
 
-    XCTAssertTrue(text.contains("cannot add a tab"), text)
-    XCTAssertTrue(text.contains("Use open on a pane that shows no map file"), text)
+    XCTAssertTrue(text.contains("cannot add a blank tab"), text)
+    XCTAssertTrue(text.contains("Use open to add a map file as a tab"), text)
     XCTAssertTrue(text.contains("send"), text)
   }
 }

@@ -180,42 +180,6 @@ final class TextViewerTabsTests: XCTestCase {
     XCTAssertTrue(closing.closed)
   }
 
-  /// Catches a drop of many files that starts every decoder helper at once, and a freed slot that
-  /// goes to an older hidden load while the selected tab waits. The gate runs its limit and no more,
-  /// and a freed slot goes to the selected tab's load first, then to the oldest.
-  func testTheLoadGateRunsItsLimitAndServesTheSelectedTabFirst() {
-    let gate = LoadGate(limit: 2)
-    var order: [String] = []
-    var selected = "none"
-
-    for name in ["a", "b", "c", "d", "e"] {
-      gate.request(isSelected: { selected == name }, admitted: { order.append(name) })
-    }
-
-    XCTAssertEqual(order, ["a", "b"])
-    XCTAssertEqual(gate.running, 2)
-    XCTAssertEqual(gate.waitingCount, 3)
-
-    selected = "e"
-    gate.leave()
-
-    XCTAssertEqual(order, ["a", "b", "e"], "a freed slot skipped the selected tab")
-
-    selected = "none"
-    gate.leave()
-
-    XCTAssertEqual(order, ["a", "b", "e", "c"], "a freed slot skipped the oldest waiter")
-    XCTAssertEqual(gate.running, 2)
-
-    gate.leave()
-    gate.leave()
-    gate.leave()
-
-    XCTAssertEqual(order, ["a", "b", "e", "c", "d"])
-    XCTAssertEqual(gate.running, 0)
-    XCTAssertEqual(gate.waitingCount, 0)
-  }
-
   /// Catches a decoder load that keeps its slot after it ends, which would starve every later load
   /// in the pane. Three Word-processor files load through the gate, and it holds nothing after.
   func testEveryLoadThroughTheGateGivesItsSlotBack() async throws {

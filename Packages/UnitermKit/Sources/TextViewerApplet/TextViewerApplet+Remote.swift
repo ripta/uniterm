@@ -348,8 +348,7 @@ extension TextViewerApplet: UserFileSourcing {
 extension TextViewerApplet {
   public var programTabOpenRefusal: String {
     ViewerOpen.tabOpenRefusal(
-      viewer: "text viewer", empty: "file", replacing: "send to a tab to replace its content",
-      addsBeside: true)
+      viewer: "text viewer", empty: "file", replacing: "send to a tab to replace its content")
   }
 
   public func adoptFirstTab(for caller: AppletCaller) {

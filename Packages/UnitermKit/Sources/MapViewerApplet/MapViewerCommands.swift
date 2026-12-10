@@ -12,8 +12,9 @@ extension MapViewerApplet {
   /// The map viewer's own commands. Save and Save As take the usual document keys. Open has no key,
   /// since Cmd-O belongs to the window's File > Open, which routes by type.
   ///
-  /// The three styles sit in the View menu on Cmd-1 to Cmd-3. A map has no tabs, and the
-  /// terminal's tab keys are hidden while a map pane has focus.
+  /// The three styles sit in the View menu on Cmd-1 to Cmd-3. The map's tabs take Control-Tab and
+  /// the tab commands of the Window menu, with Select Tab 1 to 3 in the palette alone, since those
+  /// numbers belong to the styles. The terminal's tab keys are hidden while a map pane has focus.
   ///
   /// Zoom In, Zoom Out, and Zoom to Fit Pins take the keys the terminal uses for its text size,
   /// since each applet's keys apply only while its pane has focus.
@@ -22,7 +23,7 @@ extension MapViewerApplet {
   /// command. The status bar names the style instead.
   public static let commandSet = AppletCommandSet(
     typeID: MapViewerDescription.typeID, menuTitle: "Map",
-    commands: [
+    commands: AppletCommand.viewerTabCommands(keysOff: [1, 2, 3]) + [
       .openSource(),
       AppletCommand(
         name: "save", title: "Save", key: KeyChord("s"), home: .file, section: 1,
@@ -83,7 +84,7 @@ extension MapViewerApplet {
         run: { ($0 as? MapViewerApplet)?.removeSelectedPin() }),
       .view(
         name: "pin-list", title: "Show or Hide Pin List", key: KeyChord("l", [.command, .shift])
-      ) { $0.content.setPinList(visible: !$0.content.showsPinList) },
+      ) { $0.togglePinList() },
     ])
 }
 

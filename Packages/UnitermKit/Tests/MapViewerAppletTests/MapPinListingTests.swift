@@ -511,7 +511,7 @@ final class MapPinListingTests: XCTestCase {
 
     let target = outside.url.appendingPathComponent("away.geojson")
 
-    applet.chooseSaveLocation = { _, _, _ in target }
+    applet.chooseSaveLocation = { _, _ in target }
 
     let saved = await applet.saveAs()
 
@@ -544,7 +544,7 @@ final class MapPinListingTests: XCTestCase {
 
     let target = inside.url.appendingPathComponent("here.geojson")
 
-    applet.chooseSaveLocation = { _, _, _ in target }
+    applet.chooseSaveLocation = { _, _ in target }
 
     let saved = await applet.saveAs()
 
@@ -575,7 +575,7 @@ final class MapPinListingTests: XCTestCase {
 
     let target = outside.url.appendingPathComponent("away.geojson")
 
-    applet.chooseSaveLocation = { _, _, _ in target }
+    applet.chooseSaveLocation = { _, _ in target }
 
     let saved = await applet.saveAs()
 

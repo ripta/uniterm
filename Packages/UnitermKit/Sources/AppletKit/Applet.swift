@@ -118,6 +118,14 @@ public protocol AppletHost: AnyObject {
   func applet(_ applet: any Applet, confirm request: AppletConfirmation, lifetime: LinkLifetime?)
     async -> Bool
 
+  /// Asks the user Save, Don't Save, or Cancel for unsaved work a close of some tabs would lose.
+  /// The question ends as a cancel when the lifetime does, and it waits its turn behind the
+  /// window's other questions that carry a lifetime. A host that cannot ask answers cancel, so a
+  /// close it cannot ask about never loses work.
+  func applet(
+    _ applet: any Applet, askUnsaved question: AppletUnsavedQuestion, lifetime: LinkLifetime
+  ) async -> AppletUnsavedAnswer
+
   /// Asks the user for a permission. Nothing happens until the user answers. A host that cannot
   /// ask answers deny. The question ends as a deny when the lifetime does. Every question that
   /// shares a scope must share a lifetime, since the host ends them together.
@@ -201,6 +209,11 @@ extension AppletHost {
 
   /// A host with no tab actions offers no menu.
   public func applet(_ applet: any Applet, menuForTab tab: AppletTabID) -> NSMenu? { nil }
+
+  /// A host that has no way to ask cancels, so work is never lost by omission.
+  public func applet(
+    _ applet: any Applet, askUnsaved question: AppletUnsavedQuestion, lifetime: LinkLifetime
+  ) async -> AppletUnsavedAnswer { .cancel }
 
   /// A host that has no way to ask denies, so a permission is never granted by omission.
   public func applet(
@@ -311,13 +324,15 @@ public protocol Applet: AnyObject {
   var runningLabels: [String] { get }
 
   /// Work a close would lose that saving keeps, such as pin edits not yet written to their file.
-  /// Nil when there is none. Closing the pane, its window, or the app asks Save, Don't Save, or
-  /// Cancel first.
-  var unsavedWork: AppletUnsavedWork? { get }
+  /// One entry for each tab that holds some, in tab order, and none when there is none. Closing
+  /// the pane, its window, or the app asks Save, Don't Save, or Cancel first, and lists every
+  /// entry.
+  var unsavedWork: [AppletUnsavedWork] { get }
 
-  /// Saves the unsaved work. It may ask the user where, so it can take a while. True when the work
-  /// is saved. False when the user cancelled or the save failed, which the applet reports itself,
-  /// and the close does not go ahead.
+  /// Saves the unsaved work of every tab, in tab order. It may ask the user where, so it can take a
+  /// while. True when the work is saved. False when the user cancelled or the save failed, which the
+  /// applet reports itself, and the close does not go ahead. The work saved before that stays
+  /// saved.
   func saveUnsavedWork() async -> Bool
 
   var host: (any AppletHost)? { get set }
@@ -525,7 +540,7 @@ extension Applet {
 
   public var currentDirectory: String? { nil }
 
-  public var unsavedWork: AppletUnsavedWork? { nil }
+  public var unsavedWork: [AppletUnsavedWork] { [] }
 
   public func saveUnsavedWork() async -> Bool { true }
 
@@ -535,13 +550,45 @@ extension Applet {
   }
 }
 
-/// Unsaved work an applet holds, as a close dialog names it.
+/// Unsaved work one tab of an applet holds, as a close dialog names it.
 public struct AppletUnsavedWork: Sendable, Equatable {
   /// What the dialog lists, such as the file's name. It is shown as is, so it carries no
   /// program-supplied text.
   public let label: String
 
-  public init(label: String) {
+  /// The tab that holds the work.
+  public let tab: AppletTabID
+
+  public init(label: String, tab: AppletTabID) {
     self.label = label
+    self.tab = tab
   }
+}
+
+/// A question about unsaved work that a close of some tabs would lose. One question lists every tab
+/// with such work that the close would end.
+public struct AppletUnsavedQuestion: Sendable, Equatable {
+  public var title: String
+  public var detail: String
+
+  /// One label for each tab with unsaved work.
+  public var labels: [String]
+
+  public init(title: String, detail: String, labels: [String]) {
+    self.title = title
+    self.detail = detail
+    self.labels = labels
+  }
+}
+
+/// How the user answered a question about unsaved work.
+public enum AppletUnsavedAnswer: Sendable, Equatable {
+  /// Save the work, then close.
+  case save
+
+  /// Close, and let the work go.
+  case discard
+
+  /// Keep everything as it is.
+  case cancel
 }

@@ -92,7 +92,8 @@ final class MapAlertsTests: XCTestCase {
     let description = AppletDescription(
       type: base.type, version: base.version, payload: base.payload,
       undoState: AppletUndoState(
-        MapViewerApplet.undoState(document: unsaved, base: nil, path: missing)))
+        MapViewerPane.undoPart(
+          closed: [], unsaved: [0: UnsavedPins(document: unsaved, base: nil, path: missing)])))
 
     let host = RecordingHost()
     let applet = try MapViewerApplet(
@@ -260,7 +261,8 @@ final class MapAlertsTests: XCTestCase {
     let description = AppletDescription(
       type: plain.type, version: plain.version, payload: plain.payload,
       undoState: AppletUndoState(
-        MapViewerApplet.undoState(document: edited, base: base, path: file.path)))
+        MapViewerPane.undoPart(
+          closed: [], unsaved: [0: UnsavedPins(document: edited, base: base, path: file.path)])))
 
     let applet = try MapViewerApplet(
       restoring: description, directories: DirectoryResolver.testing())

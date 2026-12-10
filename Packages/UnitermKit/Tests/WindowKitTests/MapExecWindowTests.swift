@@ -100,8 +100,11 @@ final class MapExecWindowTests: XCTestCase {
     let (pane, map) = try mapPane(fixture, controller)
 
     controller.enableRemoteControl(pane)
-    map.authorityDidChange(
-      PaneAuthority(owners: [AppletCaller(grant: "connection 9")], drivers: ["perl (driver)"]))
+
+    let owner = AppletCaller(grant: "connection 9")
+
+    map.tabOwners.set(owner, for: map.publishedTabs.first.id)
+    map.authorityDidChange(PaneAuthority(owners: [owner], drivers: ["perl (driver)"]))
 
     XCTAssertEqual(map.publishedTabs.first.markers.ordered.map(\.kind), [.authority, .chip])
     XCTAssertEqual(
@@ -163,7 +166,7 @@ final class MapExecWindowTests: XCTestCase {
     }
 
     XCTAssertFalse(map.isRunningSomething, "closing a map with a driver asks nothing")
-    XCTAssertNotNil(map.unsavedWork, "a driver's pins are unsaved work")
+    XCTAssertFalse(map.unsavedWork.isEmpty, "a driver's pins are unsaved work")
     XCTAssertEqual(controller.control(of: pane).driver, .exec)
 
     do {
@@ -254,7 +257,7 @@ final class MapExecWindowTests: XCTestCase {
     await waitUntil("the driver's later command runs") { map.record.region != nil }
 
     XCTAssertEqual(map.document, before)
-    XCTAssertNil(map.unsavedWork)
+    XCTAssertTrue(map.unsavedWork.isEmpty)
   }
 
   /// Catches a driver written for another schema version, or one that refuses the app's hello,

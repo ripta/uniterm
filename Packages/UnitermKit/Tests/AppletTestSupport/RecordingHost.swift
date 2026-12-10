@@ -133,6 +133,26 @@ public final class RecordingHost: AppletHost {
     return permissionAnswer
   }
 
+  /// The questions about unsaved work the applet asked, in order, and the lifetime each carried.
+  public var unsavedQuestions: [AppletUnsavedQuestion] = []
+  public var unsavedLifetimes: [LinkLifetime] = []
+
+  /// The answer to every question about unsaved work. A test sets it before the close.
+  public var unsavedAnswer = AppletUnsavedAnswer.cancel
+
+  /// Signals each question about unsaved work as it is asked.
+  public let unsavedAsked = AsyncStream.makeStream(of: Void.self)
+
+  public func applet(
+    _ applet: any Applet, askUnsaved question: AppletUnsavedQuestion, lifetime: LinkLifetime
+  ) async -> AppletUnsavedAnswer {
+    unsavedQuestions.append(question)
+    unsavedLifetimes.append(lifetime)
+    unsavedAsked.continuation.yield()
+
+    return unsavedAnswer
+  }
+
   public func applet(
     _ applet: any Applet, confirm request: AppletConfirmation, lifetime: LinkLifetime?
   ) async -> Bool {

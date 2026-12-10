@@ -56,23 +56,26 @@
   declaration.
 - UTERM-006 — M5, exec driver reads, assumes one source per image pane.
 - UTERM-061 — the viewers' tab commands join the titles shared across applet types.
+- UTERM-042 — M5 built the Save, Don't Save, and Cancel question for a set of tabs that holds map tabs with edits,
+  through `askUnsaved`.
 - UTERM-070 — its aside loads for the user's open end at M2 to M5. Its aside loads for `send`, `show`, and
   `show-markdown` carry into named tabs. M2 replaces its paired leases.
 
 ## ADR Deviations
 
-- ADR-15, no carve-out (run best guess): a program's `open` on a map pane that already shows a file is refused until
-  the map viewer holds several tabs, while the user's Open… replaces the document there. The work reads `open` as
-  matching the user's add-a-tab. That act has no user counterpart on a one-tab viewer, so under ADR-15's last bullet
-  there is no user behavior to match yet. The deviation ends as the map viewer gains tabs in M5, when `open` adds a tab
-  beside the file like the user's open. The text viewer's deviation ended in M3, and the image viewer's in M4. Amended
-  2026-12-09; see Decision Log.
-- ADR-18 P1 and P4, `proposed` (run best guess): one unreadable tab entry in a saved data viewer or image viewer pane
-  refuses the whole pane, and the restore does not skip the entry. The work reads the pane as the entry that has a
+- ADR-15, no carve-out (run best guess): a program's `open` on a map pane that already shows a file was refused until
+  the map viewer held several tabs, while the user's Open… replaced the document there. The work read `open` as
+  matching the user's add-a-tab. That act had no user counterpart on a one-tab viewer, so under ADR-15's last bullet
+  there was no user behavior to match. The deviation ended in M5, when the map's `open` began to add a tab beside the
+  file like the user's open. The text viewer's deviation ended in M3, and the image viewer's in M4. No viewer carries it
+  now. Amended 2026-12-09; see Decision Log.
+- ADR-18 P1 and P4, `proposed` (run best guess): one unreadable tab entry in a saved data viewer, image viewer, or map
+  viewer pane refuses the whole pane, and the restore does not skip the entry. The text viewer's pane does the same,
+  so every tabbed viewer follows this reading. The work reads the pane as the entry that has a
   meaning of its own. Restoring the other tabs and writing the pane back would drop a file the user opened. Nothing is
   lost on disk, since a refused pane is written back as the layout held it. Amended 2026-12-09; see Decision Log.
 - ADR-15, `proposed` (run best guess): a program's `send` fills a named tab in place and never selects it, in the data
-  viewer, the text viewer, and the image viewer. The data viewer has no `open` for a program. The work reads ADR-15's
+  viewer, the text viewer, the image viewer, and the map viewer. The data viewer has no `open` for a program. The work reads ADR-15's
   last bullet so that the user has no replace inside a tab once the viewer holds tabs. The user's open adds a tab, and
   so a program's send into a tab matches no user behavior to copy. Amended 2026-12-09; see Decision Log.
 
@@ -676,8 +679,8 @@ tab behaves as it did before tabs, so a driver anchored to a one-tab member of a
 the connection owns that tab. At most 4 decoder helpers run at once across the pane's tabs. A program's aside decode of
 a helper-decoded file waits on the same gate as the tab's own decode, and a test pins that.
 
-The map viewer keeps the empty-pane rule for `open`, and a test pins the text of its schema and refusal. The image
-viewer kept it until M4. Docs, the presenter example and its pinned test, and the tab keys' menu check follow. The UI tests attach the tab bar in
+The map viewer kept the empty-pane rule for `open` until M5, and a test pinned the text of its schema and refusal. The
+image viewer kept it until M4. Docs, the presenter example and its pinned test, and the tab keys' menu check follow. The UI tests attach the tab bar in
 light and dark and add a tab from the bar's New Tab, and no screenshot is committed.
 
 The guesses, the amendments, and the prior text of each are in the Decision Log under the M3 entry. A program's send
@@ -775,7 +778,7 @@ pins that.
 
 ### M5: Map viewer tabs
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 Amended 2026-12-09; see Decision Log.
 
@@ -787,8 +790,8 @@ Amended 2026-12-09; see Decision Log.
 - Each tab keeps its own region, style, and pins, including what UTERM-040 leaves of program pins
 - Unsaved work is reported per tab. Close Tab, a pane close, a window close, quit, and UTERM-042's set closes each ask
   one Save, Don't Save, or Cancel question listing every tab with edits it would close
-- Each Save As panel names or selects the tab it saves. A Cancel partway through leaves earlier tabs saved and the close
-  cancelled
+- Each Save As panel names the file of the tab it saves. A Cancel partway through leaves earlier tabs saved and the
+  close cancelled. The question is a new host call, `askUnsaved`, that answers save, discard, or cancel
 - Each tab keeps its own map view and undo history, so Undo in one tab never undoes another tab's edit
 - A hidden tab's alerts go out at once and name its file
 - A map tab closed with Don't Save and reopened behaves as a closed pane's undo does today
@@ -796,6 +799,45 @@ Amended 2026-12-09; see Decision Log.
   UTERM-070 are removed
 - `send` into a named tab loads aside, and a failed load keeps that tab's content, as UTERM-070 builds
 - Relaunch restores every tab and the selected tab, and restoring runs no program, per ADR-03
+
+**As built:**
+
+The map viewer is a pane of tabs. `MapViewerApplet` is the pane and keeps its public name. It holds the tab list, the
+shared container and tab bar, the owner record, the closed tabs, the authority, the events, the saved-state revision,
+and every report to the host. `MapTab` owns one file's record, document, pins, undo manager, region, style, load, save,
+and its MapKit view. A user open, the pane's Open, Cmd-T, and a drop add tabs through `SourceAdds`, in order, and
+select the last. A pane that holds no file and no edit gives its placeholder to the first file. A program's `open` adds
+a tab beside the file, owned by the opener, and selects it. The tab commands take the shared keys. Cmd-1 to Cmd-3 stay
+the map styles, so Select Tab 1 to 3 have no key and the palette lists them.
+
+A tab builds its map view the first time it is on screen, and a restored tab nobody selected builds none and saves its
+record back unchanged. The off-screen flag is derived from the selection and the pane's view. At most 4 tabs read a
+file at once, through the new `ViewerLoadGate`, the selected tab's first. The text viewer uses the same gate now. A hidden
+tab's place naming waits until it is selected. Each tab has its own undo manager.
+
+Unsaved work is reported per tab. `Applet.unsavedWork` is a list of entries that each name a tab. Close Tab, a close of
+a set of tabs, a pane close, a window close, and quit each ask one question that lists every tab with edits. The
+question goes through the new `applet(_:askUnsaved:lifetime:)` host call, which answers save, discard, or cancel and ends
+as cancel with its lifetime. Save writes each listed tab in turn, and a Cancel partway leaves the earlier tabs saved
+and the close cancelled. Don't Save closes the tab and keeps its pins in the closed record, so Reopen brings them back,
+as a closed pane's undo does. A tab reopened with such pins counts as unsaved work until it is saved.
+
+The saved form is version 1, the tab's own record, for one tab, and version 2 for several, which holds the tab list and
+the selected index. One bad entry, an empty list, or a selection out of range refuses the pane. A newer version is
+refused with its number. The undo-only part holds the closed tabs and the unsaved pins of each tab by position, and the
+layout file never holds it. The old flat undo-only form is still read for a one-tab pane.
+
+The pin list's shown or hidden state belongs to the pane and is not saved. A tab the user adds or selects follows it.
+This differs from the text viewer, where a new tab's sidebar starts hidden. A save reads a reopened tab's file with the
+user origin.
+
+A hidden tab's alerts and notices name its file. A capture draws the pane's tab bar with the titles of tabs the caller
+may not read blanked. `send` into a named tab loads aside and keeps the tab's pins when the file fails. The UI tests attach the tab bar in light and dark, and no
+screenshot is committed.
+
+The pane-local Open and a drop no longer use the aside load or the supersede rule. A drop of several files adds a tab
+for each, where it was refused with a warning before. The guesses, the amendments, and the prior text of each are in the
+Decision Log under the M5 entry.
 
 ### M6: The user's check
 
@@ -1185,6 +1227,76 @@ Amended 2026-12-09; see Decision Log.
   - The guard removals, each run for a test that fails without it: the source mirror's forgetting of evicted sources
     fails the evicted-source test, the palette listing of Select Last Tab fails the built-in commands test, and the
     pane's refusal of a hidden tab's reclaim fails the test that a hidden load takes no backdrop.
+- 2026-12-09: Built M5. Every choice below is a run best guess for the user's review. Nothing here records a choice of
+  the user's. The user's decision "What a program's open does" and its `**Pending override:**` line are unchanged.
+  - (run best guess) `MapViewerApplet` stays the pane's public name, and the per-file state moved into `MapTab`. The
+    public name keeps the type declaration, the command set, the restoration entry, and the tests' reach. If the guess
+    is wrong, the pane takes a new name and every reference moves.
+  - (run best guess) The host gained one call, `applet(_:askUnsaved:lifetime:)`, that answers save, discard, or cancel.
+    "The map's unsaved edits across tabs" says a close asks one question listing every tab with edits, and the host's
+    confirm call answers only yes or no. The default answer is cancel. If the guess is wrong, a close of a map with
+    edits asks the old yes-or-no question and the Save choice is lost.
+  - (run best guess) `Applet.unsavedWork` is a list of entries that each name a tab, in place of one label. The window,
+    the pane close, quit, and the set closes all read the list. If the guess is wrong, the window reads a joined label.
+  - (run best guess) Don't Save closes the tab and keeps its unsaved pins in the closed record, so Reopen carries them.
+    M5 says a tab closed with Don't Save and reopened "behaves as a closed pane's undo does today". The reopened tab
+    reads its file and applies the pins over it, and counts as unsaved work. If the guess is wrong, Reopen shows the
+    file as it is on disk and the pins are lost.
+  - (run best guess) A drop of several files adds a tab for each, in order. M1's check refused several dropped files
+    with a warning, and "A new pane's empty tab" and the drop rules say a viewer takes several. If the guess is wrong,
+    the map refuses a drop of several files.
+  - (run best guess) A pane that holds no file and no edit gives its placeholder to the first open, and keeps the
+    placeholder's style and region. If the guess is wrong, the first open adds a tab beside an empty one.
+  - (run best guess) At most 4 map tabs read a file at once, the selected tab's first. The gate lifted from the text
+    viewer is shared as `ViewerLoadGate`, and the text viewer uses it now. If the guess is wrong, each tab reads at once
+    and a drop of many files starts them all.
+  - (run best guess) A restored tab nobody selected builds no map view, and it saves its record back unchanged,
+    including fields this build does not know. If the guess is wrong, every restored tab builds its view at launch.
+  - (run best guess) A hidden tab does not ask for a place name. It asks while it is selected. If the guess is wrong, a
+    hidden tab asks MapKit for names the user cannot see.
+  - (run best guess) Each tab has its own undo manager, so Undo in one tab never undoes another's edit. If the guess is
+    wrong, the pane shares one stack and an undo can reach a hidden tab.
+  - (run best guess) A one-tab pane writes the tab's own record at version 1, and several tabs write version 2. A pane
+    with one tab and the flat undo-only part is still read. If the guess is wrong, a one-tab pane writes version 2 and
+    an older build cannot read it.
+  - (run best guess) The saved-state revision is a counter the pane moves on every write to the tab list, the selection,
+    or a tab's record, where the map reported none and the window compared. If the guess is wrong, the window compares
+    the description again on each check.
+  - (run best guess) The pane's Select Tab 1 to 3 have no key, since the styles hold Cmd-1 to Cmd-3. The palette lists
+    them. Select Tab 4 to 8 and Select Last Tab take the shared keys. If the guess is wrong, the styles move.
+  - The `addsBeside` parameter of `ViewerOpen.schema` and `tabOpenRefusal`, both false branches, and `occupiedRefusal`
+    were true or dead for all three viewers that take `open`. The fix round removed them, with the test assertions that
+    pinned their text. The schema and the refusal now state the add-beside rule only.
+  - (run best guess) One bad entry in a saved map viewer pane refuses the pane, as in the other tabbed viewers. "ADR
+    Deviations" for ADR-18 now names the map viewer and says every tabbed viewer follows it. If the guess is wrong,
+    the restore skips the entry and writes the rest back.
+  - (run best guess) The pin list's shown or hidden state is a pane choice. A tab the user adds or selects follows it.
+    This differs from the text viewer, where a new tab's sidebar starts hidden. If the guess is wrong, each map tab
+    holds its own pin list state and a new tab starts with the list hidden.
+  - A save for a reopened tab reads its file with the user origin, as the tab's own first read does. It read the file
+    with the origin the pane started with, so a failure after a restore showed only as a lesser unseen signal.
+  - M5's bullets changed in two places. The Save As bullet said each panel "names or selects the tab it saves". The
+    panel's message names the file and nothing selects the tab. It also gained the `askUnsaved` call. The ADR
+    Deviations first bullet said the deviation ends "as the map viewer gains tabs in M5". It now says it ended, and
+    that no viewer carries it. Its third bullet now names the map viewer. M3's As built said the map viewer keeps the
+    empty-pane rule. It now says it kept it until M5.
+  - Hidden state flow, for the user's review. A new tab takes no style or region from the tab before it, except a
+    placeholder that gave way. A program's `send` passes the selected tab's directory, and the pane swaps in the named
+    tab's own.
+  - Hidden state flow, for the user's review (run best guess). The pin list's shown or hidden state is held by the pane
+    and not saved. A tab the user adds or selects shows or hides its list as the pane's state says, and the pin list
+    command flips it for the selected tab. The text viewer's new tab starts with its sidebar hidden instead. If the guess
+    is wrong, each map tab holds its own state and a new tab starts with the list hidden.
+  - Tests added in the fix round: a Save that is cancelled partway, and a Save for two tabs. Each Save As panel's
+    message. A hidden tab's alert naming its file. A hidden tab's place name asked only once it is selected. Undo in
+    one tab leaving another tab alone. A map open that adds a tab beside the file, and its failed case. A save that
+    reads a reopened tab with the user origin. A restore that keeps an unknown field of an unselected tab through a
+    save. The host side of the unsaved question: each button's answer, a lifetime that ends while the question shows,
+    a lifetime that already ended, and one question for two tabs. The load gate's ordering rule has one owner, with
+    the gate's own tests.
+  - Tests changed with the behavior: the aside-load, drop, open, and refusal tests that encoded one tab, the saved-form
+    tests, the built-in commands test, the window test for the authority marker, and the open-text test. The marker
+    test now owns the tab by the connection first, since a pane-level marker no longer stands for a one-tab map.
 
 ## References
 

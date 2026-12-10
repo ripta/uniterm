@@ -165,7 +165,7 @@ final class BuiltInCommandsTests: XCTestCase {
     menu.refreshKeys()
 
     let map = try XCTUnwrap(BuiltInApplets.commandSets.first { $0.typeID == "map-viewer" })
-    let keys: [String: KeyChord] = [
+    var keys: [String: KeyChord] = [
       "style-standard": KeyChord("1"), "style-satellite": KeyChord("2"),
       "style-hybrid": KeyChord("3"), "zoom-in": KeyChord("+"), "zoom-out": KeyChord("-"),
       "zoom-to-pins": KeyChord("0"), "face-north": KeyChord("n", [.command, .shift]),
@@ -173,16 +173,27 @@ final class BuiltInCommandsTests: XCTestCase {
       "save-as": KeyChord("s", [.command, .shift]), "remove-pin": KeyChord("\u{8}"),
       "pin-list": KeyChord("l", [.command, .shift]),
     ]
+    let tabNames = ["next-tab", "previous-tab"] + (1...8).map { "tab-\($0)" } + ["last-tab"]
+
+    keys["new-tab"] = KeyChord("t")
+    keys["next-tab"] = KeyChord("\t", .control)
+    keys["previous-tab"] = KeyChord("\t", [.control, .shift])
+    keys["last-tab"] = KeyChord("9")
+
+    for number in 4...8 { keys["tab-\(number)"] = KeyChord(String(number)) }
+
     let homes: [String: AppletMenuHome] = [
       "open": .file, "save": .file, "save-as": .file, "clear-file": .file,
-      "edit-pin": .applet, "go-back-to-last-readable-map": .applet,
+      "new-tab": .file, "edit-pin": .applet, "go-back-to-last-readable-map": .applet,
       "remove-pin": .applet,
-    ]
+    ].merging(Dictionary(uniqueKeysWithValues: tabNames.map { ($0, AppletMenuHome.window) })) {
+      first, _ in first
+    }
 
     XCTAssertEqual(
       map.commands.map(\.name),
-      [
-        "open", "save", "save-as", "clear-file", "style-standard",
+      ["new-tab", "next-tab", "previous-tab"] + (1...8).map { "tab-\($0)" } + [
+        "last-tab", "open", "save", "save-as", "clear-file", "style-standard",
         "style-satellite",
         "style-hybrid", "zoom-in", "zoom-out", "zoom-to-pins", "face-north", "go-to-place",
         "edit-pin", "go-back-to-last-readable-map", "remove-pin", "pin-list",
@@ -190,6 +201,9 @@ final class BuiltInCommandsTests: XCTestCase {
     XCTAssertEqual(
       map.commands.map(\.title),
       [
+        "New Tab", "Select Next Tab", "Select Previous Tab", "Select Tab 1", "Select Tab 2",
+        "Select Tab 3", "Select Tab 4", "Select Tab 5", "Select Tab 6", "Select Tab 7",
+        "Select Tab 8", "Select Last Tab",
         "Open in This Pane\u{2026}", "Save", "Save As\u{2026}", "Clear File Pins",
         "Standard Map", "Satellite Map", "Hybrid Map", "Zoom In", "Zoom Out", "Zoom to Fit Pins",
         "Face North",

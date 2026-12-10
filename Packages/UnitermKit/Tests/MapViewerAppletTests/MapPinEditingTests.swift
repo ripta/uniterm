@@ -48,7 +48,8 @@ final class MapPinEditingTests: XCTestCase {
 
     XCTAssertEqual(applet.filePinsShown.count, 3)
     XCTAssertTrue(applet.isDirty)
-    XCTAssertEqual(applet.unsavedWork, AppletUnsavedWork(label: "places.geojson"))
+    XCTAssertEqual(
+      applet.unsavedWork, [AppletUnsavedWork(label: "places.geojson", tab: applet.selected.id)])
     XCTAssertEqual(applet.title, "places.geojson \u{2014} Edited")
 
     let changesBeforeSave = host.changes
@@ -56,7 +57,7 @@ final class MapPinEditingTests: XCTestCase {
 
     XCTAssertTrue(saved)
     XCTAssertFalse(applet.isDirty)
-    XCTAssertNil(applet.unsavedWork)
+    XCTAssertTrue(applet.unsavedWork.isEmpty)
 
     // The host redraws the status bar only when told the segments changed. Without the call, the
     // bar keeps showing Edited after the save.
@@ -126,15 +127,15 @@ final class MapPinEditingTests: XCTestCase {
     let applet = MapViewerApplet(
       startDirectory: scratch.url.path, directories: DirectoryResolver.testing())
     var asked: [(String, String?)] = []
-    applet.chooseSaveLocation = { name, folder, _ in
-      asked.append((name, folder))
+    applet.chooseSaveLocation = { request, _ in
+      asked.append((request.suggestedName, request.folder))
       return target
     }
 
     applet.addPin(at: GeoCoordinate(latitude: 48.85, longitude: 2.35))
     await settle(applet)
 
-    XCTAssertEqual(applet.unsavedWork?.label, "Untitled")
+    XCTAssertEqual(applet.unsavedWork.first?.label, "Untitled")
 
     let saved = await applet.saveUnsavedWork()
 
@@ -156,7 +157,7 @@ final class MapPinEditingTests: XCTestCase {
     let target = scratch.url.appendingPathComponent("new.geojson")
     let applet = MapViewerApplet(
       startDirectory: scratch.url.path, directories: DirectoryResolver.testing())
-    applet.chooseSaveLocation = { _, _, _ in target }
+    applet.chooseSaveLocation = { _, _ in target }
 
     applet.addPin(at: GeoCoordinate(latitude: 1, longitude: 1))
     await settle(applet)
@@ -284,7 +285,7 @@ final class MapPinEditingTests: XCTestCase {
     let gate = ReadGate()
     applet.readOnDisk = { path in
       await gate.wait()
-      return await MapViewerApplet.readSavedFile(at: path)
+      return await MapTab.readSavedFile(at: path)
     }
 
     let saving = Task { await applet.save() }
@@ -309,7 +310,7 @@ final class MapPinEditingTests: XCTestCase {
   /// Catches a cancelled Save As that counts as saved, which would let a close drop the pins.
   func testACancelledSaveAsIsNotASave() async {
     let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
-    applet.chooseSaveLocation = { _, _, _ in nil }
+    applet.chooseSaveLocation = { _, _ in nil }
 
     applet.addPin(at: GeoCoordinate(latitude: 1, longitude: 1))
     await settle(applet)
@@ -412,7 +413,7 @@ final class MapPinEditingTests: XCTestCase {
     applet.readOnDisk = { path in
       await reads.add()
       await gate.wait()
-      return await MapViewerApplet.readSavedFile(at: path)
+      return await MapTab.readSavedFile(at: path)
     }
 
     try Data(GeoFixtures.collection([GeoFixtures.point("C", 3, 3)]).utf8).write(to: file)
@@ -539,7 +540,8 @@ final class MapPinEditingTests: XCTestCase {
 
     XCTAssertNotNil(full.undoState, "a close still carries the unsaved pins")
     XCTAssertEqual(dirty, full.withoutUndoState)
-    XCTAssertNil(held.savedStateRevision, "the map keeps no revision, so the window compares")
+    XCTAssertNotNil(
+      held.savedStateRevision, "the map keeps a revision, so the window skips a build")
   }
 
   /// Catches lost pins reported as a warning, which clears in seconds. Pins left unsaved at close
@@ -571,8 +573,8 @@ final class MapPinEditingTests: XCTestCase {
   /// user clicked.
   func testAddPinHereAddsAPinAtTheClick() async throws {
     let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
-    applet.content.frame = NSRect(x: 0, y: 0, width: 600, height: 400)
-    applet.content.layoutSubtreeIfNeeded()
+    applet.view.frame = NSRect(x: 0, y: 0, width: 600, height: 400)
+    applet.view.layoutSubtreeIfNeeded()
 
     let items = applet.content.contextItems(atWindowPoint: NSPoint(x: 300, y: 200))
     XCTAssertEqual(items.map(\.title), ["Add Pin Here"])
@@ -902,7 +904,7 @@ final class MapPinEditingTests: XCTestCase {
     let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
     let view = applet.content
     view.animatesCommands = false
-    view.frame = NSRect(x: 0, y: 0, width: 900, height: 600)
+    applet.view.frame = NSRect(x: 0, y: 0, width: 900, height: 600)
     await load(applet, file)
 
     view.show(
@@ -911,7 +913,7 @@ final class MapPinEditingTests: XCTestCase {
           center: GeoCoordinate(latitude: 37.70, longitude: -122.30),
           span: GeoSpan(latitudeDelta: 0.5, longitudeDelta: 0.5))))
     view.setPinList(visible: true)
-    view.layoutSubtreeIfNeeded()
+    applet.view.layoutSubtreeIfNeeded()
 
     let list = try XCTUnwrap(view.pinList)
     let before = view.mapView.centerCoordinate
@@ -1053,20 +1055,26 @@ final class PinEditSafetyTests: XCTestCase {
     XCTAssertFalse(applet.isDirty)
   }
 
-  /// Catches opening another file over unsaved pins without asking.
-  func testOpeningAnotherFileOverUnsavedPinsAsksFirst() async throws {
+  /// Catches an open that takes the unsaved pins of the tab the user is in. An open adds a tab, so
+  /// the edited tab keeps its pins and nothing is asked.
+  func testOpeningAnotherFileLeavesUnsavedPinsInTheirOwnTab() async throws {
     let scratch = try GeoScratch(self)
     let (applet, host, _) = try await loaded(scratch)
     applet.addPin(at: GeoCoordinate(latitude: 2, longitude: 2))
     await applet.editing?.value
 
+    let edited = applet.selected
     let other = try scratch.write("other.geojson", GeoFixtures.collection([]))
-    host.answer = false
-    applet.replaceSource(with: other, startDirectory: scratch.url.path)
-    await applet.asking?.value
 
-    XCTAssertEqual(applet.displayName, "places.geojson")
-    XCTAssertTrue(applet.isDirty)
+    applet.addTab(
+      opening: other, startDirectory: scratch.url.path, for: nil)
+    await applet.selected.untilSettled()
+
+    XCTAssertEqual(applet.tabCount, 2)
+    XCTAssertEqual(applet.displayName, "other.geojson")
+    XCTAssertTrue(edited.isDirty)
+    XCTAssertEqual(edited.displayName, "places.geojson")
+    XCTAssertTrue(host.confirmations.isEmpty)
   }
 }
 

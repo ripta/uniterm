@@ -17,6 +17,8 @@ import Theme
 extension MapViewerApplet: AppletCommandHandling {
   public var commandSchema: AppletCommandSchema { Self.remoteSchema }
 
+  public nonisolated static var remoteSchema: AppletCommandSchema { MapTab.remoteSchema }
+
   public func perform(_ command: ValidatedAppletCommand) throws(AppletCommandError)
     -> AppletCommandReply
   {
@@ -24,15 +26,52 @@ extension MapViewerApplet: AppletCommandHandling {
 
     if command.name == ViewerOpen.name { return try open(command) }
 
-    let tab = try namedTab(of: command)
-    let reply = try run(command)
+    let id = try namedTab(of: command)
+
+    guard let tab = tabByID[id] else { throw AppletCommandError(.notFound, "the tab is not open") }
+
+    let reply = try tab.run(command)
 
     guard case .immediate(let value) = reply else { return reply }
 
-    return .immediate(value.naming(tab: tab))
+    return .immediate(value.naming(tab: id))
   }
 
-  private func run(_ command: ValidatedAppletCommand) throws(AppletCommandError)
+  /// Opens a file in a tab of its own and answers with the tab's identity. The new tab is selected
+  /// and owned by the opener, like one the user opens. A pane that holds nothing gives its
+  /// placeholder tab up for it.
+  private func open(_ command: ValidatedAppletCommand) throws(AppletCommandError)
+    -> AppletCommandReply
+  {
+    guard let caller = command.caller else {
+      throw AppletCommandError(.permissionMissing, "the open command needs a grant to act under")
+    }
+
+    guard let opened = command.opened["path"], let real = DescriptorPath.read(opened.fileDescriptor)
+    else { throw AppletCommandError(.failed, "the host opened nothing to open") }
+
+    var made: AppletTabID?
+
+    let took = try host?.applet(self, take: .opening, for: command.budget) {
+      let file = URL(fileURLWithPath: real)
+
+      made = addTab(
+        opening: file, startDirectory: SourceStartDirectory.of(file, isFolder: false),
+        for: caller)
+
+      return true
+    }
+
+    guard took == true, let made else {
+      throw AppletCommandError(.failed, "the pane could not open the file")
+    }
+
+    return .immediate(JSONValue.object([:]).naming(tab: made))
+  }
+}
+
+extension MapTab {
+  func run(_ command: ValidatedAppletCommand) throws(AppletCommandError)
     -> AppletCommandReply
   {
     let arguments = command.arguments
@@ -68,59 +107,6 @@ extension MapViewerApplet: AppletCommandHandling {
     default:
       throw AppletCommandError(.unknownCommand, "the map has no such command")
     }
-  }
-
-  /// Opens a file as the pane's tab and answers with the tab's identity. The pane holds one
-  /// document until it gains tabs, so an open on a pane that holds one is refused and never
-  /// replaces it. On an empty pane the placeholder gives way to a new tab with a new ID, owned by
-  /// the opener.
-  private func open(_ command: ValidatedAppletCommand) throws(AppletCommandError)
-    -> AppletCommandReply
-  {
-    guard let caller = command.caller else {
-      throw AppletCommandError(.permissionMissing, "the open command needs a grant to act under")
-    }
-
-    guard let opened = command.opened["path"], let real = DescriptorPath.read(opened.fileDescriptor)
-    else { throw AppletCommandError(.failed, "the host opened nothing to open") }
-
-    guard holdsNothing else { throw AppletCommandError(.refused, ViewerOpen.occupiedRefusal) }
-
-    var made: AppletTabID?
-
-    let took = try host?.applet(self, take: .opening, for: command.budget) {
-      let file = URL(fileURLWithPath: real)
-
-      sourceSwap.cancel()
-      replaceSource(
-        with: file, startDirectory: SourceStartDirectory.of(file, isFolder: false))
-
-      made = replacePlaceholderTab(owner: caller)
-
-      return true
-    }
-
-    guard took == true, let made else {
-      throw AppletCommandError(.failed, "the pane could not open the file")
-    }
-
-    return .immediate(JSONValue.object([:]).naming(tab: made))
-  }
-
-  /// Gives the pane's only tab a new ID, owned by `owner`, and reports it.
-  private func replacePlaceholderTab(owner: AppletCaller) -> AppletTabID {
-    let old = publishedTabs.first.id
-    let new = AppletTabID.make()
-
-    tabOwners.forget(old)
-    tabOwners.set(owner, for: new)
-
-    publishedTabs = AppletTabList(
-      first: authority.applyingOneTabMarker(
-        to: AppletTab(id: new, title: publishedTabs.first.title)))
-    host?.appletTabsDidChange(self, change: .all)
-
-    return new
   }
 
   static let editCommands: Set<String> = ["add-pin", "remove-pin", "clear-pins", "set-pins"]
@@ -367,7 +353,7 @@ extension MapViewerApplet: AppletCommandHandling {
         .badArgument, "the region is off the globe. Its edges must stay between the poles")
     }
 
-    content.show(region: region)
+    builtContent?.show(region: region)
     regionSettled(region)
 
     return .object([:])
@@ -376,14 +362,14 @@ extension MapViewerApplet: AppletCommandHandling {
   // MARK: Events
 
   func mapClicked(at coordinate: GeoCoordinate) {
-    guard events.isConnected, coordinate.latitude.isFinite, coordinate.longitude.isFinite else {
-      return
-    }
+    guard let events = pane?.events, events.isConnected, coordinate.latitude.isFinite,
+      coordinate.longitude.isFinite
+    else { return }
 
     events.emit(
       "map-clicked",
       .object([
-        "tab": .string(publishedTabs.selected.replyText),
+        "tab": .string(id.replyText),
         "latitude": .number(max(-90, min(90, coordinate.latitude))),
         "longitude": .number(Self.wrapped(longitude: coordinate.longitude)),
       ]))
@@ -393,10 +379,10 @@ extension MapViewerApplet: AppletCommandHandling {
   /// a listing gives, but only when the receiver may see the pane's file now. Otherwise it carries
   /// the source marker alone, so nothing from the user's file reaches a driver that may not read it.
   func pinSelected(_ annotation: MapPinAnnotation) {
-    guard events.isConnected else { return }
+    guard let events = pane?.events, events.isConnected else { return }
 
     var fields: [String: JSONValue] = [
-      "source": .string("file"), "tab": .string(publishedTabs.selected.replyText),
+      "source": .string("file"), "tab": .string(id.replyText),
     ]
 
     if events.access.mayShow(source: record.path), let address = selectedAddress(of: annotation) {
@@ -508,7 +494,7 @@ extension MapViewerApplet: AppletCommandHandling {
 
 // MARK: - The schema
 
-extension MapViewerApplet {
+extension MapTab {
   private nonisolated static var accentNames: [String] { ThemeToken.accents.map(\.rawValue) }
 
   private nonisolated static let coordinate = AppletValueSchema.object(
@@ -552,7 +538,7 @@ extension MapViewerApplet {
   /// the `uniterm:id` the file stores, or by its place in the file with the coordinate the caller
   /// expects there. A command that scopes many pins names an ID prefix, matched at a slash. Each
   /// edit is one undo step, and the file changes only when the user saves.
-  public nonisolated static let remoteSchema = AppletCommandSchema(
+  nonisolated static let remoteSchema = AppletCommandSchema(
     appletType: MapViewerDescription.typeID, version: AppletSchemaVersion(0, 0),
     commands: [
       ViewerOpen.schema(opening: "a GeoJSON file", example: "/Users/me/places.geojson"),

@@ -188,8 +188,7 @@ extension TextViewerApplet {
     appletType: TextViewerDescription.typeID, version: AppletSchemaVersion(0, 0),
     commands: [
       ViewerOpen.schema(
-        opening: "a text, Markdown, PDF, RTF, or Word file", example: "/Users/me/notes/a.md",
-        addsBeside: true),
+        opening: "a text, Markdown, PDF, RTF, or Word file", example: "/Users/me/notes/a.md"),
       AppletMessageSchema(
         name: "show-markdown",
         summary:

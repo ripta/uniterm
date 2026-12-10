@@ -185,7 +185,7 @@ final class MapEditCommandTests: XCTestCase {
       scratch, [GeoFixtures.point("User", 1, 2), stored("trucks/1", "One", 3, 4)])
     let original = try XCTUnwrap(applet.document)
 
-    XCTAssertNil(applet.unsavedWork)
+    XCTAssertTrue(applet.unsavedWork.isEmpty)
 
     let steps: [(String, [String: JSONValue], String)] = [
       ("add-pin", ["id": .string("trucks/2"), "coordinate": coordinate(5, 6)], "Add Pin"),
@@ -204,7 +204,7 @@ final class MapEditCommandTests: XCTestCase {
       XCTAssertNil(send(name, arguments, to: applet).code, name)
       XCTAssertNotEqual(applet.document, before, name)
       XCTAssertEqual(applet.undoManager.undoActionName, action, name)
-      XCTAssertNotNil(applet.unsavedWork, name)
+      XCTAssertFalse(applet.unsavedWork.isEmpty, name)
 
       await settle(applet)
     }
@@ -212,7 +212,7 @@ final class MapEditCommandTests: XCTestCase {
     for _ in steps { applet.undoManager.undo() }
 
     XCTAssertEqual(applet.document, original)
-    XCTAssertNil(applet.unsavedWork)
+    XCTAssertTrue(applet.unsavedWork.isEmpty)
   }
 
   /// Catches commands that share an undo step when the dispatcher delivers them in one run of the
@@ -268,7 +268,7 @@ final class MapEditCommandTests: XCTestCase {
     XCTAssertTrue(written.contains("\"uniterm:id\": \"trucks/1\""))
     XCTAssertTrue(written.hasPrefix(String(original.dropLast("\n  ]\n}\n".count))))
     XCTAssertTrue(written.hasSuffix("\n  ]\n}\n"))
-    XCTAssertNil(applet.unsavedWork)
+    XCTAssertTrue(applet.unsavedWork.isEmpty)
   }
 
   // MARK: Refusals before any effect
@@ -288,7 +288,7 @@ final class MapEditCommandTests: XCTestCase {
     XCTAssertTrue(refused.message.contains("larger than"), refused.message)
     XCTAssertEqual(applet.document, before)
     XCTAssertFalse(applet.undoManager.canUndo)
-    XCTAssertNil(applet.unsavedWork)
+    XCTAssertTrue(applet.unsavedWork.isEmpty)
 
     let bulk = send(
       "set-pins",
@@ -419,7 +419,7 @@ final class MapEditCommandTests: XCTestCase {
     }
 
     XCTAssertEqual(applet.document, before)
-    XCTAssertNil(applet.unsavedWork)
+    XCTAssertTrue(applet.unsavedWork.isEmpty)
 
     access = try scope(of: scratch)
 
@@ -433,7 +433,7 @@ final class MapEditCommandTests: XCTestCase {
     let applet = emptyPane()
 
     XCTAssertNil(add("trucks/1", to: applet).code)
-    XCTAssertNotNil(applet.unsavedWork)
+    XCTAssertFalse(applet.unsavedWork.isEmpty)
   }
 
   /// Catches a gate read once, at submission, which a Save As to a path outside the caller's scope
@@ -450,7 +450,7 @@ final class MapEditCommandTests: XCTestCase {
 
     let target = outside.url.appendingPathComponent("away.geojson")
 
-    applet.chooseSaveLocation = { _, _, _ in target }
+    applet.chooseSaveLocation = { _, _ in target }
 
     let saved = await applet.saveAs()
 
@@ -705,7 +705,7 @@ final class MapEditCommandTests: XCTestCase {
 
     XCTAssertEqual(missing.fields["removed"], .bool(false))
     XCTAssertFalse(applet.undoManager.canUndo)
-    XCTAssertNil(applet.unsavedWork)
+    XCTAssertTrue(applet.unsavedWork.isEmpty)
   }
 
   /// Catches an omitted field that resets the pin, and an empty string that does not. An omitted

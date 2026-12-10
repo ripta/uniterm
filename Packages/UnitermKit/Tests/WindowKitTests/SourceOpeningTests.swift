@@ -155,11 +155,10 @@ final class SourceOpeningTests: XCTestCase {
     XCTAssertEqual(applet.replacedSources.map(\.start), [folder.path, folder.path])
   }
 
-  /// Catches a pane-local Open that adds a tab in a viewer that still holds one source, or that
-  /// replaces the shown file in a viewer that holds tabs. The map keeps one tab and replaces. The
-  /// data, text, and image viewers add a tab beside the file they show. An applet that adopts the
+  /// Catches a pane-local Open that replaces the shown file in a viewer that holds tabs. The data,
+  /// text, image, and map viewers add a tab beside the file they show. An applet that adopts the
   /// tab add gets it, and a fixture applet that does not gets the replace.
-  func testTheChosenFileReplacesInOneSourceViewersAndAddsATabInTheTabbedViewers() async throws {
+  func testTheChosenFileAddsATabInTheTabbedViewersAndReplacesInOtherApplets() async throws {
     let folder = URL(fileURLWithPath: NSTemporaryDirectory())
       .appendingPathComponent("uniterm-open-\(UUID().uuidString)", isDirectory: true)
       .resolvingSymlinksInPath()
@@ -210,9 +209,16 @@ final class SourceOpeningTests: XCTestCase {
 
     let map = MapViewerApplet(startDirectory: folder.path, directories: directories)
 
-    await SourceOpening.open(map, picker: scripted([second]))
+    let geo = folder.appendingPathComponent("a.geojson")
+    let geoTwo = folder.appendingPathComponent("b.geojson")
+    let collection = Data(#"{"type":"FeatureCollection","features":[]}"#.utf8)
+    try collection.write(to: geo)
+    try collection.write(to: geoTwo)
 
-    XCTAssertEqual(map.publishedTabs.all.count, 1, "a one-source viewer added a tab")
+    await SourceOpening.open(map, picker: scripted([geo]))?.value
+    await SourceOpening.open(map, picker: scripted([geoTwo]))?.value
+
+    XCTAssertEqual(map.publishedTabs.all.count, 2, "the map did not add a tab for each open")
 
     let fixture = FakeApplet()
 

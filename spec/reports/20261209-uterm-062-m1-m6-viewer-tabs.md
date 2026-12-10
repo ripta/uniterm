@@ -371,3 +371,101 @@ traced the fixes in the code.
 - `WindowsUITests.testCommandWClosesOnlyTheKeyWindow` failed once. Its message says the typed line never reached
   the first window and the frontmost app was another terminal. Another app took focus during the run. It passed
   alone. The test touches only windows and terminals.
+
+## M5: map viewer tabs
+
+Commit: "Give the map viewer a tab for each file".
+
+### What was built
+
+- The map viewer pane is a thin pane over one object per tab. Each tab keeps its own file, pins, undo history,
+  style, and region.
+- Each dirty tab is its own unsaved work. `Applet.unsavedWork` is a list, and the map is the only applet that
+  fills it. A new host call asks save, discard, or cancel for a set of tabs, and answers cancel when the host
+  cannot ask.
+- Closing several dirty tabs asks once. Save runs in tab order and stops at the first save that fails or is
+  cancelled. Earlier tabs stay saved, and nothing closes.
+- Don't Save keeps the tab's pins in the closed record, so Reopen Closed Tab brings them back.
+- A program's `open` adds a tab beside, owned by the opener. The last "replace or refuse" branch of the shared
+  open code is removed, since no viewer uses it now.
+- The text viewer's load gate moved to AppletKit as `ViewerLoadGate`. The map viewer reads at most four files at
+  once through it, selected tab first.
+- One tab saves version 1. Several tabs save version 2.
+
+### Checks
+
+- `make fmt`, `make lint`, `make check`: pass, after the last edit.
+- `make test-package`, the full suite, after the last edit: 2 failures, both in
+  `BrowserAppletTests.ListConverterJobTests`. See "Failures not caused by this work". Every other test passed.
+- UI run before the fix round, `MapViewerUITests LayoutUITests FileOpenUITests PaneInspectorUITests`: every map
+  viewer and pane inspector test passed. Two tests in the other classes failed and passed alone.
+- UI run after the fix round: not run. See "A UI run crashed two other apps". The fix round changed
+  `ViewerOpen`'s schema text, the save origin of a reopened tab, and tests. `UITests/MapViewerUITests.swift` was
+  compiled and run before the fix round and not edited after.
+- The coordinator viewed the map viewer's tab bar captures in light and dark from the run before the fix round.
+  Three tabs show their file names, a long name truncates, and the map draws under the bar.
+
+Scope reason: the milestone changes the map viewer, the applet contract for unsaved work, the window's close
+question, and the shared open code. The UI classes are the ones that check those.
+
+### For the user's ruling: hidden state flow
+
+- **The pin list follows the pane, not the tab.** A tab the user adds or selects shows the pin list when the pane
+  last showed it. In the text viewer, a new tab's sidebar starts hidden. The flag is not saved. If wrong: each tab
+  holds its own state, and a new tab starts with the list hidden.
+
+### Best guesses
+
+All are `(run best guess)` entries in the Decision Log.
+
+- The pane keeps the public name `MapViewerApplet`. Per-file state moved into `MapTab`.
+- A drop of several files adds a tab for each.
+- Select Tab 1 to 3 have no key in the map viewer, since the map styles hold Cmd-1 to Cmd-3.
+- A new tab inherits only the style and region of an empty placeholder it replaces.
+- A save during a close reads a reopened tab as the user's own load, so a failure gets full attention.
+- The Save As panel's message names the tab's file. Nothing selects the tab first.
+
+### Review
+
+- No data-loss path found. The reviewer traced close tab, close other tabs, close pane, close window, quit, pop
+  out, and reopen. Each asks or keeps the pins, and Cancel closes nothing.
+- Added tests for seven M5 checks that had none: Save partway through a close, Save for two tabs, a program's
+  `open` adding a tab and its failed form, the Save As panel naming its file, a hidden tab's alert naming its
+  file, undo staying in its tab, the host's save, discard, cancel mapping with a lifetime that ends, and a hidden
+  tab's place name waiting for selection. Each was seen failing with its guard removed. Two paths were not mutated
+  alone: the first tab's save in the partway test, and the dialog's button mapping.
+- Fixed: a save during a close read a reopened tab with the restore origin. The test failed first.
+- Fixed: the restored-tab test could not show unknown fields kept. It now adds a field and asserts it survives.
+- Removed: the dead `addsBeside: false` branch, `occupiedRefusal`, and the assertions that pinned their text.
+- Moved: one test owns the load gate's selected-first rule, beside the gate. The two copies are gone.
+- Fixed in the proposal: the ADR-18 deviation names every tabbed viewer.
+- ADR check: no conflict. Three candidates were named: the `askUnsaved` call, the shared load gate, and per-tab
+  unsaved work. None passes the bar. Each is in-process API or one component family's internals.
+- The reviewer found no path from this change to either UI failure below.
+
+### Failures not caused by this work
+
+- `ListConverterJobTests.testAHelperOfAnotherVersionIsRefusedBeforeAnyListMoves` and
+  `testGarbageFromTheHelperIsRefusedAsMisbehavior` failed in the full run and three times alone. Both got
+  `unresponsive`. They passed in the full run 30 minutes earlier, on the same base. The change touches neither the
+  browser nor the helper host. The test's run helper ticks an injected clock every 5 ms of real time, one second
+  per tick, while a shell script helper starts in real time. A script that starts slower than about six ticks is
+  ended as unresponsive before it writes. This diagnosis is from reading the code. It is not confirmed. Whether
+  they fail on the base commit was not checked. A separate fix follows this commit.
+- `LayoutUITests.testAProgramModePaneRestoresWithoutRunningItsCommand` failed once in a group run with "the Run
+  prompt never showed", and passed alone.
+- `FileOpenUITests.testTheFileMenuAndPaletteNameTheOpensAndCommandOStaysTheWindows` failed once in a group run
+  with "the palette does not list Open File or Folder". It failed once alone with "Lost connection to the
+  application", 20 seconds after the crash below, and then passed.
+
+## A UI run crashed two other apps
+
+The M5 implementer's UI run of `MapViewerUITests LayoutUITests FileOpenUITests PaneInspectorUITests` ended at
+22:50 local on 2026-12-09. WezTerm and Finder crashed in the second its last test finished. Both died in Apple's
+`XCTAutomationSupport`, which XCUITest loads into apps it reads. An earlier run of the same four classes ended with
+a `testmanagerd` crash. The bug file is
+`spec/bugs/20261209-ui-test-run-crashed-finder-and-the-frontmost-app.md`, committed as "File the UI run that
+crashed Finder and the frontmost app".
+
+The run started no UI test after that. Every later check in this row is a package check, and the UI classes are
+listed as not run.

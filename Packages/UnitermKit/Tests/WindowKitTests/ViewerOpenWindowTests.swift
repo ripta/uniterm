@@ -10,13 +10,14 @@ import SourceAccess
 import StatusKit
 import XCTest
 
+@testable import MapViewerApplet
 @testable import TextViewerApplet
 @testable import WindowKit
 
 /// A script's `open` and `send` on viewer panes, through the window side of the host API. The
 /// package tests prove the shared tab pieces on a fixture. These prove that the window routes a
 /// script to a tab by name, hands a pane's tabs to the program that made it, and keeps an `open`
-/// from replacing a document: the text and image viewers add a tab beside it, and the map refuses.
+/// from replacing a document: the text, image, and map viewers add a tab beside it.
 @MainActor
 final class ViewerOpenWindowTests: XCTestCase {
   private var base: URL!
@@ -135,6 +136,85 @@ final class ViewerOpenWindowTests: XCTestCase {
     XCTAssertEqual(viewer.userFileSource(of: added)?.hasSuffix("/b.md"), true)
   }
 
+  private func mapPane(
+    _ fixture: ExecPaneFixture, _ controller: MainWindowController
+  ) throws -> (pane: NodeID, map: MapViewerApplet) {
+    fixture.nextIsMap = true
+    controller.openPane(.terminalShell, axis: .row)
+
+    let pane = controller.focusedPane
+
+    controller.enableRemoteControl(pane)
+
+    return (pane, try XCTUnwrap(controller.paneArea.applet(for: pane) as? MapViewerApplet))
+  }
+
+  private func writeCollection(_ name: String, _ text: String? = nil) throws {
+    let body =
+      text
+      ?? #"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"name":"A"},"geometry":{"type":"Point","coordinates":[1,2]}}]}"#
+
+    try Data(body.utf8).write(to: base.appendingPathComponent(name))
+  }
+
+  /// Catches a map open that replaces the file a pane shows, one that leaves the new tab unowned or
+  /// unselected, and a reply that does not name the new tab. The second open adds a tab beside the
+  /// first, owned by the opener and selected, and the first file stays in its own tab.
+  func testAMapOpenOnAPaneThatShowsAFileAddsATabBesideIt() async throws {
+    try writeCollection("a.geojson")
+    try writeCollection("b.geojson")
+
+    let fixture = try makeFixture()
+    let controller = try fixture.openWindow()
+    let (pane, map) = try mapPane(fixture, controller)
+    let grant = WindowScripting.grant(of: fixture.caller(controller, pane))
+
+    map.adoptFirstTab(for: grant)
+
+    _ = try await open(fixture, controller, pane, "a.geojson", appletType: "map-viewer")
+
+    let shown = map.publishedTabs.selected
+    let reply = try await open(fixture, controller, pane, "b.geojson", appletType: "map-viewer")
+
+    guard case .record(let fields) = reply else { return XCTFail("open answered \(reply)") }
+
+    let added = try XCTUnwrap(
+      fixture.windows.tab(of: fields["tab-id"]), "the reply names no tab: \(fields)")
+
+    XCTAssertEqual(map.publishedTabs.all.map(\.id), [shown, added])
+    XCTAssertEqual(map.publishedTabs.selected, added)
+    XCTAssertEqual(map.tabOwner(of: added), grant)
+    XCTAssertEqual(map.userFileSource(of: shown)?.hasSuffix("/a.geojson"), true)
+    XCTAssertEqual(map.userFileSource(of: added)?.hasSuffix("/b.geojson"), true)
+  }
+
+  /// Catches a map open of a file that cannot be read that leaves no tab, or one that drops the
+  /// file the pane showed. The tab stays and shows the reason, and the first file keeps its tab.
+  func testAMapOpenOfAFileThatFailsKeepsBothTabsAndShowsTheReason() async throws {
+    try writeCollection("a.geojson")
+    try writeCollection("broken.geojson", #"{ "type": "FeatureCollection", "#)
+
+    let fixture = try makeFixture()
+    let controller = try fixture.openWindow()
+    let (pane, map) = try mapPane(fixture, controller)
+
+    _ = try await open(fixture, controller, pane, "a.geojson", appletType: "map-viewer")
+
+    let shown = map.publishedTabs.selected
+    let reply = try await open(
+      fixture, controller, pane, "broken.geojson", appletType: "map-viewer")
+
+    guard case .record(let fields) = reply else { return XCTFail("open answered \(reply)") }
+
+    let added = try XCTUnwrap(fixture.windows.tab(of: fields["tab-id"]))
+
+    await map.selected.untilSettled()
+
+    XCTAssertEqual(map.publishedTabs.all.map(\.id), [shown, added])
+    XCTAssertFalse(map.selected.statusNotices.isEmpty, "the failed tab says nothing about it")
+    XCTAssertEqual(map.userFileSource(of: shown)?.hasSuffix("/a.geojson"), true)
+  }
+
   /// Catches an image viewer open that is refused on a pane that shows an image, one that replaces
   /// the shown image, and one whose reply does not name the new tab. The package has no decoder
   /// helper here, so the files fail to decode. The pane starts with a file the user opened, which
@@ -179,12 +259,9 @@ final class ViewerOpenWindowTests: XCTestCase {
     XCTAssertEqual(viewer.userFileSource(of: shown), base.appendingPathComponent("a.png").path)
   }
 
-  /// Pins that the map viewer keeps the empty-pane rule while it holds one file, and that the image
-  /// viewer says it adds a tab beside. The map's open command says it works only on a pane that
-  /// shows no file, and its refusal names the command that changes what the pane shows.
-  /// Catches a change to the shared open text that gives the map the add-beside rule while it still
-  /// refuses an open on an occupied pane, or leaves the image viewer's text saying it refuses.
-  func testTheMapViewerKeepsTheEmptyPaneRuleAndTheImageViewerAddsBesideInTheirOpenText() throws {
+  /// Pins that the map and image viewers both say they add a tab beside. Catches an open text that
+  /// still tells a program the map works only on an empty pane, which it no longer does.
+  func testTheMapAndImageViewersAddBesideInTheirOpenText() throws {
     func summary(of viewer: String, _ schema: AppletCommandSchema) throws -> String {
       try XCTUnwrap(
         schema.commands.first { $0.name == ViewerOpen.name }, "the \(viewer) viewer has no open"
@@ -193,25 +270,14 @@ final class ViewerOpenWindowTests: XCTestCase {
 
     let map = try summary(of: "map", MapViewerApplet.remoteSchema)
 
-    XCTAssertTrue(map.contains("Works only on a pane that shows no file"), map)
-    XCTAssertFalse(map.contains("Adds the file as a new tab"), map)
+    XCTAssertTrue(map.contains("Adds the file as a new tab"), map)
 
     let image = try summary(of: "image", ImageViewerApplet.remoteSchema)
 
     XCTAssertTrue(image.contains("Adds the file as a new tab"), image)
-    XCTAssertFalse(image.contains("Works only on a pane that shows no file"), image)
-
-    XCTAssertEqual(
-      ViewerOpen.occupiedRefusal,
-      "The pane already shows a file, and this viewer holds one file until it gains tabs. "
-        + "Use send to change the file, or open a new pane.")
     XCTAssertTrue(
-      ViewerOpen.tabOpenRefusal(viewer: "image viewer", empty: "image", replacing: "show")
-        .contains("Use open on a pane that shows no image"))
-    XCTAssertTrue(
-      ViewerOpen.tabOpenRefusal(
-        viewer: "text viewer", empty: "file", replacing: "send", addsBeside: true
-      ).contains("Use open to add a file as a tab"))
+      ViewerOpen.tabOpenRefusal(viewer: "text viewer", empty: "file", replacing: "send")
+        .contains("Use open to add a file as a tab"))
   }
 
   /// Catches an open that adds a tab without spending an opening turn, which a program could use to

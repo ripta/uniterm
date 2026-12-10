@@ -353,8 +353,7 @@ extension ImageViewerApplet {
         arguments: AppletObjectSchema(["path": .init(.path(maxBytes: ReadScope.maxPathBytes))]),
         example: .object(["path": .string("/Users/me/Pictures/trip")])),
       ViewerOpen.schema(
-        opening: "an image or a folder of images", example: "/Users/me/Pictures/trip",
-        addsBeside: true),
+        opening: "an image or a folder of images", example: "/Users/me/Pictures/trip"),
       AppletMessageSchema(
         name: "next",
         summary:

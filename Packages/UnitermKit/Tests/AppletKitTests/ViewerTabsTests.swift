@@ -284,12 +284,12 @@ final class ViewerTabsTests: XCTestCase {
     XCTAssertEqual(viewer.capturedTitles[outside], "secret.md", "the user's capture was blanked")
   }
 
-  /// Catches a program-facing summary that promises a tab beside a file. The summary states that
-  /// `open` works on a pane that shows no file and says what an occupied pane takes instead.
-  func testTheOpenSchemaStatesTheEmptyPaneRule() {
+  /// Catches a program-facing summary that does not promise a tab beside a file. The summary says
+  /// `open` adds a tab, and says what changes a tab's file instead.
+  func testTheOpenSchemaStatesTheAddBesideRule() {
     let summary = ViewerOpen.schema(opening: "a file", example: "/a").summary
 
-    XCTAssertTrue(summary.contains("Works only on a pane that shows no file"), summary)
+    XCTAssertTrue(summary.contains("Adds the file as a new tab beside"), summary)
     XCTAssertTrue(summary.contains("Use send"), summary)
   }
 }
