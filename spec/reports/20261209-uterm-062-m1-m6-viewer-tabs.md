@@ -282,3 +282,92 @@ runner failed to initialize for UI testing. Authentication canceled. Canceled by
 `TextViewerUITests PresentationUITests LayoutUITests MarkerUITests ShortcutOwnershipUITests WindowsUITests`. The
 fix round changed the key route, the off-screen rule, the aside gate, and the dock test's failure message. The
 package suite covers the first three. The run retries at the next milestone's UI check.
+
+## M4: image viewer tabs
+
+Commit: "Give the image viewer a tab for each image".
+
+### What was built
+
+- The image viewer pane is a thin pane over one object per tab. Each tab keeps its own folder, position, zoom,
+  slideshow, handles, and owner.
+- One helper process serves the whole pane. A pane queue sends the selected tab's requests first. A request passed
+  over eight times goes next, so a hidden tab's work cannot starve.
+- One bitmap lease covers the pane. A tab that leaves the screen keeps only its backdrop, and joins a reclaim list
+  that another pane's reservation can take from.
+- Cmd-9 stays "fit" in the image viewer. Select Last Tab has no key there and stays in the palette.
+- The saved form moves to version 2. One tab still saves the old version.
+
+### Checks
+
+- `make fmt`, `make lint`, `make check`: pass.
+- `make test-package`, the full suite, after the last edit: pass.
+- `make test-helper-sandbox`: pass.
+- UI run after the first fix round, `ImageViewerUITests LayoutUITests FileOpenUITests TextViewerUITests
+  PresentationUITests MarkerUITests ShortcutOwnershipUITests WindowsUITests`: 126 tests, 1 failure, listed under
+  "Failures not caused by this work". This run also covers the classes M3 owed.
+- UI run after the second fix round, `ImageViewerUITests`: pass.
+- The coordinator viewed the tab bar captures in light and dark after the second fix round. All three tabs show
+  their file names, and a long name truncates.
+
+Scope reason: the milestone changes the image viewer, the shared tab commands, and the tab container. The UI
+classes are the ones that check those. No shared UI test helper changed, so the full UI suite did not run.
+
+### Best guesses
+
+All are `(run best guess)` entries in the Decision Log.
+
+- A new tab does not inherit the sort order of the tab beside it.
+- Zoom and pan live only in the running tab. They are not saved.
+- A request passed over eight times goes next.
+- A failed program `open` shows its failure in the new tab. No empty tab stays.
+- One helper per pane, not one per tab.
+- A restored tab nobody has selected takes its title from its saved path. A folder record keeps the viewer's name.
+- A load into a hidden tab whose backdrop was reclaimed clears the reclaim mark.
+
+### Review
+
+The first review found the report claimed work the code did not do. Two fix rounds followed, and a second reviewer
+traced the fixes in the code.
+
+- Fixed: each tab made its own bitmap lease. The pane makes one now.
+- Fixed: a tab that loaded while hidden was not on the reclaim list. Registration follows state. The test failed
+  first.
+- Fixed: a hidden tab's load could reclaim another hidden tab's backdrop. The test failed with the guard removed.
+- Fixed: a tab leaving the screen kept cached neighbors and spare frames. The test failed first.
+- Fixed: a tab that loaded hidden decoded at no size. The pane gives each tab its body size. The test failed first.
+- Fixed: a request for an evicted source showed an error. It reopens quietly now. The test failed first.
+- Fixed: a program's `open` did not load as the tab's own load. It reads through the descriptor the host opened in
+  the caller's read scope. The reviewer traced that path and found no read by name. The test was written after the
+  fix and was not seen failing.
+- Fixed: a helper end that named an aside the aside's own timer had already ended cleared the shown image. The tab
+  reopens the shown source in either order. The test forces the timer-first order and failed first. The first fix
+  round had claimed a doubled timer fixed this. The doubling predates the milestone, and the proposal says so now.
+- Fixed: unselected restored tabs were titled "Image viewer". The coordinator found this in the captures. The test
+  failed first, and the UI test asserts all three titles.
+- Fixed: a load into a reclaimed hidden tab left the reclaim mark set, so selecting it decoded the file again. The
+  test failed first.
+- Fixed: tests this milestone added polled with `Harness.eventually`. They wait on `untilQuiet()`, a handle, or
+  the add's task. Older tests in those files still poll.
+- Added about fourteen tests the first review found missing. Those written after their code were not seen failing.
+  The exceptions are named above.
+- Removed: a cross-tab `wait` guard that no test could make matter. Each tab's own handle table already refuses
+  the handle. A test waits both ways.
+- Removed: a test that a program's `show` cancels a waiting file. The behavior reversed by design, and the inverse
+  test replaces it.
+- Corrected in the proposal: "A hidden tab's running work" is an autonomous decision. It carried a pending
+  override by mistake. It is amended in place, with its prior text in the Decision Log.
+- Not tested: a tab on a display whose backing scale differs from the main screen's. The tabs share the pane's
+  scale source.
+- Not tested: both orders of the aside race through real timers. The timer-first order has the new test. The
+  helper-first order has the older aside tests.
+- `untilQuiet()` has no timeout. A tab that never went quiet would hang a test, not fail it. The helper's time
+  bound ends every decode, so no path found leaves a tab busy forever.
+- ADR check: no conflict. The implementer named one candidate, one lease per pane with a shared reclaim list. It
+  does not pass the bar. It is how the image viewer meets its budget, not a rule across applets.
+
+### Failures not caused by this work
+
+- `WindowsUITests.testCommandWClosesOnlyTheKeyWindow` failed once. Its message says the typed line never reached
+  the first window and the frontmost app was another terminal. Another app took focus during the run. It passed
+  alone. The test touches only windows and terminals.

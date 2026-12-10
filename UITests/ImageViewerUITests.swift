@@ -189,6 +189,65 @@ final class ImageViewerUITests: UnitermUITestCase {
     attachScreenshot("image viewer, sRGB PNG", of: window)
   }
 
+  private func plantTabs(_ files: [URL], selected: Int) throws {
+    let folder = files[0].deletingLastPathComponent().path
+    let tabs = files.map {
+      "{\"startDirectory\":\"\(folder)\",\"path\":\"\($0.path)\",\"kind\":\"file\",\"sort\":\"name\"}"
+    }.joined(separator: ",")
+
+    try plantLayout(
+      """
+      {"version":1,"windows":[{"frame":{"x":100,"y":100,"width":900,"height":600},"highWaterMark":1,
+      "tree":{"kind":"pane","id":1,"applet":{"type":"image-viewer","version":2,
+      "payload":{"tabs":[\(tabs)],"selected":\(selected)}}}}]}
+      """)
+  }
+
+  /// Catches a tab bar that shows nothing, one that is unreadable on a palette, and a second image
+  /// that reads as a replaced one. The pane restores three tabs, and the bar and the selected image
+  /// go to the review in Light. The test checks that the bar exists and that the selected tab's
+  /// image shows. A person reads the capture for contrast and the selected tab's look.
+  func testTheTabBarShowsThreeImagesInLight() throws {
+    try checkTheTabBar(appearance: "light")
+  }
+
+  /// Catches the same regressions as `testTheTabBarShowsThreeImagesInLight`, with the capture in Dark.
+  func testTheTabBarShowsThreeImagesInDark() throws {
+    try checkTheTabBar(appearance: "dark")
+  }
+
+  private func checkTheTabBar(appearance: String) throws {
+    let folder = try makeFolder()
+    let one = try writePNG("sunrise.png", in: folder)
+    let two = try writePNG("noon.png", in: folder, width: 300, height: 150)
+    let three = try writePNG(
+      "a-much-longer-file-name-for-the-third-tab.png", in: folder, width: 500, height: 250)
+
+    try plantTabs([one, two, three], selected: 1)
+
+    let app = launchApp(settings: ["appearance": appearance])
+    let window = mainWindow(in: app)
+
+    XCTAssertTrue(
+      waitFor(segment(0, in: window), timeout: 20) { $0 == "300 \u{00D7} 150" },
+      "the selected tab is not the one that was saved")
+    XCTAssertTrue(
+      window.descendants(matching: .any)["new-tab"].appears(timeout: 5),
+      "the tab bar shows no New Tab")
+
+    let titles = ["sunrise.png", "noon.png", "a-much-longer-file-name-for-the-third-tab.png"]
+
+    for (index, title) in titles.enumerated() {
+      let tab = window.descendants(matching: .any)["tab-\(index)"]
+
+      XCTAssertTrue(tab.appears(timeout: 5), "tab \(index) is missing")
+      XCTAssertEqual(tab.label, title, "tab \(index) shows the wrong title")
+    }
+
+    settleForScreenshot()
+    keepForReview(window, check: "image-viewer-tab-bar", name: appearance)
+  }
+
   /// Catches a Save Screenshot As that writes no file for an image viewer, a PNG that is not the
   /// pane's size, and one that holds the backdrop alone. The viewer draws its image in raw layers,
   /// which a capture of the view hierarchy leaves out, so a flat PNG is that regression.
@@ -420,11 +479,11 @@ final class ImageViewerUITests: UnitermUITestCase {
     attachScreenshot("open-in-this-pane-after-uniterms-open", of: window)
   }
 
-  /// Catches a failed Open in This Pane that tells the user only on the status bar. The pane must
-  /// raise a banner across its top with the failed file, the reason, and the file it kept. The
-  /// old image stays shown, the banner has Choose Another and a dismiss button, and the dismiss
-  /// takes it down. The screenshot shows the banner for the person reading the run.
-  func testAFailedOpenInThisPaneRaisesABannerAndKeepsTheOldImage() throws {
+  /// Catches a failed Open in This Pane that replaces the image on screen, or that raises a banner a
+  /// tab pane has no use for. The failed file opens a second tab that shows its own message. No
+  /// banner shows, and the first tab still holds the old image, which Cmd-1 brings back. The
+  /// screenshot shows the failed tab for the person reading the run.
+  func testAFailedOpenInThisPaneOpensATabWithItsMessageAndKeepsTheOldImage() throws {
     let folder = try makeFolder()
     let good = try writePNG("good.png", in: folder)
     let damaged = folder.appendingPathComponent("broken.png")
@@ -446,43 +505,67 @@ final class ImageViewerUITests: UnitermUITestCase {
 
     choose(damaged, in: app, window: window)
 
+    let message = window.descendants(matching: .any)["image-viewer-message"]
+
+    XCTAssertTrue(message.appears(timeout: 20), "the failed file shows no message in its tab")
+    XCTAssertFalse((message.value as? String ?? message.label).isEmpty, "the message is empty")
+
     let banner = window.descendants(matching: .any).matching(
       NSPredicate(format: "identifier BEGINSWITH %@", "pane-load-failure-text-")
     ).firstMatch
 
-    XCTAssertTrue(banner.appears(timeout: 20), "no banner for the file that did not open")
+    XCTAssertFalse(banner.exists, "a banner showed for the failed open")
     XCTAssertTrue(
-      (banner.value as? String ?? banner.label).hasPrefix(
-        "\u{201C}broken.png\u{201D} could not be opened:"),
-      "the banner reads \(banner.value as? String ?? banner.label)")
+      window.descendants(matching: .any)["new-tab"].exists, "the failed file did not open a tab")
 
-    let kept = window.descendants(matching: .any).matching(
-      NSPredicate(format: "identifier BEGINSWITH %@", "pane-load-failure-kept-")
-    ).firstMatch
-    XCTAssertEqual(kept.value as? String ?? kept.label, "Still showing good.png.")
+    attachScreenshot("failed-open-tab", of: window)
 
-    XCTAssertEqual(segment(0, in: window).value as? String ?? "", "400 \u{00D7} 200")
+    app.typeKey("1", modifierFlags: .command)
+
     XCTAssertTrue(
-      window.buttons.matching(
-        NSPredicate(format: "identifier BEGINSWITH %@", "pane-load-failure-choose-")
-      ).firstMatch.exists, "no Choose Another button")
+      waitFor(segment(0, in: window), timeout: 10) { $0 == "400 \u{00D7} 200" },
+      "the first tab lost its image")
+  }
 
-    let dismiss = window.buttons.matching(
-      NSPredicate(format: "identifier BEGINSWITH %@", "pane-load-failure-dismiss-")
-    ).firstMatch
-    XCTAssertTrue(dismiss.exists, "no dismiss button")
-    XCTAssertEqual(dismiss.label, "Dismiss")
+  /// Catches a New Tab that replaces the image, and a Cmd-9 that selects a tab instead of fitting
+  /// the image. The bar of two restored tabs adds the chosen file as a tab and selects it. Cmd-9
+  /// then fits the image and leaves the selection where it was.
+  func testTheTabBarsNewTabButtonAddsATabForTheChosenImageAndCmd9FitsIt() throws {
+    let folder = try makeFolder()
+    let one = try writePNG("one.png", in: folder)
+    let two = try writePNG("two.png", in: folder, width: 300, height: 150)
+    let added = try writePNG("added.png", in: folder, width: 500, height: 250)
 
-    attachScreenshot("load-failure-banner", of: window)
+    try plantTabs([one, two], selected: 0)
 
-    // At the window's minimum width the banner wraps its lines and grows, so the run's reader sees
-    // the whole sentence in a narrow pane.
-    resize(window, toWidth: 0)
-    settleForScreenshot()
-    attachScreenshot("load-failure-banner-narrow", of: window)
+    let app = launchApp()
+    let window = mainWindow(in: app)
 
-    dismiss.click()
-    XCTAssertTrue(waitUntilGone(banner), "the dismiss left the banner up")
+    XCTAssertTrue(
+      waitFor(segment(0, in: window), timeout: 20) { $0 == "400 \u{00D7} 200" },
+      "the restored tab never showed")
+
+    let newTab = window.descendants(matching: .any)["new-tab"]
+
+    XCTAssertTrue(newTab.appears(timeout: 5), "the tab bar shows no New Tab")
+    newTab.click()
+    choose(added, in: app, window: window)
+
+    XCTAssertTrue(
+      waitFor(segment(0, in: window), timeout: 20) { $0 == "500 \u{00D7} 250" },
+      "the chosen file was not shown in a new tab")
+
+    app.typeKey("9", modifierFlags: .command)
+
+    XCTAssertTrue(
+      waitFor(segment(0, in: window), timeout: 10) { $0 == "500 \u{00D7} 250" },
+      "Cmd-9 moved the selection")
+
+    app.typeKey("1", modifierFlags: .command)
+
+    XCTAssertTrue(
+      waitFor(segment(0, in: window), timeout: 10) { $0 == "400 \u{00D7} 200" },
+      "the first tab lost its image")
   }
 
   /// Catches Up on the first row stopping there. It must leave the first row for the last row

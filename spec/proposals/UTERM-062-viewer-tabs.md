@@ -61,20 +61,20 @@
 
 ## ADR Deviations
 
-- ADR-15, no carve-out (run best guess): a program's `open` on an image or map pane that already shows a file is
-  refused until that viewer holds several tabs, while the user's Open… replaces the document there. The work reads
-  `open` as matching the user's add-a-tab. That act has no user counterpart on a one-tab viewer, so under ADR-15's last
-  bullet there is no user behavior to match yet. The deviation ends as the image and map viewers gain tabs in M4 and M5,
-  when `open` adds a tab beside the file like the user's open. The text viewer's deviation ended in M3. Amended
+- ADR-15, no carve-out (run best guess): a program's `open` on a map pane that already shows a file is refused until
+  the map viewer holds several tabs, while the user's Open… replaces the document there. The work reads `open` as
+  matching the user's add-a-tab. That act has no user counterpart on a one-tab viewer, so under ADR-15's last bullet
+  there is no user behavior to match yet. The deviation ends as the map viewer gains tabs in M5, when `open` adds a tab
+  beside the file like the user's open. The text viewer's deviation ended in M3, and the image viewer's in M4. Amended
   2026-12-09; see Decision Log.
-- ADR-18 P1 and P4, `proposed` (run best guess): one unreadable tab entry in a saved data viewer pane refuses the whole
-  pane, and the restore does not skip the entry. The work reads the pane as the entry that has a meaning of its own.
-  Restoring the other tabs and writing the pane back would drop a file the user opened. Nothing is lost on disk, since
-  a refused pane is written back as the layout held it.
+- ADR-18 P1 and P4, `proposed` (run best guess): one unreadable tab entry in a saved data viewer or image viewer pane
+  refuses the whole pane, and the restore does not skip the entry. The work reads the pane as the entry that has a
+  meaning of its own. Restoring the other tabs and writing the pane back would drop a file the user opened. Nothing is
+  lost on disk, since a refused pane is written back as the layout held it. Amended 2026-12-09; see Decision Log.
 - ADR-15, `proposed` (run best guess): a program's `send` fills a named tab in place and never selects it, in the data
-  viewer and in the text viewer. The data viewer has no `open` for a program. The work reads ADR-15's last bullet so that the user has no replace inside a tab
-  once the viewer holds tabs. The user's open adds a tab, and so a program's send into a tab matches no user behavior
-  to copy.
+  viewer, the text viewer, and the image viewer. The data viewer has no `open` for a program. The work reads ADR-15's
+  last bullet so that the user has no replace inside a tab once the viewer holds tabs. The user's open adds a tab, and
+  so a program's send into a tab matches no user behavior to copy. Amended 2026-12-09; see Decision Log.
 
 ## Summary
 
@@ -406,14 +406,17 @@ pauses them. What does a hidden tab do?
 Decision: a tab runs perceptible work only while it is on screen, meaning the tab is selected. A hidden tab pauses its
 animation, its slideshow timer, keeping the intent to play, its prefetch, and its tiles, and resumes when selected. Its
 alerts go out at once and name its file, as the terminal's hidden tabs do. It still asks the helper for the still
-decodes its own first load and its program's commands need, behind the selected tab's requests. A program's zoom into a
-hidden tab settles without waiting for tiles. (autonomous) Amended 2026-11-27; see Decision Log.
+decodes its own first load and its program's commands need, behind the selected tab's requests, until a request has been
+passed over 8 times. It then goes next. A program's zoom into a hidden tab settles without waiting for tiles.
+(autonomous) Amended 2026-12-09; see Decision Log.
 
 Rationale: a hidden tab is not seen, so its animation and slideshow would run for nobody. Keeping a slideshow
 running would also make the pane's one helper serve the hidden tab, starving the selected tab's tiles and frames. Holding
 alerts back would hide a failed open until the user selects its tab, against M1's notice rule. Pausing still decodes
 would stall a program's `show` and `wait` on its hidden tab. The off-screen code's zoom wait had the same gap, filed
-and since fixed as `20261126-detached-image-zoom-wait-never-settles`. Converged in 1 pass.
+and since fixed as `20261126-detached-image-zoom-wait-never-settles`. Without the bound of 8, a selected animation or a
+run of tiles keeps the helper's one queue busy, and a hidden tab's `show` fails with its time bound before the queue
+reaches it. Converged in 1 pass.
 
 ## Design Decisions (Open)
 
@@ -673,8 +676,8 @@ tab behaves as it did before tabs, so a driver anchored to a one-tab member of a
 the connection owns that tab. At most 4 decoder helpers run at once across the pane's tabs. A program's aside decode of
 a helper-decoded file waits on the same gate as the tab's own decode, and a test pins that.
 
-The image and map viewers keep the empty-pane rule for `open`, and a test pins the text of their schemas and refusal.
-Docs, the presenter example and its pinned test, and the tab keys' menu check follow. The UI tests attach the tab bar in
+The map viewer keeps the empty-pane rule for `open`, and a test pins the text of its schema and refusal. The image
+viewer kept it until M4. Docs, the presenter example and its pinned test, and the tab keys' menu check follow. The UI tests attach the tab bar in
 light and dark and add a tab from the bar's New Tab, and no screenshot is committed.
 
 The guesses, the amendments, and the prior text of each are in the Decision Log under the M3 entry. A program's send
@@ -683,32 +686,92 @@ read, so the first selection shows the saved file. Nothing else beyond the check
 
 ### M4: Image viewer tabs
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 Amended 2026-12-09; see Decision Log.
 
 - An image viewer pane holds several images or folders as tabs, with the same open, select, close, and reopen behavior
   as M2
-- The viewer adopts M1's shared pieces: the ordered add, the per-tab notices, its tab bar returned for capture title
-  blanking, and the owner record's prune on every tab report. It overrides the per-tab file and the send into a tab.
-  Its send path no longer cancels a user's waiting swap
-- `open` on a pane that already shows an image adds a tab beside it, owned by the opener, and selects it
-- Each tab keeps its own zoom, position, and folder place
+- The viewer adopts M1's shared pieces: the ordered add, the naming rule for a hidden tab's notices, its tab bar
+  returned for capture title blanking, and the owner record's prune on every tab report. It overrides the per-tab file
+  and the send into a tab. Its send path no longer cancels a user's waiting swap
+- `open` on a pane that already shows an image adds a tab beside it, owned by the opener, and selects it. The file loads
+  in that tab as its own first load, through the descriptor the host opened. A file that fails shows its reason in the
+  tab, and no empty tab stays
+- Each tab keeps its own zoom and position while it lives, and its folder place in its saved record. A restored or
+  reopened tab comes back at fit
 - A hidden tab keeps its fit backdrop and the frame on screen, and releases its tiles, zoomed frames, the helper's
-  level, and its cached neighbors through the viewer's existing off-screen code
+  level, and its cached neighbors through the viewer's off-screen code, which M4 extends to drop the cached neighbors
+  and the fit frames beyond the one on screen
 - On-screen content in any pane takes back hidden tabs' backdrops, least recently selected first, before it is refused.
   The budget's count follows what views actually hold
 - Every gate on running work tests "on screen", which means selected. A hidden tab's animation, slideshow timer,
   prefetch, and tiles pause and resume on selection
 - A hidden tab's alerts go out at once and name its file. Its still decodes for its first load and its program's
-  commands run behind the selected tab's requests, and a program's zoom into a hidden tab settles without tiles
-- Selecting a tab whose helper source was dropped opens it again without a visible error
-- A decode helper crash shows a failure in the tab whose request was in flight, which can be a hidden tab's prefetch.
-  The other tabs decode again on their next request
+  commands run behind the selected tab's requests, until a request has been passed over 8 times. A program's zoom into a
+  hidden tab settles without tiles
+- A tab that loads while hidden decodes at the pane's size and scale, and registers its backdrop for reclaim at once. A
+  hidden tab's load never reclaims another hidden tab's backdrop
+- A request for a source the helper dropped ends as a lost source, never as a refusal. The tab opens it again without a
+  visible error, and selecting a tab whose source was dropped does the same
+- A decode helper crash shows a failure in the tab whose first load, still, or program command was in flight. A lost
+  prefetch stays quiet, as before, and only a prefetch decode already in flight when its tab was hidden can be lost.
+  The other tabs keep their images and open their source again on their next request
 - The pane-local Open and a drop add a tab, and this viewer's aside load and supersede rule for the user's open from
   UTERM-070 are removed
 - `send` and `show` into a named tab load aside, and a failure keeps that tab's content
-- Relaunch restores every tab and the selected tab
+- Relaunch restores every tab and the selected tab. A one-tab pane writes version 1, and several tabs write version 2,
+  which holds the tab list and the selected tab's index
+
+**As built:**
+
+The image viewer is a pane of tabs. `ImageViewerApplet` holds the tab list, the shared container and tab bar, the owner
+record, the closed tabs, and the saved-state revision. Each `ImageTab` owns its record, listing, view with its zoom and
+position, backdrop, cache, tiles, animation, slideshow, prefetch, aside, and handles. A user open, the pane's Open
+button, Cmd-T, and a drop add tabs through `SourceAdds`, in order, and select the last. A program's `open` adds a tab
+beside the image, owned by the opener, and selects it. A pane that shows no image gives its placeholder to the first
+one, with a new ID. The tab commands take the shared keys. Select Last Tab leaves Cmd-9 to Zoom to Fit, and the palette
+lists it, as "Tab keys that collide with viewer keys" says.
+
+One decode helper serves the pane. `ImageHelperConnection` owns the process, its liveness, the source mirror, and the
+one request in flight, and each tab holds an `ImageHelperClient` view of it. A pane queue holds one waiting request for
+each tab, serves the selected tab first, and serves a hidden tab's request once it has been passed over 8 times. An open
+from a hidden tab waits until no other tab has an open or a first still outstanding. The mirror records a source only
+while the helper's recent list still holds it, and a tab that finds its source gone opens it again without a visible
+error. A helper that ends tells the tab that owned the lost request, and tells every other tab quietly. `HelperClientTests`
+and `HelperSandboxTests` pass unchanged.
+
+The budget has one lease for the pane. The pane makes it and gives it to each tab, and the pane's close releases it. A
+tab is on a registry that all panes share exactly while it is off screen and holds a backdrop, so a tab that loads while
+hidden is on it too. The registry is stamped when the tab was last selected. A reservation for on-screen content takes
+the oldest hidden backdrop back, in any pane, before it is refused. A reservation from a hidden tab never takes one. A
+reclaimed tab drops every reference to its bitmap, shows "Opening…", and loads again when selected. A tab that leaves the
+screen keeps only its backdrop, and gives back its cache, its prefetch, and every frame but the one on screen. A tab that
+loads while hidden is sized and scaled from the pane, so it decodes at what it will show. After each step the bytes the
+lease holds equal the sum of what the tabs hold, and a test sums them.
+
+A program's `open` loads through the descriptor the host opened as the tab's own first load. A request for a source the
+helper dropped ends as a lost source, and an aside or a promoted prefetch that meets it opens its source again. An aside
+load's own timer runs twice the bound and starts when its decode reaches the helper. The timer and the helper's time
+bound can end a slow aside in either order. A helper end that names an aside the timer already ended opens the shown
+source again, as the other order does, so the image stays and no problem shows. A restored tab nobody selected shows its
+file's name from its saved path, and a reclaim flag clears when a load resets the tab, so a load into a reclaimed hidden
+tab is not decoded a second time on selection. The tab settles quiet when it has no load, request, prefetch, or folder
+scan, and the tests wait on that.
+
+Handles carry their tab. Each tab has its own table and at most 32 handles, a tab's load end settles only its own, and a
+`wait` that names one tab with another tab's handle is refused as not found. The saved form is version 1 for one tab,
+the tab's own record, and version 2 for several. One bad entry, an empty list, or a selection out of range refuses the
+pane. A newer version is refused with its number. Reports go by tab ID through the store and the pane drains each one
+right before it tells the host. A restored tab that was never selected opens nothing in the helper and saves back its
+tree unchanged. The UI tests attach the tab bar in light and dark, and no screenshot is committed.
+
+The user's Open, a drop, and `send` no longer cancel a waiting swap. Save As, a metadata panel, and drag-out do not exist
+in the image viewer, so M4 builds none. The guesses, the amendments, and the prior text of each are in the Decision Log
+under the M4 entry.
+
+Found and fixed: a tab that held nothing but a load in flight counted as a placeholder, so an add replaced it. A test
+pins that.
 
 ### M5: Map viewer tabs
 
@@ -1024,6 +1087,104 @@ Amended 2026-12-09; see Decision Log.
     wrong, a one-tab pane whose tab the group owner owns gives its anchored driver no keys.
   - Found and fixed: a failed program send into an unread restored tab left the tab on "Opening...", since the send gave
     up the tab's restore read before it ran. The commit already clears the read, so the early clear is gone.
+- 2026-12-09: Built M4. Every choice below is a run best guess for the user's review. Nothing here records a choice of
+  the user's. The user's decision "What a program's open does" and its `**Pending override:**` line are unchanged.
+  - (run best guess) One decode helper serves a pane, and each tab holds a view of it. If the guess is wrong, each tab
+    owns a helper. The pane queue, the open queue, and the dropped-source reopen go, and "behind the selected tab's
+    requests" has nothing to order.
+  - (run best guess) The pane's queue serves a hidden tab's request after the selected tab's, until the request has been
+    passed over 8 times. "A hidden tab's running work" said the still decodes run "behind the selected tab's requests"
+    and gave no bound. A selected animation could starve a hidden tab's `show` until its time bound failed it. That
+    decision now carries the bound. If the guess is wrong, the bound goes and a hidden
+    request can wait as long as the selected tab keeps asking.
+  - (run best guess) A program's `open` loads the file in the new tab as the tab's own first load, through the descriptor
+    the host opened inside the caller's read scope. A failed open shows its reason in that tab, owned by the opener, and
+    no empty tab stays. Prior text: "A program's `open` makes the new tab empty and loads the file beside it ... A failed
+    open leaves an empty tab". The review found the empty tab. The load reads the host's descriptor, so it does not
+    read the file again by name outside the host's check. If the guess is wrong, `open` loads beside an empty tab.
+  - (run best guess) A hidden tab opens its source only when no other tab has an open or a first still outstanding, one
+    at a time. The wire's open keeps no list of sources to protect. If the guess is wrong, the wire's `keeping` becomes
+    a list and the protocol version moves.
+  - (run best guess) A new tab sorts by name and takes nothing from the tab beside it. This is hidden state flow. Today
+    a replaced source carries the old source's sort, so a new tab could have inherited the shown tab's sort. If the
+    guess is wrong, a new tab copies the shown tab's sort.
+  - (run best guess) A tab's zoom and position are live state. A restored or reopened tab comes back at fit, and the
+    saved record gains no field. This is hidden state flow, since the tab keeps a value that no saved form holds. If the
+    guess is wrong, the record gains fields and the payload version question reopens.
+  - (run best guess) The palette lists Select Last Tab, which has no key since Zoom to Fit holds Cmd-9. "Tab keys that
+    collide with viewer keys" says so, and the shared tab commands listed no numbered command until now. The shared
+    command takes the rule from its `keysOff` set. If the guess is wrong, the listing reverts in one expression.
+  - (run best guess) A helper that ends tells the tab that owned the lost request, or the first outstanding open, and
+    tells every other tab nothing visible. Each of those tabs keeps its image and opens its source again at its next
+    request, or when it is selected. If the guess is wrong, the selected tab shows the message.
+  - (run best guess) A hidden tab's aside load that loses its source to another tab's request opens it once more, and
+    fails as a decoder failure if that is lost too. If the guess is wrong, the first loss fails it.
+  - (run best guess) An aside load's time bound starts when its decode reaches the helper. A wait behind other tabs'
+    requests does not count. If the guess is wrong, a hidden `show` can fail while it waits.
+  - (run best guess) A reclaimed tab shows "Opening…" from the moment it is reclaimed, and a program's `zoom` on it
+    answers as a tab with no image does. If the guess is wrong, a reclaimed tab keeps a smaller placeholder image.
+  - (run best guess) A restored tab first selected later loads with the restore origin, and a reopened tab with the user
+    origin, as M2 does.
+  - (run best guess) One bad entry in a saved pane refuses the pane. "ADR Deviations" now names the image viewer. Prior
+    text: "one unreadable tab entry in a saved data viewer pane refuses the whole pane". If the guess is wrong, the
+    restore skips the entry and writes the rest back.
+  - (run best guess) Each tab emits its own `shown` event, and a driver that attaches gets one for each tab that has
+    settled. If the guess is wrong, the pane emits only for the selected tab.
+  - (run best guess) "ADR Deviations" now narrows the first bullet to the map viewer. Prior text: "a program's `open` on
+    an image or map pane that already shows a file is refused until that viewer holds several tabs", with the deviation
+    ending "as the image and map viewers gain tabs in M4 and M5". The third bullet now names the image viewer. Prior
+    text: "in the data viewer and in the text viewer".
+  - M4's bullets changed in these places. The bullet on the shared pieces said "the per-tab notices". It now says the
+    naming rule for a hidden tab's notices, since the image viewer posts its notices as they happen and a derived list
+    would swallow one that legitimately repeats. The bullet on zoom said "Each tab keeps its own zoom, position, and
+    folder place". It now says zoom and position live while the tab does. The off-screen bullet said the release runs
+    "through the viewer's existing off-screen code". That code never released the cached neighbors, so M4 extends it. The
+    running-work bullet said "behind the selected tab's requests" and now carries the bound. The crash bullet said "shows
+    a failure in the tab whose request was in flight, which can be a hidden tab's prefetch. The other tabs decode again
+    on their next request". A prefetch loss is silent in this viewer, and the other tabs now keep their images and open
+    their source again. The relaunch bullet gained the saved versions.
+  - M3's As built said "The image and map viewers keep the empty-pane rule for `open`, and a test pins the text of their
+    schemas and refusal." It now names the map viewer alone, and says the image viewer kept the rule until M4.
+  - Hidden state flow, for the user's review. A new tab's sort, and the loss of zoom and position across a restore, are
+    above. A hidden tab's first decode size read a view that was never laid out, and fell back to 2048 pixels and to
+    the main screen's scale. The pane now sets each tab's size and scale source when it makes the tab and when the
+    body resizes. A program's `send` passes the selected tab's directory, and the viewer swaps in the named tab's own.
+    Save As, a metadata panel, and drag-out do not exist in the image viewer, so M4 builds none.
+  - Found and fixed: a tab that held nothing but a load in flight counted as a placeholder, so an add replaced it.
+- 2026-12-09: M4 review fix round. Every choice below is a run best guess for the user's review.
+  - Corrections of fact to M4's first As built and log entry. They said the pane has one lease, but each tab made its own.
+    The pane now makes the one lease. They said a hidden tab keeps only its backdrop, but a leaving tab kept its cache,
+    its prefetch, and its frames. They said a hidden tab decodes at the pane's size, but it read a view never laid out.
+    They said a reclaimed tab registered its backdrop, but a tab that loaded while hidden was never on the list, and a
+    hidden tab's own reservation could take another hidden tab's backdrop. Registration now follows the state, and only
+    an on-screen tab reclaims. A request for an evicted source was refused with a message, and now ends as a lost source
+    that reopens quietly. A program's `open` left an empty tab on failure, and the shipped `sourceSwap.cancel()` calls
+    in the send path stayed. The `open` now loads in the tab, and the calls are gone.
+  - Amended "A hidden tab's running work". The `**Pending override:**` line recommended the bound of 8 passes. The
+    decision was autonomous, so no user's decision stands against it. The bound is now in the decision. Prior text: the
+    still decodes run "behind the selected tab's requests", with no bound. The pending line read: "a hidden tab's request
+    goes behind the selected tab's requests until it has been passed over 8 times, and then it goes next." If the guess
+    is wrong, the bound goes and a hidden request can wait as long as the selected tab keeps asking.
+  - (run best guess) A reclaimed tab shows "Opening…" through a message in its view, and its phase stays as it was. A
+    tab that is reclaimed then stays quiet, so a wait for quiet never hangs on it. If the guess is wrong, the phase moves
+    to opening.
+  - Correction of fact. The round before this one said the aside's timer "runs twice the helper's bound", that "At one
+    bound it raced the helper's check", and that the margin fixed it. The doubling was already there before M4, and a
+    longer wait cannot fix an order. When the timer ends the aside first, the helper's end that names the aside's request
+    reached the tab with no live aside, fell to the general end, and cleared the image on screen. The tab now treats
+    that end as the aside's own loss and opens the shown source again, so the outcome never depends on the order. A test
+    ends the aside through the timer's path and then delivers the helper's end. It failed before the change.
+  - (run best guess) A restored tab nobody selected takes its title from its saved path. A tab with a current image
+    keeps that name, and a folder with none keeps the placeholder. If the guess is wrong, the bar shows the placeholder
+    for tabs that never loaded.
+  - (run best guess) The reclaim flag clears in the reset every load goes through. A show or an aside that commits into a
+    reclaimed hidden tab then leaves nothing for the selection to retry. If the guess is wrong, the selection decodes the
+    file a second time.
+  - (run best guess) The wait guard that refused another tab's handle is gone. The table lookup in the wait already
+    answers "no result under that handle", and the test of a handle across two tabs passes without the guard.
+  - The guard removals, each run for a test that fails without it: the source mirror's forgetting of evicted sources
+    fails the evicted-source test, the palette listing of Select Last Tab fails the built-in commands test, and the
+    pane's refusal of a hidden tab's reclaim fails the test that a hidden load takes no backdrop.
 
 ## References
 

@@ -36,16 +36,16 @@ final class ImageViewerNavigationTests: XCTestCase {
     }
   }
 
-  private func shows(_ applet: ImageViewerApplet, _ name: String) async -> Bool {
+  private func shows(_ applet: ImageTab, _ name: String) async -> Bool {
     await Harness.eventually { applet.phase == .showing && applet.committedName == name }
   }
 
-  private func listed(_ applet: ImageViewerApplet) async -> Bool {
+  private func listed(_ applet: ImageTab) async -> Bool {
     await Harness.eventually { applet.listing.isComplete }
   }
 
   private func openFolder(
-    _ applet: ImageViewerApplet, showing name: String
+    _ applet: ImageTab, showing name: String
   ) async throws {
     try applet.replaceSource(with: folder, startDirectory: folder.path)
 

@@ -24,7 +24,7 @@ struct TileImage {
 /// A pane zoomed past fit never prefetches. A zoom the helper's cap or the app-wide budget cannot
 /// hold is refused with a status bar warning, and the pane goes back to the last zoom that worked.
 /// No other pane's helper is touched.
-extension ImageViewerApplet {
+extension ImageTab {
   // MARK: Commands
 
   var canZoom: Bool {

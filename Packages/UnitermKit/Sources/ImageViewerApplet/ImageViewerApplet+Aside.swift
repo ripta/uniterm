@@ -36,6 +36,9 @@ final class ImageAside {
 
   var loaded: LoadedSource?
   var image: OpenedImageFile?
+
+  /// True once the load opened its source a second time after the helper lost the first.
+  var reopened = false
   var source: UInt32?
   var info: SourceInfo?
   var request: UInt32?
@@ -69,11 +72,11 @@ final class ImageAside {
   }
 }
 
-extension ImageViewerApplet {
+extension ImageTab {
   // MARK: Starting
 
-  /// Loads `file` beside what the pane shows. See `SourceReplacing.beginAsideLoad`.
-  public func beginAsideLoad(of file: URL, startDirectory: String) -> AsideLoad {
+  /// Loads `file` beside what the tab shows. See `SourceReplacing.beginAsideLoad`.
+  func beginAsideLoad(of file: URL, startDirectory: String) -> AsideLoad {
     let sort = record.sort
     let supported = types
 
@@ -108,7 +111,7 @@ extension ImageViewerApplet {
       } catch {
         // A later load can supersede this one after its failure was decided and before this task
         // ran. The failure then belongs to a load nobody waits on.
-        if !load.isCancelled { self?.warnThatLoadFailed(file, error) }
+        if !load.isCancelled { self?.pane?.warnThatLoadFailed(file, error) }
       }
     }
   }
@@ -307,16 +310,20 @@ extension ImageViewerApplet {
         }
 
         job.source = source
-        armTimeout(of: job)
       }
     } onCancel: {
       Task { @MainActor [weak self] in self?.abortAside(job) }
     }
   }
 
-  /// Gives a load waiting on the helper the time a decode has, twice over: once to wait behind
-  /// the decode in flight, and once for its own. The helper's liveness check ends a decode that
-  /// runs past the bound, and nothing else bounds one that waits.
+  /// Gives a load waiting on the helper the time a decode has, from the moment its decode reaches
+  /// the helper. The wait behind other tabs' requests is not counted, since the queue serves a
+  /// hidden tab's request after the selected tab's, and the helper's liveness check ends a decode
+  /// that runs past the bound.
+  ///
+  /// The load's own timer and the helper's check can end the load in either order. The pane
+  /// handles the helper's end the same way after the timer won, so the outcome never depends on
+  /// which came first.
   func armTimeout(of job: ImageAside) {
     let bound = client.timeBound * 2
 
@@ -345,6 +352,82 @@ extension ImageViewerApplet {
 
     job.info = opened
     job.request = client.decodeAside(opened, maxPixel: fitLongerSide(of: opened))
+  }
+
+  /// A request left the queue for the helper. An aside load's time bound starts here.
+  func requestSent(_ request: DecodeRequest) {
+    guard request.kind == .aside, let job = aside, job.isWaitingOnHelper, job.request == request.id
+    else { return }
+
+    job.timeout?.cancel()
+    armTimeout(of: job)
+  }
+
+  /// The helper ended, or dropped the sources this tab opened, and the loss was not the tab's own.
+  /// A load that was opening its source opens it once more. An aside does the same, so a crash
+  /// another tab caused never fails this tab's file. The image on screen opens again when the tab
+  /// is on screen, and when it returns otherwise, so a hidden tab never starts a helper itself.
+  func sourcesLost() {
+    if let job = aside, job.isWaitingOnHelper, let image = job.image {
+      job.info = nil
+      job.request = nil
+      job.timeout?.cancel()
+      job.timeout = nil
+
+      guard !job.reopened else {
+        failAside(
+          job, code: .decoderFailed,
+          "The image decoder dropped \u{201C}\(image.name)\u{201D} before it was decoded.")
+        return
+      }
+
+      job.reopened = true
+
+      guard let source = client.open(image, role: .aside) else {
+        failAside(job, code: .decoderFailed, "The image decoder could not start.")
+        return
+      }
+
+      job.source = source
+    }
+
+    if let job = prefetch, job.promoted {
+      prefetchTask?.cancel()
+      prefetchTask = nil
+      abandon(job)
+      return
+    }
+
+    if prefetch != nil {
+      prefetchTask?.cancel()
+      prefetchTask = nil
+      prefetch = nil
+    }
+
+    if loadingName != nil, let file = openFile {
+      guard !loadReopened else {
+        problem(
+          "The image decoder dropped \u{201C}\(file.name)\u{201D} before it was decoded.",
+          offersRetry: true)
+        return
+      }
+
+      loadReopened = true
+
+      if client.open(file, role: .display) == nil {
+        problem("The image decoder could not start.", offersRetry: true)
+      }
+
+      return
+    }
+
+    guard phase == .showing, shot != nil else { return }
+
+    if isOffScreen {
+      needsReopen = true
+    } else {
+      reopenShownSource()
+    }
   }
 
   func asideOpenFailed(_ source: UInt32, _ kind: FailureKind, _ text: String) {
@@ -461,7 +544,7 @@ extension ImageViewerApplet {
   }
 }
 
-extension ImageViewerApplet {
+extension ImageTab {
   /// Opens the shown image in the helper again, after the helper lost the source the pane decodes
   /// from. The bitmap on screen stays, and its zoom with it. Only the source is replaced, so a
   /// resize, a zoom tile, or an animation frame can ask for pixels again. When the file the pane

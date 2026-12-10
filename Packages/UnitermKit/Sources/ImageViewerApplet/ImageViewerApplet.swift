@@ -9,45 +9,36 @@ import StatusKit
 import Theme
 import UniformTypeIdentifiers
 
-/// Shows one image, or steps through the images of a folder.
+/// One image, or the images of one folder, in a tab of an image viewer pane.
 ///
-/// Every load goes through `replaceSource`. The open panel, a drop, the router, and a restore all
-/// reach the same path. It finds and opens the source off the main thread, then hands the image's
+/// Every load goes through `replace`. The open panel, a drop, the router, and a restore all reach
+/// the same path. It finds and opens the source off the main thread, then hands the image's
 /// descriptor to the pane's helper. The app never reads image bytes: the helper decodes in its own
 /// sandbox and sends pixels the app has checked.
 ///
-/// A file the user chooses, from the panel or a drop, or a program sends or shows, loads beside the
-/// image on screen. The pane swaps at the first decoded frame of a file, or when a folder's scan
-/// finds a first image. A file that fails to load leaves the pane's source alone. See
-/// `ImageViewerApplet+Aside`.
+/// A file a program sends or shows loads beside the image on screen. The tab swaps at the first
+/// decoded frame of a file, or when a folder's scan finds a first image. A file that fails to load
+/// leaves the tab's source alone. See `ImageTab+Aside`.
+///
+/// The tab owns its image, its zoom, its folder place, its animation, its slideshow, its prefetch,
+/// and its handles. The pane keeps the list, the selection, the owners, the helper's connection, the
+/// bitmap lease, and every report to the host. A tab changes its own state and asks the pane to
+/// report it.
 ///
 /// The description holds the source's path and bookmark and the current image's name, never
-/// pixels. `describe()` reads memory only.
+/// pixels. `savedRecord` reads memory only.
 ///
 /// Stepping, the slideshow, and the prefetch live in extensions beside this file. They share the
 /// state below, which is why it is not private.
 @MainActor
-public final class ImageViewerApplet: Applet, SourceReplacing, ViewerTabOwning, TabOpenRefusing {
-  public let typeID = ImageViewerDescription.typeID
-  public weak var host: (any AppletHost)?
-  public let isRunningSomething = false
+final class ImageTab: ViewerTab {
+  let id: AppletTabID
+  let entry: AppletTabEntry
 
-  public internal(set) var title = ImageViewerApplet.untitled
-  public internal(set) var segments: [AppletSegment] = []
-  public internal(set) var publishedTabs: AppletTabList
+  /// The pane the tab belongs to. It is set before the tab does any work.
+  weak var pane: ImageViewerApplet?
 
-  /// The grants that can act on the pane now. The one tab carries the authority marker while any
-  /// can.
-  var authority = PaneAuthority.none
-
-  /// Who owns each tab, in a pane a program reaches as a member of its group.
-  var tabOwners = ViewerTabOwners()
-  public let openPicker: OpenPicker
-
-  public let directoryResolver: DirectoryResolver
-  public let sourceSwap = SourceSwap()
-
-  public var shownSourceName: String? { shot?.name }
+  var host: (any AppletHost)? { pane?.host }
 
   static let untitled = "Image viewer"
 
@@ -56,24 +47,21 @@ public final class ImageViewerApplet: Applet, SourceReplacing, ViewerTabOwning, 
 
   let bitmapBudget: ImageBitmapBudget
   let lease: ImageBitmapBudget.Lease
-  let scanPace: ScanPace
-  let slideshowSleep: SlideshowSleep
+  var scanPace: ScanPace
+  var slideshowSleep: SlideshowSleep
 
-  /// The results of the commands a controller or a driver ran, and the outlet for the events the
-  /// pane emits. See `ImageViewerApplet+Remote`.
-  let remote = ImageViewerRemote()
-  public let events = AppletEventOutlet()
+  /// The results of the commands a controller or a driver ran against this tab. Every tab of a
+  /// pane numbers its handles from one counter, so a handle's number names it in the whole pane.
+  let remote: ImageViewerRemote
 
-  /// What the last `shown` event delivered, so an event goes out only when its payload or its image
-  /// changes. A driver that attaches gets the current state again.
+  /// What the last `shown` event delivered for this tab, so an event goes out only when its payload
+  /// or its image changes. A driver that attaches gets the current state again.
   var lastEmitted: ShownEmission?
 
   var record: ImageViewerDescription
   var describesFromRecord: Bool
   var restoreWaitsForStart: Bool
   var closed = false
-  var alerts = AppletAlerts()
-  var palette = ThemePalette.latte
   var loadOrigin = LoadOrigin.user
   var loading: Task<Void, Never>?
   var loadGeneration = 0
@@ -90,7 +78,19 @@ public final class ImageViewerApplet: Applet, SourceReplacing, ViewerTabOwning, 
   var reopeningShown = false
   var resizeCheck: Task<Void, Never>?
 
-  private(set) var types = SupportedImageTypes()
+  /// True once a hidden tab's image was taken back for another tab. Showing the tab loads it again.
+  var backdropReclaimed = false
+
+  /// True when the helper lost the shown source while the tab was hidden. The source opens again
+  /// when the tab returns, so a hidden tab never starts a helper for itself.
+  var needsReopen = false
+
+  /// True once a load or an aside has opened its source a second time after the helper lost it. A
+  /// source lost twice fails, so a helper that keeps crashing never loops.
+  var loadReopened = false
+
+  /// What the helper decodes. It is a fact about the pane's helper, so the pane keeps it.
+  var types: SupportedImageTypes { pane?.types ?? SupportedImageTypes() }
   var phase = Phase.empty
 
   var folder: OpenedFolder?
@@ -98,7 +98,9 @@ public final class ImageViewerApplet: Applet, SourceReplacing, ViewerTabOwning, 
   var listing = ImageListing(sort: .name)
   var folderNotListed = false
   var notListedNoticePosted = false
-  var scanTask: Task<Void, Never>?
+  var scanTask: Task<Void, Never>? {
+    didSet { if scanTask == nil { resumeSettleWaiters() } }
+  }
   var scanGeneration = 0
   var reloadBuffer: [ListedImage]?
   var scannedOrder: (sort: ImageSort, images: [ListedImage])?
@@ -151,8 +153,13 @@ public final class ImageViewerApplet: Applet, SourceReplacing, ViewerTabOwning, 
   /// True while a load takes the pane back to fit. The prefetch waits until the load has chosen
   /// its image.
   var leavingZoom = false
-  var prefetch: PrefetchJob?
-  var prefetchTask: Task<Void, Never>?
+  var prefetch: PrefetchJob? {
+    didSet { if prefetch == nil { resumeSettleWaiters() } }
+  }
+
+  var prefetchTask: Task<Void, Never>? {
+    didSet { if prefetchTask == nil { resumeSettleWaiters() } }
+  }
   var prefetchFailed: Set<String> = []
 
   /// Opens the file a prefetch asks for. Tests replace it to hold the open.
@@ -169,8 +176,16 @@ public final class ImageViewerApplet: Applet, SourceReplacing, ViewerTabOwning, 
   var waitingFor: Int?
   var playing: Task<Void, Never>?
 
-  /// True while the content is off screen. See `leaveScreen`.
-  var isOffScreen = false
+  /// Set while the pane's view is off screen, as in a closed window. `isOffScreen` adds the case of
+  /// a tab that is not the selected one, which needs no call to be true. See `leaveScreen`.
+  private var leftScreen = false
+
+  /// True while the tab is not on screen: it is not the selected one, or the pane's view is off
+  /// screen. A restored tab nobody selected is off screen from the start, so no gate on running work
+  /// depends on a call someone can forget.
+  var isOffScreen: Bool { leftScreen || (pane != nil && !isSelectedTab) }
+
+  var isSelectedTab: Bool { pane?.selected === self }
 
   /// The longer side the animation's frames are decoded at while the pane is zoomed past what a fit
   /// frame shows, or nil while frames are fit size. Frames made for another level are stale.
@@ -203,131 +218,100 @@ public final class ImageViewerApplet: Applet, SourceReplacing, ViewerTabOwning, 
     var zoomLevel: Int?
   }
 
-  /// An empty pane that starts in `startDirectory`. The directory is explicit, and the applet never
-  /// reads it from another pane.
-  public convenience init(
-    startDirectory: String?, directories: DirectoryResolver,
-    picker: @escaping OpenPicker = SystemOpenPanel.pick
-  ) {
-    self.init(
-      startDirectory: startDirectory, settings: HelperSettings(location: .bundledImageDecoder),
-      helperBudget: .shared, bitmapBudget: .shared, directories: directories, picker: picker)
-  }
-
+  /// An empty tab that starts in `startDirectory`. The directory is explicit, and the tab never
+  /// reads it from another one.
   init(
-    startDirectory: String?, settings: HelperSettings, helperBudget: ImageHelperBudget,
-    bitmapBudget: ImageBitmapBudget, scanPace: ScanPace = ScanPace(),
-    slideshowSleep: @escaping SlideshowSleep = ImageViewerApplet.realSleep,
-    directories: DirectoryResolver, picker: @escaping OpenPicker = SystemOpenPanel.pick
+    id: AppletTabID = .make(), startDirectory: String?, connection: ImageHelperConnection,
+    bitmapBudget: ImageBitmapBudget, lease: ImageBitmapBudget.Lease, numbers: HandleNumbers,
+    scanPace: ScanPace = ScanPace(),
+    slideshowSleep: @escaping SlideshowSleep = ImageTab.realSleep
   ) {
+    self.id = id
+    entry = AppletTabEntry(id: id, title: Self.untitled)
     record = ImageViewerDescription(startDirectory: startDirectory)
-    openPicker = picker
-    directoryResolver = directories
     restoreWaitsForStart = false
     describesFromRecord = false
+    keptState = KeptRecord(record)
 
     content = ImageViewerView(frame: .zero)
-    client = ImageHelperClient(settings: settings, budget: helperBudget)
+    client = ImageHelperClient(connection: connection)
+    remote = ImageViewerRemote(numbers: numbers)
     self.bitmapBudget = bitmapBudget
     self.scanPace = scanPace
     self.slideshowSleep = slideshowSleep
-    lease = bitmapBudget.makeLease()
-    publishedTabs = AppletTabList(first: AppletTab(id: .make(), title: Self.untitled))
+    self.lease = lease
 
     wire()
     refresh()
   }
 
-  /// Restores a pane from its description. The source is found and opened when the pane starts, so
-  /// restoring touches nothing on disk. A description this build cannot read is refused.
-  public convenience init(
-    restoring description: AppletDescription, directories: DirectoryResolver,
-    picker: @escaping OpenPicker = SystemOpenPanel.pick
-  ) throws {
-    try self.init(
-      restoring: description, settings: HelperSettings(location: .bundledImageDecoder),
-      helperBudget: .shared, bitmapBudget: .shared, directories: directories, picker: picker)
-  }
-
-  /// The restore a launch uses. The record came from the step, which ran off the main thread.
-  public convenience init(
-    restored record: ImageViewerDescription, directories: DirectoryResolver,
-    picker: @escaping OpenPicker = SystemOpenPanel.pick
-  ) {
-    self.init(
-      restored: record, settings: HelperSettings(location: .bundledImageDecoder),
-      helperBudget: .shared, bitmapBudget: .shared, directories: directories, picker: picker)
-  }
-
-  convenience init(
-    restoring description: AppletDescription, settings: HelperSettings,
-    helperBudget: ImageHelperBudget, bitmapBudget: ImageBitmapBudget,
-    scanPace: ScanPace = ScanPace(),
-    slideshowSleep: @escaping SlideshowSleep = ImageViewerApplet.realSleep,
-    directories: DirectoryResolver, picker: @escaping OpenPicker = SystemOpenPanel.pick
-  ) throws {
-    self.init(
-      restored: try ImageViewerDescription.decode(description), settings: settings,
-      helperBudget: helperBudget, bitmapBudget: bitmapBudget, scanPace: scanPace,
-      slideshowSleep: slideshowSleep, directories: directories, picker: picker)
-  }
-
+  /// A tab built from a saved record. Nothing reads its file until it is first selected.
   init(
-    restored record: ImageViewerDescription, settings: HelperSettings,
-    helperBudget: ImageHelperBudget, bitmapBudget: ImageBitmapBudget,
-    scanPace: ScanPace = ScanPace(),
-    slideshowSleep: @escaping SlideshowSleep = ImageViewerApplet.realSleep,
-    directories: DirectoryResolver, picker: @escaping OpenPicker = SystemOpenPanel.pick
+    id: AppletTabID = .make(), restored value: ImageRestoreValue,
+    connection: ImageHelperConnection, bitmapBudget: ImageBitmapBudget,
+    lease: ImageBitmapBudget.Lease, numbers: HandleNumbers,
+    scanPace: ScanPace = ScanPace(), slideshowSleep: @escaping SlideshowSleep = ImageTab.realSleep
   ) {
-    self.record = record
-    openPicker = picker
-    directoryResolver = directories
-    restoreWaitsForStart = record.path != nil
+    self.id = id
+    entry = AppletTabEntry(id: id, title: value.record.current ?? Self.untitled)
+    record = value.record
+    restoreWaitsForStart = value.record.path != nil
     describesFromRecord = true
+    keptState = KeptRecord(record: value.record, tree: value.tree)
 
     content = ImageViewerView(frame: .zero)
-    client = ImageHelperClient(settings: settings, budget: helperBudget)
+    client = ImageHelperClient(connection: connection)
+    remote = ImageViewerRemote(numbers: numbers)
     self.bitmapBudget = bitmapBudget
     self.scanPace = scanPace
     self.slideshowSleep = slideshowSleep
-    lease = bitmapBudget.makeLease()
-    publishedTabs = AppletTabList(first: AppletTab(id: .make(), title: Self.untitled))
-    listing = ImageListing(sort: record.sort)
+    self.lease = lease
+    listing = ImageListing(sort: value.record.sort)
 
     wire()
     refresh()
   }
 
-  /// The restore pair the app registers.
-  public static func restoration(
-    directories: DirectoryResolver, picker: @escaping OpenPicker
-  ) -> AppletRestoration {
-    AppletRestoration(
-      typeID: ImageViewerDescription.typeID,
-      step: { try ImageViewerDescription.decode($0) },
-      build: { ImageViewerApplet(restored: $0, directories: directories, picker: picker) })
+  /// The record the tab saves, as the layout file holds it. A change check copies a tree and
+  /// encodes nothing. A tab restored from a file and never loaded keeps the tree it was read from.
+  private var keptState: KeptRecord<ImageViewerDescription>
+
+  var kept: JSONValue { keptState.tree }
+
+  /// The record the tab saves now.
+  var savedRecord: ImageViewerDescription { record }
+
+  /// Brings the kept record up to date. True when it changed, so the pane moves its revision.
+  func syncSaved() -> Bool {
+    keptState.sync(to: savedRecord)
   }
 
-  /// The factory behind the router and the launcher: a pane that starts in `startDirectory` and
-  /// opens `file`.
-  public static func opening(
-    _ file: URL, startDirectory: String, directories: DirectoryResolver,
-    picker: @escaping OpenPicker = SystemOpenPanel.pick
-  ) throws -> ImageViewerApplet {
-    let applet = ImageViewerApplet(
-      startDirectory: startDirectory, directories: directories, picker: picker)
-    try applet.replaceSource(with: file, startDirectory: startDirectory)
+  /// The tab's name in the bar and the pane's title. A restored tab nobody selected has no current
+  /// image yet, so a file's name comes from its saved path.
+  var title: String {
+    if let current = record.current { return current }
 
-    return applet
+    guard record.kind != .folder, let path = record.path else { return Self.untitled }
+
+    return (path as NSString).lastPathComponent
   }
 
-  public var view: NSView { content }
+  /// The file name the tab shows or loads, for a notice that names its tab.
+  var shownFileName: String? {
+    record.current ?? record.path.map { ($0 as NSString).lastPathComponent }
+  }
 
-  public var openPanelContentTypes: [UTType]? { types.openPanelTypes }
+  /// The origin of the tab's first read when the user made the tab. A reopened tab sets it, since
+  /// Reopen Closed Tab is the user's act whatever origin the pane started with.
+  var userStartOrigin: StartOrigin?
 
-  /// The open file's folder, a folder source's own path, else the directory the pane started in, as
+  /// True while the tab shows no source and loads none, which is an empty tab a first open fills.
+  /// A tab a program's show is filling holds a load before it holds a source, so it is not empty.
+  var holdsNothing: Bool { record.path == nil && !loadInFlight }
+
+  /// The open file's folder, a folder source's own path, else the directory the tab started in, as
   /// held. Nothing checks that any of them exists.
-  public var currentDirectory: String? {
+  var currentDirectory: String? {
     if let path = record.path,
       let folder = AppletDirectory.absolute(
         record.kind == .folder ? path : (path as NSString).deletingLastPathComponent)
@@ -338,19 +322,17 @@ public final class ImageViewerApplet: Applet, SourceReplacing, ViewerTabOwning, 
     return AppletDirectory.absolute(record.startDirectory)
   }
 
+  var palette = ThemePalette.latte
+
   private func wire() {
-    content.onOpen = { [weak self] in self?.showOpenPanel() }
+    content.onOpen = { [weak self] in self?.pane?.openPanelForNewTab() }
     content.onRetry = { [weak self] in self?.retry() }
-    content.onDrop = { [weak self] urls in self?.handleDrop(urls) ?? false }
+    content.onDrop = { [weak self] urls in self?.pane?.handleDrop(urls) ?? false }
     content.onGeometryChange = { [weak self] in self?.geometryChanged() }
     content.onKey = { [weak self] key in self?.handle(key: key) ?? false }
     content.onViewportChange = { [weak self] _ in self?.viewportChanged() }
     content.onPinchBegin = { [weak self] in self?.stopSlideshow() }
     client.onEvent = { [weak self] event in self?.handle(event) }
-    events.onAttached = { [weak self] in
-      self?.lastEmitted = nil
-      self?.observeRemote()
-    }
   }
 
   var shownPixels: PixelSize? { shot?.pixels }
@@ -358,10 +340,10 @@ public final class ImageViewerApplet: Applet, SourceReplacing, ViewerTabOwning, 
 
   // MARK: Source
 
-  /// Shows `file`, or the first image of it when it is a folder, in place of what the pane shows.
+  /// Shows `file`, or the first image of it when it is a folder, in place of what the tab shows.
   /// A playing slideshow or animation stops. Nothing here touches the disk, so a missing or
-  /// unreadable source shows its message in the pane.
-  public func replaceSource(with file: URL, startDirectory: String) throws {
+  /// unreadable source shows its message in the tab.
+  func replace(with file: URL, startDirectory: String) {
     supersedeAside()
 
     record = ImageViewerDescription(
@@ -389,7 +371,7 @@ public final class ImageViewerApplet: Applet, SourceReplacing, ViewerTabOwning, 
   /// pane shows nothing of what it showed while it loads. A load that was running is replaced, and
   /// so is every command still waiting on it. A file the pane swaps to while it shows another loads
   /// aside instead.
-  private func startLoading(
+  func startLoading(
     wanted: WantedImage?, origin: LoadOrigin,
     load: @escaping @Sendable () async -> Result<LoadedSource, SourceLoadFailure>
   ) {
@@ -416,6 +398,7 @@ public final class ImageViewerApplet: Applet, SourceReplacing, ViewerTabOwning, 
     loadOrigin = origin
     stopSlideshow()
     clearImage()
+    backdropReclaimed = false
     cancelNavigation()
 
     folder = nil
@@ -519,6 +502,8 @@ public final class ImageViewerApplet: Applet, SourceReplacing, ViewerTabOwning, 
     record.currentModified = file.modified
     loadingName = file.name
     info = nil
+    loadReopened = false
+    needsReopen = false
 
     stopAnimating()
     dropFrames()
@@ -545,47 +530,19 @@ public final class ImageViewerApplet: Applet, SourceReplacing, ViewerTabOwning, 
     }
   }
 
-  /// A drop of one file or folder replaces the pane's source. Several items are refused with a
-  /// warning, and so is a drop that carries no file URL. The pane keeps what it showed.
-  func handleDrop(_ urls: [URL]) -> Bool {
-    guard let item = urls.first else {
-      notify(
-        .warning,
-        "Drop a file or a folder from Finder. Images dragged from other apps are not supported.",
-        delivery: .message)
-      return false
-    }
-
-    guard urls.count == 1 else {
-      notify(
-        .warning, "Drop one file or folder at a time. The image viewer shows one source in a pane.",
-        delivery: .message)
-      return false
-    }
-
-    replaceSource(withDropped: item)
-
-    return true
-  }
-
-  private func showOpenPanel() {
-    Task { @MainActor [weak self] in
-      guard let self else { return }
-
-      await SourceOpening.open(self, picker: openPicker)
-    }
-  }
-
   // MARK: Helper events
 
   private func handle(_ event: HelperEvent) {
     guard !closed else { return }
 
-    defer { resumeAsideDecode() }
+    defer {
+      resumeAsideDecode()
+      resumeSettleWaiters()
+    }
 
     switch event {
     case .types(let identifiers):
-      types.update(helperTypes: identifiers)
+      pane?.updateTypes(identifiers)
 
     case .opened(let opened):
       info = opened
@@ -640,10 +597,20 @@ public final class ImageViewerApplet: Applet, SourceReplacing, ViewerTabOwning, 
         stopAnimating()
       }
 
+    case .sent(let request):
+      requestSent(request)
+
+    case .sourcesLost:
+      sourcesLost()
+
     case .ended(let reason, let lost):
       if endAsideOnHelperEnd(reason, lost: lost) {
         reopenShownSource()
         break
+      } else if lost?.kind == .aside {
+        // The aside's own timer ended the load before the helper's end arrived. The loss is still
+        // the aside's, so the outcome matches the other order.
+        reopenShownSource()
       } else if lost?.kind == .prefetch, !(prefetch?.promoted ?? false) {
         helperLostDuringPrefetch()
       } else if let lost, lost.kind == .tile || isZoomedFrame(lost), phase == .showing, shot != nil
@@ -866,12 +833,36 @@ public final class ImageViewerApplet: Applet, SourceReplacing, ViewerTabOwning, 
 
   /// Reserves `bytes` in the bitmap budget. The images a pane keeps beside the one on screen give
   /// way first, so a pane can always show the image the user asked for.
+  ///
+  /// Only a tab on screen then takes the backdrop of the tab that was selected longest ago, in
+  /// this pane or another. That tab keeps its record and loads its image again when it is
+  /// selected. A hidden tab never takes another hidden tab's image.
   func reserve(_ bytes: Int) -> Bool {
     if bitmapBudget.reserve(bytes, lease: lease) { return true }
 
     releaseCache()
 
-    return bitmapBudget.reserve(bytes, lease: lease)
+    if bitmapBudget.reserve(bytes, lease: lease) { return true }
+
+    guard !isOffScreen else { return false }
+
+    while bitmapBudget.hidden.releaseOldest() {
+      if bitmapBudget.reserve(bytes, lease: lease) { return true }
+    }
+
+    return false
+  }
+
+  /// A hidden tab's image, taken back to make room for a tab that is on screen. The tab keeps its
+  /// record, its listing, and its place, and loads the image again when it returns. Until then it
+  /// says it is opening.
+  func reclaimBackdrop() {
+    guard !closed, isOffScreen, shot != nil || !cache.isEmpty else { return }
+
+    backdropReclaimed = true
+    clearImage()
+    content.show(
+      message: PaneMessage(text: "Opening\u{2026}", offersOpen: false, offersRetry: false))
   }
 
   /// Puts what the pane shows aside. A different image becomes the previous one, which the cache
@@ -921,6 +912,7 @@ public final class ImageViewerApplet: Applet, SourceReplacing, ViewerTabOwning, 
     loadingName = nil
     plan = AnimationPlan(delays: [0])
     content.show(message: PaneMessage(text: "", offersOpen: false, offersRetry: false))
+    syncHiddenBackdrop()
   }
 
   func dropFrames() {
@@ -1139,9 +1131,9 @@ public final class ImageViewerApplet: Applet, SourceReplacing, ViewerTabOwning, 
     fillWindow()
   }
 
-  // MARK: Applet
+  // MARK: Lifecycle
 
-  public func start(origin: StartOrigin) {
+  func start(origin: StartOrigin) {
     guard restoreWaitsForStart, let path = record.path else { return }
 
     restoreWaitsForStart = false
@@ -1151,12 +1143,13 @@ public final class ImageViewerApplet: Applet, SourceReplacing, ViewerTabOwning, 
       origin: origin.loadOrigin)
   }
 
-  public func close() {
+  /// Ends the tab's work and its hold on memory. Its helper client, its loads, its bitmaps, and its
+  /// handles go.
+  func shutDown() {
     closed = true
-    sourceSwap.cancel()
+    bitmapBudget.hidden.unregister(self)
     remote.close()
     supersedeAside()
-    events.close()
     loading?.cancel()
     resizeCheck?.cancel()
     scanTask?.cancel()
@@ -1165,71 +1158,157 @@ public final class ImageViewerApplet: Applet, SourceReplacing, ViewerTabOwning, 
     stopAnimating()
     clearImage()
     client.shutdown()
-    bitmapBudget.release(lease)
     folder = nil
     openFile = nil
+    pane?.notices.forget(id)
+    resumeSettleWaiters()
   }
 
-  /// The content went off screen. An animation and the slideshow pause, and the slideshow
-  /// remembers that it was playing. Alerts still go out at once.
-  ///
-  /// Nothing in the app calls this yet. It is kept for a hidden tab.
+  /// The tab went off screen. An animation and the slideshow pause, and the slideshow remembers
+  /// that it was playing. Alerts still go out at once. The tab keeps its one backdrop and gives
+  /// back its neighbors, its frames, and its tiles.
   func leaveScreen() {
-    isOffScreen = true
+    leftScreen = true
     stopAnimating()
     pauseSlideshowTimer()
     abandonPrefetchOpening()
+    dropPrefetched()
     content.cancelPinch()
     releaseZoomOffScreen()
+    releaseCache()
+
+    for index in Array(frames.keys) where index != currentFrame {
+      if let frame = frames.removeValue(forKey: index) {
+        bitmapBudget.giveBack(frame.bytes, lease: lease)
+      }
+    }
+
+    hiddenStamp = bitmapBudget.hidden.stamp()
+    syncHiddenBackdrop()
   }
 
-  /// The content is back on screen. It undoes what `leaveScreen` did.
+  /// When the tab was last selected, in the order the budget reclaims by.
+  private var hiddenStamp = 0
+
+  /// A tab that is off screen and holds a backdrop is on the budget's list of backdrops to take
+  /// back. Every change to what the tab holds, or to whether it is on screen, brings the list up
+  /// to date, so the list never depends on which path got the tab there.
+  func syncHiddenBackdrop() {
+    guard !closed, isOffScreen, shot != nil || !cache.isEmpty else {
+      bitmapBudget.hidden.unregister(self)
+      return
+    }
+
+    bitmapBudget.hidden.register(self, stamp: hiddenStamp) { [weak self] in
+      self?.reclaimBackdrop()
+    }
+  }
+
+  /// The tab is back on screen. It undoes what `leaveScreen` did. A tab whose backdrop was taken
+  /// for another tab loads its image again.
   func returnToScreen() {
-    isOffScreen = false
+    leftScreen = false
+    syncHiddenBackdrop()
+
+    if backdropReclaimed {
+      backdropReclaimed = false
+      retry()
+      return
+    }
+
+    if needsReopen {
+      needsReopen = false
+      reopenShownSource()
+    }
+
     restoreZoomOnScreen()
 
     if phase == .showing, plan.isAnimated { startAnimating() }
 
     resumeSlideshowTimer()
     maybePrefetch()
+    resumeAsideDecode()
   }
 
-  public func authorityDidChange(_ authority: PaneAuthority) {
-    guard authority != self.authority else { return }
-
-    self.authority = authority
-    publishedTabs = AppletTabList(
-      first: authority.applyingOneTabMarker(to: publishedTabs.first))
-    host?.appletTabsDidChange(self, change: .all)
-  }
-
-  public func focus() {
+  func focus() {
     content.window?.makeFirstResponder(content)
   }
 
-  public func apply(_ palette: ThemePalette) {
+  func apply(_ palette: ThemePalette) {
     self.palette = palette
     content.apply(palette)
   }
 
-  public func describe() -> AppletDescription {
-    (try? record.appletDescription())
-      ?? AppletDescription(
-        type: ImageViewerDescription.typeID, version: ImageViewerDescription.currentVersion,
-        payload: .object([:]))
+  // MARK: Settling
+
+  /// The callers waiting for the tab to have no load in flight.
+  private var settleWaiters: [CheckedContinuation<Void, Never>] = []
+
+  /// True while the tab loads its source, steps, or holds a file beside the one it shows.
+  var loadInFlight: Bool {
+    loading != nil || loadingName != nil || aside != nil || phase == .opening
+  }
+
+  /// Returns once the tab has no load in flight. A tab already at rest returns at once, and a tab
+  /// that closes releases its waiters. Callers wait on this instead of polling.
+  func untilSettled() async {
+    guard loadInFlight, !closed else { return }
+
+    await withCheckedContinuation { settleWaiters.append($0) }
+  }
+
+  /// The callers waiting for the tab to have no work of its own anywhere.
+  private var quietWaiters: [CheckedContinuation<Void, Never>] = []
+
+  /// True when the tab has no load, no aside, no folder scan, no prefetch, and no request waiting
+  /// or in flight at the helper.
+  var isQuiet: Bool {
+    !loadInFlight && !client.hasRequestOutstanding && prefetch == nil && prefetchTask == nil
+      && scanTask == nil
+  }
+
+  /// Returns once the tab is quiet. Every event that ends some work of the tab checks the waiters,
+  /// so a caller never polls. A tab that closes releases its waiters.
+  func untilQuiet() async {
+    guard !isQuiet, !closed else { return }
+
+    await withCheckedContinuation { quietWaiters.append($0) }
+  }
+
+  func resumeSettleWaiters() {
+    if !loadInFlight || closed {
+      let waiting = settleWaiters
+
+      settleWaiters = []
+
+      for waiter in waiting { waiter.resume() }
+    }
+
+    if isQuiet || closed {
+      let waiting = quietWaiters
+
+      quietWaiters = []
+
+      for waiter in waiting { waiter.resume() }
+    }
   }
 
   // MARK: Display
 
+  /// Says a notice about the tab's load. The pane delivers it, and names the file when the tab is
+  /// hidden.
   func notify(_ level: StatusLevel, _ text: String, delivery: AppletNotice.Delivery) {
-    alerts.deliver(
-      AppletNotice(level, text, delivery: delivery), origin: loadOrigin, from: self, to: host)
+    pane?.post(AppletNotice(level, text, delivery: delivery), from: self)
   }
 
   func refresh() {
     guard !closed else { return }
 
-    defer { observeRemote() }
+    defer {
+      syncHiddenBackdrop()
+      observeRemote()
+      resumeSettleWaiters()
+    }
 
     switch phase {
     case .empty:
@@ -1249,26 +1328,10 @@ public final class ImageViewerApplet: Applet, SourceReplacing, ViewerTabOwning, 
       break
     }
 
-    let newTitle = record.current ?? Self.untitled
-    let newSegments = segmentsForState()
-    let titleChanged = newTitle != title
-
-    guard titleChanged || newSegments != segments else { return }
-
-    title = newTitle
-    segments = newSegments
-
-    if titleChanged {
-      publishedTabs = AppletTabList(
-        first: authority.applyingOneTabMarker(
-          to: AppletTab(id: publishedTabs.first.id, title: newTitle)))
-      host?.appletTabsDidChange(self, change: .all)
-    }
-
-    host?.appletDidChange(self)
+    pane?.tabDidRefresh(self)
   }
 
-  private func segmentsForState() -> [AppletSegment] {
+  func segmentsForState() -> [AppletSegment] {
     var segments: [AppletSegment] = []
 
     if phase == .showing, let held = shot {
@@ -1312,34 +1375,5 @@ public final class ImageViewerApplet: Applet, SourceReplacing, ViewerTabOwning, 
     }
 
     return segments
-  }
-}
-
-extension ImageViewerApplet: UserFileSourcing {
-  public var userFileSource: String? { record.path }
-
-  public func userFileSource(of tab: AppletTabID) -> String? { record.path }
-}
-
-extension ImageViewerApplet {
-  public var programTabOpenRefusal: String {
-    ViewerOpen.tabOpenRefusal(
-      viewer: "image viewer", empty: "image", replacing: "show to change a tab's image")
-  }
-
-  public func adoptFirstTab(for caller: AppletCaller) {
-    tabOwners.set(caller, for: publishedTabs.first.id)
-  }
-
-  public func handOverTabs(to caller: AppletCaller) {
-    tabOwners.handOver(publishedTabs.all.map(\.id), to: caller)
-  }
-
-  public func tabOwner(of tab: AppletTabID) -> AppletCaller? {
-    tabOwners.owner(of: tab)
-  }
-
-  public func grantDidEnd(_ caller: AppletCaller) {
-    tabOwners.grantEnded(caller)
   }
 }

@@ -4,6 +4,7 @@ import AppletTestSupport
 import ImageTestSupport
 import ImageViewerModel
 import SourceAccess
+import StatusKit
 import XCTest
 
 @testable import AppletKit
@@ -49,7 +50,26 @@ private final class GrantToken {
 /// One command sent through shared dispatch. The reply lands in `result`, at once or later.
 @MainActor
 private final class Call {
-  var result: Result<JSONValue, AppletCommandError>?
+  var result: Result<JSONValue, AppletCommandError>? {
+    didSet {
+      guard result != nil else { return }
+
+      let waiting = waiters
+
+      waiters = []
+
+      for waiter in waiting { waiter.resume() }
+    }
+  }
+
+  private var waiters: [CheckedContinuation<Void, Never>] = []
+
+  /// Returns once the command has answered. It waits on the answer itself, never on a clock.
+  func answered() async {
+    guard result == nil else { return }
+
+    await withCheckedContinuation { waiters.append($0) }
+  }
 
   var fields: [String: JSONValue] {
     if case .success(.object(let fields))? = result { return fields }
@@ -125,9 +145,10 @@ final class ImageViewerControlTests: XCTestCase {
   private func path(_ name: String) -> String { folder.appendingPathComponent(name).path }
 
   private func send(
-    _ name: String, _ arguments: [String: JSONValue] = [:], to applet: ImageViewerApplet,
+    _ name: String, _ arguments: [String: JSONValue] = [:], to applet: ImageTab,
     scope given: ReadScope?? = nil, version: AppletSchemaVersion = AppletSchemaVersion(0, 0),
-    grant: @escaping @MainActor () -> UInt64? = { nil }
+    grant: @escaping @MainActor () -> UInt64? = { nil }, tab: AppletTabID? = nil,
+    caller: AppletCaller? = nil
   ) -> Call {
     let call = Call()
     let granted = given ?? scope
@@ -136,16 +157,23 @@ final class ImageViewerControlTests: XCTestCase {
       arguments: .object(arguments))
     var opened: [String: Result<OpenedPath, ScopedOpenError>] = [:]
 
-    for (argument, path) in dispatcher.pathArguments(of: submission, for: applet) {
+    for (argument, path) in dispatcher.pathArguments(of: submission, for: applet.applet) {
       opened[argument] =
         granted.map { ScopedOpen.open(path: path, in: $0) } ?? .failure(.unavailable)
     }
 
     dispatcher.submit(
-      submission, to: applet, authority: { nil },
+      submission, to: applet.applet, authority: { nil },
       reads: CommandReads(
         opened: opened, access: { ReadAccess(scope: granted) }, grant: grant),
-      tab: applet.publishedTabs.selected, reply: { call.result = $0 })
+      caller: {
+        caller.map {
+          CommandCaller(
+            identity: $0, kind: .script, inputFolder: nil,
+            budget: ProgramBudgetSource(key: "k", name: "k", window: nil, pane: nil))
+        } ?? .none
+      },
+      tab: tab ?? applet.publishedTabs.selected, reply: { call.result = $0 })
 
     let bodies = turns
     turns = []
@@ -156,14 +184,12 @@ final class ImageViewerControlTests: XCTestCase {
   }
 
   private func settled(_ call: Call) async {
-    let done = await Harness.eventually { call.result != nil }
-
-    XCTAssertTrue(done, "the command never answered")
+    await call.answered()
   }
 
   /// Sends a command with an effect and waits on its handle.
   private func run(
-    _ name: String, _ arguments: [String: JSONValue] = [:], to applet: ImageViewerApplet,
+    _ name: String, _ arguments: [String: JSONValue] = [:], to applet: ImageTab,
     scope given: ReadScope?? = nil
   ) async throws -> [String: JSONValue] {
     let started = send(name, arguments, to: applet, scope: given)
@@ -182,11 +208,11 @@ final class ImageViewerControlTests: XCTestCase {
     return waited.fields
   }
 
-  private func pane(scanPace: ScanPace = ScanPace()) -> (ImageViewerApplet, RecordingHost) {
+  private func pane(scanPace: ScanPace = ScanPace()) -> (ImageTab, RecordingHost) {
     panes.make(scanPace: scanPace)
   }
 
-  private func listed(_ applet: ImageViewerApplet) async {
+  private func listed(_ applet: ImageTab) async {
     let complete = await Harness.eventually { applet.listing.isComplete }
 
     XCTAssertTrue(complete)
@@ -208,30 +234,6 @@ final class ImageViewerControlTests: XCTestCase {
     XCTAssertEqual(again["path"], .string(path("b.png")))
     XCTAssertEqual(again["outside-scope"], .bool(false))
     XCTAssertEqual(applet.committedName, "b.png")
-  }
-
-  /// Catches a file the user chose that is still waiting for its start directory and then replaces
-  /// the image a program showed. The show supersedes the waiting choice, so the pane keeps the
-  /// program's image.
-  func testShowSupersedesAChosenFileStillWaiting() async throws {
-    let (applet, _) = pane()
-    let (stream, release) = AsyncStream<Void>.makeStream()
-
-    applet.sourceSwap.startDirectory = { url in
-      for await _ in stream {}
-
-      return await SourceStartDirectory.resolving(url)
-    }
-
-    let swap = applet.replaceSource(withDropped: URL(fileURLWithPath: path("a.png")))
-
-    _ = try await run("show", ["path": .string(path("b.png"))], to: applet)
-
-    release.finish()
-    await swap.value
-    await listed(applet)
-
-    XCTAssertEqual(applet.committedName, "b.png", "the chosen file replaced the program's image")
   }
 
   /// Catches a folder show that lands on the wrong image, or that mislabels the listing. The folder
@@ -720,7 +722,7 @@ final class ImageViewerControlTests: XCTestCase {
   /// The fixture folder holds three small neighbors, and the pane prefetches them in the
   /// background, so the budget a test sees depends on how many have landed. `alone` puts the image
   /// in a folder of its own, for a test that counts the budget's bytes.
-  private func large(_ applet: ImageViewerApplet, alone: Bool = false) async throws {
+  private func large(_ applet: ImageTab, alone: Bool = false) async throws {
     var home: URL = folder
 
     if alone {
@@ -867,7 +869,7 @@ final class ImageViewerControlTests: XCTestCase {
   /// Asks for a zoom and then waits on its handle for no time at all. It returns what a `wait` that
   /// gives the pane no time to answer reads.
   private func answerAtOnce(
-    _ arguments: [String: JSONValue], on applet: ImageViewerApplet, scope given: ReadScope?
+    _ arguments: [String: JSONValue], on applet: ImageTab, scope given: ReadScope?
   ) throws -> [String: JSONValue] {
     let started = send("zoom", arguments, to: applet, scope: .some(given))
     let handle = try XCTUnwrap(started.handle, "\(String(describing: started.result))")
@@ -875,7 +877,7 @@ final class ImageViewerControlTests: XCTestCase {
     return waitNow(handle, on: applet, scope: given)
   }
 
-  private func waitNow(_ handle: Int, on applet: ImageViewerApplet, scope given: ReadScope?)
+  private func waitNow(_ handle: Int, on applet: ImageTab, scope given: ReadScope?)
     -> [String: JSONValue]
   {
     send(
@@ -924,7 +926,7 @@ final class ImageViewerControlTests: XCTestCase {
   // MARK: Zoom off screen
 
   /// Starts a wait on `handle` that holds until the handle ends, and returns its reply.
-  private func waitLong(_ handle: Int, on applet: ImageViewerApplet) async -> [String: JSONValue] {
+  private func waitLong(_ handle: Int, on applet: ImageTab) async -> [String: JSONValue] {
     let waited = send(
       "wait", ["handle": .number(Double(handle)), "timeout-ms": .number(20_000)], to: applet)
 
@@ -1183,7 +1185,7 @@ final class ImageViewerControlTests: XCTestCase {
   }
 
   /// The state a wait on `handle` reports now, without holding for it.
-  private func state(of handle: Int, in applet: ImageViewerApplet) async -> [String: JSONValue] {
+  private func state(of handle: Int, in applet: ImageTab) async -> [String: JSONValue] {
     let call = send(
       "wait", ["handle": .number(Double(handle)), "timeout-ms": .number(0)], to: applet)
 
@@ -1267,7 +1269,7 @@ final class ImageViewerControlTests: XCTestCase {
     let final = await state(of: handle, in: applet)
 
     XCTAssertEqual(final["state"], .string("failed"))
-    XCTAssertEqual(applet.shot?.name, "a.png")
+    XCTAssertEqual(applet.shot?.name, "a.png", "\(applet.phase)")
   }
 
   /// Catches a second show that leaves the first handle running. The second takes the aside load
@@ -1294,7 +1296,7 @@ final class ImageViewerControlTests: XCTestCase {
     XCTAssertEqual(reply["path"], .string(path("b.png")))
   }
 
-  private func runWait(_ handle: Int, on applet: ImageViewerApplet) async throws -> [String:
+  private func runWait(_ handle: Int, on applet: ImageTab) async throws -> [String:
     JSONValue]
   {
     let call = send(
@@ -1390,5 +1392,219 @@ final class ImageViewerControlTests: XCTestCase {
     }
 
     XCTAssertEqual(applet.phase, .empty)
+  }
+
+  // MARK: Tabs
+
+  /// Catches an open that replaces the image a pane shows, or one that leaves the opener without
+  /// the new tab. A program's open adds a tab beside the shown image, selects it, owns it, and names
+  /// it in the reply. The first tab keeps its image.
+  func testAProgramsOpenAddsATabBesideTheImageAndOwnsIt() async throws {
+    let (applet, _) = pane()
+    let pane = applet.applet
+
+    _ = try await run("show", ["path": .string(path("a.png"))], to: applet)
+
+    let first = pane.publishedTabs.selected
+    let opened = send(
+      "open", ["path": .string(path("b.png"))], to: applet, caller: AppletCaller(grant: "7"))
+
+    guard case .success? = opened.result else {
+      return XCTFail("open was refused: \(String(describing: opened.result))")
+    }
+
+    XCTAssertEqual(pane.tabCount, 2)
+    XCTAssertNotEqual(pane.publishedTabs.selected, first, "the new tab was not selected")
+    XCTAssertEqual(pane.tabOwner(of: pane.publishedTabs.selected), AppletCaller(grant: "7"))
+    XCTAssertNil(pane.tabOwner(of: first))
+    XCTAssertEqual(opened.fields["tab"], .string(pane.publishedTabs.selected.replyText))
+    XCTAssertEqual(pane.tabByID[first]?.committedName, "a.png", "the first tab lost its image")
+
+    let waited = send(
+      "wait",
+      ["handle": .number(Double(try XCTUnwrap(opened.handle))), "timeout-ms": .number(20_000)],
+      to: applet)
+
+    await settled(waited)
+
+    XCTAssertEqual(waited.fields["state"], .string("shown"))
+    XCTAssertEqual(pane.selected.committedName, "b.png")
+  }
+
+  /// Catches an open that takes the place of a tab a program's show is still filling. The tab has
+  /// no source until the show reaches the helper, so it looked empty, and the open replaced it and
+  /// ended the show. The show's tab stays, and the open adds a tab beside it.
+  func testAnOpenNeverReplacesATabAShowIsStillFilling() async throws {
+    let (applet, _) = pane()
+    let pane = applet.applet
+    let showing = send("show", ["path": .string(path("a.png"))], to: applet)
+    let first = pane.publishedTabs.selected
+
+    guard case .success? = showing.result else {
+      return XCTFail("show was refused: \(String(describing: showing.result))")
+    }
+
+    let opened = send(
+      "open", ["path": .string(path("b.png"))], to: applet, caller: AppletCaller(grant: "7"))
+
+    guard case .success? = opened.result else {
+      return XCTFail("open was refused: \(String(describing: opened.result))")
+    }
+
+    XCTAssertEqual(pane.tabCount, 2)
+    XCTAssertNotNil(pane.tabByID[first], "the open took the show's tab")
+
+    let waited = send(
+      "wait",
+      ["handle": .number(Double(try XCTUnwrap(showing.handle))), "timeout-ms": .number(20_000)],
+      to: applet, tab: first)
+
+    await settled(waited)
+
+    XCTAssertEqual(waited.fields["state"], .string("shown"))
+    XCTAssertEqual(pane.tabByID[first]?.committedName, "a.png")
+  }
+
+  /// Catches a handle read through another tab. A handle belongs to the tab it was made for, so a
+  /// wait that names another tab with it is told there is no such result, in both directions, and
+  /// two tabs never hand out the same number.
+  func testAHandleBelongsToItsTabAndNumbersAreNeverShared() async throws {
+    let (applet, _) = pane()
+    let pane = applet.applet
+    let started = send("show", ["path": .string(path("a.png"))], to: applet)
+    let firstHandle = try XCTUnwrap(started.handle)
+    let firstTab = pane.publishedTabs.selected
+    let shown = send(
+      "wait", ["handle": .number(Double(firstHandle)), "timeout-ms": .number(20_000)], to: applet,
+      tab: firstTab)
+
+    await settled(shown)
+
+    XCTAssertEqual(shown.fields["state"], .string("shown"))
+    XCTAssertEqual(applet.committedName, "a.png", "an empty-looking tab would give its place away")
+
+    _ = send("open", ["path": .string(path("b.png"))], to: applet, caller: AppletCaller(grant: "7"))
+
+    let secondTab = pane.publishedTabs.selected
+    let second = send("show", ["path": .string(path("c.png"))], to: applet)
+    let secondHandle = try XCTUnwrap(second.handle)
+
+    XCTAssertNotEqual(firstHandle, secondHandle, "two tabs handed out the same number")
+
+    for (handle, named) in [(firstHandle, secondTab), (secondHandle, firstTab)] {
+      let call = send(
+        "wait", ["handle": .number(Double(handle)), "timeout-ms": .number(0)], to: applet,
+        tab: named)
+
+      XCTAssertEqual(
+        call.result,
+        .failure(AppletCommandError(.notFound, "there is no result under that handle")))
+    }
+  }
+
+  // MARK: Failed opens and hidden tabs
+
+  /// Catches an open that fails and leaves an empty tab behind, one more for each failure. The tab
+  /// the open made holds its file's name and shows why it failed, and the handle ends failed.
+  func testTwoFailedOpensLeaveNoEmptyTabAndEachFailureShowsInItsTab() async throws {
+    let (applet, _) = pane()
+    let pane = applet.applet
+
+    _ = try await run("show", ["path": .string(path("a.png"))], to: applet)
+
+    for _ in 0..<2 {
+      let opened = send(
+        "open", ["path": .string(path("notes.txt"))], to: applet, caller: AppletCaller(grant: "7"))
+
+      guard case .success? = opened.result else {
+        return XCTFail("open was refused: \(String(describing: opened.result))")
+      }
+
+      let id = pane.publishedTabs.selected
+      let tab = try XCTUnwrap(pane.tabByID[id])
+
+      await tab.untilQuiet()
+
+      guard case .problem = tab.phase else { return XCTFail("the tab shows \(tab.phase)") }
+
+      let waited = send(
+        "wait",
+        ["handle": .number(Double(try XCTUnwrap(opened.handle))), "timeout-ms": .number(20_000)],
+        to: applet, tab: id)
+
+      await settled(waited)
+
+      XCTAssertEqual(waited.fields["state"], .string("failed"))
+    }
+
+    XCTAssertEqual(pane.tabCount, 3)
+
+    for tab in pane.tabs {
+      XCTAssertNotNil(tab.record.path)
+      XCTAssertFalse(tab.holdsNothing, "an empty tab stayed")
+    }
+
+    XCTAssertEqual(pane.tabs[0].committedName, "a.png")
+  }
+
+  /// Catches a program's zoom into a tab that never had a size, which waits for a layout that does
+  /// not come. A tab that loaded hidden answers a zoom, and the selection stays where it was.
+  func testAProgramsZoomIntoATabThatNeverShowedAnswersAndSelectsNothing() async throws {
+    let (applet, _) = pane()
+    let pane = applet.applet
+
+    _ = try await run("show", ["path": .string(path("a.png"))], to: applet)
+
+    let first = pane.publishedTabs.selected
+    let url = try ImageFixtures.write(
+      ImageFixtures.png(width: 1200, height: 800), named: "big.png", in: folder)
+    let id = pane.addTab(opening: url, startDirectory: folder.path, for: nil)
+
+    pane.select(try XCTUnwrap(pane.tabByID[first]))
+
+    let big = try XCTUnwrap(pane.tabByID[id])
+
+    await big.untilQuiet()
+
+    XCTAssertTrue(big.isOffScreen)
+
+    let started = send("zoom", ["scale": .number(1)], to: applet, tab: id)
+    let handle = try XCTUnwrap(started.handle)
+    let waited = send(
+      "wait", ["handle": .number(Double(handle)), "timeout-ms": .number(20_000)], to: applet,
+      tab: id)
+
+    await settled(waited)
+
+    XCTAssertEqual(waited.fields["state"], .string("done"))
+    XCTAssertEqual(pane.publishedTabs.selected, first)
+  }
+
+  /// Catches a program's show that cancels the file a user chose and is still waiting for its start
+  /// directory. A tab pane adds a tab for each choice, so the show touches no add.
+  func testAShowLeavesAUsersWaitingAddAlone() async throws {
+    let (applet, _) = pane()
+    let pane = applet.applet
+
+    _ = try await run("show", ["path": .string(path("a.png"))], to: applet)
+
+    let gate = OpenGate()
+    let home = folder.path
+
+    pane.sourceAdds.startDirectory = { _ in
+      await gate.wait()
+
+      return home
+    }
+
+    let adding = pane.addTab(chosen: URL(fileURLWithPath: path("b.png")))
+
+    _ = try await run("show", ["path": .string(path("c.png"))], to: applet)
+
+    await gate.release()
+    await adding.value
+
+    XCTAssertEqual(pane.tabCount, 2, "the user's add was dropped")
+    XCTAssertTrue(pane.tabs.contains { $0.record.path == path("b.png") })
   }
 }

@@ -213,7 +213,8 @@ final class BuiltInCommandsTests: XCTestCase {
   /// own menu with no chord, because a text-editing chord such as Cmd-Left would reach the menu
   /// before the palette's search field and the palette would close and run it. Open stays in File
   /// with no key. The four zoom commands sit in View on Cmd-+, Cmd--, Cmd-0, and Cmd-9, and none
-  /// loses its key to a reservation or draws a warning.
+  /// loses its key to a reservation or draws a warning. The tab commands take the shared keys,
+  /// except that Select Last Tab leaves Cmd-9 to Zoom to Fit and is listed in the palette instead.
   func testTheImageViewerCommandsSitInTheirMenusWithTheirKeys() throws {
     var warnings: [String] = []
     let registry = CommandRegistry(app: AppCommandHooks(warn: { warnings.append($0) }))
@@ -231,28 +232,45 @@ final class BuiltInCommandsTests: XCTestCase {
     XCTAssertEqual(
       viewer.commands.map(\.name),
       [
-        "open", "next", "previous", "first", "last", "play-pause", "sort-by-name", "sort-by-date",
-        "reload", "zoom-in", "zoom-out", "actual-size", "zoom-to-fit",
+        "open", "new-tab", "next-tab", "previous-tab", "tab-1", "tab-2", "tab-3", "tab-4",
+        "tab-5", "tab-6", "tab-7", "tab-8", "last-tab", "next", "previous", "first", "last",
+        "play-pause", "sort-by-name", "sort-by-date", "reload", "zoom-in", "zoom-out",
+        "actual-size", "zoom-to-fit",
       ])
     XCTAssertEqual(
       viewer.commands.map(\.title),
       [
-        "Open in This Pane\u{2026}", "Next Image", "Previous Image", "First Image", "Last Image",
-        "Play or Pause Slideshow", "Sort by Name", "Sort by Date Modified", "Reload Folder",
-        "Zoom In", "Zoom Out", "Actual Size", "Zoom to Fit",
+        "Open in This Pane\u{2026}", "New Tab", "Select Next Tab", "Select Previous Tab",
+        "Select Tab 1", "Select Tab 2", "Select Tab 3", "Select Tab 4", "Select Tab 5",
+        "Select Tab 6", "Select Tab 7", "Select Tab 8", "Select Last Tab", "Next Image",
+        "Previous Image", "First Image", "Last Image", "Play or Pause Slideshow", "Sort by Name",
+        "Sort by Date Modified", "Reload Folder", "Zoom In", "Zoom Out", "Actual Size",
+        "Zoom to Fit",
       ])
 
-    let keys: [String: KeyChord] = [
+    var keys: [String: KeyChord] = [
       "zoom-in": KeyChord("+"), "zoom-out": KeyChord("-"), "actual-size": KeyChord("0"),
-      "zoom-to-fit": KeyChord("9"),
+      "zoom-to-fit": KeyChord("9"), "new-tab": KeyChord("t"),
+      "next-tab": KeyChord("\t", .control), "previous-tab": KeyChord("\t", [.control, .shift]),
     ]
 
+    for number in 1...8 { keys["tab-\(number)"] = KeyChord(String(number)) }
+
+    let zoomNames: Set<String> = ["zoom-in", "zoom-out", "actual-size", "zoom-to-fit"]
+    let numberedTabs = Set((1...8).map { "tab-\($0)" })
+    let tabNames = Set(
+      ["new-tab", "next-tab", "previous-tab", "last-tab"] + (1...8).map { "tab-\($0)" })
+
     for command in viewer.commands {
-      let isZoom = keys[command.name] != nil
-      let home: AppletMenuHome = isZoom ? .view : (command.name == "open" ? .file : .applet)
+      let home: AppletMenuHome =
+        zoomNames.contains(command.name)
+        ? .view
+        : command.name == "open" || command.name == "new-tab"
+          ? .file : tabNames.contains(command.name) ? .window : .applet
 
       XCTAssertEqual(command.key, keys[command.name], command.title)
       XCTAssertEqual(command.home, home, command.title)
+      XCTAssertEqual(command.listedInPalette, !numberedTabs.contains(command.name), command.title)
 
       let id = CommandRegistry.commandID(typeID: "image-viewer", name: command.name)
       XCTAssertEqual(registry.appletKeys[id], keys[command.name], command.title)
@@ -280,6 +298,7 @@ final class BuiltInCommandsTests: XCTestCase {
       XCTAssertFalse(reserved.contains(key), command.title)
     }
 
-    XCTAssertEqual(viewer.commands.compactMap(\.key).count, 4)
+    XCTAssertEqual(
+      viewer.commands.compactMap(\.key).count, 15, "four zoom keys, and eleven tab keys")
   }
 }

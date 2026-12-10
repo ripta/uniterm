@@ -18,7 +18,8 @@ extension AppletCommand {
   /// Select Tab 1 to 9. They carry the terminal's titles and keys.
   ///
   /// A viewer that uses a Cmd-number key for something of its own passes those numbers in
-  /// `keysOff`. Its Select Tab command for that number stays in the menu without the key.
+  /// `keysOff`. Its Select Tab command for that number stays in the menu without the key, and the
+  /// palette lists it, since the palette is then the only quick way to that command.
   public static func viewerTabCommands(keysOff: Set<Int> = []) -> [AppletCommand] {
     var commands = [
       AppletCommand(
@@ -43,7 +44,7 @@ extension AppletCommand {
           name: number == 9 ? "last-tab" : "tab-\(number)",
           title: number == 9 ? "Select Last Tab" : "Select Tab \(number)",
           key: keysOff.contains(number) ? nil : KeyChord(String(number)), home: .window,
-          section: 1, listedInPalette: false,
+          section: 1, listedInPalette: keysOff.contains(number),
           isAvailable: hasSeveralTabs,
           run: { ($0 as? any TabNavigating)?.selectTab(number: number) }))
     }

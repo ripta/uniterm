@@ -156,10 +156,10 @@ final class SourceOpeningTests: XCTestCase {
   }
 
   /// Catches a pane-local Open that adds a tab in a viewer that still holds one source, or that
-  /// replaces the shown file in the data viewer. The text, image, and map viewers keep one tab and
-  /// replace. The data viewer adds a tab beside the file it shows. An applet that adopts the tab
-  /// add gets it, and a fixture applet that does not gets the replace.
-  func testTheChosenFileReplacesInOneSourceViewersAndAddsATabInTheDataViewer() async throws {
+  /// replaces the shown file in a viewer that holds tabs. The map keeps one tab and replaces. The
+  /// data, text, and image viewers add a tab beside the file they show. An applet that adopts the
+  /// tab add gets it, and a fixture applet that does not gets the replace.
+  func testTheChosenFileReplacesInOneSourceViewersAndAddsATabInTheTabbedViewers() async throws {
     let folder = URL(fileURLWithPath: NSTemporaryDirectory())
       .appendingPathComponent("uniterm-open-\(UUID().uuidString)", isDirectory: true)
       .resolvingSymlinksInPath()
@@ -182,17 +182,37 @@ final class SourceOpeningTests: XCTestCase {
 
     XCTAssertEqual(data.publishedTabs.all.map(\.title), ["a.csv", "b.csv"])
 
-    let text = TextViewerApplet(startDirectory: folder.path, directories: directories)
+    let pictureOne = folder.appendingPathComponent("a.png")
+    let pictureTwo = folder.appendingPathComponent("b.png")
+    try Data("not an image".utf8).write(to: pictureOne)
+    try Data("not an image".utf8).write(to: pictureTwo)
+
     let image = ImageViewerApplet(startDirectory: folder.path, directories: directories)
+
+    await SourceOpening.open(image, picker: scripted([pictureOne]))?.value
+    await SourceOpening.open(image, picker: scripted([pictureTwo]))?.value
+
+    XCTAssertEqual(
+      image.publishedTabs.all.map { image.userFileSource(of: $0.id) },
+      [pictureOne.path, pictureTwo.path])
+
+    let noteOne = folder.appendingPathComponent("a.md")
+    let noteTwo = folder.appendingPathComponent("b.md")
+    try Data("# one".utf8).write(to: noteOne)
+    try Data("# two".utf8).write(to: noteTwo)
+
+    let text = TextViewerApplet(startDirectory: folder.path, directories: directories)
+
+    await SourceOpening.open(text, picker: scripted([noteOne]))?.value
+    await SourceOpening.open(text, picker: scripted([noteTwo]))?.value
+
+    XCTAssertEqual(text.publishedTabs.all.count, 2)
+
     let map = MapViewerApplet(startDirectory: folder.path, directories: directories)
 
-    await SourceOpening.open(text, picker: scripted([second]))
-    await SourceOpening.open(image, picker: scripted([second]))
     await SourceOpening.open(map, picker: scripted([second]))
 
-    for tabs in [text.publishedTabs, image.publishedTabs, map.publishedTabs] {
-      XCTAssertEqual(tabs.all.count, 1, "a one-source viewer added a tab")
-    }
+    XCTAssertEqual(map.publishedTabs.all.count, 1, "a one-source viewer added a tab")
 
     let fixture = FakeApplet()
 

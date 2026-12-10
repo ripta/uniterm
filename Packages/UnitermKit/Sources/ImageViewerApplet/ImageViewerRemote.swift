@@ -50,8 +50,16 @@ final class ImageViewerRemote {
     let access: ReadAccess
   }
 
-  private(set) var table = ImageHandleTable()
+  private(set) var table: ImageHandleTable
   var scheduler: ImageWaitScheduler = ImageViewerRemote.realScheduler
+
+  /// The counter every tab of a pane numbers its handles from, so a handle names its tab.
+  private let numbers: HandleNumbers
+
+  init(numbers: HandleNumbers = HandleNumbers()) {
+    self.numbers = numbers
+    table = ImageHandleTable(numbers: numbers)
+  }
 
   private var waiters: [Int: [Waiter]] = [:]
   private var nextSerial = 0
@@ -146,16 +154,16 @@ final class ImageViewerRemote {
     return .pending(reply)
   }
 
-  /// The pane closed. Waits fail, since nothing ran for them, and the handles go.
+  /// The tab closed. Waits fail, since nothing ran for them, and the handles go.
   func close() {
     let all = waiters.values.flatMap { $0 }
 
     waiters = [:]
-    table = ImageHandleTable()
+    table = ImageHandleTable(numbers: numbers)
 
     for waiter in all {
       waiter.cancelTimer()
-      waiter.reply.fail(AppletCommandError(.notFound, "the pane closed"))
+      waiter.reply.fail(AppletCommandError(.notFound, "the tab closed"))
     }
   }
 

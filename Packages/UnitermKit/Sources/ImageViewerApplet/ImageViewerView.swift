@@ -268,6 +268,9 @@ final class ImageViewerView: NSView {
     setAccessibilityLabel(message.text)
   }
 
+  /// The words the pane shows in place of an image.
+  var messageText: String { messageLabel.stringValue }
+
   /// True while the pane shows an image, and not a message in its place.
   var showsImage: Bool { !imageLayer.isHidden }
 

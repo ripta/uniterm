@@ -10,7 +10,7 @@ import SourceAccess
 /// advancing. The load follows one image at a time: when one finishes, the pane loads whatever is
 /// selected then. A held key through large images therefore shows each image as it arrives, and the
 /// helper decodes one at a time without ever being respawned.
-extension ImageViewerApplet {
+extension ImageTab {
   // MARK: Scan
 
   /// Lists the folder in the background. The first batch of a fresh folder selects its first image.
@@ -32,6 +32,8 @@ extension ImageViewerApplet {
 
         self.apply(update)
       }
+
+      if let self, generation == self.scanGeneration { self.scanTask = nil }
     }
   }
 
@@ -385,7 +387,6 @@ extension ImageViewerApplet {
     listing.noteSort(sort)
     dropPrefetched()
     refresh()
-    host?.appletDidChange(self)
 
     guard listing.isComplete else { return }
 

@@ -1,5 +1,6 @@
 import AppletKit
 import Foundation
+import os
 
 /// Why a show, a step, or a zoom did not finish. A code is a fixed word. It never carries a file
 /// name or a path, since the reply that holds it crosses to a program.
@@ -110,6 +111,23 @@ public enum ImageRemoteOutcome: Equatable, Sendable {
   case superseded
 }
 
+/// The numbers a pane's handle tables hand out, so no two handles of one pane share a number. Each
+/// tab keeps its own table, and a `wait` finds the table that owns the handle it names.
+public final class HandleNumbers: Sendable, Equatable {
+  private let counter = OSAllocatedUnfairLock(initialState: 0)
+
+  public init() {}
+
+  public func next() -> Int {
+    counter.withLock {
+      $0 += 1
+      return $0
+    }
+  }
+
+  public static func == (lhs: HandleNumbers, rhs: HandleNumbers) -> Bool { lhs === rhs }
+}
+
 /// The results the pane keeps for the commands that changed it.
 ///
 /// A command with an effect answers at once with a handle, and its result waits under that handle
@@ -144,9 +162,13 @@ public struct ImageHandleTable: Sendable, Equatable {
 
   public private(set) var entries: [Entry] = []
 
-  private var nextID = 1
+  private let numbers: HandleNumbers
 
-  public init() {}
+  /// A table that numbers its handles from `numbers`. Tables of one pane share it, so a handle's
+  /// number names it in the whole pane.
+  public init(numbers: HandleNumbers = HandleNumbers()) {
+    self.numbers = numbers
+  }
 
   public var hasRoom: Bool {
     entries.count < Self.capacity || entries.contains { $0.isSettled }
@@ -160,9 +182,8 @@ public struct ImageHandleTable: Sendable, Equatable {
       entries.remove(at: oldest)
     }
 
-    let id = nextID
+    let id = numbers.next()
 
-    nextID += 1
     entries.append(Entry(id: id, kind: kind, wanted: wanted, outcome: nil, isHeld: held))
 
     return id

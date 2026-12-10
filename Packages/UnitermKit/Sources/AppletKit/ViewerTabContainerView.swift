@@ -42,6 +42,20 @@ public final class ViewerTabContainerView: NSView {
   /// The view below the bar now.
   public var shown: NSView? { body }
 
+  /// The size the view below the bar takes, which a view that is not shown is given too, so it can
+  /// work out how large it would draw.
+  public var bodySize: CGSize {
+    CGSize(width: bounds.width, height: max(0, bounds.height - (tabBarHeight?.constant ?? 0)))
+  }
+
+  /// Called after the container lays out, as when its size or the bar's height changes.
+  public var onLayout: (() -> Void)?
+
+  public override func layout() {
+    super.layout()
+    onLayout?()
+  }
+
   /// Puts `view` below the bar in place of the one shown before.
   public func show(_ view: NSView) {
     guard view !== body else { return }

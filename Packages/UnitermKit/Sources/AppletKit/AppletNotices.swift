@@ -39,6 +39,16 @@ public struct AppletNotice: Hashable, Sendable {
     self.delivery = delivery
     self.key = key ?? text
   }
+
+  /// The notice with the file it is about in front of its text, for a notice about a tab the user
+  /// cannot see. The key stays, so the notice is still the same notice.
+  public func naming(file: String) -> AppletNotice {
+    var named = self
+
+    named.text = "\u{201C}\(file)\u{201D}: \(text)"
+
+    return named
+  }
 }
 
 /// The notices an applet has posted to the status bar for what it shows now, so each is posted
@@ -92,13 +102,7 @@ public struct TabNotices: Sendable {
 
     guard !isSelected, let file else { return fresh }
 
-    return fresh.map { notice in
-      var named = notice
-
-      named.text = "\u{201C}\(file)\u{201D}: \(notice.text)"
-
-      return named
-    }
+    return fresh.map { $0.naming(file: file) }
   }
 
   /// Forgets what was posted for `tab`, as when its file loads again.

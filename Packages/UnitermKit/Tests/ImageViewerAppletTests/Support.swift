@@ -1,4 +1,5 @@
 import AppKit
+import AppletKit
 import AppletTestSupport
 import DirectoryTestSupport
 import Foundation
@@ -6,6 +7,7 @@ import HelperHost
 import ImageTestSupport
 import ImageViewerModel
 import ImageWire
+import UniformTypeIdentifiers
 import XCTest
 
 @testable import ImageViewerApplet
@@ -57,8 +59,30 @@ enum Harness {
 final class EventLog {
   private(set) var events: [HelperEvent] = []
 
+  private var waiters:
+    [(predicate: (HelperEvent) -> Bool, resume: CheckedContinuation<Void, Never>)] =
+      []
+
   init(_ client: ImageHelperClient) {
-    client.onEvent = { [weak self] in self?.events.append($0) }
+    client.onEvent = { [weak self] event in
+      guard let self else { return }
+
+      events.append(event)
+
+      let ready = waiters.filter { $0.predicate(event) }
+
+      waiters.removeAll { $0.predicate(event) }
+
+      for waiter in ready { waiter.resume.resume() }
+    }
+  }
+
+  /// Returns once an event the log already holds, or the next to arrive, satisfies `predicate`. It
+  /// waits on the event itself, so no poll and no time bound stand between the helper and the test.
+  func until(_ predicate: @escaping (HelperEvent) -> Bool) async {
+    if events.contains(where: predicate) { return }
+
+    await withCheckedContinuation { waiters.append((predicate, $0)) }
   }
 
   func first<T>(_ match: (HelperEvent) -> T?) -> T? {
@@ -157,6 +181,9 @@ final class PaneFactory {
   let folder: URL
   private(set) var applets: [ImageViewerApplet] = []
 
+  /// The hosts the panes talk to. A pane holds its host weakly, so the factory keeps them.
+  private var hosts: [RecordingHost] = []
+
   init(folder: URL) {
     self.folder = folder
   }
@@ -170,43 +197,132 @@ final class PaneFactory {
     sleeper: ManualSleeper? = nil, startDirectory: String? = nil,
     helperBudget: ImageHelperBudget = ImageHelperBudget(limit: 8 << 30, floor: 1 << 30),
     bitmapBudget: ImageBitmapBudget = ImageBitmapBudget(limit: 1 << 30, floor: 256 << 20)
-  ) -> (ImageViewerApplet, RecordingHost) {
-    let applet = ImageViewerApplet(
+  ) -> (ImageTab, RecordingHost) {
+    let pane = makePane(
+      settings: settings, scanPace: scanPace, sleeper: sleeper, startDirectory: startDirectory,
+      helperBudget: helperBudget, bitmapBudget: bitmapBudget)
+
+    return prepare(pane)
+  }
+
+  /// A pane, for the tests that name the pane's own members. `make` returns its selected tab.
+  func makePane(
+    settings: HelperSettings? = nil, scanPace: ScanPace = ScanPace(),
+    sleeper: ManualSleeper? = nil, startDirectory: String? = nil,
+    helperBudget: ImageHelperBudget = ImageHelperBudget(limit: 8 << 30, floor: 1 << 30),
+    bitmapBudget: ImageBitmapBudget = ImageBitmapBudget(limit: 1 << 30, floor: 256 << 20)
+  ) -> ImageViewerApplet {
+    ImageViewerApplet(
       startDirectory: startDirectory ?? folder.path, settings: settings ?? Harness.settings(),
       helperBudget: helperBudget, bitmapBudget: bitmapBudget, scanPace: scanPace,
       slideshowSleep: Self.sleep(sleeper), directories: DirectoryResolver.testing())
-
-    return prepare(applet)
   }
 
   func restored(
     _ record: ImageViewerDescription, scanPace: ScanPace = ScanPace(),
     sleeper: ManualSleeper? = nil
-  ) throws -> (ImageViewerApplet, RecordingHost) {
-    let applet = try ImageViewerApplet(
+  ) throws -> (ImageTab, RecordingHost) {
+    let pane = try ImageViewerApplet(
       restoring: record.appletDescription(), settings: Harness.settings(),
       helperBudget: ImageHelperBudget(limit: 8 << 30, floor: 1 << 30),
       bitmapBudget: ImageBitmapBudget(limit: 1 << 30, floor: 256 << 20), scanPace: scanPace,
       slideshowSleep: Self.sleep(sleeper), directories: DirectoryResolver.testing())
 
-    return prepare(applet)
+    return prepare(pane)
   }
 
   private static func sleep(_ sleeper: ManualSleeper?) -> SlideshowSleep {
-    guard let sleeper else { return ImageViewerApplet.realSleep }
+    guard let sleeper else { return ImageTab.realSleep }
 
     return { try await sleeper.sleep($0) }
   }
 
-  private func prepare(_ applet: ImageViewerApplet) -> (ImageViewerApplet, RecordingHost) {
+  /// Gives the pane a host and a size, and returns its selected tab.
+  func prepare(_ pane: ImageViewerApplet) -> (ImageTab, RecordingHost) {
     let host = RecordingHost()
 
-    applet.host = host
-    applet.view.frame = NSRect(x: 0, y: 0, width: 300, height: 300)
-    applet.view.layoutSubtreeIfNeeded()
-    applets.append(applet)
+    pane.host = host
+    pane.view.frame = NSRect(x: 0, y: 0, width: 300, height: 300)
+    pane.view.layoutSubtreeIfNeeded()
+    applets.append(pane)
+    hosts.append(host)
+    PaneKeeper.keep(pane)
 
-    return (applet, host)
+    return (pane.selected, host)
+  }
+}
+
+/// Holds the panes whose tabs the older tests drive alone. A tab keeps its pane weakly, so a test
+/// that holds only the tab would otherwise lose the pane at once.
+@MainActor
+enum PaneKeeper {
+  private static var panes: [ImageViewerApplet] = []
+
+  static func keep(_ pane: ImageViewerApplet) { panes.append(pane) }
+
+  static func release(_ pane: ImageViewerApplet) { panes.removeAll { $0 === pane } }
+}
+
+/// A tab as the older tests name it: they drive one tab of a pane, and reach the pane through these.
+extension ImageTab {
+  var applet: ImageViewerApplet { pane! }
+
+  func close() {
+    guard let pane else { return }
+
+    pane.close()
+    PaneKeeper.release(pane)
+  }
+
+  func describe() -> AppletDescription { pane!.describe() }
+
+  var view: NSView { pane!.view }
+
+  var publishedTabs: AppletTabList { pane!.publishedTabs }
+
+  var segments: [AppletSegment] { pane!.segments }
+
+  var events: AppletEventOutlet { pane!.events }
+
+  func inspectionSections() -> [AppletInspectionSection] { pane!.inspectionSections() }
+
+  func inspectionSections(of tab: AppletTabID) -> [AppletInspectionSection] {
+    pane!.inspectionSections(of: tab)
+  }
+
+  func replaceSource(with file: URL, startDirectory: String) throws {
+    try pane!.replaceSource(with: file, startDirectory: startDirectory)
+  }
+
+  func replaceSource(withDropped file: URL) -> Task<Void, Never> {
+    pane!.replaceSource(withDropped: file)
+  }
+
+  func replaceSource(withChosen file: URL) async throws {
+    try await pane!.replaceSource(withChosen: file)
+  }
+
+  @discardableResult
+  func replaceSource(withSent file: URL, startDirectory: String) throws -> AsideLoad {
+    try pane!.replaceSource(withSent: file, startDirectory: startDirectory)
+  }
+
+  var runningLabels: [String] { pane!.runningLabels }
+
+  var programTabOpenRefusal: String { pane!.programTabOpenRefusal }
+
+  var sourceSwap: SourceSwap { pane!.sourceSwap }
+
+  var commandSchema: AppletCommandSchema { pane!.commandSchema }
+
+  var isRunningSomething: Bool { pane!.isRunningSomething }
+
+  var openPanelContentTypes: [UTType]? { pane!.openPanelContentTypes }
+
+  func handleDrop(_ urls: [URL]) -> Bool { pane!.handleDrop(urls) }
+
+  func perform(_ command: ValidatedAppletCommand) throws(AppletCommandError) -> AppletCommandReply {
+    try pane!.perform(command)
   }
 }
 

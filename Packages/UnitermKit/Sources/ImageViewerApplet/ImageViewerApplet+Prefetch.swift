@@ -29,7 +29,7 @@ struct PrefetchJob {
 /// lets the user find out by stepping there. A pane zoomed past fit never prefetches, and the
 /// scheduler enforces that, so a prefetch cannot push the helper past its cap while the pane holds
 /// a larger decode.
-extension ImageViewerApplet {
+extension ImageTab {
   func maybePrefetch() {
     guard !closed, !isOffScreen, phase == .showing, loadingName == nil, prefetch == nil,
       prefetchTask == nil, !isZoomedPastFit, client.isRunning, let folder, let held = shot,
@@ -130,7 +130,7 @@ extension ImageViewerApplet {
   }
 
   /// Forgets `job`. When the user had already stepped to its image, the image loads normally.
-  private func abandon(_ job: PrefetchJob) {
+  func abandon(_ job: PrefetchJob) {
     prefetch = nil
 
     if job.promoted, let image = listing.images.first(where: { $0.name == job.name }) {

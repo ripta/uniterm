@@ -16,7 +16,7 @@ import XCTest
 /// A script's `open` and `send` on viewer panes, through the window side of the host API. The
 /// package tests prove the shared tab pieces on a fixture. These prove that the window routes a
 /// script to a tab by name, hands a pane's tabs to the program that made it, and keeps an `open`
-/// from replacing a document: the text viewer adds a tab beside it, and the image viewer refuses.
+/// from replacing a document: the text and image viewers add a tab beside it, and the map refuses.
 @MainActor
 final class ViewerOpenWindowTests: XCTestCase {
   private var base: URL!
@@ -135,23 +135,71 @@ final class ViewerOpenWindowTests: XCTestCase {
     XCTAssertEqual(viewer.userFileSource(of: added)?.hasSuffix("/b.md"), true)
   }
 
-  /// Pins that the image and map viewers keep the empty-pane rule while each holds one file. Their
-  /// open command says it works only on a pane that shows no file, and their refusal names the
-  /// command that changes what the pane shows. The text viewer's add-beside wording is its own.
-  /// Catches a change to the shared open text that gives these two viewers the add-beside rule while
-  /// they still refuse an open on an occupied pane.
-  func testTheImageAndMapViewersKeepTheEmptyPaneRuleInTheirOpenText() throws {
-    for (viewer, schema) in [
-      ("image", ImageViewerApplet.remoteSchema), ("map", MapViewerApplet.remoteSchema),
-    ] {
-      let open = try XCTUnwrap(
-        schema.commands.first { $0.name == ViewerOpen.name }, "the \(viewer) viewer has no open")
+  /// Catches an image viewer open that is refused on a pane that shows an image, one that replaces
+  /// the shown image, and one whose reply does not name the new tab. The package has no decoder
+  /// helper here, so the files fail to decode. The pane starts with a file the user opened, which
+  /// keeps its path whatever the decode does. The tab list, the owner, and the selection show what
+  /// the open did. The package tests prove the placeholder rule for a tab that holds nothing.
+  func testAnImageOpenOnAPaneThatShowsAnImageAddsATabBesideIt() async throws {
+    try Data("not an image".utf8).write(to: base.appendingPathComponent("a.png"))
+    try Data("not an image".utf8).write(to: base.appendingPathComponent("b.png"))
 
-      XCTAssertTrue(
-        open.summary.contains("Works only on a pane that shows no file"),
-        "\(viewer): \(open.summary)")
-      XCTAssertFalse(open.summary.contains("Adds the file as a new tab"), "\(viewer)")
+    let fixture = try makeFixture()
+    let controller = try fixture.openWindow()
+    let applet = try ImageViewerApplet.opening(
+      base.appendingPathComponent("a.png"), startDirectory: base.path, directories: .testing())
+
+    fixture.nextApplet = { applet }
+    controller.openPane(.imageViewer, axis: .row)
+
+    let pane = controller.focusedPane
+
+    controller.enableRemoteControl(pane)
+
+    let viewer = try XCTUnwrap(controller.paneArea.applet(for: pane) as? ImageViewerApplet)
+    let grant = WindowScripting.grant(of: fixture.caller(controller, pane))
+    let shown = viewer.publishedTabs.selected
+    let reply: ScriptValue
+
+    do {
+      reply = try await open(fixture, controller, pane, "b.png", appletType: "image-viewer")
+    } catch {
+      return XCTFail("open failed with \(String(reflecting: error))")
     }
+
+    guard case .record(let fields) = reply else { return XCTFail("open answered \(reply)") }
+
+    let added = try XCTUnwrap(
+      fixture.windows.tab(of: fields["tab-id"]), "the reply names no tab: \(fields)")
+
+    XCTAssertEqual(viewer.publishedTabs.all.map(\.id), [shown, added])
+    XCTAssertEqual(viewer.publishedTabs.selected, added)
+    XCTAssertEqual(viewer.tabOwner(of: added), grant)
+    XCTAssertNil(viewer.tabOwner(of: shown))
+    XCTAssertEqual(viewer.userFileSource(of: shown), base.appendingPathComponent("a.png").path)
+  }
+
+  /// Pins that the map viewer keeps the empty-pane rule while it holds one file, and that the image
+  /// viewer says it adds a tab beside. The map's open command says it works only on a pane that
+  /// shows no file, and its refusal names the command that changes what the pane shows.
+  /// Catches a change to the shared open text that gives the map the add-beside rule while it still
+  /// refuses an open on an occupied pane, or leaves the image viewer's text saying it refuses.
+  func testTheMapViewerKeepsTheEmptyPaneRuleAndTheImageViewerAddsBesideInTheirOpenText() throws {
+    func summary(of viewer: String, _ schema: AppletCommandSchema) throws -> String {
+      try XCTUnwrap(
+        schema.commands.first { $0.name == ViewerOpen.name }, "the \(viewer) viewer has no open"
+      ).summary
+    }
+
+    let map = try summary(of: "map", MapViewerApplet.remoteSchema)
+
+    XCTAssertTrue(map.contains("Works only on a pane that shows no file"), map)
+    XCTAssertFalse(map.contains("Adds the file as a new tab"), map)
+
+    let image = try summary(of: "image", ImageViewerApplet.remoteSchema)
+
+    XCTAssertTrue(image.contains("Adds the file as a new tab"), image)
+    XCTAssertFalse(image.contains("Works only on a pane that shows no file"), image)
 
     XCTAssertEqual(
       ViewerOpen.occupiedRefusal,

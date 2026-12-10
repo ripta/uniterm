@@ -14,7 +14,7 @@ import XCTest
 @MainActor
 final class ImageViewerCaptureTests: XCTestCase {
   private var folder: URL!
-  private var applets: [ImageViewerApplet] = []
+  private var applets: [ImageTab] = []
 
   override func setUp() async throws {
     folder = try ImageFixtures.makeFolder()
@@ -81,17 +81,20 @@ final class ImageViewerCaptureTests: XCTestCase {
   }
 
   private func openedApplet(_ pixel: ImageFixtures.Pixel? = nil, named: String = "a.png")
-    async throws -> ImageViewerApplet
+    async throws -> ImageTab
   {
-    let applet = ImageViewerApplet(
+    let pane = ImageViewerApplet(
       startDirectory: folder.path, settings: Harness.settings(),
       helperBudget: ImageHelperBudget(limit: 8 << 30, floor: 1 << 30),
       bitmapBudget: ImageBitmapBudget(limit: 1 << 30, floor: 256 << 20),
       directories: DirectoryResolver.testing())
+    let applet = pane.selected
+
     applet.view.frame = NSRect(x: 0, y: 0, width: 300, height: 300)
     applet.content.backingScaleSource = { 2 }
     applet.view.layoutSubtreeIfNeeded()
     applets.append(applet)
+    PaneKeeper.keep(pane)
 
     let data =
       pixel.map {
@@ -114,7 +117,7 @@ final class ImageViewerCaptureTests: XCTestCase {
     let applet = try await openedApplet()
 
     for target in [CaptureTarget.tab, .pane] {
-      let result = captureNow(applet, CaptureRequest(target: target, scale: 2))
+      let result = captureNow(applet.applet, CaptureRequest(target: target, scale: 2))
       let image = try XCTUnwrap(result).get()
 
       XCTAssertEqual(image.scale, 2)
@@ -135,7 +138,8 @@ final class ImageViewerCaptureTests: XCTestCase {
   /// error and never the old frame.
   func testACaptureAfterTheContentChangesIsCurrentAndAHiddenPaneIsRefused() async throws {
     let applet = try await openedApplet((255, 0, 0, 255), named: "red.png")
-    let first = try XCTUnwrap(captureNow(applet, CaptureRequest(target: .pane, scale: 2))).get()
+    let first = try XCTUnwrap(captureNow(applet.applet, CaptureRequest(target: .pane, scale: 2)))
+      .get()
 
     XCTAssertTrue(CapturePixels(first.image).isNear(300, 300, [255, 0, 0]))
 
@@ -145,7 +149,9 @@ final class ImageViewerCaptureTests: XCTestCase {
     try applet.replaceSource(with: other, startDirectory: folder.path)
 
     let switched = await Harness.eventually {
-      guard case .success(let image)? = captureNow(applet, CaptureRequest(target: .pane, scale: 2))
+      guard
+        case .success(let image)? = captureNow(
+          applet.applet, CaptureRequest(target: .pane, scale: 2))
       else { return false }
 
       return CapturePixels(image.image).isNear(300, 300, [0, 0, 255])
@@ -157,7 +163,7 @@ final class ImageViewerCaptureTests: XCTestCase {
       (CaptureViewState.hidden, CaptureReason.paneHidden),
       (.minimized, .windowMinimized),
     ] {
-      let result = captureNow(applet, CaptureRequest(target: .pane, state: state, scale: 2))
+      let result = captureNow(applet.applet, CaptureRequest(target: .pane, state: state, scale: 2))
 
       XCTAssertEqual(result?.errorValue?.reason, reason)
     }
@@ -167,7 +173,7 @@ final class ImageViewerCaptureTests: XCTestCase {
   func testATabThePaneDoesNotHaveIsRefused() async throws {
     let applet = try await openedApplet()
     let result = captureNow(
-      applet, CaptureRequest(target: .tab, tab: AppletTabID.make(), scale: 2))
+      applet.applet, CaptureRequest(target: .tab, tab: AppletTabID.make(), scale: 2))
 
     XCTAssertEqual(result?.errorValue?.reason, .unknownTab)
   }
@@ -175,15 +181,19 @@ final class ImageViewerCaptureTests: XCTestCase {
   /// Catches a pane with no image that saves a blank success. The empty pane's message and its
   /// buttons render through the view route, so the capture is an image of the pane.
   func testAnEmptyPaneCapturesItsMessage() throws {
-    let applet = ImageViewerApplet(
+    let pane = ImageViewerApplet(
       startDirectory: folder.path, settings: Harness.settings(),
       helperBudget: ImageHelperBudget(limit: 8 << 30, floor: 1 << 30),
       bitmapBudget: ImageBitmapBudget(limit: 1 << 30, floor: 256 << 20),
       directories: DirectoryResolver.testing())
+    let applet = pane.selected
+
     applet.view.frame = NSRect(x: 0, y: 0, width: 300, height: 300)
     applets.append(applet)
+    PaneKeeper.keep(pane)
 
-    let image = try XCTUnwrap(captureNow(applet, CaptureRequest(target: .pane, scale: 2))).get()
+    let image = try XCTUnwrap(captureNow(applet.applet, CaptureRequest(target: .pane, scale: 2)))
+      .get()
 
     XCTAssertEqual(image.image.width, 600)
   }
@@ -211,15 +221,15 @@ final class ImageViewerCaptureTests: XCTestCase {
 
     for (access, readable) in [(held, true), (elsewhere, false), (ReadAccess.none, false)] {
       let result = captureNow(
-        applet, CaptureRequest(target: .tab, caller: program(access), scale: 2))
+        applet.applet, CaptureRequest(target: .tab, caller: program(access), scale: 2))
 
       XCTAssertEqual(result?.errorValue?.reason, readable ? nil : .outsideReadScope)
     }
 
     XCTAssertEqual(
-      captureNow(applet, CaptureRequest(target: .tab, caller: program(nil), scale: 2))?
+      captureNow(applet.applet, CaptureRequest(target: .tab, caller: program(nil), scale: 2))?
         .errorValue?.reason, .outsideReadScope, "a program with no access object reads nothing")
-    XCTAssertNil(captureNow(applet, CaptureRequest(target: .pane, scale: 2))?.errorValue)
+    XCTAssertNil(captureNow(applet.applet, CaptureRequest(target: .pane, scale: 2))?.errorValue)
   }
 
   /// Catches a capture and a reply that disagree about what a caller may see. The viewer's replies
@@ -233,7 +243,8 @@ final class ImageViewerCaptureTests: XCTestCase {
     for access in [held, outside, ReadAccess.none] {
       let captured =
         captureNow(
-          applet, CaptureRequest(target: .tab, caller: program(access), scale: 2))?.errorValue
+          applet.applet, CaptureRequest(target: .tab, caller: program(access), scale: 2))?
+        .errorValue
         == nil
 
       XCTAssertEqual(captured, applet.mayTell(access), "\(access)")

@@ -8,6 +8,7 @@ import DefaultsTestSupport
 import DirectoryTestSupport
 import ExecDriver
 import ExecTestSupport
+import ImageViewerApplet
 import LayoutKit
 import MapViewerApplet
 import PaneModel
@@ -61,7 +62,7 @@ final class ExecPaneFixture {
         typeID: CaptureFixture.typeID, displayName: "Capture fixture", symbolName: "camera",
         opens: [], controlSupport: ControlCombination.all),
       TextViewerApplet.typeDeclaration, MapViewerApplet.typeDeclaration,
-      BrowserApplet.typeDeclaration,
+      ImageViewerApplet.typeDeclaration, BrowserApplet.typeDeclaration,
     ]
 
   init() throws {
