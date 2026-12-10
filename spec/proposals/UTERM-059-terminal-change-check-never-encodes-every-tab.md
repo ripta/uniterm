@@ -1,8 +1,8 @@
 # UTERM-059: The Terminal's Change Check Never Encodes Every Tab
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-24
-**Updated:** 2026-11-24
+**Updated:** 2026-12-09
 
 ## Dependencies
 
@@ -23,9 +23,10 @@
 
 - ADR-08 "The main thread may do local work whose duration uniterm bounds", no carve-out: each save, and each
   `describe()`, builds the terminal's tab array once on the main thread from each tab's kept record. Every terminal pane
-  pays it at every save, whether or not it changed. The pass is pointer-sized per tab and encodes nothing. A pane has no
-  tab cap, so the pass's size has no bound. It matches the browser's pass, which the user accepted in UTERM-052. See
-  "Each tab keeps its encoded record".
+  pays it at every save, whether or not it changed. The pass is pointer-sized per tab, since each record is a
+  copy-on-write value that the pass copies by reference. It encodes nothing. A pane has no tab cap, so the pass's size
+  has no bound. It matches the browser's pass, which the user accepted in UTERM-052. See "Each tab keeps its encoded
+  record".
 
 ## Summary
 
@@ -129,11 +130,13 @@ records beside the tabs; and the window reusing a pane's last saved description 
 
 Decision: each tab keeps its saved part as an encoded `JSONValue`. The record is built through `TerminalDescription.Tab`'s
 own coding, by one function on the tab that the record, a closed tab's entry, and `describe()` all share. It is rebuilt
-only when the tab's reported directory really changes. An equal report changes nothing. `describe()` and the saved
-description build the tab array from the kept records in one pointer-sized pass, and assemble the top level around it.
-They stay synchronous, and the payload stays the `JSONValue` tree UTERM-051 reads. A restore and an undo reopen give
-each tab its record once, from the tab's resolved start directory, since the stored one may differ from where the tab
-starts.
+only when a saved field of the tab really changes. Those fields are the reported directory, the start directory, and the
+scrollback ID. Each has one setter on the tab, and each setter ends in the rebuild, so a stale record cannot be written.
+An equal write changes nothing. `describe()` and the saved description build the tab array from the kept records in one
+pointer-sized pass, and assemble the top level around it. They stay synchronous, and the payload stays the `JSONValue`
+tree UTERM-051 reads. A restore and an undo reopen build each tab's record once, when the tab is made, and rebuild none
+until a saved field changes. A restored tab's start directory resolves after the restore. That is a real change, so it
+rebuilds the record once more. Amended 2026-12-09; see Decision Log.
 
 Rationale: it is the only candidate that leaves no encode on the main thread at a save, and it keeps `describe()`
 synchronous. An off-main build still copies every tab's values on the main thread, which is a pass of the same order.
@@ -162,11 +165,12 @@ candidates were a property observer on each saved field, a call at each site, an
 "Each tab keeps its encoded record" settled for the directory. The review added a few private mutators that alone write
 the tabs and the selection, and a small owned type that holds both behind its own mutators.
 
-Decision: the tab record's setter moves the revision on a real directory change, as settled. A `didSet` observer on the
-tab array moves it at every write, and one on the selected index moves it when the value differs from the old one. The
-array's observer does not read its old value, so an insert or a remove copies nothing. One change may move the revision
-more than once. That costs nothing, since the window only checks whether the revision differs. Writes in the init move
-nothing, which is right, since no window has recorded a revision yet.
+Decision: the tab record's setters move the revision on a real change to any saved field, as settled. A `didSet`
+observer on the tab array moves it at every write, and one on the selected index moves it when the value differs from
+the old one. The array's observer does not read its old value, so an insert or a remove copies nothing. One change may
+move the revision more than once. That costs nothing, since the window only checks whether the revision differs. Writes
+in the init move nothing, which is right, since no window has recorded a revision yet. Amended 2026-12-09; see Decision
+Log.
 
 A start that drops failed tabs keeps reporting only a tabs change. Its observer moves the revision, and every save
 describes every pane, so the next save from any cause writes the drop. At launch the restore runs before the saver is
@@ -219,10 +223,12 @@ None.
 
 ### M1: The terminal's change check and save encode no tab
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - A test shows that a burst of title changes on the selected tab costs the window's change check no more per change at
-  1,000 tabs than at 10 tabs, with `describe()` timed apart
+  1,000 tabs than at 10 tabs. It compares counted work, the tab encodes counted at the tab's coding, which is
+  equal at both counts. It records wall-clock figures for a save without asserting on them. Amended 2026-12-09; see
+  Decision Log
 - A test changes a background tab's directory, the selection, and opens, reopens, and closes tabs. Each one moves the
   revision and reaches the next saved layout. A title change, a link hover, a segment change, and a command that
   finishes with a nonzero exit in the selected tab move nothing and are not layout changes. Each check asserts that the
@@ -237,14 +243,34 @@ None.
   for a shell pane and for a program-mode pane with a command. The fixture sets every field, and the test fails when
   `TerminalDescription` or its tab gains a stored property the assembly does not write, even one left nil. The expected
   description is built from the applet's state apart from the assembly path
-- A tab's reported directory is `private(set)` on the tab, and its only setter rebuilds the tab's record
+- A tab's reported directory, start, and scrollback ID are `private(set)` on the tab, and each one's only setter
+  rebuilds the tab's record. Amended 2026-12-09; see Decision Log
 - A test shows that the saved description alone equals `describe()` without its undo part, after each kind of change
   in the payload test above, with closed tabs present
 - A test shows that the window's save, through the applet type it holds, reaches the terminal's own answer to the call
   for the saved description alone, not the protocol's default
-- A test shows that a restore and an undo reopen build each tab's record once, and that the first save after either
-  encodes no tab
+- A test shows that a restore and an undo reopen build each tab's record once, when the tab is made, and that the first
+  save after either encodes no tab. A restored tab's start directory resolving is a real change and rebuilds its record
+  once more. Amended 2026-12-09; see Decision Log
 - The bug `20261122-terminal-describe-encodes-every-tab-at-each-change` is closed
+
+**As built:**
+
+- The terminal answers the saved description alone, and `describe()` adds the undo part to it. The two cannot disagree.
+- Each tab keeps its record and rebuilds it only through three setters: the reported directory, the start, and the
+  scrollback ID. A session start sets the start and the directory together and rebuilds once. See the Decision Log
+  entry of 2026-12-09.
+- A restored tab builds its record once at restore. Its start directory resolving rebuilds it once more, when the path
+  differs. A reopened tab builds it once.
+- The count of tab encodes per change is equal at 10 and 1,000 tabs. On the debug
+  build, one `savedDescription()` took about 5 µs at 10 tabs and about 190 µs at 1,000. That is the pointer-sized pass.
+  Today's `describe()` took 21 ms at 1,000 tabs.
+- `TerminalDescription.Tab` now writes its own coding, with the same keys, and counts each encode. The cost test reads
+  that count through the window's change check and snapshot. A save that encoded every tab by any path moves it, and
+  a record rebuild alone would not.
+- A debug-only check like the browser's, that a write reached the revision, was not added. The setters are the only
+  writers, and the tests assert the move at each site.
+- The bug `20261122-terminal-describe-encodes-every-tab-at-each-change` is fixed.
 
 ## Decision Log
 
@@ -302,6 +328,15 @@ None.
 - 2026-11-24: No decision earns an ADR. Each shapes the terminal applet alone.
 - 2026-11-24: Accepted.
 - 2026-11-24: Scheduled as M1 in queue.md.
+- 2026-12-09: (work-queue, run best guess, approved in the run's plan addendum) M1 amended three texts. 1. The record
+  was rebuilt "only when the tab's reported directory really changes". The code also writes the scrollback ID at quit
+  and moves the tab's start path at a session start with no directory change. A record that ignored them would lose
+  scrollback restore. The decision, the observer decision, and the `private(set)` check now cover the reported
+  directory, the start, and the scrollback ID. If wrong, the rebuild sites narrow to the directory and quit's
+  scrollback is lost. 2. The restore check said each record is built "once". It now says once when the tab is made,
+  with one more rebuild when the start directory resolves, since that is a real change. 3. The timing check said
+  `describe()` is "timed apart". It now compares tab encodes, counted at the tab's coding, and records wall-clock figures without asserting on them,
+  since a 10 against 1,000 tab wall-clock comparison would flake.
 
 ## References
 

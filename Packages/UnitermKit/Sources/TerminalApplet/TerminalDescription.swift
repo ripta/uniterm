@@ -1,5 +1,6 @@
 import AppletKit
 import Foundation
+import os
 
 /// The restorable state of a terminal applet.
 ///
@@ -31,6 +32,33 @@ public struct TerminalDescription: Codable, Equatable, Sendable {
       self.startDirectory = startDirectory
       self.scrollback = scrollback
     }
+
+    private enum CodingKeys: String, CodingKey {
+      case workingDirectory
+      case startDirectory
+      case scrollback
+    }
+
+    /// Writes the same keys the synthesized coding would, and counts the call. A test reads the
+    /// count to show that a save or a change check encodes no tab. A test also checks the key set.
+    public func encode(to encoder: any Encoder) throws {
+      TabEncodeProbe.record()
+
+      var container = encoder.container(keyedBy: CodingKeys.self)
+      try container.encodeIfPresent(workingDirectory, forKey: .workingDirectory)
+      try container.encodeIfPresent(startDirectory, forKey: .startDirectory)
+      try container.encodeIfPresent(scrollback, forKey: .scrollback)
+    }
+  }
+
+  /// Counts the encodes of a tab. It exists for tests, since no other count can tell a save that
+  /// reuses each tab's kept record from one that encodes every tab again.
+  enum TabEncodeProbe {
+    private static let counter = OSAllocatedUnfairLock(initialState: 0)
+
+    static func record() { counter.withLock { $0 += 1 } }
+
+    static var count: Int { counter.withLock { $0 } }
   }
 
   public var mode: Mode

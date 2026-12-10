@@ -107,6 +107,35 @@ fixed ones.
   nowhere a terminal shows.
 - Status: cause unknown, tracing in place.
 
+### `ClosePreparationTests.testAnInsertThatFailsAfterTheFitCheckKeepsTheEntryAndItsPreparation`, a reopen that claimed the step first
+
+- Seen: 2026-12-09, once, in a full local `make test-package` run under `caffeinate`. It did not run in CI, so it adds
+  nothing to N. The test passed alone right after.
+- Evidence: `ClosePreparationTests.swift:590` read `[true]` where `[false]` was expected, so the one step ran on the
+  main thread. The test closed a pane and reopened it at once, with no wait for the close's step to begin. A reopen
+  that finds the box not begun claims the step and runs it on the calling thread, by design, as
+  `testAThreadThatCannotStartLeavesTheStepToTheFirstReopen` pins. Under a slow schedule the preparation thread had not
+  claimed the box yet.
+- Cause: the test, not the product. It assumed the worker thread had claimed the step before the reopen. The class's
+  other tests wait for the step first.
+- Fix 2026-12-09: the test now settles the entry's preparation before the first reopen, as its neighbors do. That is a
+  signal, not a longer wait. The race was not forced in a test, since the controller takes the shared scheduler.
+- Status: fixed in the test, awaiting clean runs. No CI failure, so no N and no streak count.
+
+### `CloseUndoLedgerTests.testEveryWayAnEntryLeavesTheLedgerFreesItsBox`, a trim while the worker claimed the box
+
+- Seen: 2026-12-09, once in one CI attempt, in the package job of PR #233, run 48450532705. `CloseUndoLedgerTests.swift:79`
+  failed with `XCTAssertNil failed: "WindowKit.ClosePreparation" - a trimmed entry's box lives on` after 2.5 s. #233
+  touches no close or ledger code.
+- Cause, traced and not reproduced: a worker loads its box from the scheduler's weak reference while it claims the
+  step, and holds it strongly for that call. The test pushed the third close at once, with no wait for the first
+  step to begin. A trim during the first worker's claim left the box alive. The test also took the shared scheduler,
+  whose free threads depend on what earlier tests left.
+- Fix: the test gives each box its own thread through a private scheduler, and waits for each step to begin before
+  the ledger drops a box, as the class's neighbors in `ClosePreparationTests` do. The claim could not be paused in a
+  test, so this pins the fix and not the failure.
+- Status: fixed locally. Stays under Potential until CI runs are clean.
+
 ### `BrowserConsoleTests.testAFloodPastTheBurstIsCountedAsLost`, no flood line and no loss arrived
 
 - Seen: 2026-12-09, once, in CI `package` attempt 1 of #224, run 48230779890, at 04:53. #224's head touched no browser

@@ -568,6 +568,8 @@ final class ClosePreparationTests: XCTestCase {
 
     let before = try XCTUnwrap(fixture.controller.ledger.entries.first).preparation
 
+    await settled(before)
+
     shrinker.armed = true
 
     await fixture.controller.reopenClosed()
