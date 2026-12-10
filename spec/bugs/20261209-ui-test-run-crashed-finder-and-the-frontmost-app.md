@@ -72,6 +72,21 @@ framework into those apps:
 Both runs that ended in a crash held `PaneInspectorUITests`. The three that did not, did not. That is a lead, from
 five runs, and not a proof.
 
+## Evidence from CI
+
+Each CI UI shard now reports the crash reports it left, after a passing shard too.
+`scripts/report-crash-reports.py` prints each report's process, path, exception, and crashed thread. A process
+outside the build, such as Finder or testmanagerd, also gets a warning annotation on the run. The shard does not
+fail on it. The step logs the frontmost app and the visible apps before and after the tests. The reports
+themselves are kept as the `ui-crash-reports-shard-N-attempt-M` artifact for 7 days.
+
+Read a sighting from the run's annotations first, then from the shard's "Report crash reports from this shard"
+step. A CI shard that shows the `XCTAutomationSession` stack outside the build says the crash does not need a
+user's machine. One that runs `PaneInspectorUITests` and shows nothing weakens that lead.
+
+The same script reads a local run's reports:
+`scripts/report-crash-reports.py <a file touched before the run> <folder to copy them to>`.
+
 ## Repro
 
 Not reproduced on purpose. A repro risks the user's open apps, so it belongs on a machine or a login session with
