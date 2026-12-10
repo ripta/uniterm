@@ -113,6 +113,23 @@ So the class list, the OS, and Xcode alone did not bring the crash on a fresh ru
 user's, and runs its tests in one session from the start. Either difference may matter. One run is weak evidence
 either way. Later CI runs add to it.
 
+### Two more CI runs, 2026-12-10 19:07 to 22:36
+
+Two more runs reported every shard: run 48618900646 for PR #237, over attempts 2 and 3, and run 48646376229 for
+PR #238, over attempts 1 and 2. Some shards needed a second attempt because GitHub found no macOS runner for them.
+Those attempts ran no tests. Every shard that ran passed, and none left a crash report from a process outside the
+build.
+
+- Shard 1 ran `PaneInspectorUITests` in both runs, and it passed each time. That makes three CI runs of the class
+  with no crash outside the build, against three local runs of it that crashed another app.
+- Every shard ended with Finder in front. In run 48646376229, every shard started with an app named "Accessibility"
+  in front. In run 48618900646, every shard started with Finder.
+- Shards 0 and 2 again left one `JetsamEvent` report each, in both runs. Shard 1 left none. Memory pressure on the
+  runner is routine, and no crash followed it.
+
+The lead on `PaneInspectorUITests` holds only for a machine with a user's apps open. Three clean runs say a fresh
+runner does not crash this way, and they say nothing new about why the local runs did.
+
 ## Repro
 
 Not reproduced on purpose. A repro risks the user's open apps, so it belongs on a machine or a login session with
