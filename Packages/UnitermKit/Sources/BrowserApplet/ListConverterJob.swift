@@ -87,6 +87,11 @@ final class ListConverterJob {
 
   var processID: pid_t? { process?.pid }
 
+  /// Called each time the helper's reader delivers an event, before the job acts on it. A test
+  /// holds its ticks until the first call, since a helper that has sent nothing yet is only slow to
+  /// start, and a watchdog clock that runs ahead of it would end it as unresponsive.
+  var onHelperEvent: (@MainActor () -> Void)?
+
   /// Ends the helper at once. A `run` in progress returns `cancelled`.
   func cancel() {
     cancelled = true
@@ -209,6 +214,8 @@ final class ListConverterJob {
     var sawHello = false
 
     for await event in stream.stream {
+      onHelperEvent?()
+
       if cancelled { return .failure(.cancelled) }
 
       if let ended { return .failure(.helper(ended)) }

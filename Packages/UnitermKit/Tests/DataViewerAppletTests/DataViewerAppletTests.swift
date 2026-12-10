@@ -467,9 +467,10 @@ final class DataViewerAppletTests: XCTestCase {
 
   // MARK: Drop
 
-  /// Catches a drop of several files that replaces the file, or that is silent. The pane keeps what
-  /// it showed and says to drop one file. A drop of one file replaces it.
-  func testADropOfSeveralFilesIsRefusedAndOneFileReplaces() async throws {
+  /// Catches a drop of several files that replaces the file, drops one of them, or adds the tabs out
+  /// of order. Each file gets a tab in the order dropped, the last one is selected, and the first
+  /// file's tab keeps its table. A drop that holds no file is refused.
+  func testADropOfSeveralFilesAddsATabForEachInOrder() async throws {
     let scratch = try Scratch(self)
     let first = try scratch.write("a.csv", "amount\n1\n")
     let second = try scratch.write("b.csv", "amount\n2\n")
@@ -482,22 +483,21 @@ final class DataViewerAppletTests: XCTestCase {
     try applet.replaceSource(with: first, startDirectory: scratch.url.path)
     _ = await loaded(applet)
 
-    XCTAssertFalse(applet.handleDrop([second, third]))
-    XCTAssertEqual(host.posts.count, 1)
-    XCTAssertEqual(host.posts.first?.level, .warning)
-    XCTAssertTrue(host.posts.first?.text.contains("one file") ?? false)
-    XCTAssertEqual(
-      host.banners.last??.text,
-      "Drop one file at a time. The data viewer shows one file in a pane.")
-    XCTAssertEqual(host.banners.last??.keptLine, "Still showing a.csv.")
-    XCTAssertEqual(applet.title, "a.csv")
-    XCTAssertEqual(column(applet, 0), ["1"])
-
     XCTAssertFalse(applet.handleDrop([]))
+    XCTAssertEqual(applet.publishedTabs.all.count, 1)
 
-    XCTAssertTrue(applet.handleDrop([third]))
+    for task in applet.addTabs(dropped: [second, third]) { await task.value }
+
+    XCTAssertEqual(applet.publishedTabs.all.map(\.title), ["a.csv", "b.csv", "c.csv"])
+    XCTAssertEqual(applet.publishedTabs.selected, applet.publishedTabs.all[2].id)
+
     _ = await eventually { applet.session.phase == .loaded && applet.title == "c.csv" }
     XCTAssertEqual(column(applet, 0), ["3", "4"])
+    XCTAssertTrue(host.banners.compactMap { $0 }.isEmpty, "a drop is never refused for its size")
+
+    applet.select(applet.tabs[0])
+    XCTAssertEqual(applet.title, "a.csv")
+    XCTAssertEqual(column(applet, 0), ["1"])
   }
 
   /// Catches a filter field that keeps old text after a new file clears the filter. The user typed
@@ -692,9 +692,9 @@ final class DataViewerAppletTests: XCTestCase {
     XCTAssertEqual(budget.used, 0)
   }
 
-  /// Catches a budget kept per pane. Two panes on one tiny budget together hold no more than the
-  /// limit plus their floors, and each still shows rows.
-  func testPanesShareOneBudgetAndEachKeepsItsFloor() async throws {
+  /// Catches a limit that counts another file's bytes. Two panes on one tiny budget each stop at the
+  /// limit, none stops sooner for the other, and each still shows rows.
+  func testPanesOnOneBudgetEachStopAtTheirOwnLimit() async throws {
     let scratch = try Scratch(self)
     var text = "id,v\n"
     for index in 0..<5_000 { text += "\(index),row number \(index)\n" }
@@ -718,7 +718,7 @@ final class DataViewerAppletTests: XCTestCase {
     XCTAssertTrue(done)
     XCTAssertGreaterThan(one.session.snapshot.rowCount, 0)
     XCTAssertGreaterThan(two.session.snapshot.rowCount, 0)
-    XCTAssertLessThanOrEqual(budget.used, 40_000 + 2 * 8_000)
+    XCTAssertLessThanOrEqual(budget.used, 2 * 40_000, "each file is bounded by the limit alone")
     XCTAssertTrue(one.segments.first?.text?.contains("first") ?? false)
   }
 
@@ -858,7 +858,11 @@ final class DataViewerAppletTests: XCTestCase {
     let commands = DataViewerApplet.commandSet.commands
 
     XCTAssertEqual(
-      commands.map(\.name), ["open", "find", "find-next", "find-previous", "focus-filter"])
+      commands.map(\.name),
+      [
+        "open", "find", "find-next", "find-previous", "focus-filter", "new-tab", "next-tab",
+        "previous-tab",
+      ] + (1...8).map { "tab-\($0)" } + ["last-tab"])
     XCTAssertNil(commands.first?.key)
     XCTAssertEqual(commands.first?.home, .file)
 

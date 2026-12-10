@@ -548,7 +548,13 @@ public final class WindowScripting: ScriptWindowAPI {
 
       panes.append(
         ListPanesProjection.record(
-          snapshot, shown: shown, controller: controller, finder: finder, identities: identities))
+          snapshot, shown: shown,
+          tabShown: { [weak applet] tab in
+            guard let applet else { return false }
+
+            return ListPanesProjection.shown(applet, tab: tab, access: access)
+          },
+          controller: controller, finder: finder, identities: identities))
     }
 
     return .array(panes)
@@ -850,6 +856,10 @@ public final class WindowScripting: ScriptWindowAPI {
 
     guard controller.paneActionsEnabled else { throw Self.waitingForAnAnswer }
 
+    if let refusing = applet as? any TabOpenRefusing {
+      throw ScriptCallError.refused(refusing.programTabOpenRefusal)
+    }
+
     guard let opener = applet as? any TabOpening else {
       throw ScriptCallError.refused("the pane's applet has no tabs to open")
     }
@@ -894,9 +904,13 @@ public final class WindowScripting: ScriptWindowAPI {
   }
 
   /// True while the reference names an open window and pane, and tab when it has one. It checks no
-  /// authority, since the host asks it only about panes it holds files for.
+  /// authority, since the host asks it only about places it holds files for.
   public func isOpen(_ pane: ScriptPaneReference) -> Bool {
-    (try? locate(pane)) != nil
+    guard let (_, _, applet) = try? locate(pane) else { return false }
+
+    guard let text = pane.tab else { return true }
+
+    return AppletTabID(reply: text).map(applet.publishedTabs.contains) ?? false
   }
 
   // MARK: Sending
@@ -906,7 +920,8 @@ public final class WindowScripting: ScriptWindowAPI {
   {
     let sent = try sendTarget(target, caller: caller)
 
-    return ScriptPaneReference(window: sent.controller.scriptWindowID, pane: sent.pane.rawValue)
+    return ScriptPaneReference(
+      window: sent.controller.scriptWindowID, pane: sent.pane.rawValue, tab: sent.tab.replyText)
   }
 
   public func send(to target: ScriptTarget, file: URL, caller: ScriptCaller) throws
@@ -915,27 +930,26 @@ public final class WindowScripting: ScriptWindowAPI {
     let sent = try sendTarget(target, caller: caller)
     let load: AsideLoad
 
-    // A program's content wins over a choice the user made that is still waiting.
-    sent.source.sourceSwap.cancel()
+    // A program's content wins over a choice the user made that is still waiting. A viewer that adds
+    // a tab for each open never uses the swap, so a send must not touch its waiting opens.
+    if !(sent.applet is any TabAdding) { sent.source.sourceSwap.cancel() }
 
     do {
       load = try sent.source.replaceSource(
-        withSent: file, startDirectory: sent.applet.currentDirectory ?? NSHomeDirectory())
+        withSent: file, startDirectory: sent.applet.currentDirectory ?? NSHomeDirectory(),
+        intoTab: sent.tab)
     } catch {
       throw ScriptCallError.failed(
         "the pane could not open the content: \(error.localizedDescription)")
     }
 
-    return ScriptSend(
-      reply: ids(
-        sent.controller, pane: sent.pane, tab: sent.tab ?? sent.applet.publishedTabs.selected),
-      load: load)
+    return ScriptSend(reply: ids(sent.controller, pane: sent.pane, tab: sent.tab), load: load)
   }
 
   /// The pane's applet and the way it takes content. An applet that owns its input is refused
   /// before anything else, even when it could also take a source.
   private func sendTarget(_ reference: ScriptTarget, caller: ScriptCaller) throws -> (
-    controller: MainWindowController, pane: NodeID, applet: any Applet, tab: AppletTabID?,
+    controller: MainWindowController, pane: NodeID, applet: any Applet, tab: AppletTabID,
     source: any SourceReplacing
   ) {
     let (controller, pane, applet, tab) = try resolve(reference, for: caller, needing: .command)
@@ -951,9 +965,13 @@ public final class WindowScripting: ScriptWindowAPI {
       throw ScriptCallError.refused("this pane's applet cannot show sent content")
     }
 
-    if tab == nil, applet is any TabOpening {
-      throw ScriptCallError.badArgument(
-        "This pane's applet has tabs, so the send names one. Find a tab with find-tabs.")
+    guard let tab else {
+      guard !(applet is any TabAddressing) else {
+        throw ScriptCallError.badArgument(
+          "This pane's applet has tabs, so the send names one. Find a tab with find-tabs.")
+      }
+
+      return (controller, pane, applet, applet.publishedTabs.selected, target)
     }
 
     return (controller, pane, applet, tab, target)
@@ -1492,7 +1510,7 @@ public final class WindowScripting: ScriptWindowAPI {
     // A pane a program opened without remote control owns no tab, and its group still names the
     // program. Either way the program owns what runs in the pane.
     let owner =
-      (applet as? any CallerOwning)?.tabOwner(of: tab).flatMap(Self.connection(of:))
+      (applet as? any TabOwning)?.tabOwner(of: tab).flatMap(Self.connection(of:))
       ?? controller.owner(of: pane)?.connection
 
     return ScriptTabFacts(title: title.map(Self.reported), owner: owner)

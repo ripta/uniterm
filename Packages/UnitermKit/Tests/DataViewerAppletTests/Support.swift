@@ -46,8 +46,8 @@ extension XCTestCase {
   }
 }
 
-func makeBudget() -> TableBudget {
-  TableBudget(limit: 1 << 30, floor: 1 << 20)
+func makeBudget(policy: TableBudget.Policy = .stateGuard) -> TableBudget {
+  TableBudget(limit: 1 << 30, floor: 1 << 20, policy: policy)
 }
 
 /// A workbook with the given sheets, each a list of rows of text cells. The applet reads it

@@ -3,8 +3,12 @@ import Foundation
 
 /// An applet that opens another tab when the host asks. The terminal in shell mode and the browser
 /// adopt it. The host never switches on a concrete applet type to find them.
+///
+/// A viewer does not adopt it. A viewer's Cmd-T asks for a file, which cannot answer at once, and a
+/// blank tab is one no user can make. A program opens a viewer tab with the viewer's own `open`
+/// command, and a tab open on a viewer is refused through `TabOpenRefusing`.
 @MainActor
-public protocol TabOpening: Applet {
+public protocol TabOpening: TabAddressing {
   /// False when the applet has tabs but cannot open another now, as a terminal that runs one
   /// program cannot.
   var canOpenTab: Bool { get }
@@ -45,25 +49,104 @@ extension TabOpening {
   }
 }
 
-/// An applet that keeps state for the controller that made it, such as the tabs a controller
-/// opened. The state belongs to one grant. It ends with the grant, and with any change of the
-/// pane's control.
+/// An applet that records which program owns each of its tabs. Every such applet reads the same way,
+/// and each has its own rule for when an owner ends. See `CallerOwning` and `ViewerTabOwning`.
 @MainActor
-public protocol CallerOwning: Applet {
-  /// A pane a program opens starts with its first tab owned by that program. This covers a pane
-  /// its layout created and a pane it opened by itself. The applet adopts the tab after it learns
-  /// the pane's control, since a new control generation clears every owner.
-  func adoptFirstTab(for caller: AppletCaller)
+public protocol TabOwning: Applet {
+  /// True when owners outlast a new control generation. The host asks it to decide when a pane's
+  /// first tab is adopted. An applet whose owners end with a change of control is adopted only once
+  /// its pane is controlled, since the adoption would be cleared otherwise.
+  var ownersSurviveControlChange: Bool { get }
 
-  /// The grant ended: the controller was revoked, its run ended, or it disconnected. The applet
-  /// drops everything it kept for the caller.
-  func grantDidEnd(_ caller: AppletCaller)
+  /// A pane a program opens starts with its first tab owned by that program. This covers a pane
+  /// its layout created and a pane it opened by itself. The host adopts after it tells the applet
+  /// the pane's control.
+  func adoptFirstTab(for caller: AppletCaller)
 
   /// The program that owns the tab, or nil for a tab the user opened or one the applet does not
   /// track.
   func tabOwner(of tab: AppletTabID) -> AppletCaller?
 }
 
+/// An applet that keeps state for the controller that made it, such as the tabs a controller
+/// opened. The state belongs to one grant. It ends with the grant, and with any change of the
+/// pane's control. The terminal and the browser follow this rule.
+@MainActor
+public protocol CallerOwning: TabOwning {}
+
 extension CallerOwning {
+  public var ownersSurviveControlChange: Bool { false }
+
   public func tabOwner(of tab: AppletTabID) -> AppletCaller? { nil }
+}
+
+/// A viewer that records the owner of each of its tabs in a pane a program reaches as a member of
+/// its group.
+///
+/// Its rule differs from `CallerOwning`, which clears every owner at any change of control. Enable,
+/// Disconnect, Revoke, and a driver's attach all change the generation, and the user uses
+/// Disconnect and Enable as a pause. So owners survive a new generation. The generation still voids
+/// queued work. Owners end with the grant, through `grantDidEnd`.
+///
+/// Each tab has one owner: the program that opened it, or the user. The first tab of a pane a
+/// program opens is the program's from creation, enabled or disconnected. A tab the user adds to
+/// the pane stays the user's. Give Group, and a reclaim once there is one, hand every tab the pane
+/// holds at that moment to the new owner through `handOverTabs`. Enable and Run hand over nothing.
+/// A tab brought back by Reopen Closed Tab is the user's, whoever owned it before.
+///
+/// A driver's own pane never checks these owners. The host marks the driver's commands as the
+/// driver's, and the applet reads the mark from `ValidatedAppletCommand.callerKind`.
+@MainActor
+public protocol ViewerTabOwning: TabOwning, TabAddressing {
+  /// Gives every tab the pane holds now to `caller`.
+  func handOverTabs(to caller: AppletCaller)
+}
+
+extension ViewerTabOwning {
+  public var ownersSurviveControlChange: Bool { true }
+}
+
+/// The owners of a viewer's tabs. A viewer keeps one and answers the `ViewerTabOwning` calls from
+/// it, so every viewer applies one rule.
+public struct ViewerTabOwners: Sendable, Equatable {
+  private var owners: [AppletTabID: AppletCaller] = [:]
+
+  public init() {}
+
+  public func owner(of tab: AppletTabID) -> AppletCaller? { owners[tab] }
+
+  public var isEmpty: Bool { owners.isEmpty }
+
+  /// Records `caller` as the owner of `tab`, or the user for a nil caller.
+  public mutating func set(_ caller: AppletCaller?, for tab: AppletTabID) {
+    owners[tab] = caller
+  }
+
+  /// Gives each tab in `tabs` to `caller`.
+  public mutating func handOver(_ tabs: [AppletTabID], to caller: AppletCaller) {
+    for tab in tabs { owners[tab] = caller }
+  }
+
+  /// Forgets a tab that closed. A tab brought back is a new tab with no owner.
+  public mutating func forget(_ tab: AppletTabID) {
+    owners[tab] = nil
+  }
+
+  /// Drops the owner of every tab the applet no longer publishes. A viewer calls it whenever it
+  /// reports a change to its tabs, so a tab that closes loses its owner whatever closed it, and a
+  /// tab brought back, even under the same ID, is the user's.
+  @MainActor
+  public mutating func prune(keeping tabs: AppletTabList) {
+    owners = owners.filter { tabs.contains($0.key) }
+  }
+
+  /// Ends a grant. Returns the tabs that lost their owner, which the user owns again.
+  @discardableResult
+  public mutating func grantEnded(_ caller: AppletCaller) -> [AppletTabID] {
+    let ended = owners.filter { $0.value == caller }.map(\.key)
+
+    for tab in ended { owners[tab] = nil }
+
+    return ended
+  }
 }

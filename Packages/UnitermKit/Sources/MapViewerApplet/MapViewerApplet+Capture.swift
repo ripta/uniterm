@@ -32,17 +32,18 @@ extension MapViewerApplet: PaneCapturing {
       return
     }
 
-    guard tileFailure == nil else {
+    guard selected.tileFailure == nil else {
       completion(.failure(CaptureFailure(.tilesUnavailable)))
       return
     }
 
-    let root: NSView = request.target == .pane ? content : content.mapView
+    let view = selected.content
+    let root: NSView = request.target == .pane ? container : view.mapView
 
-    completion(draw(request, root: root))
+    completion(renderingCapture(request) { draw(request, root: root, view: view) })
   }
 
-  private func draw(_ request: CaptureRequest, root: NSView) -> CaptureResult {
+  private func draw(_ request: CaptureRequest, root: NSView, view: MapViewerView) -> CaptureResult {
     let isPane = request.target == .pane
     let scale = request.scale
     let base: CGImage
@@ -53,7 +54,7 @@ extension MapViewerApplet: PaneCapturing {
     }
 
     var layers = [ViewCapture.Layer(image: base, frame: root.bounds)]
-    let markers = content.visibleMarkers
+    let markers = view.visibleMarkers
 
     for marker in markers {
       switch ViewCapture.image(of: marker, scale: scale) {
@@ -65,7 +66,7 @@ extension MapViewerApplet: PaneCapturing {
     }
 
     if isPane {
-      switch overlapsOverMarkers(markers, scale: scale) {
+      switch overlapsOverMarkers(markers, in: view, root: root, scale: scale) {
       case .success(let found): layers += found
       case .failure(let failure): return .failure(failure)
       }
@@ -78,21 +79,22 @@ extension MapViewerApplet: PaneCapturing {
 
   /// The parts of the place search and the failed-file box that a marker sits under, drawn again so
   /// they land above the marker.
-  private func overlapsOverMarkers(_ markers: [MapMarkerView], scale: CGFloat)
-    -> Result<[ViewCapture.Layer], CaptureFailure>
-  {
+  private func overlapsOverMarkers(
+    _ markers: [MapMarkerView], in view: MapViewerView, root: NSView, scale: CGFloat
+  ) -> Result<[ViewCapture.Layer], CaptureFailure> {
     var layers: [ViewCapture.Layer] = []
 
-    for overlay in content.viewsOverMap {
+    for overlay in view.viewsOverMap {
       for marker in markers {
-        let shared = marker.convert(marker.bounds, to: content).intersection(overlay.frame)
+        let shared = marker.convert(marker.bounds, to: view).intersection(overlay.frame)
 
         guard !shared.isEmpty else { continue }
 
-        let local = content.convert(shared, to: overlay)
+        let local = view.convert(shared, to: overlay)
 
         switch ViewCapture.image(of: overlay, in: local, scale: scale) {
-        case .success(let image): layers.append(.init(image: image, frame: shared))
+        case .success(let image):
+          layers.append(.init(image: image, frame: view.convert(shared, to: root)))
         case .failure(let failure): return .failure(failure)
         }
       }

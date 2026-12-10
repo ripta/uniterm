@@ -31,7 +31,7 @@ final class ImageAsideRecoveryTests: XCTestCase {
   private func paneShowing(
     _ name: String = "shot.png", width: Int = 400, height: Int = 200,
     settings: HelperSettings? = nil
-  ) async throws -> (applet: ImageViewerApplet, host: RecordingHost, file: URL) {
+  ) async throws -> (applet: ImageTab, host: RecordingHost, file: URL) {
     let file = try ImageFixtures.write(
       ImageFixtures.png(width: width, height: height), named: name, in: folder)
     let (applet, host) = panes.make(settings: settings)
@@ -51,7 +51,7 @@ final class ImageAsideRecoveryTests: XCTestCase {
     host.sent.filter { $0.level == .warning && $0.text.contains(name) }.map(\.text)
   }
 
-  private func hand(_ applet: ImageViewerApplet, file: URL = URL(fileURLWithPath: "/x/next.png"))
+  private func hand(_ applet: ImageTab, file: URL = URL(fileURLWithPath: "/x/next.png"))
     -> (job: ImageAside, ended: () -> Result<Void, any Error>?)
   {
     let job = ImageAside(
@@ -101,6 +101,28 @@ final class ImageAsideRecoveryTests: XCTestCase {
 
     XCTAssertTrue(tiled, "a zoom after the helper was lost got no tiles")
     XCTAssertEqual(applet.shot?.name, "big.png")
+  }
+
+  /// Catches a helper end that clears the shown image because the aside's own timer won the race.
+  /// The timer ends the load first, then the helper's end names the aside's request as the one it
+  /// lost. The outcome must match the other order: the image stays, no problem shows, and the pane
+  /// opens it in the helper again. The test fixes the order by calling the timer's path directly.
+  func testAHelperEndNamingAnAsideTheTimerAlreadyEndedLeavesTheShownImage() async throws {
+    let (applet, _, _) = try await paneShowing()
+    let (job, ended) = hand(applet)
+
+    applet.failAside(job, code: .limit, "took longer to open than uniterm allows")
+
+    guard case .failure? = ended() else { return XCTFail("the timer did not end the load") }
+
+    let lost = DecodeRequest(
+      id: 9001, source: applet.info?.source ?? 0, maxPixel: 64, frame: 0, kind: .aside)
+
+    applet.client.onEvent?(.ended(.overranTimeBound, lost: lost))
+
+    XCTAssertEqual(applet.phase, .showing, "\(applet.phase)")
+    XCTAssertEqual(applet.shot?.name, "shot.png")
+    XCTAssertTrue(applet.reopeningShown, "the pane did not open the shown image again")
   }
 
   // MARK: A load that never ends

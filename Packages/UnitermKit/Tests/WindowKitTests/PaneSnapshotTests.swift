@@ -12,6 +12,8 @@ import XCTest
 @MainActor
 private final class FileApplet: FakeApplet, UserFileSourcing {
   var userFileSource: String?
+
+  func userFileSource(of tab: AppletTabID) -> String? { userFileSource }
 }
 
 /// The snapshot a pane inspector and `list-panes` both build from. These tests prove what a
@@ -65,7 +67,7 @@ final class PaneSnapshotTests: XCTestCase {
     XCTAssertEqual(snapshot.segments, [])
     XCTAssertTrue(snapshot.isRunningSomething)
     XCTAssertEqual(snapshot.runningLabels, ["one", "two"])
-    XCTAssertNil(snapshot.unsavedWork)
+    XCTAssertTrue(snapshot.unsavedWork.isEmpty)
     XCTAssertEqual(snapshot.currentDirectory, "/synthetic/here")
     XCTAssertEqual(snapshot.closedTabStamps, [7])
 

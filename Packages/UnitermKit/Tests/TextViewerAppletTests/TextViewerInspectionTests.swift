@@ -46,7 +46,8 @@ final class TextViewerInspectionTests: XCTestCase {
     XCTAssertEqual(shown["anchor-applied"], .flag(true))
     XCTAssertEqual(shown["load-origin"], .text("user"))
     XCTAssertEqual(applet.inspectionSections(), applet.inspectionSections())
-    XCTAssertEqual(applet.inspectionSections(of: applet.publishedTabs.selected), [])
+    XCTAssertEqual(
+      applet.inspectionSections(of: applet.publishedTabs.selected), applet.inspectionSections())
     XCTAssertEqual(applet.inspectionSections(of: AppletTabID(epoch: 0, serial: 0)), [])
   }
 }

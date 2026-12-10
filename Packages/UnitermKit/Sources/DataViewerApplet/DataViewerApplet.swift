@@ -6,136 +6,121 @@ import StatusKit
 import TableData
 import Theme
 
-/// Shows one file as a table, with a sort and a filter.
+/// Shows each file of a pane as a table in a tab, with a sort and a filter.
 ///
 /// A new pane, a restore, and a retry load in place through `replaceSource`. The file is found off
 /// the main thread and handed to the session, which reads it, also off the main thread. The
-/// applet shows what the session holds.
+/// applet shows what the selected tab's session holds.
 ///
-/// A file the user chooses, a drop, or a program sends loads aside instead, through
-/// `beginAsideLoad`. The pane keeps its table and its saved description while a second session
-/// reads the new file. The new table shows at its first rows and streams the rest, and the old
-/// session stays in memory until the load ends. The saved description follows the new file only
-/// when the load ends completed, or stopped early with rows. A load that fails, or stops with no
-/// rows, closes the new session and puts the old table back with its sort, filter, and scroll.
+/// The pane-local Open, Cmd-T, and a drop each add a tab for the file and select it. A program's
+/// `send` fills the tab it names through `beginAsideLoad`. The tab keeps its table and its saved
+/// description while a second session reads the new file. The new table shows at its first rows
+/// and streams the rest, and the old session stays in memory until the load ends. The saved
+/// description follows the new file only when the load ends completed, or stopped early with rows.
+/// A load that fails, or stops with no rows, closes the new session and puts the old table back
+/// with its sort, filter, and scroll.
 ///
-/// The description holds the file's path and bookmark, never its rows. `describe()` reads memory
-/// only.
+/// A tab that loaded keeps its rows while it is hidden. A restored tab reads its file the first
+/// time it is selected. The description holds each tab's file path and bookmark, never its rows.
+/// `describe()` reads memory only.
 @MainActor
-public final class DataViewerApplet: Applet, SourceReplacing {
+public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, TabOpenRefusing,
+  TabNavigating
+{
   public let typeID = DataViewerDescription.typeID
   public weak var host: (any AppletHost)?
   public let isRunningSomething = false
 
   public private(set) var title = DataViewerApplet.untitled
   public private(set) var segments: [AppletSegment] = []
-  public private(set) var publishedTabs: AppletTabList
+  public internal(set) var publishedTabs: AppletTabList
 
-  /// The grants that can act on the pane now. The one tab carries the authority marker while any
-  /// can.
-  private var authority = PaneAuthority.none
+  /// Who owns each tab, in a pane a program reaches as a member of its group.
+  var tabOwners = ViewerTabOwners()
+
+  /// The grants that can act on the pane now. A tab carries the authority marker while the grant
+  /// that owns it can.
+  private(set) var authority = PaneAuthority.none
   public let openPicker: OpenPicker
 
   public let directoryResolver: DirectoryResolver
+
+  /// Required by the source-replacing contract. The pane never starts a swap, since every open
+  /// adds a tab.
   public let sourceSwap = SourceSwap()
 
-  public var shownSourceName: String? { fileName }
+  /// The ordered adds of the user's opens.
+  public let sourceAdds = SourceAdds()
 
-  private static let untitled = "Data viewer"
+  public var shownSourceName: String? { selected.fileName }
 
-  /// The table on screen. It is the pane's own, or the new file's once that has shown its first
-  /// rows.
-  var session: TableSession {
-    if let aside, aside.isShown, let session = aside.session { return session }
+  static let untitled = DataTab.untitled
 
-    return primary
-  }
+  /// The tabs, in order, and the store that publishes them. Both change together in `splice`.
+  let list: ViewerTabs<DataTab>
+  var store: AppletTabStore { list.store }
+  var tabs: [DataTab] { list.tabs }
+  var tabByID: [AppletTabID: DataTab] { list.byID }
 
-  /// The file of the table on screen.
-  var displayed: DataViewerDescription { shownRecord ?? record }
+  /// The pane's view: the tab bar and the selected tab's view.
+  let container = ViewerTabContainerView()
 
-  let content: DataViewerView
-
-  /// The pane's own table, the one its description names. While a file loads aside and has taken
-  /// over the screen, this is the table that stays in memory under it.
-  var primary: TableSession
-
-  /// What the pane saves. The title, the pane listing, and the current directory follow the table
-  /// on screen instead, and read `displayed`.
-  var record: DataViewerDescription
-  private var opening: Task<Void, Never>?
-  private var openGeneration = 0
-  var resolvedNotice: String?
-
-  /// The notices already posted to the status bar for the file shown now.
-  var posted = AppletNotices()
+  /// The notices already posted to the status bar for each tab's file.
+  var notices = TabNotices()
 
   /// Reaches the status bar for every alert.
   var alerts = AppletAlerts()
 
-  /// The origin of the load shown now. Each load sets its own, so a replacement never inherits
-  /// a restore.
-  var loadOrigin = LoadOrigin.user
-
-  /// The origin of the sort now in effect. A restored sort carries the restore's origin. A sort
-  /// the user makes sets `user`, so its notice posts normally on a restored pane. A filter does
-  /// not change it, since a filter cannot cause the skip.
-  var sortOrigin = LoadOrigin.user
-
-  var restoreWaitsForStart: Bool
-  var describesFromRecord: Bool
   var closed = false
+  private(set) var started = false
+
+  /// The origin the pane started with. A restored tab that loads at its first selection loads with
+  /// it, as the first load of restored state.
+  var startedOrigin = StartOrigin.user
   let budget: TableBudget
   let pageTarget: Int
 
-  /// The load beside the table the pane shows, and the task that returns its outcome.
-  var aside: DataAside?
-  var asideTask: AsideLoad?
+  /// The tabs the user closed, newest first.
+  var closedTabs = ClosedViewerTabs<DataViewerDescription>()
 
-  /// The origin of a start that arrived while a chosen file loaded aside, until that load ends.
-  var deferredStart: StartOrigin?
+  /// Counts the saved changes. See `savedStateRevision`.
+  private(set) var revision: UInt64 = 0
 
-  /// What the table on screen carries while a new table covers it. The new table has its own.
-  var covered: CoveredTable?
+  /// How many saved descriptions were built. A test reads it to show a change check builds none.
+  private(set) var payloadBuilds = 0
 
-  /// The file of the table on screen while a new table covers the pane's own, and nil otherwise.
-  var shownRecord: DataViewerDescription?
+  /// How many undo parts were built. A test reads it to show a save builds none.
+  private(set) var undoPartBuilds = 0
+
+  /// What the host was last told, so a report with nothing new tells it nothing.
+  private var lastReportedRevision: UInt64 = 0
 
   /// Reads every file a session loads. A test holds a load open at a chosen point through it.
   var sessionLoader: TableSession.Loader = TableSession.readFile {
-    didSet { primary.loader = sessionLoader }
+    didSet {
+      for tab in tabs { tab.primary.loader = sessionLoader }
+    }
   }
-  private var nested: NestedTable?
-  private(set) var valuePopover: ValuePopover?
 
   /// Where a value popover's Copy writes. The system pasteboard in the app, and a private named
   /// one in tests, since the system clipboard may hold the user's secrets.
   private let pasteboard: NSPasteboard
-  private var revealedRevision = 0
-  private var palette = ThemePalette.latte
+  var palette = ThemePalette.latte
 
   /// An empty pane that starts in `startDirectory`. The directory is explicit, and the applet never
   /// reads it from another pane.
-  public init(
+  public convenience init(
     startDirectory: String?, budget: TableBudget = .shared,
     pageTarget: Int = TableLoader.defaultPageTarget,
     directories: DirectoryResolver, picker: @escaping OpenPicker = SystemOpenPanel.pick,
     pasteboard: NSPasteboard = .general
   ) {
-    record = DataViewerDescription(startDirectory: startDirectory)
-    openPicker = picker
-    directoryResolver = directories
-    self.pasteboard = pasteboard
-    restoreWaitsForStart = false
-    describesFromRecord = false
-    self.budget = budget
-    self.pageTarget = pageTarget
-
-    primary = TableSession(budget: budget, pageTarget: pageTarget)
-    content = DataViewerView(session: primary)
-    publishedTabs = AppletTabList(first: AppletTab(id: .make(), title: Self.untitled))
-
-    wire()
+    self.init(
+      first: DataTab(
+        record: DataViewerDescription(startDirectory: startDirectory),
+        session: TableSession(budget: budget, pageTarget: pageTarget)),
+      budget: budget, pageTarget: pageTarget, directories: directories, picker: picker,
+      pasteboard: pasteboard)
   }
 
   /// Restores a pane from its description. The file is found and read when the pane starts, so
@@ -147,32 +132,87 @@ public final class DataViewerApplet: Applet, SourceReplacing {
     pasteboard: NSPasteboard = .general
   ) throws {
     self.init(
-      restored: try DataViewerDescription.decode(description), budget: budget,
-      pageTarget: pageTarget, directories: directories, picker: picker, pasteboard: pasteboard)
+      restored: try DataViewerPane(description), budget: budget, pageTarget: pageTarget,
+      directories: directories, picker: picker, pasteboard: pasteboard)
   }
 
-  /// The restore a launch uses. The record came from the step, which ran off the main thread.
-  public init(
+  /// Restores a pane of one tab from its record.
+  public convenience init(
     restored record: DataViewerDescription, budget: TableBudget = .shared,
     pageTarget: Int = TableLoader.defaultPageTarget,
     directories: DirectoryResolver, picker: @escaping OpenPicker = SystemOpenPanel.pick,
     pasteboard: NSPasteboard = .general
   ) {
-    self.record = record
+    self.init(
+      restored: DataViewerPane(
+        tabs: [
+          DataViewerPane.Entry(
+            record: record, tree: (try? JSONValue(encoding: record)) ?? .object([:]))
+        ],
+        selected: 0),
+      budget: budget, pageTarget: pageTarget, directories: directories, picker: picker,
+      pasteboard: pasteboard)
+  }
+
+  /// The restore a launch uses. The pane came from the step, which ran off the main thread. Only
+  /// the selected tab gets a view, and no tab reads its file before the pane starts.
+  convenience init(
+    restored pane: DataViewerPane, budget: TableBudget = .shared,
+    pageTarget: Int = TableLoader.defaultPageTarget,
+    directories: DirectoryResolver, picker: @escaping OpenPicker = SystemOpenPanel.pick,
+    pasteboard: NSPasteboard = .general
+  ) {
+    self.init(
+      tabs: pane.tabs.map {
+        DataTab(
+          restoring: $0, session: TableSession(budget: budget, pageTarget: pageTarget))
+      },
+      selected: pane.selected, closed: pane.closed, budget: budget, pageTarget: pageTarget,
+      directories: directories, picker: picker, pasteboard: pasteboard)
+  }
+
+  private convenience init(
+    first: DataTab, budget: TableBudget, pageTarget: Int, directories: DirectoryResolver,
+    picker: @escaping OpenPicker, pasteboard: NSPasteboard
+  ) {
+    self.init(
+      tabs: [first], selected: 0, closed: [], budget: budget, pageTarget: pageTarget,
+      directories: directories, picker: picker, pasteboard: pasteboard)
+  }
+
+  private init(
+    tabs: [DataTab], selected: Int, closed: [DataViewerPane.ClosedTab], budget: TableBudget,
+    pageTarget: Int, directories: DirectoryResolver, picker: @escaping OpenPicker,
+    pasteboard: NSPasteboard
+  ) {
     openPicker = picker
     directoryResolver = directories
     self.pasteboard = pasteboard
-    restoreWaitsForStart = record.path != nil
-    describesFromRecord = true
     self.budget = budget
     self.pageTarget = pageTarget
+    list = ViewerTabs(tabs: tabs, selected: selected)
+    closedTabs = ClosedViewerTabs(closed)
+    publishedTabs = AppletTabList(following: list.store)
 
-    primary = TableSession(budget: budget, pageTarget: pageTarget)
-    content = DataViewerView(session: primary)
-    publishedTabs = AppletTabList(first: AppletTab(id: .make(), title: Self.untitled))
+    for tab in tabs { tab.primary.loader = sessionLoader }
 
-    wire()
-    refresh()
+    for tab in tabs { wire(tab) }
+
+    syncSelection()
+
+    wireTabBar()
+
+    let first = tabs[selected]
+
+    container.show(ensureView(first))
+
+    for tab in tabs { publish(tab) }
+
+    _ = store.takeChange()
+
+    container.show(tabs: publishedTabs)
+
+    refresh(first)
   }
 
   /// The restore pair the app registers.
@@ -181,12 +221,12 @@ public final class DataViewerApplet: Applet, SourceReplacing {
   ) -> AppletRestoration {
     AppletRestoration(
       typeID: DataViewerDescription.typeID,
-      step: { try DataViewerDescription.decode($0) },
+      step: { try DataViewerPane($0) },
       build: { DataViewerApplet(restored: $0, directories: directories, picker: picker) })
   }
 
   /// The factory behind the router and the launcher: a pane that starts in `startDirectory` and
-  /// opens `file`.
+  /// opens `file` as its first tab, with no empty tab beside it.
   public static func opening(
     _ file: URL, startDirectory: String, budget: TableBudget = .shared,
     directories: DirectoryResolver, picker: @escaping OpenPicker = SystemOpenPanel.pick,
@@ -200,62 +240,138 @@ public final class DataViewerApplet: Applet, SourceReplacing {
     return applet
   }
 
-  public var view: NSView { content }
+  public var view: NSView { container }
 
-  /// The open file's folder, else the directory the pane started in, as held. Nothing checks that
-  /// either exists.
+  /// The selected tab's file's folder, else the directory the tab started in, as held. Nothing
+  /// checks that either exists.
   public var currentDirectory: String? {
-    if let path = displayed.path,
+    Self.directory(of: selected)
+  }
+
+  static func directory(of tab: DataTab) -> String? {
+    if let path = tab.displayed.path,
       let folder = AppletDirectory.absolute((path as NSString).deletingLastPathComponent)
     {
       return folder
     }
 
-    return AppletDirectory.absolute(displayed.startDirectory)
+    return AppletDirectory.absolute(tab.displayed.startDirectory)
   }
 
-  private func wire() {
-    primary.onChange = { [weak self] in self?.primaryDidChange() }
-    content.onSort = { [weak self] column in
-      self?.sortOrigin = .user
-      self?.session.cycleSort(column)
+  // MARK: The selected tab
+
+  /// The tab on screen.
+  var selected: DataTab { list.selected }
+
+  var selectedPosition: Int { list.selectedPosition }
+
+  /// The selected tab's view.
+  var content: DataViewerView { ensureView(selected) }
+
+  /// The selected tab's table on screen.
+  var session: TableSession { selected.session }
+  var primary: TableSession { selected.primary }
+  var record: DataViewerDescription { selected.record }
+  var displayed: DataViewerDescription { selected.displayed }
+  var aside: DataAside? { selected.aside }
+  var covered: CoveredTable? { selected.covered }
+  var shownRecord: DataViewerDescription? { selected.shownRecord }
+  var valuePopover: ValuePopover? { selected.valuePopover }
+  var loadOrigin: LoadOrigin { selected.loadOrigin }
+  var sortOrigin: LoadOrigin { selected.sortOrigin }
+  var resolvedNotice: String? { selected.resolvedNotice }
+  var fileName: String? { selected.fileName }
+
+  /// The notices about what loaded in the selected tab.
+  var loadNotices: [AppletNotice] { notices(of: selected) }
+
+  /// A tab's view, built the first time it is needed.
+  func ensureView(_ tab: DataTab) -> DataViewerView {
+    if let view = tab.view { return view }
+
+    let view = DataViewerView(session: tab.session)
+
+    tab.view = view
+    wire(view, for: tab)
+    view.apply(palette)
+
+    return view
+  }
+
+  func wire(_ tab: DataTab) {
+    tab.primary.onChange = { [weak self, weak tab] in
+      guard let self, let tab else { return }
+
+      primaryDidChange(tab)
     }
-    content.onFilter = { [weak self] text in
-      self?.session.setFilter(text)
+  }
+
+  private func wireTabBar() {
+    container.tabBar.onSelect = { [weak self] id in _ = self?.selectTab(id: id) }
+    container.tabBar.onClose = { [weak self] id in
+      guard let self, tabByID[id] != nil else { return }
+
+      Task { @MainActor [weak self] in _ = await self?.closeTabs(ids: [id]) }
     }
-    content.onFind = { [weak self] text in self?.session.setFind(text) }
-    content.onStep = { [weak self] forward in self?.session.stepMatch(forward: forward) }
-    content.onOpen = { [weak self] in self?.showOpenPanel() }
-    content.onDrop = { [weak self] urls in self?.handleDrop(urls) ?? false }
-    content.onExpand = { [weak self] request in self?.expand(request) }
-    content.onShowValue = { [weak self] request in self?.showValue(request) }
-    content.onSheet = { [weak self] name in self?.selectSheet(name) }
+    container.tabBar.onMenu = { [weak self] id in
+      guard let self else { return nil }
+
+      return host?.applet(self, menuForTab: id)
+    }
+    container.tabBar.onNew = { [weak self] in self?.openPanelForNewTab() }
+  }
+
+  private func wire(_ view: DataViewerView, for tab: DataTab) {
+    view.onSort = { [weak tab] column in
+      tab?.sortOrigin = .user
+      tab?.session.cycleSort(column)
+    }
+    view.onFilter = { [weak tab] text in tab?.session.setFilter(text) }
+    view.onFind = { [weak tab] text in tab?.session.setFind(text) }
+    view.onStep = { [weak tab] forward in tab?.session.stepMatch(forward: forward) }
+    view.onOpen = { [weak self] in self?.openPanelForNewTab() }
+    view.onDrop = { [weak self] urls in self?.handleDrop(urls) ?? false }
+    view.onExpand = { [weak self, weak tab] request in
+      guard let self, let tab else { return }
+
+      expand(request, in: tab)
+    }
+    view.onShowValue = { [weak self, weak tab] request in
+      guard let self, let tab else { return }
+
+      showValue(request, in: tab)
+    }
+    view.onSheet = { [weak self, weak tab] name in
+      guard let self, let tab else { return }
+
+      selectSheet(name, in: tab)
+    }
   }
 
   /// Shows another sheet of the open workbook. The choice is in the description at once, so a
   /// reopen or a relaunch brings the same sheet back. A table that has not committed yet keeps it
   /// for its own description.
-  private func selectSheet(_ name: String) {
-    if shownRecord != nil {
-      shownRecord?.sheet = name
+  private func selectSheet(_ name: String, in tab: DataTab) {
+    if tab.shownRecord != nil {
+      tab.shownRecord?.sheet = name
     } else {
-      record.sheet = name
-      describesFromRecord = false
+      tab.record.sheet = name
+      tab.describesFromRecord = false
     }
 
     // A sheet is a load of its own. The old sheet's notices are spent, and the file was found
     // once already.
-    posted.reset()
-    resolvedNotice = nil
-    loadOrigin = .user
-    sortOrigin = .user
-    session.selectSheet(name)
+    notices.reset(tab.id)
+    tab.resolvedNotice = nil
+    tab.loadOrigin = .user
+    tab.sortOrigin = .user
+    tab.session.selectSheet(name)
   }
 
   // MARK: Find
 
   /// True when the pane shows a table, which is what the find commands need.
-  var hasTable: Bool { content.body == .table }
+  var hasTable: Bool { selected.view?.body == .table }
 
   /// Opens the find bar and puts the keyboard in it.
   func showFind() {
@@ -277,7 +393,8 @@ public final class DataViewerApplet: Applet, SourceReplacing {
     content.focusFilter()
   }
 
-  private func findDisplay() -> FindDisplay {
+  private func findDisplay(of tab: DataTab) -> FindDisplay {
+    let session = tab.session
     let query = session.findQuery
 
     guard !query.isEmpty else { return FindDisplay() }
@@ -310,22 +427,24 @@ public final class DataViewerApplet: Applet, SourceReplacing {
     return FindDisplay(query: query, status: status)
   }
 
-  private func revealCurrentMatch() {
-    guard session.matchRevision != revealedRevision else { return }
+  private func revealCurrentMatch(of tab: DataTab, in view: DataViewerView) {
+    let session = tab.session
 
-    revealedRevision = session.matchRevision
+    guard session.matchRevision != tab.revealedRevision else { return }
+
+    tab.revealedRevision = session.matchRevision
 
     if let current = session.currentMatch {
       let place = session.matches.position(at: current)
-      content.reveal(row: place.row, column: place.column)
+      view.reveal(row: place.row, column: place.column)
     }
   }
 
   // MARK: Nested
 
   /// Opens a nested cell as a table in a popover over the cell, within this pane.
-  private func expand(_ request: NestedRequest) {
-    closePopovers()
+  private func expand(_ request: NestedRequest, in tab: DataTab) {
+    tab.closePopovers()
 
     let table = NestedTable(
       bytes: request.bytes, title: request.title, budget: budget, palette: palette,
@@ -336,230 +455,301 @@ public final class DataViewerApplet: Applet, SourceReplacing {
       alerts.deliver(notice, origin: .user, from: self, to: host)
     }
 
-    nested = table
+    tab.nested = table
     table.present(relativeTo: request.rect, of: request.anchor)
   }
 
   /// Shows a cell's whole value in a popover over the cell.
-  private func showValue(_ request: ValueRequest) {
-    closePopovers()
+  private func showValue(_ request: ValueRequest, in tab: DataTab) {
+    tab.closePopovers()
 
     let popover = ValuePopover(request, palette: palette, pasteboard: pasteboard)
-    valuePopover = popover
+    tab.valuePopover = popover
     popover.present(relativeTo: request.rect, of: request.anchor)
   }
 
-  /// Closes the nested table and the value popover, whichever is open. The pane shows one at a time.
+  /// Closes the selected tab's nested table and value popover, whichever is open. A tab shows one
+  /// at a time.
   func closePopovers() {
-    nested?.close()
-    nested = nil
-    valuePopover?.close()
-    valuePopover = nil
+    selected.closePopovers()
   }
 
   // MARK: Source
 
-  /// Shows `file` in place of what the pane shows, at once. The load before it stops, and the new
-  /// file starts with no sort and no filter. Nothing here touches the disk, so a missing or
-  /// unreadable file shows its message in the pane.
+  /// Shows `file` in place of what the selected tab shows, at once. The load before it stops, and
+  /// the new file starts with no sort and no filter. Nothing here touches the disk, so a missing or
+  /// unreadable file shows its message in the tab.
   ///
-  /// This suits a pane that has no file to keep. A file the user chooses or a program sends goes
-  /// through `beginAsideLoad`, so a file that cannot be read leaves the table in place.
+  /// This suits a new pane, a restore, and a retry, where the tab has no file to keep. A file a
+  /// program sends goes through `beginAsideLoad`, so a file that cannot be read leaves the table in
+  /// place.
   public func replaceSource(with file: URL, startDirectory: String) throws {
-    supersedeAside()
+    let tab = selected
 
-    record = DataViewerDescription(startDirectory: startDirectory, path: file.path)
-    describesFromRecord = false
-    restoreWaitsForStart = false
+    supersedeAside(tab)
 
-    open(path: file.path, bookmark: nil, restoring: nil, sheet: nil, origin: .user)
+    tab.record = DataViewerDescription(startDirectory: startDirectory, path: file.path)
+    tab.describesFromRecord = false
+    tab.restoreWaitsForStart = false
+
+    open(tab, path: file.path, bookmark: nil, restoring: nil, sheet: nil, origin: .user)
   }
 
-  private func open(
-    path: String, bookmark: Data?, restoring query: TableQuery?, sheet: String?,
+  func open(
+    _ tab: DataTab, path: String, bookmark: Data?, restoring query: TableQuery?, sheet: String?,
     origin: LoadOrigin
   ) {
-    supersedeAside()
-    opening?.cancel()
-    openGeneration += 1
-    loadOrigin = origin
-    sortOrigin = origin
-    resolvedNotice = nil
-    posted.reset()
-    closePopovers()
+    supersedeAside(tab)
+    tab.opening?.cancel()
+    tab.openGeneration += 1
+    tab.loadOrigin = origin
+    tab.sortOrigin = origin
+    tab.resolvedNotice = nil
+    notices.reset(tab.id)
+    tab.closePopovers()
 
-    let generation = openGeneration
-    primary.close()
-    refresh()
+    let generation = tab.openGeneration
 
-    opening = Task { [weak self] in
+    tab.primary.close()
+    refresh(tab)
+
+    tab.opening = Task { [weak self, weak tab] in
       let result = await SourceResolver.resolve(path: path, bookmark: bookmark)
 
-      guard let self, generation == self.openGeneration, !self.closed else { return }
+      guard let self, let tab, generation == tab.openGeneration, !closed, !tab.closed else {
+        return
+      }
 
-      self.opening = nil
-      self.describesFromRecord = false
+      tab.opening = nil
+      tab.describesFromRecord = false
 
       switch result {
       case .success(let resolved):
-        self.record.bookmark = resolved.bookmark
+        tab.record.bookmark = resolved.bookmark
 
         if let movedFrom = resolved.movedFrom {
-          self.record.path = movedFrom
-          self.resolvedNotice = "Moved. Found at \(movedFrom)."
+          tab.record.path = movedFrom
+          tab.resolvedNotice = "Moved. Found at \(movedFrom)."
         }
 
-        self.primary.load(.file(resolved.file, sheet: sheet), restoring: query)
+        tab.primary.load(.file(resolved.file, sheet: sheet), restoring: query)
 
       case .failure(let error):
-        self.primary.fail(TableLoadError(error), restoring: query)
+        tab.primary.fail(TableLoadError(error), restoring: query)
       }
-    }
-  }
-
-  /// A drop of one file replaces the pane's file. Several files are refused with a message, and the
-  /// pane keeps what it showed.
-  func handleDrop(_ urls: [URL]) -> Bool {
-    guard let file = urls.first else { return false }
-
-    guard urls.count == 1 else {
-      let refusal = "Drop one file at a time. The data viewer shows one file in a pane."
-
-      alerts.deliver(.warning, refusal, from: self, to: host)
-      raiseRefusedDropBanner(refusal)
-
-      return false
-    }
-
-    replaceSource(withDropped: file)
-
-    return true
-  }
-
-  private func showOpenPanel() {
-    Task { @MainActor [weak self] in
-      guard let self else { return }
-
-      await SourceOpening.open(self, picker: openPicker)
     }
   }
 
   // MARK: Applet
 
   public func start(origin: StartOrigin) {
-    guard restoreWaitsForStart, let path = record.path else { return }
+    started = true
+    startedOrigin = origin
 
-    // A file the user chose before the start is the latest choice, and it wins. The restore waits
-    // for that load to end, and runs only if the choice leaves the pane on its old file.
-    guard aside == nil else {
-      deferredStart = origin
+    startLoad(of: selected, origin: origin)
+  }
+
+  /// Reads a restored tab's file, once. A file a program sent into the tab before the start is the
+  /// latest content, and it wins. The restore waits for that load to end, and runs only if the send
+  /// leaves the tab on its old file.
+  func startLoad(of tab: DataTab, origin: StartOrigin) {
+    guard tab.restoreWaitsForStart, let path = tab.record.path else { return }
+
+    let origin = tab.userStartOrigin ?? origin
+
+    guard tab.aside == nil else {
+      tab.deferredStart = origin
       return
     }
 
-    restoreWaitsForStart = false
+    tab.restoreWaitsForStart = false
     open(
-      path: path, bookmark: record.bookmark, restoring: record.query, sheet: record.sheet,
-      origin: origin.loadOrigin)
+      tab, path: path, bookmark: tab.record.bookmark, restoring: tab.record.query,
+      sheet: tab.record.sheet, origin: origin.loadOrigin)
   }
 
   public func close() {
     closed = true
     sourceSwap.cancel()
-    closePopovers()
-    opening?.cancel()
-    opening = nil
-    supersedeAside()
-    primary.onChange = nil
-    primary.close()
+    sourceAdds.cancel()
+
+    container.tabBar.onSelect = nil
+    container.tabBar.onClose = nil
+    container.tabBar.onMenu = nil
+    container.tabBar.onNew = nil
+
+    for tab in tabs { shutDown(tab) }
+  }
+
+  /// Ends a tab's work and its hold on memory. The tab's rows go with its session.
+  func shutDown(_ tab: DataTab) {
+    tab.closed = true
+    tab.closePopovers()
+    tab.opening?.cancel()
+    tab.opening = nil
+    supersedeAside(tab)
+    tab.primary.onChange = nil
+    tab.primary.close()
+    notices.forget(tab.id)
   }
 
   public func authorityDidChange(_ authority: PaneAuthority) {
     guard authority != self.authority else { return }
 
     self.authority = authority
-    publishedTabs = AppletTabList(
-      first: authority.applyingOneTabMarker(to: publishedTabs.first))
-    host?.appletTabsDidChange(self, change: .all)
+
+    for tab in tabs { publish(tab) }
+
+    store.markWholeList()
+    finishReport(of: selected)
   }
 
   public func focus() {
     content.focusBody()
   }
 
-  public func apply(_ palette: ThemePalette) {
-    self.palette = palette
-    nested?.apply(palette)
-    valuePopover?.apply(palette)
-    content.apply(palette)
+  public func hostBadgeReachDidChange(_ width: CGFloat) {
+    container.tabBar.trailingReserve = width
   }
 
+  public func apply(_ palette: ThemePalette) {
+    self.palette = palette
+    container.apply(palette)
+
+    for tab in tabs {
+      tab.view?.apply(palette)
+      tab.nested?.apply(palette)
+      tab.valuePopover?.apply(palette)
+    }
+  }
+
+  /// The description a pane saves, with what undo brings back beside it.
   public func describe() -> AppletDescription {
-    var description = record
+    let saved = savedDescription()
 
-    if !describesFromRecord {
-      let query = primary.query
+    undoPartBuilds += 1
 
-      description.sort = query.sort
-      description.filter = query.filter.isEmpty ? nil : query.filter
-      description.sheet = primary.selectedSheet ?? record.sheet
+    return AppletDescription(
+      type: saved.type, version: saved.version, payload: saved.payload,
+      undoState: closedTabs.isEmpty
+        ? nil : AppletUndoState(DataViewerPane.UndoState(closedTabs: closedTabs.items)))
+  }
+
+  /// The layout file's description, built from each tab's kept record. One pass copies a tree for
+  /// each tab and nothing is encoded. A pane with one tab writes the record itself, so an older
+  /// build reads it. A pane with several writes the tab list and the selection and nothing else.
+  public func savedDescription() -> AppletDescription {
+    payloadBuilds += 1
+
+    guard tabs.count > 1 else {
+      return AppletDescription(
+        type: DataViewerDescription.typeID, version: DataViewerDescription.singleTabVersion,
+        payload: tabs[0].kept)
     }
 
-    // The payload always encodes. The fields are plain values, so a failure is a programming error.
-    return (try? description.appletDescription())
-      ?? AppletDescription(
-        type: DataViewerDescription.typeID, version: DataViewerDescription.currentVersion,
-        payload: .object([:]))
+    return AppletDescription(
+      type: DataViewerDescription.typeID, version: DataViewerDescription.currentVersion,
+      payload: ViewerTabsPayload.encode(trees: tabs.map(\.kept), selected: selectedPosition))
+  }
+
+  public var savedStateRevision: UInt64? { revision }
+
+  /// Moves the revision. Every write to the tab list, the selection, or a tab's record moves it,
+  /// before the report that follows it. An extra move costs one save.
+  func savedStateChanged() {
+    revision &+= 1
   }
 
   // MARK: Display
 
-  func refresh() {
-    guard !closed else { return }
+  /// A change in the tab's own session. It matters to the screen only while that session is on it.
+  func primaryDidChange(_ tab: DataTab) {
+    guard tab.aside?.isShown != true else { return }
 
-    let query = describesFromRecord && shownRecord == nil ? record.query : session.query
+    refresh(tab)
+  }
+
+  /// Brings the tab's view, its notices, its published entry, and the host up to date. Only the
+  /// selected tab's view changes, so a hidden tab's load costs its notices and its entry.
+  func refresh(_ tab: DataTab) {
+    guard !closed, !tab.closed, tabByID[tab.id] === tab else { return }
+
+    let session = tab.session
 
     if session.phase == .loaded || session.phase == .stoppedAtBudget
       || session.phase == .stoppedLowMemory
     {
-      if shownRecord != nil {
-        shownRecord?.sheet = session.selectedSheet
+      if tab.shownRecord != nil {
+        tab.shownRecord?.sheet = session.selectedSheet
       } else {
-        record.sheet = session.selectedSheet
+        tab.record.sheet = session.selectedSheet
       }
     }
 
-    content.fileName = fileName
-    content.show(
-      body(), filter: query.filter, sort: query.sort, find: findDisplay(),
-      sheets: SheetDisplay(names: session.sheets, selected: session.selectedSheet))
-    revealCurrentMatch()
-    postNotices()
+    if tab.syncSaved() { savedStateChanged() }
 
-    let newTitle = fileName ?? Self.untitled
-    let newSegments = segmentsForState()
-    let titleChanged = newTitle != title
+    if tab.id == store.selected, let view = tab.view {
+      let query =
+        tab.describesFromRecord && tab.shownRecord == nil ? tab.record.query : session.query
 
-    guard titleChanged || newSegments != segments else { return }
-
-    title = newTitle
-    segments = newSegments
-
-    if titleChanged {
-      publishedTabs = AppletTabList(
-        first: authority.applyingOneTabMarker(
-          to: AppletTab(id: publishedTabs.first.id, title: newTitle)))
-      host?.appletTabsDidChange(self, change: .all)
+      view.fileName = tab.fileName
+      view.show(
+        body(of: tab), filter: query.filter, sort: query.sort, find: findDisplay(of: tab),
+        sheets: SheetDisplay(names: session.sheets, selected: session.selectedSheet))
+      revealCurrentMatch(of: tab, in: view)
     }
 
+    postNotices(of: tab)
+    publish(tab)
+    finishReport(of: tab)
+  }
+
+  /// Recomputes a tab's entry from its own inputs: its file name and what marks it.
+  func publish(_ tab: DataTab) {
+    tab.entry.update(
+      title: tab.fileName ?? Self.untitled,
+      markers: authority.markers(forTab: tab.id, ownedBy: tabOwners.owner(of: tab.id)))
+  }
+
+  /// Reports to the host what the writes of one event changed. The revision moves before the
+  /// report, so a save is never lost. The tab report is the store's own journal, drained
+  /// right before the call, so it names each tab by ID and a no-op names nothing.
+  func finishReport(of tab: DataTab) {
+    guard !closed else { return }
+
+    var changed = revision != lastReportedRevision
+
+    lastReportedRevision = revision
+
+    let shown = selected
+    let newTitle = shown.fileName ?? Self.untitled
+    let newSegments = segmentsForState(of: shown)
+
+    if newTitle != title || newSegments != segments {
+      title = newTitle
+      segments = newSegments
+      changed = true
+    }
+
+    if store.hasPendingChange {
+      container.show(tabs: publishedTabs)
+      changed = true
+    }
+
+    guard changed else { return }
+
     host?.appletDidChange(self)
+
+    let reported = store.takeChange()
+
+    if !reported.isNone { host?.appletTabsDidChange(self, change: reported) }
   }
 
-  var fileName: String? {
-    displayed.path.map { ($0 as NSString).lastPathComponent }
-  }
+  private func body(of tab: DataTab) -> DataViewerBody {
+    let session = tab.session
+    let title = tab.fileName ?? Self.untitled
 
-  private func body() -> DataViewerBody {
-    if let failure = failure() {
+    if let failure = failure(of: tab) {
       return .message(failure)
     }
 
@@ -567,11 +757,11 @@ public final class DataViewerApplet: Applet, SourceReplacing {
       return .table
     }
 
-    let opening = "Opening \(fileName ?? "the file")\u{2026}"
+    let opening = "Opening \(tab.fileName ?? "the file")\u{2026}"
 
     switch session.phase {
     case .idle:
-      return displayed.path == nil
+      return tab.displayed.path == nil
         ? .message("Open a CSV, JSON, or .xlsx file, or drop one here.")
         : .loading(opening, fraction: nil)
 
@@ -602,12 +792,16 @@ public final class DataViewerApplet: Applet, SourceReplacing {
         )
       }
 
-      return .message(Self.stoppedBeforeAnyRowText)
+      return .message(
+        session.isWaitingForMemory ? Self.waitingForMemoryText : Self.stoppedBeforeAnyRowText)
 
     case .failed:
       return .message("")
     }
   }
+
+  nonisolated static let waitingForMemoryText =
+    "The system is short of memory, so no rows are shown yet. The file loads by itself once memory recovers."
 
   nonisolated static let stoppedBeforeAnyRowText =
     "Loading stopped because memory is in short supply, so no rows are shown."
@@ -616,34 +810,36 @@ public final class DataViewerApplet: Applet, SourceReplacing {
   /// work. It leaves the requested content unshown, which is a warning.
   static let failureLevel = StatusLevel.warning
 
-  private func failure() -> String? {
-    if case .failed(let error) = session.phase {
+  private func failure(of tab: DataTab) -> String? {
+    if case .failed(let error) = tab.session.phase {
       return error.errorDescription ?? "The file could not be opened."
     }
 
     return nil
   }
 
-  /// Delivers each notice about the load once. While a table fills the pane, the status bar
+  /// Delivers each notice about a tab's load once. While a table fills the pane, the status bar
   /// carries them, and its history keeps them. When the load leaves the pane empty, the pane
-  /// explains itself, and the notice goes to the history only.
-  private func postNotices() {
-    for notice in posted.unposted(notices()) {
-      alerts.deliver(notice, origin: origin(of: notice), from: self, to: host)
+  /// explains itself, and the notice goes to the history only. A hidden tab's notice names its
+  /// file.
+  private func postNotices(of tab: DataTab) {
+    let fresh = notices.unposted(
+      notices(of: tab), for: tab.id, file: tab.fileName, isSelected: tab.id == store.selected)
+
+    for notice in fresh {
+      alerts.deliver(notice, origin: origin(of: notice, in: tab), from: self, to: host)
     }
   }
 
   /// The origin of a notice. A skipped sort follows the sort now in effect. Every other notice
   /// follows the load.
-  private func origin(of notice: AppletNotice) -> LoadOrigin {
-    notice.key == DataViewerNotices.sortSkippedKey ? sortOrigin : loadOrigin
+  private func origin(of notice: AppletNotice, in tab: DataTab) -> LoadOrigin {
+    notice.key == DataViewerNotices.sortSkippedKey ? tab.sortOrigin : tab.loadOrigin
   }
 
-  /// The notices about what loaded.
-  var loadNotices: [AppletNotice] { notices() }
-
   /// Rows not loaded or not sorted are warnings. A file found at a new path is info.
-  private func notices() -> [AppletNotice] {
+  private func notices(of tab: DataTab) -> [AppletNotice] {
+    let session = tab.session
     var lines: [String] = []
     let loaded = session.snapshot.rowCount.formatted()
     let whole = session.sheets.isEmpty ? "the file" : "the sheet"
@@ -656,46 +852,65 @@ public final class DataViewerApplet: Applet, SourceReplacing {
         )
 
       case .stoppedLowMemory:
-        lines.append(
-          "Loading stopped because memory is low. Showing the first \(loaded) rows of \(whole). Sorting, filtering, and search cover only these rows."
-        )
+        let cover = "Sorting, filtering, and search cover only these rows."
+
+        switch session.stopReason {
+        case .ceiling?:
+          lines.append(
+            "Loading stopped because the open files together reached the memory limit. Showing the first \(loaded) rows of \(whole). \(cover) Open the file again to load it."
+          )
+
+        case .pressure? where session.isWaitingForMemory:
+          lines.append(
+            "Loading stopped because the system is short of memory. Showing the first \(loaded) rows of \(whole). \(cover) It loads on by itself once memory recovers."
+          )
+
+        default:
+          lines.append(
+            "Loading stopped because memory is low. Showing the first \(loaded) rows of \(whole). \(cover)"
+          )
+        }
 
       default:
         break
       }
     }
 
-    var notices = lines.map { AppletNotice(.warning, $0) }
+    var found = lines.map { AppletNotice(.warning, $0) }
 
-    notices += DataViewerNotices.notices(
-      sortSkipped: session.sortSkipped, truncatedRows: session.progress.truncatedRows,
+    found += DataViewerNotices.notices(
+      sortSkipped: session.sortSkipReason, truncatedRows: session.progress.truncatedRows,
       settled: session.phase != .idle && session.phase != .loading)
 
-    if let failure = failure() {
-      notices.append(AppletNotice(Self.failureLevel, failure, delivery: .historyOnly))
+    if let failure = failure(of: tab) {
+      found.append(AppletNotice(Self.failureLevel, failure, delivery: .historyOnly))
     }
 
     if session.stoppedBeforeAnyRow {
-      notices.append(
-        AppletNotice(Self.failureLevel, Self.stoppedBeforeAnyRowText, delivery: .historyOnly))
+      found.append(
+        AppletNotice(
+          Self.failureLevel,
+          session.isWaitingForMemory ? Self.waitingForMemoryText : Self.stoppedBeforeAnyRowText,
+          delivery: .historyOnly))
     }
 
-    if let resolvedNotice {
-      notices.append(AppletNotice(.info, resolvedNotice))
+    if let resolvedNotice = tab.resolvedNotice {
+      found.append(AppletNotice(.info, resolvedNotice))
     }
 
-    return notices
+    return found
   }
 
-  private func segmentsForState() -> [AppletSegment] {
-    let base = tableSegments()
+  private func segmentsForState(of tab: DataTab) -> [AppletSegment] {
+    let base = tableSegments(of: tab)
 
-    guard let aside, !aside.isShown else { return base }
+    guard let aside = tab.aside, !aside.isShown else { return base }
 
     return base + [.opening(aside.file)]
   }
 
-  private func tableSegments() -> [AppletSegment] {
+  private func tableSegments(of tab: DataTab) -> [AppletSegment] {
+    let session = tab.session
     let loaded = session.snapshot.rowCount
     let visible = session.visibleCount
     let filtered = !session.query.isEmpty && visible != loaded
@@ -718,7 +933,7 @@ public final class DataViewerApplet: Applet, SourceReplacing {
           text: filtered
             ? "\(visible.formatted()) of \(loaded.formatted()) rows"
             : "\(loaded.formatted()) rows")
-      ] + cutSegments()
+      ] + cutSegments(of: tab)
 
     case .stoppedAtBudget, .stoppedLowMemory:
       if session.stoppedBeforeAnyRow {
@@ -735,13 +950,14 @@ public final class DataViewerApplet: Applet, SourceReplacing {
             ? "\(visible.formatted()) of the first \(loaded.formatted()) rows"
             : "The first \(loaded.formatted()) rows",
           style: .warning)
-      ] + cutSegments()
+      ] + cutSegments(of: tab)
     }
   }
 
   /// Segments that stay while the pane shows rows the notices said were changed: cells cut to
   /// size, or rows left in file order because sorting would not fit.
-  private func cutSegments() -> [AppletSegment] {
+  private func cutSegments(of tab: DataTab) -> [AppletSegment] {
+    let session = tab.session
     var segments: [AppletSegment] = []
     let cut = session.progress.truncatedRows
 
@@ -761,6 +977,45 @@ public final class DataViewerApplet: Applet, SourceReplacing {
   }
 }
 
+extension DataViewerApplet {
+  public var programTabOpenRefusal: String {
+    "A program cannot add a tab to the data viewer. The data viewer has no open command. "
+      + "Use send to fill a tab it already holds."
+  }
+
+  public func adoptFirstTab(for caller: AppletCaller) {
+    tabOwners.set(caller, for: publishedTabs.first.id)
+    publish(tabs[0])
+    finishReport(of: tabs[0])
+  }
+
+  public func handOverTabs(to caller: AppletCaller) {
+    tabOwners.handOver(publishedTabs.all.map(\.id), to: caller)
+
+    for tab in tabs { publish(tab) }
+
+    finishReport(of: selected)
+  }
+
+  public func tabOwner(of tab: AppletTabID) -> AppletCaller? {
+    tabOwners.owner(of: tab)
+  }
+
+  public func grantDidEnd(_ caller: AppletCaller) {
+    for id in tabOwners.grantEnded(caller) {
+      if let tab = tabByID[id] { publish(tab) }
+    }
+
+    finishReport(of: selected)
+  }
+}
+
 extension DataViewerApplet: UserFileSourcing {
-  public var userFileSource: String? { displayed.path }
+  /// The file of the tab a caller asks about. A hidden tab answers its own file, so a caller's
+  /// read scope is checked against the file it would learn about.
+  public func userFileSource(of tab: AppletTabID) -> String? { tabByID[tab]?.displayed.path }
+
+  public var userFileSource: String? { selected.displayed.path }
+
+  public var captureTabBar: AppletTabBar? { publishedTabs.showsBar ? container.tabBar : nil }
 }

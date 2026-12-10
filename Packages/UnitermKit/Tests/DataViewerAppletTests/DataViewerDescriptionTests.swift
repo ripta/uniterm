@@ -52,17 +52,80 @@ final class DataViewerDescriptionTests: XCTestCase {
   /// Catches a newer payload that is read as if it were this version, which would drop its fields
   /// on the next save, and a description of another type.
   func testANewerVersionAndAnotherTypeAreRefused() throws {
-    let newer = AppletDescription(type: "data-viewer", version: 2, payload: .object([:]))
+    let newer = AppletDescription(type: "data-viewer", version: 3, payload: .object([:]))
 
-    XCTAssertThrowsError(try DataViewerDescription.decode(newer)) {
-      XCTAssertEqual($0 as? AppletRestoreError, .newerVersion(found: 2, supported: 1))
+    XCTAssertThrowsError(try DataViewerPane(newer)) {
+      XCTAssertEqual($0 as? AppletRestoreError, .newerVersion(found: 3, supported: 2))
     }
 
     let other = AppletDescription(type: "terminal", version: 1, payload: .object([:]))
 
-    XCTAssertThrowsError(try DataViewerDescription.decode(other)) {
+    XCTAssertThrowsError(try DataViewerPane(other)) {
       XCTAssertEqual(
         $0 as? AppletRestoreError, .wrongType(expected: "data-viewer", found: "terminal"))
+    }
+
+    XCTAssertThrowsError(try DataViewerDescription.decode(other))
+  }
+
+  /// Catches a several-tab payload that the single-record decoder reads as a blank record, which
+  /// would drop every tab on the next save.
+  func testTheSingleRecordDecoderRefusesAPayloadOfSeveralTabs() throws {
+    let several = AppletDescription(
+      type: "data-viewer", version: 2,
+      payload: .object(["tabs": .array([]), "selected": .number(0)]))
+
+    XCTAssertThrowsError(try DataViewerDescription.decode(several)) {
+      guard case .corrupt? = $0 as? AppletRestoreError else { return XCTFail("expected corrupt") }
+    }
+  }
+
+  private func tree(_ path: String) throws -> JSONValue {
+    try JSONValue(encoding: DataViewerDescription(startDirectory: "/data", path: path))
+  }
+
+  /// Catches a decoder that reads a version 1 payload as a list, or a version 2 payload as one
+  /// record. Version 1 is the record itself and gives one tab. Version 2 is the tab list and the
+  /// selection. The versions each form is written at are proved in `DataViewerTabsTests`.
+  func testTheDecoderReadsOneTabFromVersionOneAndTheListFromVersionTwo() throws {
+    let one = AppletDescription(type: "data-viewer", version: 1, payload: try tree("/data/a.csv"))
+    let pane = try DataViewerPane(one)
+
+    XCTAssertEqual(pane.tabs.count, 1)
+    XCTAssertEqual(pane.tabs[0].record.path, "/data/a.csv")
+
+    let several = AppletDescription(
+      type: "data-viewer", version: 2,
+      payload: .object([
+        "tabs": .array([try tree("/data/a.csv"), try tree("/data/b.csv")]), "selected": .number(1),
+      ]))
+    let restored = try DataViewerPane(several)
+
+    XCTAssertEqual(restored.tabs.map(\.record.path), ["/data/a.csv", "/data/b.csv"])
+    XCTAssertEqual(restored.selected, 1)
+  }
+
+  /// Catches one unreadable entry that is skipped, which loses a file the user opened. The whole
+  /// payload is refused, and so is an empty list or a selection past the end.
+  func testOneUnreadableTabRefusesTheWholePayload() throws {
+    let good = try tree("/data/a.csv")
+    let bad = JSONValue.object(["path": .string("rel.csv")])
+
+    for payload in [
+      JSONValue.object(["tabs": .array([good, bad]), "selected": .number(0)]),
+      .object(["tabs": .array([]), "selected": .number(0)]),
+      .object(["tabs": .array([good]), "selected": .number(1)]),
+      .object(["tabs": .array([good, good]), "selected": .number(-1)]),
+      .object(["tabs": .array([good, good]), "selected": .string("0")]),
+      .object(["selected": .number(0)]),
+    ] {
+      let description = AppletDescription(type: "data-viewer", version: 2, payload: payload)
+
+      XCTAssertThrowsError(try DataViewerPane(description), "\(payload)") {
+        guard case .corrupt? = $0 as? AppletRestoreError else {
+          return XCTFail("expected corrupt for \(payload)")
+        }
+      }
     }
   }
 

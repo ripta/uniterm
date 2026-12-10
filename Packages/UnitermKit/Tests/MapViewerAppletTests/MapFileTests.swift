@@ -451,24 +451,27 @@ final class MapFileTests: XCTestCase {
       startDirectory: start.path, directories: DirectoryResolver.testing())
     var requested: OpenPanelRequest?
 
-    await SourceOpening.open(
+    let added = await SourceOpening.open(
       applet,
       picker: { request, _ in
         requested = request
         return [file]
       })
 
-    await applet.opening?.value
+    await added?.value
+    await applet.selected.untilSettled()
 
+    XCTAssertEqual(applet.tabCount, 1, "the empty pane's placeholder gave way to the file's tab")
     XCTAssertEqual(requested?.directory.path, start.path)
     XCTAssertEqual(requested?.allowsMultipleSelection, false)
     XCTAssertEqual(applet.filePinsShown.count, 1)
     XCTAssertEqual(applet.currentDirectory, scratch.url.path)
   }
 
-  /// Catches a drop that bypasses the entry point, and several files taken at once. One file
-  /// loads. Several are refused with a warning and the pane keeps what it showed.
-  func testADropOfOneFileLoadsAndSeveralAreRefused() async throws {
+  /// Catches a drop that bypasses the entry point, and several files taken as one. A drop with no
+  /// file is refused with a warning. Each file of a drop adds a tab, in order, and the last is
+  /// selected.
+  func testADropAddsATabForEachFile() async throws {
     let scratch = try GeoScratch(self)
     let first = try scratch.write(
       "a.geojson", GeoFixtures.collection([GeoFixtures.point("A", 1, 1)]))
@@ -480,29 +483,25 @@ final class MapFileTests: XCTestCase {
     applet.host = host
 
     XCTAssertFalse(applet.handleDrop([]))
-    XCTAssertFalse(applet.handleDrop([first, second]))
     XCTAssertEqual(host.posts.map(\.level), [.warning])
-    XCTAssertTrue(applet.filePinsShown.isEmpty)
+    XCTAssertEqual(applet.tabCount, 1)
 
-    // A tester missed the warning on the status bar, so the pane's banner carries the same words.
-    XCTAssertEqual(host.banners.count, 1, "the empty drop or the refused one raised no one banner")
-    XCTAssertEqual(
-      host.banners.last??.text, "Drop one file at a time. The map shows one file in a pane.")
-    XCTAssertNil(host.banners.last??.keptLine, "the banner names a file the empty map never had")
+    for task in applet.addTabs(dropped: [first, second]) { await task.value }
 
-    XCTAssertTrue(applet.handleDrop([first]))
-    await applet.sourceSwap.pending?.value
-    await applet.opening?.value
+    for tab in applet.tabs { await tab.untilSettled() }
 
-    XCTAssertEqual(applet.filePinsShown.map(\.label), ["A"])
-    XCTAssertEqual(host.banners.last, .some(nil), "the file that loaded left the banner up")
+    XCTAssertEqual(applet.tabCount, 2)
+    XCTAssertEqual(applet.tabs.map(\.record.path), [first.path, second.path])
+    XCTAssertEqual(applet.selected.record.path, second.path)
+    XCTAssertEqual(applet.filePinsShown.map(\.label), ["B"])
+    XCTAssertEqual(applet.tabs[0].filePinsShown.map(\.label), ["A"])
   }
 
   /// Catches a map view that refuses a hovered file, takes a drag with no file, or never hands a
   /// drop to the applet. The drag reaches the view as AppKit delivers it, through a dragging info
   /// over a private pasteboard. Two files are refused with the warning a person reads. It cannot
   /// start a drag from Finder.
-  func testTheMapViewTakesADraggedFileAndRefusesTwo() async throws {
+  func testTheMapViewTakesDraggedFilesAndHandsThemToTheApplet() async throws {
     let scratch = try GeoScratch(self)
     let first = try scratch.write(
       "a.geojson", GeoFixtures.collection([GeoFixtures.point("A", 1, 1)]))
@@ -519,18 +518,9 @@ final class MapFileTests: XCTestCase {
 
     let two = try StubDrag(files: [first, second])
     XCTAssertEqual(applet.content.draggingEntered(two), .copy)
-    XCTAssertFalse(applet.content.performDragOperation(two))
-    XCTAssertEqual(
-      host.posts.map(\.text), ["Drop one file at a time. The map shows one file in a pane."])
-    XCTAssertTrue(applet.filePinsShown.isEmpty)
-
-    let one = try StubDrag(files: [first])
-    XCTAssertEqual(applet.content.draggingEntered(one), .copy)
-    XCTAssertTrue(applet.content.performDragOperation(one))
-    await applet.sourceSwap.pending?.value
-    await applet.opening?.value
-
-    XCTAssertEqual(applet.filePinsShown.map(\.label), ["A"])
+    XCTAssertTrue(applet.content.performDragOperation(two))
+    XCTAssertEqual(applet.sourceAdds.waiting, 2, "the drop reached the applet's adds")
+    XCTAssertTrue(host.posts.isEmpty, "a drop of several files is not refused")
   }
 
   /// Catches an Open in This Pane that drops the pane's pins when the chosen file cannot be read.

@@ -77,6 +77,10 @@ public final class ImageBitmapBudget: Sendable {
   public let limit: Int
   public let floor: Int
 
+  /// The backdrops that tabs outside the selection hold against this budget, so on-screen content
+  /// in any pane can take them back.
+  public let hidden = HiddenBackdrops()
+
   public init(limit: Int, floor: Int) {
     self.limit = limit
     self.floor = floor
@@ -130,5 +134,61 @@ public final class ImageBitmapBudget: Sendable {
     state.withLock { state in
       state.used -= state.held.removeValue(forKey: lease.id) ?? 0
     }
+  }
+}
+
+/// The fit backdrops of image tabs that are not on screen, across every pane that shares a budget.
+///
+/// A hidden tab keeps its backdrop so selecting it is instant. On-screen content that cannot
+/// reserve its bytes takes hidden backdrops back one at a time, the one whose tab was selected
+/// longest ago first, until its reservation fits or none is left. The order is a counter the
+/// registry keeps, never a clock, so it holds across panes and needs no timestamps.
+///
+/// Releasing is the tab's own work: the closure it registered drops every reference to the bitmap
+/// and gives the bytes back to the lease.
+@MainActor
+public final class HiddenBackdrops {
+  private struct Entry {
+    var stamp: Int
+    var release: @MainActor () -> Void
+  }
+
+  private var entries: [ObjectIdentifier: Entry] = [:]
+  private var clock = 0
+
+  public nonisolated init() {}
+
+  /// The stamp of a tab that is selected now. Later stamps are more recent.
+  public func stamp() -> Int {
+    clock += 1
+
+    return clock
+  }
+
+  /// How many backdrops are registered.
+  public var count: Int { entries.count }
+
+  /// Registers the backdrop of `owner`, which was last selected at `stamp`. A second registration
+  /// of the same owner replaces the first.
+  public func register(
+    _ owner: AnyObject, stamp: Int, release: @escaping @MainActor () -> Void
+  ) {
+    entries[ObjectIdentifier(owner)] = Entry(stamp: stamp, release: release)
+  }
+
+  /// Forgets the backdrop of `owner`, as when its tab is selected or closed.
+  public func unregister(_ owner: AnyObject) {
+    entries[ObjectIdentifier(owner)] = nil
+  }
+
+  /// Releases the backdrop of the tab selected longest ago. Returns false when none is registered.
+  @discardableResult
+  public func releaseOldest() -> Bool {
+    guard let oldest = entries.min(by: { $0.value.stamp < $1.value.stamp }) else { return false }
+
+    entries[oldest.key] = nil
+    oldest.value.release()
+
+    return true
   }
 }

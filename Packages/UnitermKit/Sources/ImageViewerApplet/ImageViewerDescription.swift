@@ -10,9 +10,15 @@ import ImageViewerModel
 public struct ImageViewerDescription: Codable, Equatable, Sendable {
   public static let typeID = "image-viewer"
 
-  /// The version of the payload this build reads and writes. A change an older build cannot
-  /// round-trip bumps it.
-  public static let currentVersion = 1
+  /// The version of a pane with one tab: that tab's record, as an older build reads it.
+  public static let baseVersion = 1
+
+  /// The version of a pane with several tabs: an object that holds only the tabs and the selection.
+  /// Each entry has the shape of a version 1 record.
+  public static let tabsVersion = 2
+
+  /// The newest version this build reads and writes.
+  public static let currentVersion = tabsVersion
 
   /// The directory the pane started in. An empty pane reports it as its current directory.
   public var startDirectory: String?
@@ -49,23 +55,30 @@ public struct ImageViewerDescription: Codable, Equatable, Sendable {
 
   public func appletDescription() throws -> AppletDescription {
     AppletDescription(
-      type: Self.typeID, version: Self.currentVersion, payload: try JSONValue(encoding: self))
+      type: Self.typeID, version: Self.baseVersion, payload: try JSONValue(encoding: self))
   }
 
-  /// Reads a description. A description of another type, a newer version, or a shape that does not
-  /// decode is refused, and the caller keeps the original.
+  /// Reads the record of a pane with one tab. A description of another type, a newer version, or a
+  /// shape that does not decode is refused, and the caller keeps the original. A pane with several
+  /// tabs reads through `ImageViewerPane`.
   public static func decode(_ description: AppletDescription) throws -> ImageViewerDescription {
     guard description.type == typeID else {
       throw AppletRestoreError.wrongType(expected: typeID, found: description.type)
     }
 
-    guard description.version <= currentVersion else {
-      throw AppletRestoreError.newerVersion(found: description.version, supported: currentVersion)
+    guard description.version <= baseVersion else {
+      throw AppletRestoreError.newerVersion(found: description.version, supported: baseVersion)
     }
 
+    return try decode(entry: description.payload)
+  }
+
+  /// Reads one tab's record: a version 1 payload, or one entry of a version 2 payload. The checks
+  /// are the same, and one entry that fails them refuses the whole pane.
+  public static func decode(entry payload: JSONValue) throws -> ImageViewerDescription {
     let decoded: ImageViewerDescription
     do {
-      decoded = try description.payload.decoded(as: ImageViewerDescription.self)
+      decoded = try payload.decoded(as: ImageViewerDescription.self)
     } catch {
       throw AppletRestoreError.corrupt("image viewer description: \(error)")
     }

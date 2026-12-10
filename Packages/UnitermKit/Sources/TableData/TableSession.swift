@@ -47,8 +47,38 @@ public final class TableSession {
   /// Counts the times the current match moved to a new place, so a view can scroll to it once.
   public private(set) var matchRevision = 0
 
-  /// True when the last sort did not get the memory it needed. The rows then show in file order.
-  public private(set) var sortSkipped = false
+  /// Why the last sort did not run, or nil when it ran or none was asked for. The rows then show in
+  /// file order. A sort skipped for `pressure` runs again by itself once the level is normal.
+  public private(set) var sortSkipReason: SortSkipReason?
+
+  /// True when the last sort did not get the memory it needed.
+  public var sortSkipped: Bool { sortSkipReason != nil }
+
+  /// Why a load ended early, or nil when it has not.
+  public enum StopReason: Equatable, Sendable {
+    /// The file reached its own budget.
+    case budget
+
+    /// The system reported memory pressure.
+    case pressure
+
+    /// Every open file together reached the budget's ceiling. The load does not start again by
+    /// itself. Opening the file again loads it.
+    case ceiling
+  }
+
+  public private(set) var stopReason: StopReason?
+
+  /// True while a load that the system's memory pressure stopped waits for the level to return to
+  /// normal, and while the load that starts again has not yet passed the rows on screen. The rows
+  /// it stopped with stay on screen the whole time. Only the budget's state guard waits.
+  public private(set) var isWaitingForMemory = false
+
+  /// Whether the session's tab is the one on screen. The budget's load gate starts the selected
+  /// session's load before the others'. A session starts unselected, so a tab made while another
+  /// is selected never competes as selected. The owner sets it where it makes a session and as the
+  /// selection moves.
+  public var isSelected = false
 
   /// The sheets of the workbook that is open, in order. Empty for a file that is not a workbook.
   public private(set) var sheets: [String] = []
@@ -84,6 +114,17 @@ public final class TableSession {
   private let pageTarget: Int
   private var lease: TableBudget.Lease
   private var loadTask: Task<Void, Never>?
+  private var ticket: TableLoadGate.Ticket?
+
+  /// Counts the reads the session started, so a read that was replaced stops being heard. A pressure
+  /// restart starts a read without resetting the table, so this moves apart from `generation`.
+  private var readGeneration = 0
+
+  /// The lease of the rows on screen while a restarted read has not passed them. It keeps charging
+  /// them until the new rows replace them.
+  private var retiredLease: TableBudget.Lease?
+  private var isRestarting = false
+  private var pressureObservation: TableBudget.PressureObservation?
   private var evaluation: Task<Void, Never>?
   private var evaluationIsStale = false
   private var restoredQueryWaits = false
@@ -105,19 +146,24 @@ public final class TableSession {
   /// The least time between two sorts or filters of a growing table.
   private static let evaluationInterval = Duration.milliseconds(250)
 
-  /// A session whose lease is budgeted as one pane with `other`'s, when `other` is given. A pane
-  /// that loads a file beside the table it shows pairs the two sessions. See `TableBudget`.
   public init(
     budget: TableBudget = .shared, pageTarget: Int = TableLoader.defaultPageTarget,
-    pairedWith other: TableSession? = nil, loader: @escaping Loader = TableSession.readFile
+    loader: @escaping Loader = TableSession.readFile
   ) {
     self.budget = budget
     self.pageTarget = pageTarget
     self.loader = loader
-    lease = budget.makeLease(pairedWith: other?.lease)
+    lease = budget.makeLease()
+
+    if budget.policy == .stateGuard {
+      pressureObservation = budget.observePressure { [weak self] _ in
+        Task { @MainActor in self?.pressureDidChange() }
+      }
+    }
   }
 
   isolated deinit {
+    finishTicket()
     loadTask?.cancel()
     evaluation?.cancel()
     searchTask?.cancel()
@@ -162,29 +208,103 @@ public final class TableSession {
     restoredQueryWaits = restored != nil
     phase = .loading
 
-    let (stream, continuation) = AsyncStream.makeStream(of: LoadEvent.self)
-    let lease = self.lease
-    let target = pageTarget
-    let started = generation
-    let read = loader
-
-    loadTask = Task { [weak self] in
-      let producer = Task {
-        await read(source, lease, target, { continuation.yield($0) })
-        continuation.finish()
-      }
-
-      await withTaskCancellationHandler {
-        for await event in stream {
-          guard let self, self.generation == started else { break }
-          self.receive(event)
-        }
-      } onCancel: {
-        producer.cancel()
-      }
-    }
+    startRead(source, isResume: false)
 
     onChange?()
+  }
+
+  /// Asks the budget's gate for a place, then reads. The read stops being heard once the session
+  /// resets or starts another read.
+  private func startRead(_ source: TableSource, isResume: Bool) {
+    readGeneration += 1
+
+    let lease = self.lease
+    let target = pageTarget
+    let started = readGeneration
+    let read = loader
+
+    ticket = budget.loadGate.request(
+      isResume: isResume, isSelected: { [weak self] in self?.isSelected ?? false },
+      start: { [weak self] in
+        guard let self, self.readGeneration == started else { return }
+
+        let (stream, continuation) = AsyncStream.makeStream(of: LoadEvent.self)
+
+        self.loadTask = Task { [weak self] in
+          let producer = Task {
+            await read(source, lease, target, { continuation.yield($0) })
+            continuation.finish()
+          }
+
+          await withTaskCancellationHandler {
+            for await event in stream {
+              guard let self, self.readGeneration == started else { break }
+              self.receive(event)
+            }
+          } onCancel: {
+            producer.cancel()
+          }
+        }
+      })
+  }
+
+  private func finishTicket() {
+    guard let ticket else { return }
+
+    self.ticket = nil
+    budget.loadGate.finish(ticket)
+  }
+
+  /// A level change under the state guard. Back at normal, a load that pressure stopped starts
+  /// again, and a sort that pressure skipped runs again.
+  private func pressureDidChange() {
+    guard budget.level == .normal else { return }
+
+    if isWaitingForMemory, !isRestarting { restartLoad() }
+
+    if sortSkipReason == .pressure, query.sort != nil {
+      evaluation?.cancel()
+      evaluation = nil
+      evaluationIsStale = false
+      startEvaluation()
+    }
+  }
+
+  /// Reads the file again from the top. The rows the stopped load held stay on screen until the new
+  /// read has more of them, so the pane never shows less than it did.
+  private func restartLoad() {
+    guard let source else { return }
+
+    loadTask?.cancel()
+    loadTask = nil
+    finishTicket()
+
+    retiredLease = lease
+    lease = budget.makeLease()
+    isRestarting = true
+
+    startRead(source, isResume: true)
+  }
+
+  /// Takes the restarted read's rows in place of the stopped ones.
+  private func adoptRestart() {
+    guard isRestarting else { return }
+
+    isRestarting = false
+    isWaitingForMemory = false
+    retiredLease = nil
+    stopReason = nil
+    phase = .loading
+  }
+
+  /// Puts the stopped rows' lease back after a restarted read did not pass them, and waits again.
+  private func abandonRestart() {
+    isRestarting = false
+
+    if let retiredLease {
+      lease = retiredLease
+      self.retiredLease = nil
+    }
   }
 
   /// Shows a failure in place of rows, as for a file that could not be found.
@@ -356,8 +476,10 @@ public final class TableSession {
   private func reset() {
     generation += 1
     findQuery = ""
+    readGeneration += 1
     loadTask?.cancel()
     loadTask = nil
+    finishTicket()
     evaluation?.cancel()
     evaluation = nil
     evaluationIsStale = false
@@ -366,10 +488,16 @@ public final class TableSession {
     numericStarted = false
     numericColumns = IndexSet()
 
-    let next = budget.makeLease(pairedWith: lease)
+    let next = budget.makeLease()
 
     lease.release()
+    retiredLease?.release()
+    retiredLease = nil
     lease = next
+
+    isRestarting = false
+    isWaitingForMemory = false
+    stopReason = nil
 
     snapshot = .empty
     progress = LoadProgress()
@@ -377,7 +505,7 @@ public final class TableSession {
     selectedSheet = nil
     source = nil
     selection = .all(count: 0)
-    sortSkipped = false
+    sortSkipReason = nil
 
     revealOnCompletion = false
     matchSelection = .all(count: 0)
@@ -387,6 +515,12 @@ public final class TableSession {
   private func receive(_ event: LoadEvent) {
     switch event {
     case .snapshot(let next, let latest):
+      if isRestarting {
+        guard next.rowCount > snapshot.rowCount else { return }
+
+        adoptRestart()
+      }
+
       snapshot = next
       progress = latest
       adoptWorkbook(latest, clearsWithoutSheets: false)
@@ -396,20 +530,46 @@ public final class TableSession {
       snapshotDidChange()
 
     case .finished(let final, let end, let finalProgress):
+      if end != .cancelled { finishTicket() }
+
+      if isRestarting {
+        if end == .cancelled { return }
+
+        if end == .stoppedLowMemory, final.rowCount <= snapshot.rowCount {
+          abandonRestart()
+          onChange?()
+
+          if budget.level == .normal { restartLoad() }
+
+          return
+        }
+
+        adoptRestart()
+      }
+
       progress = finalProgress
       adoptWorkbook(finalProgress, clearsWithoutSheets: end == .completed || end.isStoppedEarly)
 
       switch end {
       case .completed:
         phase = .loaded
+        stopReason = nil
         snapshot = final
 
       case .stoppedAtBudget:
         phase = .stoppedAtBudget
+        stopReason = .budget
+        snapshot = final
+
+      case .stoppedAtCeiling:
+        phase = .stoppedAtBudget
+        stopReason = .ceiling
         snapshot = final
 
       case .stoppedLowMemory:
         phase = .stoppedLowMemory
+        stopReason = .pressure
+        isWaitingForMemory = budget.policy == .stateGuard
         snapshot = final
 
       case .failed(let error):
@@ -428,6 +588,8 @@ public final class TableSession {
       }
 
       snapshotDidChange()
+
+      if isWaitingForMemory, budget.level == .normal { restartLoad() }
     }
   }
 
@@ -483,7 +645,7 @@ public final class TableSession {
   private func snapshotDidChange() {
     if query.isEmpty || restoredQueryWaits {
       selection = .all(count: snapshot.rowCount)
-      sortSkipped = false
+      sortSkipReason = nil
       onChange?()
       return
     }
@@ -504,7 +666,7 @@ public final class TableSession {
 
     if query.isEmpty {
       selection = .all(count: snapshot.rowCount)
-      sortSkipped = false
+      sortSkipReason = nil
       onChange?()
       return
     }
@@ -526,7 +688,7 @@ public final class TableSession {
 
       if case .done(let result, let skipped) = outcome {
         self.selection = result
-        self.sortSkipped = skipped
+        self.sortSkipReason = skipped
       }
 
       self.evaluation = nil

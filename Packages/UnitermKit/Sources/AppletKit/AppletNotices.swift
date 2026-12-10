@@ -39,6 +39,16 @@ public struct AppletNotice: Hashable, Sendable {
     self.delivery = delivery
     self.key = key ?? text
   }
+
+  /// The notice with the file it is about in front of its text, for a notice about a tab the user
+  /// cannot see. The key stays, so the notice is still the same notice.
+  public func naming(file: String) -> AppletNotice {
+    var named = self
+
+    named.text = "\u{201C}\(file)\u{201D}: \(text)"
+
+    return named
+  }
 }
 
 /// The notices an applet has posted to the status bar for what it shows now, so each is posted
@@ -69,4 +79,52 @@ public struct AppletNotices: Sendable {
   public mutating func reset() {
     posted = []
   }
+}
+
+/// The notices of an applet with several tabs, kept for each tab so a tab's load never drops what
+/// another tab has posted.
+///
+/// A tab's notice posts once per load of that tab. Opening a new tab starts an empty record for it
+/// and touches no other. A tab that is not the selected one is hidden, so its notice names its
+/// file. The user would otherwise read a sentence about a tab they cannot see.
+public struct TabNotices: Sendable {
+  private var byTab: [AppletTabID: AppletNotices] = [:]
+
+  public init() {}
+
+  /// The notices of `notices` not yet posted for `tab`, in order. A hidden tab's notices carry its
+  /// file name in front, so the status line says which file they are about. `file` names the
+  /// tab's file, or nil for a tab with none, which then needs no name.
+  public mutating func unposted(
+    _ notices: [AppletNotice], for tab: AppletTabID, file: String?, isSelected: Bool
+  ) -> [AppletNotice] {
+    let fresh = byTab[tab, default: AppletNotices()].unposted(notices)
+
+    guard !isSelected, let file else { return fresh }
+
+    return fresh.map { $0.naming(file: file) }
+  }
+
+  /// Forgets what was posted for `tab`, as when its file loads again.
+  public mutating func reset(_ tab: AppletTabID) {
+    byTab[tab]?.reset()
+  }
+
+  /// Drops a closed tab's record.
+  public mutating func forget(_ tab: AppletTabID) {
+    byTab[tab] = nil
+  }
+
+  /// What was posted for `tab`, for a viewer that sets it aside while another table covers the
+  /// tab's own and puts it back with `restore`.
+  public func posted(for tab: AppletTabID) -> AppletNotices {
+    byTab[tab] ?? AppletNotices()
+  }
+
+  /// Puts back what `posted(for:)` set aside.
+  public mutating func restore(_ posted: AppletNotices, for tab: AppletTabID) {
+    byTab[tab] = posted
+  }
+
+  public var tabCount: Int { byTab.count }
 }

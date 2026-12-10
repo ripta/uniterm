@@ -228,6 +228,96 @@ final class TextViewerUITests: UnitermUITestCase {
     attachScreenshot("text viewer, PDF", of: window, in: app)
   }
 
+  private func plantTabs(_ files: [URL], selected: Int) throws {
+    let folder = files[0].deletingLastPathComponent().path
+    let tabs = files.map { "{\"startDirectory\":\"\(folder)\",\"path\":\"\($0.path)\"}" }
+      .joined(separator: ",")
+
+    try plantLayout(
+      """
+      {"version":1,"windows":[{"frame":{"x":100,"y":100,"width":900,"height":600},"highWaterMark":1,
+      "tree":{"kind":"pane","id":1,"applet":{"type":"text-viewer","version":3,
+      "payload":{"tabs":[\(tabs)],"selected":\(selected)}}}}]}
+      """)
+  }
+
+  /// Catches a tab bar that shows nothing, one that is unreadable on a palette, and a second file
+  /// that reads as a replaced one. The pane restores three tabs, and the bar and the selected
+  /// document go to the review in Light. The test checks that the bar exists and that the selected
+  /// tab's document shows. A person reads the capture for contrast and the selected tab's look.
+  func testTheTabBarShowsThreeFilesInLight() throws {
+    try checkTheTabBar(appearance: "light")
+  }
+
+  /// Catches the same regressions as `testTheTabBarShowsThreeFilesInLight`, with the capture in Dark.
+  func testTheTabBarShowsThreeFilesInDark() throws {
+    try checkTheTabBar(appearance: "dark")
+  }
+
+  private func checkTheTabBar(appearance: String) throws {
+    let folder = try makeFolder()
+    let one = try writePDF("paper.pdf", pages: ["one", "two"], in: folder)
+    let two = try writePDF("notes.pdf", pages: ["a", "b", "c"], in: folder)
+    let three = try writePDF(
+      "a-much-longer-file-name-for-the-third-tab.pdf", pages: ["x"], in: folder)
+
+    try plantTabs([one, two, three], selected: 1)
+
+    let app = launchApp(settings: ["appearance": appearance])
+    let window = mainWindow(in: app)
+
+    XCTAssertTrue(
+      waitFor(segment(0, in: window), timeout: 20) { $0 == "Page 1 of 3" },
+      "the selected tab is not the one that was saved")
+    XCTAssertTrue(
+      window.descendants(matching: .any)["new-tab"].appears(timeout: 5),
+      "the tab bar shows no New Tab")
+
+    settleForScreenshot()
+    keepForReview(window, check: "text-viewer-tab-bar", name: appearance)
+  }
+
+  /// Catches a New Tab that replaces the file, and a tab bar whose New Tab opens no panel. The bar
+  /// of two restored tabs offers New Tab. It adds the chosen file as a tab and selects it, and the
+  /// first tab keeps its file.
+  func testTheTabBarsNewTabButtonAddsATabForTheChosenFile() throws {
+    let folder = try makeFolder()
+    let one = try writePDF("paper.pdf", pages: ["one", "two"], in: folder)
+    let two = try writePDF("notes.pdf", pages: ["a", "b", "c"], in: folder)
+    let added = try writePDF("added.pdf", pages: ["p", "q", "r", "s"], in: folder)
+
+    try plantTabs([one, two], selected: 0)
+
+    let app = launchApp()
+    let window = mainWindow(in: app)
+
+    XCTAssertTrue(
+      waitFor(segment(0, in: window), timeout: 20) { $0 == "Page 1 of 2" },
+      "the restored tab never showed")
+
+    let newTab = window.descendants(matching: .any)["new-tab"]
+
+    XCTAssertTrue(newTab.appears(timeout: 5), "the tab bar shows no New Tab")
+    newTab.click()
+    choose(added, in: app, window: window)
+
+    XCTAssertTrue(
+      waitFor(segment(0, in: window), timeout: 20) { $0 == "Page 1 of 4" },
+      "the chosen file was not shown in a new tab")
+
+    app.typeKey("1", modifierFlags: .command)
+
+    XCTAssertTrue(
+      waitFor(segment(0, in: window), timeout: 10) { $0 == "Page 1 of 2" },
+      "the first tab lost its file")
+
+    app.typeKey("2", modifierFlags: .command)
+
+    XCTAssertTrue(
+      waitFor(segment(0, in: window), timeout: 10) { $0 == "Page 1 of 3" },
+      "the second tab lost its file")
+  }
+
   /// Catches an RTF that does not reach the text view in the real app, which reads it only in the
   /// sandboxed helper. A planted pane restores the RTF and shows its character count.
   func testARestoredRTFOpensThroughTheSandboxedHelper() throws {
@@ -912,7 +1002,7 @@ final class TextViewerUITests: UnitermUITestCase {
                       {:open :text-viewer :control :remote-controlled :weight 2}]}))
 
       (def [_ placed] (layout :panes))
-      (def viewer (placed :pane-id))
+      (def viewer (placed :tab-id))
 
       (defn send [name arguments]
         (def [ok result] (protect (uniterm/send-command viewer :text-viewer [0 0] name arguments)))
@@ -1497,7 +1587,7 @@ final class TextViewerUITests: UnitermUITestCase {
                     {:open :text-viewer :control :remote-controlled :weight 3}]}))
 
     (def [_ placed] (layout :panes))
-    (def viewer (placed :pane-id))
+    (def viewer (placed :tab-id))
 
     (defn send [name arguments]
       (def [ok result] (protect (uniterm/send-command viewer :text-viewer [0 0] name arguments)))
@@ -1625,7 +1715,7 @@ final class TextViewerUITests: UnitermUITestCase {
                     {:open :text-viewer :control :remote-controlled :weight 3}]}))
 
     (def [_ placed] (layout :panes))
-    (def viewer (placed :pane-id))
+    (def viewer (placed :tab-id))
 
     (defn send [name arguments]
       (def [ok result] (protect (uniterm/send-command viewer :text-viewer [0 0] name arguments)))

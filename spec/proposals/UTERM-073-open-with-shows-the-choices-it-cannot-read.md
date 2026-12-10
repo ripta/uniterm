@@ -2,7 +2,7 @@
 
 **Status:** accepted
 **Created:** 2026-11-27
-**Updated:** 2026-12-08
+**Updated:** 2026-12-09
 
 ## Dependencies
 
@@ -237,6 +237,7 @@ None.
 - 2026-12-08: No decision earns an ADR. The writers' rule for the key applies ADR-18's Consequences, and the rest
   applies ADR-18 P2, P3, and P5.
 - 2026-12-08: Accepted by the user.
+- 2026-12-09: Scheduled as UTERM-073 M1-M2 in queue.md.
 
 ## References
 

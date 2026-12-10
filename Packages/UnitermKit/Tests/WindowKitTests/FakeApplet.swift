@@ -64,14 +64,19 @@ class FakeApplet: Applet {
   var closed = false
 
   /// Unsaved work the applet reports, and what its save answers.
-  private var storedUnsavedWork: AppletUnsavedWork?
+  private var storedUnsavedWork: [AppletUnsavedWork] = []
 
-  var unsavedWork: AppletUnsavedWork? {
+  var unsavedWork: [AppletUnsavedWork] {
     get {
       unsavedWorkReads += 1
       return storedUnsavedWork
     }
     set { storedUnsavedWork = newValue }
+  }
+
+  /// Gives the applet one tab's worth of unsaved work, or none, for a test that needs no more.
+  func holdUnsaved(_ label: String?) {
+    unsavedWork = label.map { [AppletUnsavedWork(label: $0, tab: .make())] } ?? []
   }
 
   var saveSucceeds = true
@@ -80,7 +85,7 @@ class FakeApplet: Applet {
   func saveUnsavedWork() async -> Bool {
     saves += 1
 
-    if saveSucceeds { unsavedWork = nil }
+    if saveSucceeds { unsavedWork = [] }
 
     return saveSucceeds
   }

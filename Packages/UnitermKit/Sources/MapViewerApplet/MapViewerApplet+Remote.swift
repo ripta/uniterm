@@ -1,6 +1,7 @@
 import AppKit
 import AppletKit
 import GeoData
+import SourceAccess
 import Theme
 
 /// The map's side of the applet command hook. Shared dispatch has already checked the caller's
@@ -16,11 +17,63 @@ import Theme
 extension MapViewerApplet: AppletCommandHandling {
   public var commandSchema: AppletCommandSchema { Self.remoteSchema }
 
+  public nonisolated static var remoteSchema: AppletCommandSchema { MapTab.remoteSchema }
+
   public func perform(_ command: ValidatedAppletCommand) throws(AppletCommandError)
     -> AppletCommandReply
   {
     guard !closed else { throw AppletCommandError(.notFound, "the pane is closed") }
 
+    if command.name == ViewerOpen.name { return try open(command) }
+
+    let id = try namedTab(of: command)
+
+    guard let tab = tabByID[id] else { throw AppletCommandError(.notFound, "the tab is not open") }
+
+    let reply = try tab.run(command)
+
+    guard case .immediate(let value) = reply else { return reply }
+
+    return .immediate(value.naming(tab: id))
+  }
+
+  /// Opens a file in a tab of its own and answers with the tab's identity. The new tab is selected
+  /// and owned by the opener, like one the user opens. A pane that holds nothing gives its
+  /// placeholder tab up for it.
+  private func open(_ command: ValidatedAppletCommand) throws(AppletCommandError)
+    -> AppletCommandReply
+  {
+    guard let caller = command.caller else {
+      throw AppletCommandError(.permissionMissing, "the open command needs a grant to act under")
+    }
+
+    guard let opened = command.opened["path"], let real = DescriptorPath.read(opened.fileDescriptor)
+    else { throw AppletCommandError(.failed, "the host opened nothing to open") }
+
+    var made: AppletTabID?
+
+    let took = try host?.applet(self, take: .opening, for: command.budget) {
+      let file = URL(fileURLWithPath: real)
+
+      made = addTab(
+        opening: file, startDirectory: SourceStartDirectory.of(file, isFolder: false),
+        for: caller)
+
+      return true
+    }
+
+    guard took == true, let made else {
+      throw AppletCommandError(.failed, "the pane could not open the file")
+    }
+
+    return .immediate(JSONValue.object([:]).naming(tab: made))
+  }
+}
+
+extension MapTab {
+  func run(_ command: ValidatedAppletCommand) throws(AppletCommandError)
+    -> AppletCommandReply
+  {
     let arguments = command.arguments
 
     if Self.editCommands.contains(command.name) {
@@ -300,7 +353,7 @@ extension MapViewerApplet: AppletCommandHandling {
         .badArgument, "the region is off the globe. Its edges must stay between the poles")
     }
 
-    content.show(region: region)
+    builtContent?.show(region: region)
     regionSettled(region)
 
     return .object([:])
@@ -309,13 +362,14 @@ extension MapViewerApplet: AppletCommandHandling {
   // MARK: Events
 
   func mapClicked(at coordinate: GeoCoordinate) {
-    guard events.isConnected, coordinate.latitude.isFinite, coordinate.longitude.isFinite else {
-      return
-    }
+    guard let events = pane?.events, events.isConnected, coordinate.latitude.isFinite,
+      coordinate.longitude.isFinite
+    else { return }
 
     events.emit(
       "map-clicked",
       .object([
+        "tab": .string(id.replyText),
         "latitude": .number(max(-90, min(90, coordinate.latitude))),
         "longitude": .number(Self.wrapped(longitude: coordinate.longitude)),
       ]))
@@ -325,9 +379,11 @@ extension MapViewerApplet: AppletCommandHandling {
   /// a listing gives, but only when the receiver may see the pane's file now. Otherwise it carries
   /// the source marker alone, so nothing from the user's file reaches a driver that may not read it.
   func pinSelected(_ annotation: MapPinAnnotation) {
-    guard events.isConnected else { return }
+    guard let events = pane?.events, events.isConnected else { return }
 
-    var fields: [String: JSONValue] = ["source": .string("file")]
+    var fields: [String: JSONValue] = [
+      "source": .string("file"), "tab": .string(id.replyText),
+    ]
 
     if events.access.mayShow(source: record.path), let address = selectedAddress(of: annotation) {
       fields[address.key] = address.value
@@ -438,7 +494,7 @@ extension MapViewerApplet: AppletCommandHandling {
 
 // MARK: - The schema
 
-extension MapViewerApplet {
+extension MapTab {
   private nonisolated static var accentNames: [String] { ThemeToken.accents.map(\.rawValue) }
 
   private nonisolated static let coordinate = AppletValueSchema.object(
@@ -482,9 +538,10 @@ extension MapViewerApplet {
   /// the `uniterm:id` the file stores, or by its place in the file with the coordinate the caller
   /// expects there. A command that scopes many pins names an ID prefix, matched at a slash. Each
   /// edit is one undo step, and the file changes only when the user saves.
-  public nonisolated static let remoteSchema = AppletCommandSchema(
+  nonisolated static let remoteSchema = AppletCommandSchema(
     appletType: MapViewerDescription.typeID, version: AppletSchemaVersion(0, 0),
     commands: [
+      ViewerOpen.schema(opening: "a GeoJSON file", example: "/Users/me/places.geojson"),
       AppletMessageSchema(
         name: "add-pin",
         summary:
@@ -576,21 +633,25 @@ extension MapViewerApplet {
         summary:
           "The user pressed and released the primary button on the empty map, without dragging. A click on a pin or a cluster does not send this event.",
         arguments: AppletObjectSchema([
+          "tab": .init(.string(maxBytes: 256)),
           "latitude": .init(.number(minimum: -90, maximum: 90)),
           "longitude": .init(.number(minimum: -180, maximum: 180)),
         ]),
-        example: .object(["latitude": .number(37.77), "longitude": .number(-122.42)])),
+        example: .object([
+          "tab": .string("t:1"), "latitude": .number(37.77), "longitude": .number(-122.42),
+        ])),
       AppletMessageSchema(
         name: "pin-selected",
         summary:
           "The user selected one pin. The event carries source file. It also carries the pin's address, an id or an at, when the receiver may read the pane's file now, checked as the event is sent. The address is the one pins gives and add-pin and remove-pin take. A receiver that may not read the file gets source alone, and no value from the file. Selecting a cluster sends no event.",
         arguments: AppletObjectSchema([
+          "tab": .init(.string(maxBytes: 256)),
           "source": .init(.choice(["file"])),
           "id": .init(.string(maxBytes: CommandPinLimits.maxIDBytes), required: false),
           "at": .init(at, required: false),
         ]),
         example: .object([
-          "source": .string("file"),
+          "tab": .string("t:1"), "source": .string("file"),
           "at": .object([
             "position": .string("3:0"),
             "coordinate": .object(["latitude": .number(37.77), "longitude": .number(-122.42)]),

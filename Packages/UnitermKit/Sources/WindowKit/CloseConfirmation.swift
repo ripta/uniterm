@@ -128,11 +128,32 @@ public struct UnsavedQuestion: Sendable, Equatable {
 public typealias UnsavedConfirmer =
   @MainActor (_ question: UnsavedQuestion, _ window: NSWindow?) async -> UnsavedAnswer
 
+/// Asks about unsaved work, and ends as a cancel when the lifetime does. Tests replace it.
+public typealias UnsavedHandoffConfirmer =
+  @MainActor (_ question: UnsavedQuestion, _ window: NSWindow?, _ lifetime: LinkLifetime) async ->
+  UnsavedAnswer
+
 public enum UnsavedDialog {
   /// Asks in a sheet on the window, or in a modal alert when the window is not on screen. Save is
   /// the default button, as in every Mac document app, and Escape cancels.
   @MainActor
   public static let present: UnsavedConfirmer = { question, window in
+    await ask(question, window, lifetime: nil)
+  }
+
+  /// Asks as `present` does, and takes the question down as a cancel when the lifetime ends. A
+  /// lifetime that already ended asks nothing.
+  @MainActor
+  public static let presentEnding: UnsavedHandoffConfirmer = { question, window, lifetime in
+    await ask(question, window, lifetime: lifetime)
+  }
+
+  @MainActor
+  private static func ask(
+    _ question: UnsavedQuestion, _ window: NSWindow?, lifetime: LinkLifetime?
+  ) async -> UnsavedAnswer {
+    if lifetime?.hasEnded == true { return .cancel }
+
     let alert = NSAlert()
     alert.alertStyle = .warning
     alert.messageText = question.title
@@ -148,10 +169,19 @@ public enum UnsavedDialog {
     alert.window.setAccessibilityIdentifier("unsaved-confirmation")
 
     let response: NSApplication.ModalResponse
+
     if let window, window.isVisible {
+      let handler = lifetime?.onEnd { [weak window] in
+        window?.endSheet(alert.window, returnCode: .alertSecondButtonReturn)
+      }
+
       response = await alert.beginSheetModal(for: window)
+      lifetime?.removeHandler(handler)
     } else {
+      let handler = lifetime?.onEnd { NSApp.abortModal() }
+
       response = alert.runModal()
+      lifetime?.removeHandler(handler)
     }
 
     switch response {

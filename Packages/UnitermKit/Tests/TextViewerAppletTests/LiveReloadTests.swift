@@ -25,10 +25,12 @@ final class LiveReloadTests: XCTestCase {
 
     applet.host = host
 
-    if let size { applet.content.frame = NSRect(origin: .zero, size: size) }
+    if let size { applet.view.frame = NSRect(origin: .zero, size: size) }
 
     try applet.replaceSource(with: file, startDirectory: scratch.url.path)
     _ = await Harness.settled(applet)
+
+    applet.view.layoutSubtreeIfNeeded()
 
     return applet
   }

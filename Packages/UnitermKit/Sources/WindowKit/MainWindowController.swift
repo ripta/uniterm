@@ -347,6 +347,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
 
   /// Asks before a close would lose unsaved work. Tests replace it.
   var unsavedConfirmer: UnsavedConfirmer = UnsavedDialog.present
+  var endingUnsavedConfirmer: UnsavedHandoffConfirmer = UnsavedDialog.presentEnding
 
   /// The question the window is asking now, if any. A second question is not stacked on it.
   private(set) var pendingGuard: Task<Void, Never>?
@@ -1137,11 +1138,10 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     if access != .disconnected {
-      let control = paneControls.set(access, for: created)
-      applet.controlDidChange(control)
-
-      (applet as? any CallerOwning)?.adoptFirstTab(for: AppletCaller(grant: owner.description))
+      applet.controlDidChange(paneControls.set(access, for: created))
     }
+
+    adoptFirstTab(of: applet, for: owner, controlled: access != .disconnected)
 
     refreshControlMarks()
     startPendingApplets()
@@ -1161,15 +1161,34 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     else { return nil }
 
     if access != .disconnected {
-      let control = paneControls.set(access, for: pane)
-      applet.controlDidChange(control)
-
-      (applet as? any CallerOwning)?.adoptFirstTab(for: AppletCaller(grant: owner.description))
+      applet.controlDidChange(paneControls.set(access, for: pane))
     }
+
+    adoptFirstTab(of: applet, for: owner, controlled: access != .disconnected)
 
     refreshControlMarks()
 
     return pane
+  }
+
+  /// Records the program as the owner of a new pane's first tab. An applet whose owners end with any
+  /// change of control is adopted only once its pane is controlled. A viewer's owners survive the
+  /// change, so its first tab is the program's from creation, enabled or disconnected.
+  func adoptFirstTab(of applet: any Applet, for owner: GroupOwner, controlled: Bool) {
+    guard let owning = applet as? any TabOwning, controlled || owning.ownersSurviveControlChange
+    else { return }
+
+    owning.adoptFirstTab(for: AppletCaller(grant: owner.description))
+  }
+
+  /// Gives every tab of each member pane to the owner of the group it just joined. Only an applet
+  /// that records owners for groups takes it. Enable and Run never come here.
+  func handOverTabs(ofMembers members: [NodeID], to owner: GroupOwner) {
+    let grant = AppletCaller(grant: owner.description)
+
+    for member in members {
+      (paneArea.applet(for: member) as? any ViewerTabOwning)?.handOverTabs(to: grant)
+    }
   }
 
   /// The panes of the groups `owner` owns in this window, as members, oldest first.
@@ -1247,9 +1266,9 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
 
       if request.access != .disconnected {
         applet.controlDidChange(paneControls.set(request.access, for: pane))
-        (applet as? any CallerOwning)?.adoptFirstTab(
-          for: AppletCaller(grant: owner.description))
       }
+
+      adoptFirstTab(of: applet, for: owner, controlled: request.access != .disconnected)
 
       if let exec = request.exec {
         do {
@@ -1479,7 +1498,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
       discard(pane)
     } else if appletEnded || exitedApplets.contains(ObjectIdentifier(applet)) {
       describeAndClose(pane)
-    } else if applet.unsavedWork != nil {
+    } else if !applet.unsavedWork.isEmpty {
       askAboutUnsaved(pane, applet: applet)
     } else if applet.isRunningSomething {
       askBeforeClosing(pane, applet: applet)
@@ -1491,11 +1510,13 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// Asks Save, Don't Save, or Cancel for one pane. Once the work is saved or let go, the close
   /// goes on as any other, asking about a running program when there is one.
   private func askAboutUnsaved(_ pane: NodeID, applet: any Applet) {
-    guard pendingGuard == nil, let label = applet.unsavedWork?.label else { return }
+    let labels = applet.unsavedWork.map(\.label)
+
+    guard pendingGuard == nil, !labels.isEmpty else { return }
 
     let question = UnsavedQuestion(
       title: "Save changes before closing this pane?",
-      detail: "Your changes are lost if you don\u{2019}t save them.", labels: [label])
+      detail: "Your changes are lost if you don\u{2019}t save them.", labels: labels)
 
     pendingGuard = Task { @MainActor [weak self] in
       guard let self else { return }
@@ -1517,13 +1538,13 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
 
   /// What in this window holds unsaved work, as a dialog names it.
   public var unsavedLabels: [String] {
-    paneArea.applets.compactMap { $0.unsavedWork?.label }
+    paneArea.applets.flatMap { $0.unsavedWork.map(\.label) }
   }
 
   /// Asks about the unsaved work in `applets`, and saves it when the user says so. Returns true
   /// when the close may go ahead: nothing was unsaved, the user let it go, or every save worked.
   func settleUnsaved(_ applets: [any Applet], question: UnsavedQuestion) async -> Bool {
-    let holding = applets.filter { $0.unsavedWork != nil }
+    let holding = applets.filter { !$0.unsavedWork.isEmpty }
 
     guard !holding.isEmpty else { return true }
 
@@ -1535,7 +1556,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
       return true
 
     case .save:
-      for applet in holding where applet.unsavedWork != nil {
+      for applet in holding where !applet.unsavedWork.isEmpty {
         guard await applet.saveUnsavedWork() else { return false }
       }
 
@@ -2128,6 +2149,25 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     defer { lifetimeQuestions.release() }
 
     return await endingConfirmer(question, window, lifetime)
+  }
+
+  /// Asks Save, Don't Save, or Cancel for the unsaved work of the tabs an applet is about to close.
+  /// The question waits its turn behind the window's other questions that carry a lifetime.
+  public func applet(
+    _ applet: any Applet, askUnsaved question: AppletUnsavedQuestion, lifetime: LinkLifetime
+  ) async -> AppletUnsavedAnswer {
+    guard await lifetimeQuestions.acquire(lifetime: lifetime) else { return .cancel }
+
+    defer { lifetimeQuestions.release() }
+
+    let asked = UnsavedQuestion(
+      title: question.title, detail: question.detail, labels: question.labels)
+
+    switch await endingUnsavedConfirmer(asked, window, lifetime) {
+    case .save: return .save
+    case .discard: return .discard
+    case .cancel: return .cancel
+    }
   }
 
   public func applet(

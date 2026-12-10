@@ -32,7 +32,7 @@ final class TextViewerScriptTests: XCTestCase {
                     {:open :text-viewer :control :remote-controlled :weight 2}]}))
 
     (def [_ placed] (layout :panes))
-    (def viewer (placed :pane-id))
+    (def viewer (placed :tab-id))
 
     (defn send [name arguments]
       (def [ok result] (protect (uniterm/send-command viewer :text-viewer [0 0] name arguments)))

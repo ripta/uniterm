@@ -2,7 +2,7 @@
 
 **Status:** accepted
 **Created:** 2026-11-27
-**Updated:** 2026-12-08
+**Updated:** 2026-12-09
 
 ## Dependencies
 
@@ -515,6 +515,7 @@ None.
   "How a stand-in behaves" and "Kept-aside copies take a name older builds do not count" hold the mechanisms this
   review chose. "A saved control travels with its pane" and "A member at the top of the file is written back" hold the
   two points the user chose inside "A part this build does not hold". No rule changed. (autonomous)
+- 2026-12-09: Scheduled as UTERM-071 M1-M3 in queue.md.
 
 ## References
 

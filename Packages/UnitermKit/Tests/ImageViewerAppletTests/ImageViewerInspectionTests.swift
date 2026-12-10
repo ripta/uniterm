@@ -13,7 +13,7 @@ import XCTest
 @MainActor
 final class ImageViewerInspectionTests: XCTestCase {
   private var folder: URL!
-  private var applets: [ImageViewerApplet] = []
+  private var applets: [ImageTab] = []
   private var hosts: [RecordingHost] = []
 
   override func setUp() async throws {
@@ -26,25 +26,27 @@ final class ImageViewerInspectionTests: XCTestCase {
     try? FileManager.default.removeItem(at: folder.deletingLastPathComponent())
   }
 
-  private func make() -> ImageViewerApplet {
-    let applet = ImageViewerApplet(
+  private func make() -> ImageTab {
+    let pane = ImageViewerApplet(
       startDirectory: folder.path, settings: Harness.settings(),
       helperBudget: ImageHelperBudget(limit: 8 << 30, floor: 1 << 30),
       bitmapBudget: ImageBitmapBudget(limit: 1 << 30, floor: 256 << 20),
       directories: DirectoryResolver.testing())
+    let applet = pane.selected
 
     let host = RecordingHost()
 
     hosts.append(host)
-    applet.host = host
+    pane.host = host
     applet.view.frame = NSRect(x: 0, y: 0, width: 300, height: 300)
     applet.view.layoutSubtreeIfNeeded()
     applets.append(applet)
+    PaneKeeper.keep(pane)
 
     return applet
   }
 
-  private func fields(_ applet: ImageViewerApplet) -> [String: AppletInspectionField.Value] {
+  private func fields(_ applet: ImageTab) -> [String: AppletInspectionField.Value] {
     var found: [String: AppletInspectionField.Value] = [:]
 
     for section in applet.inspectionSections() {
@@ -85,7 +87,7 @@ final class ImageViewerInspectionTests: XCTestCase {
     XCTAssertEqual(shown["load-origin"], .text("user"))
 
     XCTAssertEqual(applet.inspectionSections(), applet.inspectionSections())
-    XCTAssertEqual(applet.inspectionSections(of: AppletTabID(epoch: 0, serial: 0)), [])
+    XCTAssertEqual(applet.inspectionSections(of: AppletTabID.make()), [])
     XCTAssertFalse(
       applet.inspectionSections().flatMap(\.fields).contains { $0.id.contains("images") },
       "the listing itself was published")

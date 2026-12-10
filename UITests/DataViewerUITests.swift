@@ -5,8 +5,8 @@ import XCTest
 /// window server: the launcher entry, the open panel, the router's choice of applet for a CSV
 /// file, and a layout that comes back over a relaunch.
 ///
-/// A drop of several files is refused with a message, but XCUITest cannot start a drag from
-/// Finder. The package tests prove that rule on the applet's drop entry point.
+/// A drop of files adds a tab for each, but XCUITest cannot start a drag from Finder. The package
+/// tests prove that rule on the applet's drop entry point.
 @MainActor
 final class DataViewerUITests: UnitermUITestCase {
   private let closeWindowsOnQuit = ["-NSQuitAlwaysKeepsWindows", "NO"]
@@ -42,6 +42,188 @@ final class DataViewerUITests: UnitermUITestCase {
     window.descendants(matching: .any).matching(identifier: "status-applet-0").firstMatch
   }
 
+  private func plantTabs(_ files: [URL], selected: Int, filters: [Int: String] = [:]) throws {
+    let folder = files[0].deletingLastPathComponent().path
+    let tabs = files.enumerated().map { index, file in
+      let filter = filters[index].map { ",\"filter\":\"\($0)\"" } ?? ""
+
+      return "{\"startDirectory\":\"\(folder)\",\"path\":\"\(file.path)\"\(filter)}"
+    }.joined(separator: ",")
+
+    try plantLayout(
+      """
+      {"version":1,"windows":[{"frame":{"x":100,"y":100,"width":900,"height":600},"highWaterMark":1,
+      "tree":{"kind":"pane","id":1,"applet":{"type":"data-viewer","version":2,
+      "payload":{"tabs":[\(tabs)],"selected":\(selected)}}}}]}
+      """)
+  }
+
+  /// Catches a tab bar that shows nothing, one that is unreadable on a palette, and a second file
+  /// that reads as a replaced one. The pane restores three tabs, and the bar and the selected
+  /// table go to the review in Light. The test checks that the bar exists and that the selected
+  /// tab's rows show. A person reads the capture for contrast and the selected tab's look.
+  func testTheTabBarShowsThreeFilesInLight() throws {
+    try checkTheTabBar(appearance: "light")
+  }
+
+  /// Catches the same regressions as `testTheTabBarShowsThreeFilesInLight`, with the capture in Dark.
+  func testTheTabBarShowsThreeFilesInDark() throws {
+    try checkTheTabBar(appearance: "dark")
+  }
+
+  private func checkTheTabBar(appearance: String) throws {
+    let one = try makeCSV("region,amount\neast,3\nwest,5\n", name: "sales.csv")
+    let folder = one.deletingLastPathComponent()
+    let two = folder.appendingPathComponent("costs.csv")
+    let three = folder.appendingPathComponent("a-much-longer-file-name-for-the-third-tab.csv")
+
+    try Data("name\nann\nbob\ncy\n".utf8).write(to: two)
+    try Data("sku,count\n1,4\n".utf8).write(to: three)
+    try plantTabs([one, two, three], selected: 1)
+
+    let app = launchApp(settings: ["appearance": appearance])
+    let window = mainWindow(in: app)
+
+    XCTAssertTrue(window.tables["data-viewer-table"].appears(timeout: 20), "no table")
+    XCTAssertTrue(
+      waitFor(window.staticTexts["data-viewer-file-name"], timeout: 5) { $0 == "costs.csv" },
+      "the selected tab is not the one that was saved")
+    XCTAssertTrue(
+      window.descendants(matching: .any)["new-tab"].appears(timeout: 5),
+      "the tab bar shows no New Tab")
+    XCTAssertTrue(waitFor(countText(in: window), timeout: 10) { $0 == "3 rows" })
+
+    settleForScreenshot()
+    keepForReview(window, check: "data-viewer-tab-bar", name: appearance)
+  }
+
+  private func shownFile(in window: XCUIElement) -> XCUIElement {
+    window.staticTexts["data-viewer-file-name"]
+  }
+
+  /// Catches a tab key that never reaches the viewer through the window's key route. Cmd-T opens
+  /// the panel and adds a tab. Ctrl-Tab and Cmd-1 move the selection. Cmd-W closes the selected
+  /// tab and the bar hides at one tab. Cmd-Shift-T brings the tab back with its filter.
+  func testTheTabKeysAddSelectCloseAndReopenTabs() throws {
+    let one = try makeCSV("name,amount\nax,3\nbx,1\ncy,2\ndx,5\n", name: "one.csv")
+    let folder = one.deletingLastPathComponent()
+    let two = folder.appendingPathComponent("two.csv")
+    let three = folder.appendingPathComponent("three.csv")
+
+    try Data("name,amount\nax,3\nbx,1\ncy,2\ndx,5\n".utf8).write(to: two)
+    try Data("sku\n1\n".utf8).write(to: three)
+    try plantTabs([one, two], selected: 0, filters: [1: "x"])
+
+    let app = launchApp(realOpenPanel: true)
+    let window = mainWindow(in: app)
+    let name = shownFile(in: window)
+
+    XCTAssertTrue(window.tables["data-viewer-table"].appears(timeout: 20), "no table")
+    XCTAssertTrue(waitFor(name, timeout: 5) { $0 == "one.csv" })
+
+    app.typeKey("t", modifierFlags: .command)
+    choose(three, in: app, window: window)
+
+    XCTAssertTrue(waitFor(name, timeout: 10) { $0 == "three.csv" }, "Cmd-T added no tab")
+    XCTAssertTrue(window.descendants(matching: .any)["tab-2"].appears(timeout: 5))
+
+    app.typeKey("\t", modifierFlags: .control)
+    XCTAssertTrue(
+      waitFor(name, timeout: 5) { $0 == "one.csv" }, "Ctrl-Tab did not wrap to the first")
+
+    app.typeKey("2", modifierFlags: .command)
+    XCTAssertTrue(waitFor(name, timeout: 10) { $0 == "two.csv" }, "Cmd-2 did not select tab 2")
+    XCTAssertTrue(waitFor(countText(in: window), timeout: 10) { $0 == "3 of 4 rows" })
+
+    app.typeKey("1", modifierFlags: .command)
+    XCTAssertTrue(waitFor(name, timeout: 5) { $0 == "one.csv" }, "Cmd-1 did not select tab 1")
+
+    app.typeKey("9", modifierFlags: .command)
+    XCTAssertTrue(waitFor(name, timeout: 5) { $0 == "three.csv" }, "Cmd-9 did not select the last")
+    app.typeKey("w", modifierFlags: .command)
+    XCTAssertTrue(window.descendants(matching: .any)["tab-2"].disappears(timeout: 10))
+
+    app.typeKey("2", modifierFlags: .command)
+    XCTAssertTrue(waitFor(name, timeout: 5) { $0 == "two.csv" })
+    app.typeKey("w", modifierFlags: .command)
+    XCTAssertTrue(
+      window.descendants(matching: .any)["new-tab"].disappears(timeout: 10),
+      "the bar stayed with one tab")
+
+    app.typeKey("t", modifierFlags: [.command, .shift])
+    XCTAssertTrue(
+      window.descendants(matching: .any)["new-tab"].appears(timeout: 10), "no tab came back")
+    XCTAssertTrue(waitFor(name, timeout: 10) { $0 == "two.csv" }, "the wrong tab came back")
+    XCTAssertTrue(
+      waitFor(countText(in: window), timeout: 10) { $0 == "3 of 4 rows" }, "the filter was lost")
+  }
+
+  /// Catches a saved form that changes with the tab count. Three tabs save the list at version 2
+  /// with each path. After the pane closes down to one tab, a quit saves version 1, the record of
+  /// that one file.
+  func testThreeTabsSaveTheListAndOneTabSavesTheSingleForm() throws {
+    let one = try makeCSV("name\nax\n", name: "one.csv")
+    let folder = one.deletingLastPathComponent()
+    let two = folder.appendingPathComponent("two.csv")
+    let three = folder.appendingPathComponent("three.csv")
+
+    try Data("name\nbx\n".utf8).write(to: two)
+    try Data("name\ncy\n".utf8).write(to: three)
+    try plantTabs([one, two, three], selected: 0)
+
+    let first = launchApp(environment: quitSavesOnly, arguments: closeWindowsOnQuit)
+
+    XCTAssertTrue(
+      mainWindow(in: first).tables["data-viewer-table"].appears(timeout: 20), "no table")
+    first.typeKey("q", modifierFlags: .command)
+    XCTAssertTrue(first.wait(for: .notRunning, timeout: 15))
+
+    let several = try savedViewer()
+
+    XCTAssertEqual(several.version, 2)
+    XCTAssertEqual(
+      several.paths.sorted(), [one.path, two.path, three.path].sorted(), "a tab's path was lost")
+
+    let second = launchApp(environment: quitSavesOnly, arguments: closeWindowsOnQuit)
+    let window = mainWindow(in: second)
+
+    XCTAssertTrue(window.tables["data-viewer-table"].appears(timeout: 20), "no table")
+
+    second.typeKey("w", modifierFlags: .command)
+    second.typeKey("w", modifierFlags: .command)
+    XCTAssertTrue(
+      window.descendants(matching: .any)["new-tab"].disappears(timeout: 10),
+      "the bar stayed with one tab")
+
+    second.typeKey("q", modifierFlags: .command)
+    XCTAssertTrue(second.wait(for: .notRunning, timeout: 15))
+
+    let single = try savedViewer()
+
+    XCTAssertEqual(single.version, 1)
+    XCTAssertEqual(single.paths.count, 1)
+  }
+
+  /// The data viewer's saved application version and the paths in its payload, read from the layout
+  /// file the last quit wrote.
+  private func savedViewer() throws -> (version: Int, paths: [String]) {
+    let data = try Data(contentsOf: layoutDirectory.appendingPathComponent("layout.json"))
+    let root = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let windows = try XCTUnwrap(root["windows"] as? [[String: Any]])
+    let tree = try XCTUnwrap(windows.first?["tree"] as? [String: Any])
+    let applet = try XCTUnwrap(tree["applet"] as? [String: Any])
+    let payload = try XCTUnwrap(applet["payload"] as? [String: Any])
+
+    XCTAssertEqual(applet["type"] as? String, "data-viewer")
+
+    let entries = (payload["tabs"] as? [[String: Any]]) ?? [payload]
+
+    return (
+      try XCTUnwrap(applet["version"] as? Int),
+      entries.compactMap { $0["path"] as? String }
+    )
+  }
+
   /// Catches a launcher without the data viewer, a pane that does not offer to open a file, and an
   /// open panel that does not end in a table. Cmd-D shows the launcher, Cmd-3 picks the data
   /// viewer, and the pane's Open button opens a panel that loads the chosen file.
@@ -71,8 +253,9 @@ final class DataViewerUITests: UnitermUITestCase {
   }
 
   /// Catches a pane that hides which file it shows, or that offers no way to open another without
-  /// the File menu. The row beside the filter names the file, and its Open button replaces it.
-  func testTheFileRowNamesTheFileAndItsOpenButtonReplacesIt() throws {
+  /// the File menu. The row beside the filter names the file, and its Open button adds a tab for
+  /// the chosen file and shows it, which brings up the tab bar.
+  func testTheFileRowNamesTheFileAndItsOpenButtonAddsATab() throws {
     let first = try makeCSV("region,amount\neast,3\n", name: "first.csv")
     let second = try makeCSV("name\nann\nbob\n", name: "second.csv")
 
@@ -91,8 +274,11 @@ final class DataViewerUITests: UnitermUITestCase {
 
     choose(second, in: app, window: window)
 
-    XCTAssertTrue(waitFor(name, timeout: 10) { $0 == "second.csv" }, "the file was not replaced")
+    XCTAssertTrue(waitFor(name, timeout: 10) { $0 == "second.csv" }, "the file was not shown")
     XCTAssertTrue(waitFor(countText(in: window), timeout: 10) { $0 == "2 rows" })
+    XCTAssertTrue(
+      window.descendants(matching: .any)["new-tab"].appears(timeout: 5),
+      "the first file was replaced and no tab was added")
   }
 
   /// Catches a File menu without Save Screenshot As, a save that never reaches the save panel, and
@@ -242,8 +428,14 @@ final class DataViewerUITests: UnitermUITestCase {
     let text = app.descendants(matching: .any)["data-viewer-value-text"]
 
     XCTAssertTrue(text.appears(timeout: 10), "the value popover never opened")
+    let whole = waitFor(text, timeout: 5) { $0.hasSuffix("THE END") }
+    let seen = (text.value as? String) ?? "no string value"
+
     XCTAssertTrue(
-      waitFor(text, timeout: 5) { $0.hasSuffix("THE END") }, "the popover cut the value")
+      whole,
+      "the popover cut the value: it shows \(seen.count) of \(long.count) characters ending in "
+        + "\"\(seen.suffix(12))\", text frame \(text.frame), window \(window.frame), "
+        + "popover exists \(app.popovers.firstMatch.exists)")
     XCTAssertTrue(app.buttons["data-viewer-value-copy"].exists, "no Copy button")
   }
 

@@ -57,6 +57,21 @@ The full UI suite takes 25 to 40 minutes and needs the screen left alone. Run it
 - CI runs the full UI suite on every pull request that needs a build, so landing still covers what a scoped check
   skips.
 
+## UI Runs and Other Apps
+
+A local UI run can crash apps that are not uniterm. XCUITest loads Apple's `XCTAutomationSupport` into every app it
+reads. That covers Finder, which three tests bring forward, and whatever app was in front when the run started. On
+2026-12-09 a run crashed both as it ended. See `spec/bugs/20261209-ui-test-run-crashed-finder-and-the-frontmost-app.md`.
+
+- After each local UI run, list `~/Library/Logs/DiagnosticReports` and its `Retired` folder. Look for reports
+  newer than the run's start that are not uniterm's, such as `testmanagerd`, Finder, or another app.
+- When one turns up, start no more UI runs in that session. Tell the user at once, with the report's name and the
+  crashed thread's stack. Record the remaining UI classes as not run.
+- A session that cannot read that folder says so after the first UI run. It does not go on as if the folder were
+  clean.
+- Check the bug file's status before a local UI run. Until it closes, both runs that held `PaneInspectorUITests`
+  ended in such a crash. That is a lead, not a proof.
+
 ## Flaky Tests
 
 Every CI rerun costs a macOS runner for a whole shard, about 18 minutes, plus the wait for a free runner. Fixing a flake

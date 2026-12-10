@@ -2,7 +2,7 @@
 
 **Status:** accepted
 **Created:** 2026-11-27
-**Updated:** 2026-12-08
+**Updated:** 2026-12-09
 
 ## Dependencies
 
@@ -419,6 +419,7 @@ None.
 - 2026-12-08: The critique found two bugs in today's store. Both are filed under `spec/bugs` and covered by M1 checks: a
   second running instance's save brings back hosts another instance cleared, and a file with no `version` member is
   overwritten while version 0 is read as newer.
+- 2026-12-09: Scheduled as UTERM-072 M1 in queue.md.
 
 ## References
 

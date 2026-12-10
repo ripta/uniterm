@@ -65,6 +65,52 @@ fixed ones.
 
 ## Potential
 
+### `SourceOpeningTests.testTheChosenFileReplacesInOneSourceViewersAndAddsATabInTheDataViewer`, a tab count read before the add finished
+
+- Seen: 2026-12-09, once, in a full local `caffeinate -dimsu make test-package` run. It did not run in CI, so it adds
+  nothing to N. It failed again when the class ran alone, so it is closer to confirmed than potential.
+- Evidence: `SourceOpeningTests.swift:187` read the tab list as `["a.csv"]` where `["a.csv", "b.csv"]` was expected.
+  The pane-local Open only queues the add. The add waits for a start-directory check off the main thread. The test
+  asserted without waiting for that add.
+- Cause: the test asserted before the add's completion signal.
+- Fix: `SourceOpening.open` returns the add's task, and the test awaits it. `AddingFakeApplet` lost its yield loop for
+  the same reason.
+- Moves to Fixed with clean CI runs on a head holding the fix.
+
+### `WindowsUITests.testChangingTheDockPositionMovesEveryWindow`, window 1 kept the old dock position
+
+- Seen: 2026-12-09, once, in a local scoped UI run after a text viewer change. It passed when run alone. It did not run
+  in CI, so it adds nothing to N.
+- Evidence: `WindowsUITests.swift`, "window 1 kept it", after the 10 second poll in `waitForBar`. The failure message
+  carried no state, so the run cannot say whether the bar never moved or the accessibility frames never updated.
+- Cause: unknown. The test changes the dock from the menu while window 2 is key. It then reads window 1's accessibility
+  frames, and a window that is not key may report stale frames. That is a guess.
+- Tracing added: `waitForBar` keeps its last observation and the failure message prints it. The observation holds
+  whether the bar and terminal exist, both frames, the window's frame, and how many windows the app reports. A repeat
+  sighting names which of the two readings holds. A bar frame that never moved means the dock change missed the window.
+  A bar frame in the new place on a late read means the accessibility tree lagged.
+- Moves to Fixed once a sighting names the cause and a fix lands.
+
+### `SessionLeaderSignalTests.testAnOrdinaryProcessCanStopContinueAndEndTheWholeSession`, a member read as unreached
+
+- Seen: 2026-12-09, once, in a full local `caffeinate -dimsu make test-package` run. It did not run in CI, so it adds
+  nothing to N. The run's change touched only the data viewer and table code. The class passed alone right after, 3 of 3.
+- Evidence: `SessionLeaderSignalTests.swift:194`, the SIGKILL loop, read `unreached` where anything else was expected.
+  The earlier SIGSTOP and SIGCONT loops, which have their own message, passed. The test failed on its first sighting
+  with no timing or stderr to add.
+- Lead, not confirmed: the loop lists the session's members once and kills them in turn. Killing one member ends
+  others, such as `login` after its shell. A member that is exiting has lost its task before it reads as a zombie.
+  `signal` then reads a token, gets ESRCH, reads no token on the retry, and still sees a matching start time, so it
+  returns `unreached` for a process nothing can stop. A zombie alone does not do it, since `startTimeMicroseconds`
+  reads nil for one and the result is `gone`. The window between the task's end and the zombie is not measured.
+- Not known: which member it was, and whether the guard's token read or its signal failed.
+- Tracing added 2026-12-09: the SIGKILL loop's failure message lists the members in order, and for each signalled
+  member the result, the start time read right after, and `kill(pid, 0)`. At the next sighting, a nil start read with
+  ESRCH after the `unreached` fits the lead, and the fix is then a design call in `ProcessInspection.signal` on what a
+  task-less process that still has a start time reports. A matching start read means the member still lived, which
+  points at the token read or at a permission refusal.
+- Status: cause unknown, tracing in place.
+
 ### `InspectorConnectionTests.testAFailedCleanupNamesItsCause`, a time limit that started after the clock moved
 
 - Seen: 2026-12-09, once, in CI `package` attempt 2 of #229, run 48297601941, at 12:30. `run-swift-tests` aborted it
@@ -330,6 +376,29 @@ fixed ones.
   `testATickAfterTheCapEndedTheHelperKeepsTheFootprintThatEndedIt` ticks twice back to back with injected reads of
   200 MiB and 0. It read 0 before the fix.
 - Status: fixed locally, no CI sighting. Stays under Potential until the fix lands and CI runs are clean.
+
+### `ListConverterJobTests.testGarbageFromTheHelperIsRefusedAsMisbehavior` and `testAHelperOfAnotherVersionIsRefusedBeforeAnyListMoves`, a watchdog that outran a shell's start
+
+- Seen: 2026-12-09, in every local run for about an hour, alone and in the full `make test-package`. The first failed
+  with `failure(BrowserApplet.ListConvertEnd.helper(HelperHost.HelperEnd.unresponsive))`. The second failed with
+  `XCTAssertEqual failed: (".helper(.unresponsive)") is not equal to (".helper(.versionMismatch)")`. Each took about
+  33 ms. They passed on the same code an hour earlier. They did not run in CI, so they add nothing to N.
+- Cause, reproduced by a script that sleeps 0.5 s before it writes: the helper in both tests is a `#!/bin/sh` script
+  that starts in real time. `runLimited` ticked the job every 5 ms of real time, and its injected clock moved one
+  second per tick. The first tick sends a ping, and the 2 s pong grace passes at the fourth tick, about 20 ms in. A
+  shell that needs longer than that to write its first bytes was ended as unresponsive before it spoke. The job
+  published no event to wait on, so the test could not tell a slow start from a hang. How slow the shell was depends on
+  the machine, which is why the failure came and went with the hour.
+- Fix: `ListConverterJob.onHelperEvent` is called for each event the reader delivers. `runLimited` takes
+  `afterFirstEvent`, and with it no tick runs until the helper's first event arrives. The two tests use it. A helper
+  that sends something is never ended by a watchdog that started before it spoke. A regression that accepted the bytes
+  would still end as unresponsive on later ticks, not hang. Two new tests use the same scripts after `sleep 0.5`. Both
+  ended as unresponsive before the fix, and pass now.
+- Unconfirmed: `testAStoppedHelperIsEndedAsUnresponsive` and `testAHelperThatAnswersPingsPastTheTimeBoundIsEndedAtTheBound`
+  also tick on real time against a real helper that must answer pings. They passed in every run, and use the compiled
+  helper, which starts in about a millisecond. They were not changed. `testAHelperThatNeverReadsIsEndedWhenTheSendPassesTheBound`
+  needs the ticks to run with no event, by design. The slow start was seen in a debug build only.
+- Status: fixed locally. Stays under Potential until CI runs are clean.
 
 ### `BrowserStarterListTests.testTheShippedStarterListBlocksAGenericPathOnTheFirstLoad`, a compile past the first load's bound
 
@@ -1118,6 +1187,22 @@ Fixed by: "Wait for the form's focus before typing its answers" and "Give the Qu
   frontmost. That fits the lost-key entries above.
 - Status: unresolved. The test now waits for the item to take a click, and the failure names the app's state, the
   frontmost app, and the focused element.
+
+### `DataViewerUITests.testADoubleClickOnALongTextCellShowsItsWholeValue`, a popover value that never ended in the cell's last word
+
+- Seen: 2026-12-09, once, in the first UI run of the viewer tabs work. The class ran with `LayoutUITests` and
+  `FileOpenUITests`.
+- Evidence: the value popover appeared, since the wait for `data-viewer-value-text` passed. Then the wait for a value
+  ending in "THE END" ran out after 5 s, at `DataViewerUITests.swift:301`. The test planted one tab, so the multi-tab
+  restore it ran beside is not a cause. The same run failed the two tab bar tests for a reason that was a missing bar on
+  restore, which a fix has since cleared. The long-text test passed on the next run.
+- Suspected cause: unknown. The popover text view takes its whole string at init, so the app never shows a cut value.
+  The accessibility value that XCUITest read may have been read before the text view laid out, or from a text view that
+  had not yet taken its full string.
+- Checked: the failure message of that run held no observed value, so the three readings could not be told apart.
+- Status: unresolved. The failure now names the observed value's length and last characters, the text view's frame, the
+  window's frame, and whether a popover exists. The next sighting shows whether the value was short, empty, or a stale
+  element.
 
 ### `PaneTreeUITests.testFocusMovesWithTheKeyboardAndInputReachesOnlyTheFocusedPane`
 

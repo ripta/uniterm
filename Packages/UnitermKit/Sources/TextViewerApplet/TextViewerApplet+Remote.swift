@@ -6,6 +6,9 @@ import TextViewerModel
 
 /// The viewer's side of the applet command hook. Shared dispatch has already checked the
 /// controller's authority, the schema version, and every argument by the time `perform` runs.
+///
+/// Every command but `open` names a tab, and acts on that tab whatever the user has selected. No
+/// command selects a tab.
 extension TextViewerApplet: AppletCommandHandling {
   public var commandSchema: AppletCommandSchema { Self.remoteSchema }
 
@@ -13,6 +16,12 @@ extension TextViewerApplet: AppletCommandHandling {
     -> AppletCommandReply
   {
     guard !closed else { throw AppletCommandError(.notFound, "the pane is closed") }
+
+    if command.name == ViewerOpen.name { return try open(command) }
+
+    let id = try namedTab(of: command)
+
+    guard let tab = tabByID[id] else { throw AppletCommandError(.notFound, "the tab is not open") }
 
     switch command.name {
     case "show-markdown":
@@ -30,39 +39,39 @@ extension TextViewerApplet: AppletCommandHandling {
 
       let slide = isSlide ? SlideContent(images: command.imageFolder) : nil
 
-      try requireRoom()
-      sourceSwap.cancel()
+      try requireRoom(in: tab)
 
-      return .immediate(handleReply(try beginInlineAside(text, slide: slide)))
+      return .immediate(
+        tab.handleReply(try tab.beginInlineAside(text, slide: slide)))
 
     case "reload":
-      guard record.path != nil else {
-        throw AppletCommandError(.refused, "the pane shows no file to read again")
+      guard tab.record.path != nil else {
+        throw AppletCommandError(.refused, "the tab shows no file to read again")
       }
 
-      try requireRoom()
-      reload()
+      try requireRoom(in: tab)
+      tab.reload()
 
-      return try started(.load)
+      return try tab.started(.load)
 
     case "scroll":
-      try requireNoSlide()
+      try tab.requireNoSlide()
 
       let anchor = try RemoteAnchor(json: command.arguments["anchor"] ?? .null)
 
-      try requireSettledDocument()
-      try requireRoom()
+      try tab.requireSettledDocument()
+      try requireRoom(in: tab)
 
       do {
-        return try scroll(to: anchor)
-      } catch  where error.code == .badArgument && !shows(command.access) {
+        return try tab.scroll(to: anchor)
+      } catch  where error.code == .badArgument && !mayShow(command.access, tab: id) {
         // An anchor past the end of a file the caller may not see would tell it how long the file
         // is. The command answers as it does for a fit, and moves nothing.
-        let handle = try begin(.scroll)
+        let handle = try tab.begin(.scroll)
 
         remote.settle(handle, .done(RemoteLanding()))
 
-        return .immediate(handleReply(handle))
+        return .immediate(tab.handleReply(handle))
       }
 
     case "find":
@@ -70,16 +79,16 @@ extension TextViewerApplet: AppletCommandHandling {
         FindMatching.prepared(query) != nil
       else { throw AppletCommandError(.badArgument, "the query is empty") }
 
-      try requireNoSlide()
+      try tab.requireNoSlide()
 
       var backward = false
 
       if case .bool(let flag)? = command.arguments["backward"] { backward = flag }
 
-      try requireSettledDocument()
-      try requireRoom()
+      try tab.requireSettledDocument()
+      try requireRoom(in: tab)
 
-      return try find(query, backward: backward)
+      return try tab.find(query, backward: backward)
 
     case "wait":
       guard case .number(let number)? = command.arguments["handle"] else {
@@ -92,64 +101,98 @@ extension TextViewerApplet: AppletCommandHandling {
 
       let access = command.access
 
+      // A handle belongs to the tab it was made for. A wait that names another tab with it is told
+      // there is no such result, in either direction, so a tab's handle is never read through
+      // another tab's grant.
+      guard remote.tab(of: Int(number)) == id else {
+        throw AppletCommandError(.notFound, "there is no result under that handle")
+      }
+
       return try remote.wait(
         for: Int(number), milliseconds: milliseconds,
-        mayShow: { [weak self] in self?.shows(access) ?? false })
+        mayShow: { [weak self] in self?.mayShow(access, tab: id) ?? false })
 
     default:
       throw AppletCommandError(.unknownCommand, "the viewer has no such command")
     }
   }
 
-  /// True when the caller may be told about the file the pane shows. Content a controller sent
-  /// itself and the viewer's own inline text always may be.
-  private func shows(_ access: ReadAccess) -> Bool {
-    access.mayShow(source: userFileSource)
-  }
+  // MARK: Open
 
-  // MARK: Handles
-
-  /// A command with an effect refuses before it starts when the pane can keep no more results.
-  private func requireRoom() throws(AppletCommandError) {
-    guard remote.hasRoom else {
-      throw AppletCommandError(
-        .busy, "the pane keeps results for too many commands still running. Wait on one first")
-    }
-  }
-
-  /// The effect has happened, so the reply cannot fail. `requireRoom` checked a moment ago on the
-  /// same turn of the main actor, so a handle is always there.
-  private func started(_ kind: RemoteHandleTable.Kind) throws(AppletCommandError)
+  /// Opens a file as a new tab beside the ones the pane holds, selects it, and answers with the
+  /// tab's identity. The opener owns the tab. A pane that holds no file gives its empty tab to the
+  /// file, with a new ID.
+  private func open(_ command: ValidatedAppletCommand) throws(AppletCommandError)
     -> AppletCommandReply
   {
-    guard let handle = remote.begin(kind) else {
+    guard let caller = command.caller else {
+      throw AppletCommandError(.permissionMissing, "the open command needs a grant to act under")
+    }
+
+    guard let opened = command.opened["path"], let real = DescriptorPath.read(opened.fileDescriptor)
+    else { throw AppletCommandError(.failed, "the host opened nothing to open") }
+
+    var made: AppletTabID?
+
+    let took = try host?.applet(self, take: .opening, for: command.budget) {
+      let file = URL(fileURLWithPath: real)
+
+      made = addTab(
+        opening: file, startDirectory: SourceStartDirectory.of(file, isFolder: false), for: caller)
+
+      return true
+    }
+
+    guard took == true, let made, let tab = tabByID[made] else {
+      throw AppletCommandError(.failed, "the pane could not open the file")
+    }
+
+    return try tab.started(.load)
+  }
+
+  /// A command with an effect refuses before it starts when the tab can keep no more results.
+  private func requireRoom(in tab: TextTab) throws(AppletCommandError) {
+    guard remote.hasRoom(for: tab.id) else {
+      throw AppletCommandError(
+        .busy, "the tab keeps results for too many commands still running. Wait on one first")
+    }
+  }
+}
+
+extension TextTab {
+  /// The effect has happened, so the reply cannot fail. `requireRoom` checked a moment ago on the
+  /// same turn of the main actor, so a handle is always there.
+  func started(_ kind: RemoteHandleTable.Kind) throws(AppletCommandError) -> AppletCommandReply {
+    guard let handle = remote.begin(kind, tab: id) else {
       throw AppletCommandError(.failed, "the pane could not keep a result for the command")
     }
 
     return .immediate(handleReply(handle))
   }
 
-  private func handleReply(_ handle: Int) -> JSONValue {
-    .object(["handle": .number(Double(handle))])
+  /// A reply names the tab it filled, and the host turns the ID into the tab's identity.
+  func handleReply(_ handle: Int) -> JSONValue {
+    JSONValue.object(["handle": .number(Double(handle))]).naming(tab: id)
   }
 
   /// A slide shrinks to fit and a loaded image can change its height, so where a scroll or a find
   /// lands could tell the controller which images the user's grant holds. Both are refused before
   /// they start.
-  private func requireNoSlide() throws(AppletCommandError) {
+  func requireNoSlide() throws(AppletCommandError) {
     if showsSlide {
       throw AppletCommandError(
-        .refused, "the pane shows a slide, which is not scrolled or searched")
+        .refused, "the tab shows a slide, which is not scrolled or searched")
     }
   }
 
   /// Scroll and find act on a document that has settled. While a load runs, the answer is busy and
-  /// names the load's handle when a command started it. Nothing happens either way.
-  private func requireSettledDocument() throws(AppletCommandError) {
+  /// names the load's handle when a command started it. Nothing happens either way. A tab that
+  /// has no view of a document, such as a restored tab not yet read, is refused.
+  func requireSettledDocument() throws(AppletCommandError) {
     if loadInFlight {
       var message = "a load is running"
 
-      if let handle = remote.activeLoad {
+      if let handle = remote.activeLoad(for: id) {
         message += ". Wait on handle \(handle) first"
       } else {
         message += ". Try again once it ends"
@@ -159,31 +202,39 @@ extension TextViewerApplet: AppletCommandHandling {
     }
 
     if case .message = content.body {
-      throw AppletCommandError(.refused, "the pane shows no document")
+      throw AppletCommandError(.refused, "the tab shows no document")
     }
+  }
+
+  func begin(_ kind: RemoteHandleTable.Kind) throws(AppletCommandError) -> Int {
+    guard let handle = remote.begin(kind, tab: id) else {
+      throw AppletCommandError(.busy, "the tab keeps results for too many commands still running")
+    }
+
+    return handle
   }
 
   // MARK: Scroll
 
-  private func scroll(to anchor: RemoteAnchor) throws(AppletCommandError) -> AppletCommandReply {
+  func scroll(to anchor: RemoteAnchor) throws(AppletCommandError) -> AppletCommandReply {
     switch (anchor, content.body) {
     case (.page(let index, let x, let y), .pdf):
       guard let document = content.pdfView.document, index < document.pageCount else {
         throw AppletCommandError(.badArgument, "the page is past the end of the document")
       }
 
-      return place(TextViewerAnchor(page: index, x: x, y: y), handle: try begin(.scroll))
+      return placed(TextViewerAnchor(page: index, x: x, y: y), handle: try begin(.scroll))
 
     case (.character(let index), .text):
       guard index < max(1, textLength ?? 0) else {
         throw AppletCommandError(.badArgument, "the character is past the end of the document")
       }
 
-      return place(.text(characterIndex: index), handle: try begin(.scroll))
+      return placed(.text(characterIndex: index), handle: try begin(.scroll))
 
     case (.line(let line, let fraction), .markdown):
       guard let view = content.markdownView else {
-        throw AppletCommandError(.refused, "the pane shows no document")
+        throw AppletCommandError(.refused, "the tab shows no document")
       }
 
       let handle = try begin(.scroll)
@@ -213,7 +264,7 @@ extension TextViewerApplet: AppletCommandHandling {
       }
 
       guard let view = content.markdownView else {
-        throw AppletCommandError(.refused, "the pane shows no document")
+        throw AppletCommandError(.refused, "the tab shows no document")
       }
 
       let handle = try begin(.scroll)
@@ -228,19 +279,11 @@ extension TextViewerApplet: AppletCommandHandling {
 
     default:
       throw AppletCommandError(
-        .badArgument, "the anchor does not fit the kind of document the pane shows")
+        .badArgument, "the anchor does not fit the kind of document the tab shows")
     }
   }
 
-  private func begin(_ kind: RemoteHandleTable.Kind) throws(AppletCommandError) -> Int {
-    guard let handle = remote.begin(kind) else {
-      throw AppletCommandError(.busy, "the pane keeps results for too many commands still running")
-    }
-
-    return handle
-  }
-
-  private func place(_ target: TextViewerAnchor, handle: Int) -> AppletCommandReply {
+  private func placed(_ target: TextViewerAnchor, handle: Int) -> AppletCommandReply {
     remote.settle(handle, .done(RemoteLanding(anchor: place(target))))
 
     return .immediate(handleReply(handle))
@@ -269,9 +312,7 @@ extension TextViewerApplet: AppletCommandHandling {
 
   // MARK: Find
 
-  private func find(_ query: String, backward: Bool) throws(AppletCommandError)
-    -> AppletCommandReply
-  {
+  func find(_ query: String, backward: Bool) throws(AppletCommandError) -> AppletCommandReply {
     let handle = try begin(.find)
 
     finder.search(query: query, backward: backward) { [weak self] end in
@@ -296,20 +337,41 @@ extension TextViewerApplet: AppletCommandHandling {
 }
 
 extension TextViewerApplet: UserFileSourcing {
-  public var userFileSource: String? { record.path }
+  public var userFileSource: String? { selected.record.path }
+
+  public func userFileSource(of tab: AppletTabID) -> String? { tabByID[tab]?.record.path }
+
+  /// The tab bar a capture draws, so the titles of tabs the caller may not read can be blanked.
+  public var captureTabBar: AppletTabBar? { publishedTabs.showsBar ? container.tabBar : nil }
+}
+
+extension TextViewerApplet {
+  public var programTabOpenRefusal: String {
+    ViewerOpen.tabOpenRefusal(
+      viewer: "text viewer", empty: "file", replacing: "send to a tab to replace its content")
+  }
+
+  public func adoptFirstTab(for caller: AppletCaller) {
+    tabOwners.set(caller, for: publishedTabs.first.id)
+  }
+
+  public func handOverTabs(to caller: AppletCaller) {
+    tabOwners.handOver(publishedTabs.all.map(\.id), to: caller)
+  }
+
+  public func tabOwner(of tab: AppletTabID) -> AppletCaller? {
+    tabOwners.owner(of: tab)
+  }
+
+  public func grantDidEnd(_ caller: AppletCaller) {
+    tabOwners.grantEnded(caller)
+  }
 }
 
 extension TextViewerApplet: ControllerKeyPassing {
-  /// True when the pane shows Markdown, or will: the file's name says so, or the content a program
-  /// sent is Markdown by definition. It reads the saved description, so it holds before the page
-  /// view is built.
+  /// True when any tab shows Markdown, or will. A key reaches a controller from a page only when
+  /// the key owner reaches that page's tab, which `controllerKeyReach` answers.
   public var bodyPassesControllerKeys: Bool {
-    if case .markdown = content.body { return true }
-
-    if record.inlineContent { return true }
-
-    guard let path = record.path else { return false }
-
-    return TextFormatRule.format(forFileNamed: (path as NSString).lastPathComponent) == .markdown
+    tabs.contains { $0.bodyPassesControllerKeys }
   }
 }

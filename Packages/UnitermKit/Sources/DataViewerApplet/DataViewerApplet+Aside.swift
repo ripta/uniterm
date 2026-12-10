@@ -3,9 +3,9 @@ import AppletKit
 import SourceAccess
 import TableData
 
-/// A file that loads beside the table the pane shows.
+/// A file that loads beside the table a tab shows.
 ///
-/// The pane keeps its table, its description, and everything that follows them until the file
+/// The tab keeps its table, its description, and everything that follows them until the file
 /// commits. The new file reads into a session of its own. That session shows at its first rows,
 /// and streams the rest. It commits when its load ends completed, or stopped early with rows. A
 /// failure, or a stop with no rows, ends the load without a commit.
@@ -17,7 +17,7 @@ final class DataAside {
   /// The session reading the file. It is nil while the file is being found.
   var session: TableSession?
 
-  /// What the pane saves once this file commits.
+  /// What the tab saves once this file commits.
   var record: DataViewerDescription?
   var resolvedNotice: String?
 
@@ -53,8 +53,8 @@ final class DataAside {
   }
 }
 
-/// What the table on screen carries while a new table covers it. The pane puts it back when the
-/// new table leaves.
+/// What the table on screen carries while a new table covers it. The tab puts it back when the new
+/// table leaves.
 struct CoveredTable {
   var posted: AppletNotices
   var resolvedNotice: String?
@@ -71,60 +71,65 @@ struct StoppedBeforeAnyRow: LocalizedError {
 extension DataViewerApplet {
   // MARK: Starting
 
-  /// Loads `file` beside the table the pane shows. See `SourceReplacing.beginAsideLoad`.
+  /// Loads `file` beside the table the selected tab shows. See `SourceReplacing.beginAsideLoad`.
   public func beginAsideLoad(of file: URL, startDirectory: String) -> AsideLoad {
-    supersedeAside()
+    beginAsideLoad(in: selected, of: file, startDirectory: startDirectory)
+  }
 
-    guard !closed else { return Task { throw CancellationError() } }
+  /// Loads `file` beside the table `tab` shows, and leaves the selection where it was.
+  func beginAsideLoad(in tab: DataTab, of file: URL, startDirectory: String) -> AsideLoad {
+    supersedeAside(tab)
+
+    guard !closed, !tab.closed else { return Task { throw CancellationError() } }
 
     let job = DataAside(file: file, startDirectory: startDirectory)
 
-    aside = job
-    refresh()
+    tab.aside = job
+    refresh(tab)
 
-    let task = Task { @MainActor [weak self] in
-      guard let self else { throw CancellationError() }
+    let task = Task { @MainActor [weak self, weak tab] in
+      guard let self, let tab else { throw CancellationError() }
 
       do {
-        try await self.runAside(job)
+        try await self.runAside(job, in: tab)
       } catch {
-        self.leave(job)
-        self.resumeDeferredStart()
+        self.leave(job, in: tab)
+        self.resumeDeferredStart(of: tab)
 
         throw error
       }
     }
 
-    asideTask = task
+    tab.asideTask = task
 
     return task
   }
 
-  /// Ends the load beside the pane's table, if one runs, so a later load or a closing pane takes
+  /// Ends the load beside the tab's table, if one runs, so a later load or a closing tab takes
   /// its place. A new table that already took the screen leaves it at once, and the table it
   /// covered shows again until the next one has rows.
-  func supersedeAside() {
-    asideTask?.cancel()
-    asideTask = nil
+  func supersedeAside(_ tab: DataTab) {
+    tab.asideTask?.cancel()
+    tab.asideTask = nil
 
-    guard let job = aside else { return }
+    guard let job = tab.aside else { return }
 
     job.end(.failure(CancellationError()))
-    leave(job)
+    leave(job, in: tab)
   }
 
-  private func requireCurrent(_ job: DataAside) throws {
+  private func requireCurrent(_ job: DataAside, in tab: DataTab) throws {
     try Task.checkCancellation()
 
-    guard job === aside, !closed else { throw CancellationError() }
+    guard job === tab.aside, !closed, !tab.closed else { throw CancellationError() }
   }
 
   // MARK: Loading
 
-  private func runAside(_ job: DataAside) async throws {
+  private func runAside(_ job: DataAside, in tab: DataTab) async throws {
     let found = await SourceResolver.resolve(path: job.file.path, bookmark: nil)
 
-    try requireCurrent(job)
+    try requireCurrent(job, in: tab)
 
     let resolved: ResolvedSource
 
@@ -144,11 +149,15 @@ extension DataViewerApplet {
 
     job.record = record
 
-    let session = TableSession(
-      budget: budget, pageTarget: pageTarget, pairedWith: primary, loader: sessionLoader)
+    let session = TableSession(budget: budget, pageTarget: pageTarget, loader: sessionLoader)
 
     job.session = session
-    session.onChange = { [weak self] in self?.asideDidChange(job) }
+    session.isSelected = tab.id == store.selected
+    session.onChange = { [weak self, weak tab, weak job] in
+      guard let self, let tab, let job else { return }
+
+      asideDidChange(job, in: tab)
+    }
 
     try await withTaskCancellationHandler {
       session.load(.file(resolved.file, sheet: nil))
@@ -160,8 +169,8 @@ extension DataViewerApplet {
   }
 
   /// Follows the new session. It takes the screen at its first rows and commits when its load ends.
-  private func asideDidChange(_ job: DataAside) {
-    guard job === aside, let session = job.session, !closed else { return }
+  private func asideDidChange(_ job: DataAside, in tab: DataTab) {
+    guard job === tab.aside, let session = job.session, !closed, !tab.closed else { return }
 
     switch session.phase {
     case .idle:
@@ -169,103 +178,99 @@ extension DataViewerApplet {
 
     case .loading:
       if !job.isShown, session.snapshot.rowCount > 0 {
-        takeScreen(job)
+        takeScreen(job, in: tab)
       } else if job.isShown {
-        refresh()
+        refresh(tab)
       }
 
     case .loaded:
-      commit(job)
+      commit(job, in: tab)
 
     case .stoppedAtBudget, .stoppedLowMemory:
       if session.snapshot.rowCount > 0 {
-        commit(job)
+        commit(job, in: tab)
       } else {
-        leave(job)
+        leave(job, in: tab)
         job.end(.failure(StoppedBeforeAnyRow()))
-        resumeDeferredStart()
+        resumeDeferredStart(of: tab)
       }
 
     case .failed(let error):
-      leave(job)
+      leave(job, in: tab)
       job.end(.failure(error))
-      resumeDeferredStart()
+      resumeDeferredStart(of: tab)
     }
   }
 
   // MARK: Taking the screen
 
-  /// Shows the new table over the pane's own. The title, the listing, the read scope, and the
+  /// Shows the new table over the tab's own. The title, the listing, the read scope, and the
   /// current directory follow it. The saved description stays on the old file.
-  private func takeScreen(_ job: DataAside) {
+  private func takeScreen(_ job: DataAside, in tab: DataTab) {
     guard let session = job.session else { return }
 
     job.isShown = true
-    closePopovers()
+    tab.closePopovers()
 
-    covered = CoveredTable(
-      posted: posted, resolvedNotice: resolvedNotice, loadOrigin: loadOrigin,
-      sortOrigin: sortOrigin, view: content.use(session))
+    let state = tab.view?.use(session) ?? TableViewState(scroll: .zero, widths: [:])
 
-    shownRecord = job.record
-    posted.reset()
-    resolvedNotice = job.resolvedNotice
-    loadOrigin = .user
-    sortOrigin = .user
+    tab.covered = CoveredTable(
+      posted: notices.posted(for: tab.id), resolvedNotice: tab.resolvedNotice,
+      loadOrigin: tab.loadOrigin, sortOrigin: tab.sortOrigin, view: state)
 
-    refresh()
+    tab.shownRecord = job.record
+    notices.reset(tab.id)
+    tab.resolvedNotice = job.resolvedNotice
+    tab.loadOrigin = .user
+    tab.sortOrigin = .user
+
+    refresh(tab)
   }
 
-  /// The load ended with rows. The new file replaces the pane's file, the old session closes, and
+  /// The load ended with rows. The new file replaces the tab's file, the old session closes, and
   /// the description follows.
-  private func commit(_ job: DataAside) {
-    guard job === aside, let session = job.session, let record = job.record else { return }
+  private func commit(_ job: DataAside, in tab: DataTab) {
+    guard job === tab.aside, let session = job.session, let record = job.record else { return }
 
-    if !job.isShown { takeScreen(job) }
+    if !job.isShown { takeScreen(job, in: tab) }
 
-    let old = primary
+    let old = tab.primary
 
     old.onChange = nil
     old.close()
 
-    primary = session
-    session.onChange = { [weak self] in self?.primaryDidChange() }
+    tab.primary = session
+    wire(tab)
 
-    deferredStart = nil
-    self.record = record
-    self.record.sheet = session.selectedSheet
-    describesFromRecord = false
-    restoreWaitsForStart = false
-    shownRecord = nil
-    covered = nil
-    aside = nil
-    asideTask = nil
+    tab.deferredStart = nil
+    tab.record = record
+    tab.record.sheet = session.selectedSheet
+    tab.describesFromRecord = false
+    tab.restoreWaitsForStart = false
+    tab.shownRecord = nil
+    tab.covered = nil
+    tab.aside = nil
+    tab.asideTask = nil
 
-    refresh()
+    refresh(tab)
     job.end(.success(()))
   }
 
-  /// Runs the start that waited for a chosen file, when that file left the pane on its old one.
-  private func resumeDeferredStart() {
-    guard aside == nil, !closed, let origin = deferredStart else { return }
+  /// Runs the start that waited for a file loading aside, when that file left the tab on its old
+  /// one.
+  private func resumeDeferredStart(of tab: DataTab) {
+    guard tab.aside == nil, !closed, !tab.closed, let origin = tab.deferredStart else { return }
 
-    deferredStart = nil
-    start(origin: origin)
-  }
-
-  /// A change in the pane's own session. It matters to the screen only while that session is on it.
-  func primaryDidChange() {
-    guard aside?.isShown != true else { return }
-
-    refresh()
+    tab.deferredStart = nil
+    startLoad(of: tab, origin: origin)
   }
 
   /// Ends the new table without a commit. It closes and gives its lease back, and the table it
   /// covered shows again with its sort, filter, scroll, and the notices already posted for it.
-  func leave(_ job: DataAside) {
-    guard job === aside else { return }
+  func leave(_ job: DataAside, in tab: DataTab) {
+    guard job === tab.aside else { return }
 
-    aside = nil
+    tab.aside = nil
 
     let dropped = job.isShown && job.session?.query.isEmpty == false
     let name = job.file.lastPathComponent
@@ -273,24 +278,24 @@ extension DataViewerApplet {
     job.session?.onChange = nil
     job.session?.close()
 
-    if job.isShown, let covered {
-      closePopovers()
+    if job.isShown, let covered = tab.covered {
+      tab.closePopovers()
 
-      _ = content.use(primary, restoring: covered.view)
+      _ = tab.view?.use(tab.primary, restoring: covered.view)
 
-      posted = covered.posted
-      resolvedNotice = covered.resolvedNotice
-      loadOrigin = covered.loadOrigin
-      sortOrigin = covered.sortOrigin
-      self.covered = nil
-      shownRecord = nil
+      notices.restore(covered.posted, for: tab.id)
+      tab.resolvedNotice = covered.resolvedNotice
+      tab.loadOrigin = covered.loadOrigin
+      tab.sortOrigin = covered.sortOrigin
+      tab.covered = nil
+      tab.shownRecord = nil
     }
 
-    refresh()
+    refresh(tab)
 
     guard dropped, !closed else { return }
 
-    let back = fileName.map { " \u{201C}\($0)\u{201D} is back." } ?? ""
+    let back = tab.fileName.map { " \u{201C}\($0)\u{201D} is back." } ?? ""
 
     alerts.deliver(
       .warning,

@@ -108,6 +108,46 @@ final class BuiltInCommandsTests: XCTestCase {
     XCTAssertTrue(warnings.isEmpty, "\(warnings)")
   }
 
+  /// Catches a text viewer tab command that loses its key, or takes a key uniterm reserves for a
+  /// window command, which the menu would then warn about. The viewer holds Cmd-T for New Tab,
+  /// Ctrl-Tab and Ctrl-Shift-Tab for the next and previous tab, and Cmd-1 to Cmd-9 for the tabs.
+  /// Nothing in its other commands uses those keys.
+  func testTheTextViewerTabCommandsHoldTheirKeysWithNoReservationWarning() throws {
+    var warnings: [String] = []
+    let registry = CommandRegistry(app: AppCommandHooks(warn: { warnings.append($0) }))
+
+    for set in BuiltInApplets.commandSets { registry.register(set) }
+
+    let menu = CommandMenu(registry: registry, activeController: { nil })
+    let reserved = menu.reservedKeys()
+
+    menu.refreshKeys()
+
+    let viewer = try XCTUnwrap(BuiltInApplets.commandSets.first { $0.typeID == "text-viewer" })
+    let names =
+      ["new-tab", "next-tab", "previous-tab"] + (1...8).map { "tab-\($0)" } + ["last-tab"]
+    let tabs = names.map { name in viewer.commands.first { $0.name == name } }
+
+    XCTAssertEqual(tabs.compactMap { $0 }.map(\.name), names)
+
+    let expected =
+      [
+        KeyChord("t"), KeyChord("\t", .control), KeyChord("\t", [.control, .shift]),
+      ] + (1...9).map { KeyChord(String($0)) }
+
+    XCTAssertEqual(tabs.compactMap { $0?.key }, expected)
+
+    for command in tabs.compactMap({ $0 }) {
+      let key = try XCTUnwrap(command.key, command.title)
+      let id = CommandRegistry.commandID(typeID: "text-viewer", name: command.name)
+
+      XCTAssertFalse(reserved.contains(key), command.title)
+      XCTAssertEqual(registry.appletKeys[id], key, command.title)
+    }
+
+    XCTAssertTrue(warnings.isEmpty, "\(warnings)")
+  }
+
   /// Catches a map command that gains or loses a key, lands in the wrong menu, or loses its name.
   /// The commands are the registry's contract with the menu and the palette. Open and Clear File
   /// Pins sit in File with no key, so Cmd-O stays with the window's File > Open. The three styles
@@ -125,7 +165,7 @@ final class BuiltInCommandsTests: XCTestCase {
     menu.refreshKeys()
 
     let map = try XCTUnwrap(BuiltInApplets.commandSets.first { $0.typeID == "map-viewer" })
-    let keys: [String: KeyChord] = [
+    var keys: [String: KeyChord] = [
       "style-standard": KeyChord("1"), "style-satellite": KeyChord("2"),
       "style-hybrid": KeyChord("3"), "zoom-in": KeyChord("+"), "zoom-out": KeyChord("-"),
       "zoom-to-pins": KeyChord("0"), "face-north": KeyChord("n", [.command, .shift]),
@@ -133,16 +173,27 @@ final class BuiltInCommandsTests: XCTestCase {
       "save-as": KeyChord("s", [.command, .shift]), "remove-pin": KeyChord("\u{8}"),
       "pin-list": KeyChord("l", [.command, .shift]),
     ]
+    let tabNames = ["next-tab", "previous-tab"] + (1...8).map { "tab-\($0)" } + ["last-tab"]
+
+    keys["new-tab"] = KeyChord("t")
+    keys["next-tab"] = KeyChord("\t", .control)
+    keys["previous-tab"] = KeyChord("\t", [.control, .shift])
+    keys["last-tab"] = KeyChord("9")
+
+    for number in 4...8 { keys["tab-\(number)"] = KeyChord(String(number)) }
+
     let homes: [String: AppletMenuHome] = [
       "open": .file, "save": .file, "save-as": .file, "clear-file": .file,
-      "edit-pin": .applet, "go-back-to-last-readable-map": .applet,
+      "new-tab": .file, "edit-pin": .applet, "go-back-to-last-readable-map": .applet,
       "remove-pin": .applet,
-    ]
+    ].merging(Dictionary(uniqueKeysWithValues: tabNames.map { ($0, AppletMenuHome.window) })) {
+      first, _ in first
+    }
 
     XCTAssertEqual(
       map.commands.map(\.name),
-      [
-        "open", "save", "save-as", "clear-file", "style-standard",
+      ["new-tab", "next-tab", "previous-tab"] + (1...8).map { "tab-\($0)" } + [
+        "last-tab", "open", "save", "save-as", "clear-file", "style-standard",
         "style-satellite",
         "style-hybrid", "zoom-in", "zoom-out", "zoom-to-pins", "face-north", "go-to-place",
         "edit-pin", "go-back-to-last-readable-map", "remove-pin", "pin-list",
@@ -150,6 +201,9 @@ final class BuiltInCommandsTests: XCTestCase {
     XCTAssertEqual(
       map.commands.map(\.title),
       [
+        "New Tab", "Select Next Tab", "Select Previous Tab", "Select Tab 1", "Select Tab 2",
+        "Select Tab 3", "Select Tab 4", "Select Tab 5", "Select Tab 6", "Select Tab 7",
+        "Select Tab 8", "Select Last Tab",
         "Open in This Pane\u{2026}", "Save", "Save As\u{2026}", "Clear File Pins",
         "Standard Map", "Satellite Map", "Hybrid Map", "Zoom In", "Zoom Out", "Zoom to Fit Pins",
         "Face North",
@@ -173,7 +227,8 @@ final class BuiltInCommandsTests: XCTestCase {
   /// own menu with no chord, because a text-editing chord such as Cmd-Left would reach the menu
   /// before the palette's search field and the palette would close and run it. Open stays in File
   /// with no key. The four zoom commands sit in View on Cmd-+, Cmd--, Cmd-0, and Cmd-9, and none
-  /// loses its key to a reservation or draws a warning.
+  /// loses its key to a reservation or draws a warning. The tab commands take the shared keys,
+  /// except that Select Last Tab leaves Cmd-9 to Zoom to Fit and is listed in the palette instead.
   func testTheImageViewerCommandsSitInTheirMenusWithTheirKeys() throws {
     var warnings: [String] = []
     let registry = CommandRegistry(app: AppCommandHooks(warn: { warnings.append($0) }))
@@ -191,28 +246,45 @@ final class BuiltInCommandsTests: XCTestCase {
     XCTAssertEqual(
       viewer.commands.map(\.name),
       [
-        "open", "next", "previous", "first", "last", "play-pause", "sort-by-name", "sort-by-date",
-        "reload", "zoom-in", "zoom-out", "actual-size", "zoom-to-fit",
+        "open", "new-tab", "next-tab", "previous-tab", "tab-1", "tab-2", "tab-3", "tab-4",
+        "tab-5", "tab-6", "tab-7", "tab-8", "last-tab", "next", "previous", "first", "last",
+        "play-pause", "sort-by-name", "sort-by-date", "reload", "zoom-in", "zoom-out",
+        "actual-size", "zoom-to-fit",
       ])
     XCTAssertEqual(
       viewer.commands.map(\.title),
       [
-        "Open in This Pane\u{2026}", "Next Image", "Previous Image", "First Image", "Last Image",
-        "Play or Pause Slideshow", "Sort by Name", "Sort by Date Modified", "Reload Folder",
-        "Zoom In", "Zoom Out", "Actual Size", "Zoom to Fit",
+        "Open in This Pane\u{2026}", "New Tab", "Select Next Tab", "Select Previous Tab",
+        "Select Tab 1", "Select Tab 2", "Select Tab 3", "Select Tab 4", "Select Tab 5",
+        "Select Tab 6", "Select Tab 7", "Select Tab 8", "Select Last Tab", "Next Image",
+        "Previous Image", "First Image", "Last Image", "Play or Pause Slideshow", "Sort by Name",
+        "Sort by Date Modified", "Reload Folder", "Zoom In", "Zoom Out", "Actual Size",
+        "Zoom to Fit",
       ])
 
-    let keys: [String: KeyChord] = [
+    var keys: [String: KeyChord] = [
       "zoom-in": KeyChord("+"), "zoom-out": KeyChord("-"), "actual-size": KeyChord("0"),
-      "zoom-to-fit": KeyChord("9"),
+      "zoom-to-fit": KeyChord("9"), "new-tab": KeyChord("t"),
+      "next-tab": KeyChord("\t", .control), "previous-tab": KeyChord("\t", [.control, .shift]),
     ]
 
+    for number in 1...8 { keys["tab-\(number)"] = KeyChord(String(number)) }
+
+    let zoomNames: Set<String> = ["zoom-in", "zoom-out", "actual-size", "zoom-to-fit"]
+    let numberedTabs = Set((1...8).map { "tab-\($0)" })
+    let tabNames = Set(
+      ["new-tab", "next-tab", "previous-tab", "last-tab"] + (1...8).map { "tab-\($0)" })
+
     for command in viewer.commands {
-      let isZoom = keys[command.name] != nil
-      let home: AppletMenuHome = isZoom ? .view : (command.name == "open" ? .file : .applet)
+      let home: AppletMenuHome =
+        zoomNames.contains(command.name)
+        ? .view
+        : command.name == "open" || command.name == "new-tab"
+          ? .file : tabNames.contains(command.name) ? .window : .applet
 
       XCTAssertEqual(command.key, keys[command.name], command.title)
       XCTAssertEqual(command.home, home, command.title)
+      XCTAssertEqual(command.listedInPalette, !numberedTabs.contains(command.name), command.title)
 
       let id = CommandRegistry.commandID(typeID: "image-viewer", name: command.name)
       XCTAssertEqual(registry.appletKeys[id], keys[command.name], command.title)
@@ -240,6 +312,7 @@ final class BuiltInCommandsTests: XCTestCase {
       XCTAssertFalse(reserved.contains(key), command.title)
     }
 
-    XCTAssertEqual(viewer.commands.compactMap(\.key).count, 4)
+    XCTAssertEqual(
+      viewer.commands.compactMap(\.key).count, 15, "four zoom keys, and eleven tab keys")
   }
 }

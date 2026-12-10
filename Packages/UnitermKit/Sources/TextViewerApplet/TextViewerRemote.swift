@@ -60,19 +60,39 @@ final class TextViewerRemote {
   private var waiters: [Int: [Waiter]] = [:]
   private var nextSerial = 0
 
-  var hasRoom: Bool { table.hasRoom }
+  func hasRoom(for tab: AppletTabID?) -> Bool { table.hasRoom(for: tab) }
+
+  /// How many handles name a tab. A test reads it to show the record never grows past each tab's
+  /// room.
+  var tabRecordCount: Int { table.entries.filter { $0.tab != nil }.count }
 
   var waitCount: Int { waiters.values.reduce(0) { $0 + $1.count } }
 
-  /// The handle of the load a command started, while that load runs. A load that runs beside what
-  /// the pane shows counts too.
-  var activeLoad: Int? { table.activeLoad ?? table.asideLoad }
-
-  /// Makes a handle. The caller checked `hasRoom` before it changed anything. A held handle
-  /// belongs to content that loads beside what the pane shows, and `settleLoad` never ends it.
-  func begin(_ kind: RemoteHandleTable.Kind, held: Bool = false) -> Int? {
-    table.open(kind, held: held)
+  /// The handle of the load a command started in `tab`, while that load runs. A load that runs
+  /// beside what the tab shows counts too.
+  func activeLoad(for tab: AppletTabID?) -> Int? {
+    table.activeLoad(for: tab) ?? table.asideLoad(for: tab)
   }
+
+  /// Makes a handle. The caller checked `hasRoom(for:)` before it changed anything. A held handle
+  /// belongs to content that loads beside what the tab shows, and `settleLoad` never ends it.
+  func begin(_ kind: RemoteHandleTable.Kind, held: Bool = false, tab: AppletTabID? = nil) -> Int? {
+    table.open(kind, held: held, tab: tab)
+  }
+
+  /// The tab a handle was made for. A wait on it is judged by that tab's file, which may not be the
+  /// one the pane shows now.
+  func tab(of id: Int) -> AppletTabID? { table.entry(id)?.tab }
+
+  /// A closed tab's handles end as superseded, which answers their waits, and then they go.
+  func closeTab(_ tab: AppletTabID) {
+    for id in table.running(in: tab) { settle(id, .superseded) }
+
+    _ = table.close(tab: tab)
+  }
+
+  /// The handles of `tab` still running.
+  func running(in tab: AppletTabID) -> [Int] { table.running(in: tab) }
 
   /// Ends a handle and answers every wait on it.
   func settle(_ id: Int, _ outcome: RemoteOutcome) {
@@ -86,14 +106,14 @@ final class TextViewerRemote {
 
   /// Ends the load a command started, if one is running. A load nobody asked for by command has no
   /// handle.
-  func settleLoad(_ outcome: RemoteOutcome) {
-    guard let id = table.activeLoad else { return }
+  func settleLoad(_ outcome: RemoteOutcome, tab: AppletTabID? = nil) {
+    guard let id = table.activeLoad(for: tab) else { return }
 
     settle(id, outcome)
   }
 
-  func supersedeLoad() {
-    settleLoad(.superseded)
+  func supersedeLoad(tab: AppletTabID? = nil) {
+    settleLoad(.superseded, tab: tab)
   }
 
   /// Answers a wait. The reply is ready now when the handle ended, and pends when it did not.
@@ -161,15 +181,18 @@ extension TextViewerApplet {
   /// The text viewer's remote commands, at schema 1.0.
   ///
   /// Show, reload, scroll, and find change the pane, so each answers at once with a handle. A
-  /// separate wait command holds a pending reply until a handle ends. No command opens a file by
-  /// path. Nothing here answers with document text, heading text, the query, or a path.
+  /// separate wait command holds a pending reply until a handle ends. Open reads a file by path,
+  /// inside the caller's read scope, into an empty pane. Nothing here answers with document text,
+  /// heading text, the query, or a path.
   public nonisolated static let remoteSchema = AppletCommandSchema(
     appletType: TextViewerDescription.typeID, version: AppletSchemaVersion(0, 0),
     commands: [
+      ViewerOpen.schema(
+        opening: "a text, Markdown, PDF, RTF, or Word file", example: "/Users/me/notes/a.md"),
       AppletMessageSchema(
         name: "show-markdown",
         summary:
-          "Shows Markdown text in place of what the pane shows. With style slide, type is sized to fill the pane and shrinks to fit, and scroll and find are refused on it. A slide may also name a base folder inside the input folder the run holds, and its relative images load from there while the run lasts. Answers with a handle for the load.",
+          "Shows Markdown text in place of what the named tab shows, and never selects the tab. With style slide, type is sized to fill the pane and shrinks to fit, and scroll and find are refused on it. A slide may also name a base folder inside the input folder the run holds, and its relative images load from there while the run lasts. Answers with a handle for the load.",
         arguments: AppletObjectSchema([
           "text": .init(.string(maxBytes: TextViewerLimits.maxInlineMarkdownBytes)),
           "style": .init(.choice([TextViewerRemote.slideStyle]), required: false),

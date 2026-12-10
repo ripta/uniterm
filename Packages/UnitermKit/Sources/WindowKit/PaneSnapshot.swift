@@ -79,7 +79,7 @@ struct PaneSnapshot: Sendable, Equatable {
   private var storedSegments: [AppletSegment] = []
   private var storedIsRunning = false
   private var storedRunningLabels: [String] = []
-  private var storedUnsavedWork: AppletUnsavedWork?
+  private var storedUnsavedWork: [AppletUnsavedWork] = []
   private var storedDirectory: String?
   private var storedClosedTabStamps: [UInt64] = []
   private var storedDescription: AppletDescription?
@@ -110,7 +110,7 @@ struct PaneSnapshot: Sendable, Equatable {
   var segments: [AppletSegment] { require(.segments, storedSegments) }
   var isRunningSomething: Bool { require(.running, storedIsRunning) }
   var runningLabels: [String] { require(.runningLabels, storedRunningLabels) }
-  var unsavedWork: AppletUnsavedWork? { require(.unsavedWork, storedUnsavedWork) }
+  var unsavedWork: [AppletUnsavedWork] { require(.unsavedWork, storedUnsavedWork) }
 
   /// Untrusted text. A program may set it. The path is as the applet holds it, and nothing has
   /// checked that it exists.
@@ -243,7 +243,7 @@ struct PaneSnapshot: Sendable, Equatable {
       }
     }
 
-    if fields.contains(.tabOwners), let owning = applet as? any CallerOwning {
+    if fields.contains(.tabOwners), let owning = applet as? any TabOwning {
       for tab in published.all {
         if let owner = owning.tabOwner(of: tab.id) { storedTabOwners[tab.id] = owner }
       }

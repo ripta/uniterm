@@ -8,7 +8,7 @@ typealias SlideshowSleep = @MainActor @Sendable (Duration) async throws -> Void
 ///
 /// Playing is the pane's intent, not saved state. Going off screen stops the timer and keeps the
 /// intent, so coming back resumes a slideshow that was playing and starts none that was not.
-extension ImageViewerApplet {
+extension ImageTab {
   static let realSleep: SlideshowSleep = { duration in
     try await Task.sleep(for: duration)
   }

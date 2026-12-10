@@ -152,8 +152,8 @@ final class PlaceNamerTests: XCTestCase {
       restoring: MapViewerDescription(region: region(48.85, 2.35, 0.2)).appletDescription(),
       places: PlaceServices(names: places.lookup), directories: DirectoryResolver.testing())
 
-    applet.content.frame = NSRect(x: 0, y: 0, width: 600, height: 400)
-    applet.content.layoutSubtreeIfNeeded()
+    applet.view.frame = NSRect(x: 0, y: 0, width: 600, height: 400)
+    applet.view.layoutSubtreeIfNeeded()
     applet.content.mapView(applet.content.mapView, regionDidChangeAnimated: false)
     await applet.places.pending?.value
 
@@ -225,8 +225,8 @@ final class GoToPlaceTests: XCTestCase {
       directories: DirectoryResolver.testing())
     let host = RecordingHost()
     applet.host = host
-    applet.content.frame = NSRect(x: 0, y: 0, width: 600, height: 400)
-    applet.content.layoutSubtreeIfNeeded()
+    applet.view.frame = NSRect(x: 0, y: 0, width: 600, height: 400)
+    applet.view.layoutSubtreeIfNeeded()
 
     try command().run(applet)
     let field = try XCTUnwrap(applet.content.placeSearch)

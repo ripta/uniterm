@@ -33,8 +33,8 @@ final class MapSaveFolderTests: XCTestCase {
     applet.panelWait = {}
 
     var folders: [String?] = []
-    applet.chooseSaveLocation = { _, folder, _ in
-      folders.append(folder)
+    applet.chooseSaveLocation = { request, _ in
+      folders.append(request.folder)
       return nil
     }
 
@@ -60,7 +60,7 @@ final class MapSaveFolderTests: XCTestCase {
     let (applet, _) = makeApplet(gate: gate)
 
     var asked = 0
-    applet.chooseSaveLocation = { _, _, _ in
+    applet.chooseSaveLocation = { _, _ in
       asked += 1
       return nil
     }
@@ -88,7 +88,7 @@ final class MapSaveFolderTests: XCTestCase {
     let (applet, _) = makeApplet(gate: gate)
 
     var asked = 0
-    applet.chooseSaveLocation = { _, _, _ in
+    applet.chooseSaveLocation = { _, _ in
       asked += 1
       return nil
     }

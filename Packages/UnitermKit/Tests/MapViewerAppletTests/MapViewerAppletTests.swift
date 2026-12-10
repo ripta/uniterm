@@ -140,8 +140,8 @@ final class MapViewerAppletTests: XCTestCase {
 
   /// Lays the pane out at a real size, as a window would.
   private func layOut(_ applet: MapViewerApplet, width: Double = 600, height: Double = 400) {
-    applet.content.frame = NSRect(x: 0, y: 0, width: width, height: height)
-    applet.content.layoutSubtreeIfNeeded()
+    applet.view.frame = NSRect(x: 0, y: 0, width: width, height: height)
+    applet.view.layoutSubtreeIfNeeded()
   }
 
   /// Reports the region the map shows now, as MapKit's delegate does after a settle.

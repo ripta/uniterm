@@ -495,8 +495,9 @@ final class FileOpenUITests: UnitermUITestCase {
   }
 
   /// Catches an Open in This Pane that opens a new pane or window, starts anywhere but the
-  /// viewer's folder, or leaves the old file. The same data viewer pane shows the chosen file.
-  func testOpenInThisPaneReplacesTheViewersFileInPlace() throws {
+  /// viewer's folder, or does not show the chosen file. The same data viewer pane adds a tab for
+  /// the chosen file, selects it, and keeps the first file in its own tab.
+  func testOpenInThisPaneAddsATabForTheChosenFileInTheSameViewerPane() throws {
     let folder = try makeFolder()
     let cities = try write("city,people\nOslo,700000\n", named: "01-cities.csv", in: folder)
     let stock = try write(
@@ -526,7 +527,10 @@ final class FileOpenUITests: UnitermUITestCase {
     XCTAssertEqual(asked?.directory, folder.path, "the pane's panel did not start in its folder")
 
     XCTAssertTrue(
-      waitFor(name, timeout: 20) { $0 == "02-inventory.csv" }, "the pane kept its old file")
+      waitFor(name, timeout: 20) { $0 == "02-inventory.csv" }, "the pane never showed the new file")
+    XCTAssertTrue(
+      pane.descendants(matching: .any)["tab-1"].appears(timeout: 10), "the file got no second tab")
+    XCTAssertTrue(pane.descendants(matching: .any)["tab-0"].exists, "the first file lost its tab")
     let count = window.descendants(matching: .any).matching(identifier: "status-applet-0")
       .firstMatch
     XCTAssertTrue(

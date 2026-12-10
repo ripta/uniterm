@@ -48,7 +48,7 @@ final class ImageZoomTests: XCTestCase {
     _ file: URL, settings: HelperSettings? = nil,
     helperBudget: ImageHelperBudget = ImageHelperBudget(limit: 8 << 30, floor: 1 << 30),
     bitmapBudget: ImageBitmapBudget = ImageBitmapBudget(limit: 1 << 30, floor: 256 << 20)
-  ) async throws -> (ImageViewerApplet, RecordingHost) {
+  ) async throws -> (ImageTab, RecordingHost) {
     let (applet, host) = panes.make(
       settings: settings, helperBudget: helperBudget, bitmapBudget: bitmapBudget)
 
@@ -66,7 +66,7 @@ final class ImageZoomTests: XCTestCase {
   }
 
   /// True when every tile the viewport wants is held.
-  private func tilesSettled(_ applet: ImageViewerApplet) -> Bool {
+  private func tilesSettled(_ applet: ImageTab) -> Bool {
     guard let viewport = applet.content.viewport, let level = applet.tileLevel else { return false }
 
     let wanted = TileMath.wanted(visible: viewport.visibleRect, in: level)
@@ -74,7 +74,7 @@ final class ImageZoomTests: XCTestCase {
     return !wanted.isEmpty && wanted.allSatisfy { applet.tiles.contains($0) }
   }
 
-  private func zoomSegment(_ applet: ImageViewerApplet) -> String? {
+  private func zoomSegment(_ applet: ImageTab) -> String? {
     applet.segments.first { $0.symbolName == "magnifyingglass" }?.text
   }
 
@@ -84,7 +84,7 @@ final class ImageZoomTests: XCTestCase {
     size: Int, settings: HelperSettings? = nil,
     helperBudget: ImageHelperBudget = ImageHelperBudget(limit: 8 << 30, floor: 1 << 30),
     bitmapBudget: ImageBitmapBudget = ImageBitmapBudget(limit: 1 << 30, floor: 256 << 20)
-  ) async throws -> (ImageViewerApplet, RecordingHost) {
+  ) async throws -> (ImageTab, RecordingHost) {
     let gif = try ImageFixtures.write(
       ImageFixtures.animatedGIF(
         colors: [ImageFixtures.red, ImageFixtures.green, ImageFixtures.blue, ImageFixtures.white],
@@ -101,13 +101,13 @@ final class ImageZoomTests: XCTestCase {
   }
 
   /// True when the window of frames is held at the zoom's level and the animation plays.
-  private func framesAreSharp(_ applet: ImageViewerApplet) -> Bool {
+  private func framesAreSharp(_ applet: ImageTab) -> Bool {
     applet.isAnimating && zoomedWindowIsHeld(applet)
   }
 
   /// What a failed wait for sharp frames needs to name its cause: the zoom, the playback, the
   /// frames held, the requests out, and the warnings the pane posted.
-  private func zoomTrace(_ applet: ImageViewerApplet, _ host: RecordingHost) -> String {
+  private func zoomTrace(_ applet: ImageTab, _ host: RecordingHost) -> String {
     "zoomLevel=\(String(describing: applet.zoomLevel)) phase=\(applet.phase) "
       + "animating=\(applet.isAnimating) current=\(applet.currentFrame) "
       + "frames=\(frameSummary(applet)) outstanding=\(applet.client.outstandingFrames) "
@@ -117,21 +117,21 @@ final class ImageZoomTests: XCTestCase {
   /// True when the window of frames is held at the zoom's level, whether or not it plays. A playing
   /// animation drops each frame it leaves, so the window is held in full only while decodes keep
   /// ahead of the delays.
-  private func zoomedWindowIsHeld(_ applet: ImageViewerApplet) -> Bool {
+  private func zoomedWindowIsHeld(_ applet: ImageTab) -> Bool {
     guard let level = applet.zoomLevel else { return false }
 
     let sharp = applet.frames.values.filter { $0.zoomLevel == level && $0.image.width == level }
 
-    return sharp.count >= ImageViewerApplet.framesAhead + 1
+    return sharp.count >= ImageTab.framesAhead + 1
   }
 
-  private func frameSummary(_ applet: ImageViewerApplet) -> [String] {
+  private func frameSummary(_ applet: ImageTab) -> [String] {
     applet.frames.sorted { $0.key < $1.key }.map {
       "\($0.key):\($0.value.bytes):\($0.value.zoomLevel ?? 0)"
     }
   }
 
-  private func request(_ applet: ImageViewerApplet, id: UInt32, frame: Int, side: Int)
+  private func request(_ applet: ImageTab, id: UInt32, frame: Int, side: Int)
     -> DecodeRequest
   {
     DecodeRequest(
@@ -139,12 +139,12 @@ final class ImageZoomTests: XCTestCase {
   }
 
   /// Hands the applet an event as its client would.
-  private func deliver(_ event: HelperEvent, to applet: ImageViewerApplet) {
+  private func deliver(_ event: HelperEvent, to applet: ImageTab) {
     applet.client.onEvent?(event)
   }
 
   private func tinyImage(
-    _ applet: ImageViewerApplet, frame: Int, space: OutputSpace, format: PixelFormat
+    _ applet: ImageTab, frame: Int, space: OutputSpace, format: PixelFormat
   ) -> (ImageHeader, Data) {
     let header = ImageHeader(
       request: 1, source: applet.info?.source ?? 0, frame: UInt32(frame), width: 4, height: 4,
@@ -154,7 +154,7 @@ final class ImageZoomTests: XCTestCase {
   }
 
   /// True once the animation has moved off its first frame, which only a tick does.
-  private func framesAdvance(_ applet: ImageViewerApplet) -> Bool {
+  private func framesAdvance(_ applet: ImageTab) -> Bool {
     applet.isAnimating && applet.currentFrame != 0
   }
 
@@ -317,7 +317,7 @@ final class ImageZoomTests: XCTestCase {
 
     XCTAssertEqual(animated.bitmapBudget.held(by: animated.lease), backdrop + held)
     XCTAssertLessThanOrEqual(
-      animated.frames.count, ImageViewerApplet.framesAhead + 1,
+      animated.frames.count, ImageTab.framesAhead + 1,
       "only the window of frames is kept")
   }
 
@@ -560,8 +560,8 @@ final class ImageZoomTests: XCTestCase {
 
     let level = animated.zoomLevel
 
-    animated.content.frame = NSRect(x: 0, y: 0, width: 450, height: 450)
-    animated.content.layoutSubtreeIfNeeded()
+    animated.view.frame = NSRect(x: 0, y: 0, width: 450, height: 450)
+    animated.view.layoutSubtreeIfNeeded()
 
     let arrived = await Harness.eventually { tally.stills >= 1 }
     XCTAssertTrue(arrived, "the larger pane asks for a sharper still")
@@ -671,8 +671,8 @@ final class ImageZoomTests: XCTestCase {
     XCTAssertEqual(applet.info?.dpiX, 144)
     XCTAssertEqual(applet.content.viewport?.actualScale, 0.5)
 
-    applet.content.frame = NSRect(x: 0, y: 0, width: 2000, height: 1200)
-    applet.content.layoutSubtreeIfNeeded()
+    applet.view.frame = NSRect(x: 0, y: 0, width: 2000, height: 1200)
+    applet.view.layoutSubtreeIfNeeded()
 
     XCTAssertEqual(
       applet.content.imageFrame?.size, CGSize(width: 1500, height: 1000),

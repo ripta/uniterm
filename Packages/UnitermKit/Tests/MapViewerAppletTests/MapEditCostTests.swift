@@ -240,7 +240,7 @@ final class MapEditCostTests: XCTestCase {
               "coordinate": .object(["latitude": .number(Double(index)), "longitude": .number(2)]),
             ])),
           to: applet, authority: { nil }, reads: CommandReads(access: { access }),
-          reply: { _ in answered += 1 })
+          tab: applet.publishedTabs.selected, reply: { _ in answered += 1 })
       }
 
       var longest = clock.now - started

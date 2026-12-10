@@ -137,14 +137,6 @@ final class PendingRequestsUITests: UnitermUITestCase {
     NSWorkspace.shared.frontmostApplication?.bundleIdentifier
   }
 
-  /// Brings Finder forward, so uniterm is in the background for what follows.
-  private func bringFinderForward() {
-    XCUIApplication(bundleIdentifier: "com.apple.finder").activate()
-
-    XCTAssertTrue(
-      pollUntil(timeout: 10) { frontmostBundle == "com.apple.finder" }, "Finder never came forward")
-  }
-
   /// Closes the Pending Requests panel, so it covers nothing and takes no keys.
   private func close(_ panel: XCUIElement) {
     let button = panel.buttons[XCUIIdentifierCloseWindow]
@@ -447,9 +439,9 @@ final class PendingRequestsUITests: UnitermUITestCase {
     XCTAssertTrue(waitUntilGone(started, timeout: 5), "the badge's menu stayed open")
   }
 
-  /// Catches a first pane that brings uniterm forward. The program is approved, and waits. Finder
-  /// comes forward, and only then does the program open its pane. The pane lands in the open
-  /// window, and Finder is still the frontmost app.
+  /// Catches a first pane that brings uniterm forward. The program is approved, and waits.
+  /// Calculator comes forward, and only then does the program open its pane. The pane lands in the
+  /// open window, and Calculator is still the frontmost app.
   ///
   /// It cannot prove that the window was not made key, which no other app can read. The package
   /// tests prove that.
@@ -464,7 +456,7 @@ final class PendingRequestsUITests: UnitermUITestCase {
 
     allowForThisRun(in: app)
 
-    bringFinderForward()
+    bringCalculatorForward()
 
     XCTAssertEqual(panes(in: window).count, 1, "the program opened before its gate")
     try open(gate: 0, of: program)
@@ -475,12 +467,12 @@ final class PendingRequestsUITests: UnitermUITestCase {
       "the first window holds \(panes(in: window).count) panes, not the two expected")
     XCTAssertEqual(mainWindows(in: app).count, 1, "the first pane opened a window of its own")
     XCTAssertEqual(
-      frontmostBundle, "com.apple.finder", "the program's first pane brought uniterm forward")
+      frontmostBundle, Self.otherAppBundle, "the program's first pane brought uniterm forward")
   }
 
   /// Catches a first pane with no window to land in that brings uniterm forward with its new
-  /// window. The program is approved, and waits. Every window closes, Finder comes forward, and
-  /// only then does the program open its pane. A new window holds it, and Finder is still the
+  /// window. The program is approved, and waits. Every window closes, Calculator comes forward, and
+  /// only then does the program open its pane. A new window holds it, and Calculator is still the
   /// frontmost app.
   ///
   /// It cannot prove that the new window was not made key. The package tests prove that.
@@ -502,7 +494,7 @@ final class PendingRequestsUITests: UnitermUITestCase {
     app.typeKey("w", modifierFlags: .command)
 
     XCTAssertTrue(waitUntilGone(window, timeout: 15), "the window never closed")
-    bringFinderForward()
+    bringCalculatorForward()
 
     XCTAssertEqual(mainWindows(in: app).count, 0, "a window is open before the program's gate")
     try open(gate: 0, of: program)
@@ -519,6 +511,6 @@ final class PendingRequestsUITests: UnitermUITestCase {
       "the new window holds \(panes(in: made).count) panes, not the program's one")
     XCTAssertEqual(mainWindows(in: app).count, 1, "the first pane opened more than one window")
     XCTAssertEqual(
-      frontmostBundle, "com.apple.finder", "the program's new window brought uniterm forward")
+      frontmostBundle, Self.otherAppBundle, "the program's new window brought uniterm forward")
   }
 }

@@ -61,8 +61,11 @@ sub hello {
 sub command {
     my ($name, $arguments) = @_;
     my ($major, $minor) = split /\./, $schema;
+    my %viewer = map { $_ => 1 } qw(map-viewer image-viewer text-viewer data-viewer);
+    # A viewer's commands name a tab, so the driver finds its pane's first one to name.
+    my %tab = $viewer{$type} ? ("tab-id" => first_tab()) : ();
     send_message({type => "command", id => $next_id++, name => $name,
-                  "pane-id" => $own_pane, applet => $type,
+                  "pane-id" => $own_pane, applet => $type, %tab,
                   schema => [$major + 0, ($minor // 0) + 0], arguments => $arguments // {}});
 }
 

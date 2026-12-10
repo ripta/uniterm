@@ -498,7 +498,8 @@ final class ExecDriverTrustTests: XCTestCase {
           appletType: MapViewerDescription.typeID, schemaVersion: AppletSchemaVersion(0, 0),
           name: "read-pins", arguments: .object(["handle": .string("p1")])),
         to: map, authority: { nil }, reads: CommandReads(access: { .none }),
-        caller: { CommandCaller(identity: grant, kind: .driver) }, reply: { box.result = $0 })
+        caller: { CommandCaller(identity: grant, kind: .driver) },
+        tab: map.publishedTabs.selected, reply: { box.result = $0 })
 
       let deadline = Date().addingTimeInterval(5)
 

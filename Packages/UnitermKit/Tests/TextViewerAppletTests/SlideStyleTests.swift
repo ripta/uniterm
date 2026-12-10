@@ -798,7 +798,7 @@ final class SlideStyleTests: XCTestCase {
   // MARK: Helpers
 
   private func undoValue(_ description: AppletDescription) throws -> JSONValue {
-    try XCTUnwrap(description.undoState?.value(as: JSONValue.self))
+    try XCTUnwrap(description.undoState?.json())
   }
 
   /// Polls an async condition, since the page answers from another process.

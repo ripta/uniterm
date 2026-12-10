@@ -44,6 +44,19 @@ public protocol SourceReplacing: Applet {
   @discardableResult
   func replaceSource(withSent file: URL, startDirectory: String) throws -> AsideLoad
 
+  /// Fills the tab the program named with a file it sent, and leaves every other tab as it was.
+  /// A replace into a hidden tab does not select it. A program's send never reaches the selected
+  /// tab by default, so the tab arrives by name.
+  ///
+  /// An applet with one tab answers through `replaceSource(withSent:startDirectory:)`, which is
+  /// what the default does once it has checked the tab is that one tab. An applet with several
+  /// tabs adopts the protocol's contract by overriding it, since the default cannot tell tabs
+  /// apart. A default that reaches an applet with several tabs refuses with `UnknownTabError`, so
+  /// a viewer that forgot the override changes nothing.
+  @discardableResult
+  func replaceSource(withSent file: URL, startDirectory: String, intoTab tab: AppletTabID) throws
+    -> AsideLoad
+
   /// Starts loading `file` beside what the pane shows, and returns the load at once. See
   /// `AsideLoad`. A later load supersedes an earlier one, which then throws a cancellation, and a
   /// closing pane cancels the one running.
@@ -69,8 +82,24 @@ public protocol SourceReplacing: Applet {
   var shownSourceName: String? { get }
 }
 
+/// A send named a tab the applet does not hold.
+public struct UnknownTabError: Error, LocalizedError, Equatable {
+  public init() {}
+
+  public var errorDescription: String? { "the tab is not open" }
+}
+
 extension SourceReplacing {
   public var openPanelContentTypes: [UTType]? { nil }
+
+  @discardableResult
+  public func replaceSource(withSent file: URL, startDirectory: String, intoTab tab: AppletTabID)
+    throws -> AsideLoad
+  {
+    guard publishedTabs.count == 1, publishedTabs.first.id == tab else { throw UnknownTabError() }
+
+    return try replaceSource(withSent: file, startDirectory: startDirectory)
+  }
 
   @discardableResult
   public func replaceSource(withSent file: URL, startDirectory: String) throws -> AsideLoad {
@@ -237,8 +266,9 @@ extension AppletCommand {
   /// since Cmd-O belongs to the window's File > Open, which routes by type. A user can remap a key
   /// to it. Its title reads apart from that Open's, so a remap can name one of the two.
   ///
-  /// It replaces the source of the pane the command is aimed at. Choosing the file in the panel is
-  /// the user's act. The applet gets that one file and nothing more.
+  /// It adds a tab for the chosen file when the pane's applet holds a tab for each file, and
+  /// replaces the source of the pane the command is aimed at otherwise. Choosing the file in the
+  /// panel is the user's act. The applet gets that one file and nothing more.
   public static func openSource(section: Int = 0) -> AppletCommand {
     AppletCommand(
       name: openSourceName, title: "Open in This Pane\u{2026}", home: .file, section: section,
@@ -268,22 +298,28 @@ public enum SourceOpening {
     waiting.contains(ObjectIdentifier(applet))
   }
 
-  /// Asks for one file or folder and hands it to the applet. A failure goes to the pane's status
-  /// bar and in a banner across the pane, and the applet keeps the source it had.
+  /// Asks for one file or folder and hands it to the applet. An applet that holds a tab for each
+  /// file adds one, and the tab shows its own failure. Any other applet replaces its source. A
+  /// failure then goes to the pane's status bar and in a banner across the pane, and the applet
+  /// keeps the source it had.
   ///
   /// The panel's start folder is checked off the main thread first. It waits at most two seconds,
   /// then the panel opens in home and the status bar names the folder. A pane or window that
   /// closed during the wait gets no panel and loses no source.
+  ///
+  /// It returns the task of the tab add, so a caller can wait for the tab to be in the list. It
+  /// returns nil when nothing was added.
   @MainActor
+  @discardableResult
   public static func open(
     _ applet: any Applet, picker: OpenPicker,
     wait: @escaping PanelWait = DirectoryResolver.twoSeconds
-  ) async {
-    guard let target = applet as? any SourceReplacing else { return }
+  ) async -> Task<Void, Never>? {
+    guard let target = applet as? any SourceReplacing else { return nil }
 
     let key = ObjectIdentifier(applet)
 
-    guard waiting.insert(key).inserted else { return }
+    guard waiting.insert(key).inserted else { return nil }
 
     let hadHost = applet.host != nil
     let hadWindow = applet.view.window != nil
@@ -294,23 +330,29 @@ public enum SourceOpening {
 
     waiting.remove(key)
 
-    if hadHost, applet.host == nil { return }
+    if hadHost, applet.host == nil { return nil }
 
-    if hadWindow, applet.view.window == nil { return }
+    if hadWindow, applet.view.window == nil { return nil }
 
     if let didNotAnswer {
       applet.host?.applet(
         applet, post: .info, text: OpenPanelRequest.didNotAnswerNotice(didNotAnswer))
     }
 
-    guard let file = await picker(request, applet.view.window).first else { return }
+    guard let file = await picker(request, applet.view.window).first else { return nil }
+
+    if let adding = applet as? any TabAdding {
+      return adding.addTab(chosen: file)
+    }
 
     do {
       try await target.replaceSource(withChosen: file)
     } catch is CancellationError {
-      return
+      return nil
     } catch {
       target.reportChosenLoadFailure(file, error)
     }
+
+    return nil
   }
 }

@@ -69,7 +69,8 @@ final class MapRemoteTests: XCTestCase {
       arguments: .object(arguments))
 
     dispatcher.submit(
-      submission, to: applet, authority: { nil }, reads: .none, reply: { call.result = $0 })
+      submission, to: applet, authority: { nil }, reads: .none,
+      tab: applet.publishedTabs.selected, reply: { call.result = $0 })
 
     let bodies = turns
     turns = []
@@ -102,8 +103,8 @@ final class MapRemoteTests: XCTestCase {
 
     applet.host = host
     applet.content.animatesCommands = false
-    applet.content.frame = NSRect(x: 0, y: 0, width: 600, height: 400)
-    applet.content.layoutSubtreeIfNeeded()
+    applet.view.frame = NSRect(x: 0, y: 0, width: 600, height: 400)
+    applet.view.layoutSubtreeIfNeeded()
     _ = applet.events.connect(recorder)
 
     return (applet, host, recorder)
@@ -242,7 +243,7 @@ final class MapRemoteTests: XCTestCase {
 
     for count in [2, -1] {
       let old = AppletDescription(
-        type: MapViewerDescription.typeID, version: MapViewerDescription.currentVersion,
+        type: MapViewerDescription.typeID, version: MapViewerDescription.baseVersion,
         payload: .object([
           "style": .string("standard"), "commandLayerCount": .number(Double(count)),
         ]))
@@ -261,9 +262,8 @@ final class MapRemoteTests: XCTestCase {
     _ = addPin("trucks/1", to: applet)
 
     let described = applet.describe()
-    guard case .object(var fields)? = described.undoState?.value(as: JSONValue.self) else {
-      return XCTFail("no undo part")
-    }
+    let document = try XCTUnwrap(applet.document)
+    var fields: [String: JSONValue] = [MapTab.unsavedKey: .string(document.base64EncodedString())]
 
     fields["commandLayers"] = .object([
       "version": .number(1), "counted": .array([]), "layers": .array([]),
@@ -311,7 +311,10 @@ final class MapRemoteTests: XCTestCase {
     XCTAssertEqual(schema.version, AppletSchemaVersion(0, 0))
     XCTAssertEqual(
       schema.commands.map(\.name),
-      ["add-pin", "remove-pin", "clear-pins", "set-pins", "pins", "read-pins", "set-region"])
+      [
+        "open", "add-pin", "remove-pin", "clear-pins", "set-pins", "pins", "read-pins",
+        "set-region",
+      ])
     XCTAssertEqual(schema.retired.map(\.name), ["add", "remove", "clear", "set-layer"])
     XCTAssertEqual(
       Set(schema.commands.filter(\.onePerTurn).map(\.name)),
@@ -329,7 +332,7 @@ final class MapRemoteTests: XCTestCase {
 
     // `pins` refuses a call with no grant, and `read-pins` needs the handle a `pins` call made.
     // MapPinListingTests runs both through a grant.
-    for command in schema.commands where !["pins", "read-pins"].contains(command.name) {
+    for command in schema.commands where !["open", "pins", "read-pins"].contains(command.name) {
       guard case .object(let arguments) = command.example else { return XCTFail("not an object") }
 
       XCTAssertNil(send(command.name, arguments, to: applet).code, command.name)
@@ -436,7 +439,7 @@ final class MapRemoteTests: XCTestCase {
     XCTAssertEqual(
       recorder.events.last?.data,
       .object([
-        "source": .string("file"),
+        "source": .string("file"), "tab": .string(applet.publishedTabs.selected.replyText),
         "at": .object([
           "position": .string("3:0"),
           "coordinate": .object(["latitude": .number(12.5), "longitude": .number(99.5)]),
@@ -484,7 +487,8 @@ final class MapRemoteTests: XCTestCase {
         didSelect: MapMarkerView(annotation: annotation, reuseIdentifier: MapMarkerView.pinReuse))
     }
 
-    let marker: JSONValue = .object(["source": .string("file")])
+    let tab = JSONValue.string(applet.publishedTabs.selected.replyText)
+    let marker: JSONValue = .object(["source": .string("file"), "tab": tab])
 
     select("0:0", 20, 10)
 
@@ -494,14 +498,15 @@ final class MapRemoteTests: XCTestCase {
     select("0:0", 20, 10)
 
     XCTAssertEqual(
-      recorder.events.last?.data, .object(["source": .string("file"), "id": .string("trucks/7")]))
+      recorder.events.last?.data,
+      .object(["source": .string("file"), "tab": tab, "id": .string("trucks/7")]))
 
     select("1:1", 21, 11)
 
     XCTAssertEqual(
       recorder.events.last?.data,
       .object([
-        "source": .string("file"),
+        "source": .string("file"), "tab": tab,
         "at": .object([
           "position": .string("1:1"),
           "coordinate": .object(["latitude": .number(21), "longitude": .number(11)]),
@@ -626,5 +631,16 @@ final class MapRemoteTests: XCTestCase {
     applet.close()
 
     XCTAssertTrue(applet.events.isClosed)
+  }
+
+  /// Catches a refusal that tells a program to use open on an empty pane only. Open adds a tab
+  /// beside the others, so the message says that and names send for replacing a tab's file.
+  func testAProgramsTabOpenRefusalNamesOpenAndSend() {
+    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+    let text = applet.programTabOpenRefusal
+
+    XCTAssertTrue(text.contains("cannot add a blank tab"), text)
+    XCTAssertTrue(text.contains("Use open to add a map file as a tab"), text)
+    XCTAssertTrue(text.contains("send"), text)
   }
 }

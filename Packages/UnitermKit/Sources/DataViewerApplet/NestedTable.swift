@@ -162,7 +162,7 @@ final class NestedTable: NSObject, NSPopoverDelegate {
 
   private func notices() -> [AppletNotice] {
     DataViewerNotices.notices(
-      sortSkipped: session.sortSkipped, truncatedRows: session.progress.truncatedRows,
+      sortSkipped: session.sortSkipReason, truncatedRows: session.progress.truncatedRows,
       settled: session.phase != .idle && session.phase != .loading)
   }
 }

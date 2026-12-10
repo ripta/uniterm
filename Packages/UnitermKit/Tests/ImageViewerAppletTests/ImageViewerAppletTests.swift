@@ -15,7 +15,7 @@ import XCTest
 @MainActor
 final class ImageViewerAppletTests: XCTestCase {
   private var folder: URL!
-  private var applets: [ImageViewerApplet] = []
+  private var applets: [ImageTab] = []
 
   override func setUp() async throws {
     folder = try ImageFixtures.makeFolder()
@@ -31,46 +31,46 @@ final class ImageViewerAppletTests: XCTestCase {
   private func make(
     settings: HelperSettings? = nil, helperBudget: ImageHelperBudget? = nil,
     bitmapBudget: ImageBitmapBudget? = nil, startDirectory: String? = nil
-  ) -> (ImageViewerApplet, RecordingHost) {
-    let applet = ImageViewerApplet(
+  ) -> (ImageTab, RecordingHost) {
+    let pane = ImageViewerApplet(
       startDirectory: startDirectory ?? folder.path, settings: settings ?? Harness.settings(),
       helperBudget: helperBudget ?? ImageHelperBudget(limit: 8 << 30, floor: 1 << 30),
       bitmapBudget: bitmapBudget ?? ImageBitmapBudget(limit: 1 << 30, floor: 256 << 20),
       directories: DirectoryResolver.testing())
-    let host = RecordingHost()
 
-    applet.host = host
-    applet.view.frame = NSRect(x: 0, y: 0, width: 300, height: 300)
-    applet.view.layoutSubtreeIfNeeded()
-    applets.append(applet)
-
-    return (applet, host)
+    return attach(pane)
   }
 
   private func restored(
     _ description: AppletDescription, settings: HelperSettings? = nil,
     helperBudget: ImageHelperBudget? = nil, bitmapBudget: ImageBitmapBudget? = nil
-  ) throws -> (ImageViewerApplet, RecordingHost) {
-    let applet = try ImageViewerApplet(
+  ) throws -> (ImageTab, RecordingHost) {
+    let pane = try ImageViewerApplet(
       restoring: description, settings: settings ?? Harness.settings(),
       helperBudget: helperBudget ?? ImageHelperBudget(limit: 8 << 30, floor: 1 << 30),
       bitmapBudget: bitmapBudget ?? ImageBitmapBudget(limit: 1 << 30, floor: 256 << 20),
       directories: DirectoryResolver.testing())
-    let host = RecordingHost()
 
-    applet.host = host
-    applet.view.frame = NSRect(x: 0, y: 0, width: 300, height: 300)
-    applet.view.layoutSubtreeIfNeeded()
-    applets.append(applet)
-
-    return (applet, host)
+    return attach(pane)
   }
 
-  private func showing(_ applet: ImageViewerApplet) async -> Bool {
+  private func attach(_ pane: ImageViewerApplet) -> (ImageTab, RecordingHost) {
+    let host = RecordingHost()
+
+    pane.host = host
+    pane.view.frame = NSRect(x: 0, y: 0, width: 300, height: 300)
+    pane.view.layoutSubtreeIfNeeded()
+    applets.append(pane.selected)
+    PaneKeeper.keep(pane)
+
+    return (pane.selected, host)
+  }
+
+  private func showing(_ applet: ImageTab) async -> Bool {
     await Harness.eventually { applet.phase == .showing }
   }
 
-  private func problem(_ applet: ImageViewerApplet) -> PaneMessage? {
+  private func problem(_ applet: ImageTab) -> PaneMessage? {
     if case .problem(let message) = applet.phase { return message }
 
     return nil
@@ -290,33 +290,36 @@ final class ImageViewerAppletTests: XCTestCase {
 
   // MARK: Drops
 
-  /// Catches a drop of several items replacing the pane's image. Several items are refused with a
-  /// warning, a drop with no file URL warns why, and the pane keeps what it showed. One item
-  /// replaces the source.
-  func testDropRefusalsWarnAndKeepTheImage() async throws {
+  /// Catches a drop that replaces the pane's image, or one with no file that fails in silence. A
+  /// drop with no file URL warns why and keeps the image. Each dropped item adds a tab, the last
+  /// one is selected, and the tab that held the first image keeps it.
+  func testADropAddsATabForEachItemAndAnEmptyDropWarns() async throws {
     let first = try ImageFixtures.write(ImageFixtures.png(), named: "one.png", in: folder)
     let second = try ImageFixtures.write(ImageFixtures.png(), named: "two.png", in: folder)
+    let third = try ImageFixtures.write(ImageFixtures.png(), named: "three.png", in: folder)
     let (applet, host) = make()
 
     try applet.replaceSource(with: first, startDirectory: folder.path)
     let shown = await showing(applet)
     XCTAssertTrue(shown)
 
-    XCTAssertFalse(applet.handleDrop([first, second]))
     XCTAssertFalse(applet.handleDrop([]))
 
-    XCTAssertEqual(host.posts.map(\.level), [.warning, .warning])
-    XCTAssertTrue(host.posts[0].text.contains("one file or folder"))
-    XCTAssertTrue(host.posts[1].text.contains("Finder"))
-    XCTAssertEqual(applet.phase, .showing)
+    XCTAssertEqual(host.posts.map(\.level), [.warning])
+    XCTAssertTrue(host.posts[0].text.contains("Finder"))
+    XCTAssertEqual(applet.applet.tabCount, 1)
     XCTAssertEqual(applet.title, "one.png")
 
-    XCTAssertTrue(applet.handleDrop([second]))
+    let adds = applet.applet.addTabs(dropped: [second, third])
 
-    let replaced = await Harness.eventually {
-      applet.title == "two.png" && applet.phase == .showing
-    }
-    XCTAssertTrue(replaced)
+    for add in adds { await add.value }
+
+    await applet.applet.selected.untilQuiet()
+
+    XCTAssertEqual(applet.applet.tabCount, 3)
+    XCTAssertEqual(applet.applet.selected.title, "three.png")
+    XCTAssertEqual(applet.applet.selected.phase, .showing)
+    XCTAssertEqual(applet.applet.tabs.map(\.title).first, "one.png", "the first tab kept its image")
   }
 
   // MARK: Description
@@ -584,7 +587,7 @@ final class ImageViewerAppletTests: XCTestCase {
         encoding: ImageViewerDescription(
           startDirectory: folder.path, path: file.path, kind: .file, current: "a.png")))
 
-    var panes: [ImageViewerApplet] = []
+    var panes: [ImageTab] = []
 
     for _ in 0..<6 {
       let (pane, _) = try restored(
@@ -598,5 +601,16 @@ final class ImageViewerAppletTests: XCTestCase {
 
       XCTAssertTrue(shown, "\(String(describing: pane.phase))")
     }
+  }
+
+  /// Catches a refusal that tells a program to use open to add a tab. Open adds a tab beside the
+  /// image, so the message says a blank tab is refused and names show for changing a tab's image.
+  func testAProgramsTabOpenRefusalNamesOpenAndShow() {
+    let (applet, _) = make()
+    let text = applet.programTabOpenRefusal
+
+    XCTAssertTrue(text.contains("cannot add a blank tab"), text)
+    XCTAssertTrue(text.contains("Use open to add a file as a tab"), text)
+    XCTAssertTrue(text.contains("show"), text)
   }
 }

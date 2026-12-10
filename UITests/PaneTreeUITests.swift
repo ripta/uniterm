@@ -302,7 +302,7 @@ final class PaneTreeUITests: UnitermUITestCase {
       (def [_ terminal viewer] (layout :panes))
 
       (uniterm/send-command
-        (viewer :pane-id) :text-viewer [0 0] :show-markdown {:text "# Probe\\n\\nBody.\\n"})
+        (viewer :tab-id) :text-viewer [0 0] :show-markdown {:text "# Probe\\n\\nBody.\\n"})
 
       (defn zoom [event]
         (print (get (uniterm/zoom-pane (terminal :pane-id)) :outcome))

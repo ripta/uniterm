@@ -1,0 +1,108 @@
+import Foundation
+
+/// The opens of a viewer that adds a tab for every file. It is the source swap's counterpart for an
+/// applet with tabs.
+///
+/// An open to a pane that holds tabs never supersedes another. N rapid opens, or N dropped files,
+/// add N tabs, and the tabs sit in the order the opens were made. A start directory needs a `stat`
+/// off the main thread, and the answers may come back in any order. So each add waits for the add
+/// before it, and the tab is inserted only then. Nothing here waits for a load. The tab holds its
+/// own load, and its failure shows in the tab.
+///
+/// `cancel()` drops every add still waiting, as a closing pane does.
+@MainActor
+public final class SourceAdds {
+  private var tail: Task<Void, Never>?
+  private var generation = 0
+
+  /// How many adds wait for their start directory or for an add before them.
+  public private(set) var waiting = 0
+
+  /// Learns a file's start directory. Tests replace it to hold the answer.
+  var startDirectory: @Sendable (URL) async -> String = SourceStartDirectory.resolving
+
+  public init() {}
+
+  /// Learns `file`'s start directory, then calls `add` with both, after every add made before this
+  /// one has called its own. A cancel that came first drops it.
+  @discardableResult
+  public func enqueue(
+    _ file: URL, then add: @escaping @MainActor (URL, String) -> Void
+  ) -> Task<Void, Never> {
+    let resolve = startDirectory
+    let previous = tail
+    let current = generation
+
+    waiting += 1
+
+    let task = Task { @MainActor [weak self] in
+      let directory = await resolve(file)
+
+      await previous?.value
+
+      guard let self else { return }
+
+      waiting -= 1
+
+      guard current == generation else { return }
+
+      add(file, directory)
+    }
+
+    tail = task
+
+    return task
+  }
+
+  /// Drops every add still waiting.
+  public func cancel() {
+    generation += 1
+    tail = nil
+  }
+}
+
+/// An applet that holds a tab for each file and adds one for every open the user makes. A viewer
+/// that gains tabs adopts it in place of the single-source swap.
+///
+/// The pane-local Open, Cmd-T's panel, and a drop each add a tab and select it. A drop of several
+/// files adds one tab per file, in order, and selects the last one. A tab whose file fails to load
+/// shows its failure in that tab, and no check runs before the tab opens.
+@MainActor
+public protocol TabAdding: TabAddressing {
+  /// The ordered adds of the user's opens.
+  var sourceAdds: SourceAdds { get }
+
+  /// Adds a tab for `file`, selects it, and starts its load. The tab is in the list when this
+  /// returns. `caller` owns it, or the user does when it is nil.
+  @discardableResult
+  func addTab(opening file: URL, startDirectory: String, for caller: AppletCaller?) -> AppletTabID
+}
+
+extension TabAdding where Self: SourceReplacing {
+  /// Asks for a file in the pane's open panel and adds a tab for it. This is the work of New Tab,
+  /// of the bar's plus button, and of an empty pane's Open button.
+  public func openPanelForNewTab() {
+    Task { @MainActor [weak self] in
+      guard let self else { return }
+
+      await SourceOpening.open(self, picker: openPicker)
+    }
+  }
+}
+
+extension TabAdding {
+  /// Adds a tab for a file the user picked or dropped, once its start directory is known. Several
+  /// calls add several tabs, in the order of the calls.
+  @discardableResult
+  public func addTab(chosen file: URL) -> Task<Void, Never> {
+    sourceAdds.enqueue(file) { [weak self] file, directory in
+      self?.addTab(opening: file, startDirectory: directory, for: nil)
+    }
+  }
+
+  /// Adds one tab for each dropped file, in order. The last file's tab ends up selected.
+  @discardableResult
+  public func addTabs(dropped files: [URL]) -> [Task<Void, Never>] {
+    files.map { addTab(chosen: $0) }
+  }
+}

@@ -59,10 +59,20 @@ public struct TextViewerDescription: Codable, Equatable, Sendable {
   /// and save the payload without it, so a description that sets the flag is written as version 2,
   /// and an older build keeps it as written. Every other description stays at version 1, which
   /// every build reads.
-  public static let currentVersion = 2
+  ///
+  /// Version 3 is a pane that holds several tabs. Its payload is the tab list and the selected
+  /// index, and each entry has the shape of a version 1 or version 2 record. A pane with one tab
+  /// writes that tab's own version, so an older build reads it.
+  public static let currentVersion = 3
 
   /// The version of a description that sets none of the version 2 fields.
   public static let baseVersion = 1
+
+  /// The version of a description that sets the inline content flag.
+  public static let inlineVersion = 2
+
+  /// The version of a pane that holds several tabs.
+  public static let tabsVersion = 3
 
   /// The directory the pane started in. An empty pane reports it as its current directory.
   public var startDirectory: String?
@@ -124,7 +134,7 @@ public struct TextViewerDescription: Codable, Equatable, Sendable {
 
   /// The version the description is written at: the lowest that holds all it says.
   public var writtenVersion: Int {
-    inlineContent ? Self.currentVersion : Self.baseVersion
+    inlineContent ? Self.inlineVersion : Self.baseVersion
   }
 
   public func appletDescription(undoState: JSONValue? = nil) throws -> AppletDescription {
@@ -144,10 +154,21 @@ public struct TextViewerDescription: Codable, Equatable, Sendable {
       throw AppletRestoreError.newerVersion(found: description.version, supported: currentVersion)
     }
 
+    guard description.version != tabsVersion else {
+      throw AppletRestoreError.corrupt(
+        "text viewer description holds several tabs, which one record cannot hold")
+    }
+
+    return try decode(entry: description.payload)
+  }
+
+  /// Reads one tab's record, the payload of a single-tab description or one entry of a pane's tab
+  /// list. A record that does not decode, or that names a relative path, is refused.
+  public static func decode(entry payload: JSONValue) throws -> TextViewerDescription {
     let decoded: TextViewerDescription
 
     do {
-      decoded = try description.payload.decoded(as: TextViewerDescription.self)
+      decoded = try payload.decoded(as: TextViewerDescription.self)
     } catch {
       throw AppletRestoreError.corrupt("text viewer description: \(error)")
     }

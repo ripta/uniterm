@@ -314,9 +314,9 @@ final class QuestionsWireUITests: UnitermUITestCase {
   }
 
   /// Catches a first form from outside any tab that brings uniterm forward. A declared script that
-  /// holds only the ask power runs outside every pane. It is approved, and waits. Finder comes
-  /// forward, and only then does the script ask. The form opens in the first window, and Finder is
-  /// still the frontmost app.
+  /// holds only the ask power runs outside every pane. It is approved, and waits. Calculator comes
+  /// forward, and only then does the script ask. The form opens in the first window, and Calculator
+  /// is still the frontmost app.
   ///
   /// A declared script runs with no file access, so it cannot watch for a file. It reads a line of
   /// standard input instead, and the shell feeds that line once the test creates the gate file.
@@ -372,12 +372,7 @@ final class QuestionsWireUITests: UnitermUITestCase {
 
     XCTAssertFalse(name.exists, "the script asked before its gate")
 
-    XCUIApplication(bundleIdentifier: "com.apple.finder").activate()
-
-    XCTAssertTrue(
-      pollUntil(timeout: 10) {
-        NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.finder"
-      }, "Finder never came forward")
+    bringCalculatorForward()
 
     try write("", to: gate)
 
@@ -387,7 +382,7 @@ final class QuestionsWireUITests: UnitermUITestCase {
         + ((try? String(contentsOfFile: errors, encoding: .utf8)) ?? ""))
     XCTAssertEqual(mainWindows(in: app).count, 1, "the first form opened a window of its own")
     XCTAssertEqual(
-      NSWorkspace.shared.frontmostApplication?.bundleIdentifier, "com.apple.finder",
+      NSWorkspace.shared.frontmostApplication?.bundleIdentifier, Self.otherAppBundle,
       "the first form brought uniterm forward")
   }
 }

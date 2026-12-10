@@ -1,5 +1,6 @@
 import AppletKit
 import Foundation
+import TableData
 
 /// The notices that the table pane and a nested table share. Rows left in file order or cut to
 /// size are content changed on screen, so they are warnings.
@@ -15,15 +16,28 @@ enum DataViewerNotices {
   /// The notices for a table. The count of cut rows is final only once the load has settled, so
   /// the cut-rows notice waits for that. It then posts once, with the whole count. A segment
   /// shows the count while the load runs.
-  static func notices(sortSkipped: Bool, truncatedRows: Int, settled: Bool) -> [AppletNotice] {
+  static func notices(sortSkipped: SortSkipReason?, truncatedRows: Int, settled: Bool)
+    -> [AppletNotice]
+  {
     var notices: [AppletNotice] = []
 
-    if sortSkipped {
+    switch sortSkipped {
+    case .noMemory?:
       notices.append(
         AppletNotice(
           .warning,
           "There is not enough memory to sort this many rows, so they show in file order.",
           key: sortSkippedKey))
+
+    case .pressure?:
+      notices.append(
+        AppletNotice(
+          .warning,
+          "The system is short of memory, so these rows show in file order. They sort again once memory recovers.",
+          key: sortSkippedKey))
+
+    case nil:
+      break
     }
 
     if truncatedRows > 0, settled {

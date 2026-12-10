@@ -333,13 +333,16 @@ final class WindowsUITests: UnitermUITestCase {
 
     chooseStatusBarPosition("Top", in: app)
     for number in [1, 2] {
-      XCTAssertTrue(waitForBar(above: true, window: number, in: app), "window \(number) kept it")
+      XCTAssertTrue(
+        waitForBar(above: true, window: number, in: app),
+        "window \(number) kept it: \(lastBarObservation)")
     }
 
     chooseStatusBarPosition("Bottom", in: app)
     for number in [1, 2] {
       XCTAssertTrue(
-        waitForBar(above: false, window: number, in: app), "window \(number) never moved back")
+        waitForBar(above: false, window: number, in: app),
+        "window \(number) never moved back: \(lastBarObservation)")
     }
   }
 
@@ -417,9 +420,16 @@ final class WindowsUITests: UnitermUITestCase {
         if expected ? above : below { return true }
       }
 
+      lastBarObservation =
+        "bar exists \(bar.exists) frame \(bar.frame), terminal exists \(terminal.exists) "
+        + "frame \(terminal.frame), window frame \(window.frame), windows \(app.windows.count)"
+
       Thread.sleep(forTimeInterval: 0.25)
     }
 
     return false
   }
+
+  /// What `waitForBar` saw last, for the failure message. See `spec/flaky-tests.md`.
+  private var lastBarObservation = "no observation"
 }

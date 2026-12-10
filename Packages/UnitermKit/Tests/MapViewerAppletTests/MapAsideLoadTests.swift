@@ -16,6 +16,14 @@ final class ReadScript: @unchecked Sendable {
   private var counts: [String: Int] = [:]
   private var gates: [String: ReadHold] = [:]
   private var failsAfterFirst: Set<String> = []
+  private var onStart: (@Sendable (String) -> Void)?
+
+  /// Tells a test that a read began, so it learns which tabs hold a slot without polling.
+  func notifyOnStart(_ onStart: @escaping @Sendable (String) -> Void) {
+    lock.lock()
+    self.onStart = onStart
+    lock.unlock()
+  }
 
   func hold(_ name: String) -> ReadHold {
     let gate = ReadHold()
@@ -45,6 +53,7 @@ final class ReadScript: @unchecked Sendable {
     defer { lock.unlock() }
 
     counts[name, default: 0] += 1
+    onStart?(name)
 
     return (counts[name, default: 0], gates[name], failsAfterFirst.contains(name))
   }
@@ -162,11 +171,12 @@ final class MapAsideLoadTests: XCTestCase {
   // MARK: Failures
 
   /// Catches a file that fails to read or parse and takes the old document, its pins, its edits, or
-  /// its undo steps with it. Each path to a chosen swap keeps all of them, asks nothing, and warns
-  /// once.
+  /// its undo steps with it. A swap into the tab keeps all of them, asks nothing, and warns once.
+  /// A drop and an open add a tab beside it, so the edited tab is never touched.
   func testAFailedFileKeepsTheDocumentThePinsTheEditsAndTheUndoHistory() async throws {
     let pane = try await pane()
     let applet = pane.applet
+    let tab = applet.selected
 
     applet.addPin(at: GeoCoordinate(latitude: 2, longitude: 2))
     await applet.editing?.value
@@ -180,9 +190,6 @@ final class MapAsideLoadTests: XCTestCase {
     let bad = try pane.scratch.write("broken.geojson", #"{ "type": "FeatureCollection", "#)
 
     await applet.replaceSource(withDropped: bad).value
-    XCTAssertTrue(applet.handleDrop([bad]))
-    await applet.sourceSwap.pending?.value
-    await SourceOpening.open(applet, picker: { _, _ in [bad] })
 
     XCTAssertEqual(applet.document, edited)
     XCTAssertTrue(applet.isDirty)
@@ -190,7 +197,18 @@ final class MapAsideLoadTests: XCTestCase {
     XCTAssertEqual(applet.filePinsShown.count, 2)
     XCTAssertEqual(try MapViewerDescription.decode(applet.describe()).path, pane.good.path)
     XCTAssertTrue(pane.host.confirmations.isEmpty, "a file that fails asked about discarding")
-    XCTAssertEqual(warnings(pane, mentioning: "broken.geojson").count, 3)
+    XCTAssertEqual(warnings(pane, mentioning: "broken.geojson").count, 1)
+
+    XCTAssertTrue(applet.handleDrop([bad]))
+    await SourceOpening.open(applet, picker: { _, _ in [bad] })?.value
+
+    for each in applet.tabs { await each.untilSettled() }
+
+    XCTAssertEqual(applet.tabCount, 3)
+    XCTAssertEqual(tab.document, edited)
+    XCTAssertTrue(tab.isDirty)
+    XCTAssertTrue(tab.undoManager.canUndo)
+    XCTAssertTrue(pane.host.confirmations.isEmpty)
   }
 
   // MARK: The discard question

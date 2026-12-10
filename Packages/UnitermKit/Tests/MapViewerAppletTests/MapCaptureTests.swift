@@ -51,14 +51,14 @@ final class MapCaptureTests: XCTestCase {
       contentRect: NSRect(x: 0, y: 0, width: width, height: height), styleMask: [.titled],
       backing: .buffered, defer: false)
 
-    window.contentView = applet.content
+    window.contentView = applet.view
     windows.append(window)
 
     applet.content.show(
       region: GeoRegion(
         center: GeoCoordinate(latitude: 37.33, longitude: -122.03),
         span: GeoSpan(latitudeDelta: 0.1, longitudeDelta: 0.1))!)
-    applet.content.layoutSubtreeIfNeeded()
+    applet.view.layoutSubtreeIfNeeded()
 
     return applet
   }
@@ -346,7 +346,7 @@ final class MapCaptureTests: XCTestCase {
       applet, fill: NSColor(red: 0.5, green: 0.5, blue: 0.5, alpha: 1), near: gray)
     XCTAssertTrue(painted, "the overlay never painted")
 
-    applet.record.path = "/synthetic/user/places.geojson"
+    applet.selected.record.path = "/synthetic/user/places.geojson"
     applet.content.replacePins(
       layer: .file, pins: [pin("mine", 37.36, .red), pin("own", 37.30, .blue)],
       defaultAccent: .green)

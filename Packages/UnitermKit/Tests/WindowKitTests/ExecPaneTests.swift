@@ -8,6 +8,7 @@ import DefaultsTestSupport
 import DirectoryTestSupport
 import ExecDriver
 import ExecTestSupport
+import ImageViewerApplet
 import LayoutKit
 import MapViewerApplet
 import PaneModel
@@ -61,7 +62,7 @@ final class ExecPaneFixture {
         typeID: CaptureFixture.typeID, displayName: "Capture fixture", symbolName: "camera",
         opens: [], controlSupport: ControlCombination.all),
       TextViewerApplet.typeDeclaration, MapViewerApplet.typeDeclaration,
-      BrowserApplet.typeDeclaration,
+      ImageViewerApplet.typeDeclaration, BrowserApplet.typeDeclaration,
     ]
 
   init() throws {
@@ -189,6 +190,26 @@ final class ExecPaneFixture {
     ScriptCaller(connection: 1, window: controller.scriptWindowID, pane: pane)
   }
 
+  /// Makes the connection of `caller` the owner of the pane's first tab, as if a layout it asked for
+  /// had opened the pane. A script reaches only the tabs it owns, and a pane the test opens by hand
+  /// belongs to no program.
+  func adopt(_ controller: MainWindowController, _ pane: NodeID, as caller: ScriptCaller) {
+    (controller.paneArea.applet(for: pane) as? any TabOwning)?
+      .adoptFirstTab(for: WindowScripting.grant(of: caller))
+  }
+
+  /// The target of a command to a pane. An applet whose commands name a tab is addressed by the tab
+  /// it shows, and any other by its pane.
+  func commandTarget(_ controller: MainWindowController, _ pane: NodeID) -> ScriptTarget {
+    guard let applet = controller.paneArea.applet(for: pane) as? any TabAddressing else {
+      return windows.target(
+        ScriptPaneReference(window: controller.scriptWindowID, pane: pane.rawValue))
+    }
+
+    return windows.target(
+      window: controller.scriptWindowID, pane: pane, tab: applet.publishedTabs.selected)
+  }
+
   func command(
     _ controller: MainWindowController, _ pane: NodeID, _ name: String, _ arguments: String = "{}",
     type: String = SlidesFixture.typeID,
@@ -197,8 +218,7 @@ final class ExecPaneFixture {
     stillAllowed: @escaping @MainActor () throws -> Void = {}
   ) async throws -> ScriptValue {
     try await scripting.sendCommand(
-      to: windows.target(
-        ScriptPaneReference(window: controller.scriptWindowID, pane: pane.rawValue)),
+      to: commandTarget(controller, pane),
       appletType: type, schemaVersion: version, command: name, arguments: arguments,
       caller: caller(controller, pane), powers: powers, budget: .testing,
       stillAllowed: stillAllowed)

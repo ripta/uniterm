@@ -807,6 +807,68 @@ final class ExecDriverCommandsTests: XCTestCase {
     XCTAssertNil(controller.controllerKeyTarget(for: try keyEvent("j", in: controller)))
   }
 
+  /// Catches a controller that takes keys from a tab another program owns, because the pane's body
+  /// opts in. A pane that holds several tabs shows one body, so the key owner reaches it only when
+  /// the shown tab is the user's or its own. A tab owned by another program takes no key, and the
+  /// key reaches the body again when the owner is the key owner.
+  func testADriversKeysReachAShownTabOnlyWhenTheKeyOwnerReachesThatTab() async throws {
+    let fixture = try makeFixture()
+    let controller = try fixture.openWindow()
+    let pane = controller.focusedPane
+    let layout =
+      #"{"split":"row","children":[{"pane-id":"@own"},"#
+      + #"{"open":"fixture-tabbed-viewer","control":"remote-controlled"}]}"#
+    let frame =
+      #"{"type":"declare-commands","commands":[{"name":"jump","title":"Jump","keys":["j"]}]}"#
+
+    controller.enableRemoteControl(pane)
+
+    try controller.declareExecDriver(
+      fixture.declaration("layout", [layout, frame]), for: pane)
+    controller.runExecDriver(pane)
+
+    let launches = fixture.windows.launchAuthority
+
+    launches.decide(try XCTUnwrap(launches.requests.first?.id), .allowOnce)
+
+    await waitUntil("the declaration waits beside the published layout") {
+      controller.paneIDs.count == 2 && !fixture.windows.permissionRequests.rows.isEmpty
+    }
+
+    let member = try XCTUnwrap(controller.paneIDs.last)
+    let applet = try XCTUnwrap(controller.paneArea.applet(for: member) as? TabbedViewerFixture)
+    let body = OptedInBody(frame: NSRect(x: 0, y: 0, width: 80, height: 80))
+
+    applet.view.addSubview(body)
+    controller.paneArea.focus(member)
+    XCTAssertEqual(controller.window?.makeFirstResponder(body.content), true)
+
+    fixture.windows.permissionRequests.decide(
+      try XCTUnwrap(fixture.windows.permissionRequests.rows.first?.id), .allowForSession)
+
+    await waitUntil("the driver hears yes") { history(controller).contains("got reply") }
+
+    XCTAssertEqual(
+      controller.controllerKeyTarget(for: try keyEvent("j", in: controller))?.command.name, "jump",
+      "a tab nobody owns is the user's, and the key owner reaches it")
+
+    applet.addTab(
+      opening: URL(fileURLWithPath: "/synthetic/other.txt"), startDirectory: "/",
+      for: AppletCaller(grant: "another program"))
+
+    XCTAssertNil(
+      controller.controllerKeyTarget(for: try keyEvent("j", in: controller)),
+      "the key owner took a key from a tab another program owns")
+
+    let owner = try XCTUnwrap(controller.keyOwner(of: member))
+
+    applet.handOverTabs(to: AppletCaller(grant: owner.description))
+
+    XCTAssertEqual(
+      controller.controllerKeyTarget(for: try keyEvent("j", in: controller))?.command.name, "jump",
+      "the key owner lost a tab it owns")
+  }
+
   // MARK: A pane that is a member and an anchor
 
   /// A connection's layout whose member pane carries a driver. The member is the connection's
@@ -1034,6 +1096,38 @@ final class ExecDriverCommandsTests: XCTestCase {
     XCTAssertEqual(
       shared.controller.controlMark(for: shared.member).keys?.controller,
       "Presenter, declared file (PID 1)")
+  }
+
+  /// Catches a driver that loses its keys in a single-tab pane because the group owner owns the
+  /// tab. The tab-owner check guards a pane that holds several tabs, where a program may own a tab
+  /// the key owner does not. A pane with one tab behaves as it did before tabs: the driver anchored
+  /// to a member of a connection's group takes the keys, and the connection owning that one tab
+  /// does not take them away.
+  func testASingleTabMemberOwnedByTheGroupOwnerStillGivesItsDriverTheKeys() async throws {
+    let shared = try await makeShared(
+      covers: true, declaration: Self.sharedDeclaration, type: TabbedViewerFixture.typeID,
+      open: TabbedViewerFixture.typeID)
+    let viewer = try XCTUnwrap(
+      shared.controller.paneArea.applet(for: shared.member) as? TabbedViewerFixture)
+
+    viewer.adoptFirstTab(for: AppletCaller(grant: GroupOwner(connection: 1).description))
+
+    await waitUntil("the declaration reaches the panel") { !shared.permissions.rows.isEmpty }
+
+    shared.permissions.decide(
+      try XCTUnwrap(shared.permissions.rows.first?.id), .allowForSession)
+
+    await waitUntil("the driver hears yes") { history(shared.controller).contains("got reply") }
+
+    shared.controller.paneArea.focus(shared.member)
+    XCTAssertEqual(shared.controller.window?.makeFirstResponder(shared.body.content), true)
+
+    let driver = try XCTUnwrap(shared.attachment.owner)
+    let held = shared.controller.controllerKeyTarget(
+      for: try keyEvent("j", in: shared.controller))
+
+    XCTAssertEqual(held?.owner, driver, "the group owner's tab took the anchored driver's keys")
+    XCTAssertEqual(held?.command.name, "rerun")
   }
 
   /// Catches a suspended driver that still lists, takes keys, or lets its group owner's keys stand

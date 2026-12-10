@@ -206,6 +206,17 @@ palette-cost: ghostty ## Measure the palette's main-thread send and apply, the w
 		swift test -Xswiftc -O --scratch-path ../../$(MAP_COST_SCRATCH) \
 		--filter PaletteCostTests
 
+# The data viewer's ceiling counts the bytes its leases were charged, and the process holds more than
+# that for the same rows. This loads a synthetic CSV at each size in DATA_FOOTPRINT_MIB and prints the
+# charged bytes, the footprint the load added, and their ratio. It builds the package tests with -O.
+# It asserts the row count and the end of the load, and nothing about the numbers.
+DATA_FOOTPRINT_MIB ?= 8,32,128,512
+.PHONY: data-footprint
+data-footprint: ghostty ## Measure the process footprint of loaded data files against the bytes their leases were charged, in an optimized build. Prints numbers, asserts counts
+	cd $(PACKAGE_DIR) && UNITERM_DATA_FOOTPRINT=1 UNITERM_DATA_FOOTPRINT_MIB=$(DATA_FOOTPRINT_MIB) \
+		swift test -Xswiftc -O --scratch-path ../../$(MAP_COST_SCRATCH) \
+		--filter DataFootprintTests
+
 # A failing UI test would otherwise attach a recording of the whole screen, with whatever else is
 # on it. The tests keep screenshots of uniterm's own elements instead. The scheme also keeps no
 # system attachments and captures screenshots, not recordings, so a direct xcodebuild test

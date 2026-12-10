@@ -44,7 +44,7 @@ final class PresenterExampleTests: XCTestCase {
       .record([
         "outcome": .string("full-screen"),
         "window-id": .string("w:2"),
-        "panes": .array([.record(["pane-id": .string("p:notes")])]),
+        "panes": .array([.record(["pane-id": .string("p:notes"), "tab-id": .string("t:notes")])]),
       ]))
 
     /// The answer to each `show-markdown`. The last one repeats.
@@ -1122,9 +1122,22 @@ final class PresenterExampleTests: XCTestCase {
       })!
     else { return }
 
-    XCTAssertEqual(pane, .place("p:2"))
+    XCTAssertEqual(pane, .place("t:2"), "a viewer command names the viewer's tab")
     XCTAssertEqual(applet, "text-viewer")
     XCTAssertEqual(schema, ScriptSchemaVersion(major: 0, minor: 0))
+
+    let targets = Set(
+      rig.calls.compactMap { call -> String? in
+        guard case .sendCommand(let place, _, _, _, _) = call, case .place(let tab) = place
+        else { return nil }
+
+        return tab
+      })
+
+    XCTAssertEqual(
+      targets, ["t:2"],
+      "a slide goes to the tab the presenter made, so a tab the user adds beside it never takes one"
+    )
   }
 
   /// Catches a refusal at two thirds that does not retry once at equal weight, or a retry that

@@ -152,11 +152,13 @@ final class DataAsideLoadTests: XCTestCase {
     return text
   }
 
-  private func rig(rows: Int = 3) async throws -> Rig {
+  private func rig(
+    rows: Int = 3, policy: TableBudget.Policy = .stateGuard, floor: Int = 1 << 20
+  ) async throws -> Rig {
     let scratch = try Scratch(self)
     let old = try scratch.write("a.csv", csv(rows))
     let script = LoadScript()
-    let budget = makeBudget()
+    let budget = TableBudget(limit: 1 << 30, floor: floor, policy: policy)
     let applet = DataViewerApplet(
       startDirectory: nil, budget: budget, directories: DirectoryResolver.testing())
     let host = RecordingHost()
@@ -364,11 +366,53 @@ final class DataAsideLoadTests: XCTestCase {
     XCTAssertNil(applet.valuePopover, "the new table's popover stayed over the old table")
   }
 
+  /// Catches a stop under the state guard, which the app runs, that shows an empty new table, loses
+  /// the old one, or goes on to load the abandoned file later. A file that pressure stops before any
+  /// row never takes the screen. The old table stays and stays saved, and the status bar says the
+  /// file could not open for lack of memory. The send is over, so the level returning to normal
+  /// brings nothing in and the stopped table holds no budget.
+  func testAStateGuardStopWithNoRowsKeepsTheOldTableAndAbandonsTheNewOne() async throws {
+    let rig = try await rig(floor: 0)
+    let held = rig.budget.used
+    let new = try choose("b.csv", "x\n1\n2\n", in: rig)
+    let gate = rig.script.holds("b.csv")
+    let applet = rig.applet
+    let oldSession = applet.session
+
+    _ = applet.replaceSource(withDropped: new)
+
+    let waiting = await eventually { applet.aside != nil }
+    XCTAssertTrue(waiting)
+
+    rig.budget.setPressureLevel(.warning)
+    await gate.release()
+
+    let said = await eventually {
+      rig.host.sent.contains {
+        $0.level == .warning && $0.text.contains("memory is in short supply")
+      }
+    }
+    XCTAssertTrue(said, "\(rig.host.sent.map(\.text))")
+    XCTAssertTrue(applet.session === oldSession)
+    XCTAssertEqual(applet.title, "a.csv")
+    XCTAssertEqual(try savedPath(applet), rig.old.path)
+
+    rig.budget.setPressureLevel(.normal)
+
+    let gone = await eventually { applet.aside == nil }
+    XCTAssertTrue(gone)
+    XCTAssertEqual(applet.title, "a.csv", "the abandoned file came back at normal")
+    XCTAssertTrue(applet.session === oldSession)
+    XCTAssertEqual(rig.budget.used, held, "the abandoned table still holds budget")
+    XCTAssertEqual(try savedPath(applet), rig.old.path)
+  }
+
   /// Catches a stop with no rows that shows an empty new table, or one that keeps the old file
-  /// saved as the new one. A memory stop before any row never takes the screen, so the title never
-  /// changes, the old table stays, and the status bar says why.
+  /// saved as the new one, under the event fallback. The fallback ends the load for good, with no
+  /// resume, which the state guard's test above does not. The title never changes, the old table
+  /// stays, and the status bar says why.
   func testAStopWithNoRowsNeverShowsTheNewTable() async throws {
-    let rig = try await rig()
+    let rig = try await rig(policy: .eventFallback)
     let new = try choose("b.csv", "x\n1\n2\n", in: rig)
     let gate = rig.script.holds("b.csv")
     let applet = rig.applet
@@ -380,7 +424,7 @@ final class DataAsideLoadTests: XCTestCase {
     let waiting = await eventually { applet.aside != nil }
     XCTAssertTrue(waiting)
 
-    rig.budget.memoryPressureWarning()
+    rig.budget.setPressureLevel(.warning)
     await gate.release()
     await swap.value
 

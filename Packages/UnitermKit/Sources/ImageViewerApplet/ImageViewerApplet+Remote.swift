@@ -22,40 +22,36 @@ extension ImageViewerApplet: AppletCommandHandling {
   {
     guard !closed else { throw AppletCommandError(.notFound, "the pane is closed") }
 
+    if command.name == ViewerOpen.name { return try open(command) }
+
+    let id = try namedTab(of: command)
+
+    guard let tab = tabByID[id] else { throw AppletCommandError(.notFound, "the tab is not open") }
+
     switch command.name {
     case "show":
       guard let opened = command.opened["path"], let scope = command.access.scope,
         let realPath = DescriptorPath.read(opened.fileDescriptor)
       else { throw AppletCommandError(.failed, "the host opened nothing to show") }
 
-      try requireRoom()
+      try tab.requireRoom()
 
-      sourceSwap.cancel()
-
-      let reply = try started(.show, wanted: nil, held: true)
-
-      guard let handle = remote.running.last?.id else {
-        throw AppletCommandError(.failed, "the pane could not keep a result for the command")
-      }
-
-      beginShow(opened: opened, scope: scope, realPath: realPath, handle: handle)
-
-      return reply
+      return try tab.show(opened: opened, scope: scope, realPath: realPath)
 
     case "next":
-      return try stepRemotely(.next, access: command.access)
+      return try tab.stepRemotely(.next, access: command.access)
 
     case "previous":
-      return try stepRemotely(.previous, access: command.access)
+      return try tab.stepRemotely(.previous, access: command.access)
 
     case "first":
-      return try stepRemotely(.first, access: command.access)
+      return try tab.stepRemotely(.first, access: command.access)
 
     case "last":
-      return try stepRemotely(.last, access: command.access)
+      return try tab.stepRemotely(.last, access: command.access)
 
     case "zoom":
-      return try zoomRemotely(command.arguments, access: command.access)
+      return try tab.zoomRemotely(command.arguments, access: command.access)
 
     case "wait":
       guard case .number(let number)? = command.arguments["handle"] else {
@@ -66,7 +62,10 @@ extension ImageViewerApplet: AppletCommandHandling {
 
       if case .number(let given)? = command.arguments["timeout-ms"] { milliseconds = Int(given) }
 
-      return try remote.wait(
+      // A handle belongs to the tab it was made for. A wait that names another tab with it is told
+      // there is no such result, in either direction, so a tab's handle is never read through
+      // another tab's grant.
+      return try tab.remote.wait(
         for: Int(number), milliseconds: milliseconds, access: command.access)
 
     default:
@@ -74,35 +73,125 @@ extension ImageViewerApplet: AppletCommandHandling {
     }
   }
 
+  // MARK: Open
+
+  /// Opens a file as a new tab beside the ones the pane holds, selects it, and answers with the
+  /// tab's identity and the load's handle. The opener owns the tab. A pane that holds no file gives
+  /// its empty tab to the file, with a new ID.
+  private func open(_ command: ValidatedAppletCommand) throws(AppletCommandError)
+    -> AppletCommandReply
+  {
+    guard let caller = command.caller else {
+      throw AppletCommandError(.permissionMissing, "the open command needs a grant to act under")
+    }
+
+    guard let opened = command.opened["path"], let scope = command.access.scope,
+      let realPath = DescriptorPath.read(opened.fileDescriptor)
+    else { throw AppletCommandError(.failed, "the host opened nothing to open") }
+
+    var reply: AppletCommandReply?
+    var failure: AppletCommandError?
+
+    let took = try host?.applet(self, take: .opening, for: command.budget) {
+      let tab = insertEmptyTab(startDirectory: currentDirectory, for: caller)
+
+      do {
+        reply = try tab.open(opened: opened, scope: scope, realPath: realPath)
+      } catch let error as AppletCommandError {
+        failure = error
+
+        return false
+      } catch {
+        return false
+      }
+
+      return true
+    }
+
+    if let failure { throw failure }
+
+    guard took == true, let reply else {
+      throw AppletCommandError(.failed, "the pane could not open the file")
+    }
+
+    return reply
+  }
+}
+
+extension ImageTab {
   // MARK: Handles
 
-  /// A command with an effect refuses before it starts when the pane can keep no more results.
-  private func requireRoom() throws(AppletCommandError) {
+  /// A command with an effect refuses before it starts when the tab can keep no more results.
+  func requireRoom() throws(AppletCommandError) {
     guard remote.hasRoom else {
       throw AppletCommandError(
-        .busy, "the pane keeps results for too many commands still running. Wait on one first")
+        .busy, "the tab keeps results for too many commands still running. Wait on one first")
     }
   }
 
   /// The effect has happened, so the reply cannot fail. `requireRoom` checked a moment ago on the
   /// same turn of the main actor, so a handle is always there.
-  private func started(_ kind: ImageHandleTable.Kind, wanted: String?, held: Bool = false)
-    throws(AppletCommandError) -> AppletCommandReply
-  {
+  func started(
+    _ kind: ImageHandleTable.Kind, wanted: String?, held: Bool = false
+  ) throws(AppletCommandError) -> AppletCommandReply {
     guard let handle = remote.begin(kind, wanted: wanted, held: held) else {
       throw AppletCommandError(.failed, "the pane could not keep a result for the command")
     }
 
-    return .immediate(.object(["handle": .number(Double(handle))]))
+    return .immediate(JSONValue.object(["handle": .number(Double(handle))]).naming(tab: id))
+  }
+
+  /// Starts a program's show: the file loads beside what the tab shows, and the handle stays held
+  /// until it commits.
+  func show(opened: OpenedPath, scope: ReadScope, realPath: String) throws(AppletCommandError)
+    -> AppletCommandReply
+  {
+    try requireRoom()
+
+    let reply = try started(.show, wanted: nil, held: true)
+
+    guard let handle = remote.running.last?.id else {
+      throw AppletCommandError(.failed, "the pane could not keep a result for the command")
+    }
+
+    beginShow(opened: opened, scope: scope, realPath: realPath, handle: handle)
+
+    return reply
+  }
+
+  /// Loads a source the host opened for a program's open, as this tab's own first load. The tab
+  /// has its name at once, and a file that fails shows its reason in the tab, so the pane never
+  /// keeps an empty tab for it. The handle settles on what the tab shows, or on the failure.
+  func open(opened: OpenedPath, scope: ReadScope, realPath: String) throws(AppletCommandError)
+    -> AppletCommandReply
+  {
+    try requireRoom()
+
+    supersedeAside()
+
+    record = ImageViewerDescription(
+      startDirectory: record.startDirectory, path: realPath, sort: record.sort)
+    describesFromRecord = false
+    restoreWaitsForStart = false
+
+    let sort = record.sort
+    let supported = types
+
+    startLoading(wanted: nil, origin: .user) {
+      await SourceLoader.load(
+        opened: opened, scope: scope, realPath: realPath, sort: sort, types: supported)
+    }
+
+    return try started(.show, wanted: nil)
   }
 
   // MARK: Stepping
 
-  /// Steps through the folder for a caller. A caller whose scope does not hold the pane's source
+  /// Steps through the folder for a caller. A caller whose scope does not hold the tab's source
   /// is refused, since the step would tell it what the folder holds. At either end of the order
   /// the step answers with the image on screen.
-  private func stepRemotely(_ step: ListingStep, access: ReadAccess) throws(AppletCommandError)
-    -> AppletCommandReply
+  func stepRemotely(_ step: ListingStep, access: ReadAccess)
+    throws(AppletCommandError) -> AppletCommandReply
   {
     guard access.mayShow(source: record.path) else { throw ControlDispatcher.unreadable }
 
@@ -156,9 +245,9 @@ extension ImageViewerApplet: AppletCommandHandling {
     }
   }
 
-  private func zoomRemotely(_ arguments: [String: JSONValue], access: ReadAccess)
-    throws(AppletCommandError) -> AppletCommandReply
-  {
+  func zoomRemotely(
+    _ arguments: [String: JSONValue], access: ReadAccess
+  ) throws(AppletCommandError) -> AppletCommandReply {
     let request = try ZoomRequest(arguments)
 
     guard canZoom, let viewport = content.viewport else {
@@ -245,120 +334,6 @@ extension ImageViewerApplet: AppletCommandHandling {
     return reply
   }
 
-  // MARK: Observing
-
-  /// What the pane shows once its image has settled, or nil while it loads, steps, or shows none.
-  /// A selection that moved ahead of the image on screen is a step still running.
-  func currentReport() -> ShownReport? {
-    guard phase == .showing, loadingName == nil, let held = shot, let path = held.realPath,
-      let selected = listing.current, selected.name == held.name, let index = listing.index
-    else { return nil }
-
-    return ShownReport(
-      name: held.name, path: path, source: record.path, index: index, count: listing.count,
-      partial: !listing.isComplete)
-  }
-
-  /// True when `access` may be told about the pane's source and the image on screen.
-  func mayTell(_ access: ReadAccess) -> Bool {
-    access.mayShow(source: record.path)
-      && shot?.realPath.map { access.mayShow(source: $0) } ?? false
-  }
-
-  /// Settles the commands waiting on what the pane shows now, and emits `shown` when the image
-  /// changed, or when the payload a driver would get changed. It runs on every state change of the
-  /// pane, so it does nothing while no command waits and no driver is attached.
-  ///
-  /// The payload is built with the access the driver holds now. A driver with no read grant is told
-  /// only that the image is outside its scope. One whose grant covers the image is told its path,
-  /// index, and count. A growing listing changes nothing in a payload that hides them, so it sends
-  /// no event. A driver that attaches gets the current state once, through the outlet's attach
-  /// hook.
-  func observeRemote() {
-    guard !closed, !remote.running.isEmpty || events.isConnected else { return }
-
-    let report = currentReport()
-
-    if let report {
-      for entry in remote.running where entry.kind.isNavigation && !entry.isHeld {
-        if entry.wanted == nil || entry.wanted == report.name {
-          remote.settle(entry.id, .shown(report))
-        } else {
-          remote.settle(entry.id, .superseded)
-        }
-      }
-    }
-
-    if let report, zoomIsSettled, let viewport = content.viewport {
-      let done = ZoomReport(
-        isFit: viewport.isFit, scale: viewport.scale / viewport.actualScale, source: report.source,
-        path: report.path)
-      let waiting = remote.running.filter { $0.kind == .zoom }
-
-      for entry in waiting {
-        remote.settle(entry.id, .zoomed(done))
-      }
-
-      // A pane off screen decoded that detail only to answer the zoom, so it goes back to the
-      // backdrop.
-      if isOffScreen, !waiting.isEmpty { releaseZoomOffScreen() }
-    }
-
-    guard events.isConnected else { return }
-
-    guard let report else {
-      return
-    }
-
-    let access = events.access
-    let payload = JSONValue.object(report.fields(mayShow: { access.mayShow(source: $0) }))
-    let emission = ShownEmission(name: report.name, payload: payload)
-
-    guard emission != lastEmitted else { return }
-
-    lastEmitted = emission
-    events.emit("shown", payload)
-  }
-
-  /// A zoom is done when the pane holds what it asked for: fit, or a zoomed image with at least
-  /// one tile, or a zoomed animation holding its frames at the zoom's level.
-  ///
-  /// A pane off screen draws none of it. It still asks the helper for one tile, or one frame, so
-  /// that a zoom the helper or a budget refuses fails with the zoom limit rather than reading done.
-  private var zoomIsSettled: Bool {
-    guard let viewport = content.viewport, !viewport.isFit else { return true }
-
-    if plan.isAnimated { return zoomLevel == nil || zoomedFramesHeld }
-
-    return !tiles.entries.isEmpty
-  }
-
-  /// True while a program waits on a zoom. Only then does a pane off screen ask for detail.
-  var awaitsProgramZoom: Bool {
-    remote.running.contains { $0.kind == .zoom }
-  }
-
-  /// The source or the image could not be shown. Every command waiting on it ends as failed.
-  /// `path` is the real path of the image that failed. A caller whose scope does not hold it is
-  /// told `unreadable`, and so is every caller when the path is not known.
-  func failRemote(_ code: ImageRemoteFailure, path: String?) {
-    for entry in remote.running where entry.kind.isNavigation && !entry.isHeld {
-      remote.settle(entry.id, .failed(code, source: record.path, path: path))
-    }
-  }
-
-  /// A zoom the helper or a budget refused ends the zoom commands waiting for it.
-  func failRemoteZoom() {
-    for entry in remote.running where entry.kind == .zoom {
-      remote.settle(entry.id, .failed(.zoomLimit, source: record.path, path: shot?.realPath))
-    }
-  }
-}
-
-/// What the last `shown` event delivered. An event goes out when the image or the payload changes.
-struct ShownEmission: Equatable {
-  var name: String
-  var payload: JSONValue
 }
 
 extension ImageViewerApplet {
@@ -374,9 +349,11 @@ extension ImageViewerApplet {
       AppletMessageSchema(
         name: "show",
         summary:
-          "Shows an image, or the first image of a folder, in place of what the pane shows. The path must be absolute and inside the caller's read scope. Answers with a handle.",
+          "Shows an image, or the first image of a folder, in place of what the tab shows. The path must be absolute and inside the caller's read scope. Answers with a handle.",
         arguments: AppletObjectSchema(["path": .init(.path(maxBytes: ReadScope.maxPathBytes))]),
         example: .object(["path": .string("/Users/me/Pictures/trip")])),
+      ViewerOpen.schema(
+        opening: "an image or a folder of images", example: "/Users/me/Pictures/trip"),
       AppletMessageSchema(
         name: "next",
         summary:
@@ -421,12 +398,13 @@ extension ImageViewerApplet {
         summary:
           "An image settled on screen, or the folder listing's count or partial flag changed. A driver whose read scope does not hold the image receives only outside-scope as true, since the path, the index, and the count say what the folder holds. That includes a driver that holds no read scope.",
         arguments: AppletObjectSchema([
+          "tab": .init(.string(maxBytes: 256)),
           "outside-scope": .init(.boolean),
           "path": .init(.string(maxBytes: 4096), required: false),
           "index": .init(.integer(minimum: 0, maximum: Int(Int32.max)), required: false),
           "count": .init(.integer(minimum: 0, maximum: Int(Int32.max)), required: false),
           "partial": .init(.boolean, required: false),
         ]),
-        example: .object(["outside-scope": .bool(true)]))
+        example: .object(["tab": .string("t:1"), "outside-scope": .bool(true)]))
     ])
 }

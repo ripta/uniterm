@@ -35,7 +35,7 @@ final class ImageAsideLoadTests: XCTestCase {
   private func paneShowing(
     _ name: String = "shot.png", width: Int = 400, height: Int = 200,
     settings: HelperSettings? = nil
-  ) async throws -> (applet: ImageViewerApplet, host: RecordingHost, file: URL) {
+  ) async throws -> (applet: ImageTab, host: RecordingHost, file: URL) {
     let file = try ImageFixtures.write(
       ImageFixtures.png(width: width, height: height), named: name, in: folder)
     let (applet, host) = panes.make(settings: settings)
@@ -56,7 +56,7 @@ final class ImageAsideLoadTests: XCTestCase {
   }
 
   private func assertStillShows(
-    _ applet: ImageViewerApplet, _ file: URL, size: String = "400 \u{00D7} 200",
+    _ applet: ImageTab, _ file: URL, size: String = "400 \u{00D7} 200",
     line: UInt = #line
   ) throws {
     XCTAssertEqual(applet.phase, .showing, line: line)

@@ -191,13 +191,13 @@ final class TableSessionTests: XCTestCase {
     XCTAssertEqual(session.visibleCount, held)
   }
 
-  // MARK: Paired sessions
+  // MARK: One budget for each file
 
-  /// Catches a file chosen beside a large table that stops at the budget the table left. Under a
-  /// budget that holds one such table, a paired session reads every row a plain open reads, and a
-  /// session of another pane stops short. The test reads the table's own cost, so it holds under
-  /// any page layout.
-  func testAPairedSessionReachesTheRowsAPlainOpenReads() async throws {
+  /// Catches a budget shared by every file, which cuts a later file short. Under a limit that holds
+  /// one such table and a half, a second and a third session each read every row, since each
+  /// counts only its own bytes. The test reads the table's own cost, so it holds under any page
+  /// layout.
+  func testEachSessionReachesTheRowsAPlainOpenReads() async throws {
     let scratch = try Scratch(self)
     let file = try numbered(rows: 2_000, in: scratch)
     let probe = TableBudget(limit: 1 << 30, floor: 0)
@@ -210,28 +210,16 @@ final class TableSessionTests: XCTestCase {
 
     let cost = probe.used
     let budget = TableBudget(limit: cost + cost / 2, floor: 0)
-    let old = TableSession(budget: budget, pageTarget: 1_000)
+    let sessions = (0..<3).map { _ in TableSession(budget: budget, pageTarget: 1_000) }
 
-    old.load(.file(file))
+    for session in sessions { session.load(.file(file)) }
 
-    let first = await until(old) { old.phase == .loaded }
-    XCTAssertTrue(first)
+    for session in sessions {
+      let done = await until(session) { session.phase == .loaded }
+      XCTAssertTrue(done)
+      XCTAssertEqual(session.snapshot.rowCount, 2_000)
+    }
 
-    let paired = TableSession(budget: budget, pageTarget: 1_000, pairedWith: old)
-
-    paired.load(.file(file))
-
-    let done = await until(paired) { paired.phase == .loaded }
-    XCTAssertTrue(done)
-    XCTAssertEqual(paired.snapshot.rowCount, 2_000)
-
-    let stranger = TableSession(budget: budget, pageTarget: 1_000)
-
-    stranger.load(.file(file))
-
-    let stopped = await until(stranger) { stranger.phase != .loading }
-    XCTAssertTrue(stopped)
-    XCTAssertEqual(stranger.phase, .stoppedAtBudget)
-    XCTAssertLessThan(stranger.snapshot.rowCount, 2_000)
+    XCTAssertEqual(budget.used, cost * 3)
   }
 }

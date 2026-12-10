@@ -2,7 +2,7 @@
 
 **Status:** accepted
 **Created:** 2026-11-27
-**Updated:** 2026-12-08
+**Updated:** 2026-12-09
 
 ## Dependencies
 
@@ -258,6 +258,7 @@ The seventh patch, with the checks that prove it.
   terminal". UTERM-023 covers only the `uniterm` command's loader scrub.
 - 2026-12-08: The user accepted the proposal. No decision earns an ADR. The one rule that reaches past the engine is
   that uniterm never edits its process environment, and the check script guards it.
+- 2026-12-09: Scheduled as UTERM-074 M1-M2 in queue.md.
 
 ## References
 

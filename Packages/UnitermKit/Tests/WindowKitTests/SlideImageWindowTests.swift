@@ -71,8 +71,7 @@ final class SlideImageWindowTests: XCTestCase {
     let caller = ScriptCaller(
       connection: 1, window: controller.scriptWindowID, pane: controller.focusedPane)
 
-    let target = fixture.windows.target(
-      ScriptPaneReference(window: controller.scriptWindowID, pane: pane.rawValue))
+    let target = fixture.commandTarget(controller, pane)
 
     if let folder {
       return try await fixture.scripting.sendCommand(
@@ -237,6 +236,10 @@ final class SlideImageWindowTests: XCTestCase {
     let pane = controller.focusedPane
 
     controller.enableRemoteControl(pane)
+    fixture.adopt(
+      controller, pane,
+      as: ScriptCaller(
+        connection: 1, window: controller.scriptWindowID, pane: controller.focusedPane))
 
     let viewer = try XCTUnwrap(controller.paneArea.applet(for: pane) as? TextViewerApplet)
     let folder = scope()

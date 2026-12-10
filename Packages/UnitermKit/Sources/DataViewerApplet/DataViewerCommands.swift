@@ -14,7 +14,7 @@ extension DataViewerApplet {
     ])
 
   /// The data viewer's own commands. Open has no key, since Cmd-O belongs to the window's File >
-  /// Open, which routes by type.
+  /// Open, which routes by type. New Tab asks for a file and adds a tab for it.
   ///
   /// The find commands sit in Edit > Find, and all four are off until a file is loaded. Focus Filter
   /// has no key. The commands run in the pane whatever has focus, so they work from the filter field.
@@ -32,7 +32,7 @@ extension DataViewerApplet {
       .find(name: "focus-filter", title: "Focus Filter", key: nil, section: 1) {
         $0.focusFilter()
       },
-    ])
+    ] + AppletCommand.viewerTabCommands())
 }
 
 extension AppletCommand {

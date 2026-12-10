@@ -61,7 +61,7 @@ final class UnsavedWorkTests: XCTestCase {
       return answer
     }
     controller.openPane(.terminalShell, axis: .row)
-    made[1].unsavedWork = AppletUnsavedWork(label: "places.geojson")
+    made[1].holdUnsaved("places.geojson")
 
     return controller
   }
@@ -113,7 +113,7 @@ final class UnsavedWorkTests: XCTestCase {
   /// keeps the window open.
   func testClosingTheWindowAsksAboutEveryPane() async throws {
     let controller = try twoPanes()
-    made[0].unsavedWork = AppletUnsavedWork(label: "Untitled")
+    made[0].holdUnsaved("Untitled")
     let window = try XCTUnwrap(controller.window)
 
     answer = .cancel
@@ -132,8 +132,8 @@ final class UnsavedWorkTests: XCTestCase {
     let set = makeWindows()
     try set.open()
     try set.open()
-    made[0].unsavedWork = AppletUnsavedWork(label: "a.geojson")
-    made[1].unsavedWork = AppletUnsavedWork(label: "b.geojson")
+    made[0].holdUnsaved("a.geojson")
+    made[1].holdUnsaved("b.geojson")
 
     answer = .cancel
     let cancelled = await set.shouldQuit()

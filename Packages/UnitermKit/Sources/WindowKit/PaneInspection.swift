@@ -184,7 +184,10 @@ extension PaneInspection {
       InspectorField(
         id: "running-labels", label: "Running labels",
         value: .json(.array(snapshot.runningLabels.map(JSONValue.string)))),
-      text("unsaved", "Unsaved work", snapshot.unsavedWork?.label ?? "none"),
+      text(
+        "unsaved", "Unsaved work",
+        snapshot.unsavedWork.isEmpty
+          ? "none" : snapshot.unsavedWork.map(\.label).joined(separator: ", ")),
       text("directory", "Current directory", snapshot.currentDirectory ?? "none"),
       InspectorField(
         id: "closed-stamps", label: "Closed tab stamps",

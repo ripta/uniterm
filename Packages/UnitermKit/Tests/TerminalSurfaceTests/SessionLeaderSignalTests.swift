@@ -188,13 +188,31 @@ final class SessionLeaderSignalTests: XCTestCase {
       }
     }
 
-    for member in ProcessInspection.members(
+    // Each kill can end another member, so a later member may be exiting when its turn comes. A
+    // process that is exiting has lost its task before it reads as a zombie, which is a window
+    // where a signal may report `unreached` for a process that no signal could stop. The failure
+    // message records the order and each member's state after its signal, to confirm or refute that.
+    let members = ProcessInspection.members(
       of: leader, scope: .session, recordedStartMicroseconds: started)
-    {
+    var trail: [String] = []
+
+    for member in members {
+      let result = ProcessInspection.signal(
+        SIGKILL, pid: member.pid, startedMicroseconds: member.startedMicroseconds)
+      let startNow = ProcessInspection.startTimeMicroseconds(of: member.pid)
+      let probe = Darwin.kill(member.pid, 0) == 0 ? "kill0=ok" : "kill0=errno \(errno)"
+
+      trail.append(
+        "pid \(member.pid) \(result), start read now \(startNow.map(String.init) ?? "nil") "
+          + "against \(member.startedMicroseconds), \(probe)")
+
       XCTAssertNotEqual(
-        ProcessInspection.signal(
-          SIGKILL, pid: member.pid, startedMicroseconds: member.startedMicroseconds),
-        .unreached)
+        result, .unreached,
+        "SIGKILL did not reach a session member. Members in order: "
+          + "\(members.map { String($0.pid) }.joined(separator: ", ")). Leader \(leader). "
+          + "Results so far: \(trail.joined(separator: "; ")). A start read of nil with kill0 "
+          + "errno 3 means the member ended just after the signal. A matching start read means it "
+          + "still ran as a live process.")
     }
 
     let deadline = ContinuousClock.now + .seconds(10)

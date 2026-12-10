@@ -714,7 +714,8 @@
               {:open :text-viewer :control :remote-controlled :weight weight}]})
 
 # Opens the slide pane to the right of the terminal at two thirds, or at equal weight when two
-# thirds does not fit. It returns the slide pane's identity.
+# thirds does not fit. It returns the slide pane's identity and the identity of its tab. A command to
+# the viewer names the tab, and zooming names the pane.
 (defn- open-slide-pane [source]
   (def reasons @[])
   (var viewer nil)
@@ -725,7 +726,8 @@
 
       (cond
         ok
-        (set viewer ((get (result :panes) 1) :pane-id))
+        (let [placed (get (result :panes) 1)]
+          (set viewer {:pane (placed :pane-id) :tab (placed :tab-id)}))
 
         (interrupted? result)
         (error result)
@@ -825,24 +827,27 @@
 (defn- typed-markdown [typed total]
   (string "**Go to slide:** " typed " of " total "\n\nReturn jumps. Escape clears."))
 
+# A slide goes to the tab the presenter made. The viewer's show-markdown never selects the tab it
+# names, so a tab the user adds beside the slides neither takes a slide nor is replaced by one.
 (defn- show-text [viewer text folder]
-  (uniterm/send-command viewer :text-viewer viewer-schema :show-markdown
+  (uniterm/send-command (viewer :tab) :text-viewer viewer-schema :show-markdown
                         {:text text :style "slide" :base-folder folder}))
 
 (defn- show [viewer slide folder]
   (show-text viewer (slide :text) folder))
 
-(defn- show-plain [viewer text]
-  (uniterm/send-command viewer :text-viewer viewer-schema :show-markdown {:text text}))
+# Shows text in a viewer's tab. The tab's identity is the target.
+(defn- show-plain [tab text]
+  (uniterm/send-command tab :text-viewer viewer-schema :show-markdown {:text text}))
 
 (defn- show-notes [viewer slide]
   (show-plain viewer (slide :notes)))
 
 (defn- zoom-slide [viewer]
-  (def unzoomed (uniterm/unzoom-pane viewer))
+  (def unzoomed (uniterm/unzoom-pane (viewer :pane)))
 
   (unless (= (get unzoomed :outcome) "unzoomed")
-    (def zoomed (uniterm/zoom-pane viewer))
+    (def zoomed (uniterm/zoom-pane (viewer :pane)))
 
     (case (get zoomed :outcome)
       "already-zoomed"
@@ -876,7 +881,7 @@
 
     (if opened
       (if-let [pane (get (get result :panes) 0)]
-        (pane :pane-id)
+        (pane :tab-id)
         (when-let [message (display-message (get result :outcome))] (print message)))
       (do
         (when (interrupted? result) (error result))

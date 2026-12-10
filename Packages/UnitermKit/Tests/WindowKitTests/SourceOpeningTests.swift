@@ -4,6 +4,10 @@ import AppletTestSupport
 import DirectoryTestSupport
 import XCTest
 
+@testable import DataViewerApplet
+@testable import ImageViewerApplet
+@testable import MapViewerApplet
+@testable import TextViewerApplet
 @testable import WindowKit
 
 extension FakeApplet: SourceReplacing {
@@ -32,6 +36,15 @@ extension FakeApplet: SourceReplacing {
       of: beginAsideLoad(of: file, startDirectory: startDirectory), for: file)
   }
 
+  /// The fake holds several tabs and shows one source, so a send into any tab it holds fills it.
+  func replaceSource(withSent file: URL, startDirectory: String, intoTab tab: AppletTabID) throws
+    -> AsideLoad
+  {
+    guard publishedTabs.contains(tab) else { throw UnknownTabError() }
+
+    return try replaceSource(withSent: file, startDirectory: startDirectory)
+  }
+
   var shownSourceName: String? { shownName }
 
   // The tests hand `SourceOpening.open` a scripted picker of their own, and a window test reads the
@@ -41,6 +54,20 @@ extension FakeApplet: SourceReplacing {
       self?.pickerRequests.append(request)
       return self?.pickerAnswer ?? []
     }
+  }
+}
+
+/// A fixture applet that adds a tab for each opened file, as the data viewer does.
+@MainActor
+final class AddingFakeApplet: FakeApplet, TabAdding {
+  let sourceAdds = SourceAdds()
+  private(set) var added: [URL] = []
+
+  @discardableResult
+  func addTab(opening file: URL, startDirectory: String, for caller: AppletCaller?) -> AppletTabID {
+    added.append(file)
+
+    return publishedTabs.selected
   }
 }
 
@@ -126,6 +153,87 @@ final class SourceOpeningTests: XCTestCase {
       requests, [OpenPanelRequest(directory: folder, allowsMultipleSelection: false)])
     XCTAssertEqual(applet.replacedSources.map(\.file), [file, folder])
     XCTAssertEqual(applet.replacedSources.map(\.start), [folder.path, folder.path])
+  }
+
+  /// Catches a pane-local Open that replaces the shown file in a viewer that holds tabs. The data,
+  /// text, image, and map viewers add a tab beside the file they show. An applet that adopts the
+  /// tab add gets it, and a fixture applet that does not gets the replace.
+  func testTheChosenFileAddsATabInTheTabbedViewersAndReplacesInOtherApplets() async throws {
+    let folder = URL(fileURLWithPath: NSTemporaryDirectory())
+      .appendingPathComponent("uniterm-open-\(UUID().uuidString)", isDirectory: true)
+      .resolvingSymlinksInPath()
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+
+    let first = folder.appendingPathComponent("a.csv")
+    let second = folder.appendingPathComponent("b.csv")
+    try Data("x\n1\n".utf8).write(to: first)
+    try Data("x\n2\n".utf8).write(to: second)
+
+    let directories = DirectoryResolver.testing()
+
+    let data = DataViewerApplet(startDirectory: folder.path, directories: directories)
+    try data.replaceSource(with: first, startDirectory: folder.path)
+
+    let add = await SourceOpening.open(data, picker: scripted([second]))
+
+    await add?.value
+
+    XCTAssertEqual(data.publishedTabs.all.map(\.title), ["a.csv", "b.csv"])
+
+    let pictureOne = folder.appendingPathComponent("a.png")
+    let pictureTwo = folder.appendingPathComponent("b.png")
+    try Data("not an image".utf8).write(to: pictureOne)
+    try Data("not an image".utf8).write(to: pictureTwo)
+
+    let image = ImageViewerApplet(startDirectory: folder.path, directories: directories)
+
+    await SourceOpening.open(image, picker: scripted([pictureOne]))?.value
+    await SourceOpening.open(image, picker: scripted([pictureTwo]))?.value
+
+    XCTAssertEqual(
+      image.publishedTabs.all.map { image.userFileSource(of: $0.id) },
+      [pictureOne.path, pictureTwo.path])
+
+    let noteOne = folder.appendingPathComponent("a.md")
+    let noteTwo = folder.appendingPathComponent("b.md")
+    try Data("# one".utf8).write(to: noteOne)
+    try Data("# two".utf8).write(to: noteTwo)
+
+    let text = TextViewerApplet(startDirectory: folder.path, directories: directories)
+
+    await SourceOpening.open(text, picker: scripted([noteOne]))?.value
+    await SourceOpening.open(text, picker: scripted([noteTwo]))?.value
+
+    XCTAssertEqual(text.publishedTabs.all.count, 2)
+
+    let map = MapViewerApplet(startDirectory: folder.path, directories: directories)
+
+    let geo = folder.appendingPathComponent("a.geojson")
+    let geoTwo = folder.appendingPathComponent("b.geojson")
+    let collection = Data(#"{"type":"FeatureCollection","features":[]}"#.utf8)
+    try collection.write(to: geo)
+    try collection.write(to: geoTwo)
+
+    await SourceOpening.open(map, picker: scripted([geo]))?.value
+    await SourceOpening.open(map, picker: scripted([geoTwo]))?.value
+
+    XCTAssertEqual(map.publishedTabs.all.count, 2, "the map did not add a tab for each open")
+
+    let fixture = FakeApplet()
+
+    await SourceOpening.open(fixture, picker: scripted([second]))
+
+    XCTAssertEqual(fixture.replacedSources.map(\.file), [second])
+
+    let adding = AddingFakeApplet()
+
+    let addTask = await SourceOpening.open(adding, picker: scripted([second]))
+
+    XCTAssertNotNil(addTask)
+    await addTask?.value
+    XCTAssertEqual(adding.added, [second])
+    XCTAssertTrue(adding.replacedSources.isEmpty, "the add also replaced the source")
   }
 
   /// Catches a cancelled panel that replaces the source.
@@ -389,7 +497,7 @@ final class SourceOpeningTests: XCTestCase {
 
     applet.host = nil
     gate.openAll()
-    await call.value
+    _ = await call.value
 
     XCTAssertEqual(asked, 0, "a panel opened for a pane that closed")
     XCTAssertTrue(applet.replacedSources.isEmpty)
@@ -422,7 +530,7 @@ final class SourceOpeningTests: XCTestCase {
     XCTAssertEqual(gate.checkedPaths, ["/synthetic/slow"], "the second request started a check")
 
     gate.openAll()
-    await first.value
+    _ = await first.value
 
     XCTAssertEqual(asked, 1)
     XCTAssertFalse(SourceOpening.isWaiting(applet))

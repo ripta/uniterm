@@ -30,6 +30,8 @@ final class ProgramCapturingApplet: FakeApplet, PaneCapturing, UserFileSourcing 
   var imageScale: CGFloat?
   var userFileSource: String?
 
+  func userFileSource(of tab: AppletTabID) -> String? { userFileSource }
+
   /// True for an applet that draws any tab it has, as the terminal does. A viewer that draws only
   /// the selected tab refuses another with `unselected-tab`.
   var capturesAnyTab = true

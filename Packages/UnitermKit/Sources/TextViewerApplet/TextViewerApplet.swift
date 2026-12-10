@@ -12,67 +12,52 @@ import StatusKit
 import Theme
 import UniformTypeIdentifiers
 
-/// Shows one PDF, RTF, or Word document, read-only.
+/// One document of a text viewer pane: a PDF, RTF, Word, or Markdown file, or Markdown a program
+/// sent, shown read-only.
 ///
-/// Every load goes through `replaceSource`. The open panel, a drop, the router, and a restore all
+/// A tab is a place, not a file. Opening another file into it, as a program's send does, changes
+/// what it holds and leaves its identity. The pane keeps the list, the selection, and every report
+/// to the host. A tab changes its own state and asks the pane to report it.
+///
+/// Every load goes through `replace`. The open panel, a drop, the router, and a restore all
 /// reach the same path, which finds the file off the main thread. A PDF reads in full off the main
 /// thread and parses in the app, as ADR-07 allows when isolation is not possible. RTF and Word
-/// parse only in a sandboxed helper that the pane starts for the load and ends with it.
+/// parse only in a sandboxed helper that the tab starts for the load and ends with it.
 ///
-/// The description holds the file's path, bookmark, and view anchor, never the file's contents.
-/// `describe()` reads memory only.
+/// The record holds the file's path, bookmark, and view anchor, never the file's contents.
 ///
-/// A controller can also show Markdown text in the pane. That inline content is the pane's second
+/// A controller can also show Markdown text in the tab. That inline content is the tab's second
 /// source. The layout file records only that inline content was showing. The text rides in the
-/// description's undo-only part, so a reopen within the launch brings it back and a relaunch says
-/// it was not restored.
+/// pane's undo-only part, so a reopen within the launch brings it back and a relaunch says it was
+/// not restored.
 ///
-/// The pane watches the file it shows and reloads when it changes. A reload runs the same load as
+/// The tab watches the file it shows and reloads when it changes. A reload runs the same load as
 /// an open and swaps in only when that load succeeds, so a file that fails to parse leaves the
 /// last good render on screen. A file caught half written can still parse, and the next write
 /// reloads again. A reload reads the stored path alone and never follows the bookmark, since
 /// an editor's save can move the path away for a moment.
 ///
-/// A file the user chooses, from the panel or a drop, and a file or Markdown a program sends,
-/// loads beside the document on screen. The pane swaps only once the new content has loaded, so
-/// content that fails leaves the pane's document and its saved description alone. The standby
-/// Markdown page renders the new page while the old one stays in view.
+/// A file a program sends, and Markdown it sends, loads beside the document on screen. The tab
+/// swaps only once the new content has loaded, so content that fails leaves the tab's document and
+/// its saved record alone. The standby Markdown page renders the new page while the old one stays
+/// in view.
 @MainActor
-public final class TextViewerApplet: Applet, SourceReplacing {
-  public let typeID = TextViewerDescription.typeID
-  public weak var host: (any AppletHost)?
-  public let isRunningSomething = false
+final class TextTab: ViewerTab {
+  let id: AppletTabID
+  let entry: AppletTabEntry
 
-  public private(set) var title = TextViewerApplet.untitled
-  public private(set) var segments: [AppletSegment] = []
-  public private(set) var publishedTabs: AppletTabList
+  /// The pane the tab belongs to. It is set before the tab does any work.
+  weak var pane: TextViewerApplet?
 
-  /// The grants that can act on the pane now. The one tab carries the authority marker while any
-  /// can.
-  private var authority = PaneAuthority.none
-  public let openPicker: OpenPicker
+  var host: (any AppletHost)? { pane?.host }
 
-  public let directoryResolver: DirectoryResolver
-  public let sourceSwap = SourceSwap()
-
-  public var shownSourceName: String? {
-    record.path.map { ($0 as NSString).lastPathComponent }
-  }
-
-  private static let untitled = "Text viewer"
+  static let untitled = "Text viewer"
 
   let content: TextViewerView
   let finder: FindCoordinator
 
-  /// How a Markdown capture reaches WebKit. A test replaces it.
-  var webCapture = WebPageCapture.live
-
-  /// The remote commands' results, and the waits on them.
-  let remote = TextViewerRemote()
-
-  /// Remote callers receive no events, so the viewer emits none. The outlet exists for the command
-  /// hook, and closes with the pane.
-  public let events = AppletEventOutlet()
+  /// The pane's remote results, shared by every tab. Each tab holds its own load slots in it.
+  let remote: TextViewerRemote
 
   /// The contents the shown document carries. The sidebar lists it.
   private(set) var contents = Contents.empty
@@ -99,22 +84,20 @@ public final class TextViewerApplet: Applet, SourceReplacing {
   /// The Markdown a program sent, while it shows.
   private var inline: InlineContent?
 
-  /// True while the pane shows, or waits to show, Markdown a program sent with the slide style.
+  /// True while the tab shows, or waits to show, Markdown a program sent with the slide style.
   var showsSlide: Bool { (inline ?? restoredInline)?.slide != nil }
 
-  /// The notes a restore found in the undo-only part. They show when the pane starts, and until
-  /// then a description of the pane still holds them.
+  /// The notes a restore found in the undo-only part. They show when the tab starts, and until
+  /// then a description of the tab still holds them.
   private var restoredInline: InlineContent?
   private var job: DocumentHelperJob?
-  private var resolvedNotice: String?
-  private var posted = AppletNotices()
-  private var alerts = AppletAlerts()
-  private var loadOrigin = LoadOrigin.user
+  private(set) var resolvedNotice: String?
+  private(set) var loadOrigin = LoadOrigin.user
 
-  /// True while the pane shows a file a program sent. A pane shows one source at a time, and a
+  /// True while the tab shows a file a program sent. A tab shows one source at a time, and a
   /// user's open, a drop, or inline content replaces this one.
   private var sentByProgram = false
-  private var restoreWaitsForStart: Bool
+  private(set) var restoreWaitsForStart: Bool
   private var describesFromRecord: Bool
 
   /// The watch on the shown file, and the path it follows. The watch is made once a load finds the
@@ -137,14 +120,23 @@ public final class TextViewerApplet: Applet, SourceReplacing {
   /// is always the one shown.
   private var reloadQueued = false
 
-  /// True while the viewer's content is off screen. Nothing in the app sets it yet. It is kept for
-  /// a hidden tab, which holds its file changes until it is selected.
-  private(set) var isOffScreen = false
+  /// Set while the pane's view is off screen, such as a closed window. `isOffScreen` adds the case
+  /// of a tab that is not the selected one, which needs no call to be true.
+  private var leftScreen = false
+
+  /// True while the tab is not on screen: it is not the selected one, or the pane's view is off
+  /// screen. A tab off screen holds its file's content changes until it returns. A deleted file
+  /// shows at once. A restored tab nobody selected is off screen from the start.
+  var isOffScreen: Bool {
+    leftScreen || (pane != nil && !isSelectedTab)
+  }
+
+  var isSelectedTab: Bool { pane?.selected === self }
 
   /// The latest change that arrived while the content was off screen, held for its return.
   private var heldChange: FileSignature?
 
-  /// How the watch merges events. Tests shorten the windows.
+  /// How the watch merges events. Tests shorten the windows through the pane.
   var watchPolicy = WatchPolicy.document
 
   /// False from the moment a document shows until its anchor is back in place, so a layout save
@@ -161,20 +153,20 @@ public final class TextViewerApplet: Applet, SourceReplacing {
   private var pageObserver: (any NSObjectProtocol)?
   private let links: LinkHandler
 
-  /// The origin of every link question the window asks for this pane. It ends when the pane closes
+  /// The origin of every link question the window asks for this tab. It ends when the tab closes
   /// or shows another document, so an answer never opens a link from a document that is gone.
   private var linkLifetime = LinkLifetime()
   let settings: DocumentHelperSettings
 
-  /// Draws the PDF pages the pane's Markdown names. The page on screen and the one that renders
+  /// Draws the PDF pages the tab's Markdown names. The page on screen and the one that renders
   /// beside it share it, so its limit on helpers holds across both.
   let pageDrawer: PageDrawer
 
-  /// The message the pane shows now, for tests.
+  /// The message the tab shows now, for tests.
   private(set) var messageText: String?
 
-  /// How many helper processes this pane has started to decode a document. A PDF pane starts none.
-  /// The page draws of a Markdown pane count in `pageDrawer`.
+  /// How many helper processes this tab has started to decode a document. A PDF tab starts none.
+  /// The page draws of a Markdown tab count in `pageDrawer`.
   var helperStarts = 0
 
   /// The helper decoding now, if one is.
@@ -183,65 +175,47 @@ public final class TextViewerApplet: Applet, SourceReplacing {
   /// How many characters the shown RTF or Word document holds.
   private(set) var textLength: Int?
 
-  /// An empty pane that starts in `startDirectory`. The directory is explicit, and the applet never
-  /// reads it from another pane.
-  public convenience init(
-    startDirectory: String?, directories: DirectoryResolver,
-    picker: @escaping OpenPicker = SystemOpenPanel.pick
-  ) {
-    self.init(
-      startDirectory: startDirectory, settings: .bundled, directories: directories, picker: picker)
-  }
+  /// The record the tab saves, as the layout file holds it. A change check copies a tree and
+  /// encodes nothing. A tab restored from a file and never loaded keeps the tree it was read from.
+  private var keptState: KeptRecord<TextViewerDescription>
 
-  /// Restores a pane from its description. The file is found and read when the pane starts, so
-  /// restoring touches nothing on disk. A description this build cannot read is refused.
-  public convenience init(
-    restoring description: AppletDescription, directories: DirectoryResolver,
-    picker: @escaping OpenPicker = SystemOpenPanel.pick
-  ) throws {
-    try self.init(
-      restoring: description, settings: .bundled, directories: directories, picker: picker)
-  }
+  var kept: JSONValue { keptState.tree }
 
+  /// An empty tab that starts in `startDirectory`. The directory is explicit, and the tab never
+  /// reads it from another one.
   init(
-    startDirectory: String?, settings: DocumentHelperSettings,
-    directories: DirectoryResolver, picker: @escaping OpenPicker = SystemOpenPanel.pick
+    id: AppletTabID = .make(), startDirectory: String?, settings: DocumentHelperSettings,
+    pageDrawer: PageDrawer, remote: TextViewerRemote
   ) {
+    self.id = id
+    entry = AppletTabEntry(id: id, title: Self.untitled)
     record = TextViewerDescription(startDirectory: startDirectory)
-    openPicker = picker
-    directoryResolver = directories
     restoreWaitsForStart = false
     describesFromRecord = false
     self.settings = settings
-    pageDrawer = PageDrawer(settings: settings)
+    self.pageDrawer = pageDrawer
+    self.remote = remote
+    keptState = KeptRecord(record)
 
     content = TextViewerView()
     finder = FindCoordinator(content: content)
     links = LinkHandler()
-    publishedTabs = AppletTabList(first: AppletTab(id: .make(), title: Self.untitled))
 
     wire()
     showMessage(Self.emptyText, offersOpen: true)
-    refresh()
   }
 
-  convenience init(
-    restoring description: AppletDescription, settings: DocumentHelperSettings,
-    directories: DirectoryResolver, picker: @escaping OpenPicker = SystemOpenPanel.pick
-  ) throws {
-    self.init(
-      restored: try TextRestoreValue(description), settings: settings, directories: directories,
-      picker: picker)
-  }
-
-  /// The restore a launch uses. The value came from the step, which ran off the main thread.
+  /// A tab built from a saved record. Nothing reads its file until it is first selected. Its view
+  /// is built here, but no page, watcher, or helper starts until `start`.
   init(
-    restored value: TextRestoreValue, settings: DocumentHelperSettings,
-    directories: DirectoryResolver, picker: @escaping OpenPicker = SystemOpenPanel.pick
+    id: AppletTabID = .make(), restored value: TextRestoreValue, settings: DocumentHelperSettings,
+    pageDrawer: PageDrawer, remote: TextViewerRemote
   ) {
+    self.id = id
+    entry = AppletTabEntry(
+      id: id, title: value.record.path.map { ($0 as NSString).lastPathComponent } ?? Self.untitled)
     record = value.record
-    openPicker = picker
-    directoryResolver = directories
+    keptState = KeptRecord(record: value.record, tree: value.tree)
 
     restoredInline = value.inline.map {
       InlineContent(
@@ -250,12 +224,12 @@ public final class TextViewerApplet: Applet, SourceReplacing {
     restoreWaitsForStart = record.path != nil || restoredInline != nil
     describesFromRecord = true
     self.settings = settings
-    pageDrawer = PageDrawer(settings: settings)
+    self.pageDrawer = pageDrawer
+    self.remote = remote
 
     content = TextViewerView()
     finder = FindCoordinator(content: content)
     links = LinkHandler()
-    publishedTabs = AppletTabList(first: AppletTab(id: .make(), title: Self.untitled))
 
     wire()
 
@@ -267,40 +241,11 @@ public final class TextViewerApplet: Applet, SourceReplacing {
 
       showMessage(waits ? "Opening\u{2026}" : Self.emptyText, offersOpen: !waits)
     }
-
-    refresh()
   }
 
-  /// The restore pair the app registers.
-  public static func restoration(
-    directories: DirectoryResolver, picker: @escaping OpenPicker
-  ) -> AppletRestoration {
-    AppletRestoration(
-      typeID: TextViewerDescription.typeID,
-      step: { try TextRestoreValue($0) },
-      build: {
-        TextViewerApplet(restored: $0, settings: .bundled, directories: directories, picker: picker)
-      })
-  }
-
-  /// The factory behind the router and the launcher: a pane that starts in `startDirectory` and
-  /// opens `file`.
-  public static func opening(
-    _ file: URL, startDirectory: String, directories: DirectoryResolver,
-    picker: @escaping OpenPicker = SystemOpenPanel.pick
-  ) throws -> TextViewerApplet {
-    let applet = TextViewerApplet(
-      startDirectory: startDirectory, directories: directories, picker: picker)
-    try applet.replaceSource(with: file, startDirectory: startDirectory)
-
-    return applet
-  }
-
-  public var view: NSView { content }
-
-  /// The open file's folder, or else the directory the pane started in, as held. Nothing checks that
+  /// The open file's folder, or else the directory the tab started in, as held. Nothing checks that
   /// either exists.
-  public var currentDirectory: String? {
+  var currentDirectory: String? {
     if let path = record.path,
       let folder = AppletDirectory.absolute((path as NSString).deletingLastPathComponent)
     {
@@ -310,12 +255,17 @@ public final class TextViewerApplet: Applet, SourceReplacing {
     return AppletDirectory.absolute(record.startDirectory)
   }
 
-  public var openPanelContentTypes: [UTType]? { TextFormatRule.openPanelTypes }
+  var shownFileName: String? {
+    record.path.map { ($0 as NSString).lastPathComponent }
+  }
+
+  /// The title the tab's entry shows.
+  var title: String { shownFileName ?? Self.untitled }
 
   private func wire() {
-    content.onOpen = { [weak self] in self?.showOpenPanel() }
+    content.onOpen = { [weak self] in self?.pane?.openPanelForNewTab() }
     content.onReload = { [weak self] in self?.reload() }
-    content.onDrop = { [weak self] urls in self?.handleDrop(urls) ?? false }
+    content.onDrop = { [weak self] urls in self?.pane?.handleDrop(urls) ?? false }
     content.onLayout = { [weak self] in self?.applyPendingAnchor() }
     content.textView.delegate = links
     content.pdfView.delegate = links
@@ -332,30 +282,22 @@ public final class TextViewerApplet: Applet, SourceReplacing {
     content.pdfView.onFindAction = builtIn
 
     links.onRefused = { [weak self] url in
-      guard let self else { return }
-
-      alerts.deliver(
+      self?.pane?.deliver(
         .warning,
-        "uniterm opens only http, https, and mailto links. It did not open \(url.absoluteString).",
-        from: self, to: host)
+        "uniterm opens only http, https, and mailto links. It did not open \(url.absoluteString).")
     }
 
     links.onOpen = { [weak self] url in
-      guard let self else { return }
-
-      guard let host else { return }
+      guard let self, let pane, let host else { return }
 
       let request = LinkRequest(url: url, lifetime: linkLifetime)
 
-      Task { @MainActor in _ = await host.applet(self, openLink: request) }
+      Task { @MainActor in _ = await host.applet(pane, openLink: request) }
     }
 
     content.pdfView.onRefusedAction = { [weak self] _ in
-      guard let self else { return }
-
-      alerts.deliver(
-        .warning, "uniterm did not run a link in this PDF that leaves the document.", from: self,
-        to: host)
+      self?.pane?.deliver(
+        .warning, "uniterm did not run a link in this PDF that leaves the document.")
     }
 
     pageObserver = NotificationCenter.default.addObserver(
@@ -367,18 +309,15 @@ public final class TextViewerApplet: Applet, SourceReplacing {
 
   // MARK: Source
 
-  /// Shows `file` in place of what the pane shows. The load before it stops. Nothing here touches
-  /// the disk, so a missing or unreadable file shows its message in the pane.
-  public func replaceSource(with file: URL, startDirectory: String) throws {
-    replace(with: file, startDirectory: startDirectory, sentByProgram: false)
-  }
-
   private func endLinkQuestions() {
     linkLifetime.end()
     linkLifetime = LinkLifetime()
   }
 
-  private func replace(with file: URL, startDirectory: String, sentByProgram: Bool) {
+  /// Shows `file` in place of what the tab shows. The load before it stops. Nothing here touches
+  /// the disk, so a missing or unreadable file shows its message in the tab. A new tab starts with
+  /// the sidebar its tab record holds, which is hidden.
+  func replace(with file: URL, startDirectory: String, sentByProgram: Bool = false) {
     self.sentByProgram = sentByProgram
 
     record = TextViewerDescription(
@@ -454,8 +393,8 @@ public final class TextViewerApplet: Applet, SourceReplacing {
     resolvedNotice = nil
     reloadNotice = nil
     reloadQueued = false
-    posted.reset()
-    remote.supersedeLoad()
+    pane?.notices.reset(id)
+    remote.supersedeLoad(tab: id)
     inline = nil
   }
 
@@ -536,7 +475,7 @@ public final class TextViewerApplet: Applet, SourceReplacing {
   /// What the undo-only part holds for inline content: the text, and whether it was sent with the
   /// slide style. The style is absent for a document, so an older build reads the part unchanged.
   /// It never reaches the layout record.
-  private struct InlineUndo: Codable, Sendable {
+  struct InlineUndo: Codable, Equatable, Sendable {
     var text: String
     var slide: Bool?
   }
@@ -544,9 +483,10 @@ public final class TextViewerApplet: Applet, SourceReplacing {
   static let inlineNotRestoredText =
     "This pane showed content that a program sent. uniterm does not save that content, so it was not restored."
 
-  nonisolated static func keptInline(in description: AppletDescription) -> KeptInline? {
-    guard let state = description.undoState?.value(as: JSONValue.self),
-      let kept = try? state.decoded(as: InlineUndo.self),
+  /// The inline content an undo part carries, or nil when it holds none or holds more than a tab
+  /// may keep.
+  nonisolated static func keptInline(in state: JSONValue) -> KeptInline? {
+    guard let kept = try? state.decoded(as: InlineUndo.self),
       kept.text.utf8.count <= TextViewerLimits.maxInlineMarkdownBytes
     else { return nil }
 
@@ -605,17 +545,20 @@ public final class TextViewerApplet: Applet, SourceReplacing {
     heldChange = nil
   }
 
-  /// The watch saw the path change. Content that is off screen holds the latest change for its
-  /// return.
+  /// The watch saw the path change. A tab that is off screen holds the latest change to its
+  /// content for its return. A file that went away shows at once, so the notice names it while the
+  /// user looks at another tab.
   func fileChanged(_ signature: FileSignature) {
     guard !closed, record.path != nil else { return }
 
     watchedExists = signature.exists
 
-    if isOffScreen {
+    if isOffScreen, signature.exists {
       heldChange = signature
       return
     }
+
+    if !signature.exists { heldChange = nil }
 
     applyChange(signature)
   }
@@ -640,6 +583,8 @@ public final class TextViewerApplet: Applet, SourceReplacing {
 
   /// The current load is over. A change that came during it starts one more.
   private func settleLoad() {
+    defer { resumeSettleWaiters() }
+
     guard reloadQueued, !closed else { return }
 
     reloadQueued = false
@@ -758,6 +703,14 @@ public final class TextViewerApplet: Applet, SourceReplacing {
       fail(limits.tooLargeMessage(fileName: name, bytes: source.size, format: format), .tooLarge)
       return
     }
+
+    let gate = pane?.loadGate
+
+    await gate?.enter { [weak self] in self?.isSelectedTab ?? false }
+
+    defer { gate?.leave() }
+
+    guard generation == openGeneration, !closed else { return }
 
     let current = DocumentHelperJob(settings: settings)
     job = current
@@ -916,6 +869,7 @@ public final class TextViewerApplet: Applet, SourceReplacing {
     }
 
     view.show(document: document, anchor: start)
+    parkWhileRendering(view)
     refresh()
     settleLoad()
   }
@@ -930,6 +884,8 @@ public final class TextViewerApplet: Applet, SourceReplacing {
   }
 
   private func markdownRendered() {
+    if let view = content.markdownView { unpark(view) }
+
     anchorApplied = true
     describesFromRecord = false
     setContents(
@@ -941,10 +897,12 @@ public final class TextViewerApplet: Applet, SourceReplacing {
     refresh()
 
     // The handle ends last, so a command sent on seeing `loaded` finds the contents in place.
-    remote.settleLoad(.loaded)
+    remote.settleLoad(.loaded, tab: id)
   }
 
   private func markdownFailed(_ reason: String) {
+    if let view = content.markdownView { unpark(view) }
+
     let subject = record.path.map { "\u{201C}\(($0 as NSString).lastPathComponent)\u{201D}" }
     let detail = reason.isEmpty ? "" : " \(reason)"
 
@@ -954,6 +912,8 @@ public final class TextViewerApplet: Applet, SourceReplacing {
   /// WebKit's content process ended. The pane keeps the last position in its description, says
   /// what happened, and offers Reload.
   private func markdownTerminated() {
+    if let view = content.markdownView { unpark(view) }
+
     if !showsSlide, let anchor = content.markdownView?.anchor {
       record.anchor = .markdown(line: anchor.line, fraction: anchor.fraction)
     }
@@ -963,7 +923,7 @@ public final class TextViewerApplet: Applet, SourceReplacing {
 
     let text = "The page for this document stopped. Reload to show it again."
 
-    remote.settleLoad(.failed(.processEnded))
+    remote.settleLoad(.failed(.processEnded), tab: id)
     finder.documentChanged()
     setContents(.empty)
 
@@ -992,7 +952,7 @@ public final class TextViewerApplet: Applet, SourceReplacing {
     refresh()
     applyPendingAnchor()
     finder.documentReady()
-    remote.settleLoad(.loaded)
+    remote.settleLoad(.loaded, tab: id)
     settleLoad()
   }
 
@@ -1017,7 +977,7 @@ public final class TextViewerApplet: Applet, SourceReplacing {
     refresh()
     applyPendingAnchor()
     finder.documentReady()
-    remote.settleLoad(.loaded)
+    remote.settleLoad(.loaded, tab: id)
     settleLoad()
   }
 
@@ -1158,7 +1118,7 @@ public final class TextViewerApplet: Applet, SourceReplacing {
   private func fail(_ text: String, _ code: RemoteFailure = .renderFailed) {
     defer { settleLoad() }
 
-    remote.settleLoad(.failed(code))
+    remote.settleLoad(.failed(code), tab: id)
 
     if keepsRender {
       keepsRender = false
@@ -1257,35 +1217,6 @@ public final class TextViewerApplet: Applet, SourceReplacing {
     }
   }
 
-  // MARK: Drop and open
-
-  /// A drop of one file replaces the pane's file. Several files are refused with a message, and the
-  /// pane keeps what it showed.
-  func handleDrop(_ urls: [URL]) -> Bool {
-    guard let file = urls.first else { return false }
-
-    guard urls.count == 1 else {
-      let refusal = "Drop one file at a time. The text viewer shows one file in a pane."
-
-      alerts.deliver(.warning, refusal, from: self, to: host)
-      raiseRefusedDropBanner(refusal)
-
-      return false
-    }
-
-    replaceSource(withDropped: file)
-
-    return true
-  }
-
-  private func showOpenPanel() {
-    Task { @MainActor [weak self] in
-      guard let self else { return }
-
-      await SourceOpening.open(self, picker: openPicker)
-    }
-  }
-
   // MARK: Find and contents
 
   /// True while a document is on screen for the find commands to search.
@@ -1334,7 +1265,7 @@ public final class TextViewerApplet: Applet, SourceReplacing {
 
     record.sidebarShown.toggle()
     updateSidebar()
-    host?.appletDidChange(self)
+    refresh()
   }
 
   private func setContents(_ found: Contents) {
@@ -1367,9 +1298,11 @@ public final class TextViewerApplet: Applet, SourceReplacing {
     }
   }
 
-  // MARK: Applet
+  // MARK: Tab
 
-  public func start(origin: StartOrigin) {
+  /// Reads a restored tab's file, once. It runs when the pane starts for the selected tab, and
+  /// when a hidden restored tab is first selected, so a pane restored with several tabs reads one.
+  func start(origin: StartOrigin) {
     guard restoreWaitsForStart else { return }
 
     if let path = record.path {
@@ -1380,23 +1313,102 @@ public final class TextViewerApplet: Applet, SourceReplacing {
     }
   }
 
-  /// Reads the file again and shows it at the position the pane holds. A pane whose web content
+  /// Reads the file again and shows it at the position the tab holds. A tab whose web content
   /// process ended comes back this way, with its images fetched afresh.
-  public func reload() {
+  func reload() {
     reload(origin: .user)
   }
 
-  /// Whether the pane watches its file, for tests.
+  /// Whether the tab watches its file, for tests.
   var isWatching: Bool { watcher != nil }
 
   /// Whether a load is running, for tests.
   var isLoading: Bool { opening != nil }
 
-  /// True when the pane has a file to read again.
+  /// True when the tab has a file to read again.
   var canReload: Bool { !closed && record.path != nil }
 
+  /// The origin of the tab's first read when the user made the tab. A reopened tab sets it, since
+  /// Reopen Closed Tab is the user's act whatever origin the pane started with.
+  var userStartOrigin: StartOrigin?
+
+  /// True when the tab shows Markdown, or will: the file's name says so, or the content a program
+  /// sent is Markdown by definition. It reads the saved record, so it holds before the page view is
+  /// built.
+  var bodyPassesControllerKeys: Bool {
+    if case .markdown = content.body { return true }
+
+    if record.inlineContent { return true }
+
+    guard let path = record.path else { return false }
+
+    return TextFormatRule.format(forFileNamed: (path as NSString).lastPathComponent) == .markdown
+  }
+
+  // MARK: Parking
+
+  /// The Markdown pages of this tab that sit in the pane's parking layer while they render.
+  private var parked: [MarkdownView] = []
+
+  /// How many pages the tab has in the parking layer now.
+  var parkedCount: Int {
+    prunedParked()
+
+    return parked.count
+  }
+
+  private func prunedParked() {
+    guard let layer = pane?.parkingLayer else {
+      parked.removeAll()
+      return
+    }
+
+    parked.removeAll { $0.superview !== layer }
+  }
+
+  /// A web view that is not in a window is throttled, and a render that waits on that may never
+  /// finish. A hidden tab's view is out of the window, so its page that is rendering moves to the
+  /// pane's parking layer, where it is in the window and draws nothing. It returns when it settles.
+  func parkWhileRendering(_ view: MarkdownView) {
+    prunedParked()
+
+    guard isOffScreen, !view.isRendered, let layer = pane?.parkingLayer,
+      !parked.contains(where: { $0 === view })
+    else { return }
+
+    view.removeFromSuperview()
+    view.isStandby = true
+    layer.park(view)
+    parked.append(view)
+    layer.onParked?(view)
+  }
+
+  /// Puts a parked page back in the tab's own view.
+  func unpark(_ view: MarkdownView) {
+    prunedParked()
+
+    guard let index = parked.firstIndex(where: { $0 === view }) else { return }
+
+    parked.remove(at: index)
+
+    if view === content.markdownView {
+      content.install(markdown: view)
+      view.isStandby = false
+    } else if view === standby {
+      content.installStandby(view)
+    } else {
+      view.removeFromSuperview()
+    }
+  }
+
+  func unparkAll() {
+    prunedParked()
+
+    for view in parked { unpark(view) }
+  }
+
   /// Reads the file again. Inline content has no file, so it shows its text again. That is how the
-  /// pane's Reload button recovers a page whose process ended.
+  /// tab's Reload button recovers a page whose process ended.
   private func reload(origin: LoadOrigin) {
     let anchor = content.markdownView?.anchor.map {
       TextViewerAnchor.markdown(line: $0.line, fraction: $0.fraction)
@@ -1416,12 +1428,11 @@ public final class TextViewerApplet: Applet, SourceReplacing {
       origin: origin, reloading: true)
   }
 
-  public func close() {
+  /// Ends the tab's work and its hold on memory. The tab's page, watcher, helper, and loads go.
+  func shutDown() {
     closed = true
     linkLifetime.end()
-    sourceSwap.cancel()
-    remote.close()
-    events.close()
+    remote.closeTab(id)
     unwatch()
     cancelLoad()
     supersedeAside()
@@ -1434,21 +1445,24 @@ public final class TextViewerApplet: Applet, SourceReplacing {
     pageObserver = nil
     content.pdfView.document = nil
     content.textView.textStorage?.setAttributedString(NSAttributedString())
+    pane?.notices.forget(id)
+    resumeSettleWaiters()
   }
 
-  public func hostBadgeReachDidChange(_ width: CGFloat) {
-    content.findBar.trailingReserve = width
-  }
-
-  /// The content went off screen. File changes are held from here on, and alerts still go out at
-  /// once.
+  /// The tab went off screen. Content changes of its file are held from here on. A deleted file
+  /// shows at once, and alerts go out at once.
   func leaveScreen() {
-    isOffScreen = true
+    leftScreen = true
+
+    if let view = content.markdownView { parkWhileRendering(view) }
+
+    if let standby { parkWhileRendering(standby) }
   }
 
-  /// The content is back on screen. The latest held file change applies now.
+  /// The tab is back on screen. The latest held file change applies now.
   func returnToScreen() {
-    isOffScreen = false
+    leftScreen = false
+    unparkAll()
 
     if let held = heldChange {
       heldChange = nil
@@ -1456,70 +1470,76 @@ public final class TextViewerApplet: Applet, SourceReplacing {
     }
   }
 
-  public func authorityDidChange(_ authority: PaneAuthority) {
-    guard authority != self.authority else { return }
-
-    self.authority = authority
-    publishedTabs = AppletTabList(
-      first: authority.applyingOneTabMarker(to: publishedTabs.first))
-    host?.appletTabsDidChange(self, change: .all)
-  }
-
-  public func focus() {
+  func focus() {
     content.focusBody()
   }
 
-  public func apply(_ palette: ThemePalette) {
+  func apply(_ palette: ThemePalette) {
     self.palette = palette
     content.apply(palette)
     standby?.apply(palette)
   }
 
-  public func describe() -> AppletDescription {
+  /// What undo carries for the tab's inline content, or nil when it shows none.
+  var inlineUndo: JSONValue? { (inline ?? restoredInline)?.undo }
+
+  /// The inline text the tab shows or waits to show, for a closed tab's record.
+  var inlineText: String? { (inline ?? restoredInline)?.text }
+
+  /// The record the tab saves now: its file, with the live anchor once it is applied.
+  var savedRecord: TextViewerDescription {
     var description = record
 
     if !describesFromRecord, anchorApplied, let anchor = currentAnchor() {
       description.anchor = anchor
     }
 
-    // The payload always encodes. The fields are plain values, so a failure is a programming error.
-    return (try? description.appletDescription(undoState: (inline ?? restoredInline)?.undo))
-      ?? AppletDescription(
-        type: TextViewerDescription.typeID, version: TextViewerDescription.baseVersion,
-        payload: .object([:]))
+    return description
+  }
+
+  /// Brings the kept record up to date. True when it changed, so the pane moves its revision.
+  func syncSaved() -> Bool {
+    keptState.sync(to: savedRecord)
   }
 
   // MARK: Display
 
+  /// Brings the tab's sidebar, its notices, and its entry up to date, and tells the pane.
   func refresh() {
     guard !closed else { return }
 
     updateSidebar()
-
-    let newTitle = record.path.map { ($0 as NSString).lastPathComponent } ?? Self.untitled
-    let newSegments = segmentsForState()
-    let titleChanged = newTitle != title
-
-    postNotices()
-
-    guard titleChanged || newSegments != segments else { return }
-
-    title = newTitle
-    segments = newSegments
-
-    if titleChanged {
-      publishedTabs = AppletTabList(
-        first: authority.applyingOneTabMarker(
-          to: AppletTab(id: publishedTabs.first.id, title: newTitle)))
-      host?.appletTabsDidChange(self, change: .all)
-    }
-
-    host?.appletDidChange(self)
+    pane?.tabDidRefresh(self)
+    resumeSettleWaiters()
   }
 
-  /// Delivers each notice about the load once. A failure is explained by the pane itself, so it
-  /// goes to the history only.
-  private func postNotices() {
+  /// The callers waiting for the tab to have no load in flight.
+  private var settleWaiters: [CheckedContinuation<Void, Never>] = []
+
+  /// Returns once the tab has no load in flight: its file is read, its Markdown has rendered, and
+  /// any content loading beside it has committed or failed. A tab already at rest returns at once,
+  /// and a tab that closes releases its waiters. Callers wait on this instead of polling.
+  func untilSettled() async {
+    guard loadInFlight, !closed else { return }
+
+    await withCheckedContinuation { settleWaiters.append($0) }
+  }
+
+  private func resumeSettleWaiters() {
+    guard !loadInFlight || closed else { return }
+
+    let waiting = settleWaiters
+
+    settleWaiters = []
+
+    for waiter in waiting { waiter.resume() }
+  }
+
+  /// True while the tab shows no file and no content, which is an empty tab a first open fills.
+  var holdsNothing: Bool { record.path == nil && !record.inlineContent }
+
+  /// The notices about what loaded in the tab, in the order they post.
+  var loadNotices: [AppletNotice] {
     var notices: [AppletNotice] = []
 
     if let messageText {
@@ -1535,7 +1555,7 @@ public final class TextViewerApplet: Applet, SourceReplacing {
     }
 
     if fileGone {
-      let name = record.path.map { ($0 as NSString).lastPathComponent } ?? Self.untitled
+      let name = shownFileName ?? Self.untitled
 
       notices.append(
         AppletNotice(
@@ -1544,12 +1564,10 @@ public final class TextViewerApplet: Applet, SourceReplacing {
         ))
     }
 
-    for notice in posted.unposted(notices) {
-      alerts.deliver(notice, origin: loadOrigin, from: self, to: host)
-    }
+    return notices
   }
 
-  private func segmentsForState() -> [AppletSegment] {
+  func segmentsForState() -> [AppletSegment] {
     var segments = bodySegments()
 
     if fileGone {
@@ -1627,44 +1645,20 @@ final class LinkHandler: NSObject, NSTextViewDelegate, @preconcurrency PDFViewDe
   }
 }
 
-extension TextViewerApplet {
-  /// The file the pane shows and its position in it, as the pane stores them. The live scroll
+extension TextTab {
+  /// The file the tab shows and its position in it, as the tab stores them. The live scroll
   /// position is a read of the view and stays out. The stored anchor is what the layout saves.
-  public func inspectionSections() -> [AppletInspectionSection] {
-    [
-      AppletInspectionSection(
-        id: "text-viewer", heading: "Text viewer",
-        fields: [
-          .text("path", "File", record.path),
-          .encoded("anchor", "Stored position", record.anchor),
-          .encoded("pending-anchor", "Position waiting to apply", pendingAnchor),
-          .flag("anchor-applied", "Position applied", anchorApplied),
-          .text("watched-path", "Watched path", watchedPath),
-          .flag("file-gone", "File moved or deleted", fileGone),
-          .text("load-origin", "Load origin", "\(loadOrigin)"),
-        ])
-    ]
-  }
-}
-
-/// Inline Markdown that an undo reopen carries back. The undo part is kept as it is, so the reopened
-/// pane describes itself from it without an encode.
-struct KeptInline: Sendable {
-  let undo: JSONValue
-  let text: String
-  let slide: Bool
-}
-
-/// What a text viewer's restore step hands its build: the decoded record, and the inline content
-/// an undo reopen carries.
-struct TextRestoreValue: Sendable {
-  let record: TextViewerDescription
-  let inline: KeptInline?
-
-  init(_ description: AppletDescription) throws {
-    record = try TextViewerDescription.decode(description)
-    inline =
-      record.path == nil && record.inlineContent
-      ? TextViewerApplet.keptInline(in: description) : nil
+  func inspectionSection() -> AppletInspectionSection {
+    AppletInspectionSection(
+      id: "text-viewer", heading: "Text viewer",
+      fields: [
+        .text("path", "File", record.path),
+        .encoded("anchor", "Stored position", record.anchor),
+        .encoded("pending-anchor", "Position waiting to apply", pendingAnchor),
+        .flag("anchor-applied", "Position applied", anchorApplied),
+        .text("watched-path", "Watched path", watchedPath),
+        .flag("file-gone", "File moved or deleted", fileGone),
+        .text("load-origin", "Load origin", "\(loadOrigin)"),
+      ])
   }
 }

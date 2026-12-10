@@ -160,12 +160,12 @@ final class MapViewerDescriptionTests: XCTestCase {
     let document = Data(#"{"type":"FeatureCollection","features":[]}"#.utf8)
 
     let good = try MapRestoreValue(
-      described(.object([MapViewerApplet.unsavedKey: .string(document.base64EncodedString())])))
+      described(.object([MapTab.unsavedKey: .string(document.base64EncodedString())])))
 
     XCTAssertEqual(good.unsaved?.document, document)
 
     let bad = try MapRestoreValue(
-      described(.object([MapViewerApplet.unsavedKey: .string("%% not base64 %%")])))
+      described(.object([MapTab.unsavedKey: .string("%% not base64 %%")])))
 
     XCTAssertNil(bad.unsaved)
     XCTAssertEqual(bad.record.startDirectory, "/work")

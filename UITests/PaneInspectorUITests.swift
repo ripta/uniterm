@@ -821,7 +821,7 @@ final class PaneInspectorUITests: UnitermUITestCase {
     pickButton(in: app).click()
     XCTAssertTrue(waitForPicking(true, in: app))
 
-    XCUIApplication(bundleIdentifier: "com.apple.finder").activate()
+    bringCalculatorForward()
     XCTAssertTrue(
       pollUntil(timeout: 20) { app.state == .runningBackground }, "the app never went inactive")
 

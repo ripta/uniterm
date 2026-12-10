@@ -28,6 +28,26 @@ public final class TabReportReplayer {
     selected = snapshot.selected
   }
 
+  /// Starts a replayer from `applet`'s list and wires `host` so every tab report the host hears is
+  /// replayed against it. `onChange` sees each report first. `onProblem` gets what disagrees.
+  @discardableResult
+  public static func attach(
+    to host: RecordingHost, for applet: any Applet, onChange: ((AppletTabChange) -> Void)? = nil,
+    onProblem: @escaping (String) -> Void
+  ) -> TabReportReplayer {
+    let replayer = TabReportReplayer(applet.publishedTabs)
+
+    host.onTabChange = { reporting, change in
+      onChange?(change)
+
+      if let problem = replayer.replay(change, from: reporting.publishedTabs) {
+        onProblem(problem)
+      }
+    }
+
+    return replayer
+  }
+
   /// Applies `change` to the copy, reading the named tabs from `list`. Returns what disagrees with
   /// the published list afterward, or nil when the copy matches.
   public func replay(_ change: AppletTabChange, from list: AppletTabList) -> String? {

@@ -185,6 +185,59 @@ final class MapViewerUITests: UnitermUITestCase {
     XCTAssertTrue(waitFor(styleText(in: thirdWindow), timeout: 10) { $0 == "Standard" })
   }
 
+  // MARK: Tabs
+
+  /// Catches a tab bar that shows nothing, one that is unreadable on a palette, and a restore that
+  /// shows the wrong tab. The pane restores three map files, and the bar goes to the review in
+  /// Light. The test checks each tab's title and that the selected tab's pins show. A person reads
+  /// the capture for contrast and the selected tab's look.
+  func testTheTabBarShowsThreeMapsInLight() throws {
+    try checkTheTabBar(appearance: "light")
+  }
+
+  /// Catches the same regressions as `testTheTabBarShowsThreeMapsInLight`, with the capture in Dark.
+  func testTheTabBarShowsThreeMapsInDark() throws {
+    try checkTheTabBar(appearance: "dark")
+  }
+
+  private func checkTheTabBar(appearance: String) throws {
+    let titles = [
+      "harbor.geojson", "market.geojson", "a-much-longer-name-for-the-third-map.geojson",
+    ]
+    let files = try titles.map { try makeGeoJSON(name: $0) }
+    let tabs = files.map {
+      #"{"startDirectory":"\#($0.deletingLastPathComponent().path)","path":"\#($0.path)"}"#
+    }.joined(separator: ",")
+
+    try plantLayout(
+      """
+      {"version":1,"windows":[{"frame":{"x":100,"y":100,"width":900,"height":600},"highWaterMark":1,
+      "tree":{"kind":"pane","id":1,"applet":{"type":"map-viewer","version":2,
+      "payload":{"tabs":[\(tabs)],"selected":1}}}}]}
+      """)
+
+    let app = launchApp(settings: ["appearance": appearance])
+    let window = mainWindow(in: app)
+
+    XCTAssertTrue(map(in: window).appears(timeout: 20), "no map pane")
+    XCTAssertTrue(
+      waitFor(map(in: window), timeout: 15) { $0.hasSuffix("pins=3") },
+      "the selected tab's pins did not load")
+    XCTAssertTrue(
+      window.descendants(matching: .any)["new-tab"].appears(timeout: 5),
+      "the tab bar shows no New Tab")
+
+    for (index, title) in titles.enumerated() {
+      let tab = window.descendants(matching: .any)["tab-\(index)"]
+
+      XCTAssertTrue(tab.appears(timeout: 5), "tab \(index) is missing")
+      XCTAssertEqual(tab.label, title, "tab \(index) shows the wrong title")
+    }
+
+    settleForScreenshot()
+    keepForReview(window, check: "map-viewer-tab-bar", name: appearance)
+  }
+
   // MARK: Pins from a file
 
   private func makeGeoJSON(name: String = "places.geojson") throws -> URL {
@@ -318,13 +371,9 @@ final class MapViewerUITests: UnitermUITestCase {
     XCTAssertTrue(written.contains("Ferry Building"), written)
   }
 
-  /// Keeps the status bar's Opening segment for review in Light and Dark, while the discard
-  /// question holds the map between two files. Catches an Open in This Pane on an edited map that
-  /// asks nothing or asks about another file, a status bar that does not name the file being
-  /// opened while the question waits, and a Cancel that leaves the segment up or drops the edit.
-  ///
-  /// It cannot judge where the segment sits or how it reads beside the others.
-  func testTheOpeningSegmentShowsWhileTheDiscardQuestionWaitsForReview() throws {
+  /// Catches an Open in This Pane that replaces an edited map, or asks to discard its changes. The
+  /// open adds a tab, asks nothing, and the edited tab keeps its pin and its edit.
+  func testOpeningAFileOverAnEditedMapAddsATabAndAsksNothing() throws {
     let old = try makeGeoJSON(name: "a.geojson")
     let next = try makeGeoJSON(name: "b.geojson")
 
@@ -350,46 +399,24 @@ final class MapViewerUITests: UnitermUITestCase {
       pollUntil(timeout: 5) { self.statusTexts(in: window).contains("Edited") },
       "the status bar never said Edited: \(statusTexts(in: window))")
 
-    let check = "uterm-070-m1-map-opening-segment"
-    let sheet = window.sheets.firstMatch
-    let question = sheet.staticTexts["Discard your changes to \u{201C}a.geojson\u{201D}?"]
+    let fileMenu = app.menuBars.menuBarItems["File"]
+    fileMenu.click()
+    fileMenu.menus.menuItems["Open in This Pane\u{2026}"].click()
+    choose(next, in: app, window: window)
 
-    let rounds: [(name: String, appearance: String?)] = [("light", nil), ("dark", "Dark")]
+    XCTAssertTrue(
+      window.descendants(matching: .any)["tab-1"].appears(timeout: 10),
+      "opening a file did not add a tab")
+    XCTAssertTrue(
+      waitFor(map(in: window), timeout: 15) { $0.hasSuffix("pins=3") },
+      "the new tab did not show its own pins")
+    XCTAssertTrue(waitForNoSheet(in: window, timeout: 2), "opening over an edited map asked")
 
-    for (name, appearance) in rounds {
-      if let appearance {
-        setAppearance(appearance, flavor: "mocha", in: app, window: window)
-      }
+    window.descendants(matching: .any)["tab-0"].click()
 
-      let fileMenu = app.menuBars.menuBarItems["File"]
-      fileMenu.click()
-      fileMenu.menus.menuItems["Open in This Pane\u{2026}"].click()
-      choose(next, in: app, window: window)
-
-      XCTAssertTrue(
-        question.appears(timeout: 10),
-        "\(name): opening over an edited map did not ask to discard a.geojson's changes")
-      XCTAssertTrue(sheet.buttons["Discard and Open"].exists, "\(name): no Discard and Open")
-      XCTAssertTrue(
-        pollUntil(timeout: 5) { self.statusTexts(in: window).contains("Opening b.geojson") },
-        "\(name): the status bar does not name the file being opened: \(statusTexts(in: window))")
-      XCTAssertTrue(
-        statusTexts(in: window).contains("Edited"), "\(name): the question dropped the edit")
-
-      settleForScreenshot()
-      keepForReview(window, check: check, name: name)
-
-      sheet.buttons["Cancel"].click()
-
-      XCTAssertTrue(waitForNoSheet(in: window, timeout: 5), "\(name): Cancel left the question up")
-      XCTAssertTrue(
-        pollUntil(timeout: 5) {
-          !self.statusTexts(in: window).contains { $0.hasPrefix("Opening") }
-        }, "\(name): Cancel left the Opening segment up: \(statusTexts(in: window))")
-      XCTAssertTrue(
-        waitFor(map(in: window), timeout: 5) { $0.hasSuffix("pins=4 edited") },
-        "\(name): Cancel changed the map: \(map(in: window).value ?? "")")
-    }
+    XCTAssertTrue(
+      waitFor(map(in: window), timeout: 10) { $0.hasSuffix("pins=4 edited") },
+      "the edited tab lost its pin: \(map(in: window).value ?? "")")
   }
 
   /// Catches a quit that drops unsaved pins when nothing is running. A map with a pin added by
