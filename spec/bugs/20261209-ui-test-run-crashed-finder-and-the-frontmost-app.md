@@ -57,6 +57,13 @@ passed all 56 tests. Google Chrome crashed at 00:23:23.77, 0.4 seconds after the
 
 So the crash of an app the user left running repeats, at the end of the run, and passing tests do not prevent it.
 
+### A run without `PaneInspectorUITests`, 2026-12-10 01:22
+
+A run of 21 tests started at 01:22 and passed. It held `BrowserBlockingUITests` and single tests of
+`DataViewerUITests`, `TextViewerUITests`, `ImageViewerUITests`, `BrowserRemoteUITests`, and `DirectoryWaitUITests`.
+It held no `PaneInspectorUITests` test. No crash report of any kind was written in the minutes after it. That
+makes four runs without the class that ended clean, and three with it that did not.
+
 ## Cause
 
 Unknown. The crash is inside Apple's framework, loaded into other apps. Two things on uniterm's side put that
@@ -70,8 +77,8 @@ framework into those apps:
   app the user left in front gets an automation session. `UnitermUITestCase`'s own frontmost tracing reads
   `NSWorkspace` only, and starts no session.
 
-All three runs that ended in a crash held `PaneInspectorUITests`. The three that did not, did not. That is a lead,
-from six runs, and not a proof.
+All three runs that ended in a crash held `PaneInspectorUITests`. The four that did not, did not. That is a lead,
+from seven runs, and not a proof.
 
 ## Evidence from CI
 
