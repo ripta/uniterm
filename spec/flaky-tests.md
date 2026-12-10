@@ -302,6 +302,21 @@ fixed ones.
   200 MiB and 0. It read 0 before the fix.
 - Status: fixed locally, no CI sighting. Stays under Potential until the fix lands and CI runs are clean.
 
+### `BrowserStarterListTests.testTheShippedStarterListBlocksAGenericPathOnTheFirstLoad`, a compile past the first load's bound
+
+- Seen: 2026-12-09, once in one CI attempt, in the package job of PR #232. `BrowserStarterListTests.swift:764` timed
+  out waiting until the page finishes loading after 31.6 s, then line 769 failed with `("0") is not equal to ("1")`.
+  The page requested nothing. It passed in full local runs.
+- Cause, reproduced by shrinking the first load's 10 s bound to 0.5 s: the test loaded the page as soon as the catalog
+  started. In a debug build the shipped list compiles in seconds, about 6.7 s in CI by
+  `testMainQueueWorkRunsWhileTheStarterListCompiles`. A compile past the bound cancels the first load by design, so
+  the page never loaded. `testTheShippedStarterListBlocksTheFirstLoadHonorsAnExceptionAndLeavesOtherContentLoadable`
+  had the same race and passed in 12.4 s.
+- Fix: both tests wait for the catalog to settle before the first load.
+  `testAFirstLoadWaitsForTheBuiltInListToCompileAndThenBlocks` owns the wait itself. With the fix, the test passed
+  under the 0.5 s bound that failed it before.
+- Status: fixed locally. Stays under Potential until CI runs are clean.
+
 ### `ImageViewerAppletTests.HelperClientTests.testThePeakFootprintOfALargeDecodeStaysNearTheImage`, a wait that ran out
 
 - Seen: 2026-12-08, once, in the same full local run as the entry above. `HelperClientTests.swift:608` failed with a

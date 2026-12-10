@@ -648,9 +648,8 @@ final class BrowserStarterListTests: XCTestCase {
     }.count
   }
 
-  /// Catches an asset that does not compile, a first load that races the compile, a starter list
-  /// that skips the shared path, an exception the compiled list drops, and a list that blocks what
-  /// it should not. The fixtures are rules of the generated file, so the test first reads those
+  /// Catches an asset that does not compile, a starter list that skips the shared path, an
+  /// exception the compiled list drops, and a list that blocks what it should not. The fixtures are rules of the generated file, so the test first reads those
   /// rules and fails with a message that says to pick another when a pin bump removed one.
   ///
   /// It cannot prove the asset on macOS 26.0. The run on the oldest supported macOS is a separate
@@ -681,6 +680,10 @@ final class BrowserStarterListTests: XCTestCase {
     let catalog = ContentBlockingCatalog(directory: folder(), builtIn: StarterList.builtIn())
 
     catalog.start()
+
+    // A debug build's compile can outlast the first load's bound, which cancels the load.
+    // testAFirstLoadWaitsForTheBuiltInListToCompileAndThenBlocks owns that wait.
+    await settle(catalog)
 
     let dataStore = WKWebsiteDataStore.nonPersistent()
     let harness = try await BrowserHarness.make(
@@ -730,6 +733,10 @@ final class BrowserStarterListTests: XCTestCase {
     let catalog = ContentBlockingCatalog(directory: folder(), builtIn: StarterList.builtIn())
 
     catalog.start()
+
+    // A debug build's compile can outlast the first load's bound, which cancels the load.
+    // testAFirstLoadWaitsForTheBuiltInListToCompileAndThenBlocks owns that wait.
+    await settle(catalog)
 
     let harness = try await BrowserHarness.make(
       services: .testing(contentBlocking: catalog), hosting: .window,
