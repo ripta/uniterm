@@ -65,6 +65,32 @@ fixed ones.
 
 ## Potential
 
+### `SourceOpeningTests.testTheChosenFileReplacesInOneSourceViewersAndAddsATabInTheDataViewer`, a tab count read before the add finished
+
+- Seen: 2026-12-09, once, in a full local `caffeinate -dimsu make test-package` run. It did not run in CI, so it adds
+  nothing to N. It failed again when the class ran alone, so it is closer to confirmed than potential.
+- Evidence: `SourceOpeningTests.swift:187` read the tab list as `["a.csv"]` where `["a.csv", "b.csv"]` was expected.
+  The pane-local Open only queues the add. The add waits for a start-directory check off the main thread. The test
+  asserted without waiting for that add.
+- Cause: the test asserted before the add's completion signal.
+- Fix: `SourceOpening.open` returns the add's task, and the test awaits it. `AddingFakeApplet` lost its yield loop for
+  the same reason.
+- Moves to Fixed with clean CI runs on a head holding the fix.
+
+### `WindowsUITests.testChangingTheDockPositionMovesEveryWindow`, window 1 kept the old dock position
+
+- Seen: 2026-12-09, once, in a local scoped UI run after a text viewer change. It passed when run alone. It did not run
+  in CI, so it adds nothing to N.
+- Evidence: `WindowsUITests.swift`, "window 1 kept it", after the 10 second poll in `waitForBar`. The failure message
+  carried no state, so the run cannot say whether the bar never moved or the accessibility frames never updated.
+- Cause: unknown. The test changes the dock from the menu while window 2 is key. It then reads window 1's accessibility
+  frames, and a window that is not key may report stale frames. That is a guess.
+- Tracing added: `waitForBar` keeps its last observation and the failure message prints it. The observation holds
+  whether the bar and terminal exist, both frames, the window's frame, and how many windows the app reports. A repeat
+  sighting names which of the two readings holds. A bar frame that never moved means the dock change missed the window.
+  A bar frame in the new place on a late read means the accessibility tree lagged.
+- Moves to Fixed once a sighting names the cause and a fix lands.
+
 ### `SessionLeaderSignalTests.testAnOrdinaryProcessCanStopContinueAndEndTheWholeSession`, a member read as unreached
 
 - Seen: 2026-12-09, once, in a full local `caffeinate -dimsu make test-package` run. It did not run in CI, so it adds
