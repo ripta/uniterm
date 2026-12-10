@@ -249,7 +249,8 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
       tabs: [
         BrowserTab(
           id: .make(), record: BrowserDescription.Tab(),
-          dataStore: dataStore, hsts: services.hsts, clock: services.clock, hang: services.hang)
+          dataStore: dataStore, hsts: services.hsts, blocking: services.makeTabBlocking(),
+          clock: services.clock, hang: services.hang)
       ],
       selected: 0, closed: [])
 
@@ -276,7 +277,8 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
         pair, state in
         BrowserTab(
           id: .make(), record: pair.0, encoded: pair.1, dataStore: dataStore, hsts: services.hsts,
-          clock: services.clock, restoredState: state, hang: services.hang)
+          blocking: services.makeTabBlocking(), clock: services.clock, restoredState: state,
+          hang: services.hang)
       },
       selected: value.description.selected, closed: value.closedTabs)
   }
@@ -350,6 +352,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     content.onBack = { [weak self] in self?.goBack() }
     content.onForward = { [weak self] in self?.goForward() }
     content.onReload = { [weak self] in self?.reload() }
+    content.onToggleBlocking = { [weak self] in self?.toggleBlocking() }
     content.onSubmit = { [weak self] text in self?.submit(address: text) }
     content.onLoadOverHTTP = { [weak self] in self?.loadOverHTTP() }
     content.tabBar.onSelect = { [weak self] id in _ = self?.selectTab(id: id) }
@@ -383,6 +386,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     content.show(
       canGoBack: tab.canGoBack, canGoForward: tab.canGoForward, isLoading: tab.isLoading)
     content.show(securityWarning: tab.showsSecurityWarning)
+    content.show(blockingBypassed: tab.blocking.bypassed)
     content.show(error: tab.errorPage)
     syncPause()
     content.show(address: Self.address(of: tab), replacingEdit: replacingEdit)
@@ -449,6 +453,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     content.onBack = {}
     content.onForward = {}
     content.onReload = {}
+    content.onToggleBlocking = {}
     content.onSubmit = { _ in }
     content.onLoadOverHTTP = {}
     content.tabBar.onSelect = nil
@@ -699,6 +704,21 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     reload(in: tab)
   }
 
+  /// Whether blocking is off in the selected tab.
+  var isBlockingBypassed: Bool { tab.blocking.bypassed }
+
+  /// Turns blocking off or on for the selected tab. It changes the policy of the next load. The
+  /// page on screen, the other tabs, and the catalog stay as they are, and only this tab's entry
+  /// is refreshed.
+  func toggleBlocking() {
+    let target = tab
+
+    target.blocking.toggle()
+
+    content.show(blockingBypassed: target.blocking.bypassed)
+    refresh(.tab(target))
+  }
+
   @discardableResult
   func goBack(in target: BrowserTab) -> HistoryMove {
     target.loadOrigin = .user
@@ -760,6 +780,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
 
     let opened = BrowserTab(
       id: .make(), record: BrowserDescription.Tab(), dataStore: dataStore, hsts: services.hsts,
+      blocking: services.makeTabBlocking(),
       clock: services.clock, hang: services.hang)
     opened.delegate = self
 
@@ -797,7 +818,8 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
 
     let opened = BrowserTab(
       id: .make(), record: BrowserDescription.Tab(url: url.absoluteString), dataStore: dataStore,
-      hsts: services.hsts, clock: services.clock, hang: services.hang)
+      hsts: services.hsts, blocking: services.makeTabBlocking(), clock: services.clock,
+      hang: services.hang)
 
     opened.delegate = self
     opened.loadOrigin = .user
@@ -1084,6 +1106,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
 
     let reopened = BrowserTab(
       id: .make(), record: entry.tab, dataStore: dataStore, hsts: services.hsts,
+      blocking: services.makeTabBlocking(),
       clock: services.clock,
       restoredState: entry.interactionState, hang: services.hang)
     reopened.delegate = self
@@ -1378,7 +1401,8 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
 
     let popup = BrowserTab(
       id: .make(), adopting: configuration, opener: opener, openedByUser: byUser,
-      dataStore: dataStore, hsts: services.hsts, clock: services.clock, hang: services.hang)
+      dataStore: dataStore, hsts: services.hsts, blocking: services.makeTabBlocking(),
+      clock: services.clock, hang: services.hang)
 
     popup.delegate = self
     popup.loadOrigin = .user
@@ -1575,7 +1599,8 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
 
       let held = BrowserTab(
         id: .make(), record: BrowserDescription.Tab(url: url.absoluteString), dataStore: dataStore,
-        hsts: services.hsts, clock: services.clock, hang: services.hang)
+        hsts: services.hsts, blocking: services.makeTabBlocking(), clock: services.clock,
+        hang: services.hang)
 
       held.delegate = self
       held.loadOrigin = .user

@@ -127,6 +127,7 @@ extension BrowserServices {
   static func testing(
     engine: @escaping @MainActor () -> SearchEngine = { .duckDuckGo },
     hsts: HSTSStore = HSTSStore(),
+    contentBlocking: ContentBlockingCatalog = ContentBlockingCatalog(),
     downloads: URL = FileManager.default.temporaryDirectory.appending(
       path: "uniterm-test-downloads-\(UUID().uuidString)", directoryHint: .isDirectory),
     reveal: FakeRevealer = FakeRevealer(), files: DownloadFileOperations = .live,
@@ -138,7 +139,8 @@ extension BrowserServices {
     waitScheduler: @escaping BrowserWaitScheduler = BrowserServices.realWaitScheduler
   ) -> BrowserServices {
     BrowserServices(
-      searchEngine: engine, hsts: hsts, downloadsDirectory: { downloads }, reveal: reveal,
+      searchEngine: engine, hsts: hsts, contentBlocking: contentBlocking,
+      downloadsDirectory: { downloads }, reveal: reveal,
       downloadFiles: files, downloadSweeper: sweeper,
       downloadCancelGrace: cancelGrace, clock: clock, hang: hang,
       capabilities: capabilities ?? BrowserCapabilities.set(adding: privateCapabilities),
@@ -316,5 +318,25 @@ enum Pages {
     FixtureServer.Response(
       status: 200, headers: noStore,
       body: Data("<title>\(title)</title><body>\(body)</body>".utf8))
+  }
+}
+
+extension XCTestCase {
+  /// A scratch folder that the test removes when it ends. The folder is not created.
+  func folder() -> URL {
+    let url = FileManager.default.temporaryDirectory.appending(
+      path: "uniterm-browser-test-\(UUID().uuidString)", directoryHint: .isDirectory)
+
+    addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+
+    return url
+  }
+
+  /// Returns once the catalog has loaded its saved lists and published the first set.
+  @MainActor
+  func settle(_ catalog: ContentBlockingCatalog) async {
+    await withCheckedContinuation { continuation in
+      catalog.whenSettled { _ in continuation.resume() }
+    }
   }
 }

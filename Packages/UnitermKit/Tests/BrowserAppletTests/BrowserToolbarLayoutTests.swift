@@ -70,7 +70,7 @@ final class BrowserToolbarLayoutTests: XCTestCase {
 
     let controls: [NSView] = [
       view.backButton, view.forwardButton, view.reloadButton, view.addressField,
-      view.profileButton,
+      view.blockingButton, view.profileButton,
     ]
     let centers = controls.map { drawn($0).midY }
 

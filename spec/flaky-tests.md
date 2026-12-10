@@ -287,6 +287,47 @@ fixed ones.
   not apply to that failure's cause. A CPU time over 3 s means the reader itself slowed down.
 - Status: fixed locally, awaiting a clean full run and clean CI runs.
 
+### `ListConverterJobTests.testAHelperPastTheFootprintCapIsEnded`, a footprint read after the kill
+
+- Seen: 2026-12-09, once, in a full local `make test-package` of 6552 tests. `ListConverterJobTests.swift:170` failed
+  with `XCTAssertGreaterThan failed: ("0") is not greater than ("157286400")` after 0.049 s. The line before it, which
+  checks that the end is `overFootprint`, passed. It passed in two earlier full runs the same day. It did not run in
+  CI, so it adds nothing to N.
+- Cause, reproduced by a test that forces the order: after the cap ended the helper, the next tick read the footprint
+  again. A killed helper that is not yet reaped can read as zero. That read replaced `lastFootprint`, so the test saw 0.
+  The test's poll ticks every 5 ms, and the kill's exit event takes longer to arrive on a loaded machine. The product
+  had the same gap. A tick after the end could overwrite the footprint that ended the helper.
+- Fix: `tick` does nothing once the job has ended the helper. The new test
+  `testATickAfterTheCapEndedTheHelperKeepsTheFootprintThatEndedIt` ticks twice back to back with injected reads of
+  200 MiB and 0. It read 0 before the fix.
+- Status: fixed locally, no CI sighting. Stays under Potential until the fix lands and CI runs are clean.
+
+### `BrowserStarterListTests.testTheShippedStarterListBlocksAGenericPathOnTheFirstLoad`, a compile past the first load's bound
+
+- Seen: 2026-12-09, once in one CI attempt, in the package job of PR #232. `BrowserStarterListTests.swift:764` timed
+  out waiting until the page finishes loading after 31.6 s, then line 769 failed with `("0") is not equal to ("1")`.
+  The page requested nothing. It passed in full local runs.
+- Cause, reproduced by shrinking the first load's 10 s bound to 0.5 s: the test loaded the page as soon as the catalog
+  started. In a debug build the shipped list compiles in seconds, about 6.7 s in CI by
+  `testMainQueueWorkRunsWhileTheStarterListCompiles`. A compile past the bound cancels the first load by design, so
+  the page never loaded. `testTheShippedStarterListBlocksTheFirstLoadHonorsAnExceptionAndLeavesOtherContentLoadable`
+  had the same race and passed in 12.4 s.
+- Fix: both tests wait for the catalog to settle before the first load.
+  `testAFirstLoadWaitsForTheBuiltInListToCompileAndThenBlocks` owns the wait itself. With the fix, the test passed
+  under the 0.5 s bound that failed it before.
+- Status: fixed locally. Stays under Potential until CI runs are clean.
+
+### `BrowserRemoteTests.testNavigateReloadBackAndForwardMoveTheControllersTab`, a read during the reload
+
+- Seen: 2026-12-09, once in one CI attempt, in the package job of PR #232. `BrowserRemoteTests.swift:682` failed with
+  `("Optional(AppletKit.JSONValue.string("127.0.0.1"))") is not equal to ("Optional(AppletKit.JSONValue.string("B"))")`
+  after 3.7 s.
+- Cause, traced and not reproduced: the test read the tab as soon as the server saw the reload's request. A reloaded
+  document has no title until its head parses, and the read's title falls back to the address's host meanwhile.
+- Fix: the test waits for the reload to show `B` and stop loading before it reads. The order could not be forced in a
+  test, so this pins the fix and not the failure.
+- Status: fixed locally. Stays under Potential until CI runs are clean.
+
 ### `ImageViewerAppletTests.HelperClientTests.testThePeakFootprintOfALargeDecodeStaysNearTheImage`, a wait that ran out
 
 - Seen: 2026-12-08, once, in the same full local run as the entry above. `HelperClientTests.swift:608` failed with a

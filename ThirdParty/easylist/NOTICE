@@ -1,0 +1,22 @@
+EasyList
+
+The starter list that uniterm bundles is an adaptation of EasyList, a filter list that blocks
+advertisements. It is copyright The EasyList authors (https://easylist.to/).
+
+Source: https://github.com/easylist/easylist, at the commit named in starter-list.pin.
+
+Licence: Creative Commons Attribution-ShareAlike 3.0 Unported
+(https://creativecommons.org/licenses/by-sa/3.0/). EasyList is dual licensed under that licence and
+the GNU General Public License version 3 or later. uniterm uses it under the Creative Commons
+licence. See LICENSE for the terms.
+
+Changes: uniterm converted the EasyList filters to the JSON format of WebKit content rule lists.
+The conversion leaves out the filters that format cannot express, and it merges the hiding
+selectors of one site into shared rules. CONVERSION-REPORT.txt counts what it kept and what it left
+out. Only EasyList itself was used, with its adult-site sections. No EasyPrivacy filters and no
+filters from the annoyance lists are in the list.
+
+The generated list is a data file of its own, starter-list.json. It carries the same licence as
+EasyList, Creative Commons Attribution-ShareAlike 3.0 Unported, and anyone who shares an adaptation
+of it must share it under that licence. uniterm's own source code is under the MIT licence and is
+not part of this adaptation.

@@ -675,6 +675,10 @@ final class BrowserRemoteTests: XCTestCase {
       harness.count("GET", "/b") == served + 1
     }
 
+    // The reloaded document has no title until its head parses, and a read meanwhile names the
+    // host instead.
+    await harness.host.until("the reload shows b") { opened.pageTitle == "B" && !opened.isLoading }
+
     guard case .success(.object(let read)) = send(harness, "read", on: reference) else {
       return XCTFail("read failed")
     }

@@ -63,6 +63,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private var settingsWindowController: SettingsWindowController?
   private var pendingRequestsWindowController: PendingRequestsWindowController?
   private var controllersWindowController: ControllersWindowController?
+  private var contentBlockingWindowController: ContentBlockingWindowController?
+  private var browserServicesForManager: BrowserServices?
+  private var pickerForManager: OpenPicker?
   private var paneInspector: PaneInspectorController?
   private let clipboard = PasteboardClipboard()
   private var pendingObserver: ChangeObservers.Token?
@@ -418,6 +421,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     return nil
   }
 
+  /// Subscriptions take https addresses only. A debug build also takes plain http on the loopback
+  /// address when `UNITERM_BROWSER_SUBSCRIPTION_HTTP` is `loopback`, so a UI test reaches its own
+  /// server. The variable does nothing in a release build.
+  private func browserLoopbackSubscriptions() -> Bool {
+    #if DEBUG
+      return debugEnvironment["UNITERM_BROWSER_SUBSCRIPTION_HTTP"] == "loopback"
+    #else
+      return false
+    #endif
+  }
+
+  /// UI tests set `UNITERM_BROWSER_STARTER_LIST` to `off`, so the browser starts with no bundled
+  /// list and a test that plants its own list does not wait on the starter's compile. Only debug
+  /// builds honor it, for the same reason as the other folders. Any other value, and no value, leave
+  /// the starter list on.
+  private func browserStarterListEnabled() -> Bool {
+    #if DEBUG
+      if debugEnvironment["UNITERM_BROWSER_STARTER_LIST"] == "off" { return false }
+    #endif
+
+    return true
+  }
+
   /// UI tests set `UNITERM_BROWSER_STORE` to `memory`, so the browser keeps its cookies and site data
   /// in memory and never reaches the developer's real store. The app's bundle identifier scopes the
   /// real store, and a UI test runs under the same one. Only debug builds honor it, for the same
@@ -510,6 +536,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         showSettings: { [weak self] in self?.presentSettings() },
         showPendingRequests: { [weak self] in self?.presentPendingRequests() },
         showControllers: { [weak self] in self?.presentControllers() },
+        showContentBlocking: { [weak self] in self?.presentContentBlocking() },
         showPaneInspector: { [weak self] in self?.togglePaneInspector() },
         suspendAllControllers: { [weak self] in self?.windowSet?.suspendAllControllers() },
         resumeAllControllers: { [weak self] in self?.windowSet?.resumeAllControllers() },
@@ -552,11 +579,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // Every browser pane, new or restored, gets these. The engine is read at each search, so a
     // change in Settings applies to the next search in every open pane.
     var browserServices = BrowserServices.live(
-      searchEngine: { settings.value(of: .searchEngine) }, directory: browserDirectory())
+      searchEngine: { settings.value(of: .searchEngine) }, directory: browserDirectory(),
+      starterList: browserStarterListEnabled(),
+      loopbackSubscriptions: browserLoopbackSubscriptions())
 
     if let downloads = browserDownloadsDirectory() {
       browserServices.downloadsDirectory = { downloads }
     }
+
+    browserServicesForManager = browserServices
+    pickerForManager = picker
 
     // Every browser pane shares this store. It is never WebKit's default store.
     let websiteData = makeBrowserWebsiteData(services: browserServices)
@@ -1124,6 +1156,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let controller =
       controllersWindowController ?? ControllersWindowController(scriptHost: scriptHost)
     controllersWindowController = controller
+    controller.present()
+  }
+
+  /// Opens the browser's list manager. One window serves every pane, since the lists are the
+  /// browser's and not a pane's.
+  private func presentContentBlocking() {
+    guard let services = browserServicesForManager, let picker = pickerForManager else { return }
+
+    let controller =
+      contentBlockingWindowController
+      ?? ContentBlockingWindowController(catalog: services.contentBlocking, picker: picker)
+
+    contentBlockingWindowController = controller
     controller.present()
   }
 

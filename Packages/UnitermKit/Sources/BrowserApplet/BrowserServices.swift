@@ -35,6 +35,14 @@ public struct BrowserServices {
   /// The list of hosts that asked for HTTPS only, shared by every browser pane.
   public var hsts: HSTSStore
 
+  /// The rule lists every browser pane blocks with. One catalog serves all panes and survives
+  /// Clear Website Data, which never touches it. A pane hands its tabs this explicitly.
+  public var contentBlocking: ContentBlockingCatalog
+
+  /// How long a load waits for the catalog's lists to be ready before it fails with a message. A
+  /// test fires the bound by hand through the wait scheduler.
+  var contentBlockingWait: Double = 10
+
   /// The folder downloads land in. A closure, so a change of folder applies to the next download.
   /// It has no default at construction, so a test cannot reach the user's Downloads folder by
   /// omission.
@@ -93,6 +101,7 @@ public struct BrowserServices {
 
   public init(
     searchEngine: @escaping @MainActor () -> SearchEngine, hsts: HSTSStore,
+    contentBlocking: ContentBlockingCatalog = ContentBlockingCatalog(),
     downloadsDirectory: @escaping @MainActor () -> URL?, reveal: any FileRevealing,
     downloadFiles: DownloadFileOperations = .live,
     downloadSweeper: DownloadSweeper = DownloadSweeper(),
@@ -104,6 +113,7 @@ public struct BrowserServices {
   ) {
     self.searchEngine = searchEngine
     self.hsts = hsts
+    self.contentBlocking = contentBlocking
     self.downloadsDirectory = downloadsDirectory
     self.reveal = reveal
     self.downloadFiles = downloadFiles
@@ -118,26 +128,72 @@ public struct BrowserServices {
 }
 
 extension BrowserServices {
+  /// The blocking policy of a new tab. Every construction site calls it, so a tab never builds its
+  /// own catalog.
+  func makeTabBlocking() -> TabBlocking {
+    TabBlocking(catalog: contentBlocking, schedule: waitScheduler, timeout: contentBlockingWait)
+  }
+
   /// The services a running app gives its panes. The HSTS list lives in the browser's folder
   /// under `directory`, or under Application Support when `directory` is nil. A folder that cannot
   /// be named leaves the list in memory, which only costs the hint it carries. The app never names
   /// the list's type, so it needs no more than this product.
+  ///
+  /// The starter list ships in the app and is the catalog's built-in list. The app turns it on
+  /// with `starterList: true`. The default is off, so a caller that does not ask never compiles
+  /// the large starter list.
+  ///
+  /// Subscriptions fetch with `URLSession`. They take https addresses only, unless a debug build
+  /// asks for the loopback exception with `loopbackSubscriptions`. The catalog checks them once a
+  /// day and after a wake.
   public static func live(
-    searchEngine: @escaping @MainActor () -> SearchEngine, directory: URL? = nil
+    searchEngine: @escaping @MainActor () -> SearchEngine, directory: URL? = nil,
+    starterList: Bool = false, loopbackSubscriptions: Bool = false,
+    now: @escaping @Sendable () -> Date = { Date() }
   ) -> BrowserServices {
     let store: HSTSStore
+    let catalog: ContentBlockingCatalog
+    let builtIn = starterList ? StarterList.builtIn() : nil
+    let subscriptionURLs: SubscriptionURLPolicy =
+      loopbackSubscriptions ? .httpsOrLoopbackHTTP : .httpsOnly
+    let fetcher = URLSessionContentFetcher(policy: subscriptionURLs)
+    let converter = LiveListConverter()
+
+    let wakeSubscriber: ContentBlockingCatalog.WakeSubscriber = { handler in
+      let center = NSWorkspace.shared.notificationCenter
+
+      let token = center.addObserver(
+        forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+      ) { _ in MainActor.assumeIsolated { handler() } }
+
+      return { center.removeObserver(token) }
+    }
 
     do {
-      store = HSTSStore(file: try HSTSStore.defaultFile(in: directory))
+      let file = try HSTSStore.defaultFile(in: directory)
+
+      store = HSTSStore(file: file)
+      catalog = ContentBlockingCatalog(
+        directory: file.deletingLastPathComponent()
+          .appending(path: "ContentBlocking", directoryHint: .isDirectory),
+        builtIn: builtIn, now: now, fetcher: fetcher, converter: converter,
+        urlPolicy: subscriptionURLs,
+        subscribeToWake: wakeSubscriber)
     } catch {
       Logger(subsystem: "dev.uniterm.app", category: "browser")
         .error("the HSTS list has no folder, so it stays in memory: \(String(describing: error))")
 
       store = HSTSStore()
+      catalog = ContentBlockingCatalog(
+        builtIn: builtIn, now: now, fetcher: fetcher, converter: converter,
+        urlPolicy: subscriptionURLs,
+        subscribeToWake: wakeSubscriber)
     }
 
+    catalog.start()
+
     return BrowserServices(
-      searchEngine: searchEngine, hsts: store,
+      searchEngine: searchEngine, hsts: store, contentBlocking: catalog,
       downloadsDirectory: {
         FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
       },

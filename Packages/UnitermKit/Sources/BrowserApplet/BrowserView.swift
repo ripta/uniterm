@@ -30,9 +30,15 @@ final class BrowserView: NSView, NSTextFieldDelegate {
     identifier: "browser-profile")
   let profilePopover = ProfilePopover(profileName: BrowserView.profileName)
 
+  /// Turns content blocking off or on for the selected tab. The button shows the tab's state, and
+  /// the tooltip says what a press does.
+  let blockingButton = BrowserView.makeButton(
+    symbol: "shield.lefthalf.filled", label: "Content Blocking", identifier: "browser-blocking")
+
   var onBack: () -> Void = {}
   var onForward: () -> Void = {}
   var onReload: () -> Void = {}
+  var onToggleBlocking: () -> Void = {}
 
   /// The user pressed Return in the address bar with this text.
   var onSubmit: (String) -> Void = { _ in }
@@ -113,12 +119,19 @@ final class BrowserView: NSView, NSTextFieldDelegate {
     forwardButton.action = #selector(forward)
     reloadButton.target = self
     reloadButton.action = #selector(reload)
+    blockingButton.target = self
+    blockingButton.action = #selector(toggleBlocking)
+    blockingButton.setContentHuggingPriority(.required, for: .horizontal)
+    show(blockingBypassed: false)
 
     controls.orientation = .horizontal
     controls.alignment = .centerY
     controls.spacing = 6
     controls.setViews(
-      [backButton, forwardButton, reloadButton, securityIcon, addressField, profileButton],
+      [
+        backButton, forwardButton, reloadButton, securityIcon, addressField, blockingButton,
+        profileButton,
+      ],
       in: .leading)
     controls.setHuggingPriority(.required, for: .vertical)
     controls.setClippingResistancePriority(.required, for: .vertical)
@@ -254,6 +267,21 @@ final class BrowserView: NSView, NSTextFieldDelegate {
     reloadButton.toolTip = isLoading ? "Reload, loading" : "Reload"
   }
 
+  /// Shows whether blocking is off in the selected tab. A shield with a slash says it is off.
+  func show(blockingBypassed bypassed: Bool) {
+    let symbol = bypassed ? "shield.slash" : "shield.lefthalf.filled"
+    let label = bypassed ? "Content blocking is off in this tab" : "Content blocking is on"
+
+    blockingButton.image =
+      NSImage(systemSymbolName: symbol, accessibilityDescription: label) ?? NSImage()
+    blockingButton.toolTip =
+      bypassed
+      ? "Content blocking is off in this tab. Click to turn it on for the next load."
+      : "Content blocking is on. Click to turn it off in this tab for the next load."
+    blockingButton.setAccessibilityLabel(label)
+    blockingButton.setAccessibilityValue(bypassed ? "off" : "on")
+  }
+
   func show(securityWarning: Bool) {
     securityIcon.isHidden = !securityWarning
   }
@@ -297,6 +325,7 @@ final class BrowserView: NSView, NSTextFieldDelegate {
     addressField.textColor = addressIsInvalid ? palette[.red].nsColor : palette[.text].nsColor
     securityIcon.contentTintColor = palette[.yellow].nsColor
     profileButton.contentTintColor = palette[.subtext0].nsColor
+    blockingButton.contentTintColor = palette[.subtext0].nsColor
     profilePopover.apply(palette)
   }
 
@@ -311,6 +340,7 @@ final class BrowserView: NSView, NSTextFieldDelegate {
   @objc private func back() { onBack() }
   @objc private func forward() { onForward() }
   @objc private func reload() { onReload() }
+  @objc private func toggleBlocking() { onToggleBlocking() }
   @objc private func showProfile() { profilePopover.toggle(relativeTo: profileButton) }
 
   func control(

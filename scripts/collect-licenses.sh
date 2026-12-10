@@ -4,7 +4,7 @@
 #
 # Usage: scripts/collect-licenses.sh
 #
-# The notices come from six places:
+# The notices come from seven places:
 #   - Ghostty's own LICENSE, its bundled font notices, and its vendored nerd-fonts notice. They are
 #     read from the pinned source tarball in the Ghostty cache.
 #   - Every Zig package that the pinned Ghostty build fetched, from the kept package cache. These
@@ -16,6 +16,8 @@
 #     that markdown-it's build inlines. Their notices are kept in ThirdParty/web, and the shipped files are checked against web-assets.pin first.
 #   - Janet, which the script helper embeds. Its license is kept in ThirdParty/janet, and checked
 #     against janet.pin first.
+#   - EasyList, which the browser's starter list adapts. Its licence terms and attribution are kept in
+#     ThirdParty/easylist, and checked against starter-list.pin first.
 #   - Catppuccin, whose palette uniterm uses.
 #
 # Rerun it when ghostty.pin changes, and commit the result. The Xcode build copies Licenses/ into
@@ -44,6 +46,8 @@ WEB_NOTICES="${WEB_ASSETS_NOTICES_DIR:-$ROOT/ThirdParty/web}"
 WEB_RESOURCES="${WEB_ASSETS_RESOURCES_DIR:-$ROOT/Packages/UnitermKit/Sources/TextViewerApplet/Resources/web}"
 JANET_PIN="${JANET_PIN_FILE:-$ROOT/janet.pin}"
 JANET_NOTICES="${JANET_NOTICES_DIR:-$ROOT/ThirdParty/janet}"
+EASYLIST_PIN="${STARTER_LIST_PIN_FILE:-$ROOT/starter-list.pin}"
+EASYLIST_NOTICES="${STARTER_LIST_NOTICES_DIR:-$ROOT/ThirdParty/easylist}"
 
 die() {
   echo "error: $*" >&2
@@ -59,6 +63,7 @@ tarball="$CACHE/dl/$GHOSTTY_COMMIT.tar.gz"
 [ -f "$SWIFT_PINS" ] || die "$SWIFT_PINS is missing."
 [ -f "$WEB_PIN" ] || die "$WEB_PIN is missing."
 [ -f "$JANET_PIN" ] || die "$JANET_PIN is missing."
+[ -f "$EASYLIST_PIN" ] || die "$EASYLIST_PIN is missing."
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/uniterm-licenses.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
@@ -67,7 +72,8 @@ tar -xzf "$tarball" -C "$work" --strip-components=1 \
   --exclude='.gitmodules' --exclude='.gitattributes' --exclude='.gitignore' --exclude='.git'
 
 python3 -I - "$work" "$CACHE/zig-global/p" "$OUT" "$GHOSTTY_TAG" "$SWIFT_PINS" "$SWIFT_CHECKOUTS" \
-  "$WEB_PIN" "$WEB_NOTICES" "$WEB_RESOURCES" "$JANET_PIN" "$JANET_NOTICES" <<'PY'
+  "$WEB_PIN" "$WEB_NOTICES" "$WEB_RESOURCES" "$JANET_PIN" "$JANET_NOTICES" "$EASYLIST_PIN" \
+  "$EASYLIST_NOTICES" <<'PY'
 import hashlib
 import json
 import os
@@ -77,7 +83,7 @@ import subprocess
 import sys
 import tarfile
 
-source, packages, out, tag, swift_pins, swift_checkouts, web_pin, web_notices, web_resources, janet_pin, janet_notices = sys.argv[1:12]
+source, packages, out, tag, swift_pins, swift_checkouts, web_pin, web_notices, web_resources, janet_pin, janet_notices, easylist_pin, easylist_notices = sys.argv[1:14]
 
 LICENSE_NAME = re.compile(r"^(licen[sc]e|copying|copyright|notice|unlicense|ofl)([-_.].*)?$", re.I)
 
@@ -173,6 +179,26 @@ with open(janet_license, "rb") as handle:
     actual = hashlib.sha256(handle.read()).hexdigest()
 if actual != janet_values.get("LICENSE_SHA256"):
     sys.exit("error: %s is %s, and janet.pin pins %s." % (janet_license, actual, janet_values.get("LICENSE_SHA256")))
+
+# EasyList's terms are checked before the wipe too. The pin records the hash of the licence file
+# that scripts/fetch-starter-list.sh wrote, so a licence that was edited or swapped fails here.
+easylist_values = {}
+with open(easylist_pin) as handle:
+    for line in handle:
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            key, value = line.split("=", 1)
+            easylist_values[key] = value
+
+easylist_license = os.path.join(easylist_notices, "LICENSE")
+easylist_notice = os.path.join(easylist_notices, "NOTICE")
+for path in (easylist_license, easylist_notice):
+    if not os.path.isfile(path):
+        sys.exit("error: %s is missing. Run scripts/fetch-starter-list.sh." % path)
+with open(easylist_license, "rb") as handle:
+    actual = hashlib.sha256(handle.read()).hexdigest()
+if actual != easylist_values.get("LICENSE_SHA256"):
+    sys.exit("error: %s is %s, and starter-list.pin pins %s." % (easylist_license, actual, easylist_values.get("LICENSE_SHA256")))
 
 shutil.rmtree(out, ignore_errors=True)
 os.makedirs(out)
@@ -275,6 +301,8 @@ for name, version, shipped, digest, notices in web_assets:
         copy(os.path.join(web_notices, source_name), os.path.join(out, "web-assets", name, target_name))
 
 copy(janet_license, os.path.join(out, "janet", "LICENSE"))
+copy(easylist_license, os.path.join(out, "easylist", "LICENSE"))
+copy(easylist_notice, os.path.join(out, "easylist", "NOTICE"))
 
 catppuccin = """MIT License
 
@@ -310,6 +338,7 @@ lines = [
     "swift-packages/           the Swift packages that uniterm pins, one folder each",
     "web-assets/               the parser and sanitizer that the Markdown viewer bundles, and the packages the parser inlines",
     "janet/                    Janet %s, which the script helper embeds" % janet_values["JANET_TAG"],
+    "easylist/                 the EasyList terms and attribution for the browser's starter list",
     "Catppuccin/               the Catppuccin color palette",
     "",
 ]

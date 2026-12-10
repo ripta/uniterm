@@ -156,6 +156,9 @@ final class BrowserTab: NSObject {
   /// What the tab knows about form posts, and the question the gate puts to the user.
   private let gate = ResendGate()
 
+  /// The tab's content blocking policy and the lists its controller holds.
+  let blocking: TabBlocking
+
   /// The bound on a reload or navigation the content process never answers.
   private let hangRecovery: HangRecovery
 
@@ -356,9 +359,10 @@ final class BrowserTab: NSObject {
   init(
     id: AppletTabID, record: BrowserDescription.Tab, encoded: JSONValue? = nil,
     dataStore: WKWebsiteDataStore,
-    hsts: HSTSStore, clock: @escaping @Sendable () -> Date = Date.init, restoredState: Data? = nil,
-    hang: HangPolicy = .live
+    hsts: HSTSStore, blocking: TabBlocking, clock: @escaping @Sendable () -> Date = Date.init,
+    restoredState: Data? = nil, hang: HangPolicy = .live
   ) {
+    self.blocking = blocking
     self.id = id
     self.entry = AppletTabEntry(id: id, title: "")
     self.record = record
@@ -386,9 +390,10 @@ final class BrowserTab: NSObject {
   /// as having begun loading.
   init(
     id: AppletTabID, adopting configuration: WKWebViewConfiguration, opener: BrowserTab,
-    openedByUser: Bool, dataStore: WKWebsiteDataStore, hsts: HSTSStore,
+    openedByUser: Bool, dataStore: WKWebsiteDataStore, hsts: HSTSStore, blocking: TabBlocking,
     clock: @escaping @Sendable () -> Date, hang: HangPolicy = .live
   ) {
+    self.blocking = blocking
     self.id = id
     self.entry = AppletTabEntry(id: id, title: "")
     self.record = BrowserDescription.Tab()
@@ -433,6 +438,7 @@ final class BrowserTab: NSObject {
     let controller = WKUserContentController()
 
     configuration.userContentController = controller
+    blocking.attach(to: controller)
     scripts.attach(to: controller)
     unsent.install(in: controller, scripts: scripts)
 
@@ -1095,6 +1101,7 @@ final class BrowserTab: NSObject {
 
     hangRecovery.cancel()
     gate.cancelPending()
+    blocking.cancelWait()
     resetDownloads()
     loadState = loadState.withoutHistory().withoutError()
     failedLoad = nil
@@ -1151,6 +1158,7 @@ final class BrowserTab: NSObject {
     let state = restoredState ?? currentInteraction()
 
     gate.cancelPending()
+    blocking.reset()
     unsent.clear()
     unsent.remove()
     frames.reset()
@@ -1532,7 +1540,68 @@ extension BrowserTab: WKNavigationDelegate {
       gate.lastMainFrameMethod = navigationAction.request.httpMethod ?? "GET"
     }
 
-    decisionHandler(.allow)
+    let staysInDocument = isMainFrame && Self.staysInDocument(navigationAction, from: webView.url)
+
+    guard isMainFrame, Self.isWebAddress(url), !staysInDocument else {
+      if isMainFrame, !staysInDocument { blocking.noteNavigation() }
+
+      decisionHandler(.allow)
+      return
+    }
+
+    allowAfterRulesAreReady(url, decisionHandler)
+  }
+
+  /// Whether a main-frame navigation only moves within the document on screen, such as a link to a
+  /// fragment. No new document replaces the page, so the rule lists have nothing to prepare for.
+  /// A reload is never one, and neither is a load of a different address.
+  static func staysInDocument(_ action: WKNavigationAction, from current: URL?) -> Bool {
+    guard action.navigationType != .reload, let current,
+      let target = action.request.url, target.fragment != nil,
+      (action.request.httpMethod ?? "GET") == "GET"
+    else { return false }
+
+    return Self.withoutFragment(target) == Self.withoutFragment(current)
+  }
+
+  nonisolated private static func withoutFragment(_ url: URL) -> URL? {
+    var parts = URLComponents(url: url, resolvingAgainstBaseURL: false)
+
+    parts?.fragment = nil
+
+    return parts?.url
+  }
+
+  /// Allows a main-frame load of a web address once the rule lists are prepared. A tab with
+  /// blocking off, and a catalog that is ready, answer at once. Any other load waits, bounded, and
+  /// a failure or timeout shows why and leaves the page where it was. Nothing is sent meanwhile.
+  private func allowAfterRulesAreReady(
+    _ url: URL,
+    _ decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void
+  ) {
+    blocking.gate { [weak self] outcome in
+      guard let self else {
+        decisionHandler(.cancel)
+        return
+      }
+
+      switch outcome {
+      case .proceed:
+        blocking.noteNavigation()
+        decisionHandler(.allow)
+
+      case .superseded:
+        decisionHandler(.cancel)
+
+      case .failed(let reason):
+        cancel(
+          url,
+          notice: "Did not load \(AddressDisplay.bounded(url.absoluteString)). \(reason) "
+            + "Load it again to retry, open Window > Content Blocking Lists to see why, "
+            + "or turn blocking off in this tab.",
+          decisionHandler)
+      }
+    }
   }
 
   /// A response the browser cannot show, or one the server marks as an attachment, becomes a
@@ -1577,6 +1646,10 @@ extension BrowserTab: WKNavigationDelegate {
       }
 
       return
+    }
+
+    if navigationResponse.isForMainFrame {
+      blocking.beforeResponse(on: webView.configuration.userContentController)
     }
 
     decisionHandler(.allow)
@@ -1770,7 +1843,7 @@ extension BrowserTab: WKNavigationDelegate {
       gate.release(pending)
 
       if allowed, !pending.isResolved {
-        pending.resolve(.allow)
+        allowAfterRulesAreReady(url) { pending.resolve($0) }
       } else {
         if !pending.isResolved { gate.cancelledAddress = url.absoluteString }
 
@@ -1838,6 +1911,7 @@ extension BrowserTab: WKNavigationDelegate {
 
     gate.intent = nil
     navigationGeneration += 1
+    blocking.didCommit(on: webView.configuration.userContentController)
     committed()
     stateChanged()
     record(.navigationCommitted, BrowserEventFields.address(webView.url?.absoluteString ?? ""))
@@ -1867,6 +1941,7 @@ extension BrowserTab: WKNavigationDelegate {
     userNavigation.end()
 
     gate.intent = nil
+    blocking.didFailProvisional(on: webView.configuration.userContentController)
     recordFailure(error, for: nil)
     report(error, for: nil, isProvisional: true)
   }

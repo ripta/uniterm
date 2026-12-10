@@ -388,7 +388,7 @@ final class BrowserDialogTests: XCTestCase {
   func testADialogAnswersItsHandlerExactlyOnce() {
     let tab = BrowserTab(
       id: .make(), record: BrowserDescription.Tab(), dataStore: .nonPersistent(),
-      hsts: HSTSStore())
+      hsts: HSTSStore(), blocking: BrowserServices.testing().makeTabBlocking())
     var answers: [PageDialog.Answer] = []
 
     let dialog = PageDialog(
@@ -408,7 +408,7 @@ final class BrowserDialogTests: XCTestCase {
   func testTheHeldListIsBoundedAndEveryDialogIsAnsweredOnce() {
     let tab = BrowserTab(
       id: .make(), record: BrowserDescription.Tab(), dataStore: .nonPersistent(),
-      hsts: HSTSStore())
+      hsts: HSTSStore(), blocking: BrowserServices.testing().makeTabBlocking())
     let dialogs = PageDialogs()
     var counts = [Int](repeating: 0, count: PageDialogs.heldLimit + 3)
 
