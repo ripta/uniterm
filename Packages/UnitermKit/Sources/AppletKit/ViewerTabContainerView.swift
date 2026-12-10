@@ -1,22 +1,21 @@
 import AppKit
-import AppletKit
 import Theme
 
-/// The pane of a data viewer: the shared tab bar, and the view of the selected tab below it.
+/// The pane of a viewer with tabs: the shared tab bar, and the view of the selected tab below it.
 ///
 /// The bar takes no room while the pane has one tab. Only the selected tab's view is in the
-/// hierarchy, so the `data-viewer-*` identifiers name one element, and a hidden tab's view keeps its
-/// scroll, widths, and selection without drawing.
+/// hierarchy, so a viewer's element identifiers name one element, and a hidden tab's view keeps its
+/// scroll and selection without drawing.
 @MainActor
-final class DataViewerContainerView: NSView {
-  let tabBar = AppletTabBar()
+public final class ViewerTabContainerView: NSView {
+  public let tabBar = AppletTabBar()
 
   private var tabBarHeight: NSLayoutConstraint?
   private var body: NSView?
 
-  override var isFlipped: Bool { true }
+  public override var isFlipped: Bool { true }
 
-  override init(frame: NSRect) {
+  public override init(frame: NSRect) {
     super.init(frame: frame)
 
     tabBar.translatesAutoresizingMaskIntoConstraints = false
@@ -36,12 +35,15 @@ final class DataViewerContainerView: NSView {
   }
 
   @available(*, unavailable)
-  required init?(coder: NSCoder) {
+  public required init?(coder: NSCoder) {
     fatalError("init(coder:) is not supported")
   }
 
+  /// The view below the bar now.
+  public var shown: NSView? { body }
+
   /// Puts `view` below the bar in place of the one shown before.
-  func show(_ view: NSView) {
+  public func show(_ view: NSView) {
     guard view !== body else { return }
 
     body?.removeFromSuperview()
@@ -59,13 +61,13 @@ final class DataViewerContainerView: NSView {
   }
 
   /// Shows one item for each tab. The bar takes no room while the shared rule hides it.
-  func show(tabs: AppletTabList) {
+  public func show(tabs: AppletTabList) {
     tabBar.update(list: tabs, canOpenTab: true)
     tabBarHeight?.constant =
       AppletTabList.barShows(forTabCount: tabs.count) ? AppletTabBar.height : 0
   }
 
-  func apply(_ palette: ThemePalette) {
+  public func apply(_ palette: ThemePalette) {
     tabBar.apply(palette)
   }
 }

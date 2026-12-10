@@ -47,6 +47,21 @@ public struct PaneAuthority: Sendable, Equatable {
     return AppletMarker(kind: .authority, owners: [owner])
   }
 
+  /// Every marker a tab of a viewer with owned tabs carries. The authority marker names the grant
+  /// that owns the tab, while that grant can act on the pane. The chip names the controllers bound
+  /// to the tab and the pane's drivers.
+  public func markers(forTab id: AppletTabID, ownedBy owner: AppletCaller?) -> AppletMarkerSet {
+    var markers = AppletMarkerSet()
+
+    if let marker = marker(forTabOwnedBy: owner) { markers.insert(marker) }
+
+    let names = (controlling[id] ?? []) + drivers
+
+    if !names.isEmpty { markers.insert(AppletMarker(kind: .chip, controllers: names)) }
+
+    return markers
+  }
+
   /// The chip for the tab, or nil when no controller acts for it.
   public func chip(forTab id: AppletTabID) -> AppletMarker? {
     guard let names = controlling[id], !names.isEmpty else { return nil }

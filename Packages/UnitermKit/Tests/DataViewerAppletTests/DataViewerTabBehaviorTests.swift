@@ -149,19 +149,15 @@ final class DataViewerTabBehaviorTests: XCTestCase {
   /// replays every report against its own copy. Only a change of authority names the whole list.
   func testNoOperationReportsTheWholeListExceptAnAuthorityChange() async throws {
     let rig = try await rig()
-    let replayer = TabReportReplayer(rig.applet.publishedTabs)
     var wholeList: [String] = []
     var operation = "start"
 
-    rig.host.onTabChange = { applet, change in
-      guard let applet = applet as? DataViewerApplet else { return }
-
-      if change.isWholeList { wholeList.append(operation) }
-
-      if let problem = replayer.replay(change, from: applet.publishedTabs) {
-        XCTFail("\(operation) left the host stale: \(problem)")
-      }
-    }
+    TabReportReplayer.attach(
+      to: rig.host, for: rig.applet,
+      onChange: { change in
+        if change.isWholeList { wholeList.append(operation) }
+      },
+      onProblem: { XCTFail("\(operation) left the host stale: \($0)") })
 
     let applet = rig.applet
 

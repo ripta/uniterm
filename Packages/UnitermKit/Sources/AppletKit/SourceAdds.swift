@@ -78,6 +78,18 @@ public protocol TabAdding: TabAddressing {
   func addTab(opening file: URL, startDirectory: String, for caller: AppletCaller?) -> AppletTabID
 }
 
+extension TabAdding where Self: SourceReplacing {
+  /// Asks for a file in the pane's open panel and adds a tab for it. This is the work of New Tab,
+  /// of the bar's plus button, and of an empty pane's Open button.
+  public func openPanelForNewTab() {
+    Task { @MainActor [weak self] in
+      guard let self else { return }
+
+      await SourceOpening.open(self, picker: openPicker)
+    }
+  }
+}
+
 extension TabAdding {
   /// Adds a tab for a file the user picked or dropped, once its start directory is known. Several
   /// calls add several tabs, in the order of the calls.

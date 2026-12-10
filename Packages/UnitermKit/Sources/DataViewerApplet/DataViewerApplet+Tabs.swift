@@ -68,27 +68,14 @@ extension DataViewerApplet {
 
   // MARK: The tab list
 
-  /// The one writer of the tab storage, the store, the ID map, and the selection. Nothing calls out
-  /// between the first write and the last, so no reader sees the storage and the store disagree.
-  /// `removing` is ascending, and `at` counts from the tabs that stay.
+  /// Changes the tab list, then brings what follows the list up to date: the sessions' selection,
+  /// the owners, and the saved-state revision. `removing` is ascending, and `at` counts from the tabs
+  /// that stay.
   func splice(
     removing indexes: [Int] = [], inserting new: [DataTab] = [], at position: Int = 0,
     selecting next: DataTab
   ) {
-    var removed: [DataTab] = []
-
-    for index in indexes.reversed() { removed.append(tabs.remove(at: index)) }
-
-    tabs.insert(contentsOf: new, at: position)
-
-    store.remove(at: indexes)
-    store.insert(new.map(\.entry), at: position)
-
-    for tab in removed { tabByID[tab.id] = nil }
-
-    for tab in new { tabByID[tab.id] = tab }
-
-    store.selected = next.id
+    list.splice(removing: indexes, inserting: new, at: position, selecting: next)
     syncSelection()
     tabOwners.prune(keeping: publishedTabs)
     savedStateChanged()
@@ -156,23 +143,19 @@ extension DataViewerApplet {
     if hadFocus { focus() }
   }
 
-  /// Selects the tab numbered `number`, counting from 1. Number 9 selects the last tab, as the
-  /// terminal's tabs do.
-  func selectTab(number: Int) {
-    let index = number == 9 ? tabs.count - 1 : number - 1
+  public func selectTab(number: Int) {
+    guard let tab = list.tab(number: number) else { return }
 
-    guard tabs.indices.contains(index) else { return }
-
-    select(tabs[index])
+    select(tab)
   }
 
-  func step(by step: Int) {
-    guard tabs.count > 1 else { return }
+  public func step(by step: Int) {
+    guard let tab = list.tab(stepping: step) else { return }
 
-    select(tabs[(selectedPosition + step + tabs.count) % tabs.count])
+    select(tab)
   }
 
-  var tabCount: Int { tabs.count }
+  public var tabCount: Int { tabs.count }
 
   // MARK: Closing
 
@@ -207,15 +190,10 @@ extension DataViewerApplet {
   private func recordClosed(_ tab: DataTab, at index: Int) {
     guard let host else { return }
 
-    closedTabs.insert(
+    closedTabs.record(
       DataViewerPane.ClosedTab(
         stamp: host.issueCloseStamp(), index: index, title: tab.fileName ?? Self.untitled,
-        record: tab.savedRecord),
-      at: 0)
-
-    if closedTabs.count > DataViewerDescription.closedTabDepth {
-      closedTabs.removeLast(closedTabs.count - DataViewerDescription.closedTabDepth)
-    }
+        record: tab.savedRecord))
   }
 
   /// Removes the tabs at `indexes`, ascending. A selected tab that closes hands the selection to
@@ -226,22 +204,7 @@ extension DataViewerApplet {
     let leaving = indexes.map { tabs[$0] }
     let leavingIDs = Set(leaving.map(\.id))
     let wasSelected = leavingIDs.contains(store.selected)
-
-    var next = selected
-
-    if wasSelected {
-      var candidate = selectedPosition + 1
-
-      while candidate < tabs.count, leavingIDs.contains(tabs[candidate].id) { candidate += 1 }
-
-      if candidate >= tabs.count {
-        candidate = selectedPosition - 1
-
-        while candidate >= 0, leavingIDs.contains(tabs[candidate].id) { candidate -= 1 }
-      }
-
-      next = tabs[candidate]
-    }
+    let next = list.successor(leaving: leavingIDs)
 
     splice(removing: indexes, selecting: next)
 
@@ -255,15 +218,13 @@ extension DataViewerApplet {
   // MARK: Reopening
 
   public var closedTabStamps: [UInt64] {
-    closedTabs.map(\.stamp)
+    closedTabs.stamps
   }
 
   public func beginReopen(stamp: UInt64) -> TabReopenStart {
-    guard !closed, let entry = closedTabs.first(where: { $0.stamp == stamp }) else {
-      return .missing
-    }
+    guard !closed else { return .missing }
 
-    return .noDirectory(title: entry.title)
+    return closedTabs.beginReopen(stamp: stamp)
   }
 
   /// Brings the tab back at its former place, clamped to the tab count, with a new ID and no owner.
@@ -272,11 +233,9 @@ extension DataViewerApplet {
   public func reopenTab(stamp: UInt64, startingIn directory: ResolvedDirectory?, select: Bool)
     -> TabReopenResult
   {
-    guard !closed, let entry = closedTabs.first(where: { $0.stamp == stamp }) else {
-      return .missing
-    }
+    guard !closed, let entry = closedTabs.entry(stamp: stamp) else { return .missing }
 
-    closedTabs.removeAll { $0.stamp == stamp }
+    closedTabs.remove(stamp: stamp)
 
     let tab = DataTab(
       restoring: DataViewerPane.Entry(

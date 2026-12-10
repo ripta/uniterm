@@ -184,6 +184,8 @@ final class SourceOpeningTests: XCTestCase {
 
     await SourceOpening.open(data, picker: scripted([second]))
 
+    for _ in 0..<1000 where data.publishedTabs.all.count < 2 { await Task.yield() }
+
     XCTAssertEqual(data.publishedTabs.all.map(\.title), ["a.csv", "b.csv"])
 
     let text = TextViewerApplet(startDirectory: folder.path, directories: directories)

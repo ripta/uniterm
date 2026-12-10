@@ -39,37 +39,26 @@ struct DataViewerPane: Sendable, Equatable {
         found: description.version, supported: DataViewerDescription.currentVersion)
     }
 
-    let closed =
-      description.undoState?.value(as: UndoState.self)?.closedTabs.prefix(
-        DataViewerDescription.closedTabDepth) ?? []
+    let closed = ClosedViewerTabs(
+      description.undoState?.value(as: UndoState.self)?.closedTabs ?? []
+    ).items
 
     switch description.version {
     case DataViewerDescription.singleTabVersion:
       let record = try DataViewerDescription.decode(entry: description.payload)
 
       self.init(
-        tabs: [Entry(record: record, tree: description.payload)], selected: 0,
-        closed: Array(closed))
+        tabs: [Entry(record: record, tree: description.payload)], selected: 0, closed: closed)
 
     case DataViewerDescription.currentVersion:
-      guard case .object(let fields) = description.payload, case .array(let trees)? = fields["tabs"]
-      else { throw AppletRestoreError.corrupt("data viewer description has no tab list") }
-
-      guard !trees.isEmpty else {
-        throw AppletRestoreError.corrupt("data viewer description has no tab")
-      }
-
-      guard case .number(let place)? = fields["selected"], place == place.rounded(),
-        place >= 0, place < Double(trees.count)
-      else { throw AppletRestoreError.corrupt("data viewer description selects no tab") }
-
+      let envelope = try ViewerTabsPayload.decode(description.payload, viewer: "data viewer")
       var tabs: [Entry] = []
 
-      for tree in trees {
+      for tree in envelope.trees {
         tabs.append(Entry(record: try DataViewerDescription.decode(entry: tree), tree: tree))
       }
 
-      self.init(tabs: tabs, selected: Int(place), closed: Array(closed))
+      self.init(tabs: tabs, selected: envelope.selected, closed: closed)
 
     default:
       throw AppletRestoreError.corrupt(
@@ -77,15 +66,9 @@ struct DataViewerPane: Sendable, Equatable {
     }
   }
 
-  /// A tab the user closed, as undo needs it. The stamp orders it against every other close in the
-  /// window. The index is where the tab sat. The record holds the file, the sheet, the sort, and
+  /// A tab the user closed, as undo needs it. The record holds the file, the sheet, the sort, and
   /// the filter, and no rows.
-  struct ClosedTab: Codable, Equatable, Sendable {
-    var stamp: UInt64
-    var index: Int
-    var title: String
-    var record: DataViewerDescription
-  }
+  typealias ClosedTab = ClosedViewerTab<DataViewerDescription>
 
   /// The undo-only part of a description. It lives in memory with the window's undo state, and a
   /// layout file never holds it.

@@ -33,14 +33,8 @@ final class DataViewerTabsTests: XCTestCase {
     applet.host = host
     applet.sessionLoader = script.loader
 
-    let replayer = TabReportReplayer(applet.publishedTabs)
-
-    host.onTabChange = { applet, change in
-      guard let applet = applet as? DataViewerApplet else { return }
-
-      if let problem = replayer.replay(change, from: applet.publishedTabs) {
-        XCTFail("a tab report left the host stale: \(problem)")
-      }
+    let replayer = TabReportReplayer.attach(to: host, for: applet) {
+      XCTFail("a tab report left the host stale: \($0)")
     }
 
     let first = applet.publishedTabs.first.id

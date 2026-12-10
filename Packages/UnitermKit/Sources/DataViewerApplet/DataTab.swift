@@ -10,7 +10,7 @@ import TableData
 /// what it holds and leaves its identity. The applet keeps the list, the selection, and every report
 /// to the host. A tab only changes its own state and asks the applet to refresh.
 @MainActor
-final class DataTab {
+final class DataTab: ViewerTab {
   let id: AppletTabID
   let entry: AppletTabEntry
 
@@ -67,11 +67,11 @@ final class DataTab {
   var revealedRevision = 0
   var closed = false
 
-  /// The tab's record as the layout file holds it, encoded. It is rebuilt only when `keptRecord`
-  /// stops matching what the tab holds, so a change check copies a tree and encodes nothing. A tab
-  /// restored from a file and never loaded keeps the tree it was read from.
-  private(set) var kept: JSONValue
-  private var keptRecord: DataViewerDescription
+  /// The tab's record as the layout file holds it, encoded. A change check copies a tree and
+  /// encodes nothing. A tab restored from a file and never loaded keeps the tree it was read from.
+  private var keptState: KeptRecord<DataViewerDescription>
+
+  var kept: JSONValue { keptState.tree }
 
   /// A tab for a file, or for no file, that starts its load itself.
   init(id: AppletTabID = .make(), record: DataViewerDescription, session: TableSession) {
@@ -81,8 +81,7 @@ final class DataTab {
     entry = AppletTabEntry(id: id, title: Self.untitled)
     restoreWaitsForStart = false
     describesFromRecord = false
-    keptRecord = record
-    kept = Self.encode(record)
+    keptState = KeptRecord(record)
   }
 
   /// A tab built from a saved record. Nothing reads its file until it is first selected.
@@ -96,8 +95,7 @@ final class DataTab {
       id: id, title: saved.record.path.map { ($0 as NSString).lastPathComponent } ?? Self.untitled)
     restoreWaitsForStart = saved.record.path != nil
     describesFromRecord = true
-    keptRecord = saved.record
-    kept = saved.tree
+    keptState = KeptRecord(record: saved.record, tree: saved.tree)
   }
 
   static let untitled = "Data viewer"
@@ -134,24 +132,7 @@ final class DataTab {
 
   /// Brings the kept record up to date. True when it changed, so the applet moves its revision.
   func syncSaved() -> Bool {
-    let current = savedRecord
-
-    guard current != keptRecord else { return false }
-
-    keptRecord = current
-    kept = Self.encode(current)
-
-    return true
-  }
-
-  /// The record as a tree. The fields are plain values, so a failure is a programming error, and
-  /// the fallback holds no fields so the layout still saves.
-  private static func encode(_ record: DataViewerDescription) -> JSONValue {
-    if let tree = try? JSONValue(encoding: record) { return tree }
-
-    assertionFailure("a data viewer record failed to encode")
-
-    return .object([:])
+    keptState.sync(to: savedRecord)
   }
 
   /// Closes the popovers, whichever is open. A tab shows one at a time.

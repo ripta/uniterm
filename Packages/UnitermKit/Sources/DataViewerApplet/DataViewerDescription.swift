@@ -20,7 +20,7 @@ public struct DataViewerDescription: Codable, Equatable, Sendable {
 
   /// The most closed tabs a pane remembers. A policy value with no setting, equal to the window's
   /// pane undo depth.
-  public static let closedTabDepth = 20
+  public static let closedTabDepth = ClosedViewerTabs<DataViewerDescription>.depth
 
   /// The directory the pane started in. An empty pane reports it as its current directory.
   public var startDirectory: String?

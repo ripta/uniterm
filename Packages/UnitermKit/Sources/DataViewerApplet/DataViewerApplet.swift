@@ -25,7 +25,7 @@ import Theme
 /// `describe()` reads memory only.
 @MainActor
 public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, TabOpenRefusing,
-  TabAdding
+  TabNavigating
 {
   public let typeID = DataViewerDescription.typeID
   public weak var host: (any AppletHost)?
@@ -57,12 +57,13 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
   static let untitled = DataTab.untitled
 
   /// The tabs, in order, and the store that publishes them. Both change together in `splice`.
-  let store: AppletTabStore
-  var tabs: [DataTab]
-  var tabByID: [AppletTabID: DataTab]
+  let list: ViewerTabs<DataTab>
+  var store: AppletTabStore { list.store }
+  var tabs: [DataTab] { list.tabs }
+  var tabByID: [AppletTabID: DataTab] { list.byID }
 
   /// The pane's view: the tab bar and the selected tab's view.
-  let container = DataViewerContainerView()
+  let container = ViewerTabContainerView()
 
   /// The notices already posted to the status bar for each tab's file.
   var notices = TabNotices()
@@ -80,7 +81,7 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
   let pageTarget: Int
 
   /// The tabs the user closed, newest first.
-  var closedTabs: [DataViewerPane.ClosedTab] = []
+  var closedTabs = ClosedViewerTabs<DataViewerDescription>()
 
   /// Counts the saved changes. See `savedStateRevision`.
   private(set) var revision: UInt64 = 0
@@ -189,11 +190,9 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
     self.pasteboard = pasteboard
     self.budget = budget
     self.pageTarget = pageTarget
-    self.tabs = tabs
-    closedTabs = Array(closed.prefix(DataViewerDescription.closedTabDepth))
-    tabByID = Dictionary(uniqueKeysWithValues: tabs.map { ($0.id, $0) })
-    store = AppletTabStore(entries: tabs.map(\.entry), selected: tabs[selected].id)
-    publishedTabs = AppletTabList(following: store)
+    list = ViewerTabs(tabs: tabs, selected: selected)
+    closedTabs = ClosedViewerTabs(closed)
+    publishedTabs = AppletTabList(following: list.store)
 
     for tab in tabs { tab.primary.loader = sessionLoader }
 
@@ -262,13 +261,9 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
   // MARK: The selected tab
 
   /// The tab on screen.
-  var selected: DataTab {
-    guard let tab = tabByID[store.selected] else { preconditionFailure("no tab is selected") }
+  var selected: DataTab { list.selected }
 
-    return tab
-  }
-
-  var selectedPosition: Int { selected.entry.position }
+  var selectedPosition: Int { list.selectedPosition }
 
   /// The selected tab's view.
   var content: DataViewerView { ensureView(selected) }
@@ -545,14 +540,6 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
     }
   }
 
-  func openPanelForNewTab() {
-    Task { @MainActor [weak self] in
-      guard let self else { return }
-
-      await SourceOpening.open(self, picker: openPicker)
-    }
-  }
-
   // MARK: Applet
 
   public func start(origin: StartOrigin) {
@@ -645,7 +632,7 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
     return AppletDescription(
       type: saved.type, version: saved.version, payload: saved.payload,
       undoState: closedTabs.isEmpty
-        ? nil : AppletUndoState(DataViewerPane.UndoState(closedTabs: closedTabs)))
+        ? nil : AppletUndoState(DataViewerPane.UndoState(closedTabs: closedTabs.items)))
   }
 
   /// The layout file's description, built from each tab's kept record. One pass copies a tree for
@@ -662,10 +649,7 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
 
     return AppletDescription(
       type: DataViewerDescription.typeID, version: DataViewerDescription.currentVersion,
-      payload: .object([
-        "tabs": .array(tabs.map(\.kept)),
-        "selected": .number(Double(selectedPosition)),
-      ]))
+      payload: ViewerTabsPayload.encode(trees: tabs.map(\.kept), selected: selectedPosition))
   }
 
   public var savedStateRevision: UInt64? { revision }
@@ -722,17 +706,9 @@ public final class DataViewerApplet: Applet, SourceReplacing, ViewerTabOwning, T
 
   /// Recomputes a tab's entry from its own inputs: its file name and what marks it.
   func publish(_ tab: DataTab) {
-    var markers = AppletMarkerSet()
-
-    if let marker = authority.marker(forTabOwnedBy: tabOwners.owner(of: tab.id)) {
-      markers.insert(marker)
-    }
-
-    let names = (authority.controlling[tab.id] ?? []) + authority.drivers
-
-    if !names.isEmpty { markers.insert(AppletMarker(kind: .chip, controllers: names)) }
-
-    tab.entry.update(title: tab.fileName ?? Self.untitled, markers: markers)
+    tab.entry.update(
+      title: tab.fileName ?? Self.untitled,
+      markers: authority.markers(forTab: tab.id, ownedBy: tabOwners.owner(of: tab.id)))
   }
 
   /// Reports to the host what the writes of one event changed. The revision moves before the
