@@ -49,8 +49,13 @@ final class ListConverterJobTests: XCTestCase, ScaleMeasuring {
   ///
   /// With `afterFirstEvent`, no tick runs until the helper's first bytes have arrived. A helper
   /// that is a shell script starts in real time, and a few ticks are enough to outrun its start.
+  ///
+  /// With `clockStopped`, the injected clock never moves, so the time bound and the pong grace can
+  /// never fire. A test of the footprint cap uses it, since the helper's footprint grows in real
+  /// time and a clock limit could otherwise end the helper first.
   private func runLimited(
-    _ text: Data, settings: ListConverterSettings, afterFirstEvent: Bool = false
+    _ text: Data, settings: ListConverterSettings, afterFirstEvent: Bool = false,
+    clockStopped: Bool = false
   ) async -> (Result<ContentBlockingConverted, ListConvertEnd>, ListConverterJob) {
     let clock = Clock()
     let job = ListConverterJob(settings: settings, scheduler: silent, clock: { clock.now })
@@ -78,9 +83,14 @@ final class ListConverterJobTests: XCTestCase, ScaleMeasuring {
 
       if !heard { continue }
 
-      clock.now += .seconds(1)
+      if !clockStopped { clock.now += .seconds(1) }
+
       job.tick()
     }
+
+    // A stopped clock leaves no limit to end a helper that never passes the cap. Cancelling makes
+    // the test fail with `cancelled` instead of hanging.
+    if !done { job.cancel() }
 
     return (await finished.value, job)
   }
@@ -172,7 +182,22 @@ final class ListConverterJobTests: XCTestCase, ScaleMeasuring {
 
   func testAHelperPastTheFootprintCapIsEnded() async {
     let (result, job) = await runLimited(
-      Data("UNITERM-FAULT balloon:300\nrest".utf8), settings: settings(footprintCap: 150 << 20))
+      Data("UNITERM-FAULT balloon:300\nrest".utf8), settings: settings(footprintCap: 150 << 20),
+      clockStopped: true)
+
+    XCTAssertEqual(failure(of: result), .helper(.overFootprint))
+    XCTAssertGreaterThan(job.lastFootprint ?? 0, 150 << 20)
+  }
+
+  /// Catches the time bound deciding a footprint test. A helper that is slow to grow past the cap
+  /// must still end over its footprint. CI once saw the real helper at 149 MB of a 150 MiB cap when
+  /// the injected clock passed the 5 s bound, and the job ended it as overrunning its time. The
+  /// wrapper starts the helper 0.5 s late, which stands for a loaded machine.
+  func testAHelperSlowToPassTheFootprintCapIsStillEndedForItsFootprint() async throws {
+    let url = try script("sleep 0.5\nexec '\(Self.packageHelper().path)'")
+    let (result, job) = await runLimited(
+      Data("UNITERM-FAULT balloon:300\nrest".utf8),
+      settings: settings(url, footprintCap: 150 << 20), clockStopped: true)
 
     XCTAssertEqual(failure(of: result), .helper(.overFootprint))
     XCTAssertGreaterThan(job.lastFootprint ?? 0, 150 << 20)

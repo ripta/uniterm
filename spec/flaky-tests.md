@@ -394,6 +394,19 @@ fixed ones.
   `testATickAfterTheCapEndedTheHelperKeepsTheFootprintThatEndedIt` ticks twice back to back with injected reads of
   200 MiB and 0. It read 0 before the fix.
 - Status: fixed locally, no CI sighting. Stays under Potential until the fix lands and CI runs are clean.
+- Seen again: 2026-12-10, once in CI, in the package job of PR #237's run 48618900646, attempt 3. That head held the
+  fix above. `ListConverterJobTests.swift:177` failed with `.helper(.overranTimeBound)` where `.helper(.overFootprint)`
+  was expected, and line 178 read a footprint of 149013760 against the 157286400 cap. The test took 0.18 s. This is a
+  second cause, not the first one returning.
+- Second cause, reproduced: the injected clock moved one second at each 5 ms tick, so the 5 s time bound passed after
+  a few dozen milliseconds of real time. The helper fills its 300 MB balloon in real time. On a loaded runner it had
+  reached 149 MB, just short of the cap, when the time bound ended it. A wrapper script that starts the real helper
+  0.5 s late made the new test `testAHelperSlowToPassTheFootprintCapIsStillEndedForItsFootprint` end as
+  `unresponsive` at 82 KB before the fix. That is the pong grace, another limit on the same clock.
+- Second fix: `runLimited` takes `clockStopped`, and both footprint tests use it. With the clock stopped, no limit on
+  the injected clock can fire, so only the real footprint can end the helper. A helper that never passes the cap is
+  cancelled once the loop's 4000 ticks run out, so the test fails instead of hanging. Both tests pass now.
+- N: this is the entry's first CI sighting. The CI attempts that ran the test before it were not counted.
 
 ### `ListConverterJobTests.testGarbageFromTheHelperIsRefusedAsMisbehavior` and `testAHelperOfAnotherVersionIsRefusedBeforeAnyListMoves`, a watchdog that outran a shell's start
 
