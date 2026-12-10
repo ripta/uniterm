@@ -517,3 +517,12 @@ Checks: `make fmt`, `make lint`, `make check`, and the full `make test-package` 
 - **A pushed flag.** The data viewer stores whether a tab is selected. The other three derive it.
 - **The pending override on "What a program's open does".** Its stated end condition is met. Only the user
   clears it.
+
+## The UI check after the row review crashed Chrome
+
+`make test-app-select UI_TESTS='MapViewerUITests PaneInspectorUITests PendingRequestsUITests QuestionsWireUITests'`
+ran at 00:16 on 2026-12-10, on the row review's commit. All 56 tests passed. That is the first compile and run of
+the Calculator change, and the first UI run of the map viewer since M5's fix round.
+
+Google Chrome crashed 0.4 seconds after the last test, with the same `XCTAutomationSupport` stack as before.
+Finder did not crash. The bug file has the detail. The run started no UI test after that.

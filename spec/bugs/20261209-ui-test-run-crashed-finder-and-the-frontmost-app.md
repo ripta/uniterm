@@ -41,6 +41,22 @@ The reports are `wezterm-gui-2026-12-09-225007.ips`, `Finder-2026-12-09-225007.0
 `testmanagerd-2026-12-09-222141.ips`, under `~/Library/Logs/DiagnosticReports/Retired`. The machine ran macOS
 26.7.3 and Xcode 26.6.
 
+### A third crash, 2026-12-10 00:23
+
+A run of `MapViewerUITests PaneInspectorUITests PendingRequestsUITests QuestionsWireUITests` started at 00:16 and
+passed all 56 tests. Google Chrome crashed at 00:23:23.77, 0.4 seconds after the last test ended. The report is
+`Google Chrome-2026-12-10-002325.ips`. The crashed thread has the same stack as WezTerm's and Finder's:
+`-[XCTAutomationSession initWithAccessibilityFramework:dataSource:]` block in `XCTAutomationSupport`, with
+`EXC_BAD_ACCESS` at address 0x20.
+
+- Finder did not crash. The run held the three tests that now bring Calculator forward, so that change did what it
+  was for.
+- No `testmanagerd` report was written this time.
+- Chrome was not driven by any test. Which app was in front when the run started was not recorded.
+- Three runs holding `PaneInspectorUITests` have now ended this way. No run without it has been tried since.
+
+So the crash of an app the user left running repeats, at the end of the run, and passing tests do not prevent it.
+
 ## Cause
 
 Unknown. The crash is inside Apple's framework, loaded into other apps. Two things on uniterm's side put that
