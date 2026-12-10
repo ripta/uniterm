@@ -1,8 +1,8 @@
 # UTERM-068: Browser Content Blocking
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-26
-**Updated:** 2026-12-09
+**Updated:** 2026-12-10
 
 ## Dependencies
 
@@ -350,11 +350,10 @@ starter list's re-record.
 
 ### M5: Proofs on macOS 26.0
 
-**Status:** NOT STARTED
+**Status:** DROPPED
 
-Amended 2026-12-08; see Decision Log. Split from M1 and M2, which ran on a machine newer than the supported
-baseline. Amended 2026-12-09; see the Decision Log entry of 2026-12-09 on the starter list's re-record, which
-notes the cold-start risk to the compile criterion.
+Amended 2026-12-10; see the Decision Log entry of 2026-12-10 on dropping M5. Split from M1 and M2, which ran on
+a machine newer than the supported baseline. None of the checks below ran.
 
 - The navigation boundary proof passes on macOS 26.0. `BrowserBlockingBoundaryTests` covers the two attach
   points, and `BrowserBlockingTests` covers history, redirects, downloads, failed loads, sub-frames, pop-ups, and
@@ -373,6 +372,11 @@ notes the cold-start risk to the compile criterion.
   asset would end the app at each launch of a fresh install on that macOS version. The run compiles the
   packaged asset from an empty store on macOS 26.0 in a launched app, and the app stays running. M2 proved
   this on macOS 26.7.3 only.
+
+**As built:**
+
+- Nothing was built or run. See the Decision Log entry of 2026-12-10 on dropping M5 for the reason and for
+  what stays unproven.
 
 ## Decision Log
 
@@ -776,6 +780,12 @@ history, redirects, pop-ups, and the outgoing page through a successful handoff.
   reconversion, so the row stopped saying "conversion failed" while the rules still came from the old converter. The
   next launch then converted again before the day was out. The record clears only when the stored converter is
   current. A regression test failed on the old behavior.
+- 2026-12-10: M5 dropped. The user will not provision a macOS 26.0 machine, and M5's checks cannot run on
+  anything else. Before this, M5 was `NOT STARTED` with four checks on macOS 26.0: the navigation boundary
+  proof, the 100 ms compile budget, the packaged starter asset, and a clean launch that compiles that asset from
+  an empty store. None of them ran. M1 and M2 proved all four on macOS 26.7.3, and that is the only macOS they
+  are proven on. The deployment target stays macOS 26.0. No cold-start sample of the current starter asset
+  was taken on either macOS. The proposal becomes `implemented`, since M1 to M4 are `DONE`.
 
 ## References
 

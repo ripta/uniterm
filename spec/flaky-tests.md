@@ -65,6 +65,24 @@ fixed ones.
 
 ## Potential
 
+### `HelperClientTests.testAnOversizeImageFrameIsRefusedOnItsHeader`, a real-time watchdog that outran a shell's start
+
+- Seen: 2026-12-10, once, in a full local `caffeinate -dimsu make ci-package` run on a branch that changed only
+  Markdown. `HelperClientTests.swift:515` failed with `Optional(HelperHost.HelperEnd.unresponsive)` after 1.6 s. It
+  did not run in CI, so it adds nothing to N.
+- Cause, reproduced: the helper is `Harness.scriptHelper`, a `#!/bin/sh` script that writes one frame and never
+  answers a ping. The client's watchdog runs on real time, with `probeInterval` 40 ms and `pongGrace` 500 ms. A
+  shell that needs more than about 540 ms to write its frame is ended as unresponsive before the reader sees the
+  frame. With `sleep 0.7` before the script's `printf`, this test, `testAHelperOfAnotherVersionIsRefused`, and
+  `testBytesThatBreakTheProtocolEndTheHelper` all failed this way. It is the same cause as the list converter entry
+  below, in the image client.
+- Not fixed. The list converter's fix held its test's ticks until the helper's first event. The image client runs
+  its own timer, and no test drives it. A fix needs either a test hook that holds the client's probes until the
+  helper's first frame, or a product change that starts the watchdog only once the helper speaks, with a separate
+  bound for a helper that never does. Either is a design call. A longer `pongGrace` for these tests is the longer
+  wait the rule above forbids.
+- Status: unresolved, cause known.
+
 ### `SourceOpeningTests.testTheChosenFileReplacesInOneSourceViewersAndAddsATabInTheDataViewer`, a tab count read before the add finished
 
 - Seen: 2026-12-09, once, in a full local `caffeinate -dimsu make test-package` run. It did not run in CI, so it adds

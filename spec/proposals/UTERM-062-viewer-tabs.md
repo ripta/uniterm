@@ -39,7 +39,7 @@
   the image and map viewers, "which have one tab each", so a driver's chip shows at the pane level. That no longer holds.
   Its single close for a set of tabs asks one Close-or-Cancel question for the set. When the set holds a map tab with
   edits, that question must offer Save, Don't Save, and Cancel, per "The map's unsaved edits across tabs". M5 built that question
-  for a set of tabs that holds map tabs with edits, through `askUnsaved`.
+  for a set of tabs that holds map tabs with edits, through `askUnsaved`. Amended 2026-12-09; see Decision Log.
 - UTERM-054, UTERM-055 — "For an applet with one tab or no per-tab owners, a pane among the program's targets counts as
   wholly its own", and a pane capture shows every title in the tab bar. Viewers now keep per-tab owners in group panes,
   so that rule needs amending: a driver's own pane counts as wholly its own, and a group pane's tab scope is the tabs
@@ -532,7 +532,8 @@ the file a tab shows and a send into a tab, now fail closed for an applet with s
 then adopted the pieces, so all four viewers use them now. M3 to M5 added `open` beside an existing file.
 
 M1 left the send path's cancel of a user's waiting swap in place, because a viewer still replaced on a user open then.
-M2 to M5 removed it as each viewer adopted tabs. No viewer replaces on a user open now.
+No viewer replaces on a user open now, so that cancel no longer runs for any of them. Amended 2026-12-09; see Decision
+Log.
 
 Found and fixed: the text viewer's remote schema listed no `open`, which the window tests caught. Nothing else beyond
 the checks.
@@ -1322,6 +1323,10 @@ Decision Log under the M5 entry.
   - Also fixed, outside the review's list: the unbounded sheet wait in the close dialog test, the same loop as the
     hand-off tests had. The doc comment of the shared tab tests said no built-in viewer holds several tabs, and now
     says they all adopt the pieces.
+- 2026-12-09: Final review of the run. The M1 As built rewrite above now carries its "Amended" marker. Its claim that
+  M2 to M5 removed the send path's cancel was wrong: the cancel is still in the code and no viewer reaches it. Under
+  Impacts, the two UTERM-042 entries are one. Prior text of the second: "UTERM-042 — M5 built the Save, Don't Save,
+  and Cancel question for a set of tabs that holds map tabs with edits, through `askUnsaved`." (run)
 
 ## References
 

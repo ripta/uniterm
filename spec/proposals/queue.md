@@ -2,8 +2,7 @@
 
 | Milestones | Depends on | Note |
 |------------|------------|------|
-| UTERM-068 M5 | UTERM-068 M2 | Split from M1-M4: needs a machine on macOS 26.0 to run M1's navigation and budget proofs and M2's packaged-asset checks |
-| UTERM-062 M1-M6 | UTERM-063, UTERM-064 | UTERM-006 M5 must name a tab before it is built, which UTERM-065 carries |
+| UTERM-062 M6 | UTERM-062 M5 | Split from M1-M5: the user's hands-on check of tabs in the four viewers in the running app. It advances when the user reports the check |
 | UTERM-071 M1-M3 | None | |
 | UTERM-072 M1 | None | |
 | UTERM-073 M1-M2 | None | |

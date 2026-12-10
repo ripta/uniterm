@@ -57,20 +57,28 @@ passed all 56 tests. Google Chrome crashed at 00:23:23.77, 0.4 seconds after the
 
 So the crash of an app the user left running repeats, at the end of the run, and passing tests do not prevent it.
 
+### A run without `PaneInspectorUITests`, 2026-12-10 01:22
+
+A run of 21 tests started at 01:22 and passed. It held `BrowserBlockingUITests` and single tests of
+`DataViewerUITests`, `TextViewerUITests`, `ImageViewerUITests`, `BrowserRemoteUITests`, and `DirectoryWaitUITests`.
+It held no `PaneInspectorUITests` test. No crash report of any kind was written in the minutes after it. That
+makes four runs without the class that ended clean, and three with it that did not.
+
 ## Cause
 
 Unknown. The crash is inside Apple's framework, loaded into other apps. Two things on uniterm's side put that
 framework into those apps:
 
-- A test drives Finder. `PaneInspectorUITests.swift:824` calls
-  `XCUIApplication(bundleIdentifier: "com.apple.finder").activate()`. So do `PendingRequestsUITests.swift:142` and
-  `QuestionsWireUITests.swift:375`. That test ran at 22:49:11, 51 seconds before the crash.
+- A test drove Finder. `PaneInspectorUITests.swift:824` called
+  `XCUIApplication(bundleIdentifier: "com.apple.finder").activate()`. So did `PendingRequestsUITests.swift:142` and
+  `QuestionsWireUITests.swift:375`. That test ran at 22:49:11, 51 seconds before the crash. These tests now bring
+  Calculator forward. See "Fix".
 - XCUITest reads the frontmost app on its own. It checks for "interrupting elements" before each event. Whatever
   app the user left in front gets an automation session. `UnitermUITestCase`'s own frontmost tracing reads
   `NSWorkspace` only, and starts no session.
 
-Both runs that ended in a crash held `PaneInspectorUITests`. The three that did not, did not. That is a lead, from
-five runs, and not a proof.
+All three runs that ended in a crash held `PaneInspectorUITests`. The four that did not, did not. That is a lead,
+from seven runs, and not a proof.
 
 ## Evidence from CI
 
@@ -86,6 +94,24 @@ user's machine. One that runs `PaneInspectorUITests` and shows nothing weakens t
 
 The same script reads a local run's reports:
 `scripts/report-crash-reports.py <a file touched before the run> <folder to copy them to>`.
+
+### The first CI run, 2026-12-10 10:32
+
+Run 48525739449 tested PR #235, which brings Calculator forward instead of Finder. All three UI shards passed. No
+shard left a crash report from a process outside the build.
+
+- Shard 1 held `PaneInspectorUITests`, `PendingRequestsUITests`, and `MapViewerUITests`. It ended clean. Shard 2
+  held `QuestionsWireUITests`, and ended clean too. Those four classes made up the local runs that crashed.
+- The runners ran macOS 26.7.3 on shards 0 and 1, and 26.7.2 on shard 2. All three ran Xcode 26.6. The local
+  machine that crashed ran macOS 26.7.3 and Xcode 26.6.
+- Finder was the frontmost app before and after every shard. Shard 1 started with an app named "Accessibility" in
+  front, and ended with Finder. XCUITest's own reads of the frontmost app reached Finder for the whole run, and it
+  did not crash.
+- Shards 0 and 2 each left a `JetsamEvent` report. That is a record of memory pressure, not a crash.
+
+So the class list, the OS, and Xcode alone did not bring the crash on a fresh runner. A runner holds no apps of a
+user's, and runs its tests in one session from the start. Either difference may matter. One run is weak evidence
+either way. Later CI runs add to it.
 
 ## Repro
 

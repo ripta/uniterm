@@ -526,3 +526,26 @@ the Calculator change, and the first UI run of the map viewer since M5's fix rou
 
 Google Chrome crashed 0.4 seconds after the last test, with the same `XCTAutomationSupport` stack as before.
 Finder did not crash. The bug file has the detail. The run started no UI test after that.
+
+## Final review
+
+A fresh reviewer read everything since `upstream/main`, and an ADR check read the commits after the row review.
+The range adds or edits no ADR. No conflict, and no decision that earns an ADR.
+
+The reviewer traced the map's gated read after the row fix, the list converter's test hook, the Calculator
+helper and its callers, and the two tracing commits. It found no defect in any of them.
+
+Fixed, as "Bring the crash notes up to date with the third crash":
+
+- `CLAUDE.md` and the bug file's Cause still described tests that drive Finder, and counted two crashing runs.
+- The proposal's M1 As built rewrite and its merged UTERM-042 entry lacked their "Amended" markers. The rewrite
+  also said the send path's cancel was removed. It is still in the code, unreached.
+
+Three commit bodies opened by describing the old behavior. They were reworded, with trees, authors, and dates
+kept.
+
+Notes left as they are:
+
+- Two new map tests and the list converter's `afterFirstEvent` tests wait on a stream with no bound. A broken
+  gate or a silent helper would hang the test, not pass it.
+- One mid-test assertion in the tab list's ordering test is weak. The final assertion carries the proof.
