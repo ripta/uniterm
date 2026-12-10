@@ -321,6 +321,44 @@ final class MapTabsTests: XCTestCase {
     XCTAssertEqual(places.asked.count, asked + 1, "selecting the tab did not ask")
   }
 
+  // MARK: Style and region
+
+  /// Catches a style or a region that belongs to the pane and not the tab, so choosing one in a tab
+  /// changes the others. Each tab keeps the style and region chosen in it, whichever way the user
+  /// switches.
+  func testEachTabKeepsItsOwnStyleAndRegion() async throws {
+    let (pane, _) = try await rig(["a.geojson", "b.geojson"])
+
+    let paris = try XCTUnwrap(
+      GeoRegion(
+        center: GeoCoordinate(latitude: 48.85, longitude: 2.35),
+        span: GeoSpan(latitudeDelta: 0.2, longitudeDelta: 0.2)))
+    let tokyo = try XCTUnwrap(
+      GeoRegion(
+        center: GeoCoordinate(latitude: 35.68, longitude: 139.69),
+        span: GeoSpan(latitudeDelta: 0.5, longitudeDelta: 0.5)))
+
+    pane.select(pane.tabs[0])
+    pane.choose(style: .hybrid)
+    pane.tabs[0].regionSettled(paris)
+
+    pane.select(pane.tabs[1])
+    pane.choose(style: .satellite)
+    pane.tabs[1].regionSettled(tokyo)
+
+    for _ in 0..<2 {
+      pane.select(pane.tabs[0])
+
+      XCTAssertEqual(pane.style, .hybrid)
+      XCTAssertEqual(pane.selected.record.region, paris)
+
+      pane.select(pane.tabs[1])
+
+      XCTAssertEqual(pane.style, .satellite)
+      XCTAssertEqual(pane.selected.record.region, tokyo)
+    }
+  }
+
   // MARK: Undo
 
   /// Catches an Undo in one tab that takes back another tab's edit. Each tab has its own undo
@@ -453,5 +491,95 @@ final class MapTabsTests: XCTestCase {
 
     XCTAssertEqual(pane.loadGate.running, 0)
     XCTAssertEqual(names.map { script.reads(of: $0) }, Array(repeating: 1, count: 6))
+  }
+
+  /// A pane whose gate is full of held reads, with one more tab waiting for a slot.
+  private func fullGate() async throws -> (
+    pane: MapViewerApplet, script: ReadScript, holds: [ReadHold], waiter: MapTab
+  ) {
+    let pane = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+    let host = RecordingHost()
+    let script = ReadScript()
+    let names = (0..<5).map { "held\($0).geojson" }
+    let holds = names.map { script.hold($0) }
+
+    pane.host = host
+    pane.readDocument = { await script.read($0, $1) }
+    panes.append(pane)
+
+    TabReportReplayer.attach(to: host, for: pane) { XCTFail($0) }
+
+    let (waits, waiting) = AsyncStream.makeStream(of: Void.self)
+    let (starts, started) = AsyncStream.makeStream(of: String.self)
+
+    pane.loadGate.onWaiting = { waiting.yield() }
+    script.notifyOnStart { started.yield($0) }
+
+    for name in names {
+      pane.addTab(opening: try write(name), startDirectory: scratch.url.path, for: nil)
+    }
+
+    for await _ in waits { break }
+
+    var reading: Set<String> = []
+
+    for await name in starts {
+      reading.insert(name)
+
+      if reading.count == 4 { break }
+    }
+
+    XCTAssertEqual(pane.loadGate.running, 4)
+    XCTAssertEqual(pane.loadGate.waitingCount, 1)
+
+    let waiter = try XCTUnwrap(pane.tabs.first { !reading.contains($0.displayName) })
+
+    return (pane, script, holds, waiter)
+  }
+
+  /// Catches a tab closed while it waits for a read slot that still reads its whole file once the
+  /// slot frees. The closed tab reads nothing and gives its slot back.
+  func testATabClosedWhileItWaitsForASlotNeverReadsItsFile() async throws {
+    let (pane, script, holds, waiter) = try await fullGate()
+    let opening = try XCTUnwrap(waiter.opening)
+    let name = waiter.displayName
+
+    let result = await pane.closeTabs(ids: [waiter.id])
+
+    XCTAssertEqual(result, .closed)
+
+    for hold in holds { await hold.open() }
+
+    await opening.value
+
+    for tab in pane.tabs { await tab.untilSettled() }
+
+    XCTAssertEqual(script.reads(of: name), 0, "the closed tab read its file")
+    XCTAssertEqual(pane.loadGate.running, 0)
+  }
+
+  /// Catches a file chosen beside the map that is replaced while it waits for a slot, and still
+  /// reads. The replaced load reads nothing.
+  func testAnAsideLoadReplacedWhileItWaitsForASlotNeverReadsItsFile() async throws {
+    let (pane, script, holds, waiter) = try await fullGate()
+    let first = try write("first.geojson")
+    let second = try write("second.geojson")
+
+    let (waits, signal) = AsyncStream.makeStream(of: Void.self)
+
+    pane.loadGate.onWaiting = { signal.yield() }
+
+    let load = waiter.beginAsideLoad(of: first, startDirectory: scratch.url.path)
+
+    for await _ in waits { break }
+
+    let replacement = waiter.beginAsideLoad(of: second, startDirectory: scratch.url.path)
+
+    for hold in holds { await hold.open() }
+
+    _ = try? await load.value
+    _ = try? await replacement.value
+
+    XCTAssertEqual(script.reads(of: "first.geojson"), 0, "the replaced load read its file")
   }
 }

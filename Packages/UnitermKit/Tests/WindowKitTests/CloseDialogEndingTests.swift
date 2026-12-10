@@ -33,7 +33,9 @@ final class CloseDialogEndingTests: XCTestCase {
       await CloseDialog.presentEnding(question, host, lifetime)
     }
 
-    while host.attachedSheet == nil { await Task.yield() }
+    let shown = await waitUntil { host.attachedSheet != nil }
+
+    XCTAssertTrue(shown, "the question put no sheet on the window")
 
     lifetime.end()
 

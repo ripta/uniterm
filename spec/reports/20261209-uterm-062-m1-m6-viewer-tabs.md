@@ -469,3 +469,51 @@ crashed Finder and the frontmost app".
 
 The run started no UI test after that. Every later check in this row is a package check, and the UI classes are
 listed as not run.
+
+## Two test fixes outside the row
+
+- "Hold the list converter's test clock until its helper speaks". The two `ListConverterJobTests` failures above
+  were confirmed as a test clock that ran ahead of a shell script's start. The tests now tick only after the
+  helper's first event. Two new tests delay the script by half a second, and both failed before the fix. The full
+  package suite passed after it. `spec/flaky-tests.md` has the entry.
+- "Bring Calculator forward in the tests that brought Finder". Three UI tests no longer drive Finder. The app left
+  in front when a run starts is still exposed, and the bug stays open.
+
+## Row review
+
+Commit: "Stop a closed map tab's queued read, and tighten the tab tests".
+
+A fresh reviewer and an ADR check read M1 to M5 as one change. Neither found a wrong result, a data-loss path, or
+an ADR conflict. The ADR check named no decision that earns an ADR.
+
+Fixed:
+
+- A map tab closed, or replaced, while it waited for a read slot still read its whole file and held a slot. The
+  file load and the aside load now check after the wait, as the text viewer does. Each has a test that failed with
+  its check removed.
+- M5's check that each map tab keeps its own style and region had no test. It has one now. It asserts the stored
+  record, not the live map view's region.
+- Four waits for a sheet had no bound, so a regression would hang the suite. They now fail after a bound with a
+  message. Two real sleeps in the tab list tests became gates.
+- The proposal's M1 As built described the code as M1 left it. A Decision Log claim that the load order rule has
+  one owner was false for the data viewer, and is amended with its prior text logged.
+- `docs/scripting.md` read as if the data viewer held one tab.
+
+Checks: `make fmt`, `make lint`, `make check`, and the full `make test-package` passed after the last edit.
+
+### Left for the user
+
+- **Dead code.** Every viewer now adds a tab on a user's open, so the replace-the-file path and the load-failure
+  banner have no production caller. That covers most of `AppletKit/SourceReplacing.swift`, `SourceSwap.swift`,
+  `LoadFailureNotice.swift`, the host's `applet(_:loadFailure:)`, and the banner strip in the pane frame. Tests
+  still exercise it. Removing it changes the host contract.
+- **Copied logic.** Close, reopen, select, and step are near-identical in the four `+Tabs.swift` files, as are the
+  owner forwards. A fix to close order must be made four times.
+- **Two load gates.** `ViewerLoadGate` serves text and map. The data viewer keeps `TableLoadGate`, with the same
+  rule.
+- **File names.** In the text, image, and map viewers, `<X>ViewerApplet.swift` holds the tab class and
+  `<X>ViewerPane.swift` holds the applet class. The data viewer names them the usual way.
+- **Polling tests.** The data viewer's tab tests poll in 22 places. The other three viewers wait on a signal.
+- **A pushed flag.** The data viewer stores whether a tab is selected. The other three derive it.
+- **The pending override on "What a program's open does".** Its stated end condition is met. Only the user
+  clears it.

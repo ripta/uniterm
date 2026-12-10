@@ -39,7 +39,17 @@ final class UnsavedHandoffTests: XCTestCase {
     return (sheet.contentView.map(collect) ?? []).joined(separator: "\n")
   }
 
-  private func answer(pressing title: String) async -> UnsavedAnswer {
+  /// The sheet the question put on `host`. The window gives no signal that the sheet is up, so the
+  /// wait is bounded and a sheet that never shows fails the test with a message.
+  private func sheet(on host: NSWindow) async throws -> NSWindow {
+    let shown = await waitUntil { host.attachedSheet != nil }
+
+    XCTAssertTrue(shown, "the question put no sheet on the window")
+
+    return try XCTUnwrap(host.attachedSheet)
+  }
+
+  private func answer(pressing title: String) async throws -> UnsavedAnswer {
     let host = window()
     let lifetime = LinkLifetime()
 
@@ -49,9 +59,7 @@ final class UnsavedHandoffTests: XCTestCase {
       await UnsavedDialog.presentEnding(question, host, lifetime)
     }
 
-    while host.attachedSheet == nil { await Task.yield() }
-
-    let sheet = host.attachedSheet!
+    let sheet = try await sheet(on: host)
 
     buttons(in: sheet).first { $0.title == title }?.performClick(nil)
 
@@ -61,9 +69,9 @@ final class UnsavedHandoffTests: XCTestCase {
   /// Catches a button that answers as another one. Save, Cancel, and Don't Save each map to their
   /// own answer.
   func testEachButtonAnswersAsItsName() async throws {
-    let saved = await answer(pressing: "Save")
-    let cancelled = await answer(pressing: "Cancel")
-    let discarded = await answer(pressing: question.discardTitle)
+    let saved = try await answer(pressing: "Save")
+    let cancelled = try await answer(pressing: "Cancel")
+    let discarded = try await answer(pressing: question.discardTitle)
 
     XCTAssertEqual(saved, .save)
     XCTAssertEqual(cancelled, .cancel)
@@ -81,9 +89,7 @@ final class UnsavedHandoffTests: XCTestCase {
       await UnsavedDialog.presentEnding(question, host, lifetime)
     }
 
-    while host.attachedSheet == nil { await Task.yield() }
-
-    let text = texts(in: host.attachedSheet!)
+    let text = texts(in: try await sheet(on: host))
 
     XCTAssertTrue(text.contains("a.geojson"), text)
     XCTAssertTrue(text.contains("b.geojson"), text)
@@ -104,7 +110,7 @@ final class UnsavedHandoffTests: XCTestCase {
       await UnsavedDialog.presentEnding(question, host, lifetime)
     }
 
-    while host.attachedSheet == nil { await Task.yield() }
+    _ = try await sheet(on: host)
 
     lifetime.end()
 

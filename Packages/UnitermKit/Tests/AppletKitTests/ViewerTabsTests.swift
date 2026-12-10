@@ -5,8 +5,27 @@ import XCTest
 
 @testable import AppletKit
 
+/// Holds an answer until a test lets it go, so a test orders two steps without a sleep.
+private actor Latch {
+  private var continuation: CheckedContinuation<Void, Never>?
+  private var isOpen = false
+
+  func wait() async {
+    if isOpen { return }
+
+    await withCheckedContinuation { continuation = $0 }
+  }
+
+  func open() {
+    isOpen = true
+    continuation?.resume()
+    continuation = nil
+  }
+}
+
 /// The shared pieces a viewer with several tabs is built from, proved on a fixture that adopts them.
-/// No built-in viewer holds more than one tab yet, so these are the proof of the multi-tab rules.
+/// The built-in viewers adopt them too, and each has its own tests. These prove the rules on their
+/// own.
 @MainActor
 final class ViewerTabsTests: XCTestCase {
   private let grant = AppletCaller(grant: "connection 1")
@@ -18,10 +37,16 @@ final class ViewerTabsTests: XCTestCase {
   /// answers last, and the tabs still sit in the order the opens were made, none superseded.
   func testRapidAddsMakeOneTabEachInTheOrderMade() async {
     let adds = SourceAdds()
+    let latch = Latch()
+    let (answers, answered) = AsyncStream.makeStream(of: Void.self)
     var landed: [String] = []
 
     adds.startDirectory = { url in
-      if url.lastPathComponent == "a" { try? await Task.sleep(for: .milliseconds(80)) }
+      if url.lastPathComponent == "a" {
+        await latch.wait()
+      } else {
+        answered.yield()
+      }
 
       return "/"
     }
@@ -31,6 +56,18 @@ final class ViewerTabsTests: XCTestCase {
     }
 
     XCTAssertEqual(adds.waiting, 3)
+
+    var seen = 0
+
+    for await _ in answers {
+      seen += 1
+
+      if seen == 2 { break }
+    }
+
+    XCTAssertEqual(landed, [], "an add landed before the add made earlier")
+
+    await latch.open()
 
     for task in tasks { await task.value }
 
@@ -43,8 +80,10 @@ final class ViewerTabsTests: XCTestCase {
     let adds = SourceAdds()
     var landed: [String] = []
 
+    let latch = Latch()
+
     adds.startDirectory = { _ in
-      try? await Task.sleep(for: .milliseconds(30))
+      await latch.wait()
 
       return "/"
     }
@@ -52,6 +91,7 @@ final class ViewerTabsTests: XCTestCase {
     let task = adds.enqueue(file("a")) { url, _ in landed.append(url.lastPathComponent) }
 
     adds.cancel()
+    await latch.open()
     await task.value
 
     XCTAssertEqual(landed, [])

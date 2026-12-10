@@ -2,7 +2,7 @@
 
 **Status:** accepted
 **Created:** 2026-11-26
-**Updated:** 2026-11-27
+**Updated:** 2026-12-09
 
 ## Dependencies
 
@@ -38,7 +38,8 @@
 - UTERM-042 — its tab action menu reaches viewer tabs. Its "Panes with no tab bar" rationale says drivers attach only to
   the image and map viewers, "which have one tab each", so a driver's chip shows at the pane level. That no longer holds.
   Its single close for a set of tabs asks one Close-or-Cancel question for the set. When the set holds a map tab with
-  edits, that question must offer Save, Don't Save, and Cancel, per "The map's unsaved edits across tabs".
+  edits, that question must offer Save, Don't Save, and Cancel, per "The map's unsaved edits across tabs". M5 built that question
+  for a set of tabs that holds map tabs with edits, through `askUnsaved`.
 - UTERM-054, UTERM-055 — "For an applet with one tab or no per-tab owners, a pane among the program's targets counts as
   wholly its own", and a pane capture shows every title in the tab bar. Viewers now keep per-tab owners in group panes,
   so that rule needs amending: a driver's own pane counts as wholly its own, and a group pane's tab scope is the tabs
@@ -56,8 +57,6 @@
   declaration.
 - UTERM-006 — M5, exec driver reads, assumes one source per image pane.
 - UTERM-061 — the viewers' tab commands join the titles shared across applet types.
-- UTERM-042 — M5 built the Save, Don't Save, and Cancel question for a set of tabs that holds map tabs with edits,
-  through `askUnsaved`.
 - UTERM-070 — its aside loads for the user's open end at M2 to M5. Its aside loads for `send`, `show`, and
   `show-markdown` carry into named tabs. M2 replaces its paired leases.
 
@@ -525,13 +524,15 @@ tab open on a viewer is refused through `TabOpenRefusing`. The text, image, and 
 tab's identity, and the image and map events carry a tab. Exec drivers name a tab with `tab-id`. Sent files are kept
 per tab in the script host, and the fake window layer in its tests names tabs.
 
-The multi-tab pieces have no viewer that uses them yet. They are `SourceAdds`, `TabAdding`, `TabNotices`, and the owner
-record's prune on every tab report. A fixture viewer with several tabs, built on the tab store and its drained reports,
-proves each. The capture wrapper is called by all four viewers' captures, and it blanks titles once a viewer returns its
-tab bar. The fixture's capture runs that production path and proves it. The defaults that assume one tab, the file a
-tab shows and a send into a tab, now fail closed for an applet with several tabs and log the miss. M2 to M5 adopt the
-pieces, and M3 to M5 add `open` beside an existing file. M2 to M5 also remove the send path's cancel of a user's waiting swap,
-which stays while a viewer replaces on a user open.
+When M1 was built, no viewer used the multi-tab pieces yet. They are `SourceAdds`, `TabAdding`, `TabNotices`, and the
+owner record's prune on every tab report. A fixture viewer with several tabs, built on the tab store and its drained
+reports, proves each. The capture wrapper is called by all four viewers' captures, and it blanks titles once a viewer
+returns its tab bar. The fixture's capture runs that production path and proves it. The defaults that assume one tab,
+the file a tab shows and a send into a tab, now fail closed for an applet with several tabs and log the miss. M2 to M5
+then adopted the pieces, so all four viewers use them now. M3 to M5 added `open` beside an existing file.
+
+M1 left the send path's cancel of a user's waiting swap in place, because a viewer still replaced on a user open then.
+M2 to M5 removed it as each viewer adopted tabs. No viewer replaces on a user open now.
 
 Found and fixed: the text viewer's remote schema listed no `open`, which the window tests caught. Nothing else beyond
 the checks.
@@ -1292,11 +1293,35 @@ Decision Log under the M5 entry.
     one tab leaving another tab alone. A map open that adds a tab beside the file, and its failed case. A save that
     reads a reopened tab with the user origin. A restore that keeps an unknown field of an unselected tab through a
     save. The host side of the unsaved question: each button's answer, a lifetime that ends while the question shows,
-    a lifetime that already ended, and one question for two tabs. The load gate's ordering rule has one owner, with
-    the gate's own tests.
+    a lifetime that already ended, and one question for two tabs. The shared load gate's ordering rule is tested with
+    the gate. The data viewer keeps its own gate, so that rule has two owners. Amended 2026-12-09; see Decision Log.
   - Tests changed with the behavior: the aside-load, drop, open, and refusal tests that encoded one tab, the saved-form
     tests, the built-in commands test, the window test for the authority marker, and the open-text test. The marker
     test now owns the tab by the connection first, since a pane-level marker no longer stands for a one-tab map.
+- 2026-12-09: Fix round after the row review of the viewer tabs. Every entry here is the run's, and no user decision
+  changes. The user's decision "What a program's open does" and its `**Pending override:**` line are untouched.
+  - A map tab closed, or whose load was replaced, while it waited for a read slot still read its whole file and held the
+    slot. It now checks that it is current once it holds the slot, as the text viewer does, and gives the slot back
+    without reading. The file open and the aside load share the check. Tests pin both.
+  - Tests added: a tab closed while it waits for a slot reads nothing, an aside load replaced while it waits reads
+    nothing, and each map tab keeps its own style and region through switches both ways. M5 listed the last one, and no
+    test held it.
+  - Tests changed: the sheet waits in the unsaved hand-off tests and the close dialog test are bounded and fail with a
+    message. The ordered-add tests use gated answers in place of sleeps.
+  - Amended: the M5 entry above said the load gate's ordering rule "has one owner, with the gate's own tests". The data
+    viewer keeps its own gate, so it has two owners. Prior text: "The load gate's ordering rule has one owner, with the
+    gate's own tests."
+  - Amended: M1's As built said "The multi-tab pieces have no viewer that uses them yet", "M2 to M5 adopt the pieces, and
+    M3 to M5 add `open` beside an existing file", and that M2 to M5 "remove the send path's cancel of a user's waiting
+    swap, which stays while a viewer replaces on a user open". Those were true when M1 was built. They now say what held
+    then and what holds now. Prior text is in the quoted phrases.
+  - Left for the user, found by the row review and not fixed here: the dead replace-on-open path and the load-failure
+    banner in `SourceReplacing` and its host chain. The close, reopen, and select orchestration copied across the four
+    tab files of the viewers. The two load gates, the shared one and the data viewer's. The swapped file names in the
+    text, image, and map viewers. The data viewer tests' polling. The data viewer's pushed `isSelected` flag.
+  - Also fixed, outside the review's list: the unbounded sheet wait in the close dialog test, the same loop as the
+    hand-off tests had. The doc comment of the shared tab tests said no built-in viewer holds several tabs, and now
+    says they all adopt the pieces.
 
 ## References
 

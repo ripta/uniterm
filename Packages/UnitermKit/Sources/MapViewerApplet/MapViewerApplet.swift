@@ -544,9 +544,14 @@ final class MapTab: ViewerTab {
 
     let read: (layer: GeoFileLayer, bytes: Data)
 
-    switch await readThroughGate(source.file, using: readDocument, limits: limits) {
-    case .failure(let error): throw error
-    case .success(let parsed): read = parsed
+    let gated = await readThroughGate(
+      source.file, using: readDocument, limits: limits,
+      isCurrent: { generation == self.asideGeneration })
+
+    switch gated {
+    case nil: throw CancellationError()
+    case .failure(let error)?: throw error
+    case .success(let parsed)?: read = parsed
     }
 
     let index = await Self.addressIndex(of: read.bytes)
@@ -631,9 +636,11 @@ final class MapTab: ViewerTab {
           self.resolvedNotice = "Moved. Found at \(source.file.path)."
         }
 
-        let result = await self.readThroughGate(source.file, using: read, limits: limits)
+        let gated = await self.readThroughGate(
+          source.file, using: read, limits: limits,
+          isCurrent: { generation == self.openGeneration })
 
-        guard generation == self.openGeneration, !self.closed else { return }
+        guard let result = gated, generation == self.openGeneration, !self.closed else { return }
 
         switch result {
         case .failure(let error):
@@ -658,18 +665,24 @@ final class MapTab: ViewerTab {
   /// Reads a file once the pane's gate lets this tab read. At most a few tabs read at once, so a
   /// drop of many large files never holds all their bytes together. A freed slot goes to the
   /// selected tab's waiting read first.
+  ///
+  /// A tab may close, or its load may be replaced, while it waits for a slot. `isCurrent` is asked
+  /// once the slot is held, so a stale load gives the slot back without reading. The result is nil
+  /// then.
   private func readThroughGate(
     _ file: URL,
     using read:
       @Sendable (URL, GeoJSONLimits) async -> Result<
         (layer: GeoFileLayer, bytes: Data), GeoJSONFileError
-      >, limits: GeoJSONLimits
-  ) async -> Result<(layer: GeoFileLayer, bytes: Data), GeoJSONFileError> {
+      >, limits: GeoJSONLimits, isCurrent: () -> Bool
+  ) async -> Result<(layer: GeoFileLayer, bytes: Data), GeoJSONFileError>? {
     let gate = pane?.loadGate
 
     await gate?.enter(isSelected: { [weak self] in self?.isSelectedTab ?? false })
 
     defer { gate?.leave() }
+
+    guard !closed, isCurrent() else { return nil }
 
     return await read(file, limits)
   }

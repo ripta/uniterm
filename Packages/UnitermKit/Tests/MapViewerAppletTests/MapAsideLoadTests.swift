@@ -16,6 +16,14 @@ final class ReadScript: @unchecked Sendable {
   private var counts: [String: Int] = [:]
   private var gates: [String: ReadHold] = [:]
   private var failsAfterFirst: Set<String> = []
+  private var onStart: (@Sendable (String) -> Void)?
+
+  /// Tells a test that a read began, so it learns which tabs hold a slot without polling.
+  func notifyOnStart(_ onStart: @escaping @Sendable (String) -> Void) {
+    lock.lock()
+    self.onStart = onStart
+    lock.unlock()
+  }
 
   func hold(_ name: String) -> ReadHold {
     let gate = ReadHold()
@@ -45,6 +53,7 @@ final class ReadScript: @unchecked Sendable {
     defer { lock.unlock() }
 
     counts[name, default: 0] += 1
+    onStart?(name)
 
     return (counts[name, default: 0], gates[name], failsAfterFirst.contains(name))
   }

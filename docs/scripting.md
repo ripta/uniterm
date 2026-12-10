@@ -839,12 +839,11 @@ run holds, and shows it in a tab the program owns. The data viewer takes no `ope
 - `(uniterm/send-command pane :text-viewer 0 :open {:path "/Users/me/notes/a.md"})` answers with the new tab's
   `:tab-id`, `:pane-id`, and `:window-id`. The image viewer opens an image or a folder of images. The map viewer opens
   a GeoJSON file. The path is read through the host and never reaches the viewer as text.
-- A viewer holds one file per tab. The text, image, and map viewers hold several tabs, so their `open` adds the file as
-  a new tab beside the ones the pane shows, owned by the opener, and selects it. A pane that shows no file gives its empty tab
-  to the file, with a new identity. The program changes what a tab shows with `send` to that tab. The image viewer's
-  `show`, `next`, `previous`, `first`, `last`, `zoom`, and `wait` name a tab as `send` does, act on that tab, and never
-  select it. A handle belongs to the tab it was made for, so a `wait` that names another tab with it is refused with
-  `not-found`.
+- A viewer holds one file per tab, and all four viewers hold several tabs. The `open` of the text, image, and map
+  viewers adds the file as a new tab beside the ones the pane shows, owned by the opener, and selects it. A pane that
+  shows no file gives its empty tab to the file, with a new identity. The program changes what a tab shows with `send`
+  to that tab. The image viewer's `show`, `next`, `previous`, `first`, `last`, `zoom`, and `wait` name a tab as `send`
+  does, act on that tab, and never select it.
 - `open` spends an `opening` turn of the program's budget, so a program past it is refused with `rate-limited`.
 - A program reaches only the tabs it owns. A viewer's tabs belong to the program that made the pane. A tab the user
   opens belongs to the user. Giving a group to a controller hands the controller every tab the members hold then.
