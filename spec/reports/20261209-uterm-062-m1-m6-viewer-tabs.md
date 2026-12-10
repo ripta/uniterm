@@ -191,3 +191,94 @@ Each is a `(run best guess)` entry in the proposal's Decision Log.
   is not committed.
 - Real memory pressure was not observed, by the user's answer. Whether the system reports the return to normal,
   and whether the warning comes before swapping slows the terminals, stay a hand check.
+
+## M3: Text viewer tabs
+
+Commits: "Share the viewers' tab list, container, commands, and saved envelope", then "Give the text viewer a tab
+for each file". Two separate commits carry flaky-test tracing: "Name the member and its state when a session kill
+reports unreached", and "Say what each window showed when a dock change misses one".
+
+### What was built
+
+- The shared pieces moved out of the data viewer first, with no behavior change: the tab list, the container with
+  the tab bar, the tab commands, the kept saved record, the saved tab-list envelope, and the closed-tab list.
+- The text viewer is a thin pane over one object per tab. Each tab has its own document, view, web view, file
+  watch, loads, notices, find, sidebar, and kept record.
+- Handles are per tab, 32 each. A wait is judged by its handle's own tab. Read scope, capture title blanking, and
+  owners are judged per tab.
+- A program's `open` adds a tab beside the file, owned by the opener, and selects it. The image and map viewers
+  keep the empty-pane rule until their milestones.
+- One tab saves its own version, 1 or 2. Several save version 3. One bad entry refuses the pane. An unselected
+  restored tab builds nothing and saves back unchanged.
+- A hidden tab's Markdown page is parked in the window while it renders, so the render finishes.
+- At most four decoder helpers run per pane, the selected tab first, for a tab's own decode and a sent file's.
+
+### Checks
+
+`make fmt`, `make lint`, and `make check` pass. The full `make test-package` passed after the last source edit.
+The UI scope ran before the fix round: 137 tests over nine classes, with one failure outside this work, below. The
+coordinator viewed the light and dark tab bar captures. Both look right. After the fix round the UI runner could
+not start twice, with "Authentication canceled". See "UI run after the fix round" below for the last attempt.
+
+### Hidden state flow, for the user's ruling
+
+`CLAUDE.md` says to raise these either way. Each is built as a run best guess.
+
+- **Controller keys are judged per tab.** They were judged per pane. In a text pane with several tabs, a
+  controller gets keys only from a shown tab it owns, or from a tab no program owns. A one-tab pane behaves as
+  before. If wrong: keys flow from every tab of a pane the controller holds.
+- **A new tab's sidebar starts hidden.** It inherits nothing from the tab beside it. If wrong: it copies the
+  selected tab's sidebar state.
+- **A tab is off screen when it is not selected.** The state follows from the selection, not from a call.
+
+### Other best guesses
+
+All are `(run best guess)` entries in the Decision Log, D1 to D14 of the lookahead plan.
+
+- A wait that names one tab with another tab's handle is refused as not found.
+- A hidden tab applies a deleted-file notice at once and holds only content changes.
+- `scroll` and `find` on a hidden tab are allowed and never select it.
+- Closed tabs are kept 20 deep, with inline text.
+- An aside load from the user acts on the selected tab.
+- The helper gate is four per pane and covers sent files too.
+
+### Review
+
+- Traced clean: read scope, handles, owners, reports, the saved form, load slots.
+- Fixed: a failed send into an unread restored tab left it on "Opening…". The test failed first.
+- Fixed: a restored tab nobody had selected was not marked off screen, so its render was not parked. The test
+  failed first.
+- Fixed: a one-tab group member owned by the group owner gave its anchored driver no keys under the new rule. The
+  test failed first. The per-tab key check now applies only to a pane with several tabs.
+- Fixed: a sent file's decode bypassed the helper gate. The test failed with the gate off.
+- Fixed: the parking test polled with real sleeps. It waits on a hook now.
+- Added tests for five checks that had none. Two were seen failing with the guard removed: a send leaving a
+  waiting add alone, and a web process end reporting to its own tab. Three pin existing behavior and were not
+  seen failing: a helper exit staying in its tab, per-tab scroll and find, and the 32-handle limit.
+- Traced, no bug: `scroll` and `find` on a hidden rendered Markdown tab settle. A test pins it.
+- Fixed in the proposal: an As built line claimed a test that does not exist, and one "ADR Deviations" entry named
+  only the data viewer.
+- Two older tests were removed. One pinned "the later drop wins", which is gone by design. The other pinned that
+  `show-markdown` cancels a waiting file, which reversed. The reviewer found no contract left untested after the
+  new tests.
+- ADR check: no conflict. Neither ADR candidate passed the bar. Parking is an implementation detail under
+  ADR-08. The key rule applies ADR-14's ownership principle per tab.
+- Not done: the text viewer's main file is still named `TextViewerApplet.swift` and now holds only `TextTab`. The
+  row review can rename it.
+
+### Failures not caused by this work
+
+- `SourceOpeningTests.testTheChosenFileReplacesInOneSourceViewersAndAddsATabInTheDataViewer` failed once in a full
+  package run. It read the tab list before the add finished. Fixed: the open returns the add's task and the test
+  awaits it. `spec/flaky-tests.md` has the entry.
+- `WindowsUITests.testChangingTheDockPositionMovesEveryWindow` failed once at line 336, "window 1 kept it", and
+  passed alone. No cause was found. Its failure message now names what each window showed, and
+  `spec/flaky-tests.md` has an entry.
+
+### UI run after the fix round
+
+Not run. Three attempts, two by the implementer and one by the coordinator, ended before any test with "The test
+runner failed to initialize for UI testing. Authentication canceled. Canceled by user." The classes owed are
+`TextViewerUITests PresentationUITests LayoutUITests MarkerUITests ShortcutOwnershipUITests WindowsUITests`. The
+fix round changed the key route, the off-screen rule, the aside gate, and the dock test's failure message. The
+package suite covers the first three. The run retries at the next milestone's UI check.

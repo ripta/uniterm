@@ -97,7 +97,7 @@ final class RemoteRig {
     window = NSWindow(
       contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered,
       defer: false)
-    window.contentView = applet.content
+    window.contentView = applet.view
 
     let turns = turns
 
@@ -109,7 +109,7 @@ final class RemoteRig {
   @discardableResult
   func send(
     _ name: String, _ arguments: JSONValue = .object([:]),
-    version: AppletSchemaVersion = AppletSchemaVersion(0, 0),
+    version: AppletSchemaVersion = AppletSchemaVersion(0, 0), tab: AppletTabID? = nil,
     onReply: (@MainActor () -> Void)? = nil
   ) -> Box {
     let box = Box()
@@ -131,7 +131,7 @@ final class RemoteRig {
           identity: self?.identity, kind: self?.callerKind ?? .script,
           inputFolder: self?.inputFolder)
       },
-      tab: applet.publishedTabs.selected,
+      tab: tab ?? applet.publishedTabs.selected,
       reply: { result in
         box.result = result
         box.onReply?()
@@ -176,13 +176,16 @@ final class RemoteRig {
 
   /// What a wait on `handle` answers, as fields.
   func waited(
-    _ handle: Int, timeout: Int? = nil, file: StaticString = #filePath, line: UInt = #line
+    _ handle: Int, timeout: Int? = nil, tab: AppletTabID? = nil, file: StaticString = #filePath,
+    line: UInt = #line
   ) async -> [String: JSONValue]? {
     var arguments: [String: JSONValue] = ["handle": .number(Double(handle))]
 
     if let timeout { arguments["timeout-ms"] = .number(Double(timeout)) }
 
-    guard case .success(.object(let fields))? = await reply(send("wait", .object(arguments)))
+    guard
+      case .success(.object(let fields))? = await reply(
+        send("wait", .object(arguments), tab: tab))
     else {
       XCTFail("the wait did not answer", file: file, line: line)
       return nil
@@ -191,8 +194,12 @@ final class RemoteRig {
     return fields
   }
 
-  func state(_ handle: Int, file: StaticString = #filePath, line: UInt = #line) async -> String? {
-    guard case .string(let state)? = await waited(handle, file: file, line: line)?["state"] else {
+  func state(
+    _ handle: Int, tab: AppletTabID? = nil, file: StaticString = #filePath, line: UInt = #line
+  ) async -> String? {
+    guard
+      case .string(let state)? = await waited(handle, tab: tab, file: file, line: line)?["state"]
+    else {
       return nil
     }
 
@@ -253,35 +260,6 @@ final class TextViewerRemoteTests: XCTestCase {
   }
 
   // MARK: Showing
-
-  /// Catches a file the user chose that is still waiting for its start directory and then replaces
-  /// the Markdown a program showed. The show supersedes the waiting choice, so the pane keeps the
-  /// program's text and no file path.
-  func testShowMarkdownSupersedesAChosenFileStillWaiting() async throws {
-    let scratch = try Scratch(self)
-    let chosen = try scratch.write("chosen.md", Data("# Chosen\n".utf8))
-    let rig = RemoteRig(applet: Harness.applet(startDirectory: scratch.url.path))
-    let (stream, release) = AsyncStream<Void>.makeStream()
-
-    rig.applet.sourceSwap.startDirectory = { url in
-      for await _ in stream {}
-
-      return await SourceStartDirectory.resolving(url)
-    }
-
-    let swap = rig.applet.replaceSource(withDropped: chosen)
-
-    rig.send("show-markdown", .object(["text": .string("# Shown\n")]))
-    release.finish()
-    await swap.value
-
-    let shown = await Harness.eventually { rig.applet.record.inlineContent }
-
-    XCTAssertTrue(shown)
-    XCTAssertNil(rig.applet.record.path, "the chosen file replaced the program's text")
-
-    rig.applet.close()
-  }
 
   /// Catches a show that waits for the render before it answers, which ADR-11 forbids for a
   /// command with an effect, and a handle that does not end `loaded` once the page rendered.
@@ -1149,7 +1127,7 @@ final class TextViewerRemoteTests: XCTestCase {
   /// Catches the same early end for a text document, whose contents come with the load.
   func testATextLoadEndsOnlyOnceItsContentsAreInPlace() async throws {
     let rig = RemoteRig()
-    let handle = try XCTUnwrap(rig.applet.remote.begin(.load))
+    let handle = try XCTUnwrap(rig.applet.remote.begin(.load, tab: rig.applet.selected.id))
     var seen = -1
 
     let waiting = rig.send(
@@ -1479,13 +1457,13 @@ final class TextViewerRemoteTests: XCTestCase {
     XCTAssertLessThanOrEqual(remote.tabRecordCount, RemoteHandleTable.capacity)
   }
 
-  /// Catches a refusal that tells a program to use open to add a tab, which open refuses on a pane
-  /// that shows a file. The message states the empty-pane rule and names send for an occupied one.
-  func testAProgramsTabOpenRefusalStatesTheEmptyPaneRule() {
+  /// Catches a refusal that tells a program to use open on an empty pane only, which was true while
+  /// the pane held one file. Open adds a tab beside any file now, and send fills a tab it names.
+  func testAProgramsTabOpenRefusalNamesOpenAndSend() {
     let text = Harness.applet().programTabOpenRefusal
 
-    XCTAssertTrue(text.contains("cannot add a tab"), text)
-    XCTAssertTrue(text.contains("Use open on a pane that shows no file"), text)
-    XCTAssertTrue(text.contains("send"), text)
+    XCTAssertTrue(text.contains("cannot add a blank tab"), text)
+    XCTAssertTrue(text.contains("Use open to add a file as a tab"), text)
+    XCTAssertTrue(text.contains("send to a tab"), text)
   }
 }

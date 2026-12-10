@@ -69,12 +69,6 @@ final class AddingFakeApplet: FakeApplet, TabAdding {
 
     return publishedTabs.selected
   }
-
-  func waitForAdds(_ count: Int) async -> Bool {
-    for _ in 0..<1000 where added.count < count { await Task.yield() }
-
-    return added.count >= count
-  }
 }
 
 private struct Unreadable: LocalizedError {
@@ -182,9 +176,9 @@ final class SourceOpeningTests: XCTestCase {
     let data = DataViewerApplet(startDirectory: folder.path, directories: directories)
     try data.replaceSource(with: first, startDirectory: folder.path)
 
-    await SourceOpening.open(data, picker: scripted([second]))
+    let add = await SourceOpening.open(data, picker: scripted([second]))
 
-    for _ in 0..<1000 where data.publishedTabs.all.count < 2 { await Task.yield() }
+    await add?.value
 
     XCTAssertEqual(data.publishedTabs.all.map(\.title), ["a.csv", "b.csv"])
 
@@ -208,10 +202,10 @@ final class SourceOpeningTests: XCTestCase {
 
     let adding = AddingFakeApplet()
 
-    await SourceOpening.open(adding, picker: scripted([second]))
+    let addTask = await SourceOpening.open(adding, picker: scripted([second]))
 
-    let added = await adding.waitForAdds(1)
-    XCTAssertTrue(added)
+    XCTAssertNotNil(addTask)
+    await addTask?.value
     XCTAssertEqual(adding.added, [second])
     XCTAssertTrue(adding.replacedSources.isEmpty, "the add also replaced the source")
   }
@@ -477,7 +471,7 @@ final class SourceOpeningTests: XCTestCase {
 
     applet.host = nil
     gate.openAll()
-    await call.value
+    _ = await call.value
 
     XCTAssertEqual(asked, 0, "a panel opened for a pane that closed")
     XCTAssertTrue(applet.replacedSources.isEmpty)
@@ -510,7 +504,7 @@ final class SourceOpeningTests: XCTestCase {
     XCTAssertEqual(gate.checkedPaths, ["/synthetic/slow"], "the second request started a check")
 
     gate.openAll()
-    await first.value
+    _ = await first.value
 
     XCTAssertEqual(asked, 1)
     XCTAssertFalse(SourceOpening.isWaiting(applet))

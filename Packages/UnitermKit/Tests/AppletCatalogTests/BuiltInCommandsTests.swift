@@ -108,6 +108,46 @@ final class BuiltInCommandsTests: XCTestCase {
     XCTAssertTrue(warnings.isEmpty, "\(warnings)")
   }
 
+  /// Catches a text viewer tab command that loses its key, or takes a key uniterm reserves for a
+  /// window command, which the menu would then warn about. The viewer holds Cmd-T for New Tab,
+  /// Ctrl-Tab and Ctrl-Shift-Tab for the next and previous tab, and Cmd-1 to Cmd-9 for the tabs.
+  /// Nothing in its other commands uses those keys.
+  func testTheTextViewerTabCommandsHoldTheirKeysWithNoReservationWarning() throws {
+    var warnings: [String] = []
+    let registry = CommandRegistry(app: AppCommandHooks(warn: { warnings.append($0) }))
+
+    for set in BuiltInApplets.commandSets { registry.register(set) }
+
+    let menu = CommandMenu(registry: registry, activeController: { nil })
+    let reserved = menu.reservedKeys()
+
+    menu.refreshKeys()
+
+    let viewer = try XCTUnwrap(BuiltInApplets.commandSets.first { $0.typeID == "text-viewer" })
+    let names =
+      ["new-tab", "next-tab", "previous-tab"] + (1...8).map { "tab-\($0)" } + ["last-tab"]
+    let tabs = names.map { name in viewer.commands.first { $0.name == name } }
+
+    XCTAssertEqual(tabs.compactMap { $0 }.map(\.name), names)
+
+    let expected =
+      [
+        KeyChord("t"), KeyChord("\t", .control), KeyChord("\t", [.control, .shift]),
+      ] + (1...9).map { KeyChord(String($0)) }
+
+    XCTAssertEqual(tabs.compactMap { $0?.key }, expected)
+
+    for command in tabs.compactMap({ $0 }) {
+      let key = try XCTUnwrap(command.key, command.title)
+      let id = CommandRegistry.commandID(typeID: "text-viewer", name: command.name)
+
+      XCTAssertFalse(reserved.contains(key), command.title)
+      XCTAssertEqual(registry.appletKeys[id], key, command.title)
+    }
+
+    XCTAssertTrue(warnings.isEmpty, "\(warnings)")
+  }
+
   /// Catches a map command that gains or loses a key, lands in the wrong menu, or loses its name.
   /// The commands are the registry's contract with the menu and the palette. Open and Clear File
   /// Pins sit in File with no key, so Cmd-O stays with the window's File > Open. The three styles

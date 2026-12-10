@@ -16,8 +16,9 @@ extension TextViewerApplet {
     ],
     controlSupport: [.disconnected, .remoteControlled])
 
-  /// The text viewer's own commands. Open has no key, since Cmd-O belongs to the window's File >
-  /// Open, which routes by type.
+  /// The text viewer's own commands, and the tab commands every viewer shares. Open has no key,
+  /// since Cmd-O belongs to the window's File > Open, which routes by type. The find, contents, and
+  /// reload commands act on the selected tab.
   ///
   /// The find commands sit in Edit > Find and are off until a document is showing. The pane owns one
   /// find bar, and its query never reaches the system find pasteboard. Show Contents has no key and
@@ -50,7 +51,7 @@ extension TextViewerApplet {
         name: "reload", title: "Reload", key: KeyChord("r"), home: .view,
         isAvailable: { ($0 as? TextViewerApplet)?.canReload ?? false },
         run: { ($0 as? TextViewerApplet)?.reload() }),
-    ])
+    ] + AppletCommand.viewerTabCommands())
 }
 
 extension AppletCommand {

@@ -61,17 +61,18 @@
 
 ## ADR Deviations
 
-- ADR-15, no carve-out (run best guess): a program's `open` on a pane that already shows a file is refused until the
-  viewer holds several tabs, while the user's Open… replaces the document there. The work reads `open` as matching the
-  user's add-a-tab. That act has no user counterpart on a one-tab viewer, so under ADR-15's last bullet there is no
-  user behavior to match yet. The deviation ends as each viewer gains tabs in M3 to M5, when `open` adds a tab beside
-  the file like the user's open.
+- ADR-15, no carve-out (run best guess): a program's `open` on an image or map pane that already shows a file is
+  refused until that viewer holds several tabs, while the user's Open… replaces the document there. The work reads
+  `open` as matching the user's add-a-tab. That act has no user counterpart on a one-tab viewer, so under ADR-15's last
+  bullet there is no user behavior to match yet. The deviation ends as the image and map viewers gain tabs in M4 and M5,
+  when `open` adds a tab beside the file like the user's open. The text viewer's deviation ended in M3. Amended
+  2026-12-09; see Decision Log.
 - ADR-18 P1 and P4, `proposed` (run best guess): one unreadable tab entry in a saved data viewer pane refuses the whole
   pane, and the restore does not skip the entry. The work reads the pane as the entry that has a meaning of its own.
   Restoring the other tabs and writing the pane back would drop a file the user opened. Nothing is lost on disk, since
   a refused pane is written back as the layout held it.
-- ADR-15, `proposed` (run best guess): a program's `send` fills a named tab in place and never selects it, and the data
-  viewer has no `open` for a program. The work reads ADR-15's last bullet so that the user has no replace inside a tab
+- ADR-15, `proposed` (run best guess): a program's `send` fills a named tab in place and never selects it, in the data
+  viewer and in the text viewer. The data viewer has no `open` for a program. The work reads ADR-15's last bullet so that the user has no replace inside a tab
   once the viewer holds tabs. The user's open adds a tab, and so a program's send into a tab matches no user behavior
   to copy.
 
@@ -615,7 +616,7 @@ restore, and a test pins it.
 
 ### M3: Text viewer tabs
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 Amended 2026-12-09; see Decision Log.
 
@@ -627,12 +628,58 @@ Amended 2026-12-09; see Decision Log.
 - Each tab keeps its own scroll position, find, and contents sidebar state
 - A decoder helper exit shows a failure in the tab it was serving. The other tabs decode again on their next request
 - Each tab keeps its own web view, and a web content process that ends reports to its own tab
-- A hidden tab's alerts go out at once and name its file. A hidden tab holds its file-watch changes through the text
-  viewer's existing held change, and applies them when selected
+- A hidden tab's alerts go out at once and name its file. A hidden tab holds its content changes through the text
+  viewer's existing held change, and applies them when selected. A deleted file is not held: its notice and its
+  segment apply at once
 - The pane-local Open and a drop add a tab, and this viewer's aside load and supersede rule for the user's open from
   UTERM-070 are removed
 - `send` and `show-markdown` into a named tab load aside, and a failure keeps that tab's content
-- Relaunch restores every tab and the selected tab. The written payload version is the highest any tab needs
+- Relaunch restores every tab and the selected tab. A one-tab pane writes the tab's own version, 1 or 2. A pane of
+  several tabs writes version 3, which holds the tab list and the selected tab's index
+- A handle belongs to its tab. Each tab has its own load slot and at most 32 handles, a tab's load end settles only its
+  own handles, and a `wait` that names one tab with another tab's handle is refused as not found
+- A Markdown render in a hidden tab finishes. The tab's page renders parked in the window, under the body, with no
+  drawing, no hit, no keys, and no accessibility element, and returns to its tab when it settles
+- A controller's keys reach the text viewer's shown tab only when the controller reaches that tab. A tab another
+  program owns gives it no key. Amended 2026-12-09; see Decision Log
+
+**As built:**
+
+The text viewer is a pane of tabs. `TextViewerApplet` holds the tab list, the shared container and tab bar, the owner
+record, the closed tabs, and the saved-state revision. Each `TextTab` owns its document, view, web view, file watch,
+helper client slot, loads, notices, find, sidebar, and kept saved record. A user open, the pane's Open button, Cmd-T,
+and a drop add tabs through `SourceAdds`, in order, and select the last. A program's `open` adds a tab beside the file,
+owned by the opener, and selects it. A pane that shows no file gives its placeholder to the first file, with a new ID.
+
+The remote handle table has a load slot for each tab, so one tab's load end never settles another tab's handle. The
+reads of the viewer, the listing, find, capture title blanking, and a wait are all judged by the tab's own file. A
+`wait` that names a tab and holds another tab's handle is refused as not found in both directions. A tab capture of a
+tab outside the caller's read scope is refused.
+
+Reports go by tab ID through the store, and the pane drains each one right before it tells the host. Only a change of
+authority reports the whole list. A restored pane loads its selected tab only. An unselected restored tab builds no
+view, watch, helper, or web view, and it saves back its tree unchanged, unknown fields included. The saved-state
+revision moves before each report that follows a saved change, and a check builds nothing.
+
+A hidden tab that renders Markdown settles. Its page is parked in the pane's parking layer in standby, and a test pins
+the parked state at the moment it exists: one page parked, drawing nothing, taking no hit or key, and back in its tab
+when the render ends. A tab is off screen when it is not the selected one, so a restored tab nobody selected parks its
+render too, and a test pins that. The tests do not pin that a render without the park never finishes, since WebKit's
+throttling is not a state a test can force. `TextTab.untilSettled()` is the per-tab signal the tests wait on. A program's
+`scroll` and `find` on a hidden, rendered Markdown tab end with their handles done, and a test pins that.
+
+The window's key route judges the shown tab against the key owner for a pane that holds several tabs. A pane with one
+tab behaves as it did before tabs, so a driver anchored to a one-tab member of a connection's group keeps its keys when
+the connection owns that tab. At most 4 decoder helpers run at once across the pane's tabs. A program's aside decode of
+a helper-decoded file waits on the same gate as the tab's own decode, and a test pins that.
+
+The image and map viewers keep the empty-pane rule for `open`, and a test pins the text of their schemas and refusal.
+Docs, the presenter example and its pinned test, and the tab keys' menu check follow. The UI tests attach the tab bar in
+light and dark and add a tab from the bar's New Tab, and no screenshot is committed.
+
+The guesses, the amendments, and the prior text of each are in the Decision Log under the M3 entry. A program's send
+into an unread restored tab drops the tab's saved read only when the send commits. A send that fails keeps the saved
+read, so the first selection shows the saved file. Nothing else beyond the checks.
 
 ### M4: Image viewer tabs
 
@@ -929,6 +976,54 @@ Amended 2026-12-09; see Decision Log.
     content nobody asked for then. If the guess is wrong, the send's load waits and resumes.
   - Found and fixed: a pane restored with several tabs drew no bar until its first change. A send into a named tab
     started the tab's record in the selected tab's folder. Every session competed in the load gate as selected.
+- 2026-12-09: Built M3. Every choice below is a run best guess for the user's review. Nothing here records a choice of
+  the user's. The user's decision "What a program's open does" and its `**Pending override:**` line are unchanged.
+  - (run best guess) The text viewer's `open` adds a tab beside the file, as M3's check says. The Pending override line
+    on "What a program's open does" said M3 to M5 restore add-beside, so the text viewer's part of it is built. The
+    image and map viewers keep the refusal until M4 and M5. "ADR Deviations" said the ADR-15 reading ended "as each
+    viewer gains tabs in M3 to M5". It now names the image and map viewers and says the text viewer's ended in M3.
+    `ViewerOpen` takes the add-beside wording as a parameter, so the image and map schemas read as before.
+  - (run best guess) A controller's keys reach a text pane's shown tab only when the key owner reaches that tab. The
+    key route judged the pane before, since a pane held one body. M3 added the bullet to its checks. If the guess is
+    wrong, the route judges the pane again and a program's tab takes keys the owner has no claim on.
+  - (run best guess) A `wait` that names one tab with another tab's handle is refused as not found, in both directions.
+    If the guess is wrong, a handle answers through any tab, and the read scope judges the handle's own tab.
+  - (run best guess) A tab holds at most 32 handles. If the guess is wrong, the number changes in one place.
+  - (run best guess) A hidden tab's deleted-file notice and segment apply at once, and only its content changes are
+    held. M3 said a hidden tab holds "its file-watch changes" and applies them when selected. A deletion held until
+    selection would hide a notice the user needs now. If the guess is wrong, a deletion waits like a content change.
+  - (run best guess) A new tab starts with its sidebar hidden, and does not take the sidebar of the tab before it. If the
+    guess is wrong, a new tab copies the shown tab's sidebar state.
+  - (run best guess) At most 4 decoder helpers run at once across the pane's tabs, the selected tab's first. A drop of
+    many Word-processor files would otherwise start every helper together. The limit is the data viewer's number from
+    M2. A program's aside decode of a helper-decoded file goes through the same gate as a tab's own decode, so the
+    bound holds for both. The first run gated the tab's own decode only. If the guess is wrong, the limit changes in
+    one place.
+  - (run best guess) `bodyPassesControllerKeys` is true when any tab shows or will show Markdown. The adoption request
+    reads the pane, not a tab. If the guess is wrong, the request names the shown tab only.
+  - (run best guess) `scroll` and `find` on a hidden tab are allowed and never select it. A tab that has no view yet is
+    refused with "the tab shows no document". If the guess is wrong, a hidden tab refuses both.
+  - (run best guess) The pane's aside load for a chosen file acts on the selected tab. A program's `show-markdown` and
+    `send` act on the tab they name and never cancel a user's waiting swap.
+  - (run best guess) A pane keeps the last 20 closed tabs, with an inline text kept, as the data viewer does.
+  - (run best guess) The pane's badge reserve goes on the tab bar when it shows, and on the shown tab's find bar
+    otherwise.
+  - (run best guess) A one-tab pane writes the tab's own version. M3 said "The written payload version is the highest any
+    tab needs". It now says a one-tab pane writes 1 or 2 and several tabs write 3, so an older build reads a one-tab
+    pane. If the guess is wrong, every pane writes 3 and an older build refuses it.
+  - (run best guess) The page drawer is one for the pane, not for each tab.
+  - (run best guess) A hidden tab's Markdown render settles because its page is parked in the window. M3 had no such
+    check. The ADR-08 reading is that a render the user cannot see must still end. If the guess is wrong, a hidden
+    tab's render waits for its tab to be selected, and a program's `wait` on it times out.
+  - (run best guess) A tab is off screen when it is not the selected one, or when the pane's view is off screen. The
+    first run set the flag only when a selected tab left, so a restored tab nobody selected held no change and skipped
+    the park. The flag now follows from the selection. If the guess is wrong, a restored hidden tab applies a file
+    change at once and its Markdown render may not finish.
+  - (run best guess) The key owner's tab check applies to a pane with more than one tab. A pane with one tab keeps the
+    pre-tabs route, so a driver anchored to a one-tab member of a connection's group keeps its keys. If the guess is
+    wrong, a one-tab pane whose tab the group owner owns gives its anchored driver no keys.
+  - Found and fixed: a failed program send into an unread restored tab left the tab on "Opening...", since the send gave
+    up the tab's restore read before it ran. The commit already clears the read, so the early clear is gone.
 
 ## References
 

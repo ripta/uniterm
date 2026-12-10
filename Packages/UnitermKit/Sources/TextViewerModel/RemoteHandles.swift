@@ -56,9 +56,11 @@ public enum RemoteOutcome: Equatable, Sendable {
 /// The results a pane keeps for the commands that changed it.
 ///
 /// A command with an effect answers at once with a handle, and the result waits under that handle
-/// for the `wait` command. The table is small and holds the newest results. When it is full, the
-/// oldest finished one is dropped. A handle still running is never dropped, so a command is refused
-/// before it starts when the table has no room.
+/// for the `wait` command. The pane numbers its handles from one counter, but each tab holds its
+/// own load slots and its own room. A load that ends in one tab never settles another tab's
+/// handle, and a tab that fills its room never starves another. Each tab's room is small and holds
+/// its newest results. When it is full, that tab's oldest finished one is dropped. A handle still
+/// running is never dropped, so a command is refused before it starts when its tab has no room.
 public struct RemoteHandleTable: Sendable, Equatable {
   public enum Kind: String, Sendable, Equatable {
     case load, scroll, find
@@ -67,6 +69,9 @@ public struct RemoteHandleTable: Sendable, Equatable {
   public struct Entry: Sendable, Equatable {
     public let id: Int
     public let kind: Kind
+
+    /// The tab the handle belongs to, or nil for a handle that names none.
+    public let tab: AppletTabID?
     public var outcome: RemoteOutcome?
 
     /// True for the load of Markdown a program sent, while it loads beside what the pane shows.
@@ -81,28 +86,43 @@ public struct RemoteHandleTable: Sendable, Equatable {
 
   public private(set) var entries: [Entry] = []
 
-  /// The handle of the load that is running now, if a command started it.
-  public private(set) var activeLoad: Int?
-
-  /// The handle of a program's content that loads beside what the pane shows, while it does. A
-  /// reload or a file's own load never settles it. Only its own commit, failure, or a later load
-  /// of the same kind does.
-  public private(set) var asideLoad: Int?
-
+  private var activeLoads: [AppletTabID?: Int] = [:]
+  private var asideLoads: [AppletTabID?: Int] = [:]
   private var nextID = 1
 
   public init() {}
 
-  /// True when a new handle can be made, since there is a free slot or a finished entry to drop.
-  public var hasRoom: Bool {
-    entries.count < Self.capacity || entries.contains { $0.isSettled }
+  /// The handle of the load that is running in `tab` now, if a command started it.
+  public func activeLoad(for tab: AppletTabID?) -> Int? { activeLoads[tab] }
+
+  /// The handle of a program's content that loads beside what `tab` shows, while it does. A
+  /// reload or a file's own load never settles it. Only its own commit, failure, or a later load
+  /// of the same kind does.
+  public func asideLoad(for tab: AppletTabID?) -> Int? { asideLoads[tab] }
+
+  /// The handle of the load that is running for a handle that names no tab.
+  public var activeLoad: Int? { activeLoad(for: nil) }
+
+  /// The handle of an aside load that names no tab.
+  public var asideLoad: Int? { asideLoad(for: nil) }
+
+  /// True when `tab` can make a new handle, since it has a free slot or a finished entry to drop.
+  public func hasRoom(for tab: AppletTabID? = nil) -> Bool {
+    let mine = entries.filter { $0.tab == tab }
+
+    return mine.count < Self.capacity || mine.contains { $0.isSettled }
   }
 
-  /// Makes a handle. Returns nil when the table is full of handles still running. A held handle
-  /// is a load that runs beside what the pane shows, so it does not become `activeLoad`.
-  public mutating func open(_ kind: Kind, held: Bool = false) -> Int? {
-    if entries.count >= Self.capacity {
-      guard let oldest = entries.firstIndex(where: { $0.isSettled }) else { return nil }
+  public var hasRoom: Bool { hasRoom(for: nil) }
+
+  /// Makes a handle for `tab`. Returns nil when the tab's room is full of handles still running.
+  /// A held handle is a load that runs beside what the tab shows, so it does not become the tab's
+  /// active load.
+  public mutating func open(_ kind: Kind, held: Bool = false, tab: AppletTabID? = nil) -> Int? {
+    let mine = entries.indices.filter { entries[$0].tab == tab }
+
+    if mine.count >= Self.capacity {
+      guard let oldest = mine.first(where: { entries[$0].isSettled }) else { return nil }
 
       entries.remove(at: oldest)
     }
@@ -110,17 +130,29 @@ public struct RemoteHandleTable: Sendable, Equatable {
     let id = nextID
 
     nextID += 1
-    entries.append(Entry(id: id, kind: kind, outcome: nil, isHeld: held))
+    entries.append(Entry(id: id, kind: kind, tab: tab, outcome: nil, isHeld: held))
 
     if kind == .load {
       if held {
-        asideLoad = id
+        asideLoads[tab] = id
       } else {
-        activeLoad = id
+        activeLoads[tab] = id
       }
     }
 
     return id
+  }
+
+  /// Ends a closed tab's handles. Each one still running ends as superseded, and the tab's entries
+  /// go. Returns the ids that were running, so the caller can answer their waits.
+  public mutating func close(tab: AppletTabID) -> [Int] {
+    let running = entries.filter { $0.tab == tab && !$0.isSettled }.map(\.id)
+
+    entries.removeAll { $0.tab == tab }
+    activeLoads[tab] = nil
+    asideLoads[tab] = nil
+
+    return running
   }
 
   public func entry(_ id: Int) -> Entry? {
@@ -135,9 +167,11 @@ public struct RemoteHandleTable: Sendable, Equatable {
 
     entries[index].outcome = outcome
 
-    if activeLoad == id { activeLoad = nil }
+    let tab = entries[index].tab
 
-    if asideLoad == id { asideLoad = nil }
+    if activeLoads[tab] == id { activeLoads[tab] = nil }
+
+    if asideLoads[tab] == id { asideLoads[tab] = nil }
 
     return true
   }
@@ -145,6 +179,11 @@ public struct RemoteHandleTable: Sendable, Equatable {
   /// Every handle still running.
   public var running: [Int] {
     entries.filter { !$0.isSettled }.map(\.id)
+  }
+
+  /// Every handle of `tab` still running.
+  public func running(in tab: AppletTabID?) -> [Int] {
+    entries.filter { $0.tab == tab && !$0.isSettled }.map(\.id)
   }
 
   /// What `wait` answers for a handle. A handle still running answers `pending`.

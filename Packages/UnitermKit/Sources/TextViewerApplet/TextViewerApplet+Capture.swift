@@ -25,7 +25,7 @@ extension TextViewerApplet: PaneCapturing {
       return
     }
 
-    let source: NSView = request.target == .tab ? content.documentArea : content
+    let source: NSView = request.target == .tab ? content.documentArea : container
 
     if content.body == .markdown {
       captureMarkdown(request, source: source, completion: completion)

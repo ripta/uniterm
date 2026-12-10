@@ -183,13 +183,27 @@ extension MainWindowController {
       if let body = current as? any ControllerKeyBody, let content = body.controllerKeyContent,
         responder === content || responder.isDescendant(of: content)
       {
-        return pane
+        return keyOwnerReachesShownTab(of: pane) ? pane : nil
       }
 
       view = current === boundary ? nil : current.superview
     }
 
     return nil
+  }
+
+  /// Whether the pane's key owner may take keys from the tab the pane shows. A pane that holds
+  /// several tabs shows one body, and a program that owns another tab of it has no claim on that
+  /// body. A tab no program owns is the user's, and the pane's controller reaches it as before. A
+  /// pane with one tab has no other tab to protect, so its key owner reaches it as before tabs.
+  private func keyOwnerReachesShownTab(of pane: NodeID) -> Bool {
+    guard let owner = keyOwner(of: pane), let applet = paneArea.applet(for: pane),
+      applet.publishedTabs.all.count > 1,
+      let owning = applet as? any TabOwning,
+      let tabOwner = owning.tabOwner(of: applet.publishedTabs.selected)
+    else { return true }
+
+    return tabOwner == AppletCaller(grant: owner.description)
   }
 
   /// The pane whose controller's keys are live now: one that holds the keyboard in an opted-in

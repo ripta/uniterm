@@ -306,16 +306,20 @@ public enum SourceOpening {
   /// The panel's start folder is checked off the main thread first. It waits at most two seconds,
   /// then the panel opens in home and the status bar names the folder. A pane or window that
   /// closed during the wait gets no panel and loses no source.
+  ///
+  /// It returns the task of the tab add, so a caller can wait for the tab to be in the list. It
+  /// returns nil when nothing was added.
   @MainActor
+  @discardableResult
   public static func open(
     _ applet: any Applet, picker: OpenPicker,
     wait: @escaping PanelWait = DirectoryResolver.twoSeconds
-  ) async {
-    guard let target = applet as? any SourceReplacing else { return }
+  ) async -> Task<Void, Never>? {
+    guard let target = applet as? any SourceReplacing else { return nil }
 
     let key = ObjectIdentifier(applet)
 
-    guard waiting.insert(key).inserted else { return }
+    guard waiting.insert(key).inserted else { return nil }
 
     let hadHost = applet.host != nil
     let hadWindow = applet.view.window != nil
@@ -326,28 +330,29 @@ public enum SourceOpening {
 
     waiting.remove(key)
 
-    if hadHost, applet.host == nil { return }
+    if hadHost, applet.host == nil { return nil }
 
-    if hadWindow, applet.view.window == nil { return }
+    if hadWindow, applet.view.window == nil { return nil }
 
     if let didNotAnswer {
       applet.host?.applet(
         applet, post: .info, text: OpenPanelRequest.didNotAnswerNotice(didNotAnswer))
     }
 
-    guard let file = await picker(request, applet.view.window).first else { return }
+    guard let file = await picker(request, applet.view.window).first else { return nil }
 
     if let adding = applet as? any TabAdding {
-      adding.addTab(chosen: file)
-      return
+      return adding.addTab(chosen: file)
     }
 
     do {
       try await target.replaceSource(withChosen: file)
     } catch is CancellationError {
-      return
+      return nil
     } catch {
       target.reportChosenLoadFailure(file, error)
     }
+
+    return nil
   }
 }

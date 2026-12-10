@@ -827,6 +827,8 @@
 (defn- typed-markdown [typed total]
   (string "**Go to slide:** " typed " of " total "\n\nReturn jumps. Escape clears."))
 
+# A slide goes to the tab the presenter made. The viewer's show-markdown never selects the tab it
+# names, so a tab the user adds beside the slides neither takes a slide nor is replaced by one.
 (defn- show-text [viewer text folder]
   (uniterm/send-command (viewer :tab) :text-viewer viewer-schema :show-markdown
                         {:text text :style "slide" :base-folder folder}))

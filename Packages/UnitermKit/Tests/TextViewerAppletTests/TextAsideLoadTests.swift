@@ -484,7 +484,7 @@ final class TextAsideLoadTests: XCTestCase {
     let handle = try await rig.requireHandle(
       rig.send("show-markdown", .object(["text": .string("# Program page\n")])))
 
-    XCTAssertEqual(rig.applet.remote.activeLoad, handle)
+    XCTAssertEqual(rig.applet.remote.activeLoad(for: rig.applet.selected.id), handle)
 
     let standby = try await standbyRendering(rig.applet)
 

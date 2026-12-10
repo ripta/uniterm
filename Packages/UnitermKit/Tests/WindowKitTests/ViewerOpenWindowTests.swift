@@ -1,6 +1,8 @@
 import AppKit
 import AppletFixtures
 import AppletKit
+import ImageViewerApplet
+import MapViewerApplet
 import PaneModel
 import ScriptHost
 import ScriptWire
@@ -14,7 +16,7 @@ import XCTest
 /// A script's `open` and `send` on viewer panes, through the window side of the host API. The
 /// package tests prove the shared tab pieces on a fixture. These prove that the window routes a
 /// script to a tab by name, hands a pane's tabs to the program that made it, and keeps an `open`
-/// from replacing a document.
+/// from replacing a document: the text viewer adds a tab beside it, and the image viewer refuses.
 @MainActor
 final class ViewerOpenWindowTests: XCTestCase {
   private var base: URL!
@@ -55,14 +57,14 @@ final class ViewerOpenWindowTests: XCTestCase {
 
   private func open(
     _ fixture: ExecPaneFixture, _ controller: MainWindowController, _ pane: NodeID,
-    _ file: String, budget: ProgramBudgetSource = .testing
+    _ file: String, budget: ProgramBudgetSource = .testing, appletType: String = "text-viewer"
   ) async throws -> ScriptValue {
     let caller = fixture.caller(controller, pane)
 
     return try await fixture.scripting.sendCommand(
       to: fixture.windows.target(
         ScriptPaneReference(window: controller.scriptWindowID, pane: pane.rawValue)),
-      appletType: "text-viewer", schemaVersion: ScriptSchemaVersion(major: 0), command: "open",
+      appletType: appletType, schemaVersion: ScriptSchemaVersion(major: 0), command: "open",
       arguments: #"{"path":"\#(base.path)/\#(file)"}"#, caller: caller,
       access: { ReadAccess(scope: self.scope) }, budget: budget, stillAllowed: {})
   }
@@ -105,24 +107,63 @@ final class ViewerOpenWindowTests: XCTestCase {
     XCTAssertNil(viewer.tabOwner(of: placeholder))
   }
 
-  /// Catches an open that replaces the document a pane shows. A second open is refused with the
-  /// reason, and the first file stays.
-  func testAnOpenOnAPaneThatShowsAFileIsRefusedAndReplacesNothing() async throws {
+  /// Catches an open that replaces the document a pane shows, or one that is refused on an occupied
+  /// text pane. The second open adds a tab beside the file, owned by the opener and selected. The
+  /// first file stays in its own tab.
+  func testAnOpenOnAPaneThatShowsAFileAddsATabBesideIt() async throws {
     let fixture = try makeFixture()
     let controller = try fixture.openWindow()
     let (pane, viewer) = try viewerPane(fixture, controller)
+    let grant = WindowScripting.grant(of: fixture.caller(controller, pane))
 
-    viewer.adoptFirstTab(for: WindowScripting.grant(of: fixture.caller(controller, pane)))
+    viewer.adoptFirstTab(for: grant)
 
     _ = try await open(fixture, controller, pane, "a.md")
 
     let shown = viewer.publishedTabs.first.id
-    let error = await failure { try await open(fixture, controller, pane, "b.md") }
+    let reply = try await open(fixture, controller, pane, "b.md")
 
-    XCTAssertEqual(error?.kind, .refused)
-    XCTAssertEqual(error?.text, ViewerOpen.occupiedRefusal)
-    XCTAssertEqual(viewer.publishedTabs.all.map(\.id), [shown])
+    guard case .record(let fields) = reply else { return XCTFail("open answered \(reply)") }
+
+    let added = try XCTUnwrap(
+      fixture.windows.tab(of: fields["tab-id"]), "the reply names no tab: \(fields)")
+
+    XCTAssertEqual(viewer.publishedTabs.all.map(\.id), [shown, added])
+    XCTAssertEqual(viewer.publishedTabs.selected, added)
+    XCTAssertEqual(viewer.tabOwner(of: added), grant)
     XCTAssertEqual(viewer.userFileSource(of: shown)?.hasSuffix("/a.md"), true)
+    XCTAssertEqual(viewer.userFileSource(of: added)?.hasSuffix("/b.md"), true)
+  }
+
+  /// Pins that the image and map viewers keep the empty-pane rule while each holds one file. Their
+  /// open command says it works only on a pane that shows no file, and their refusal names the
+  /// command that changes what the pane shows. The text viewer's add-beside wording is its own.
+  /// Catches a change to the shared open text that gives these two viewers the add-beside rule while
+  /// they still refuse an open on an occupied pane.
+  func testTheImageAndMapViewersKeepTheEmptyPaneRuleInTheirOpenText() throws {
+    for (viewer, schema) in [
+      ("image", ImageViewerApplet.remoteSchema), ("map", MapViewerApplet.remoteSchema),
+    ] {
+      let open = try XCTUnwrap(
+        schema.commands.first { $0.name == ViewerOpen.name }, "the \(viewer) viewer has no open")
+
+      XCTAssertTrue(
+        open.summary.contains("Works only on a pane that shows no file"),
+        "\(viewer): \(open.summary)")
+      XCTAssertFalse(open.summary.contains("Adds the file as a new tab"), "\(viewer)")
+    }
+
+    XCTAssertEqual(
+      ViewerOpen.occupiedRefusal,
+      "The pane already shows a file, and this viewer holds one file until it gains tabs. "
+        + "Use send to change the file, or open a new pane.")
+    XCTAssertTrue(
+      ViewerOpen.tabOpenRefusal(viewer: "image viewer", empty: "image", replacing: "show")
+        .contains("Use open on a pane that shows no image"))
+    XCTAssertTrue(
+      ViewerOpen.tabOpenRefusal(
+        viewer: "text viewer", empty: "file", replacing: "send", addsBeside: true
+      ).contains("Use open to add a file as a tab"))
   }
 
   /// Catches an open that adds a tab without spending an opening turn, which a program could use to
@@ -140,7 +181,8 @@ final class ViewerOpenWindowTests: XCTestCase {
     let error = await failure { try await open(fixture, controller, pane, "a.md", budget: source) }
 
     XCTAssertEqual(error?.kind, .rateLimited, "\(String(describing: error?.text))")
-    XCTAssertTrue(viewer.holdsNothing, "a refused open changed the pane")
+    XCTAssertTrue(viewer.selected.holdsNothing, "a refused open changed the pane")
+    XCTAssertEqual(viewer.tabCount, 1)
   }
 
   /// Catches a send that falls back to the selected tab. A send that names the pane and no tab is

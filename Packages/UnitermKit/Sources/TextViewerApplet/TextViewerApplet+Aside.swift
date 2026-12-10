@@ -101,32 +101,30 @@ final class TextAside {
   }
 }
 
-extension TextViewerApplet {
+extension TextTab {
   // MARK: Starting
 
-  /// Loads `file` beside what the pane shows. See `SourceReplacing.beginAsideLoad`.
-  public func beginAsideLoad(of file: URL, startDirectory: String) -> AsideLoad {
+  /// Loads `file` beside what the tab shows. See `SourceReplacing.beginAsideLoad`.
+  func beginAsideLoad(of file: URL, startDirectory: String) -> AsideLoad {
     startAside(
       .file(file, startDirectory: startDirectory, sentByProgram: false), handle: nil)
   }
 
-  /// Loads a file a program sent beside what the pane shows. Its Markdown images resolve against
-  /// no folder, as inline Markdown does. The flag moves to the pane at the commit, so a failed
+  /// Loads a file a program sent beside what the tab shows. Its Markdown images resolve against
+  /// no folder, as inline Markdown does. The flag moves to the tab at the commit, so a failed
   /// file never changes how the page on screen resolves its images.
   @discardableResult
-  public func replaceSource(withSent file: URL, startDirectory: String) throws -> AsideLoad {
-    let load = startAside(
+  func beginSentAsideLoad(of file: URL, startDirectory: String) -> AsideLoad {
+    startAside(
       .file(file, startDirectory: startDirectory, sentByProgram: true), handle: nil)
-
-    return warningOnFailure(of: load, for: file)
   }
 
-  /// Loads Markdown a program sent beside what the pane shows. The handle stays held until the
+  /// Loads Markdown a program sent beside what the tab shows. The handle stays held until the
   /// page has rendered, and a failure fails only that handle.
-  func beginInlineAside(_ text: String, slide: SlideContent? = nil, tab: AppletTabID? = nil)
+  func beginInlineAside(_ text: String, slide: SlideContent? = nil)
     throws(AppletCommandError) -> Int
   {
-    guard let handle = remote.begin(.load, held: true, tab: tab) else {
+    guard let handle = remote.begin(.load, held: true, tab: id) else {
       throw AppletCommandError(.failed, "the pane could not keep a result for the command")
     }
 
@@ -223,8 +221,10 @@ extension TextViewerApplet {
   /// Posts the warning for Markdown a program sent that did not show. The pane keeps what it
   /// showed.
   private func warnThatContentFailed(_ failure: AsideFailure) {
+    guard let pane else { return }
+
     host?.applet(
-      self, post: .warning,
+      pane, post: .warning,
       text: "The Markdown a program sent could not be shown: \(failure.message)")
   }
 
@@ -376,6 +376,14 @@ extension TextViewerApplet {
         code: .tooLarge)
     }
 
+    let gate = pane?.loadGate
+
+    await gate?.enter { [weak self] in self?.isSelectedTab ?? false }
+
+    defer { gate?.leave() }
+
+    try requireCurrent(job)
+
     let current = DocumentHelperJob(settings: settings)
 
     job.helper = current
@@ -439,6 +447,7 @@ extension TextViewerApplet {
 
     view.show(document: document, anchor: nil)
     job.renderGeneration = view.generation
+    parkWhileRendering(view)
 
     let subject = fileName.map { "\u{201C}\($0)\u{201D}" } ?? "The content"
     let bound = asideRenderBound
@@ -496,12 +505,16 @@ extension TextViewerApplet {
     made.apply(palette)
 
     made.onRendered = { [weak self, weak made] in
+      if let made { self?.unpark(made) }
+
       guard let job = self?.renderingJob(of: made) else { return }
 
       job.end(.success(()))
     }
 
     made.onFailed = { [weak self, weak made] reason in
+      if let made { self?.unpark(made) }
+
       guard let job = self?.renderingJob(of: made) else { return }
 
       let detail = reason.isEmpty ? "" : " \(reason)"
@@ -512,6 +525,8 @@ extension TextViewerApplet {
     }
 
     made.onTerminated = { [weak self, weak made] in
+      if let made { self?.unpark(made) }
+
       guard let job = self?.renderingJob(of: made) else { return }
 
       job.end(

@@ -235,33 +235,28 @@ final class TextViewerAppletTests: XCTestCase {
 
   // MARK: Replace and drop
 
-  /// Catches a second open that leaves the first load running, and a drop of several files that
-  /// replaces what shows.
-  func testOpeningAnotherFileReplacesAndSeveralDroppedFilesAreRefused() async throws {
+  /// Catches a drop that replaces the document a pane shows, and a drop of several files that adds
+  /// fewer tabs than files or puts them out of order. Each file gets its own tab, in the order of
+  /// the drop, the last one is selected, and the first tab keeps its own document.
+  func testADropAddsATabForEachFileInOrderAndSelectsTheLast() async throws {
     let scratch = try Scratch(self)
     let first = try scratch.write("one.pdf", DocumentFixtures.pdf(pages: ["one"]))
     let second = try scratch.write("two.pdf", DocumentFixtures.pdf(pages: ["two", "more"]))
-    let host = RecordingHost()
+    let third = try scratch.write("three.pdf", DocumentFixtures.pdf(pages: ["a", "b", "c"]))
     let applet = Harness.applet(startDirectory: scratch.url.path)
-    applet.host = host
 
-    XCTAssertTrue(applet.handleDrop([first]))
-    await applet.sourceSwap.pending?.value
-    _ = await Harness.settled(applet)
-    XCTAssertEqual(applet.title, "one.pdf")
+    XCTAssertFalse(applet.handleDrop([]))
 
-    XCTAssertFalse(applet.handleDrop([first, second]))
-    XCTAssertEqual(applet.title, "one.pdf")
-    XCTAssertEqual(applet.content.pdfView.document?.pageCount, 1)
-    XCTAssertTrue(host.posts.contains { $0.text.contains("one file at a time") })
-    XCTAssertEqual(
-      host.banners.last??.text,
-      "Drop one file at a time. The text viewer shows one file in a pane.")
-    XCTAssertEqual(host.banners.last??.keptLine, "Still showing one.pdf.")
+    for task in applet.addTabs(dropped: [first, second]) { await task.value }
+    await applet.addTab(chosen: third).value
 
-    XCTAssertTrue(applet.handleDrop([second]))
-    _ = await Harness.eventually { applet.title == "two.pdf" && applet.content.body == .pdf }
-    XCTAssertEqual(applet.content.pdfView.document?.pageCount, 2)
+    XCTAssertEqual(applet.tabs.map(\.title), ["one.pdf", "two.pdf", "three.pdf"])
+    XCTAssertEqual(applet.selected.title, "three.pdf")
+    XCTAssertEqual(applet.tabCount, 3)
+
+    for tab in applet.tabs { await tab.untilSettled() }
+
+    XCTAssertEqual(applet.tabs.map { $0.content.pdfView.document?.pageCount }, [1, 2, 3])
   }
 
   /// Catches an Open in This Pane that drops the pane's document when the chosen file cannot be
@@ -289,58 +284,6 @@ final class TextViewerAppletTests: XCTestCase {
 
     let warned = host.sent.contains { $0.level == .warning && $0.text.contains("broken.pdf") }
     XCTAssertTrue(warned, "\(host.sent)")
-  }
-
-  /// Holds a start-directory answer until `open()`.
-  private actor AnswerGate {
-    private var continuation: CheckedContinuation<Void, Never>?
-    private var isOpen = false
-
-    func wait() async {
-      if isOpen { return }
-      await withCheckedContinuation { continuation = $0 }
-    }
-
-    func open() {
-      isOpen = true
-      continuation?.resume()
-      continuation = nil
-    }
-  }
-
-  /// Catches a drop that stats the file on the main thread, where a mount that stopped answering
-  /// freezes the app, and an earlier drop whose late answer replaces a later one. The first drop's
-  /// stat is held. The pane keeps its source until the stat answers, a second drop meanwhile shows,
-  /// and the first one's late answer changes nothing. A held answer stands in for the hung mount,
-  /// so this cannot prove the default classifier leaves the main thread.
-  func testADropWaitsForItsStatOffTheMainThreadAndTheLaterDropWins() async throws {
-    let scratch = try Scratch(self)
-    let first = try scratch.write("one.pdf", DocumentFixtures.pdf(pages: ["one"]))
-    let second = try scratch.write("two.pdf", DocumentFixtures.pdf(pages: ["two", "more"]))
-    let host = RecordingHost()
-    let applet = Harness.applet(startDirectory: scratch.url.path)
-    applet.host = host
-
-    let gate = AnswerGate()
-    applet.sourceSwap.startDirectory = { url in
-      if url.lastPathComponent == "one.pdf" { await gate.wait() }
-
-      return await SourceStartDirectory.resolving(url)
-    }
-
-    XCTAssertTrue(applet.handleDrop([first]))
-    XCTAssertNil(applet.record.path)
-
-    XCTAssertTrue(applet.handleDrop([second]))
-    await applet.sourceSwap.pending?.value
-    XCTAssertEqual(applet.record.path, second.path)
-
-    await gate.open()
-    for _ in 0..<50 { await Task.yield() }
-
-    _ = await Harness.eventually { applet.title == "two.pdf" && applet.content.body == .pdf }
-    XCTAssertEqual(applet.record.path, second.path)
-    XCTAssertEqual(applet.content.pdfView.document?.pageCount, 2)
   }
 
   /// Catches the open panel starting in AppKit's remembered folder instead of the pane's.
@@ -391,11 +334,13 @@ final class TextViewerAppletTests: XCTestCase {
       TextViewerDescription(
         startDirectory: scratch.url.path, path: file.path, anchor: .pdf(page: 2, x: 72, y: 700)))
 
-    applet.content.frame = NSRect(x: 0, y: 0, width: 640, height: 480)
+    applet.view.frame = NSRect(x: 0, y: 0, width: 640, height: 480)
     XCTAssertEqual(try TextViewerDescription.decode(applet.describe()).anchor?.page, 2)
 
     applet.start(origin: .restore)
     _ = await Harness.settled(applet)
+
+    applet.view.layoutSubtreeIfNeeded()
 
     let reached = await Harness.eventually {
       (try? TextViewerDescription.decode(applet.describe()).anchor?.page) == 2
@@ -416,8 +361,8 @@ final class TextViewerAppletTests: XCTestCase {
       TextViewerDescription(
         startDirectory: scratch.url.path, path: file.path, anchor: .text(characterIndex: index)))
 
-    applet.content.frame = NSRect(x: 0, y: 0, width: 640, height: 480)
-    applet.content.layoutSubtreeIfNeeded()
+    applet.view.frame = NSRect(x: 0, y: 0, width: 640, height: 480)
+    applet.view.layoutSubtreeIfNeeded()
     applet.start(origin: .restore)
     _ = await Harness.settled(applet)
 
@@ -462,8 +407,8 @@ final class TextViewerAppletTests: XCTestCase {
       TextViewerDescription(
         startDirectory: scratch.url.path, path: rtf.path, anchor: .text(characterIndex: 0)))
 
-    text.content.frame = NSRect(x: 0, y: 0, width: 640, height: 480)
-    text.content.layoutSubtreeIfNeeded()
+    text.view.frame = NSRect(x: 0, y: 0, width: 640, height: 480)
+    text.view.layoutSubtreeIfNeeded()
     text.start(origin: .restore)
     _ = await Harness.settled(text)
 
@@ -686,7 +631,8 @@ final class TextViewerAppletTests: XCTestCase {
       commands.map(\.name),
       [
         "open", "find", "find-next", "find-previous", "use-selection-for-find", "show-contents",
-        "reload",
+        "reload", "new-tab", "next-tab", "previous-tab", "tab-1", "tab-2", "tab-3", "tab-4",
+        "tab-5", "tab-6", "tab-7", "tab-8", "last-tab",
       ])
     XCTAssertNil(commands.first?.key)
     XCTAssertEqual(commands.first?.home, .file)

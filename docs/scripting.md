@@ -781,6 +781,8 @@ A key reaches the controller only while all of these hold, and the key never rea
 - The pane's body opts in, which means it never takes typed text. The text viewer's Markdown page opts in. Its PDF and
   text bodies, its message bodies, a terminal, a REPL, and a browser never do. A find field, the contents sidebar, a
   sheet, and the command palette never give a key either.
+- When the pane holds several tabs, the tab it shows is one the controller reaches. A tab the user opened is reached. A
+  tab another program owns is not, and its page gives no key to this controller.
 - No other owner holds the key. The order is uniterm's own keys, then the user's remaps, then the pane's applet keys,
   then the controller's, then the view. An applet key holds even while its menu item is disabled, such as Reload on a
   page with no file. A user who remaps the applet's item off the key frees it.
@@ -837,10 +839,12 @@ run holds, and shows it in a tab the program owns. The data viewer takes no `ope
 - `(uniterm/send-command pane :text-viewer 0 :open {:path "/Users/me/notes/a.md"})` answers with the new tab's
   `:tab-id`, `:pane-id`, and `:window-id`. The image viewer opens an image or a folder of images. The map viewer opens
   a GeoJSON file. The path is read through the host and never reaches the viewer as text.
-- A viewer holds one file per tab, and each of these viewers has one tab for now. So `open` works on a pane that shows
-  no file yet. The empty tab gives way to a new tab with a new identity, which the opener owns. On a pane that already
-  shows a file, `open` is refused with `refused`, and the file stays. The program sends a replacement with `send`, or
-  opens another pane.
+- A viewer holds one file per tab. The text viewer holds several tabs, so its `open` adds the file as a new tab beside
+  the ones the pane shows, owned by the opener, and selects it. A text viewer pane that shows no file gives its empty tab
+  to the file, with a new identity. The program changes what a tab shows with `send` to that tab.
+- The image and map viewers have one tab for now. So their `open` works on a pane that shows no file yet. The empty tab
+  gives way to a new tab with a new identity, which the opener owns. On a pane that already shows a file, `open` is
+  refused with `refused`, and the file stays. The program sends a replacement with `send`, or opens another pane.
 - `open` spends an `opening` turn of the program's budget, so a program past it is refused with `rate-limited`.
 - A program reaches only the tabs it owns. A viewer's tabs belong to the program that made the pane. A tab the user
   opens belongs to the user. Giving a group to a controller hands the controller every tab the members hold then.
@@ -850,6 +854,10 @@ run holds, and shows it in a tab the program owns. The data viewer takes no `ope
   names a tab the viewer does not hold is refused with `not-found`.
 - A file sent to a tab is kept for that tab. A second send into one tab never deletes a file another tab reads. The
   file goes when its tab closes.
+- The text viewer's `show-markdown` replaces what the tab it names shows, and never selects that tab. A tab the user
+  does not see still renders the text, and the viewer reports the load as settled once the page has drawn it.
+- A handle belongs to the tab it was made for. `wait` with a tab and another tab's handle is refused with `not-found`.
+  A tab holds at most 32 handles at once, and a closed tab ends its own.
 - A program may not read the title of a tab whose file lies outside its read scope. `list-panes` and `find-tabs` give
   such a tab an empty title, and so does a pane list for the pane's own title while that tab is selected.
 
