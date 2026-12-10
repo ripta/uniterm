@@ -75,6 +75,12 @@ struct HelperSettings: Sendable {
   /// How long a ping may go unanswered before the helper counts as stopped.
   var pongGrace: Duration = .seconds(3)
 
+  /// Whether probes wait for the helper's first frame. Tests set it for a shell script that stands
+  /// in for a helper. Such a script cannot answer a ping, and on a loaded machine its shell can
+  /// take longer to start than the pong grace. The watchdog would then end it as unresponsive
+  /// before the frame under test arrived. The real helper answers pings, so the app never sets it.
+  var holdsProbesUntilFirstFrame = false
+
   var footprintCap = ImageHelperPolicy.perHelperCap
   var maxImageBytes = 512 << 20
 }

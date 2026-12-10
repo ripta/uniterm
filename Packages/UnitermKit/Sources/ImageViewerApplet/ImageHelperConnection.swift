@@ -57,6 +57,10 @@ final class ImageHelperConnection {
   private var deferredOpens: [DeferredOpen] = []
   private var liveness: HelperLiveness
   private var watchdog: Task<Void, Never>?
+
+  /// The generation whose helper has sent anything, framed or not.
+  private var heardGeneration: Int?
+
   private var requestCounter: UInt32 = 0
   private var expectation: ImageExpectation?
 
@@ -476,6 +480,8 @@ final class ImageHelperConnection {
   private func handle(_ event: HelperRead<HelperMessage>, generation current: Int) {
     guard current == generation else { return }
 
+    heardGeneration = current
+
     switch event {
     case .message(let message):
       handle(message)
@@ -671,6 +677,8 @@ final class ImageHelperConnection {
 
   private func probe() {
     guard let process, liveness.isBusy else { return }
+
+    if settings.holdsProbesUntilFirstFrame && heardGeneration != generation { return }
 
     let footprint = process.footprint()
 
