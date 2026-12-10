@@ -46,13 +46,19 @@ final class ListConverterJobTests: XCTestCase, ScaleMeasuring {
   private let silent: BrowserWaitScheduler = { _, _ in {} }
 
   /// Runs `text` through a job whose clock moves one second at each tick, and ticks until it ends.
+  ///
+  /// With `afterFirstEvent`, no tick runs until the helper's first bytes have arrived. A helper
+  /// that is a shell script starts in real time, and a few ticks are enough to outrun its start.
   private func runLimited(
-    _ text: Data, settings: ListConverterSettings
+    _ text: Data, settings: ListConverterSettings, afterFirstEvent: Bool = false
   ) async -> (Result<ContentBlockingConverted, ListConvertEnd>, ListConverterJob) {
     let clock = Clock()
     let job = ListConverterJob(settings: settings, scheduler: silent, clock: { clock.now })
 
     var done = false
+    var heard = !afterFirstEvent
+
+    job.onHelperEvent = { heard = true }
 
     let finished = Task { @MainActor () -> Result<ContentBlockingConverted, ListConvertEnd> in
       let result = await job.run(text: text)
@@ -69,6 +75,8 @@ final class ListConverterJobTests: XCTestCase, ScaleMeasuring {
       if done { break }
 
       try? await Task.sleep(for: .milliseconds(5))
+
+      if !heard { continue }
 
       clock.now += .seconds(1)
       job.tick()
@@ -197,14 +205,35 @@ final class ListConverterJobTests: XCTestCase, ScaleMeasuring {
 
   func testGarbageFromTheHelperIsRefusedAsMisbehavior() async throws {
     let url = try script(#"printf '\377\377\377\377\377\377\377\377' >&3"#)
-    let (result, _) = await runLimited(Self.sample, settings: settings(url))
+    let (result, _) = await runLimited(
+      Self.sample, settings: settings(url), afterFirstEvent: true)
 
     guard case .helper(.misbehaved) = failure(of: result) else { return XCTFail("\(result)") }
   }
 
   func testAHelperOfAnotherVersionIsRefusedBeforeAnyListMoves() async throws {
     let url = try script(#"printf '\001\000\000\000\004\000\002\000\003' >&3; exec sleep 30"#)
-    let (result, _) = await runLimited(Self.sample, settings: settings(url))
+    let (result, _) = await runLimited(
+      Self.sample, settings: settings(url), afterFirstEvent: true)
+
+    XCTAssertEqual(failure(of: result), .helper(.versionMismatch))
+  }
+
+  /// Catches a watchdog that runs while the helper has not started. A shell that takes half a second
+  /// to write its first bytes must still end as the helper's own answer.
+  func testAGarbageReplyFromASlowStartingHelperIsStillMisbehavior() async throws {
+    let url = try script(#"sleep 0.5; printf '\377\377\377\377\377\377\377\377' >&3"#)
+    let (result, _) = await runLimited(
+      Self.sample, settings: settings(url), afterFirstEvent: true)
+
+    guard case .helper(.misbehaved) = failure(of: result) else { return XCTFail("\(result)") }
+  }
+
+  func testAVersionMismatchFromASlowStartingHelperIsStillAMismatch() async throws {
+    let url = try script(
+      #"sleep 0.5; printf '\001\000\000\000\004\000\002\000\003' >&3; exec sleep 30"#)
+    let (result, _) = await runLimited(
+      Self.sample, settings: settings(url), afterFirstEvent: true)
 
     XCTAssertEqual(failure(of: result), .helper(.versionMismatch))
   }

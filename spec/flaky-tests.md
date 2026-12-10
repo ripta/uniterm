@@ -377,6 +377,29 @@ fixed ones.
   200 MiB and 0. It read 0 before the fix.
 - Status: fixed locally, no CI sighting. Stays under Potential until the fix lands and CI runs are clean.
 
+### `ListConverterJobTests.testGarbageFromTheHelperIsRefusedAsMisbehavior` and `testAHelperOfAnotherVersionIsRefusedBeforeAnyListMoves`, a watchdog that outran a shell's start
+
+- Seen: 2026-12-09, in every local run for about an hour, alone and in the full `make test-package`. The first failed
+  with `failure(BrowserApplet.ListConvertEnd.helper(HelperHost.HelperEnd.unresponsive))`. The second failed with
+  `XCTAssertEqual failed: (".helper(.unresponsive)") is not equal to (".helper(.versionMismatch)")`. Each took about
+  33 ms. They passed on the same code an hour earlier. They did not run in CI, so they add nothing to N.
+- Cause, reproduced by a script that sleeps 0.5 s before it writes: the helper in both tests is a `#!/bin/sh` script
+  that starts in real time. `runLimited` ticked the job every 5 ms of real time, and its injected clock moved one
+  second per tick. The first tick sends a ping, and the 2 s pong grace passes at the fourth tick, about 20 ms in. A
+  shell that needs longer than that to write its first bytes was ended as unresponsive before it spoke. The job
+  published no event to wait on, so the test could not tell a slow start from a hang. How slow the shell was depends on
+  the machine, which is why the failure came and went with the hour.
+- Fix: `ListConverterJob.onHelperEvent` is called for each event the reader delivers. `runLimited` takes
+  `afterFirstEvent`, and with it no tick runs until the helper's first event arrives. The two tests use it. A helper
+  that sends something is never ended by a watchdog that started before it spoke. A regression that accepted the bytes
+  would still end as unresponsive on later ticks, not hang. Two new tests use the same scripts after `sleep 0.5`. Both
+  ended as unresponsive before the fix, and pass now.
+- Unconfirmed: `testAStoppedHelperIsEndedAsUnresponsive` and `testAHelperThatAnswersPingsPastTheTimeBoundIsEndedAtTheBound`
+  also tick on real time against a real helper that must answer pings. They passed in every run, and use the compiled
+  helper, which starts in about a millisecond. They were not changed. `testAHelperThatNeverReadsIsEndedWhenTheSendPassesTheBound`
+  needs the ticks to run with no event, by design. The slow start was seen in a debug build only.
+- Status: fixed locally. Stays under Potential until CI runs are clean.
+
 ### `BrowserStarterListTests.testTheShippedStarterListBlocksAGenericPathOnTheFirstLoad`, a compile past the first load's bound
 
 - Seen: 2026-12-09, once in one CI attempt, in the package job of PR #232. `BrowserStarterListTests.swift:764` timed
