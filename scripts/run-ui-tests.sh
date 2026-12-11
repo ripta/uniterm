@@ -44,7 +44,14 @@ if [[ -n "${UNITERM_UI_KEPT_LOG:-}" ]]; then
 fi
 
 log="$(mktemp "${TMPDIR:-/tmp}/uniterm-ui-tests.XXXXXX")"
-trap 'rm -f "$log" "$holder"' EXIT
+guard="$(dirname "$0")/ui-run-daemon-guard.sh"
+ran=""
+trap 'if [[ -n "$ran" ]]; then "$guard" record "${start_time:-}" || true; fi; rm -f "$log" "$holder"' EXIT
+
+# A run under a new testmanagerd can crash apps that an earlier run reached. The guard stops the
+# run and names them. Only a run it lets start records the daemon it ran under.
+"$guard" check
+ran=1
 
 if "$@" 2>&1 | tee "$log"; then
   exit 0
