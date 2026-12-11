@@ -148,7 +148,11 @@ def find_fixes(github: GitHub, entries: list[Entry]) -> None:
     for entry in entries:
         matches = found[entry.subject]
 
-        if len(matches) != 1:
+        # A branch ahead of main can hold a Count line before its fix lands. That entry waits.
+        if not matches:
+            continue
+
+        if len(matches) > 1:
             raise Failure(
                 f'"{entry.title}" names the fix "{entry.subject}", which matches {len(matches)} commits on main.'
             )
@@ -211,6 +215,11 @@ def wants(job: dict, tests: list[tuple[str, str]]) -> bool:
 
 
 def count(github: GitHub, entries: list[Entry]) -> None:
+    entries = [entry for entry in entries if entry.fix]
+
+    if not entries:
+        return
+
     since = min(entry.fix_date for entry in entries)[:10]
     runs, page = [], 1
 
@@ -295,6 +304,10 @@ def main() -> int:
         return 1
 
     for entry in entries:
+        if not entry.fix:
+            print(f'  WAITING: its fix "{entry.subject}" is not on main yet: {entry.title}')
+            continue
+
         target = 3 * entry.n
         state = "FIRED" if entry.streak >= target else "WAITING"
         print(f"  {state}: {entry.streak} of {target} consecutive clean runs: {entry.title}")

@@ -1445,11 +1445,16 @@ expect_counter "a test cut off breaks the streak" "WAITING: 0 of 3 consecutive c
 expect_counter "a cut-off test is listed" "run 9 attempt 1: a test started and never finished"
 
 sed -i.bak 's/Fix the fixture/Fix a missing/' "$counter/flaky.md"
+expect_counter "an entry whose fix is not on main yet waits for it" 'WAITING: its fix "Fix a missing flake" is not on main yet'
+
+mv "$counter/flaky.md.bak" "$counter/flaky.md"
+printf '[{"sha":"fix1","commit":{"message":"Fix the fixture flake","committer":{"date":"2026-12-01T00:00:00Z"}}},{"sha":"fix2","commit":{"message":"Fix the fixture flake","committer":{"date":"2026-12-01T01:00:00Z"}}}]' \
+  >"$counter/commits.json"
 status=0
 FAKE_COUNTER="$counter" python3 "$root/scripts/flaky-clean-runs.py" --gh "$counter_gh" --repo example/repo \
-  --cache "$scratch/counter-cache-missing" --flaky "$counter/flaky.md" >"$counter/out" 2>&1 || status=$?
-if [[ "$status" == 0 ]] || ! grep -qF "matches 0 commits on main" "$counter/out"; then
-  echo "FAIL: counter: a fix subject that matches no commit did not fail loudly" >&2
+  --cache "$scratch/counter-cache-twice" --flaky "$counter/flaky.md" >"$counter/out" 2>&1 || status=$?
+if [[ "$status" == 0 ]] || ! grep -qF "matches 2 commits on main" "$counter/out"; then
+  echo "FAIL: counter: a fix subject that matches two commits did not fail loudly" >&2
   cat "$counter/out" >&2
   exit 1
 fi
