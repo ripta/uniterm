@@ -977,7 +977,7 @@ final class ScriptReplLimitsTests: XCTestCase {
 
     XCTAssertEqual(status, 79)
     expect(await waitUntil { self.terminations(events) == [.memoryLimit] })
-    XCTAssertTrue(repl.standardError.contains("64 MiB"), repl.standardError)
+    expect(await repl.waitForError("64 MiB"), repl.standardError)
 
     channel.end()
   }
@@ -1007,9 +1007,12 @@ final class ScriptReplLimitsTests: XCTestCase {
 
     expect(await repl.waitForOutput("42\n"), repl.standardOutput)
 
-    let denied = repl.standardError.components(separatedBy: "sandbox").count - 1
+    // Standard output and standard error are separate pipes, so the answer can be read before the
+    // denials written ahead of it. CI once counted 2 of the 6 while the rest were still in flight.
+    let denials = { repl.standardError.components(separatedBy: "forbidden by sandbox").count - 1 }
 
-    XCTAssertGreaterThanOrEqual(denied, attempts.count, repl.standardError)
+    expect(await waitUntil { denials() >= attempts.count }, repl.standardError)
+    XCTAssertEqual(denials(), attempts.count, repl.standardError)
     XCTAssertFalse(FileManager.default.fileExists(atPath: "/tmp/uniterm-denied"))
 
     channel.end()

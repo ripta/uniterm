@@ -131,7 +131,7 @@ final class ScriptReplGrantTests: XCTestCase {
     let status = await repl.exitStatus()
 
     XCTAssertEqual(status, 64, repl.standardError)
-    XCTAssertTrue(repl.standardError.contains("--allow"), repl.standardError)
+    expect(await repl.waitForError("--allow"), repl.standardError)
     XCTAssertNil(events.attachedProcess)
 
     channel.end()
