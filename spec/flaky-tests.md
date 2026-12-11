@@ -68,8 +68,11 @@ fixed ones.
 ### `ScriptReplLimitsTests.testADeniedOperationFailsInTheReplToo`, denials counted before standard error caught up
 
 - Seen: 2026-12-10, once in CI, in the package job of PR #237's run 48664546627, attempt 2.
-  `ScriptReplLimitsTests.swift:1012` failed with `("2") is less than ("6")` after 0.049 s. N: this is its first CI
-  sighting. The CI attempts that ran it before were not counted.
+  `ScriptReplLimitsTests.swift:1012` failed with `("2") is less than ("6")` after 0.049 s.
+- N: 358. From the test's addition to the fix, 358 CI attempts ran it, and this was its only failure. Sixteen more
+  attempts in that span have logs GitHub no longer serves, so N may be up to 374. The clean-run target is about 1,074
+  runs, which CI will not reach soon. The entry stays under Potential for that reason. The forced-order test in
+  "Forced order" below is the stronger evidence.
 - Cause, traced and not reproduced: the test waited for `42` on standard output, then counted the sandbox's denials
   on standard error once. The two are separate pipes, and the answer can be read before the denials written ahead of
   it. The failure message read standard error a moment after the count, and it already held all six denials.
@@ -425,7 +428,13 @@ fixed ones.
 - Second fix: `runLimited` takes `clockStopped`, and both footprint tests use it. With the clock stopped, no limit on
   the injected clock can fire, so only the real footprint can end the helper. A helper that never passes the cap is
   cancelled once the loop's 4000 ticks run out, so the test fails instead of hanging. Both tests pass now.
-- N: this is the entry's first CI sighting. The CI attempts that ran the test before it were not counted.
+- Seen earlier, found by the count below: 2026-12-10, in the package job of PR #232's run 48430579845, attempt 2.
+  That head held the first fix and not the second. `ListConverterJobTests.swift:169` failed with
+  `.helper(.overranTimeBound)`, and line 170 read a footprint of 132187456 against the 157286400 cap. It is the second
+  cause, seen before run 48618900646.
+- N: 4. Between the two fixes, 8 CI attempts ran the test and 2 failed. Two more attempts in that span have logs
+  GitHub no longer serves. The clean-run target is about 12 runs. In the first count, on 2026-12-10, 6 attempts on
+  heads that hold the second fix ran the test, and each passed.
 
 ### `ListConverterJobTests.testGarbageFromTheHelperIsRefusedAsMisbehavior` and `testAHelperOfAnotherVersionIsRefusedBeforeAnyListMoves`, a watchdog that outran a shell's start
 
