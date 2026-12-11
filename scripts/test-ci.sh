@@ -943,7 +943,8 @@ chmod +x "$runner_bin/swift"
 
 runner_kept_log="$scratch/fresh-checkout/DerivedData-test/ui-test-kept-log.txt.gz"
 if ! PATH="$runner_bin:$PATH" UNITERM_UI_LOCK_HELD=1 UNITERM_UI_LOCK_FILE="$scratch/runner.lock" \
-  UNITERM_UI_KEPT_LOG="$runner_kept_log" \
+  UNITERM_UI_KEPT_LOG="$runner_kept_log" UNITERM_UI_GUARD_STATE="$scratch/runner-guard" \
+  UNITERM_UI_GUARD_DAEMONS=/dev/null UNITERM_UI_GUARD_APPS=/dev/null \
   bash "$root/scripts/run-ui-tests.sh" true >"$scratch/runner-out" 2>&1; then
   echo "FAIL: the UI test runner stops in a checkout with no test build folder" >&2
   cat "$scratch/runner-out" >&2
@@ -1208,3 +1209,111 @@ if ! wait_gone "$guard_child"; then
   exit 1
 fi
 echo "PASS: the test process guard ends the process's descendants before it exits"
+
+# The UI run guard decides from a record, the running daemons, the running apps, and the boot time.
+# Each case replaces all four with fixtures, and clears CI's own variables, which turn the guard off.
+guard_dir="$scratch/ui-guard"
+mkdir -p "$guard_dir"
+
+run_guard() {
+  local command="$1" daemons="$2" apps="$3" run_start="${4:-}"
+  printf '%b' "$daemons" >"$guard_dir/daemons"
+  printf '%b' "$apps" >"$guard_dir/apps"
+  env -u CI -u GITHUB_ACTIONS \
+    UNITERM_UI_GUARD_STATE="$guard_dir/record" \
+    UNITERM_UI_GUARD_DAEMONS="$guard_dir/daemons" \
+    UNITERM_UI_GUARD_APPS="$guard_dir/apps" \
+    UNITERM_UI_GUARD_BOOT=1000 \
+    UNITERM_UI_GUARD_NOW="${guard_now:-5000}" \
+    UI_NEW_DAEMON_OK="${guard_ok:-}" \
+    bash "$root/scripts/ui-run-daemon-guard.sh" "$command" $run_start >"$guard_dir/out" 2>&1
+}
+
+expect_guard() {
+  local name="$1" expected="$2" daemons="$3" apps="$4" status=0
+  run_guard check "$daemons" "$apps" || status=$?
+  if [[ "$status" != "$expected" ]]; then
+    echo "FAIL: ui guard: $name: expected exit $expected, got $status" >&2
+    cat "$guard_dir/out" >&2
+    exit 1
+  fi
+}
+
+old_finder='1500\t101\tFinder\n'
+new_app='4500\t202\tTextEdit\n'
+daemon_a='77\tThu Dec 10 00:16:22 2026\n'
+daemon_b='88\tThu Dec 10 09:00:00 2026\n'
+
+expect_record() {
+  local name="$1" expected="$2"
+  if [[ "$(cat "$guard_dir/record")" != "$expected" ]]; then
+    echo "FAIL: ui guard: $name" >&2
+    cat "$guard_dir/record" >&2
+    exit 1
+  fi
+}
+
+rm -f "$guard_dir/record"
+expect_guard "no record, even with a daemon running" 3 "$daemon_a" "$old_finder"
+grep -q "Finder (pid 101)" "$guard_dir/out" || {
+  echo "FAIL: ui guard: the refusal does not name Finder" >&2
+  exit 1
+}
+expect_record "the first refusal writes a record that holds its bound" $'\n\n5000\n5000'
+guard_now=6000 expect_guard "an app reopened after the first refusal passes" 0 "$daemon_a" '5500\t103\tFinder\n'
+guard_now=6000 expect_guard "an app from before the first refusal is still named" 3 "$daemon_a" "$old_finder"
+rm -f "$guard_dir/record"
+expect_guard "no record, no app open" 0 "$daemon_a" ''
+
+printf '77\nThu Dec 10 00:16:22 2026\n4000\n\n' >"$guard_dir/record"
+expect_guard "the same daemon, nothing stale" 0 "$daemon_a" "$old_finder$new_app"
+expect_guard "a reused pid with another start" 3 '77\tThu Dec 10 09:00:00 2026\n' "$old_finder"
+expect_guard "a new daemon, an app from before the last run" 3 "$daemon_b" "$old_finder$new_app"
+grep -q "TextEdit" "$guard_dir/out" && {
+  echo "FAIL: ui guard: an app opened after the last run was named" >&2
+  exit 1
+}
+expect_guard "no daemon, an app from before the last run" 3 '' "$old_finder"
+expect_guard "a new daemon, only apps opened since" 0 "$daemon_b" "$new_app"
+guard_ok=1 expect_guard "a new daemon, the risk accepted" 0 '' "$old_finder"
+grep -q "may crash" "$guard_dir/out" || {
+  echo "FAIL: ui guard: an accepted risk printed no warning" >&2
+  exit 1
+}
+
+printf '77\nThu Dec 10 00:16:22 2026\n4000\n2000\n' >"$guard_dir/record"
+expect_guard "the same daemon, an app from before the stale time" 3 "$daemon_a" "$old_finder$new_app"
+expect_guard "the same daemon, only apps opened after the stale time" 0 "$daemon_a" "$new_app"
+
+printf '77\nThu Dec 10 00:16:22 2026\n900\n800\n' >"$guard_dir/record"
+expect_guard "a record from before the boot" 0 '' "$old_finder"
+
+rm -f "$guard_dir/record"
+guard_now=6000 run_guard record "$daemon_a" '' 5500
+expect_record "the first record marks every app from before its run stale" \
+  $'77\nThu Dec 10 00:16:22 2026\n6000\n5500'
+
+guard_now=7000 run_guard record "$daemon_a" '' 6500
+expect_record "a run under the same daemon keeps the stale time" $'77\nThu Dec 10 00:16:22 2026\n7000\n5500'
+
+guard_now=8000 run_guard record "$daemon_b" '' 7500
+expect_record "a run under a new daemon makes the last run's end the stale time" \
+  $'88\nThu Dec 10 09:00:00 2026\n8000\n7000'
+
+guard_now=9000 run_guard record '' '' 8500
+expect_record "a run that ends with no daemon keeps the last one and moves the end" \
+  $'88\nThu Dec 10 09:00:00 2026\n9000\n7000'
+
+printf '77\nThu Dec 10 00:16:22 2026\n900\n800\n' >"$guard_dir/record"
+guard_now=9500 run_guard record "$daemon_b" '' 9400
+expect_record "the first run after a boot leaves nothing stale" $'88\nThu Dec 10 09:00:00 2026\n9500'
+
+status=0
+CI=true UNITERM_UI_GUARD_STATE="$guard_dir/record" UNITERM_UI_GUARD_DAEMONS=/dev/null \
+  UNITERM_UI_GUARD_APPS=<(printf '1500\t101\tFinder\n') \
+  bash "$root/scripts/ui-run-daemon-guard.sh" check >/dev/null 2>&1 || status=$?
+if [[ "$status" != 0 ]]; then
+  echo "FAIL: ui guard: CI did not skip the guard" >&2
+  exit 1
+fi
+echo "PASS: the UI run guard stops a run that would reach an app holding an older daemon's session"
