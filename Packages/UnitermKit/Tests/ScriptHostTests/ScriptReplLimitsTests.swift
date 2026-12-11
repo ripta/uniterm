@@ -95,12 +95,13 @@ final class ScriptReplLimitsTests: XCTestCase {
   /// that leads a process group of its own, with the helper as its child and a member of that group,
   /// not a leader. The channel's session root is the wrapper, as the terminal reports it.
   private func start(
-    _ channel: ScriptReplChannel, arguments: [String] = [], wrapped: Bool = false
+    _ channel: ScriptReplChannel, arguments: [String] = [], wrapped: Bool = false,
+    errorLag: Duration? = nil
   ) throws -> ReplProcess {
     let process = try ReplProcess(
       address: channel.launch.address,
       environment: [ScriptProtocol.replTokenVariable: channel.launch.token], arguments: arguments,
-      wrapped: wrapped)
+      wrapped: wrapped, errorLag: errorLag)
 
     processes.append(process)
     handles.add(process.process)
@@ -987,10 +988,23 @@ final class ScriptReplLimitsTests: XCTestCase {
   /// Catches a REPL that grants itself anything. Each denied operation fails with the sandbox's
   /// error, and the REPL goes on afterwards.
   func testADeniedOperationFailsInTheReplToo() async throws {
+    try await checkDeniedOperationsFail(errorLag: nil)
+  }
+
+  /// Forces the order CI once hit: the answer on standard output is read before the denials written
+  /// ahead of it on standard error. A count taken once, right after the answer, finds none of them.
+  /// It cannot catch a REPL that grants itself anything, which the test above does.
+  func testDenialsThatReachStandardErrorAfterTheAnswerAreAllCounted() async throws {
+    try await checkDeniedOperationsFail(errorLag: .milliseconds(500))
+  }
+
+  private func checkDeniedOperationsFail(
+    errorLag: Duration?, file: StaticString = #filePath, line: UInt = #line
+  ) async throws {
     let host = try makeHost()
     let channel = openTestRepl(host: host, history: [])
     let events = ReplEvents(channel)
-    let repl = try start(channel)
+    let repl = try start(channel, errorLag: errorLag)
 
     expect(await attached(events))
 
@@ -1011,9 +1025,11 @@ final class ScriptReplLimitsTests: XCTestCase {
     // denials written ahead of it. CI once counted 2 of the 6 while the rest were still in flight.
     let denials = { repl.standardError.components(separatedBy: "forbidden by sandbox").count - 1 }
 
-    expect(await waitUntil { denials() >= attempts.count }, repl.standardError)
-    XCTAssertEqual(denials(), attempts.count, repl.standardError)
-    XCTAssertFalse(FileManager.default.fileExists(atPath: "/tmp/uniterm-denied"))
+    expect(
+      await waitUntil { denials() >= attempts.count }, repl.standardError, file: file, line: line)
+    XCTAssertEqual(denials(), attempts.count, repl.standardError, file: file, line: line)
+    XCTAssertFalse(
+      FileManager.default.fileExists(atPath: "/tmp/uniterm-denied"), file: file, line: line)
 
     channel.end()
   }

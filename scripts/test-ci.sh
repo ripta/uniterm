@@ -834,6 +834,7 @@ evidence_log() {
 other="LauncherUITests testAShortPaneKeepsTheFilterBoxAndScrollsToTheLastEntry"
 shortcut="ShortcutOwnershipUITests testARemapOntoAnAppletKeyWinsAndWarnsOnce"
 printf '{"workflow_runs":[]}' >"$evidence/empty-runs.json"
+printf '# Flaky Tests\n\n## Potential\n\n### An entry with no Count line\n\n- Seen: once.\n' >"$evidence/flaky-none.md"
 printf '{"artifacts":[]}' >"$evidence/artifacts-3.json"
 printf '      - id: tested\n        timeout-minutes: 5\n      - id: test\n        timeout-minutes: 38\n' \
   >"$evidence/ci.yml"
@@ -882,6 +883,7 @@ expect_evidence() {
   local name="$1" expected="$2"
   CI_WAITING_EVIDENCE_GH="$evidence_gh" CI_WAITING_EVIDENCE_REPO=example/repo FAKE_EVIDENCE="$evidence" \
     CI_WAITING_EVIDENCE_CACHE="$scratch/evidence-cache-$RANDOM" CI_WAITING_EVIDENCE_WORKFLOW="$evidence/ci.yml" \
+    CI_WAITING_EVIDENCE_FLAKY="$evidence/flaky-none.md" \
     bash "$root/scripts/ci-waiting-evidence.sh" >"$scratch/evidence-out" 2>&1 || {
     echo "FAIL: $name: the report exited with an error" >&2
     cat "$scratch/evidence-out" >&2
@@ -1317,3 +1319,143 @@ if [[ "$status" != 0 ]]; then
   exit 1
 fi
 echo "PASS: the UI run guard stops a run that would reach an app holding an older daemon's session"
+
+# The clean-run counter reads commits, comparisons, runs, jobs, and logs through gh. A fake answers
+# from fixture files. The entry has two tests and N 1, so three clean runs fire it.
+counter="$scratch/counter"
+mkdir -p "$counter"
+counter_gh="$counter/gh"
+cat >"$counter_gh" <<'FAKE'
+#!/usr/bin/env bash
+path="${2#repos/example/repo/}"
+case "$path" in
+  commits\?*) file=commits.json ;;
+  compare/*) file="compare-${path##*...}.json" ;;
+  actions/workflows/ci.yml/runs\?*) file=runs.json ;;
+  actions/runs/*/attempts/*/jobs\?*)
+    run="${path#actions/runs/}"
+    file="jobs-${run%%/*}-$(sed -E 's|.*/attempts/([0-9]+)/.*|\1|' <<<"$path").json"
+    ;;
+  actions/jobs/*/logs) job="${path#actions/jobs/}"; file="log-${job%%/*}.txt" ;;
+  *) exit 2 ;;
+esac
+[[ -f "$FAKE_COUNTER/$file" ]] || exit 1
+cat "$FAKE_COUNTER/$file"
+FAKE
+chmod +x "$counter_gh"
+
+cat >"$counter/flaky.md" <<'FLAKY'
+# Flaky Tests
+
+## Potential
+
+### `FooTests.testA` and `FooTests.testB`, a fixture
+
+- Count: `FooTests.testA` and `FooTests.testB` since "Fix the fixture
+  flake", N 1.
+
+## Fixed
+FLAKY
+
+printf '[{"sha":"fix1","commit":{"message":"Fix the fixture flake\\n\\nBody.","committer":{"date":"2026-12-01T00:00:00Z"}}},{"sha":"other","commit":{"message":"Something else","committer":{"date":"2026-11-30T00:00:00Z"}}}]' \
+  >"$counter/commits.json"
+printf '{"status":"diverged"}' >"$counter/compare-old.json"
+printf '{"status":"ahead"}' >"$counter/compare-new.json"
+
+counter_run() {
+  printf '{"id":%s,"run_attempt":%s,"head_sha":"%s","created_at":"2026-12-02T00:00:00Z"}' "$1" "$2" "$3"
+}
+
+counter_jobs() {
+  local run="$1" attempt="$2" job="$3" carried="${4:-$2}" minute="$5"
+  printf '{"jobs":[{"id":%s,"name":"package","conclusion":"failure","status":"completed","run_attempt":%s,"completed_at":"2026-12-02T00:%s:00Z"}]}' \
+    "$job" "$carried" "$minute" >"$counter/jobs-$run-$attempt.json"
+}
+
+counter_log() {
+  local job="$1"
+  shift
+  local line
+  for line in "$@"; do
+    printf "2026-12-02T00:00:00.0Z Test Case '-[FooModule.%s]' %s.\n" "${line% *}" "${line##* }" >>"$counter/log-$job.txt"
+  done
+}
+
+# Run 1's head lacks the fix, so its failure is not counted. Run 2 is clean. Run 3 fails testA and
+# starts over. Run 4 is clean. Run 5 started only testA, a partial start. Run 6 is clean, and
+# another class's same-named failure is ignored. Run 7's log is gone. Its rerun carried the job, so
+# the second attempt judges nothing. Run 8 is the third clean run since run 3.
+counter_jobs 1 1 101 1 01
+counter_log 101 "FooTests testA failed" "FooTests testB passed"
+counter_jobs 2 1 201 1 02
+counter_log 201 "FooTests testA started" "FooTests testA passed" "FooTests testB passed"
+counter_jobs 3 1 301 1 03
+counter_log 301 "FooTests testA failed" "FooTests testB passed"
+counter_jobs 4 1 401 1 04
+counter_log 401 "FooTests testA passed" "FooTests testB passed"
+counter_jobs 5 1 501 1 05
+counter_log 501 "FooTests testA passed"
+counter_jobs 6 1 601 1 06
+counter_log 601 "FooTests testA passed" "FooTests testB passed" "BarTests testA failed"
+counter_jobs 7 1 701 1 07
+counter_jobs 7 2 701 1 08
+counter_jobs 8 1 801 1 09
+counter_log 801 "FooTests testA passed" "FooTests testB passed"
+counter_jobs 9 1 901 1 10
+counter_log 901 "FooTests testA passed" "FooTests testB started"
+
+counter_runs() {
+  local runs="$1" out="" spec
+  for spec in $runs; do
+    out+="${out:+,}$(counter_run "${spec%%:*}" "$(cut -d: -f2 <<<"$spec")" "${spec##*:}")"
+  done
+  printf '{"workflow_runs":[%s]}' "$out" >"$counter/runs.json"
+}
+
+expect_counter() {
+  local name="$1" expected="$2"
+  FAKE_COUNTER="$counter" python3 "$root/scripts/flaky-clean-runs.py" --gh "$counter_gh" --repo example/repo \
+    --cache "$scratch/counter-cache-$RANDOM" --flaky "$counter/flaky.md" >"$counter/out" 2>&1 || {
+    echo "FAIL: counter: $name: it exited with an error" >&2
+    cat "$counter/out" >&2
+    exit 1
+  }
+  if ! grep -qF -- "$expected" "$counter/out"; then
+    echo "FAIL: counter: $name: expected \"$expected\"" >&2
+    cat "$counter/out" >&2
+    exit 1
+  fi
+}
+
+counter_runs "1:1:old 2:1:new 3:1:new 4:1:new 5:1:new 6:1:new 7:2:new 8:1:new"
+expect_counter "three clean runs since the last failure fire N 1" "FIRED: 3 of 3 consecutive clean runs"
+expect_counter "a failure is listed for reading" "read whether it belongs to this entry: run 3 attempt 1: a test failed"
+expect_counter "a log GitHub would not serve is listed" "log GitHub would not serve: run 7 attempt 1, package"
+grep -qF "run 1 attempt 1" "$counter/out" && {
+  echo "FAIL: counter: a head without the fix was judged" >&2
+  exit 1
+}
+grep -qF "run 7 attempt 2" "$counter/out" && {
+  echo "FAIL: counter: a job a rerun carried was judged again" >&2
+  exit 1
+}
+
+counter_runs "2:1:new 3:1:new 4:1:new 6:1:new 8:1:new 9:1:new"
+expect_counter "a test cut off breaks the streak" "WAITING: 0 of 3 consecutive clean runs"
+expect_counter "a cut-off test is listed" "run 9 attempt 1: a test started and never finished"
+
+sed -i.bak 's/Fix the fixture/Fix a missing/' "$counter/flaky.md"
+expect_counter "an entry whose fix is not on main yet waits for it" 'WAITING: its fix "Fix a missing flake" is not on main yet'
+
+mv "$counter/flaky.md.bak" "$counter/flaky.md"
+printf '[{"sha":"fix1","commit":{"message":"Fix the fixture flake","committer":{"date":"2026-12-01T00:00:00Z"}}},{"sha":"fix2","commit":{"message":"Fix the fixture flake","committer":{"date":"2026-12-01T01:00:00Z"}}}]' \
+  >"$counter/commits.json"
+status=0
+FAKE_COUNTER="$counter" python3 "$root/scripts/flaky-clean-runs.py" --gh "$counter_gh" --repo example/repo \
+  --cache "$scratch/counter-cache-twice" --flaky "$counter/flaky.md" >"$counter/out" 2>&1 || status=$?
+if [[ "$status" == 0 ]] || ! grep -qF "matches 2 commits on main" "$counter/out"; then
+  echo "FAIL: counter: a fix subject that matches two commits did not fail loudly" >&2
+  cat "$counter/out" >&2
+  exit 1
+fi
+echo "PASS: the clean-run counter keeps each flaky entry's streak by the rule"

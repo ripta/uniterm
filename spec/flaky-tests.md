@@ -29,6 +29,14 @@ fixed ones.
   - An entry seen too rarely to reach its count stays under Potential, naming the change.
   - A run that fails with a settle's report closes nothing. It records a new cause on the entry.
   - A Fixed entry seen again moves back to Potential with the sighting.
+  - An entry with a fix and an N carries a Count line: ``- Count: `Class.test` since "subject of the fix", N 4.``
+    It names each of the entry's tests by class and method, and the fix by its subject on main.
+    `make ci-waiting-evidence` then reports the entry's streak of clean runs, and says FIRED at 3N. It counts only
+    runs whose head descends from the fix on main, so a pull request's runs from before the fix landed are left out.
+    It lists each failure for a person to read, since a failure logged under another entry should not break the
+    streak. `scripts/flaky-clean-runs.py` holds the details.
+  - N is counted from GitHub's job records and the jobs' logs. A test counts as run in an attempt when its log has
+    the test's class-qualified "started" line. A bare method name can match another class's test of the same name.
 - Each CI entry records whether the test ran first in its shard job, and the shard's logged selection. A shard job
   means the matrix job that ran one of the three UI test shards. When a test ran in a full local run, those fields say
   so instead.
@@ -68,12 +76,19 @@ fixed ones.
 ### `ScriptReplLimitsTests.testADeniedOperationFailsInTheReplToo`, denials counted before standard error caught up
 
 - Seen: 2026-12-10, once in CI, in the package job of PR #237's run 48664546627, attempt 2.
-  `ScriptReplLimitsTests.swift:1012` failed with `("2") is less than ("6")` after 0.049 s. N: this is its first CI
-  sighting. The CI attempts that ran it before were not counted.
+  `ScriptReplLimitsTests.swift:1012` failed with `("2") is less than ("6")` after 0.049 s.
+- N: 358. From the test's addition to the fix, 358 CI attempts ran it, and this was its only failure. Sixteen more
+  attempts in that span have logs GitHub no longer serves, so N may be up to 374. The clean-run target is about 1,074
+  runs, which CI will not reach soon. The entry stays under Potential for that reason. The forced-order test in
+  "Forced order" below is the stronger evidence.
+- Count: `ScriptReplLimitsTests.testADeniedOperationFailsInTheReplToo` since "Wait for a REPL's standard error
+  instead of reading it once", N 358.
 - Cause, traced and not reproduced: the test waited for `42` on standard output, then counted the sandbox's denials
   on standard error once. The two are separate pipes, and the answer can be read before the denials written ahead of
-  it. The failure message read standard error a moment after the count, and it already held all six denials. The
-  order could not be forced in a test, so the change pins the fix and not the failure.
+  it. The failure message read standard error a moment after the count, and it already held all six denials.
+- Forced order: `ReplProcess` takes `errorLag`, which holds each chunk of standard error back before the test can
+  read it. `testDenialsThatReachStandardErrorAfterTheAnswerAreAllCounted` runs the same check with a 500 ms lag. With
+  the old count read once, it failed with `("0") is not equal to ("6")`. It passes with the fix.
 - Fix: the test waits until standard error holds all six denials, then asserts exactly six. A REPL that let one
   operation through still fails when the wait runs out.
 - The same race sat in `ScriptReplGrantTests.testAnUnknownCapabilityEndsTheReplBeforeItConnects` and
@@ -423,7 +438,15 @@ fixed ones.
 - Second fix: `runLimited` takes `clockStopped`, and both footprint tests use it. With the clock stopped, no limit on
   the injected clock can fire, so only the real footprint can end the helper. A helper that never passes the cap is
   cancelled once the loop's 4000 ticks run out, so the test fails instead of hanging. Both tests pass now.
-- N: this is the entry's first CI sighting. The CI attempts that ran the test before it were not counted.
+- Seen earlier, found by the count below: 2026-12-10, in the package job of PR #232's run 48430579845, attempt 2.
+  That head held the first fix and not the second. `ListConverterJobTests.swift:169` failed with
+  `.helper(.overranTimeBound)`, and line 170 read a footprint of 132187456 against the 157286400 cap. It is the second
+  cause, seen before run 48618900646.
+- N: 4. Between the two fixes, 8 CI attempts ran the test and 2 failed. Two more attempts in that span have logs
+  GitHub no longer serves. The clean-run target is about 12 runs. In the first count, on 2026-12-10, 6 attempts on
+  heads that hold the second fix ran the test, and each passed.
+- Count: `ListConverterJobTests.testAHelperPastTheFootprintCapIsEnded` since "Stop the list converter footprint
+  tests' clock so only the footprint decides", N 4.
 
 ### `ListConverterJobTests.testGarbageFromTheHelperIsRefusedAsMisbehavior` and `testAHelperOfAnotherVersionIsRefusedBeforeAnyListMoves`, a watchdog that outran a shell's start
 
