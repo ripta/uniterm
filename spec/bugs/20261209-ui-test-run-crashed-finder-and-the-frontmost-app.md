@@ -1,10 +1,9 @@
 # A UI test run crashed Finder and the user's frontmost app when it ended
 
 **Status:** open
-**Validation:** seen three times locally, never in CI. The crashing code is read from Apple's framework. Its trigger
-is inferred from the logs, and no repro has run yet. See "Cause".
-**Estimate:** medium. The mechanism is known. One experiment on a CI runner tests the trigger, and one design call
-remains: how a local run guards the user's apps.
+**Validation:** confirmed. Reproduced on CI runners in 2 of 2 jobs, and absent in 2 of 2 control jobs. The method
+and the proof are in `spec/reports/20261210-ui-run-app-crash-cause.md`.
+**Estimate:** small to medium. The cause is known, and the user chose the guard. See "Fix".
 **Found:** 2026-12-09, in the work for UTERM-062 M5
 
 ## Observed
@@ -84,8 +83,9 @@ helper. The frontmost-app exposure is untouched. The bug stays open.
 
 ## Cause
 
-The crashing code is Apple's. What makes it run is inferred from the logs, not yet reproduced. Each claim below is
-marked confirmed, inferred, or unknown.
+The crashing code is Apple's. The trigger was inferred from the logs, then reproduced on CI runners. The full
+method and proof are in `spec/reports/20261210-ui-run-app-crash-cause.md`. Each claim below is marked confirmed,
+inferred, or unknown.
 
 ### The crashing code, confirmed
 
@@ -113,7 +113,7 @@ a second one is made in the same process. Its handler stays registered.
 A process therefore crashes at the first mode change to off after it made its second session. Its first session
 alone is harmless.
 
-### What makes a second session, inferred
+### What makes a second session, confirmed by the repro
 
 The unified log still held the three crash runs. It shows two things:
 
@@ -134,7 +134,8 @@ The unified log still held the three crash runs. It shows two things:
 Each crashed app had been running across daemons. Finder and WezTerm had run since Nov 24, and Chrome since Dec 9
 02:00. Finder relaunched after its crash at 22:50, and the 00:16 run did not crash it.
 
-The reading that fits every run is that an app gets one session for each `testmanagerd` that reaches it. When the
+The reading that fits every run is that an app gets one session for each `testmanagerd` that reaches it. The CI
+repro in "Repro" confirmed it. When the
 daemon restarts, the next run makes a second session in each long-lived app it reaches again. The first session is
 freed, and the run's end crashes the app. In CI, every runner starts with a new daemon and new apps, so no app gets a
 second session. That fits the five clean CI runs.
@@ -225,16 +226,18 @@ no app on it holds a session from an earlier daemon.
 
 ## Repro
 
-Not reproduced on purpose. A repro risks the user's open apps, so it belongs on a machine with nothing of the user's
-open. A CI runner is one. The trigger inferred above predicts this on a runner:
+Reproduced on CI runners, never on the user's machine, since a repro risks the user's open apps. The repro ran as
+draft PR #241, closed unmerged. Its exact test and workflow are in the report's appendix.
 
-1. In one job, run a short UI selection that reaches a long-lived app, such as Finder or Control Center.
-2. End `testmanagerd`, so the next run starts a new one.
-3. Run the same selection again.
-4. Expected if the inference holds: the app crashes with this stack as the second run ends.
-5. A control job runs the selection twice without step 2. Expected: nothing crashes.
+1. In one job, open TextEdit. Finder already runs.
+2. Run a UI test that activates TextEdit and Finder by bundle ID and reads their windows.
+3. End `testmanagerd` with `sudo killall testmanagerd`.
+4. Run the same test again.
+5. Expected: both apps stay up.
+6. Actual: both crash as the second run ends, with `XCTAutomationSession ... block_invoke + 200` at `0x20`.
 
-`scripts/report-crash-reports.py` already names any crash that follows.
+A control job skips step 3, and nothing crashes. Runs 48703356593 and 48704972199 each held both arms. The restart arm
+crashed both apps in each. The second run kept the crash reports, and each names the local stack.
 
 ## Fix
 
@@ -243,14 +246,13 @@ design call.
 
 A partial fix landed with the subject "Bring Calculator forward in the tests that brought Finder". The three tests
 that drove Finder now bring Calculator forward through one helper, `UITests/OtherAppForeground.swift`. It launches
-Calculator when it is not running, and quits it only when the test launched it. No UI test drives Finder now. Under
-the inferred trigger, a Calculator the user had open before the run is still exposed, since the helper leaves it
-running.
+Calculator when it is not running, and quits it only when the test launched it. No UI test drives Finder now. A
+Calculator the user had open before the run is still exposed, since the helper leaves it running.
 
-- **Guard a local run against a new daemon.** The Makefile's UI targets can read `testmanagerd`'s pid before a run.
-  A run under the same daemon as the last run cannot make a second session. A run under a new daemon is the risky
-  one. The target could warn, or stop until the user relaunches the apps a run reaches. This rests on the
-  inferred trigger, so the CI repro comes first.
+- **Guard a local run against a new daemon.** Chosen on 2026-12-10. The Makefile's UI targets record
+  `testmanagerd`'s pid and the run's end after each local run. Before the next run, a new or missing daemon puts at
+  risk every app already running at the last run's end. The run then stops and names those apps. The user reopens
+  them, or reruns with the risk accepted. CI skips the guard, since every runner starts fresh.
 - **Drive a test-owned app in place of Finder.** Done, with Calculator as the app. `TextViewerUITests.swift:1506` and
   `MenuBarUITests.swift:642` already did the same. A small helper app built with the UI test bundle would also cover
   a Calculator the user left open.
@@ -270,7 +272,7 @@ running.
 The work-queue run that saw this stopped running UI tests for the rest of the run, and recorded the classes as
 not run.
 
-Under the inferred trigger, a local run is safe from this crash when `testmanagerd` is the same process that served
+A local run is safe from this crash when `testmanagerd` is the same process that served
 the last run. Check with `pgrep -lf testmanagerd` and compare its pid with the one before. When no daemon runs, or
 its pid changed, the next run starts a new one. Quit and reopen the apps you care about first. A reopened app holds
 no session, so it cannot crash this way at that run's end. Finder relaunches with `killall Finder`.
