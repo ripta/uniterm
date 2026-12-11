@@ -31,10 +31,14 @@ final class ReplProcess: @unchecked Sendable {
   /// `session` starts it under `script`, which gives it a pty of its own as a session leader in
   /// the foreground, as a terminal does. A Ctrl-C written to the input then reaches the helper
   /// through the pty's line discipline, and not through a signal the test sends.
+  ///
+  /// `errorLag` holds each chunk of standard error back that long before the test can read it.
+  /// Standard output and standard error are separate pipes, and a loaded machine can deliver output
+  /// first. A test sets the lag to force that order every time.
   init(
     address: String, environment: [String: String], arguments: [String] = [], shell: Bool = false,
     session: Bool = false, login: Bool = false, direct: Bool = false, prelude: String = "",
-    wrapped: Bool = false
+    wrapped: Bool = false, errorLag: Duration? = nil
   ) throws {
     let words = ["repl", "--socket", address] + arguments
     let helper = ScriptFixtures.helper().path
@@ -104,10 +108,22 @@ final class ReplProcess: @unchecked Sendable {
       self?.append(data, into: \.text)
     }
 
+    // One serial queue keeps the lagged chunks in the order the pipe gave them.
+    let lagged = DispatchQueue(label: "ReplProcess.errorLag")
+    let lag = errorLag.map { DispatchTimeInterval.milliseconds(Int($0 / .milliseconds(1))) }
+
     error.fileHandleForReading.readabilityHandler = { [weak self] handle in
       guard let data = Self.read(handle) else { return }
 
-      self?.append(data, into: \.errorText)
+      guard let lag else {
+        self?.append(data, into: \.errorText)
+
+        return
+      }
+
+      lagged.asyncAfter(deadline: .now() + lag) { [weak self] in
+        self?.append(data, into: \.errorText)
+      }
     }
   }
 

@@ -72,8 +72,10 @@ fixed ones.
   sighting. The CI attempts that ran it before were not counted.
 - Cause, traced and not reproduced: the test waited for `42` on standard output, then counted the sandbox's denials
   on standard error once. The two are separate pipes, and the answer can be read before the denials written ahead of
-  it. The failure message read standard error a moment after the count, and it already held all six denials. The
-  order could not be forced in a test, so the change pins the fix and not the failure.
+  it. The failure message read standard error a moment after the count, and it already held all six denials.
+- Forced order: `ReplProcess` takes `errorLag`, which holds each chunk of standard error back before the test can
+  read it. `testDenialsThatReachStandardErrorAfterTheAnswerAreAllCounted` runs the same check with a 500 ms lag. With
+  the old count read once, it failed with `("0") is not equal to ("6")`. It passes with the fix.
 - Fix: the test waits until standard error holds all six denials, then asserts exactly six. A REPL that let one
   operation through still fails when the wait runs out.
 - The same race sat in `ScriptReplGrantTests.testAnUnknownCapabilityEndsTheReplBeforeItConnects` and
