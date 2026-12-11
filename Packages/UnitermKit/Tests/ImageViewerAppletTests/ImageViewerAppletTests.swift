@@ -276,10 +276,9 @@ final class ImageViewerAppletTests: XCTestCase {
   /// Catches an app and a helper of different versions showing a blank pane. The pane tells the
   /// user to relaunch uniterm.
   func testAVersionMismatchTellsTheUserToRelaunch() async throws {
-    let location = try Harness.scriptHelper(
-      writing: "\\001\\000\\000\\000\\004\\000\\143\\000\\000")
+    let settings = try Harness.standIn(writing: "\\001\\000\\000\\000\\004\\000\\143\\000\\000")
     let file = try ImageFixtures.write(ImageFixtures.png(), named: "a.png", in: folder)
-    let (applet, _) = make(settings: Harness.settings(location: location))
+    let (applet, _) = make(settings: settings)
 
     try applet.replaceSource(with: file, startDirectory: folder.path)
 

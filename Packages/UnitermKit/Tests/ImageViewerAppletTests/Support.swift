@@ -42,15 +42,23 @@ enum Harness {
     return condition()
   }
 
-  /// A script that stands in for a helper. It writes `frame` to the socket and then waits.
-  static func scriptHelper(writing octal: String) throws -> HelperLocation {
+  /// Settings for a script that stands in for a helper. The script waits `startDelay` seconds,
+  /// writes `frame` to the socket, and then waits. A delay stands for a shell that is slow to start
+  /// on a loaded machine.
+  ///
+  /// A script cannot answer a ping, so probes wait for its first frame. Without that, a slow shell
+  /// is ended as unresponsive before the frame under test arrives.
+  static func standIn(writing octal: String, startDelay: Double = 0) throws -> HelperSettings {
     let path = NSTemporaryDirectory() + "uniterm-fake-helper-\(UUID().uuidString)"
-    let script = "#!/bin/sh\nprintf '\(octal)' >&3\nexec /bin/sleep 30\n"
+    let script = "#!/bin/sh\nsleep \(startDelay)\nprintf '\(octal)' >&3\nexec /bin/sleep 30\n"
 
     try script.write(toFile: path, atomically: true, encoding: .utf8)
     chmod(path, 0o755)
 
-    return HelperLocation(url: URL(fileURLWithPath: path))
+    var made = Self.settings(location: HelperLocation(url: URL(fileURLWithPath: path)))
+    made.holdsProbesUntilFirstFrame = true
+
+    return made
   }
 }
 

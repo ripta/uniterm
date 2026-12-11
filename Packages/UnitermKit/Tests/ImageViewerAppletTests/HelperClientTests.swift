@@ -476,9 +476,8 @@ final class HelperClientTests: XCTestCase {
   /// Catches an app and a helper of different protocol versions agreeing to talk. A helper that
   /// says version 99 is ended before any image moves, with the reason the pane words as relaunch.
   func testAHelperOfAnotherVersionIsRefused() async throws {
-    let location = try Harness.scriptHelper(
-      writing: "\\001\\000\\000\\000\\004\\000\\143\\000\\000")
-    let (client, log) = makeClient(Harness.settings(location: location))
+    let settings = try Harness.standIn(writing: "\\001\\000\\000\\000\\004\\000\\143\\000\\000")
+    let (client, log) = makeClient(settings)
 
     client.open(try openedFile(ImageFixtures.png(), in: folder))
 
@@ -490,9 +489,9 @@ final class HelperClientTests: XCTestCase {
   /// Catches bytes that break the framing being tolerated. A helper that sends a message type the
   /// protocol lacks is ended as misbehaving, and its pane may retry.
   func testBytesThatBreakTheProtocolEndTheHelper() async throws {
-    let location = try Harness.scriptHelper(
+    let settings = try Harness.standIn(
       writing: "\\001\\000\\000\\000\\004\\000\\002\\000\\000\\011\\000\\000\\000\\000")
-    let (client, log) = makeClient(Harness.settings(location: location))
+    let (client, log) = makeClient(settings)
 
     client.open(try openedFile(ImageFixtures.png(), in: folder))
 
@@ -504,9 +503,9 @@ final class HelperClientTests: XCTestCase {
   /// Catches the reader allocating for an image nobody asked for. A helper that declares a 256 MiB
   /// image body with no decode in flight is ended on the header, before any of the body is read.
   func testAnOversizeImageFrameIsRefusedOnItsHeader() async throws {
-    let location = try Harness.scriptHelper(
+    let settings = try Harness.standIn(
       writing: "\\001\\000\\000\\000\\004\\000\\002\\000\\000\\003\\020\\000\\000\\000")
-    let (client, log) = makeClient(Harness.settings(location: location))
+    let (client, log) = makeClient(settings)
 
     client.open(try openedFile(ImageFixtures.png(), in: folder))
     await expectEventually { log.ended != nil }
@@ -518,6 +517,38 @@ final class HelperClientTests: XCTestCase {
     XCTAssertTrue(text.contains("tooLong"), text)
   }
 
+  /// Catches the watchdog deciding a stand-in's test before the stand-in speaks. A shell that takes
+  /// 0.7 s to write its frame is still refused for the frame, not ended as unresponsive. A shell
+  /// once started that slowly on a loaded machine, past the 500 ms pong grace.
+  func testASlowStartingHelperIsStillRefusedForItsFrame() async throws {
+    let settings = try Harness.standIn(
+      writing: "\\001\\000\\000\\000\\004\\000\\002\\000\\000\\003\\020\\000\\000\\000",
+      startDelay: 0.7)
+    let (client, log) = makeClient(settings)
+
+    client.open(try openedFile(ImageFixtures.png(), in: folder))
+    await expectEventually { log.ended != nil }
+
+    guard case .misbehaved(let text) = log.ended else {
+      return XCTFail("\(String(describing: log.ended))")
+    }
+
+    XCTAssertTrue(text.contains("tooLong"), text)
+  }
+
+  /// Catches the same race for the version check. A slow shell that says version 99 is refused as
+  /// another version.
+  func testASlowStartingHelperOfAnotherVersionIsStillRefused() async throws {
+    let settings = try Harness.standIn(
+      writing: "\\001\\000\\000\\000\\004\\000\\143\\000\\000", startDelay: 0.7)
+    let (client, log) = makeClient(settings)
+
+    client.open(try openedFile(ImageFixtures.png(), in: folder))
+
+    await expectEventually { log.ended != nil }
+    XCTAssertEqual(log.ended, .versionMismatch)
+  }
+
   /// Catches a failed send that hides why the helper ended. A helper that sends a bad frame is
   /// killed by the reader, and a send that loses that race fails on a closed socket. The pane must
   /// still hear that the helper misbehaved, not that it stopped answering.
@@ -526,9 +557,9 @@ final class HelperClientTests: XCTestCase {
   /// always sends to a dead helper, and the reader's report is still queued behind it. The hello
   /// that starting sends can lose the same race, so its result is not checked.
   func testASendThatLosesToTheReadersKillReportsTheMisbehavior() async throws {
-    let location = try Harness.scriptHelper(
+    let settings = try Harness.standIn(
       writing: "\\001\\000\\000\\000\\004\\000\\002\\000\\000\\003\\020\\000\\000\\000")
-    let (client, log) = makeClient(Harness.settings(location: location))
+    let (client, log) = makeClient(settings)
 
     client.ensureRunning()
 

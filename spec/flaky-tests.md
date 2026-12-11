@@ -76,12 +76,12 @@ fixed ones.
   frame. With `sleep 0.7` before the script's `printf`, this test, `testAHelperOfAnotherVersionIsRefused`, and
   `testBytesThatBreakTheProtocolEndTheHelper` all failed this way. It is the same cause as the list converter entry
   below, in the image client.
-- Not fixed. The list converter's fix held its test's ticks until the helper's first event. The image client runs
-  its own timer, and no test drives it. A fix needs either a test hook that holds the client's probes until the
-  helper's first frame, or a product change that starts the watchdog only once the helper speaks, with a separate
-  bound for a helper that never does. Either is a design call. A longer `pongGrace` for these tests is the longer
-  wait the rule above forbids.
-- Status: unresolved, cause known.
+- Fix: `HelperSettings.holdsProbesUntilFirstFrame` keeps the client from probing until the helper's first frame
+  arrives, the way the list converter's fix holds its ticks. Only tests set it. Every stand-in now comes from
+  `Harness.standIn`, which sets it, so no stand-in test can leave it off. After the first frame the watchdog runs as
+  before, so a stand-in that spoke and went quiet still ends as unresponsive. Two new tests use stand-ins that sleep
+  0.7 s before they write. Both ended as unresponsive before the fix, and pass now.
+- Status: fixed locally, no CI sighting. Stays under Potential until CI runs are clean.
 
 ### `SourceOpeningTests.testTheChosenFileReplacesInOneSourceViewersAndAddsATabInTheDataViewer`, a tab count read before the add finished
 
