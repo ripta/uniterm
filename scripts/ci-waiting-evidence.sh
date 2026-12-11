@@ -12,6 +12,7 @@ gh="${CI_WAITING_EVIDENCE_GH:-gh}"
 repo="${CI_WAITING_EVIDENCE_REPO:-space-armada/uniterm}"
 cache="${CI_WAITING_EVIDENCE_CACHE:-$root/.build/ci-waiting-evidence}"
 workflow="${CI_WAITING_EVIDENCE_WORKFLOW:-$root/.github/workflows/ci.yml}"
+flaky="${CI_WAITING_EVIDENCE_FLAKY:-$root/spec/flaky-tests.md}"
 
 stall_test="ShortcutOwnershipUITests testARemapOntoAnAppletKeyWinsAndWarnsOnce"
 
@@ -227,3 +228,7 @@ if [[ -s "$scratch/unread" ]]; then
   echo "Logs GitHub would not serve, so these jobs are not read above:"
   sed 's/^/  /' "$scratch/unread"
 fi
+
+# Each flaky-test entry with a Count line, and its streak of clean runs since its fix.
+python3 "$root/scripts/flaky-clean-runs.py" --gh "$gh" --repo "$repo" --cache "$cache/flaky" --flaky "$flaky" \
+  || fail "Could not count the flaky-test entries' clean runs."
