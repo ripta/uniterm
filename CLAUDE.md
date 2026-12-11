@@ -119,6 +119,10 @@ pays for itself, so this project goes further than logging it.
 - The command also counts pull request runs toward a second first-try measurement. That check has no queue row and
   holds nothing. When it says FIRED, run the command it names, and compare the result with
   `spec/reports/20261205-ci-first-try-failures.md`. Then move the check's start, or remove the check.
+- The command also reports each flaky-test entry that carries a Count line in `spec/flaky-tests.md`: its streak of
+  clean CI runs since its fix, against a target of 3N. These checks have no queue row and hold nothing. When one says
+  FIRED, read the failures it lists, then move the entry to Fixed by the rule in `spec/flaky-tests.md`. An entry that
+  gets a fix and an N gets a Count line in the same change.
 
 ## Git
 
