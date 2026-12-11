@@ -1,8 +1,10 @@
 # A UI test run crashed Finder and the user's frontmost app when it ended
 
 **Status:** open
-**Validation:** not confirmed; seen once, and the cause sits in Apple's private test frameworks
-**Estimate:** small to medium; one design decision, which apps a UI test may drive.
+**Validation:** seen three times locally, never in CI. The crashing code is read from Apple's framework. Its trigger
+is inferred from the logs, and no repro has run yet. See "Cause".
+**Estimate:** medium. The mechanism is known. One experiment on a CI runner tests the trigger, and one design call
+remains: how a local run guards the user's apps.
 **Found:** 2026-12-09, in the work for UTERM-062 M5
 
 ## Observed
@@ -25,7 +27,7 @@ frame is a block that the session's initializer made. It ran when the run ended,
 handler for the test runner going away. This reading is a guess from the stack. Nothing confirms it.
 
 The same four classes ran once before, from 22:13:09 to 22:21:40. `testmanagerd`, Apple's test daemon, crashed at
-22:21:41, one second after that run ended. Its main thread died posting an accessibility notification
+22:21:29, as automation mode turned off at that run's end. Its report was written at 22:21:41. Its main thread died posting an accessibility notification
 (`HIServices _XXMIGPostNotification`), with a possible pointer authentication failure.
 
 Three UI runs earlier the same evening left no crash report for another app. None of them held
@@ -64,10 +66,92 @@ A run of 21 tests started at 01:22 and passed. It held `BrowserBlockingUITests` 
 It held no `PaneInspectorUITests` test. No crash report of any kind was written in the minutes after it. That
 makes four runs without the class that ended clean, and three with it that did not.
 
+### Runs on 2026-12-10 15:17 and 15:19
+
+Two runs of `make test-app-select UI_TESTS=LayoutUITests` never started a test. The runner failed with "Timed out
+while enabling automation mode". No crash report newer than 15:17:30 existed for an app other than uniterm's own
+helpers and `xctest`. The newest `Retired` reports were the Dec 9 22:50 ones for Finder and wezterm-gui. These runs
+held no `PaneInspectorUITests`. They are weak evidence, since no test ran and no session was likely created in other
+apps.
+
+### Triage, 2026-12-10
+
+Traced from the code and this file, not run. A UI run was not made, on purpose. The repo no longer drives Finder:
+a search of `UITests` finds no `com.apple.finder` bundle ID. `PaneInspectorUITests.swift:824`,
+`PendingRequestsUITests.swift:459` and `:497`, and `QuestionsWireUITests.swift:375` call `bringCalculatorForward()` from
+`UITests/OtherAppForeground.swift`. `MenuBarUITests.swift:641` launches Calculator by its own inline code, not the
+helper. The frontmost-app exposure is untouched. The bug stays open.
+
 ## Cause
 
-Unknown. The crash is inside Apple's framework, loaded into other apps. Two things on uniterm's side put that
-framework into those apps:
+The crashing code is Apple's. What makes it run is inferred from the logs, not yet reproduced. Each claim below is
+marked confirmed, inferred, or unknown.
+
+### The crashing code, confirmed
+
+This was read from `XCTAutomationSupport` on macOS 26.7.3 (25G342). The framework's UUID is
+`44EAE960-12D9-340D-B5A1-496B8296F788`, the same one all three app crash reports load. Offsets hold for that build
+only.
+
+- `-[XCTAutomationSession initWithAccessibilityFramework:dataSource:]` passes a block to
+  `XAMRegisterAutomationModeChangeHandler`, on the global user-initiated queue. The block holds the session weakly.
+- The initializer drops the handler's registration result. Nothing ever unregisters the block.
+- The block takes a flag. When automation mode turns off, the block loads its weak session and reads a field at
+  offset `0x20`, with no nil check. That read is the crashing instruction, `block_invoke + 200`.
+- In every crash report, the register holding the session is 0 and the fault address is `0x20`. The crashed thread
+  runs on `com.apple.root.user-initiated-qos`, the queue the registration names.
+
+So a process crashes this way when automation mode turns off while it holds a registered handler whose session is
+gone.
+
+### How a session goes away, inferred
+
+The disassembler's annotations show the initializer storing the new session in a global, `_automationSession`, and
+releasing the one stored before. No other code in the framework writes that global. So a session is freed only when
+a second one is made in the same process. Its handler stays registered.
+
+A process therefore crashes at the first mode change to off after it made its second session. Its first session
+alone is harmless.
+
+### What makes a second session, inferred
+
+The unified log still held the three crash runs. It shows two things:
+
+- Automation mode turns on at each run's start and off at its end. Apps hear the change: CharacterPalette logged
+  `com.apple.dt.automationmode.state-changed` at 00:23:23.357, 0.4 s before Chrome crashed.
+- Every run that crashed an app was the first run under a new `testmanagerd`. Every clean run reused the daemon of
+  the run before it.
+
+| Run | `testmanagerd` | Other apps |
+|---|---|---|
+| Three runs before 22:13 on Dec 9 | the one started Nov 24 | clean |
+| 22:13 | the one started Nov 24, which crashed at 22:21:29 as the run ended | clean |
+| 22:41 | new, pid 71910 | WezTerm and Finder crashed |
+| 00:16 | new, pid 14956 | Chrome crashed |
+| 01:22 | 14956 again | clean |
+| 15:17 and 15:19 | 14956 again, no test ran | clean |
+
+Each crashed app had been running across daemons. Finder and WezTerm had run since Nov 24, and Chrome since Dec 9
+02:00. Finder relaunched after its crash at 22:50, and the 00:16 run did not crash it.
+
+The reading that fits every run is that an app gets one session for each `testmanagerd` that reaches it. When the
+daemon restarts, the next run makes a second session in each long-lived app it reaches again. The first session is
+freed, and the run's end crashes the app. In CI, every runner starts with a new daemon and new apps, so no app gets a
+second session. That fits the five clean CI runs.
+
+The lead on `PaneInspectorUITests` does not separate from this. All three crash runs held the class, and all three
+were the first under a new daemon. The clean run at 01:22 lacked the class, and also reused the daemon.
+
+### Still unknown
+
+- What reaches the user's apps. WezTerm and Chrome were never driven by a test. Whether XCUITest reaches only the
+  frontmost app, or every app that becomes frontmost during a run, is unchecked.
+- Why `testmanagerd` restarts. The first restart followed its crash, which is a separate bug:
+  `spec/bugs/20261209-testmanagerd-crashed-as-a-ui-run-ended.md`. Why pid 71910 was gone by 00:16 is not in the log.
+
+### What uniterm's side did
+
+Two things on uniterm's side put that framework into other apps:
 
 - A test drove Finder. `PaneInspectorUITests.swift:824` called
   `XCUIApplication(bundleIdentifier: "com.apple.finder").activate()`. So did `PendingRequestsUITests.swift:142` and
@@ -77,8 +161,14 @@ framework into those apps:
   app the user left in front gets an automation session. `UnitermUITestCase`'s own frontmost tracing reads
   `NSWorkspace` only, and starts no session.
 
-All three runs that ended in a crash held `PaneInspectorUITests`. The four that did not, did not. That is a lead,
-from seven runs, and not a proof.
+All three runs that ended in a crash held `PaneInspectorUITests`. The four that did not, did not. That lead is
+confounded with the daemon restarts above.
+
+### Where the evidence is kept
+
+The crash reports, the unified log of the three crash runs, the disassembly, and the scripts that read them sit in
+`.build/crash-evidence-20261209/` on the machine that crashed. `make clean` leaves that folder alone. It is not
+committed, since the log holds the whole machine's activity.
 
 ## Evidence from CI
 
@@ -130,43 +220,57 @@ build.
 The lead on `PaneInspectorUITests` holds only for a machine with a user's apps open. Three clean runs say a fresh
 runner does not crash this way, and they say nothing new about why the local runs did.
 
+The daemon reading in "Cause" explains these runs. Each runner starts its own `testmanagerd` and its own apps, so
+no app on it holds a session from an earlier daemon.
+
 ## Repro
 
-Not reproduced on purpose. A repro risks the user's open apps, so it belongs on a machine or a login session with
-nothing else open.
+Not reproduced on purpose. A repro risks the user's open apps, so it belongs on a machine with nothing of the user's
+open. A CI runner is one. The trigger inferred above predicts this on a runner:
 
-1. Leave another app in front.
-2. Run `make test-app-select UI_TESTS='PaneInspectorUITests'`.
-3. Expected: the run ends, and every other app stays up.
-4. Actual, once: Finder and the frontmost app crash as the run ends.
+1. In one job, run a short UI selection that reaches a long-lived app, such as Finder or Control Center.
+2. End `testmanagerd`, so the next run starts a new one.
+3. Run the same selection again.
+4. Expected if the inference holds: the app crashes with this stack as the second run ends.
+5. A control job runs the selection twice without step 2. Expected: nothing crashes.
+
+`scripts/report-crash-reports.py` already names any crash that follows.
 
 ## Fix
 
-No fix can reach Apple's framework. The fixes limit which apps hold a session when a run ends. Each needs a design
-call.
+No fix can reach Apple's framework. The fixes keep a long-lived app from gaining a second session. Each needs a
+design call.
 
 A partial fix landed with the subject "Bring Calculator forward in the tests that brought Finder". The three tests
 that drove Finder now bring Calculator forward through one helper, `UITests/OtherAppForeground.swift`. It launches
-Calculator when it is not running, and quits it only when the test launched it. No UI test drives Finder now. The
-frontmost app stays exposed. XCUITest still reads it on its own, and this fix does not touch that.
+Calculator when it is not running, and quits it only when the test launched it. No UI test drives Finder now. Under
+the inferred trigger, a Calculator the user had open before the run is still exposed, since the helper leaves it
+running.
 
+- **Guard a local run against a new daemon.** The Makefile's UI targets can read `testmanagerd`'s pid before a run.
+  A run under the same daemon as the last run cannot make a second session. A run under a new daemon is the risky
+  one. The target could warn, or stop until the user relaunches the apps a run reaches. This rests on the
+  inferred trigger, so the CI repro comes first.
 - **Drive a test-owned app in place of Finder.** Done, with Calculator as the app. `TextViewerUITests.swift:1506` and
-  `MenuBarUITests.swift:642` already did the same. A crash would take down an app the test started. A small helper
-  app built with the UI test bundle is still an option, and does not cover the user's frontmost app either.
+  `MenuBarUITests.swift:642` already did the same. A small helper app built with the UI test bundle would also cover
+  a Calculator the user left open.
 - **Put a test-owned app in front before the run.** The Makefile's UI targets could bring a helper app forward
-  before the first test, so XCUITest's own reads land on it. The user's frontmost app would then hold no session.
-  Whether XCUITest reads only the frontmost app is unchecked.
+  before the first test, so XCUITest's own reads land on it. Whether XCUITest reads only the frontmost app is
+  unchecked.
 - **Run UI tests in their own login session.** A second user account, or a virtual machine, holds none of the
   user's apps. It is the only option that keeps every app of the user's out of reach. It changes how every local
   UI run starts. A macOS virtual machine is the complete fix. It costs no money. It costs 60 to 100 GB of disk and
   the time to set it up. Three points are unchecked: which tool runs it, how much slower the UI suite gets, and
   whether the display, WebKit, and MapKit tests behave the same inside it.
-- **Report it to Apple** with the three crash reports. This publishes them, so the user decides.
+- **Report it to Apple.** The report can now name the dropped registration and the missing nil check, with the
+  offsets above. This publishes the crash reports, so the user decides.
 
 ## Workarounds
 
 The work-queue run that saw this stopped running UI tests for the rest of the run, and recorded the classes as
-not run. Quitting other apps before a local UI run limits what a crash can take down. Finder cannot be quit that
-way, and it relaunches by itself. No test drives Finder any more, so the run no longer puts a session in it on
-purpose. The app the user left in front is still exposed. Close it, or leave a throwaway app in front, before a
-local UI run.
+not run.
+
+Under the inferred trigger, a local run is safe from this crash when `testmanagerd` is the same process that served
+the last run. Check with `pgrep -lf testmanagerd` and compare its pid with the one before. When no daemon runs, or
+its pid changed, the next run starts a new one. Quit and reopen the apps you care about first. A reopened app holds
+no session, so it cannot crash this way at that run's end. Finder relaunches with `killall Finder`.
