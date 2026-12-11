@@ -183,15 +183,19 @@ This is the proof:
 - Why a daemon restarts. The first restart followed its crash. Why pid 71910 was gone before 00:16 is not in the
   log.
 - Which of the user's apps a run reaches. WezTerm and Chrome were never driven by a test, yet each held a session.
-  Whether XCUITest reaches every app that comes to the front during a run was not checked. The guard below does not
-  depend on the answer.
+  The 00:16 run's log adds two more: Preview and CharacterPalette each logged "Automation Mode has been disabled"
+  once as the run ended, so each held one session, and no test drives either. XCUITest reaches apps beyond the ones
+  a test names. The 22:13 and 22:41 windows hold no such line, perhaps because the log dropped it. The guard does
+  not depend on the answer, since it names every open app.
 
 ## What follows
 
-The user chose a guard in the Makefile's UI targets. It records the daemon's pid and the run's end after each local
-run. At the next run, a new or missing daemon puts at risk every app already running at the last run's end. The run
-then stops and names those apps, unless the user reopens them or accepts the risk. CI skips the guard, since every
-runner starts fresh.
+The user chose a guard in the Makefile's UI targets, and it is built: `scripts/ui-run-daemon-guard.sh`. An app is at
+risk when a run reaches it under a daemon other than the one that gave it its session. That happens in two ways. A
+run under a new daemon can reach any app that was open during the last run. A run under the same daemon can reach
+an app that still holds a session from a daemon before that, such as an app left open after an accepted risk. The
+guard records the daemon, the last run's end, and a stale time for the second case. It stops a run that would reach
+either kind of app, and names them. CI skips the guard, since every runner starts fresh.
 
 The user decided on 2026-12-10 not to report either bug to Apple.
 
