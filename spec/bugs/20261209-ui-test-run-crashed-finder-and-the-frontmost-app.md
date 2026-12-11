@@ -262,8 +262,8 @@ running.
   UI run starts. A macOS virtual machine is the complete fix. It costs no money. It costs 60 to 100 GB of disk and
   the time to set it up. Three points are unchecked: which tool runs it, how much slower the UI suite gets, and
   whether the display, WebKit, and MapKit tests behave the same inside it.
-- **Report it to Apple.** The report can now name the dropped registration and the missing nil check, with the
-  offsets above. This publishes the crash reports, so the user decides.
+- **Report it to Apple.** Not taken. On 2026-12-10 the user decided not to report it. The guard or isolation must
+  carry the bug for as long as Apple's code has it.
 
 ## Workarounds
 

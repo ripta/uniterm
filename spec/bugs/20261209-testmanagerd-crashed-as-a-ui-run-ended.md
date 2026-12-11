@@ -42,4 +42,4 @@ None. It was seen once, after a daemon that had run for 15 days.
 
 ## Fix
 
-No fix on uniterm's side is known. Reporting it to Apple publishes the crash report, so the user decides.
+No fix on uniterm's side is known. On 2026-12-10 the user decided not to report it to Apple.
