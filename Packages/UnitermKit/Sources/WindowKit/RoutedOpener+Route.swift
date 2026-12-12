@@ -80,7 +80,8 @@ extension RoutedOpener {
       startDirectory = start
 
     case .choose(_, let candidates, let start, let type):
-      guard let chooser else {
+      // A program's open never asks which applet opens a file. Several winners refuse it instead.
+      guard caller == .user, let chooser else {
         let refusal = RouteRefusal.ambiguous(type: type, applets: candidates.map(\.displayName))
         return refuse(refusal.message(for: file), anchor: anchor, caller: caller)
       }
