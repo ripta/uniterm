@@ -26,8 +26,8 @@ struct WalkPlan: Equatable {
 }
 
 extension RoutedOpener {
-  /// Opens the user's files where the walk sends them. Finder, the Dock, and File > Open come
-  /// here, so the batch works like a drop.
+  /// Opens the user's files where the walk sends them. Finder, the Dock, File > Open, and a click
+  /// on a path in a terminal come here, so the batch works like a drop.
   ///
   /// The files are grouped by the applet each resolves to, in the order they came. Each group walks
   /// once from the origin, and the nearest pane of its applet adds a tab for each of its files, in

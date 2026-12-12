@@ -2336,8 +2336,6 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     onSessionEnded?(scriptWindowID, pane, tab, pid, started)
   }
 
-  /// A click on a path in a pane. The click is the user's own act, so the routed pane takes focus
-  /// as it does for File > Open. The pane checked that the path is the file it showed.
   /// Shows or clears the banner for a file the user chose that did not load. A notice from an
   /// applet that no longer holds the pane is ignored, so a closed applet cannot draw on its
   /// successor.
@@ -2358,19 +2356,6 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     Task { @MainActor in
       await SourceOpening.open(applet, picker: applet.openPicker)
-    }
-  }
-
-  func applet(_ applet: any Applet, in pane: NodeID, open file: URL) {
-    guard let routedOpener else {
-      statusCenter.post(level: .warning, text: "uniterm cannot open files from this pane.")
-      return
-    }
-
-    let anchor = RouteAnchor(controller: self, pane: pane)
-
-    Task { @MainActor in
-      _ = await routedOpener.open([file], from: anchor)
     }
   }
 }

@@ -55,12 +55,12 @@ public struct RoutedOpenReport {
 /// The one route from a path to a pane. It asks the router which applet type opens each file, off
 /// the main thread, then hands it to a pane.
 ///
-/// The user's opens from Finder, the Dock, and File > Open walk to the nearest pane that opens
-/// each file, through `openNearest`. A program's open and a terminal click never walk. They go
-/// through `open`, which makes a new pane for each file: a single file opens beside the anchor
-/// pane, and a batch opens in one new window, each file splitting the largest pane there. Either
-/// way, a file that finds no room, or whose window has a sheet, opens in a new window instead. A
-/// routed pane starts in its file's folder, wherever it lands.
+/// The user's opens from Finder, the Dock, File > Open, and a click on a path in a terminal walk
+/// to the nearest pane that opens each file, through `openNearest`. A program's open never walks.
+/// It goes through `open`, which makes a new pane for each file: a single file opens beside the
+/// anchor pane, and a batch opens in one new window, each file splitting the largest pane there.
+/// Either way, a file that finds no room, or whose window has a sheet, opens in a new window
+/// instead. A routed pane starts in its file's folder, wherever it lands.
 @MainActor
 public final class RoutedOpener {
   /// Asks the user which applet opens a file that several applets claim equally. Nil cancels.
@@ -148,13 +148,13 @@ public final class RoutedOpener {
     }
   }
 
-  /// Routes the files to new panes, with no walk. A program's open and a terminal click come here.
-  /// The router sees the saved choices as they are now.
+  /// Routes the files to new panes, with no walk. A program's open comes here. The router sees the
+  /// saved choices as they are now.
   ///
   /// A batch above the confirmation threshold asks first, before any path is looked at, and a
-  /// refusal opens nothing. A program's open, through the launch coordinator, and a terminal click
-  /// reach the question here. The user's opens ask in `openNearest` instead. An approval that
-  /// already named the count says so in `options`, and the batch is not asked about twice.
+  /// refusal opens nothing. A program's open, through the launch coordinator, reaches the question
+  /// here. The user's opens ask in `openNearest` instead. An approval that already named the count
+  /// says so in `options`, and the batch is not asked about twice.
   @discardableResult
   public func open(
     _ files: [URL], from anchor: RouteAnchor?, options: RoutedOpenOptions = RoutedOpenOptions()

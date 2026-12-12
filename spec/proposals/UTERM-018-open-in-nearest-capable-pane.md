@@ -380,8 +380,9 @@ printed on a remote host resolves on this Mac instead, with the user's cookies. 
 forward and wrong otherwise. Open: what a click on such a URL does on remote-marked output.
 
 Decision: a hover notice. On remote-marked output, Cmd-hover on a URL whose host is `localhost`, or a loopback,
-link-local, or private-range literal, says the address resolves on this Mac. The click still opens it. The host is
-classified as WebKit parses it, not from the raw text.
+unspecified, link-local, or private-range literal, says the address resolves on this Mac. The click still opens it.
+The host is classified as WebKit parses it, not from the raw text. A host the classifier cannot read gets the notice
+too. Amended 2026-12-12; see Decision Log.
 
 Leaves undone: a hostname that resolves to a local address, or a DNS rebinding, gets no notice. A remote client
 UTERM-015 does not mark gets no notice either. WebKit does not expose the resolved address, and resolving on hover
@@ -615,12 +616,15 @@ Starts after UTERM-062 M5, so every viewer takes an open as a tab.
 
 ### M4: Terminal clicks
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 Starts after UTERM-015 M6, which builds Cmd-hover, the binding to the shown target, and the remote marker, and after
 UTERM-062 M5, so a clicked file adds a tab.
 
-- A Cmd-click on a web URL or OSC 8 link in a terminal pane opens through the walk
+Amended 2026-12-12; see Decision Log.
+
+- A Cmd-click on an `http` or `https` URL in a terminal pane, printed or as an OSC 8 link's target, opens through the
+  walk. One with a user name before its host is refused
 - A Cmd-click on a path opens through the walk, under UTERM-015's rules for who may open
 - The open-URL action reaches the app through the terminal surface protocol, per ADR-01
 - An OSC 8 `file:` link opens as a file, under the same rules as a clicked path
@@ -634,7 +638,46 @@ UTERM-062 M5, so a clicked file adds a tab.
 - UTERM-015's proposal records the new hover notice in M6's display
 - UTERM-015's proposal records that its remote-marker rule no longer refuses web URLs, and its M6 check that a web
   URL click does nothing is amended
-- Cmd-hover on an `http` or `https` URL shows its real target, whatever its OSC 8 text says
+- Cmd-hover on an `http` or `https` URL shows its real target, whatever its OSC 8 text says, in the form the window
+  receives it
+
+**As built:**
+
+- The terminal sends a shown web address to the window as the user's link, through the M2 host call, with the tab's
+  lifetime. So the walk, the hand-off question, and its end when the tab closes are M2's, unchanged. A web click has
+  no per-tab bound; see Decision Log. A click on remote-marked output skips the remote refusal for web addresses only.
+- The terminal's scheme filter is `http` and `https` as web links, and `file:` and absolute paths as files. Every
+  other scheme does nothing and says nothing, on local and remote output alike. A web address with a user name, or
+  with characters the overlay could not show, is refused with its own message, on remote output too. See Decision
+  Log for both.
+- Foundation encodes a non-ASCII host as punycode and a space as `%20`. The overlay shows that encoded address, which
+  is what the window receives, and the click stays bound to the text libghostty reported; see Decision Log. A test
+  pins that every web target is ASCII, right-to-left and mixed-script hosts included.
+- The overlay never cuts a web address inside its host. The scheme and the authority WebKit reads the host from stay
+  whole, with the character after them, and only the rest loses its middle. When even that does not fit, the label
+  wraps to more lines. A path keeps the middle cut UTERM-015 settled. See Decision Log.
+- The notice is a second line in the overlay, below the target, with its own accessibility identifier,
+  `terminal-link-notice`. The target's label keeps holding only the target. It reads "This address resolves on this
+  Mac, not on the other host." It shows only on remote-marked tabs.
+- The host classifier lives in the browser's model module, which has no AppKit or WebKit, and the terminal now
+  depends on it. It reads the authority and host by the WHATWG rules for special schemes, maps the host with NFKC,
+  case folding, and default-ignorable removal, and parses IPv4 in every short, octal, hex, and whole-number form. A
+  bracketed host goes to libc's IPv6 parser. It judges both the reported text and Foundation's form. A host it cannot
+  read counts as local; see Decision Log for that and for the ranges.
+- Residual. The mapping is not the whole UTS 46 table. A host that UTS 46 maps to a local literal and NFKC does not
+  could miss the notice. A non-ASCII digit left in the last label counts as local, which covers the likely cases.
+- A clicked path walks through `openNearest` from the clicked pane. A file adds a tab to the nearest viewer, and a
+  folder for the terminal opens a new terminal pane beside the clicked one. No terminal click goes through the no-walk
+  route now, so only a program's open does.
+- The surface needed no change. libghostty already reports an OSC 8 link's target on hover and on click, and the
+  integration test gained a row whose link text is itself a different web address.
+- Two doc lines for the path click sat above the load-failure banner's handler. They moved with the handler.
+- UTERM-015 records the change as superseded in part, with a Decision Log entry.
+- Left to the user: how the notice reads in the overlay on a real remote session, such as `ssh` with `-L 8080:...`
+  and a printed `http://localhost:8080/`, in both themes. `TerminalLinkUITests` attaches a screenshot of it from a
+  scripted OSC 7. The notice also shows for a host the classifier cannot read, which WebKit will likely refuse.
+- Not run yet: `TerminalLinkUITests`, with its two new web tests. The UI runner timed out enabling automation mode, so
+  the class has not run against this change. The UI tests build.
 
 ### M5: Scripts and controllers
 
@@ -863,6 +906,46 @@ and the path-reading power, and after UTERM-062 M5, so a script's file open adds
   when more than 10 files would open, its title counts those, and refusals are posted whether or not the user
   confirms. A program's open and a terminal click ask before any path is looked at, so their question still counts
   every file. (work-queue best guess)
+- 2026-12-12: M4 best guesses (work-queue best guess).
+  1. The host classifier lives in the browser's model module, which imports no AppKit or WebKit and already holds the
+     address rules. The terminal gains one package dependency on it. If wrong, it moves to the applet kit.
+  2. On local output, `http` and `https` open as web links, `file:` opens as a path, and every other scheme opens
+     nothing, `mailto` included. M4 says "web URL", and a printed app scheme would start another app. If wrong,
+     `mailto` joins, and the walk opens the mail app without asking.
+  3. The hover shows the address libghostty reported, which for an OSC 8 link is its target. When Foundation encodes
+     it, such as a non-ASCII host as punycode or a space as `%20`, the overlay shows the encoded form, since that is
+     what the window receives and what opens. The click stays bound to the reported text. If wrong, such an address
+     is refused, and printed non-ASCII links stop opening.
+  4. A web address with a user name before its host is refused, with its own message. `trusted.example@evil.example`
+     reads as one host and loads the other, and a middle-cut overlay could hide which follows. This matches the
+     `file:` link rule. If wrong, such addresses open and show whole.
+  5. "Private-range" includes 100.64/10 and the old site-local fec0::/10. NAT64 64:ff9b::/96 is left out. 0.0.0.0/8
+     and `::` count as unspecified, which the M4 check names through `0.0.0.0`. An IPv4-compatible `::a.b.c.d` is
+     judged by the IPv4 inside it.
+  6. A web click has no per-tab bound. Nothing parks a thread, the window asks its questions one at a time, and a
+     queued question whose tab closed never shows. If wrong, a per-tab flag like the path click's would bound it.
+  7. The notice appears only on remote-marked tabs, as the decision states.
+  8. The path click handler moved beside the link handler in the window.
+  9. The classifier fails toward the notice. A host whose last label is a number but which fails the IPv4 parse, a
+     bracketed host libc rejects or one with a zone, bytes that are not UTF-8, an empty host, and a non-ASCII digit in
+     the last label all count as local. WebKit refuses most of them, so the notice costs nothing, and a reading where
+     the two parsers part still warns. Both the reported text and Foundation's form are judged.
+- 2026-12-12: Amended M4's first check and its last for the best guesses above. The first said "A Cmd-click on a web
+  URL or OSC 8 link in a terminal pane opens through the walk". It now names `http` and `https`, printed or as an OSC 8
+  link's target, and refuses one with a user name. The last said Cmd-hover "shows its real target, whatever its OSC 8
+  text says", and now adds "in the form the window receives it". Amended "Loopback and private addresses from remote
+  output", which listed loopback, link-local, and private-range literals. It now adds unspecified literals and a host
+  the classifier cannot read, per best guesses 5 and 9. (work-queue best guess)
+- 2026-12-12: M4 review fix. The overlay cut every target in the middle, web addresses included. In a narrow pane,
+  `https://accounts.example.com.attacker.example/…/accounts.example.com/login` read as
+  `https://accounts.example.com…accounts.example.com/login`, the same hazard best guess 4 refuses user names for. A web
+  address now keeps its scheme and authority whole, as WebKit's rules read them, plus the character after them. Only
+  the rest is cut. When the scheme and host alone do not fit, the label wraps to more lines rather than refusing the
+  address, since a wrap shows the host whole and keeps the link usable. An address whose authority WebKit would read
+  only after stripping spaces is never cut at all. A path keeps the middle cut UTERM-015 M6 settled. It names a local
+  file and has no host for a cut to forge. The review also asked whether a web target can hold non-ASCII. It cannot:
+  Foundation punycodes every host it accepts, percent-encodes the rest, and refuses a host that breaks the bidi rule.
+  A test pins it. (work-queue best guess)
 
 ## References
 

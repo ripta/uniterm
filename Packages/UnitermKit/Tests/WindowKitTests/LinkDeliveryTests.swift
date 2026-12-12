@@ -70,6 +70,31 @@ final class LinkDeliveryTests: XCTestCase {
     XCTAssertTrue(fixture.handoff.opened.isEmpty)
   }
 
+  /// Catches a window that treats a local address as anything but a web link. A terminal shows a
+  /// notice for one on remote output and still sends it, so the walk must open it like any other:
+  /// in the nearest browser, with no question. Foundation finds no host in `http:127.1`, and the
+  /// window still routes it by its scheme.
+  func testALocalAddressGoesToTheNearestBrowserWithNoQuestion() async throws {
+    let controller = try fixture.window(first: "origin")
+    let origin = controller.focusedPane
+    let near = try fixture.add("browser", to: controller, from: origin)
+    let local = try XCTUnwrap(URL(string: "http://127.1/"))
+    let schemeOnly = try XCTUnwrap(URL(string: "http:127.1"))
+
+    controller.paneArea.focus(origin)
+
+    let outcome = try await click(local, in: controller, from: origin)
+
+    controller.paneArea.focus(origin)
+
+    let second = try await click(schemeOnly, in: controller, from: origin)
+
+    XCTAssertEqual([outcome, second], [.opened, .opened])
+    XCTAssertEqual(try browser(controller, near).links, [local, schemeOnly])
+    XCTAssertTrue(fixture.box.asked.isEmpty)
+    XCTAssertTrue(fixture.handoff.opened.isEmpty)
+  }
+
   /// Catches a link clicked inside a browser that leaves its pane. The origin is checked first, so
   /// the pane opens it as its own new tab even when another browser is as close.
   func testALinkFromABrowserStaysInThatBrowser() async throws {

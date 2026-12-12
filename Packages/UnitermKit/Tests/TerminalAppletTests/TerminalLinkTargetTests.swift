@@ -62,14 +62,51 @@ final class TerminalLinkTargetTests: XCTestCase {
     }
   }
 
-  /// Catches a click on a web address or another scheme that does anything.
-  func testOtherSchemesAreNotFiles() {
+  /// Catches a scheme filter that opens more than web addresses and files, or fewer. A program
+  /// printed the text, and any other scheme would start another app. `http` and `https` in any
+  /// case open as web links, and `file:` opens as a path.
+  func testTheSchemeFilterOpensOnlyWebAddressesAndFiles() throws {
     for text in [
-      "https://example.com/a.txt", "http://example.com", "ssh://host/path", "mailto:a@b.example",
-      "ftp://host/a", "",
+      "https://example.com/a.txt", "http://example.com", "HTTPS://example.com/x",
+      "http://127.0.0.1:8080/a?q=1#f",
+    ] {
+      let url = try XCTUnwrap(URL(string: text))
+      XCTAssertEqual(TerminalLinkTarget.classify(text), .web(url), text)
+    }
+
+    XCTAssertEqual(TerminalLinkTarget.classify("file:///Users/me/a.txt"), .file("/Users/me/a.txt"))
+
+    for text in [
+      "ssh://host/path", "mailto:a@b.example", "ftp://host/a", "javascript:alert(1)",
+      "data:text/html,x", "about:blank", "vscode://file/a", "",
     ] {
       XCTAssertEqual(TerminalLinkTarget.classify(text), .notAFile, text)
     }
+  }
+
+  /// Catches a web address that opens with a user name before its host, or with text the overlay
+  /// would show as something else. `trusted.example@evil.example` reads as the first host and
+  /// loads the second, and a middle-cut overlay could hide which one follows.
+  func testAWebAddressTheOverlayCouldNotShowAsItIsIsRefused() {
+    for text in [
+      "https://user@example.com/", "https://a:b@example.com/",
+      "http:\\\\trusted.example@evil.example/",
+      "https://example.com/a\u{202E}b", "https://example.com/a\u{200B}b",
+      "https://example.com/\u{7}",
+    ] {
+      XCTAssertEqual(
+        TerminalLinkTarget.classify(text), .refused(.notPlainAddress), text.debugDescription)
+    }
+  }
+
+  /// Catches an overlay that shows text other than the address the window receives. Foundation
+  /// encodes a non-ASCII host and a space, and the target carries the encoded form.
+  func testAWebAddressIsTheFormTheWindowReceives() {
+    guard case .web(let url) = TerminalLinkTarget.classify("http://b\u{FC}cher.example/a b") else {
+      return XCTFail("a printable web address was not a web link")
+    }
+
+    XCTAssertEqual(url.absoluteString, "http://xn--bcher-kva.example/a%20b")
   }
 
   /// Catches text that would show as another path in the overlay. Control and format characters

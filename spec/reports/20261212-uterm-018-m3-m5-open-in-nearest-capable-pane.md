@@ -109,3 +109,94 @@ None.
 ### Lookahead
 
 A read-only plan for M4 was written during this review. It changed no file.
+
+## M4: terminal clicks
+
+Commit: "Open web addresses and paths clicked in the terminal through the nearest pane".
+
+A Cmd-click in the terminal on an `http` or `https` address now opens it in the nearest browser pane. The address may
+be printed or an OSC 8 link's target. A clicked path walks to the nearest pane that takes the file as a tab. On output
+marked remote, a web address opens after the hover showed it, and a path or any other scheme opens nothing. A hover
+there on a local-looking host adds a second line: "This address resolves on this Mac, not on the other host."
+
+The host is read by the rules WebKit follows, in plain Swift, in the browser's model module. It leans toward showing
+the notice: a host it cannot read counts as local. The terminal surface needed no change.
+
+### Checks
+
+- `make fmt`, `make lint`, `make check`, and the UI test build: pass, after the last edits.
+- `caffeinate -dimsu make test-package`: pass, 7,140 tests, 0 failures, 48 skipped, 1,041 seconds. It ran three
+  times, once per round of edits.
+- `TerminalLinkUITests`: not run. The UI runner could not start, twice for this milestone. Each time it reported
+  "Timed out while enabling automation mode" after 61 seconds. The test daemon's log shows the runner asked for
+  automation mode and got no answer. The same daemon process was still running, so nothing restarted. Two of the
+  class's four tests are new, and neither has run.
+- The M3 classes, tried again in the same two runs: not run, for the same reason.
+- Crash folder after each attempt: no report newer than the attempt's start.
+- The coordinator has viewed no screenshot for this milestone.
+
+Scope: the plan's list. The changed files matched the lookahead plan's list, which added `Package.swift`,
+`BrowserModel`, and `TerminalSurfaceTests` to the run plan's. The full package suite covers them. No shared UI test
+helper changed.
+
+### Tests
+
+- A classifier table of every form WebKit reads as local: short and numeric IPv4 forms, hex and octal parts, a
+  trailing dot, percent-encoding, full-width digits and dots, `localhost` names, credentials, backslashes, bracketed
+  IPv6, IPv4-mapped and IPv4-compatible forms, and the private ranges. Public hosts and lookalike names are not local.
+- The scheme filter as a table. Web addresses with credentials or unshowable characters are refused.
+- Clicks: one user link request per web click with the tab's lifetime, an OSC 8 target that must match the hover, the
+  remote cases under both remote signals, and the notice cases.
+- A row in the real libghostty: an OSC 8 link reports its target, not its text, on hover and on click.
+- Flipped: a terminal click on a path now adds a tab to the nearest viewer. It was seen failing on the old route.
+- Two new UI tests, built and not run.
+
+### Review findings
+
+- Reviewer: no correctness bug, and no input WebKit reads as local that the classifier misses.
+- Reviewer, plausible, security: the overlay cut long text in the middle, so a long web address in a narrow pane
+  could hide its real host. Traced and confirmed, with a test seen failing first. Fixed: the scheme and host always
+  show whole, only what follows is cut, and the overlay wraps when even the host does not fit. Paths keep their middle
+  cut.
+- Reviewer note, traced: Foundation never leaves a web address in non-ASCII form. Pinned with a test. No refusal was
+  added.
+- Reviewer: a chained doc sentence, a test of Foundation and not of uniterm, and a missing blank line. Fixed.
+- Reviewer notes left as they are: `[::2]` reads as unspecified, which shows a notice it need not. M4's check lists
+  three kinds of local host where the amended decision lists four.
+- `adr-impact`: no conflict. Consistent with ADR-01, ADR-05, ADR-08, and ADR-14. Advisory on ADR-15 and ADR-17, which
+  are proposed: no clash.
+
+### Best guesses
+
+All are in UTERM-018's Decision Log.
+
+- The classifier lives in the browser's model module, and the terminal applet now imports that module. If wrong, it
+  moves to the applet kit.
+- On local output, `http` and `https` open as web links and `file` as a path. No other scheme opens. `mailto` is left
+  out.
+- The overlay shows the address in the form that opens. The click stays bound to the text the terminal reported.
+- A web address with a user name is refused, with its own message.
+- Private ranges include 100.64/10 and fec0::/10. NAT64 is left out.
+- A web click has no in-flight bound.
+- The notice appears only on tabs marked remote.
+- A host the classifier cannot read counts as local.
+- The overlay wraps to keep a host whole. The other choice was to refuse the address.
+
+### Bugs found
+
+None open. One was in the uncommitted work and fixed before handback: on a remote tab, a web address with a user
+name got the path notice and the remote refusal.
+
+### ADR candidates
+
+Two were weighed and not recorded. One applet module importing another applet's model module is a first here, and no
+ADR says which module may depend on which. The proposal records it with its fallback. The terminal's scheme allowlist
+is recorded in both proposals.
+
+### Left to the user
+
+- How the notice reads in the overlay on a real remote session, in both themes.
+
+### Lookahead
+
+A read-only plan for M5 was written during this review. It changed no file.

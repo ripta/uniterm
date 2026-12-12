@@ -5,10 +5,73 @@ import XCTest
 /// may open. What only the real app shows is the overlay at the bottom left of the pane, the
 /// pointer reaching libghostty with the modifier, and the routed pane landing beside the clicked one.
 ///
-/// A folder is the target. A folder routed to the terminal opens a new terminal there, so no viewer
-/// is needed to see the open.
+/// A folder is the target of the path tests. A folder routed to the terminal opens a new terminal
+/// there, so no viewer is needed to see the open. The web tests print an address of the loopback
+/// fixture server beside a browser pane, and the server's log proves the click loaded it.
 @MainActor
 final class TerminalLinkUITests: UnitermUITestCase {
+  /// Launches a terminal beside a browser pane, starts the fixture server from the terminal, and
+  /// returns the address of a page it serves.
+  private func launchBesideABrowser() throws -> (
+    app: XCUIApplication, window: XCUIElement, terminal: XCUIElement,
+    server: BrowserFixtureServer, link: String
+  ) {
+    let shell =
+      #"{"type":"terminal","version":1,"payload":{"mode":"shell","tabs":[{"workingDirectory":null}],"selectedTab":0}}"#
+    let page =
+      #"{"type":"browser","version":1,"payload":{"tabs":[{"url":"about:blank","title":"Notes"}],"selected":0}}"#
+
+    try plantLayout(
+      """
+      {"version":1,"windows":[{"frame":{"x":100,"y":100,"width":1300,"height":700},"highWaterMark":3,
+      "focusedPane":1,"tree":{"kind":"split","id":3,"axis":"row","children":[
+      {"weight":0.5,"node":{"kind":"pane","id":1,"applet":\(shell)}},
+      {"weight":0.5,"node":{"kind":"pane","id":2,"applet":\(page)}}]}}]}
+      """)
+
+    let app = launchApp()
+    let window = mainWindow(in: app)
+    let terminal = waitForTerminal(in: app)
+    let server = BrowserFixtureServer(scratch: scratch)
+
+    addTeardownBlock { server.stop() }
+
+    XCTAssertTrue(
+      waitFor(window.groups["pane-1"], timeout: 10) { $0 == "focused" },
+      "the terminal did not hold the focus. \(focusReport(app))")
+
+    try server.write(
+      page: "linked.html", "<!doctype html><title>Linked</title><p>Linked fixture</p>")
+
+    let port = try server.start(in: self, app: app)
+
+    return (app, window, terminal, server, "http://127.0.0.1:\(port)/linked.html")
+  }
+
+  /// Waits for the click's page to load in a new selected tab of the browser pane, which takes the
+  /// focus, with no question about another app.
+  private func assertOpenedInTheBrowser(
+    _ window: XCUIElement, _ server: BrowserFixtureServer, file: StaticString = #filePath,
+    line: UInt = #line
+  ) {
+    let pane = window.groups["pane-2"]
+    let opened = pane.descendants(matching: .any)["tab-1"]
+
+    XCTAssertTrue(
+      server.waitForRequest("GET /linked.html"),
+      "no tab asked for the page. The server saw \(server.requests)", file: file, line: line)
+    XCTAssertTrue(
+      opened.appears(timeout: 10), "the browser pane has no new tab", file: file, line: line)
+    XCTAssertTrue(
+      waitFor(opened, timeout: 10) { $0 == "selected" }, "the new tab is not the selected one",
+      file: file, line: line)
+    XCTAssertTrue(
+      waitFor(pane, timeout: 10) { $0 == "focused" }, "the browser pane did not take focus",
+      file: file, line: line)
+    XCTAssertFalse(
+      window.sheets.firstMatch.exists, "the click asked about another app", file: file, line: line)
+  }
+
   private func makeFolder() throws -> URL {
     let name = "uniterm-click-\(UUID().uuidString.prefix(8))"
     let folder = URL(fileURLWithPath: NSTemporaryDirectory())
@@ -121,5 +184,86 @@ final class TerminalLinkUITests: UnitermUITestCase {
       waitFor(message, timeout: 5) { $0.contains("Not opened: a relative path") },
       "the message does not say why. It reads \(message.value as? String ?? "")")
     XCTAssertFalse(window.groups["pane-2"].exists, "a relative path opened a pane")
+  }
+
+  /// Catches a Command-click on a web address that does nothing, asks about another app, or opens
+  /// it anywhere but the browser pane beside the terminal. The overlay names the address with no
+  /// notice, since the output is local, and the click opens it as a new selected tab there. The
+  /// package tests prove the walk that picks the pane. Only the real app shows libghostty finding
+  /// the address and the tab loading it.
+  func testCommandClickOnAWebAddressOpensItInTheBrowserPaneBesideTheTerminal() throws {
+    let (app, window, terminal, server, link) = try launchBesideABrowser()
+
+    printText(link, in: app, terminal: terminal)
+
+    let preview = window.staticTexts["terminal-link-preview"]
+    let point = firstRow(of: terminal)
+
+    XCUIElement.perform(withKeyModifiers: .command) {
+      moveOnto(point, from: emptyArea(of: terminal))
+
+      XCTAssertTrue(preview.appears(timeout: 10), "no overlay with Command held over the address")
+      XCTAssertEqual(preview.value as? String, link)
+      XCTAssertFalse(
+        window.staticTexts["terminal-link-notice"].exists, "local output showed the notice")
+
+      let shot = XCTAttachment(screenshot: window.screenshot())
+
+      shot.name = "web-link-overlay"
+      shot.lifetime = .keepAlways
+      add(shot)
+
+      point.click()
+    }
+
+    assertOpenedInTheBrowser(window, server)
+  }
+
+  /// Catches a remote marker that turns off web links, and a local address from remote output that
+  /// opens with no word. An OSC 7 naming another host marks the tab remote. The overlay then names
+  /// the loopback address and says it resolves on this Mac, and the click still opens it, as it
+  /// must under an `ssh -L` forward.
+  func testOnRemoteOutputALoopbackAddressShowsTheNoticeAndStillOpens() throws {
+    let (app, window, terminal, server, link) = try launchBesideABrowser()
+    let script = scratch + "-remote.sh"
+
+    addTeardownBlock { try? FileManager.default.removeItem(atPath: script) }
+
+    try write(
+      """
+      printf '\\033]7;file://remote.example.invalid/tmp\\007'
+      printf '\\033[H\\033[2J'
+      echo \(link)
+
+      """, to: script)
+    runInTerminal(script, in: app)
+
+    XCTAssertTrue(
+      waitFor(terminal, timeout: 40) { $0.hasPrefix(String(link.prefix(20))) },
+      "the address never reached the first row. Screen: \(terminal.value as? String ?? "")")
+
+    let preview = window.staticTexts["terminal-link-preview"]
+    let notice = window.staticTexts["terminal-link-notice"]
+    let point = firstRow(of: terminal)
+
+    XCUIElement.perform(withKeyModifiers: .command) {
+      moveOnto(point, from: emptyArea(of: terminal))
+
+      XCTAssertTrue(notice.appears(timeout: 10), "no notice with Command held over the address")
+      XCTAssertEqual(preview.value as? String, link)
+      XCTAssertTrue(
+        (notice.value as? String ?? "").contains("resolves on this Mac"),
+        "the notice reads \(notice.value as? String ?? "")")
+
+      let shot = XCTAttachment(screenshot: window.screenshot())
+
+      shot.name = "remote-local-notice"
+      shot.lifetime = .keepAlways
+      add(shot)
+
+      point.click()
+    }
+
+    assertOpenedInTheBrowser(window, server)
   }
 }
