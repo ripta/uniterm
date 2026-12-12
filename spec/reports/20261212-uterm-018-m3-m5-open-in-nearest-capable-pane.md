@@ -378,3 +378,26 @@ suite covers them.
   and in the placement run only in tests, and so does M3's check "A batch asks the type chooser once for each
   ambiguous type". Wiring the chooser or removing the arms is a design call for the user.
 - No UI class has run on the row's final tree. The classes are listed above.
+
+## UI classes, run after the row
+
+The UI runner started again once the user re-authorized it. Two runs on 2026-12-12 cover every class this report
+lists as not run. Both ran on a tree that also held the next row's first milestone, uncommitted. That milestone adds
+a browser save command and changes no file-open or link code.
+
+- 11:39, seven classes, 45 tests, 1 failure. `FileOpenUITests` (13), `LaunchServicesOpenUITests` (2),
+  `OpenPanelUITests`, `ScriptOpenUITests` (2), `TerminalLinkUITests` (4), and `BrowserUITests` (17) passed.
+- The failure was `ScriptRunUITests.testAScriptOpensAFolderInANewPaneAndAFileAsATabInThePaneItNames`, the M5 test on
+  its first real run: "the panes never opened".
+- The defect was in the test. The script exited 0 and printed `folder opened true` and `file opened true`. The test
+  waited on `pane-3`. A pane's identifier carries its tree node ID, and the group the first open makes takes an ID of
+  its own, so no pane is numbered 3.
+- The fix waits on the text viewer, which opens last, and asserts exactly three panes. It is the commit "Count the
+  panes a script's opens leave, not a pane by number". No product code changed.
+- 11:48, `ScriptRunUITests` alone, 6 tests, all passed.
+- No crash report is newer than either run, in `DiagnosticReports` or its `Retired` folder.
+- Screenshots viewed: `routed-images-as-tabs` shows four tabs in one image pane with the last selected.
+  `web-link-overlay` shows the whole address. `remote-local-notice` shows the address and "This address resolves on
+  this Mac, not on the other host." Only the light theme was captured for the notice.
+
+This replaces "No UI class has run on the row's final tree" under "Left open" above.
