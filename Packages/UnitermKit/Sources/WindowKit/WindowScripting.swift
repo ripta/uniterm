@@ -51,7 +51,7 @@ public final class WindowScripting: ScriptWindowAPI {
   private let directories: DirectoryResolver
   private let scopedOpener: ScopedOpener
   private let maxWalksPerCaller: Int
-  private let sheetSleeper: FileOpenCommands.SheetSleeper
+  private let sheetSleeper: RoutedOpener.SheetSleeper
   private let appIsActive: @MainActor () -> Bool
 
   private var preparingPresenterWindows: Set<UInt64> = []
@@ -76,7 +76,7 @@ public final class WindowScripting: ScriptWindowAPI {
     directories: DirectoryResolver,
     scopedOpener: @escaping ScopedOpener = { ScopedOpen.open(path: $0, in: $1) },
     maxWalksPerCaller: Int = WindowScripting.defaultMaxWalksPerCaller,
-    sheetSleeper: @escaping FileOpenCommands.SheetSleeper = FileOpenCommands.sheetPoll,
+    sheetSleeper: @escaping RoutedOpener.SheetSleeper = RoutedOpener.sheetPoll,
     appIsActive: @escaping @MainActor () -> Bool = { NSApp.isActive }
   ) {
     self.sheetSleeper = sheetSleeper
@@ -845,13 +845,9 @@ public final class WindowScripting: ScriptWindowAPI {
     return ids(controller, pane: created, tab: firstTab(of: created, in: controller))
   }
 
+  /// See `RoutedOpener.waitForSheetToDetach`.
   private func waitForSheetToDetach(from window: NSWindow?) async {
-    var polls = 0
-
-    while let window, window.attachedSheet != nil, polls < FileOpenCommands.sheetPolls {
-      polls += 1
-      await sheetSleeper()
-    }
+    await RoutedOpener.waitForSheetToDetach(from: window, sleeper: sheetSleeper)
   }
 
   public func openTab(

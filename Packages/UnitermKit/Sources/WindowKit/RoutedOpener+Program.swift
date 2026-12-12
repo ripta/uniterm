@@ -36,18 +36,12 @@ extension RoutedOpener {
   func programFileRoute(
     _ file: URL, kind: FileKind, into named: RouteAnchor?
   ) async -> ProgramFileRoute {
-    let router = FileRouter(
-      declarations: declarations, types: types, savedChoices: store.choices(),
-      pathKind: { _ in .success(kind) })
-
-    switch await router.decisions(for: [file])[0] {
+    switch await fileRouter(kind: kind).decisions(for: [file])[0] {
     case .refused(_, let refusal):
       return .refused(refusal.message(for: file))
 
     case .choose(_, let candidates, _, let type):
-      let refusal = RouteRefusal.ambiguous(type: type, applets: candidates.map(\.displayName))
-
-      return .ambiguous(refusal.message(for: file))
+      return .ambiguous(Self.ambiguity(of: file, type: type, candidates: candidates))
 
     case .open(_, let typeID, let startDirectory, _):
       if let named {
@@ -67,23 +61,4 @@ extension RoutedOpener {
   func loadsPages(_ typeID: String) -> Bool {
     pageLoadingTypes.contains(typeID)
   }
-
-  /// Makes the applet a routed file opens in, through the applet's own source factory.
-  func makeApplet(for file: URL, typeID: String, startDirectory: String) throws -> any Applet {
-    guard let factory = factories[typeID] else {
-      throw RoutedOpenFailure(
-        "\u{201C}\(file.lastPathComponent)\u{201D} has no applet to open it.")
-    }
-
-    return try factory(file, startDirectory)
-  }
-}
-
-/// A failure whose text is already a sentence for the caller.
-struct RoutedOpenFailure: LocalizedError {
-  let text: String
-
-  init(_ text: String) { self.text = text }
-
-  var errorDescription: String? { text }
 }

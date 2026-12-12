@@ -27,10 +27,10 @@ public struct RoutedPane {
 public typealias OpenWithPresenter =
   @MainActor (_ model: OpenWithModel, _ window: NSWindow?) async -> OpenWithOutcome
 
-/// What a caller's authority says about one open.
+/// What a program's authority says about one open through `RoutedOpener.open`.
 ///
-/// A program's open is the same open as the user's, and the new pane takes focus either way. The
-/// default asks about a large batch itself.
+/// The options govern only the batch confirmation. The default asks about a large batch itself.
+/// Where the files land, and that the new pane takes focus, do not depend on them.
 public struct RoutedOpenOptions: Sendable, Equatable {
   /// A question that listed these files already asked the user, so the batch confirmation is
   /// skipped. The count the question named is the count that opens. A standing grant asks nothing,
@@ -46,6 +46,15 @@ public struct RoutedOpenOptions: Sendable, Equatable {
   public static let approvedProgram = RoutedOpenOptions(countApproved: true)
 }
 
+/// The router has no factory for the file's applet type. The text is already a sentence.
+struct NoAppletForFile: LocalizedError {
+  let file: URL
+
+  var text: String { "\u{201C}\(file.lastPathComponent)\u{201D} has no applet to open it." }
+
+  var errorDescription: String? { text }
+}
+
 /// What an open did. The failures are already posted as one message.
 public struct RoutedOpenReport {
   public var opened: [RoutedPane] = []
@@ -56,11 +65,16 @@ public struct RoutedOpenReport {
 /// the main thread, then hands it to a pane.
 ///
 /// The user's opens from Finder, the Dock, File > Open, and a click on a path in a terminal walk
-/// to the nearest pane that opens each file, through `openNearest`. A program's open never walks.
-/// It goes through `open`, which makes a new pane for each file: a single file opens beside the
-/// anchor pane, and a batch opens in one new window, each file splitting the largest pane there.
-/// Either way, a file that finds no room, or whose window has a sheet, opens in a new window
-/// instead. A routed pane starts in its file's folder, wherever it lands.
+/// to the nearest pane that opens each file, through `openNearest`. A link a pane asks to open
+/// walks through `route`.
+///
+/// A program's open never walks. `uniterm open` and an allowed Launch Services sender go through
+/// `open`, which makes a new pane for each file: a single file opens beside the anchor pane, and a
+/// batch opens in one new window, each file splitting the largest pane there. A script's or
+/// controller's `open-file` goes through `programFileRoute`, and can add a tab to a pane it names.
+///
+/// A new pane that finds no room, or whose window has a sheet, opens in a new window instead. A
+/// routed pane starts in its file's folder, wherever it lands.
 @MainActor
 public final class RoutedOpener {
   /// Asks the user which applet opens a file that several applets claim equally. Nil cancels.
@@ -154,8 +168,26 @@ public final class RoutedOpener {
     }
   }
 
-  /// Routes the files to new panes, with no walk. A program's open comes here. The router sees the
-  /// saved choices as they are now.
+  /// The router over the declarations and the saved choices as they stand now. A caller that
+  /// already knows the path's kind passes it, so the path is not looked at again.
+  func fileRouter(kind: FileKind? = nil) -> FileRouter {
+    var reader = pathKind
+
+    if let kind { reader = { _ in .success(kind) } }
+
+    return FileRouter(
+      declarations: declarations, types: types, savedChoices: store.choices(), pathKind: reader)
+  }
+
+  /// The refusal of a file several applets win equally, for an open that asks no one.
+  static func ambiguity(
+    of file: URL, type: String, candidates: [AppletTypeDeclaration]
+  ) -> String {
+    RouteRefusal.ambiguous(type: type, applets: candidates.map(\.displayName)).message(for: file)
+  }
+
+  /// Routes the files to new panes, with no walk. `uniterm open` and an allowed Launch Services
+  /// sender come here. The router sees the saved choices as they are now.
   ///
   /// A batch above the confirmation threshold asks first, before any path is looked at, and a
   /// refusal opens nothing. A program's open, through the launch coordinator, reaches the question
@@ -171,10 +203,7 @@ public final class RoutedOpener {
       }
     }
 
-    let router = FileRouter(
-      declarations: declarations, types: types, savedChoices: store.choices(),
-      pathKind: pathKind)
-    let decisions = await router.decisions(for: files)
+    let decisions = await fileRouter().decisions(for: files)
 
     var report = RoutedOpenReport()
     var ready: [Ready] = []
@@ -189,8 +218,7 @@ public final class RoutedOpener {
 
       case .choose(let file, let candidates, let startDirectory, let type):
         guard let chooser else {
-          let refusal = RouteRefusal.ambiguous(type: type, applets: candidates.map(\.displayName))
-          report.failures.append(refusal.message(for: file))
+          report.failures.append(Self.ambiguity(of: file, type: type, candidates: candidates))
           continue
         }
 
@@ -219,9 +247,7 @@ public final class RoutedOpener {
   public func openWithChoice(
     _ file: URL, from anchor: RouteAnchor?, present: OpenWithPresenter
   ) async -> RoutedOpenReport {
-    let router = FileRouter(
-      declarations: declarations, types: types, savedChoices: store.choices(),
-      pathKind: pathKind)
+    let router = fileRouter()
 
     var report = RoutedOpenReport()
 
@@ -287,17 +313,23 @@ public final class RoutedOpener {
     anchor.flatMap { $0.controller.window != nil ? $0 : nil }
   }
 
+  /// Makes the applet a routed file opens in, through the applet's own source factory. A type with
+  /// no factory throws `NoAppletForFile`, and a factory's own error passes through.
+  func makeApplet(for file: URL, typeID: String, startDirectory: String) throws -> any Applet {
+    guard let factory = factories[typeID] else { throw NoAppletForFile(file: file) }
+
+    return try factory(file, startDirectory)
+  }
+
   func make(
     _ file: URL, typeID: String, startDirectory: String, into ready: inout [Ready],
     report: inout RoutedOpenReport
   ) {
-    guard let factory = factories[typeID] else {
-      report.failures.append("\u{201C}\(file.lastPathComponent)\u{201D} has no applet to open it.")
-      return
-    }
-
     do {
-      ready.append((file, try factory(file, startDirectory)))
+      ready.append(
+        (file, try makeApplet(for: file, typeID: typeID, startDirectory: startDirectory)))
+    } catch let missing as NoAppletForFile {
+      report.failures.append(missing.text)
     } catch {
       report.failures.append(
         "\u{201C}\(file.lastPathComponent)\u{201D} could not be opened: "

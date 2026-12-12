@@ -325,3 +325,56 @@ All are in UTERM-018's Decision Log.
 
 Three were weighed and not recorded. The power for a named pane is the P8 question above, which is the user's. The
 external program's anchor is UTERM-069's rule. The real-path delivery is recorded in the proposal.
+
+## Row review
+
+Commit: "Drop the file branch of the link route". The review covered the row's four commits together.
+
+### Findings
+
+- Reviewer: no security or behavior bug across the three milestones. The user's opens reach only the walk. `uniterm
+  open` and an allowed sender reach only the placement. `open-file` reaches only its own route. No program reaches the
+  user's walk.
+- Reviewer, confirmed: the link route's file branch was dead. After M3 and M4 no source sends a file as a link. The
+  terminal sends `http` and `https`. The text viewer adds `mailto`. The browser's hand-off excludes `file`. The
+  implementer traced the same three sites. Removed, with the tests that covered only it. Three of those tests proved
+  contracts the walk still has, and they moved to `NearestOpenTests`.
+- The earlier commit "Refuse a program's file that several applets open equally" had patched only that dead branch.
+  Its change is gone with the branch. `ScriptFileOpenTests.testSeveralWinnersFailAndAskNothing` owns that contract on
+  the live path.
+- A `file:` address that reaches the link route is now refused before any path is read, with one message. Before, it
+  read the path and refused with one of three. A test for this was seen failing first.
+- Reviewer: four duplications. The router's setup, the ambiguous-file text, the applet factory lookup, and the sheet
+  wait each have one owner now. The three resolution switches stay apart, because their outcomes differ.
+- Reviewer: two stale doc comments, M3's As built contradicting M4's, a wrong line in `docs/scripting.md`, and a
+  process line in M5's As built. Fixed.
+- `adr-impact`: no conflict with an accepted ADR. One advisory on ADR-15, which is proposed. When two applets open a
+  file equally, the user's open asks which and a program's open is refused. ADR-15 says an action asks the same
+  whoever starts it. M5's check asks for the refusal, so the run kept it. Left to the user.
+- Freeze check, run with the row's four commits: clean for this row.
+
+### Checks
+
+- `make fmt`, `make lint`, `make check`, and the UI test build: pass.
+- `caffeinate -dimsu make test-package`: pass, 7,168 tests, 0 failures, 48 skipped. It ran before the last three
+  edits, which changed only comments and docs. After them, `make lint` passed, and so did `OpenWalkTests`,
+  `NearestOpenTests`, `LinkDeliveryTests`, and `RoutedOpenerTests`, 76 tests.
+- UI classes: not run. The fixes reach `FileOpenUITests`, `LaunchServicesOpenUITests`, `OpenPanelUITests`,
+  `ScriptOpenUITests`, `ScriptRunUITests`, and `TerminalLinkUITests`. The UI runner still cannot start.
+
+Scope: the fixes changed only `WindowKit` sources and tests, `docs/scripting.md`, and the proposal. The full package
+suite covers them.
+
+### Best guesses
+
+- A `file:` address at the link route is refused for every caller. The other choice was to turn it into a file and
+  send it through the walk. No source sends one, so that would open a path nothing uses.
+- "The capability contract" says a `file:` URL becomes a file target before it is matched. It stays as written. Every
+  source that opens one converts it first.
+
+### Left open
+
+- The type chooser has no production caller. The app builds its router without one. So the chooser arms in the walk
+  and in the placement run only in tests, and so does M3's check "A batch asks the type chooser once for each
+  ambiguous type". Wiring the chooser or removing the arms is a design call for the user.
+- No UI class has run on the row's final tree. The classes are listed above.

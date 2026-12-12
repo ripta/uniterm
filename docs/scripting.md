@@ -30,10 +30,14 @@ no reply carries them.
 
 ## What a Call Takes
 
-A call names its target. A call with no target, or one that names an old numeric form, is refused.
+A call names its target. A call with no target, or one that names an old numeric form, is refused. Among pane-level
+calls, `open-file` alone has an optional target.
 
 - A pane-level call takes a pane identity. These are `open-pane`, `open-tab`, `open-file`, and `request-layout`, and an
   applet command that acts on the pane as a whole, such as the browser's `open`.
+- `open-file` takes its pane identity as the optional `:pane`. Without it, the file opens by placement, in a new pane
+  beside the program's own pane. That works only when the file's applet never takes a file in place. See
+  [Opening a File](#opening-a-file) for where a program in no uniterm tab places it.
 - A call on an applet with tabs takes a tab identity. This holds for `send-command` and `send`. A pane identity is
   refused for such an applet, and the refusal says to name a tab. Nothing falls back to the tab the user has selected.
   The text, image, map, and data viewers are such applets.

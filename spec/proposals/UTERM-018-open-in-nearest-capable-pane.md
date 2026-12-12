@@ -463,7 +463,8 @@ None.
 - The walk never chooses a pane in another window
 - A pane that cannot open the target right now handles the open the way its own Open… does, and the walk never moves
   the open to a farther pane
-- A `file:` URL is matched as a file, not by its scheme
+- A `file:` URL is never matched by its scheme. A source that opens one sends it as a file, and one that reaches the
+  link route is refused. Amended 2026-12-12; see Decision Log.
 - An origin pane that closes while a user open is in flight is revalidated at placement, and the open falls back to
   the no-origin anchor
 - The distance metric lives in the pane model, and UTERM-004's nearest rule can call the same code
@@ -480,19 +481,19 @@ None.
 
 **As built:**
 
-- The walk is `OpenWalk` in the window kit, and `RoutedOpener.route(_:from:caller:lifetime:)` is its entry point. It
-  answers with a destination pane, a new pane for a file, a hand-off to macOS, a cancel, or a refusal. A new pane
-  carries the origin as checked after the last wait. Delivery is the caller's. The window's link delivery calls it, from
-  M2. Finder and File > Open keep the old placement, and M3 and later still wait on UTERM-062. Amended 2026-11-28; see
-  Decision Log.
+- The walk is `OpenWalk` in the window kit. `RoutedOpener.route(_:from:caller:lifetime:)` is its entry point for a
+  link. It answers with a destination pane, a hand-off to macOS, a cancel, or a refusal. A `file:` URL is refused
+  before any path is looked at. Delivery is the caller's. The window's link delivery calls it, from M2. The user's
+  files walk through `openNearest`, from M3, and a program's file open has a route of its own, from M5. Amended
+  2026-12-12; see Decision Log.
 - The caller is the user or a program. A user whose origin is gone starts at the focused pane of the window that was
   key last. A program whose pane is gone is refused by name before any path is looked at, and never takes the user's
   focus, as ADR-16 P3 requires. A program's open also never hands a link to macOS.
 - A program's open never walks. `OpenWalk.programDestination` takes only the pane the program names, and only when its
   applet is the winning type. A file also needs an applet that takes a file as its source. Otherwise a URL open is
-  refused by name, and a file open asks for a new pane beside the program's pane, which is placement and not a walk. A
-  program's open never reaches a pane the user made by position, as ADR-14 requires. `userCandidates` serves the
-  user's walk alone. Amended 2026-11-28; see Decision Log.
+  refused by name. A program's file open makes a new pane only by placement, never by a walk; see M5. A program's open
+  never reaches a pane the user made by position, as ADR-14 requires. `userCandidates` serves the user's walk alone.
+  Amended 2026-12-12; see Decision Log.
 - `MainWindowController.userCandidates(appletTypeID:in:)` holds the controller-owned-group filter, so the walk and
   UTERM-061's palette share it.
 - The pane model's `nearestOrder(from:)` and `nearest(from:among:)` hold the metric and the tie rule once. They return
@@ -533,7 +534,8 @@ None.
   claim another origin.
 - The window routes the link as the request's caller, the user's for a click, from the clicked pane. A pane route goes to the pane's applet through the
   new `URLTabOpening` contract in the applet kit, and the pane takes focus. A hand-off to macOS and a cancel answer as
-  such. A `newPane` route cannot come from a link, so it is refused with a message.
+  such. The router refuses a `file:` URL that reaches the link route, with a message. Amended 2026-12-12; see
+  Decision Log.
 - `BrowserApplet.openLink(_:)` opens a tab after the selected one, selects it, loads it, and takes the keyboard only
   when the pane held it. The address meets the page scheme rule, and a refused scheme posts and opens nothing. The tab
   uses the pane's one website data store, restores like any tab, and never counts toward the page tab limit.
@@ -601,9 +603,9 @@ Starts after UTERM-062 M5, so every viewer takes an open as a tab.
 
 - The user's opens go through `RoutedOpener.openNearest`. Finder and the Dock reach it through the launch coordinator,
   and File > Open through its command. Open With walks to the nearest pane of the picked applet too, and Clear Saved
-  Choice routes the file again through the same walk; see Decision Log. Each file resolves through `FileRouter` as
-  `route` does, and each group takes the walk's own destination. A pane adds its files through the existing
-  `TabAdding` call, so no viewer changed.
+  Choice routes the file again through the same walk; see Decision Log. Each file resolves through `FileRouter`, and
+  each group takes the walk's own destination. A pane adds its files through the existing `TabAdding` call, so no
+  viewer changed. Amended 2026-12-12; see Decision Log.
 - A program's open never walks. An allowed Launch Services sender and `uniterm open` keep one new pane for each file:
   one file beside the program's pane, and a batch in one new window. A terminal click keeps it too, until M4. So no
   program's open adds a tab yet, and the opening kind it spends at admission, which UTERM-075 built, is the whole of
@@ -624,8 +626,9 @@ Starts after UTERM-062 M5, so every viewer takes an open as a tab.
   new window and no path opens in a pane already open.
 - UTERM-015 records the change as superseded in part, with a Decision Log entry. Its placement tests that cover the
   user's sources moved to the walk: beside the origin in the file's folder, the largest pane for a batch, and a new
-  window for a sheet, a full window, or no window. The tests of the old placement stay, since programs and terminal
-  clicks use every case of it.
+  window for a sheet, a full window, or no window. The tests of the old placement stay, since `uniterm open` and an
+  allowed Launch Services sender use every case of it. Amended 2026-12-12: M4 moved terminal clicks to the walk; see
+  Decision Log.
 - The confirmation counts only the files that would open, and a decline still posts the refusals; see Decision Log.
 - Left to the user: an open from the real Finder and the real Dock, one file and a batch, landing as tabs in the
   nearest viewer. No test can send an event as Finder, so a sender fixture covers it.
@@ -746,8 +749,9 @@ and the path-reading power, and after UTERM-062 M5, so a script's file open adds
   the open needs is known only after the route. Every refusal adds no tab or pane and spends no turn, and tests assert
   each.
 - The route resolves the file through `FileRouter`, with the kind the scoped open found, and lands only through
-  `OpenWalk.programDestination`. It never walks, never asks, never posts, and never hands off. A program's route
-  through the window's link path also stops asking the type chooser; see Decision Log.
+  `OpenWalk.programDestination`. It never walks, never asks, never posts, and never hands off. It is the only route
+  a program's file takes. A `file:` URL that reaches the window's link path is refused for every caller, so nothing
+  there asks the type chooser. Amended 2026-12-12; see Decision Log.
 - A new pane is made only for an applet the catalog does not list as taking files as tabs, under pane control. A program
   in a tab opens it beside its own pane, which it must be able to address, as `open-pane` requires. A program that runs
   in no uniterm tab opens it where its `open-pane` in its own window does, through the same code. It joins the run's
@@ -765,7 +769,6 @@ and the path-reading power, and after UTERM-062 M5, so a script's file open adds
   needs write access to a directory in the scope. A sandboxed Janet script cannot make the swap.
 - `uniterm open` and an allowed Launch Services sender keep one new pane for each file; see Decision Log. Their code
   comments already said so after M4, so no code changed for them.
-- UTERM-049's proposal and the session report are not edited here. The coordinator owns both.
 - Left to the user: none beyond the UI runs. Not run: `ScriptRunUITests`, with its one new test, and
   `ScriptOpenUITests`. The UI tests build.
 
@@ -1060,6 +1063,29 @@ and the path-reading power, and after UTERM-062 M5, so a script's file open adds
   applets won the file, so a program's open could raise a question the user's own open asks. A regression test saw it
   route to the chooser's pick. The route now refuses such a file for a program and asks nothing. Production builds the
   router with no chooser, so the app behaved the same before. (work-queue best guess)
+- 2026-12-12: M3-M5 row review. The link route's file branch ran only in tests. Its one production caller is the
+  window's link delivery. The terminal sends it only `http` and `https`, the text viewer only `http`, `https`, and
+  `mailto`, and the browser's hand-off never `file`. The user's files walk through `openNearest`, and a program's
+  `open-file` takes its own route. So the file branch, its new-pane answer, and the window's arm for that answer are
+  removed, with the M5 fix above that lived in the branch. A `file:` URL that still reaches the link route is refused
+  before any path is looked at, for every caller, and nothing is asked or handed off. It was already refused in every
+  production case, with one of three texts after the path was typed. The walk's tests that covered only the branch
+  moved to `openNearest` where it lacked them: an origin that closes while the chooser is up, a new pane placed after
+  that wait, and a saved choice whose applet has a farther pane. Texts amended:
+  M1's check "A `file:` URL is matched as a file, not by its scheme" now says one is never matched by its scheme, a
+  source sends it as a file, and the link route refuses it. M1's first As built bullet named `route` as the walk's
+  entry point with "a new pane for a file" among its answers. It now names `route` as the entry point for a link, and
+  `openNearest` and the program's own route for files. M1's third As built bullet said a program's file open "asks
+  for a new pane beside the program's pane". It now points to M5's placement. M2's As built said "A `newPane` route
+  cannot come from a link, so it is refused with a message". It now says the router refuses a `file:` URL. M3's first
+  As built bullet said files resolve "as `route` does", which no longer holds. M5's As built said a program's route
+  through the link path "stops asking the type chooser". It now says that path refuses every `file:` URL.
+  "The capability contract" still reads that a `file:` URL becomes a file target before it is matched. Each source
+  that opens one converts it first, and the router never matches one by scheme, so it is left as written.
+  (work-queue best guess)
+- 2026-12-12: M3-M5 row review, correction of fact. M3's As built said the tests of the old placement stay "since
+  programs and terminal clicks use every case of it". M4 moved terminal clicks to the walk, so it now names
+  `uniterm open` and an allowed Launch Services sender. (work-queue best guess)
 
 ## References
 

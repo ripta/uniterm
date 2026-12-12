@@ -54,12 +54,6 @@ extension MainWindowController {
 
     case .refused:
       return .refused
-
-    case .newPane:
-      // A link names a web or mail address, so no walk of one asks for a new pane. A file address
-      // that reached here would open nothing, and the user hears so.
-      statusCenter.post(level: .warning, text: "uniterm did not open \(link.absoluteString).")
-      return .refused
     }
   }
 

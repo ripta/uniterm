@@ -38,7 +38,7 @@ final class FileOpenCommandsTests: XCTestCase {
   private func makeCommands(
     _ fixture: RoutingFixture, script: PanelScript,
     present: @escaping OpenWithPresenter = { _, _ in .cancelled },
-    sleeper: @escaping FileOpenCommands.SheetSleeper = {},
+    sleeper: @escaping RoutedOpener.SheetSleeper = {},
     directories: DirectoryResolver? = nil,
     panelWait: @escaping PanelWait = DirectoryResolver.twoSeconds
   ) -> FileOpenCommands {
@@ -183,7 +183,7 @@ final class FileOpenCommandsTests: XCTestCase {
 
     await makeCommands(fixture, script: script, sleeper: { sleeps += 1 }).open(from: anchor)
 
-    XCTAssertEqual(sleeps, FileOpenCommands.sheetPolls)
+    XCTAssertEqual(sleeps, RoutedOpener.sheetPolls)
     XCTAssertNotNil(window.attachedSheet)
     XCTAssertEqual(anchor.controller.paneIDs.count, 1)
     XCTAssertEqual(fixture.windows.controllers.count, 2)

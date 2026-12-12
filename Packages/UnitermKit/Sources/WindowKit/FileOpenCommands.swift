@@ -17,7 +17,7 @@ public final class FileOpenCommands {
   private let opener: RoutedOpener
   private let picker: OpenPicker
   private let present: OpenWithPresenter
-  private let sleeper: SheetSleeper
+  private let sleeper: RoutedOpener.SheetSleeper
   private let directories: DirectoryResolver
   private let panelWait: PanelWait
 
@@ -26,19 +26,11 @@ public final class FileOpenCommands {
   private var waitingWindows: Set<ObjectIdentifier> = []
   private var waitingWithoutWindow = false
 
-  /// Waits one poll interval while a sheet detaches. Tests inject their own.
-  public typealias SheetSleeper = RoutedOpener.SheetSleeper
-
-  /// How many times a sheet gets a chance to detach.
-  static let sheetPolls = RoutedOpener.sheetPolls
-
-  public static let sheetPoll: SheetSleeper = RoutedOpener.sheetPoll
-
   public init(
     opener: RoutedOpener, directories: DirectoryResolver,
     picker: @escaping OpenPicker = SystemOpenPanel.pick,
     present: @escaping OpenWithPresenter = FileOpenCommands.presentChooser,
-    sleeper: @escaping SheetSleeper = FileOpenCommands.sheetPoll,
+    sleeper: @escaping RoutedOpener.SheetSleeper = RoutedOpener.sheetPoll,
     panelWait: @escaping PanelWait = DirectoryResolver.twoSeconds
   ) {
     self.opener = opener

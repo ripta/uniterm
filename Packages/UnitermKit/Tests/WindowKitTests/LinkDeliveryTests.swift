@@ -393,9 +393,9 @@ final class LinkDeliveryTests: XCTestCase {
     assertPosted("Fixture Browser could not open the link.", in: controller, since: before)
   }
 
-  /// Catches a file address that opens nothing and says nothing. The router answers with a new
-  /// pane, which a link never takes, so the window says it did not open the address.
-  func testAFileLinkThatWantsANewPanePostsOneWarningOnTheBar() async throws {
+  /// Catches a file address that opens nothing and says nothing, or says it twice. A file never
+  /// opens as a link, so the router refuses it and the window's bar shows that one warning.
+  func testAFileLinkPostsOneWarningOnTheBar() async throws {
     let controller = try fixture.window()
     let before = controller.statusCenter.history.count
     let file = try fixture.textFile("a.txt")
@@ -403,7 +403,7 @@ final class LinkDeliveryTests: XCTestCase {
     let outcome = try await click(file, in: controller, from: controller.focusedPane)
 
     XCTAssertEqual(outcome, .refused)
-    assertPosted("uniterm did not open \(file.absoluteString).", in: controller, since: before)
+    assertPosted(RoutedOpener.fileLinkRefusal(file), in: controller, since: before)
   }
 
   /// Catches a chosen pane that cannot take the link, such as one that closed or changed applet

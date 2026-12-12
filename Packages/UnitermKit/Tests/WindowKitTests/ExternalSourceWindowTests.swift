@@ -311,7 +311,7 @@ final class ExternalSourceWindowTests: XCTestCase {
 
     let (opened, _) = try await openFirst()
 
-    XCTAssertEqual(sleeps, FileOpenCommands.sheetPolls)
+    XCTAssertEqual(sleeps, RoutedOpener.sheetPolls)
     XCTAssertNotEqual(opened, user.scriptWindowID)
     XCTAssertEqual(windows.controllers.count, 2)
   }

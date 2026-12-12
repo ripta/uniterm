@@ -101,9 +101,6 @@ extension RoutedOpener {
   /// equally, and groups the files by applet. A refused file becomes a failure. A type whose
   /// chooser the user cancelled opens none of its files.
   func groups(of files: [URL], report: inout RoutedOpenReport) async -> [WalkGroup] {
-    let router = FileRouter(
-      declarations: declarations, types: types, savedChoices: store.choices(), pathKind: pathKind)
-
     var picks: [String: String?] = [:]
     var groups: [WalkGroup] = []
 
@@ -115,7 +112,7 @@ extension RoutedOpener {
       }
     }
 
-    for decision in await router.decisions(for: files) {
+    for decision in await fileRouter().decisions(for: files) {
       switch decision {
       case .refused(let file, let refusal):
         report.failures.append(refusal.message(for: file))
@@ -125,8 +122,7 @@ extension RoutedOpener {
 
       case .choose(let file, let candidates, let start, let type):
         guard let chooser else {
-          let refusal = RouteRefusal.ambiguous(type: type, applets: candidates.map(\.displayName))
-          report.failures.append(refusal.message(for: file))
+          report.failures.append(Self.ambiguity(of: file, type: type, candidates: candidates))
           continue
         }
 
