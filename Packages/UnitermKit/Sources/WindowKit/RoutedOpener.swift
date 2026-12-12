@@ -53,12 +53,14 @@ public struct RoutedOpenReport {
 }
 
 /// The one route from a path to a pane. It asks the router which applet type opens each file, off
-/// the main thread, then makes the applet through that type's source-taking factory and places it.
+/// the main thread, then hands it to a pane.
 ///
-/// A single file opens beside the anchor pane, and a file that finds no room, or whose window has
-/// a sheet, opens in a new window instead. A batch opens in one new window. Each file splits the
-/// largest pane, and a file that finds no room goes to a further new window. A routed pane starts
-/// in its file's folder, wherever it lands.
+/// The user's opens from Finder, the Dock, and File > Open walk to the nearest pane that opens
+/// each file, through `openNearest`. A program's open and a terminal click never walk. They go
+/// through `open`, which makes a new pane for each file: a single file opens beside the anchor
+/// pane, and a batch opens in one new window, each file splitting the largest pane there. Either
+/// way, a file that finds no room, or whose window has a sheet, opens in a new window instead. A
+/// routed pane starts in its file's folder, wherever it lands.
 @MainActor
 public final class RoutedOpener {
   /// Asks the user which applet opens a file that several applets claim equally. Nil cancels.
@@ -71,15 +73,20 @@ public final class RoutedOpener {
     public let candidates: [AppletTypeDeclaration]
   }
 
-  private typealias Ready = (file: URL, applet: any Applet)
+  /// Waits one poll interval while a sheet detaches. Tests inject their own.
+  public typealias SheetSleeper = @MainActor () async -> Void
+
+  typealias Ready = (file: URL, applet: any Applet)
 
   let windows: WindowSet
   let declarations: [AppletTypeDeclaration]
   let factories: [String: AppletSourceFactory]
+  let tabbedTypes: Set<String>
   let types: any ContentTypeSystem
   let store: SavedChoiceStore
   let chooser: Chooser?
-  private let confirmBatch: CloseConfirmer
+  let confirmBatch: CloseConfirmer
+  let sheetSleeper: SheetSleeper
   let handoff: any SystemHandoff
   let confirmHandoff: HandoffConfirmer
   var handoffQueues: [ObjectIdentifier: HandoffQueue] = [:]
@@ -92,11 +99,25 @@ public final class RoutedOpener {
   /// The most failure messages one summary names before it counts the rest.
   static let namedFailures = 3
 
+  /// How many times a sheet gets a chance to detach.
+  static let sheetPolls = 25
+
+  public static let sheetPoll: SheetSleeper = {
+    try? await Task.sleep(for: .milliseconds(20))
+  }
+
+  /// Makes the router.
+  ///
+  /// `tabbedTypes` names the applet types whose new pane holds a tab for each file, so a batch's
+  /// files of one such type share one new pane. Every other type opens one new pane for each file,
+  /// as the terminal does for a folder.
   public init(
     windows: WindowSet, declarations: [AppletTypeDeclaration],
-    factories: [String: AppletSourceFactory], types: any ContentTypeSystem = SystemContentTypes(),
+    factories: [String: AppletSourceFactory], tabbedTypes: Set<String> = [],
+    types: any ContentTypeSystem = SystemContentTypes(),
     store: SavedChoiceStore, chooser: Chooser? = nil,
     confirmBatch: @escaping CloseConfirmer = CloseDialog.present,
+    sheetSleeper: @escaping SheetSleeper = RoutedOpener.sheetPoll,
     pathKind: @escaping PathKindReader = PathInspector.kind,
     handoff: any SystemHandoff = WorkspaceHandoff(),
     confirmHandoff: @escaping HandoffConfirmer = CloseDialog.presentEnding
@@ -104,20 +125,36 @@ public final class RoutedOpener {
     self.windows = windows
     self.declarations = declarations
     self.factories = factories
+    self.tabbedTypes = tabbedTypes
     self.types = types
     self.store = store
     self.chooser = chooser
     self.confirmBatch = confirmBatch
+    self.sheetSleeper = sheetSleeper
     self.pathKind = pathKind
     self.handoff = handoff
     self.confirmHandoff = confirmHandoff
   }
 
-  /// Routes the files. The router sees the saved choices as they are now.
+  /// Gives a sheet that just answered time to leave its window. A window with a sheet attached
+  /// takes no new pane, and one placed then would land in a new window. The wait is bounded, so a
+  /// sheet that stays still gets the answer a window with a sheet gets.
+  static func waitForSheetToDetach(from window: NSWindow?, sleeper: SheetSleeper) async {
+    var polls = 0
+
+    while let window, window.attachedSheet != nil, polls < sheetPolls {
+      polls += 1
+      await sleeper()
+    }
+  }
+
+  /// Routes the files to new panes, with no walk. A program's open and a terminal click come here.
+  /// The router sees the saved choices as they are now.
   ///
-  /// A batch above the confirmation threshold asks first, and a refusal opens nothing. Every entry
-  /// point reaches the question through here, so none can skip it. An approval that already named
-  /// the count says so in `options`, and the batch is not asked about twice.
+  /// A batch above the confirmation threshold asks first, before any path is looked at, and a
+  /// refusal opens nothing. A program's open, through the launch coordinator, and a terminal click
+  /// reach the question here. The user's opens ask in `openNearest` instead. An approval that
+  /// already named the count says so in `options`, and the batch is not asked about twice.
   @discardableResult
   public func open(
     _ files: [URL], from anchor: RouteAnchor?, options: RoutedOpenOptions = RoutedOpenOptions()
@@ -166,7 +203,9 @@ public final class RoutedOpener {
 
   /// Opens one file with the applet the user picks in the Open With chooser. The chooser lists
   /// every applet that declares the file's type, and it can save the pick or clear a saved one.
-  /// Clearing routes the file again by rank. Cancelling opens nothing.
+  /// The file then walks to the nearest pane of the picked applet, as File > Open does, and opens
+  /// in a new pane beside the anchor when the window has none. Clearing routes the file again by
+  /// rank. Cancelling opens nothing.
   ///
   /// The chooser hangs from the anchor's window and is gone before the pane is placed, so a sheet
   /// never makes the window look full.
@@ -202,21 +241,21 @@ public final class RoutedOpener {
 
     switch await present(model, anchor?.controller.window) {
     case .open(let typeID, let save):
-      var ready: [Ready] = []
-      make(file, typeID: typeID, startDirectory: startDirectory, into: &ready, report: &report)
+      let group = WalkGroup(
+        appletTypeID: typeID, files: [(file: file, startDirectory: startDirectory)])
 
-      let live = Self.live(anchor)
-      place(ready, anchor: live, batch: false, report: &report)
-      summarize(report.failures, total: 1, anchor: live)
+      let origin = OpenWalk.origin(for: anchor, in: windows, caller: .user)
+      await deliver([group], from: origin, batch: false, report: &report)
+      summarize(report.failures, total: 1, anchor: origin)
 
       if save == .wroteNothing {
-        post(level: .warning, text: Self.choiceNotSavedNotice(forType: type), anchor: live)
+        post(level: .warning, text: Self.choiceNotSavedNotice(forType: type), anchor: origin)
       }
 
       return report
 
     case .clearedSavedChoice:
-      return await open([file], from: anchor)
+      return await openNearest([file], from: anchor)
 
     case .cancelled:
       return report
@@ -242,7 +281,7 @@ public final class RoutedOpener {
     anchor.flatMap { $0.controller.window != nil ? $0 : nil }
   }
 
-  private func make(
+  func make(
     _ file: URL, typeID: String, startDirectory: String, into ready: inout [Ready],
     report: inout RoutedOpenReport
   ) {
@@ -292,7 +331,7 @@ public final class RoutedOpener {
     }
   }
 
-  private func placeBeside(_ item: Ready, anchor: RouteAnchor) -> RoutedPane? {
+  func placeBeside(_ item: Ready, anchor: RouteAnchor) -> RoutedPane? {
     guard let pane = anchor.controller.placeRouted(item.applet, beside: anchor.pane) else {
       return nil
     }
@@ -300,14 +339,14 @@ public final class RoutedOpener {
     return RoutedPane(file: item.file, controller: anchor.controller, pane: pane)
   }
 
-  private func placeInLargest(_ item: Ready, in controller: MainWindowController) -> RoutedPane? {
+  func placeInLargest(_ item: Ready, in controller: MainWindowController) -> RoutedPane? {
     guard let pane = controller.placeRoutedInLargestPane(item.applet) else { return nil }
 
     return RoutedPane(file: item.file, controller: controller, pane: pane)
   }
 
   /// Posts one message for every file that failed, however many there were.
-  private func summarize(_ failures: [String], total: Int, anchor: RouteAnchor?) {
+  func summarize(_ failures: [String], total: Int, anchor: RouteAnchor?) {
     guard !failures.isEmpty else { return }
 
     let text: String
@@ -329,7 +368,7 @@ public final class RoutedOpener {
     "Your choice for \(type) files was not saved. " + SavedChoiceStore.unreadableWholeValueSentence
   }
 
-  private func post(level: StatusLevel, text: String, anchor: RouteAnchor?) {
+  func post(level: StatusLevel, text: String, anchor: RouteAnchor?) {
     if let anchor {
       anchor.controller.statusCenter.post(level: level, text: text)
     } else {

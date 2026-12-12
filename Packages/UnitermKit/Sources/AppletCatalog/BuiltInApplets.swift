@@ -23,6 +23,18 @@ public enum BuiltInApplets {
     QuestionsApplet.typeDeclaration,
   ]
 
+  /// The applet types that take a routed file as a tab of its own.
+  ///
+  /// The batch question counts new panes before any applet is made, so it reads this list instead of
+  /// asking an applet. A batch's files of one of these types share one new pane. A test holds the
+  /// list to the applets' own conformances.
+  public static let filesAsTabs: Set<String> = [
+    DataViewerApplet.typeDeclaration.typeID,
+    MapViewerApplet.typeDeclaration.typeID,
+    ImageViewerApplet.typeDeclaration.typeID,
+    TextViewerApplet.typeDeclaration.typeID,
+  ]
+
   /// The commands each built-in applet type registers. The app registers exactly this list, so a
   /// test over it covers every applet the app ships.
   @MainActor

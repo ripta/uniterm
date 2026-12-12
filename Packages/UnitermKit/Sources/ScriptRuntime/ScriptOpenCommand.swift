@@ -15,10 +15,11 @@ enum ScriptOpenCommand {
   static let usageText = """
     usage: uniterm open [--socket PATH] [--] path...
 
-    Asks the running uniterm to open each path in a new pane beside the one this command runs in.
-    A folder opens a terminal there. A relative path means what your shell means by it. uniterm
-    shows you the paths and asks before it opens anything, unless you allowed this terminal
-    session earlier.
+    Asks the running uniterm to open each path in a new pane of its own. One path opens beside the
+    pane this command runs in, and several open together in a new window. A path never opens in a
+    pane that is already open. A folder opens a new terminal pane at the folder. A relative path
+    means what your shell means by it. uniterm shows you the paths and asks before it opens
+    anything, unless you allowed this terminal session earlier.
 
     The command exits 80 when this terminal session has opened too often. Its budget refills over
     time, so try again later, or name every path in one command.

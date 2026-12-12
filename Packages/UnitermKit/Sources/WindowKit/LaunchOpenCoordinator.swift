@@ -41,7 +41,8 @@ public enum ProgramOpenApproval: Sendable, Equatable {
 }
 
 /// Takes the files that Launch Services hands the app, decides whether the sender may open them,
-/// and routes them to panes.
+/// and routes them to panes. An Apple opener's files walk to the nearest pane that opens them, as
+/// the user's own open does. A program's files each open in a new pane.
 ///
 /// Apple's openers are the user's act. Every other sender's event is one operation in the pending
 /// indicator, and the question lists every path. Nothing touches a path before the user allows it,
@@ -316,29 +317,31 @@ public final class LaunchOpenCoordinator {
 
     guard !files.isEmpty else { return }
 
-    let anchor: RouteAnchor?
-    let options: RoutedOpenOptions
-
     switch request.origin {
     case .launchServices:
-      anchor = windows.launchAnchor()
-      options = RoutedOpenOptions()
+      let anchor = windows.launchAnchor()
+
+      bringForward(anchor)
+      await opener.openNearest(files, from: anchor)
 
     case .program(let programAnchor, let approval):
-      anchor = programAnchor() ?? windows.launchAnchor()
+      let anchor = programAnchor() ?? windows.launchAnchor()
 
+      bringForward(anchor)
+
+      // A program's open never walks to a pane the user made. Each file opens in a new pane.
       switch approval {
-      case .namedRequest: options = .approvedProgram
-      case .standingGrant: options = RoutedOpenOptions()
+      case .namedRequest: await opener.open(files, from: anchor, options: .approvedProgram)
+      case .standingGrant: await opener.open(files, from: anchor)
       }
     }
+  }
 
+  private func bringForward(_ anchor: RouteAnchor?) {
     if let anchor {
       windows.bringForward(anchor.controller)
     } else {
       NSApp.activate()
     }
-
-    await opener.open(files, from: anchor, options: options)
   }
 }

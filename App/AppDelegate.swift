@@ -791,7 +791,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     routedOpener = RoutedOpener(
       windows: windows, declarations: BuiltInApplets.declarations, factories: sourceFactories,
-      store: SavedChoiceStore(defaults: defaults))
+      tabbedTypes: BuiltInApplets.filesAsTabs, store: SavedChoiceStore(defaults: defaults))
 
     if let routedOpener {
       windows.routedOpener = routedOpener

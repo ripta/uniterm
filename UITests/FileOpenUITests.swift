@@ -313,8 +313,9 @@ final class FileOpenUITests: UnitermUITestCase {
 
   /// Catches a batch above the threshold that opens without asking, a question with the wrong
   /// words or buttons, a Return that opens the batch, and a batch at the threshold that asks. The
-  /// question is the real dialog on the window. Cancel is its default, so Return opens nothing.
-  /// Ten files then open at once in a new window, with no question.
+  /// question is the real dialog on the window, and it counts the new panes. Cancel is its default,
+  /// so Return opens nothing. Ten files then open with no question, as ten tabs of one new data
+  /// viewer pane beside the terminal, with the last selected.
   func testOnlyABatchAboveTenAsksAndReturnCancelsIt() throws {
     let folder = try makeFolder()
     let files = try (1...11).map {
@@ -332,8 +333,7 @@ final class FileOpenUITests: UnitermUITestCase {
     XCTAssertTrue(question.appears(timeout: 15), "eleven files opened without a question")
     XCTAssertTrue(text("Open 11 files?", in: question).exists, "the question has the wrong title")
     XCTAssertTrue(
-      text("uniterm opens one pane for each of the 11 files.", in: question).exists,
-      "the question has the wrong detail")
+      text("11 open in a new pane.", in: question).exists, "the question has the wrong detail")
     XCTAssertTrue(question.buttons["Cancel"].exists, "the question has no Cancel")
     XCTAssertTrue(question.buttons["Open"].exists, "the question has no Open")
     XCTAssertEqual(question.buttons.count, 2, "the question offers more than Cancel and Open")
@@ -347,15 +347,30 @@ final class FileOpenUITests: UnitermUITestCase {
     app.typeKey("o", modifierFlags: .command)
     answerOpenPanel(choosing: Array(files.prefix(10)))
 
-    let batch = mainWindow(2, in: app)
-    XCTAssertTrue(batch.appears(timeout: 30), "ten files opened no new window")
+    let pane = newPane(in: window, apartFrom: ["pane-1"])
+    XCTAssertTrue(viewer("data-viewer", in: pane).appears(timeout: 30), "ten files opened no pane")
     XCTAssertFalse(window.sheets.firstMatch.exists, "ten files asked first")
+    XCTAssertTrue(
+      waitFor(tab(9, in: pane), timeout: 20) { $0 == "selected" }, "the tenth tab is not selected")
+    XCTAssertFalse(tab(10, in: pane).exists, "the pane holds more than the ten files")
+    XCTAssertEqual(panes(in: window).count, 2, "ten files opened more than one pane")
+    XCTAssertFalse(mainWindow(2, in: app).exists, "ten files opened a new window")
   }
 
-  /// Catches a confirmed batch that opens in the window it came from, drops a file, gives a file
-  /// the wrong viewer, or says a file failed. Twelve files of every viewer's types open one pane
-  /// each in new windows, and the first window keeps only its terminal.
-  func testAConfirmedBatchOpensOnePanePerFileInNewWindows() throws {
+  private func tab(_ index: Int, in pane: XCUIElement) -> XCUIElement {
+    pane.descendants(matching: .any)["tab-\(index)"]
+  }
+
+  /// The window's pane that shows `identifier`'s viewer.
+  private func pane(showing identifier: String, in window: XCUIElement) -> XCUIElement {
+    panes(in: window).containing(.any, identifier: identifier).firstMatch
+  }
+
+  /// Catches a confirmed batch that opens in a new window, gives each file a pane of its own, drops
+  /// a file, gives a file the wrong viewer, or says a file failed. Twelve files of every viewer's
+  /// types open as tabs, one new pane for each viewer, in the window they came from. The question
+  /// counts those panes.
+  func testAConfirmedBatchOpensEachViewersFilesAsTabsInOneNewPane() throws {
     let folder = try makeFolder()
     let routes =
       try oneOfEachType(in: folder) + [
@@ -386,41 +401,100 @@ final class FileOpenUITests: UnitermUITestCase {
     let question = window.sheets.firstMatch
     XCTAssertTrue(question.appears(timeout: 15), "twelve files opened without a question")
     XCTAssertTrue(text("Open 12 files?", in: question).exists, "the question has the wrong title")
+    XCTAssertTrue(
+      text("12 open in 4 new panes.", in: question).exists, "the question counts the wrong panes")
     question.buttons["Open"].click()
     XCTAssertTrue(waitForNoSheet(in: window, timeout: 10))
-
-    XCTAssertTrue(mainWindow(2, in: app).appears(timeout: 30), "the batch opened no new window")
 
     var expected: [String: Int] = [:]
     for route in routes { expected[route.viewer, default: 0] += 1 }
 
-    func counts() -> (panes: Int, viewers: [String: Int]) {
-      var panesSeen = 0
-      var viewers: [String: Int] = [:]
+    XCTAssertEqual(expected.count, 4)
 
-      for number in 2...6 where mainWindow(number, in: app).exists {
-        let batch = mainWindow(number, in: app)
-        panesSeen += panes(in: batch).count
+    XCTAssertTrue(
+      pollUntil(timeout: 60) { self.panes(in: window).count == 1 + expected.count },
+      "the window holds \(panes(in: window).count) panes, not the terminal and one per viewer")
 
-        for identifier in expected.keys {
-          viewers[identifier, default: 0] +=
-            batch.descendants(matching: .any).matching(identifier: identifier).count
-        }
-      }
+    for (identifier, count) in expected {
+      let pane = pane(showing: identifier, in: window)
 
-      return (panesSeen, viewers)
+      XCTAssertTrue(
+        tab(count - 1, in: pane).appears(timeout: 30), "\(identifier) does not hold \(count) tabs")
+      XCTAssertFalse(tab(count, in: pane).exists, "\(identifier) holds more than \(count) tabs")
+      XCTAssertEqual(
+        window.descendants(matching: .any).matching(identifier: identifier).count, 1,
+        "\(identifier) opened in more than one pane")
+    }
+
+    XCTAssertFalse(mainWindow(2, in: app).exists, "the batch opened a new window")
+    XCTAssertTrue(window.groups["pane-1"].textViews["terminal"].exists, "the terminal went away")
+    XCTAssertNil(failureMessage(in: window))
+  }
+
+  /// Catches files that split new panes while a pane of their viewer is open, tabs out of order,
+  /// a selection that is not the last file, and a batch that walks once for every type. A first
+  /// open makes one image viewer and one data viewer. Three images then open as three tabs in the
+  /// image viewer, in the order chosen, with the third selected. Two images and two CSV files
+  /// then add two tabs to each viewer, and no pane opens.
+  func testFilesOpenAsTabsInTheNearestViewerOfTheirType() throws {
+    let folder = try makeFolder()
+    let seedImage = try writePNG("00-seed.png", in: folder)
+    let seedTable = try write("n\n0\n", named: "00-seed.csv", in: folder)
+    let images = try ["c-third.png", "a-first.png", "b-second.png"].map {
+      try writePNG($0, in: folder)
+    }
+    let moreImages = try ["d.png", "e.png"].map { try writePNG($0, in: folder) }
+    let tables = try ["x.csv", "y.csv"].map { try write("n\n1\n", named: $0, in: folder) }
+
+    let app = launchApp()
+    let window = mainWindow(in: app)
+    _ = waitForTerminal(in: app)
+
+    app.typeKey("o", modifierFlags: .command)
+    answerOpenPanel(choosing: [seedImage, seedTable])
+
+    let imagePane = pane(showing: "image-viewer", in: window)
+    let tablePane = pane(showing: "data-viewer", in: window)
+
+    XCTAssertTrue(imagePane.appears(timeout: 20), "the seed image opened no image viewer")
+    XCTAssertTrue(tablePane.appears(timeout: 20), "the seed table opened no data viewer")
+    XCTAssertEqual(panes(in: window).count, 3)
+
+    focusTerminal(in: window)
+    app.typeKey("o", modifierFlags: .command)
+    answerOpenPanel(choosing: images)
+
+    for (offset, image) in images.enumerated() {
+      let shown = tab(offset + 1, in: imagePane)
+
+      XCTAssertTrue(shown.appears(timeout: 20), "\(image.lastPathComponent) got no tab")
+      XCTAssertEqual(shown.label, image.lastPathComponent, "tab \(offset + 1) is out of order")
     }
 
     XCTAssertTrue(
-      pollUntil(timeout: 60) { counts().panes == 12 && counts().viewers == expected },
-      "the batch windows hold \(counts()), not 12 panes of \(expected)")
+      waitFor(tab(3, in: imagePane), timeout: 10) { $0 == "selected" },
+      "the third image is not selected")
+    XCTAssertTrue(
+      waitFor(imagePane, timeout: 10) { $0 == "focused" }, "the image viewer took no focus")
+    XCTAssertEqual(panes(in: window).count, 3, "three images opened a pane")
 
-    XCTAssertEqual(panes(in: window).count, 1, "the first window gained a pane")
-    XCTAssertTrue(window.groups["pane-1"].textViews["terminal"].exists, "the terminal went away")
+    let shot = XCTAttachment(screenshot: window.screenshot())
 
-    for number in 1...6 where mainWindow(number, in: app).exists {
-      XCTAssertNil(failureMessage(in: mainWindow(number, in: app)), "window \(number)")
-    }
+    shot.name = "routed-images-as-tabs"
+    shot.lifetime = .keepAlways
+    add(shot)
+
+    focusTerminal(in: window)
+    app.typeKey("o", modifierFlags: .command)
+    answerOpenPanel(choosing: [moreImages[0], tables[0], moreImages[1], tables[1]])
+
+    XCTAssertTrue(tab(5, in: imagePane).appears(timeout: 20), "the images added no tabs")
+    XCTAssertTrue(tab(2, in: tablePane).appears(timeout: 20), "the tables added no tabs")
+    XCTAssertFalse(tab(6, in: imagePane).exists, "the image viewer took a table")
+    XCTAssertFalse(tab(3, in: tablePane).exists, "the data viewer took an image")
+    XCTAssertEqual(panes(in: window).count, 3, "the mixed batch opened a pane")
+    XCTAssertFalse(mainWindow(2, in: app).exists, "a batch opened a new window")
+    XCTAssertNil(failureMessage(in: window))
   }
 
   // MARK: Menus
@@ -428,7 +502,8 @@ final class FileOpenUITests: UnitermUITestCase {
   /// Catches File menu items that are missing, misnamed, or disabled, a pane-local Open that shows
   /// for the terminal or hides for a viewer, palette rows that read differently from the commands,
   /// and a Cmd-O that a viewer pane takes as its own Open. Cmd-O in the data viewer still asks for
-  /// the window's Open, starting in the viewer's folder, and the chosen file opens a further pane.
+  /// the window's Open, starting in the viewer's folder. The walk starts at the focused viewer, so
+  /// the chosen file adds a tab there and the first file keeps its own.
   ///
   /// The key each item carries is proven by `OpenCommandTests` and `SourceOpeningTests` on the
   /// built menu. XCUITest cannot read a menu item's key equivalent.
@@ -484,14 +559,15 @@ final class FileOpenUITests: UnitermUITestCase {
     XCTAssertEqual(asked?.hangsFromWindow, true)
     XCTAssertEqual(asked?.directory, folder.path, "Cmd-O did not start in the viewer's folder")
     XCTAssertTrue(
-      viewer("data-viewer", in: newPane(in: window, apartFrom: ["pane-1", "pane-2"]))
-        .appears(timeout: 20),
-      "Cmd-O in the viewer did not route a new pane")
+      waitFor(tab(1, in: viewerPane), timeout: 20) { $0 == "selected" },
+      "Cmd-O in the viewer did not add the file as a selected tab")
     XCTAssertTrue(
-      waitFor(viewerPane.staticTexts["data-viewer-file-name"], timeout: 5) {
-        $0 == "01-cities.csv"
+      waitFor(viewerPane.staticTexts["data-viewer-file-name"], timeout: 10) {
+        $0 == "02-inventory.csv"
       },
-      "Cmd-O replaced the viewer's file")
+      "the viewer does not show the chosen file")
+    XCTAssertTrue(tab(0, in: viewerPane).exists, "Cmd-O replaced the first file")
+    XCTAssertEqual(panes(in: window).count, 2, "Cmd-O in the viewer opened a pane")
   }
 
   /// Catches an Open in This Pane that opens a new pane or window, starts anywhere but the

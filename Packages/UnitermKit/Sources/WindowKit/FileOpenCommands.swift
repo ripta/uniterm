@@ -27,14 +27,12 @@ public final class FileOpenCommands {
   private var waitingWithoutWindow = false
 
   /// Waits one poll interval while a sheet detaches. Tests inject their own.
-  public typealias SheetSleeper = @MainActor () async -> Void
+  public typealias SheetSleeper = RoutedOpener.SheetSleeper
 
   /// How many times a sheet gets a chance to detach.
-  static let sheetPolls = 25
+  static let sheetPolls = RoutedOpener.sheetPolls
 
-  public static let sheetPoll: SheetSleeper = {
-    try? await Task.sleep(for: .milliseconds(20))
-  }
+  public static let sheetPoll: SheetSleeper = RoutedOpener.sheetPoll
 
   public init(
     opener: RoutedOpener, directories: DirectoryResolver,
@@ -57,14 +55,15 @@ public final class FileOpenCommands {
     await OpenWithChooser(model: model).present(in: window)
   }
 
-  /// Asks for files and folders, and opens each as the router decides. A single file opens beside
-  /// the anchor pane. Several follow the batch rule, which the router enforces.
+  /// Asks for files and folders, and opens each in the nearest pane that opens its type. A file
+  /// whose applet has no pane in the window opens in a new pane. Several follow the batch rule,
+  /// which the router enforces.
   public func open(from anchor: RouteAnchor?) async {
     let files = await pick(from: anchor, allowsMultipleSelection: true).filter(\.isFileURL)
 
     guard !files.isEmpty else { return }
 
-    await opener.open(files, from: anchor)
+    await opener.openNearest(files, from: anchor)
   }
 
   /// Asks for one file or folder, then shows the Open With chooser for it.
@@ -80,16 +79,9 @@ public final class FileOpenCommands {
     }
   }
 
-  /// Gives a sheet that just answered time to leave its window. The router treats a window with a
-  /// sheet attached as full, and a pane placed then would land in a new window. The wait is bounded,
-  /// so a sheet that stays still gets the router's answer.
+  /// See `RoutedOpener.waitForSheetToDetach`.
   private func waitForSheetToDetach(from window: NSWindow?) async {
-    var polls = 0
-
-    while let window, window.attachedSheet != nil, polls < Self.sheetPolls {
-      polls += 1
-      await sleeper()
-    }
+    await RoutedOpener.waitForSheetToDetach(from: window, sleeper: sleeper)
   }
 
   /// Resolves the start folder off the main thread, waiting at most two seconds, then shows the

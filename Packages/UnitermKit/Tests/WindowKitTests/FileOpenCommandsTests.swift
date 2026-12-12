@@ -204,9 +204,11 @@ final class FileOpenCommandsTests: XCTestCase {
     XCTAssertEqual(fixture.box.entries.map(\.start), [fixture.directory.path])
   }
 
-  /// Catches several chosen files split into the anchor's window one by one. A batch opens in one
-  /// new window, each file splitting the largest pane.
-  func testSeveralChosenFilesFollowTheBatchRule() async throws {
+  /// Catches several chosen files sent to a new window, the old batch rule, or a chosen file that
+  /// skips the walk. With no pane of the viewer in the window, and an applet that holds no tabs,
+  /// each file opens a new pane in the anchor's window. With a viewer pane beside the anchor, the
+  /// next chosen file adds a tab to it and opens no pane. `NearestOpenTests` proves the batch rule.
+  func testChosenFilesWalkToTheNearestPaneAndStayInTheAnchorsWindow() async throws {
     let fixture = try makeFixture()
     let anchor = try fixture.anchoredWindow()
     let first = try fixture.textFile("a.txt")
@@ -217,10 +219,24 @@ final class FileOpenCommandsTests: XCTestCase {
 
     await makeCommands(fixture, script: script).open(from: anchor)
 
-    XCTAssertEqual(fixture.windows.controllers.count, 2)
-    XCTAssertEqual(anchor.controller.paneIDs.count, 1)
-    XCTAssertEqual(fixture.windows.controllers.last?.paneIDs.count, 2)
+    XCTAssertEqual(fixture.windows.controllers.count, 1)
+    XCTAssertEqual(anchor.controller.paneIDs.count, 3)
     XCTAssertEqual(fixture.box.entries.map(\.file), [first, second])
+
+    let viewer = AddingFakeApplet()
+    viewer.typeID = "viewer"
+    let pane = try XCTUnwrap(anchor.controller.placeRouted(viewer, beside: anchor.pane))
+    anchor.controller.paneArea.focus(anchor.pane)
+
+    let third = try fixture.textFile("c.txt")
+    script.answer = [third]
+
+    await makeCommands(fixture, script: script).open(from: anchor)
+
+    XCTAssertEqual(viewer.added, [third])
+    XCTAssertEqual(anchor.controller.paneIDs.count, 4)
+    XCTAssertEqual(anchor.controller.focusedPane, pane)
+    XCTAssertEqual(fixture.box.entries.count, 2)
   }
 
   /// Catches a cancelled panel that still opens something.

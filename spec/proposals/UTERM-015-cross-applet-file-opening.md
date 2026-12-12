@@ -2,7 +2,7 @@
 
 **Status:** implemented
 **Created:** 2026-11-03
-**Updated:** 2026-11-26
+**Updated:** 2026-12-12
 
 ## Dependencies
 
@@ -327,6 +327,7 @@ case.
 ### Where a routed pane goes
 
 Superseded in part by UTERM-036; see Decision Log.
+Superseded in part by UTERM-018; see Decision Log.
 
 Original question: where the router places the pane a routed file opens in.
 
@@ -502,10 +503,12 @@ a libghostty that cannot mark rows, one remote session turns off clicks in that 
 - A routed pane starts in the file's folder, even when split beside a pane in another folder
 - A routed pane opens beside the pane the request came from, never in another window, and never joins a group a
   controller owns, tested against a fixture group and again against UTERM-004's groups once its M4 lands
+  Superseded in part by UTERM-018; see Decision Log.
 - A routed new window holds only the routed pane, starts no other shell, and inherits no directory
 - A saved choice survives a round trip through an older build, and a corrupt or unknown entry falls back to the rank
 - A batch opens in one new window, splitting the largest pane each time, and a window with a sheet attached is
   treated as having no room
+  Superseded in part by UTERM-018; see Decision Log.
 - The "Open With" choice lists every applet that declares the file's type, can save the choice for the file's exact
   type, and lets the user clear it
 - A saved choice for one type never routes a type that conforms to it, and a saved choice naming a missing applet, or
@@ -1462,6 +1465,14 @@ Amended 2026-11-03 and 2026-11-04; see Decision Log. Moved from M2. This milesto
 - 2026-11-26: Superseded in part by UTERM-065. An exec driver that holds UTERM-065's per-run read grant brings opens,
   and names paths in its scope. This replaces the 2026-11-16 best guess 8, that an exec driver brings no opens, for a
   driver that holds the grant.
+- 2026-12-12: Superseded in part by UTERM-018. A file the user opens from Finder, the Dock, File > Open, or Open With
+  walks to the nearest pane in the origin's window whose applet opens its type, and that pane adds it as a tab. Only a
+  file whose applet has no such pane opens in a new pane beside the origin. A batch from those sources works like a
+  drop: each applet's files become tabs in its nearest pane, and a group with no such pane opens in one new pane in
+  the origin's window that holds its files as tabs. This replaces, for those sources, "Where a routed pane goes"'s
+  rule that a routed pane opens beside the pane the request came from and its rule that a batch opens in one new
+  window, and the M1 checks that say so. A program's open and a terminal click keep both rules. The placement tests
+  moved to the walk in `NearestOpenTests`, and `FileOpenUITests` checks the tabs.
 
 ## References
 

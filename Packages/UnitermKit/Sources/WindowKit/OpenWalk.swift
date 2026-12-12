@@ -10,6 +10,15 @@ enum OpenWalkKind {
   case url
 }
 
+/// What the walk counts as capable, read from an applet's type, so a catalog test can check every
+/// shipped applet against it.
+public enum OpenCapability {
+  /// Whether a file target is capable in a pane of this type. See `OpenWalkKind`.
+  public static func takesFileInPlace(_ type: any Applet.Type) -> Bool {
+    type is any SourceReplacing.Type
+  }
+}
+
 /// Who an open acts for. The user's open may start at their focus. A program's open starts only at
 /// the pane it names, and fails when that pane is gone.
 public enum OpenCaller: Sendable, Equatable {
@@ -59,8 +68,15 @@ enum OpenWalk {
     let order = controller.paneArea.tree.nearestOrder(from: origin.pane) ?? controller.paneIDs
 
     return controller.userCandidates(appletTypeID: appletTypeID, in: order).first { pane in
-      kind == .url || controller.paneArea.applet(for: pane) is any SourceReplacing
+      capable(controller.paneArea.applet(for: pane), kind: kind)
     }
+  }
+
+  private static func capable(_ applet: (any Applet)?, kind: OpenWalkKind) -> Bool {
+    guard kind == .file else { return true }
+    guard let applet else { return false }
+
+    return OpenCapability.takesFileInPlace(type(of: applet))
   }
 
   /// The pane a program's open lands in. A program never walks, so the only candidate is the pane
@@ -72,7 +88,7 @@ enum OpenWalk {
     let applet = origin.controller.paneArea.applet(for: origin.pane)
 
     guard applet?.typeID == appletTypeID else { return nil }
-    guard kind == .url || applet is any SourceReplacing else { return nil }
+    guard capable(applet, kind: kind) else { return nil }
 
     return origin.pane
   }

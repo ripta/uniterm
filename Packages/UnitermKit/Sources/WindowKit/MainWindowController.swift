@@ -1113,6 +1113,21 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     return created
   }
 
+  /// Adds a tab for each routed file to the pane the walk chose, in order, and moves focus there.
+  /// The pane's applet adds them as it adds the user's own picks, so the last file ends selected.
+  /// Returns the adds, or nil when the pane is gone or holds no tabs, and nothing was added.
+  func addRoutedTabs(_ files: [URL], to pane: NodeID) -> [Task<Void, Never>]? {
+    guard contains(pane: pane), let adding = paneArea.applet(for: pane) as? any TabAdding else {
+      return nil
+    }
+
+    let adds = files.map { adding.addTab(chosen: $0) }
+
+    paneArea.focus(pane, keyboard: !isPaletteVisible)
+
+    return adds
+  }
+
   /// Splits the pane with the largest area in the current layout and puts a routed applet in the
   /// new pane. A nil return means the window refused: it has a sheet, or the largest pane has no
   /// room to split. The applet is untouched then, and the caller keeps it.

@@ -2,7 +2,7 @@
 
 **Status:** accepted
 **Created:** 2026-11-08
-**Updated:** 2026-11-28
+**Updated:** 2026-12-12
 
 ## Dependencies
 
@@ -76,10 +76,12 @@ The walk covers four sources:
 
 - Links clicked in an applet: the text viewer's PDF, RTF, Word, and Markdown links, and the browser's own new-tab
   clicks and non-web scheme hand-offs
-- Files opened from Finder, the Dock, and File > Open (Cmd-O). Each applet's pane-local Open… stays as it is: it
-  always opens in its own pane.
+- Files opened from Finder, the Dock, File > Open (Cmd-O), and File > Open With, including the file that Open With's
+  Clear Saved Choice routes again. Each applet's pane-local Open… stays as it is: it always opens in its own pane.
 - A Cmd-click on a URL or path in a terminal pane
 - Open requests from Janet scripts and UTERM-004 controllers
+
+Amended 2026-12-12; see Decision Log.
 
 ### An open with no origin pane
 
@@ -549,7 +551,7 @@ None.
 
 ### M3: Files from Finder and File > Open
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 Starts after UTERM-062 M5, so every viewer takes an open as a tab.
 
@@ -578,6 +580,38 @@ Starts after UTERM-062 M5, so every viewer takes an open as a tab.
   or in a new window when there is no room, a sheet is up, or no window exists
 - That new pane never joins a group a controller owns
 - A saved per-type choice whose applet has no pane opens a new pane of the saved applet, not of a nearer one
+
+**As built:**
+
+- The user's opens go through `RoutedOpener.openNearest`. Finder and the Dock reach it through the launch coordinator,
+  and File > Open through its command. Open With walks to the nearest pane of the picked applet too, and Clear Saved
+  Choice routes the file again through the same walk; see Decision Log. Each file resolves through `FileRouter` as
+  `route` does, and each group takes the walk's own destination. A pane adds its files through the existing
+  `TabAdding` call, so no viewer changed.
+- A program's open never walks. An allowed Launch Services sender and `uniterm open` keep one new pane for each file:
+  one file beside the program's pane, and a batch in one new window. A terminal click keeps it too, until M4. So no
+  program's open adds a tab yet, and the opening kind it spends at admission, which UTERM-075 built, is the whole of
+  the spend check. The user's own opens still spend nothing. A test pins each of these; see Decision Log.
+- The questions come in this order: the type chooser, once for each ambiguous type, then the confirmation above 10
+  files, which counts the tabs and the new panes. The router types the files before the confirmation, so it can count
+  them; see Decision Log. A group pane waits for the confirmation's sheet to leave its window before it is placed.
+- The confirmation counts a group's new pane from the catalog's list of applet types that take a file as a tab,
+  since no applet is made before the user answers. A catalog test holds the list, and the walk's own test for a file,
+  to the applets' conformances; see Decision Log.
+- A pane that the walk finds but that holds no tabs gets no file. Its group opens in a new pane instead. No shipped
+  applet is such a pane, as the catalog test proves.
+- A routed tab in a map with unsaved edits asks nothing and leaves the edited tab. A map test drives it through the
+  same tab-adding call the walk makes. Unchanged from UTERM-062, and proven there: Reopen Closed Tab or Pane brings
+  back any closed tab, and each applet's own Open… opens in its pane.
+- `uniterm open`'s help said every path opens "in a new pane beside" the command's pane. It now says a batch opens in a
+  new window and no path opens in a pane already open.
+- UTERM-015 records the change as superseded in part, with a Decision Log entry. Its placement tests that cover the
+  user's sources moved to the walk: beside the origin in the file's folder, the largest pane for a batch, and a new
+  window for a sheet, a full window, or no window. The tests of the old placement stay, since programs and terminal
+  clicks use every case of it.
+- The confirmation counts only the files that would open, and a decline still posts the refusals; see Decision Log.
+- Left to the user: an open from the real Finder and the real Dock, one file and a batch, landing as tabs in the
+  nearest viewer. No test can send an event as Finder, so a sender fixture covers it.
 
 ### M4: Terminal clicks
 
@@ -795,6 +829,40 @@ and the path-reading power, and after UTERM-062 M5, so a script's file open adds
   session, and the user's own opens spend nothing. M5's check said a script's file open into a viewer is refused as busy
   past UTERM-062's bound. It now spends the opening kind keyed by source and is refused as `rate-limited`. The Impacts
   entry for UTERM-062 follows. M3 and M5 are not started. (user decision, UTERM-075)
+- 2026-12-12: M3 best guesses (work-queue best guess).
+  1. Open With and Clear Saved Choice walk too. "Sources" names File > Open, and Open With sits beside it in the File
+     menu. "Rank versus distance" walks to the nearest pane of the applet the user picks. If wrong, Open With splits a
+     new pane beside the origin as before.
+  2. A program's open never walks, and keeps one new pane for each file, until M5. That covers an allowed Launch
+     Services sender and `uniterm open`. "Scripts and controllers" says a program's open never walks, and M5 owns where
+     it lands. Grouping a program's batch into tabs would change its approval question, which says each path opens in
+     its own pane. The M3 check on a program's routed opens that add a tab holds, since none adds a tab yet and every
+     one spends at admission. If wrong, `uniterm open` and a sender's batch should group into tabs, and their questions
+     change.
+  3. "Takes a file as a tab" means the applet adopts `SourceReplacing`, as "Applets whose open makes a new pane" says.
+     The catalog test also proves every such shipped applet adds a tab for each file.
+  4. The type chooser asks before the confirmation, so the confirmation can count exactly. The router types every file
+     before the confirmation. A user's own files may be typed before they ask, and a program's open asks before any
+     path is looked at, as before. If wrong, the confirmation asks first and cannot count an ambiguous type.
+  5. The confirmation reads, for example, "8 open as tabs in panes already in this window. 4 open in 2 new panes." It
+     counts a group's new pane from a catalog list of the applet types that take a file as a tab, since no applet is
+     made before the answer. The list is a new `BuiltInApplets` field, not a declaration field, and a catalog test holds
+     it to the applets' conformances.
+  6. A single file with no capable pane opens beside the origin, and a batch's group pane splits the largest pane, as
+     "The prompt when nothing opens a file" and "How a batch walks" each say.
+  7. `uniterm open`'s help was corrected to the placement it has, since it does not walk. The plan expected it to walk.
+  8. A pane the walk finds but whose applet cannot add tabs gets no file, and its group opens a new pane instead. A
+     routed file must never replace what a pane shows, under "What a pane does with an open". No shipped applet is
+     such a pane, and the catalog test proves it. If wrong, such a pane would replace its source, which no decision
+     allows.
+- 2026-12-12: Amended "Sources" for M3's review. Its second item read "Files opened from Finder, the Dock, and File >
+  Open (Cmd-O)." It now also names File > Open With, and the file Open With's Clear Saved Choice routes again, since
+  M3 walks both; see best guess 1 above. (work-queue best guess)
+- 2026-12-12: M3 review fix. The batch confirmation counted every file the user chose, refused ones included, while its
+  detail counted only the files that open. A decline also dropped the refusals unposted. The confirmation now asks only
+  when more than 10 files would open, its title counts those, and refusals are posted whether or not the user
+  confirms. A program's open and a terminal click ask before any path is looked at, so their question still counts
+  every file. (work-queue best guess)
 
 ## References
 

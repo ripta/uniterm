@@ -80,4 +80,19 @@ final class ScriptOpenCommandTests: XCTestCase {
 
     XCTAssertEqual(status, ScriptHelperMain.Exit.noInput)
   }
+
+  /// Catches help that says every path opens beside the command's pane. A batch opens in a new
+  /// window, and the user's own opens add tabs to panes already open, which this command never
+  /// does. A folder's line must not read as the pane already open. The window side is proven by
+  /// `ScriptOpenWindowTests`.
+  func testTheHelpSaysWhereSeveralPathsOpenAndThatNoneJoinsAnOpenPane() {
+    let help = ScriptOpenCommand.usageText.split(whereSeparator: \.isWhitespace).joined(
+      separator: " ")
+
+    XCTAssertTrue(help.contains("several open together in a new window"), help)
+    XCTAssertTrue(help.contains("never opens in a pane that is already open"), help)
+    XCTAssertTrue(help.contains("A folder opens a new terminal pane at the folder."), help)
+    XCTAssertFalse(help.contains("each path in a new pane beside"), help)
+    XCTAssertFalse(help.contains("opens a terminal there"), help)
+  }
 }

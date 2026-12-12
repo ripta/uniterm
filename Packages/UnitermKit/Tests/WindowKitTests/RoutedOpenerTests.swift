@@ -149,6 +149,8 @@ final class RoutedBox {
   var approve = true
 }
 
+/// The placement that opens a new pane for each file, with no walk. A program's open and a terminal
+/// click use it. The user's opens walk, and `NearestOpenTests` proves them.
 @MainActor
 final class RoutedOpenerTests: XCTestCase {
   private func makeFixture() throws -> RoutingFixture {
@@ -315,8 +317,9 @@ final class RoutedOpenerTests: XCTestCase {
     XCTAssertEqual(fixture.box.entries.count, limit + limit + 1)
   }
 
-  /// Catches a batch that splits the anchor's window, or leaves a file out. A batch opens in one
-  /// new window, and each file splits the largest pane there.
+  /// Catches a batch that splits the anchor's window, or leaves a file out. A batch that does not
+  /// walk, which is a program's, opens in one new window, and each file splits the largest pane
+  /// there. The user's batch walks, which `NearestOpenTests` proves.
   func testABatchOpensInOneNewWindowSplittingTheLargestPane() async throws {
     let fixture = try makeFixture()
     let anchor = try fixture.anchoredWindow()
