@@ -201,6 +201,13 @@ final class ImageHelperClient {
     return id
   }
 
+  /// Forgets the source the tab was about to show, so its open answers nothing. A request waiting
+  /// to be sent goes. One already in flight may finish, and the tab drops its answer.
+  func dropDisplay() {
+    cancelPending()
+    displaySource = 0
+  }
+
   /// Shows a source the helper opened earlier, as when the tab steps to an image it already holds.
   /// Returns false when the helper no longer keeps it.
   func select(source: UInt32) -> Bool {

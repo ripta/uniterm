@@ -543,6 +543,74 @@ final class ControlDispatcherTests: XCTestCase {
     XCTAssertEqual(setup.results.all["early"], .success(.object(["length": .number(5)])))
   }
 
+  /// Sends `seen` to `applet`, under the read grant `grant` names, and delivers it.
+  private func seen(
+    by applet: PathsFixture, on dispatch: ControlDispatcher,
+    grant: @escaping @MainActor () -> UInt64?
+  ) {
+    dispatch.submit(
+      submission("seen", type: PathsFixture.typeID), to: applet, authority: { nil },
+      reads: CommandReads(access: { .none }, grant: grant), reply: { _ in })
+    turn()
+  }
+
+  /// Catches a read grant watch handed to a caller whose access cannot end, a handler that runs
+  /// before the end, twice, or after it was added late, a handler that revalidates from inside
+  /// itself, and watches kept after they ended or once nothing holds them.
+  func testAReadGrantWatchComesOnlyWithAGrantEndsOnceAndIsPruned() throws {
+    let dispatch = dispatcher()
+    let applet = PathsFixture()
+
+    seen(by: applet, on: dispatch, grant: { nil })
+
+    XCTAssertNil(applet.lastReadGrant, "a caller with no grant got a watch")
+    XCTAssertEqual(dispatch.keptWatchCount, 0)
+
+    let token = GrantToken(1)
+
+    seen(by: applet, on: dispatch, grant: { token.value })
+
+    let watch = try XCTUnwrap(applet.lastReadGrant)
+    var ran = 0
+
+    XCTAssertTrue(watch.isLive)
+
+    watch.onEnd {
+      ran += 1
+      dispatch.revalidatePending()
+    }
+
+    dispatch.revalidatePending()
+
+    XCTAssertEqual(ran, 0, "a grant that stands ran the handler")
+
+    token.value = nil
+    dispatch.revalidatePending()
+
+    XCTAssertEqual(ran, 1)
+    XCTAssertFalse(watch.isLive)
+
+    var late = false
+
+    watch.onEnd { late = true }
+    dispatch.revalidatePending()
+
+    XCTAssertFalse(late, "a handler added after the end ran")
+    XCTAssertEqual(ran, 1, "the handler ran twice")
+    XCTAssertEqual(dispatch.keptWatchCount, 0, "an ended watch was kept")
+
+    let other = GrantToken(2)
+
+    seen(by: applet, on: dispatch, grant: { other.value })
+
+    XCTAssertEqual(dispatch.keptWatchCount, 1)
+
+    applet.forgetReadGrant()
+    dispatch.revalidatePending()
+
+    XCTAssertEqual(dispatch.keptWatchCount, 0, "a watch nothing holds was kept")
+  }
+
   /// Catches an applet that is gone with callers still waiting on it, which would leave them
   /// waiting for a reply that can never come. The window's pane close and window close are proved
   /// in the WindowKit tests.

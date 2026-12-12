@@ -1,4 +1,7 @@
+import CoreGraphics
 import CryptoKit
+import ImageIO
+import UniformTypeIdentifiers
 import XCTest
 
 /// Drives an exec pane in the real app, with the hosted fixtures a debug build registers behind
@@ -21,15 +24,22 @@ final class ExecPaneUITests: UnitermUITestCase {
   private static let command =
     #"{"name":"set-deck","arguments":{"titles":["Intro","Results","Close"]}}"#
 
-  /// Plants one window whose only pane is a slides fixture with a driver declared in `mode`.
+  /// The saved slides fixture with no deck, which most tests plant.
+  private static var slides: [String: Any] {
+    ["type": "fixture-slides", "version": 1, "payload": ["titles": [String](), "index": -1]]
+  }
+
+  /// Plants one window whose only pane runs `applet`, a slides fixture unless a test names
+  /// another, with a driver declared in `mode`. The driver's hello names `type` and `schema`.
   private func plantExecPane(
-    mode: String, keys: [String], rest: [String]? = nil, access: String = "disconnected"
+    mode: String, keys: [String], rest: [String]? = nil, access: String = "disconnected",
+    type: String = "fixture-slides", schema: String = "0", applet: [String: Any] = slides
   ) throws {
     let control: [String: Any] = [
       "access": access, "driver": "exec",
       "exec": [
         "argv": [
-          "/usr/bin/perl", Self.driverScript, mode, "fixture-slides", "0",
+          "/usr/bin/perl", Self.driverScript, mode, type, schema,
         ] + (rest ?? [Self.command]),
         "environmentKeys": keys,
       ],
@@ -39,13 +49,7 @@ final class ExecPaneUITests: UnitermUITestCase {
       "windows": [
         [
           "frame": ["x": 120, "y": 120, "width": 1000, "height": 640], "highWaterMark": 1,
-          "tree": [
-            "kind": "pane", "id": 1, "control": control,
-            "applet": [
-              "type": "fixture-slides", "version": 1,
-              "payload": ["titles": [String](), "index": -1],
-            ],
-          ],
+          "tree": ["kind": "pane", "id": 1, "control": control, "applet": applet],
         ]
       ],
     ]
@@ -670,6 +674,136 @@ final class ExecPaneUITests: UnitermUITestCase {
       missing.isEmpty,
       "the driver's stderr never showed: " + missing.joined(separator: " | ")
         + ". The rows were: " + values.joined(separator: " | "))
+  }
+
+  /// Writes a PNG of a solid color, `width` by `height`, into `folder`.
+  private func writePNG(
+    _ name: String, in folder: URL, red: CGFloat, width: Int = 600, height: Int = 400
+  ) throws {
+    let context = try XCTUnwrap(
+      CGContext(
+        data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpace(name: CGColorSpace.sRGB)!,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+
+    context.setFillColor(red: red, green: 0.4, blue: 1 - red, alpha: 1)
+    context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+
+    let data = NSMutableData()
+    let destination = try XCTUnwrap(
+      CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil))
+
+    CGImageDestinationAddImage(destination, try XCTUnwrap(context.makeImage()), nil)
+    CGImageDestinationFinalize(destination)
+
+    try (data as Data).write(to: folder.appendingPathComponent(name))
+  }
+
+  /// Catches a driver's read grant that never reaches an image pane in the real app, with the real
+  /// signed helper. The pane restores empty with a driver declared, the user runs it, and the
+  /// driver asks to read a folder of two images. The user allows it for the run. The driver shows
+  /// the folder in its own pane, waits for the listing to end, and steps to the second image. The
+  /// history shows both waits answered with the image's path, its index, and the count, and the
+  /// pane shows the second image.
+  ///
+  /// The package tests prove the scope, the redaction, the tab rule, and the end of the grant.
+  ///
+  /// Attaches `driver-image-read-panel` and `driver-image-pane`.
+  func testADriverAsksToReadAFolderTheUserAllowsAndItStepsAnImagePane() throws {
+    let made = URL(fileURLWithPath: NSTemporaryDirectory())
+      .appendingPathComponent("uniterm-driver-images-\(UUID().uuidString)", isDirectory: true)
+
+    try FileManager.default.createDirectory(at: made, withIntermediateDirectories: true)
+    addTeardownBlock { try? FileManager.default.removeItem(at: made) }
+
+    // The pane reports real paths. A temporary folder under `/var` is not one, and
+    // `resolvingSymlinksInPath` keeps `/var`, so the folder is named by its real path throughout.
+    let folder = URL(
+      fileURLWithPath: try XCTUnwrap(realpath(made.path, nil).map { String(cString: $0) }),
+      isDirectory: true)
+
+    try writePNG("a.png", in: folder, red: 1)
+    try writePNG("b.png", in: folder, red: 0)
+
+    let show = #"settle:{"name":"show","arguments":{"path":"\#(folder.path)"}}"#
+
+    try plantExecPane(
+      mode: "declare", keys: [],
+      rest: [
+        #"request:{"type":"request-read","directories":["\#(folder.path)"]}"#, show, "listed",
+        #"settle:{"name":"next","arguments":{}}"#,
+      ],
+      type: "image-viewer", schema: "0.0",
+      applet: [
+        "type": "image-viewer", "version": 1,
+        "payload": ["startDirectory": folder.path, "sort": "name"],
+      ])
+
+    let app = launchWithFixtures()
+    let window = mainWindow(in: app)
+    let run = window.buttons["pane-exec-run-1"]
+
+    XCTAssertTrue(run.appears(timeout: 20), "the restored pane shows no Run")
+
+    act("click Run", app) { run.click() }
+    approveOnce(in: app, value: nil)
+
+    let panel = openPendingRequests(in: app)
+    let row = panel.tables["pending-requests-table"].tableRows.firstMatch
+
+    XCTAssertTrue(row.appears(timeout: 20), "the read request never reached the panel")
+    act("select the request", app) { row.click() }
+
+    let detail = panel.staticTexts["pending-requests-detail"]
+
+    XCTAssertTrue(
+      waitFor(detail, timeout: 5) { $0.contains(folder.path) },
+      "the panel did not list the folder")
+
+    keepScreenshot(of: panel, named: "driver-image-read-panel")
+
+    act("click Allow for This Run", app) {
+      panel.buttons["pending-requests-allow-session"].click()
+    }
+    act("close the panel", app) { panel.buttons[XCUIIdentifierCloseWindow].click() }
+
+    // The key, not a click on the status bar, since an image pane's segments sit on the bar.
+    act("open the history", app) { app.typeKey("m", modifierFlags: [.command, .shift]) }
+
+    let rows = window.staticTexts.matching(identifier: "history-row")
+
+    XCTAssertTrue(rows.firstMatch.appears(timeout: 5), "the history never opened")
+
+    let expected = [
+      #""index":0,"outside-scope":false,"partial":"#, #""path":"\#(folder.path)/a.png""#,
+      #"{"count":2,"index":1,"outside-scope":false,"partial":false,"path":"\#(folder.path)/b.png","state":"shown"}"#,
+    ]
+    let deadline = Date().addingTimeInterval(20)
+    var values: [String] = []
+    var missing = expected
+
+    while Date() < deadline, !missing.isEmpty {
+      values = rows.allElementsBoundByIndex.map { ($0.value as? String) ?? "(no value)" }
+      missing = expected.filter { part in
+        // A history row starts with its level and source, so the driver's line sits after them.
+        !values.contains { $0.contains("): settled: ") && $0.contains(part) }
+      }
+
+      if !missing.isEmpty { Thread.sleep(forTimeInterval: 0.25) }
+    }
+
+    XCTAssertTrue(
+      missing.isEmpty,
+      "the driver's waits never answered with the images: " + missing.joined(separator: " | ")
+        + ". The rows were: " + values.joined(separator: " | "))
+
+    act("close the history", app) { app.typeKey("m", modifierFlags: [.command, .shift]) }
+
+    XCTAssertTrue(
+      window.descendants(matching: .any)["image-viewer"].appears(timeout: 10),
+      "no image viewer pane")
+
+    keepScreenshot(of: window, named: "driver-image-pane")
   }
 
   /// Catches a driver's full-page capture of a tab its layout opened that never reaches the panel,

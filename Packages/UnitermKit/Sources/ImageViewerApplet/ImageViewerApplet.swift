@@ -72,6 +72,14 @@ final class ImageTab: ViewerTab {
   var asideTask: AsideLoad?
   var asideGeneration = 0
 
+  /// The read grant of a program's load that has taken the tab and not yet settled. See
+  /// `ImageTab+DrivenLoad`.
+  var drivenLoad: ReadGrantWatch?
+
+  /// The display source a driven load left undecoded when its grant ended. Its late answers are
+  /// dropped.
+  var droppedSource: UInt32?
+
   /// True from the moment the pane opens the shown image in the helper again, as after the helper
   /// lost its source, until the helper answers. The answer replaces the source the image on
   /// screen is bound to.
@@ -396,6 +404,8 @@ final class ImageTab: ViewerTab {
     loading?.cancel()
     loadGeneration += 1
     loadOrigin = origin
+    drivenLoad = nil
+    droppedSource = nil
     stopSlideshow()
     clearImage()
     backdropReclaimed = false
@@ -494,6 +504,7 @@ final class ImageTab: ViewerTab {
   /// Starts showing `file` as the image the helper decodes. What the pane showed stays on screen
   /// until the new image arrives.
   func show(file: OpenedImageFile) {
+    droppedSource = nil
     openFile = file
     sourceName = file.name
     sourceModified = file.modified
@@ -672,6 +683,8 @@ final class ImageTab: ViewerTab {
   }
 
   private func failed(_ request: DecodeRequest?, _ kind: FailureKind, _ text: String) {
+    if droppedSource != nil, request == nil || request?.source == droppedSource { return }
+
     if let request, request.kind == .aside {
       asideDecodeFailed(request, kind, text)
       return
@@ -1307,6 +1320,7 @@ final class ImageTab: ViewerTab {
     defer {
       syncHiddenBackdrop()
       observeRemote()
+      settleDrivenLoad()
       resumeSettleWaiters()
     }
 

@@ -14,7 +14,17 @@ struct AsideFailure: LocalizedError, Equatable {
   /// The real path of the image that failed, which a program's reply is redacted against.
   var path: String?
 
+  /// True when the load stopped because the read grant of the program that asked for it ended.
+  var grantEnded = false
+
   var errorDescription: String? { message }
+
+  /// The load stopped because the program's read grant ended. The program learns of the end from
+  /// the grant's own notice, so its handle reads as any unreadable path does, with no path to show.
+  static let endedWithGrant = AsideFailure(
+    code: .unreadable,
+    message: "The driver's read grant ended before it loaded.",
+    path: nil, grantEnded: true)
 }
 
 /// A file that loads beside the image on screen.
@@ -34,6 +44,12 @@ final class ImageAside {
   /// The program's `show` this load belongs to, if any. It is held until the commit.
   let handle: Int?
 
+  /// The read grant the program's `show` was made under, when it can end before the commit.
+  let grant: ReadGrantWatch?
+
+  /// True once the grant ended while the load ran, so the load stops as ended, not superseded.
+  var grantEnded = false
+
   var loaded: LoadedSource?
   var image: OpenedImageFile?
 
@@ -49,11 +65,15 @@ final class ImageAside {
   /// Ends the load when the helper has said nothing for too long. It is cancelled with the wait.
   var timeout: Task<Void, Never>?
 
-  init(generation: Int, file: URL, startDirectory: String?, handle: Int?) {
+  init(
+    generation: Int, file: URL, startDirectory: String?, handle: Int?,
+    grant: ReadGrantWatch? = nil
+  ) {
     self.generation = generation
     self.file = file
     self.startDirectory = startDirectory
     self.handle = handle
+    self.grant = grant
   }
 
   var isWaitingOnHelper: Bool { finish != nil }
@@ -80,7 +100,7 @@ extension ImageTab {
     let sort = record.sort
     let supported = types
 
-    return startAside(file: file, startDirectory: startDirectory, handle: nil) {
+    return startAside(file: file, startDirectory: startDirectory, handle: nil, grant: nil) {
       await SourceLoader.load(
         path: file.path, bookmark: nil, storedKind: nil, wanted: nil, sort: sort, types: supported)
     }
@@ -93,12 +113,21 @@ extension ImageTab {
   ///
   /// The handle stays held until the file commits. A failure fails only that handle, and a warning
   /// tells the user why the pane still shows what it did.
-  func beginShow(opened: OpenedPath, scope: ReadScope, realPath: String, handle: Int) {
+  ///
+  /// A show made under a read grant that can end stops when the grant ends before the commit. The
+  /// pane has changed nothing for it, so it keeps what it showed. After the commit the tab watches
+  /// the load until it settles. See `ImageTab+DrivenLoad`.
+  func beginShow(
+    opened: OpenedPath, scope: ReadScope, realPath: String, handle: Int,
+    grant: ReadGrantWatch? = nil
+  ) {
     let sort = record.sort
     let supported = types
     let file = URL(fileURLWithPath: realPath)
 
-    let load = startAside(file: file, startDirectory: record.startDirectory, handle: handle) {
+    let load = startAside(
+      file: file, startDirectory: record.startDirectory, handle: handle, grant: grant
+    ) {
       await SourceLoader.load(
         opened: opened, scope: scope, realPath: realPath, sort: sort, types: supported)
     }
@@ -108,6 +137,9 @@ extension ImageTab {
         try await load.value
       } catch is CancellationError {
         return
+      } catch let failure as AsideFailure where failure.grantEnded {
+        // Ending the grant cancels the load, so the user is told why it stopped either way.
+        self?.pane?.warnThatLoadFailed(file, failure)
       } catch {
         // A later load can supersede this one after its failure was decided and before this task
         // ran. The failure then belongs to a load nobody waits on.
@@ -117,7 +149,7 @@ extension ImageTab {
   }
 
   private func startAside(
-    file: URL, startDirectory: String?, handle: Int?,
+    file: URL, startDirectory: String?, handle: Int?, grant: ReadGrantWatch?,
     load: @escaping @Sendable () async -> Result<LoadedSource, SourceLoadFailure>
   ) -> AsideLoad {
     supersedeAside()
@@ -125,7 +157,8 @@ extension ImageTab {
     guard !closed else { return Task { throw CancellationError() } }
 
     let job = ImageAside(
-      generation: asideGeneration, file: file, startDirectory: startDirectory, handle: handle)
+      generation: asideGeneration, file: file, startDirectory: startDirectory, handle: handle,
+      grant: grant)
 
     aside = job
     refresh()
@@ -141,12 +174,39 @@ extension ImageTab {
         self.failHandle(of: job, failure)
 
         throw failure
+      } catch is CancellationError where job.grantEnded {
+        self.failHandle(of: job, .endedWithGrant)
+
+        throw AsideFailure.endedWithGrant
       }
     }
 
     asideTask = task
 
+    grant?.onEnd { [weak self, weak job] in
+      guard let self, let job else { return }
+
+      self.stopForEndedGrant(job)
+    }
+
     return task
+  }
+
+  /// Stops a load whose program's read grant ended, as a later load would supersede it, except that
+  /// its handle fails. The pane has changed nothing for it. Its scan, its open, or its wait on the
+  /// helper ends, and nothing it finds afterwards commits.
+  private func stopForEndedGrant(_ job: ImageAside) {
+    guard aside === job, !job.grantEnded else { return }
+
+    job.grantEnded = true
+    aside = nil
+    asideTask?.cancel()
+    asideTask = nil
+    asideGeneration += 1
+
+    failHandle(of: job, .endedWithGrant)
+    job.end(.failure(CancellationError()))
+    refresh()
   }
 
   /// Ends the load beside the pane's image, if one runs, so a later load or a closing pane takes
@@ -184,6 +244,12 @@ extension ImageTab {
   }
 
   private func requireCurrent(_ job: ImageAside) throws {
+    if let grant = job.grant, !grant.isLive {
+      stopForEndedGrant(job)
+
+      throw CancellationError()
+    }
+
     try Task.checkCancellation()
 
     guard job.generation == asideGeneration, !closed else { throw CancellationError() }
@@ -480,6 +546,8 @@ extension ImageTab {
 
     guard asideTask?.isCancelled != true, job.generation == asideGeneration else { return }
 
+    guard job.grant?.isLive != false else { return stopForEndedGrant(job) }
+
     guard let bitmap = BitmapFactory.makeImage(header, pixels: pixels) else {
       failAside(job, code: .decoderFailed, "The image could not be shown.")
       return
@@ -540,6 +608,7 @@ extension ImageTab {
     if let handle = job.handle { remote.release(handle) }
 
     adopt(loaded, image: image, decoded: decoded)
+    watchDrivenLoad(job.grant)
     job.end(.success(()))
   }
 }

@@ -47,13 +47,18 @@ public struct ValidatedAppletCommand: Sendable, Equatable {
   /// Whose budget the command spends, or nil when it is not a program's.
   public let budget: ProgramBudgetSource?
 
+  /// The read grant `access` stands on, when it can end while the caller's run goes on, or nil.
+  /// Work the command starts that reads after `perform` returns stops when it ends.
+  public let readGrant: ReadGrantWatch?
+
   init(
     name: String, arguments: [String: JSONValue], opened: [String: OpenedPath] = [:],
     access: ReadAccess = .none, caller: AppletCaller? = nil, tab: AppletTabID? = nil,
     permissions: Set<AppletCommandPermission> = [], standing: Set<AppletCommandPermission>? = nil,
     callerKind: AppletCallerKind = .script, imageFolder: ImageFolderGrant? = nil,
-    budget: ProgramBudgetSource? = nil
+    budget: ProgramBudgetSource? = nil, readGrant: ReadGrantWatch? = nil
   ) {
+    self.readGrant = readGrant
     self.budget = budget
     self.imageFolder = imageFolder
     self.callerKind = callerKind

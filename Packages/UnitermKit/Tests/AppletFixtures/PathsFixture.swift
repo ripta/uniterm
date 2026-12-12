@@ -61,6 +61,13 @@ import SourceAccess
     /// What the last command carried in `imageFolder`, whether or not its schema declares one.
     public private(set) var lastCommandHeldGrant = false
 
+    /// The read grant watch the last command carried. The fixture holds it, as work the command
+    /// started would, until `forgetReadGrant`.
+    public private(set) var lastReadGrant: ReadGrantWatch?
+
+    /// Lets go of the last command's watch, as work that settled would.
+    public func forgetReadGrant() { lastReadGrant = nil }
+
     /// The path the pane shows, which a test sets to stand for a source the user opened.
     public var userFileSource: String?
 
@@ -76,6 +83,7 @@ import SourceAccess
       lastArguments = command.arguments
       accesses.append(command.access)
       lastCommandHeldGrant = command.imageFolder != nil
+      lastReadGrant = command.readGrant
 
       switch command.name {
       case "show-images":
