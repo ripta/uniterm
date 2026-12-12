@@ -196,7 +196,16 @@ final class ScriptRunUITests: UnitermUITestCase {
     let errors = (try? String(contentsOfFile: run.errors, encoding: .utf8)) ?? ""
 
     XCTAssertEqual(result, "exit=0\n", errors)
-    XCTAssertTrue(window.groups["pane-3"].appears(timeout: 10), "the panes never opened")
+
+    // A pane's identifier carries its node ID, and the group the first open made took an ID of its
+    // own, so the panes are counted rather than named. The viewer opened last, so once it shows,
+    // both opens have landed.
+    let panes = window.groups.matching(NSPredicate(format: "identifier MATCHES 'pane-[0-9]+'"))
+
+    XCTAssertTrue(
+      window.descendants(matching: .any)["text-viewer"].appears(timeout: 10),
+      "the text viewer never opened")
+    XCTAssertEqual(panes.count, 3, "the script's two opens did not leave three panes")
 
     keepElementScreenshot(window, named: "script-file-open")
 
