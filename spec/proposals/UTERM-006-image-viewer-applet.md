@@ -1,6 +1,6 @@
 # UTERM-006: Image Viewer Applet
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-10-31
 **Updated:** 2026-12-12
 
