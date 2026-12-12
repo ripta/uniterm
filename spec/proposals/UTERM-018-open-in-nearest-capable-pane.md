@@ -1,6 +1,6 @@
 # UTERM-018: Open in the Nearest Capable Pane
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-08
 **Updated:** 2026-12-12
 
