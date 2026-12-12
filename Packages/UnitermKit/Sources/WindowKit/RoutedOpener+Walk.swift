@@ -7,7 +7,16 @@ import PaneModel
 /// One applet's share of an open, in the order its files came.
 struct WalkGroup {
   let appletTypeID: String
-  var files: [(file: URL, startDirectory: String)]
+  var files: [WalkItem]
+}
+
+/// One file of a walk. `type` is the file's system type, which a preparation reads. `prepared` is
+/// what the applet's preparation read, set once its question is answered.
+struct WalkItem {
+  let file: URL
+  let startDirectory: String
+  let type: String
+  var prepared: PreparedSource? = nil
 }
 
 /// What a batch does, counted before anything opens, so its question can name it.
@@ -38,10 +47,11 @@ extension RoutedOpener {
   /// panes of the batch follow it there.
   ///
   /// Every question comes first: one chooser for each type several applets claim equally, then the
-  /// confirmation when more files would open than the threshold. The confirmation counts only the
-  /// files that would open, and names the tabs and the new panes they make. Nothing opens before
-  /// the questions close. The origin is checked again after the last of them, so a pane that closed
-  /// meanwhile sends the open to the focused pane of the window that was key last.
+  /// confirmation when more files would open than the threshold, then each prepared file's own
+  /// question in order. The confirmation counts only the files that would open, and names the tabs
+  /// and the new panes they make. Nothing opens before the questions close. The origin is checked
+  /// again after the last of them, so a pane that closed meanwhile sends the open to the focused
+  /// pane of the window that was key last.
   ///
   /// A file the router refused is posted whether or not the user confirms, since the refusal does
   /// not depend on the answer.
@@ -67,9 +77,10 @@ extension RoutedOpener {
       await Self.waitForSheetToDetach(from: window, sleeper: sheetSleeper)
     }
 
+    let ready = await prepared(groups, over: anchor, report: &report)
     let origin = OpenWalk.origin(for: anchor, in: windows, caller: .user)
 
-    await deliver(groups, from: origin, batch: opening > 1, report: &report)
+    await deliver(ready, from: origin, batch: opening > 1, report: &report)
     summarize(report.failures, total: files.count, anchor: origin)
 
     return report
@@ -104,11 +115,13 @@ extension RoutedOpener {
     var picks: [String: String?] = [:]
     var groups: [WalkGroup] = []
 
-    func add(_ file: URL, _ start: String, to typeID: String) {
+    func add(_ file: URL, _ start: String, _ type: String, to typeID: String) {
+      let item = WalkItem(file: file, startDirectory: start, type: type)
+
       if let index = groups.firstIndex(where: { $0.appletTypeID == typeID }) {
-        groups[index].files.append((file, start))
+        groups[index].files.append(item)
       } else {
-        groups.append(WalkGroup(appletTypeID: typeID, files: [(file, start)]))
+        groups.append(WalkGroup(appletTypeID: typeID, files: [item]))
       }
     }
 
@@ -117,8 +130,8 @@ extension RoutedOpener {
       case .refused(let file, let refusal):
         report.failures.append(refusal.message(for: file))
 
-      case .open(let file, let typeID, let start, _):
-        add(file, start, to: typeID)
+      case .open(let file, let typeID, let start, let type):
+        add(file, start, type, to: typeID)
 
       case .choose(let file, let candidates, let start, let type):
         guard let chooser else {
@@ -135,7 +148,7 @@ extension RoutedOpener {
           picks[type] = .some(picked)
         }
 
-        if let picked { add(file, start, to: picked) }
+        if let picked { add(file, start, type, to: picked) }
       }
     }
 
@@ -218,8 +231,8 @@ extension RoutedOpener {
 
       var ready: [Ready] = []
       make(
-        item.file, typeID: group.appletTypeID, startDirectory: item.startDirectory, into: &ready,
-        report: &report)
+        item.file, typeID: group.appletTypeID, startDirectory: item.startDirectory,
+        prepared: item.prepared, into: &ready, report: &report)
 
       guard let made = ready.first,
         let placed = placeNewPane(

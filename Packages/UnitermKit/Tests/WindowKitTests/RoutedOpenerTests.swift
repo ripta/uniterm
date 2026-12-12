@@ -44,6 +44,10 @@ final class RoutingFixture {
   ///
   /// `pathKind` is the router's one look at a path. A test passes a reader that records what it was
   /// asked.
+  ///
+  /// A fixture tab-file applet owns PDF, and its file is read by a preparation before its pane is
+  /// made. A file that starts with `ask` asks a question, and one that starts with `refuse` is
+  /// refused. `prepareLog` records each read off the main actor.
   init(
     terminalAlsoOpensText: Bool = false, pathKind: @escaping PathKindReader = PathInspector.kind
   ) throws {
@@ -90,6 +94,9 @@ final class RoutingFixture {
         typeID: "terminal", displayName: "Terminal", symbolName: "terminal",
         opens: [OpenedType("public.folder", rank: .owner)]
           + (terminalAlsoOpensText ? [OpenedType("public.plain-text", rank: .alternate)] : [])),
+      AppletTypeDeclaration(
+        typeID: "tabs", displayName: "Tabs", symbolName: "globe",
+        opens: [OpenedType("com.adobe.pdf", rank: .owner)]),
     ]
 
     var factories: [String: AppletSourceFactory] = [:]
@@ -108,16 +115,66 @@ final class RoutingFixture {
       }
     }
 
+    let prepareLog = PrepareLog()
+    self.prepareLog = prepareLog
+
+    // A factory for the tab type is never used, since the type has a preparation.
+    factories["tabs"] = { _, _ in
+      box.factoryMisuse += 1
+      return FakeApplet()
+    }
+
+    let preparations = [
+      "tabs": AppletSourcePreparation(
+        prepare: { file, type in
+          let text = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
+          prepareLog.record(file: file, type: type)
+
+          if text.hasPrefix("refuse") {
+            return .failure(PrepareFailure(message: "\(file.lastPathComponent) was refused."))
+          }
+
+          let question =
+            text.hasPrefix("ask")
+            ? OpenQuestion(
+              title: "Open \(file.lastPathComponent)?", detail: "asks.", items: ["one", "two"],
+              unlistedCount: 3, confirmTitle: "Open")
+            : nil
+
+          return .success(PreparedSource(payload: text, question: question))
+        },
+        complete: { prepared in
+          prepareLog.recordComplete()
+          return prepared
+        },
+        make: { prepared, file, start in
+          let applet = FakeApplet()
+          applet.title = prepared.payload as? String ?? "?"
+          applet.currentDirectory = start
+          box.entries.append((file, start))
+          box.made.append(applet)
+          return applet
+        })
+    ]
+
     opener = RoutedOpener(
       windows: windows, declarations: declarations, factories: factories,
-      store: SavedChoiceStore(defaults: defaults),
+      preparations: preparations, store: SavedChoiceStore(defaults: defaults),
       confirmBatch: { question, _ in
         box.asked.append(question.title)
         return box.approve
+      },
+      confirmPrepared: { [weak windows] question, window in
+        box.asked.append(question.title)
+        box.prepared.append(question)
+        box.preparedWindows.append(window)
+        box.panesWhenAsked.append(windows?.controllers.reduce(0) { $0 + $1.paneIDs.count } ?? 0)
+        return box.approvePrepared
       }, pathKind: pathKind)
   }
 
   let box: RoutedBox
+  let prepareLog: PrepareLog
 
   func cleanUp() {
     for controller in windows.controllers { controller.window?.close() }
@@ -147,6 +204,40 @@ final class RoutedBox {
   var made: [FakeApplet] = []
   var asked: [String] = []
   var approve = true
+
+  /// The questions a preparation asked, the window each hung from, and how many panes the windows
+  /// held while each was up.
+  var prepared: [CloseConfirmation] = []
+  var preparedWindows: [NSWindow?] = []
+  var panesWhenAsked: [Int] = []
+  var approvePrepared = true
+
+  /// Calls of a factory that a preparation should have replaced.
+  var factoryMisuse = 0
+}
+
+/// What a preparation read, recorded from whatever thread it ran on.
+final class PrepareLog: @unchecked Sendable {
+  private let lock = NSLock()
+  private var reads: [(file: URL, type: String, onMain: Bool)] = []
+
+  func record(file: URL, type: String) {
+    lock.withLock { reads.append((file, type, Thread.isMainThread)) }
+  }
+
+  private var completes: [Bool] = []
+
+  func recordComplete() {
+    lock.withLock { completes.append(Thread.isMainThread) }
+  }
+
+  /// How many times the complete step ran, and whether any run was on the main thread.
+  var completed: Int { lock.withLock { completes.count } }
+  var completedOnMain: Bool { lock.withLock { completes.contains(true) } }
+
+  var files: [URL] { lock.withLock { reads.map(\.file) } }
+  var types: [String] { lock.withLock { reads.map(\.type) } }
+  var ranOnMain: Bool { lock.withLock { reads.contains { $0.onMain } } }
 }
 
 /// The placement that opens a new pane for each file, with no walk. A program's open and a terminal
@@ -562,5 +653,205 @@ final class RoutedOpenerTests: XCTestCase {
 
     XCTAssertEqual(fixture.log.requested.count, requested.count)
     XCTAssertTrue(controller.paneArea.applet(for: controller.focusedPane) === applet)
+  }
+
+  // MARK: Prepared types
+
+  private func tabFile(_ fixture: RoutingFixture, _ name: String, _ text: String) throws -> URL {
+    let url = fixture.directory.appendingPathComponent(name)
+    try Data(text.utf8).write(to: url)
+    return url
+  }
+
+  /// Catches a prepared file read on the main thread, a factory that reads the file itself, or a
+  /// pane that lands anywhere but beside the anchor. The read runs off the main actor with the
+  /// file's system type, and the pane is made from what it read.
+  func testAPreparedFileIsReadOffTheMainThreadAndMadeFromWhatWasRead() async throws {
+    let fixture = try makeFixture()
+    let anchor = try fixture.anchoredWindow()
+    let file = try tabFile(fixture, "set.pdf", "contents")
+
+    let report = await fixture.opener.open([file], from: anchor)
+
+    XCTAssertEqual(fixture.prepareLog.files, [file])
+    XCTAssertEqual(fixture.prepareLog.types, ["com.adobe.pdf"])
+    XCTAssertFalse(fixture.prepareLog.ranOnMain, "the read ran on the main thread")
+    XCTAssertEqual(fixture.box.made.map(\.title), ["contents"])
+    XCTAssertEqual(fixture.box.factoryMisuse, 0)
+    XCTAssertTrue(report.opened.first?.controller === anchor.controller)
+    XCTAssertEqual(anchor.controller.paneIDs.count, 2)
+  }
+
+  /// Catches a pane that exists before its question is answered, or one made after a cancel. The
+  /// question is asked while the window still holds only the anchor. A cancel makes nothing, posts
+  /// nothing, and never runs the complete step. A confirm runs it off the main thread and makes
+  /// the pane.
+  func testAPreparedQuestionAsksBeforeAnyPaneAndACancelMakesNone() async throws {
+    let fixture = try makeFixture()
+    let anchor = try fixture.anchoredWindow()
+    let file = try tabFile(fixture, "big.pdf", "ask")
+    let history = anchor.controller.statusCenter.history.count
+
+    fixture.box.approvePrepared = false
+
+    let cancelled = await fixture.opener.open([file], from: anchor)
+
+    XCTAssertEqual(fixture.box.prepared.map(\.title), ["Open big.pdf?"])
+    XCTAssertEqual(fixture.box.panesWhenAsked, [1])
+    XCTAssertTrue(fixture.box.preparedWindows.first ?? nil === anchor.controller.window)
+    XCTAssertTrue(cancelled.opened.isEmpty)
+    XCTAssertTrue(fixture.box.made.isEmpty)
+    XCTAssertEqual(anchor.controller.paneIDs.count, 1)
+    XCTAssertEqual(anchor.controller.statusCenter.history.count, history)
+    XCTAssertEqual(fixture.prepareLog.completed, 0, "a cancelled open ran its complete step")
+
+    fixture.box.approvePrepared = true
+
+    let confirmed = await fixture.opener.open([file], from: anchor)
+
+    XCTAssertEqual(confirmed.opened.count, 1)
+    XCTAssertEqual(anchor.controller.paneIDs.count, 2)
+    XCTAssertEqual(fixture.prepareLog.completed, 1)
+    XCTAssertFalse(fixture.prepareLog.completedOnMain, "the complete step ran on the main thread")
+  }
+
+  /// Catches a prepared question asked before the batch question, or one an approved program
+  /// skips. A batch of 11 files asks the batch question first, then one question for each prepared
+  /// file that asks, in order. A program whose approval named the count skips only the batch one.
+  func testABatchAsksItsQuestionFirstThenEachPreparedFilesOwn() async throws {
+    let fixture = try makeFixture()
+    let files =
+      try [tabFile(fixture, "a.pdf", "ask"), tabFile(fixture, "b.pdf", "quiet")]
+      + (0..<8).map { try fixture.textFile("t\($0).txt") } + [tabFile(fixture, "c.pdf", "ask")]
+
+    await fixture.opener.open(files, from: nil)
+
+    XCTAssertEqual(fixture.box.asked, ["Open 11 files?", "Open a.pdf?", "Open c.pdf?"])
+    XCTAssertEqual(fixture.box.made.count, 11)
+
+    fixture.box.asked = []
+
+    await fixture.opener.open(files, from: nil, options: .approvedProgram)
+
+    XCTAssertEqual(fixture.box.asked, ["Open a.pdf?", "Open c.pdf?"])
+  }
+
+  /// Catches a refused file that opens a pane, or whose refusal says nothing.
+  func testAPreparedRefusalIsPostedAndMakesNothing() async throws {
+    let fixture = try makeFixture()
+    let anchor = try fixture.anchoredWindow()
+    let file = try tabFile(fixture, "bad.pdf", "refuse")
+
+    let report = await fixture.opener.open([file], from: anchor)
+
+    XCTAssertTrue(report.opened.isEmpty)
+    XCTAssertEqual(anchor.controller.paneIDs.count, 1)
+    XCTAssertEqual(anchor.controller.statusCenter.history.last?.text, "bad.pdf was refused.")
+  }
+
+  /// Catches a path that makes a prepared type's pane without the read and the question. The
+  /// plain factory is never used, even when one is registered.
+  func testAPreparedTypeNeverOpensThroughAPlainFactory() throws {
+    let fixture = try makeFixture()
+    let file = try tabFile(fixture, "set.pdf", "x")
+
+    XCTAssertThrowsError(
+      try fixture.opener.makeApplet(for: file, typeID: "tabs", startDirectory: "/")
+    ) { XCTAssertTrue($0 is NeedsPreparation) }
+
+    XCTAssertTrue(fixture.opener.prepares("tabs"))
+    XCTAssertFalse(fixture.opener.prepares("viewer"))
+    XCTAssertEqual(fixture.box.factoryMisuse, 0)
+  }
+
+  /// Catches a type with no preparation that starts reading through one. A text file and a folder
+  /// route as before, and nothing is prepared.
+  func testATypeWithNoPreparationRoutesAsBefore() async throws {
+    let fixture = try makeFixture()
+    let folder = fixture.directory.appendingPathComponent("p", isDirectory: true)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+
+    await fixture.opener.open([try fixture.textFile("a.txt"), folder], from: nil)
+
+    XCTAssertTrue(fixture.prepareLog.files.isEmpty)
+    XCTAssertTrue(fixture.box.prepared.isEmpty)
+    XCTAssertEqual(fixture.box.made.map(\.title), ["viewer", "terminal"])
+  }
+
+  /// Catches a question that shows a file's or a page's text as it came. Each item is shortened
+  /// to the address limit, then every control, format, and separator character in it and in the
+  /// file's name is written out as its code point. Items past the list are counted.
+  func testAPreparedQuestionEscapesAndShortensWhatItLists() {
+    let long = "https://a.example/" + String(repeating: "x", count: 300)
+    let question = OpenQuestion(
+      title: "Open 20 tabs?", detail: "lists 20 tabs.",
+      items: ["https://evil.example/\u{202E}gnp.exe", "line\nbreak", long], unlistedCount: 17,
+      confirmTitle: "Open 20 Tabs")
+
+    let shown = RoutedOpener.confirmation(
+      for: question, file: URL(fileURLWithPath: "/tmp/odd\u{202E}name.uris"))
+
+    XCTAssertEqual(shown.detail, "\u{201C}odd\\u{202E}name.uris\u{201D} lists 20 tabs.")
+    XCTAssertEqual(shown.labels[0], "https://evil.example/\\u{202E}gnp.exe")
+    XCTAssertEqual(shown.labels[1], "line\\u{A}break")
+    XCTAssertEqual(shown.labels[2], String(long.prefix(200)) + "\u{2026}")
+    XCTAssertEqual(shown.unlisted, 17)
+    XCTAssertTrue(
+      CloseDialog.listing(of: shown.labels, unlisted: shown.unlisted).hasSuffix("and 17 more"))
+    XCTAssertTrue(
+      CloseDialog.listing(of: Array(repeating: "x", count: 10), unlisted: 5)
+        .hasSuffix("and 7 more"))
+  }
+
+  /// Catches a cut by characters, which lets one base letter with thousands of combining marks
+  /// through whole, since it is one character. The cut counts Unicode scalars, so the listed item
+  /// holds at most the limit and the ellipsis.
+  func testAPreparedQuestionCutsAnItemByScalarsNotByCharacters() {
+    let piled = "a" + String(repeating: "\u{0301}", count: 16_000)
+    let question = OpenQuestion(
+      title: "Open 16 tabs?", detail: "lists 16 tabs.", items: [piled], confirmTitle: "Open")
+
+    let shown = RoutedOpener.confirmation(for: question, file: URL(fileURLWithPath: "/tmp/a.uris"))
+    let label = shown.labels[0]
+
+    XCTAssertEqual(label.unicodeScalars.count, RoutedOpener.questionAddressLimit + 1)
+    XCTAssertTrue(label.hasSuffix("\u{2026}"))
+    XCTAssertEqual(Array(label.unicodeScalars.prefix(2)), Array("a\u{0301}".unicodeScalars))
+  }
+
+  /// Catches an open with no window whose question waits for a window that never comes. With no
+  /// window the question has none to hang from, so it shows app-modal, and a cancel makes nothing.
+  func testWithNoWindowThePreparedQuestionAsksAppModalAndACancelMakesNothing() async throws {
+    let fixture = try makeFixture()
+    let file = try tabFile(fixture, "big.pdf", "ask")
+
+    fixture.box.approvePrepared = false
+
+    await fixture.opener.openNearest([file], from: nil)
+
+    XCTAssertEqual(fixture.box.prepared.count, 1)
+    XCTAssertNil(fixture.box.preparedWindows.first ?? nil)
+    XCTAssertTrue(fixture.windows.controllers.isEmpty)
+    XCTAssertTrue(fixture.box.made.isEmpty)
+  }
+
+  /// Catches a user's walk that skips a prepared file's read or its question, or a drop on a pane
+  /// that opens its files one at a time. A drop is one batch from the pane it landed on: 11 files
+  /// ask the batch question once, then the prepared file's own.
+  func testADropOnAPaneIsOneBatchThatAsksFirstThenEachPreparedFile() async throws {
+    let fixture = try makeFixture()
+    let anchor = try fixture.anchoredWindow()
+    let applet = try XCTUnwrap(anchor.controller.paneArea.applet(for: anchor.pane))
+    let files =
+      try (0..<10).map { try fixture.textFile("t\($0).txt") } + [tabFile(fixture, "a.pdf", "ask")]
+
+    fixture.windows.routedOpener = fixture.opener
+
+    let drop = try XCTUnwrap(anchor.controller.applet(applet, in: anchor.pane, openFiles: files))
+    await drop.value
+
+    XCTAssertEqual(fixture.box.asked.count, 2)
+    XCTAssertEqual(fixture.box.asked.last, "Open a.pdf?")
+    XCTAssertEqual(fixture.box.made.map(\.title).last, "ask")
   }
 }

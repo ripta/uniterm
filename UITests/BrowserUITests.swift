@@ -498,6 +498,61 @@ final class BrowserUITests: UnitermUITestCase {
     </body>
     """
 
+  /// Catches an opened tab file that loads every tab at once, or never loads the next one. Three
+  /// tabs that name loopback pages open from File > Open with the second selected. Only the second
+  /// page is requested. Selecting the third requests it, and the first is still never requested.
+  func testAnOpenedTabFileLoadsOnlyTheSelectedTabAndTheRestOnSelect() throws {
+    let app = launchApp()
+    let server = BrowserFixtureServer(scratch: scratch)
+
+    addTeardownBlock { server.stop() }
+
+    let window = mainWindow(in: app)
+    _ = waitForTerminal(in: app)
+
+    for name in ["a", "b", "c"] {
+      try server.write(page: "\(name).html", "<html><body><p>Page \(name)</p></body></html>")
+    }
+
+    let port = try server.start(in: self, app: app)
+    let folder = URL(fileURLWithPath: NSTemporaryDirectory())
+      .appendingPathComponent("uniterm-tab-load-\(UUID().uuidString.prefix(8))", isDirectory: true)
+      .resolvingSymlinksInPath()
+
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+
+    let entries = ["a", "b", "c"].map {
+      #"{"url": "http://127.0.0.1:\#(port)/\#($0).html", "title": "Page \#($0)"}"#
+    }
+    let file = folder.appendingPathComponent("pages.uniterm-tabs")
+
+    try Data(
+      (#"{"type": "dev.uniterm.tabs", "version": 1, "selected": 1, "tabs": ["#
+        + entries.joined(separator: ", ") + "]}\n").utf8
+    ).write(to: file)
+
+    app.typeKey("o", modifierFlags: .command)
+    choose(file, in: app, window: window)
+
+    XCTAssertTrue(browser(in: window).appears(timeout: 20), "the tab file opened no browser pane")
+    XCTAssertTrue(isSelected(tab(1, in: window)), "the file's selection was lost")
+    XCTAssertTrue(server.waitForRequest("GET /b.html"), "the selected tab never loaded")
+    XCTAssertTrue(server.requests("GET /a.html").isEmpty, "a tab that is not selected loaded")
+    XCTAssertTrue(server.requests("GET /c.html").isEmpty, "a tab that is not selected loaded")
+
+    tab(2, in: window).click()
+
+    XCTAssertTrue(server.waitForRequest("GET /c.html"), "the third tab did not load on select")
+    XCTAssertTrue(server.requests("GET /a.html").isEmpty, "the first tab loaded unselected")
+
+    let shot = XCTAttachment(screenshot: window.screenshot())
+
+    shot.name = "browser-opened-tab-file"
+    shot.lifetime = .keepAlways
+    add(shot)
+  }
+
   /// Launches the app, starts the fixture server from its terminal, opens a browser pane, and
   /// loads `html` there. Returns once the page shows `text`.
   private func openBrowser(

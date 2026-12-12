@@ -61,6 +61,31 @@ final class RegularFileTests: XCTestCase {
     XCTAssertGreaterThan(bytes, 70_000)
   }
 
+  /// Catches a read that pulls a whole chunk past the limit before it stops. A file that grew, or
+  /// whose size lied, costs at most the limit plus one byte, so a 32 MiB bound never reads more.
+  /// The descriptor's offset says how far the read went.
+  func testAReadThatPassesTheLimitStopsOneBytePastIt() throws {
+    let path = try write("a", 300_000)
+    let opened = try RegularFile.open(path: path).get()
+
+    defer { close(opened.descriptor) }
+
+    guard
+      case .failure(.tooLarge(_, let bytes, _)) = RegularFile.read(
+        descriptor: opened.descriptor, path: path, size: 10, limit: 70_000)
+    else { return XCTFail("the lie about the size went through") }
+
+    XCTAssertEqual(bytes, 70_001)
+    XCTAssertEqual(lseek(opened.descriptor, 0, SEEK_CUR), 70_001)
+  }
+
+  /// Catches a cap that overflows for a caller that passes no real limit.
+  func testALimitOfIntMaxReadsTheWholeFile() throws {
+    let path = try write("a", 100_000)
+
+    XCTAssertEqual(try RegularFile.readAll(path: path, limit: .max).get().count, 100_000)
+  }
+
   /// Catches a symlink to a device or a pipe that is read as a file.
   func testADeviceAndAPipeAreNotFiles() throws {
     let link = folder.appendingPathComponent("zero").path

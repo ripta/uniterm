@@ -55,6 +55,9 @@ final class BrowserView: NSView, NSTextFieldDelegate {
   /// The user chose Load over HTTP on the error page.
   var onLoadOverHTTP: () -> Void = {}
 
+  /// The user dropped files on the tab bar or the toolbar.
+  var onDropFiles: ([URL]) -> Void = { _ in }
+
   /// The strip of tabs above the toolbar. The applet hides it while it has one tab.
   let tabBar = AppletTabBar()
 
@@ -184,7 +187,61 @@ final class BrowserView: NSView, NSTextFieldDelegate {
     setAccessibilityElement(true)
     setAccessibilityRole(.group)
 
+    registerForDraggedTypes([.fileURL])
+
     apply(palette)
+  }
+
+  // MARK: Dropped files
+
+  /// Whether a drop at `point`, in this view's coordinates, opens files.
+  ///
+  /// Only the tab bar and the toolbar take one.
+  ///
+  /// The page is WebKit's. The web view registers for file drops itself, for a page's upload
+  /// field, so a drop on it reaches the web view.
+  ///
+  /// A drop on a view over the page, such as the error page, reaches this view and is refused.
+  func acceptsFileDrop(at point: NSPoint) -> Bool {
+    [tabBar, toolbar].contains { !$0.isHidden && $0.frame.contains(point) }
+  }
+
+  /// The local files on a pasteboard, in order. Anything that is not a file URL is left out.
+  static func droppedFiles(on pasteboard: NSPasteboard) -> [URL] {
+    let read = pasteboard.readObjects(
+      forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
+
+    return (read as? [URL] ?? []).filter(\.isFileURL)
+  }
+
+  /// Opens the files of a drop at `point`. It returns false when the point takes no drop or the
+  /// pasteboard holds no file.
+  func dropFiles(from pasteboard: NSPasteboard, at point: NSPoint) -> Bool {
+    guard acceptsFileDrop(at: point) else { return false }
+
+    let files = Self.droppedFiles(on: pasteboard)
+
+    guard !files.isEmpty else { return false }
+
+    onDropFiles(files)
+
+    return true
+  }
+
+  private func dropOperation(_ sender: any NSDraggingInfo) -> NSDragOperation {
+    acceptsFileDrop(at: convert(sender.draggingLocation, from: nil)) ? .copy : []
+  }
+
+  override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+    dropOperation(sender)
+  }
+
+  override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+    dropOperation(sender)
+  }
+
+  override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+    dropFiles(from: sender.draggingPasteboard, at: convert(sender.draggingLocation, from: nil))
   }
 
   required init?(coder: NSCoder) {

@@ -800,4 +800,142 @@ final class FileOpenUITests: UnitermUITestCase {
     sheet.buttons["Cancel"].click()
     XCTAssertTrue(waitUntilGone(sheet, timeout: 10), "the chooser stayed after Cancel")
   }
+
+  // MARK: Tab files
+
+  /// A tab-set file whose every tab is `about:blank`, told apart by its title, so no page reaches
+  /// the network. The scheme policy refuses `about:blank` with a fragment.
+  private func writeTabSet(_ count: Int, selected: Int, named name: String, in folder: URL) throws
+    -> URL
+  {
+    let entries = (0..<count).map { #"{"url": "about:blank", "title": "Tab \#($0)"}"# }
+
+    return try write(
+      #"{"type": "dev.uniterm.tabs", "version": 1, "selected": \#(selected), "tabs": ["#
+        + entries.joined(separator: ", ") + "]}\n", named: name, in: folder)
+  }
+
+  private func browser(in element: XCUIElement) -> XCUIElement {
+    element.descendants(matching: .any)["browser"]
+  }
+
+  /// Whether a static text in `element` holds `part`.
+  private func shows(_ part: String, in element: XCUIElement) -> Bool {
+    element.staticTexts.matching(
+      NSPredicate(format: "value CONTAINS %@ OR label CONTAINS %@", part, part)
+    ).firstMatch.exists
+  }
+
+  /// Catches a tab file that opens anywhere but a new browser pane beside the terminal, a pane
+  /// that loses a tab or the file's selection, and a URI list whose comment becomes a tab. A tab
+  /// set of three opens with its second tab selected. A URI list of two addresses and a comment
+  /// then opens in a second browser pane with its first tab selected.
+  func testATabSetAndAURIListEachOpenInANewBrowserPaneBesideTheTerminal() throws {
+    let folder = try makeFolder("tabs")
+    let set = try writeTabSet(3, selected: 1, named: "work.uniterm-tabs", in: folder)
+    let list = try write(
+      "# saved\r\nabout:blank\r\nabout:blank\r\n", named: "list.uris", in: folder)
+
+    let app = launchApp()
+    let window = mainWindow(in: app)
+    _ = waitForTerminal(in: app)
+
+    let first = newPane(in: window, apartFrom: ["pane-1"])
+
+    app.typeKey("o", modifierFlags: .command)
+    choose(set, in: app, window: window)
+
+    XCTAssertTrue(browser(in: first).appears(timeout: 20), "the tab set opened no browser pane")
+    XCTAssertEqual(panes(in: window).count, 2, "the tab set did not open one pane beside")
+    XCTAssertFalse(mainWindow(2, in: app).exists, "the tab set opened in a new window")
+    XCTAssertTrue(tab(2, in: first).appears(timeout: 10), "the third tab is missing")
+    XCTAssertFalse(tab(3, in: first).exists, "the pane holds more tabs than the file")
+    XCTAssertTrue(
+      waitFor(tab(1, in: first), timeout: 10) { $0 == "selected" }, "the file's selection was lost")
+    XCTAssertNil(failureMessage(in: window))
+
+    let shot = XCTAttachment(screenshot: window.screenshot())
+
+    shot.name = "tab-set-opened-beside-terminal"
+    shot.lifetime = .keepAlways
+    add(shot)
+
+    focusTerminal(in: window)
+
+    let known = panes(in: window).allElementsBoundByIndex.map(\.identifier)
+    let second = newPane(in: window, apartFrom: known)
+
+    app.typeKey("o", modifierFlags: .command)
+    choose(list, in: app, window: window)
+
+    XCTAssertTrue(browser(in: second).appears(timeout: 20), "the URI list opened no browser pane")
+    XCTAssertTrue(tab(1, in: second).appears(timeout: 10), "the second address is missing")
+    XCTAssertFalse(tab(2, in: second).exists, "the comment became a tab")
+    XCTAssertTrue(
+      waitFor(tab(0, in: second), timeout: 10) { $0 == "selected" },
+      "a URI list did not select its first tab")
+  }
+
+  /// Catches a file past the tab threshold that opens without asking, a question that names no file
+  /// or count, a pane made before the answer, and a Return that opens the tabs. A file of 16 tabs
+  /// asks in a sheet on the window, listing the first addresses and "and 8 more". Cancel is the
+  /// default, so Return makes no pane. Confirmed, the 16 tabs open. A file of 15 opens with no
+  /// question.
+  func testSixteenTabsAskFirstAndACancelMakesNoPaneAndFifteenDoNotAsk() throws {
+    let folder = try makeFolder("tab-threshold")
+    let sixteen = try writeTabSet(16, selected: 0, named: "sixteen.uniterm-tabs", in: folder)
+    let fifteen = try writeTabSet(15, selected: 0, named: "fifteen.uniterm-tabs", in: folder)
+
+    let app = launchApp()
+    let window = mainWindow(in: app)
+    _ = waitForTerminal(in: app)
+
+    app.typeKey("o", modifierFlags: .command)
+    choose(sixteen, in: app, window: window)
+
+    let question = window.sheets.firstMatch
+
+    XCTAssertTrue(question.appears(timeout: 15), "sixteen tabs opened without a question")
+    XCTAssertTrue(text("Open 16 tabs?", in: question).exists, "the question has the wrong title")
+    XCTAssertTrue(shows("sixteen.uniterm-tabs", in: question), "the question names no file")
+    XCTAssertTrue(shows("about:blank", in: question), "the question lists no address")
+    XCTAssertTrue(shows("and 8 more", in: question), "the question does not count the rest")
+    XCTAssertTrue(question.buttons["Cancel"].exists, "the question has no Cancel")
+    XCTAssertTrue(question.buttons["Open 16 Tabs"].exists, "the question has no Open")
+    XCTAssertEqual(panes(in: window).count, 1, "a pane exists before the answer")
+
+    let shot = XCTAttachment(screenshot: window.screenshot())
+
+    shot.name = "tab-file-threshold-sheet"
+    shot.lifetime = .keepAlways
+    add(shot)
+
+    app.typeKey(.return, modifierFlags: [])
+    XCTAssertTrue(waitForNoSheet(in: window, timeout: 10), "Return left the question up")
+    XCTAssertFalse(browser(in: window).exists, "Return opened the tabs")
+    XCTAssertEqual(panes(in: window).count, 1, "a cancel made a pane")
+
+    app.typeKey("o", modifierFlags: .command)
+    choose(sixteen, in: app, window: window)
+
+    XCTAssertTrue(question.appears(timeout: 15), "the second open did not ask")
+    question.buttons["Open 16 Tabs"].click()
+
+    let opened = newPane(in: window, apartFrom: ["pane-1"])
+
+    XCTAssertTrue(browser(in: opened).appears(timeout: 20), "the confirmed open made no pane")
+    XCTAssertTrue(tab(15, in: opened).appears(timeout: 10), "the sixteenth tab is missing")
+
+    focusTerminal(in: window)
+
+    let known = panes(in: window).allElementsBoundByIndex.map(\.identifier)
+    let next = newPane(in: window, apartFrom: known)
+
+    app.typeKey("o", modifierFlags: .command)
+    choose(fifteen, in: app, window: window)
+
+    XCTAssertTrue(browser(in: next).appears(timeout: 20), "fifteen tabs opened no pane")
+    XCTAssertFalse(window.sheets.firstMatch.exists, "fifteen tabs asked first")
+    XCTAssertTrue(tab(14, in: next).appears(timeout: 10), "the fifteenth tab is missing")
+  }
 }

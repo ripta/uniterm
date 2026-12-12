@@ -90,3 +90,125 @@ None.
 
 The M2 plan was written during this review. It wrote nothing. Its ambiguities go to M2 as best guesses. It raised one
 risk for the user: with no tab ceiling, a 32 MiB file of empty entries could make about 10 million tabs.
+
+## M2: open tab files back into a pane
+
+Commit: "Open a tab set or a URI list into a new browser pane".
+
+A `.uniterm-tabs` file and a `.uris` file open into a new browser pane beside the origin, from File > Open, a drop,
+Finder, the Dock, and `uniterm open`. Only the selected tab loads. A file past 15 tabs asks first.
+
+- The reader is in `BrowserModel`. It keeps every address as written, and the scheme policy decides at load.
+- An applet type can register a prepare step in a table beside the factories. The router reads off the main thread,
+  asks the step's question, then builds the rest once the user confirms. Every router path goes through it.
+- `RegularFile.read` reads at most the limit plus one byte, for every caller.
+- A file drop on a browser pane's tab bar or toolbar opens through the router as one batch.
+- Waiting `uniterm open` requests are bounded at 16.
+
+### Checks
+
+- `make fmt`, `make lint`, `make check`: pass.
+- `caffeinate -dimsu make test-package`, after the review fixes: 7,243 tests, 49 skipped, 0 failures.
+- UI test build: succeeded.
+- UI classes at 13:17, before the review fixes: `FileOpenUITests`, `LaunchServicesOpenUITests`, `ScriptOpenUITests`,
+  `BrowserUITests`, 38 tests, all passed. No crash report is newer than the run.
+- `proposals.py check`: nothing on UTERM-049. `proposals.py freeze`: clean for this row.
+
+The scope ran as planned. The changed files went past the plan's list into `AppletKit/Applet.swift`,
+`WindowKit/PaneStatusHost.swift`, `MainWindowController+Links.swift`, `RoutedOpener+Route.swift`, `Package.swift`, and
+package test fixtures. No shared UI test helper changed, so the UI scope did not widen.
+
+### Unowned failure
+
+`BrowserInspectorTests.DebuggerTests.testAStepPausesAgainInTheSameEpisodeWithoutRestartingTheDeadline` failed once, in
+the second of three full package runs, at `DebuggerTests.swift:712`. It waited 20 seconds for a pause notice and saw
+only `breakpointResolved(breakpoint: 1, line: 2, column: 2)`. It passed in the first and third full runs, and its
+class passed alone, 15 of 15. The milestone touches no inspector code. The cause is unknown. It is not in
+`spec/flaky-tests.md` yet.
+
+### Screenshots
+
+All viewed.
+
+- `tab-file-threshold-sheet` and `script-open-tab-threshold-sheet`: "Open 16 tabs?", the file's name, eight
+  addresses, "and 8 more", "Open 16 Tabs", and Cancel as the default.
+- `tab-set-opened-beside-terminal`: a three-tab browser pane beside the terminal, the file's selected tab selected.
+- `browser-opened-tab-file`: the visited tabs show their pages, and the address bar shows the selected tab's address.
+
+### Timing
+
+Debug build, gated test.
+
+- 32,337 addresses near 1 KiB each: read 60 ms, trees 11 ms, pane build 473 ms, first tab 51 ms.
+- 863,217 short addresses: read 0.72 s, trees 0.28 s, pane build 7.7 s on the main thread, first tab 0.19 s.
+
+### Best guesses
+
+- `dev.uniterm.uri-list` conforms only to `public.plain-text`. A drift test checks no applet claims it or a type
+  above it.
+- "A drop on a pane" means a browser pane's tab bar and toolbar. The page keeps WebKit's own drop, so page uploads
+  work. The check is amended.
+- Each tab file in a batch makes its own pane.
+- The prepare step is registered in a table, not on the type declaration. "Bounds on opening a file" is amended.
+- The bound on waiting questions: queued plus running program opens are capped at 16. A command past it is refused
+  as busy before any question. An open the user has just allowed is queued past it, on the script path and the
+  Launch Services path alike, since it waited on the user's own answer.
+- A script's `open-file` of a tab file is refused until M3.
+- A missing `selected` is 0. A known key of the wrong type refuses the file. A null or empty `url` is a blank tab.
+- Both new document types take rank Alternate.
+- Sheet wording, as the screenshots show.
+
+### Review findings
+
+- The bound refused only after the user clicked Allow: fixed, test first.
+- A sheet address was cut by character, so stacked combining marks passed whole: fixed, cut by Unicode scalar. The
+  router's link-refusal message shares the helper and now cuts the same way.
+- The Launch Services after-Allow rule was only in As built: fixed, in the Decision Log.
+- Comment width and packed doc comments, six places: fixed.
+- Note, trees adopted with no check: fixed with a test that compares the canonical tree with the encoder's.
+- Note, a cancelled open still built every tab: fixed. Trees are built after Confirm, off the main thread.
+- Note, a `version` too large for an integer read as "not valid JSON": fixed.
+- Note, a 3-second absence wait in a UI test: fixed with a positive signal.
+- Note, raw file names in refusal messages: left. The existing route refusals do the same.
+- Trace, the selected tab reads "Browser": not a divergence. A restored tab does the same once an untitled page
+  commits. A test pins that the two agree.
+
+### ADR check
+
+No confirmed conflict. Two advisory points, both against proposed ADRs.
+
+- ADR-15: a script's `open-file` of a tab file is refused while the user's open works. M3 replaces the refusal.
+- ADR-18 P4: the reader drops unknown keys inside a tab entry. The proposal settles "Readers ignore keys they do not
+  know". A tab-set file is a document the user holds, and this build never writes one back over it.
+
+### Left to the user
+
+- A Finder double-click of a `.uniterm-tabs` file, a real Dock-icon drop, a real drag onto a browser pane's tab bar,
+  toolbar, and page, and a `.uris` file whose preferred type comes from another app.
+- With no tab ceiling, a confirmed open of about 860,000 tabs blocks the main thread for 7.7 seconds, and a 32 MiB
+  file of empty entries could make about 10 million. The proposal settles "no tab ceiling", so nothing was built.
+- No test pins the user load origin at the window level. It rests on `startPendingApplets`.
+
+### Bugs found
+
+None outside the milestone.
+
+### ADR candidates
+
+None.
+
+### Lookahead
+
+The M3 plan was written during this review. It wrote nothing. It raised two risks for the user: a cancelled
+threshold sheet spends no budget, so a script can raise it again and again, and a program's save panel reads exactly
+like the user's.
+
+### UI classes after the review fixes
+
+- 13:58, `FileOpenUITests` and `ScriptOpenUITests`: 18 tests, 1 failure.
+  `FileOpenUITests.testCommandOOpensEachTypeBesideTheTerminalInItsViewer` failed with "the app never asked for an open
+  panel". The runner's `[frontmost]` log names the cause. Chrome took the front 0.7 seconds after the test's fifth
+  Cmd-O, and WezTerm took it 3 seconds later. The keystroke went to another app. The passing runs show no other app
+  in front during the test. Nothing on the Cmd-O path reads the code the fixes changed. No file changed for it.
+- 14:02, `FileOpenUITests` alone: 15 tests, all passed. `ScriptOpenUITests` passed in the 13:58 run, 3 of 3.
+- No crash report is newer than either run.

@@ -193,4 +193,62 @@ final class ScriptOpenUITests: UnitermUITestCase {
       "no pane opened beside the focused pane")
     XCTAssertFalse(app.windows["main-window-2"].exists, "the folder opened in a new window")
   }
+
+  /// Catches a program's open of a large tab file that skips the question the user's own open asks.
+  /// The user allows the command, and it exits 0 before any path is looked at. The window then asks
+  /// the same sheet File > Open asks for 16 tabs, before any pane exists, and the confirmed open
+  /// makes one browser pane beside the caller's. Every tab is `about:blank`, so nothing loads from
+  /// the network.
+  func testAnOpenOfSixteenTabsAsksTheSameSheetAsTheUsersOpen() throws {
+    let target = try makeFolder()
+    let entries = (0..<16).map { #"{"url": "about:blank", "title": "Tab \#($0)"}"# }
+    let file = target.url.appendingPathComponent("sixteen.uniterm-tabs")
+
+    try Data(
+      (#"{"type": "dev.uniterm.tabs", "version": 1, "tabs": ["# + entries.joined(separator: ", ")
+        + "]}\n").utf8
+    ).write(to: file)
+
+    let script = try writeScript(named: "tabs", opening: file.path, outside: false)
+
+    let app = launchApp()
+    let window = mainWindow(in: app)
+
+    _ = waitForTerminal(in: app)
+    runInTerminal(script.shell, in: app)
+
+    let panel = openQuestion(in: app)
+
+    panel.buttons["pending-requests-allow-once"].click()
+    closePanel(panel)
+
+    let result = try XCTUnwrap(waitForFile(script.status), "the command never finished")
+
+    XCTAssertEqual(result, "exit=0\n")
+
+    let question = window.sheets.firstMatch
+
+    XCTAssertTrue(question.appears(timeout: 20), "the program's open of 16 tabs did not ask")
+    XCTAssertTrue(
+      question.staticTexts.matching(
+        NSPredicate(format: "value == %@ OR label == %@", "Open 16 tabs?", "Open 16 tabs?")
+      ).firstMatch.exists, "the question has the wrong title")
+    XCTAssertFalse(window.groups["pane-2"].exists, "a pane exists before the answer")
+
+    let shot = XCTAttachment(screenshot: window.screenshot())
+
+    shot.name = "script-open-tab-threshold-sheet"
+    shot.lifetime = .keepAlways
+    add(shot)
+
+    question.buttons["Open 16 Tabs"].click()
+
+    let browser = window.descendants(matching: .any)["browser"]
+
+    XCTAssertTrue(browser.appears(timeout: 20), "the confirmed open made no browser pane")
+    XCTAssertFalse(app.windows["main-window-2"].exists, "the tabs opened in a new window")
+    XCTAssertTrue(
+      window.descendants(matching: .any)["tab-15"].appears(timeout: 10),
+      "the sixteenth tab is missing")
+  }
 }

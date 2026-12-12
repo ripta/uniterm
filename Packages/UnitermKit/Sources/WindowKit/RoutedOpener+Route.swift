@@ -156,8 +156,18 @@ extension RoutedOpener {
     return .refused(message)
   }
 
+  /// An address cut to `questionAddressLimit` Unicode scalars, with an ellipsis when it was cut.
+  ///
+  /// The cut counts scalars, not characters. One base letter can carry thousands of combining
+  /// marks and still be one character. A string built from whole scalars is always valid text.
   static func shortened(_ address: String) -> String {
-    address.count > questionAddressLimit
-      ? String(address.prefix(questionAddressLimit)) + "\u{2026}" : address
+    let scalars = address.unicodeScalars
+
+    guard scalars.count > questionAddressLimit else { return address }
+
+    var cut = String.UnicodeScalarView()
+    cut.append(contentsOf: scalars.prefix(questionAddressLimit))
+
+    return String(cut) + "\u{2026}"
   }
 }

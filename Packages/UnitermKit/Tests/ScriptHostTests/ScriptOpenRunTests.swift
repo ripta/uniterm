@@ -22,6 +22,8 @@ private final class CapturingOpener: ScriptFileOpening {
     self.paths.append(paths)
   }
   func label(of caller: ScriptCaller) -> String? { "zsh" }
+
+  var admitsOpen: Bool { true }
 }
 
 /// `uniterm open` as a user runs it: the real command process against a real listener in this

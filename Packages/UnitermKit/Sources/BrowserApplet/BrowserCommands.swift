@@ -3,12 +3,23 @@ import AppletKit
 import BrowserModel
 
 extension BrowserApplet {
-  /// The browser opens no file. `file:` never loads, and the text viewer owns local files, so the
-  /// router sends nothing here and the app declares no document type for it. It opens web links,
-  /// each as a new tab. A controller may drive it, and no exec driver may, since an exec
-  /// driver's event stream would hand it the user's later browsing.
+  /// What the browser opens, and who may drive it.
+  ///
+  /// It opens tab files only: uniterm's tab set and `text/uri-list`. Each opens in a new pane,
+  /// since a browser pane never takes a file in place.
+  ///
+  /// It opens no local page. `file:` never loads, and the text viewer keeps local documents.
+  ///
+  /// It opens web links, each as a new tab.
+  ///
+  /// A controller may drive it. No exec driver may, since an exec driver's event stream would hand
+  /// it the user's later browsing.
   public nonisolated static let typeDeclaration = AppletTypeDeclaration(
-    typeID: BrowserDescription.typeID, displayName: "Browser", symbolName: "safari", opens: [],
+    typeID: BrowserDescription.typeID, displayName: "Browser", symbolName: "safari",
+    opens: [
+      OpenedType(TabSetFormat.tabSet.identifier, rank: .owner),
+      OpenedType(TabSetFormat.uriList.identifier, rank: .owner),
+    ],
     schemes: [OpenedScheme("http", rank: .owner), OpenedScheme("https", rank: .owner)],
     controlSupport: [.disconnected, .remoteControlled])
 

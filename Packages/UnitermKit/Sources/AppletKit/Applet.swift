@@ -164,6 +164,11 @@ public protocol AppletHost: AnyObject {
   /// does for the user's File > Open, and opens it in a new pane beside this one when none does.
   func applet(_ applet: any Applet, open file: URL)
 
+  /// The user dropped files on the pane, outside anything in it that takes a drop itself. The host
+  /// opens them as one batch from this pane, as it does a drop on the Dock icon, so each walks to
+  /// the nearest pane that opens it and a large batch asks first.
+  func applet(_ applet: any Applet, openFiles files: [URL])
+
   /// The pane has a web or mail link to open, and it already checked that its own rules let the
   /// link open. The host walks outward from this pane to the nearest pane that can open it. For the
   /// user it hands the link to the system when none can and the user agrees. A program's open never
@@ -195,6 +200,11 @@ extension AppletHost {
 
   /// A host that has no way to open files says so, so a click never fails silently.
   public func applet(_ applet: any Applet, open file: URL) {
+    self.applet(applet, post: .warning, text: "uniterm cannot open files from this pane.")
+  }
+
+  /// A host that has no way to open files says so, so a drop never fails silently.
+  public func applet(_ applet: any Applet, openFiles files: [URL]) {
     self.applet(applet, post: .warning, text: "uniterm cannot open files from this pane.")
   }
 

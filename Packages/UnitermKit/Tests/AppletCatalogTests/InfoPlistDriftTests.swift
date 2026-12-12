@@ -134,6 +134,28 @@ final class InfoPlistDriftTests: XCTestCase {
     XCTAssertEqual(tags["public.mime-type"] as? String, "text/uri-list")
   }
 
+  /// Catches a URI list type that conforms to a type an applet claims, so a `.uris` file whose
+  /// type resolves through that claim reaches another applet, or ties with the browser. The import
+  /// conforms only to plain text, and no applet claims plain text or any type above it.
+  func testTheURIListTypeConformsOnlyToATextTypeNoAppletClaims() throws {
+    let list = try declaration(
+      TabSetFormat.uriList.identifier, in: "UTImportedTypeDeclarations", of: try loadPlist())
+    let conformances = try XCTUnwrap(list["UTTypeConformsTo"] as? [String])
+    let types = SystemContentTypes()
+
+    XCTAssertEqual(conformances, ["public.plain-text"])
+
+    for applet in declarations {
+      for opened in applet.opens where opened.identifier != TabSetFormat.uriList.identifier {
+        for parent in conformances {
+          XCTAssertFalse(
+            types.conforms(parent, to: opened.identifier),
+            "\(applet.typeID) claims \(opened.identifier), which \(parent) conforms to")
+        }
+      }
+    }
+  }
+
   /// Catches a Markdown import that drops an extension or its conformance. A `.md` file can type as
   /// another app's `com.unknown.md`, which does not conform to Markdown, and the router then finds
   /// no viewer for it. The import tells Launch Services that uniterm's Markdown type owns the
@@ -199,6 +221,8 @@ final class InfoPlistDriftTests: XCTestCase {
       [
         .undeclared(type: "com.adobe.pdf"),
         .undeclared(type: "com.microsoft.word.doc"),
+        .undeclared(type: "dev.uniterm.tabs"),
+        .undeclared(type: "dev.uniterm.uri-list"),
         .undeclared(type: "net.daringfireball.markdown"),
         .undeclared(type: "org.openxmlformats.spreadsheetml.sheet"),
         .undeclared(type: "org.openxmlformats.wordprocessingml.document"),
@@ -216,6 +240,8 @@ final class InfoPlistDriftTests: XCTestCase {
       [
         .undeclared(type: "com.adobe.pdf"),
         .undeclared(type: "com.microsoft.word.doc"),
+        .undeclared(type: "dev.uniterm.tabs"),
+        .undeclared(type: "dev.uniterm.uri-list"),
         .undeclared(type: "net.daringfireball.markdown"),
         .undeclared(type: "org.openxmlformats.spreadsheetml.sheet"),
         .undeclared(type: "org.openxmlformats.wordprocessingml.document"),

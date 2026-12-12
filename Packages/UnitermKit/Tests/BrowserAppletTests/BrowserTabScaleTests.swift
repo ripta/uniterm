@@ -112,4 +112,80 @@ final class BrowserTabScaleTests: XCTestCase, ScaleMeasuring {
 
     try await measure(50_000)
   }
+
+  /// Times the open of a tab-set file just under 32 MiB, from the file read to the pane's first tab
+  /// shown, for two shapes: addresses near 1 KiB each, and short addresses, which make the most
+  /// tabs a file of that size holds. Each row prints the read and parse with the records built,
+  /// the trees built once the open goes ahead, the pane's init, and its start, which shows the
+  /// selected tab.
+  func testOpeningA32MiBTabSetFile() throws {
+    try requireGate()
+
+    let folder = FileManager.default.temporaryDirectory.appending(
+      path: "uniterm-tab-open-cost-\(UUID().uuidString)", directoryHint: .isDirectory)
+
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+
+    for (shape, pad) in [("long", 1000), ("short", 0)] {
+      let url = folder.appending(path: "\(shape).uniterm-tabs")
+      let bytes = tabSetFile(nearly: TabSet.maximumFileBytes, pad: pad)
+
+      try bytes.write(to: url)
+
+      var prepared: PreparedSource?
+
+      let read = time {
+        prepared = try? BrowserApplet.prepareTabFile(url, type: TabSetFormat.tabSet.identifier)
+          .get()
+      }
+
+      let source = try XCTUnwrap(prepared)
+      var completed: PreparedSource?
+
+      let trees = time { completed = BrowserApplet.completeTabFile(source) }
+
+      let tabs = try XCTUnwrap(completed?.payload as? PreparedTabs)
+      var applet: BrowserApplet?
+
+      let build = time {
+        applet = BrowserApplet(opening: tabs, dataStore: .nonPersistent(), services: .testing())
+      }
+
+      let built = try XCTUnwrap(applet)
+      defer { built.close() }
+
+      let start = time { built.start(origin: .user) }
+
+      XCTAssertLessThanOrEqual(bytes.count, TabSet.maximumFileBytes)
+
+      print(
+        "TAB-OPEN shape=\(shape) bytes=\(bytes.count) tabs=\(tabs.tabs.count) "
+          + "read_parse_ms=\(format(read)) trees_ms=\(format(trees)) init_ms=\(format(build)) "
+          + "start_ms=\(format(start)) total_ms=\(format(read + trees + build + start))")
+    }
+  }
+
+  /// A version-1 tab set as close to `limit` bytes as whole entries allow. The first tab, which is
+  /// selected, is `about:blank`, so it shows without the network. Every other address is a web
+  /// address that carries `pad` filler characters, and none of them loads, since only the selected
+  /// tab does.
+  private func tabSetFile(nearly limit: Int, pad: Int) -> Data {
+    let filler = String(repeating: "p", count: pad)
+    let head = Data(#"{"type": "dev.uniterm.tabs", "version": 1, "selected": 0, "tabs": ["#.utf8)
+    let tail = Data("]}\n".utf8)
+    var body = Data(#"{"url": "about:blank"}"#.utf8)
+    var index = 1
+
+    while true {
+      let entry = Data(#",{"url": "https://example.test/\#(filler)\#(index)"}"#.utf8)
+
+      guard head.count + body.count + entry.count + tail.count <= limit else { break }
+
+      body.append(entry)
+      index += 1
+    }
+
+    return head + body + tail
+  }
 }

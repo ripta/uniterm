@@ -74,6 +74,12 @@ public final class LaunchOpenCoordinator {
 
     let files: [URL]
     let origin: Origin
+
+    var isProgram: Bool {
+      if case .program = origin { return true }
+
+      return false
+    }
   }
 
   private let windows: WindowSet
@@ -94,6 +100,28 @@ public final class LaunchOpenCoordinator {
   private var coalescer: RefusalCoalescer
   private var queue: [Request] = []
   private var ready = false
+
+  /// Whether the request the drain runs now is a program's. It has left the queue, and it may wait
+  /// on a question the router asks, such as a tab file's.
+  private var runningProgram = false
+
+  /// The most program opens that may wait here at once, counting the one that runs.
+  ///
+  /// Each may raise a question of its own, such as a tab file's, and they are asked one at a time.
+  /// So a program that loops `uniterm open` meets the same bound as a requester's waiting questions.
+  ///
+  /// Past it a new open that asks nothing is busy. An open the user just allowed is queued anyway,
+  /// since it waited on the user's own answer.
+  public static let programOpenBound = PermissionRequests.maxRowsPerRequester
+
+  /// How many program opens wait or run now.
+  public var programOpensWaiting: Int {
+    queue.filter(\.isProgram).count + (runningProgram ? 1 : 0)
+  }
+
+  /// False once `programOpenBound` program opens wait or run. A caller checks it before it spends
+  /// any turn, so a busy open costs nothing.
+  public var admitsProgramOpen: Bool { programOpensWaiting < Self.programOpenBound }
 
   /// The task that runs the queue, while one does. Its end means every open that could run has run.
   private var drain: Task<Void, Never>?
@@ -180,6 +208,8 @@ public final class LaunchOpenCoordinator {
     let key = sender.map { SenderKey(pid: $0.pid, pidVersion: $0.pidVersion) }
 
     if !onceOnly, let key, grants.contains(key) {
+      guard admitsProgramOpen else { return refuse(sender: name, reason: .busy) }
+
       let source = ProgramBudgetSource(
         key: Self.budgetKey(of: key), name: name, window: nil, pane: nil, style: .sendingApp)
 
@@ -275,7 +305,11 @@ public final class LaunchOpenCoordinator {
       guard let self else { return }
 
       while !self.queue.isEmpty {
-        await self.run(self.queue.removeFirst())
+        let request = self.queue.removeFirst()
+
+        self.runningProgram = request.isProgram
+        await self.run(request)
+        self.runningProgram = false
       }
 
       self.drain = nil

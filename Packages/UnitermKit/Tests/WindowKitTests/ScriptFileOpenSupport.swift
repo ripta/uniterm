@@ -69,6 +69,9 @@ final class FileOpenRig {
   let record = FileOpenRecord()
   let handoff = RecordingHandoff()
   let opens = ScopedOpenCount()
+
+  /// How many times the tab file's preparation read a file.
+  let prepares = ScopedOpenCount()
   let folder: URL
 
   /// The scope the program's path-read power holds, or nil for none.
@@ -96,6 +99,9 @@ final class FileOpenRig {
     AppletTypeDeclaration(
       typeID: "page", displayName: "Page", symbolName: "globe",
       opens: [OpenedType("public.html", rank: .owner)]),
+    AppletTypeDeclaration(
+      typeID: "tabfile", displayName: "Tab File", symbolName: "globe",
+      opens: [OpenedType("com.adobe.pdf", rank: .owner)]),
   ]
 
   init(on fixture: ScriptingFixture) throws {
@@ -117,9 +123,24 @@ final class FileOpenRig {
       }
     }
 
+    // The tab file stands in for the browser's tab sets: it loads a page, and its file is read
+    // before any pane exists. A program's open has no such read yet.
+    let preparations = [
+      "tabfile": AppletSourcePreparation(
+        prepare: { [prepares] _, _ in
+          prepares.record()
+          return .success(PreparedSource(payload: 0))
+        },
+        make: { _, file, _ in
+          record.made.append((file, "tabfile"))
+          return Self.plain("tabfile")
+        })
+    ]
+
     opener = RoutedOpener(
       windows: fixture.windows, declarations: Self.declarations, factories: factories,
-      tabbedTypes: ["viewer", "table", "sheet"], pageLoadingTypes: ["page"],
+      preparations: preparations, tabbedTypes: ["viewer", "table", "sheet"],
+      pageLoadingTypes: ["page", "tabfile"],
       store: SavedChoiceStore(defaults: fixture.defaults),
       chooser: { _ in
         record.chooserCalls += 1

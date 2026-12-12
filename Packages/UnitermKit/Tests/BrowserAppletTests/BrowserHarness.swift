@@ -33,6 +33,14 @@ final class EventHost: AppletHost {
     return await recording.applet(applet, openLink: request)
   }
 
+  /// Each batch of files the pane asked the host to open, as a drop sends them.
+  private(set) var openedFiles: [[URL]] = []
+
+  func applet(_ applet: any Applet, openFiles files: [URL]) {
+    openedFiles.append(files)
+    events.continuation.yield()
+  }
+
   func appletDidExit(_ applet: any Applet) { recording.appletDidExit(applet) }
 
   func appletDidChange(_ applet: any Applet) {

@@ -1041,8 +1041,14 @@ public final class WindowScripting: ScriptWindowAPI {
           "There is no room beside this program's pane for a new pane, so nothing opened.")
       }
 
-      // A question an applet asks before its pane is made goes here, after every refusal and
-      // before anything is made, so a refused open never asks it.
+      // A type whose file is read and asked about before its pane exists has no program open. The
+      // refusal sits after every power check, so a program that lacks a power learns that first,
+      // and before anything is read or made.
+      if router.prepares(typeID) {
+        throw ScriptCallError.refused(
+          "A program cannot open \(Self.quoted(file)) yet. It opens from File > Open, a drop, "
+            + "or uniterm open.")
+      }
 
       try Self.requireStillInScope(opened, at: real, access())
 

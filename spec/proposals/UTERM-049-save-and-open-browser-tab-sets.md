@@ -257,12 +257,15 @@ does the threshold sheet show, and only after it does the pane exist. Save Tabs 
 encoded file in every format, and refuses with a message naming it, so uniterm never writes a tab file it refuses to
 open. No tab ceiling applies to an open the user confirms.
 
-The routing path gains a step for this, as an applet contract every applet may use. An applet's type declaration may
-name a prepare step. The router runs it off the main thread, before the factory. It reads and validates the file and
-returns the prepared source and, when needed, a question to ask. The router shows the question, then hands the
-prepared source to the factory, which never reads the file again. The count the sheet shows is then the count that
-opens. Applets with no prepare step route as they do today. With no window, the question shows app-modal, as the batch
-sheet does. Amended 2026-11-22; see Decision Log.
+The routing path gains a step for this, as an applet contract every applet may use. An applet type may register a
+prepare step, in a table beside the source factories. The type declaration stays plain data. The router runs the step
+off the main thread, before the factory. It reads and validates the file and returns the prepared source and, when
+needed, a question to ask. The router shows the question. Once it is confirmed, or when there is none, the router
+runs the step's completion off the main thread, for the work only an open needs, so a cancelled open never pays for
+it. The router then hands the completed source to the factory, which never reads the file again. The count the sheet
+shows is then the count that opens. A type with a prepare step opens only
+through it. Applets with no prepare step route as they do today. With no window, the question shows app-modal, as the
+batch sheet does. Amended 2026-12-12; see Decision Log.
 
 Leaves undone: a confirmed open of a huge count still stalls the main thread. The tab bar builds one view per tab, and
 the layout saver encodes every tab on the main thread, at each change and at each launch's restore. Those are the
@@ -274,6 +277,8 @@ the same operation. These are from their known defaults, not checked here. The a
 a different operation, files opening into panes. A byte limit bounds what the file costs to read and parse. A tab
 ceiling on file opens alone would be a special case, since other paths reach the same count. Dropping tabs past a
 ceiling would lose them on the next save.
+
+**Decided by:** proposal-reviewer (autonomous), 2026-11-22
 
 ### A program saves tabs through the user's save panel
 
@@ -522,10 +527,12 @@ None.
 
 ### M2: Open tab files back into a pane
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - A tab-set file and a `.uris` file each open into a new browser pane beside the origin, from File > Open, a drop on
-  the Dock icon, and a drop on a pane, each by the route that entry point uses for other files
+  the Dock icon, and a drop on a browser pane's tab bar or toolbar, each by the route that entry point uses for other
+  files. The page area keeps WebKit's own drop, and other panes keep their own drop behavior. Amended 2026-12-12; see
+  Decision Log.
 - A double-click in Finder opens a tab-set file in uniterm, or the result is recorded for the Finder rank risk
 - Opened tabs carry the user's load origin, not the quiet origin of a restored tab
 - A `.uris` file is read with CRLF or LF line ends, and its `#` comments are skipped
@@ -551,7 +558,9 @@ None.
 - The file is read and parsed off the main thread by the browser's prepare step, and no pane exists until the read
   and any sheet are done. The factory takes the prepared tabs and never reads the file again
 - A Finder open with no window open still shows the threshold question, app-modal, and Cancel makes nothing
-- Threshold sheets raised by repeated `uniterm open` runs count against UTERM-015's bound on waiting questions
+- Threshold sheets raised by repeated `uniterm open` runs count against UTERM-015's bound on waiting questions: the
+  program opens that wait or run in the app, each of which may raise one, are bounded at `maxRowsPerRequester`, and
+  past it a new `uniterm open` is refused at once as busy. Amended 2026-12-12; see Decision Log.
 - A text viewer, data viewer, and map open still route as before, with no prepare step
 - A file of 16 tabs shows the sheet, and a file of 15 does not
 - A batch of more than 10 files from `uniterm open` shows the batch sheet first, then one tab sheet per tab file past
@@ -564,6 +573,56 @@ None.
   tabs meets. Amended 2026-12-08; see Decision Log.
 - The open of a 32 MiB tab-set file is timed from the file read to the pane's first tab shown, and the time is recorded
   in the As built block. Amended 2026-12-08; see Decision Log.
+
+**As built:**
+
+- The prepare step lives in a table beside the source factories, not on the type declaration. A type with one opens
+  only through it, on every routed path: a program's open, the user's walk, Open With, and a drop. The step has a
+  completion the router runs off the main thread once the question is confirmed. The browser's read parses every
+  record, and its completion builds the trees, so a cancelled open never builds them. See the Decision Log entries of
+  2026-12-12.
+- The browser's question lists the first 8 addresses as the file holds them and counts the rest. The router writes out
+  every control, format, and separator character in each listed address and in the file's name, as the open approvals
+  do, after it cuts each address to 200 Unicode scalars. A blank entry is listed by its title. The cut counts
+  scalars, not characters, in the one helper the router shares with its link refusal messages, so those messages are
+  cut the same way now.
+- The reader keeps every address as the file gives it, a refused scheme included, and applies only the 32 KiB URL and
+  512-character title bounds. The scheme policy decides at load. A missing `selected` is 0, a known key of the wrong
+  type refuses the file, and a null or empty `url` is a blank tab. A newer version is refused by its number before the
+  tabs are read. A version too large for a whole number, or one with a fraction, is refused with a message about its
+  version. A `.uris` file drops a byte order mark, trims spaces and tabs around each line, and skips blank lines.
+- The capped read in SourceAccess now reads at most the limit plus one byte for every caller. Before, a file that grew
+  past its `fstat` size could read up to a 64 KiB chunk past the limit. A file that grows is now reported at the limit
+  plus one byte.
+- A drop on a browser pane's tab bar or toolbar opens its files as one batch, as a Dock drop does. A drop on the page
+  stays WebKit's. Each tab file in a batch makes its own browser pane.
+- A script's `open-file` of a tab file is refused after its power checks, with a message that says a program cannot
+  open it yet. M3 replaces that refusal. Its slot in the script open sits after every refusal and before anything is
+  made, so M3 can prepare, check the powers, ask, check again, then make.
+- The bound on waiting program opens is checked before any question, for `uniterm open` and for a Launch Services
+  sender's session-grant open. An open the user just allowed is queued past it. See the Decision Log entry of
+  2026-12-12 on the bound.
+- Timing, from a debug build on the development machine, gated under `UNITERM_BROWSER_TAB_COST`. The selected first
+  tab is `about:blank`, and the rest are web addresses that do not load. A 32 MiB file of 32,337 addresses near 1 KiB
+  each takes 60 ms to read and parse and 11 ms to build its trees, both off the main thread, then 473 ms to build the
+  pane on the main thread and 51 ms to show its first tab, 595 ms in all. A 32 MiB file of 863,217 short addresses
+  takes 0.72 s to read and parse and 0.28 s to build its trees, then 7.7 s to build the pane on the main thread and
+  0.19 s to show its first tab, 8.9 s in all. That main-thread build follows a confirmed sheet, and it is the stall
+  "Bounds on opening a file" leaves undone.
+- A pane opened from 10,000 addresses builds the same tab bar items as a restore of 10,000 tabs, under 40.
+- The coordinator ran `FileOpenUITests`, `LaunchServicesOpenUITests`, `ScriptOpenUITests`, and `BrowserUITests` on
+  this milestone's first tree: 38 tests, all passed, and no crash report. It viewed the kept screenshots
+  `tab-set-opened-beside-terminal`, `tab-file-threshold-sheet`, `script-open-tab-threshold-sheet`, and
+  `browser-opened-tab-file`. The review fixes after that run reach `FileOpenUITests` and `ScriptOpenUITests`, which the
+  coordinator runs again.
+- A selected tab opened from a file whose page has no title, such as `about:blank`, reads "Browser" once the page
+  commits, as a restored tab with a stored title does. The committed page's empty title replaces the stored one in
+  both. A package test pins that the open and the restore agree.
+- Left to the user: a double-click of a `.uniterm-tabs` file in Finder, for the Finder rank risk. A real drop on the Dock
+  icon. A real drag of files onto a browser pane's tab bar and toolbar, and onto its page, where WebKit keeps the drop.
+  A `.uris` file whose preferred type comes from another app installed on the machine. No test drives Finder, drags a
+  file, or installs another app's type. Package tests prove the drop handler with a private pasteboard, and the routing
+  with a table of types.
 
 ### M3: Program save and open
 
@@ -760,6 +819,48 @@ Starts after UTERM-018 M5, which builds the script file open.
   closes during the write "behaves as the map viewer's save does: one write runs at a time, and a failure alert still
   reaches the user". The map drops that alert at its pane's close, and the browser's alert is dropped when the window
   closes during the write. (work-queue, best guess)
+- 2026-12-12: The prepare step is registered in a table beside the source factories, not named on the type declaration.
+  The declaration is plain data that tests read without starting an applet, and the step needs the host's website data
+  store, as the factories do. A type with a step opens only through it, so no path can make its pane without the read.
+  "Bounds on opening a file" said "An applet's type declaration may name a prepare step." (work-queue, best guess)
+- 2026-12-12: The prepare step gains a completion that the router runs off the main thread once the question is
+  confirmed, or when there is none. The browser's read parses the records, which the count and the listed addresses
+  need, and its completion builds each record's tree, so a cancelled open of a huge file never pays for the trees. A
+  review asked for it. "Bounds on opening a file" said the router "hands the prepared source to the factory" right
+  after the question. (work-queue, best guess)
+- 2026-12-12: The M2 check's "a drop on a pane" means a drop on a browser pane's tab bar or toolbar, which goes through
+  the router as one batch, as a Dock drop does. The page area keeps WebKit's own drop, so a page's upload field still
+  takes a file. Other panes keep their own drop behavior. The check said "a drop on a pane". If the user wants a drop on
+  the page to open tab files too, the drop needs a rule for which files the page keeps. (work-queue, best guess)
+- 2026-12-12: Each tab file in a batch makes its own browser pane, since a browser pane takes no file in place and the
+  browser holds no tab per file. (work-queue, best guess)
+- 2026-12-12: The M2 check that threshold sheets "count against UTERM-015's bound on waiting questions" is read
+  narrowly. The program opens that wait or run in the launch coordinator are bounded at `maxRowsPerRequester`, 16, the
+  bound UTERM-015 gives a requester's waiting questions. The bound is checked before any question. Past it a new
+  `uniterm open` is refused at once with the busy text and exit status 77, with no question and no turn spent, and the
+  opens already waiting stay. A Launch Services sender's session-grant open meets the same bound. An open the user has
+  just allowed, from `uniterm open` or from a Launch Services question, is queued past the bound, since it waited on
+  the user's own answer, and refusing it then would discard that answer. The tab sheets are asked one at a time, since
+  the coordinator runs its opens in order. The check said only that the sheets count against the bound. The first
+  build checked the bound only after the user allowed a command, so a command past it asked and was then refused. A
+  review found it. (work-queue, best guess)
+- 2026-12-12: A script's `open-file` of a tab file is refused in M2, after its power checks, with a message that says a
+  program cannot open it yet. M3 builds the program open in that place. (work-queue, best guess)
+- 2026-12-12: The tab-set reader treats a missing `selected` as 0. A known key of the wrong type refuses the file, and a
+  null or empty `url` is a blank tab. A `.uris` file drops a byte order mark, trims spaces and tabs around each line,
+  and skips blank lines. A line over 32 KiB stays as a blank tab, so the count holds. (work-queue, best guess)
+- 2026-12-12: `dev.uniterm.uri-list` conforms only to `public.plain-text`, and a catalog test checks that no applet
+  claims it or a type above it. Both new document type entries in `Info.plist` take rank Alternate, as UTERM-015 sets
+  for every entry. The Finder rank risk stays open until the double-click is checked. (work-queue, best guess)
+- 2026-12-12: The threshold question's detail continues a sentence whose subject is the file's name, which the router
+  escapes. Its first 8 addresses are listed raw by the browser and escaped and cut to 200 Unicode scalars by the
+  router. The cut counts scalars, since one character can hold any number of combining marks. The
+  sheet is titled "Open N tabs?", Cancel is the default, and the confirm button reads "Open N Tabs". (work-queue, best
+  guess)
+- 2026-12-12: For the user: with no tab ceiling, a 32 MiB file of short addresses holds about 860,000 tabs. A
+  confirmed open of one built its pane in 7.7 s on the main thread in a debug build. A file of empty entries holds more
+  tabs still. Nothing was built for it, since "Bounds on opening a file" settles that no tab ceiling applies.
+  (work-queue)
 
 ## References
 
