@@ -680,16 +680,32 @@ tabs. Also waits on UTERM-063 M2, which builds the guards against stale drivers.
 - One gap was open. A driver's `show` or `open` went on reading after its grant ended: before a `show` commits, and
   after, through its first decode, its listing, and its prefetch. Revalidation failed only a `wait` on it. Dispatch now
   hands a command made under a driver's read grant a watch of that grant, and checks the watches whenever the window
-  revalidates. The viewer watches each load a driver's command started until it settles, which is when its first
-  image shows and its listing ends.
-- When the grant ends first, a `show` not yet committed is dropped, and the pane keeps what it showed. After the
-  commit, or in an `open`'s tab, the listing stops where it is and stays partial. An image not yet decoded does not
-  show, and the tab says why. A waiting prefetch is dropped. In each case the handle fails as an unreadable path and
-  the status bar says the grant ended. A read already running off the main actor, such as a decode in the helper, may
-  finish, and its answer is dropped. What the user does in the pane afterwards is the user's own.
+  revalidates. The viewer watches the two things a driver's command started: the source's first image, until it
+  shows or fails, and the scan that load started, until it ends.
+- When the grant ends first, a `show` not yet committed is dropped, its handle fails as an unreadable path, and the
+  pane keeps what it showed. After the commit, or in an `open`'s tab, what happens depends on whether the first image
+  has shown.
+  - Before it shows, the image does not load and the tab says why. That holds for an `open` of a folder that has listed
+    nothing yet, which has no image to load. The handle fails as an unreadable path, and the status bar says the grant
+    ended.
+  - After it shows, only the driver's listing stops. The handle already settled as shown, and nothing fails. The
+    listing ends with what it has, as a folder that could not be listed to its end does. So the count is final, a sort
+    applies, and the slideshow wraps. Replies and `shown` events report the count as not partial, as for a folder that
+    could not be listed to its end. A "Folder not fully listed" segment stays until a Reload lists the folder. The
+    status bar says once that the folder was not listed to the end. A step anyone took after the image showed goes on,
+    and so does a user's Reload, which replaced the driver's scan. The image on screen is never replaced.
+  - In both cases a waiting prefetch that no step rides is dropped. A read already running off the main actor, such as
+    a decode in the helper, may finish, and its answer is dropped. What the user does in the pane afterwards is the
+    user's own.
 - Five regression tests failed first with the viewer handed no watch, which is how the code was before the fix. Two hold
   a load before the commit: a folder's scan and a file's decode. Two hold one after the commit: the listing, and a first
   image whose decode spins. One holds an `open`'s first image. See the Decision Log, 2026-12-12.
+- Row review found three faults in the first build, and each now has a regression test that failed on that build. An
+  `open` of a folder that had listed nothing sat on "Opening…" for good, with its handle unanswered. The grant's end
+  stopped a user's step, a controller's `next`, and a user's Reload made while the listing ran, and replaced the image
+  on screen. A stopped listing stayed partial with no scan behind it, so a sort never applied. A fourth test pins a
+  display open's failure that the dropped source had swallowed. It hands the failure to the tab directly, since no
+  fixture forces the reopen that would produce it.
 - A driver's scope written through a link, such as the package tests' temporary folder under `/var`, holds the real
   paths the pane reports, since [the bug](../bugs/20261117-read-scope-compared-as-written-hides-real-paths.md) M4 found
   was fixed. The window test shows it for a driver.
@@ -953,12 +969,13 @@ tabs. Also waits on UTERM-063 M2, which builds the guards against stale drivers.
   one unreadable error, and a driver can no longer tell a revoke from a path outside its scope.
 - 2026-12-12: (work-queue best guess) "Stops its queued reads" includes every load a driver's command started that has
   not settled, not only a command still queued or a `wait` still pending. A `show` and an `open` settle once their
-  first image shows and their listing ends, or once they fail. Amended M5's last check. It said: "Ending or revoking the
+  first image has shown or failed and their listing has ended, or once their source fails to load. Amended M5's last check. It said: "Ending or revoking the
   driver's grant stops its queued reads". When the grant ends first, a `show` not yet committed is dropped, and the pane
-  keeps what it showed. After the commit, or in an `open`'s tab, the listing stops where it is and stays partial. An
-  image not yet decoded does not show, and the tab says why. A waiting prefetch is dropped. The handle fails as an
-  unreadable path, with no new failure code, since the driver learns of the end from the grant's `read` ended frame. The
-  user sees a status bar warning. A read already running off the main actor may finish, and nothing it finds reaches
+  keeps what it showed. After the commit, or in an `open`'s tab, an image not yet shown does not load, and the tab says
+  why. Once it has shown, the driver's listing ends with what it has. A waiting prefetch is dropped. A handle still
+  waiting fails as an unreadable path, with no new failure code, since the driver learns of the end from the grant's
+  `read` ended frame. The user sees a status bar warning. Amended later the same day; see the entry on what the watch
+  stops. A read already running off the main actor may finish, and nothing it finds reaches
   the pane. What the user does in the pane afterwards, such as stepping or Reload, is the user's own. A step a driver
   sent that is already moving is not stopped, since it changed the selection when it was sent. A first draft of this
   milestone stopped a `show` only up to its commit. Review found the reads after the commit and in an `open`, and the
@@ -973,6 +990,25 @@ tabs. Also waits on UTERM-063 M2, which builds the guards against stale drivers.
   the window's revalidation, which already fails replies built under the grant, also runs the watch's handlers. A
   controller's commands carry none, so nothing a controller starts changes. If wrong, each applet would track the grant
   itself, and the text viewer and the map would need their own copies.
+- 2026-12-12: (work-queue best guess) Row review narrowed what the end of a driver's grant stops to what the driver's
+  command started. That is the source's first image, until it shows or fails, and the scan that load started, until
+  it ends. A step anyone takes after the first image shows, and a user's Reload, which replaces that scan, are left
+  alone. The image on screen is never replaced. This keeps the earlier entry's "A step a driver sent that is already
+  moving is not stopped". The first build could not tell a later step from the first image. It stopped such a step,
+  failed a controller's pending `next`, cancelled a user's Reload, and replaced the image on screen. An `open` of a
+  folder that had listed nothing now fails as the first image does. It sat on "Opening…" with its handle unanswered.
+  A listing the grant's end stops now ends with what it has listed, as a folder that could not be listed to its end
+  does, so sort, slideshow wrap, and the count work. A "Folder not fully listed" segment says so until a Reload lists
+  the folder, unless the listing holds no image. A reply or `shown` event then reports the count as not partial, as it
+  does for a folder that could not be listed to its end. A first image that fails no longer lets the listing go
+  unwatched. Amended the As built block and the earlier entry. The As built said: "The viewer watches each load a
+  driver's command started until it settles, which is when its first image shows and its listing ends", "After the
+  commit, or in an `open`'s tab, the listing stops where it is and stays partial", and "In each case the handle fails
+  as an unreadable path and the status bar says the grant ended". The earlier entry said the same of the listing, and
+  "The handle fails as an unreadable path", and "A `show` and an `open` settle once their first image shows and their
+  listing ends, or once they fail". The handle of a `show` whose first image had shown had already settled as shown,
+  so nothing fails then. If wrong about the listing, it stays partial, and a sort waits for a Reload. If wrong about the boundary, the
+  grant's end would stop work the user or a controller started.
 
 ## References
 

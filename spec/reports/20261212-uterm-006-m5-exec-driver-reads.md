@@ -139,3 +139,69 @@ run.
 ### Left to the user
 
 - The `**Decided by:**` line on "Control levels".
+
+## Row review
+
+Commit: "Stop only the driver's own load when its read grant ends".
+
+The row review was the first independent read of the fix round above. It found three bugs in the grant-end stop. Each
+was traced, confirmed, and fixed, with a regression test seen failing on the committed code first.
+
+### Findings
+
+- Reviewer, confirmed: a driver's `open` of a folder sat on "Opening…" forever when the grant ended before the first
+  image listed. Its handle never answered. Fixed. While the driven first image has neither shown nor failed, the
+  grant's end takes the grant-ended path. The tab says why, and the handle fails as `unreadable`.
+- Reviewer, confirmed: while a driver-shown folder still listed, the grant's end also stopped a user's step, a
+  controller's `next`, and a user's Reload. It replaced the shown image with the grant-ended message. Fixed in code.
+  The watch now tracks only the driven first image and the driven scan. A later step by anyone and a Reload are left
+  alone, and the shown image is never replaced. Only a prefetch that no step rides is dropped.
+- Reviewer, confirmed: a stopped listing stayed incomplete with no scan behind it. A sort the user picked never
+  applied, the slideshow never wrapped, and the count kept its "+". Fixed by a best guess, below.
+- Reviewer: the As built block said the handle fails "in each case". Fixed. It fails only before the first image
+  shows.
+- Reviewer note, confirmed by trace: a redundant arm in the tab's failure handling could swallow a real failure.
+  Removed. The dropped source is now cleared only when its own answer arrives. The implementer chose that over
+  clearing it on each new image, since an early clear lets the dropped decode's late failure land on a later load.
+- Reviewer notes: one test released its gate with no `defer`, and the UI test's doc claimed more than it asserts. Both
+  fixed.
+- Reviewer notes recorded, not fixed: a late decoder-ended answer for a dropped decode can replace the grant-ended
+  message, as for any step during a slow decode. After a stop, a prefetch can start again when the user shows the tab
+  or moves the viewport, which is the user's own use of the pane.
+- `adr-impact`: no conflict. The ADR-14 P11 concern is resolved for a committed folder show and for a driver's `open`.
+  Advisory items: a step already moving still finishes, a read already running off the main thread may finish with
+  its answer dropped, and the user's later steps reuse the source the driver's show opened. Consistent with ADR-05,
+  ADR-09, ADR-11, ADR-13, and ADR-16. Advisory on ADR-15, which is proposed: no clash.
+- The reviewer's freeze check was refused by the permission check. The coordinator had run it at the milestone.
+
+### Best guesses
+
+- A listing the grant's end stops ends with what it has, as the existing failed-scan path does. Sort, slideshow wrap,
+  and the count then work. A "Folder not fully listed" segment in the status bar marks it, and a Reload clears it. This
+  replaces the earlier "stays partial" wording. One effect: replies and `shown` events report `partial: false` for the
+  cut-short count. If wrong, the listing needs a stopped state of its own.
+- A waiting prefetch that no step rides counts as the driver's work and is dropped.
+
+### Bugs found
+
+Both were in the committed fix round, and are fixed in the row-review commit.
+
+- A step riding a promoted prefetch was stranded with its name still loading when the grant ended.
+- The dropped source was cleared at the next load, so the dropped decode's late failure could fail that load. No test
+  forces that order.
+
+### Checks
+
+- `make fmt`, `make lint`, `make check`, and the UI test build: pass.
+- `caffeinate -dimsu make test-package`: pass twice, 7,096 tests, 0 failures, about 17 minutes each.
+- `make test-app-select UI_TESTS='ExecPaneUITests ImageViewerUITests'`: pass, 32 tests, 290 seconds.
+- Crash folder: no report newer than the UI run's start, in the folder or in `Retired`.
+- Six regression tests, each seen failing on the committed code. One hands the failure to the tab directly, so it pins
+  the fix and does not reproduce the real sequence.
+
+### Left open
+
+- A driver's own `next` that is moving when the grant ends still finishes, by the Decision Log. When it shows, the
+  viewer prefetches the next file through the folder the driver opened, with no act of the user. That is a read after
+  the grant ended. Stopping it needs a design call: watch the step under the command's grant, or hold prefetch after a
+  stop until the user acts. The run did not make it.

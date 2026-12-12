@@ -743,31 +743,98 @@ final class ImageViewerControlTests: XCTestCase {
     return spinning
   }
 
-  /// Catches a driver's folder show that, once committed, keeps listing the folder after the
-  /// driver's read grant ended. The show settles on its first image while the scan is held after
-  /// its first batch. The grant ends: the scan stops where it is and the listing stays partial,
-  /// the pane keeps its image, and the user is told why.
-  ///
-  /// This cannot show that the held scan thread stops reading. It shows that the tab has left that
-  /// scan, so nothing it lists reaches the tab.
-  func testEndingTheGrantStopsTheListingOfAFolderADriverShowed() async throws {
-    let gate = OpenGate()
+  /// Catches a driver's open of a folder that sits on "Opening…" for good, with its handle never
+  /// answered, when the driver's read grant ends before the folder lists an image. The new tab's
+  /// scan is held before its first batch, so the tab has no image and loads none. The grant ends:
+  /// the tab says why, the open's handle fails with no path, and the user is told.
+  func testEndingTheGrantBeforeAnOpenedFolderListsAnImageFailsTheOpen() async throws {
+    let armed = OSAllocatedUnfairLock(initialState: false)
+    let arrived = OSAllocatedUnfairLock(initialState: false)
+    let release = DispatchSemaphore(value: 0)
     let (applet, host) = pane(
       scanPace: ScanPace(
         batchSize: 1,
         beforeBatch: { batch in
-          if batch == 1 {
-            let done = DispatchSemaphore(value: 0)
+          guard batch == 0, armed.withLock({ $0 }) else { return }
 
-            Task {
-              await gate.wait()
-              done.signal()
-            }
-
-            done.wait()
-          }
+          armed.withLock { $0 = false }
+          arrived.withLock { $0 = true }
+          release.wait()
         }))
-    let token = GrantToken(4)
+
+    defer { release.signal() }
+
+    _ = try await run("show", ["path": .string(path("a.png"))], to: applet)
+    await listed(applet)
+
+    armed.withLock { $0 = true }
+
+    let token = GrantToken(9)
+    let opened = send(
+      "open", ["path": .string(plain.path)], to: applet, scope: wide, grant: { token.value },
+      caller: AppletCaller(grant: "9"))
+    let handle = try XCTUnwrap(opened.handle)
+    let tab = applet.applet.selected
+
+    XCTAssertFalse(tab === applet, "the open made no tab")
+
+    let reached = await Harness.eventually { arrived.withLock { $0 } }
+
+    XCTAssertTrue(reached, "the opened folder's scan never started")
+    XCTAssertEqual(tab.phase, .opening)
+    XCTAssertNil(tab.loadingName)
+
+    token.value = nil
+    dispatcher.revalidatePending()
+
+    XCTAssertEqual(
+      tab.phase,
+      .problem(
+        PaneMessage(
+          text: ImageTab.drivenGrantEndedText, offersOpen: true, offersRetry: false)))
+    XCTAssertNil(tab.scanTask, "the listing still runs after the grant ended")
+    XCTAssertFalse(
+      tab.segmentsForState().contains { $0.text == "Folder not fully listed" },
+      "a folder that listed nothing has nothing to step through")
+
+    let now = send(
+      "wait", ["handle": .number(Double(handle)), "timeout-ms": .number(0)], to: applet,
+      scope: wide, tab: tab.id)
+
+    XCTAssertEqual(now.fields, ["state": .string("failed"), "code": .string("unreadable")])
+    XCTAssertTrue(host.sent.contains { $0.text.contains("read grant ended") })
+    XCTAssertEqual(applet.committedName, "a.png", "the first tab lost its image")
+  }
+
+  /// A pane where a driver showed the plain folder under `token`, with the folder's scan held on
+  /// `gate` before its third batch. Two images are listed and the first is on screen. A prefetch's
+  /// open waits on `opens`, so a step to the second image is still loading when the test ends the
+  /// grant, whether it rides the prefetch or opens the file itself.
+  private func driverShowedPartlyListedFolder(
+    token: GrantToken, gate: OpenGate, opens: OpenGate
+  ) async throws -> (ImageTab, RecordingHost) {
+    let (applet, host) = pane(
+      scanPace: ScanPace(
+        batchSize: 1,
+        beforeBatch: { batch in
+          guard batch == 2 else { return }
+
+          let done = DispatchSemaphore(value: 0)
+
+          Task {
+            await gate.wait()
+            done.signal()
+          }
+
+          done.wait()
+        }))
+
+    applet.prefetchOpener = { folder, name in
+      await opens.wait()
+
+      return await SourceLoader.openImage(in: folder, named: name)
+    }
+
     let started = send(
       "show", ["path": .string(plain.path)], to: applet, scope: wide, grant: { token.value })
     let waited = send(
@@ -777,10 +844,48 @@ final class ImageViewerControlTests: XCTestCase {
 
     await settled(waited)
 
+    XCTAssertEqual(waited.fields["state"], .string("shown"), "\(waited.fields)")
     XCTAssertEqual(waited.fields["partial"], .bool(true), "\(waited.fields)")
-    XCTAssertNotNil(applet.scanTask)
 
-    // The first image is the first of the scan's first batch, in the order the disk gives.
+    let two = await Harness.eventually { applet.listing.count >= 2 }
+
+    XCTAssertTrue(two, "the folder never listed a second image")
+    XCTAssertNotNil(applet.scanTask)
+    XCTAssertNotNil(applet.drivenLoad)
+
+    return (applet, host)
+  }
+
+  /// Catches a driver's folder show that, once committed, keeps listing the folder after the
+  /// driver's read grant ended, and a listing it stopped that never ends. The show settles on its
+  /// first image while the scan is held with two images listed. The grant ends: the scan stops,
+  /// the listing ends with what it has, the pane keeps its image, and the user is told once. The
+  /// count is final, a sort the user picks applies, and a segment says the folder is not fully
+  /// listed until a Reload lists it.
+  ///
+  /// This cannot show that the held scan thread stops reading. It shows that the tab has left that
+  /// scan, so nothing it lists reaches the tab.
+  func testEndingTheGrantStopsTheListingOfAFolderADriverShowed() async throws {
+    // Newest last, so the newest-first order reverses the name order of any two images.
+    for (name, time) in [("a.png", 100.0), ("b.png", 200.0), ("c.png", 300.0)] {
+      try FileManager.default.setAttributes(
+        [.modificationDate: Date(timeIntervalSince1970: time)],
+        ofItemAtPath: plain.appendingPathComponent(name).path)
+    }
+
+    let gate = OpenGate()
+    let opens = OpenGate()
+
+    defer {
+      Task {
+        await gate.release()
+        await opens.release()
+      }
+    }
+
+    let token = GrantToken(4)
+    let (applet, host) = try await driverShowedPartlyListedFolder(
+      token: token, gate: gate, opens: opens)
     let shown = try XCTUnwrap(applet.committedName)
 
     token.value = nil
@@ -788,12 +893,170 @@ final class ImageViewerControlTests: XCTestCase {
 
     XCTAssertNil(applet.scanTask, "the listing still runs after the grant ended")
     XCTAssertNil(applet.drivenLoad)
-    XCTAssertFalse(applet.listing.isComplete, "a stopped listing claims to be complete")
     XCTAssertEqual(applet.phase, .showing)
     XCTAssertEqual(applet.committedName, shown)
-    XCTAssertTrue(host.sent.contains { $0.text.contains("was not listed to the end") })
+    XCTAssertEqual(host.sent.filter { $0.text.contains("was not listed to the end") }.count, 1)
+    XCTAssertTrue(applet.listing.isComplete, "a stopped listing waits for a scan that is gone")
+
+    let names = applet.listing.images.map(\.name)
+    let texts = applet.segmentsForState().compactMap(\.text)
+
+    XCTAssertEqual(names, names.sorted())
+    XCTAssertTrue(texts.contains("Folder not fully listed"), "\(texts)")
+    XCTAssertTrue(
+      texts.contains { $0.hasSuffix("of \(names.count)") }, "the count is not final: \(texts)")
+
+    applet.setSort(.dateModified)
+
+    await expectEventually("the sort the user picked never applied") {
+      applet.listing.images.map(\.name) == names.reversed()
+    }
 
     await gate.release()
+    applet.reloadFolder()
+
+    await expectEventually("a Reload never listed the folder") { applet.listing.count == 3 }
+
+    XCTAssertFalse(applet.segmentsForState().contains { $0.text == "Folder not fully listed" })
+  }
+
+  /// Catches the end of a driver's grant stopping a step the user took after the driver's folder
+  /// showed, while the folder still lists. The grant's end replaced the image on screen with its
+  /// message, and failed the step. Now only the driver's listing stops: the image stays, and the
+  /// user's step shows its image.
+  func testEndingTheGrantLeavesAUsersStepInAFolderADriverShowed() async throws {
+    let gate = OpenGate()
+    let opens = OpenGate()
+
+    defer {
+      Task {
+        await gate.release()
+        await opens.release()
+      }
+    }
+
+    let token = GrantToken(10)
+    let (applet, _) = try await driverShowedPartlyListedFolder(
+      token: token, gate: gate, opens: opens)
+    let first = try XCTUnwrap(applet.committedName)
+    let second = applet.listing.images[1].name
+
+    XCTAssertTrue(applet.handle(key: .right))
+    XCTAssertEqual(applet.loadingName, second, "the step is not loading")
+
+    token.value = nil
+    dispatcher.revalidatePending()
+
+    XCTAssertNil(applet.scanTask, "the driver's listing still runs after the grant ended")
+    XCTAssertEqual(applet.phase, .showing, "the grant's end replaced the image on screen")
+    XCTAssertEqual(applet.shot?.name, first)
+    XCTAssertEqual(applet.loadingName, second, "the grant's end stopped the user's step")
+
+    await opens.release()
+
+    await expectEventually("the user's step never showed its image") {
+      applet.committedName == second && applet.phase == .showing
+    }
+  }
+
+  /// Catches the end of a driver's grant failing a controller's step taken after the driver's
+  /// folder showed, while the folder still lists. The controller's access did not end, so its
+  /// step goes on, and its handle settles on the image it asked for.
+  func testEndingTheGrantLeavesAControllersStepInAFolderADriverShowed() async throws {
+    let gate = OpenGate()
+    let opens = OpenGate()
+
+    defer {
+      Task {
+        await gate.release()
+        await opens.release()
+      }
+    }
+
+    let token = GrantToken(11)
+    let (applet, _) = try await driverShowedPartlyListedFolder(
+      token: token, gate: gate, opens: opens)
+    let first = try XCTUnwrap(applet.committedName)
+    let second = applet.listing.images[1].name
+    let step = send("next", to: applet, scope: wide)
+    let handle = try XCTUnwrap(step.handle)
+
+    XCTAssertEqual(applet.loadingName, second, "the step is not loading")
+
+    token.value = nil
+    dispatcher.revalidatePending()
+
+    XCTAssertNil(applet.scanTask, "the driver's listing still runs after the grant ended")
+    XCTAssertEqual(applet.phase, .showing, "the grant's end replaced the image on screen")
+    XCTAssertEqual(applet.shot?.name, first)
+
+    await opens.release()
+
+    let waited = send(
+      "wait", ["handle": .number(Double(handle)), "timeout-ms": .number(20_000)], to: applet,
+      scope: wide)
+
+    await settled(waited)
+
+    XCTAssertEqual(waited.fields["state"], .string("shown"), "\(waited.fields)")
+    XCTAssertEqual(waited.fields["path"], .string(plain.appendingPathComponent(second).path))
+  }
+
+  /// Catches the end of a driver's grant cancelling a Reload the user started after the driver's
+  /// folder showed, while the driver's listing still ran. The Reload replaced that listing, so it
+  /// is the user's, and it runs to its end.
+  func testEndingTheGrantLeavesAUsersReloadOfAFolderADriverShowed() async throws {
+    let gate = OpenGate()
+    let opens = OpenGate()
+
+    defer {
+      Task {
+        await gate.release()
+        await opens.release()
+      }
+    }
+
+    let token = GrantToken(12)
+    let (applet, host) = try await driverShowedPartlyListedFolder(
+      token: token, gate: gate, opens: opens)
+
+    applet.reloadFolder()
+
+    token.value = nil
+    dispatcher.revalidatePending()
+
+    XCTAssertNotNil(applet.scanTask, "the grant's end stopped the user's Reload")
+    XCTAssertFalse(host.sent.contains { $0.text.contains("was not listed to the end") })
+
+    await gate.release()
+
+    await expectEventually("the user's Reload never ended") {
+      applet.listing.isComplete && applet.listing.count == 3
+    }
+
+    XCTAssertTrue(host.sent.contains { $0.text == "Reloaded. 3 images." })
+  }
+
+  /// Catches a display open's failure that the pane swallows because a driver's grant once ended
+  /// while an image decoded. The tab keeps the source it dropped then. The connection delivers a
+  /// failed open with no request only for the source the tab shows, so such a failure is the shown
+  /// source's, and the pane shows it.
+  ///
+  /// The real sequence needs a reopen whose open fails after the user stepped to an image the cache
+  /// held, which no fixture forces. So the answer is handed to the tab as the connection delivers
+  /// it, and this pins the fix rather than reproducing the sequence.
+  func testAFailedOpenOfTheShownSourceShowsAfterADriversGrantDroppedAnother() async throws {
+    let (applet, _) = pane()
+
+    _ = try await run("show", ["path": .string(path("a.png"))], to: applet)
+
+    applet.droppedSource = .max
+    applet.client.onEvent?(.failed(nil, .unreadable, "The image could not be read."))
+
+    XCTAssertEqual(
+      applet.phase,
+      .problem(
+        PaneMessage(text: "The image could not be read.", offersOpen: true, offersRetry: false)))
   }
 
   /// Catches a driver's folder show whose first image still decodes, and then shows, after the

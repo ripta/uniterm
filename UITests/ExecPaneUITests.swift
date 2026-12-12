@@ -703,8 +703,9 @@ final class ExecPaneUITests: UnitermUITestCase {
   /// signed helper. The pane restores empty with a driver declared, the user runs it, and the
   /// driver asks to read a folder of two images. The user allows it for the run. The driver shows
   /// the folder in its own pane, waits for the listing to end, and steps to the second image. The
-  /// history shows both waits answered with the image's path, its index, and the count, and the
-  /// pane shows the second image.
+  /// history shows both waits answered with the image's path, its index, and the count. The second
+  /// answer names the second image as shown, so the pane settled on it. The test asserts only that
+  /// an image viewer pane is on screen, and the screenshot shows which image it holds.
   ///
   /// The package tests prove the scope, the redaction, the tab rule, and the end of the grant.
   ///
