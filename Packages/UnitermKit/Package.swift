@@ -374,8 +374,9 @@ let package = Package(
       name: "AppletCatalogTests",
       dependencies: [
         "DirectoryTestSupport",
-        "AppletCatalog", "FileRouting", "AppletKit", "WindowKit", "BrowserApplet", "Preferences",
-        "BrowserTestSupport", "TerminalApplet", "ReplApplet", "DataViewerApplet", "MapViewerApplet",
+        "AppletCatalog", "FileRouting", "AppletKit", "WindowKit", "BrowserApplet", "BrowserModel",
+        "Preferences", "BrowserTestSupport", "TerminalApplet", "ReplApplet", "DataViewerApplet",
+        "MapViewerApplet",
         "ImageViewerApplet", "TextViewerApplet", "QuestionsApplet", "DefaultsTestSupport",
         "TerminalSurface", "Theme",
       ]),

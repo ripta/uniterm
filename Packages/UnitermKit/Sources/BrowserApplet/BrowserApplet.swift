@@ -157,6 +157,9 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
   /// Called from the task that serializes a result, so a test can see which thread it runs on.
   var onConvert: (@Sendable () -> Void)?
 
+  /// Save Tabs As: the save in flight and the hooks a test replaces.
+  var tabSaving = TabSaving()
+
   /// The results of the scripts controllers ran, under handles. A result finishes outside the event
   /// buffer, so no burst of events can push it out.
   private(set) lazy var results = ResultStore(limits: services.resultLimits)

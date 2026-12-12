@@ -15,6 +15,9 @@ extension BrowserApplet {
   /// The browser's own commands. Back and Forward sit in the applet menu with no key, since Cmd-[
   /// and Cmd-] are uniterm's pane keys. The tab commands carry the terminal's titles, so a user's
   /// App Shortcuts remap of an item matches both applets.
+  ///
+  /// Save Tabs As has no key. The window routes an applet's menu key before web content sees it,
+  /// so any default would take that key from every page, such as a web editor's Cmd-S.
   public static let commandSet = AppletCommandSet(
     typeID: BrowserDescription.typeID, menuTitle: "Browser",
     commands: tabCommands() + [
@@ -22,6 +25,14 @@ extension BrowserApplet {
         name: "open-location", title: "Open Location", key: KeyChord("l"), home: .file,
         isAvailable: { $0 is BrowserApplet },
         run: { ($0 as? BrowserApplet)?.openLocation() }),
+      AppletCommand(
+        name: "save-tabs-as", title: "Save Tabs As\u{2026}", home: .file,
+        isAvailable: { ($0 as? BrowserApplet)?.canSaveTabs ?? false },
+        run: { applet in
+          guard let browser = applet as? BrowserApplet else { return }
+
+          Task { await browser.saveTabsAs() }
+        }),
       AppletCommand(
         name: "reload", title: "Reload", key: KeyChord("r"), home: .view,
         isAvailable: { $0 is BrowserApplet },

@@ -178,7 +178,7 @@ final class MapTabsTests: XCTestCase {
     await edit(pane, tab: 0)
     await edit(pane, tab: 1)
 
-    var panels: [SaveLocationRequest] = []
+    var panels: [SavePanelRequest] = []
 
     pane.chooseSaveLocation = { request, _ in
       panels.append(request)

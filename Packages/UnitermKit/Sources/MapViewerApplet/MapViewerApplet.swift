@@ -1588,8 +1588,9 @@ extension MapTab {
 
     pane.select(self)
 
-    let request = SaveLocationRequest(
-      suggestedName: suggested, folder: folder, message: "Save \u{201C}\(displayName)\u{201D}")
+    let request = SavePanelRequest(
+      suggestedName: suggested, folder: folder, message: "Save \u{201C}\(displayName)\u{201D}",
+      contentTypes: [UTType("public.geojson") ?? .json])
 
     guard let url = await pane.chooseSaveLocation(request, pane.window) else { return false }
 
@@ -1811,24 +1812,10 @@ extension MapTab {
 
   // MARK: Panels
 
-  static let runSavePanel: @MainActor (SaveLocationRequest, NSWindow?) async -> URL? = {
+  /// Asks where Save As writes, through the system's panel.
+  static let runSavePanel: @MainActor (SavePanelRequest, NSWindow?) async -> URL? = {
     request, window in
-    let panel = NSSavePanel()
-    panel.nameFieldStringValue = request.suggestedName
-    panel.message = request.message
-    panel.allowedContentTypes = [UTType("public.geojson") ?? .json]
-    panel.canCreateDirectories = true
-    panel.directoryURL = URL(fileURLWithPath: request.folder, isDirectory: true)
-
-    let response: NSApplication.ModalResponse
-
-    if let window, window.isVisible {
-      response = await panel.beginSheetModal(for: window)
-    } else {
-      response = panel.runModal()
-    }
-
-    return response == .OK ? panel.url : nil
+    await SystemSavePanel.pick(request, over: window)?.url
   }
 
   static let runConflictAlert: @MainActor (String, NSWindow?) async -> SaveConflictChoice = {
@@ -1861,14 +1848,6 @@ extension MapTab {
     default: return .cancel
     }
   }
-}
-
-/// Where Save As asks to write, and what its panel says. The message names the file, so a panel
-/// raised for a tab that is not on screen says which map it is for.
-struct SaveLocationRequest: Equatable {
-  let suggestedName: String
-  let folder: String
-  let message: String
 }
 
 extension MapTab {

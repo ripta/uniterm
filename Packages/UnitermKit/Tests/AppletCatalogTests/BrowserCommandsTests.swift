@@ -47,6 +47,7 @@ final class BrowserCommandsTests: XCTestCase {
     let expected: [String: (title: String, key: KeyChord?, home: AppletMenuHome)] = [
       "new-tab": ("New Tab", KeyChord("t"), .file),
       "open-location": ("Open Location", KeyChord("l"), .file),
+      "save-tabs-as": ("Save Tabs As\u{2026}", nil, .file),
       "reload": ("Reload", KeyChord("r"), .view),
       "next-tab": ("Select Next Tab", KeyChord("\t", .control), .window),
       "previous-tab": ("Select Previous Tab", KeyChord("\t", [.control, .shift]), .window),
@@ -74,6 +75,25 @@ final class BrowserCommandsTests: XCTestCase {
     }
 
     XCTAssertEqual(set.commands.compactMap(\.key).count, 14)
+  }
+
+  /// Catches Save Tabs As missing from the palette, given a default key, or declared by another
+  /// applet. The File menu shows an applet's items only while a pane of that applet is focused,
+  /// which `CommandMenuTests` proves for every applet, and the palette runs a browser command only
+  /// on a browser pane. So a command the browser alone declares acts on browser panes and nowhere
+  /// else. A default key would take that key from every page, so it has none.
+  func testSaveTabsAsIsTheBrowsersAloneAndListedInThePalette() throws {
+    let command = try XCTUnwrap(try browser().commands.first { $0.name == "save-tabs-as" })
+
+    XCTAssertTrue(command.listedInPalette)
+    XCTAssertNil(command.key)
+    XCTAssertEqual(command.home, .file)
+
+    for set in BuiltInApplets.commandSets where set.typeID != "browser" {
+      XCTAssertFalse(
+        set.commands.contains { $0.title == "Save Tabs As\u{2026}" || $0.name == "save-tabs-as" },
+        set.typeID)
+    }
   }
 }
 

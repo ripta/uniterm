@@ -139,6 +139,87 @@ final class BrowserUITests: UnitermUITestCase {
     XCTAssertTrue(browser(in: window).exists)
   }
 
+  /// Catches Save Tabs As offered for a pane that is not a browser, missing from a browser pane's
+  /// File menu, a save panel with no format control or a missing format, and a bookmark save whose
+  /// name does not end in `.html`.
+  ///
+  /// The panel is the system's own. The browser's save never goes through the screenshot panel's
+  /// debug hook.
+  ///
+  /// The restored browser tab stores `about:blank`, which gives the bookmark file a link.
+  func testSaveTabsAsShowsTheSavePanelWithItsFormatControl() throws {
+    try FileManager.default.createDirectory(
+      at: downloadsDirectory, withIntermediateDirectories: true)
+
+    let shell =
+      #"{"type":"terminal","version":1,"payload":{"mode":"shell","tabs":[{"workingDirectory":null}],"selectedTab":0}}"#
+    let page =
+      #"{"type":"browser","version":1,"payload":{"tabs":[{"url":"about:blank","title":"Notes"}],"selected":0}}"#
+
+    try plantLayout(
+      """
+      {"version":1,"windows":[{"frame":{"x":100,"y":100,"width":1200,"height":700},"highWaterMark":3,
+      "focusedPane":1,"tree":{"kind":"split","id":3,"axis":"row","children":[
+      {"weight":0.5,"node":{"kind":"pane","id":1,"applet":\(shell)}},
+      {"weight":0.5,"node":{"kind":"pane","id":2,"applet":\(page)}}]}}]}
+      """)
+
+    let app = launchApp()
+    let window = mainWindow(in: app)
+    _ = waitForTerminal(in: app)
+    XCTAssertTrue(browser(in: window).appears(timeout: 15), "no browser pane restored")
+
+    let item = app.menuBars.menuItems["Save Tabs As\u{2026}"]
+
+    app.menuBars.menuBarItems["File"].click()
+    XCTAssertTrue(app.menuBars.menuItems["Save Screenshot As\u{2026}"].appears(timeout: 5))
+    XCTAssertFalse(item.exists, "a terminal pane offers Save Tabs As")
+    app.typeKey(.escape, modifierFlags: [])
+
+    addressField(in: window).click()
+    XCTAssertTrue(
+      waitFor(window.groups["pane-2"], timeout: 10) { $0 == "focused" },
+      "the browser was not focused")
+
+    app.menuBars.menuBarItems["File"].click()
+    XCTAssertTrue(item.appears(timeout: 5), "a browser pane's File menu has no Save Tabs As")
+    XCTAssertTrue(item.isEnabled)
+    item.click()
+
+    let panel = window.sheets.firstMatch
+    XCTAssertTrue(panel.appears(timeout: 20), "Save Tabs As never showed a save panel")
+
+    let format = panel.popUpButtons.matching(NSPredicate(format: "value == 'uniterm Tab Set'"))
+      .firstMatch
+
+    XCTAssertTrue(format.appears(timeout: 20), "the panel shows no format control at the tab set")
+
+    let shot = XCTAttachment(screenshot: window.screenshot())
+    shot.name = "browser-save-tabs-panel"
+    shot.lifetime = .keepAlways
+    add(shot)
+
+    format.click()
+
+    for name in ["uniterm Tab Set", "URI List", "Bookmark File (HTML)"] {
+      XCTAssertTrue(format.menuItems[name].appears(timeout: 10), "the control has no \(name)")
+    }
+
+    format.menuItems["Bookmark File (HTML)"].click()
+    app.typeKey(.return, modifierFlags: [])
+
+    XCTAssertTrue(waitForNoSheet(in: window, timeout: 20), "the panel never closed")
+
+    let saved = waitForFile(
+      downloadsDirectory.appendingPathComponent("Tabs.html").path, timeout: 20)
+
+    XCTAssertTrue(
+      saved?.hasPrefix("<!DOCTYPE NETSCAPE-Bookmark-file-1>") ?? false,
+      "no bookmark file named Tabs.html. The folder holds "
+        + "\((try? FileManager.default.contentsOfDirectory(atPath: downloadsDirectory.path)) ?? [])"
+    )
+  }
+
   /// Catches a tab bar that shows for one tab, and tab keys that do not reach the browser through
   /// the menu. A new pane has no bar. Cmd-T adds a tab and selects it. Ctrl-Shift-Tab and Ctrl-Tab
   /// step through the tabs, Cmd-1 and Cmd-2 pick one, and Cmd-9 picks the last.

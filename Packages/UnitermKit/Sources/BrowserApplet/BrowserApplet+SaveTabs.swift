@@ -1,0 +1,163 @@
+import AppKit
+import AppletKit
+import AtomicFile
+import BrowserModel
+import StatusKit
+import UniformTypeIdentifiers
+
+/// What Save Tabs As keeps for a pane: the save in flight, and the hooks a test replaces.
+@MainActor
+struct TabSaving {
+  /// The save that runs now, from the panel to the end of the write. One runs at a time in a pane.
+  var inFlight: Task<Void, Never>?
+
+  /// Asks where the tabs go and in which format.
+  var choose: SavePicker = SystemSavePanel.pick
+
+  /// Writes the file beside its target and swaps it in, off the main thread.
+  var write: @Sendable (Data, URL) async -> Result<Void, any Error> = FileReplacement.write
+
+  /// The largest file a save writes.
+  var limit = TabSet.maximumFileBytes
+
+  /// Called where the tabs are encoded, so a test can see which thread that runs on.
+  var onEncode: (@Sendable () -> Void)?
+}
+
+extension TabSetFormat {
+  /// The type the save panel offers for the format. The app's `Info.plist` declares each one.
+  var contentType: UTType {
+    switch self {
+    case .tabSet: return UTType(exportedAs: identifier, conformingTo: .json)
+    case .uriList: return UTType(importedAs: identifier, conformingTo: .plainText)
+    case .bookmarks: return UTType(exportedAs: identifier, conformingTo: .html)
+    }
+  }
+}
+
+extension BrowserApplet {
+  /// False while a save runs, so a second Save Tabs As waits for the first to end.
+  var canSaveTabs: Bool { !closed && tabSaving.inFlight == nil }
+
+  /// Saves every tab of the pane to a file the user picks, in the format chosen in the panel.
+  ///
+  /// The tabs are read when the user clicks Save, from each tab's record. They are filtered,
+  /// encoded, and written off the main thread, since a pane's tab count has no cap. A pane that
+  /// closed while the panel was up writes nothing. One that closes during the write lets it finish.
+  func saveTabsAs() async {
+    guard canSaveTabs else { return }
+
+    let task = Task { await performTabSave() }
+    tabSaving.inFlight = task
+
+    await task.value
+
+    tabSaving.inFlight = nil
+  }
+
+  /// The panel's request. The tab-set format is first, so it is the default.
+  static func tabSaveRequest(folder: String) -> SavePanelRequest {
+    SavePanelRequest(
+      suggestedName: TabSetFormat.tabSet.fileName(for: "Tabs"), folder: folder,
+      message: "Save the tabs of this browser pane",
+      contentTypes: TabSetFormat.allCases.map(\.contentType), showsContentTypes: true,
+      typeNames: Dictionary(
+        uniqueKeysWithValues: TabSetFormat.allCases.map { ($0.identifier, $0.displayName) }),
+      fileName: { entered, type in
+        let format = type.flatMap { TabSetFormat(identifier: $0.identifier) } ?? .tabSet
+
+        return format.fileName(for: entered)
+      })
+  }
+
+  /// The format the user chose. The panel names it by type. A choice that names no format of
+  /// ours is read by the file's extension, and an unknown extension saves a tab set.
+  static func format(of choice: SavePanelChoice) -> TabSetFormat {
+    if let type = choice.contentType, let format = TabSetFormat(identifier: type.identifier) {
+      return format
+    }
+
+    let ext = choice.url.pathExtension.lowercased()
+
+    return TabSetFormat.allCases.first { $0.fileExtensions.contains(ext) } ?? .tabSet
+  }
+
+  /// Where the panel starts: the downloads folder, or home when that folder is missing. A panel
+  /// given a missing folder falls back to the one AppKit remembers from its last run.
+  var tabSaveFolder: URL {
+    var isFolder: ObjCBool = false
+
+    if let downloads = services.downloadsDirectory(),
+      FileManager.default.fileExists(atPath: downloads.path, isDirectory: &isFolder),
+      isFolder.boolValue
+    {
+      return downloads
+    }
+
+    return FileManager.default.homeDirectoryForCurrentUser
+  }
+
+  private func performTabSave() async {
+    let folder = tabSaveFolder
+
+    guard
+      let choice = await tabSaving.choose(Self.tabSaveRequest(folder: folder.path), content.window)
+    else { return }
+
+    guard !closed else { return }
+
+    let format = Self.format(of: choice)
+    let records = tabs.map(\.record)
+    let selected = selectedIndex
+    let limit = tabSaving.limit
+    let onEncode = tabSaving.onEncode
+
+    let encoded = await Task.detached(priority: .userInitiated) {
+      () -> Result<Data, TabSet.EncodeFailure> in
+      onEncode?()
+
+      do throws(TabSet.EncodeFailure) {
+        return .success(
+          try TabSet(storing: records, selected: selected).encoded(as: format, limit: limit))
+      } catch {
+        return .failure(error)
+      }
+    }.value
+
+    let name = "\u{201C}\(choice.url.lastPathComponent)\u{201D}"
+
+    switch encoded {
+    case .failure(.nothingStorable(let format)):
+      tellTabSave(
+        .warning,
+        "Nothing was saved. No tab holds a web address, and a \(format.displayName) lists "
+          + "only addresses.")
+
+    case .failure(.tooLarge(let limit)):
+      tellTabSave(
+        .warning,
+        "Nothing was saved. The tabs make a file larger than \(TabSet.describe(limit: limit)), "
+          + "the limit for a tab file.")
+
+    case .success(let bytes):
+      switch await tabSaving.write(bytes, choice.url) {
+      case .success:
+        tellTabSave(.info, "Saved the tabs as \(name).")
+
+      case .failure(let error):
+        tellTabSave(
+          .error,
+          "\(name) could not be saved: \(error.localizedDescription) "
+            + "Any earlier file of that name is unchanged.")
+      }
+    }
+  }
+
+  /// Delivers a save's outcome even after the pane closed during the write. The host keeps the
+  /// pane's ID once the pane is gone, so the window's status bar still says the write failed.
+  ///
+  /// The host holds its window weakly. An outcome that arrives after the window closed is dropped.
+  private func tellTabSave(_ level: StatusLevel, _ text: String) {
+    alerts.deliver(AppletNotice(level, text), origin: .user, from: self, to: host)
+  }
+}

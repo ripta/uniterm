@@ -2,7 +2,7 @@
 
 **Status:** accepted
 **Created:** 2026-11-22
-**Updated:** 2026-12-08
+**Updated:** 2026-12-12
 
 ## Dependencies
 
@@ -174,7 +174,9 @@ identifier too, since the system has no type for it.
 Decision: the tab-set format's extension is `.uniterm-tabs`. Its exported type is `dev.uniterm.tabs`, conforming to
 `public.json`. The in-file tag is that identifier, so a file opens with `{"type": "dev.uniterm.tabs", "version": 1,
 ...}`. uniterm imports `text/uri-list` as `dev.uniterm.uri-list`, with the `.uris` and `.uri` extensions and the
-`text/uri-list` MIME type.
+`text/uri-list` MIME type. The export-only bookmark format is exported as `dev.uniterm.bookmarks-html`, conforming to
+`public.html` and claiming no extension or MIME type, so `.html` files keep resolving to `public.html`. Amended
+2026-12-12; see Decision Log.
 
 Rationale: `.uniterm-tabs` names its owner plainly, and nothing traced breaks on the hyphen. One string serves as the
 type and the tag, so the format has one published name instead of two. No one declares `text/uri-list` under a shared
@@ -454,7 +456,7 @@ None.
 
 ### M1: Save tabs in three formats
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - Save Tabs As… appears in the File menu and the palette for a browser pane, and nowhere else
 - The save panel offers the tab-set type, `text/uri-list`, and Netscape bookmark HTML, with the tab-set type first and
@@ -472,8 +474,9 @@ None.
 - The tab-set format's version is its own, independent of the browser's layout payload version, and a golden test pins
   the version-1 bytes
 - A save of a large pane never blocks the main thread
-- A second Save Tabs As while a write is in flight, or a pane that closes during the write, behaves as the map viewer's
-  save does: one write runs at a time, and a failure alert still reaches the user
+- A second Save Tabs As while a write is in flight does nothing, so one write runs at a time. A pane that closes during
+  the write lets it finish, and its outcome still reaches the window's status bar while the window stays open. Amended
+  2026-12-12; see Decision Log.
 - A stored URL string that does not parse counts as nothing storable, and never traps
 - A failed write raises an error alert naming the file, and leaves an earlier file intact
 - The tab-set type is exported in `Info.plist` and conforms to `public.json`, and the drift test passes
@@ -482,6 +485,40 @@ None.
 - A `.uris` or bookmark save from a pane with no storable tab is refused with a message, and writes nothing
 - A save whose encoded file passes 32 MiB, in any format, is refused with a message naming the limit, and writes
   nothing
+
+**As built:**
+
+- A tab file holds only what the pane's layout records hold, filtered again at save time. There are no private or
+  ephemeral tabs to treat apart: every tab of the pane saves, whatever its profile's store. A URL with credentials in
+  it, such as `https://user:secret@host/`, is written unchanged, as "URLs are written as they are" settles and as the
+  layout file holds it. A `javascript:`, `blob:`, `data:`, or `file:` URL, any other non-web scheme, a URL over
+  32 KiB, and a string that does not parse are each nothing storable. The tab-set format writes such a tab with no
+  `url`, and the other two formats leave it out.
+- `text/uri-list` writes each URI on its own CRLF-ended line. A byte outside printable ASCII is percent-encoded, so no
+  URI can break a line or begin a `#` comment. Foundation already turns a parsed URL's host and path into ASCII, so this
+  meets only an unusual stored string.
+- A bookmark link with no title shows its URL. HTML escaping walks Unicode scalars, since a quote followed by a
+  combining mark is one character and a walk by characters would miss it.
+- The bookmark format is exported as `dev.uniterm.bookmarks-html`, conforming to `public.html` with no tag. See the
+  Decision Log entry of 2026-12-12 on its identifier.
+- The imported `dev.uniterm.uri-list` type lands with M1, not M2, since the save panel needs it to name a `.uris` file.
+  It conforms to `public.plain-text`, which no applet claims. See the Decision Log entry of 2026-12-12.
+- The panel's file name is set through its delegate, before the panel appends a type's extension and before it asks to
+  replace a file. So the Replace question names the file that is written, also for the bookmark type that claims no
+  extension. The panel names each format through its delegate as well, so a stale type registration still shows the
+  right names.
+- The panel starts in the browser's downloads folder, or in home while that folder is missing. A pane that closes while
+  the panel is up writes nothing and says nothing. One that closes during the write lets it finish, and its outcome
+  reaches the window's status bar. When the window itself closes during the write, the outcome is dropped, since the
+  pane's host holds its window weakly. See the Decision Log entries of 2026-12-12.
+- The save panel request, which returns the chosen format, moved to AppletKit. The map viewer's Save As uses it too,
+  with GeoJSON alone and no format control. The catalog audit and the plist manifest now read exported types.
+- Left to the user: a saved bookmark file imports into Safari and into Firefox with each tab's title. No test here can
+  drive either browser's import.
+- `BrowserUITests` gained a test that opens the real save panel, waits for its format control at the tab-set type,
+  keeps the screenshot `browser-save-tabs-panel`, then saves in the bookmark format and finds `Tabs.html`. The class
+  ran and passed, 17 of 17, through the system's panel. The screenshot shows "uniterm Tab Set" as the file format and
+  `Tabs.uniterm-tabs` as the name.
 
 ### M2: Open tab files back into a pane
 
@@ -695,6 +732,34 @@ Starts after UTERM-018 M5, which builds the script file open.
   number of item views, and the 32 MiB tab-set open is timed. UTERM-053 M1 built the windowed tab bar before any tab-set
   open existed, so it could not check them. The tab-set open belongs to this proposal, so its checks do too. The held
   tabs' single splice stays checked in UTERM-053. (work-queue, best guess)
+- 2026-12-12: The tab-set format's selected tab is written as `selected`, an index from zero, as the M2 check on an
+  out-of-range `selected` value reads. The full version-1 shape is an object with the keys `type`, `version`,
+  `selected`, and `tabs`, in that order. `tabs` is an array of entries, and each entry holds an optional `url` and an
+  optional `title`, each written only when set. The proposal named only the tag, the version, and `url`.
+  (work-queue, best guess)
+- 2026-12-12: The bookmark format is exported as `dev.uniterm.bookmarks-html`, conforming to `public.html` and claiming
+  no extension or MIME type, so `.html` files keep resolving to `public.html`. The save adds `.html` to the name itself.
+  A drift test pins the missing tags. "The extension and the type identifiers" named no identifier for the bookmark
+  format, and now names this one. No file carries it, since the format is export-only, so it can change later.
+  (work-queue, best guess)
+- 2026-12-12: The imported `dev.uniterm.uri-list` type, which "The extension and the type identifiers" settles, is
+  declared in M1. Without it the save panel cannot give a `.uris` file its extension. It conforms to `public.plain-text`
+  with the `.uris` and `.uri` extensions and the `text/uri-list` MIME type, which fits M2's check that it conforms only
+  to a text type no applet claims. (work-queue, best guess)
+- 2026-12-12: The M1 screenshot is of the system's save panel. The browser's save does not go through the screenshot
+  commands' debug panel hook, so the hook is off for it without a change to the shared UI test helpers. The browser's
+  writes are proved by package tests with an injected panel. (work-queue, best guess)
+- 2026-12-12: Save Tabs As's panel starts in the browser's downloads folder, since a browser pane has no current
+  directory. It starts in home while that folder is missing, since a panel handed a missing folder falls back to the
+  one AppKit remembers. A pane that closes while the panel is up writes nothing, as M3 settles for a program's save. A
+  pane that closes during the write lets it finish and delivers its outcome to the window's status bar. The map
+  viewer's own notices stop at its pane's close, so this goes past it. When the window closes during the write, the
+  outcome is dropped, since the pane's host holds its window weakly. A second Save Tabs As during a save does nothing,
+  and the command is off until the save ends. (work-queue, best guess)
+- 2026-12-12: The M1 check on a close during the write is amended to say what the build does. It said a pane that
+  closes during the write "behaves as the map viewer's save does: one write runs at a time, and a failure alert still
+  reaches the user". The map drops that alert at its pane's close, and the browser's alert is dropped when the window
+  closes during the write. (work-queue, best guess)
 
 ## References
 
