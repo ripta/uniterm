@@ -200,3 +200,128 @@ is recorded in both proposals.
 ### Lookahead
 
 A read-only plan for M5 was written during this review. It changed no file.
+
+## M5: scripts and controllers
+
+Commits: "Refuse a program's file that several applets open equally", then "Let a script or controller open a file
+in a pane it names".
+
+Scripts and controllers get one new call, `open-file`. Janet calls it as `(uniterm/open-file path &named pane)`. It
+takes ScriptWire tag 28 at ScriptWire 0. No version constant moved, and `spec/declared-stable-versions.md` was not
+touched.
+
+- With a pane named, the file lands there as a tab. The pane must be one the program may address.
+- With no pane named, the call makes a pane beside the program's own pane. It does so only for an applet that never
+  takes a file in place.
+- It never walks, never lands at the focus, and never asks the user anything.
+- The reply is `{outcome "opened", window-id, pane-id, tab-id}`, plus `new-pane true` when it made a pane. `cancelled`
+  is an ok record that nothing produces yet. UTERM-049 M3 will produce it.
+
+The order of checks, all before any tab, pane, or spend: the path's form, the named pane, path-read, the opening
+budget, the scoped open, the route. For a new pane only: pane control, browser navigation for a page-loading applet,
+the anchor pane, and room beside it. The caller, the scope, and the pane are checked again after every wait.
+
+### Checks
+
+- `make fmt`, `make lint`, `make check`, and the UI test build: pass, after the last edits.
+  `scripts/check-external-versions.sh` passes inside `make check`.
+- `caffeinate -dimsu make test-package`: pass, 7,171 tests, 0 failures, 48 skipped, 1,012 seconds. It ran three
+  times, once per round of edits.
+- `ScriptRunUITests` and `ScriptOpenUITests`: not run. The UI runner could not start, with the same "Timed out while
+  enabling automation mode" after 61 seconds. `ScriptRunUITests` has one new test, which has never run.
+- The M3 and M4 classes, tried again in the same run: not run, for the same reason.
+- Crash folder after the attempt: no report newer than its start.
+- The coordinator has viewed no screenshot for this milestone.
+
+Scope: the plan's list. The changed files went past the run plan's list into `ScriptWire/ScriptProtocol.swift`,
+`CJanet`, `AppletCatalog`, `SourceAccess`, `AppletKit/ControlDispatcher.swift`, `App/AppDelegate.swift`, and
+`docs/scripting.md`. The full package suite covers them. No shared UI test helper changed.
+
+### Tests
+
+`ScriptFileOpenTests` runs real windows, a real router over fixture applets, real files, and a counting scoped
+opener. It holds one or more tests per M5 check:
+
+- A file under path-read opens as a tab in the named pane, as its real path, owned by the program.
+- Two opens naming one pane land there, never in a nearer pane.
+- A pane the user made answers not-found with the text an unknown identity gets, and reads no path.
+- A folder opens in a new pane inside the source pane's old frame, never at the focus.
+- No capable pane, several winners, and a named pane that cannot take the file each answer not-found and ask nothing.
+- Without path-read, the scoped open never runs and no budget is spent. A path outside the scope gets one answer.
+- A source pane that closes in flight fails the open. Nothing lands at the focus.
+- A new pane needs pane control, and a page-loading pane needs browser navigation. No room fails before the factory
+  runs.
+- A spent opening budget answers `rate-limited` and reads nothing.
+- A scope that changes before delivery adds nothing. A file swapped for a link before delivery adds nothing.
+- An external program's pane goes beside its own newest pane, or splits the largest pane, never the focus.
+
+Wire, shim, and lint tests cover the codec, the table row, the refusals by name, a call before admission, and the
+lint's power findings. One new UI test is built and not run.
+
+### Review findings
+
+- Reviewer, confirmed, security: the check before delivery confirmed only that the opened file was still in scope.
+  A program could rename the file and put a link in its place during the open. The viewer would then follow the link
+  out of the scope. Traced with a test seen failing first. Fixed: the opened file's path must still equal the
+  delivered one.
+- Reviewer, proposal: the reworded passages on an external program carried a new choice. It refused an open when the
+  program had no pane left. UTERM-069 says such an open splits the window's largest pane. Fixed to follow UTERM-069,
+  in code and in text. The pane pick is now shared with `open-pane`.
+- Reviewer: the As built notes overclaimed twice, on the swap residual and on "a refused open reads no path". Fixed.
+  Five refusals come after the file is opened, because the route needs the kind the open found.
+- Reviewer: no version-skew line for the new call. Added as a settled decision.
+- Reviewer: four dense doc comments. Split.
+- Reviewer note: the control check now runs before the factory in the new-pane path. It cannot fail today, so it has
+  no test.
+- Reviewer notes left as they are: `addProgramTab` adds outside the ordering of the user's pending adds, which can
+  only change tab order.
+- `adr-impact`: one plausible conflict, below. Consistent with ADR-13 and with ADR-14 P1 to P4, P10, P11, P12, and
+  P15. Advisory on ADR-15 and ADR-16, which are proposed: no clash.
+- Freeze check: clean for this row. It still reports hunks of origin `other` in UTERM-003, UTERM-017, and UTERM-042.
+  This run did not make them.
+
+### Left to the user: ADR-14 P8
+
+A named pane takes a tab under path-read alone. `open-tab` needs pane control for the same effect. ADR-14 P8 says
+"Ownership or one granted power never silently grants another." UTERM-018's "Scripts and controllers" says "The
+path-reading power governs the read, not the target." The run kept the proposal's rule and changed no behavior. The
+proposal has no ADR deviation entry for it. If the ruling goes the other way, pane control joins the checks for a
+named pane. Best guess 3 in the Decision Log records both readings.
+
+### Left to the user: reworded passages
+
+Three passages named "the source pane the user granted an unbound caller". UTERM-069 removed that grant on
+2026-11-26. The run replaced the stale phrase with UTERM-069's rule in "An open with no origin pane", in "Scripts and
+controllers", and in M5's fourth check. The Decision Log traces all three passages to reviews where the user kept
+them. The proposal has no `**Decided by:**` lines, and the run added none.
+
+### Best guesses
+
+All are in UTERM-018's Decision Log.
+
+- `uniterm open` and a Launch Services sender keep one new pane per file. M3's "until M5" is now the outcome. If
+  wrong, a program's batch groups into tabs and its approval text changes.
+- The call's table power is path-read, so the lint flags a missing declaration.
+- Not-found covers several winners, a named pane that cannot take the file, and a type no applet opens.
+- The made pane starts disconnected, as `open-pane` defaults. The added tab is owned by the caller.
+- Page-loading applets are a catalog set that holds the browser. A catalog test holds the set to the applets.
+- Cancelled is an ok record, not a failure kind.
+- A declared power that does not stand is refused, never asked about.
+- The budget is checked before the read and spent at the effect.
+
+### Left open
+
+- The swap residual: after delivery, the viewer and the factory read by path. A native controller or an external
+  program that can write inside its scope could still swap the file then. A sandboxed Janet script cannot.
+- The host-level refusal of the two aliases as a pane has no test of its wording. The shim and the window layer each
+  refuse them, and both are tested.
+
+### Bugs found
+
+- Fixed, in its own commit: routing a file two applets own equally asked the type chooser for a program caller. The
+  regression test was seen failing first. The app builds its router with no chooser, so nothing shipped could ask.
+
+### ADR candidates
+
+Three were weighed and not recorded. The power for a named pane is the P8 question above, which is the user's. The
+external program's anchor is UTERM-069's rule. The real-path delivery is recorded in the proposal.

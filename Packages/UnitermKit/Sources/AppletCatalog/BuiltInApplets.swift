@@ -35,6 +35,11 @@ public enum BuiltInApplets {
     TextViewerApplet.typeDeclaration.typeID,
   ]
 
+  /// The applet types whose pane loads a page. A program's file open that would make one of these
+  /// panes needs browser navigation, whatever the file holds. A test holds the list to the applets
+  /// that declare a web scheme.
+  public static let pageLoadingTypes: Set<String> = [BrowserApplet.typeDeclaration.typeID]
+
   /// The commands each built-in applet type registers. The app registers exactly this list, so a
   /// test over it covers every applet the app ships.
   @MainActor

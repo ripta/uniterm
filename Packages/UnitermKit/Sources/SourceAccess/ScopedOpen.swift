@@ -95,6 +95,15 @@ public final class OpenedPath: @unchecked Sendable, Equatable {
     }
   }
 
+  /// The descriptor's own real path as the system reports it now, or nil once the descriptor was
+  /// handed over. A caller that must name the file by path routes this one, which the scope check
+  /// judged, and never the spelling it was asked for.
+  public var realPath: String? {
+    let open = fileDescriptor
+
+    return open >= 0 ? DescriptorPath.read(open) : nil
+  }
+
   /// True when `current` is the scope this path was opened under, and the descriptor's own real
   /// path lies in it right now. A grant that ended, or any other change to the scope, makes this
   /// false, so a command that waited for its turn under another grant is refused. A folder renamed

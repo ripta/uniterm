@@ -1,0 +1,230 @@
+import AppKit
+import AppletKit
+import ControllerPackage
+import FileRouting
+import Foundation
+import PaneModel
+import ScriptHost
+import ScriptWire
+import SourceAccess
+import StatusKit
+
+@testable import WindowKit
+
+/// A viewer that adds a real tab for each file it is handed, and records who owns it, as the
+/// viewers do.
+@MainActor
+final class FileTabApplet: FakeApplet, TabAdding {
+  let sourceAdds = SourceAdds()
+  private(set) var added: [(file: URL, caller: AppletCaller?)] = []
+
+  init(typeID: String = "viewer") {
+    super.init()
+    self.typeID = typeID
+  }
+
+  @discardableResult
+  func addTab(opening file: URL, startDirectory: String, for caller: AppletCaller?) -> AppletTabID {
+    added.append((file, caller))
+    openTab()
+
+    let tab = tabID(tabCount - 1)
+
+    if let caller { tabOwners[tab] = caller }
+
+    return tab
+  }
+}
+
+/// How many times the scoped open ran. It runs off the main thread.
+final class ScopedOpenCount: @unchecked Sendable {
+  private let lock = NSLock()
+  private var seen = 0
+
+  func record() { lock.withLock { seen += 1 } }
+
+  var count: Int { lock.withLock { seen } }
+}
+
+/// What the rig's router was asked, which a test reads to prove nothing was asked or made.
+@MainActor
+final class FileOpenRecord {
+  var made: [(file: URL, typeID: String)] = []
+  var chooserCalls = 0
+  var confirmCalls = 0
+}
+
+/// A router and a read scope over a scripting fixture's windows, for a program's file opens.
+///
+/// The router's applets are fixtures. The terminal opens folders and never takes a file in place.
+/// A viewer owns plain text and adds a tab for each file. Two applets own CSV equally, so the
+/// router has no single winner. A page applet owns HTML, never takes a file in place, and loads a
+/// page, so it stands in for the browser before the browser declares a file type. Types come from
+/// the real type database, so the rig writes real files into a folder of its own.
+@MainActor
+final class FileOpenRig {
+  let fixture: ScriptingFixture
+  let opener: RoutedOpener
+  let scripting: WindowScripting
+  let record = FileOpenRecord()
+  let handoff = RecordingHandoff()
+  let opens = ScopedOpenCount()
+  let folder: URL
+
+  /// The scope the program's path-read power holds, or nil for none.
+  var scope: ReadScope?
+
+  /// True when the program declared path-read and it does not stand.
+  var readDeclaredOnly = false
+
+  var powers: Set<ControllerPermission> = [.paneControl]
+  var declared: Set<ControllerPermission> = [.paneControl]
+
+  static let declarations = [
+    AppletTypeDeclaration(
+      typeID: "terminal", displayName: "Terminal", symbolName: "terminal",
+      opens: [OpenedType("public.folder", rank: .owner)]),
+    AppletTypeDeclaration(
+      typeID: "viewer", displayName: "Viewer", symbolName: "doc",
+      opens: [OpenedType("public.plain-text", rank: .owner)]),
+    AppletTypeDeclaration(
+      typeID: "table", displayName: "Table", symbolName: "tablecells",
+      opens: [OpenedType("public.comma-separated-values-text", rank: .owner)]),
+    AppletTypeDeclaration(
+      typeID: "sheet", displayName: "Sheet", symbolName: "tablecells",
+      opens: [OpenedType("public.comma-separated-values-text", rank: .owner)]),
+    AppletTypeDeclaration(
+      typeID: "page", displayName: "Page", symbolName: "globe",
+      opens: [OpenedType("public.html", rank: .owner)]),
+  ]
+
+  init(on fixture: ScriptingFixture) throws {
+    self.fixture = fixture
+
+    folder = URL(fileURLWithPath: NSTemporaryDirectory())
+      .appendingPathComponent("uniterm-file-open-\(UUID().uuidString)", isDirectory: true)
+
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+
+    let record = record
+    var factories: [String: AppletSourceFactory] = [:]
+
+    for id in ["terminal", "viewer", "table", "sheet", "page"] {
+      factories[id] = { file, _ in
+        record.made.append((file, id))
+
+        return id == "viewer" ? FileTabApplet() : Self.plain(id)
+      }
+    }
+
+    opener = RoutedOpener(
+      windows: fixture.windows, declarations: Self.declarations, factories: factories,
+      tabbedTypes: ["viewer", "table", "sheet"], pageLoadingTypes: ["page"],
+      store: SavedChoiceStore(defaults: fixture.defaults),
+      chooser: { _ in
+        record.chooserCalls += 1
+        return "table"
+      },
+      confirmBatch: { _, _ in
+        record.confirmCalls += 1
+        return true
+      },
+      sheetSleeper: {}, handoff: handoff)
+
+    fixture.windows.routedOpener = opener
+
+    let opens = opens
+
+    scripting = WindowScripting(
+      windows: fixture.windows, directories: fixture.directories,
+      scopedOpener: { path, scope in
+        opens.record()
+        return ScopedOpen.open(path: path, in: scope)
+      })
+
+    scope = try ReadScope(approved: [realFolder.path])
+  }
+
+  private static func plain(_ typeID: String) -> FakeApplet {
+    let applet = FakeApplet()
+    applet.typeID = typeID
+    return applet
+  }
+
+  func cleanUp() {
+    try? FileManager.default.removeItem(at: folder)
+  }
+
+  /// The folder as the system names it, with every link resolved. Foundation's own resolver drops
+  /// a leading `/private`, which the system keeps, so this asks the system.
+  var realFolder: URL {
+    guard let pointer = realpath(folder.path, nil) else { return folder }
+
+    defer { free(pointer) }
+
+    return URL(fileURLWithPath: String(cString: pointer), isDirectory: true)
+  }
+
+  /// Writes a file in the rig's folder and returns its real path.
+  func file(_ name: String, _ contents: String = "synthetic\n") throws -> URL {
+    let url = folder.appendingPathComponent(name)
+
+    try Data(contents.utf8).write(to: url)
+
+    return realFolder.appendingPathComponent(name)
+  }
+
+  /// Makes a folder in the rig's folder and returns its real path.
+  func subfolder(_ name: String) throws -> URL {
+    try FileManager.default.createDirectory(
+      at: folder.appendingPathComponent(name, isDirectory: true),
+      withIntermediateDirectories: true)
+
+    return realFolder.appendingPathComponent(name, isDirectory: true)
+  }
+
+  var access: ReadAccess {
+    ReadAccess(scope: scope, isDeclaredButNotGranted: scope == nil && readDeclaredOnly)
+  }
+
+  func open(
+    _ url: URL, pane: ScriptTarget? = nil, as caller: ScriptCaller? = nil,
+    budget: ProgramBudgetSource = .testing,
+    access override: (@MainActor () -> ReadAccess)? = nil,
+    stillAllowed: @escaping @MainActor () throws -> Void = {}
+  ) async throws -> ScriptValue {
+    try await scripting.openFile(
+      path: url.path, pane: pane, caller: caller ?? fixture.caller,
+      access: override ?? { [unowned self] in access },
+      powers: { [unowned self] in powers }, declared: { [unowned self] in declared },
+      budget: budget, stillAllowed: stillAllowed)
+  }
+
+  /// A viewer pane the caller owns, remote-controlled, beside `pane`.
+  func ownedViewer(beside pane: ScriptPaneReference) async throws -> (NodeID, FileTabApplet) {
+    let viewer = FileTabApplet()
+    let make = fixture.make
+
+    fixture.make = { viewer }
+    defer { fixture.make = make }
+
+    return (try await fixture.openOwned(beside: pane), viewer)
+  }
+
+  /// A viewer pane the user made beside `pane`. It is disconnected, and no program owns it.
+  func userViewer(in controller: MainWindowController, beside pane: NodeID) throws -> (
+    NodeID, FileTabApplet
+  ) {
+    let viewer = FileTabApplet()
+    let make = fixture.make
+
+    fixture.make = { viewer }
+    defer { fixture.make = make }
+
+    guard let created = controller.openPane(.textViewer, axis: .row, from: pane) else {
+      throw ScriptCallError.failed("the user's viewer did not open")
+    }
+
+    return (created, viewer)
+  }
+}

@@ -640,8 +640,8 @@ public final class ScriptHost {
     guard !connection.isClosed else { return }
 
     switch call {
-    case .openPane, .openTab, .sendCommand, .requestLayout, .capture, .openWindow, .placeWindow,
-      .adoptGroup:
+    case .openPane, .openTab, .openFile, .sendCommand, .requestLayout, .capture, .openWindow,
+      .placeWindow, .adoptGroup:
       Task { @MainActor [weak self] in
         let result =
           await self?.runAsync(call, connection: connection, once: once)
@@ -751,7 +751,7 @@ public final class ScriptHost {
           query, caller: try requireCaller(connection), access: readAccess(for: connection.id))
       }
 
-    case .openPane, .openTab, .sendCommand, .requestLayout, .openWindow, .placeWindow,
+    case .openPane, .openTab, .openFile, .sendCommand, .requestLayout, .openWindow, .placeWindow,
       .adoptGroup, .readClipboard, .writeClipboard,
       .openForm, .waitForm, .discardForm, .capture, .readCommandEvents,
       .cancelCommandEvents:
@@ -821,6 +821,15 @@ public final class ScriptHost {
         return Self.result(
           of: try await requireWindows().openTab(
             pane: pane, directory: directory, caller: caller,
+            budget: budgetSource(for: connection, caller: caller), stillAllowed: stillAllowed))
+
+      case .openFile(let path, let pane):
+        return Self.result(
+          of: try await requireWindows().openFile(
+            path: path, pane: pane, caller: caller,
+            access: { [weak self] in self?.readAccess(for: connection.id) ?? .none },
+            powers: { [weak self] in self?.heldPowers(for: connection.id, once: once) ?? [] },
+            declared: { [weak self] in self?.liveRun(connection.id)?.scopes ?? [] },
             budget: budgetSource(for: connection, caller: caller), stillAllowed: stillAllowed))
 
       case .sendCommand(let pane, let type, let version, let command, let arguments):

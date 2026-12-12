@@ -420,6 +420,49 @@ final class FakeWindowAPI: ScriptWindowAPI {
     return Self.placed(window: pane.window, pane: pane.pane, tab: 5)
   }
 
+  /// The read scope the host passed with each file open, oldest first.
+  private(set) var fileOpenAccess: [ReadAccess] = []
+
+  /// The powers the host said the run declared, with each file open, oldest first.
+  private(set) var fileOpenDeclared: [Set<ControllerPermission>] = []
+
+  func openFile(
+    path: String, pane target: ScriptTarget?, caller: ScriptCaller,
+    access: @escaping @MainActor () -> ReadAccess,
+    powers: @escaping @MainActor () -> Set<ControllerPermission>,
+    declared: @escaping @MainActor () -> Set<ControllerPermission>,
+    budget: ProgramBudgetSource, stillAllowed: @escaping @MainActor () throws -> Void
+  ) async throws -> ScriptValue {
+    budgets.append(budget)
+    calls.append(.openFile(path: path, pane: target))
+    callers.append(caller)
+    heldPowers.append(powers())
+    fileOpenAccess.append(access())
+    fileOpenDeclared.append(declared())
+
+    try stillAllowed()
+
+    guard let target else {
+      opened += 1
+
+      return .record([
+        "outcome": .string("opened"), "new-pane": .bool(true), "window-id": .string("w:7"),
+        "pane-id": .string("p:99@7"), "tab-id": .string("t:100"),
+      ])
+    }
+
+    let pane = Self.reference(target)
+
+    try check(pane)
+
+    opened += 1
+
+    return .record([
+      "outcome": .string("opened"), "window-id": .string("w:\(pane.window)"),
+      "pane-id": .string("p:\(pane.pane)@\(pane.window)"), "tab-id": .string("t:6"),
+    ])
+  }
+
   /// Tabs that closed, named as a send named them.
   var closedTabs: Set<String> = []
 

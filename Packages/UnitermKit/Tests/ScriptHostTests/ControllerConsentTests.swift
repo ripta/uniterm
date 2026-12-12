@@ -285,6 +285,40 @@ final class ControllerConsentTests: XCTestCase {
     XCTAssertEqual(windows.heldPowers.last, [.paneControl])
   }
 
+  /// Catches a file open that reaches the window without the run's grant, or that asks the user
+  /// about its power at the call boundary. A run allowed for the session hands the window its read
+  /// scope, the pane control that stands, and what it declared, and nothing is asked. A run allowed
+  /// once hands no scope, and is marked as one that declared the power.
+  func testAFileOpenCarriesTheRunsReadScopeAndPowersAndAsksNothing() async throws {
+    let folder = work.path
+    let opener = try package(
+      #"(print (get (protect (uniterm/open-file "/synthetic/a.txt")) 0))"# + "\n",
+      permissions: [
+        Self.paneControl,
+        #"{"kind": "path-read", "directories": [""# + folder + #""]}"#,
+      ])
+
+    reviewAnswer = .allowForSession
+    operationAnswer = { _ in .deny }
+
+    let session = try await run(opener)
+
+    XCTAssertEqual(session.status, 0, session.standardError)
+    XCTAssertEqual(session.standardOutput, "true\n")
+    XCTAssertTrue(operationAnswers.isEmpty, "a file open asked at the call boundary")
+    XCTAssertEqual(windows.fileOpenAccess.last?.scope, try ReadScope(directories: [folder]))
+    XCTAssertTrue(windows.heldPowers.last?.contains(.paneControl) == true)
+    XCTAssertTrue(windows.fileOpenDeclared.last?.contains(.paneControl) == true)
+
+    reviewAnswer = .allowOnce
+
+    let once = try await run(opener)
+
+    XCTAssertEqual(once.status, 0, once.standardError)
+    XCTAssertNil(windows.fileOpenAccess.last?.scope, "an Allow once answer does not stand")
+    XCTAssertEqual(windows.fileOpenAccess.last?.isDeclaredButNotGranted, true)
+  }
+
   private static let captureCall = """
     (def shot (get (protect (uniterm/capture "t:1")) 1))
     (print (if (struct? shot) (shot :handle) "refused"))

@@ -140,6 +140,17 @@ final class ProgramCallSweepTests: XCTestCase {
         Self.form, requester: FormRequester(key: "sweep", name: "Sweep"), caller: caller,
         payment: .turn(program), resolved: { _ in })
 
+    case .openFile:
+      let rig = try FileOpenRig(on: run.fixture)
+      let folder = try rig.subfolder("project")
+
+      defer { rig.cleanUp() }
+
+      return try await rig.scripting.openFile(
+        path: folder.path, pane: nil, caller: caller, access: { rig.access },
+        powers: { [.paneControl] }, declared: { [.paneControl] }, budget: program,
+        stillAllowed: {})
+
     case .sendCommand:
       return nil
 

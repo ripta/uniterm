@@ -130,6 +130,22 @@ final class ScriptHostAPITests: XCTestCase {
       ])
   }
 
+  /// Catches an open-file that loses its path or its pane on the way, or whose outcome record does
+  /// not reach the script. The host passes the run's read scope and powers to the window layer,
+  /// which a script with no run holds none of.
+  func testOpenFileCarriesItsPathAndPaneToTheApp() async throws {
+    try await run("open-file")
+
+    XCTAssertEqual(
+      windows.calls,
+      [
+        .openFile(path: "/synthetic/project", pane: nil),
+        .openFile(path: "/synthetic/notes.txt", pane: pane),
+      ])
+    XCTAssertEqual(windows.fileOpenAccess.map(\.scope), [nil, nil])
+    XCTAssertEqual(windows.heldPowers, [[], []])
+  }
+
   /// Catches a send that reaches the viewer with the wrong bytes or name, or in a file or folder
   /// that another user could read. The script sends bytes and a name, and the app writes the file.
   func testSendWritesAPrivateFileTheViewerReads() async throws {
@@ -428,8 +444,8 @@ final class ScriptHostAPITests: XCTestCase {
   /// cases of one function, and no call may reach the app.
   func testEveryFunctionRejectsBadArgumentsBeforeTheAppHearsOfThem() async throws {
     for fixture in [
-      "bad-list-panes", "bad-open-pane", "bad-open-tab", "bad-send", "bad-send-command",
-      "bad-request-layout", "bad-find",
+      "bad-list-panes", "bad-open-pane", "bad-open-tab", "bad-open-file", "bad-send",
+      "bad-send-command", "bad-request-layout", "bad-find",
     ] {
       try await run(fixture)
     }

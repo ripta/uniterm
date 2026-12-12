@@ -380,6 +380,42 @@ final class ScriptLintTests: XCTestCase {
     XCTAssertTrue(idle[0].message.contains("path-read"))
   }
 
+  /// Catches a file open that the lint does not tie to path-read, or that leaves the powers it may
+  /// use reported unused. An open in a file that does not declare path-read needs it. A file that
+  /// opens files and declares pane-control and browser-navigation uses both, since an open may make
+  /// a pane, and a pane that loads a page. The suggestion for a file that declares nothing names
+  /// path-read with its directories, since a declaration without them is refused.
+  func testAFileOpenNeedsPathReadAndUsesThePowersItsPaneMayNeed() {
+    let open = "(import uniterm)\n(uniterm/open-file \"/tmp/a.txt\")\n"
+
+    let undeclared = findings(declaration(["pane-control"]) + open)
+
+    XCTAssertEqual(undeclared.map(\.kind), [.undeclaredPower], "\(summary(undeclared))")
+    XCTAssertTrue(
+      undeclared[0].message.contains("open-file needs path-read"), undeclared[0].message)
+
+    let declared =
+      "(declare-permissions {:kind :pane-control} {:kind :browser-navigation}\n"
+      + "  {:kind :path-read :directories [\"/tmp\"]})\n"
+
+    XCTAssertEqual(summary(findings(declared + open)), [])
+
+    let idle = findings(
+      "(declare-permissions {:kind :pane-control} {:kind :browser-navigation})\n"
+        + "(import uniterm)\n(uniterm/post-status :info \"x\")\n")
+
+    XCTAssertEqual(idle.map(\.kind), [.unusedPower, .unusedPower], "\(summary(idle))")
+
+    if case .report(_, let suggestion) = ScriptLint.lint(Data(open.utf8)) {
+      let form = "(declare-permissions {:kind :path-read :directories [\"/path/to/folder\"]})"
+
+      XCTAssertEqual(suggestion, "add \(form) as the file's first form")
+      XCTAssertEqual(summary(findings(form + "\n" + open)), [], "the suggested form is refused")
+    } else {
+      XCTFail("the lint could not read the source")
+    }
+  }
+
   // MARK: The browser module
 
   /// Catches a call of the `uniterm/browser` module that the lint does not count as a sent command.

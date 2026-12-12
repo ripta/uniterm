@@ -88,8 +88,9 @@ Amended 2026-12-12; see Decision Log.
 A Finder or Dock open and Cmd-O with no pane focused have no origin pane. The walk then starts at the focused pane of
 the most recently key window, the anchor UTERM-015 already uses for routed opens.
 
-A script or controller never takes its origin from focus. Its origin is its source pane, or the source pane the user
-granted an unbound caller. See "Scripts and controllers". Amended 2026-11-09; see Decision Log.
+A script or controller never takes its origin from focus. Its origin is its source pane. A program that runs in no
+uniterm tab starts beside its most recently opened pane that is still open in its own window, or else at that window's
+largest pane, as UTERM-069 settles. See "Scripts and controllers". Amended 2026-12-12; see Decision Log.
 
 ### What a pane does with an open
 
@@ -195,10 +196,11 @@ navigation, and reaches only browser panes the requester created. A file open ne
 path, and lands only in a pane the requester may address. The path-reading power governs the read, not the target.
 
 The walk filters by the requester's authority before it ranks by distance, as UTERM-004's nearest rule does. Its origin
-is the requester's source pane, and an unbound caller's origin is the source pane the user granted it. With no capable
-pane it may address, the request fails with a structured not-found error, unless the open may make a pane as described
-below. It never hands off to macOS, and it asks the user only what the user's own open of that file asks. The
-permissions keep UTERM-004's meanings and admission, which carry their skew rules. Amended 2026-11-27; see Decision Log.
+is the requester's source pane. A program that runs in no uniterm tab starts beside its most recently opened pane that
+is still open in its own window, or else at that window's largest pane, as UTERM-069 settles. With no capable pane it
+may address, the request fails with a structured not-found error, unless the open may make a pane as described below.
+It never hands off to macOS, and it asks the user only what the user's own open of that file asks. The permissions keep
+UTERM-004's meanings and admission, which carry their skew rules. Amended 2026-12-12; see Decision Log.
 
 This leaves one thing undone: a REPL script cannot open a link in the user's own browser pane beside it. Doing that
 would need a new power and would reverse UTERM-005's settled conclusion that program opens reach "a program's own
@@ -392,6 +394,19 @@ Rationale: it names the one way a remote web URL differs, while keeping the `ssh
 the forwarded case the question calls correct. Under UTERM-015's whole-pane marker it would also refuse local
 `localhost` links after any `ssh` in the pane. Asking repeats what hover showed, the same as the rejected ask in
 "Terminal links from remote output".
+
+### Version skew of the file open call
+
+The file open call crosses deploy units. On one side are the bundled Janet helper, native controllers, and external
+programs, which send it. On the other is the app, which answers it.
+
+Decision: old to new changes nothing. An older helper, controller, or program never sends the call, and every call it
+does send keeps its tag and meaning. New to old is refused by name: an older app does not know the call's tag, so it
+refuses the call before any effect, with text that names the tag and says to update. Neither side depends on a deploy
+order. Added 2026-12-12; see Decision Log.
+
+Rationale: the call takes a tag no call used or retired, at ScriptWire 0 under UTERM-063, so no existing message
+changes meaning and each side meets only calls it reads or refuses by name.
 
 ## Design Decisions (Open)
 
@@ -592,7 +607,8 @@ Starts after UTERM-062 M5, so every viewer takes an open as a tab.
 - A program's open never walks. An allowed Launch Services sender and `uniterm open` keep one new pane for each file:
   one file beside the program's pane, and a batch in one new window. A terminal click keeps it too, until M4. So no
   program's open adds a tab yet, and the opening kind it spends at admission, which UTERM-075 built, is the whole of
-  the spend check. The user's own opens still spend nothing. A test pins each of these; see Decision Log.
+  the spend check. The user's own opens still spend nothing. A test pins each of these; see Decision Log. Amended
+  2026-12-12: M5 settled that this placement stays for `uniterm open` and a sender; see Decision Log.
 - The questions come in this order: the type chooser, once for each ambiguous type, then the confirmation above 10
   files, which counts the tabs and the new panes. The router types the files before the confirmation, so it can count
   them; see Decision Log. A group pane waits for the confirmation's sheet to leave its window before it is placed.
@@ -681,7 +697,7 @@ Amended 2026-12-12; see Decision Log.
 
 ### M5: Scripts and controllers
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 Starts after UTERM-004 M6, UTERM-005 M8, and UTERM-015 M4, which build the permission framework, browser navigation,
 and the path-reading power, and after UTERM-062 M5, so a script's file open adds a tab.
@@ -690,8 +706,9 @@ and the path-reading power, and after UTERM-062 M5, so a script's file open adds
 - A program's open names the existing pane it lands in, or opens a new pane by placement, and never walks to an
   existing pane when it arrives. Two opens naming one pane land in that pane
 - The walk considers only panes the requester may address, and a URL open reaches only browser panes it created
-- An open from a script starts at its source pane, or at the source pane the user granted an unbound caller, never at
-  the focused pane
+- An open from a script starts at its source pane, never at the focused pane. A program that runs in no uniterm tab
+  starts beside its most recently opened pane that is still open in its own window, or else at that window's largest
+  pane, as UTERM-069 settles. Amended 2026-12-12; see Decision Log.
 - With no capable pane the requester may address, and no pane it may make, the request fails with a structured
   not-found error, asks nothing, and hands nothing to macOS
 - A request without the power is refused before any pane is touched
@@ -711,6 +728,46 @@ and the path-reading power, and after UTERM-062 M5, so a script's file open adds
 - The open request travels in a message under UTERM-004's admission. ScriptWire is at 0 under UTERM-063, so the message
   lands in place, and a request a build cannot read is refused by name before any effect. Amended 2026-11-27; see
   Decision Log.
+
+**As built:**
+
+- The call is `open-file`, a new ScriptWire call under a tag no call used or retired. Janet calls it as
+  `(uniterm/open-file path &named pane)`. ScriptWire and the scripting API stay at 0, and a build that does not know the
+  call refuses its tag by name. It answers an outcome record: `opened` with the identities of the pane and the tab, and
+  `new-pane` when it made one. A failure is `not-found`, `refused` for a missing power, which the text names, or
+  `rate-limited`. `cancelled` is an answer, not a failure, and no file type asks the question it is kept for. See
+  Decision Log for the shape, which UTERM-049 M3 builds on.
+- One call serves scripts and native controllers, since both reach the host's call boundary. The host passes the run's
+  read scope and its powers, and the window side reads them again after every wait. The checks run in a fixed order
+  before any effect: the path's form, a named pane, path-read and the opening budget, the scoped open, the route, then
+  pane control, browser navigation, the program's own pane, the pane's control, and room. A refusal before the scoped
+  open reads no path. The refusals after it come once the descriptor is open: the route's, pane control, browser
+  navigation, a disconnected source pane, and no room. The route needs the kind the scoped open found, and which power
+  the open needs is known only after the route. Every refusal adds no tab or pane and spends no turn, and tests assert
+  each.
+- The route resolves the file through `FileRouter`, with the kind the scoped open found, and lands only through
+  `OpenWalk.programDestination`. It never walks, never asks, never posts, and never hands off. A program's route
+  through the window's link path also stops asking the type chooser; see Decision Log.
+- A new pane is made only for an applet the catalog does not list as taking files as tabs, under pane control. A program
+  in a tab opens it beside its own pane, which it must be able to address, as `open-pane` requires. A program that runs
+  in no uniterm tab opens it where its `open-pane` in its own window does, through the same code. It joins the run's
+  group and starts disconnected. A pane that loads a page needs browser navigation too. The catalog lists the browser as the one such
+  applet, and a catalog test holds that list to the applets that declare a web scheme. A fixture applet stands in for
+  the browser's file types, which UTERM-049 M2 adds.
+- A URL open stays the browser's `open` command, which already needs browser navigation and reaches only a pane the
+  program may address. New tests pin both, beside the browser's tests that pin the selected tab and the keyboard.
+- The open routes the real path of the descriptor the scope check judged, so a link the script names opens as the file
+  it leads to. The descriptor stays open until the tab or pane is added. Right before, the descriptor must still lie in
+  the scope and still have that real path; see Decision Log. Residual: the viewer and the factory then read the file
+  again by path, since the viewers' open paths stay as they are. A swap of the file after that check reaches what the
+  viewer reads. Only a program that can write the file system can make the swap: a native controller or an external
+  program, neither of which is sandboxed. It rests on the ground UTERM-015 accepted for its hard-link risk: the swap
+  needs write access to a directory in the scope. A sandboxed Janet script cannot make the swap.
+- `uniterm open` and an allowed Launch Services sender keep one new pane for each file; see Decision Log. Their code
+  comments already said so after M4, so no code changed for them.
+- UTERM-049's proposal and the session report are not edited here. The coordinator owns both.
+- Left to the user: none beyond the UI runs. Not run: `ScriptRunUITests`, with its one new test, and
+  `ScriptOpenUITests`. The UI tests build.
 
 ## Decision Log
 
@@ -946,6 +1003,63 @@ and the path-reading power, and after UTERM-062 M5, so a script's file open adds
   file and has no host for a cut to forge. The review also asked whether a web target can hold non-ASCII. It cannot:
   Foundation punycodes every host it accepts, percent-encodes the rest, and refuses a host that breaks the bidi rule.
   A test pins it. (work-queue best guess)
+
+- 2026-12-12: M5 best guesses (work-queue best guess).
+  1. `uniterm open` and an allowed Launch Services sender keep their placement: one new pane for each file, never a
+     walk, and never a tab in a pane that exists. M3's best guess 2 said this held "until M5", and it is now the
+     outcome. Neither path can name a pane, and their own approval questions decide their authority under UTERM-015.
+     M5's checks are about the `open-file` call. If wrong, a program's batch groups each applet's files as tabs in one
+     new pane, and `uniterm open`'s and a sender's approval texts, which say each path opens in its own pane, change.
+  2. The call's power in the call table is a new path-read entry. The lint then flags an `open-file` in a file that
+     does not declare path-read. The call boundary asks nothing of it, since the scope is checked against the path at
+     the read. If wrong, the table names no power, and the lint loses that finding.
+  3. A named pane needs path-read and a pane the program may address, not pane control. It rests on "Scripts and
+     controllers": "The path-reading power governs the read, not the target." ADR-14 P8 makes pane control a power of
+     its own, and `open-tab` needs it to add a tab, so a review flagged a plausible conflict with P8. If the user rules
+     that adding a tab is pane control, pane control joins for a named pane.
+  4. Several winners, a named pane that does not take the file, and a type no applet opens all answer not-found, and a
+     named pane never falls through to a new pane. "The structured error" in the several-winners check reads as the
+     not-found the check before it names. If wrong, several winners answer `refused`.
+  5. A program that runs in no uniterm tab follows the rule UTERM-069 settled on 2026-11-26 for an open into its own
+     window. Its new pane goes beside its most recently opened pane that is still open there, or else splits the
+     window's largest pane. The call shares `open-pane`'s code for that pick. With no window, it gets the existing
+     open-a-pane-first error. It never uses the user's focus. A program in a tab opens beside its own pane, which it
+     must be able to address, as `open-pane` requires of the pane it names. If wrong, a disconnected source pane would
+     not stop a made pane, which ADR-14 P12 rules out.
+  6. A pane the call makes starts disconnected, as `open-pane` defaults. If wrong, the call gains a control option.
+  7. A tab the call adds is owned by the program, so its identity is in the program's tab scope. UTERM-049 says tabs
+     from a tab file are not controller tabs, which its M3 decides for the tabs inside such a pane.
+  8. The applets whose pane loads a page are a catalog list, which holds the browser now. If wrong, the rule reads
+     each declaration's schemes, and a fixture applet would declare one.
+  9. A cancelled question answers an outcome record, `{:outcome cancelled}`, not a new failure kind, so an older
+     program's reader of failure kinds never meets an unknown one. No file type asks a question in M5, so nothing
+     produces it yet. A test pins the record.
+  10. Pane control or browser navigation that the run declared and that does not stand is refused, never asked. The
+      call boundary returns before the extra-power question for a call whose table power it does not check, and which
+      power a file open needs is known only after the route. The refusal says the run declared the power.
+  11. The open routes and delivers the real path of the descriptor the scoped open judged, not the spelling the script
+      sent, and holds the descriptor until the add. A link in scope that leads to a file in scope opens as that file.
+  12. The opening budget is checked before the path is opened and spent at the effect, so a program past its budget
+      opens no descriptor.
+  13. A program with no path-read power, and one that declared it and holds it only once, are refused with text that
+      names path-read. Either knows its own grant, so the text says nothing about any path. A path outside the scope
+      gets the one uniform answer.
+- 2026-12-12: Amended M5's fourth check, "An open with no origin pane", and the second paragraph of "Scripts and
+  controllers", as a correction of fact. Each said a caller with no tab of its own starts at "the source pane the user
+  granted an unbound caller" or "the source pane the user granted it". UTERM-069 removed Grant Access, and settled on
+  2026-11-26 where such a program's open into its own window lands: beside its most recently opened pane that is still
+  open there, or else at the window's largest pane. Each text now states that rule in place of the stale wording.
+  (work-queue best guess)
+- 2026-12-12: Added the settled decision "Version skew of the file open call", from M5's review. Old to new changes
+  nothing, new to old is refused by name, and nothing depends on a deploy order. (work-queue best guess)
+- 2026-12-12: M5 review fix. The check right before delivery asked only that the descriptor still lay in the scope, not
+  that its real path was still the path delivered. A file renamed inside the scope, with a link to a file outside put
+  in its old place, passed the check while the viewer was handed the link. A regression test saw the tab added. The
+  check now also requires the descriptor's real path to equal the delivered path. (work-queue best guess)
+- 2026-12-12: M5 fix. A program's route of a file through the window's link path asked the type chooser when several
+  applets won the file, so a program's open could raise a question the user's own open asks. A regression test saw it
+  route to the chooser's pick. The route now refuses such a file for a program and asks nothing. Production builds the
+  router with no chooser, so the app behaved the same before. (work-queue best guess)
 
 ## References
 

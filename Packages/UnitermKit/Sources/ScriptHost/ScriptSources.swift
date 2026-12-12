@@ -231,6 +231,17 @@ extension ScriptHost {
         "The own-window target is for a program that runs in no uniterm tab. This program acts "
         + "for a pane, so name that pane, or a pane it may control."
 
+    case .openFile(_, let pane?):
+      switch pane {
+      case .ownWindow, .ownTab:
+        refusal =
+          "open-file names the pane a file lands in by its identity, so it takes no alias. Name a "
+          + "pane this program may control, or name none to open a new pane beside its own."
+
+      case .place:
+        return nil
+      }
+
     case .openTab(let pane, _), .send(let pane, _, _), .sendCommand(let pane, _, _, _, _),
       .requestLayout(let pane, _), .capture(_, let pane):
       switch pane {

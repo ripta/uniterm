@@ -82,6 +82,7 @@ public final class RoutedOpener {
   let declarations: [AppletTypeDeclaration]
   let factories: [String: AppletSourceFactory]
   let tabbedTypes: Set<String>
+  let pageLoadingTypes: Set<String>
   let types: any ContentTypeSystem
   let store: SavedChoiceStore
   let chooser: Chooser?
@@ -111,9 +112,13 @@ public final class RoutedOpener {
   /// `tabbedTypes` names the applet types whose new pane holds a tab for each file, so a batch's
   /// files of one such type share one new pane. Every other type opens one new pane for each file,
   /// as the terminal does for a folder.
+  ///
+  /// `pageLoadingTypes` names the applet types whose pane loads a page, such as the browser. A
+  /// program that makes such a pane needs browser navigation, whatever the file holds.
   public init(
     windows: WindowSet, declarations: [AppletTypeDeclaration],
     factories: [String: AppletSourceFactory], tabbedTypes: Set<String> = [],
+    pageLoadingTypes: Set<String> = [],
     types: any ContentTypeSystem = SystemContentTypes(),
     store: SavedChoiceStore, chooser: Chooser? = nil,
     confirmBatch: @escaping CloseConfirmer = CloseDialog.present,
@@ -126,6 +131,7 @@ public final class RoutedOpener {
     self.declarations = declarations
     self.factories = factories
     self.tabbedTypes = tabbedTypes
+    self.pageLoadingTypes = pageLoadingTypes
     self.types = types
     self.store = store
     self.chooser = chooser

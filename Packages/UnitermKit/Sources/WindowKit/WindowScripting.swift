@@ -2,6 +2,7 @@ import AppKit
 import AppletKit
 import ControllerPackage
 import DirectoryResolution
+import FileRouting
 import Foundation
 import PaneModel
 import QuestionForm
@@ -702,9 +703,7 @@ public final class WindowScripting: ScriptWindowAPI {
     }
 
     if let controller = try? window(of: caller) {
-      guard
-        let anchor = controller.memberPanes(ofOwner: owner).last ?? controller.largestPane()
-      else { throw ScriptCallError.refused("the program's window has no pane to open beside") }
+      let anchor = try Self.externalAnchor(in: controller, for: owner)
 
       return try openInWindow(
         controller, beside: anchor, kind: kind, choice: choice, axis: axis, directory: directory,
@@ -723,6 +722,19 @@ public final class WindowScripting: ScriptWindowAPI {
     return try await openFirstPane(
       kind: kind, choice: choice, axis: axis, directory: directory, mode: mode, owner: owner,
       budget: budget, stillAllowed: stillAllowed, windowOpened: windowOpened)
+  }
+
+  /// The pane a program that runs in no uniterm tab opens a new pane beside, in its own window.
+  ///
+  /// It is the program's most recently opened pane that is still open there. With none left, it is
+  /// the window's largest pane, which is placement by size and never the user's focus.
+  private static func externalAnchor(
+    in controller: MainWindowController, for owner: GroupOwner
+  ) throws -> NodeID {
+    guard let anchor = controller.memberPanes(ofOwner: owner).last ?? controller.largestPane()
+    else { throw ScriptCallError.refused("the program's window has no pane to open beside") }
+
+    return anchor
   }
 
   private func openInWindow(
@@ -901,6 +913,283 @@ public final class WindowScripting: ScriptWindowAPI {
     }
 
     return ids(controller, pane: pane, tab: tab)
+  }
+
+  // MARK: Opening files
+
+  /// What a program's file open did. The reply is an outcome record either way.
+  enum FileOpenOutcome {
+    /// The file opened as a tab in an existing pane, or in a new pane.
+    case opened(MainWindowController, pane: NodeID, tab: AppletTabID?, newPane: Bool)
+
+    /// A question the open asked was cancelled, and nothing opened. No file type asks one yet. The
+    /// outcome is an answer, not a failure, so an older reader of failure kinds never meets it.
+    case cancelled
+  }
+
+  /// Opens one file for a program, with every check before any effect.
+  ///
+  /// The checks run in this order: the path's form, the named pane, the path-reading power, and the
+  /// budget. Then the scoped open, and the route, which needs the kind the scoped open found. Then,
+  /// for a pane the open would make, pane control, browser navigation, the program's own pane, the
+  /// pane's control, and room.
+  ///
+  /// The scope, the caller, and the named or source pane are checked again after every wait.
+  ///
+  /// The open routes the real path of the descriptor the scoped open judged. It holds that
+  /// descriptor until the tab or pane is added, and checks it against the scope and that path right
+  /// before delivery.
+  public func openFile(
+    path: String, pane target: ScriptTarget?, caller: ScriptCaller,
+    access: @escaping @MainActor () -> ReadAccess,
+    powers: @escaping @MainActor () -> Set<ControllerPermission>,
+    declared: @escaping @MainActor () -> Set<ControllerPermission>,
+    budget: ProgramBudgetSource,
+    stillAllowed: @escaping @MainActor () throws -> Void
+  ) async throws -> ScriptValue {
+    let bytes = Array(path.utf8)
+
+    guard !bytes.isEmpty, bytes.count <= ScriptProtocol.maxDirectoryBytes, !bytes.contains(0),
+      bytes[0] == UInt8(ascii: "/")
+    else { throw ScriptCallError.badArgument("the path must be an absolute path") }
+
+    guard let router = windows.routedOpener else {
+      throw ScriptCallError.refused("uniterm cannot open files for programs now")
+    }
+
+    let named = try target.map { try namedAnchor($0, for: caller) }
+
+    if named == nil { _ = try window(of: caller) }
+
+    try Self.requireReadPower(access())
+    try windows.refuseIfSpent(.opening, for: budget)
+
+    let opened = try await openInScope(path, for: caller, access: access())
+
+    try stillAllowed()
+
+    guard let real = opened.realPath, opened.isWithin(access().scope) else {
+      throw Self.unreadable
+    }
+
+    let kind: FileKind = opened.kind == .folder ? .folder : .regularFile
+    let file = URL(fileURLWithPath: real, isDirectory: kind == .folder)
+    let route = await router.programFileRoute(file, kind: kind, into: named?.anchor)
+
+    try stillAllowed()
+
+    let outcome: FileOpenOutcome
+
+    switch route {
+    case .refused(let text), .ambiguous(let text):
+      throw ScriptCallError.notFound(text)
+
+    case .notCapable:
+      throw ScriptCallError.notFound(
+        named == nil
+          ? "\(Self.quoted(file)) opens as a tab in a pane that takes it, and this program named "
+            + "none. Name a pane it may control that opens the file, which find-panes finds."
+          : "The pane does not open \(Self.quoted(file)) in place.")
+
+    case .pane(_, let start):
+      guard let target, let named else { throw Self.noSuchPlace }
+
+      let (controller, pane, applet, _) = try resolve(target, for: caller, needing: .pane)
+
+      guard controller === named.anchor.controller, pane == named.anchor.pane,
+        applet === named.applet
+      else { throw Self.noSuchPlace }
+
+      guard controller.paneActionsEnabled else { throw Self.waitingForAnAnswer }
+
+      try Self.requireStillInScope(opened, at: real, access())
+
+      let tab = try withExtendedLifetime(opened) {
+        try windows.spend(.opening, for: budget) {
+          controller.addProgramTab(file, startDirectory: start, to: pane, for: owner(of: caller))
+        }
+      }
+
+      guard let tab else { throw ScriptCallError.refused("the tab did not open") }
+
+      outcome = .opened(controller, pane: pane, tab: tab, newPane: false)
+
+    case .newPane(let typeID, let start):
+      let held = powers()
+
+      guard held.contains(.paneControl) else {
+        throw ScriptCallError.notFound(
+          Self.noPaneOpens(file) + " "
+            + Self.lacking(.paneControl, declared: declared(), to: "make a pane for it"))
+      }
+
+      if router.loadsPages(typeID), !held.contains(.browserNavigation) {
+        throw ScriptCallError.refused(
+          "A pane for \(Self.quoted(file)) loads a page. "
+            + Self.lacking(.browserNavigation, declared: declared(), to: "make one"))
+      }
+
+      let (controller, anchor) = try madePaneAnchor(for: caller)
+
+      guard controller.paneActionsEnabled else { throw Self.waitingForAnAnswer }
+
+      guard
+        AppletTypeDeclaration.supportedControl(forType: typeID, in: controller.appletTypes)
+          .contains(ControlCombination(access: .disconnected, driver: .none))
+      else {
+        throw ScriptCallError.refused("A \(typeID) pane does not support disconnected control.")
+      }
+
+      guard let axis = controller.splitAxis(for: anchor, requested: nil) else {
+        throw ScriptCallError.refused(
+          "There is no room beside this program's pane for a new pane, so nothing opened.")
+      }
+
+      // A question an applet asks before its pane is made goes here, after every refusal and
+      // before anything is made, so a refused open never asks it.
+
+      try Self.requireStillInScope(opened, at: real, access())
+
+      let created = try withExtendedLifetime(opened) {
+        try windows.spend(.opening, for: budget) { () throws(ScriptCallError) -> NodeID? in
+          let applet: any Applet
+
+          do {
+            applet = try router.makeApplet(for: file, typeID: typeID, startDirectory: start)
+          } catch {
+            throw ScriptCallError.refused("the pane did not open: \(error.localizedDescription)")
+          }
+
+          return controller.placeOwned(
+            applet, typeID: typeID, axis: axis, from: anchor, owner: owner(of: caller),
+            access: .disconnected, sourceless: caller.isExternal)
+        }
+      }
+
+      guard let created else { throw ScriptCallError.refused("the pane did not open") }
+
+      outcome = .opened(
+        controller, pane: created, tab: firstTab(of: created, in: controller), newPane: true)
+    }
+
+    return reply(for: outcome)
+  }
+
+  /// The record a file open answers with: its outcome, and for an open that opened, the identities
+  /// of the pane and tab, and whether the pane is new.
+  func reply(for outcome: FileOpenOutcome) -> ScriptValue {
+    switch outcome {
+    case .cancelled:
+      return .record(["outcome": .string("cancelled")])
+
+    case .opened(let controller, let pane, let tab, let newPane):
+      var fields = idFields(controller, pane: pane, tab: tab)
+
+      fields["outcome"] = .string("opened")
+
+      if newPane { fields["new-pane"] = .bool(true) }
+
+      return .record(fields)
+    }
+  }
+
+  /// The pane a file open names, as it stood when the open began.
+  private func namedAnchor(_ target: ScriptTarget, for caller: ScriptCaller) throws -> (
+    anchor: RouteAnchor, applet: any Applet
+  ) {
+    let (controller, pane, applet, _) = try resolve(target, for: caller, needing: .pane)
+
+    return (RouteAnchor(controller: controller, pane: pane), applet)
+  }
+
+  /// The pane a file open's new pane goes beside, read now.
+  ///
+  /// A program in a tab opens beside its own pane, which it must be able to address.
+  ///
+  /// A program that runs in no uniterm tab opens where its `open-pane` in its own window opens. A
+  /// program with no window is told to open a pane first.
+  ///
+  /// Neither ever takes the user's focus.
+  private func madePaneAnchor(for caller: ScriptCaller) throws -> (MainWindowController, NodeID) {
+    let controller = try window(of: caller)
+
+    if let pane = caller.pane {
+      let (reached, source, _, _) = try reach(
+        pane, tab: nil, in: controller, for: caller, needing: .pane)
+
+      return (reached, source)
+    }
+
+    return (controller, try Self.externalAnchor(in: controller, for: owner(of: caller)))
+  }
+
+  /// Opens the path inside the caller's scope, off the main thread, under the caller's share of
+  /// walks. A path outside the scope gets the one uniform answer.
+  private func openInScope(
+    _ path: String, for caller: ScriptCaller, access: ReadAccess
+  ) async throws -> OpenedPath {
+    switch await walk([("path", path)], for: caller.connection, in: access)["path"] {
+    case .success(let opened)?:
+      return opened
+
+    case .failure(let error)?:
+      let refusal = ControlDispatcher.refusal(for: error)
+
+      throw ScriptCallError(Self.kind(of: refusal.code), refusal.message)
+
+    case nil:
+      throw Self.unreadable
+    }
+  }
+
+  private static let unreadable = ScriptCallError.refused(ControlDispatcher.unreadable.message)
+
+  /// Refuses a caller that holds no path-reading power, by the power's name. The caller knows its
+  /// own grant, so the answer says nothing about any path.
+  static func requireReadPower(_ access: ReadAccess) throws {
+    guard access.scope == nil else { return }
+
+    if access.isDeclaredButNotGranted {
+      throw ScriptCallError.refused(
+        "This run declared path-read, and it does not stand for this run, as when the user allowed "
+          + "the run once. Allow for This Run or trust it, and run it again, to open files.")
+    }
+
+    throw ScriptCallError.refused(
+      "This program holds no path-read power, so it cannot open files. A script file declares "
+        + "{:kind :path-read :directories [...]}, and the user must allow it.")
+  }
+
+  /// Refuses a delivery the scope check no longer covers.
+  ///
+  /// The descriptor must still lie in the scope that holds now, so a grant that ended or a file
+  /// moved out of the scope while the open waited is refused.
+  ///
+  /// Its real path must still be `real`, the path the open delivers. A file renamed inside the
+  /// scope, with a link to somewhere else put in its old place, would pass the first check while
+  /// the viewer follows the link.
+  private static func requireStillInScope(
+    _ opened: OpenedPath, at real: String, _ access: ReadAccess
+  ) throws {
+    guard opened.isWithin(access.scope), opened.realPath == real else { throw unreadable }
+  }
+
+  /// Names a power the caller lacks, and says whether it declared it.
+  private static func lacking(
+    _ power: ControllerPermission, declared: Set<ControllerPermission>, to verb: String
+  ) -> String {
+    declared.contains(power)
+      ? "This run declared \(power.kindName), and it does not stand for this run, so it may not "
+        + "\(verb)."
+      : "This program did not declare \(power.kindName), so it may not \(verb)."
+  }
+
+  private static func noPaneOpens(_ file: URL) -> String {
+    "No pane this program may address opens \(quoted(file))."
+  }
+
+  private static func quoted(_ file: URL) -> String {
+    "\u{201C}\(file.lastPathComponent)\u{201D}"
   }
 
   /// True while the reference names an open window and pane, and tab when it has one. It checks no

@@ -228,6 +228,28 @@ public protocol ScriptWindowAPI: AnyObject {
     stillAllowed: @MainActor () throws -> Void
   ) async throws -> ScriptValue
 
+  /// Opens one file the way the user's open routes it, and answers with an outcome record.
+  ///
+  /// The path is opened inside the scope `access` holds before anything else looks at it, and the
+  /// file is routed by the real path of what was opened. With `pane`, the file lands as a tab in
+  /// that pane only when its applet wins the file and takes a file in place. With no pane, it opens
+  /// in a new pane beside the caller's source pane, in the caller's group, only for an applet that
+  /// never takes a file in place and only while `powers` holds pane control. A pane that would load
+  /// a page also needs browser navigation. Anything else is not found, and nothing is asked.
+  ///
+  /// `access` and `powers` are asked again after every wait, and `declared` says which powers the
+  /// run declared, so a refusal can say whether the run lacks a power or holds it only once. Every
+  /// check runs before any effect. An open that adds a tab or a pane spends an opening turn of
+  /// `budget`.
+  func openFile(
+    path: String, pane: ScriptTarget?, caller: ScriptCaller,
+    access: @escaping @MainActor () -> ReadAccess,
+    powers: @escaping @MainActor () -> Set<ControllerPermission>,
+    declared: @escaping @MainActor () -> Set<ControllerPermission>,
+    budget: ProgramBudgetSource,
+    stillAllowed: @escaping @MainActor () throws -> Void
+  ) async throws -> ScriptValue
+
   /// True while the pane the reference names is open. The host asks before it keeps a file for a
   /// pane, and again to find the files of panes that have closed.
   func isOpen(_ pane: ScriptPaneReference) -> Bool

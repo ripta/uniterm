@@ -956,6 +956,24 @@ final class BrowserRemoteTests: XCTestCase {
     XCTAssertNotNil(harness.applet.openTab(startingIn: nil), "the user's New Tab still works")
   }
 
+  /// Catches a program's URL open that runs without browser navigation. The `open` command is a
+  /// program's one way to open a web address, and without the power it is refused by the power's
+  /// name and opens no tab.
+  func testAProgramsURLOpenWithoutBrowserNavigationIsRefusedByThePowersName() async throws {
+    let harness = try await make()
+    defer { harness.stop() }
+
+    let before = harness.applet.tabs.count
+    let result = send(harness, "open", ["url": url(harness, "/a")], holding: [.browserRead])
+
+    guard case .failure(let error) = result else { return XCTFail("open answered \(result)") }
+
+    XCTAssertEqual(error.code, .permissionMissing)
+    XCTAssertTrue(error.message.contains("browser-navigation"), error.message)
+    XCTAssertEqual(harness.applet.tabs.count, before)
+    XCTAssertEqual(harness.count("GET", "/a"), 0)
+  }
+
   /// Catches a browser that takes an exec driver, or loses remote control.
   func testTheBrowserSupportsRemoteControlAndNoExecDriver() {
     XCTAssertEqual(

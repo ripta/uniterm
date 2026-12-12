@@ -48,6 +48,10 @@ final class ScriptCodecTests: XCTestCase {
       .openTab(pane: pane, directory: nil),
       .openTab(pane: tab, directory: "/synthetic/tab"),
       .openTab(pane: nearest, directory: nil),
+      .openFile(path: "/synthetic/notes.txt", pane: nil),
+      .openFile(path: "/synthetic/project", pane: pane),
+      .openFile(
+        path: "/" + String(repeating: "a", count: ScriptProtocol.maxDirectoryBytes - 1), pane: nil),
       .send(pane: pane, name: "report.csv", content: Data("a,b\n1,2\n".utf8)),
       .send(pane: tab, name: "empty.txt", content: Data()),
       .send(pane: nearest, name: "near.csv", content: Data("a\n".utf8)),
@@ -575,6 +579,57 @@ extension ScriptCodecTests {
 
       XCTAssertTrue(text.contains("pane access 2"), text)
     }
+  }
+
+  /// Catches a file open whose pane flag, pane form, or end is read loosely. A flag other than 0 or
+  /// 1, a retired target form, and bytes after the last field are refused by name. A build that
+  /// does not know the call refuses its tag by name too, and no build retired the tag.
+  func testAFileOpenIsReadExactly() {
+    func body(flag: UInt8, target: (inout ByteWriter) -> Void = { _ in }, extra: [UInt8] = [])
+      -> Data
+    {
+      var writer = ByteWriter()
+      writer.put(UInt32(1))
+      writer.put(UInt16(28))
+      writer.put(string: "/synthetic/a.txt", limit: ScriptProtocol.maxDirectoryBytes)
+      writer.put(flag)
+      target(&writer)
+
+      for byte in extra { writer.put(byte) }
+
+      return writer.bytes
+    }
+
+    func assertRefused(_ data: Data, naming needle: String, line: UInt = #line) {
+      XCTAssertThrowsError(try ScriptHelperMessage.decode(type: 3, body: data), line: line) {
+        guard case WireError.notRecognized(let text) = $0 else {
+          return XCTFail("\($0)", line: line)
+        }
+
+        XCTAssertTrue(text.contains(needle), text, line: line)
+      }
+    }
+
+    assertRefused(body(flag: 2), naming: "pane flag 2")
+    assertRefused(
+      body(
+        flag: 1,
+        target: {
+          $0.put(UInt8(1))
+          $0.put(id: 1)
+          $0.put(id: 2)
+        }),
+      naming: "nearest pane")
+    assertRefused(body(flag: 0, extra: [0]), naming: "bytes after its last field")
+
+    XCTAssertFalse(ScriptRetiredNames.current.calls.contains { $0.tag == 28 })
+
+    let older = ScriptRetiredNames().refusal(callTag: 28)
+
+    guard case WireError.notRecognized(let text) = older else { return XCTFail("\(older)") }
+
+    XCTAssertTrue(text.contains("tag 28"), text)
+    XCTAssertTrue(text.contains(ScriptRetiredNames.advice), text)
   }
 
   /// Catches a reply value that does not survive the bytes the shim reads, including the largest

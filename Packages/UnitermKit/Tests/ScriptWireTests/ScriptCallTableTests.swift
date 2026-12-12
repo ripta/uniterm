@@ -35,6 +35,7 @@ final class ScriptCallTableTests: XCTestCase {
       25: ("remove-menu-bar-icon", .menuBar),
       26: ("set-menu-bar-menu", .menuBar),
       27: ("adopt-group", .paneControl),
+      28: ("open-file", .pathRead),
     ]
     let samples = ScriptCodecTests.calls + [.postStatus(level: .info, text: "")]
     var seen: Set<UInt16> = []
@@ -63,11 +64,12 @@ final class ScriptCallTableTests: XCTestCase {
 
     XCTAssertEqual(names(.byCommand), ["send-command"])
     XCTAssertEqual(
-      names(.opening), ["open-pane", "open-tab", "open-window", "place-window", "request-layout"])
+      names(.opening),
+      ["open-file", "open-pane", "open-tab", "open-window", "place-window", "request-layout"])
     XCTAssertEqual(names(.selection), ["unzoom-pane", "zoom-pane"])
     XCTAssertEqual(names(.asking), ["open-form"])
     XCTAssertEqual(
-      names(.nothing).count + 1 + 5 + 2 + 1, ScriptCallKind.allCases.count,
+      names(.nothing).count + 1 + 6 + 2 + 1, ScriptCallKind.allCases.count,
       "every call is in exactly one group")
   }
 

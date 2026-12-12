@@ -162,6 +162,19 @@ final class BuiltInAppletsTests: XCTestCase {
     }
   }
 
+  /// Catches a pane that loads a page and is missing from the list a program's file open reads, so
+  /// a program denied the network could load a page by opening a file. Every applet that declares a
+  /// web scheme is on the list, and nothing else is. The browser is on it before it declares any
+  /// file type, so the gate stands when it does.
+  func testThePageLoadingListIsTheAppletsThatDeclareAWebScheme() {
+    let web = BuiltInApplets.declarations.filter { declaration in
+      declaration.schemes.contains { ["http", "https"].contains($0.scheme) }
+    }
+
+    XCTAssertEqual(BuiltInApplets.pageLoadingTypes, Set(web.map(\.typeID)))
+    XCTAssertEqual(BuiltInApplets.pageLoadingTypes, ["browser"])
+  }
+
   /// Catches a viewer declaration that lets an exec driver start. The viewer takes remote
   /// commands and never owns a child process, so every exec combination is refused from the
   /// declaration alone, before anything launches.
