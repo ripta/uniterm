@@ -11,8 +11,8 @@ enum ProgramFileRoute: Equatable {
   case pane(appletTypeID: String, startDirectory: String)
 
   /// No pane was named, and the winning applet never takes a file in place, so the file may open
-  /// in a new pane of it.
-  case newPane(appletTypeID: String, startDirectory: String)
+  /// in a new pane of it. `type` is the file's content type, which a preparation reads by.
+  case newPane(appletTypeID: String, startDirectory: String, type: String)
 
   /// The named pane does not take the file, or no pane was named and the winning applet takes a
   /// file only in a pane the program would have to name.
@@ -43,7 +43,7 @@ extension RoutedOpener {
     case .choose(_, let candidates, _, let type):
       return .ambiguous(Self.ambiguity(of: file, type: type, candidates: candidates))
 
-    case .open(_, let typeID, let startDirectory, _):
+    case .open(_, let typeID, let startDirectory, let type):
       if let named {
         guard OpenWalk.programDestination(appletTypeID: typeID, kind: .file, from: named) != nil
         else { return .notCapable(appletTypeID: typeID) }
@@ -53,7 +53,7 @@ extension RoutedOpener {
 
       guard !tabbedTypes.contains(typeID) else { return .notCapable(appletTypeID: typeID) }
 
-      return .newPane(appletTypeID: typeID, startDirectory: startDirectory)
+      return .newPane(appletTypeID: typeID, startDirectory: startDirectory, type: type)
     }
   }
 

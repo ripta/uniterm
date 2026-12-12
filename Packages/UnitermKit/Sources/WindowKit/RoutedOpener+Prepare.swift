@@ -39,28 +39,47 @@ extension RoutedOpener {
   func prepare(
     _ file: URL, type: String, typeID: String, over window: NSWindow?
   ) async -> PrepareOutcome {
-    guard let preparation = preparations[typeID] else {
-      return .refused(NoAppletForFile(file: file).text)
-    }
-
-    let read = await Self.run(preparation.prepare, file: file, type: type)
-
     let prepared: PreparedSource
 
-    switch read {
+    switch await read(file, type: type, typeID: typeID) {
     case .failure(let failure): return .refused(failure.message)
     case .success(let source): prepared = source
     }
 
     if let question = prepared.question {
-      let confirmed = await confirmPrepared(Self.confirmation(for: question, file: file), window)
-
-      await Self.waitForSheetToDetach(from: window, sleeper: sheetSleeper)
-
-      guard confirmed else { return .cancelled }
+      guard await ask(question, about: file, over: window) else { return .cancelled }
     }
 
-    return .ready(await Self.complete(preparation.complete, prepared))
+    return .ready(await complete(prepared, typeID: typeID))
+  }
+
+  /// Runs the type's preparation off the main thread. It reads and checks the file, and has no
+  /// effect. A program's open checks its powers between this, the question, and the make.
+  func read(_ file: URL, type: String, typeID: String) async -> Result<
+    PreparedSource, PrepareFailure
+  > {
+    guard let preparation = preparations[typeID] else {
+      return .failure(PrepareFailure(message: NoAppletForFile(file: file).text))
+    }
+
+    return await Self.run(preparation.prepare, file: file, type: type)
+  }
+
+  /// Asks a preparation's question in a sheet on `window`, or app-modal when there is none, and
+  /// waits for the sheet to leave, so the pane placed next sees a window with no sheet.
+  func ask(_ question: OpenQuestion, about file: URL, over window: NSWindow?) async -> Bool {
+    let confirmed = await confirmPrepared(Self.confirmation(for: question, file: file), window)
+
+    await Self.waitForSheetToDetach(from: window, sleeper: sheetSleeper)
+
+    return confirmed
+  }
+
+  /// Runs the preparation's `complete` step off the main thread, for an open that goes ahead.
+  func complete(_ prepared: PreparedSource, typeID: String) async -> PreparedSource {
+    guard let preparation = preparations[typeID] else { return prepared }
+
+    return await Self.complete(preparation.complete, prepared)
   }
 
   @concurrent

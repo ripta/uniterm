@@ -46,12 +46,44 @@ final class ScopedOpenCount: @unchecked Sendable {
   var count: Int { lock.withLock { seen } }
 }
 
+/// What the tab file's preparation does, which runs off the main thread: the question it asks, and
+/// a count of the reads and the completions it ran.
+final class TabFileScript: @unchecked Sendable {
+  private let lock = NSLock()
+  private var asked: OpenQuestion?
+  private var reads = 0
+  private var completions = 0
+
+  var question: OpenQuestion? {
+    get { lock.withLock { asked } }
+    set { lock.withLock { asked = newValue } }
+  }
+
+  func read() -> OpenQuestion? {
+    lock.withLock {
+      reads += 1
+      return asked
+    }
+  }
+
+  func complete() { lock.withLock { completions += 1 } }
+
+  var readCount: Int { lock.withLock { reads } }
+  var completeCount: Int { lock.withLock { completions } }
+}
+
 /// What the rig's router was asked, which a test reads to prove nothing was asked or made.
 @MainActor
 final class FileOpenRecord {
   var made: [(file: URL, typeID: String)] = []
   var chooserCalls = 0
   var confirmCalls = 0
+
+  /// The questions a preparation asked, as the router showed them.
+  var questions: [CloseConfirmation] = []
+
+  /// Answers a preparation's question. A test that acts while the question is up does it here.
+  var answer: @MainActor () async -> Bool = { true }
 }
 
 /// A router and a read scope over a scripting fixture's windows, for a program's file opens.
@@ -70,8 +102,8 @@ final class FileOpenRig {
   let handoff = RecordingHandoff()
   let opens = ScopedOpenCount()
 
-  /// How many times the tab file's preparation read a file.
-  let prepares = ScopedOpenCount()
+  /// What the tab file's preparation asks, and how many times it read a file and completed one.
+  let tabFile = TabFileScript()
   let folder: URL
 
   /// The scope the program's path-read power holds, or nil for none.
@@ -123,13 +155,16 @@ final class FileOpenRig {
       }
     }
 
-    // The tab file stands in for the browser's tab sets: it loads a page, and its file is read
-    // before any pane exists. A program's open has no such read yet.
+    // The tab file stands in for the browser's tab sets: it loads a page, its file is read before
+    // any pane exists, and it may ask a question before the pane is made.
     let preparations = [
       "tabfile": AppletSourcePreparation(
-        prepare: { [prepares] _, _ in
-          prepares.record()
-          return .success(PreparedSource(payload: 0))
+        prepare: { [tabFile] _, _ in
+          .success(PreparedSource(payload: 0, question: tabFile.read()))
+        },
+        complete: { [tabFile] prepared in
+          tabFile.complete()
+          return prepared
         },
         make: { _, file, _ in
           record.made.append((file, "tabfile"))
@@ -149,6 +184,10 @@ final class FileOpenRig {
       confirmBatch: { _, _ in
         record.confirmCalls += 1
         return true
+      },
+      confirmPrepared: { question, _ in
+        record.questions.append(question)
+        return await record.answer()
       },
       sheetSleeper: {}, handoff: handoff)
 

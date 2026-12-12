@@ -60,12 +60,95 @@ public struct SavePanelChoice: Sendable, Equatable {
 public typealias SavePicker =
   @MainActor (_ request: SavePanelRequest, _ window: NSWindow?) async -> SavePanelChoice?
 
+/// A save panel that shows now, as a sheet. Dismissing it answers its completion with nil, as a
+/// cancel does, and writes nothing. Dismissing a panel that already answered does nothing.
+@MainActor
+public final class SavePanelSession {
+  private var end: (@MainActor () -> Void)?
+
+  public init(dismiss: @escaping @MainActor () -> Void) {
+    end = dismiss
+  }
+
+  public func dismiss() {
+    let ending = end
+
+    end = nil
+    ending?()
+  }
+}
+
+/// Shows a save panel as a sheet on the window, and calls `completion` once with what the user
+/// chose, or nil for a cancel or a dismissal. It returns the session once the sheet shows, and nil
+/// when it shows nothing, as for a window that is missing or not on screen. It never runs a modal,
+/// so a caller that must not block the main thread can use it.
+public typealias SavePanelPresenter =
+  @MainActor (
+    _ request: SavePanelRequest, _ window: NSWindow?,
+    _ completion: @escaping @MainActor (SavePanelChoice?) -> Void
+  ) -> SavePanelSession?
+
 /// The system's save panel.
 public enum SystemSavePanel {
+  /// Shows the panel and waits for the user. A window that is missing or not on screen gets an
+  /// app-modal panel instead of a sheet.
   @MainActor
   public static func pick(_ request: SavePanelRequest, over window: NSWindow?) async
     -> SavePanelChoice?
   {
+    if let window, window.isVisible {
+      return await withCheckedContinuation { continuation in
+        let session = begin(request, over: window) { continuation.resume(returning: $0) }
+
+        if session == nil { continuation.resume(returning: nil) }
+      }
+    }
+
+    let (panel, delegate) = makePanel(for: request)
+    let response = panel.runModal()
+
+    withExtendedLifetime(delegate) {}
+
+    return choice(of: panel, response: response)
+  }
+
+  /// Shows the panel as a sheet on a window that is on screen, or nothing. See
+  /// `SavePanelPresenter`.
+  @MainActor
+  public static func begin(
+    _ request: SavePanelRequest, over window: NSWindow?,
+    completion: @escaping @MainActor (SavePanelChoice?) -> Void
+  ) -> SavePanelSession? {
+    guard let window, window.isVisible else { return nil }
+
+    let (panel, delegate) = makePanel(for: request)
+    let state = SheetState()
+
+    panel.beginSheetModal(for: window) { response in
+      MainActor.assumeIsolated {
+        state.answered = true
+        withExtendedLifetime(delegate) {}
+
+        completion(choice(of: panel, response: response))
+      }
+    }
+
+    // The sheet is attached once `beginSheetModal` returns, before its animation ends, so a
+    // dismissal right after the panel shows still ends it.
+    return SavePanelSession { [weak window, weak panel] in
+      guard !state.answered, let window, let panel else { return }
+
+      window.endSheet(panel, returnCode: .cancel)
+    }
+  }
+
+  @MainActor
+  private final class SheetState {
+    var answered = false
+  }
+
+  @MainActor
+  private static func makePanel(for request: SavePanelRequest) -> (NSSavePanel, Delegate) {
     let panel = NSSavePanel()
     let delegate = Delegate(request: request)
 
@@ -82,26 +165,20 @@ public enum SystemSavePanel {
     panel.showsContentTypes = request.showsContentTypes
     panel.delegate = delegate
 
-    let response: NSApplication.ModalResponse
-
-    if let window, window.isVisible {
-      response = await panel.beginSheetModal(for: window)
-    } else {
-      response = panel.runModal()
-    }
-
-    let choice =
-      response == .OK
-      ? panel.url.map {
-        SavePanelChoice(url: $0, contentType: panel.currentContentType)
-      } : nil
-
-    withExtendedLifetime(delegate) {}
-
-    return choice
+    return (panel, delegate)
   }
 
-  /// The panel holds its delegate weakly, so `pick` keeps this alive until the panel ends.
+  @MainActor
+  private static func choice(of panel: NSSavePanel, response: NSApplication.ModalResponse)
+    -> SavePanelChoice?
+  {
+    guard response == .OK else { return nil }
+
+    return panel.url.map { SavePanelChoice(url: $0, contentType: panel.currentContentType) }
+  }
+
+  /// The panel holds its delegate weakly, so whoever shows the panel keeps this alive until the
+  /// panel ends.
   @MainActor
   private final class Delegate: NSObject, NSOpenSavePanelDelegate {
     let request: SavePanelRequest

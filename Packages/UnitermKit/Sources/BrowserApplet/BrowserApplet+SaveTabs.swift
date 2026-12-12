@@ -20,6 +20,9 @@ struct TabSaving {
   /// The largest file a save writes.
   var limit = TabSet.maximumFileBytes
 
+  /// The handle of a program's save whose panel is up, so the pane runs one save at a time.
+  var programPanel: String?
+
   /// Called where the tabs are encoded, so a test can see which thread that runs on.
   var onEncode: (@Sendable () -> Void)?
 }
@@ -37,7 +40,9 @@ extension TabSetFormat {
 
 extension BrowserApplet {
   /// False while a save runs, so a second Save Tabs As waits for the first to end.
-  var canSaveTabs: Bool { !closed && tabSaving.inFlight == nil }
+  var canSaveTabs: Bool {
+    !closed && tabSaving.inFlight == nil && tabSaving.programPanel == nil
+  }
 
   /// Saves every tab of the pane to a file the user picks, in the format chosen in the panel.
   ///
@@ -106,6 +111,13 @@ extension BrowserApplet {
 
     guard !closed else { return }
 
+    await writeTabs(to: choice)
+  }
+
+  /// Reads the tabs now, then filters, encodes, and writes them off the main thread to the file the
+  /// user chose. The user hears the outcome as for their own save, and the caller gets it too.
+  @discardableResult
+  func writeTabs(to choice: SavePanelChoice) async -> TabSaveOutcome {
     let format = Self.format(of: choice)
     let records = tabs.map(\.record)
     let selected = selectedIndex
@@ -128,14 +140,12 @@ extension BrowserApplet {
 
     switch encoded {
     case .failure(.nothingStorable(let format)):
-      tellTabSave(
-        .warning,
+      return refuseTabSave(
         "Nothing was saved. No tab holds a web address, and a \(format.displayName) lists "
           + "only addresses.")
 
     case .failure(.tooLarge(let limit)):
-      tellTabSave(
-        .warning,
+      return refuseTabSave(
         "Nothing was saved. The tabs make a file larger than \(TabSet.describe(limit: limit)), "
           + "the limit for a tab file.")
 
@@ -144,13 +154,24 @@ extension BrowserApplet {
       case .success:
         tellTabSave(.info, "Saved the tabs as \(name).")
 
+        return .saved(choice.url.path)
+
       case .failure(let error):
-        tellTabSave(
-          .error,
+        let text =
           "\(name) could not be saved: \(error.localizedDescription) "
-            + "Any earlier file of that name is unchanged.")
+          + "Any earlier file of that name is unchanged."
+
+        tellTabSave(.error, text)
+
+        return .failed(text)
       }
     }
+  }
+
+  private func refuseTabSave(_ text: String) -> TabSaveOutcome {
+    tellTabSave(.warning, text)
+
+    return .failed(text)
   }
 
   /// Delivers a save's outcome even after the pane closed during the write. The host keeps the

@@ -543,7 +543,7 @@ final class BrowserRemoteTests: XCTestCase {
   private static let proposedNames: Set<String> = [
     "browser/events", "browser/run-script", "browser/inject-script", "browser/frames",
     "browser/dialogs", "browser/pdf", "browser/find", "browser/page-settings",
-    "browser/cookie-store", "browser/pointer-input", "browser/key-input",
+    "browser/cookie-store", "browser/pointer-input", "browser/key-input", "browser/save-tabs",
   ]
 
   private func available(_ result: Result<JSONValue, AppletCommandError>) throws -> Set<String> {
@@ -574,7 +574,7 @@ final class BrowserRemoteTests: XCTestCase {
       [
         "browser/events", "browser/frames", "browser/run-script", "browser/inject-script",
         "browser/dialogs", "browser/pdf", "browser/find", "browser/page-settings",
-        "browser/cookie-store", "browser/pointer-input", "browser/key-input",
+        "browser/cookie-store", "browser/pointer-input", "browser/key-input", "browser/save-tabs",
       ], "the names of the commands this build has")
     XCTAssertEqual(
       harness.applet.commandSchema.command(named: "capabilities")?.permission, nil)
@@ -1006,15 +1006,15 @@ final class BrowserRemoteTests: XCTestCase {
         "evaluate-on-frame", "get-matched-styles", "start-profile", "stop-profile",
         "take-heap-snapshot", "watch-raw", "raw-subscribe", "send-raw", "next-raw-events",
         "run-gesture-script", "set-device-scale",
-        "set-timezone", "capabilities",
+        "set-timezone", "save-tabs", "wait-save", "discard-save", "capabilities",
       ])
 
     for command in schema.commands {
       XCTAssertFalse(command.summary.isEmpty, command.name)
 
-      if command.name == "capabilities" {
-        XCTAssertNil(command.permission, "the capabilities command needs no power")
-        XCTAssertTrue(command.actsOnPane)
+      if ["capabilities", "save-tabs", "wait-save", "discard-save"].contains(command.name) {
+        XCTAssertNil(command.permission, "\(command.name) needs no power beyond pane control")
+        XCTAssertTrue(command.actsOnPane, command.name)
       } else {
         XCTAssertNotNil(command.permission, command.name)
         XCTAssertEqual(
@@ -1063,7 +1063,8 @@ final class BrowserRemoteTests: XCTestCase {
       }
 
       XCTAssertEqual(
-        command.mayWait, ["next-events", "next-raw-events"].contains(command.name), command.name)
+        command.mayWait, ["next-events", "next-raw-events", "wait-save"].contains(command.name),
+        command.name)
 
       guard case .object(let fields) = command.example else {
         return XCTFail("\(command.name) has no example object")

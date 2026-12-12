@@ -9,8 +9,12 @@ import StatusKit
 /// time `perform` runs.
 ///
 /// A controller acts only on tabs it opened. `open` records the caller against the new tab. Every
-/// other command names its tab through the command's target, and the tab must belong to the same
-/// grant.
+/// other tab command names its tab through the command's target, and the tab must belong to the
+/// same grant.
+///
+/// The save commands are the exception. `save-tabs` saves every tab of the pane through the user's
+/// own save panel, since the user's pick in the panel, not the program, decides that anything is
+/// written. It needs pane control alone.
 ///
 /// Each command runs the code of the user's matching action. Only the authority checks and the
 /// schemes that no source may load come before it.
@@ -64,6 +68,15 @@ extension BrowserApplet: AppletCommandHandling {
 
     case "capabilities":
       return .immediate(capabilities.reply)
+
+    case "save-tabs":
+      return try saveTabs(command)
+
+    case "wait-save":
+      return try waitSave(command)
+
+    case "discard-save":
+      return try discardSave(command)
 
     case "next-events":
       return try nextEvents(command)
@@ -527,10 +540,11 @@ extension BrowserApplet: AppletCommandHandling {
   /// The browser's remote commands, at schema 0.0.
   ///
   /// Open and the tab commands need browser navigation, and read needs browser read. The
-  /// capabilities command needs no power and names the pane.
+  /// capabilities command and the save commands need no power beyond pane control, and name the
+  /// pane.
   ///
-  /// Every command answers at once. The commands after open act on the tab the command's target
-  /// names.
+  /// Only next-events, next-raw-events, and wait-save may wait. The commands after open act on the
+  /// tab the command's target names.
   public nonisolated static let remoteSchema = AppletCommandSchema(
     appletType: BrowserDescription.typeID, version: AppletSchemaVersion(0, 0),
     commands: [
@@ -1056,6 +1070,24 @@ extension BrowserApplet: AppletCommandHandling {
         example: .object(["zone": .string("Asia/Tokyo")]), requires: .browserEmulation,
         capability: "browser/timezone"),
       AppletMessageSchema(
+        name: "save-tabs",
+        summary:
+          "Shows the Save Tabs As panel for the pane, as the user's command does, and answers with a handle once the panel shows, before the user picks. The user picks the file and the format, and confirms any Replace. Every tab of the pane is saved, whoever opened it. Read the outcome with wait-save. A second save while a panel is up in the window, or while the pane saves, is refused as busy and shows nothing. The panel spends one questions turn.",
+        example: .object([:]), capability: "browser/save-tabs", actsOnPane: true,
+        takes: .questions),
+      AppletMessageSchema(
+        name: "wait-save",
+        summary:
+          "Answers with how a save-tabs handle settled: saved with the path written, cancelled, or failed with the message the user saw. It waits until the save settles, and a second wait answers the same. A save that ends first, as when the run ends or the pane closes, fails the wait as ended, which never says the save was undone. A handle that was freed or never made is not found.",
+        arguments: saveHandleArguments, example: .object(["handle": .string("s1")]), mayWait: true,
+        capability: "browser/save-tabs", actsOnPane: true),
+      AppletMessageSchema(
+        name: "discard-save",
+        summary:
+          "Frees a save-tabs handle. A panel still up is dismissed, and nothing is written. A write already running finishes, and its outcome reaches the user.",
+        arguments: saveHandleArguments, example: .object(["handle": .string("s1")]),
+        capability: "browser/save-tabs", actsOnPane: true),
+      AppletMessageSchema(
         name: "capabilities",
         summary:
           "Answers with the capabilities this build of the browser has, as a record keyed by capability name. Needs no permission and takes no arguments. Names the pane.",
@@ -1065,5 +1097,9 @@ extension BrowserApplet: AppletCommandHandling {
 
   private nonisolated static let urlArguments = AppletObjectSchema([
     "url": .init(.string(maxBytes: 8192))
+  ])
+
+  private nonisolated static let saveHandleArguments = AppletObjectSchema([
+    "handle": .init(.string(maxBytes: 32))
   ])
 }

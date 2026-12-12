@@ -435,6 +435,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
 
   public func close() {
     closed = true
+    endSaves(of: nil)
     events.close()
     eventHub.close()
     rawHub.close()

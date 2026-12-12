@@ -685,4 +685,134 @@ final class BrowserRemoteUITests: UnitermUITestCase {
     XCTAssertTrue(lines.contains("present true"), "find missed text the page holds: \(lines)")
     XCTAssertTrue(lines.contains("absent false"), "find matched text the page lacks: \(lines)")
   }
+
+  // MARK: Saving tabs
+
+  /// The source of a controller that holds pane control alone, makes a browser pane beside its
+  /// own, and runs `body` with the pane's identity bound to `browser`. The pane loads nothing.
+  private func saveControllerSource(_ body: String) -> String {
+    """
+    (declare-permissions {:name "Synthetic Save Controller"}
+      {:kind :pane-control})
+
+    (import uniterm)
+    (import uniterm/browser)
+
+    (def me (get (uniterm/list-windows) 0))
+    (def layout
+      (uniterm/request-layout
+        (me :pane-id)
+        {:split :row
+         :children [{:pane-id (me :pane-id)}
+                    {:open :browser :control :remote-controlled}]}))
+    (def [_ placed] (layout :panes))
+    (def browser (placed :pane-id))
+
+    \(body)
+    """
+  }
+
+  /// Catches a program's save that shows no panel, another panel than the user's, or a wait that
+  /// does not report the file the user saved. A controller with pane control alone asks to save
+  /// its browser pane's tabs. The user's Save Tabs As panel shows as a sheet with its format
+  /// control at the tab set, the user saves, and the controller reads saved with the path.
+  func testAControllersSaveTabsShowsTheUsersPanelAndWaitSaveReportsThePath() throws {
+    try FileManager.default.createDirectory(
+      at: downloadsDirectory, withIntermediateDirectories: true)
+    try write("PROMPT='%% '\nRPROMPT=''\n", to: scratch + "-shell/.zshrc")
+
+    let app = launchApp()
+    let window = mainWindow(in: app)
+
+    _ = waitForTerminal(in: app)
+    enableRemoteControl(pane: 1, in: app)
+
+    let run = try startScript(
+      saveControllerSource(
+        """
+        (def handle (browser/save-tabs browser))
+        (def outcome (browser/wait-save browser handle))
+        (print (outcome :outcome) " " (outcome :path))
+        """), named: "program-save", in: app)
+
+    answerFirstReview(in: app, pressing: "pending-requests-allow-session")
+
+    let panel = window.sheets.firstMatch
+
+    XCTAssertTrue(panel.appears(timeout: 30), "save-tabs never showed a save panel")
+
+    let format = panel.popUpButtons.matching(NSPredicate(format: "value == 'uniterm Tab Set'"))
+      .firstMatch
+
+    XCTAssertTrue(format.appears(timeout: 20), "the panel shows no format control at the tab set")
+
+    let shot = XCTAttachment(screenshot: window.screenshot())
+
+    shot.name = "browser-program-save-panel"
+    shot.lifetime = .keepAlways
+    add(shot)
+
+    app.typeKey(.return, modifierFlags: [])
+
+    XCTAssertTrue(waitForNoSheet(in: window, timeout: 20), "the panel never closed")
+
+    let result = try XCTUnwrap(waitForFile(run.status), "the script never ended")
+    let saved = downloadsDirectory.appendingPathComponent("Tabs.uniterm-tabs").path
+    let printed = text(of: run.output).trimmingCharacters(in: .whitespacesAndNewlines)
+
+    XCTAssertEqual(result, "exit=0\n", text(of: run.errors))
+    XCTAssertTrue(printed.hasPrefix("saved "), printed)
+
+    // The panel may spell the folder through `/private`, so both paths are resolved.
+    XCTAssertEqual(
+      URL(fileURLWithPath: String(printed.dropFirst("saved ".count))).resolvingSymlinksInPath()
+        .path,
+      URL(fileURLWithPath: saved).resolvingSymlinksInPath().path)
+    XCTAssertTrue(
+      waitForFile(saved, timeout: 20)?.contains("\"dev.uniterm.tabs\"") ?? false,
+      "no tab set at \(saved)")
+  }
+
+  /// Catches a discard that leaves the panel up or writes a file, and a freed handle that still
+  /// answers. The controller discards its handle at once, and its wait on the freed handle is
+  /// not found. No sheet stays on the window, and nothing is written.
+  func testAControllersDiscardSaveDismissesThePanelAndWritesNothing() throws {
+    try FileManager.default.createDirectory(
+      at: downloadsDirectory, withIntermediateDirectories: true)
+    try write("PROMPT='%% '\nRPROMPT=''\n", to: scratch + "-shell/.zshrc")
+
+    let app = launchApp()
+    let window = mainWindow(in: app)
+
+    _ = waitForTerminal(in: app)
+    enableRemoteControl(pane: 1, in: app)
+
+    let run = try startScript(
+      saveControllerSource(
+        """
+        (def handle (browser/save-tabs browser))
+        (browser/discard-save browser handle)
+        (def [ok failure] (protect (browser/wait-save browser handle)))
+        (print "discarded " ok " " (failure :kind))
+        """), named: "program-discard", in: app)
+
+    answerFirstReview(in: app, pressing: "pending-requests-allow-session")
+
+    let result = try XCTUnwrap(waitForFile(run.status), "the script never ended")
+
+    XCTAssertEqual(result, "exit=0\n", text(of: run.errors))
+    XCTAssertEqual(
+      text(of: run.output).trimmingCharacters(in: .whitespacesAndNewlines),
+      "discarded false not-found")
+    XCTAssertTrue(waitForNoSheet(in: window, timeout: 20), "the discarded panel stayed up")
+    XCTAssertEqual(
+      (try? FileManager.default.contentsOfDirectory(atPath: downloadsDirectory.path)) ?? [], [],
+      "a discarded save wrote a file")
+
+    let shot = XCTAttachment(screenshot: window.screenshot())
+
+    shot.name = "browser-program-save-discarded"
+    shot.lifetime = .keepAlways
+    add(shot)
+  }
 }

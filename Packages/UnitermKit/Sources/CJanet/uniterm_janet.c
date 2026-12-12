@@ -2904,7 +2904,8 @@ static const char *const browser_helper_names[] = {"capabilities", "events", "wa
                                                     "start-profile", "stop-profile",
                                                     "take-heap-snapshot", "await-debug-result",
                                                     "watch-raw", "raw-subscribe", "send-raw",
-                                                    "next-raw-events", "await-raw-result"};
+                                                    "next-raw-events", "await-raw-result",
+                                                    "save-tabs", "wait-save", "discard-save"};
 
 static const char browser_helper_source[] =
     "(defn capabilities\n"
@@ -3511,6 +3512,27 @@ static const char browser_helper_source[] =
     "  (unless (nil? zoom) (put body :zoom zoom))\n"
     "  (unless (nil? print-media) (put body :print-media print-media))\n"
     "  (send-command tab :browser [0 0] :set-page-settings body))\n"
+    "\n"
+    "(defn save-tabs\n"
+    "  \"(browser/save-tabs pane)\n"
+    "\n"
+    "Shows the user's Save Tabs As panel for a browser pane, and returns the handle the save's outcome is read under, once the panel shows. The user picks the file and the format, and every tab of the pane is saved. Needs pane control alone, and spends one questions turn. Pass the handle to wait-save, and free it with discard-save.\"\n"
+    "  [pane]\n"
+    "  ((send-command pane :browser [0 0] :save-tabs {}) :handle))\n"
+    "\n"
+    "(defn wait-save\n"
+    "  \"(browser/wait-save pane handle)\n"
+    "\n"
+    "Waits until a save-tabs handle settles, and returns {:outcome \\\"saved\\\" :path p}, {:outcome \\\"cancelled\\\"}, or {:outcome \\\"failed\\\" :message m}. A second call returns the same. A save that ends first, as when the run ends or the pane closes, raises an :ended failure, which never says the save was undone.\"\n"
+    "  [pane handle]\n"
+    "  (send-command pane :browser [0 0] :wait-save {:handle handle}))\n"
+    "\n"
+    "(defn discard-save\n"
+    "  \"(browser/discard-save pane handle)\n"
+    "\n"
+    "Frees a save-tabs handle. A panel still up is dismissed, and nothing is written.\"\n"
+    "  [pane handle]\n"
+    "  (send-command pane :browser [0 0] :discard-save {:handle handle}))\n"
     "\n"
     "\n";
 

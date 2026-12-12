@@ -212,3 +212,100 @@ like the user's.
   in front during the test. Nothing on the Cmd-O path reads the code the fixes changed. No file changed for it.
 - 14:02, `FileOpenUITests` alone: 15 tests, all passed. `ScriptOpenUITests` passed in the 13:58 run, 3 of 3.
 - No crash report is newer than either run.
+
+## Rebase, between M2 and M3
+
+The user asked for `develop` to be rebased onto the mainline when safe. It ran right after M2's commit, on a clean
+tree. There were no conflicts. Git skipped 44 commits that had already landed. Two snip markers the rebase left
+adjacent were dropped, and the tree did not change. The rebase brought in `.github/workflows/ci.yml`,
+`UITests/MarkerUITests.swift`, and `spec/flaky-tests.md`.
+
+Baseline on the rebased tree, before any M3 edit: `make check` passed, and the full package suite ran 7,243 tests with
+0 failures.
+
+## M3: program save and open
+
+Commit: "Let a program save a pane's tabs and open a tab file".
+
+- A program can ask a browser pane to save its tabs. The user's save panel shows, and the program gets a handle. It
+  waits on the handle for the outcome, or discards it.
+- A script's `open-file` of a tab file opens it the way the user's open does, with the same sheet past 15 tabs.
+
+### Checks
+
+- `make fmt`, `make lint`, `make check`: pass.
+- `caffeinate -dimsu make test-package`, after the review fixes: 7,272 tests, 49 skipped, 0 failures. The run before
+  the fixes had 48 skipped. The extra skip was not identified.
+- UI test build: succeeded.
+- UI classes at 15:16, before the review fixes: `BrowserRemoteUITests`, `ScriptOpenUITests`, `BrowserUITests`,
+  `MapViewerUITests`, 55 tests, all passed.
+- UI class at 15:53, after the review fixes: `ScriptOpenUITests`, 5 tests, all passed. No UI test file changed in
+  the fix round.
+- No crash report is newer than either run.
+- `proposals.py freeze`: clean for this row.
+
+The scope widened by two UI classes. The milestone rebuilt the shared save panel, which the user's Save Tabs As and
+the map's Save As both use. `BrowserUITests` and `MapViewerUITests` cover those. The changed files went past the
+plan's list into `BrowserServices.swift`, `BrowserCapabilities.swift`, `BrowserApplet+RunEnd.swift`,
+`BrowserApplet.swift`, and package test support. No shared UI test helper changed.
+
+Package suite time: 1,072 seconds before the milestone, 1,071 after, with 25 more tests.
+
+### Screenshots
+
+All viewed.
+
+- `browser-program-save-panel`: the program's panel is the user's, with the same message and File Format control.
+- `browser-program-save-discarded`: after `discard-save` the panel is gone and the pane is as before.
+- `script-open-file-tab-threshold-sheet`: the same "Open 16 tabs?" sheet as the user's open, Cancel as the default.
+
+### Best guesses
+
+- A waiting `wait-save` whose save ends fails with a new applet error code, `ended`. It reaches a script as
+  ScriptWire's existing `ended` kind. It lands in place at version 0, and no external version moves.
+- The cap of 32 handles counts per connection, across panes.
+- Outcomes are `saved` with the path, `cancelled`, and `failed` with the message the user saw. Nothing to store and
+  a file past 32 MiB are both `failed`.
+- `wait-save` takes no timeout.
+- The tab-file open spends one opening turn. With a sheet, it spends the turn when the sheet shows, and a cancel
+  keeps it spent. With no sheet, it spends at the make. This reverses the first guess, that a cancel spends nothing.
+  The review and the ADR check both found that a script could then raise the sheet without limit. ADR-14 P15 asks
+  for a bound on how often a program claims attention.
+- A second script open while a sheet is up in the window gets the existing "waiting for an answer" refusal.
+- A revoke while the sheet is up leaves the sheet. The answer meets the re-check and makes nothing.
+- The opened tabs are not controller tabs.
+- A malformed tab file is `refused`, with the reader's message.
+- The program's save panel uses the user's message. A user may not see that a program raised it.
+- A pane close tells the applet before the exec driver hears of it, so a waiting `wait-save` ends as `ended`.
+- With no window on screen, `save-tabs` fails and shows nothing. An app-modal panel would block the main thread.
+- The powers are checked again after the off-main build step, since it is a later wait than the sheet.
+
+### Review findings
+
+- A cancelled sheet spent nothing: fixed as above, test first.
+- The "late answer writes nothing" test could not fail: fixed. The fake panel keeps the real completion, and the
+  tests fail with the guard removed.
+- The As built block listed symbols and run details: rewritten.
+- A wide comment with a comma splice, and a stale doc comment: fixed.
+- Note, path-read was not checked again between the route and the read: fixed, with a test.
+- Note, a repeated inline comment and a sentence on the wrong type: fixed.
+
+### ADR check
+
+No confirmed conflict. One plausible conflict with ADR-14 P15, the same sheet point, now fixed. Everything else is
+consistent, including ADR-13 on versions and ADR-14 P8 and P11.
+
+### Left to the user
+
+- The program's save panel reads exactly like the user's.
+- The real dismissal of the panel is proven only by the discard UI test.
+- A pane moved to another window while a program's panel is up is not handled as a close. The sheet blocks the
+  window, so the risk is low.
+
+### Bugs found
+
+None outside the milestone.
+
+### ADR candidates
+
+None.

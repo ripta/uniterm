@@ -626,7 +626,7 @@ None.
 
 ### M3: Program save and open
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 Starts after UTERM-018 M5, which builds the script file open.
 
@@ -669,6 +669,37 @@ Starts after UTERM-018 M5, which builds the script file open.
 - Revoking pane control or browser navigation stops further calls
 - An older uniterm answers the new command with a clear error that names the unknown command, per UTERM-063. Amended
   2026-11-27; see Decision Log.
+
+**As built:**
+
+- A program saves a pane's tabs with three browser commands: one shows the panel and answers with a handle, one waits
+  for the outcome, and one frees the handle. Each names the pane and needs pane control alone. They travel under one
+  capability name, as every newer browser command does, and the Janet module has a helper for each. See the Decision
+  Log entry of 2026-12-12 on the capability.
+- The program's panel is the user's Save Tabs As panel, with the same message, and its write is the user's write. The
+  user hears the outcome as for their own save. A refusal for nothing storable or a file past the limit reaches the
+  program as a failed outcome with the message the user saw. See the Decision Log entry of 2026-12-12 on the outcomes.
+- A program's panel shows only as a sheet on a window that is on screen, and never as a modal. With no such window the
+  command fails, shows nothing, and spends nothing. The user's own save and the map's save keep their app-modal
+  fallback. See the Decision Log entry of 2026-12-12 on the off-screen window.
+- The cap of 32 handles counts per connection across all its panes. A connection whose handles are all still open is
+  refused as busy. See the Decision Log entry of 2026-12-12 on the cap.
+- A second save while the pane saves, while one of its questions is up, or while any sheet or program panel is up in
+  the window is refused as busy, before the panel and for nothing.
+- A run end, a revocation, a change of the pane's control, a discard, a pane close, and a window close each end the
+  pane's saves. A panel still up is dismissed and writes nothing, and a pick that arrives after the end writes nothing
+  either. A write already running finishes. A waiting call fails with a new applet error code that reaches a script
+  as the existing ended kind. See the Decision Log entries of 2026-12-12 on the ended code and on the pane close.
+- A script's open of a tab file reads the file only after every power check, including path-read again after the
+  route. It checks every power, the source pane, and room again after the read, after the sheet, and after the
+  completion that builds the tabs off the main thread. The last check follows the last wait.
+- The open spends one opening turn. With a sheet, the turn is spent as the sheet shows, and a cancel or a later
+  refusal keeps it spent. With no sheet, the turn is spent at the make. See the Decision Log entry of 2026-12-12 on the
+  opening turn.
+- While a script open's sheet is up in a window, other script file opens into that window are refused. A revocation
+  while the sheet is up leaves the sheet, and the answer makes nothing. A file the reader refuses is refused with the
+  reader's message.
+- The coordinator runs the UI classes for this milestone.
 
 ## Decision Log
 
@@ -861,6 +892,51 @@ Starts after UTERM-018 M5, which builds the script file open.
   confirmed open of one built its pane in 7.7 s on the main thread in a debug build. A file of empty entries holds more
   tabs still. Nothing was built for it, since "Bounds on opening a file" settles that no tab ceiling applies.
   (work-queue)
+- 2026-12-12: A pending `wait-save` fails as ended through a new applet error code, `ended`, which reaches a script as
+  ScriptWire's existing `ended` kind. It lands in place at version 0, as `rate-limited` did under UTERM-075. No external
+  version moves, and no ScriptWire tag is added. An exec driver's command reply carries the code as its string, as it
+  carries `rate-limited`. The ended message says a file the user chose may already be written, so it never claims the
+  save was undone. "A program saves tabs through the user's save panel" named no error code for "fails as ended", and
+  its text is unchanged. (work-queue, best guess)
+- 2026-12-12: The cap of 32 save handles counts per connection across panes, in one table the browser's services hold,
+  as the decision's "A connection holds at most 32" reads. A connection whose 32 handles are all open is refused as
+  `busy`, as the form slots do. (work-queue, best guess)
+- 2026-12-12: The outcomes read `{"outcome": "saved", "path": ...}`, `{"outcome": "cancelled"}`, and
+  `{"outcome": "failed", "message": ...}`. A refusal for nothing storable or a file past 32 MiB is a `failed` outcome
+  with the message the user saw, since nothing usable was written. (work-queue, best guess)
+- 2026-12-12: `wait-save` takes no timeout. The panel is in front of the user, whose cancel settles it, and the
+  decision names no timeout. (work-queue, best guess)
+- 2026-12-12: A script's tab-file open spends one opening turn, as UTERM-075's "one command spends one kind" reads.
+  With a threshold sheet, the turn is spent as the sheet shows. Past the budget the open is refused as `rate-limited`
+  before any sheet. A cancel keeps the turn spent, and so does a check that fails after the sheet, since the sheet took
+  the user's attention either way. A confirmed sheet spends nothing more at the make. An open with no sheet spends at
+  the make. The sheet spends no questions turn. ADR-14 P15 bounds how often a program claims the user's attention, and
+  UTERM-075's form rule gives no credit for a cancel. A cancel that spent nothing would let a script raise the sheet
+  again and again. The row review found it. The first build spent at the make, so a cancel spent nothing.
+  (work-queue, best guess)
+- 2026-12-12: While a script open's threshold sheet is up in a window, every other script file open into that window
+  gets the refusal an attached sheet already gives. The window keeps its own mark for the time between the question's
+  start and the sheet's attach. (work-queue, best guess)
+- 2026-12-12: A revocation while a script open's threshold sheet is up leaves the sheet. The answer meets the check
+  after the sheet and makes nothing. The M3 check asks for no dismissal. (work-queue, best guess)
+- 2026-12-12: The tabs a script's tab-file open makes are not controller tabs, as "How a program opens a tab file"
+  settles. The reply still names the pane's first tab. (work-queue, best guess)
+- 2026-12-12: A tab file the browser's reader refuses is `refused`, with the reader's message naming the file. UTERM-018
+  M5 named no kind for a content refusal. (work-queue, best guess)
+- 2026-12-12: The program's save panel carries the user's message, since the decision says the panel is the one the
+  user's command shows. A user may not see that a program raised it. (work-queue, best guess)
+- 2026-12-12: A pane close fails a pending `wait-save` as ended through a new applet hook, `paneWillClose`, which the
+  window calls before it fails the replies that wait on the pane, and before every applet's close when the window
+  closes. `execPaneClosed` keeps running before the applet's `close`, for exec drivers. No narrower way in the tree
+  reached the browser before the dispatcher failed the wait as not found. (work-queue, best guess)
+- 2026-12-12: The three save commands name the capability `browser/save-tabs`, as every browser command added after
+  `next-events` names one, and the name joined the shipped set. (work-queue, best guess)
+- 2026-12-12: A program's panel shows only as a sheet on a window that is on screen. With no such window, `save-tabs`
+  fails with `failed`, shows nothing, and spends nothing, since an app-modal panel would block the main thread. The
+  user's own save keeps its app-modal fallback. (work-queue, best guess)
+- 2026-12-12: The script open of a tab file checks every power after the read, after the sheet, and after the
+  completion, which runs off the main thread after the sheet. "How a program opens a tab file" and the M3 check name
+  the check after the sheet. The completion is a later wait, so the last check follows it. (work-queue, best guess)
 
 ## References
 

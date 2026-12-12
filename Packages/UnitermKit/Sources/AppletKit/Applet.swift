@@ -372,6 +372,11 @@ public protocol Applet: AnyObject {
   /// user.
   func close()
 
+  /// The pane is about to close, before the host fails the replies that wait on it. An applet that
+  /// holds a wait for a program ends it here with its own error, so the program learns why. `close`
+  /// follows. An applet that holds no such wait ignores it.
+  func paneWillClose()
+
   /// The app is quitting, and the layout is saved as soon as this returns. The applet puts into
   /// its description what is too costly to keep there all the time. The host sends it only when
   /// this instance saves the layout. An applet with nothing of that kind does nothing.
@@ -510,6 +515,8 @@ extension Applet {
   public var savedStateRevision: UInt64? { nil }
 
   public func willQuit() {}
+
+  public func paneWillClose() {}
 
   public func controlDidChange(_ control: PaneControl) {}
 

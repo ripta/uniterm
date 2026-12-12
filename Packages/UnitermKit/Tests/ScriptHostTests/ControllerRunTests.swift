@@ -773,6 +773,61 @@ final class ControllerRunTests: XCTestCase {
     XCTAssertFalse(windows.calls.contains(.listWindows))
   }
 
+  /// Catches a program's save of a pane's tabs that skips pane control, that a browser power gates,
+  /// or whose handle is lost on the way. Without pane control the helper's save is refused by the
+  /// power's name and never reaches the window. With pane control alone, the three save helpers
+  /// reach the browser with the pane and the handle, and the outcome reaches the script.
+  func testTheBrowserSaveHelpersNeedPaneControlAloneAndCarryTheHandle() async throws {
+    windows.commandReplies = [
+      "save-tabs": .record(["handle": .string("s1")]),
+      "wait-save": .record(["outcome": .string("cancelled")]), "discard-save": .record([:]),
+    ]
+
+    let refused = try await runJanet(
+      try janetPackage(
+        [
+          "main.janet": """
+          (import uniterm/browser)
+          (def failure (get (protect (browser/save-tabs "p:2")) 1))
+          (print (failure :kind) " " (failure :message))
+
+          """
+        ], permissions: []))
+
+    XCTAssertEqual(refused.status, 0, refused.standardError)
+    XCTAssertTrue(refused.standardOutput.hasPrefix("refused "), refused.standardOutput)
+    XCTAssertTrue(
+      refused.standardOutput.contains("did not declare pane-control"), refused.standardOutput)
+    XCTAssertTrue(windows.calls.isEmpty, "a refused save reached the window")
+
+    let saved = try await runJanet(
+      try janetPackage([
+        "main.janet": """
+        (import uniterm/browser)
+        (def handle (browser/save-tabs "p:2"))
+        (print handle)
+        (print ((browser/wait-save "p:2" handle) :outcome))
+        (browser/discard-save "p:2" handle)
+        (print "discarded")
+
+        """
+      ]))
+
+    XCTAssertEqual(saved.status, 0, saved.standardError)
+    XCTAssertEqual(saved.standardOutput, "s1\ncancelled\ndiscarded\n")
+
+    let sent = windows.calls.compactMap { call -> (String, String)? in
+      guard case .sendCommand(_, let type, _, let command, let arguments) = call, type == "browser"
+      else { return nil }
+
+      return (command, arguments)
+    }
+
+    XCTAssertEqual(sent.map(\.0), ["save-tabs", "wait-save", "discard-save"])
+    XCTAssertEqual(sent[1].1, #"{"handle":"s1"}"#)
+    XCTAssertEqual(windows.heldPowers.last, [.paneControl])
+  }
+
   /// Catches a collector that keeps its handler once the pipe ends. A handler left on an ended pipe
   /// is called again and again for as long as the test process lives, and each one holds a core.
   func testALineCollectorLetsGoOfItsPipeAtTheEnd() async throws {
