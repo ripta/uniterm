@@ -134,6 +134,38 @@ needs `testmanagerd` ended. `grep` still finds no `com.apple.finder` in `UITests
 `scripts/run-ui-tests.sh`. Nothing was built. Each fix left is a design call, or rests on a fact nobody has checked.
 UTERM-082 is the draft that carries them, with the checks as its first milestone.
 
+### A fourth crash, 2026-12-12 23:02
+
+A UI run started at 22:57:04 and ran 44 tests: `PaneInspectorUITests`, `ReplUITests`, `TerminalLinkUITests`, and
+`InputRecordingProofTest`. Its last test ended at 23:02:40.273, and the runner exited at 23:02:40.307. WezTerm logged
+"Automation Mode has been disabled, existing connections will be invalidated" at 23:02:40.312. It died at
+23:02:40.363. The report is `wezterm-gui-2026-12-12-230243.ips`. `XCTAutomationSupport` is among its images. The
+crashed thread has the stack of the three reports above, with `EXC_BAD_ACCESS` at address 0x20 on
+`com.apple.root.user-initiated-qos`.
+
+- WezTerm was the frontmost app at the start of the tests. No test drives it. The run's frontmost tracing logged
+  "At test start: WezTerm" for pid 77209.
+- The run asked `testmanagerd` for an endpoint into WezTerm once, at 22:58:10.743. That was during
+  `PaneInspectorUITests.testATabsMarkersShowInItsSectionAndGoWhenTheTabDropsThem`. WezTerm was the only app of the
+  user's that the run opened a session into. The others were uniterm's own processes and their helpers.
+- This WezTerm process launched at 22:50:18 on 2026-12-09, right after the first crash. The daemon was pid 95534,
+  started at 04:02:12 on 2026-12-11, after the `kill -9` named in "Still unknown". So WezTerm had lived under the
+  daemon before it, pid 14956.
+- No other app crashed. No `testmanagerd` report was written.
+
+This run was not the first under its daemon, which the three crash runs above all were. Pid 95534 was nearly two
+days old. It had served a run at 04:02 on 2026-12-11 and one at 15:21 on 2026-12-12. The 15:21 run watched WezTerm's
+state, and the log shows no endpoint request into it. So the sighting fits "one session for each daemon that reaches
+the app" only if 22:58:10 was the first time pid 95534 opened a session into WezTerm. That is unconfirmed. The
+unified log keeps these entries back to 15:21 on 2026-12-12 only. It cannot show the session pid 14956 would have
+made, or what the run at 04:02 on 2026-12-11 reached.
+
+So an app stays exposed for as long as it outlives a daemon restart, not only for the first run after one. The crash
+comes at the end of the first run that opens a session into it under the new daemon.
+
+Which session started the run is unknown. The crash report and the unified log from 22:56:30 to 23:02:45 are kept in
+`.build/crash-evidence-20261212/`, uncommitted.
+
 ## Cause
 
 The crashing code is Apple's. The trigger was inferred from the logs, then reproduced on CI runners. The full
