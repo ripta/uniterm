@@ -2,6 +2,7 @@
 
 **Status:** open
 **Found:** 2026-12-10, while writing hand-check guides
+**Triaged:** 2026-12-12 (comment already corrected; the remaining question needs a hand check; see investigation notes)
 **Estimate:** needs-design. Small in code, but the fix depends on a probe no sweep can run. Two decisions are
 non-trivial. See "Triage notes".
 
@@ -86,6 +87,14 @@ Both probes are in the hand-check bundle. Neither has been run.
 The user picked on 2026-12-10: probe the quit Apple event with a UI test, then act on the result. If the guard
 misses the event, guard it where the event is handled. The comment names a logout as assumed until the logout hand
 check is run. If the test runner may not send the event, the hand check in the bundle stands in.
+
+## Investigation notes, 2026-12-12
+
+Read the code again. `App/UnitermApplication.swift:12-19` now says the Quit menu item is proved and the Apple event is
+assumed. The only quit override is still `terminate(_:)`. No Apple event handler for quit exists under `App/`. The
+original defect, a comment that states an unknown as fact, is fixed. What remains is the unproved route. No sweep can
+run that probe. It needs a running app and a real logout. The two hand checks named above are the only way to settle it.
+Nothing to change until they report.
 
 ## Partial fix, 2026-12-10
 
