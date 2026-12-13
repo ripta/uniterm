@@ -2,7 +2,7 @@
 
 **Status:** open
 **Validation:** confirmed under lldb on 2026-12-11. `xctest` exits normally with status 75. It is not a crash
-**Estimate:** small to medium. The fix is a choice between two test patterns, across one class
+**Estimate:** small; no open design decisions. Triaged 2026-12-12, details under "Estimate, 2026-12-12"
 
 ## Observed
 
@@ -35,3 +35,26 @@ Stop relying on `continueAfterFailure = false` in the async tests of this class.
 Other test classes that set `continueAfterFailure = false` and hold async tests are worth the same look.
 
 Found on 2026-12-11, during UTERM-074 M1.
+
+## Estimate, 2026-12-12
+
+The lldb confirmation stands. The class's file has had no change to its `setUp` since 2026-12-11.
+
+The two patterns are not equal. Only 6 test files in the package set `continueAfterFailure = false`. Every other async
+test class leaves the default. The UTERM-074 M1 and M2 report records that two classes had the setting removed for this
+reason. So the first pattern follows the codebase, and the decision is trivial.
+
+`waitUntil` already throws after its `XCTFail`, so a failed wait ends the test, not the run. Dropping the setting leaves
+one site that would trap on a failed precondition. In the flood test, `requests[0].resolve(.deny)` follows
+`XCTAssertEqual(requests.count, 1, ...)`. It needs `try XCTUnwrap(requests.first)`. The other `requests[0]` and
+`directories[0]` uses follow a `waitUntil` that throws, so they are safe.
+
+Files the fix touches: `Packages/UnitermKit/Tests/TerminalSurfaceTests/TerminalSessionIntegrationTests.swift` (the
+setting in `setUp`, one unwrap), 56 tests in the class. The same pattern is in four more files: `TerminalFrameCaptureTests`
+(7 async tests), `SessionLeaderSignalTests` (3), `SurfaceCreationFileCallTests` (1), and `ReplProcessTreeTests` (2).
+`HostDeathTests` has no async test, so it is safe. Each of the four needs a read of its post-assert lines for the same
+kind of trap.
+
+Regression test: a check script in the style of `scripts/check-no-setenv.sh`, with a self-test. It fails when a test
+class that holds an `async` test method sets `continueAfterFailure = false`. It fails before the fix without ending any
+test run.
