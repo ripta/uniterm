@@ -2516,11 +2516,14 @@ static const JanetReg uniterm_cfuns[] = {
      "be the applet that opens the file. With no :pane, it opens in a new pane beside the "
      "script's own, only for an applet that never takes a file in place, such as the terminal for "
      "a folder. That needs pane-control, and a pane that loads a page also needs "
-     "browser-navigation. The outcome cancelled is kept for a question an open may ask, which no "
-     "file type asks yet. A failure raises a struct of :kind and :message, and nothing changes. "
-     "The kind is :not-found when no pane the script may address opens the file, :refused for a "
-     "missing power, which the message names, and :rate-limited when the script is out of "
-     "opening turns."},
+     "browser-navigation. A tab file that lists more than 15 tabs asks you in a sheet first. "
+     "When you cancel, it returns {:outcome cancelled}, which is an answer, not a failure. A "
+     "failure raises a struct of :kind and :message, and adds no tab or pane. The kind is "
+     ":not-found when no pane the script may address opens the file, and when the open needs a "
+     "new pane and the script lacks pane-control. It is :refused for a missing path-read or "
+     "browser-navigation power, which the message names, and :rate-limited when the script is "
+     "out of opening turns. A sheet spends the open's turn as it shows, and a cancel or a later "
+     "failure keeps it spent."},
     {"send", cfun_send,
      "(uniterm/send place name content)\n\nSends content to a viewer pane. The name is a file "
      "name such as \"report.csv\", and its extension picks how the viewer reads the content. "
@@ -2904,7 +2907,8 @@ static const char *const browser_helper_names[] = {"capabilities", "events", "wa
                                                     "start-profile", "stop-profile",
                                                     "take-heap-snapshot", "await-debug-result",
                                                     "watch-raw", "raw-subscribe", "send-raw",
-                                                    "next-raw-events", "await-raw-result"};
+                                                    "next-raw-events", "await-raw-result",
+                                                    "save-tabs", "wait-save", "discard-save"};
 
 static const char browser_helper_source[] =
     "(defn capabilities\n"
@@ -3511,6 +3515,27 @@ static const char browser_helper_source[] =
     "  (unless (nil? zoom) (put body :zoom zoom))\n"
     "  (unless (nil? print-media) (put body :print-media print-media))\n"
     "  (send-command tab :browser [0 0] :set-page-settings body))\n"
+    "\n"
+    "(defn save-tabs\n"
+    "  \"(browser/save-tabs pane)\n"
+    "\n"
+    "Shows the user's Save Tabs As panel for a browser pane, and returns the handle the save's outcome is read under, once the panel shows. The user picks the file and the format, and every tab of the pane is saved. Needs pane control alone, and spends one questions turn. Pass the handle to wait-save, and free it with discard-save.\"\n"
+    "  [pane]\n"
+    "  ((send-command pane :browser [0 0] :save-tabs {}) :handle))\n"
+    "\n"
+    "(defn wait-save\n"
+    "  \"(browser/wait-save pane handle)\n"
+    "\n"
+    "Waits until a save-tabs handle settles, and returns {:outcome \\\"saved\\\" :path p}, {:outcome \\\"cancelled\\\"}, or {:outcome \\\"failed\\\" :message m}. A second call returns the same. A save that ends first, as when the run ends or the pane closes, raises an :ended failure, which never says the save was undone.\"\n"
+    "  [pane handle]\n"
+    "  (send-command pane :browser [0 0] :wait-save {:handle handle}))\n"
+    "\n"
+    "(defn discard-save\n"
+    "  \"(browser/discard-save pane handle)\n"
+    "\n"
+    "Frees a save-tabs handle. A panel still up is dismissed, and nothing is written.\"\n"
+    "  [pane handle]\n"
+    "  (send-command pane :browser [0 0] :discard-save {:handle handle}))\n"
     "\n"
     "\n";
 

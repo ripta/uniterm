@@ -29,10 +29,17 @@ public protocol ScriptFileOpening: AnyObject {
   /// a large batch itself when the user did not.
   ///
   /// An open under a standing allowance spends its turn here, before anything is queued. It throws
-  /// `rate-limited` when the session has none left, and then nothing is queued.
+  /// `rate-limited` when the session has none left, and then nothing is queued. It throws `busy`,
+  /// before any turn is spent, when it finds `admitsOpen` false.
+  ///
+  /// An open the user just allowed is queued whatever the bound, since it waited on the user.
   func open(
     _ paths: [String], from caller: ScriptCaller?, approval: ScriptOpenApproval
   ) throws(ScriptCallError)
+
+  /// False while too many opens already wait in the window layer. The host checks it before it
+  /// asks the user, so a command past the bound is refused with no question.
+  var admitsOpen: Bool { get }
 
   /// The name the approval gives the caller's pane, or nil when the pane is gone.
   func label(of caller: ScriptCaller) -> String?
@@ -137,13 +144,17 @@ extension ScriptHost {
     watchPeer(of: connection)
     bindConnection(connection)
 
-    guard fileOpener != nil else {
+    guard let fileOpener else {
       return refuseController(connection, "uniterm cannot open files here.")
     }
 
     guard !peerWasReplaced(connection) else {
       return refuseController(connection, Self.openReplacedText)
     }
+
+    // A command past the window layer's bound is refused before it can raise a question, so the
+    // user is never asked about an open that could not be queued.
+    guard fileOpener.admitsOpen else { return refuseController(connection, Self.openBusyText) }
 
     let session = openSession(of: connection)
 
@@ -154,6 +165,8 @@ extension ScriptHost {
 
     askToOpen(connection, request.paths, session: session)
   }
+
+  static let openBusyText = "Too many requests wait for you in uniterm. Try again later."
 
   static let openReplacedText =
     "The program that ran this command has since started another executable, so the request ended."
@@ -250,8 +263,7 @@ extension ScriptHost {
       )
 
     case .busy:
-      refuseController(
-        connection, "Too many requests wait for you in uniterm. Try again later.")
+      refuseController(connection, Self.openBusyText)
     }
   }
 
@@ -296,6 +308,10 @@ extension ScriptHost {
     do {
       try fileOpener.open(paths, from: caller, approval: approval)
     } catch {
+      // A standing allowance's open found the window layer full. It is refused as busy, as a
+      // question past the bound is, and spends nothing.
+      guard error.kind != .busy else { return refuseController(connection, error.text) }
+
       connection.send(.openRateLimited(OpenApprovalText.rateLimited(error.text)))
       connection.closeAfterSending()
 

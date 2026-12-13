@@ -20,6 +20,25 @@ extension MainWindowController {
     }
   }
 
+  /// Files the user dropped on a pane. The drop is the user's own act and one batch, as a drop on
+  /// the Dock icon is: each file walks from the pane it landed on, and a large batch asks first.
+  /// The task is returned so a test can wait for the open to settle.
+  @discardableResult
+  func applet(
+    _ applet: any Applet, in pane: NodeID, openFiles files: [URL]
+  ) -> Task<Void, Never>? {
+    guard let routedOpener else {
+      statusCenter.post(level: .warning, text: "uniterm cannot open files from this pane.")
+      return nil
+    }
+
+    let anchor = RouteAnchor(controller: self, pane: pane)
+
+    return Task { @MainActor in
+      _ = await routedOpener.openNearest(files, from: anchor)
+    }
+  }
+
   /// A link a pane asks to open. The open walks outward from that pane, and the pane that takes
   /// the link takes focus, as a routed file's pane does. The pane already applied its own filter,
   /// so the walk never widens what a source may open.

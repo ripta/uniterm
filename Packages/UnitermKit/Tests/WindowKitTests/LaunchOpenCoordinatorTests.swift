@@ -5,6 +5,7 @@ import DirectoryTestSupport
 import FileRouting
 import PaneModel
 import Preferences
+import ScriptHost
 import StatusKit
 import XCTest
 
@@ -78,10 +79,15 @@ private final class OpenFixture {
         ).detachFromRealScreen()
       })
 
+    // A PDF stands in for a tab file: its preparation always asks, and the question waits until a
+    // test answers it, so an open can be held on its question.
     let declarations = [
       AppletTypeDeclaration(
         typeID: "terminal", displayName: "Terminal", symbolName: "terminal",
-        opens: [OpenedType("public.folder", rank: .owner)])
+        opens: [OpenedType("public.folder", rank: .owner)]),
+      AppletTypeDeclaration(
+        typeID: "tabs", displayName: "Tabs", symbolName: "globe",
+        opens: [OpenedType("com.adobe.pdf", rank: .owner)]),
     ]
 
     let box = FactoryBox()
@@ -97,12 +103,30 @@ private final class OpenFixture {
 
     self.box = box
 
-    let opener = RoutedOpener(
-      windows: windows, declarations: declarations, factories: factories, types: types,
-      store: SavedChoiceStore(defaults: defaults))
-
     let holder = Holder()
     self.holder = holder
+
+    let preparations = [
+      "tabs": AppletSourcePreparation(
+        prepare: { _, _ in
+          .success(
+            PreparedSource(
+              payload: 0,
+              question: OpenQuestion(title: "Open?", detail: "asks.", confirmTitle: "Open")
+            ))
+        },
+        make: { _, _, _ in FakeApplet() })
+    ]
+
+    let opener = RoutedOpener(
+      windows: windows, declarations: declarations, factories: factories,
+      preparations: preparations, types: types, store: SavedChoiceStore(defaults: defaults),
+      confirmPrepared: { _, _ in
+        holder.asked?.resume()
+        holder.asked = nil
+
+        return await withCheckedContinuation { holder.answer = $0 }
+      })
 
     coordinator = LaunchOpenCoordinator(
       windows: windows, opener: opener,
@@ -157,6 +181,12 @@ private final class Holder {
   var fallbackWindows = 0
   var clock: TimeInterval = 0
   weak var windows: WindowSet?
+
+  /// Resumed when a preparation's question goes up.
+  var asked: CheckedContinuation<Void, Never>?
+
+  /// The question that is up, until a test answers it.
+  var answer: CheckedContinuation<Bool, Never>?
 }
 
 @MainActor
@@ -326,5 +356,84 @@ final class LaunchOpenCoordinatorTests: XCTestCase {
 
     XCTAssertEqual(fixture.box.entries.count, 1)
     XCTAssertEqual(messages(fixture).filter { $0.contains("not local files") }.count, 1)
+  }
+
+  // MARK: The bound on program opens
+
+  /// Catches a program that loops `uniterm open` under a session's standing allowance and queues an
+  /// unbounded line of opens, each of which may raise a question of its own. Program opens that
+  /// wait count against the same bound as a requester's waiting questions. Past it the window
+  /// layer stops admitting opens, and an open under the allowance is busy before anything is
+  /// queued. An open the user just allowed is still queued, and the user's own opens from Finder
+  /// never count.
+  func testProgramOpensPastTheBoundAreBusyUnlessTheUserJustAllowedThem() throws {
+    let fixture = try makeFixture()
+    let opener = ScriptFileOpener(windows: fixture.windows, coordinator: fixture.coordinator)
+    let bound = LaunchOpenCoordinator.programOpenBound
+
+    XCTAssertEqual(bound, 16)
+
+    fixture.coordinator.receive([try fixture.folder("finder")], from: finder)
+
+    for index in 0..<bound {
+      XCTAssertTrue(opener.admitsOpen, "refused at \(index)")
+      try opener.open(["/synthetic/\(index)"], from: nil, approval: .namedRequest)
+    }
+
+    XCTAssertEqual(fixture.coordinator.programOpensWaiting, bound)
+    XCTAssertFalse(opener.admitsOpen)
+
+    XCTAssertThrowsError(
+      try opener.open(["/synthetic/late"], from: nil, approval: .standingAllowance(.testing))
+    ) { error in
+      XCTAssertEqual((error as? ScriptCallError)?.kind, .busy)
+    }
+
+    XCTAssertEqual(fixture.coordinator.programOpensWaiting, bound)
+
+    try opener.open(["/synthetic/allowed"], from: nil, approval: .namedRequest)
+
+    XCTAssertEqual(fixture.coordinator.programOpensWaiting, bound + 1)
+  }
+
+  /// Catches a bound that stops counting an open once it leaves the queue, so a program whose
+  /// first open waits on a tab file's question can queue one more than the bound. The open held on
+  /// its question counts, so 15 more fill the bound, and an open under a standing allowance is
+  /// then busy. The answer frees it.
+  func testAnOpenHeldOnItsQuestionCountsAgainstTheBound() async throws {
+    let fixture = try makeFixture()
+    let opener = ScriptFileOpener(windows: fixture.windows, coordinator: fixture.coordinator)
+    let tabs = fixture.directory.appendingPathComponent("tabs.pdf")
+
+    try Data("%PDF-1.4\n".utf8).write(to: tabs)
+
+    _ = try fixture.windows.open()
+    fixture.coordinator.launchFinished()
+
+    await withCheckedContinuation { asked in
+      fixture.holder.asked = asked
+      try? opener.open([tabs.path], from: nil, approval: .namedRequest)
+    }
+
+    XCTAssertEqual(fixture.coordinator.programOpensWaiting, 1, "the held open is not counted")
+    XCTAssertTrue(opener.admitsOpen)
+
+    for index in 1..<LaunchOpenCoordinator.programOpenBound {
+      try opener.open([tabs.path + ".\(index)"], from: nil, approval: .namedRequest)
+    }
+
+    // A path with no file, so an open the bound let through would fail at once and ask nothing.
+    XCTAssertThrowsError(
+      try opener.open([tabs.path + ".late"], from: nil, approval: .standingAllowance(.testing))
+    ) {
+      XCTAssertEqual(($0 as? ScriptCallError)?.kind, .busy)
+    }
+
+    fixture.holder.answer?.resume(returning: false)
+    fixture.holder.answer = nil
+    await fixture.settle()
+
+    XCTAssertEqual(fixture.coordinator.programOpensWaiting, 0)
+    XCTAssertTrue(fixture.coordinator.admitsProgramOpen)
   }
 }

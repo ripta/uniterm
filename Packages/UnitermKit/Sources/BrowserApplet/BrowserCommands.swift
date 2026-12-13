@@ -3,18 +3,32 @@ import AppletKit
 import BrowserModel
 
 extension BrowserApplet {
-  /// The browser opens no file. `file:` never loads, and the text viewer owns local files, so the
-  /// router sends nothing here and the app declares no document type for it. It opens web links,
-  /// each as a new tab. A controller may drive it, and no exec driver may, since an exec
-  /// driver's event stream would hand it the user's later browsing.
+  /// What the browser opens, and who may drive it.
+  ///
+  /// It opens tab files only: uniterm's tab set and `text/uri-list`. Each opens in a new pane,
+  /// since a browser pane never takes a file in place.
+  ///
+  /// It opens no local page. `file:` never loads, and the text viewer keeps local documents.
+  ///
+  /// It opens web links, each as a new tab.
+  ///
+  /// A controller may drive it. No exec driver may, since an exec driver's event stream would hand
+  /// it the user's later browsing.
   public nonisolated static let typeDeclaration = AppletTypeDeclaration(
-    typeID: BrowserDescription.typeID, displayName: "Browser", symbolName: "safari", opens: [],
+    typeID: BrowserDescription.typeID, displayName: "Browser", symbolName: "safari",
+    opens: [
+      OpenedType(TabSetFormat.tabSet.identifier, rank: .owner),
+      OpenedType(TabSetFormat.uriList.identifier, rank: .owner),
+    ],
     schemes: [OpenedScheme("http", rank: .owner), OpenedScheme("https", rank: .owner)],
     controlSupport: [.disconnected, .remoteControlled])
 
   /// The browser's own commands. Back and Forward sit in the applet menu with no key, since Cmd-[
   /// and Cmd-] are uniterm's pane keys. The tab commands carry the terminal's titles, so a user's
   /// App Shortcuts remap of an item matches both applets.
+  ///
+  /// Save Tabs As has no key. The window routes an applet's menu key before web content sees it,
+  /// so any default would take that key from every page, such as a web editor's Cmd-S.
   public static let commandSet = AppletCommandSet(
     typeID: BrowserDescription.typeID, menuTitle: "Browser",
     commands: tabCommands() + [
@@ -22,6 +36,14 @@ extension BrowserApplet {
         name: "open-location", title: "Open Location", key: KeyChord("l"), home: .file,
         isAvailable: { $0 is BrowserApplet },
         run: { ($0 as? BrowserApplet)?.openLocation() }),
+      AppletCommand(
+        name: "save-tabs-as", title: "Save Tabs As\u{2026}", home: .file,
+        isAvailable: { ($0 as? BrowserApplet)?.canSaveTabs ?? false },
+        run: { applet in
+          guard let browser = applet as? BrowserApplet else { return }
+
+          Task { await browser.saveTabsAs() }
+        }),
       AppletCommand(
         name: "reload", title: "Reload", key: KeyChord("r"), home: .view,
         isAvailable: { $0 is BrowserApplet },

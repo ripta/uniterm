@@ -19,10 +19,10 @@ final class BuiltInAppletsTests: XCTestCase {
   /// Catches a declaration that changes without a deliberate edit here. The terminal opens folders
   /// as the owner, the data viewer opens CSV, JSON, and `.xlsx` as the owner, the map viewer
   /// opens GeoJSON as the owner, and the text viewer opens PDF, RTF, and Word as the owner. The
-  /// browser opens `http` and `https` links as the owner. The REPL opens nothing, and neither does
-  /// the Questions pane, which a program opens and takes no control. The terminal, the REPL, the
-  /// text viewer, and the browser declare remote control. The image viewer and the map viewer
-  /// declare every combination.
+  /// browser opens uniterm's tab sets and URI lists, and `http` and `https` links, as the owner.
+  /// The REPL opens nothing, and neither does the Questions pane, which a program opens and takes
+  /// no control. The terminal, the REPL, the text viewer, and the browser declare remote control.
+  /// The image viewer and the map viewer declare every combination.
   func testTheCatalogIsTheTerminalOpeningFoldersAndTheDataViewerOpeningTables() {
     XCTAssertEqual(
       BuiltInApplets.declarations,
@@ -43,7 +43,11 @@ final class BuiltInAppletsTests: XCTestCase {
           opens: [OpenedType("public.geojson", rank: .owner)],
           controlSupport: ControlCombination.all),
         AppletTypeDeclaration(
-          typeID: "browser", displayName: "Browser", symbolName: "safari", opens: [],
+          typeID: "browser", displayName: "Browser", symbolName: "safari",
+          opens: [
+            OpenedType("dev.uniterm.tabs", rank: .owner),
+            OpenedType("dev.uniterm.uri-list", rank: .owner),
+          ],
           schemes: [OpenedScheme("http", rank: .owner), OpenedScheme("https", rank: .owner)],
           controlSupport: [.disconnected, .remoteControlled]),
         AppletTypeDeclaration(
@@ -300,11 +304,57 @@ final class BuiltInAppletsTests: XCTestCase {
     }
   }
 
-  /// Catches two equal claims, an undeclared type, or a `public.directory` declaration in the
-  /// shipped catalog.
-  func testTheCatalogPassesTheAuditAgainstTheSystem() {
+  /// Catches a tab file that routes anywhere but the browser, a renamed tab set that does not reach
+  /// the data viewer as plain JSON, a JSON or HTML file that the browser's claims take, and a
+  /// `.uris` file whose preferred type another app declares that misses the browser.
+  ///
+  /// It also runs the catalog audit with the browser's new types known. The audit catches two
+  /// applets that claim a type or a scheme at the same rank, a type no one declares or one declared
+  /// with no conformance, and a `public.directory` claim.
+  ///
+  /// The table stands in for the system's types, which do not know uniterm's own until the app
+  /// registers.
+  func testTabFilesRouteToTheBrowserAndJSONAndHTMLRouteAsBefore() throws {
+    let folder = try makeFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+
+    let types = TableTypes()
+    let router = FileRouter(declarations: BuiltInApplets.declarations, types: types)
+    let withoutTabFiles = FileRouter(
+      declarations: BuiltInApplets.declarations.map { declaration in
+        declaration.typeID == "browser"
+          ? AppletTypeDeclaration(
+            typeID: declaration.typeID, displayName: declaration.displayName,
+            symbolName: declaration.symbolName, opens: [], schemes: declaration.schemes,
+            controlSupport: declaration.controlSupport)
+          : declaration
+      }, types: types)
+
+    func applet(_ name: String) throws -> String? {
+      let file = folder.appendingPathComponent(name)
+      try Data("{}".utf8).write(to: file)
+
+      guard case .open(_, let applet, _, _) = router.decide(file) else { return nil }
+
+      return applet
+    }
+
+    XCTAssertEqual(try applet("Tabs.uniterm-tabs"), "browser")
+    XCTAssertEqual(try applet("Tabs.json"), "data-viewer")
+    XCTAssertEqual(try applet("Tabs-again.uniterm-tabs"), "browser")
+    XCTAssertEqual(try applet("list.uris"), "browser")
+    XCTAssertEqual(try applet("list.uri"), "browser", "a foreign preferred type missed the browser")
+
+    for name in ["plain.json", "page.html"] {
+      let file = folder.appendingPathComponent(name)
+      try Data("x".utf8).write(to: file)
+
+      XCTAssertEqual(router.decide(file), withoutTabFiles.decide(file), name)
+    }
+
     XCTAssertEqual(
-      CatalogAudit.problems(in: BuiltInApplets.declarations, types: SystemContentTypes()), [])
+      CatalogAudit.problems(in: BuiltInApplets.declarations, types: types), [],
+      "the catalog has a same-rank claim, an undeclared type, or a directory claim")
   }
 
   /// Catches a shipped scheme claim that fails the audit, or a web link that resolves to anything
@@ -355,6 +405,45 @@ final class BuiltInAppletsTests: XCTestCase {
     }
 
     XCTAssertEqual(type, "com.apple.application-bundle")
+  }
+
+  /// The system's types, with uniterm's own tab types added as the app's `Info.plist` declares
+  /// them. A `.uri` file stands for one whose preferred type another app declares, conforming to
+  /// plain data, while the system also registers uniterm's URI list type for the extension.
+  private struct TableTypes: ContentTypeSystem {
+    let system = SystemContentTypes()
+
+    let parents: [String: [String]] = [
+      "dev.uniterm.tabs": ["public.json"], "dev.uniterm.uri-list": ["public.plain-text"],
+      "com.example.other-uri": ["public.data"],
+    ]
+
+    let byExtension = [
+      "uniterm-tabs": "dev.uniterm.tabs", "uris": "dev.uniterm.uri-list",
+      "uri": "com.example.other-uri",
+    ]
+
+    let registered = ["uri": ["com.example.other-uri", "dev.uniterm.uri-list"]]
+
+    func identifier(of url: URL) -> String? {
+      byExtension[url.pathExtension] ?? system.identifier(of: url)
+    }
+
+    func identifiers(forExtension ext: String) -> [String] {
+      registered[ext] ?? system.identifiers(forExtension: ext)
+    }
+
+    func conforms(_ identifier: String, to other: String) -> Bool {
+      if identifier == other { return true }
+
+      guard let up = parents[identifier] else { return system.conforms(identifier, to: other) }
+
+      return up.contains { conforms($0, to: other) }
+    }
+
+    func isKnown(_ identifier: String) -> Bool {
+      parents[identifier] != nil || system.isKnown(identifier)
+    }
   }
 
   private func makeFolder() throws -> URL {

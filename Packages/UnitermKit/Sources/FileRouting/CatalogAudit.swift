@@ -13,6 +13,9 @@ public enum CatalogProblem: Sendable, Equatable {
   /// dynamic type, which matches no declaration.
   case importedWithoutConformance(type: String, applet: String)
 
+  /// An exported type that names no type it conforms to, for the same reason.
+  case exportedWithoutConformance(type: String, applet: String)
+
   /// An applet declares `public.directory`. It must declare `public.folder`, so a package is not
   /// taken for a folder.
   case declaresDirectory(applet: String)
@@ -29,12 +32,12 @@ public enum CatalogProblem: Sendable, Equatable {
 }
 
 public enum CatalogAudit {
-  /// Checks a set of declarations. `imported` is the host's own imported types, each with the types
-  /// it conforms to. A declared type is fine when the system declares it, or when it is imported
-  /// with at least one conformance.
+  /// Checks a set of declarations. `imported` and `exported` are the host's own imported and
+  /// exported types, each with the types it conforms to. A declared type is fine when the system
+  /// declares it, or when the host imports or exports it with at least one conformance.
   public static func problems(
     in declarations: [AppletTypeDeclaration], types: any ContentTypeSystem,
-    imported: [String: Set<String>] = [:]
+    imported: [String: Set<String>] = [:], exported: [String: Set<String>] = [:]
   ) -> [CatalogProblem] {
     var problems: [CatalogProblem] = []
     var claimants: [String: [String]] = [:]
@@ -50,7 +53,12 @@ public enum CatalogAudit {
 
         if types.isKnown(opened.identifier) { continue }
 
-        if let conformances = imported[opened.identifier] {
+        if let conformances = exported[opened.identifier] {
+          if conformances.isEmpty {
+            problems.append(
+              .exportedWithoutConformance(type: opened.identifier, applet: declaration.typeID))
+          }
+        } else if let conformances = imported[opened.identifier] {
           if conformances.isEmpty {
             problems.append(
               .importedWithoutConformance(type: opened.identifier, applet: declaration.typeID))

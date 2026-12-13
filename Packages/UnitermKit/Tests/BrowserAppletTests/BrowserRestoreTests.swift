@@ -101,8 +101,12 @@ final class BrowserRestoreTests: XCTestCase {
     XCTAssertFalse(restored.content.forwardButton.isEnabled)
   }
 
-  func testTheDeclarationOpensNoFile() {
+  /// Catches a browser that claims local pages or plain text, which the text viewer keeps. It opens
+  /// its own tab files and nothing else.
+  func testTheDeclarationOpensOnlyTabFiles() {
     XCTAssertEqual(BrowserApplet.typeDeclaration.typeID, "browser")
-    XCTAssertTrue(BrowserApplet.typeDeclaration.opens.isEmpty)
+    XCTAssertEqual(
+      BrowserApplet.typeDeclaration.opens.map(\.identifier),
+      ["dev.uniterm.tabs", "dev.uniterm.uri-list"])
   }
 }

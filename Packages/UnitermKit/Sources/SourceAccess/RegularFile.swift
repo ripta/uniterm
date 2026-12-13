@@ -74,7 +74,8 @@ public enum RegularFile {
     }
   }
 
-  /// Reads an opened regular file to its end, counting the bytes against `limit`.
+  /// Reads an opened regular file to its end, counting the bytes against `limit`. It reads at most
+  /// `limit` plus one byte, so a file that grew or whose size lied costs no more than that.
   public static func read(descriptor: Int32, path: String, size: Int, limit: Int) -> Result<
     Data, FileReadError
   > {
@@ -86,7 +87,11 @@ public enum RegularFile {
     var chunk = [UInt8](repeating: 0, count: 1 << 16)
 
     while true {
-      let count = chunk.withUnsafeMutableBytes { Darwin.read(descriptor, $0.baseAddress, $0.count) }
+      // One byte past the limit is enough to know the file passes it. The sum stays in range for
+      // a limit of `Int.max`.
+      let wanted = min(chunk.count - 1, limit - data.count) + 1
+
+      let count = chunk.withUnsafeMutableBytes { Darwin.read(descriptor, $0.baseAddress, wanted) }
 
       if count < 0 {
         if errno == EINTR { continue }

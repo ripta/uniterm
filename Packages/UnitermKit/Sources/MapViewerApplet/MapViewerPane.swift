@@ -120,7 +120,7 @@ public final class MapViewerApplet: Applet, SourceReplacing, TabAdding, ViewerTa
   var panelWait: PanelWait = DirectoryResolver.twoSeconds
 
   /// Asks where Save As writes. Tests replace it.
-  var chooseSaveLocation: @MainActor (SaveLocationRequest, NSWindow?) async -> URL? =
+  var chooseSaveLocation: @MainActor (SavePanelRequest, NSWindow?) async -> URL? =
     MapTab.runSavePanel
 
   /// Asks what Save does when the file changed on disk since it was read. Tests replace it.

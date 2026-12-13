@@ -235,4 +235,6 @@ private final class ShippedOpenRecorder: ScriptFileOpening {
     self.paths.append(paths)
   }
   func label(of caller: ScriptCaller) -> String? { nil }
+
+  var admitsOpen: Bool { true }
 }

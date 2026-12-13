@@ -28,7 +28,17 @@ public enum DocumentTypeManifest {
   /// The types the plist imports, each with the types it conforms to. The host's imports feed the
   /// catalog audit.
   public static func importedTypes(in plist: [String: Any]) -> [String: Set<String>] {
-    let entries = plist["UTImportedTypeDeclarations"] as? [[String: Any]] ?? []
+    declaredTypes(in: plist, key: "UTImportedTypeDeclarations")
+  }
+
+  /// The types the plist exports, each with the types it conforms to. These are uniterm's own
+  /// types, which no other app declares, and they feed the catalog audit too.
+  public static func exportedTypes(in plist: [String: Any]) -> [String: Set<String>] {
+    declaredTypes(in: plist, key: "UTExportedTypeDeclarations")
+  }
+
+  private static func declaredTypes(in plist: [String: Any], key: String) -> [String: Set<String>] {
+    let entries = plist[key] as? [[String: Any]] ?? []
     var table: [String: Set<String>] = [:]
 
     for entry in entries {

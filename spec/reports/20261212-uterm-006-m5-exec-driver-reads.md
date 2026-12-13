@@ -10,12 +10,12 @@ an empty viewer". Every row runs serially in the main checkout. No row branches 
 | Row | Milestone | Status |
 |---|---|---|
 | UTERM-006 M5 | M5 | DONE |
-| UTERM-018 M3-M5 | M3 | QUEUED |
-| UTERM-018 M3-M5 | M4 | QUEUED |
-| UTERM-018 M3-M5 | M5 | QUEUED |
-| UTERM-049 M1-M3 | M1 | QUEUED |
-| UTERM-049 M1-M3 | M2 | QUEUED |
-| UTERM-049 M1-M3 | M3 | QUEUED |
+| UTERM-018 M3-M5 | M3 | DONE |
+| UTERM-018 M3-M5 | M4 | DONE |
+| UTERM-018 M3-M5 | M5 | DONE |
+| UTERM-049 M1-M3 | M1 | DONE |
+| UTERM-049 M1-M3 | M2 | DONE |
+| UTERM-049 M1-M3 | M3 | DONE |
 
 Held: UTERM-060 M5 and UTERM-060 M7. `make ci-waiting-evidence` reported WAITING for both. It listed 37 CI jobs whose
 logs GitHub would not serve. Those logs were not read, so the hold rests on the readable jobs only.

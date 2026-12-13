@@ -68,6 +68,9 @@ public final class WindowScripting: ScriptWindowAPI {
   private var firstOpens: Set<UInt64> = []
   private var walksRunning: [UInt64: Int] = [:]
 
+  /// The windows where a question a program's file open raised is up, by script window ID.
+  private var scriptOpenQuestionWindows: Set<UInt64> = []
+
   /// `directories` is the app's resolver. It decides whether a directory a script names is a folder
   /// here, off the main thread, since a stat on a hung network mount does not return. A test hands
   /// it an existence check of its own.
@@ -918,8 +921,9 @@ public final class WindowScripting: ScriptWindowAPI {
     /// The file opened as a tab in an existing pane, or in a new pane.
     case opened(MainWindowController, pane: NodeID, tab: AppletTabID?, newPane: Bool)
 
-    /// A question the open asked was cancelled, and nothing opened. No file type asks one yet. The
-    /// outcome is an answer, not a failure, so an older reader of failure kinds never meets it.
+    /// A question the open asked was cancelled, and nothing opened, as when a tab file lists more
+    /// tabs than the threshold. The outcome is an answer, not a failure, so an older reader of
+    /// failure kinds never meets it.
     case cancelled
   }
 
@@ -930,7 +934,13 @@ public final class WindowScripting: ScriptWindowAPI {
   /// for a pane the open would make, pane control, browser navigation, the program's own pane, the
   /// pane's control, and room.
   ///
-  /// The scope, the caller, and the named or source pane are checked again after every wait.
+  /// A type whose file is read before its pane exists, such as a tab file, is read only after all
+  /// of those. Its question, when it asks one, shows after the read, and its pane is made after
+  /// the question. A cancelled question answers with the cancelled outcome.
+  ///
+  /// The scope, the caller, and the named or source pane are checked again after every wait. For a
+  /// read type every power is too, and the last check follows the last wait, so nothing is made
+  /// under a power that ended or beside a pane that closed.
   ///
   /// The open routes the real path of the descriptor the scoped open judged. It holds that
   /// descriptor until the tab or pane is added, and checks it against the scope and that path right
@@ -996,7 +1006,7 @@ public final class WindowScripting: ScriptWindowAPI {
         applet === named.applet
       else { throw Self.noSuchPlace }
 
-      guard controller.paneActionsEnabled else { throw Self.waitingForAnAnswer }
+      guard takesScriptOpens(controller) else { throw Self.waitingForAnAnswer }
 
       try Self.requireStillInScope(opened, at: real, access())
 
@@ -1010,56 +1020,97 @@ public final class WindowScripting: ScriptWindowAPI {
 
       outcome = .opened(controller, pane: pane, tab: tab, newPane: false)
 
-    case .newPane(let typeID, let start):
-      let held = powers()
-
-      guard held.contains(.paneControl) else {
-        throw ScriptCallError.notFound(
-          Self.noPaneOpens(file) + " "
-            + Self.lacking(.paneControl, declared: declared(), to: "make a pane for it"))
+    case .newPane(let typeID, let start, let type):
+      let site = { [self] () throws -> NewPaneSite in
+        try newPaneSite(
+          for: file, typeID: typeID, router: router, caller: caller, powers: powers(),
+          declared: declared())
       }
 
-      if router.loadsPages(typeID), !held.contains(.browserNavigation) {
-        throw ScriptCallError.refused(
-          "A pane for \(Self.quoted(file)) loads a page. "
-            + Self.lacking(.browserNavigation, declared: declared(), to: "make one"))
+      var place = try site()
+      var prepared: PreparedSource?
+
+      // The turn a question took, which the make then spends no second time.
+      var paid: PaidTurn?
+
+      if router.prepares(typeID) {
+        let recheck = { [self] () throws -> NewPaneSite in
+          try stillAllowed()
+          try Self.requireReadPower(access())
+          try Self.requireStillInScope(opened, at: real, access())
+
+          let now = try site()
+
+          guard now.controller === place.controller, now.anchor == place.anchor else {
+            throw Self.noSuchPlace
+          }
+
+          if paid == nil { try windows.refuseIfSpent(.opening, for: budget) }
+
+          return now
+        }
+
+        // The route waited, so the read power and the descriptor are checked again before the
+        // file is read.
+        try Self.requireReadPower(access())
+        try Self.requireStillInScope(opened, at: real, access())
+
+        var source: PreparedSource
+
+        switch await router.read(file, type: type, typeID: typeID) {
+        case .failure(let failure): throw ScriptCallError.refused(failure.message)
+        case .success(let read): source = read
+        }
+
+        place = try recheck()
+
+        // A question takes the user's attention, so it spends the open's one turn as it shows,
+        // and a cancel or a later refusal keeps it spent. Past the budget no question shows.
+        if let question = source.question {
+          let window = place.controller.scriptWindowID
+
+          paid = try windows.payTurn(.opening, for: budget)
+          scriptOpenQuestionWindows.insert(window)
+
+          let confirmed = await router.ask(question, about: file, over: place.controller.window)
+
+          scriptOpenQuestionWindows.remove(window)
+
+          guard confirmed else { return reply(for: .cancelled) }
+
+          place = try recheck()
+        }
+
+        source = await router.complete(source, typeID: typeID)
+        place = try recheck()
+        prepared = source
       }
-
-      let (controller, anchor) = try madePaneAnchor(for: caller)
-
-      guard controller.paneActionsEnabled else { throw Self.waitingForAnAnswer }
-
-      guard
-        AppletTypeDeclaration.supportedControl(forType: typeID, in: controller.appletTypes)
-          .contains(ControlCombination(access: .disconnected, driver: .none))
-      else {
-        throw ScriptCallError.refused("A \(typeID) pane does not support disconnected control.")
-      }
-
-      guard let axis = controller.splitAxis(for: anchor, requested: nil) else {
-        throw ScriptCallError.refused(
-          "There is no room beside this program's pane for a new pane, so nothing opened.")
-      }
-
-      // A question an applet asks before its pane is made goes here, after every refusal and
-      // before anything is made, so a refused open never asks it.
 
       try Self.requireStillInScope(opened, at: real, access())
 
-      let created = try withExtendedLifetime(opened) {
-        try windows.spend(.opening, for: budget) { () throws(ScriptCallError) -> NodeID? in
-          let applet: any Applet
+      let (controller, anchor, axis) = (place.controller, place.anchor, place.axis)
 
-          do {
+      let make = { [self] () throws(ScriptCallError) -> NodeID? in
+        let applet: any Applet
+
+        do {
+          if let prepared {
+            applet = try router.makeApplet(
+              prepared: prepared, for: file, typeID: typeID, startDirectory: start)
+          } else {
             applet = try router.makeApplet(for: file, typeID: typeID, startDirectory: start)
-          } catch {
-            throw ScriptCallError.refused("the pane did not open: \(error.localizedDescription)")
           }
-
-          return controller.placeOwned(
-            applet, typeID: typeID, axis: axis, from: anchor, owner: owner(of: caller),
-            access: .disconnected, sourceless: caller.isExternal)
+        } catch {
+          throw ScriptCallError.refused("the pane did not open: \(error.localizedDescription)")
         }
+
+        return controller.placeOwned(
+          applet, typeID: typeID, axis: axis, from: anchor, owner: owner(of: caller),
+          access: .disconnected, sourceless: caller.isExternal)
+      }
+
+      let created = try withExtendedLifetime(opened) {
+        paid == nil ? try windows.spend(.opening, for: budget, make) : try make()
       }
 
       guard let created else { throw ScriptCallError.refused("the pane did not open") }
@@ -1069,6 +1120,59 @@ public final class WindowScripting: ScriptWindowAPI {
     }
 
     return reply(for: outcome)
+  }
+
+  /// Where a program's new pane for a file goes, and the axis it splits.
+  private struct NewPaneSite {
+    let controller: MainWindowController
+    let anchor: NodeID
+    let axis: Axis
+  }
+
+  /// Checks what a new pane for a file needs, in order: pane control, browser navigation for a
+  /// pane that loads a page, the program's own pane, a window with no question up, the pane's
+  /// control, and room. It reads the powers and the tree as they are now, so a recheck after a
+  /// wait calls it again.
+  private func newPaneSite(
+    for file: URL, typeID: String, router: RoutedOpener, caller: ScriptCaller,
+    powers held: Set<ControllerPermission>, declared: Set<ControllerPermission>
+  ) throws -> NewPaneSite {
+    guard held.contains(.paneControl) else {
+      throw ScriptCallError.notFound(
+        Self.noPaneOpens(file) + " "
+          + Self.lacking(.paneControl, declared: declared, to: "make a pane for it"))
+    }
+
+    if router.loadsPages(typeID), !held.contains(.browserNavigation) {
+      throw ScriptCallError.refused(
+        "A pane for \(Self.quoted(file)) loads a page. "
+          + Self.lacking(.browserNavigation, declared: declared, to: "make one"))
+    }
+
+    let (controller, anchor) = try madePaneAnchor(for: caller)
+
+    guard takesScriptOpens(controller) else { throw Self.waitingForAnAnswer }
+
+    guard
+      AppletTypeDeclaration.supportedControl(forType: typeID, in: controller.appletTypes)
+        .contains(ControlCombination(access: .disconnected, driver: .none))
+    else {
+      throw ScriptCallError.refused("A \(typeID) pane does not support disconnected control.")
+    }
+
+    guard let axis = controller.splitAxis(for: anchor, requested: nil) else {
+      throw ScriptCallError.refused(
+        "There is no room beside this program's pane for a new pane, so nothing opened.")
+    }
+
+    return NewPaneSite(controller: controller, anchor: anchor, axis: axis)
+  }
+
+  /// True when a program's file open may land in the window: no sheet is attached, and no question
+  /// a program's open raised is up there. The second holds while the question is being shown, before
+  /// its sheet attaches, so one window never asks two of them.
+  private func takesScriptOpens(_ controller: MainWindowController) -> Bool {
+    controller.paneActionsEnabled && !scriptOpenQuestionWindows.contains(controller.scriptWindowID)
   }
 
   /// The record a file open answers with: its outcome, and for an open that opened, the identities
@@ -1734,6 +1838,7 @@ public final class WindowScripting: ScriptWindowAPI {
     case .rateLimited: return .rateLimited
     case .notFound: return .notFound
     case .failed: return .failed
+    case .ended: return .ended
     }
   }
 

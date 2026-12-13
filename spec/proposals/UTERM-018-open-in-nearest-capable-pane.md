@@ -695,8 +695,9 @@ Amended 2026-12-12; see Decision Log.
 - Left to the user: how the notice reads in the overlay on a real remote session, such as `ssh` with `-L 8080:...`
   and a printed `http://localhost:8080/`, in both themes. `TerminalLinkUITests` attaches a screenshot of it from a
   scripted OSC 7. The notice also shows for a host the classifier cannot read, which WebKit will likely refuse.
-- Not run yet: `TerminalLinkUITests`, with its two new web tests. The UI runner timed out enabling automation mode, so
-  the class has not run against this change. The UI tests build.
+- Not run at the milestone: `TerminalLinkUITests`, with its two new web tests. The UI runner timed out enabling
+  automation mode. The UI tests built. After the row, on 2026-12-12 at 11:39, the class ran and passed, 4 of 4. See
+  the row's report, `spec/reports/20261212-uterm-018-m3-m5-open-in-nearest-capable-pane.md`.
 
 ### M5: Scripts and controllers
 
@@ -737,17 +738,20 @@ and the path-reading power, and after UTERM-062 M5, so a script's file open adds
 - The call is `open-file`, a new ScriptWire call under a tag no call used or retired. Janet calls it as
   `(uniterm/open-file path &named pane)`. ScriptWire and the scripting API stay at 0, and a build that does not know the
   call refuses its tag by name. It answers an outcome record: `opened` with the identities of the pane and the tab, and
-  `new-pane` when it made one. A failure is `not-found`, `refused` for a missing power, which the text names, or
-  `rate-limited`. `cancelled` is an answer, not a failure, and no file type asks the question it is kept for. See
-  Decision Log for the shape, which UTERM-049 M3 builds on.
+  `new-pane` when it made one. A failure is `not-found`, `refused` for a missing path-read or browser navigation
+  power, which the text names, or `rate-limited`. A missing pane control is `not-found`, since no pane the program may
+  address takes the file. `cancelled` is an answer, not a failure. At M5 no file type asked the question it is kept
+  for. UTERM-049 M3 made a tab file past 15 tabs ask it. See Decision Log for the shape, which UTERM-049 M3 builds
+  on.
 - One call serves scripts and native controllers, since both reach the host's call boundary. The host passes the run's
   read scope and its powers, and the window side reads them again after every wait. The checks run in a fixed order
   before any effect: the path's form, a named pane, path-read and the opening budget, the scoped open, the route, then
   pane control, browser navigation, the program's own pane, the pane's control, and room. A refusal before the scoped
   open reads no path. The refusals after it come once the descriptor is open: the route's, pane control, browser
   navigation, a disconnected source pane, and no room. The route needs the kind the scoped open found, and which power
-  the open needs is known only after the route. Every refusal adds no tab or pane and spends no turn, and tests assert
-  each.
+  the open needs is known only after the route. At M5, every refusal added no tab or pane and spent no turn, and tests
+  asserted each. UTERM-049 M3 added a tab file's question, which spends the open's turn as it shows. A cancel, or a
+  refusal after the question, keeps that turn spent.
 - The route resolves the file through `FileRouter`, with the kind the scoped open found, and lands only through
   `OpenWalk.programDestination`. It never walks, never asks, never posts, and never hands off. It is the only route
   a program's file takes. A `file:` URL that reaches the window's link path is refused for every caller, so nothing
@@ -756,8 +760,9 @@ and the path-reading power, and after UTERM-062 M5, so a script's file open adds
   in a tab opens it beside its own pane, which it must be able to address, as `open-pane` requires. A program that runs
   in no uniterm tab opens it where its `open-pane` in its own window does, through the same code. It joins the run's
   group and starts disconnected. A pane that loads a page needs browser navigation too. The catalog lists the browser as the one such
-  applet, and a catalog test holds that list to the applets that declare a web scheme. A fixture applet stands in for
-  the browser's file types, which UTERM-049 M2 adds.
+  applet, and a catalog test holds that list to the applets that declare a web scheme. At M5, a fixture applet stood
+  in for the browser's file types. UTERM-049 M2 added those types, and UTERM-049 M3's tests also open a tab file
+  into the browser's own type.
 - A URL open stays the browser's `open` command, which already needs browser navigation and reaches only a pane the
   program may address. New tests pin both, beside the browser's tests that pin the selected tab and the keyboard.
 - The open routes the real path of the descriptor the scope check judged, so a link the script names opens as the file
@@ -769,8 +774,11 @@ and the path-reading power, and after UTERM-062 M5, so a script's file open adds
   needs write access to a directory in the scope. A sandboxed Janet script cannot make the swap.
 - `uniterm open` and an allowed Launch Services sender keep one new pane for each file; see Decision Log. Their code
   comments already said so after M4, so no code changed for them.
-- Left to the user: none beyond the UI runs. Not run: `ScriptRunUITests`, with its one new test, and
-  `ScriptOpenUITests`. The UI tests build.
+- Left to the user: none beyond the UI runs. Not run at the milestone: `ScriptRunUITests`, with its one new test, and
+  `ScriptOpenUITests`. The UI tests built. After the row, on 2026-12-12 at 11:39, `ScriptOpenUITests` passed, 2 of 2,
+  and the new `ScriptRunUITests` test failed on its first run. The test waited on a pane number that no pane gets, and
+  no product code was at fault. After the commit "Count the panes a script's opens leave, not a pane by number", the
+  11:48 run of `ScriptRunUITests` passed, 6 of 6. See the row's report.
 
 ## Decision Log
 
@@ -1086,6 +1094,24 @@ and the path-reading power, and after UTERM-062 M5, so a script's file open adds
 - 2026-12-12: M3-M5 row review, correction of fact. M3's As built said the tests of the old placement stay "since
   programs and terminal clicks use every case of it". M4 moved terminal clicks to the walk, so it now names
   `uniterm open` and an allowed Launch Services sender. (work-queue best guess)
+- 2026-12-12: Final review, correction of fact in the M4 and M5 As built blocks. Each now says what held at the
+  milestone and what later work changed. (work-queue best guess)
+  1. M5 said "A failure is `not-found`, `refused` for a missing power, which the text names, or `rate-limited`". A
+     missing pane control was `not-found` at M5, as M5's check says. Only path-read and browser navigation are
+     `refused`.
+  2. M5 said "`cancelled` is an answer, not a failure, and no file type asks the question it is kept for". That held at
+     M5. UTERM-049 M3 made a tab file past 15 tabs ask it.
+  3. M5 said "Every refusal adds no tab or pane and spends no turn, and tests assert each". That held at M5. Under
+     UTERM-049 M3, a tab file's question spends the turn as it shows, and a cancel or a later refusal keeps it spent.
+  4. M5 said "A fixture applet stands in for the browser's file types, which UTERM-049 M2 adds". UTERM-049 M2 added
+     them, and UTERM-049 M3's tests also use the browser's own type. The fixture stays.
+  5. M4 said "Not run yet: `TerminalLinkUITests`, with its two new web tests. The UI runner timed out enabling
+     automation mode, so the class has not run against this change. The UI tests build." M5 said "Not run:
+     `ScriptRunUITests`, with its one new test, and `ScriptOpenUITests`. The UI tests build." The classes ran after
+     the row on 2026-12-12. At 11:39 all six classes and `BrowserUITests` ran, 45 tests, with one failure. The
+     `ScriptRunUITests` failure was a defect in the test, which waited on a pane number no pane gets. After the commit
+     "Count the panes a script's opens leave, not a pane by number", the 11:48 rerun passed. The row's report holds the
+     record.
 
 ## References
 

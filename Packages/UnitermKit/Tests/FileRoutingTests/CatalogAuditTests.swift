@@ -43,6 +43,21 @@ final class CatalogAuditTests: XCTestCase {
       [.importedWithoutConformance(type: "com.example.unknown", applet: "a")])
   }
 
+  /// Catches a declared type the host exports with no conformance. A type the host exports with one
+  /// passes, as an import does.
+  func testADeclaredTypeTheHostExportsNeedsAConformance() {
+    let catalog = [applet("a", [("com.example.mine", .owner)])]
+    let types = FixtureTypes.standard()
+
+    XCTAssertEqual(
+      CatalogAudit.problems(
+        in: catalog, types: types, exported: ["com.example.mine": ["public.json"]]), [])
+
+    XCTAssertEqual(
+      CatalogAudit.problems(in: catalog, types: types, exported: ["com.example.mine": []]),
+      [.exportedWithoutConformance(type: "com.example.mine", applet: "a")])
+  }
+
   /// Catches a declaration of `public.directory`, which would take a package for a folder.
   func testDeclaringDirectoryFails() {
     let catalog = [applet("a", [("public.directory", .owner)])]

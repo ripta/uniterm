@@ -95,6 +95,8 @@ public final class RoutedOpener {
   let windows: WindowSet
   let declarations: [AppletTypeDeclaration]
   let factories: [String: AppletSourceFactory]
+  let preparations: [String: AppletSourcePreparation]
+  let confirmPrepared: CloseConfirmer
   let tabbedTypes: Set<String>
   let pageLoadingTypes: Set<String>
   let types: any ContentTypeSystem
@@ -129,13 +131,19 @@ public final class RoutedOpener {
   ///
   /// `pageLoadingTypes` names the applet types whose pane loads a page, such as the browser. A
   /// program that makes such a pane needs browser navigation, whatever the file holds.
+  ///
+  /// `preparations` names the applet types whose file is read before any pane exists. Such a type
+  /// opens only through its preparation, and an entry in `factories` for it is never used.
+  /// `confirmPrepared` asks a preparation's question.
   public init(
     windows: WindowSet, declarations: [AppletTypeDeclaration],
-    factories: [String: AppletSourceFactory], tabbedTypes: Set<String> = [],
+    factories: [String: AppletSourceFactory],
+    preparations: [String: AppletSourcePreparation] = [:], tabbedTypes: Set<String> = [],
     pageLoadingTypes: Set<String> = [],
     types: any ContentTypeSystem = SystemContentTypes(),
     store: SavedChoiceStore, chooser: Chooser? = nil,
     confirmBatch: @escaping CloseConfirmer = CloseDialog.present,
+    confirmPrepared: @escaping CloseConfirmer = CloseDialog.present,
     sheetSleeper: @escaping SheetSleeper = RoutedOpener.sheetPoll,
     pathKind: @escaping PathKindReader = PathInspector.kind,
     handoff: any SystemHandoff = WorkspaceHandoff(),
@@ -144,6 +152,8 @@ public final class RoutedOpener {
     self.windows = windows
     self.declarations = declarations
     self.factories = factories
+    self.preparations = preparations
+    self.confirmPrepared = confirmPrepared
     self.tabbedTypes = tabbedTypes
     self.pageLoadingTypes = pageLoadingTypes
     self.types = types
@@ -208,13 +218,34 @@ public final class RoutedOpener {
     var report = RoutedOpenReport()
     var ready: [Ready] = []
 
+    // A type with a preparation reads its file and asks its question here, one file at a time, so
+    // the batch question comes first and each file's own question follows it in order.
+    func open(_ file: URL, as typeID: String, start: String, type: String) async {
+      guard preparations[typeID] != nil else {
+        return make(file, typeID: typeID, startDirectory: start, into: &ready, report: &report)
+      }
+
+      switch await prepare(file, type: type, typeID: typeID, over: Self.window(for: anchor)) {
+      case .ready(let prepared):
+        make(
+          file, typeID: typeID, startDirectory: start, prepared: prepared, into: &ready,
+          report: &report)
+
+      case .refused(let message):
+        report.failures.append(message)
+
+      case .cancelled:
+        break
+      }
+    }
+
     for decision in decisions {
       switch decision {
       case .refused(let file, let refusal):
         report.failures.append(refusal.message(for: file))
 
-      case .open(let file, let typeID, let startDirectory, _):
-        make(file, typeID: typeID, startDirectory: startDirectory, into: &ready, report: &report)
+      case .open(let file, let typeID, let startDirectory, let type):
+        await open(file, as: typeID, start: startDirectory, type: type)
 
       case .choose(let file, let candidates, let startDirectory, let type):
         guard let chooser else {
@@ -223,7 +254,7 @@ public final class RoutedOpener {
         }
 
         if let picked = await chooser(RouteChoice(file: file, type: type, candidates: candidates)) {
-          make(file, typeID: picked, startDirectory: startDirectory, into: &ready, report: &report)
+          await open(file, as: picked, start: startDirectory, type: type)
         }
       }
     }
@@ -273,11 +304,15 @@ public final class RoutedOpener {
 
     switch await present(model, anchor?.controller.window) {
     case .open(let typeID, let save):
-      let group = WalkGroup(
-        appletTypeID: typeID, files: [(file: file, startDirectory: startDirectory)])
+      let groups = await prepared(
+        [
+          WalkGroup(
+            appletTypeID: typeID,
+            files: [WalkItem(file: file, startDirectory: startDirectory, type: type)])
+        ], over: anchor, report: &report)
 
       let origin = OpenWalk.origin(for: anchor, in: windows, caller: .user)
-      await deliver([group], from: origin, batch: false, report: &report)
+      await deliver(groups, from: origin, batch: false, report: &report)
       summarize(report.failures, total: 1, anchor: origin)
 
       if save == .wroteNothing {
@@ -315,19 +350,37 @@ public final class RoutedOpener {
 
   /// Makes the applet a routed file opens in, through the applet's own source factory. A type with
   /// no factory throws `NoAppletForFile`, and a factory's own error passes through.
+  ///
+  /// A type with a preparation throws `NeedsPreparation`, so no path makes its pane without the
+  /// read and the question.
   func makeApplet(for file: URL, typeID: String, startDirectory: String) throws -> any Applet {
+    guard preparations[typeID] == nil else { throw NeedsPreparation(file: file) }
+
     guard let factory = factories[typeID] else { throw NoAppletForFile(file: file) }
 
     return try factory(file, startDirectory)
   }
 
+  /// Makes the applet from what its preparation read. The file is not read again.
+  func makeApplet(
+    prepared: PreparedSource, for file: URL, typeID: String, startDirectory: String
+  ) throws -> any Applet {
+    guard let preparation = preparations[typeID] else { throw NoAppletForFile(file: file) }
+
+    return try preparation.make(prepared, file, startDirectory)
+  }
+
   func make(
-    _ file: URL, typeID: String, startDirectory: String, into ready: inout [Ready],
-    report: inout RoutedOpenReport
+    _ file: URL, typeID: String, startDirectory: String, prepared: PreparedSource? = nil,
+    into ready: inout [Ready], report: inout RoutedOpenReport
   ) {
     do {
-      ready.append(
-        (file, try makeApplet(for: file, typeID: typeID, startDirectory: startDirectory)))
+      let applet =
+        try prepared.map {
+          try makeApplet(prepared: $0, for: file, typeID: typeID, startDirectory: startDirectory)
+        } ?? makeApplet(for: file, typeID: typeID, startDirectory: startDirectory)
+
+      ready.append((file, applet))
     } catch let missing as NoAppletForFile {
       report.failures.append(missing.text)
     } catch {

@@ -725,7 +725,8 @@ enum ScriptLint {
       "set-network-throttle", "watch-debugger", "set-breakpoint", "remove-breakpoint", "pause",
       "resume", "step", "set-pause-on-exceptions", "evaluate-on-frame", "get-matched-styles",
       "start-profile", "stop-profile", "take-heap-snapshot", "await-debug-result", "watch-raw",
-      "raw-subscribe", "send-raw", "next-raw-events", "await-raw-result",
+      "raw-subscribe", "send-raw", "next-raw-events", "await-raw-result", "save-tabs", "wait-save",
+      "discard-save",
     ]
 
     private enum Lookup {

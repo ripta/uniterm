@@ -1746,6 +1746,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     started.remove(ObjectIdentifier(applet))
     exitedApplets.remove(ObjectIdentifier(applet))
+    applet.paneWillClose()
     execPaneClosed(pane)
     askerPaneClosed(pane)
     applet.close()
@@ -1769,6 +1770,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     started.remove(ObjectIdentifier(applet))
     exitedApplets.remove(ObjectIdentifier(applet))
+    applet.paneWillClose()
     execPaneClosed(pane)
     askerPaneClosed(pane)
     applet.close()
@@ -2201,6 +2203,8 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     panesClosed = true
     endPaletteWork()
+
+    for applet in paneArea.applets { applet.paneWillClose() }
 
     for pane in paneArea.tree.paneIDs { execPaneClosed(pane) }
 

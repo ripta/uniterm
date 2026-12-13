@@ -64,6 +64,12 @@ extension ImageTab {
     drivenScan = nil
   }
 
+  /// Lets the watched load go without stopping it, so a later end of its grant reaches nothing.
+  func releaseDrivenLoad() {
+    drivenLoad = nil
+    drivenScan = nil
+  }
+
   /// Stops what the watched load still reads, because its grant ended.
   private func stopDrivenLoad() {
     guard !closed else { return }

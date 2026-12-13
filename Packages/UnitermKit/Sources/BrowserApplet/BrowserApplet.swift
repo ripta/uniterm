@@ -157,6 +157,9 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
   /// Called from the task that serializes a result, so a test can see which thread it runs on.
   var onConvert: (@Sendable () -> Void)?
 
+  /// Save Tabs As: the save in flight and the hooks a test replaces.
+  var tabSaving = TabSaving()
+
   /// The results of the scripts controllers ran, under handles. A result finishes outside the event
   /// buffer, so no burst of events can push it out.
   private(set) lazy var results = ResultStore(limits: services.resultLimits)
@@ -258,6 +261,23 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
       selected: value.description.selected, closed: value.closedTabs)
   }
 
+  /// A pane that opens the tabs a tab file listed, in order, with the file's tab selected. The
+  /// records and their trees were built off the main thread by the prepare step, and the file is
+  /// not read again. Nothing loads until `start`, and then only the selected tab. Each other tab
+  /// loads when it is first selected, as a restored tab does.
+  convenience init(
+    opening prepared: PreparedTabs, dataStore: WKWebsiteDataStore, services: BrowserServices
+  ) {
+    self.init(
+      dataStore: dataStore, services: services,
+      tabs: zip(prepared.tabs, prepared.trees).map { record, tree in
+        BrowserTab(
+          id: .make(), record: record, encoded: tree, dataStore: dataStore, hsts: services.hsts,
+          blocking: services.makeTabBlocking(), clock: services.clock, hang: services.hang)
+      },
+      selected: prepared.selected, closed: [])
+  }
+
   /// The restore pair the app registers.
   public static func restoration(
     dataStore: WKWebsiteDataStore, services: BrowserServices
@@ -332,6 +352,11 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     content.onToggleBlocking = { [weak self] in self?.toggleBlocking() }
     content.onSubmit = { [weak self] text in self?.submit(address: text) }
     content.onLoadOverHTTP = { [weak self] in self?.loadOverHTTP() }
+    content.onDropFiles = { [weak self] files in
+      guard let self else { return }
+
+      host?.applet(self, openFiles: files)
+    }
     content.tabBar.onSelect = { [weak self] id in _ = self?.selectTab(id: id) }
     content.tabBar.onClose = { [weak self] id in
       guard let self, tabByID[id] != nil else { return }
@@ -410,6 +435,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
 
   public func close() {
     closed = true
+    endSaves(of: nil)
     events.close()
     eventHub.close()
     rawHub.close()
@@ -433,6 +459,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     content.onToggleBlocking = {}
     content.onSubmit = { _ in }
     content.onLoadOverHTTP = {}
+    content.onDropFiles = { _ in }
     content.tabBar.onSelect = nil
     content.tabBar.onClose = nil
     content.tabBar.onMenu = nil

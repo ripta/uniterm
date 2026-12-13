@@ -193,4 +193,182 @@ final class ScriptOpenUITests: UnitermUITestCase {
       "no pane opened beside the focused pane")
     XCTAssertFalse(app.windows["main-window-2"].exists, "the folder opened in a new window")
   }
+
+  /// Catches a program's open of a large tab file that skips the question the user's own open asks.
+  /// The user allows the command, and it exits 0 before any path is looked at. The window then asks
+  /// the same sheet File > Open asks for 16 tabs, before any pane exists, and the confirmed open
+  /// makes one browser pane beside the caller's. Every tab is `about:blank`, so nothing loads from
+  /// the network.
+  func testAnOpenOfSixteenTabsAsksTheSameSheetAsTheUsersOpen() throws {
+    let target = try makeFolder()
+    let entries = (0..<16).map { #"{"url": "about:blank", "title": "Tab \#($0)"}"# }
+    let file = target.url.appendingPathComponent("sixteen.uniterm-tabs")
+
+    try Data(
+      (#"{"type": "dev.uniterm.tabs", "version": 1, "tabs": ["# + entries.joined(separator: ", ")
+        + "]}\n").utf8
+    ).write(to: file)
+
+    let script = try writeScript(named: "tabs", opening: file.path, outside: false)
+
+    let app = launchApp()
+    let window = mainWindow(in: app)
+
+    _ = waitForTerminal(in: app)
+    runInTerminal(script.shell, in: app)
+
+    let panel = openQuestion(in: app)
+
+    panel.buttons["pending-requests-allow-once"].click()
+    closePanel(panel)
+
+    let result = try XCTUnwrap(waitForFile(script.status), "the command never finished")
+
+    XCTAssertEqual(result, "exit=0\n")
+
+    let question = window.sheets.firstMatch
+
+    XCTAssertTrue(question.appears(timeout: 20), "the program's open of 16 tabs did not ask")
+    XCTAssertTrue(
+      question.staticTexts.matching(
+        NSPredicate(format: "value == %@ OR label == %@", "Open 16 tabs?", "Open 16 tabs?")
+      ).firstMatch.exists, "the question has the wrong title")
+    XCTAssertFalse(window.groups["pane-2"].exists, "a pane exists before the answer")
+
+    let shot = XCTAttachment(screenshot: window.screenshot())
+
+    shot.name = "script-open-tab-threshold-sheet"
+    shot.lifetime = .keepAlways
+    add(shot)
+
+    question.buttons["Open 16 Tabs"].click()
+
+    let browser = window.descendants(matching: .any)["browser"]
+
+    XCTAssertTrue(browser.appears(timeout: 20), "the confirmed open made no browser pane")
+    XCTAssertFalse(app.windows["main-window-2"].exists, "the tabs opened in a new window")
+    XCTAssertTrue(
+      window.descendants(matching: .any)["tab-15"].appears(timeout: 10),
+      "the sixteenth tab is missing")
+  }
+
+  // MARK: A script's open-file
+
+  /// Writes a tab set of 16 `about:blank` tabs in a folder of its own, so nothing loads from the
+  /// network, and returns the folder and the file.
+  private func makeTabFile() throws -> (folder: URL, file: URL) {
+    let target = try makeFolder()
+    let entries = (0..<16).map { #"{"url": "about:blank", "title": "Tab \#($0)"}"# }
+    let file = target.url.appendingPathComponent("sixteen.uniterm-tabs")
+
+    try Data(
+      (#"{"type": "dev.uniterm.tabs", "version": 1, "tabs": ["# + entries.joined(separator: ", ")
+        + "]}\n").utf8
+    ).write(to: file)
+
+    return (target.url, file)
+  }
+
+  /// The source of a script that holds pane control, browser navigation, and path read over
+  /// `folder`, opens `file` with `open-file`, and prints the outcome.
+  private func openFileSource(folder: URL, file: URL) -> String {
+    """
+    (declare-permissions {:name "Synthetic Tab File Open"}
+      {:kind :pane-control}
+      {:kind :browser-navigation}
+      {:kind :path-read :directories ["\(folder.path)"]})
+
+    (import uniterm)
+
+    (def made (uniterm/open-file "\(file.path)"))
+
+    (print (made :outcome) " " (get made :new-pane false))
+    """
+  }
+
+  /// Catches a script's open of a large tab file that skips the question the user's own open asks,
+  /// or that makes its pane before the answer. The script holds every power the open needs. The
+  /// window asks the same sheet for 16 tabs before any pane exists, and the confirmed open makes
+  /// one browser pane beside the script's, with all 16 tabs, and the script reads it opened.
+  func testAScriptsOpenFileOfSixteenTabsAsksTheSheetThenMakesTheBrowserPane() throws {
+    let (folder, file) = try makeTabFile()
+
+    let app = launchApp()
+    let window = mainWindow(in: app)
+
+    _ = waitForTerminal(in: app)
+    enableRemoteControl(pane: 1, in: app)
+
+    let run = try startScript(
+      openFileSource(folder: folder, file: file), named: "script-tab-open", in: app)
+
+    answerFirstReview(in: app, pressing: "pending-requests-allow-session")
+
+    let question = window.sheets.firstMatch
+
+    XCTAssertTrue(question.appears(timeout: 30), "the script's open of 16 tabs did not ask")
+    XCTAssertTrue(
+      question.staticTexts.matching(
+        NSPredicate(format: "value == %@ OR label == %@", "Open 16 tabs?", "Open 16 tabs?")
+      ).firstMatch.exists, "the question has the wrong title")
+    XCTAssertFalse(
+      window.descendants(matching: .any)["browser"].exists, "a pane exists before the answer")
+
+    let shot = XCTAttachment(screenshot: window.screenshot())
+
+    shot.name = "script-open-file-tab-threshold-sheet"
+    shot.lifetime = .keepAlways
+    add(shot)
+
+    question.buttons["Open 16 Tabs"].click()
+
+    let result = try XCTUnwrap(waitForFile(run.status), "the script never ended")
+    let errors = (try? String(contentsOfFile: run.errors, encoding: .utf8)) ?? ""
+
+    XCTAssertEqual(result, "exit=0\n", errors)
+    XCTAssertEqual(
+      (try? String(contentsOfFile: run.output, encoding: .utf8))?
+        .trimmingCharacters(in: .whitespacesAndNewlines), "opened true")
+    XCTAssertTrue(
+      window.descendants(matching: .any)["browser"].appears(timeout: 20),
+      "the confirmed open made no browser pane")
+    XCTAssertTrue(
+      window.descendants(matching: .any)["tab-15"].appears(timeout: 10),
+      "the sixteenth tab is missing")
+    XCTAssertFalse(app.windows["main-window-2"].exists, "the tabs opened in a new window")
+  }
+
+  /// Catches a cancelled sheet that a script reads as a failure, or that still makes a pane. The
+  /// user cancels the question, the script reads the cancelled outcome, and no browser pane opens.
+  func testAScriptsOpenFileReadsCancelledWhenTheUserCancelsTheSheet() throws {
+    let (folder, file) = try makeTabFile()
+
+    let app = launchApp()
+    let window = mainWindow(in: app)
+
+    _ = waitForTerminal(in: app)
+    enableRemoteControl(pane: 1, in: app)
+
+    let run = try startScript(
+      openFileSource(folder: folder, file: file), named: "script-tab-cancel", in: app)
+
+    answerFirstReview(in: app, pressing: "pending-requests-allow-session")
+
+    let question = window.sheets.firstMatch
+
+    XCTAssertTrue(question.appears(timeout: 30), "the script's open of 16 tabs did not ask")
+
+    question.buttons["Cancel"].click()
+
+    let result = try XCTUnwrap(waitForFile(run.status), "the script never ended")
+    let errors = (try? String(contentsOfFile: run.errors, encoding: .utf8)) ?? ""
+
+    XCTAssertEqual(result, "exit=0\n", errors)
+    XCTAssertEqual(
+      (try? String(contentsOfFile: run.output, encoding: .utf8))?
+        .trimmingCharacters(in: .whitespacesAndNewlines), "cancelled false")
+    XCTAssertTrue(waitForNoSheet(in: window, timeout: 10), "the sheet stayed after Cancel")
+    XCTAssertFalse(
+      window.descendants(matching: .any)["browser"].exists, "a cancelled open made a pane")
+  }
 }

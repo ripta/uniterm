@@ -33,6 +33,14 @@ final class EventHost: AppletHost {
     return await recording.applet(applet, openLink: request)
   }
 
+  /// Each batch of files the pane asked the host to open, as a drop sends them.
+  private(set) var openedFiles: [[URL]] = []
+
+  func applet(_ applet: any Applet, openFiles files: [URL]) {
+    openedFiles.append(files)
+    events.continuation.yield()
+  }
+
   func appletDidExit(_ applet: any Applet) { recording.appletDidExit(applet) }
 
   func appletDidChange(_ applet: any Applet) {
@@ -136,7 +144,8 @@ extension BrowserServices {
     privateCapabilities: PrivateCapabilityReport = PrivateCapabilityReport(
       available: [.userGestureScript]),
     capabilities: AppletCapabilitySet? = nil,
-    waitScheduler: @escaping BrowserWaitScheduler = BrowserServices.realWaitScheduler
+    waitScheduler: @escaping BrowserWaitScheduler = BrowserServices.realWaitScheduler,
+    savePanel: @escaping SavePanelPresenter = BrowserServices.unansweredSavePanel
   ) -> BrowserServices {
     BrowserServices(
       searchEngine: engine, hsts: hsts, contentBlocking: contentBlocking,
@@ -144,8 +153,13 @@ extension BrowserServices {
       downloadFiles: files, downloadSweeper: sweeper,
       downloadCancelGrace: cancelGrace, clock: clock, hang: hang,
       capabilities: capabilities ?? BrowserCapabilities.set(adding: privateCapabilities),
-      privateCapabilities: privateCapabilities, waitScheduler: waitScheduler)
+      privateCapabilities: privateCapabilities, waitScheduler: waitScheduler,
+      savePanel: savePanel)
   }
+
+  /// A save panel that shows nothing and never answers, so no package test raises the system's.
+  @MainActor
+  static let unansweredSavePanel: SavePanelPresenter = { _, _, _ in SavePanelSession {} }
 }
 
 /// One applet against one local server, with a private website data store so no test shares

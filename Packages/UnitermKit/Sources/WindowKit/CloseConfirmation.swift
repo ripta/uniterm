@@ -12,14 +12,20 @@ public struct CloseConfirmation: Sendable, Equatable {
   public var confirmTitle: String
   public var cancelTitle: String
 
+  /// How many more items exist past `labels`, which the caller never built. The dialog counts them
+  /// in its "and N more" line, so a question about 10,000 tabs holds only the few it lists.
+  public var unlisted: Int
+
   public init(
-    title: String, detail: String, labels: [String] = [], confirmTitle: String, cancelTitle: String
+    title: String, detail: String, labels: [String] = [], confirmTitle: String, cancelTitle: String,
+    unlisted: Int = 0
   ) {
     self.title = title
     self.detail = detail
     self.labels = labels
     self.confirmTitle = confirmTitle
     self.cancelTitle = cancelTitle
+    self.unlisted = unlisted
   }
 }
 
@@ -33,12 +39,13 @@ public enum CloseDialog {
 
   /// The lines a dialog lists for the labels. A label is untrusted text from a program's title, so
   /// control characters are already gone and the length is capped.
-  static func listing(of labels: [String]) -> String {
+  static func listing(of labels: [String], unlisted: Int = 0) -> String {
     let shown = labels.prefix(visibleLabels).map { "\u{2022} \($0)" }
     var lines = Array(shown)
+    let more = max(0, labels.count - visibleLabels) + max(0, unlisted)
 
-    if labels.count > visibleLabels {
-      lines.append("and \(labels.count - visibleLabels) more")
+    if more > 0 {
+      lines.append("and \(more) more")
     }
 
     return lines.joined(separator: "\n")
@@ -67,9 +74,11 @@ public enum CloseDialog {
     let alert = NSAlert()
     alert.alertStyle = .warning
     alert.messageText = request.title
-    alert.informativeText = [request.detail, listing(of: request.labels)]
-      .filter { !$0.isEmpty }
-      .joined(separator: "\n\n")
+    alert.informativeText = [
+      request.detail, listing(of: request.labels, unlisted: request.unlisted),
+    ]
+    .filter { !$0.isEmpty }
+    .joined(separator: "\n\n")
     alert.addButton(withTitle: request.cancelTitle)
     alert.addButton(withTitle: request.confirmTitle)
     alert.buttons[0].keyEquivalent = "\r"

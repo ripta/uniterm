@@ -270,9 +270,26 @@ never hands the file to another app.
   `:not-found`. So does a file that several applets open equally, and one no applet opens. Nothing is asked.
 
 The reply is `{:outcome "opened" :window-id ... :pane-id ... :tab-id ...}`, with `:new-pane true` when the call made a
-pane. The outcome `cancelled` is kept for a question an open may ask before it makes a pane, which no file type asks
-yet. A failure raises a struct of `:kind` and `:message`. A missing power is `:refused`, and its message names the
-power. A tab or a pane the call adds spends one `opening` turn, and a call past its budget is `:rate-limited`.
+pane. A failure raises a struct of `:kind` and `:message`. A missing `path-read` or `browser-navigation` power is
+`:refused`, and its message names the power. A missing `pane-control` is `:not-found` instead, since no pane the
+script may address opens the file then. Its message names the power too. A tab or a pane the call adds spends one `opening` turn, and a call past its budget is `:rate-limited`.
+
+A tab file, `.uniterm-tabs` or `.uris`, opens in a new browser pane, as your own open of it does, with the same tabs and
+only the selected tab loading. It needs `pane-control` and `browser-navigation`, whatever the file holds, and the
+call checks both before it reads the file.
+
+- A file that lists more than 15 tabs asks the same sheet your own open asks, before any pane exists. While it is up, a
+  second script open into that window is refused. When you cancel, the reply is `{:outcome "cancelled"}`, which is an
+  answer, not a failure.
+- The open spends one `opening` turn. With a sheet, the turn is spent as the sheet shows, and a cancel keeps it spent,
+  so a script cannot ask again and again. Past the budget the call is `:rate-limited` and no sheet shows. A confirmed
+  sheet spends nothing more. With no sheet, the turn is spent when the pane is made. The sheet spends no `questions`
+  turn.
+- After the read, and again after the sheet, the call checks every power, the script's own pane, and room once more. A
+  power that ended or a pane that closed meanwhile makes no pane, and the call fails. A turn a sheet took stays spent.
+- A file the browser cannot read, such as one whose tag names another type, is `:refused` with the reader's message.
+- The new pane joins the script's group and starts disconnected, as a pane from `open-pane` does. Its tabs came from the
+  file, so they are not the script's tabs.
 
 A web address opens through the browser's own `open` command, under `browser-navigation`, in a browser pane the script
 made.
@@ -619,7 +636,7 @@ nothing is never refused.
 | `keyboard`  | The browser's `click`, `scroll`, `press-key`, and `type-text`, when they move the keyboard to the tab. The browser's `navigate`, when the load moves the keyboard to a page that did not hold it |
 | `selection` | The browser's `select`, when it shows another tab. `zoom-pane` and `unzoom-pane`, when they change which panes the window shows |
 | `opening`   | The browser's `open`, `open-pane`, `open-tab`, `open-file`, `request-layout`, `open-window`, and `place-window`, when it moves the window. An exec driver's layout. `uniterm open`, under a terminal session's allowance to open files. A Launch Services open from an app the user allowed for its session |
-| `questions` | `open-form`, the `ask-*` functions, and `uniterm ask`                                                              |
+| `questions` | `open-form`, the `ask-*` functions, `uniterm ask`, and the browser's `save-tabs`, once its panel shows             |
 
 - Input or `navigate` to a tab that already holds the keyboard spends nothing. So does `select` of the tab already
   shown, a `zoom-pane` of a pane already zoomed, and a `place-window` that finds the window where it belongs.
@@ -674,6 +691,12 @@ is keyed by the sending app, and its budget ends with the app:
 the form that opens many paths for one turn, and exits 80. `uniterm ask` exits 80 for the same refusal. No other
 outcome of either command exits 80, and `uniterm ask` keeps 75 for a pane that holds as many forms as it may. An older
 `uniterm open` treats the new answer as a failure and never as success.
+
+`uniterm open` is also refused as busy while 16 program opens already wait or run in uniterm. The count holds every
+allowed `uniterm open` and every allowed open from another app, until it has run. The refusal comes before any
+question, and it spends no turn. The command prints "Too many requests wait for you in uniterm. Try again later." and exits 77, the
+status of every other refusal, such as one you denied. An open you have just allowed is never refused this way, since
+it already waited on your answer.
 
 `open-pane`, `open-tab`, and `open-file` raise a struct of `:kind` and `:message` on every failure, as `send-command`
 does.
@@ -1021,7 +1044,8 @@ further permission it needs.
 
 - **Ownership.** A program acts only on tabs it opened. `open` makes a tab, selects it, and answers with its identity.
   The other commands name a tab by that identity. A tab the user opened, or another program did, is refused with
-  `not-owned`. The run's end and a revocation end the program's hold on its tabs.
+  `not-owned`. The run's end and a revocation end the program's hold on its tabs. The save commands are the exception.
+  See [Saving Tabs](#saving-tabs).
 - **Tab commands.** `open`, `navigate`, `reload`, `back`, `forward`, and `select` need `browser-navigation`. `read`
   answers with a tab's address and title and needs `browser-read`.
 - **Events.** A tab keeps a bounded buffer of page events, and a reader takes them past a cursor. Each kind needs the
@@ -1054,7 +1078,8 @@ the set only once its command works.
 | `list-frames` | `browser-read` or `browser-script`                             | `send-command` only                         |
 
 - `next-events` takes a cursor and a timeout. With no cursor it answers at once with the newest position. With one it
-  answers when an event is waiting, and otherwise after the timeout. It is the only command that waits.
+  answers when an event is waiting, and otherwise after the timeout. Besides it, only `next-raw-events` and `wait-save`
+  wait.
 - `(browser/events pane tab &named :cursor)` makes a reader. Make it before the action whose events matter, or pass the
   cursor `open` answered with to see the load. `wait-for` waits for one kind, and `each-event` calls a handler for each
   event. Each takes a deadline in milliseconds, and raises `:timeout`, `:hidden-kind` when the program cannot see the
@@ -1189,6 +1214,42 @@ only after a user's act, are open to it. Input is the only way to give a page us
   to another pane of the same window.
 - A click counts as the user's click for the browser's own gates. A link to another app and a download it starts go
   through as they do for the user.
+
+### Saving Tabs
+
+A program saves a browser pane's tabs through your own Save Tabs As panel. You pick the file and the format, and you
+confirm any Replace, so the program never chooses what is written. The commands name the pane, need `pane-control` and
+nothing more, and save every tab of the pane, whoever opened it.
+
+| Command        | Needs          | Helper                                | Answers                                     |
+| -------------- | -------------- | ------------------------------------- | ------------------------------------------- |
+| `save-tabs`    | `pane-control` | `(browser/save-tabs pane)`            | A handle, once the panel shows              |
+| `wait-save`    | `pane-control` | `(browser/wait-save pane handle)`     | The outcome, once the save settles          |
+| `discard-save` | `pane-control` | `(browser/discard-save pane handle)`  | `{}`                                        |
+
+- `save-tabs` answers with a handle such as `s1` once the panel shows, before you pick. It spends one `questions` turn,
+  and past the budget it is `rate-limited` and shows nothing. A second save while a panel is up in the window, or while
+  the pane saves, is refused with `busy`. A window that is not on screen shows no panel, and the call fails.
+- `wait-save` answers `{"outcome": "saved", "path": ...}`, `{"outcome": "cancelled"}`, or
+  `{"outcome": "failed", "message": ...}` with the message you saw, such as for a write that failed or a file past the
+  32 MiB limit. A second wait answers the same.
+- `discard-save` frees a handle. A panel still up is dismissed, and nothing is written. A handle that was freed or never
+  made is `not-found`.
+- The run's end, a revocation, a change of the pane's control, and the pane's close dismiss a panel that is still up,
+  and nothing is written. A write already running finishes, and you hear its outcome as for your own save. Either way a
+  waiting `wait-save` fails as `ended`, which never says the save was undone.
+- An exec driver that holds a read grant meets one more answer. A `wait-save` it sent under the grant fails as
+  `refused`, with the message that the run's read grant ended, once that grant ends. A revocation and the run's end
+  both end the grant first, so for such a driver they fail the wait this way, not as `ended`. The run's saves end right
+  after, so the panel is still dismissed and nothing is written.
+- The read grant can also end alone, when you withdraw a driver package's remembered `path-read` approval and the
+  driver keeps its control. In a pane other than the driver's own, only the wait ends. The panel stays up, the handle
+  stays, and a new `wait-save` waits again. In the driver's own pane, that withdrawal ends the driver's saves there
+  first, so the wait fails as `ended` and the panel is dismissed.
+- A connection holds at most 32 handles across its panes. A new one drops its oldest settled handle, and one whose
+  every handle is still open is refused with `busy`.
+- `browser/save-tabs` is the capability for the three commands. An older uniterm refuses each by name as an unknown
+  command.
 
 ## Browser Direct Methods
 

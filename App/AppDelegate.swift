@@ -789,9 +789,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       },
     ]
 
+    // A tab file is read, and asks past its threshold, before its pane exists.
+    let preparations: [String: AppletSourcePreparation] = [
+      BrowserApplet.descriptionTypeID: BrowserApplet.tabFileOpening(
+        dataStore: websiteData.store, services: browserServices)
+    ]
+
     routedOpener = RoutedOpener(
       windows: windows, declarations: BuiltInApplets.declarations, factories: sourceFactories,
-      tabbedTypes: BuiltInApplets.filesAsTabs, pageLoadingTypes: BuiltInApplets.pageLoadingTypes,
+      preparations: preparations, tabbedTypes: BuiltInApplets.filesAsTabs,
+      pageLoadingTypes: BuiltInApplets.pageLoadingTypes,
       store: SavedChoiceStore(defaults: defaults))
 
     if let routedOpener {

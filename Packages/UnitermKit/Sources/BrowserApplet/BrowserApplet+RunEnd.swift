@@ -28,14 +28,21 @@ extension BrowserApplet {
   }
 
   /// A grant's run ended, or the pane's control moved on, so every grant's did. `caller` is nil for
-  /// the second. The run's injections go first, so a fresh document runs none of them, and its
-  /// results and its record of workers end. Every ended tab gets its user agent, zoom, and media
-  /// type back, since a tab that is spared or never scripted keeps its web view. Then each scripted
-  /// tab is rebuilt or marked. The call returns the tabs it marked and did not rebuild, which a
-  /// rebuild would have refreshed, so the caller can report them.
+  /// the second.
+  ///
+  /// The run's saves end first. Then the run's injections go, so a fresh document runs none of
+  /// them, and its results and its record of workers end.
+  ///
+  /// Every ended tab gets its user agent, zoom, and media type back, since a tab that is spared or
+  /// never scripted keeps its web view. Then each scripted tab is rebuilt or marked.
+  ///
+  /// The call returns the tabs it marked and did not rebuild, which a rebuild would have
+  /// refreshed, so the caller can report them.
   @discardableResult
   func endRun(of caller: AppletCaller?) -> [BrowserTab] {
     let ended = tabs(endedBy: caller)
+
+    endSaves(of: caller)
 
     for tab in ended { tab.scripts.removeInjections() }
 

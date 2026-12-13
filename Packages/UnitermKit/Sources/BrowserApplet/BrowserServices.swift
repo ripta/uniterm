@@ -99,6 +99,15 @@ public struct BrowserServices {
   /// with a small bound reaches it without a large result.
   var resultLimits = ResultLimits.live
 
+  /// Shows the save panel a program's save-tabs raises, as a sheet on the pane's window. The
+  /// system's never runs a modal, so a program's save never blocks the main thread. A test supplies
+  /// one that shows nothing.
+  public var savePanel: SavePanelPresenter
+
+  /// The save handles programs hold, shared by every pane built from these services, so a
+  /// connection's cap counts across its panes.
+  let saveHandles = TabSaveHandles()
+
   public init(
     searchEngine: @escaping @MainActor () -> SearchEngine, hsts: HSTSStore,
     contentBlocking: ContentBlockingCatalog = ContentBlockingCatalog(),
@@ -109,8 +118,10 @@ public struct BrowserServices {
     clock: @escaping @Sendable () -> Date = Date.init, hang: HangPolicy = .live,
     capabilities: AppletCapabilitySet = BrowserCapabilities.live,
     privateCapabilities: PrivateCapabilityReport = .current,
-    waitScheduler: @escaping BrowserWaitScheduler = BrowserServices.realWaitScheduler
+    waitScheduler: @escaping BrowserWaitScheduler = BrowserServices.realWaitScheduler,
+    savePanel: @escaping SavePanelPresenter = SystemSavePanel.begin
   ) {
+    self.savePanel = savePanel
     self.searchEngine = searchEngine
     self.hsts = hsts
     self.contentBlocking = contentBlocking

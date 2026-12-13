@@ -726,13 +726,18 @@ public final class DebugControl {
 
   /// Starts the 30-second timer of an episode. The first pause of an episode starts it, a step does
   /// not restart it, and a pause after the controller's own resume starts a new one.
+  ///
+  /// The sleep's end is read here, at the pause. The timer's task starts on a later turn of the
+  /// main actor, and a sleep that read the clock there would count from that turn instead.
   private func startTimer(for episode: Int) {
     cancelTimer()
 
     timedEpisode = episode
 
-    timer = Task { @MainActor [weak self, clock, deadline] in
-      try? await clock.sleep(for: deadline)
+    let wake = clock.sleeper(after: deadline)
+
+    timer = Task { @MainActor [weak self] in
+      try? await wake()
 
       guard !Task.isCancelled, let self, timedEpisode == episode, !stopped else { return }
 
@@ -866,5 +871,15 @@ public final class DebugControl {
     }
 
     return .ended
+  }
+}
+
+extension Clock where Duration == Swift.Duration {
+  /// A sleep until `duration` past now. The end instant is read at this call, not when the sleep
+  /// starts.
+  fileprivate func sleeper(after duration: Duration) -> @Sendable () async throws -> Void {
+    let end = now.advanced(by: duration)
+
+    return { try await self.sleep(until: end, tolerance: nil) }
   }
 }

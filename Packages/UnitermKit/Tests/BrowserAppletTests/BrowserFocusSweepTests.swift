@@ -9,8 +9,8 @@ import XCTest
 /// Every browser command a program can send, swept from the applet's own schema.
 ///
 /// A command that declares no budget kind leaves the keyboard, the selection, and the tab set as it
-/// found them. Commands that declare one are proven by name in `BrowserInputTests` and
-/// `BrowserBudgetTests`.
+/// found them. Commands that declare one are proven by name in `BrowserInputTests`,
+/// `BrowserBudgetTests`, and `BrowserProgramSaveTests`.
 @MainActor
 final class BrowserFocusSweepTests: XCTestCase {
   /// What a command answers when its own example is wrong, or its power is missing.
@@ -69,7 +69,7 @@ final class BrowserFocusSweepTests: XCTestCase {
     XCTAssertGreaterThan(schema.commands.count, 40, "the sweep read the schema")
     XCTAssertEqual(
       Set(schema.commands.filter { $0.takes != nil }.map(\.name)),
-      ["click", "scroll", "press-key", "type-text", "open", "navigate", "select"])
+      ["click", "scroll", "press-key", "type-text", "open", "navigate", "select", "save-tabs"])
 
     var refusedEarly: [String] = []
     var unavailable: [String] = []

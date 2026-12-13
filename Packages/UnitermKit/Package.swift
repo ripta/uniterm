@@ -234,7 +234,7 @@ let package = Package(
       name: "BrowserApplet",
       dependencies: [
         "AtomicFile", "DirectoryResolution", "AppletKit", "BrowserInspector", "BrowserModel",
-        "HelperHost", "ListWire", "Preferences", "ProcessInspection",
+        "HelperHost", "ListWire", "Preferences", "ProcessInspection", "SourceAccess",
         "StatusKit", "Theme",
       ],
       // The starter list and the sidecar that names it. Both come from starter-list.pin, through
@@ -374,8 +374,9 @@ let package = Package(
       name: "AppletCatalogTests",
       dependencies: [
         "DirectoryTestSupport",
-        "AppletCatalog", "FileRouting", "AppletKit", "WindowKit", "BrowserApplet", "Preferences",
-        "BrowserTestSupport", "TerminalApplet", "ReplApplet", "DataViewerApplet", "MapViewerApplet",
+        "AppletCatalog", "FileRouting", "AppletKit", "WindowKit", "BrowserApplet", "BrowserModel",
+        "Preferences", "BrowserTestSupport", "TerminalApplet", "ReplApplet", "DataViewerApplet",
+        "MapViewerApplet",
         "ImageViewerApplet", "TextViewerApplet", "QuestionsApplet", "DefaultsTestSupport",
         "TerminalSurface", "Theme",
       ]),

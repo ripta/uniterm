@@ -20,9 +20,15 @@ public final class ScriptFileOpener: ScriptFileOpening {
 
   /// A command in a terminal session anchors to that session's pane. A command in none anchors to
   /// the focused pane of the most recently key window, which the coordinator falls back to.
+  ///
+  /// An open under a standing allowance past the coordinator's bound is busy before it spends a
+  /// turn, and nothing is queued. An open the user just allowed is queued past the bound, since it
+  /// waited on the user's own answer.
   public func open(
     _ paths: [String], from caller: ScriptCaller?, approval: ScriptOpenApproval
   ) throws(ScriptCallError) {
+    if case .standingAllowance = approval, !admitsOpen { throw .busy(Self.busyText) }
+
     let urls = paths.map { URL(fileURLWithPath: $0, isDirectory: false) }
 
     let admitted: ProgramOpenApproval
@@ -44,6 +50,11 @@ public final class ScriptFileOpener: ScriptFileOpening {
       return RouteAnchor(controller: controller, pane: pane)
     }
   }
+
+  /// The text a busy open gets. It matches the refusal of a question past the bound.
+  static let busyText = "Too many requests wait for you in uniterm. Try again later."
+
+  public var admitsOpen: Bool { coordinator.admitsProgramOpen }
 
   public func label(of caller: ScriptCaller) -> String? {
     guard let window = caller.window, let pane = caller.pane,

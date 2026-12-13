@@ -317,6 +317,11 @@ public struct AppletCommandError: Error, Sendable, Equatable {
     /// The command's budget is spent, so it was refused whole and nothing ran. The budget refills
     /// over time.
     case rateLimited = "rate-limited"
+
+    /// A wait ended before what it waited on could be reported, as when the run ends or the pane
+    /// closes. It never says the effect the wait was for was undone, so the caller treats the
+    /// effect as unknown. It travels on the wire kind `ended`.
+    case ended
   }
 
   public let code: Code

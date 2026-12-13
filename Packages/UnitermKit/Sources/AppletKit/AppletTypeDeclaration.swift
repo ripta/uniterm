@@ -38,7 +38,8 @@ public struct OpenedScheme: Sendable, Equatable, Hashable {
 ///
 /// An applet declares `public.folder` for a folder and never `public.directory`, so a package such
 /// as an app bundle is not a folder to it. The factory that turns a file into an applet is kept
-/// apart, since building one can need the host's engine.
+/// apart, since building one can need the host's engine. So is a type's prepare step, which sits in
+/// a table beside the factories.
 public struct AppletTypeDeclaration: Sendable, Equatable {
   /// The same identifier the applet's description carries.
   public let typeID: String
@@ -95,3 +96,91 @@ public struct AppletTypeDeclaration: Sendable, Equatable {
 public typealias AppletSourceFactory =
   @MainActor (_ file: URL, _ startDirectory: String) throws ->
   any Applet
+
+/// A question an applet's prepare step asks before its pane is made, such as whether to open a
+/// file that lists many tabs.
+///
+/// It holds raw text. The router escapes and shortens every item and the file name before it shows
+/// them, so an applet never decides what is safe to put on screen.
+public struct OpenQuestion: Sendable, Equatable {
+  public var title: String
+  public var detail: String
+
+  /// The first items the question lists, raw. The rest are counted in `unlistedCount`.
+  public var items: [String]
+
+  /// How many items exist past `items`. The question says "and N more" for them and for any item
+  /// the dialog itself leaves out.
+  public var unlistedCount: Int
+
+  public var confirmTitle: String
+  public var cancelTitle: String
+
+  public init(
+    title: String, detail: String, items: [String] = [], unlistedCount: Int = 0,
+    confirmTitle: String, cancelTitle: String = "Cancel"
+  ) {
+    self.title = title
+    self.detail = detail
+    self.items = items
+    self.unlistedCount = unlistedCount
+    self.confirmTitle = confirmTitle
+    self.cancelTitle = cancelTitle
+  }
+}
+
+/// What a prepare step read from a file. The payload is the applet's own and only its factory reads
+/// it. The question, when there is one, is asked before the factory runs.
+public struct PreparedSource: Sendable {
+  public let payload: any Sendable
+  public let question: OpenQuestion?
+
+  public init(payload: any Sendable, question: OpenQuestion? = nil) {
+    self.payload = payload
+    self.question = question
+  }
+}
+
+/// Why a prepare step refused a file. The text is already a sentence that names the file.
+public struct PrepareFailure: Error, Sendable, Equatable {
+  public let message: String
+
+  public init(message: String) {
+    self.message = message
+  }
+}
+
+/// An applet type's open in two steps, for a type whose file must be read before any pane exists.
+///
+/// The router runs `prepare` off the main thread. It reads and checks the file, has no effect, and
+/// shows nothing. The router then asks the prepared question, if any.
+///
+/// Once the question is confirmed, or when there is none, the router runs `complete`, also off the
+/// main thread. It does the work only an open needs, so a cancelled question never pays for it.
+///
+/// The router hands what `complete` returned to `make`, which never reads the file again. So what
+/// a question names is what opens.
+///
+/// A type with a preparation has no plain factory, so no path can make its pane without the read.
+public struct AppletSourcePreparation {
+  public typealias Prepare =
+    @Sendable (_ file: URL, _ type: String) -> Result<PreparedSource, PrepareFailure>
+
+  public typealias Complete = @Sendable (_ prepared: PreparedSource) -> PreparedSource
+
+  public typealias Make =
+    @MainActor (_ prepared: PreparedSource, _ file: URL, _ startDirectory: String) throws ->
+    any Applet
+
+  public let prepare: Prepare
+  public let complete: Complete
+  public let make: Make
+
+  public init(
+    prepare: @escaping Prepare, complete: @escaping Complete = { $0 }, make: @escaping Make
+  ) {
+    self.prepare = prepare
+    self.complete = complete
+    self.make = make
+  }
+}

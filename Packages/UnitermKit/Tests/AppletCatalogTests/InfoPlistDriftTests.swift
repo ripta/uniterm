@@ -1,5 +1,6 @@
 import AppletCatalog
 import AppletKit
+import BrowserModel
 import FileRouting
 import Foundation
 import XCTest
@@ -76,7 +77,83 @@ final class InfoPlistDriftTests: XCTestCase {
 
     XCTAssertEqual(
       CatalogAudit.problems(
-        in: declarations, types: SystemContentTypes(), imported: imported), [])
+        in: declarations, types: SystemContentTypes(), imported: imported,
+        exported: DocumentTypeManifest.exportedTypes(in: try loadPlist())), [])
+  }
+
+  private func declaration(
+    _ identifier: String, in key: String, of plist: [String: Any]
+  ) throws -> [String: Any] {
+    let entries = try XCTUnwrap(plist[key] as? [[String: Any]], key)
+
+    return try XCTUnwrap(
+      entries.first { $0["UTTypeIdentifier"] as? String == identifier }, identifier)
+  }
+
+  /// Catches a tab-set type that the app stops exporting, that loses its conformance to JSON, or
+  /// whose extension drifts from the one the browser writes. Without the export, the save panel
+  /// cannot offer the format, and Finder types a saved file dynamically.
+  func testTheTabSetTypeIsExportedAndConformsToJSON() throws {
+    let plist = try loadPlist()
+    let tabs = try declaration(
+      TabSetFormat.tabSet.identifier, in: "UTExportedTypeDeclarations", of: plist)
+    let tags = try XCTUnwrap(tabs["UTTypeTagSpecification"] as? [String: Any])
+
+    XCTAssertEqual(tabs["UTTypeConformsTo"] as? [String], ["public.json"])
+    XCTAssertEqual(tags["public.filename-extension"] as? [String], ["uniterm-tabs"])
+    XCTAssertEqual(TabSetFormat.tabSet.fileExtensions, ["uniterm-tabs"])
+    XCTAssertEqual(tabs["UTTypeDescription"] as? String, TabSetFormat.tabSet.displayName)
+    XCTAssertEqual(
+      DocumentTypeManifest.exportedTypes(in: plist)[TabSetFormat.tabSet.identifier],
+      ["public.json"])
+  }
+
+  /// Catches a bookmark type that claims `.html` or the HTML MIME type, which would take HTML
+  /// files from the system's own type. The type conforms to HTML, claims no tag, and has a name
+  /// that says it is a bookmark file. The save adds `.html` itself.
+  func testTheBookmarkTypeConformsToHTMLAndClaimsNoTag() throws {
+    let bookmarks = try declaration(
+      TabSetFormat.bookmarks.identifier, in: "UTExportedTypeDeclarations", of: try loadPlist())
+
+    XCTAssertEqual(bookmarks["UTTypeConformsTo"] as? [String], ["public.html"])
+    XCTAssertNil(bookmarks["UTTypeTagSpecification"])
+    XCTAssertEqual(bookmarks["UTTypeDescription"] as? String, TabSetFormat.bookmarks.displayName)
+    XCTAssertTrue((bookmarks["UTTypeDescription"] as? String ?? "").contains("Bookmark"))
+  }
+
+  /// Catches a `text/uri-list` import that loses an extension, the MIME type, or its text
+  /// conformance, so the save panel could not name a `.uris` file.
+  func testTheURIListTypeIsImportedWithItsExtensions() throws {
+    let list = try declaration(
+      TabSetFormat.uriList.identifier, in: "UTImportedTypeDeclarations", of: try loadPlist())
+    let tags = try XCTUnwrap(list["UTTypeTagSpecification"] as? [String: Any])
+
+    XCTAssertEqual(list["UTTypeConformsTo"] as? [String], ["public.plain-text"])
+    XCTAssertEqual(
+      tags["public.filename-extension"] as? [String], TabSetFormat.uriList.fileExtensions)
+    XCTAssertEqual(tags["public.mime-type"] as? String, "text/uri-list")
+  }
+
+  /// Catches a URI list type that conforms to a type an applet claims, so a `.uris` file whose
+  /// type resolves through that claim reaches another applet, or ties with the browser. The import
+  /// conforms only to plain text, and no applet claims plain text or any type above it.
+  func testTheURIListTypeConformsOnlyToATextTypeNoAppletClaims() throws {
+    let list = try declaration(
+      TabSetFormat.uriList.identifier, in: "UTImportedTypeDeclarations", of: try loadPlist())
+    let conformances = try XCTUnwrap(list["UTTypeConformsTo"] as? [String])
+    let types = SystemContentTypes()
+
+    XCTAssertEqual(conformances, ["public.plain-text"])
+
+    for applet in declarations {
+      for opened in applet.opens where opened.identifier != TabSetFormat.uriList.identifier {
+        for parent in conformances {
+          XCTAssertFalse(
+            types.conforms(parent, to: opened.identifier),
+            "\(applet.typeID) claims \(opened.identifier), which \(parent) conforms to")
+        }
+      }
+    }
   }
 
   /// Catches a Markdown import that drops an extension or its conformance. A `.md` file can type as
@@ -144,6 +221,8 @@ final class InfoPlistDriftTests: XCTestCase {
       [
         .undeclared(type: "com.adobe.pdf"),
         .undeclared(type: "com.microsoft.word.doc"),
+        .undeclared(type: "dev.uniterm.tabs"),
+        .undeclared(type: "dev.uniterm.uri-list"),
         .undeclared(type: "net.daringfireball.markdown"),
         .undeclared(type: "org.openxmlformats.spreadsheetml.sheet"),
         .undeclared(type: "org.openxmlformats.wordprocessingml.document"),
@@ -161,6 +240,8 @@ final class InfoPlistDriftTests: XCTestCase {
       [
         .undeclared(type: "com.adobe.pdf"),
         .undeclared(type: "com.microsoft.word.doc"),
+        .undeclared(type: "dev.uniterm.tabs"),
+        .undeclared(type: "dev.uniterm.uri-list"),
         .undeclared(type: "net.daringfireball.markdown"),
         .undeclared(type: "org.openxmlformats.spreadsheetml.sheet"),
         .undeclared(type: "org.openxmlformats.wordprocessingml.document"),
@@ -170,6 +251,20 @@ final class InfoPlistDriftTests: XCTestCase {
         .undeclared(type: "public.json"),
         .undeclared(type: "public.rtf"),
       ])
+  }
+
+  /// Catches an export read wrongly, or read from the imports.
+  func testExportedTypesAreReadWithTheirConformances() {
+    let plist: [String: Any] = [
+      "UTExportedTypeDeclarations": [
+        ["UTTypeIdentifier": "org.example.mine", "UTTypeConformsTo": ["public.json"]]
+      ],
+      "UTImportedTypeDeclarations": [["UTTypeIdentifier": "org.example.theirs"]],
+    ]
+
+    XCTAssertEqual(
+      DocumentTypeManifest.exportedTypes(in: plist), ["org.example.mine": ["public.json"]])
+    XCTAssertEqual(DocumentTypeManifest.importedTypes(in: plist), ["org.example.theirs": []])
   }
 
   /// Catches an import read wrongly. The table maps each imported identifier to its conformances.
