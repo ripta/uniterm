@@ -160,7 +160,8 @@ public protocol AppletHost: AnyObject {
   func applet(_ applet: any Applet, sessionEnded tab: AppletTabID, pid: pid_t, started: Int)
 
   /// The user clicked a path in the pane, and the pane checked that the path is the file it
-  /// showed. The host routes it as an open from this pane, beside the pane.
+  /// showed. The host walks outward from this pane to the nearest pane that opens the file, as it
+  /// does for the user's File > Open, and opens it in a new pane beside this one when none does.
   func applet(_ applet: any Applet, open file: URL)
 
   /// The pane has a web or mail link to open, and it already checked that its own rules let the

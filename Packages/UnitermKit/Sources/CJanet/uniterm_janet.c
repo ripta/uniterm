@@ -436,7 +436,8 @@ enum {
     CALL_SET_MENU_BAR_ICON = 24,
     CALL_REMOVE_MENU_BAR_ICON = 25,
     CALL_SET_MENU_BAR_MENU = 26,
-    CALL_ADOPT_GROUP = 27
+    CALL_ADOPT_GROUP = 27,
+    CALL_OPEN_FILE = 28
 };
 
 /* The largest ID a script may hold. Every integer below it is exact in a double. */
@@ -1255,6 +1256,63 @@ static Janet cfun_open_tab(int32_t argc, Janet *argv) {
     put_u16(request, CALL_OPEN_TAB);
     put_target(request, argv[0]);
     put_optional_directory(request, options.directory);
+
+    return invoke_call(request, 1);
+}
+
+/*
+ * Opens one file the way the user's open routes it.
+ *
+ * The path is absolute, since a relative one would resolve against the helper's own directory.
+ *
+ * The only option is :pane, an identity string. An alias names no pane a file lands in, so it is
+ * refused here.
+ *
+ * Leaving :pane out asks for a new pane beside the script's own.
+ */
+static Janet cfun_open_file(int32_t argc, Janet *argv) {
+    janet_arity(argc, 1, 3);
+
+    if (!janet_checktype(argv[0], JANET_STRING)) janet_panic("the path must be a string");
+
+    JanetString path = janet_unwrap_string(argv[0]);
+
+    check_text(path, "the path", UNITERM_JANET_MAX_DIRECTORY_BYTES, 0);
+
+    if (path[0] != '/') {
+        janet_panic("the path must be an absolute path, because the script's own directory is "
+                    "never used");
+    }
+
+    Janet pane = janet_wrap_nil();
+
+    if (argc > 1) {
+        if (argc != 3) janet_panic("each option needs a value, as in :pane \"p:...\"");
+
+        if (!janet_keyeq(argv[1], "pane")) janet_panic("the only option is :pane");
+
+        pane = argv[2];
+
+        if (janet_checktype(pane, JANET_KEYWORD)) {
+            janet_panic("the :pane must be a pane identity, and takes no alias. Leave it out to "
+                        "open a new pane beside the script's own");
+        }
+
+        if (janet_checktypes(pane, JANET_TFLAG_STRUCT | JANET_TFLAG_TABLE)) refuse_retired_target();
+    }
+
+    JanetBuffer *request = janet_buffer(64);
+
+    put_u16(request, CALL_OPEN_FILE);
+    put_text(request, path);
+
+    if (janet_checktype(pane, JANET_NIL)) {
+        put_u8(request, 0);
+    } else {
+        put_u8(request, 1);
+        put_u8(request, 3);
+        put_text(request, identity_text(pane, "the :pane"));
+    }
 
     return invoke_call(request, 1);
 }
@@ -2450,6 +2508,19 @@ static const JanetReg uniterm_cfuns[] = {
      "is an absolute path, and defaults to the one the pane reports. A failure raises a struct of "
      ":kind and :message, and nothing changes. The kind is :rate-limited when the script is out "
      "of opening turns."},
+    {"open-file", cfun_open_file,
+     "(uniterm/open-file path &named pane)\n\nOpens a file the way your own open routes it, and "
+     "returns {:outcome opened :window-id id :pane-id id :tab-id id}, with :new-pane true when it "
+     "made a pane. The path is absolute and must lie inside a directory the script's path-read "
+     "power holds. With :pane, a pane identity, the file opens as a tab in that pane, which must "
+     "be the applet that opens the file. With no :pane, it opens in a new pane beside the "
+     "script's own, only for an applet that never takes a file in place, such as the terminal for "
+     "a folder. That needs pane-control, and a pane that loads a page also needs "
+     "browser-navigation. The outcome cancelled is kept for a question an open may ask, which no "
+     "file type asks yet. A failure raises a struct of :kind and :message, and nothing changes. "
+     "The kind is :not-found when no pane the script may address opens the file, :refused for a "
+     "missing power, which the message names, and :rate-limited when the script is out of "
+     "opening turns."},
     {"send", cfun_send,
      "(uniterm/send place name content)\n\nSends content to a viewer pane. The name is a file "
      "name such as \"report.csv\", and its extension picks how the viewer reads the content. "

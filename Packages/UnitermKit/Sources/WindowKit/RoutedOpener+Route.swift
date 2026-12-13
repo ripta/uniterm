@@ -4,18 +4,12 @@ import FileRouting
 import Foundation
 import PaneModel
 
-/// Where one open goes. The router only says. Delivery is the caller's, since each caller opens a
-/// target its own way.
+/// Where one link goes. The router only says. Delivery is the caller's.
 public enum OpenRoute {
-  /// The nearest pane that opens the target, in the origin's window.
+  /// The nearest pane that opens the link, in the origin's window.
   case pane(RouteAnchor)
 
-  /// A file whose applet has no capable pane in the window. The caller opens a new pane of that
-  /// applet beside `origin`, or in a new window when there is none. The origin was checked after
-  /// every wait, so a caller never places beside a pane that closed meanwhile.
-  case newPane(file: URL, appletTypeID: String, startDirectory: String, origin: RouteAnchor?)
-
-  /// No pane opened a URL, and the user let the system handle it.
+  /// No pane opened the link, and the user let the system handle it.
   case handedToSystem(URL)
 
   /// The user cancelled a question, and nothing opens.
@@ -29,17 +23,16 @@ extension RoutedOpener {
   /// The addresses a link may be long before a question shows only the start of it.
   static let questionAddressLimit = 200
 
-  /// Decides where one open goes by walking the origin's window. A `file:` URL becomes a file
-  /// target before anything matches it, so a scheme never claims one.
+  /// Decides where one link goes by walking the origin's window. A link resolves by scheme rank
+  /// alone. Only panes of the winning applet are candidates, and distance picks among them.
   ///
-  /// A file resolves its winning applet through `FileRouter`, and a saved per-type choice holds
-  /// whatever pane is nearer. A URL resolves by scheme rank alone. Only panes of the winning
-  /// applet are candidates, and distance picks among them.
+  /// A `file:` URL is refused before any path is looked at. A file reaches a pane through a file
+  /// open, never as a link, so no scheme claims one and macOS is never handed one.
   ///
   /// The origin is checked again after every wait. For the user, a pane that closed in flight
   /// sends the open to the focused pane of the window that was key last. A program names its
-  /// pane and never borrows the user's focus, so a program whose pane is gone is refused before
-  /// any path is looked at. A program also never hands a link to macOS.
+  /// pane and never borrows the user's focus, so a program whose pane is gone is refused first.
+  /// A program also never hands a link to macOS.
   ///
   /// A program's open never walks. It lands in the pane it names when that pane can take it, and
   /// is refused otherwise, so it never reaches a pane the user made by position.
@@ -53,60 +46,17 @@ extension RoutedOpener {
       return refuse(Self.sourcePaneGone, anchor: anchor, caller: caller)
     }
 
-    return target.isFileURL
-      ? await routeFile(target, from: anchor, caller: caller)
-      : await routeURL(target, from: anchor, caller: caller, lifetime: lifetime)
+    if target.isFileURL {
+      return refuse(Self.fileLinkRefusal(target), anchor: anchor, caller: caller)
+    }
+
+    return await routeURL(target, from: anchor, caller: caller, lifetime: lifetime)
   }
 
   static let sourcePaneGone = "The pane that asked to open this is no longer open."
 
-  private func routeFile(
-    _ file: URL, from anchor: RouteAnchor?, caller: OpenCaller
-  ) async -> OpenRoute {
-    let router = FileRouter(
-      declarations: declarations, types: types, savedChoices: store.choices(), pathKind: pathKind)
-
-    let decision = await router.decisions(for: [file])[0]
-
-    let typeID: String
-    let startDirectory: String
-
-    switch decision {
-    case .refused(_, let refusal):
-      return refuse(refusal.message(for: file), anchor: anchor, caller: caller)
-
-    case .open(_, let winner, let start, _):
-      typeID = winner
-      startDirectory = start
-
-    case .choose(_, let candidates, let start, let type):
-      guard let chooser else {
-        let refusal = RouteRefusal.ambiguous(type: type, applets: candidates.map(\.displayName))
-        return refuse(refusal.message(for: file), anchor: anchor, caller: caller)
-      }
-
-      guard let picked = await chooser(RouteChoice(file: file, type: type, candidates: candidates))
-      else { return .cancelled }
-
-      typeID = picked
-      startDirectory = start
-    }
-
-    let origin = OpenWalk.origin(for: anchor, in: windows, caller: caller)
-
-    if caller == .program, origin == nil {
-      return refuse(Self.sourcePaneGone, anchor: anchor, caller: caller)
-    }
-
-    if let origin,
-      let pane = OpenWalk.destination(
-        appletTypeID: typeID, kind: .file, from: origin, caller: caller)
-    {
-      return .pane(RouteAnchor(controller: origin.controller, pane: pane))
-    }
-
-    return .newPane(
-      file: file, appletTypeID: typeID, startDirectory: startDirectory, origin: origin)
+  static func fileLinkRefusal(_ file: URL) -> String {
+    "uniterm did not open \(file.absoluteString). A file does not open as a link."
   }
 
   private func routeURL(

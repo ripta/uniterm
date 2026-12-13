@@ -1,0 +1,25 @@
+(import uniterm)
+
+(defn refuses [label needle f]
+  (def [ok message] (protect (f)))
+  (assert (not ok) (string label " was accepted"))
+  (assert (string/find needle (string message)) (string label " failed with: " message)))
+
+(def path "/synthetic/a.txt")
+
+(refuses "no argument" "arity" (fn [] (uniterm/open-file)))
+(refuses "a number" "must be a string" (fn [] (uniterm/open-file 3)))
+(refuses "a keyword" "must be a string" (fn [] (uniterm/open-file :a)))
+(refuses "an empty path" "must not be empty" (fn [] (uniterm/open-file "")))
+(refuses "a relative path" "absolute path" (fn [] (uniterm/open-file "notes/a.txt")))
+(refuses "a long path" "most is" (fn [] (uniterm/open-file (string "/" (string/repeat "a" 1024)))))
+(refuses "a NUL byte" "NUL" (fn [] (uniterm/open-file "/synthetic/a\0b")))
+(refuses "bytes that are not UTF-8" "not UTF-8" (fn [] (uniterm/open-file "/synthetic/\xff")))
+(refuses "an option with no value" "needs a value" (fn [] (uniterm/open-file path :pane)))
+(refuses "a directory option" "only option" (fn [] (uniterm/open-file path :directory "/a")))
+(refuses "the own-tab alias" "takes no alias" (fn [] (uniterm/open-file path :pane :own-tab)))
+(refuses "the own-window alias" "takes no alias" (fn [] (uniterm/open-file path :pane :own-window)))
+(refuses "an old pane reference" "no longer names a place" (fn [] (uniterm/open-file path :pane {:window 7 :pane 1})))
+(refuses "a number for the pane" "identity string" (fn [] (uniterm/open-file path :pane 1)))
+(refuses "an empty pane" "must not be empty" (fn [] (uniterm/open-file path :pane "")))
+(refuses "too many arguments" "arity" (fn [] (uniterm/open-file path :pane "p:1" :pane "p:2")))

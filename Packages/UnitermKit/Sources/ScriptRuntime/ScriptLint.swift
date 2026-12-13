@@ -771,6 +771,7 @@ enum ScriptLint {
       var usesLayout = false
       var usesCommand = false
       var usesCapture = false
+      var usesOpenFile = false
 
       for use in uses {
         if use.call == .requestLayout { usesLayout = true }
@@ -778,6 +779,8 @@ enum ScriptLint {
         if use.call == .sendCommand { usesCommand = true }
 
         if use.call == .capture { usesCapture = true }
+
+        if use.call == .openFile { usesOpenFile = true }
 
         let named =
           use.call?.power?.rawValue ?? ScriptHelperFunctions.power(of: use.name)?.rawValue
@@ -834,16 +837,19 @@ enum ScriptLint {
         for kind in declared.sorted() where kind != "capability" {
           // A path-read or browser power is used by a command, whose arguments may name a path or
           // an address. A layout may carry a seed URL. The lint cannot see either schema, so a
-          // file that sends any command or layout may use them.
+          // file that sends any command or layout may use them. A file open may make a pane,
+          // which needs pane control, and a pane that loads a page, which needs navigation.
           let isUsed =
             switch kind {
             case "host-launch": usesLayout
             case "pane-capture": usesCommand || usesCapture
-            case "path-read", "browser-read", "browser-script", "browser-input", "browser-cookies",
+            case "path-read": usesCommand || used.contains(kind)
+            case "pane-control": used.contains(kind) || usesOpenFile
+            case "browser-read", "browser-script", "browser-input", "browser-cookies",
               "browser-network-read", "browser-emulation", "browser-console",
               "browser-network-control", "browser-debug", "browser-inspector-raw":
               usesCommand
-            case "browser-navigation": usesCommand || usesLayout
+            case "browser-navigation": usesCommand || usesLayout || usesOpenFile
             default: used.contains(kind)
             }
 
@@ -861,7 +867,13 @@ enum ScriptLint {
       var suggestion: String?
 
       if !declares, !needed.isEmpty {
-        let list = needed.sorted().map { "{:kind :\($0)}" }.joined(separator: " ")
+        // Path-read is scoped, and a declaration of it without its directories is refused, so its
+        // form names a folder for the author to replace.
+        let list = needed.sorted().map { kind in
+          kind == ScriptCallPower.pathRead.rawValue
+            ? "{:kind :\(kind) :directories [\"/path/to/folder\"]}" : "{:kind :\(kind)}"
+        }
+        .joined(separator: " ")
 
         suggestion = "add (declare-permissions \(list)) as the file's first form"
       }

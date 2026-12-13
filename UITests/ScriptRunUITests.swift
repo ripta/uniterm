@@ -150,6 +150,72 @@ final class ScriptRunUITests: UnitermUITestCase {
     XCTAssertFalse(window.groups["pane-2"].exists, "a pane opened for a PDF that cannot be read")
   }
 
+  /// Catches a script's file open that the real app does not route, or that lands outside the pane
+  /// the script names. The script reads under path-read and holds pane control. A folder opens in
+  /// a new terminal pane beside the script's own, and a Markdown file named into a text viewer the
+  /// script opened lands there as a tab. The script prints both outcomes.
+  ///
+  /// Attaches `script-file-open`.
+  func testAScriptOpensAFolderInANewPaneAndAFileAsATabInThePaneItNames() throws {
+    let app = launchApp()
+    let window = app.windows["main-window"]
+
+    _ = waitForTerminal(in: app)
+    enableRemoteControl(pane: 1, in: app)
+
+    let folder = URL(fileURLWithPath: NSTemporaryDirectory())
+      .appendingPathComponent("uniterm-file-open-\(UUID().uuidString)", isDirectory: true)
+      .resolvingSymlinksInPath()
+    let project = folder.appendingPathComponent("project", isDirectory: true)
+    let notes = folder.appendingPathComponent("notes.md")
+
+    try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+    try Data("# Synthetic notes from a ui test\n".utf8).write(to: notes)
+    addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+
+    let run = try startScript(
+      """
+      (declare-permissions {:name "Synthetic File Open"}
+        {:kind :pane-control}
+        {:kind :path-read :directories ["\(folder.path)"]})
+
+      (import uniterm)
+
+      (def own ((uniterm/list-windows) 0))
+      (def made (uniterm/open-file "\(project.path)"))
+      (def viewer (uniterm/open-pane :text-viewer (own :pane-id) :control :remote-controlled))
+      (def tab (uniterm/open-file "\(notes.path)" :pane (viewer :pane-id)))
+
+      (print "folder " (made :outcome) " " (made :new-pane))
+      (print "file " (tab :outcome) " " (= (tab :pane-id) (viewer :pane-id)))
+      """, named: "file-open", in: app)
+
+    answerFirstReview(in: app, pressing: "pending-requests-allow-session")
+
+    let result = try XCTUnwrap(waitForFile(run.status), "the shell never finished the script")
+    let errors = (try? String(contentsOfFile: run.errors, encoding: .utf8)) ?? ""
+
+    XCTAssertEqual(result, "exit=0\n", errors)
+
+    // A pane's identifier carries its node ID, and the group the first open made took an ID of its
+    // own, so the panes are counted rather than named. The viewer opened last, so once it shows,
+    // both opens have landed.
+    let panes = window.groups.matching(NSPredicate(format: "identifier MATCHES 'pane-[0-9]+'"))
+
+    XCTAssertTrue(
+      window.descendants(matching: .any)["text-viewer"].appears(timeout: 10),
+      "the text viewer never opened")
+    XCTAssertEqual(panes.count, 3, "the script's two opens did not leave three panes")
+
+    keepElementScreenshot(window, named: "script-file-open")
+
+    let printed = try String(contentsOfFile: run.output, encoding: .utf8)
+
+    XCTAssertEqual(
+      printed.split(separator: "\n").map(String.init),
+      ["folder opened true", "file opened true"])
+  }
+
   /// Catches a command that hangs or misleads when no app listens, and a copy of the command that
   /// runs anyway. A missing socket is reported as no app with the status no other failure uses.
   /// A copy of the bundled command, outside any bundle, is refused with a message to reinstall.

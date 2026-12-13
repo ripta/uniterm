@@ -481,6 +481,13 @@ public enum ScriptCall: Equatable, Sendable {
     kind: String, beside: ScriptTarget, axis: ScriptAxis?, directory: String?,
     access: ScriptPaneAccess)
   case openTab(pane: ScriptTarget, directory: String?)
+
+  /// Opens one file the way the user's open routes it, under the path-reading power. The file lands
+  /// as a tab in the named pane, which must take it, or with no pane named, in a new pane beside
+  /// the caller's source pane for an applet that never takes a file in place. The reply is an
+  /// outcome record.
+  case openFile(path: String, pane: ScriptTarget?)
+
   case send(pane: ScriptTarget, name: String, content: Data)
 
   /// One applet command for a pane. It names the applet type and the command schema version the
@@ -553,6 +560,7 @@ public enum ScriptCall: Equatable, Sendable {
     case .removeMenuBarIcon: return 25
     case .setMenuBarMenu: return 26
     case .adoptGroup: return 27
+    case .openFile: return 28
     case .listWindows: return 2
     case .listPanes: return 14
     case .openPane: return 4
@@ -612,6 +620,16 @@ public enum ScriptCall: Equatable, Sendable {
     case .openTab(let pane, let directory):
       body.put(target: pane)
       body.put(optional: directory, limit: ScriptProtocol.maxDirectoryBytes)
+
+    case .openFile(let path, let pane):
+      body.put(string: path, limit: ScriptProtocol.maxDirectoryBytes)
+
+      if let pane {
+        body.put(UInt8(1))
+        body.put(target: pane)
+      } else {
+        body.put(UInt8(0))
+      }
 
     case .send(let pane, let name, let content):
       body.put(target: pane)
@@ -725,6 +743,16 @@ public enum ScriptCall: Equatable, Sendable {
 
     case 27:
       return .adoptGroup
+
+    case 28:
+      let path = try reader.string(limit: ScriptProtocol.maxDirectoryBytes)
+      let flag = try reader.u8()
+
+      switch flag {
+      case 0: return .openFile(path: path, pane: nil)
+      case 1: return .openFile(path: path, pane: try reader.target(retired: retired))
+      default: throw ScriptRetiredNames.unknownValue("a pane flag", flag)
+      }
 
     case 14:
       return .listPanes(window: try reader.string(limit: ScriptProtocol.maxIdentityTextBytes))

@@ -34,8 +34,6 @@ final class WalkBox {
   var browserTakesNoLinks = false
   var asked: [CloseConfirmation] = []
   var answer = true
-  var chooserAnswer: String?
-  var whileChoosing: (@MainActor () -> Void)?
 
   /// When set, a hand-off question stays up until a test answers it or its origin ends, as the
   /// real sheet does. With `ignoresLifetime`, it stays up past the end, so the router's own
@@ -84,8 +82,7 @@ final class WalkFixture {
   let directory: URL
   let box = WalkBox()
 
-  /// With `editorOwns`, the editor claims plain text at the owner rank too, so the router asks.
-  init(editorOwns: Bool = false, pathKind: @escaping PathKindReader = PathInspector.kind) throws {
+  init(pathKind: @escaping PathKindReader = PathInspector.kind) throws {
     directory = URL(fileURLWithPath: NSTemporaryDirectory())
       .appendingPathComponent("uniterm-walk-\(UUID().uuidString)", isDirectory: true)
       .resolvingSymlinksInPath()
@@ -124,9 +121,6 @@ final class WalkFixture {
         typeID: "viewer", displayName: "Viewer", symbolName: "doc.text",
         opens: [OpenedType("public.plain-text", rank: .owner)]),
       AppletTypeDeclaration(
-        typeID: "editor", displayName: "Editor", symbolName: "doc.text",
-        opens: [OpenedType("public.plain-text", rank: editorOwns ? .owner : .alternate)]),
-      AppletTypeDeclaration(
         typeID: "browser", displayName: "Browser", symbolName: "globe", opens: [],
         schemes: [OpenedScheme("http", rank: .owner), OpenedScheme("https", rank: .owner)]),
       AppletTypeDeclaration(
@@ -136,11 +130,7 @@ final class WalkFixture {
 
     opener = RoutedOpener(
       windows: windows, declarations: declarations, factories: [:],
-      store: SavedChoiceStore(defaults: defaults),
-      chooser: { _ in
-        box.whileChoosing?()
-        return box.chooserAnswer
-      }, pathKind: pathKind, handoff: handoff,
+      store: SavedChoiceStore(defaults: defaults), pathKind: pathKind, handoff: handoff,
       confirmHandoff: { question, _, lifetime in
         box.asked.append(question)
         box.questionAsked()
@@ -291,32 +281,6 @@ final class OpenWalkTests: XCTestCase {
     XCTAssertTrue(fixture.landed(again)?.controller === older)
   }
 
-  /// Catches an origin pane that closes while the user answers a chooser and is then used anyway.
-  /// The open falls back to the window that was key last. The stale origin's own window also holds
-  /// a viewer, so a walk from the stale origin would land there.
-  func testAnOriginThatClosesInFlightFallsBackToTheNoOriginAnchor() async throws {
-    fixture.cleanUp()
-    fixture = try WalkFixture(editorOwns: true)
-
-    let stale = try fixture.window()
-    let staleOrigin = stale.focusedPane
-    try fixture.add("viewer", to: stale, from: staleOrigin)
-
-    let live = try fixture.window(first: "viewer")
-
-    fixture.windows.noteKey(live)
-
-    fixture.box.chooserAnswer = "viewer"
-    fixture.box.whileChoosing = { [stale] in stale.closePane(staleOrigin, appletEnded: true) }
-
-    let route = await fixture.opener.route(
-      try fixture.textFile("a.txt"), from: anchor(stale, staleOrigin))
-
-    XCTAssertFalse(stale.contains(pane: staleOrigin))
-    XCTAssertTrue(fixture.landed(route)?.controller === live)
-    XCTAssertEqual(fixture.landed(route)?.pane, live.focusedPane)
-  }
-
   /// Catches a pane inside a controller-owned group that the user's own open lands in. The owned
   /// browser is nearer, and the farther browser outside every group wins.
   func testAPaneInAControllerOwnedGroupIsNeverACandidate() async throws {
@@ -341,56 +305,35 @@ final class OpenWalkTests: XCTestCase {
     XCTAssertEqual(fixture.landed(route)?.pane, far)
   }
 
-  /// Catches a `file:` URL matched by its scheme. A browser pane is nearest, and the file still
-  /// goes to the viewer that owns its type.
-  func testAFileURLIsMatchedAsAFileNotByScheme() async throws {
+  /// Catches a `file:` URL that a link opens, matches by its scheme, or hands to macOS. A file
+  /// reaches a pane through a file open, never as a link. A browser and a viewer that owns the
+  /// file's type sit beside the origin, and an app would take the link, yet the user's link and a
+  /// program's are each refused before any path is looked at, and nothing is asked or handed off.
+  func testAFileURLAsALinkIsRefusedBeforeAnyPathIsLookedAt() async throws {
+    let spy = PathSpy()
+    fixture.cleanUp()
+    fixture = try WalkFixture(pathKind: spy.reader)
+
     let controller = try fixture.window(first: "browser")
     let browser = controller.focusedPane
     let origin = try fixture.add("origin", to: controller, from: browser)
-    let viewer = try fixture.add("viewer", to: controller, from: origin)
+    try fixture.add("viewer", to: controller, from: origin)
 
     let file = try fixture.textFile("a.txt")
 
     XCTAssertTrue(file.isFileURL)
 
-    let route = await fixture.opener.route(file, from: anchor(controller, origin))
+    for (caller, from) in [(OpenCaller.user, origin), (.program, browser)] {
+      let route = await fixture.opener.route(file, from: anchor(controller, from), caller: caller)
 
-    XCTAssertEqual(fixture.landed(route)?.pane, viewer)
-  }
+      guard case .refused(let message) = route else { return XCTFail("\(caller) got \(route)") }
 
-  /// Catches a saved per-type choice that a nearer pane of another applet overrides. The viewer owns
-  /// plain text and is adjacent. The saved choice names the editor, which is farther.
-  func testASavedChoiceIsHonoredWhenAnotherAppletIsNearer() async throws {
-    fixture.defaults.set(
-      ["public.plain-text": "editor"], forKey: SavedChoiceStore.defaultsKey)
+      XCTAssertEqual(message, RoutedOpener.fileLinkRefusal(file))
+    }
 
-    let controller = try fixture.window(first: "editor")
-    let editor = controller.focusedPane
-    let origin = try fixture.add("origin", to: controller, from: editor)
-    try fixture.add("viewer", to: controller, from: origin)
-
-    let route = await fixture.opener.route(
-      try fixture.textFile("a.txt"), from: anchor(controller, origin))
-
-    XCTAssertEqual(fixture.landed(route)?.pane, editor)
-  }
-
-  /// Catches a saved choice that falls back to a nearer applet when its own has no pane. The caller
-  /// gets a new pane of the saved applet, not the viewer beside the origin.
-  func testASavedChoiceWithNoPaneAsksForANewPaneOfThatApplet() async throws {
-    fixture.defaults.set(
-      ["public.plain-text": "editor"], forKey: SavedChoiceStore.defaultsKey)
-
-    let controller = try fixture.window()
-    let origin = controller.focusedPane
-    try fixture.add("viewer", to: controller, from: origin)
-
-    let route = await fixture.opener.route(
-      try fixture.textFile("a.txt"), from: anchor(controller, origin))
-
-    guard case .newPane(_, let type, _, _) = route else { return XCTFail("got \(route)") }
-
-    XCTAssertEqual(type, "editor")
+    XCTAssertEqual(spy.looked, [])
+    XCTAssertEqual(fixture.box.asked.count, 0)
+    XCTAssertEqual(fixture.handoff.opened, [])
   }
 
   /// Catches a file that opens in place in an applet that cannot take a file as its source. A
@@ -406,21 +349,6 @@ final class OpenWalkTests: XCTestCase {
 
     XCTAssertNil(OpenWalk.destination(appletTypeID: launcher, kind: .file, from: from))
     XCTAssertNotNil(OpenWalk.destination(appletTypeID: launcher, kind: .url, from: from))
-  }
-
-  /// Catches a folder that goes to a running pane of the applet. The launcher stands in for the
-  /// terminal, which never takes a folder in place, so the caller is asked for a new pane.
-  func testAFolderWhoseAppletNeverTakesAFileInPlaceAsksForANewPane() async throws {
-    let controller = try fixture.window()
-    let origin = controller.focusedPane
-
-    controller.openLauncher(axis: .row, from: origin)
-
-    let route = await fixture.opener.route(fixture.directory, from: anchor(controller, origin))
-
-    guard case .newPane(_, let type, _, _) = route else { return XCTFail("got \(route)") }
-
-    XCTAssertEqual(type, LauncherApplet.identifier)
   }
 
   /// Catches a long link that fills the question, and one whose end is cut with no mark. The detail
@@ -492,43 +420,6 @@ final class OpenWalkTests: XCTestCase {
 
     XCTAssertEqual(fixture.box.asked.count, 0)
     XCTAssertEqual(fixture.handoff.opened, [])
-  }
-
-  /// Catches a new pane that a caller places beside a pane that closed while the user chose. The
-  /// route carries the origin as it stood after the wait, so the stale pane is never named.
-  func testANewPaneCarriesTheOriginCheckedAfterTheWait() async throws {
-    fixture.cleanUp()
-    fixture = try WalkFixture(editorOwns: true)
-
-    let stale = try fixture.window()
-    let staleOrigin = stale.focusedPane
-    try fixture.add("origin", to: stale, from: staleOrigin)
-
-    let live = try fixture.window()
-
-    fixture.windows.noteKey(live)
-
-    fixture.box.chooserAnswer = "viewer"
-    fixture.box.whileChoosing = { [stale] in stale.closePane(staleOrigin, appletEnded: true) }
-
-    let route = await fixture.opener.route(
-      try fixture.textFile("a.txt"), from: anchor(stale, staleOrigin))
-
-    guard case .newPane(_, _, _, let origin) = route else { return XCTFail("got \(route)") }
-
-    XCTAssertTrue(origin?.controller === live)
-    XCTAssertEqual(origin?.pane, live.focusedPane)
-
-    let kept = try fixture.window()
-
-    fixture.box.whileChoosing = nil
-
-    let again = await fixture.opener.route(
-      try fixture.textFile("b.txt"), from: anchor(kept, kept.focusedPane))
-
-    guard case .newPane(_, _, _, let sameOrigin) = again else { return XCTFail("got \(again)") }
-
-    XCTAssertTrue(sameOrigin?.controller === kept)
   }
 
   /// Catches a program's open that borrows the user's focus. A program whose pane is gone, or that

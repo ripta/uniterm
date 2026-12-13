@@ -12,6 +12,10 @@ public enum ScriptCallPower: String, CaseIterable, Sendable {
   case clipboardWrite = "clipboard-write"
   case askUser = "ask-user"
   case controllerCommands = "controller-commands"
+
+  /// The path-reading power. Its scope is checked against the path when the call runs, so the call
+  /// boundary asks nothing of it, and a run without it is refused by name at the read.
+  case pathRead = "path-read"
 }
 
 /// One host call a script makes, apart from its arguments.
@@ -33,6 +37,7 @@ public enum ScriptCallKind: CaseIterable, Sendable {
   case listPanes
   case openPane
   case openTab
+  case openFile
   case send
   case sendCommand
   case requestLayout
@@ -63,6 +68,7 @@ public enum ScriptCallKind: CaseIterable, Sendable {
     case .listPanes: return "list-panes"
     case .openPane: return "open-pane"
     case .openTab: return "open-tab"
+    case .openFile: return "open-file"
     case .send: return "send"
     case .sendCommand: return "send-command"
     case .requestLayout: return "request-layout"
@@ -91,6 +97,7 @@ public enum ScriptCallKind: CaseIterable, Sendable {
     case .writeClipboard: return .clipboardWrite
     case .openForm, .waitForm, .discardForm: return .askUser
     case .readCommandEvents: return .controllerCommands
+    case .openFile: return .pathRead
     case .listWindows, .listPanes, .openPane, .openTab, .send, .sendCommand, .requestLayout,
       .adoptGroup, .find, .capture, .readCapture, .discardCapture:
       return .paneControl
@@ -102,7 +109,7 @@ public enum ScriptCallKind: CaseIterable, Sendable {
   public var takes: ScriptCallTakes {
     switch self {
     case .sendCommand: return .byCommand
-    case .openPane, .openTab, .requestLayout, .openWindow, .placeWindow: return .opening
+    case .openPane, .openTab, .openFile, .requestLayout, .openWindow, .placeWindow: return .opening
     case .zoomPane, .unzoomPane: return .selection
     case .openForm: return .asking
     case .setMenuBarIcon, .removeMenuBarIcon, .setMenuBarMenu:
@@ -136,6 +143,7 @@ extension ScriptCall {
     case .listPanes: return .listPanes
     case .openPane: return .openPane
     case .openTab: return .openTab
+    case .openFile: return .openFile
     case .send: return .send
     case .sendCommand: return .sendCommand
     case .requestLayout: return .requestLayout

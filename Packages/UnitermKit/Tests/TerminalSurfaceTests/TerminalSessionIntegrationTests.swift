@@ -1665,6 +1665,9 @@ final class TerminalSessionIntegrationTests: XCTestCase {
   /// reported to the embedder, and libghostty joining clicked relative text to the working
   /// directory and checking it on disk. The relative file exists in the shell's directory, so an
   /// unpatched libghostty would hand the embedder its absolute path.
+  ///
+  /// The last row is an OSC 8 link whose text is itself a web address. libghostty also finds web
+  /// addresses in plain text, and the hover and the click must still report the link's target.
   func testCommandHoverAndClickReportTheLinkTextAsPrinted() async throws {
     let session = try startShell()
     let work = sandbox.appending(path: "work")
@@ -1690,10 +1693,11 @@ final class TerminalSessionIntegrationTests: XCTestCase {
     let absolute = work.appending(path: "sub/file.txt").path
 
     try run(
-      "printf '\\033[H\\033[2J%s\\n%s\\n\\033]8;;file:///etc/hosts\\033\\\\LINKTEXT\\033]8;;\\033\\\\\\n%s\\n' "
+      "printf '\\033[H\\033[2J%s\\n%s\\n\\033]8;;file:///etc/hosts\\033\\\\LINKTEXT\\033]8;;\\033\\\\\\n%s\\n"
+        + "\\033]8;;https://example.com/real\\033\\\\https://example.com/shown\\033]8;;\\033\\\\\\n' "
         + "\(absolute) sub/file.txt https://example.com/x",
       in: session)
-    try await waitUntil("the printed lines") { self.screen(session).contains("LINKTEXT") }
+    try await waitUntil("the printed lines") { self.screen(session).contains("example.com/shown") }
 
     // The absolute path is longer than a row, so it wraps and the other lines start below it.
     let columns = session.gridSize.columns
@@ -1701,7 +1705,7 @@ final class TerminalSessionIntegrationTests: XCTestCase {
 
     let rows: [(row: Int, expected: String)] = [
       (0, absolute), (below, "sub/file.txt"), (below + 1, "file:///etc/hosts"),
-      (below + 2, "https://example.com/x"),
+      (below + 2, "https://example.com/x"), (below + 3, "https://example.com/real"),
     ]
 
     for (row, expected) in rows {

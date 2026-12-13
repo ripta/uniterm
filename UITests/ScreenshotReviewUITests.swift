@@ -262,7 +262,8 @@ final class ScreenshotReviewUITests: UnitermUITestCase {
   // MARK: The capture beside its pane
 
   /// Saves a screenshot of the focused pane's tab, opens the PNG with Cmd-O, and keeps the window
-  /// once an image viewer beside `source` shows that PNG.
+  /// once an image viewer beside `source` shows that PNG. When `source` is itself an image viewer,
+  /// the PNG opens as a new tab there instead.
   ///
   /// It asserts what a test can read. `expect` checks the PNG's pixel size against the pane, given
   /// the PNG and the screen's backing scale. The PNG is not one flat color, the image viewer opened
@@ -284,6 +285,30 @@ final class ScreenshotReviewUITests: UnitermUITestCase {
 
     app.typeKey("o", modifierFlags: .command)
     choose(png, in: app, window: window)
+
+    // A file opens as a tab in the nearest pane of its viewer, so a capture of an image viewer joins
+    // that pane rather than opening beside it.
+    if source.descendants(matching: .any)["image-viewer"].exists {
+      let added = source.descendants(matching: .any)["tab-1"]
+
+      XCTAssertTrue(added.appears(timeout: 20), "\(name): the PNG got no tab in the image viewer")
+      XCTAssertEqual(added.label, png.lastPathComponent, "\(name): the new tab is not the PNG")
+      XCTAssertTrue(
+        waitFor(added, timeout: 10) { $0 == "selected" }, "\(name): the PNG's tab is not selected")
+      XCTAssertEqual(
+        paneGroups(in: window).count, before.count, "\(name): the PNG opened a pane of its own")
+
+      let size = "\(saved.width.formatted()) \u{00D7} \(saved.height.formatted())"
+
+      XCTAssertTrue(
+        waitFor(segment(0, in: window), timeout: 20) { $0 == size },
+        "\(name): the image viewer never reported the PNG's size, \(size)")
+
+      settleForScreenshot()
+      keepForReview(window, check: Self.check, name: name)
+
+      return
+    }
 
     var opened: XCUIElement?
 

@@ -374,6 +374,27 @@ final class DeclaredFileProtocolTests: XCTestCase {
     XCTAssertTrue(text.contains("has not admitted this script yet"), text)
   }
 
+  /// Catches a file open that runs before the run is admitted. The call's power is checked at the
+  /// read, not at the boundary, so admission is the only gate before it, and it must still hold.
+  func testAFileOpenBeforeAdmissionIsRefused() async throws {
+    try startHost(helper: AcceptingHelper())
+
+    let peer = try await connect()
+
+    defer { peer.shutdownAndClose() }
+
+    try ScriptFixtures.sendFile(peer, bytes: script)
+    try peer.send(
+      ScriptHelperMessage.request(id: 1, call: .openFile(path: "/synthetic/a.txt", pane: nil))
+        .frame())
+
+    guard case .reply(1, .failure(.refused, let text)) = try await read(peer) else {
+      return XCTFail("an early file open was not refused")
+    }
+
+    XCTAssertTrue(text.contains("has not admitted this script yet"), text)
+  }
+
   /// Catches a second declaration on one connection being believed, and a declaration from a
   /// connection that began no file. Either ends the connection.
   func testASecondOrUnsolicitedDeclarationEndsTheConnection() async throws {

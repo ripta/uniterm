@@ -30,10 +30,14 @@ no reply carries them.
 
 ## What a Call Takes
 
-A call names its target. A call with no target, or one that names an old numeric form, is refused.
+A call names its target. A call with no target, or one that names an old numeric form, is refused. Among pane-level
+calls, `open-file` alone has an optional target.
 
-- A pane-level call takes a pane identity. These are `open-pane`, `open-tab`, and `request-layout`, and an applet
-  command that acts on the pane as a whole, such as the browser's `open`.
+- A pane-level call takes a pane identity. These are `open-pane`, `open-tab`, `open-file`, and `request-layout`, and an
+  applet command that acts on the pane as a whole, such as the browser's `open`.
+- `open-file` takes its pane identity as the optional `:pane`. Without it, the file opens by placement, in a new pane
+  beside the program's own pane. That works only when the file's applet never takes a file in place. See
+  [Opening a File](#opening-a-file) for where a program in no uniterm tab places it.
 - A call on an applet with tabs takes a tab identity. This holds for `send-command` and `send`. A pane identity is
   refused for such an applet, and the refusal says to name a tab. Nothing falls back to the tab the user has selected.
   The text, image, map, and data viewers are such applets.
@@ -239,6 +243,39 @@ A program that holds `:window-placement` can place its own window.
 A layout names a pane that is already open by `{:pane-id "..."}`. The keys `:pane` and `:window` are retired in a layout
 and refused by name. A reply to `request-layout` is `{:window-id ... :panes [...]}`, with a struct of `:window-id`,
 `:pane-id`, and `:tab-id` for each leaf, in order.
+
+## Opening a File
+
+`open-file` opens one file the way your own open from Finder routes it. The router picks the applet that opens the
+file, and a choice you saved for its type holds. The call never walks to a pane, never asks which applet opens it, and
+never hands the file to another app.
+
+```janet
+(uniterm/open-file "/Users/me/notes/plan.md" :pane viewer)
+(uniterm/open-file "/Users/me/project")
+```
+
+- The path is absolute. It must lie inside a directory that the script's `path-read` power holds, and uniterm opens it
+  there before anything else looks at it. A path outside that scope gets one answer, whatever it names. The file is
+  routed and opened by its real path, the one that check judged.
+- With `:pane`, a pane identity the script may control, the file opens as a tab in that pane. The pane must be the
+  applet that opens the file, and that applet must take a file as a tab. Two opens naming one pane land in it as two
+  tabs.
+- With no `:pane`, the file opens in a new pane only when its applet never takes a file in place, such as the terminal
+  for a folder. The new pane goes beside the script's own pane. For a program that runs in no uniterm tab, it goes where
+  `open-pane` with `:own-window` puts it. It joins the script's group, as a pane from `open-pane` does, and starts disconnected. It needs
+  `pane-control`. A pane that loads a page, such as the browser's, also needs `browser-navigation`, whatever the file
+  holds. With no room beside the script's pane, the call fails and no window opens.
+- A file whose applet takes files as tabs, with no `:pane` named, and a named pane that does not open the file, fail as
+  `:not-found`. So does a file that several applets open equally, and one no applet opens. Nothing is asked.
+
+The reply is `{:outcome "opened" :window-id ... :pane-id ... :tab-id ...}`, with `:new-pane true` when the call made a
+pane. The outcome `cancelled` is kept for a question an open may ask before it makes a pane, which no file type asks
+yet. A failure raises a struct of `:kind` and `:message`. A missing power is `:refused`, and its message names the
+power. A tab or a pane the call adds spends one `opening` turn, and a call past its budget is `:rate-limited`.
+
+A web address opens through the browser's own `open` command, under `browser-navigation`, in a browser pane the script
+made.
 
 ## Adopting a Restored Group
 
@@ -581,7 +618,7 @@ nothing is never refused.
 | ----------- | -------------------------------------------------------------------------------------------------------------- |
 | `keyboard`  | The browser's `click`, `scroll`, `press-key`, and `type-text`, when they move the keyboard to the tab. The browser's `navigate`, when the load moves the keyboard to a page that did not hold it |
 | `selection` | The browser's `select`, when it shows another tab. `zoom-pane` and `unzoom-pane`, when they change which panes the window shows |
-| `opening`   | The browser's `open`, `open-pane`, `open-tab`, `request-layout`, `open-window`, and `place-window`, when it moves the window. An exec driver's layout. `uniterm open`, under a terminal session's allowance to open files. A Launch Services open from an app the user allowed for its session |
+| `opening`   | The browser's `open`, `open-pane`, `open-tab`, `open-file`, `request-layout`, `open-window`, and `place-window`, when it moves the window. An exec driver's layout. `uniterm open`, under a terminal session's allowance to open files. A Launch Services open from an app the user allowed for its session |
 | `questions` | `open-form`, the `ask-*` functions, and `uniterm ask`                                                              |
 
 - Input or `navigate` to a tab that already holds the keyboard spends nothing. So does `select` of the tab already
@@ -638,7 +675,8 @@ the form that opens many paths for one turn, and exits 80. `uniterm ask` exits 8
 outcome of either command exits 80, and `uniterm ask` keeps 75 for a pane that holds as many forms as it may. An older
 `uniterm open` treats the new answer as a failure and never as success.
 
-`open-pane` and `open-tab` raise a struct of `:kind` and `:message` on every failure, as `send-command` does.
+`open-pane`, `open-tab`, and `open-file` raise a struct of `:kind` and `:message` on every failure, as `send-command`
+does.
 
 ## The Functions
 
@@ -658,6 +696,7 @@ outcome of either command exits 80, and `uniterm ask` keeps 75 for a pane that h
 | `find-panes`         | An optional query                     | Pane results                                     |
 | `open-pane`          | A kind, and a pane identity or `:own-window` | The new pane and its first tab           |
 | `open-tab`           | A pane identity                       | The new tab                                      |
+| `open-file`          | An absolute path, and an optional `:pane` identity | The outcome, and the tab or new pane it opened |
 | `send`               | A tab identity, a name, content       | The pane and tab it filled                       |
 | `send-command`       | A tab identity, or a pane identity for an applet with one tab, and the command | The applet's reply |
 | `request-layout`     | A pane identity, and a layout         | The panes of the layout                          |

@@ -1076,6 +1076,29 @@ final class PinEditSafetyTests: XCTestCase {
     XCTAssertEqual(edited.displayName, "places.geojson")
     XCTAssertTrue(host.confirmations.isEmpty)
   }
+
+  /// Catches a routed open that asks about the unsaved pins or takes them. A file from Finder or
+  /// File > Open reaches a map pane through `addTab(chosen:)`, the call the window's walk makes. It
+  /// adds a selected tab, asks nothing, and leaves the edited tab dirty with its own file. The walk
+  /// that picks this pane is proven by `NearestOpenTests`.
+  func testARoutedOpenAddsATabOverUnsavedPinsAndAsksNothing() async throws {
+    let scratch = try GeoScratch(self)
+    let (applet, host, _) = try await loaded(scratch)
+    applet.addPin(at: GeoCoordinate(latitude: 2, longitude: 2))
+    await applet.editing?.value
+
+    let edited = applet.selected
+    let other = try scratch.write("other.geojson", GeoFixtures.collection([]))
+
+    await applet.addTab(chosen: other).value
+    await applet.selected.untilSettled()
+
+    XCTAssertEqual(applet.tabCount, 2)
+    XCTAssertEqual(applet.displayName, "other.geojson")
+    XCTAssertTrue(edited.isDirty)
+    XCTAssertEqual(edited.displayName, "places.geojson")
+    XCTAssertTrue(host.confirmations.isEmpty)
+  }
 }
 
 /// Review findings in the applet: restored unsaved bytes, refused drags, and symlinked files.

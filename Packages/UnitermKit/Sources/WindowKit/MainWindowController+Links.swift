@@ -3,6 +3,23 @@ import AppletKit
 import PaneModel
 
 extension MainWindowController {
+  /// A click on a path in a pane. The click is the user's own act, so it walks from the clicked
+  /// pane to the nearest pane that opens the file, as File > Open does, and that pane takes focus.
+  /// A folder for the terminal opens in a new terminal pane beside the clicked one. The pane
+  /// checked that the path is the file it showed.
+  func applet(_ applet: any Applet, in pane: NodeID, open file: URL) {
+    guard let routedOpener else {
+      statusCenter.post(level: .warning, text: "uniterm cannot open files from this pane.")
+      return
+    }
+
+    let anchor = RouteAnchor(controller: self, pane: pane)
+
+    Task { @MainActor in
+      _ = await routedOpener.openNearest([file], from: anchor)
+    }
+  }
+
   /// A link a pane asks to open. The open walks outward from that pane, and the pane that takes
   /// the link takes focus, as a routed file's pane does. The pane already applied its own filter,
   /// so the walk never widens what a source may open.
@@ -36,12 +53,6 @@ extension MainWindowController {
       return .cancelled
 
     case .refused:
-      return .refused
-
-    case .newPane:
-      // A link names a web or mail address, so no walk of one asks for a new pane. A file address
-      // that reached here would open nothing, and the user hears so.
-      statusCenter.post(level: .warning, text: "uniterm did not open \(link.absoluteString).")
       return .refused
     }
   }

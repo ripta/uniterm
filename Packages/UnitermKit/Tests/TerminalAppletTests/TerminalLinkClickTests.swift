@@ -83,6 +83,10 @@ final class TerminalLinkClickTests: XCTestCase {
       return watcher
     }
     applet.start(origin: .user)
+
+    // A pane wide enough for every short target, as a real pane is. The overlay fits a web
+    // address to its width, so an unsized view would cut it.
+    applet.view.frame = NSRect(x: 0, y: 0, width: 1200, height: 400)
     retained.append(applet)
     return (applet, engine, host, engine.sessions[0])
   }
@@ -96,6 +100,15 @@ final class TerminalLinkClickTests: XCTestCase {
   private func previewText(of applet: TerminalApplet) -> String? {
     guard let label = find(TerminalLinkPreview.labelIdentifier, in: applet.view),
       let preview = label.superview, !preview.isHidden
+    else { return nil }
+
+    return (label as? NSTextField)?.stringValue
+  }
+
+  /// The notice below the target, or nil when none shows.
+  private func noticeText(of applet: TerminalApplet) -> String? {
+    guard let label = find(TerminalLinkPreview.noticeIdentifier, in: applet.view),
+      let preview = label.superview, !preview.isHidden, !label.isHidden
     else { return nil }
 
     return (label as? NSTextField)?.stringValue
@@ -172,14 +185,106 @@ final class TerminalLinkClickTests: XCTestCase {
     XCTAssertLessThanOrEqual(label.superview?.frame.width ?? .infinity, 200 - 16)
   }
 
-  /// Catches a preview for a link that no click would open. A relative path, a web address, and a
-  /// file link to another host show no target, since showing it would promise an open.
+  /// Catches a preview for a link that no click would open. A relative path, a file link to
+  /// another host, a web address with a user name, and another scheme show no target, since
+  /// showing it would promise an open.
   func testHoverOverALinkThatNeverOpensShowsNothing() {
     let (applet, _, _, session) = makeApplet()
 
-    for text in ["notes.txt", "~/notes.txt", "https://example.com/a", "file://other.example/a"] {
+    for text in [
+      "notes.txt", "~/notes.txt", "file://other.example/a", "https://user@example.com/",
+      "mailto:a@b.example", "ssh://host/a",
+    ] {
       hover(session, text)
       XCTAssertNil(previewText(of: applet), text)
+    }
+  }
+
+  /// Catches a web address that shows nothing, a notice on local output, or an OSC 8 link whose
+  /// text shows in place of its target. libghostty reports an OSC 8 link's target, and the
+  /// overlay shows the address the window will receive.
+  func testHoverOverAWebAddressShowsItWithNoNoticeOnLocalOutput() {
+    let (applet, _, _, session) = makeApplet()
+
+    hover(session, "https://example.com/real")
+    XCTAssertEqual(previewText(of: applet), "https://example.com/real")
+    XCTAssertNil(noticeText(of: applet))
+
+    hover(session, "http://127.1/")
+    XCTAssertEqual(previewText(of: applet), "http://127.1/")
+    XCTAssertNil(noticeText(of: applet), "local output showed the remote notice")
+
+    hover(session, "http://b\u{FC}cher.example/")
+    XCTAssertEqual(previewText(of: applet), "http://xn--bcher-kva.example/")
+  }
+
+  /// What the label needs to draw its whole text at its current width, so a test can tell whether
+  /// AppKit would cut it.
+  private func neededSize(of label: NSTextField) -> NSSize {
+    label.cell?.cellSize(
+      forBounds: NSRect(
+        x: 0, y: 0,
+        width: label.maximumNumberOfLines == 1
+          ? CGFloat.greatestFiniteMagnitude : label.frame.width,
+        height: .greatestFiniteMagnitude)) ?? .zero
+  }
+
+  /// Catches an overlay that cuts a web address inside its host. A middle cut of
+  /// `https://accounts.example.com.attacker.example/…/accounts.example.com/login` can read as the
+  /// first host. The scheme and the whole host always show, and only the part after the host is
+  /// cut. When even the host does not fit, the label wraps so the host still shows whole.
+  func testANarrowOverlayNeverCutsAWebAddressesHost() throws {
+    let (applet, _, _, session) = makeApplet()
+    let head = "https://accounts.example.com.attacker.example"
+    let address = head + "/" + String(repeating: "a", count: 80) + "/accounts.example.com/login"
+    let label = try XCTUnwrap(
+      find(TerminalLinkPreview.labelIdentifier, in: applet.view) as? NSTextField)
+
+    applet.view.frame = NSRect(x: 0, y: 0, width: 420, height: 400)
+    hover(session, address)
+
+    XCTAssertTrue(label.stringValue.hasPrefix(head + "/"), label.stringValue)
+    XCTAssertTrue(label.stringValue.hasSuffix("login"), label.stringValue)
+    XCTAssertTrue(label.stringValue.contains("\u{2026}"), "the path was not cut to fit")
+    XCTAssertLessThanOrEqual(label.superview?.frame.width ?? .infinity, 420 - 16)
+    XCTAssertGreaterThanOrEqual(
+      label.frame.width, ceil(neededSize(of: label).width), "AppKit cuts the text it was given")
+
+    applet.view.frame = NSRect(x: 0, y: 0, width: 160, height: 400)
+    hover(session, nil)
+    hover(session, address)
+
+    XCTAssertEqual(label.stringValue, head + "/\u{2026}")
+    XCTAssertLessThanOrEqual(label.superview?.frame.width ?? .infinity, 160 - 16)
+    XCTAssertGreaterThanOrEqual(
+      label.frame.height, ceil(neededSize(of: label).height),
+      "the wrapped host does not have the lines it needs")
+    XCTAssertGreaterThan(label.frame.height, 20, "the host did not wrap")
+
+    applet.view.frame = NSRect(x: 0, y: 0, width: 1200, height: 400)
+    hover(session, nil)
+    hover(session, address)
+
+    XCTAssertEqual(label.stringValue, address, "a web address that fits was cut")
+  }
+
+  /// Pins that every web target is ASCII as the window receives it. Foundation punycodes every
+  /// host it accepts, right-to-left and mixed-script ones included, percent-encodes the rest, and
+  /// refuses a host that breaks the bidi rule, so no letter can reorder or pose as another in the
+  /// overlay.
+  func testEveryWebTargetIsASCII() {
+    for text in [
+      "http://\u{645}\u{62B}\u{627}\u{644}.example/", "http://\u{627}1.example/",
+      "http://\u{3042}.\u{645}/", "http://ex\u{E1}mple.com/",
+      "http://\u{2603}.example/\u{5D0}?\u{5D0}#\u{5D0}",
+      "http://a\u{5D0}1.example/", "http://1\u{627}.example/", "http:\u{645}\u{62B}",
+      "https://example.com/\u{645}\u{62B}\u{627}\u{644}",
+    ] {
+      if case .web(let url) = TerminalLinkTarget.classify(text) {
+        XCTAssertTrue(
+          url.absoluteString.unicodeScalars.allSatisfy(\.isASCII),
+          "\(text.debugDescription) became \(url.absoluteString.debugDescription)")
+      }
     }
   }
 
@@ -306,15 +411,75 @@ final class TerminalLinkClickTests: XCTestCase {
       ])
   }
 
-  /// Catches a click on a web address that does anything, even a message.
-  func testAWebAddressDoesNothing() async {
+  /// Catches a click on a shown web address that opens nothing, opens it as a file, or sends it as
+  /// a program's. The window gets one link from the user, bound to the tab's lifetime, so a
+  /// question it asks ends with the tab.
+  func testAClickOnAShownWebAddressSendsTheUsersLinkToTheWindow() async throws {
     let (applet, _, host, session) = makeApplet()
 
     await click("https://example.com/a", in: applet, session)
 
+    let request = try XCTUnwrap(host.requests.first)
+
+    XCTAssertEqual(host.openedLinks, [URL(string: "https://example.com/a")])
+    XCTAssertEqual(request.caller, .user)
+    XCTAssertTrue(request.lifetime === applet.tabs[0].lifetime)
     XCTAssertTrue(host.openedFiles.isEmpty)
     XCTAssertTrue(host.posts.isEmpty)
+  }
+
+  /// Catches an OSC 8 link that opens its text, and a web click bound to nothing. libghostty
+  /// reports the target on both hover and click, and the window gets that target.
+  func testAnOSC8WebLinkOpensItsTargetAndNeedsTheHover() async throws {
+    let (applet, _, host, session) = makeApplet()
+
+    session.onEvent?(.linkOpenRequested("https://example.com/real"))
+    XCTAssertNil(applet.linkClick, "a click with no hover was sent")
+
+    await click(
+      "https://example.com/real", hovering: "https://example.com/shown", in: applet, session)
+    XCTAssertTrue(host.requests.isEmpty, "a click on text other than the hover was sent")
+
+    await click("https://example.com/real", in: applet, session)
+
+    XCTAssertEqual(host.openedLinks, [URL(string: "https://example.com/real")])
+    XCTAssertEqual(
+      host.posts.map(\.text),
+      [TerminalLinkRefusal.changed.message, TerminalLinkRefusal.changed.message])
+  }
+
+  /// Catches a click on another scheme that does anything, even a message, and a web address with
+  /// a user name that opens.
+  func testOtherSchemesDoNothingAndAWebAddressWithAUserNameSaysWhy() async {
+    let (applet, _, host, session) = makeApplet()
+
+    await click("mailto:a@b.example", in: applet, session)
+    await click("ssh://host.example", in: applet, session)
+
+    XCTAssertTrue(host.posts.isEmpty)
     XCTAssertNil(applet.linkClick)
+
+    await click("https://trusted.example@evil.example/", in: applet, session)
+
+    XCTAssertTrue(host.requests.isEmpty)
+    XCTAssertEqual(host.posts.map(\.text), [TerminalLinkRefusal.notPlainAddress.message])
+  }
+
+  /// Catches a question for a web click that outlives its tab. Closing the tab ends the lifetime
+  /// the window's question waits on.
+  func testAWebClicksLifetimeEndsWhenItsTabCloses() async throws {
+    let (applet, _, host, session) = makeApplet()
+
+    applet.openResolvedTab()
+    applet.selectTab(at: 0)
+    await click("https://example.com/a", in: applet, session)
+
+    let lifetime = try XCTUnwrap(host.requests.first?.lifetime)
+    XCTAssertFalse(lifetime.hasEnded)
+
+    _ = await applet.closeTab(at: 0)
+
+    XCTAssertTrue(lifetime.hasEnded)
   }
 
   /// Catches a printed symlink that opens the file it leads to.
@@ -456,6 +621,105 @@ final class TerminalLinkClickTests: XCTestCase {
     XCTAssertEqual(applet.remoteSource(ofTabAt: 0), .host("server.example"))
     XCTAssertNil(applet.remoteSource(ofTabAt: 1))
     XCTAssertEqual(host.openedFiles, [URL(fileURLWithPath: file)])
+  }
+
+  /// Catches a remote marker that turns off web links. A web address names the same page from any
+  /// host, so on remote output it shows its target, opens on a click after the hover, and says
+  /// nothing. Both remote signals are covered: an OSC 7 from another host and a remote client.
+  func testAWebAddressOnRemoteOutputShowsAndOpens() async throws {
+    let (applet, _, host, session) = makeApplet()
+
+    session.onEvent?(.remoteHostReported("server.example"))
+
+    hover(session, "https://example.com/a")
+    XCTAssertEqual(previewText(of: applet), "https://example.com/a")
+    XCTAssertNil(noticeText(of: applet), "a public host showed the local notice")
+
+    await click("https://example.com/a", in: applet, session)
+
+    XCTAssertEqual(host.openedLinks, [URL(string: "https://example.com/a")])
+    XCTAssertTrue(host.posts.isEmpty)
+
+    let (clientApplet, _, clientHost, clientSession) = makeApplet()
+
+    clientSession.onEvent?(
+      .processStarted(TerminalProcessIdentity(pid: getpid(), started: 1, sessionGeneration: 1)))
+    try XCTUnwrap(watchers.last).found("ssh")
+    await Task.yield()
+    await Task.yield()
+
+    XCTAssertEqual(clientApplet.remoteSource(ofTabAt: 0), .client("ssh"))
+
+    await click("http://example.com/b", in: clientApplet, clientSession)
+
+    XCTAssertEqual(clientHost.openedLinks, [URL(string: "http://example.com/b")])
+  }
+
+  /// Catches a local address from remote output that opens with no word, or one the notice blocks.
+  /// The notice reads the host as WebKit does, so short and bracketed forms get it, and the click
+  /// still opens it, since under an `ssh -L` forward that is the address the user wants.
+  func testALocalAddressOnRemoteOutputShowsTheNoticeAndStillOpens() async throws {
+    let (applet, _, host, session) = makeApplet()
+
+    session.onEvent?(.remoteHostReported("server.example"))
+
+    for text in [
+      "http://127.1/", "http://[::1]:3000/", "http://localhost:8080/", "http://10.0.0.5/",
+    ] {
+      hover(session, text)
+      XCTAssertEqual(previewText(of: applet), text)
+      XCTAssertEqual(noticeText(of: applet), TerminalApplet.localAddressNotice, text)
+    }
+
+    await click("http://127.1/", in: applet, session)
+
+    XCTAssertEqual(host.openedLinks, [URL(string: "http://127.1/")])
+    XCTAssertTrue(host.posts.isEmpty)
+
+    hover(session, "https://example.com/")
+    XCTAssertNil(noticeText(of: applet), "the notice stayed for a public host")
+  }
+
+  /// Catches a refused web address on remote output that reads as a path. The scheme filter is the
+  /// same on remote output, so the overlay shows nothing, as on local output, and the click says
+  /// why the address was refused, never that the tab's clicks are off.
+  func testARefusedWebAddressOnRemoteOutputSaysWhyAsOnLocalOutput() async {
+    let (applet, _, host, session) = makeApplet()
+
+    session.onEvent?(.remoteHostReported("server.example"))
+
+    hover(session, "https://user@example.com/")
+    XCTAssertNil(previewText(of: applet), "the remote notice for paths showed for a web address")
+
+    await click("https://user@example.com/", in: applet, session)
+
+    XCTAssertTrue(host.requests.isEmpty)
+    XCTAssertEqual(host.posts.map(\.text), [TerminalLinkRefusal.notPlainAddress.message])
+  }
+
+  /// Catches a remote marker that lets a path, a local file link, or another scheme through now
+  /// that web addresses open. A path and a file link say why and open nothing, and another scheme
+  /// does nothing at all.
+  func testOnRemoteOutputPathsAndOtherSchemesStillOpenNothing() async throws {
+    let (applet, _, host, session) = makeApplet()
+    let file = try makeFile("a.txt")
+
+    session.onEvent?(.remoteHostReported("server.example"))
+
+    await click(URL(fileURLWithPath: file).absoluteString, in: applet, session)
+    await click(file, in: applet, session)
+
+    XCTAssertTrue(host.openedFiles.isEmpty)
+    XCTAssertEqual(
+      host.posts.map(\.text),
+      [TerminalLinkRefusal.remoteOutput.message, TerminalLinkRefusal.remoteOutput.message])
+
+    await click("ssh://host.example", in: applet, session)
+
+    hover(session, "ssh://host.example")
+    XCTAssertNil(previewText(of: applet))
+    XCTAssertTrue(host.requests.isEmpty)
+    XCTAssertEqual(host.posts.count, 2)
   }
 
   /// Catches a watcher left running after its tab closes, which would keep a descriptor and a

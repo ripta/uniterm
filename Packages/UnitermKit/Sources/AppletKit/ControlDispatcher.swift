@@ -578,7 +578,9 @@ public final class ControlDispatcher {
   public static let unreadable = AppletCommandError(
     .refused, "uniterm cannot read that path for you")
 
-  private static func refusal(for error: ScopedOpenError) -> AppletCommandError {
+  /// The refusal for a path that the scoped open did not open. A path outside the scope gets the
+  /// one uniform answer, and only a path inside it may say what is wrong with it.
+  public static func refusal(for error: ScopedOpenError) -> AppletCommandError {
     switch error {
     case .unavailable: return unreadable
     case .missing: return AppletCommandError(.failed, "nothing is at that path")

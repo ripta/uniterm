@@ -163,8 +163,8 @@ let package = Package(
       name: "TerminalApplet",
       dependencies: [
         "DirectoryResolution",
-        "AppletKit", "ProcessInspection", "SourceAccess", "StatusKit", "TerminalCapture",
-        "TerminalSurface", "Theme",
+        "AppletKit", "BrowserModel", "ProcessInspection", "SourceAccess", "StatusKit",
+        "TerminalCapture", "TerminalSurface", "Theme",
       ]),
     // The capture route that a terminal pane and the REPL share. It maps a session's frame failure
     // into the capture vocabulary. It sits above TerminalSurface and AppletKit, which know nothing

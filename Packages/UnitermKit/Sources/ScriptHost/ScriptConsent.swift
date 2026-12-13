@@ -850,6 +850,7 @@ extension ScriptHost {
     case .menuBar: return .menuBar
     case .askUser: return .askUser
     case .controllerCommands: return nil
+    case .pathRead: return nil
     }
   }
 

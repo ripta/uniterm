@@ -2,7 +2,7 @@
 
 **Status:** implemented
 **Created:** 2026-11-03
-**Updated:** 2026-11-26
+**Updated:** 2026-12-12
 
 ## Dependencies
 
@@ -69,6 +69,8 @@ decision.
 
 ### Scope
 
+Superseded in part by UTERM-018; see Decision Log.
+
 This proposal covers how a file reaches an applet from outside that applet's pane, and the power a controller needs to
 make an applet read a path.
 
@@ -121,6 +123,8 @@ starts, such as a shell or an exec driver, already holds those grants directly, 
 How a controller gets the power is settled in "How the path-reading power is granted".
 
 ### Which entry points open files
+
+Superseded in part by UTERM-018; see Decision Log.
 
 Original question: which app-level ways to open a file this proposal builds.
 
@@ -327,6 +331,7 @@ case.
 ### Where a routed pane goes
 
 Superseded in part by UTERM-036; see Decision Log.
+Superseded in part by UTERM-018; see Decision Log.
 
 Original question: where the router places the pane a routed file opens in.
 
@@ -419,6 +424,8 @@ a false label.
 
 ### Who may open by terminal click
 
+Superseded in part by UTERM-018; see Decision Log.
+
 Original question: a Cmd-click is the user's gesture, but a program chose the text. An OSC 8 hyperlink's text can read
 `README.md` while its target is `file:///Users/me/Documents/tax.pdf`. Who authorizes a click.
 
@@ -502,10 +509,12 @@ a libghostty that cannot mark rows, one remote session turns off clicks in that 
 - A routed pane starts in the file's folder, even when split beside a pane in another folder
 - A routed pane opens beside the pane the request came from, never in another window, and never joins a group a
   controller owns, tested against a fixture group and again against UTERM-004's groups once its M4 lands
+  Superseded in part by UTERM-018; see Decision Log.
 - A routed new window holds only the routed pane, starts no other shell, and inherits no directory
 - A saved choice survives a round trip through an older build, and a corrupt or unknown entry falls back to the rank
 - A batch opens in one new window, splitting the largest pane each time, and a window with a sheet attached is
   treated as having no room
+  Superseded in part by UTERM-018; see Decision Log.
 - The "Open With" choice lists every applet that declares the file's type, can save the choice for the file's exact
   type, and lets the user clear it
 - A saved choice for one type never routes a type that conforms to it, and a saved choice naming a missing applet, or
@@ -826,6 +835,7 @@ Amended 2026-11-17; see Decision Log.
 - A relative path clicked in the terminal is refused
 - A `file:` hyperlink naming another host never opens a local file
 - A Cmd-click on a web URL or another non-file scheme does nothing
+  Superseded in part by UTERM-018; see Decision Log.
 - The open-URL and mouse-over-link actions reach the app through the terminal surface protocol
 - A click while an earlier one in the same tab is still being checked is refused with a message, so a click loop
   cannot park a thread per click
@@ -861,6 +871,7 @@ Amended 2026-11-17; see Decision Log.
   label's accessibility identifier is `terminal-link-preview`. It shows nothing for a relative path, a web address, or a
   link to another host. When the tab is marked remote it shows "This output may be from another host. A click opens
   nothing." and no target. A refusal after a click goes to the pane's status bar as a warning.
+  Superseded in part by UTERM-018; see Decision Log.
 - The remote marker covers the whole tab, since libghostty cannot mark rows, and it lasts as long as the tab's session.
   Each tab is its own session, so a second tab is unaffected. It never clears. Two signals set it:
   - A remote client in the session's process tree. The list is `ssh`, `mosh-client`, `mosh`, `telnet`, `rlogin`,
@@ -1462,6 +1473,29 @@ Amended 2026-11-03 and 2026-11-04; see Decision Log. Moved from M2. This milesto
 - 2026-11-26: Superseded in part by UTERM-065. An exec driver that holds UTERM-065's per-run read grant brings opens,
   and names paths in its scope. This replaces the 2026-11-16 best guess 8, that an exec driver brings no opens, for a
   driver that holds the grant.
+- 2026-12-12: Superseded in part by UTERM-018. A file the user opens from Finder, the Dock, File > Open, or Open With
+  walks to the nearest pane in the origin's window whose applet opens its type, and that pane adds it as a tab. Only a
+  file whose applet has no such pane opens in a new pane beside the origin. A batch from those sources works like a
+  drop: each applet's files become tabs in its nearest pane, and a group with no such pane opens in one new pane in
+  the origin's window that holds its files as tabs. This replaces, for those sources, "Where a routed pane goes"'s
+  rule that a routed pane opens beside the pane the request came from and its rule that a batch opens in one new
+  window, and the M1 checks that say so. A program's open and a terminal click keep both rules. The placement tests
+  moved to the walk in `NearestOpenTests`, and `FileOpenUITests` checks the tabs.
+- 2026-12-12: Superseded in part by UTERM-018, for terminal clicks. A Cmd-click on an `http` or `https` address shown on
+  Cmd-hover opens it through UTERM-018's walk, in the nearest browser pane, or after the user agrees to hand it to
+  macOS. That holds on remote-marked output too. A path, a `file:` link, and any other scheme on marked output still
+  open nothing, and another scheme does nothing on local output either. A web address with a user name is refused.
+  This replaces "Which entry points open files"'s "A click on a web URL or any other non-file scheme does nothing new",
+  the out-of-scope line in "Scope" for a web URL clicked in the terminal, the M6 check that such a click does nothing,
+  and, for web addresses, "Who may open by terminal click"'s rule that a click on marked output opens nothing. M6's
+  display gains two things. Cmd-hover on a web address shows the address the window will receive, which for an OSC 8
+  link is its target. On marked output, when that address's host is `localhost`, or a loopback, unspecified,
+  link-local, or private-range literal, a second line says "This address resolves on this Mac, not on the other
+  host." The host is read as WebKit's WHATWG parser reads it, so short and numeric forms get it too. Its label's
+  accessibility identifier is `terminal-link-notice`. A clicked path now walks to the nearest pane that opens it, as
+  File > Open does, and a folder still opens a new terminal pane beside the clicked one. This replaces, for terminal
+  clicks, the earlier 2026-12-12 entry's "A program's open and a terminal click keep both rules", and the 2026-11-17
+  M6 best guess 9, that a click "opens beside the clicked pane".
 
 ## References
 

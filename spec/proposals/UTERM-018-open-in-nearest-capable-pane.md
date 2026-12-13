@@ -1,8 +1,8 @@
 # UTERM-018: Open in the Nearest Capable Pane
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-08
-**Updated:** 2026-11-28
+**Updated:** 2026-12-12
 
 ## Dependencies
 
@@ -76,18 +76,21 @@ The walk covers four sources:
 
 - Links clicked in an applet: the text viewer's PDF, RTF, Word, and Markdown links, and the browser's own new-tab
   clicks and non-web scheme hand-offs
-- Files opened from Finder, the Dock, and File > Open (Cmd-O). Each applet's pane-local Open… stays as it is: it
-  always opens in its own pane.
+- Files opened from Finder, the Dock, File > Open (Cmd-O), and File > Open With, including the file that Open With's
+  Clear Saved Choice routes again. Each applet's pane-local Open… stays as it is: it always opens in its own pane.
 - A Cmd-click on a URL or path in a terminal pane
 - Open requests from Janet scripts and UTERM-004 controllers
+
+Amended 2026-12-12; see Decision Log.
 
 ### An open with no origin pane
 
 A Finder or Dock open and Cmd-O with no pane focused have no origin pane. The walk then starts at the focused pane of
 the most recently key window, the anchor UTERM-015 already uses for routed opens.
 
-A script or controller never takes its origin from focus. Its origin is its source pane, or the source pane the user
-granted an unbound caller. See "Scripts and controllers". Amended 2026-11-09; see Decision Log.
+A script or controller never takes its origin from focus. Its origin is its source pane. A program that runs in no
+uniterm tab starts beside its most recently opened pane that is still open in its own window, or else at that window's
+largest pane, as UTERM-069 settles. See "Scripts and controllers". Amended 2026-12-12; see Decision Log.
 
 ### What a pane does with an open
 
@@ -193,10 +196,11 @@ navigation, and reaches only browser panes the requester created. A file open ne
 path, and lands only in a pane the requester may address. The path-reading power governs the read, not the target.
 
 The walk filters by the requester's authority before it ranks by distance, as UTERM-004's nearest rule does. Its origin
-is the requester's source pane, and an unbound caller's origin is the source pane the user granted it. With no capable
-pane it may address, the request fails with a structured not-found error, unless the open may make a pane as described
-below. It never hands off to macOS, and it asks the user only what the user's own open of that file asks. The
-permissions keep UTERM-004's meanings and admission, which carry their skew rules. Amended 2026-11-27; see Decision Log.
+is the requester's source pane. A program that runs in no uniterm tab starts beside its most recently opened pane that
+is still open in its own window, or else at that window's largest pane, as UTERM-069 settles. With no capable pane it
+may address, the request fails with a structured not-found error, unless the open may make a pane as described below.
+It never hands off to macOS, and it asks the user only what the user's own open of that file asks. The permissions keep
+UTERM-004's meanings and admission, which carry their skew rules. Amended 2026-12-12; see Decision Log.
 
 This leaves one thing undone: a REPL script cannot open a link in the user's own browser pane beside it. Doing that
 would need a new power and would reverse UTERM-005's settled conclusion that program opens reach "a program's own
@@ -378,8 +382,9 @@ printed on a remote host resolves on this Mac instead, with the user's cookies. 
 forward and wrong otherwise. Open: what a click on such a URL does on remote-marked output.
 
 Decision: a hover notice. On remote-marked output, Cmd-hover on a URL whose host is `localhost`, or a loopback,
-link-local, or private-range literal, says the address resolves on this Mac. The click still opens it. The host is
-classified as WebKit parses it, not from the raw text.
+unspecified, link-local, or private-range literal, says the address resolves on this Mac. The click still opens it.
+The host is classified as WebKit parses it, not from the raw text. A host the classifier cannot read gets the notice
+too. Amended 2026-12-12; see Decision Log.
 
 Leaves undone: a hostname that resolves to a local address, or a DNS rebinding, gets no notice. A remote client
 UTERM-015 does not mark gets no notice either. WebKit does not expose the resolved address, and resolving on hover
@@ -389,6 +394,19 @@ Rationale: it names the one way a remote web URL differs, while keeping the `ssh
 the forwarded case the question calls correct. Under UTERM-015's whole-pane marker it would also refuse local
 `localhost` links after any `ssh` in the pane. Asking repeats what hover showed, the same as the rejected ask in
 "Terminal links from remote output".
+
+### Version skew of the file open call
+
+The file open call crosses deploy units. On one side are the bundled Janet helper, native controllers, and external
+programs, which send it. On the other is the app, which answers it.
+
+Decision: old to new changes nothing. An older helper, controller, or program never sends the call, and every call it
+does send keeps its tag and meaning. New to old is refused by name: an older app does not know the call's tag, so it
+refuses the call before any effect, with text that names the tag and says to update. Neither side depends on a deploy
+order. Added 2026-12-12; see Decision Log.
+
+Rationale: the call takes a tag no call used or retired, at ScriptWire 0 under UTERM-063, so no existing message
+changes meaning and each side meets only calls it reads or refuses by name.
 
 ## Design Decisions (Open)
 
@@ -445,7 +463,8 @@ None.
 - The walk never chooses a pane in another window
 - A pane that cannot open the target right now handles the open the way its own Open… does, and the walk never moves
   the open to a farther pane
-- A `file:` URL is matched as a file, not by its scheme
+- A `file:` URL is never matched by its scheme. A source that opens one sends it as a file, and one that reaches the
+  link route is refused. Amended 2026-12-12; see Decision Log.
 - An origin pane that closes while a user open is in flight is revalidated at placement, and the open falls back to
   the no-origin anchor
 - The distance metric lives in the pane model, and UTERM-004's nearest rule can call the same code
@@ -462,19 +481,19 @@ None.
 
 **As built:**
 
-- The walk is `OpenWalk` in the window kit, and `RoutedOpener.route(_:from:caller:lifetime:)` is its entry point. It
-  answers with a destination pane, a new pane for a file, a hand-off to macOS, a cancel, or a refusal. A new pane
-  carries the origin as checked after the last wait. Delivery is the caller's. The window's link delivery calls it, from
-  M2. Finder and File > Open keep the old placement, and M3 and later still wait on UTERM-062. Amended 2026-11-28; see
-  Decision Log.
+- The walk is `OpenWalk` in the window kit. `RoutedOpener.route(_:from:caller:lifetime:)` is its entry point for a
+  link. It answers with a destination pane, a hand-off to macOS, a cancel, or a refusal. A `file:` URL is refused
+  before any path is looked at. Delivery is the caller's. The window's link delivery calls it, from M2. The user's
+  files walk through `openNearest`, from M3, and a program's file open has a route of its own, from M5. Amended
+  2026-12-12; see Decision Log.
 - The caller is the user or a program. A user whose origin is gone starts at the focused pane of the window that was
   key last. A program whose pane is gone is refused by name before any path is looked at, and never takes the user's
   focus, as ADR-16 P3 requires. A program's open also never hands a link to macOS.
 - A program's open never walks. `OpenWalk.programDestination` takes only the pane the program names, and only when its
   applet is the winning type. A file also needs an applet that takes a file as its source. Otherwise a URL open is
-  refused by name, and a file open asks for a new pane beside the program's pane, which is placement and not a walk. A
-  program's open never reaches a pane the user made by position, as ADR-14 requires. `userCandidates` serves the
-  user's walk alone. Amended 2026-11-28; see Decision Log.
+  refused by name. A program's file open makes a new pane only by placement, never by a walk; see M5. A program's open
+  never reaches a pane the user made by position, as ADR-14 requires. `userCandidates` serves the user's walk alone.
+  Amended 2026-12-12; see Decision Log.
 - `MainWindowController.userCandidates(appletTypeID:in:)` holds the controller-owned-group filter, so the walk and
   UTERM-061's palette share it.
 - The pane model's `nearestOrder(from:)` and `nearest(from:among:)` hold the metric and the tie rule once. They return
@@ -515,7 +534,8 @@ None.
   claim another origin.
 - The window routes the link as the request's caller, the user's for a click, from the clicked pane. A pane route goes to the pane's applet through the
   new `URLTabOpening` contract in the applet kit, and the pane takes focus. A hand-off to macOS and a cancel answer as
-  such. A `newPane` route cannot come from a link, so it is refused with a message.
+  such. The router refuses a `file:` URL that reaches the link route, with a message. Amended 2026-12-12; see
+  Decision Log.
 - `BrowserApplet.openLink(_:)` opens a tab after the selected one, selects it, loads it, and takes the keyboard only
   when the pane held it. The address meets the page scheme rule, and a refused scheme posts and opens nothing. The tab
   uses the pane's one website data store, restores like any tab, and never counts toward the page tab limit.
@@ -549,7 +569,7 @@ None.
 
 ### M3: Files from Finder and File > Open
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 Starts after UTERM-062 M5, so every viewer takes an open as a tab.
 
@@ -579,14 +599,51 @@ Starts after UTERM-062 M5, so every viewer takes an open as a tab.
 - That new pane never joins a group a controller owns
 - A saved per-type choice whose applet has no pane opens a new pane of the saved applet, not of a nearer one
 
+**As built:**
+
+- The user's opens go through `RoutedOpener.openNearest`. Finder and the Dock reach it through the launch coordinator,
+  and File > Open through its command. Open With walks to the nearest pane of the picked applet too, and Clear Saved
+  Choice routes the file again through the same walk; see Decision Log. Each file resolves through `FileRouter`, and
+  each group takes the walk's own destination. A pane adds its files through the existing `TabAdding` call, so no
+  viewer changed. Amended 2026-12-12; see Decision Log.
+- A program's open never walks. An allowed Launch Services sender and `uniterm open` keep one new pane for each file:
+  one file beside the program's pane, and a batch in one new window. A terminal click keeps it too, until M4. So no
+  program's open adds a tab yet, and the opening kind it spends at admission, which UTERM-075 built, is the whole of
+  the spend check. The user's own opens still spend nothing. A test pins each of these; see Decision Log. Amended
+  2026-12-12: M5 settled that this placement stays for `uniterm open` and a sender; see Decision Log.
+- The questions come in this order: the type chooser, once for each ambiguous type, then the confirmation above 10
+  files, which counts the tabs and the new panes. The router types the files before the confirmation, so it can count
+  them; see Decision Log. A group pane waits for the confirmation's sheet to leave its window before it is placed.
+- The confirmation counts a group's new pane from the catalog's list of applet types that take a file as a tab,
+  since no applet is made before the user answers. A catalog test holds the list, and the walk's own test for a file,
+  to the applets' conformances; see Decision Log.
+- A pane that the walk finds but that holds no tabs gets no file. Its group opens in a new pane instead. No shipped
+  applet is such a pane, as the catalog test proves.
+- A routed tab in a map with unsaved edits asks nothing and leaves the edited tab. A map test drives it through the
+  same tab-adding call the walk makes. Unchanged from UTERM-062, and proven there: Reopen Closed Tab or Pane brings
+  back any closed tab, and each applet's own Open… opens in its pane.
+- `uniterm open`'s help said every path opens "in a new pane beside" the command's pane. It now says a batch opens in a
+  new window and no path opens in a pane already open.
+- UTERM-015 records the change as superseded in part, with a Decision Log entry. Its placement tests that cover the
+  user's sources moved to the walk: beside the origin in the file's folder, the largest pane for a batch, and a new
+  window for a sheet, a full window, or no window. The tests of the old placement stay, since `uniterm open` and an
+  allowed Launch Services sender use every case of it. Amended 2026-12-12: M4 moved terminal clicks to the walk; see
+  Decision Log.
+- The confirmation counts only the files that would open, and a decline still posts the refusals; see Decision Log.
+- Left to the user: an open from the real Finder and the real Dock, one file and a batch, landing as tabs in the
+  nearest viewer. No test can send an event as Finder, so a sender fixture covers it.
+
 ### M4: Terminal clicks
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 Starts after UTERM-015 M6, which builds Cmd-hover, the binding to the shown target, and the remote marker, and after
 UTERM-062 M5, so a clicked file adds a tab.
 
-- A Cmd-click on a web URL or OSC 8 link in a terminal pane opens through the walk
+Amended 2026-12-12; see Decision Log.
+
+- A Cmd-click on an `http` or `https` URL in a terminal pane, printed or as an OSC 8 link's target, opens through the
+  walk. One with a user name before its host is refused
 - A Cmd-click on a path opens through the walk, under UTERM-015's rules for who may open
 - The open-URL action reaches the app through the terminal surface protocol, per ADR-01
 - An OSC 8 `file:` link opens as a file, under the same rules as a clicked path
@@ -600,11 +657,50 @@ UTERM-062 M5, so a clicked file adds a tab.
 - UTERM-015's proposal records the new hover notice in M6's display
 - UTERM-015's proposal records that its remote-marker rule no longer refuses web URLs, and its M6 check that a web
   URL click does nothing is amended
-- Cmd-hover on an `http` or `https` URL shows its real target, whatever its OSC 8 text says
+- Cmd-hover on an `http` or `https` URL shows its real target, whatever its OSC 8 text says, in the form the window
+  receives it
+
+**As built:**
+
+- The terminal sends a shown web address to the window as the user's link, through the M2 host call, with the tab's
+  lifetime. So the walk, the hand-off question, and its end when the tab closes are M2's, unchanged. A web click has
+  no per-tab bound; see Decision Log. A click on remote-marked output skips the remote refusal for web addresses only.
+- The terminal's scheme filter is `http` and `https` as web links, and `file:` and absolute paths as files. Every
+  other scheme does nothing and says nothing, on local and remote output alike. A web address with a user name, or
+  with characters the overlay could not show, is refused with its own message, on remote output too. See Decision
+  Log for both.
+- Foundation encodes a non-ASCII host as punycode and a space as `%20`. The overlay shows that encoded address, which
+  is what the window receives, and the click stays bound to the text libghostty reported; see Decision Log. A test
+  pins that every web target is ASCII, right-to-left and mixed-script hosts included.
+- The overlay never cuts a web address inside its host. The scheme and the authority WebKit reads the host from stay
+  whole, with the character after them, and only the rest loses its middle. When even that does not fit, the label
+  wraps to more lines. A path keeps the middle cut UTERM-015 settled. See Decision Log.
+- The notice is a second line in the overlay, below the target, with its own accessibility identifier,
+  `terminal-link-notice`. The target's label keeps holding only the target. It reads "This address resolves on this
+  Mac, not on the other host." It shows only on remote-marked tabs.
+- The host classifier lives in the browser's model module, which has no AppKit or WebKit, and the terminal now
+  depends on it. It reads the authority and host by the WHATWG rules for special schemes, maps the host with NFKC,
+  case folding, and default-ignorable removal, and parses IPv4 in every short, octal, hex, and whole-number form. A
+  bracketed host goes to libc's IPv6 parser. It judges both the reported text and Foundation's form. A host it cannot
+  read counts as local; see Decision Log for that and for the ranges.
+- Residual. The mapping is not the whole UTS 46 table. A host that UTS 46 maps to a local literal and NFKC does not
+  could miss the notice. A non-ASCII digit left in the last label counts as local, which covers the likely cases.
+- A clicked path walks through `openNearest` from the clicked pane. A file adds a tab to the nearest viewer, and a
+  folder for the terminal opens a new terminal pane beside the clicked one. No terminal click goes through the no-walk
+  route now, so only a program's open does.
+- The surface needed no change. libghostty already reports an OSC 8 link's target on hover and on click, and the
+  integration test gained a row whose link text is itself a different web address.
+- Two doc lines for the path click sat above the load-failure banner's handler. They moved with the handler.
+- UTERM-015 records the change as superseded in part, with a Decision Log entry.
+- Left to the user: how the notice reads in the overlay on a real remote session, such as `ssh` with `-L 8080:...`
+  and a printed `http://localhost:8080/`, in both themes. `TerminalLinkUITests` attaches a screenshot of it from a
+  scripted OSC 7. The notice also shows for a host the classifier cannot read, which WebKit will likely refuse.
+- Not run yet: `TerminalLinkUITests`, with its two new web tests. The UI runner timed out enabling automation mode, so
+  the class has not run against this change. The UI tests build.
 
 ### M5: Scripts and controllers
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 Starts after UTERM-004 M6, UTERM-005 M8, and UTERM-015 M4, which build the permission framework, browser navigation,
 and the path-reading power, and after UTERM-062 M5, so a script's file open adds a tab.
@@ -613,8 +709,9 @@ and the path-reading power, and after UTERM-062 M5, so a script's file open adds
 - A program's open names the existing pane it lands in, or opens a new pane by placement, and never walks to an
   existing pane when it arrives. Two opens naming one pane land in that pane
 - The walk considers only panes the requester may address, and a URL open reaches only browser panes it created
-- An open from a script starts at its source pane, or at the source pane the user granted an unbound caller, never at
-  the focused pane
+- An open from a script starts at its source pane, never at the focused pane. A program that runs in no uniterm tab
+  starts beside its most recently opened pane that is still open in its own window, or else at that window's largest
+  pane, as UTERM-069 settles. Amended 2026-12-12; see Decision Log.
 - With no capable pane the requester may address, and no pane it may make, the request fails with a structured
   not-found error, asks nothing, and hands nothing to macOS
 - A request without the power is refused before any pane is touched
@@ -634,6 +731,46 @@ and the path-reading power, and after UTERM-062 M5, so a script's file open adds
 - The open request travels in a message under UTERM-004's admission. ScriptWire is at 0 under UTERM-063, so the message
   lands in place, and a request a build cannot read is refused by name before any effect. Amended 2026-11-27; see
   Decision Log.
+
+**As built:**
+
+- The call is `open-file`, a new ScriptWire call under a tag no call used or retired. Janet calls it as
+  `(uniterm/open-file path &named pane)`. ScriptWire and the scripting API stay at 0, and a build that does not know the
+  call refuses its tag by name. It answers an outcome record: `opened` with the identities of the pane and the tab, and
+  `new-pane` when it made one. A failure is `not-found`, `refused` for a missing power, which the text names, or
+  `rate-limited`. `cancelled` is an answer, not a failure, and no file type asks the question it is kept for. See
+  Decision Log for the shape, which UTERM-049 M3 builds on.
+- One call serves scripts and native controllers, since both reach the host's call boundary. The host passes the run's
+  read scope and its powers, and the window side reads them again after every wait. The checks run in a fixed order
+  before any effect: the path's form, a named pane, path-read and the opening budget, the scoped open, the route, then
+  pane control, browser navigation, the program's own pane, the pane's control, and room. A refusal before the scoped
+  open reads no path. The refusals after it come once the descriptor is open: the route's, pane control, browser
+  navigation, a disconnected source pane, and no room. The route needs the kind the scoped open found, and which power
+  the open needs is known only after the route. Every refusal adds no tab or pane and spends no turn, and tests assert
+  each.
+- The route resolves the file through `FileRouter`, with the kind the scoped open found, and lands only through
+  `OpenWalk.programDestination`. It never walks, never asks, never posts, and never hands off. It is the only route
+  a program's file takes. A `file:` URL that reaches the window's link path is refused for every caller, so nothing
+  there asks the type chooser. Amended 2026-12-12; see Decision Log.
+- A new pane is made only for an applet the catalog does not list as taking files as tabs, under pane control. A program
+  in a tab opens it beside its own pane, which it must be able to address, as `open-pane` requires. A program that runs
+  in no uniterm tab opens it where its `open-pane` in its own window does, through the same code. It joins the run's
+  group and starts disconnected. A pane that loads a page needs browser navigation too. The catalog lists the browser as the one such
+  applet, and a catalog test holds that list to the applets that declare a web scheme. A fixture applet stands in for
+  the browser's file types, which UTERM-049 M2 adds.
+- A URL open stays the browser's `open` command, which already needs browser navigation and reaches only a pane the
+  program may address. New tests pin both, beside the browser's tests that pin the selected tab and the keyboard.
+- The open routes the real path of the descriptor the scope check judged, so a link the script names opens as the file
+  it leads to. The descriptor stays open until the tab or pane is added. Right before, the descriptor must still lie in
+  the scope and still have that real path; see Decision Log. Residual: the viewer and the factory then read the file
+  again by path, since the viewers' open paths stay as they are. A swap of the file after that check reaches what the
+  viewer reads. Only a program that can write the file system can make the swap: a native controller or an external
+  program, neither of which is sandboxed. It rests on the ground UTERM-015 accepted for its hard-link risk: the swap
+  needs write access to a directory in the scope. A sandboxed Janet script cannot make the swap.
+- `uniterm open` and an allowed Launch Services sender keep one new pane for each file; see Decision Log. Their code
+  comments already said so after M4, so no code changed for them.
+- Left to the user: none beyond the UI runs. Not run: `ScriptRunUITests`, with its one new test, and
+  `ScriptOpenUITests`. The UI tests build.
 
 ## Decision Log
 
@@ -795,6 +932,160 @@ and the path-reading power, and after UTERM-062 M5, so a script's file open adds
   session, and the user's own opens spend nothing. M5's check said a script's file open into a viewer is refused as busy
   past UTERM-062's bound. It now spends the opening kind keyed by source and is refused as `rate-limited`. The Impacts
   entry for UTERM-062 follows. M3 and M5 are not started. (user decision, UTERM-075)
+- 2026-12-12: M3 best guesses (work-queue best guess).
+  1. Open With and Clear Saved Choice walk too. "Sources" names File > Open, and Open With sits beside it in the File
+     menu. "Rank versus distance" walks to the nearest pane of the applet the user picks. If wrong, Open With splits a
+     new pane beside the origin as before.
+  2. A program's open never walks, and keeps one new pane for each file, until M5. That covers an allowed Launch
+     Services sender and `uniterm open`. "Scripts and controllers" says a program's open never walks, and M5 owns where
+     it lands. Grouping a program's batch into tabs would change its approval question, which says each path opens in
+     its own pane. The M3 check on a program's routed opens that add a tab holds, since none adds a tab yet and every
+     one spends at admission. If wrong, `uniterm open` and a sender's batch should group into tabs, and their questions
+     change.
+  3. "Takes a file as a tab" means the applet adopts `SourceReplacing`, as "Applets whose open makes a new pane" says.
+     The catalog test also proves every such shipped applet adds a tab for each file.
+  4. The type chooser asks before the confirmation, so the confirmation can count exactly. The router types every file
+     before the confirmation. A user's own files may be typed before they ask, and a program's open asks before any
+     path is looked at, as before. If wrong, the confirmation asks first and cannot count an ambiguous type.
+  5. The confirmation reads, for example, "8 open as tabs in panes already in this window. 4 open in 2 new panes." It
+     counts a group's new pane from a catalog list of the applet types that take a file as a tab, since no applet is
+     made before the answer. The list is a new `BuiltInApplets` field, not a declaration field, and a catalog test holds
+     it to the applets' conformances.
+  6. A single file with no capable pane opens beside the origin, and a batch's group pane splits the largest pane, as
+     "The prompt when nothing opens a file" and "How a batch walks" each say.
+  7. `uniterm open`'s help was corrected to the placement it has, since it does not walk. The plan expected it to walk.
+  8. A pane the walk finds but whose applet cannot add tabs gets no file, and its group opens a new pane instead. A
+     routed file must never replace what a pane shows, under "What a pane does with an open". No shipped applet is
+     such a pane, and the catalog test proves it. If wrong, such a pane would replace its source, which no decision
+     allows.
+- 2026-12-12: Amended "Sources" for M3's review. Its second item read "Files opened from Finder, the Dock, and File >
+  Open (Cmd-O)." It now also names File > Open With, and the file Open With's Clear Saved Choice routes again, since
+  M3 walks both; see best guess 1 above. (work-queue best guess)
+- 2026-12-12: M3 review fix. The batch confirmation counted every file the user chose, refused ones included, while its
+  detail counted only the files that open. A decline also dropped the refusals unposted. The confirmation now asks only
+  when more than 10 files would open, its title counts those, and refusals are posted whether or not the user
+  confirms. A program's open and a terminal click ask before any path is looked at, so their question still counts
+  every file. (work-queue best guess)
+- 2026-12-12: M4 best guesses (work-queue best guess).
+  1. The host classifier lives in the browser's model module, which imports no AppKit or WebKit and already holds the
+     address rules. The terminal gains one package dependency on it. If wrong, it moves to the applet kit.
+  2. On local output, `http` and `https` open as web links, `file:` opens as a path, and every other scheme opens
+     nothing, `mailto` included. M4 says "web URL", and a printed app scheme would start another app. If wrong,
+     `mailto` joins, and the walk opens the mail app without asking.
+  3. The hover shows the address libghostty reported, which for an OSC 8 link is its target. When Foundation encodes
+     it, such as a non-ASCII host as punycode or a space as `%20`, the overlay shows the encoded form, since that is
+     what the window receives and what opens. The click stays bound to the reported text. If wrong, such an address
+     is refused, and printed non-ASCII links stop opening.
+  4. A web address with a user name before its host is refused, with its own message. `trusted.example@evil.example`
+     reads as one host and loads the other, and a middle-cut overlay could hide which follows. This matches the
+     `file:` link rule. If wrong, such addresses open and show whole.
+  5. "Private-range" includes 100.64/10 and the old site-local fec0::/10. NAT64 64:ff9b::/96 is left out. 0.0.0.0/8
+     and `::` count as unspecified, which the M4 check names through `0.0.0.0`. An IPv4-compatible `::a.b.c.d` is
+     judged by the IPv4 inside it.
+  6. A web click has no per-tab bound. Nothing parks a thread, the window asks its questions one at a time, and a
+     queued question whose tab closed never shows. If wrong, a per-tab flag like the path click's would bound it.
+  7. The notice appears only on remote-marked tabs, as the decision states.
+  8. The path click handler moved beside the link handler in the window.
+  9. The classifier fails toward the notice. A host whose last label is a number but which fails the IPv4 parse, a
+     bracketed host libc rejects or one with a zone, bytes that are not UTF-8, an empty host, and a non-ASCII digit in
+     the last label all count as local. WebKit refuses most of them, so the notice costs nothing, and a reading where
+     the two parsers part still warns. Both the reported text and Foundation's form are judged.
+- 2026-12-12: Amended M4's first check and its last for the best guesses above. The first said "A Cmd-click on a web
+  URL or OSC 8 link in a terminal pane opens through the walk". It now names `http` and `https`, printed or as an OSC 8
+  link's target, and refuses one with a user name. The last said Cmd-hover "shows its real target, whatever its OSC 8
+  text says", and now adds "in the form the window receives it". Amended "Loopback and private addresses from remote
+  output", which listed loopback, link-local, and private-range literals. It now adds unspecified literals and a host
+  the classifier cannot read, per best guesses 5 and 9. (work-queue best guess)
+- 2026-12-12: M4 review fix. The overlay cut every target in the middle, web addresses included. In a narrow pane,
+  `https://accounts.example.com.attacker.example/…/accounts.example.com/login` read as
+  `https://accounts.example.com…accounts.example.com/login`, the same hazard best guess 4 refuses user names for. A web
+  address now keeps its scheme and authority whole, as WebKit's rules read them, plus the character after them. Only
+  the rest is cut. When the scheme and host alone do not fit, the label wraps to more lines rather than refusing the
+  address, since a wrap shows the host whole and keeps the link usable. An address whose authority WebKit would read
+  only after stripping spaces is never cut at all. A path keeps the middle cut UTERM-015 M6 settled. It names a local
+  file and has no host for a cut to forge. The review also asked whether a web target can hold non-ASCII. It cannot:
+  Foundation punycodes every host it accepts, percent-encodes the rest, and refuses a host that breaks the bidi rule.
+  A test pins it. (work-queue best guess)
+
+- 2026-12-12: M5 best guesses (work-queue best guess).
+  1. `uniterm open` and an allowed Launch Services sender keep their placement: one new pane for each file, never a
+     walk, and never a tab in a pane that exists. M3's best guess 2 said this held "until M5", and it is now the
+     outcome. Neither path can name a pane, and their own approval questions decide their authority under UTERM-015.
+     M5's checks are about the `open-file` call. If wrong, a program's batch groups each applet's files as tabs in one
+     new pane, and `uniterm open`'s and a sender's approval texts, which say each path opens in its own pane, change.
+  2. The call's power in the call table is a new path-read entry. The lint then flags an `open-file` in a file that
+     does not declare path-read. The call boundary asks nothing of it, since the scope is checked against the path at
+     the read. If wrong, the table names no power, and the lint loses that finding.
+  3. A named pane needs path-read and a pane the program may address, not pane control. It rests on "Scripts and
+     controllers": "The path-reading power governs the read, not the target." ADR-14 P8 makes pane control a power of
+     its own, and `open-tab` needs it to add a tab, so a review flagged a plausible conflict with P8. If the user rules
+     that adding a tab is pane control, pane control joins for a named pane.
+  4. Several winners, a named pane that does not take the file, and a type no applet opens all answer not-found, and a
+     named pane never falls through to a new pane. "The structured error" in the several-winners check reads as the
+     not-found the check before it names. If wrong, several winners answer `refused`.
+  5. A program that runs in no uniterm tab follows the rule UTERM-069 settled on 2026-11-26 for an open into its own
+     window. Its new pane goes beside its most recently opened pane that is still open there, or else splits the
+     window's largest pane. The call shares `open-pane`'s code for that pick. With no window, it gets the existing
+     open-a-pane-first error. It never uses the user's focus. A program in a tab opens beside its own pane, which it
+     must be able to address, as `open-pane` requires of the pane it names. If wrong, a disconnected source pane would
+     not stop a made pane, which ADR-14 P12 rules out.
+  6. A pane the call makes starts disconnected, as `open-pane` defaults. If wrong, the call gains a control option.
+  7. A tab the call adds is owned by the program, so its identity is in the program's tab scope. UTERM-049 says tabs
+     from a tab file are not controller tabs, which its M3 decides for the tabs inside such a pane.
+  8. The applets whose pane loads a page are a catalog list, which holds the browser now. If wrong, the rule reads
+     each declaration's schemes, and a fixture applet would declare one.
+  9. A cancelled question answers an outcome record, `{:outcome cancelled}`, not a new failure kind, so an older
+     program's reader of failure kinds never meets an unknown one. No file type asks a question in M5, so nothing
+     produces it yet. A test pins the record.
+  10. Pane control or browser navigation that the run declared and that does not stand is refused, never asked. The
+      call boundary returns before the extra-power question for a call whose table power it does not check, and which
+      power a file open needs is known only after the route. The refusal says the run declared the power.
+  11. The open routes and delivers the real path of the descriptor the scoped open judged, not the spelling the script
+      sent, and holds the descriptor until the add. A link in scope that leads to a file in scope opens as that file.
+  12. The opening budget is checked before the path is opened and spent at the effect, so a program past its budget
+      opens no descriptor.
+  13. A program with no path-read power, and one that declared it and holds it only once, are refused with text that
+      names path-read. Either knows its own grant, so the text says nothing about any path. A path outside the scope
+      gets the one uniform answer.
+- 2026-12-12: Amended M5's fourth check, "An open with no origin pane", and the second paragraph of "Scripts and
+  controllers", as a correction of fact. Each said a caller with no tab of its own starts at "the source pane the user
+  granted an unbound caller" or "the source pane the user granted it". UTERM-069 removed Grant Access, and settled on
+  2026-11-26 where such a program's open into its own window lands: beside its most recently opened pane that is still
+  open there, or else at the window's largest pane. Each text now states that rule in place of the stale wording.
+  (work-queue best guess)
+- 2026-12-12: Added the settled decision "Version skew of the file open call", from M5's review. Old to new changes
+  nothing, new to old is refused by name, and nothing depends on a deploy order. (work-queue best guess)
+- 2026-12-12: M5 review fix. The check right before delivery asked only that the descriptor still lay in the scope, not
+  that its real path was still the path delivered. A file renamed inside the scope, with a link to a file outside put
+  in its old place, passed the check while the viewer was handed the link. A regression test saw the tab added. The
+  check now also requires the descriptor's real path to equal the delivered path. (work-queue best guess)
+- 2026-12-12: M5 fix. A program's route of a file through the window's link path asked the type chooser when several
+  applets won the file, so a program's open could raise a question the user's own open asks. A regression test saw it
+  route to the chooser's pick. The route now refuses such a file for a program and asks nothing. Production builds the
+  router with no chooser, so the app behaved the same before. (work-queue best guess)
+- 2026-12-12: M3-M5 row review. The link route's file branch ran only in tests. Its one production caller is the
+  window's link delivery. The terminal sends it only `http` and `https`, the text viewer only `http`, `https`, and
+  `mailto`, and the browser's hand-off never `file`. The user's files walk through `openNearest`, and a program's
+  `open-file` takes its own route. So the file branch, its new-pane answer, and the window's arm for that answer are
+  removed, with the M5 fix above that lived in the branch. A `file:` URL that still reaches the link route is refused
+  before any path is looked at, for every caller, and nothing is asked or handed off. It was already refused in every
+  production case, with one of three texts after the path was typed. The walk's tests that covered only the branch
+  moved to `openNearest` where it lacked them: an origin that closes while the chooser is up, a new pane placed after
+  that wait, and a saved choice whose applet has a farther pane. Texts amended:
+  M1's check "A `file:` URL is matched as a file, not by its scheme" now says one is never matched by its scheme, a
+  source sends it as a file, and the link route refuses it. M1's first As built bullet named `route` as the walk's
+  entry point with "a new pane for a file" among its answers. It now names `route` as the entry point for a link, and
+  `openNearest` and the program's own route for files. M1's third As built bullet said a program's file open "asks
+  for a new pane beside the program's pane". It now points to M5's placement. M2's As built said "A `newPane` route
+  cannot come from a link, so it is refused with a message". It now says the router refuses a `file:` URL. M3's first
+  As built bullet said files resolve "as `route` does", which no longer holds. M5's As built said a program's route
+  through the link path "stops asking the type chooser". It now says that path refuses every `file:` URL.
+  "The capability contract" still reads that a `file:` URL becomes a file target before it is matched. Each source
+  that opens one converts it first, and the router never matches one by scheme, so it is left as written.
+  (work-queue best guess)
+- 2026-12-12: M3-M5 row review, correction of fact. M3's As built said the tests of the old placement stay "since
+  programs and terminal clicks use every case of it". M4 moved terminal clicks to the walk, so it now names
+  `uniterm open` and an allowed Launch Services sender. (work-queue best guess)
 
 ## References
 

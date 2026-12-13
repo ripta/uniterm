@@ -1113,6 +1113,39 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     return created
   }
 
+  /// Adds a tab for each routed file to the pane the walk chose, in order, and moves focus there.
+  /// The pane's applet adds them as it adds the user's own picks, so the last file ends selected.
+  /// Returns the adds, or nil when the pane is gone or holds no tabs, and nothing was added.
+  func addRoutedTabs(_ files: [URL], to pane: NodeID) -> [Task<Void, Never>]? {
+    guard contains(pane: pane), let adding = paneArea.applet(for: pane) as? any TabAdding else {
+      return nil
+    }
+
+    let adds = files.map { adding.addTab(chosen: $0) }
+
+    paneArea.focus(pane, keyboard: !isPaletteVisible)
+
+    return adds
+  }
+
+  /// Adds a tab for a program's routed file to a pane the program named, and moves focus there, as
+  /// a routed tab of the user's does. The program owns the tab. Returns nil, and adds nothing, when
+  /// the pane is gone or holds no tabs.
+  func addProgramTab(
+    _ file: URL, startDirectory: String, to pane: NodeID, for owner: GroupOwner
+  ) -> AppletTabID? {
+    guard contains(pane: pane), let adding = paneArea.applet(for: pane) as? any TabAdding else {
+      return nil
+    }
+
+    let tab = adding.addTab(
+      opening: file, startDirectory: startDirectory, for: AppletCaller(grant: owner.description))
+
+    paneArea.focus(pane, keyboard: !isPaletteVisible)
+
+    return tab
+  }
+
   /// Splits the pane with the largest area in the current layout and puts a routed applet in the
   /// new pane. A nil return means the window refused: it has a sheet, or the largest pane has no
   /// room to split. The applet is untouched then, and the caller keeps it.
@@ -1179,6 +1212,29 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
       statusCenter.post(level: .error, text: "The pane did not open: \(error.localizedDescription)")
       return nil
     }
+
+    return placeOwned(
+      applet, typeID: typeID, axis: axis, from: pane, owner: owner, access: access,
+      sourceless: sourceless)
+  }
+
+  /// Splits `pane` for a program and puts an applet it already made in the new pane, which joins
+  /// the program's group and takes focus, as `openPane` does. The applet is closed, and nil comes
+  /// back, when its type does not support `access` or the split finds no room. No window opens.
+  @discardableResult
+  func placeOwned(
+    _ applet: any Applet, typeID: String, axis: Axis, from pane: NodeID, owner: GroupOwner,
+    access: PaneAccessMode, sourceless: Bool = false
+  ) -> NodeID? {
+    guard
+      AppletTypeDeclaration.supportedControl(forType: typeID, in: appletTypes).contains(
+        ControlCombination(access: access, driver: .none))
+    else {
+      applet.close()
+      return nil
+    }
+
+    contentController.view.layoutSubtreeIfNeeded()
 
     adopt(applet)
 
@@ -2321,8 +2377,6 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     onSessionEnded?(scriptWindowID, pane, tab, pid, started)
   }
 
-  /// A click on a path in a pane. The click is the user's own act, so the routed pane takes focus
-  /// as it does for File > Open. The pane checked that the path is the file it showed.
   /// Shows or clears the banner for a file the user chose that did not load. A notice from an
   /// applet that no longer holds the pane is ignored, so a closed applet cannot draw on its
   /// successor.
@@ -2343,19 +2397,6 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     Task { @MainActor in
       await SourceOpening.open(applet, picker: applet.openPicker)
-    }
-  }
-
-  func applet(_ applet: any Applet, in pane: NodeID, open file: URL) {
-    guard let routedOpener else {
-      statusCenter.post(level: .warning, text: "uniterm cannot open files from this pane.")
-      return
-    }
-
-    let anchor = RouteAnchor(controller: self, pane: pane)
-
-    Task { @MainActor in
-      _ = await routedOpener.open([file], from: anchor)
     }
   }
 }

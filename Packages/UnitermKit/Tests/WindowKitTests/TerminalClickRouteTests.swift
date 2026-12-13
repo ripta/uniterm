@@ -7,7 +7,8 @@ import XCTest
 
 /// A click on a path in a pane, from the applet's host to the router, with fixture applets. The
 /// terminal applet's own rules are tested with it. These prove the chain below it: the pane's host,
-/// its window, the set's router, and the placement beside the clicked pane.
+/// its window, and the set's router. With no pane that opens the file, the walk places it beside
+/// the clicked pane. `NearestOpenTests` proves the walk to a pane that does.
 @MainActor
 final class TerminalClickRouteTests: XCTestCase {
   private func makeFixture() throws -> RoutingFixture {

@@ -1,5 +1,6 @@
 import AppKit
 import AppletKit
+import BrowserModel
 import DirectoryResolution
 import OSLog
 import StatusKit
@@ -213,8 +214,12 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     case host(String)
   }
 
-  /// What the preview says in place of a target while the tab's output may be remote.
+  /// What the preview says in place of a path while the tab's output may be remote.
   static let remoteNotice = "This output may be from another host. A click opens nothing."
+
+  /// What the preview says below a web address from remote output whose host may be this Mac. The
+  /// click still opens it, since under an `ssh -L` forward that is the address the user wants.
+  static let localAddressNotice = "This address resolves on this Mac, not on the other host."
 
   private static let defaultTitle = "Terminal"
 
@@ -328,7 +333,8 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     await LinkClickVerifier.verify(path)
   }
 
-  /// The check and the open of the last click on a path. A test waits on it.
+  /// The check and the open of the last click on a path, or the send of the last web link. A test
+  /// waits on it.
   private(set) var linkClick: Task<Void, Never>?
 
   /// The most closed tabs the applet remembers. A policy value with no setting, equal to the
@@ -1554,34 +1560,68 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     return "\(count) \(noun) from \(from) \(verb) dropped to stay within the terminal's bound."
   }
 
-  /// What the preview shows for a tab, or nil for nothing. It shows where a click would open, and
-  /// only for a link that names a path. A tab that may hold remote output says so and shows no
-  /// target.
-  private func previewText(for tab: Tab) -> String? {
+  /// What the preview shows for a tab, or nil for nothing. It shows where a click would open: a
+  /// path, or a web address as the window will receive it. For an OSC 8 link that is its target,
+  /// never its text, since libghostty reports the target.
+  ///
+  /// A tab that may hold remote output shows a notice in place of a path, since a click on one
+  /// opens nothing. A web address there still shows and still opens. When its host may be this
+  /// Mac, the notice below it says so.
+  private func previewText(for tab: Tab) -> (text: String, notice: String?)? {
     guard let hovered = tab.hoveredLink else { return nil }
 
     switch TerminalLinkTarget.classify(hovered) {
     case .notAFile:
       return nil
 
+    case .refused(.notPlainAddress):
+      return nil
+
     case .refused:
-      return tab.remoteSource == nil ? nil : Self.remoteNotice
+      return tab.remoteSource == nil ? nil : (Self.remoteNotice, nil)
 
     case .file(let path):
-      return tab.remoteSource == nil ? path : Self.remoteNotice
+      return tab.remoteSource == nil ? (path, nil) : (Self.remoteNotice, nil)
+
+    case .web(let url):
+      guard tab.remoteSource != nil else { return (url.absoluteString, nil) }
+
+      // Both spellings are judged, so a reading where Foundation and WebKit part still warns.
+      let local =
+        LocalHostClassifier.kind(ofWebAddress: hovered) != nil
+        || LocalHostClassifier.kind(ofWebAddress: url.absoluteString) != nil
+
+      return (url.absoluteString, local ? Self.localAddressNotice : nil)
     }
   }
 
+  /// The start of a shown web address that the overlay never cuts: its scheme and the authority
+  /// WebKit reads its host from. An address with no such reading is never cut at all.
+  private func uncutPrefix(for tab: Tab) -> String? {
+    guard let hovered = tab.hoveredLink, case .web(let url) = TerminalLinkTarget.classify(hovered)
+    else { return nil }
+
+    let address = url.absoluteString
+
+    return LocalHostClassifier.authorityPrefix(ofWebAddress: address) ?? address
+  }
+
   private func updateLinkPreview() {
-    linkPreview.text = selectedTab.flatMap { previewText(for: $0) }
+    let shown = selectedTab.flatMap { previewText(for: $0) }
+
+    linkPreview.text = shown?.text
+    linkPreview.uncutPrefix = selectedTab.flatMap { uncutPrefix(for: $0) }
+    linkPreview.notice = shown?.notice
     layoutContents()
   }
 
-  /// Handles a click on a link. A click opens only a path that the preview showed, and only when
-  /// the tab holds no output that may be remote. The path is then checked against the file system
-  /// off the main thread, and routed as an open from this pane.
+  /// Handles a click on a link. A click opens only a target that the preview showed.
   ///
-  /// Anything else says why nothing opened, except a link that is not a path, which does nothing.
+  /// A web address goes to the window as the user's link, from this pane, on remote output too. A
+  /// path opens only when the tab holds no output that may be remote. It is then checked against
+  /// the file system off the main thread, and routed as an open from this pane.
+  ///
+  /// Anything else says why nothing opened, except another scheme, which does nothing.
   @discardableResult
   private func openLink(_ text: String, in tab: Tab) -> Task<Void, Never>? {
     let target = TerminalLinkTarget.classify(text)
@@ -1598,6 +1638,17 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
       return nil
     }
 
+    // A web address is judged the same on remote output, so the remote refusal covers files only.
+    if case .web(let url) = target {
+      return openWebLink(url, in: tab)
+    }
+
+    if target == .refused(.notPlainAddress) {
+      Self.linkLog.debug("click outcome=refused reason=notPlainAddress")
+      refuse(.notPlainAddress)
+      return nil
+    }
+
     guard tab.remoteSource == nil else {
       Self.linkLog.debug("click outcome=remote")
       refuse(.remoteOutput)
@@ -1605,7 +1656,7 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     }
 
     switch target {
-    case .notAFile:
+    case .notAFile, .web:
       return nil
 
     case .refused(let refusal):
@@ -1648,6 +1699,26 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
         Self.linkLog.debug("click outcome=open")
         self.host?.applet(self, open: URL(fileURLWithPath: path, isDirectory: false))
       }
+    }
+  }
+
+  /// Sends a shown web address to the window, which walks to the nearest pane that opens it. The
+  /// click is the user's, so with no such pane the window may ask to hand it to macOS. The tab's
+  /// lifetime ends that question when the tab closes.
+  ///
+  /// No bound is needed: nothing here parks a thread, and the window asks its questions one at a
+  /// time.
+  private func openWebLink(_ url: URL, in tab: Tab) -> Task<Void, Never> {
+    let request = LinkRequest(url: url, caller: .user, lifetime: tab.lifetime)
+
+    Self.linkLog.debug("click outcome=web")
+
+    return Task { @MainActor [weak self] in
+      guard let self, let host = self.host else { return }
+
+      let outcome = await host.applet(self, openLink: request)
+
+      Self.linkLog.debug("web click result=\(String(describing: outcome), privacy: .public)")
     }
   }
 

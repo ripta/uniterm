@@ -10,6 +10,7 @@ import QuestionsApplet
 import ReplApplet
 import TerminalApplet
 import TextViewerApplet
+import WindowKit
 import XCTest
 
 /// Proves the production catalog against the system's real type database. The Info.plist drift
@@ -112,6 +113,66 @@ final class BuiltInAppletsTests: XCTestCase {
     for (name, type, adopts) in types {
       XCTAssertEqual(type is any AppletCommandHandling.Type, adopts, name)
     }
+  }
+
+  /// Every shipped applet type, with the declaration it carries, so a type and its ID cannot be
+  /// paired wrongly here.
+  private let appletTypes: [(AppletTypeDeclaration, any Applet.Type)] = [
+    (TerminalApplet.typeDeclaration, TerminalApplet.self),
+    (ReplApplet.typeDeclaration, ReplApplet.self),
+    (DataViewerApplet.typeDeclaration, DataViewerApplet.self),
+    (MapViewerApplet.typeDeclaration, MapViewerApplet.self),
+    (BrowserApplet.typeDeclaration, BrowserApplet.self),
+    (ImageViewerApplet.typeDeclaration, ImageViewerApplet.self),
+    (TextViewerApplet.typeDeclaration, TextViewerApplet.self),
+    (QuestionsApplet.typeDeclaration, QuestionsApplet.self),
+  ]
+
+  /// Catches a routed file that replaces what a pane shows, and a batch question that counts the
+  /// wrong panes. The walk takes a file in place only in an applet that adds a tab for it, and the
+  /// list the router counts new panes from names exactly those applets. The terminal declares
+  /// folders and takes none in place, so a folder always gets a pane of its own.
+  func testAFileIsMatchedInPlaceOnlyInAnAppletThatTakesItAsATab() {
+    XCTAssertEqual(
+      Set(appletTypes.map(\.0.typeID)), Set(BuiltInApplets.declarations.map(\.typeID)),
+      "an applet type is missing here")
+
+    for (declaration, type) in appletTypes {
+      let name = declaration.typeID
+      let inPlace = OpenCapability.takesFileInPlace(type)
+
+      XCTAssertEqual(inPlace, type is any TabAdding.Type, name)
+      XCTAssertEqual(inPlace, BuiltInApplets.filesAsTabs.contains(name), name)
+    }
+
+    XCTAssertFalse(OpenCapability.takesFileInPlace(TerminalApplet.self))
+    XCTAssertEqual(
+      BuiltInApplets.filesAsTabs, ["data-viewer", "map-viewer", "image-viewer", "text-viewer"])
+  }
+
+  /// Catches an applet that declares a URL scheme but cannot open a URL as a new tab, so a link the
+  /// walk sends it would be refused. Every applet that declares a scheme opens it as a tab.
+  func testEveryAppletThatDeclaresASchemeOpensAURLAsANewTab() {
+    let declaring = appletTypes.filter { !$0.0.schemes.isEmpty }
+
+    XCTAssertEqual(declaring.map(\.0.typeID), ["browser"])
+
+    for (declaration, type) in declaring {
+      XCTAssertTrue(type is any URLTabOpening.Type, declaration.typeID)
+    }
+  }
+
+  /// Catches a pane that loads a page and is missing from the list a program's file open reads, so
+  /// a program denied the network could load a page by opening a file. Every applet that declares a
+  /// web scheme is on the list, and nothing else is. The browser is on it before it declares any
+  /// file type, so the gate stands when it does.
+  func testThePageLoadingListIsTheAppletsThatDeclareAWebScheme() {
+    let web = BuiltInApplets.declarations.filter { declaration in
+      declaration.schemes.contains { ["http", "https"].contains($0.scheme) }
+    }
+
+    XCTAssertEqual(BuiltInApplets.pageLoadingTypes, Set(web.map(\.typeID)))
+    XCTAssertEqual(BuiltInApplets.pageLoadingTypes, ["browser"])
   }
 
   /// Catches a viewer declaration that lets an exec driver start. The viewer takes remote
