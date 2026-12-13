@@ -84,3 +84,13 @@ REPL or `dofile`. A package test with `fs-read` granted would confirm the result
 What stays open is a design question. UTERM-003's Decision Log line says a module that waits while it loads fails its
 import. Only the package loader follows it. The user decides among the three options the critique lists: narrow the
 line to packages and close this bug, make plain imports fail, or make the package loader wait too.
+
+## Triage run (2026-12-12, unattended)
+
+A third look reached the same result. The code trace and the 2026-12-10 emulation agree that a plain `import` waits.
+
+A run through the host was tried. The built `ScriptHelper run --allow fs-read` on a script that imports a waiting module exits 69. It needs a running uniterm at its socket. No host run was possible in this session.
+
+No existing package test covers a wait inside a plain `import`. `testAnImportFromADeclaredFileFindsNothing` in `DeclaredFileRunTests.swift` covers only a module without a wait.
+
+The reported symptom is not reproduced. What remains is the design question above, which only the user settles. A package test with `fs-read` granted, asserting that the import waits, would confirm the result through the host.
