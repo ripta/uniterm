@@ -2,7 +2,8 @@
 
 **Status:** open
 **Validation:** traced, not reproduced, on 2026-12-11
-**Estimate:** small to medium. One of two rules in the HSTS file's save path, after a design call
+**Estimate:** small, but one non-trivial design decision: which rule decides what a save carries over a file whose
+state cannot be pinned (see "Triage 2026-12-12")
 
 ## Observed
 
@@ -38,3 +39,33 @@ Two options. They differ in what counts as proof that nobody else wrote:
   carried change cannot overwrite one.
 
 Found on 2026-12-11, in the final review of the UTERM-072 work.
+
+## Triage 2026-12-12
+
+The loss is confirmed by tracing, not by a run. A triage run writes no test. No existing test covers a failed move
+aside past the bound. `HSTSFilePendingTests` has three tests and none of them reaches it.
+
+The trace agrees with the notes above. In `HSTSFile.update`, a whole read past the bound returns state nil. The
+`.setAside` branch calls `moveAside`. When that fails, it carries A and sets `pending.seen = state`, which is nil. The
+next save reads state nil again. The line `if state == nil || state != pending.seen { pending.forgive() }` then drops A
+before the move aside runs.
+
+Two facts bear on the call. The save path is built so a nil state never matches. `Pending` documents it, and UTERM-072
+records it: "A file past the bound is a state that never matches." The same entry accepts a related loss for a save
+that cannot read the file. That loss errs toward the other instance's file, and the host returns at its next header.
+No text names the case here, where the move aside then succeeds and the fresh file holds nobody else's entries.
+
+Non-trivial decision: what a save carries when its file went aside.
+
+- Option 1: pin a state for a file past the bound, by identity and size. Carried changes then land when the same file
+  is found again. It keeps one rule for every save. It rests on a weaker proof than the digest the other states use.
+- Option 2: skip the forgive when this save moves the file aside. The fresh file has no other writer's entries to
+  overwrite, and the old file is kept whole. It is a narrow exception to the rule, in the one branch where the
+  rule's reason does not apply.
+- Option 3: accept the loss as the recorded tradeoff, and close the bug as by design. The host returns at its next
+  header. It leaves the user's carried change dropped though no other writer's data was at risk.
+
+Both fixes are defensible, and nothing in the code, docs, or UTERM-072 picks between them or says the loss is
+intended. The user decides. Size is small whichever is chosen. Both touch `HSTSFile.swift`, and the regression test
+goes in `HSTSFilePendingTests.swift`. It makes the move aside fail on a file past the bound, saves A, then saves B,
+and expects both hosts in the file.
