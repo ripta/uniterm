@@ -81,6 +81,70 @@ final class CanvasScriptTests: XCTestCase {
     (print (> (long :width) (short :width)) " " (> (wrapped :lines) 1))
     """
 
+  /// Lays out a canvas beside the script's pane, draws a text shape of 2,048 lines, commits, and
+  /// exports it. It reads the SVG a chunk at a time until a read answers with no bytes. It prints
+  /// the size it joined, whether that took more than one chunk, and whether the file starts with
+  /// `<svg`.
+  static let exportScript = """
+    (import uniterm)
+
+    (def me (get (uniterm/list-windows) 0))
+    (def layout
+      (uniterm/request-layout
+        (me :pane-id)
+        {:split :row
+         :children [{:pane-id (me :pane-id)}
+                    {:open :canvas :control :remote-controlled}]}))
+
+    (def [_ placed] (layout :panes))
+    (def canvas (placed :tab-id))
+
+    (defn send [name arguments]
+      (uniterm/send-command canvas :canvas [0 0] name arguments))
+
+    (send :add {:layer "n"
+                :shapes [{:type "text" :id "t" :anchor {:x 10 :y 20}
+                          :text (string/repeat "x\\n" 2048)}]})
+    (send :commit {})
+
+    (def handle ((send :export-svg {}) :handle))
+    (def out @"")
+    (var chunks 0)
+    (var done false)
+
+    (while (not done)
+      (def data ((send :read-result {:handle handle :offset (length out)}) :data))
+
+      (if (zero? (length data))
+        (set done true)
+        (do
+          (buffer/push out data)
+          (++ chunks))))
+
+    (print (length out) " " (> chunks 1) " " (string/has-prefix? "<svg " out))
+    """
+
+  /// Catches any break on the path from a script's export to the bytes it reads: the handle, the
+  /// held read, the bytes a reply carries to a script, and the Janet reply reader. The size the
+  /// script joined matches the user's Export as SVG of the same canvas.
+  func testAScriptExportsTheSceneAndReadsItInChunks() async throws {
+    let (canvas, run) = try startScript(Self.exportScript, named: "export.janet")
+    let (status, output, errors) = try await run.value
+    let userFile = FileManager.default.temporaryDirectory
+      .appendingPathComponent("canvas-script-\(UUID().uuidString).svg")
+
+    addTeardownBlock { try? FileManager.default.removeItem(at: userFile) }
+
+    XCTAssertEqual(status, 0, errors)
+
+    canvas.exporting.choose = { _, _ in SavePanelChoice(url: userFile, contentType: .svg) }
+    await canvas.exportSVG()
+
+    let user = try Data(contentsOf: userFile)
+
+    XCTAssertEqual(output, "\(user.count) true true\n", errors)
+  }
+
   /// Catches any break on the path from a script's `measure-text` to its reply: the script wire,
   /// the immediate reply, and the Janet reply reader. The canvas's own tests prove the sizes.
   func testAScriptMeasuresText() async throws {

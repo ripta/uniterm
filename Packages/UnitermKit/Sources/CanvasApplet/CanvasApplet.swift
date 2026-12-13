@@ -47,14 +47,50 @@ public final class CanvasApplet: Applet, AppletCommandHandling {
   /// The clicks the scene's owner has not read, and its calls waiting for them.
   let clicks: CanvasClickHub
 
-  private let tabID = AppletTabID.make()
+  /// The SVG exports programs read under handles.
+  let exports: CanvasExports
+
+  /// The user's Export as SVG: the export in flight, and the hooks a test replaces.
+  var exporting: CanvasExporting
+
+  /// Builds a program's export. Nil builds with the pane's fonts, off the main thread. A test sets
+  /// it to hold a build open.
+  var buildSVG: CanvasSVGBuild?
+
+  /// Called where an export's file is built or streamed, so a test can see which thread that runs
+  /// on.
+  var onBuild: (@Sendable () -> Void)?
+
+  /// True once the pane has closed.
+  private(set) var isClosed = false
+
+  let tabID = AppletTabID.make()
   private var authority = PaneAuthority.none
 
   /// `waitScheduler` times out a `next-clicks` call. A test passes one it fires by hand.
-  public init(waitScheduler: @escaping CanvasWaitScheduler = CanvasWaits.realScheduler) {
+  /// `savePicker` asks where Export as SVG writes. A UI test passes one it answers through files.
+  public convenience init(
+    waitScheduler: @escaping CanvasWaitScheduler = CanvasWaits.realScheduler,
+    savePicker: @escaping SavePicker = { request, window in
+      await SystemSavePanel.pick(request, over: window)
+    }
+  ) {
+    self.init(waitScheduler: waitScheduler, savePicker: savePicker, resultLimits: .live)
+  }
+
+  /// `resultLimits` bounds what programs' exports keep. A test passes small ones.
+  init(
+    waitScheduler: @escaping CanvasWaitScheduler, savePicker: @escaping SavePicker,
+    resultLimits: ResultLimits
+  ) {
     clicks = CanvasClickHub(scheduler: waitScheduler)
+    exports = CanvasExports(limits: resultLimits)
+    exporting = CanvasExporting(choose: savePicker)
     canvas.ownUndoManager = undoManager
     canvas.onClick = { [weak self] point in self?.deliverClick(atViewPoint: point) }
+    exports.onFinish = { [weak self] owner, handle, size in
+      self?.exportFinished(owner: owner, handle: handle, size: size)
+    }
     refresh()
   }
 
@@ -72,11 +108,14 @@ public final class CanvasApplet: Applet, AppletCommandHandling {
 
   public func start(origin: StartOrigin) {}
 
-  /// Drops what every program staged, every click queue and waiting call, the undo history, and the
-  /// event stream.
+  /// Drops what every program staged, every click queue and waiting call, every export and the
+  /// user's export in flight, the undo history, and the event stream.
   public func close() {
+    isClosed = true
     board.discardAllStaging()
     clicks.closeAll()
+    exports.closeAll()
+    exporting.inFlight?.cancel()
     undoManager.removeAllActions()
     events.close()
   }
@@ -101,26 +140,41 @@ public final class CanvasApplet: Applet, AppletCommandHandling {
   }
 
   public func grantDidEnd(_ caller: AppletCaller) {
+    let ended = AppletCommandError(.notFound, "the program's run ended")
+
     board.grantEnded(caller)
-    clicks.end(caller, AppletCommandError(.notFound, "the program's run ended"))
+    clicks.end(caller, ended)
+    exports.end(caller, ended)
     refresh()
   }
 
   /// The revoked driver goes on with this pane still its own. Its staged changes go, and its scene
-  /// stays live and takes clicks, which go on queuing for it.
+  /// stays live and takes clicks, which go on queuing for it. Its export handles go, since a
+  /// revoke frees handles.
   ///
-  /// A `next-clicks` call it has waiting fails with the revoke's error, since a revoke fails every
-  /// pending reply. That failure is how the program hears of the revoke, so its next command runs.
+  /// A `next-clicks` call or a `read-result` it has waiting fails with the revoke's error, since a
+  /// revoke fails every pending reply. That failure is how the program hears of the revoke, so its
+  /// next command runs.
   public func driverWasRevoked(_ caller: AppletCaller) {
     board.revoked(caller)
 
-    guard clicks.isWaiting(caller) else { return }
+    var revoked = AppletCommandError(.refused, "the user revoked this program's control")
 
-    do throws(CanvasError) {
-      try board.admit(caller)
-    } catch {
-      clicks.fail(waitersOf: caller, AppletCommandError(.refused, error.message))
+    if clicks.isWaiting(caller) || exports.isWaiting(caller) {
+      do throws(CanvasError) {
+        try board.admit(caller)
+      } catch {
+        revoked = AppletCommandError(.refused, error.message)
+      }
+
+      clicks.fail(waitersOf: caller, revoked)
     }
+
+    exports.end(caller, revoked)
+  }
+
+  public func shareResults(_ budget: ResultBudget) {
+    exports.results.share(budget)
   }
 
   /// The canvas keeps nothing for a program's reads, so a read grant's end leaves the run's scene

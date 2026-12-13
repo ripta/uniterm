@@ -221,6 +221,56 @@ final class CanvasWindowTests: XCTestCase {
     XCTAssertEqual(sent.y, 25, accuracy: 0.01)
   }
 
+  /// Catches a driver's export that does not reach it over the exec wire, whose chunks do not line
+  /// up, or whose file differs from the user's. Three text shapes of 2,048 lines each make a file
+  /// past one driver chunk of 512 KiB, so the driver reads it in more than one. The driver joins the
+  /// chunks and writes them to a file, which matches the user's Export as SVG byte for byte.
+  func testADriverExportsItsSceneInChunksAsTheUsersExportWritesIt() async throws {
+    let fixture = try makeFixture()
+    let (controller, pane, canvas) = try canvasPane(fixture)
+    let authority = fixture.windows.launchAuthority
+    let lines = String(repeating: #"x\n"#, count: 2048)
+    let shapes = (0..<3).map { index in
+      #"{"type":"text","id":"t\#(index)","anchor":{"x":10,"y":20},"text":"\#(lines)"}"#
+    }
+    let messages = fixture.scratch.appendingPathComponent("export-\(UUID().uuidString).jsonl")
+    let written = fixture.scratch.appendingPathComponent("program-\(UUID().uuidString).svg")
+    let userFile = fixture.scratch.appendingPathComponent("user-\(UUID().uuidString).svg")
+
+    try [add(shapes), commit].joined(separator: "\n").write(
+      to: messages, atomically: true, encoding: .utf8)
+    try controller.declareExecDriver(
+      ExecDeclaration(
+        arguments: ExecTestDriver.arguments(
+          "canvas-export", type: CanvasSchema.typeID, [messages.path, written.path]),
+        directory: nil, environmentKeys: []), for: pane)
+    controller.runExecDriver(pane)
+    authority.decide(try XCTUnwrap(authority.requests.first?.id), .allowInPane)
+
+    // The driver logs after it writes the file, so its log line says the file is whole.
+    await waitUntil("the driver writes its export", timeout: 30) {
+      controller.statusCenter.history.contains { $0.text.hasPrefix("exported ") }
+    }
+
+    let program = try Data(contentsOf: written)
+
+    canvas.exporting.choose = { _, _ in SavePanelChoice(url: userFile, contentType: .svg) }
+    await canvas.exportSVG()
+
+    let user = try Data(contentsOf: userFile)
+
+    XCTAssertGreaterThan(user.count, ResultLimits.live.driverChunkBytes)
+    XCTAssertEqual(program, user, "the driver's export is not the user's file")
+
+    let history = controller.statusCenter.history.map(\.text)
+    let chunk = ResultLimits.live.driverChunkBytes
+
+    XCTAssertTrue(
+      history.contains("exported \(user.count) bytes in 2 chunks at 0 \(chunk) \(user.count)"),
+      "\(history)")
+    XCTAssertTrue(history.contains("got event export-finished"), "\(history)")
+  }
+
   /// Catches a driver's canvas command over the bound that runs, that is cut to fit, or that ends
   /// the driver. It fits one exec frame, and is refused as that one request with an error that
   /// names the bound. The driver's next add and commit land.

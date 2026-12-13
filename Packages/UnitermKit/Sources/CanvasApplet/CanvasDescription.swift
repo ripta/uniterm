@@ -1,3 +1,4 @@
+import AppKit
 import AppletKit
 
 /// The canvas's restorable state.
@@ -35,10 +36,14 @@ public enum CanvasDescription {
 
 extension CanvasApplet {
   /// The canvas's restore pair. The step checks the description off the main thread, and the
-  /// build makes an empty canvas.
-  public nonisolated static func restoration() -> AppletRestoration {
+  /// build makes an empty canvas whose Export as SVG asks through `savePicker`.
+  public nonisolated static func restoration(
+    savePicker: @escaping SavePicker = { request, window in
+      await SystemSavePanel.pick(request, over: window)
+    }
+  ) -> AppletRestoration {
     AppletRestoration(
       typeID: CanvasDescription.typeID, step: { try CanvasDescription.read($0) },
-      build: { _ in CanvasApplet() })
+      build: { _ in CanvasApplet(savePicker: savePicker) })
   }
 }

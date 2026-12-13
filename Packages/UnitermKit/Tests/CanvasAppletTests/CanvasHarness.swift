@@ -19,8 +19,13 @@ final class CanvasHarness {
     self?.pending.append(body)
   }
 
-  init(size: NSSize = NSSize(width: 400, height: 300)) {
-    applet = CanvasApplet(waitScheduler: waits.scheduler)
+  /// `make` builds the canvas from the hand-fired wait scheduler. A test passes one to set hooks or
+  /// bounds the default canvas does not take.
+  init(
+    size: NSSize = NSSize(width: 400, height: 300),
+    make: (@escaping CanvasWaitScheduler) -> CanvasApplet = { CanvasApplet(waitScheduler: $0) }
+  ) {
+    applet = make(waits.scheduler)
     window = NSWindow(
       contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered,
       defer: false)

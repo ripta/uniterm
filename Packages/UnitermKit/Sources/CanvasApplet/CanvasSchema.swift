@@ -273,6 +273,37 @@ public enum CanvasSchema {
         ]),
         example: .object(["cursor": .number(0), "timeout-ms": .number(10_000)]), mayWait: true,
         replyNeedsNoReadGrant: true),
+      AppletMessageSchema(
+        name: "export-svg",
+        summary:
+          "Snapshots the scene the pane shows and answers at once with a handle. The SVG file "
+          + "builds from that snapshot. It is the file the user's Export as SVG writes. A driver "
+          + "hears export-finished once it is built. Read it with read-result, which waits for the "
+          + "build, and free it with discard-result. Only the program whose commit "
+          + "made the scene may export it. A file past 16 MiB reads as an error that names the "
+          + "bound. The pane holds 16 handles at most. A handle ends when the run ends, when the "
+          + "program is revoked, and when the pane closes."),
+      AppletMessageSchema(
+        name: "read-result",
+        summary:
+          "Reads one chunk of an export's SVG file under its handle, from a byte offset. It "
+          + "answers with the bytes as data, the offset, and the file's total size. A chunk holds "
+          + "at most the ceiling for the caller, so the next offset is the offset plus the bytes "
+          + "returned, and a read at the total answers with no bytes. A file still building holds "
+          + "the read until it finishes. An export that failed answers with its error. A read "
+          + "keeps the file, so a chunk may be read again. A script reads the bytes as a string, "
+          + "and an exec driver reads them as base64. It changes nothing.",
+        arguments: AppletObjectSchema([
+          "handle": .init(.string(maxBytes: 32)),
+          "offset": .init(.integer(minimum: 0, maximum: 1 << 40), required: false),
+        ]),
+        example: .object(["handle": .string("h1"), "offset": .number(0)]), mayWait: true,
+        replyNeedsNoReadGrant: true),
+      AppletMessageSchema(
+        name: "discard-result",
+        summary: "Frees the export kept under a handle, which frees one of the pane's handles.",
+        arguments: AppletObjectSchema(["handle": .init(.string(maxBytes: 32))]),
+        example: .object(["handle": .string("h1")])),
     ],
     events: [
       AppletMessageSchema(
@@ -288,7 +319,20 @@ public enum CanvasSchema {
         ]),
         example: .object([
           "x": .number(120), "y": .number(80), "revision": .number(3), "shape": .string("box-1"),
-        ]))
+        ])),
+      AppletMessageSchema(
+        name: "export-finished",
+        summary:
+          "An export this driver started finished building: its handle, the file's size in bytes, "
+          + "and whether it failed, as for a file past the bound. Read it with read-result.",
+        arguments: AppletObjectSchema([
+          "handle": .init(.string(maxBytes: 32)),
+          "size": .init(.integer(minimum: 0, maximum: 1 << 40)),
+          "error": .init(.boolean),
+        ]),
+        example: .object([
+          "handle": .string("h1"), "size": .number(20_480), "error": .bool(false),
+        ])),
     ], maxDriverArgumentBytes: maxDriverArgumentBytes)
 
   /// The longest a `next-clicks` call may wait.

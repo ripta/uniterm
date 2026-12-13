@@ -3,14 +3,16 @@ import CanvasModel
 import CoreGraphics
 
 extension CanvasApplet {
-  /// Runs one drawing command. Every command but `commit` and the reads stages: it changes the
-  /// scene the caller's next commit produces and nothing the pane shows. The reads are `status`,
-  /// `measure-text`, `bounds`, and `next-clicks`, and they change nothing. A command that throws
+  /// Runs one drawing command. Every command but `commit`, the reads, and the export commands
+  /// stages: it changes the scene the caller's next commit produces and nothing the pane shows. The
+  /// reads are `status`, `measure-text`, `bounds`, `next-clicks`, and `read-result`, and they change
+  /// nothing. `export-svg` takes a handle and `discard-result` frees one. A command that throws
   /// stages nothing.
   ///
   /// A command must come under a grant, since the scene's owner is a grant. A program's command
   /// after the user cleared the canvas under it, or revoked it, fails once, whatever the command, so
-  /// the program learns its staged changes are gone. A `next-clicks` hears it too, before it reads.
+  /// the program learns its staged changes are gone. A `next-clicks` and the export commands hear
+  /// it too, before they act.
   public func perform(_ command: ValidatedAppletCommand) throws(AppletCommandError)
     -> AppletCommandReply
   {
@@ -20,7 +22,7 @@ extension CanvasApplet {
     }
 
     do throws(CanvasError) {
-      if command.name == "next-clicks" {
+      if Self.handOff.contains(command.name) {
         try board.admit(caller)
       } else {
         return .immediate(try run(command.name, command.arguments, for: caller))
@@ -29,8 +31,19 @@ extension CanvasApplet {
       throw AppletCommandError(error.kind == .refused ? .refused : .badArgument, error.message)
     }
 
-    return try nextClicks(command.arguments, for: caller)
+    switch command.name {
+    case "export-svg": return try exportForProgram(command, caller: caller)
+    case "read-result": return try readExport(command)
+    case "discard-result": return try discardExport(command)
+    default: return try nextClicks(command.arguments, for: caller)
+    }
   }
+
+  /// The commands that answer with something other than an immediate value, or that act on a
+  /// handle. Each hears a user's clear or a revoke before it runs.
+  private static let handOff: Set<String> = [
+    "next-clicks", "export-svg", "read-result", "discard-result",
+  ]
 
   /// A read that waits for the owner's next clicks. It changes nothing, so it may hold its reply.
   private func nextClicks(_ arguments: [String: JSONValue], for caller: AppletCaller)

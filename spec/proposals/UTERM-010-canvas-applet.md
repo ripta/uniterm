@@ -609,7 +609,7 @@ None.
 
 ### M4: Export the scene as SVG
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - The user exports a canvas's whole scene as an SVG file from the palette and from a menu
 - The exported file draws the same shapes, styles, z-order, and extent as the pane, opened in a browser
@@ -618,6 +618,54 @@ None.
 - Text names its font with a generic fallback family
 - A program's export returns the same SVG the user's export writes, read in chunks through a result handle
 - Theme tokens resolve to the appearance in use at export, and the background is painted across the whole extent
+
+**As built:**
+
+- Export as SVG… sits in the Canvas menu and the palette. It is on whenever no export runs. An empty scene writes its
+  background alone, as a program's export of one does. It takes the committed scene, then asks where the file goes,
+  suggesting Canvas.svg on the desktop. It then streams the file into a temporary file beside the target, off the main
+  thread, and swaps it in. It says so in the status bar. A cancelled panel builds and writes nothing. A failed write
+  says the earlier file is unchanged. A close during the stream stops it, and leaves no target and no temporary file.
+- One generator in the model target writes both exports, with no AppKit, into an output: a bounded buffer for a
+  program, and a file stream for the user. The root takes the extent, a background rect fills it, and a nested `svg`
+  clips every shape to it. Shapes follow in draw order, each followed by its label, as the pane draws them. Colors read
+  `#rrggbb` in the flavor the pane draws with. The shape's opacity multiplies into each fill and stroke opacity, as the
+  pane's alpha does. Strokes join round, and an unfilled or open shape writes `fill="none"`.
+- A translucent declared background is blended over the appearance's mantle, which the pane shows under it, and both
+  the pane and the file paint the opaque blend. Theme tokens on such a background now resolve by the blend's
+  brightness, not the background's own color. This changes M1's token rule slightly. See the Decision Log.
+- A label inside a shape is clipped to its padded box by a nested `svg`. A circle, an ellipse, or a rounded corner that
+  cuts that box also clips it through a `clip-N` path. Those generated ids are the file's only ids, so no shape id or
+  layer name reaches it. A scene of rectangles with square corners and lines has no id at all.
+- Program strings reach the file only as escaped text content. A character XML forbids becomes U+FFFD. The file has no
+  DOCTYPE, style, script, foreign object, link, or event attribute. A test parses a file of hostile labels, ids, and
+  layer names, and finds each string back as text.
+- Each text line is one `text` element, anchored at its line's start, middle, or end, so a reader's own fonts keep the
+  alignment. The font names a generic family last: `sans-serif`, `monospace`, or `serif`. Markers moved into the model,
+  and the pane and the file draw the same figures.
+- The user's export has no size bound. A test writes a file past 16 MiB that parses whole, and shows the stream holds
+  under 1 MiB of it at once. A program's export stops at 16 MiB, the most one kept result may hold. Its generator stops
+  at the first element past the bound and builds nothing more, and the read is an error that names it. A test shows
+  20,000 plain shapes fit. See the Decision Log.
+- `export-svg` snapshots the committed scene and answers at once with a handle. Only the scene's live owner may export.
+  Any other program gets `not-owned`. The file builds into an applet-owned result store, which shares the window's
+  budget: 16 handles on the pane, and the per-result and per-run byte caps. A build in flight holds the per-result
+  bound back from the run's budget until its file is done, so an export the budget cannot take is refused as busy
+  before it starts. `read-result` reads a chunk at the caller's ceiling, with the offset and the total, and waits while
+  the file builds. `discard-result` frees a handle. The export commands hear a user's clear or a revoke once, as every
+  command does. See the Decision Log.
+- The owner's driver also hears an `export-finished` event, as ADR-11 asks of a result under a handle. The schema stays
+  at 0.0, and the new commands and event land in place.
+- A handle ends at run end, at a revoke, and at close. Each cancels the build and fails every waiting read.
+- Tests prove each check through shared dispatch, a program's file matching the user's byte for byte for both kinds
+  of program. A real driver exports over the exec wire and reads two chunks, through a new `canvas-export` mode of the
+  perl fixture. A real Janet script exports and reads several chunks.
+- `CanvasUITests` gained a test that exports through the Canvas menu a label holding `</text><script>`, and parses the
+  file. Its first UI run failed while the other eight `CanvasUITests` passed. The shared planting helper waited for
+  "1 shapes", and the view names one shape in the singular. The helper now spells the count as the view does. The
+  fixed test, and `CommandPaletteUITests`'s new test that runs Export as SVG… from the palette, have not run since.
+  The planting helpers moved into an extension in `CanvasUITests.swift`, which both classes use.
+- That a browser draws the file as the pane does is left as a hand check. No test opens the file in a browser.
 
 ### M5: Persist the scene in a sidecar
 
@@ -842,6 +890,53 @@ None.
   return and line feed is one break. M1 broke only at a line feed. Each line's height also has a floor at the font's
   own ascender and descender, so an empty line keeps its height. This changes M1's label drawing slightly. M1's label
   capture test passes unchanged.
+- 2026-12-13 (work-queue, best guess): M4's user export has no size bound, as "Saving the canvas" says the user can
+  export the whole scene. It streams the file into a temporary file beside the target and swaps it in, so memory stays
+  bounded. A pathological scene can write a large file at the user's request, on the order of 180 MB at most within
+  the scene bounds. A program's export keeps the 16 MiB per-result cap that "How a program gets its export" names,
+  since it is held in memory, and a test pins the two together. A scene past that cap is refused by name, per
+  "Payloads over a bound are refused, never cut". Below the cap, a program's file is the user's byte for byte. An
+  earlier version of this entry bounded the user's export at 16 MiB too. That narrowed the user's decision, and the
+  review sent it back.
+- 2026-12-13 (work-queue, best guess): M4's user export asks for the file before it builds it, and builds straight
+  into it. A cancelled panel builds nothing, and nothing waits on a build the user may not want.
+- 2026-12-13 (work-queue, best guess): M4 paints a translucent declared background as the pane shows it: blended over
+  the appearance's mantle, which the pane draws under the extent. The pane and the file both paint the opaque blend,
+  so the file never leaves the extent see-through. An export written in one appearance keeps that appearance's blend.
+- 2026-12-13 (work-queue, best guess): M4 resolves theme tokens on a translucent literal background by the brightness
+  of that blend, the color the drawing sits on. M1 judged the background's own color and ignored its alpha, so dark
+  text could land on a mostly light pane. "Background and theme colors" says tokens follow "that background's
+  brightness", and the blend is the background as shown. This changes M1's rule slightly.
+- 2026-12-13 (work-queue, best guess): M4's program export holds back the per-result bound from the run's budget while
+  its file builds, and the store settles it to the file's size. Without it, 16 builds in flight could each grow toward
+  16 MiB against a 32 MiB run budget. An export the budget cannot take is refused as busy before its build starts.
+- 2026-12-13 (work-queue, best guess): M4's only ids are generated `clip-N` ids, for a label clipped to a round or
+  rounded outline. A label in a rectangle, and the extent, clip through nested `svg` elements. "The file holds no shape
+  ids" is read as no program id, layer name, or label text in any id.
+- 2026-12-13 (work-queue, best guess): M4 lets only the scene's live owner export it. Any other program gets
+  `not-owned`, as `next-clicks` does. Another program's export would hand it a drawing it did not make.
+- 2026-12-13 (work-queue, best guess): M4 keeps the user's Export as SVG on for an empty scene, and it writes the
+  background alone, as a program's export of an empty scene it owns does. One action means one thing whoever starts
+  it, per ADR-15 (proposed). An earlier version of this entry turned the user's export off for an empty scene. Clear
+  Canvas keeps its own rule.
+- 2026-12-13 (work-queue, best guess): M4's `export-svg`, `read-result`, and `discard-result` hear a user's clear or a
+  revoke once, as every canvas command does.
+- 2026-12-13 (work-queue, best guess): M4's `read-result` waits while the file builds, as the map's `read-pins` does.
+  The browser answers a read of a running job with `pending` instead. A script hears no events, so a waiting read
+  spares it a polling loop.
+- 2026-12-13 (work-queue, best guess, addition): M4's canvas schema gained an `export-finished` event, which the
+  proposal does not list. The owner's driver hears it as an export's file finishes building, with the handle, the
+  size, and whether it failed. ADR-11 says a completion event names the handle of a result kept under one. It extends
+  the canvas schema at 0.0.
+- 2026-12-13 (work-queue, best guess): M4's handles live in a result store the canvas owns, and its reads are applet
+  commands, for drivers and scripts alike. UTERM-054's pane capture reads through exec-wire frames and a store of the
+  window's. The capture's route has no form for scripts. The caps and the chunked reads are the same.
+- 2026-12-13 (work-queue, best guess): M4 frees a program's export handles when it is revoked, though its scene stays
+  live, since ADR-11 says a revocation frees handles. A read it has waiting fails with the revoke's error, which is its
+  one notice of the revoke.
+- 2026-12-13 (work-queue, best guess): M4's Export as SVG takes the scene when the user chooses it, before the panel
+  shows, so the file holds what the user saw then. The panel starts on the desktop, as the screenshot's does, and
+  suggests Canvas.svg.
 
 ## References
 

@@ -14,11 +14,6 @@ import XCTest
 /// bounds, and colors.
 @MainActor
 final class CanvasUITests: UnitermUITestCase {
-  private static var driverScript: String {
-    URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-      .appendingPathComponent("Packages/UnitermKit/Tests/ExecTestSupport/Fixtures/driver.pl").path
-  }
-
   /// Two boxes filled with the theme's blue, the second across most of the extent, so a pixel in
   /// the middle of a screenshot is the box's color.
   private static let draw =
@@ -74,96 +69,19 @@ final class CanvasUITests: UnitermUITestCase {
     #"{"on-click":"edge","name":"commit","arguments":{}}"#,
   ]
 
-  /// Plants one window whose only pane is an empty canvas with the drawing driver declared. A
-  /// driver that reacts to clicks makes the wide box clickable, and redraws on its first click.
-  /// `messages`, when given, replaces both drawings.
-  private func plantCanvas(reactsToClicks: Bool = false, messages: [String]? = nil) throws {
-    let messages =
-      messages
-      ?? (reactsToClicks
-        ? [Self.clickableDraw, Self.commit] + Self.onClick : [Self.draw, Self.commit])
-    let control: [String: Any] = [
-      "access": "disconnected", "driver": "exec",
-      "exec": [
-        "argv": ["/usr/bin/perl", Self.driverScript, "script", "canvas", "0.0"] + messages,
-        "environmentKeys": [String](),
-      ],
-    ]
-    let layout: [String: Any] = [
-      "version": 3,
-      "windows": [
-        [
-          "frame": ["x": 120, "y": 120, "width": 1000, "height": 640], "highWaterMark": 1,
-          "tree": [
-            "kind": "pane", "id": 1, "control": control,
-            "applet": ["type": "canvas", "version": 1, "payload": [String: Any]()],
-          ],
-        ]
-      ],
-    ]
-
-    let data = try JSONSerialization.data(withJSONObject: layout)
-    try plantLayout(String(decoding: data, as: UTF8.self))
-  }
-
-  /// Launches with the planted canvas, runs its driver, approves it once, and waits for the drawing
-  /// of `shapes` shapes. Returns the app, its window, and the canvas view.
+  /// Launches with a planted canvas whose driver draws, runs it, approves it once, and waits for the
+  /// drawing of `shapes` shapes. A driver that reacts to clicks makes the wide box clickable, and
+  /// redraws on its first click. `messages`, when given, replaces both drawings. Returns the app,
+  /// its window, and the canvas view.
   private func launchDrawnCanvas(
     appearance: String = "light", reactsToClicks: Bool = false, messages: [String]? = nil,
     shapes: Int = 2
   ) throws -> (XCUIApplication, XCUIElement, XCUIElement) {
-    try plantCanvas(reactsToClicks: reactsToClicks, messages: messages)
-
-    let app = launchApp(settings: ["appearance": appearance])
-
-    XCTAssertTrue(waitForForeground(app, activating: true))
-
-    let window = mainWindow(in: app)
-    let run = window.buttons["pane-exec-run-1"]
-    let canvas = window.descendants(matching: .any)["canvas-view"]
-
-    XCTAssertTrue(run.appears(timeout: 20), "the restored canvas shows no Run")
-    XCTAssertTrue(canvas.appears(timeout: 10), "the restored pane is not a canvas")
-    XCTAssertTrue(
-      waitFor(canvas, timeout: 5) { $0.hasPrefix("revision 0, 0 shapes") },
-      "the restored canvas drew something before its driver ran")
-
-    run.click()
-
-    let status = window.staticTexts["pane-exec-status-1"]
-
-    XCTAssertTrue(
-      waitFor(status, timeout: 10) { $0.contains("waits for approval") },
-      "the run did not wait for approval")
-
-    approveFromPanel(in: app)
-
-    XCTAssertTrue(
-      waitFor(canvas, timeout: 20) { $0.hasPrefix("revision 1, \(shapes) shapes") },
-      "the driver never drew. The canvas says '\(canvas.value as? String ?? "nothing")'")
-
-    return (app, window, canvas)
-  }
-
-  /// Approves the pending launch once from the Pending Requests panel, opened from the Window menu.
-  private func approveFromPanel(in app: XCUIApplication) {
-    app.menuBars.menuBarItems["Window"].click()
-
-    let item = app.menuBars.menuItems["Pending Requests\u{2026}"]
-
-    XCTAssertTrue(item.appears(timeout: 5), "the Window menu has no Pending Requests item")
-    item.click()
-
-    let panel = app.windows["pending-requests-window"]
-
-    XCTAssertTrue(panel.appears(timeout: 5), "the Pending Requests panel never opened")
-
-    let row = panel.tables["pending-requests-table"].tableRows.firstMatch
-
-    XCTAssertTrue(row.appears(timeout: 10), "the launch never reached the panel")
-    row.click()
-    panel.buttons["pending-requests-allow-once"].click()
-    panel.buttons[XCUIIdentifierCloseWindow].click()
+    try launchCanvasDrawing(
+      messages
+        ?? (reactsToClicks
+          ? [Self.clickableDraw, Self.commit] + Self.onClick : [Self.draw, Self.commit]),
+      appearance: appearance, shapes: shapes)
   }
 
   /// Catches a canvas the launcher does not offer, or one that opens as something else. The row
@@ -397,11 +315,217 @@ final class CanvasUITests: UnitermUITestCase {
     return (Int(pixel[0]), Int(pixel[1]), Int(pixel[2]))
   }
 
+  /// Catches an Export as SVG missing from the Canvas menu, a panel that suggests another name, a
+  /// file that is not written, and a label's markup that reaches the file as markup. The label
+  /// holds `</text><script>`, and the written file parses with no script element and the label as
+  /// its text.
+  func testExportAsSVGFromTheCanvasMenuWritesTheFile() throws {
+    let (app, window, canvas) = try launchDrawnCanvas(messages: Self.markupDraw, shapes: 1)
+    let target = URL(fileURLWithPath: NSTemporaryDirectory())
+      .appendingPathComponent("uniterm-canvas-\(UUID().uuidString).svg")
+
+    addTeardownBlock { try? FileManager.default.removeItem(at: target) }
+
+    canvas.click()
+    app.menuBars.menuBarItems["Canvas"].click()
+
+    let item = app.menuBars.menuItems["Export as SVG\u{2026}"]
+
+    XCTAssertTrue(item.appears(timeout: 5), "the Canvas menu has no Export as SVG")
+    XCTAssertTrue(item.isEnabled, "Export as SVG is off with a drawing on the canvas")
+    item.click()
+
+    try answerCanvasExport(with: target, in: window)
+
+    let file = try CanvasExportFile(contentsOf: target)
+
+    XCTAssertTrue(file.parsed, "the exported file is not XML")
+    XCTAssertFalse(file.elements.contains("script"), "the label's markup became an element")
+    XCTAssertTrue(file.texts.contains(Self.markup), "the label's text is not in the file")
+  }
+
+  /// A label that holds markup a reader must never run.
+  private static let markup = "</text><script>alert(1)</script>"
+
+  /// One box whose label holds `markup`, and a commit.
+  private static let markupDraw = [
+    #"{"name":"add","arguments":{"layer":"nodes","shapes":["#
+      + #"{"type":"rect","id":"box","origin":{"x":100,"y":100},"size":{"width":600,"height":400},"#
+      + #""label":{"text":"</text><script>alert(1)</script>"},"style":{"fill":"surface0"}}]}}"#,
+    commit,
+  ]
+
   /// Keeps a screenshot of uniterm's own element, never of the screen.
   private func keepScreenshot(of element: XCUIElement, named name: String) {
     let attachment = XCTAttachment(screenshot: element.screenshot())
     attachment.name = name
     attachment.lifetime = .keepAlways
     add(attachment)
+  }
+}
+
+/// What the canvas tests and the palette's canvas test share: a canvas whose driver draws, and the
+/// save panel an export asks through.
+extension UnitermUITestCase {
+  private static var canvasDriverScript: String {
+    URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+      .appendingPathComponent("Packages/UnitermKit/Tests/ExecTestSupport/Fixtures/driver.pl").path
+  }
+
+  /// Plants one window whose only pane is an empty canvas with a driver that sends `messages`,
+  /// launches, runs the driver, approves it once, and waits for the drawing of `shapes` shapes.
+  /// Returns the app, its window, and the canvas view.
+  func launchCanvasDrawing(
+    _ messages: [String], appearance: String = "light", shapes: Int
+  ) throws -> (XCUIApplication, XCUIElement, XCUIElement) {
+    let control: [String: Any] = [
+      "access": "disconnected", "driver": "exec",
+      "exec": [
+        "argv": ["/usr/bin/perl", Self.canvasDriverScript, "script", "canvas", "0.0"] + messages,
+        "environmentKeys": [String](),
+      ],
+    ]
+    let layout: [String: Any] = [
+      "version": 3,
+      "windows": [
+        [
+          "frame": ["x": 120, "y": 120, "width": 1000, "height": 640], "highWaterMark": 1,
+          "tree": [
+            "kind": "pane", "id": 1, "control": control,
+            "applet": ["type": "canvas", "version": 1, "payload": [String: Any]()],
+          ],
+        ]
+      ],
+    ]
+
+    let data = try JSONSerialization.data(withJSONObject: layout)
+    try plantLayout(String(decoding: data, as: UTF8.self))
+
+    let app = launchApp(settings: ["appearance": appearance])
+
+    XCTAssertTrue(waitForForeground(app, activating: true))
+
+    let window = mainWindow(in: app)
+    let run = window.buttons["pane-exec-run-1"]
+    let canvas = window.descendants(matching: .any)["canvas-view"]
+
+    XCTAssertTrue(run.appears(timeout: 20), "the restored canvas shows no Run")
+    XCTAssertTrue(canvas.appears(timeout: 10), "the restored pane is not a canvas")
+    XCTAssertTrue(
+      waitFor(canvas, timeout: 5) { $0.hasPrefix("revision 0, 0 shapes") },
+      "the restored canvas drew something before its driver ran")
+
+    run.click()
+
+    let status = window.staticTexts["pane-exec-status-1"]
+
+    XCTAssertTrue(
+      waitFor(status, timeout: 10) { $0.contains("waits for approval") },
+      "the run did not wait for approval")
+
+    approveLaunchFromPanel(in: app)
+
+    // The view's value names one shape in the singular.
+    let drawn = shapes == 1 ? "revision 1, 1 shape," : "revision 1, \(shapes) shapes,"
+
+    XCTAssertTrue(
+      waitFor(canvas, timeout: 20) { $0.hasPrefix(drawn) },
+      "the driver never drew. The canvas says '\(canvas.value as? String ?? "nothing")'")
+
+    return (app, window, canvas)
+  }
+
+  /// Approves the pending launch once from the Pending Requests panel, opened from the Window menu.
+  private func approveLaunchFromPanel(in app: XCUIApplication) {
+    app.menuBars.menuBarItems["Window"].click()
+
+    let item = app.menuBars.menuItems["Pending Requests\u{2026}"]
+
+    XCTAssertTrue(item.appears(timeout: 5), "the Window menu has no Pending Requests item")
+    item.click()
+
+    let panel = app.windows["pending-requests-window"]
+
+    XCTAssertTrue(panel.appears(timeout: 5), "the Pending Requests panel never opened")
+
+    let row = panel.tables["pending-requests-table"].tableRows.firstMatch
+
+    XCTAssertTrue(row.appears(timeout: 10), "the launch never reached the panel")
+    row.click()
+    panel.buttons["pending-requests-allow-once"].click()
+    panel.buttons[XCUIIdentifierCloseWindow].click()
+  }
+
+  /// Waits for the save panel an export asks for, checks it suggests Canvas.svg from the pane's
+  /// window, answers it with `target`, and waits for the status bar to name the written file.
+  func answerCanvasExport(with target: URL, in window: XCUIElement) throws {
+    let asked = savePanelAnswer + ".asked"
+    let request = try XCTUnwrap(
+      waitForFile(asked, timeout: 15), "the app never asked for a save panel")
+
+    // The hook never removes this file, so a later export in the same test would read a stale one.
+    try FileManager.default.removeItem(atPath: asked)
+
+    XCTAssertTrue(request.hasPrefix("sheet "), "the save panel did not hang from the window")
+    XCTAssertTrue(
+      request.hasSuffix("\nCanvas.svg\n"), "the panel suggests another name: \(request)")
+
+    try (target.path + "\n").write(toFile: savePanelAnswer, atomically: true, encoding: .utf8)
+
+    let message = window.staticTexts["status-message"]
+    let exported = "Exported the canvas as \u{201C}\(target.lastPathComponent)\u{201D}"
+
+    XCTAssertTrue(
+      waitFor(message, timeout: 20) { $0.contains(exported) },
+      "the status bar never said the canvas was exported. It says "
+        + "'\(message.exists ? message.value as? String ?? "" : "nothing")'")
+  }
+}
+
+/// An exported SVG file read back: whether it parses, its element names, and each text element's
+/// text.
+struct CanvasExportFile {
+  let parsed: Bool
+  let elements: [String]
+  let texts: [String]
+
+  init(contentsOf url: URL) throws {
+    let collector = Collector()
+    let parser = XMLParser(data: try Data(contentsOf: url))
+
+    parser.delegate = collector
+    parser.shouldResolveExternalEntities = false
+    parsed = parser.parse()
+    elements = collector.elements
+    texts = collector.texts
+  }
+
+  private final class Collector: NSObject, XMLParserDelegate {
+    var elements: [String] = []
+    var texts: [String] = []
+    private var inText = false
+
+    func parser(
+      _ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?,
+      qualifiedName qName: String?, attributes attributeDict: [String: String] = [:]
+    ) {
+      elements.append(elementName)
+      inText = elementName == "text"
+
+      if inText { texts.append("") }
+    }
+
+    func parser(_ parser: XMLParser, foundCharacters string: String) {
+      guard inText, !texts.isEmpty else { return }
+
+      texts[texts.count - 1] += string
+    }
+
+    func parser(
+      _ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?,
+      qualifiedName qName: String?
+    ) {
+      inText = false
+    }
   }
 }

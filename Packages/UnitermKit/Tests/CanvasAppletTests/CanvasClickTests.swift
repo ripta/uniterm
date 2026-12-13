@@ -487,7 +487,7 @@ final class CanvasClickTests: XCTestCase {
 
 /// An event sink that keeps what it gets, with the command grant a driver's channel would name.
 @MainActor
-private final class RecordingSink: AppletEventSink {
+final class RecordingSink: AppletEventSink {
   let grant: AppletCaller
   var events: [(name: String, data: JSONValue)] = []
 

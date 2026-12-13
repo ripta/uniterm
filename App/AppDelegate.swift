@@ -213,6 +213,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     return SystemScreenshotPanel.pick
   }
 
+  /// The save panel that a canvas's Export as SVG asks through. A debug build honors
+  /// `UNITERM_SAVE_PANEL_ANSWER` as the screenshot panel does.
+  private func canvasSavePicker() -> SavePicker {
+    #if DEBUG
+      if let path = debugEnvironment["UNITERM_SAVE_PANEL_ANSWER"] {
+        let hook = SavePanelTestHook(answerFile: URL(fileURLWithPath: path))
+
+        return { request, window in await hook.pick(request, over: window) }
+      }
+    #endif
+
+    return { request, window in await SystemSavePanel.pick(request, over: window) }
+  }
+
   /// UI tests set `UNITERM_LAYOUT_DIR` so the saved layout stays out of the developer's Application
   /// Support folder. Only debug builds honor it, for the same reason as the terminal folder.
   private func layoutDirectory() throws -> URL {
@@ -642,6 +656,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     let directories = self.directories
+    let canvasExportPicker = canvasSavePicker()
 
     let restorationList: [AppletRestoration] = [
       TerminalApplet.restoration(
@@ -653,7 +668,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       BrowserApplet.restoration(dataStore: websiteData.store, services: browserServices),
       ReplApplet.restoration(engine: engine, services: replServices, directories: directories),
       QuestionsApplet.restoration(),
-      CanvasApplet.restoration(),
+      CanvasApplet.restoration(savePicker: canvasExportPicker),
     ]
 
     #if DEBUG
@@ -702,7 +717,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return ReplApplet(engine: engine, services: replServices, directories: directories)
 
       case .canvas:
-        return CanvasApplet()
+        return CanvasApplet(savePicker: canvasExportPicker)
 
       case .hosted(let typeID):
         #if DEBUG

@@ -248,55 +248,29 @@ enum CanvasRenderer {
     context.strokePath()
     context.setLineDash(phase: 0, lengths: [])
 
-    if case .connector(_, _, _, let start, let end) = shape.geometry,
-      let route = shape.route(in: scene, measure: measure), route.count >= 2
-    {
-      let color = cgColor(stroke.resolved(in: flavor))
+    let figures = shape.markerFigures(in: scene, measure: measure)
 
-      drawMarker(
-        end, at: route[route.count - 1], from: route[route.count - 2], width: width,
-        color: color, in: context)
-      drawMarker(start, at: route[0], from: route[1], width: width, color: color, in: context)
-    }
+    guard !figures.isEmpty else { return }
+
+    context.setFillColor(cgColor(stroke.resolved(in: flavor)))
+
+    for figure in figures { draw(figure, in: context) }
   }
 
-  /// Draws a connector's marker at `tip`, pointing away from `from`. Its size grows with the
-  /// stroke, so a thick edge keeps a visible head.
-  private static func drawMarker(
-    _ marker: CanvasMarker, at tip: CGPoint, from: CGPoint, width: CGFloat, color: CGColor,
-    in context: CGContext
-  ) {
-    let dx = tip.x - from.x
-    let dy = tip.y - from.y
-    let length = (dx * dx + dy * dy).squareRoot()
-
-    guard marker != .none, length > 0 else { return }
-
-    let ux = dx / length
-    let uy = dy / length
-
-    context.setFillColor(color)
-
-    switch marker {
-    case .none:
-      return
-
-    case .arrow:
-      let size = max(8, width * 4)
-      let back = CGPoint(x: tip.x - ux * size, y: tip.y - uy * size)
-      let half = size * 0.45
-
+  /// Fills a connector's marker in the context's fill color.
+  private static func draw(_ figure: CanvasMarkerFigure, in context: CGContext) {
+    switch figure {
+    case .triangle(let tip, let left, let right):
       context.move(to: tip)
-      context.addLine(to: CGPoint(x: back.x - uy * half, y: back.y + ux * half))
-      context.addLine(to: CGPoint(x: back.x + uy * half, y: back.y - ux * half))
+      context.addLine(to: left)
+      context.addLine(to: right)
       context.closePath()
       context.fillPath()
 
-    case .dot:
-      let radius = max(3, width * 1.5)
-
+    case .dot(let center, let radius):
       context.fillEllipse(
-        in: CGRect(x: tip.x - radius, y: tip.y - radius, width: radius * 2, height: radius * 2))
+        in: CGRect(
+          x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
     }
   }
 

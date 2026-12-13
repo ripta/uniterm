@@ -204,10 +204,12 @@ let package = Package(
     // export or save can run off the main thread.
     .target(name: "CanvasModel", dependencies: ["ThemeCore"]),
     // The canvas applet. It reads the exec wire's frame size, since a driver's canvas command has a
-    // bound of its own derived from it.
+    // bound of its own derived from it. Its SVG export writes through AtomicFile's file replacement.
     .target(
       name: "CanvasApplet",
-      dependencies: ["AppletKit", "CanvasModel", "ExecDriver", "StatusKit", "Theme"]),
+      dependencies: [
+        "AppletKit", "AtomicFile", "CanvasModel", "ExecDriver", "StatusKit", "Theme",
+      ]),
     // The browser's pure rules: which URL schemes load from which source, where a scheme-less
     // address goes, and the description payload. It has no AppKit and no WebKit, so the policy
     // tests without a web view.

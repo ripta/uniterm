@@ -19,6 +19,13 @@ public enum CanvasLimits {
 
   /// The most clicks one `next-clicks` reply carries.
   public static let maxClicksPerReply = 64
+
+  /// The most bytes a program's SVG export may be.
+  ///
+  /// It equals the most one result a program reads under a handle may keep. The scene bounds do not
+  /// bound the file, since escaping and lines of text grow it past the scene's own bytes. The
+  /// user's export has no such bound: it streams the file to disk, so it holds little in memory.
+  public static let maxExportBytes = 16 << 20
 }
 
 /// A kept scene: shapes in named layers, the extent they are drawn in, and the background behind

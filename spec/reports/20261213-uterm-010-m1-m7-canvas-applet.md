@@ -17,10 +17,10 @@ exports as SVG and persists in a sidecar file. A Janet diagram module, with a la
 
 | Milestone | Status |
 |-----------|--------|
-| UTERM-010 M1 | DONE (UI classes not run: screen locked) |
-| UTERM-010 M2 | DONE (UI classes not run: screen locked) |
-| UTERM-010 M3 | DONE (UI classes not run: screen locked) |
-| UTERM-010 M4 | QUEUED |
+| UTERM-010 M1 | DONE (UI classes passed later, at 20:16 and 20:18 UTC) |
+| UTERM-010 M2 | DONE (UI classes passed later, at 20:16 and 20:18 UTC) |
+| UTERM-010 M3 | DONE (UI classes passed later, at 20:16 UTC) |
+| UTERM-010 M4 | DONE |
 | UTERM-010 M5 | QUEUED |
 | UTERM-010 M6 | QUEUED |
 | UTERM-010 M7 | QUEUED |
@@ -238,6 +238,97 @@ Commit: "Measure canvas text and let shapes size themselves to their labels".
   - The test-only wrap algorithm was retired, along with a test that compared the code with itself.
   - The cache got a cost limit.
 - The implementer's stray placeholder file, `CanvasText.swift.new`, was removed by the coordinator before the commit.
+
+## M4: export the scene as SVG
+
+Commit: "Export a canvas scene as SVG, for the user and for programs".
+
+The user exports from the palette and from the Canvas menu. The export streams into a temporary file beside the
+target, then swaps the file in, so memory stays bounded and no byte cap applies. A program exports through
+`export-svg`, which returns a handle. The program reads the file in chunks with `read-result`, which waits while the
+file builds, then frees it with `discard-result`. When a build finishes, the owner's driver hears an
+`export-finished` event.
+
+A program's export is capped at 16 MiB, the result store's per-result cap, and each build reserves that bound from
+the run budget before it starts. One generator writes both routes, so below the cap a program's export is
+byte-for-byte the user's file.
+
+What the file guarantees:
+- Every program string is escaped, and the file holds no script, no `on*` attribute, no `href`, and no `style`.
+- Its only ids are generated `clip-N` ids.
+- Fonts end in a generic family.
+- A translucent background is blended over the pane's surround color, in the file and in the pane's token flavor.
+
+### Checks
+
+- `make fmt`, `make lint`, `make check`: pass.
+- `caffeinate -dimsu make test-package`: 7,437 tests, 49 skipped, 0 failures, after the review fixes. The first pass
+  had 7,433 tests and 0 failures.
+- `proposals.py check`: no finding on UTERM-010.
+- UI, first run (20:16 UTC, before the fixes): `testExportAsSVGFromTheCanvasMenuWritesTheFile` failed.
+  - Cause: a test bug. The shared planting helper waited for "1 shapes", but the view says "1 shape".
+  - The palette test called the same helper, so the same fix covers it. The fix makes the wait stricter, not weaker.
+- UI, after the fixes (20:56 UTC): `make test-app-select UI_TESTS='CanvasUITests CommandPaletteUITests'` passed, 32
+  tests and 0 failures.
+- Crash folder after both runs: no report newer than either run's start.
+- I viewed the screenshots myself:
+  - The connector-label capture shows two fitted "Node" circles joined by an arrowed connector, with the "edge" label
+    on its background above the line.
+  - The dark-appearance capture shows the token fills on Mocha.
+- One check stays with the user: opening an export in a browser to compare it with the pane.
+- No reach check ran. The change reaches persisted data, through a file write and the shared `AtomicFile`
+  module, and it reaches wire formats, through new commands and an event. The full package suite covers both.
+  `FileReplacementTests` passed.
+- Scope widened past the plan in four places:
+  - `AtomicFile/FileReplacement.swift`, which gained a streaming write. Its bytes write calls the streaming one.
+  - `App/AppDelegate.swift` and `App/SavePanelTestHook.swift`, for a DEBUG-only save-panel hook.
+  - The `driver.pl` fixture, which gained a `canvas-export` mode.
+  - `UITests/CommandPaletteUITests.swift`.
+  - The planting helpers moved into an `extension UnitermUITestCase` inside `CanvasUITests.swift`. This is not one of
+    the shared helper files CLAUDE.md names, so it did not trigger a full UI run.
+
+### Best guesses
+
+- The user's export is uncapped and streams, and it asks for the file before it builds. Within the scene caps, a
+  pathological scene could write a file of about 180 MB, at the user's request.
+- A program's export:
+  - It is capped at 16 MiB, and each build reserves the bound before it starts.
+  - Only the live owner may export it.
+  - `read-result` waits while the file builds.
+- The handle store is owned by the applet, and a revoke frees the handles.
+- Export is available on an empty scene and writes the background alone. Both routes behave the same, per ADR-15.
+- A translucent background is blended over the surround, and tokens are judged by that blend. This slightly changes
+  M1's token rule.
+- The `export-finished` event is recorded as an addition, under ADR-11's completion-event rule.
+
+### Review
+
+`adr-impact` found no conflicts. It raised one ADR-15 advisory: the empty-scene rule differed between the user and
+programs. That is fixed.
+
+The reviewer raised four findings, and all are fixed:
+- The user's 16 MiB cap narrowed the user's "export the whole scene" decision. The user's route now streams with no
+  cap, so the user's decision holds and no override is needed.
+- A translucent background made the file differ from the pane. Fixed by the blend, which also fixes the token flavor.
+- Builds held memory outside the run budget. Fixed by reserving the bound.
+- The UI tests had never run. They now pass.
+
+The reviewer's notes were folded in: a self-comparing test half was dropped, and the cap's doc comment was split.
+
+## UI runs once the screen unlocked
+
+These runs happened during M4's review, while the tree held M4's uncommitted change on top of M1-M3.
+
+- 20:16 UTC: `make test-app-select UI_TESTS='CanvasUITests'`. 9 tests ran and 8 passed:
+  - M1's tests: launcher, pan and zoom, Clear Canvas and undo, screenshot, and appearance.
+  - M2's tests: click and drag.
+  - M3's test: the connector-label click.
+  - The one failure was M4's new export test. Its setup never saw the drawing, and it went back to the M4 implementer.
+- 20:18 UTC: `make test-app-select UI_TESTS='ExecPaneUITests ScriptRunUITests ScreenshotReviewUITests LauncherUITests
+  MapViewerUITests ImageViewerUITests'`. 75 tests, 0 failures, in 10 minutes.
+- Crash folder after both runs: no report newer than either run's start.
+
+These runs pay off every UI class M1-M3 owed. The status lines below no longer carry "not run".
 
 ### Edits the run found but did not make
 
