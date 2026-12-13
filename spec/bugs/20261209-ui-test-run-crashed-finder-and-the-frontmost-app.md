@@ -3,7 +3,8 @@
 **Status:** open
 **Validation:** confirmed. Reproduced on CI runners in 2 of 2 jobs, and absent in 2 of 2 control jobs. The method
 and the proof are in `spec/reports/20261210-ui-run-app-crash-cause.md`.
-**Estimate:** small to medium. The cause is known. See "Fix".
+**Estimate:** large; needs design. The cause is in Apple's code. The remaining fixes are non-trivial. See "Triage,
+2026-12-12" and "Fix".
 **Found:** 2026-12-09, in the work for UTERM-062 M5
 
 ## Observed
@@ -103,6 +104,28 @@ folder showed no new report after either.
 This is unlike the three reports above. Those were apps that a run read, and each crashed inside
 `XCTAutomationSupport` as the run ended. Where `loader` came from is unknown. Nothing the session ran is known to
 start it. It is recorded here so the next session does not count 2026-12-10 as a day with no report.
+
+### Triage, 2026-12-12
+
+Traced from the code, the report, and `git log` since 2026-12-09. No command that runs a test or the app was used.
+The bug is not fixed, and it cannot be fixed in full from this repo.
+
+- Landed: no UI test drives Finder. `UITests/OtherAppForeground.swift` brings Calculator forward, and four tests call
+  it (`PaneInspectorUITests.swift:824`, `PendingRequestsUITests.swift:459` and `:497`,
+  `QuestionsWireUITests.swift:375`). `grep` finds no `com.apple.finder` in `UITests`, `Makefile`, or
+  `scripts/run-ui-tests.sh`.
+- Landed: the "Never end `testmanagerd`" rule sits in `CLAUDE.md` ("UI Runs and Other Apps"). The commits "Record why
+  the test daemon restarted, and warn against ending it" and "Name only the apps that loaded Apple's automation
+  framework" put it there. "Remove the guard that stopped local UI runs" removed the run guard. `scripts/` and the
+  `Makefile` hold no signal to the daemon.
+- Still open, as "Fix" says: a Calculator the user left open stays exposed. XCUITest's own reads of the frontmost app
+  and of apps like Preview still reach the user's apps. Nothing keeps a long-lived app from a second session when
+  the daemon restarts. The daemon's own crash is not covered.
+- The remaining options are a helper app in front, a separate login session or a virtual machine, and a report to
+  Apple, which the user declined. Each changes how local UI runs start or costs disk and setup time. Choosing one is
+  the user's call.
+
+So the status stays open. The cause is Apple's, and the only mitigations left are non-trivial ones.
 
 ## Cause
 
