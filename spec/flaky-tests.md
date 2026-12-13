@@ -91,6 +91,20 @@ fixed ones.
   "started" lines and this check is a shell script. The early-signal check fails on nearly every run without the fix,
   so each clean `package (0)` run is strong evidence on its own.
 
+### `DocumentHelperTests.testAHelperThatSendsGarbageIsRefused`, a watchdog that outran a shell's start
+
+- Seen: 2026-12-13, twice locally, in a `caffeinate -dimsu make ci-package` run and in a run of its class alone a
+  minute later. `DocumentHelperTests.swift:175` failed its `could not trust` check after 1.66 s and 0.59 s. Sixteen
+  later runs passed. It did not fail in CI, so it adds nothing to N.
+- Cause, reproduced: the same race as the image client and list converter entries below, in the document helper. The
+  stand-in is a `#!/bin/sh` script that writes garbage and never answers a ping. The test settings probe every 40 ms
+  with a 500 ms pong grace, so a shell that needs more than about 540 ms to write is ended as unresponsive first. A
+  stand-in that sleeps 0.7 s before it writes failed with `The document reader stopped answering.`
+- Fix 2026-12-13: `DocumentHelperSettings.holdsProbesUntilFirstFrame` keeps the job from probing until the helper's
+  first frame, as the image client's setting does. Only tests set it, through `Harness.standIn`, which every document
+  stand-in now uses. The new 0.7 s stand-in test failed before the fix and passes now.
+- Status: fixed locally, no CI sighting. Stays under Potential until CI runs are clean.
+
 ### A UI shard, cut off by its 38-minute test step with no test failed
 
 - Seen: 2026-12-12, once in CI, in `app (0)` of PR #248's run 48966876233, attempt 1. Every test that finished passed.

@@ -63,6 +63,12 @@ struct DocumentHelperSettings: Sendable {
   var probeInterval: Duration = .milliseconds(250)
   var pongGrace: Duration = .seconds(3)
 
+  /// Whether probes wait for the helper's first frame. Tests set it for a shell script that stands
+  /// in for a helper. Such a script cannot answer a ping, and on a loaded machine its shell can
+  /// take longer to start than the pong grace. The watchdog would then end it as unresponsive
+  /// before the frame under test arrived. The real helper answers pings, so the app never sets it.
+  var holdsProbesUntilFirstFrame = false
+
   static var bundled: DocumentHelperSettings {
     DocumentHelperSettings(location: .bundledDocumentDecoder)
   }
@@ -94,6 +100,7 @@ final class DocumentHelperJob {
   private var ended: HelperEnd?
   private var liveness: HelperLiveness
   private var watchdog: Task<Void, Never>?
+  private var heardFrame = false
 
   /// The footprint last read, which tests report.
   private(set) var lastFootprint: Int?
@@ -198,6 +205,7 @@ final class DocumentHelperJob {
     }
 
     process = spawned
+    heardFrame = false
     defer { finish() }
 
     let stream = AsyncStream<HelperRead<DocumentHelperMessage>>.makeStream()
@@ -229,6 +237,8 @@ final class DocumentHelperJob {
     }
 
     for await event in stream.stream {
+      heardFrame = true
+
       if cancelled { return .failure(.cancelled) }
 
       if let ended { return .failure(.helper(ended)) }
@@ -292,6 +302,8 @@ final class DocumentHelperJob {
 
   private func probe() {
     guard let process, liveness.isBusy else { return }
+
+    if settings.holdsProbesUntilFirstFrame && !heardFrame { return }
 
     let footprint = process.footprint()
 

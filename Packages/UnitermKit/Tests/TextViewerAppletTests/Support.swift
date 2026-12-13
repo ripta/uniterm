@@ -40,6 +40,27 @@ enum Harness {
       limits: limits, probeInterval: .milliseconds(40), pongGrace: .milliseconds(500))
   }
 
+  /// Settings for a script that stands in for a helper. The script waits `startDelay` seconds,
+  /// writes `octal` to the socket, and then waits. A delay stands for a shell that is slow to start
+  /// on a loaded machine.
+  ///
+  /// A script cannot answer a ping, so probes wait for its first frame. Without that, a slow shell
+  /// is ended as unresponsive before the frame under test arrives.
+  static func standIn(
+    writing octal: String, startDelay: Double = 0, in scratch: Scratch
+  ) throws -> DocumentHelperSettings {
+    let path = scratch.url.appendingPathComponent("fake-helper-\(UUID().uuidString)").path
+    let script = "#!/bin/sh\nsleep \(startDelay)\nprintf '\(octal)' >&3\nexec /bin/sleep 30\n"
+
+    try script.write(toFile: path, atomically: true, encoding: .utf8)
+    chmod(path, 0o755)
+
+    var made = settings(location: HelperLocation(url: URL(fileURLWithPath: path)))
+    made.holdsProbesUntilFirstFrame = true
+
+    return made
+  }
+
   /// A watch that never fires inside a test and never looks for a missing path, so a pane that a
   /// test leaves open cannot reload or poll after its folder is deleted. A test that needs the
   /// watch asks for `fastWatch`.

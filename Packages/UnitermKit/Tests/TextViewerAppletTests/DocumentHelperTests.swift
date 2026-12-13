@@ -154,25 +154,39 @@ final class DocumentHelperTests: XCTestCase {
     XCTAssertTrue(Harness.message(applet)?.contains("missing from this copy") ?? false)
   }
 
-  /// Catches a helper that sends bytes the app should refuse. A stand-in script writes garbage to
-  /// the socket, and the pane reports that it could not trust the reader.
-  func testAHelperThatSendsGarbageIsRefused() async throws {
+  private static let garbage = #"\377\377\377\377\377\377\377\377"#
+
+  /// Opens an RTF file through a stand-in that waits `startDelay` seconds and then writes garbage,
+  /// and returns the pane once it settles.
+  private func openThroughGarbage(startDelay: Double) async throws -> TextViewerApplet {
     let scratch = try Scratch(self)
-    let path = scratch.url.appendingPathComponent("fake-helper").path
-
-    try "#!/bin/sh\nprintf '\\377\\377\\377\\377\\377\\377\\377\\377' >&3\nexec /bin/sleep 30\n"
-      .write(toFile: path, atomically: true, encoding: .utf8)
-    chmod(path, 0o755)
-
+    let settings = try Harness.standIn(
+      writing: Self.garbage, startDelay: startDelay, in: scratch)
     let file = try scratch.write("a.rtf", try DocumentFixtures.rtf())
-    let applet = Harness.applet(
-      startDirectory: scratch.url.path,
-      settings: Harness.settings(location: HelperLocation(url: URL(fileURLWithPath: path))))
+    let applet = Harness.applet(startDirectory: scratch.url.path, settings: settings)
 
     try applet.replaceSource(with: file, startDirectory: scratch.url.path)
     _ = await Harness.settled(applet)
 
+    return applet
+  }
+
+  /// Catches a helper that sends bytes the app should refuse. A stand-in script writes garbage to
+  /// the socket, and the pane reports that it could not trust the reader.
+  func testAHelperThatSendsGarbageIsRefused() async throws {
+    let applet = try await openThroughGarbage(startDelay: 0)
+
     XCTAssertTrue(Harness.message(applet)?.contains("could not trust") ?? false)
+  }
+
+  /// Catches a slow stand-in ended as unresponsive before its garbage arrives. The shell waits
+  /// longer than the pong grace, as a loaded machine can make it, and cannot answer a ping.
+  func testAStandInSlowerToStartThanThePongGraceIsStillRefused() async throws {
+    let applet = try await openThroughGarbage(startDelay: 0.7)
+
+    XCTAssertTrue(
+      Harness.message(applet)?.contains("could not trust") ?? false,
+      Harness.message(applet) ?? "no message")
   }
 
   // MARK: Caps
