@@ -2,7 +2,8 @@
 
 **Status:** open
 **Validation:** confirmed under lldb on 2026-12-11. `xctest` exits normally with status 75. It is not a crash
-**Estimate:** small; no open design decisions. Triaged 2026-12-12, details under "Estimate, 2026-12-12"
+**Estimate:** medium; no open design decisions. Triaged 2026-12-12, details under "Estimate, 2026-12-12". The
+"Sweep critique (2026-12-12)" section corrects the size, the flood test's fix, and the check's rule
 
 ## Observed
 
@@ -58,3 +59,33 @@ kind of trap.
 Regression test: a check script in the style of `scripts/check-no-setenv.sh`, with a self-test. It fails when a test
 class that holds an `async` test method sets `continueAfterFailure = false`. It fails before the fix without ending any
 test run.
+
+## Sweep critique (2026-12-12)
+
+The sweep's critic checked the estimate against the code. It found no open design decision. It corrected four points.
+
+- Size. The fix covers all five classes that set `continueAfterFailure = false` and hold async tests, plus a check
+  script and its Makefile line. That is medium. The classes are `TerminalSessionIntegrationTests`,
+  `TerminalFrameCaptureTests`, `SessionLeaderSignalTests`, `SurfaceCreationFileCallTests`, and `ReplProcessTreeTests`.
+- No class states a reason for the setting. It came in with the first class and was copied. Every signal these tests
+  send goes through a guard on the process's start time or group, so a test that runs on after a failed assertion
+  cannot signal a wrong process. The cost of running on is a wait that times out, 20 s or 40 s, once per failing test.
+- The flood test needs a throwing check on the count, not `XCTUnwrap(requests.first)`. The assertion catches a count
+  above 1, where `requests[0]` does not trap. The test would then wait 20 s and fail a second time, misleadingly. It is
+  the only trap site in the five classes.
+- The check script pins the fix, not the bug. A child `xctest` process could reproduce the status-75 exit, as
+  `GhosttyStartTests` does for its probes. That would test XCTest's own behavior, so the static check is the better
+  test. It fails on the unfixed tree by naming the five files.
+
+The check's rule:
+
+- It matches the assignment `continueAfterFailure = false`, not a comment that names the setting.
+- A package test file fails when it holds that assignment and any `async` method. Signatures may wrap `async` onto the
+  next line, so the scan is per file, not per line pair.
+- `HostDeathTests` keeps the setting. It has no async method.
+- `UnitermUITestCase` sets it for every UI test class through inheritance. So a UI test file fails when it holds an
+  `async` method at all. None does today.
+- It follows `scripts/check-no-setenv.sh`: a `--self-test`, then the run, both wired into `make check`.
+
+Keeping the setting and making each precondition throw does not fix the bug. Any recorded failure ends the run, and
+`waitUntil` records one before it throws.
