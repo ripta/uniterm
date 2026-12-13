@@ -1,7 +1,8 @@
 # `make test-package-select` breaks when its names hold a pipe
 
 **Status:** open
-**Estimate:** small; no open design decisions. Quote each word in the recipe. See "Triage notes"
+**Estimate:** small; needs design. One decision is non-trivial: what a `$` in a name means. The 2026-12-12 sweep's
+triage judged every decision trivial, and its critic disputed that. See "Sweep critique"
 
 ## Observed
 
@@ -56,3 +57,43 @@ No test covers a select target. `scripts/test-ci.sh`, which `make test-ci` runs,
 as `derived_data_paths` near line 450. The regression test belongs there. Run
 `make -o ghostty test-package-select PACKAGE_TESTS='A|B'` with a fake `swift` first on `PATH`. Assert that the fake got
 `--filter` and `A|B` as separate arguments, and that the run exited 0.
+
+## Sweep critique (2026-12-12)
+
+The sweep's critic checked the triage notes against the Makefile and GNU Make 3.81. It agreed on quoting and on the
+size. It found one decision the notes left out, so the sweep wrote no fix.
+
+The open decision is what a `$` in a name means. Make expands `$(PACKAGE_TESTS)` before the shell sees it, at the
+guard on line 157 and in the recipe on line 159. Checked with `make -n`:
+
+- `PACKAGE_TESTS='Foo$'` prints `--filter Foo`. The end anchor is lost, and the filter matches more tests.
+- `PACKAGE_TESTS='^Foo\.bar$ Baz$x'` prints `--filter ^Foo\.barBaz`. Two filters merge into one. Make warns and exits 0.
+- `PACKAGE_TESTS='Foo$$'` prints `--filter Foo$`. That is the only way to pass a `$` today.
+
+Quoting cannot fix this. The options:
+
+- Read the names with `$(value PACKAGE_TESTS)` on both lines. A name then reaches `swift test` as typed. A caller who
+  types `Foo$$` today would send `Foo$$`, which still matches as an end anchor. No caller in the repo passes a `$`.
+  The critic recommends this one.
+- Keep make's expansion, and document `$$` in the Makefile's variable comment and in `README.md`.
+
+Corrections to the triage notes:
+
+- Quoting does not stop `$(...)` in a name. Make expands it first, to nothing. Quoting does stop backticks and globs.
+- The repo already quotes a regex after `--filter`. `test-package-shard` does it on lines 150 and 153. That is the
+  pattern to cite.
+- With quotes, the shell stops removing backslashes in a name. `Foo\.bar` reaches swift as `Foo\.bar`, where today it
+  arrives as `Foo.bar`. No caller passes a backslash.
+- For a single quote in a name, use `$(subst ','\'',$(t))`. It was checked under Make 3.81.
+
+Notes for the regression test in `scripts/test-ci.sh`:
+
+- It fails on the unfixed recipe for the bug's reason. The fake `swift` gets `--filter A`, and `B` exits 127.
+- `-o ghostty` skips the Ghostty build, and `scripts/run-swift-tests.sh` finds a fake `swift` on `PATH`.
+- The fake must write its arguments to a file named by an environment variable, since its stdout goes into the
+  watchdog's pipe. Set `TEST_HANG_DIR` to the scratch folder.
+- The script exits early off Darwin, so the fixture runs only in the macOS jobs.
+- Add a `Foo$` case if `$(value)` is chosen, and an `it's` case for the quote escape.
+
+Unverified: whether `swift test` exits 0 when a filter matches nothing. If it does, a mangled filter can pass with no
+test run.
