@@ -426,3 +426,16 @@ ends before the driver teardown. No ADR file changed in the range, so no ADR nee
 - The tab-set file's `"version": 1` against the External Versions rule.
 - The type chooser has no production caller.
 - The two freeze additions above.
+
+## Close of the run
+
+- UI classes at 17:27, on the final tree: `FileOpenUITests` and `LaunchServicesOpenUITests`, 17 tests, all passed.
+  They had not run since M3 split the shared prepare step. No crash report is newer than the run.
+- The last full package run predates two small edits, a usage-text paragraph and one widened test assertion. The
+  classes that cover them ran after.
+- Filed: `spec/bugs/20261212-the-webkit-record-of-a-deep-profile-differs-between-runs.md`. Two smoke runs of the
+  same code wrote different outcomes for one profiler measurement, and the second is the one committed.
+- `proposals.py freeze` on the final tree shows the split-out decision "A file past the tab threshold asks first"
+  with origin `row`. The run wrote its "Decided by: user" line, from the 2026-11-22 Decision Log entry. The user
+  should confirm it.
+- The run was rebased once, at the user's request. No commit was pushed.
