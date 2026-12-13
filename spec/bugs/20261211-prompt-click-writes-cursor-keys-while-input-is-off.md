@@ -1,9 +1,8 @@
 # A click on a shell prompt may write cursor keys while the terminal's input is off
 
-**Status:** open
-**Estimate:** medium; needs design. Two decisions are non-trivial: how far the no-write flag reaches, and how the flag
-crosses the C interface. The 2026-12-12 sweep's triage judged every decision trivial, and its critic disputed that. See
-"Sweep critique".
+**Status:** fixed 2026-12-12
+**Fixed:** 2026-12-12
+**Estimate:** medium; two decisions, both settled by this run as best guesses. See "Fix note".
 **Observed:** 2026-12-11, while fixing the scroll that wrote cursor keys with input off
 
 ## Observed
@@ -108,3 +107,41 @@ Corrections to the triage notes:
   defaults to Command.
 - A new patch file follows the one-patch-per-concern pattern of 001 to 008. No pin changes, since the patch digest is
   already part of the artifact key and the CI cache keys.
+
+## Fix note (2026-12-12)
+
+Confirmed by a test before the fix. With input off, a click on a prompt line that takes clicks wrote
+`ESC [ < 0 ; 13 ; 2 M` to the child. The child read it together with the next text sent after input came back.
+
+The fix:
+
+- `ThirdParty/ghostty-patches/009-mouse-without-writing.patch` adds a `no_write` argument to
+  `ghostty_surface_mouse_button` and `ghostty_surface_mouse_pos`. Under it, libghostty skips the prompt click, the
+  button report, and the motion report. Each check runs under the lock that guards the screen and the mouse mode.
+- `GhosttySurfaceView.swift` passes `!acceptsInput` at all eight call sites. Its own check of the mouse mode,
+  `mouseMayReach`, is gone.
+- `TerminalSessionIntegrationTests.swift` has four new tests: the prompt click with input on, the prompt click with
+  input off, a drag that still selects with input off, and a click and a drag on a child that hears the mouse.
+
+What a user sees: a click on a suspended pane writes nothing to its child. Selection still works. Nothing changes for a
+pane that takes input, since the argument is false there.
+
+The two decisions the sweep's critic called non-trivial were settled here as best guesses. The user has not approved
+them.
+
+1. How far the flag reaches: the button and motion too. The comment on `acceptsInput` says nothing reaches the child, so
+   the complete option closes every mouse write. This removes the check-then-act the critic named. With input off and a
+   child that hears the mouse, libghostty drops a button before it records any state, as the view did. A child that
+   turns reporting on a moment later gets no report either. Not built: skipping only the prompt click, which leaves the
+   report race.
+2. How the flag crosses the C interface: an extra argument. Every call site must state it, so a new call site cannot
+   forget it. Not built: a new export, which leaves the old one callable with no flag, and a spare bit in the mods,
+   which key events share. A surface-level flag was also not built. It would keep the same fact in Swift and in
+   libghostty.
+
+Limits of the tests:
+
+- The test of a child that hears the mouse passed before the fix, since the view checked first. It pins the rule. No
+  test shows the window between the view's old check and libghostty's lock, because that needs a timed race.
+- The prompt fixture prints `click_events=1`. The `cl` forms, which write cursor keys, take the same early return and
+  have no test of their own.

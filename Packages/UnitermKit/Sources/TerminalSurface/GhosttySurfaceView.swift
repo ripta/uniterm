@@ -186,10 +186,10 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
   }
 
   /// While false, nothing reaches the child. Keys, paste, and composed text are dropped where they
-  /// enter. A mouse event goes to libghostty only when the child has not asked to hear the mouse,
-  /// so selection still works and no report is written. A scroll always goes, marked so that it
-  /// moves the scrollback and writes nothing. A middle click, which pastes, is dropped. The focus
-  /// report waits until input is on again.
+  /// enter. A click, a drag, and a scroll always go to libghostty, marked so that they write
+  /// nothing. Selection and the scrollback still work. No mouse report is written, and a click on
+  /// a shell prompt moves no cursor. A middle click, which pastes, is dropped. The focus report
+  /// waits until input is on again.
   var acceptsInput = true {
     didSet {
       guard acceptsInput, !oldValue, focusReportHeld, let surface else { return }
@@ -202,13 +202,13 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
   /// True when a focus change came while input was off, so the child has not heard it yet.
   private var focusReportHeld = false
 
-  /// True when a mouse event may go to libghostty. A child that has asked to hear the mouse would
-  /// get a report, which is input.
-  private var mouseMayReach: Bool {
-    guard let surface else { return false }
-
-    return acceptsInput || !ghostty_surface_mouse_captured(surface)
-  }
+  /// The no-write argument of a button or a motion call, which a libghostty patch adds. While the
+  /// pane takes no input, libghostty drops what the event would write: a mouse report, and the
+  /// click event or the cursor keys of a click on a shell prompt.
+  ///
+  /// libghostty decides under its own lock. A check of the mouse mode from here could pass just
+  /// before the child asks to hear the mouse, or prints a prompt that takes clicks.
+  private var mouseWritesNothing: Bool { !acceptsInput }
 
   func send(text: String) {
     guard acceptsInput, let surface else { return }
@@ -807,39 +807,41 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
 
     if window?.firstResponder !== self { window?.makeFirstResponder(self) }
 
-    guard mouseMayReach else { return }
-
     Self.linkLog.debug(
       "press mods=\(Self.mods(event.modifierFlags).rawValue, privacy: .public)")
 
     ghostty_surface_mouse_button(
-      surface, GHOSTTY_MOUSE_PRESS, GHOSTTY_MOUSE_LEFT, Self.mods(event.modifierFlags))
+      surface, GHOSTTY_MOUSE_PRESS, GHOSTTY_MOUSE_LEFT, Self.mods(event.modifierFlags),
+      mouseWritesNothing)
   }
 
   override func mouseUp(with event: NSEvent) {
-    guard let surface, mouseMayReach else { return }
+    guard let surface else { return }
 
     Self.linkLog.debug(
       "release mods=\(Self.mods(event.modifierFlags).rawValue, privacy: .public)")
 
     ghostty_surface_mouse_button(
-      surface, GHOSTTY_MOUSE_RELEASE, GHOSTTY_MOUSE_LEFT, Self.mods(event.modifierFlags))
+      surface, GHOSTTY_MOUSE_RELEASE, GHOSTTY_MOUSE_LEFT, Self.mods(event.modifierFlags),
+      mouseWritesNothing)
     ghostty_surface_mouse_pressure(surface, 0, 0)
   }
 
   override func rightMouseDown(with event: NSEvent) {
-    guard let surface, mouseMayReach else { return super.rightMouseDown(with: event) }
+    guard let surface else { return super.rightMouseDown(with: event) }
 
     let consumed = ghostty_surface_mouse_button(
-      surface, GHOSTTY_MOUSE_PRESS, GHOSTTY_MOUSE_RIGHT, Self.mods(event.modifierFlags))
+      surface, GHOSTTY_MOUSE_PRESS, GHOSTTY_MOUSE_RIGHT, Self.mods(event.modifierFlags),
+      mouseWritesNothing)
     if !consumed { super.rightMouseDown(with: event) }
   }
 
   override func rightMouseUp(with event: NSEvent) {
-    guard let surface, mouseMayReach else { return super.rightMouseUp(with: event) }
+    guard let surface else { return super.rightMouseUp(with: event) }
 
     let consumed = ghostty_surface_mouse_button(
-      surface, GHOSTTY_MOUSE_RELEASE, GHOSTTY_MOUSE_RIGHT, Self.mods(event.modifierFlags))
+      surface, GHOSTTY_MOUSE_RELEASE, GHOSTTY_MOUSE_RIGHT, Self.mods(event.modifierFlags),
+      mouseWritesNothing)
     if !consumed { super.rightMouseUp(with: event) }
   }
 
@@ -848,7 +850,7 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
 
     ghostty_surface_mouse_button(
       surface, GHOSTTY_MOUSE_PRESS, Self.button(event.buttonNumber),
-      Self.mods(event.modifierFlags))
+      Self.mods(event.modifierFlags), mouseWritesNothing)
   }
 
   override func otherMouseUp(with event: NSEvent) {
@@ -856,7 +858,7 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
 
     ghostty_surface_mouse_button(
       surface, GHOSTTY_MOUSE_RELEASE, Self.button(event.buttonNumber),
-      Self.mods(event.modifierFlags))
+      Self.mods(event.modifierFlags), mouseWritesNothing)
   }
 
   override func mouseEntered(with event: NSEvent) {
@@ -867,7 +869,8 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
   override func mouseExited(with event: NSEvent) {
     guard let surface, NSEvent.pressedMouseButtons == 0 else { return }
 
-    ghostty_surface_mouse_pos(surface, -1, -1, Self.mods(event.modifierFlags))
+    ghostty_surface_mouse_pos(
+      surface, -1, -1, Self.mods(event.modifierFlags), mouseWritesNothing)
   }
 
   override func mouseMoved(with event: NSEvent) { reportMouse(event) }
@@ -876,14 +879,15 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
   override func otherMouseDragged(with event: NSEvent) { reportMouse(event) }
 
   private func reportMouse(_ event: NSEvent) {
-    guard let surface, mouseMayReach else { return }
+    guard let surface else { return }
 
     let position = convert(event.locationInWindow, from: nil)
     let mods = Self.mods(event.modifierFlags)
     Self.linkLog.debug(
       "pointer x=\(position.x, privacy: .public) y=\(self.frame.height - position.y, privacy: .public) mods=\(mods.rawValue, privacy: .public) type=\(event.type.rawValue, privacy: .public)"
     )
-    ghostty_surface_mouse_pos(surface, position.x, frame.height - position.y, mods)
+    ghostty_surface_mouse_pos(
+      surface, position.x, frame.height - position.y, mods, mouseWritesNothing)
   }
 
   /// Debug-level only, so it costs nothing in release and is not stored. It carries positions,
@@ -898,8 +902,8 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
   /// While the pane takes no input, the scroll carries the no-write bit. libghostty then drops the
   /// two scrolls that would write: the cursor keys of the alternate screen, and a mouse report.
   ///
-  /// libghostty decides under its own lock. A check from here, such as `mouseMayReach`, could pass
-  /// just before the child changes the screen or the mouse mode.
+  /// libghostty decides under its own lock. A check of the screen or the mouse mode from here
+  /// could pass just before the child changes either.
   override func scrollWheel(with event: NSEvent) {
     guard let surface else { return }
 
