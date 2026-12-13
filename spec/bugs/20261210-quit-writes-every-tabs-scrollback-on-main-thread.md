@@ -1,7 +1,8 @@
 # Quitting writes every shell tab's scrollback on the main thread
 
 **Status:** open
-**Validation:** not confirmed. Traced through the code on 2026-12-10. No run timed a quit, and no test shows the wait.
+**Estimate:** small to medium; non-trivial decisions: the wait bound and what happens past it, whether to cap a tab's
+text, and whether ADR-08 allows a quit to wait at all. See "Triage 2026-12-12".
 **Found:** 2026-12-10, by the critic that checked the fix for
 `20261207-terminal-restore-reads-scrollback-files-on-main-thread.md`
 
@@ -63,3 +64,29 @@ owned there. Whether that read is itself bounded depends on the same unchecked s
 
 The repeated `removeStaleFiles()` call is a smaller cost. One call for each quit would do, in place of one for each
 tab.
+
+## Triage 2026-12-12
+
+Outcome: still a bug by the code trace, and it needs a design call. The `Validation:` line is removed, since the trace
+is deterministic. No run was made.
+
+The trace holds. `AppDelegate.applicationWillTerminate` calls `layoutPersistence?.saveForQuit()`. That calls
+`windows.prepareLayoutForQuit()`, which calls each applet's `willQuit()` on the main thread. `TerminalApplet.willQuit()`
+(line 886) calls `ScrollbackStore.write` once for each shell tab. The write is unbounded by uniterm. No scrollback limit
+is set anywhere in the repo, so libghostty's default applies. That default was not read.
+
+Why the fix is not trivial:
+
+- Moving the write off the main thread gains nothing a user sees. `saveForQuit` then waits for it, as it already waits
+  on `waitForWrites` for the layout. The main thread stays blocked until the write ends. The layout-save fix of
+  2026-11-22 has the same shape, so quit waiting on a write has precedent. Its win was that ordinary saves left the
+  main thread. Here the only path is quit.
+- A real gain needs a bound, and a bound drops scrollback past it. ADR-08 asks a design that waits to name its bound.
+  The bound and the loss are user-visible.
+- Capping a tab's text has the same visible loss, and picks which end of the scrollback is kept.
+- Whether a quit may wait at all is ADR-08's to settle. Only the user amends it.
+
+Non-trivial decisions: the wait bound and the behavior past it, the cap size and which end is kept, and whether ADR-08
+needs an amendment for quit.
+
+One cheap piece is trivial. `removeStaleFiles()` can run once per quit, not once per tab. It does not settle the bug.
