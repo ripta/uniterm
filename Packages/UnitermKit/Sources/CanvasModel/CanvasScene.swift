@@ -249,7 +249,7 @@ public struct CanvasScene: Equatable, Sendable {
     guard background?.isLiteral != true else { return }
 
     for shape in drawOrder {
-      if let literal = shape.style.colors.first(where: \.isLiteral) {
+      if let literal = shape.colors.first(where: \.isLiteral) {
         throw CanvasError(
           "the shape \"\(shape.id)\" uses the literal color \(literal.spelling), and the scene "
             + "declares no literal background, so the color could vanish against the pane. "

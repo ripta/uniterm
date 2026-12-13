@@ -3,9 +3,34 @@ import CanvasModel
 import CoreText
 import Theme
 
-/// The fonts a canvas draws text with, and the measure built on them. Drawing and the outline a
-/// connector meets read the same fonts, so an edge meets the text it draws.
+/// The fonts a canvas draws text with, and the measure built on them.
+///
+/// Drawing, the outline a connector meets, a fitted shape's size, and `measure-text` all read the
+/// same fonts. They also lay text out the same way.
+///
+/// So Core Text's font fallback counts the same in each, for a character the font lacks, such as
+/// CJK or an emoji.
 struct CanvasFonts: CanvasTextMeasuring {
+  /// Layouts already made, by text, font, and wrap width. A click tests every clickable label, and
+  /// every redraw lays out all the text, so each would otherwise build its lines again.
+  ///
+  /// NSCache is safe to use from any thread. It drops entries past its count or its cost, and an
+  /// entry costs the bytes of its key and its lines.
+  nonisolated(unsafe) private static let layouts: NSCache<NSString, LayoutBox> = {
+    let cache = NSCache<NSString, LayoutBox>()
+    cache.countLimit = 4096
+    cache.totalCostLimit = 8 << 20
+    return cache
+  }()
+
+  private final class LayoutBox {
+    let block: CanvasTextBlock
+
+    init(_ block: CanvasTextBlock) {
+      self.block = block
+    }
+  }
+
   static func font(for font: CanvasFont) -> NSFont {
     let weight: NSFont.Weight = font.weight == .bold ? .bold : .regular
     let size = CGFloat(font.size)
@@ -47,6 +72,51 @@ struct CanvasFonts: CanvasTextMeasuring {
 
     return (Double(width), Double(ascent), Double(descent))
   }
+
+  /// Breaks each paragraph where Core Text's typesetter suggests at the wrap width, which breaks
+  /// inside a word only when the word alone passes it. A wrapped line drops the spaces at its end.
+  /// The block's ascent and descent are at least the font's own, so an empty line keeps its height.
+  func layout(of string: String, font: CanvasFont, wrapWidth: Double?) -> CanvasTextBlock {
+    let key =
+      "\(font.size)\u{1}\(font.weight.rawValue)\u{1}\(font.family.rawValue)\u{1}"
+      + "\(wrapWidth ?? 0)\u{1}\(string)" as NSString
+
+    if let kept = Self.layouts.object(forKey: key) { return kept.block }
+
+    let nsFont = Self.font(for: font)
+    var lines: [String] = []
+
+    for paragraph in CanvasTextBlock.paragraphs(of: string) {
+      guard let wrapWidth, !paragraph.isEmpty else {
+        lines.append(paragraph)
+        continue
+      }
+
+      let attributed = NSAttributedString(string: paragraph, attributes: [.font: nsFont])
+      let typesetter = CTTypesetterCreateWithAttributedString(attributed)
+      let text = attributed.string as NSString
+      var start = 0
+
+      while start < text.length {
+        let count = max(1, CTTypesetterSuggestLineBreak(typesetter, start, wrapWidth))
+
+        lines.append(
+          CanvasTextBlock.trimmed(text.substring(with: NSRange(location: start, length: count))))
+        start += count
+      }
+    }
+
+    var block = self.block(of: lines, font: font)
+
+    block.ascent = max(block.ascent, Double(nsFont.ascender))
+    block.descent = max(block.descent, Double(-nsFont.descender))
+
+    let cost = (key as String).utf8.count + lines.reduce(0) { $0 + $1.utf8.count + 16 }
+
+    Self.layouts.setObject(LayoutBox(block), forKey: key, cost: cost)
+
+    return block
+  }
 }
 
 /// Draws a scene with Core Graphics. The view draws through it, and so does its capture, so a
@@ -76,60 +146,54 @@ enum CanvasRenderer {
       draw(shape, in: scene, context: context, flavor: flavor, measure: measure)
       context.restoreGState()
 
-      if let label = shape.label {
+      if let label = shape.label,
+        let placement = shape.labelPlacement(in: scene, measure: measure)
+      {
         context.saveGState()
-        draw(label, of: shape, in: scene, context: context, flavor: flavor, measure: measure)
+        draw(
+          label, at: placement, of: shape, in: scene, context: context, flavor: flavor,
+          measure: measure)
         context.restoreGState()
       }
     }
   }
 
-  /// Draws a closed shape's label inside it, in the theme's text color. Its lines sit in the
-  /// middle of the shape's box from top to bottom, and across it by the label's alignment, less
-  /// the padding. Text past the outline is clipped, so the label never reaches past its shape.
+  /// Draws a shape's label where the scene model places it, in the theme's text color and the
+  /// shape's opacity, right after the shape.
+  ///
+  /// A label inside a rectangle, circle, or ellipse is clipped to the outline and to the shape's
+  /// box less the padding, so it never reaches past its shape. A label along a line, path, or
+  /// connector fills its padded box with its background first, and is clipped only to the extent.
   private static func draw(
-    _ label: CanvasLabel, of shape: CanvasShape, in scene: CanvasScene, context: CGContext,
-    flavor: ThemeFlavor, measure: CanvasFonts
+    _ label: CanvasLabel, at placement: CanvasTextPlacement, of shape: CanvasShape,
+    in scene: CanvasScene, context: CGContext, flavor: ThemeFlavor, measure: CanvasFonts
   ) {
-    guard !label.text.isEmpty, let outline = shape.path(in: scene, measure: measure) else {
-      return
+    context.setAlpha(CGFloat(shape.style.opacity ?? 1))
+
+    if shape.labelsInside {
+      guard let outline = shape.path(in: scene, measure: measure) else { return }
+
+      let inner = shape.bounds(in: scene, measure: measure)
+        .insetBy(dx: CGFloat(label.padding), dy: CGFloat(label.padding))
+
+      guard inner.width > 0, inner.height > 0 else { return }
+
+      context.addPath(outline)
+      context.clip()
+      context.clip(to: inner)
+    } else if let background = label.background {
+      context.setFillColor(cgColor(background.resolved(in: flavor)))
+      context.fill(placement.box)
     }
 
-    let box = shape.bounds(in: scene, measure: measure)
-      .insetBy(dx: CGFloat(label.padding), dy: CGFloat(label.padding))
-
-    guard box.width > 0, box.height > 0 else { return }
-
-    context.setAlpha(CGFloat(shape.style.opacity ?? 1))
-    context.addPath(outline)
-    context.clip()
-    context.clip(to: box)
-
-    let lines = label.text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-    let sizes = lines.map { measure.size(of: $0, font: label.font) }
-    let lineHeight = (sizes.map { $0.ascent + $0.descent }.max() ?? 0) + label.font.size * 0.2
-    let top = Double(box.midY) - lineHeight * Double(lines.count) / 2
     let color = cgColor(CanvasColor.token(ThemeToken.text.rawValue).resolved(in: flavor))
 
     // The context's y grows down, so glyphs are flipped back upright.
     context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
 
-    for (index, line) in lines.enumerated() {
-      let size = sizes[index]
-      let x: Double
-
-      switch label.align {
-      case .start: x = Double(box.minX)
-      case .middle: x = Double(box.midX) - size.width / 2
-      case .end: x = Double(box.maxX) - size.width
-      }
-
-      let baseline =
-        top + lineHeight * Double(index) + (lineHeight - size.ascent - size.descent) / 2
-        + size.ascent
-
-      context.textPosition = CGPoint(x: x, y: baseline)
-      CTLineDraw(CanvasFonts.line(line, font: label.font, color: color), context)
+    for (line, origin) in zip(placement.block.lines, placement.origins) {
+      context.textPosition = origin
+      CTLineDraw(CanvasFonts.line(line.text, font: label.font, color: color), context)
     }
   }
 
@@ -143,22 +207,19 @@ enum CanvasRenderer {
 
     let stroke = style.stroke ?? .token(ThemeToken.text.rawValue)
 
-    if case .text(let anchor, let string, let font, let align) = shape.geometry {
-      let fill = style.fill ?? .token(ThemeToken.text.rawValue)
-      let line = CanvasFonts.line(string, font: font, color: cgColor(fill.resolved(in: flavor)))
-      let width = measure.size(of: string, font: font).width
-      let shift: Double
+    if case .text(_, _, let font, _) = shape.geometry {
+      guard let placement = shape.textPlacement(measure: measure) else { return }
 
-      switch align {
-      case .start: shift = 0
-      case .middle: shift = width / 2
-      case .end: shift = width
-      }
+      let fill = cgColor((style.fill ?? .token(ThemeToken.text.rawValue)).resolved(in: flavor))
 
       // The context's y grows down, so glyphs are flipped back upright.
       context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
-      context.textPosition = CGPoint(x: anchor.x - shift, y: anchor.y)
-      CTLineDraw(line, context)
+
+      for (line, origin) in zip(placement.block.lines, placement.origins) {
+        context.textPosition = origin
+        CTLineDraw(CanvasFonts.line(line.text, font: font, color: fill), context)
+      }
+
       return
     }
 

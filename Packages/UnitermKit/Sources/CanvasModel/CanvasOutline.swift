@@ -1,26 +1,6 @@
 import CoreGraphics
 import Foundation
 
-/// Measures a text shape's box in scene units. The view measures with the fonts it draws with, so
-/// a connector meets the text it draws. A test passes a fixed measure.
-public protocol CanvasTextMeasuring {
-  /// How wide `string` draws in `font`, and how far it reaches above and below its baseline, in
-  /// scene units.
-  func size(of string: String, font: CanvasFont) -> (width: Double, ascent: Double, descent: Double)
-}
-
-/// A measure that needs no font: each character takes six tenths of the size. Tests use it, so a
-/// test's numbers do not hang on the fonts a machine has.
-public struct CanvasFixedMeasure: CanvasTextMeasuring {
-  public init() {}
-
-  public func size(of string: String, font: CanvasFont) -> (
-    width: Double, ascent: Double, descent: Double
-  ) {
-    (Double(string.count) * font.size * 0.6, font.size * 0.8, font.size * 0.2)
-  }
-}
-
 extension CGPoint {
   init(_ point: CanvasPoint) {
     self.init(x: point.x, y: point.y)
@@ -28,7 +8,8 @@ extension CGPoint {
 }
 
 extension CanvasShape {
-  /// The shape's box in scene coordinates, stroke left out. A connector's box is its route's.
+  /// The shape's box in scene coordinates, stroke left out. A connector's box is its route's. A text
+  /// shape's box holds every line, leading included.
   public func bounds(in scene: CanvasScene, measure: any CanvasTextMeasuring) -> CGRect {
     switch geometry {
     case .line(let from, let to):
@@ -49,19 +30,8 @@ extension CanvasShape {
     case .path:
       return path(in: scene, measure: measure)?.boundingBoxOfPath ?? .null
 
-    case .text(let anchor, let string, let font, let align):
-      let size = measure.size(of: string, font: font)
-      let shift: Double
-
-      switch align {
-      case .start: shift = 0
-      case .middle: shift = size.width / 2
-      case .end: shift = size.width
-      }
-
-      return CGRect(
-        x: anchor.x - shift, y: anchor.y - size.ascent, width: size.width,
-        height: size.ascent + size.descent)
+    case .text:
+      return textPlacement(measure: measure)?.box ?? .null
 
     case .connector:
       let points = route(in: scene, measure: measure) ?? []
@@ -207,11 +177,18 @@ extension CanvasShape {
 
   /// True when `point` hits the shape. A closed shape takes a click anywhere inside it, whether it
   /// fills or not. An open shape takes one within `tolerance` of its stroke, or half its stroke
-  /// width when that is wider. Text takes one inside its box.
+  /// width when that is wider, and one inside its label's padded box, whether the label has a
+  /// background or not. Text takes one inside its box.
   public func contains(
     _ point: CGPoint, tolerance: Double, in scene: CanvasScene, measure: any CanvasTextMeasuring
   ) -> Bool {
     if case .text = geometry { return bounds(in: scene, measure: measure).contains(point) }
+
+    if label != nil, !labelsInside,
+      labelPlacement(in: scene, measure: measure)?.box.contains(point) == true
+    {
+      return true
+    }
 
     guard let outline = path(in: scene, measure: measure) else { return false }
 

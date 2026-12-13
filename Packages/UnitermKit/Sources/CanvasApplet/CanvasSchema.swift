@@ -62,15 +62,27 @@ public enum CanvasSchema {
       "family": .init(.choice(CanvasFontFamily.allCases.map(\.rawValue)), required: false),
     ]))
 
-  /// A rectangle's, circle's, or ellipse's label. `fit` is in the vocabulary, and this build
-  /// refuses it set to true by name, since sizing a shape to its label is not built yet.
-  private nonisolated static let label = AppletValueSchema.object(
+  /// A rectangle's, circle's, or ellipse's label, which draws inside it. With `fit` set to true the
+  /// shape sizes itself to the label, and takes no size of its own.
+  private nonisolated static let insideLabel = AppletValueSchema.object(
     AppletObjectSchema([
       "text": .init(.string(maxBytes: maxTextBytes)),
       "font": .init(font, required: false),
       "align": .init(.choice(CanvasTextAlign.allCases.map(\.rawValue)), required: false),
       "padding": .init(.number(minimum: 0, maximum: 1000), required: false),
       "fit": .init(.boolean, required: false),
+    ]))
+
+  /// A line's, open path's, or connector's label, which draws along it. It has no alignment and no
+  /// fit, so either field is refused by name.
+  private nonisolated static let alongLabel = AppletValueSchema.object(
+    AppletObjectSchema([
+      "text": .init(.string(maxBytes: maxTextBytes)),
+      "font": .init(font, required: false),
+      "padding": .init(.number(minimum: 0, maximum: 1000), required: false),
+      "fraction": .init(.number(minimum: 0, maximum: 1), required: false),
+      "offset": .init(coordinate, required: false),
+      "background": .init(color, required: false),
     ]))
 
   private nonisolated static let marker = AppletValueSchema.choice(
@@ -99,25 +111,36 @@ public enum CanvasSchema {
     ])
 
   /// One shape, named by its `type`. Each type takes the geometry that fits it, and nothing else.
+  ///
+  /// A rectangle's size and a circle's or ellipse's radii are optional in the schema, since a shape
+  /// fitted to its label takes none. Decoding refuses by name a shape that has neither, or both.
   public nonisolated static let shapeSchema = AppletValueSchema.tagged(
     field: "type",
     cases: [
-      "line": shape(["from": .init(point), "to": .init(point)]),
+      "line": shape([
+        "from": .init(point), "to": .init(point), "label": .init(alongLabel, required: false),
+      ]),
       "rect": shape([
         "origin": .init(point),
         "size": .init(
-          .object(AppletObjectSchema(["width": .init(length), "height": .init(length)]))),
+          .object(AppletObjectSchema(["width": .init(length), "height": .init(length)])),
+          required: false),
         "corner-radius": .init(length, required: false),
-        "label": .init(label, required: false),
+        "label": .init(insideLabel, required: false),
       ]),
       "circle": shape([
-        "center": .init(point), "radius": .init(length), "label": .init(label, required: false),
+        "center": .init(point), "radius": .init(length, required: false),
+        "label": .init(insideLabel, required: false),
       ]),
       "ellipse": shape([
-        "center": .init(point), "radius-x": .init(length), "radius-y": .init(length),
-        "label": .init(label, required: false),
+        "center": .init(point), "radius-x": .init(length, required: false),
+        "radius-y": .init(length, required: false),
+        "label": .init(insideLabel, required: false),
       ]),
-      "path": shape(["segments": .init(.array(of: segment, maxCount: maxSegments))]),
+      "path": shape([
+        "segments": .init(.array(of: segment, maxCount: maxSegments)),
+        "label": .init(alongLabel, required: false),
+      ]),
       "text": shape([
         "anchor": .init(point), "text": .init(.string(maxBytes: maxTextBytes)),
         "font": .init(font, required: false),
@@ -128,6 +151,7 @@ public enum CanvasSchema {
         "waypoints": .init(.array(of: point, maxCount: maxWaypoints), required: false),
         "start-marker": .init(marker, required: false),
         "end-marker": .init(marker, required: false),
+        "label": .init(alongLabel, required: false),
       ]),
     ])
 
@@ -206,6 +230,34 @@ public enum CanvasSchema {
           "Reports the revision, the shapes, and whether this program owns the scene. It changes "
           + "nothing."),
       AppletMessageSchema(
+        name: "measure-text",
+        summary:
+          "Measures strings as the canvas draws them, each in its font, the label's default when "
+          + "it names none, and broken into lines at an optional wrap width. It answers at once "
+          + "with each string's width, height, first baseline from the top, and line count in "
+          + "scene units, and the text of each line, in the order asked. It changes nothing.",
+        arguments: AppletObjectSchema([
+          "strings": .init(.array(of: measuredString, maxCount: maxMeasured))
+        ]),
+        example: .object([
+          "strings": .array([
+            .object(["text": .string("Start")]),
+            .object([
+              "text": .string("A longer label that wraps"),
+              "font": .object(["size": .number(12), "weight": .string("bold")]),
+              "wrap-width": .number(80),
+            ]),
+          ])
+        ])),
+      AppletMessageSchema(
+        name: "bounds",
+        summary:
+          "Answers with each shape's box in scene units, as the scene this program would commit "
+          + "draws it, staged shapes and fitted sizes included. A shape with a label along it also "
+          + "has the label's box. An id that scene lacks is an error. It changes nothing.",
+        arguments: AppletObjectSchema(["ids": .init(.array(of: id, maxCount: maxBoundsIDs))]),
+        example: .object(["ids": .array([.string("box-1")])])),
+      AppletMessageSchema(
         name: "next-clicks",
         summary:
           "Answers with the user's clicks after a cursor, the new cursor, and how many clicks were "
@@ -241,4 +293,19 @@ public enum CanvasSchema {
 
   /// The longest a `next-clicks` call may wait.
   public nonisolated static let maxClickWaitMilliseconds = 30_000
+
+  /// The most strings one `measure-text` call measures.
+  public nonisolated static let maxMeasured = 256
+
+  /// The most ids one `bounds` call asks about.
+  public nonisolated static let maxBoundsIDs = 1024
+
+  /// One string `measure-text` measures: its text, an optional font, and an optional width to wrap
+  /// it at. A wrap width under one scene unit has no line to break into.
+  private nonisolated static let measuredString = AppletValueSchema.object(
+    AppletObjectSchema([
+      "text": .init(.string(maxBytes: maxTextBytes)),
+      "font": .init(font, required: false),
+      "wrap-width": .init(.number(minimum: 1, maximum: maxCoordinate), required: false),
+    ]))
 }

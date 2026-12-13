@@ -19,7 +19,7 @@ exports as SVG and persists in a sidecar file. A Janet diagram module, with a la
 |-----------|--------|
 | UTERM-010 M1 | DONE (UI classes not run: screen locked) |
 | UTERM-010 M2 | DONE (UI classes not run: screen locked) |
-| UTERM-010 M3 | QUEUED |
+| UTERM-010 M3 | DONE (UI classes not run: screen locked) |
 | UTERM-010 M4 | QUEUED |
 | UTERM-010 M5 | QUEUED |
 | UTERM-010 M6 | QUEUED |
@@ -185,6 +185,59 @@ a pinch, and the arrow keys send nothing.
   an As built line that claimed UI coverage which never ran.
 - Notes folded in: the `next-clicks` summary now says to pass the cursor back, and the hub's backstop test says what it
   guards.
+
+## M3: text measurement and self-sizing
+
+Commit: "Measure canvas text and let shapes size themselves to their labels".
+
+- `measure-text` answers a list of strings in one reply. Each answer gives width, height, baseline, line count, and the
+  wrapped line texts.
+- Lines, open paths, and connectors take a label placed at a fraction along the shape, with an offset and an optional
+  background. A connector's label follows its bent route.
+- Rectangles, circles, and ellipses can fit themselves to their label plus padding.
+- `bounds` reads computed bounds while a shape is still staged.
+- Labels, text shapes, measurement, fitting, hit tests, and drawing all share one Core Text layout, and that layout
+  is cached under a cost limit.
+
+### Checks
+
+- `make fmt`, `make lint`, `make check`: pass.
+- `caffeinate -dimsu make test-package`: 7,396 tests, 49 skipped, 0 failures, after the review fixes. The first pass
+  had 7,395 tests and 0 failures.
+- `proposals.py check`: no finding on UTERM-010.
+- UI probe, 18:14 UTC: `make test-app-select UI_TESTS='CanvasUITests'`. The UI target compiled, including the new
+  connector-label click test. The runner then failed with "System authentication is running". `CanvasUITests` is
+  recorded as not run.
+
+### Best guesses
+
+- A fitted size is stored in the geometry. M5 must refit fitted shapes when a sidecar loads, as M3's As built notes.
+- `fit` and a size field are mutually exclusive, and each misuse is refused by name.
+- Fit uses the label's own lines, with no wrap.
+- Along-shape labels:
+  - Their fields are `fraction`, `offset`, `background`, and `padding`.
+  - A positive offset sits to the left of the direction of travel.
+- `measure-text`:
+  - `font` is optional and defaults to the label font.
+  - The reply carries `line-texts`. The first pass refused them for a reason the review proved false.
+- `bounds` gives a separate `label` box for along-shape labels only.
+- Changes to how M1 draws, each slight:
+  - Text shapes now use the shared layout. They draw one line per line break, with the first baseline at the anchor.
+  - Labels break on any line break.
+  - Line height has a floor at the font's metrics.
+
+### Review
+
+- `adr-impact` found no conflicts.
+- The reviewer found 7 findings and judged the wrap gap. All were fixed, except the request to run the UI test, which
+  the locked screen blocks:
+  - `line-texts` was added to the reply.
+  - Text shapes moved onto the shared layout.
+  - The unlogged best guess was logged.
+  - A false As built claim was dropped.
+  - The test-only wrap algorithm was retired, along with a test that compared the code with itself.
+  - The cache got a cost limit.
+- The implementer's stray placeholder file, `CanvasText.swift.new`, was removed by the coordinator before the commit.
 
 ### Edits the run found but did not make
 

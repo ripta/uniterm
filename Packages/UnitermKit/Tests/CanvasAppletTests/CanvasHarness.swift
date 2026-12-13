@@ -1,6 +1,7 @@
 import AppKit
 import AppletKit
 import CanvasApplet
+import Theme
 import XCTest
 
 /// A canvas behind shared dispatch, with the queue stepped by hand. Every command a test sends
@@ -189,6 +190,84 @@ enum Draw {
 
   static func add(_ layer: String, _ shapes: JSONValue...) -> [String: JSONValue] {
     ["layer": .string(layer), "shapes": .array(shapes)]
+  }
+}
+
+/// Reading a canvas's pixels, through the pane's capture, for the tests that check what it draws.
+@MainActor
+extension XCTestCase {
+  func capture(_ canvas: CanvasHarness, _ request: CaptureRequest) throws -> CGImage {
+    var result: CaptureResult?
+
+    canvas.applet.capture(request) { result = $0 }
+
+    return try XCTUnwrap(result).get().image
+  }
+
+  /// The image's pixels as sRGB bytes, four to a pixel, with rows counted from the top.
+  func rgba(_ image: CGImage) -> [UInt8] {
+    let width = image.width
+    let height = image.height
+    var data = [UInt8](repeating: 0, count: width * height * 4)
+
+    data.withUnsafeMutableBytes { raw in
+      let context = CGContext(
+        data: raw.baseAddress, width: width, height: height, bitsPerComponent: 8,
+        bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+
+      context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+    }
+
+    return data
+  }
+
+  /// How many pixels in `rect`, in the image's points from the top left, are close to `color`.
+  func count(_ color: ThemeColor, in rect: CGRect, of image: CGImage) -> Int {
+    let width = image.width
+    let data = rgba(image)
+    let area = rect.integral.intersection(
+      CGRect(x: 0, y: 0, width: width, height: image.height))
+    var found = 0
+
+    guard !area.isNull else { return 0 }
+
+    for y in Int(area.minY)..<Int(area.maxY) {
+      for x in Int(area.minX)..<Int(area.maxX) {
+        let at = (y * width + x) * 4
+
+        if close((data[at], data[at + 1], data[at + 2]), color) { found += 1 }
+      }
+    }
+
+    return found
+  }
+
+  /// The color of one pixel, counting rows from the top.
+  func pixel(_ image: CGImage, x: Int, y: Int) -> (UInt8, UInt8, UInt8) {
+    var data = [UInt8](repeating: 0, count: 4)
+
+    data.withUnsafeMutableBytes { raw in
+      let context = CGContext(
+        data: raw.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+        space: CGColorSpace(name: CGColorSpace.sRGB)!,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+
+      context.draw(
+        image,
+        in: CGRect(
+          x: -x, y: -(image.height - 1 - y), width: image.width, height: image.height))
+    }
+
+    return (data[0], data[1], data[2])
+  }
+
+  /// True when each channel is within 24 of the expected value. The capture draws into a calibrated
+  /// color space, which moves a saturated channel by up to about 16. The flavors these tests tell
+  /// apart differ by far more.
+  func close(_ found: (UInt8, UInt8, UInt8), _ expected: ThemeColor) -> Bool {
+    abs(Int(found.0) - Int(expected.red)) <= 24 && abs(Int(found.1) - Int(expected.green)) <= 24
+      && abs(Int(found.2) - Int(expected.blue)) <= 24
   }
 }
 

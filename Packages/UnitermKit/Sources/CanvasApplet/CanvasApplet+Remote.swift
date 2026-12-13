@@ -1,10 +1,12 @@
 import AppletKit
 import CanvasModel
+import CoreGraphics
 
 extension CanvasApplet {
-  /// Runs one drawing command. Every command but `commit`, `status`, and `next-clicks` stages: it
-  /// changes the scene the caller's next commit produces and nothing the pane shows. A command that
-  /// throws stages nothing.
+  /// Runs one drawing command. Every command but `commit` and the reads stages: it changes the
+  /// scene the caller's next commit produces and nothing the pane shows. The reads are `status`,
+  /// `measure-text`, `bounds`, and `next-clicks`, and they change nothing. A command that throws
+  /// stages nothing.
   ///
   /// A command must come under a grant, since the scene's owner is a grant. A program's command
   /// after the user cleared the canvas under it, or revoked it, fails once, whatever the command, so
@@ -48,14 +50,14 @@ extension CanvasApplet {
     switch name {
     case "add":
       let layer = try CanvasDecoding.name(arguments["layer"], what: "the layer")
-      let shapes = try CanvasDecoding.shapes(arguments["shapes"])
+      let shapes = try decodeShapes(arguments["shapes"])
 
       try stage(caller, bytes: Self.bytes(of: shapes) + layer.utf8.count) { scene in
         for shape in shapes { try scene.add(shape, toLayer: layer) }
       }
 
     case "update":
-      let shapes = try CanvasDecoding.shapes(arguments["shapes"])
+      let shapes = try decodeShapes(arguments["shapes"])
 
       try stage(caller, bytes: Self.bytes(of: shapes)) { scene in
         for shape in shapes { try scene.update(shape) }
@@ -70,7 +72,7 @@ extension CanvasApplet {
 
     case "replace-layer":
       let layer = try CanvasDecoding.name(arguments["layer"], what: "the layer")
-      let shapes = try CanvasDecoding.shapes(arguments["shapes"])
+      let shapes = try decodeShapes(arguments["shapes"])
 
       try stage(caller, bytes: Self.bytes(of: shapes) + layer.utf8.count) { scene in
         try scene.replaceLayer(layer, with: shapes)
@@ -117,11 +119,119 @@ extension CanvasApplet {
 
       return status(for: caller)
 
+    case "measure-text":
+      try board.admit(caller)
+
+      return measureText(arguments["strings"])
+
+    case "bounds":
+      try board.admit(caller)
+
+      let ids = try CanvasDecoding.names(arguments["ids"], what: "an id")
+
+      return try bounds(of: ids, in: board.stagedScene(of: caller))
+
     default:
       throw CanvasError("the canvas has no command \"\(name)\"")
     }
 
     return .object(["staged-bytes": .number(Double(board.stagedBytes(of: caller)))])
+  }
+
+  /// Decodes shapes with the fonts the pane draws with, so a fitted shape holds the label it draws.
+  private func decodeShapes(_ value: JSONValue?) throws(CanvasError) -> [CanvasShape] {
+    try CanvasDecoding.shapes(value, measure: CanvasFonts())
+  }
+
+  /// Each string's size as the pane draws it, in the order asked, with the lines it breaks into.
+  /// Each line is a slice of the string, trimmed as the layout trims it, so a program can draw the
+  /// lines it was measured at.
+  private func measureText(_ value: JSONValue?) -> JSONValue {
+    guard case .array(let elements)? = value else { return .object(["sizes": .array([])]) }
+
+    let measure = CanvasFonts()
+
+    let sizes = elements.map { element -> JSONValue in
+      guard case .object(let fields) = element else { return .null }
+
+      let block = measure.layout(
+        of: CanvasDecoding.string(fields["text"]) ?? "",
+        font: CanvasDecoding.font(fields["font"]),
+        wrapWidth: CanvasDecoding.number(fields["wrap-width"]))
+
+      return .object([
+        "width": .number(block.width), "height": .number(block.height),
+        "baseline": .number(block.baseline(ofLine: 0)),
+        "lines": .number(Double(block.lines.count)),
+        "line-texts": .array(block.lines.map { .string($0.text) }),
+      ])
+    }
+
+    return .object(["sizes": .array(sizes)])
+  }
+
+  /// Each shape's box in `scene`, and its label's box when the label sits along it. An id the scene
+  /// lacks, a connector whose route cannot be drawn, and a shape with no box to report are refused
+  /// by name, so a reply never carries a number that is not finite.
+  private func bounds(of ids: [String], in scene: CanvasScene) throws(CanvasError) -> JSONValue {
+    let measure = CanvasFonts()
+    var answers: [JSONValue] = []
+
+    for id in ids {
+      guard let shape = scene.shape(id) else {
+        throw CanvasError(
+          "the scene this program would commit holds no id \"\(id)\". Nothing was read")
+      }
+
+      if case .connector(let from, let to, _, _, _) = shape.geometry {
+        for end in [from, to] {
+          guard let joined = scene.shape(end) else {
+            throw CanvasError(
+              "the connector \"\(id)\" names the shape \"\(end)\", which the scene this program "
+                + "would commit does not hold, so it has no route. Nothing was read")
+          }
+
+          guard !joined.geometry.isConnector else {
+            throw CanvasError(
+              "the connector \"\(id)\" names \"\(end)\", which is a connector, so it has no "
+                + "route. Nothing was read")
+          }
+        }
+      }
+
+      let box = shape.bounds(in: scene, measure: measure)
+
+      guard let value = Self.boxValue(box) else {
+        throw CanvasError("the shape \"\(id)\" draws nothing, so it has no box. Nothing was read")
+      }
+
+      var fields: [String: JSONValue] = ["id": .string(id)]
+
+      if case .object(let edges) = value { fields.merge(edges) { $1 } }
+
+      if !shape.labelsInside,
+        let placement = shape.labelPlacement(in: scene, measure: measure),
+        let label = Self.boxValue(placement.box)
+      {
+        fields["label"] = label
+      }
+
+      answers.append(.object(fields))
+    }
+
+    return .object(["bounds": .array(answers)])
+  }
+
+  /// A box as its origin and size, or nil when it is null or not finite.
+  private static func boxValue(_ box: CGRect) -> JSONValue? {
+    let numbers = [box.minX, box.minY, box.width, box.height].map(Double.init)
+
+    guard !box.isNull, numbers.allSatisfy(\.isFinite) else { return nil }
+
+    return .object([
+      "x": .number(numbers[0]), "y": .number(numbers[1]), "width": .number(numbers[2]),
+      "height": .number(numbers[3]),
+    ])
   }
 
   private func stage(

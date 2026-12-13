@@ -3,9 +3,16 @@ import CanvasModel
 
 /// Turns arguments that shared dispatch already checked into the scene's own values. Dispatch has
 /// proven every field's type and bound, so what is left here is what a schema cannot say: a color
-/// a theme does not know, an empty id, and a path that does not start with a move.
+/// a theme does not know, an empty id, a path that does not start with a move, a label on a path
+/// that closes, and a shape with no size or with both a size and a fitted label.
+///
+/// A shape fitted to its label is sized here, with `measure`, before anything stages it. The
+/// staging and scene bounds then count the size it takes. A fitted shape that also names a size
+/// field, and a shape not fitted that leaves one out, are refused here, so neither stages.
 enum CanvasDecoding {
-  static func shapes(_ value: JSONValue?) throws(CanvasError) -> [CanvasShape] {
+  static func shapes(_ value: JSONValue?, measure: any CanvasTextMeasuring) throws(CanvasError)
+    -> [CanvasShape]
+  {
     guard case .array(let elements)? = value else { return [] }
 
     var shapes: [CanvasShape] = []
@@ -13,37 +20,55 @@ enum CanvasDecoding {
     for element in elements {
       guard case .object(let fields) = element else { continue }
 
-      shapes.append(try shape(fields))
+      shapes.append(try shape(fields, measure: measure))
     }
 
     return shapes
   }
 
-  static func shape(_ fields: [String: JSONValue]) throws(CanvasError) -> CanvasShape {
+  static func shape(_ fields: [String: JSONValue], measure: any CanvasTextMeasuring)
+    throws(CanvasError) -> CanvasShape
+  {
     let id = try name(fields["id"], what: "a shape's id")
     let style = try style(fields["style"], of: id)
     let type = string(fields["type"]) ?? ""
-    let geometry: CanvasGeometry
+    let label = try label(fields["label"], of: id)
+    let fit = label?.fit == true
+    var geometry: CanvasGeometry
 
     switch type {
     case "line":
       geometry = .line(from: point(fields["from"]), to: point(fields["to"]))
 
     case "rect":
+      try checkSize(["size"], in: fields, of: id, type: type, fit: fit)
+
       geometry = .rect(
         origin: point(fields["origin"]), size: size(fields["size"]),
         cornerRadius: number(fields["corner-radius"]) ?? 0)
 
     case "circle":
+      try checkSize(["radius"], in: fields, of: id, type: type, fit: fit)
+
       geometry = .circle(center: point(fields["center"]), radius: number(fields["radius"]) ?? 0)
 
     case "ellipse":
+      try checkSize(["radius-x", "radius-y"], in: fields, of: id, type: type, fit: fit)
+
       geometry = .ellipse(
         center: point(fields["center"]), radiusX: number(fields["radius-x"]) ?? 0,
         radiusY: number(fields["radius-y"]) ?? 0)
 
     case "path":
-      geometry = .path(try segments(fields["segments"], of: id))
+      let segments = try segments(fields["segments"], of: id)
+
+      if label != nil, segments.contains(.close) {
+        throw CanvasError(
+          "the path \"\(id)\" has a label and a close segment. A label sits along a line, an "
+            + "open path, or a connector. Leave out the label, or the close segment")
+      }
+
+      geometry = .path(segments)
 
     case "text":
       geometry = .text(
@@ -64,26 +89,52 @@ enum CanvasDecoding {
         "the shape \"\(id)\" has the type \"\(type)\", which this build does not know")
     }
 
-    return CanvasShape(
-      id: id, geometry: geometry, style: style, label: try label(fields["label"], of: id))
+    if let label, fit { geometry = geometry.fitted(to: label, measure: measure) }
+
+    return CanvasShape(id: id, geometry: geometry, style: style, label: label)
   }
 
-  /// A closed shape's label. The schema lets only a rectangle, circle, or ellipse carry one.
+  /// Refuses a shape fitted to its label that also names a size field, and a shape not fitted that
+  /// leaves one out. Either way the canvas cannot tell what size the program meant.
+  private static func checkSize(
+    _ names: [String], in fields: [String: JSONValue], of id: String, type: String, fit: Bool
+  ) throws(CanvasError) {
+    if fit, let given = names.first(where: { fields[$0] != nil }) {
+      throw CanvasError(
+        "the \(type) \"\(id)\" has a label with fit set to true and the field \"\(given)\". A "
+          + "fitted shape takes its size from its label. Leave out \"\(given)\", or fit")
+    }
+
+    if !fit, let missing = names.first(where: { fields[$0] == nil }) {
+      throw CanvasError(
+        "the \(type) \"\(id)\" has no field \"\(missing)\". Give it one, or give it a label with "
+          + "fit set to true")
+    }
+  }
+
+  /// A shape's label. The schema gives a rectangle, circle, or ellipse a label with an alignment
+  /// and a fit, and a line, path, or connector one with a fraction, an offset, and a background,
+  /// so a field of the other kind never reaches here.
   private static func label(_ value: JSONValue?, of id: String) throws(CanvasError)
     -> CanvasLabel?
   {
     guard case .object(let fields)? = value else { return nil }
 
-    if bool(fields["fit"]) == true {
-      throw CanvasError(
-        "the shape \"\(id)\" has a label with fit set to true, which sizes the shape to its "
-          + "label. This build does not do that yet. Give the shape its size, and leave fit out")
+    let background: CanvasColor?
+
+    do throws(CanvasError) {
+      background = try color(fields["background"])
+    } catch {
+      throw CanvasError("the shape \"\(id)\" has a label where \(error.message)")
     }
 
     return CanvasLabel(
       text: string(fields["text"]) ?? "", font: font(fields["font"]),
       align: string(fields["align"]).flatMap(CanvasTextAlign.init(rawValue:)) ?? .middle,
-      padding: number(fields["padding"]) ?? CanvasLabel.defaultPadding)
+      padding: number(fields["padding"]) ?? CanvasLabel.defaultPadding,
+      fit: bool(fields["fit"]) ?? false,
+      fraction: number(fields["fraction"]) ?? CanvasLabel.defaultFraction,
+      offset: number(fields["offset"]) ?? 0, background: background)
   }
 
   /// A shape id or a layer name: text of one byte or more.
@@ -163,7 +214,8 @@ enum CanvasDecoding {
     return segments
   }
 
-  private static func font(_ value: JSONValue?) -> CanvasFont {
+  /// A font, or the default font when the value names none.
+  static func font(_ value: JSONValue?) -> CanvasFont {
     guard case .object(let fields)? = value else { return CanvasFont() }
 
     return CanvasFont(

@@ -546,7 +546,7 @@ None.
 
 ### M3: Text measurement and self-sizing
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - A program measures a list of strings, each with a font and an optional wrap width, and gets each one's width, height,
   and baseline in scene units in one reply
@@ -555,6 +555,57 @@ None.
   changes
 - A program reads a shape's computed bounds while the shape is still staged
 - Measuring and drawing use the same font fallback
+
+**As built:**
+
+- `measure-text` is a read that answers at once. It takes up to 256 strings, each with its text, an optional font, and
+  an optional wrap width of at least one scene unit. A string with no font takes the label's default font. Each answer
+  has the width, the height, the first baseline from the top, the line count, and the text of each line, in the order
+  asked. A wrapped line drops the spaces at its end. The lines joined with line breaks measure the same with no wrap,
+  so a program can draw what it measured as a text shape. It hears a user's clear or a revoke once, as every command
+  does. See the Decision Log.
+- One text layout serves `measure-text`, fitting, labels, text shapes, clicks, and drawing. It breaks at each line
+  break of any kind, and at a wrap width where Core Text's typesetter suggests. Every line takes the same height: the
+  largest ascent and descent of any line, each at least the font's own ascender and descender, plus a leading of a
+  fifth of the font size. Core Text's font fallback picks the font for a character the font lacks, and a test shows a
+  string of Latin, CJK, and an emoji measures as wide as a Core Text line and draws inside the box it measures.
+  Layouts are kept in a cache bounded by entry count and by bytes, since a click tests every clickable label and a
+  redraw lays out all the text. This changes M1's drawing slightly. See the Decision Log.
+- A text shape now draws every line of its text, not one line. The anchor's y stays the first line's baseline, as M1
+  defined it. Each later line sits one line height below, and each line sits by the alignment at the anchor's x. Its
+  box, which clicks and connectors use, holds every line with the leading. See the Decision Log.
+- A label along a line, an open path, or a connector takes a fraction, from 0 to 1 and the midpoint by default, a
+  signed offset, an optional background, and the padding the inside label has. Its middle sits at the fraction of the
+  shape's length, moved by the offset to the left of the way the shape runs, so a positive offset sits above a line
+  drawn left to right. A curve counts as 16 straight steps, and a path's move between pieces adds no length. A
+  connector's label follows its route through the waypoints, and moves when a shape it joins moves, since its place is
+  worked out on each use. It draws after its shape, background first, then its text in the theme's text color, and is
+  clipped only to the extent. A label background in a literal color needs a literal scene background, like any other
+  literal color. See the Decision Log for the offset's sign and the extra fields.
+- The schema gives the inside label and the label along a shape different fields, so `fit` or `align` on a line's
+  label, or `fraction` on a rectangle's, is refused by name. A label on a path with a close segment is refused by name.
+- A click inside the padded box of a label along a shape counts as a click on its shape, whether the label has a
+  background or not. The shape's own box, which a connector meets, leaves the label out.
+- A fitted shape takes its size from its label's lines with no wrap, plus the padding on each side, each length rounded
+  up. A rectangle keeps its origin and takes that size. A circle and an ellipse keep their centers and pass through the
+  padded box's corners. A shape's size fields became optional in the schema. A fitted shape that also names a size
+  field, a shape not fitted that leaves one out, and an ellipse with one radius are refused by name. See the Decision
+  Log.
+- The fit runs as a shape is decoded, before `add`, `update`, or `replace-layer` stages it. The staged shape keeps the
+  size it was fitted to and its `fit` flag, and refits whenever a program sends it again. The staging and scene bounds
+  count the fitted size. The size refusals above run in the same decoding, so a refused shape stages nothing, and the
+  rest of its command stages nothing either. For M5: a stored fitted size reflects the fonts
+  of the build that fitted it, so loading a sidecar should refit fitted shapes. See the Decision Log.
+- `bounds` is a read that takes up to 1024 ids and answers with each shape's box in the scene the caller would commit,
+  staged and fitted shapes included, while the pane still shows the last commit. A shape with a label along it also has
+  the label's padded box. An id that scene lacks is refused by name. So is a connector whose end is missing or is a
+  connector, and a shape with no box, so a reply never carries a number that is not finite. A program that does not own
+  the scene reads a fresh canvas. See the Decision Log.
+- A Janet script's `measure-text` reply is proven in the helper, by a script that prints how its sizes relate.
+- The scene model's fixed measure, which model tests use, breaks lines only at the line breaks the text holds. Only the
+  fonts' measure wraps.
+- `CanvasUITests` gained a test that clicks a connector's label and waits for the driver to redraw. It was written but
+  not run in this milestone, and the UI test target was not compiled here.
 
 ### M4: Export the scene as SVG
 
@@ -757,6 +808,40 @@ None.
   Control-click sends nothing.
 - 2026-12-13 (work-queue, best guess): M2 sends a click on the live scene that hits no clickable shape, with no shape
   id, since "Interaction" gives every click a position and a shape id only when it hits one.
+- 2026-12-13 (work-queue, best guess): M3 keeps a fitted shape's computed size in the staged and committed scene, with
+  its `fit` flag, and refits it whenever a program sends the shape again. The staging and scene bounds then count what
+  the scene holds. The size reflects the fonts of the build that fitted it, so M5 should refit fitted shapes when it
+  loads a sidecar. M5's text is unchanged.
+- 2026-12-13 (work-queue, best guess): M3 refuses a fitted shape that also names a size field, and a shape not fitted
+  that leaves one out, each by name. Either way the canvas would have to guess which size the program meant, and
+  "Payloads over a bound are refused, never cut" sets the same rule of refusing over guessing.
+- 2026-12-13 (work-queue, best guess): M3 fits a shape to its label's own lines, with no wrap. "Text measurement" gives
+  the label no wrap width, and a wrap would need a width the fit is meant to find.
+- 2026-12-13 (work-queue, best guess): M3's label along a shape takes `fraction`, `offset`, `background`, and the
+  `padding` the inside label has, which sets the background box around its text. The offset moves the label's middle to
+  the left of the way the shape runs, so a positive offset sits above a line drawn left to right. Text above an edge
+  drawn left to right is the common look for an edge label.
+- 2026-12-13 (work-queue, best guess): M3's `measure-text` makes a string's font optional, with the label's default
+  font when it names none. A program that names a font gets it, as "Text measurement" says.
+- 2026-12-13 (work-queue, best guess): M3's `measure-text` answers with each string's line count and the text of each
+  line, as `line-texts`, beside its width, height, and baseline. A wrapped line drops the spaces at its end, as the
+  layout does. An earlier version of this entry left the line texts out, saying they would grow the reply up to its
+  bound. That reason proved false. Each line is a slice of the request's own text, and the request is capped at 128 KiB
+  for a driver and 32 KiB for a script, far below any reply bound. Without the lines a program could learn how much
+  room wrapped text takes, but could not draw it at the same breaks.
+- 2026-12-13 (work-queue, best guess): M3's `bounds` answers with a shape's own box and, for a label along a shape, the
+  label's box apart from it. A connector meets the shape's own box, so the label stays out of it, and a program placing
+  nodes needs both.
+- 2026-12-13 (work-queue, best guess): M3 lays text shapes out with the shared layout that labels and `measure-text`
+  use. A text shape with line breaks now draws one line per break, where M1 drew it on one line. Each line takes the
+  shared line height, and sits by the alignment at the anchor's x. The anchor's y stays the first line's baseline, as
+  M1's "The anchor's y is the baseline" says. The shape's box, which clicks and connectors use, now holds every line
+  and the leading, so it is a little taller than M1's. Without this, `measure-text` would answer two lines for "a\nb"
+  while a text shape drew one, and a program could not draw what it measured. This changes M1's text drawing slightly.
+- 2026-12-13 (work-queue, best guess): M3's shared layout breaks a label at a line break of any kind, so a carriage
+  return and line feed is one break. M1 broke only at a line feed. Each line's height also has a floor at the font's
+  own ascender and descender, so an empty line keeps its height. This changes M1's label drawing slightly. M1's label
+  capture test passes unchanged.
 
 ## References
 

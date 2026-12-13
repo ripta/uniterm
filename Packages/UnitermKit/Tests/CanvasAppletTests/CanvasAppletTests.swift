@@ -109,8 +109,8 @@ final class CanvasAppletTests: XCTestCase {
   }
 
   /// Catches a field of another shape type that is ignored, a type this build does not know that
-  /// falls through, a label on a line, which this build does not place yet, and a label's fit,
-  /// which it does not do yet, taken and dropped. Each is refused by name, and nothing is staged.
+  /// falls through, and a field of the other kind of label taken and dropped. Each is refused by
+  /// name, and nothing is staged.
   func testAFieldOfAnotherTypeAnUnknownTypeOrAnUnknownFieldIsRefusedByName() {
     let canvas = harness()
 
@@ -133,28 +133,40 @@ final class CanvasAppletTests: XCTestCase {
     XCTAssertTrue(
       unknown.message.contains("\"hexagon\", which this build does not know"), unknown.message)
 
-    let label = canvas.failure(
+    let alongFit = canvas.failure(
       "add",
       Draw.add(
         "n",
         .object([
           "type": .string("line"), "id": .string("a"), "from": Draw.point(0, 0),
-          "to": Draw.point(1, 1), "label": .object(["text": .string("hi")]),
+          "to": Draw.point(1, 1), "label": .object(["text": .string("hi"), "fit": .bool(true)]),
         ])))
 
-    XCTAssertTrue(
-      label.message.contains("is a line, which has no field \"label\""), label.message)
+    XCTAssertTrue(alongFit.message.contains("label has no field \"fit\""), alongFit.message)
 
-    let fit = canvas.failure(
+    let alongAlign = canvas.failure(
+      "add",
+      Draw.add(
+        "n",
+        .object([
+          "type": .string("connector"), "id": .string("a"), "from": .string("x"),
+          "to": .string("y"), "label": .object(["text": .string("hi"), "align": .string("end")]),
+        ])))
+
+    XCTAssertTrue(alongAlign.message.contains("label has no field \"align\""), alongAlign.message)
+
+    let insideFraction = canvas.failure(
       "add",
       Draw.add(
         "n",
         .object([
           "type": .string("circle"), "id": .string("a"), "center": Draw.point(0, 0),
-          "radius": .number(1), "label": .object(["text": .string("hi"), "fit": .bool(true)]),
+          "radius": .number(1),
+          "label": .object(["text": .string("hi"), "fraction": .number(0.2)]),
         ])))
 
-    XCTAssertTrue(fit.message.contains("fit set to true"), fit.message)
+    XCTAssertTrue(
+      insideFraction.message.contains("label has no field \"fraction\""), insideFraction.message)
 
     let segment = canvas.failure(
       "add",
@@ -924,43 +936,6 @@ final class CanvasAppletTests: XCTestCase {
 
   // MARK: Helpers
 
-  /// How many pixels in `rect`, in the image's points from the top left, are close to `color`.
-  private func count(_ color: ThemeColor, in rect: CGRect, of image: CGImage) -> Int {
-    let width = image.width
-    let height = image.height
-    var data = [UInt8](repeating: 0, count: width * height * 4)
-
-    data.withUnsafeMutableBytes { raw in
-      let context = CGContext(
-        data: raw.baseAddress, width: width, height: height, bitsPerComponent: 8,
-        bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-
-      context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-    }
-
-    let area = rect.integral.intersection(CGRect(x: 0, y: 0, width: width, height: height))
-    var found = 0
-
-    for y in Int(area.minY)..<Int(area.maxY) {
-      for x in Int(area.minX)..<Int(area.maxX) {
-        let at = (y * width + x) * 4
-
-        if close((data[at], data[at + 1], data[at + 2]), color) { found += 1 }
-      }
-    }
-
-    return found
-  }
-
-  private func capture(_ canvas: CanvasHarness, _ request: CaptureRequest) throws -> CGImage {
-    var result: CaptureResult?
-
-    canvas.applet.capture(request) { result = $0 }
-
-    return try XCTUnwrap(result).get().image
-  }
-
   /// Checks the color the scene point draws in, through the pane's capture at one pixel per point.
   private func assertPixel(
     _ canvas: CanvasHarness, at point: CGPoint, is expected: ThemeColor,
@@ -972,32 +947,5 @@ final class CanvasAppletTests: XCTestCase {
 
     XCTAssertTrue(
       close(found, expected), "\(found) is not \(expected.hexString)", file: file, line: line)
-  }
-
-  /// The color of one pixel, counting rows from the top.
-  private func pixel(_ image: CGImage, x: Int, y: Int) -> (UInt8, UInt8, UInt8) {
-    var data = [UInt8](repeating: 0, count: 4)
-
-    data.withUnsafeMutableBytes { raw in
-      let context = CGContext(
-        data: raw.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
-        space: CGColorSpace(name: CGColorSpace.sRGB)!,
-        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-
-      context.draw(
-        image,
-        in: CGRect(
-          x: -x, y: -(image.height - 1 - y), width: image.width, height: image.height))
-    }
-
-    return (data[0], data[1], data[2])
-  }
-
-  /// True when each channel is within 24 of the expected value. The capture draws into a calibrated
-  /// color space, which moves a saturated channel by up to about 16. The flavors this file tells
-  /// apart differ by far more.
-  private func close(_ found: (UInt8, UInt8, UInt8), _ expected: ThemeColor) -> Bool {
-    abs(Int(found.0) - Int(expected.red)) <= 24 && abs(Int(found.1) - Int(expected.green)) <= 24
-      && abs(Int(found.2) - Int(expected.blue)) <= 24
   }
 }

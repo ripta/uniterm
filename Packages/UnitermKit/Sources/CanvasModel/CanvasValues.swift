@@ -191,11 +191,22 @@ public enum CanvasGeometry: Codable, Hashable, Sendable {
   }
 }
 
-/// The text a rectangle, circle, or ellipse draws inside itself, clipped to its outline. It lies
+/// A shape's label. It comes in two kinds, and the shape's type picks the kind.
+///
+/// A rectangle, circle, or ellipse draws its label inside itself, clipped to its outline. It lies
 /// inside the shape, so it is part of the shape for clicks and for the outline a connector meets.
+/// Such a shape may fit itself to its label. Only `align` and `fit` apply to this kind.
+///
+/// A line, an open path, or a connector draws its label along its length, at `fraction` of the way
+/// from its start, moved `offset` to one side, over an optional `background`. A click on it counts
+/// as a click on its shape. Only `fraction`, `offset`, and `background` apply to this kind.
 public struct CanvasLabel: Codable, Hashable, Sendable {
-  /// The padding a label keeps from its shape's box when the program names none.
+  /// The padding a label keeps from its shape's box, or around its text along a shape, when the
+  /// program names none.
   public static let defaultPadding = 4.0
+
+  /// Where along its shape a label sits when the program names no fraction: the midpoint.
+  public static let defaultFraction = 0.5
 
   public var text: String
   public var font: CanvasFont
@@ -206,14 +217,36 @@ public struct CanvasLabel: Codable, Hashable, Sendable {
 
   public var padding: Double
 
+  /// True when the shape sizes itself to this label. The shape keeps the size that fits, and
+  /// refits whenever a program sends the shape again.
+  public var fit: Bool
+
+  /// How far along its shape the label sits, from 0 at the start to 1 at the end, measured along
+  /// the shape's length.
+  public var fraction: Double
+
+  /// How far the label's middle sits from its shape, in scene units. A positive offset moves it to
+  /// the left of the way the shape runs, so above a line drawn left to right. A negative one moves
+  /// it to the right.
+  public var offset: Double
+
+  /// What fills the label's padded box behind its text. Nil draws no box.
+  public var background: CanvasColor?
+
   public init(
     text: String, font: CanvasFont = CanvasFont(), align: CanvasTextAlign = .middle,
-    padding: Double = CanvasLabel.defaultPadding
+    padding: Double = CanvasLabel.defaultPadding, fit: Bool = false,
+    fraction: Double = CanvasLabel.defaultFraction, offset: Double = 0,
+    background: CanvasColor? = nil
   ) {
     self.text = text
     self.font = font
     self.align = align
     self.padding = padding
+    self.fit = fit
+    self.fraction = fraction
+    self.offset = offset
+    self.background = background
   }
 }
 
@@ -223,7 +256,8 @@ public struct CanvasShape: Codable, Hashable, Sendable {
   public var geometry: CanvasGeometry
   public var style: CanvasStyle
 
-  /// The label of a rectangle, circle, or ellipse. Other types take none.
+  /// The label inside a rectangle, circle, or ellipse, or along a line, an open path, or a
+  /// connector. Text takes none.
   public var label: CanvasLabel?
 
   public init(
@@ -235,6 +269,9 @@ public struct CanvasShape: Codable, Hashable, Sendable {
     self.style = style
     self.label = label
   }
+
+  /// Every color the shape names: its style's, and its label's background.
+  public var colors: [CanvasColor] { style.colors + [label?.background].compactMap { $0 } }
 }
 
 /// Why a scene change or a commit was refused. The message is a sentence tail a reply carries as

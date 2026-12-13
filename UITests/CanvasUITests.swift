@@ -53,11 +53,35 @@ final class CanvasUITests: UnitermUITestCase {
     #"{"on-click":"dot","name":"commit","arguments":{}}"#,
   ]
 
+  /// Two circles fitted to the same label, so their radii match whatever the fonts measure, and a
+  /// clickable connector between them with a label 40 units above its middle. The route runs from
+  /// one circle's outline to the other's along y 300, so its middle is 400 by 300, and the label's
+  /// middle is 400 by 260, past the reach of the connector's stroke. A click on the label adds a
+  /// marker and commits, so it shows as revision 2 with four shapes.
+  private static let labeledEdge = [
+    #"{"name":"add","arguments":{"layer":"n","shapes":["#
+      + #"{"type":"circle","id":"a","center":{"x":200,"y":300},"#
+      + #""label":{"text":"Node","fit":true},"style":{"fill":"surface0"}},"#
+      + #"{"type":"circle","id":"b","center":{"x":600,"y":300},"#
+      + #""label":{"text":"Node","fit":true},"style":{"fill":"surface0"}},"#
+      + #"{"type":"connector","id":"edge","from":"a","to":"b","end-marker":"arrow","#
+      + #""label":{"text":"edge","offset":40,"background":"surface1"},"#
+      + #""style":{"clickable":true}}]}}"#,
+    commit,
+    #"{"on-click":"edge","name":"add","arguments":{"layer":"marks","shapes":["#
+      + #"{"type":"circle","id":"mark","center":{"x":400,"y":500},"radius":20,"#
+      + #""style":{"fill":"red"}}]}}"#,
+    #"{"on-click":"edge","name":"commit","arguments":{}}"#,
+  ]
+
   /// Plants one window whose only pane is an empty canvas with the drawing driver declared. A
   /// driver that reacts to clicks makes the wide box clickable, and redraws on its first click.
-  private func plantCanvas(reactsToClicks: Bool = false) throws {
+  /// `messages`, when given, replaces both drawings.
+  private func plantCanvas(reactsToClicks: Bool = false, messages: [String]? = nil) throws {
     let messages =
-      reactsToClicks ? [Self.clickableDraw, Self.commit] + Self.onClick : [Self.draw, Self.commit]
+      messages
+      ?? (reactsToClicks
+        ? [Self.clickableDraw, Self.commit] + Self.onClick : [Self.draw, Self.commit])
     let control: [String: Any] = [
       "access": "disconnected", "driver": "exec",
       "exec": [
@@ -82,12 +106,13 @@ final class CanvasUITests: UnitermUITestCase {
     try plantLayout(String(decoding: data, as: UTF8.self))
   }
 
-  /// Launches with the planted canvas, runs its driver, approves it once, and waits for the drawing.
-  /// Returns the app, its window, and the canvas view.
-  private func launchDrawnCanvas(appearance: String = "light", reactsToClicks: Bool = false) throws
-    -> (XCUIApplication, XCUIElement, XCUIElement)
-  {
-    try plantCanvas(reactsToClicks: reactsToClicks)
+  /// Launches with the planted canvas, runs its driver, approves it once, and waits for the drawing
+  /// of `shapes` shapes. Returns the app, its window, and the canvas view.
+  private func launchDrawnCanvas(
+    appearance: String = "light", reactsToClicks: Bool = false, messages: [String]? = nil,
+    shapes: Int = 2
+  ) throws -> (XCUIApplication, XCUIElement, XCUIElement) {
+    try plantCanvas(reactsToClicks: reactsToClicks, messages: messages)
 
     let app = launchApp(settings: ["appearance": appearance])
 
@@ -114,7 +139,7 @@ final class CanvasUITests: UnitermUITestCase {
     approveFromPanel(in: app)
 
     XCTAssertTrue(
-      waitFor(canvas, timeout: 20) { $0.hasPrefix("revision 1, 2 shapes") },
+      waitFor(canvas, timeout: 20) { $0.hasPrefix("revision 1, \(shapes) shapes") },
       "the driver never drew. The canvas says '\(canvas.value as? String ?? "nothing")'")
 
     return (app, window, canvas)
@@ -234,6 +259,23 @@ final class CanvasUITests: UnitermUITestCase {
     XCTAssertTrue(
       waitFor(canvas, timeout: 10) { $0.hasPrefix("revision 2, 3 shapes") },
       "the drag sent a click, or the click on the dot never reached the driver. The canvas says "
+        + "'\(canvas.value as? String ?? "")'")
+  }
+
+  /// Catches a label along a connector that takes no click in the real app, or whose click names
+  /// something other than the connector. The click lands on the label, past the reach of the
+  /// connector's stroke, and the driver redraws only for a click that names the connector.
+  ///
+  /// Attaches `canvas-connector-label`.
+  func testAClickOnAConnectorLabelReachesTheDriver() throws {
+    let (_, window, canvas) = try launchDrawnCanvas(messages: Self.labeledEdge, shapes: 3)
+
+    keepScreenshot(of: window, named: "canvas-connector-label")
+    try scenePoint(x: 400, y: 260, of: canvas).click()
+
+    XCTAssertTrue(
+      waitFor(canvas, timeout: 10) { $0.hasPrefix("revision 2, 4 shapes") },
+      "the click on the label never reached the driver. The canvas says "
         + "'\(canvas.value as? String ?? "")'")
   }
 

@@ -10,9 +10,10 @@ import XCTest
 @testable import CanvasApplet
 @testable import WindowKit
 
-/// A real Janet script in a real helper process waits for a click on a real canvas, over the real
-/// listener and host. The canvas's own tests prove `next-clicks` through the dispatcher. This is the
-/// path a script takes, including the script wire, the held reply, and the Janet reply reader.
+/// A real Janet script in a real helper process waits for a click on a real canvas, and measures
+/// text on one, over the real listener and host. The canvas's own tests prove `next-clicks` and
+/// `measure-text` through the dispatcher. This is the path a script takes, including the script
+/// wire, the held reply, and the Janet reply reader.
 @MainActor
 final class CanvasScriptTests: XCTestCase {
   /// Lays out a canvas beside the script's pane, draws a clickable box, commits, and waits for the
@@ -52,10 +53,49 @@ final class CanvasScriptTests: XCTestCase {
     (print (click :shape) " " (click :revision) " " (got :cursor) " " (got :dropped))
     """
 
-  /// Catches any break on the path from a canvas click to a waiting script: the held reply, the
-  /// script wire, and the reply reader in the Janet shim. The script waits before the click, so
-  /// the reply it reads is the one the click completed.
-  func testAScriptWaitsForAClickAndGetsIt() async throws {
+  /// Lays out a canvas beside the script's pane and measures three strings: a short one, a longer
+  /// one, and the longer one wrapped narrower than itself. It prints whether the longer one
+  /// measures wider, and the wrapped one's line count. Font sizes hang on the machine, so it prints
+  /// relations, not widths.
+  static let measureScript = """
+    (import uniterm)
+
+    (def me (get (uniterm/list-windows) 0))
+    (def layout
+      (uniterm/request-layout
+        (me :pane-id)
+        {:split :row
+         :children [{:pane-id (me :pane-id)}
+                    {:open :canvas :control :remote-controlled}]}))
+
+    (def [_ placed] (layout :panes))
+    (def canvas (placed :tab-id))
+
+    (def got
+      (uniterm/send-command canvas :canvas [0 0] :measure-text
+        {:strings [{:text "ab"}
+                   {:text "ab ab ab ab"}
+                   {:text "ab ab ab ab" :wrap-width 30}]}))
+    (def [short long wrapped] (got :sizes))
+
+    (print (> (long :width) (short :width)) " " (> (wrapped :lines) 1))
+    """
+
+  /// Catches any break on the path from a script's `measure-text` to its reply: the script wire,
+  /// the immediate reply, and the Janet reply reader. The canvas's own tests prove the sizes.
+  func testAScriptMeasuresText() async throws {
+    let (_, run) = try startScript(Self.measureScript, named: "measure.janet")
+    let (status, output, errors) = try await run.value
+
+    XCTAssertEqual(status, 0, errors)
+    XCTAssertEqual(output, "true true\n", errors)
+  }
+
+  /// Starts a host and a window with a scripting pane, and runs `script` in a real helper. The
+  /// layout's canvas pane is the returned applet, so a test can act on it.
+  private func startScript(_ script: String, named name: String) throws -> (
+    CanvasApplet, Task<(Int32, String, String), any Error>
+  ) {
     let fixture = try ExecPaneFixture()
     addTeardownBlock { @MainActor in fixture.cleanUp() }
 
@@ -83,16 +123,23 @@ final class CanvasScriptTests: XCTestCase {
     controller.enableRemoteControl(sourcePane)
     TestSessionRoot.record(in: host, window: controller.scriptWindowID, pane: sourcePane)
 
-    // The layout's canvas pane is this applet, so the test can click it.
     let canvas = CanvasApplet()
 
     fixture.nextApplet = { canvas }
 
-    let file = fixture.scratch.appendingPathComponent("clicks.janet")
-    try Data(Self.script.utf8).write(to: file)
+    let file = fixture.scratch.appendingPathComponent(name)
+    try Data(script.utf8).write(to: file)
 
     let socket = host.instanceAddress
-    let run = Task { try await PresentationTests.run(script: file, socket: socket) }
+
+    return (canvas, Task { try await PresentationTests.run(script: file, socket: socket) })
+  }
+
+  /// Catches any break on the path from a canvas click to a waiting script: the held reply, the
+  /// script wire, and the reply reader in the Janet shim. The script waits before the click, so
+  /// the reply it reads is the one the click completed.
+  func testAScriptWaitsForAClickAndGetsIt() async throws {
+    let (canvas, run) = try startScript(Self.script, named: "clicks.janet")
     let deadline = Date().addingTimeInterval(30)
 
     while Date() < deadline, canvas.board.revision != 1 || canvas.clicks.waitCount != 1 {
