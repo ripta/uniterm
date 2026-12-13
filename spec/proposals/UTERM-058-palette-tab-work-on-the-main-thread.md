@@ -41,12 +41,9 @@
   large pane can send a whole-list report from the browser, whose `reconcile` reports a reorder that way, and from the
   terminal, for a pane-level event. The viewers and the Repl send it too, with one or a few tabs. Amended 2026-12-09;
   see Decision Log.
-- ADR-08, no carve-out: when the tab the palette opens on carries a controller's chip, the go-to rows for the tabs that
-  controller can act on read every tab of each pane it reaches, in every window it reaches. The window builds them once
-  per show, once per explicit palette update, and once per report from the target pane that may change the target tab.
-  It never builds them per keystroke or per background wake. The bound is the tabs the controller reaches, once per
-  those events. Bug `20261209-palette-go-tos-walk-every-tab-of-controlled-panes` files the fuller fix, which derives the
-  links from an index across windows. Added 2026-12-09; see Decision Log.
+- ADR-08, no carve-out, ended 2026-12-12: the go-to rows for a controller's tabs used to read every tab of each pane
+  the controller reaches. Each pane's tab store now indexes its tabs by grant, so the rows read the controller's own
+  tabs. Bug `20261209-palette-go-tos-walk-every-tab-of-controlled-panes` is fixed. Added 2026-12-09; see Decision Log.
 
 ## Summary
 
@@ -724,6 +721,11 @@ and the fuller fix is the bug above.
   which already drains. The `.ready` start in `runPendingProgram` cannot occur, since only a restore sets the flag and
   every restored tab waits for a check. The call now drains after that batch too, since a drain after every write batch
   is the contract and it reports nothing when nothing changed.
+- 2026-12-12: The go-to walk is gone, and its ADR deviation ends. (bug triage) Bug
+  `20261209-palette-go-tos-walk-every-tab-of-controlled-panes` asked for one index across windows, which needed an
+  owner. Each pane's tab store now keeps an index of its tabs by grant, since the store is already the one writer of
+  its entries. `controlledTargets(of:)` reads it. A test reads 3 entries for a controller's 3 tabs at 10, 100, and
+  1,000 tabs. The cache of links stays. "As built" above still describes the walk as it stood on 2026-12-09.
 
 ## References
 

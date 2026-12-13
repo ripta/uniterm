@@ -264,8 +264,9 @@ extension MainWindowController {
     return candidates
   }
 
-  /// The go-to links for the target pane's selected tab, found once and kept. Finding them can walk
-  /// the tabs of other panes and other windows, so a keystroke and a wake reuse the last result.
+  /// The go-to links for the target pane's selected tab, found once and kept. Finding them reads
+  /// a controller's tabs in other panes and other windows, so a keystroke and a wake reuse the last
+  /// result.
   /// The palette showing, a controller or tree event, and a report from the target pane that may
   /// change the target tab drop it.
   private func goToLinks(target: NodeID) -> [(link: GoToLink, owner: GroupOwner)] {
