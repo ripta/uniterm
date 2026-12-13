@@ -1,7 +1,7 @@
 # A click on a shell prompt may write cursor keys while the terminal's input is off
 
-**Status:** open, not confirmed
-**Validation:** not confirmed. Traced in the pinned libghostty source and in the view. Not run.
+**Status:** open
+**Estimate:** small; no open design decisions. Follow the scroll fix: a per-call no-write flag in the libghostty patch. See Triage notes.
 **Observed:** 2026-12-11, while fixing the scroll that wrote cursor keys with input off
 
 ## Observed
@@ -43,3 +43,34 @@ The decision is how a click selects text and writes nothing. Options:
 Not run. In a session with `acceptsInput = false`, have the child print an OSC 133 prompt mark with `click_events=1`
 and leave the cursor at the prompt. Send a left press and release to the view inside the prompt line. Expected: the
 child reads nothing. Suspected: it reads `ESC [ < 0 ; x ; y M`.
+
+## Triage notes (2026-12-12)
+
+The bug holds. This run traced it in the pinned source, `.cache/ghostty/tmp/inspect/src`. It did not run it.
+
+- `mouseDown` and `mouseUp` in `GhosttySurfaceView.swift` pass `mouseMayReach`, then call `ghostty_surface_mouse_button`.
+  With input off, `mouseMayReach` is true whenever the child has not asked to hear the mouse.
+- On a left release, `mouseButtonCallback` in `Surface.zig` calls `maybePromptClick`. Mouse reporting is not needed.
+  It queues `ESC [ < 0 ; x ; y M`, or arrow keys, through `queueIo`.
+- `cursor-click-to-move` is on by default. Nothing in the repo sets it.
+- No test sends a prompt click. No test prints OSC 133 click marks.
+
+The scroll fix is the pattern. Patch `007-scroll-without-writing.patch` carries a no-write bit into the scroll call. Here
+the button call needs the same. Only the release path writes, in `maybePromptClick`. Other button paths already stop in
+the view: the middle button and paste need `acceptsInput`, and the right button writes nothing.
+
+Resolved decisions:
+
+- Per-call flag, not a surface-level flag. It matches the scroll fix, and it decides under libghostty's lock.
+- Do not put the bit in `input.Mods`. `modsChanged` compares the whole mods value, so a stray bit would redraw on every
+  click. Pass it beside the mods instead, through a new export or an extra argument. The result is the same either way.
+- Dropping every left click loses selection, and turning off `cursor-click-to-move` changes every terminal. Both are
+  worse.
+
+The fix touches `ThirdParty/ghostty-patches/007-scroll-without-writing.patch` or a new patch, `ghostty.h`,
+`GhosttySurfaceView.swift`, and `TerminalSessionIntegrationTests.swift`. The artifacts need a Ghostty rebuild.
+
+Expected regression test, in `TerminalSessionIntegrationTests`: run
+`/bin/sh -c 'printf "\033]133;A;click_events=1\033\\\\prompt> \033]133;B\033\\\\"; exec cat -v'`. Turn input off. Send a
+left down and up with the `point` helper inside the prompt line. Turn input on, send a marker, and assert the screen has
+no `^[[<`. Assert that the same click writes `^[[<` with input on. Also assert a drag still selects text.
