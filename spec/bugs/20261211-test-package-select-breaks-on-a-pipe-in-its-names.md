@@ -1,8 +1,7 @@
 # `make test-package-select` breaks when its names hold a pipe
 
-**Status:** open
-**Estimate:** small; needs design. One decision is non-trivial: what a `$` in a name means. The 2026-12-12 sweep's
-triage judged every decision trivial, and its critic disputed that. See "Sweep critique"
+**Status:** fixed 2026-12-13
+**Fixed:** 2026-12-13
 
 ## Observed
 
@@ -97,3 +96,23 @@ Notes for the regression test in `scripts/test-ci.sh`:
 
 Unverified: whether `swift test` exits 0 when a filter matches nothing. If it does, a mangled filter can pass with no
 test run.
+
+## Fix (2026-12-13)
+
+Reproduced again before the fix. `make -n` printed a bare `--filter A|B`, and the new fixture failed with
+`RoutedOpenerTests: command not found` and exit 127.
+
+The `$` decision resolved toward reading the names unexpanded. A name then reaches the command as typed. Documenting
+`$$` would leave the trap in place, and a caller who types `$$` still sends an end anchor.
+
+`Makefile` now reads `PACKAGE_TESTS` and `UI_TESTS` with `$(value ...)`, and quotes them through a `shell_quote` helper
+that escapes a single quote. `test-package-select` passes each name as its own quoted `--filter`. `test-app-select`
+passes the whole list as one quoted argument, so `"`, `$`, and a backtick no longer break it either.
+
+The regression fixture is in `scripts/test-ci.sh`. A fake `swift` on `PATH` records its arguments. The fixture checks a
+pipe, `Foo$`, `^Foo\.bar$`, a single quote, and a backtick. It also checks the `test-app-select` recipe with `make -n`.
+`make test-ci` and `make check` pass. A real `make test-package-select PACKAGE_TESTS='OpenWithTests|RoutedOpenerTests'`
+ran both classes, 48 tests.
+
+`swift test` was not checked for a filter that matches nothing. That question from the critique stays open, and it
+no longer bears on this bug.

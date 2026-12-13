@@ -54,8 +54,14 @@ EXPECTED_TESTS ?=
 SHARD ?=
 # Total number of shards for test-app-shard. Must be at least 1.
 SHARDS ?=
-# Space-separated swift test filters, for test-package-select.
+# Space-separated swift test filters, for test-package-select. Each is a regular expression, and
+# reaches swift test as typed.
 PACKAGE_TESTS ?=
+
+# Quotes $(1) as one shell word. The select targets read their names with $(value ...), so make leaves
+# a `$` alone, and this quote leaves a `|`, a glob, or a backtick alone too.
+shell_quote = '$(subst ','\'',$(1))'
+
 # Start of the window ci-first-try-report measures, in UTC, such as 2026-12-05T19:08:00Z.
 SINCE ?=
 # End of that window, in UTC. Empty means now.
@@ -154,9 +160,9 @@ test-package-shard: ghostty ## Run one half of the package tests, e.g. make test
 # a full one.
 .PHONY: test-package-select
 test-package-select: ghostty ## Run only the named package tests, e.g. make test-package-select PACKAGE_TESTS='LayoutStoreTests'
-	$(if $(strip $(PACKAGE_TESTS)),,$(error PACKAGE_TESTS is empty. Name the tests to run, or use make test-package for all of them))
+	$(if $(strip $(value PACKAGE_TESTS)),,$(error PACKAGE_TESTS is empty. Name the tests to run, or use make test-package for all of them))
 	cd $(PACKAGE_DIR) && $(keep_test_hangs) ../../scripts/run-swift-tests.sh $(TEST_TIME_LIMIT) \
-		swift test --scratch-path ../../$(SWIFTPM_SCRATCH) $(foreach t,$(PACKAGE_TESTS),--filter $(t))
+		swift test --scratch-path ../../$(SWIFTPM_SCRATCH) $(foreach t,$(value PACKAGE_TESTS),--filter $(call shell_quote,$(t)))
 
 # The smoke tests drive real web views against the private WebKit module, and the run records which
 # capabilities passed on this macOS build in the compatibility record the app ships. Run it on each
@@ -251,9 +257,9 @@ test-app: ghostty ## Run the UI tests with xcodebuild. They need a GUI session a
 # when a named class does not exist, so a selection that matches nothing cannot pass.
 .PHONY: test-app-select
 test-app-select: ghostty ## Run only the named UI test classes or methods, e.g. make test-app-select UI_TESTS='TabsUITests PaneTreeUITests/testCommandZLeavesAClosedPaneClosed'. A local run needs the pointer and keyboard left alone. A failed run keeps XCTest's event log in .build/DerivedData-test/ui-test-kept-log.txt.gz
-	$(if $(strip $(UI_TESTS)),,$(error UI_TESTS is empty. Name the tests to run, or use make test-app for the full suite))
+	$(if $(strip $(value UI_TESTS)),,$(error UI_TESTS is empty. Name the tests to run, or use make test-app for the full suite))
 	UNITERM_UI_KEPT_LOG="$(TEST_DERIVED_DATA)/ui-test-kept-log.txt.gz" \
-		scripts/run-ui-test-selection.sh "$(TEST_DERIVED_DATA)" "$(UI_TESTS)" "$(EXPECTED_TESTS)" "$(UI_TEST_TARGET)" $(XCODEBUILD_TEST) $(UI_TEST_FLAGS)
+		scripts/run-ui-test-selection.sh "$(TEST_DERIVED_DATA)" $(call shell_quote,$(value UI_TESTS)) "$(EXPECTED_TESTS)" "$(UI_TEST_TARGET)" $(XCODEBUILD_TEST) $(UI_TEST_FLAGS)
 
 .PHONY: test-app-shard
 test-app-shard: ghostty ## Run one shard of the UI tests, e.g. make test-app-shard SHARD=0 SHARDS=3. A local run needs the pointer and keyboard left alone. A failed shard keeps XCTest's event log in .build/DerivedData-test/ui-test-kept-log-shard-SHARD.txt.gz

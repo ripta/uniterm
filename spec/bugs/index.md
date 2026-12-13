@@ -144,7 +144,7 @@
 | [20261210-debugger-deadline-test-fails-in-a-full-package-run](20261210-debugger-deadline-test-fails-in-a-full-package-run.md) | The debugger's deadline test fails in a full package run, and passes alone | open, not confirmed |
 | [20261211-prompt-click-writes-cursor-keys-while-input-is-off](20261211-prompt-click-writes-cursor-keys-while-input-is-off.md) | A click on a shell prompt may write cursor keys while the terminal's input is off | fixed |
 | [20261211-task-table-can-name-a-collected-fiber](20261211-task-table-can-name-a-collected-fiber.md) | Janet's task table can name a fiber the collector has freed | fixed |
-| [20261211-test-package-select-breaks-on-a-pipe-in-its-names](20261211-test-package-select-breaks-on-a-pipe-in-its-names.md) | `make test-package-select` exits 127 when its names hold a pipe | open |
+| [20261211-test-package-select-breaks-on-a-pipe-in-its-names](20261211-test-package-select-breaks-on-a-pipe-in-its-names.md) | `make test-package-select` exits 127 when its names hold a pipe | fixed |
 | [20261211-a-failed-async-terminal-test-ends-the-whole-test-run](20261211-a-failed-async-terminal-test-ends-the-whole-test-run.md) | A failed async test in the terminal integration class ends `xctest` with status 75 and no summary | fixed |
 | [20261211-a-failed-move-aside-past-the-read-bound-loses-a-carried-host](20261211-a-failed-move-aside-past-the-read-bound-loses-a-carried-host.md) | A failed move aside of a file past the read bound loses the host its save carried | open, not confirmed |
 | [20261212-a-map-save-that-fails-after-its-pane-closed-says-nothing](20261212-a-map-save-that-fails-after-its-pane-closed-says-nothing.md) | A map save that fails after its pane closed says nothing | fixed |
