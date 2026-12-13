@@ -45,6 +45,14 @@ final class ExecAttachment {
   /// so a later run never inherits an earlier run's groups.
   var owner: GroupOwner?
 
+  /// The grant the running driver's commands to its own pane act under. Each run gets its own, and
+  /// the pane hears it end when the run ends. A revoke leaves it, since the driver keeps its pane.
+  var ownGrant: AppletCaller?
+
+  /// The applet the running driver drives. The run's end tells it that `ownGrant` ended, even after
+  /// it left this window's pane, as a pane that pops out takes its applet along.
+  weak var drivenApplet: (any Applet)?
+
   /// True once the user revoked this run's control of other panes. It holds for the rest of the
   /// run, as a revoke holds for a connection, so the run lays out and commands nothing beyond its
   /// own pane again, layouts still in preparation included. A new run starts clear.
@@ -423,7 +431,11 @@ extension MainWindowController {
     let owner = GroupOwner(driver: nextDriverOwner())
     let packageRun = attachment.packageRun
 
+    let paneIdentity = placeIdentities.pane(pane, in: scriptWindowID)
+
     attachment.owner = owner
+    attachment.ownGrant = ExecDriverChannel.caller(paneIdentity: paneIdentity, run: owner.id)
+    attachment.drivenApplet = applet
     attachment.revoked = false
     attachment.resetPowers()
     attachment.walks = DriverWalks()
@@ -470,7 +482,7 @@ extension MainWindowController {
     let channel = ExecDriverChannel(
       launch: launch, command: packageRun.flatMap { $0.command },
       transportEnded: { packageRun?.release() }, environment: environment, applet: applet,
-      paneIdentity: placeIdentities.pane(pane, in: scriptWindowID),
+      paneIdentity: paneIdentity, run: owner.id,
       budget: driverBudget(owner: owner, pane: pane), places: places,
       dispatcher: dispatcher,
       authority: {
@@ -548,6 +560,8 @@ extension MainWindowController {
       packageRun?.release()
       attachment.state = .ended("The driver did not start: \(error).")
       attachment.owner = nil
+      attachment.ownGrant = nil
+      attachment.drivenApplet = nil
       pushControl(paneControls.set(driver: .none, for: pane), to: pane)
       statusCenter.post(level: .warning, text: "The driver did not start: \(error).")
     }
@@ -578,6 +592,12 @@ extension MainWindowController {
   /// and the clipboard powers it was allowed go with it.
   private func releaseDriverOwner(of attachment: ExecAttachment) {
     endDriverPowers(of: attachment)
+
+    if let grant = attachment.ownGrant {
+      attachment.ownGrant = nil
+      attachment.drivenApplet?.grantDidEnd(grant)
+      attachment.drivenApplet = nil
+    }
 
     guard let owner = attachment.owner else { return }
 

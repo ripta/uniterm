@@ -349,6 +349,15 @@ extension MainWindowController {
     // such as a save that fails its wait as ended, must answer them first.
     for owner in owners { grantDidEnd(of: owner) }
 
+    // A revoked driver keeps its own pane and its own-pane grant, so that grant has not ended. The
+    // pane hears of the revoke apart from a grant's end, and only an applet that drops run state on
+    // a revoke acts on it.
+    for attachment in execAttachments.values {
+      if let owner = attachment.owner, owners.contains(owner), let grant = attachment.ownGrant {
+        attachment.drivenApplet?.driverWasRevoked(grant)
+      }
+    }
+
     for attachment in execAttachments.values {
       if let owner = attachment.owner, owners.contains(owner) {
         let heldCommands = attachment.grantedCommands != nil

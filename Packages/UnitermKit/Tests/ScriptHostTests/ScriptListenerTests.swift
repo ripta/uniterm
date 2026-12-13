@@ -354,6 +354,51 @@ final class ScriptListenerTests: XCTestCase {
     XCTAssertEqual(log.requests, 1)
   }
 
+  /// Catches a script's rerun that comes back under the connection, and so the grant, of the run
+  /// before it. A grant is named after the connection, and an applet that keeps state for a run,
+  /// such as a canvas that knows which run drew its scene, tells runs apart by it. Two runs of one
+  /// script, one after the other, get two connections. It cannot prove that the app names the grant
+  /// after the connection; `WindowScripting.grant(of:)` does that.
+  func testAScriptsRerunGetsAConnectionOfItsOwn() async throws {
+    let listener = try ScriptListener.startWithoutCommandIdentityForTests(directory: directory)
+
+    defer { listener.stop() }
+
+    let ids = ConnectionIDs()
+
+    let first = try hello(to: listener.path)
+
+    try first.send(ScriptHelperMessage.begin(name: "drawing").frame())
+
+    let firstBegun = await listener.drive(timeout: .seconds(15)) { event in
+      guard case .begun(let connection, _) = event else { return false }
+
+      ids.record(connection.id)
+      return true
+    }
+
+    XCTAssertTrue(firstBegun, "the first run never began")
+
+    first.shutdownAndClose()
+
+    let second = try hello(to: listener.path)
+
+    defer { second.shutdownAndClose() }
+
+    try second.send(ScriptHelperMessage.begin(name: "drawing").frame())
+
+    let secondBegun = await listener.drive(timeout: .seconds(15)) { event in
+      guard case .begun(let connection, _) = event else { return false }
+
+      ids.record(connection.id)
+      return true
+    }
+
+    XCTAssertTrue(secondBegun, "the rerun never began")
+    XCTAssertEqual(ids.all.count, 2)
+    XCTAssertEqual(Set(ids.all).count, 2, "the rerun came under the first run's connection")
+  }
+
   /// Catches same-user peers holding connection slots by saying hello and then never declaring.
   /// The bound is injected, so the test runs in a fraction of a second. A peer that declared is
   /// past the bound for good, and the sleep past it is the only way to show that.
@@ -560,6 +605,24 @@ private func inode(of path: String) throws -> UInt64 {
   guard lstat(path, &info) == 0 else { throw WireError.io(errno) }
 
   return UInt64(info.st_ino)
+}
+
+private final class ConnectionIDs: @unchecked Sendable {
+  private let lock = NSLock()
+  private var ids: [UInt64] = []
+
+  func record(_ id: UInt64) {
+    lock.lock()
+    ids.append(id)
+    lock.unlock()
+  }
+
+  var all: [UInt64] {
+    lock.lock()
+    defer { lock.unlock() }
+
+    return ids
+  }
 }
 
 private final class EventLog: @unchecked Sendable {

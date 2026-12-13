@@ -2,7 +2,7 @@
 
 **Status:** accepted
 **Created:** 2026-10-31
-**Updated:** 2026-11-28
+**Updated:** 2026-12-13
 
 ## Dependencies
 
@@ -347,7 +347,7 @@ Decision: the command set has a `clear` command. It stages the removal of every 
 to a fresh canvas's state. It lands with the next commit, so a clear and a redraw make one revision. Within a commit,
 an add after a clear checks against the staged scene, and the scene bound counts the scene the commit produces.
 
-The user has a Clear Canvas command in the palette and a menu, like the map's Clear Program Pins. It does what a
+The user has a Clear Canvas command in the palette and a menu, like the map's Clear File Pins. It does what a
 program's `clear` and commit do. The empty scene is saved through the usual sidecar write, never by deleting the file.
 Undo brings the cleared scene back until the next commit. A live program's next command after a user's clear fails
 with an error that says the user cleared the canvas, and its staged changes are discarded.
@@ -355,7 +355,9 @@ with an error that says the user cleared the canvas, and its staged changes are 
 Rationale: an immediate clear would show a blank or half-built scene during a redraw. Deleting the sidecar would race
 the sweep and give a false notice on relaunch. Undo past a later commit would wipe a live program's newer drawing.
 
-**Decided by:** user, 2026-11-27
+Amended 2026-12-13; see Decision Log.
+
+**Decided by:** user, 2026-12-13
 
 ### Background and theme colors
 
@@ -412,10 +414,11 @@ None.
 - **In-flight proposals shift under the canvas** — likelihood: medium, impact: low. UTERM-054's capture capability and
   UTERM-051's off-main restore step are accepted but not built.
   Mitigation: M1's screenshot check and M5's off-main read name them, and each waits on its proposal's milestone.
-- **Sidecars pile up while a kept-aside layout is unreadable** — likelihood: low, impact: low. The sweep deletes
-  nothing while any layout cannot be read, so closed canvases' sidecars stay until that layout ages out of the five
-  kept-aside files.
-  Accepted: disk use grows for a while, and nothing a layout might name is ever deleted.
+- **Sidecars pile up while a kept-aside layout is unreadable** — likelihood: low, impact: low. A build keeps every
+  `layout.kept-N.json` copy for good. It keeps a copy because the copy could not be read, came from a newer build, or
+  kept crashing. Once any kept copy cannot be read, the sweep deletes nothing more, so closed canvases' sidecars pile
+  up for good.
+  Accepted: disk use grows without a bound, and nothing a layout might name is ever deleted.
 - **The layered layout is too slow in Janet** — likelihood: medium, impact: low.
   Mitigation: M7's first check measures it, and the user decides whether the layout waits.
 
@@ -423,7 +426,7 @@ None.
 
 ### M1: The scene, staging, and the command schema
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - Run and Restart give an exec driver a new grant, and a script's rerun gets a new grant. This is checked first
 - A pane can run the canvas applet, and `open-pane` can start one
@@ -454,6 +457,48 @@ None.
 - Theme tokens on a declared literal background resolve by that background's brightness
 - Token colors redraw when the appearance changes. A scene with a literal color and no literal background is refused
 - A build refuses a shape type or field it does not know, by name
+
+**As built:**
+
+- The first check found a reused grant, and the run fixed it. A driver's commands to its own pane came under one grant
+  per pane, the same for every Run and Restart, and the pane never heard that grant end. Each run now has a grant of
+  its own, named after the run's owner, and the pane hears it end when the run ends. The pane hears the end after it
+  pops out to another window too. A script's rerun already got a new connection, and so a new grant. Tests prove each
+  case.
+- A revoke does not end the own-pane grant, since a revoked driver keeps its pane. The pane hears of the revoke through
+  a hook of its own, which only the canvas acts on, so every other applet behaves on a revoke as it did before. The
+  canvas drops the revoked run's staged changes, keeps its scene live and clickable, and fails the run's next command
+  once with an error that names the revoke. A trust change that ends a run's reads leaves the canvas alone, since the
+  canvas keeps nothing for reads.
+- The shared schema's new case is a tagged object, keyed here on `type`. Path walks reach inside the named case. Every
+  applet's own command tests ran against it unchanged.
+- The exec driver's canvas bound is a field of the command schema that shared dispatch enforces for driver callers.
+  It measures the arguments as compact JSON. Other applets declare no bound and are unchanged. The Janet bound is the
+  script wire's existing 32 KiB check, whose fixture already covers the refusal by name. The exec wire's frame test
+  already covers a line past the frame.
+- The scene model, the owners, the staging, the bounds, and the geometry live in a target of their own with no AppKit,
+  for M4 and M5 to use off the main thread.
+- The description holds nothing at version 1. A restored or reopened canvas starts empty. M5's sidecar bumps the
+  version.
+- A fresh canvas's extent is 800 by 600 until a program declares one. That is a best guess.
+- Rectangles, circles, and ellipses take a label with its text, font, alignment, and padding, as the shape vocabulary
+  says. The label draws inside the shape in the theme's text color, clipped to the outline, so it is part of the shape
+  for clicks and connectors. Its lines sit in the middle of the box, and alignment places them across it. The padding
+  defaults to 4 and the alignment to the middle, as best guesses. The `fit` field is in the schema, and `fit` set to
+  true is refused by name until M3 builds self-sizing. Labels along lines, open paths, and connectors are M3's too,
+  and this build refuses a `label` field on those types by name. See the Decision Log.
+- Clicks themselves are M2. M1 resolves where a click would go: to the live owner, with the scene point, the revision,
+  and the topmost clickable shape. A scene from an ended run resolves to nobody.
+- The refusal of a second program's commit names the owner by its grant's text, such as `driver p:… run 3`.
+- The command set has a `status` command beyond the proposal's. It reports the revision, the shapes, the layers, the
+  extent, whether the caller owns the scene, whether it is from an earlier run, and what the caller has staged. See
+  the Decision Log.
+- Beyond the checks, the View menu has Zoom In, Zoom Out, and Zoom to Fit on Command-plus, Command-minus, and
+  Command-0, and the arrow keys pan, so the keyboard reaches what the drag and the wheel do. An empty canvas says how
+  it gets a drawing. See the Decision Log.
+- The launcher lists Canvas last, after the REPL, so no other entry's Command-digit moves. Canvas takes Command-9.
+- A badge over the view widened a narrow pane to fit its text. A capture test caught it before it shipped, and the
+  badges now wrap instead.
 
 ### M2: Clicks back to the program
 
@@ -570,7 +615,8 @@ None.
 - 2026-11-27: Settled text measurement: a read that measures a list of strings, plus self-sizing shapes whose bounds
   can be read while staged. Weighed: the read alone, self-sizing alone, and no measurement.
 - 2026-11-27 (addition): Settled saving: the user exports the scene as SVG, generated from the model, with program
-  strings escaped. Weighed: the screenshot only, SVG plus a full-scene PNG, and export for programs too. Added an SVG export milestone.
+  strings escaped. Weighed: the screenshot only, SVG plus a full-scene PNG, and export for programs too. Added an SVG
+  export milestone.
 - 2026-11-27: Added the open question "Background or theme colors", the choice the vocabulary decision left open.
 - 2026-11-27: Settled what the description saves: the committed scene lives in a sidecar file beside the layout, and
   the description names it. The user rejected undo-only, since it loses the scene after a relaunch. Weighed: undo-only,
@@ -641,6 +687,29 @@ None.
   never cut or ignored. Added as a settled decision and an M1 check.
 - 2026-11-27: Review gate: the user accepted the proposal. No decision earns an ADR.
 - 2026-11-28: Scheduled as M1-M7 in queue.md.
+- 2026-12-13: Correction of fact. "Clearing the scene" said the user's Clear Canvas is "like the map's Clear Program
+  Pins." UTERM-040 removed Clear Program Pins, so it now says "like the map's Clear File Pins." The user approved the
+  rewording. Behavior is unchanged.
+- 2026-12-13: Correction of fact. The risk "Sidecars pile up while a kept-aside layout is unreadable" said closed
+  canvases' sidecars stay "until that layout ages out of the five kept-aside files." Current builds keep every
+  `layout.kept-N.json` copy for good, and keep one because it could not be read, came from a newer build, or kept
+  crashing. Once any kept copy cannot be read, the sweep deletes nothing more, so sidecars pile up for good. The user,
+  asked on 2026-12-13, kept the sweep rule as written and accepted the corrected risk.
+- 2026-12-13 (work-queue, best guess): M1's first check found that a driver's commands to its own pane came under one
+  grant for every run in the pane, and that the pane never heard that grant end. The run fixed it, so each run is a
+  grant of its own, which the rerun decision needs. A revoke leaves that grant live, since the driver keeps its pane.
+  Applets hear of the revoke through a hook of its own, which only the canvas acts on: it drops the run's staged
+  changes, as "Drawing model" says, and tells the run once. M1's checks are unchanged.
+- 2026-12-13 (work-queue, best guess): M1 draws the inside label of rectangles, circles, and ellipses, as "The shape
+  vocabulary" says. Its `fit` flag, set to true, is refused by name until M3 builds self-sizing, per M3's check on
+  fitted labels. Labels along lines, open paths, and connectors land in M3, per its check on them, and this build
+  refuses them by name. The label's padding defaults to 4 and its alignment to the middle.
+- 2026-12-13 (work-queue, best guess, addition): The canvas command set gained `status`, which the proposal does not
+  list. It is a read that changes nothing, and reports the revision, the shapes, the layers, the extent, ownership,
+  the earlier-run mark, and what the caller has staged. It extends the canvas schema at 0.0.
+- 2026-12-13 (work-queue, best guess, addition): The canvas gained View-menu Zoom In, Zoom Out, and Zoom to Fit on
+  Command-plus, Command-minus, and Command-0, and arrow-key panning, so the keyboard reaches what the drag and the
+  wheel do. The proposal names only the drag and the wheel.
 
 ## References
 

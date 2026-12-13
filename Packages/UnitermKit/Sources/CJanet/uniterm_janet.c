@@ -2486,13 +2486,13 @@ static const JanetReg uniterm_cfuns[] = {
     {"open-pane", cfun_open_pane,
      "(uniterm/open-pane kind pane &named axis control directory)\n\nSplits a pane the script "
      "may control and starts an applet in the new one, in the script's group. The kind is "
-     ":terminal, :data-viewer, :map-viewer, :image-viewer, :text-viewer, or :browser. The pane is "
-     "a pane identity, or :own-window for a program that runs in no uniterm tab, which opens "
-     "beside its own newest pane. The axis is :row or :column. The control is :disconnected, the "
-     "default, or :remote-controlled. The directory is an absolute path, and defaults to the one "
-     "the pane reports. Returns {:window-id id :pane-id id :tab-id id} for the new pane and its "
-     "first tab. A failure raises a struct of :kind and :message, and nothing changes. The kind is "
-     ":rate-limited when the script is out of opening turns."},
+     ":terminal, :data-viewer, :map-viewer, :image-viewer, :text-viewer, :browser, or :canvas. "
+     "The pane is a pane identity, or :own-window for a program that runs in no uniterm tab, "
+     "which opens beside its own newest pane. The axis is :row or :column. The control is "
+     ":disconnected, the default, or :remote-controlled. The directory is an absolute path, and "
+     "defaults to the one the pane reports. Returns {:window-id id :pane-id id :tab-id id} for "
+     "the new pane and its first tab. A failure raises a struct of :kind and :message, and "
+     "nothing changes. The kind is :rate-limited when the script is out of opening turns."},
     {"zoom-pane", cfun_zoom_pane,
      "(uniterm/zoom-pane pane)\n\nZooms a remote-controlled member of this run. "
      "Returns :outcome as zoomed, already-zoomed, or not-a-member. The zoomed and "

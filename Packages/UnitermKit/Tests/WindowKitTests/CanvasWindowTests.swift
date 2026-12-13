@@ -1,0 +1,212 @@
+import AppKit
+import AppletKit
+import CanvasApplet
+import ExecDriver
+import ExecTestSupport
+import PaneModel
+import XCTest
+
+@testable import WindowKit
+
+/// A canvas pane with a real exec driver, in a real window.
+///
+/// These prove that a driver draws on its own canvas through the exec wire, that its run's end
+/// marks the scene as from an earlier run, that a Restart's first commit replaces it whole, and
+/// that a driver's command over the canvas's bound is refused as that one request while the driver
+/// goes on. They cannot prove what the pane looks like on screen. `CanvasUITests` checks that.
+@MainActor
+final class CanvasWindowTests: XCTestCase {
+  private func makeFixture() throws -> ExecPaneFixture {
+    let fixture = try ExecPaneFixture()
+    addTeardownBlock { @MainActor in fixture.cleanUp() }
+    return fixture
+  }
+
+  private func waitUntil(
+    _ what: String, timeout: TimeInterval = 15, file: StaticString = #filePath, line: UInt = #line,
+    _ condition: () -> Bool
+  ) async {
+    let deadline = Date().addingTimeInterval(timeout)
+
+    while !condition() {
+      guard Date() < deadline else {
+        return XCTFail("timed out waiting until \(what)", file: file, line: line)
+      }
+
+      try? await Task.sleep(for: .milliseconds(10))
+    }
+  }
+
+  private func hasEnded(_ controller: MainWindowController, _ pane: NodeID) -> Bool {
+    if case .ended? = controller.execAttachments[pane]?.state { return true }
+    return false
+  }
+
+  private func rect(_ id: String, x: Int) -> String {
+    #"{"type":"rect","id":"\#(id)","origin":{"x":\#(x),"y":10},"size":{"width":40,"height":30}}"#
+  }
+
+  private func add(_ shapes: [String], layer: String = "nodes") -> String {
+    #"{"name":"add","arguments":{"layer":"\#(layer)","shapes":[\#(shapes.joined(separator: ","))]}}"#
+  }
+
+  private let commit = #"{"name":"commit","arguments":{}}"#
+
+  /// Writes a driver script of one message per line, so a long message stays off the launch's argv.
+  private func script(_ fixture: ExecPaneFixture, _ lines: [String]) throws -> ExecDeclaration {
+    let file = fixture.scratch.appendingPathComponent("canvas-\(UUID().uuidString).jsonl")
+
+    try lines.joined(separator: "\n").write(to: file, atomically: true, encoding: .utf8)
+
+    return try ExecDeclaration(
+      arguments: ExecTestDriver.arguments(
+        "script-from-file", type: CanvasSchema.typeID, [file.path]),
+      directory: nil, environmentKeys: [])
+  }
+
+  private func canvasPane(_ fixture: ExecPaneFixture) throws -> (
+    MainWindowController, NodeID, CanvasApplet
+  ) {
+    let canvas = CanvasApplet()
+
+    fixture.nextApplet = { canvas }
+
+    let controller = try fixture.openWindow()
+    let pane = controller.focusedPane
+
+    XCTAssertTrue(controller.paneArea.applet(for: pane) === canvas)
+
+    return (controller, pane, canvas)
+  }
+
+  /// Catches a driver that cannot draw on its own canvas, a run whose end leaves its scene live and
+  /// taking clicks, and a Restart that inherits the earlier run's ids. The restarted run adds an id
+  /// the earlier scene holds, and its first commit replaces the scene whole.
+  func testADriverDrawsAndARestartReplacesTheEarlierRunsScene() async throws {
+    let fixture = try makeFixture()
+    let (controller, pane, canvas) = try canvasPane(fixture)
+    let authority = fixture.windows.launchAuthority
+
+    try controller.declareExecDriver(
+      script(fixture, [add([rect("a", x: 10), rect("b", x: 80)]), commit]), for: pane)
+    controller.runExecDriver(pane)
+    authority.decide(try XCTUnwrap(authority.requests.first?.id), .allowInPane)
+
+    await waitUntil("the driver commits") { canvas.board.revision == 1 }
+
+    XCTAssertEqual(canvas.board.scene.drawOrder.map(\.id), ["a", "b"])
+    XCTAssertFalse(canvas.board.showsEarlierRun)
+
+    let firstRun = try XCTUnwrap(controller.execAttachments[pane]?.ownGrant)
+
+    XCTAssertEqual(canvas.board.clickRecipient, firstRun)
+
+    controller.execAttachments[pane]?.channel?.close()
+
+    await waitUntil("the run ends") { self.hasEnded(controller, pane) }
+
+    XCTAssertTrue(canvas.board.showsEarlierRun, "the ended run's scene was not marked")
+    XCTAssertNil(canvas.board.clickRecipient, "the ended run's scene still takes clicks")
+    XCTAssertEqual(canvas.board.scene.shapeCount, 2, "the run's end blanked the pane")
+
+    try controller.declareExecDriver(
+      script(fixture, [add([rect("a", x: 200)]), commit]), for: pane)
+    controller.runExecDriver(pane)
+
+    await waitUntil("the restarted run commits") { canvas.board.revision == 2 }
+
+    XCTAssertEqual(canvas.board.scene.drawOrder.map(\.id), ["a"])
+    XCTAssertFalse(canvas.board.showsEarlierRun)
+    XCTAssertNotEqual(canvas.board.clickRecipient, firstRun)
+  }
+
+  /// Catches a canvas that pops out of its window with its driver's run still its owner, so the
+  /// destination's next run is refused for good. The pop-out ends the run, and the canvas, now in
+  /// the other window, hears its grant end and marks its scene as from an earlier run.
+  func testPoppingOutACanvasEndsItsRunsOwnership() async throws {
+    let fixture = try makeFixture()
+    let (controller, pane, canvas) = try canvasPane(fixture)
+    let authority = fixture.windows.launchAuthority
+
+    // A window's only pane cannot pop out.
+    controller.openPane(.terminalShell, axis: .row)
+
+    try controller.declareExecDriver(script(fixture, [add([rect("a", x: 10)]), commit]), for: pane)
+    controller.runExecDriver(pane)
+    authority.decide(try XCTUnwrap(authority.requests.first?.id), .allowInPane)
+
+    await waitUntil("the driver commits") { canvas.board.revision == 1 }
+
+    controller.popOutPane(pane)
+
+    let destination = try XCTUnwrap(fixture.windows.controllers.last)
+
+    XCTAssertTrue(destination.paneArea.applet(for: pane) === canvas)
+    XCTAssertTrue(canvas.board.showsEarlierRun, "the moved canvas still names the ended run")
+    XCTAssertNil(canvas.board.clickRecipient)
+  }
+
+  /// Catches a revoke that leaves a driver's staged changes on its own canvas, and one that marks
+  /// the live run's scene as from an earlier run. The revoked driver keeps its pane. What it staged
+  /// is gone, its committed scene stays live and takes clicks, and its next command hears of the
+  /// revoke, which the applet's tests prove.
+  func testARevokeDiscardsADriversStagedChangesAndKeepsItsSceneLive() async throws {
+    let fixture = try makeFixture()
+    let (controller, pane, canvas) = try canvasPane(fixture)
+    let authority = fixture.windows.launchAuthority
+
+    try controller.declareExecDriver(
+      script(fixture, [add([rect("a", x: 10)]), commit, add([rect("b", x: 80)])]), for: pane)
+    controller.runExecDriver(pane)
+    authority.decide(try XCTUnwrap(authority.requests.first?.id), .allowInPane)
+
+    let grant = try XCTUnwrap(controller.execAttachments[pane]?.ownGrant)
+
+    await waitUntil("the driver commits, then stages") {
+      canvas.board.revision == 1 && canvas.board.hasStaged(grant)
+    }
+
+    controller.execAttachments[pane]?.capturePower = true
+    controller.revokeController(pane)
+
+    XCTAssertFalse(canvas.board.hasStaged(grant), "the revoke left the driver's staged changes")
+    XCTAssertFalse(canvas.board.showsEarlierRun, "the live run's scene was marked as ended")
+    XCTAssertEqual(canvas.board.clickRecipient, grant, "the live run's scene stopped taking clicks")
+    XCTAssertEqual(canvas.board.scene.drawOrder.map(\.id), ["a"])
+  }
+
+  /// Catches a driver's canvas command over the bound that runs, that is cut to fit, or that ends
+  /// the driver. It fits one exec frame, and is refused as that one request with an error that
+  /// names the bound. The driver's next add and commit land.
+  func testADriversCommandOverTheCanvasBoundIsRefusedAndTheDriverGoesOn() async throws {
+    let fixture = try makeFixture()
+    let (controller, pane, canvas) = try canvasPane(fixture)
+    let authority = fixture.windows.launchAuthority
+    let text = String(repeating: "x", count: CanvasSchema.maxTextBytes)
+    let big = (0..<40).map { index in
+      #"{"type":"text","id":"t\#(index)","anchor":{"x":0,"y":0},"text":"\#(text)"}"#
+    }
+
+    XCTAssertLessThan(add(big).utf8.count, ExecProtocol.maxFrameBytes)
+    XCTAssertGreaterThan(add(big).utf8.count, CanvasSchema.maxDriverArgumentBytes)
+
+    try controller.declareExecDriver(
+      script(fixture, [add(big), add([rect("after", x: 10)]), commit]), for: pane)
+    controller.runExecDriver(pane)
+    authority.decide(try XCTUnwrap(authority.requests.first?.id), .allowInPane)
+
+    await waitUntil("the driver commits after the refusal") { canvas.board.revision == 1 }
+
+    XCTAssertEqual(canvas.board.scene.drawOrder.map(\.id), ["after"])
+    XCTAssertFalse(hasEnded(controller, pane), "the refusal ended the driver")
+
+    let history = controller.statusCenter.history.map(\.text)
+
+    XCTAssertTrue(history.contains("got error bad-argument"), "\(history)")
+    XCTAssertTrue(
+      history.contains {
+        $0.hasPrefix("error message:")
+          && $0.contains("\(CanvasSchema.maxDriverArgumentBytes) bytes")
+      }, "\(history)")
+  }
+}

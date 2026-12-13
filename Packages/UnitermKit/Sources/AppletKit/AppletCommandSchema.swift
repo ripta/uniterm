@@ -45,6 +45,13 @@ public indirect enum AppletValueSchema: Sendable, Equatable {
   case json(maxBytes: Int, maxDepth: Int)
 
   case object(AppletObjectSchema)
+
+  /// An object whose fields depend on the string in its `field`, such as a shape whose `type` says
+  /// whether it takes a radius or a size. The string names one of `cases`, and the rest of the
+  /// object must fit that case's schema. An unknown name is refused by name, and so is a field the
+  /// named case does not have, so a field that belongs to another case is never ignored. A case's
+  /// schema never lists `field` itself.
+  case tagged(field: String, cases: [String: AppletObjectSchema])
 }
 
 /// The fields of an object value. A field the schema does not name is refused, so a newer caller's
@@ -235,19 +242,30 @@ public struct AppletCommandSchema: Sendable, Equatable {
   /// The command names refused as retired. A retired name is never also a live command.
   public let retired: [AppletRetiredCommand]
 
+  /// The most bytes an exec driver's command to this applet may carry as arguments, as compact
+  /// JSON, or nil for no bound beyond the exec wire's frame. Shared dispatch refuses a command over
+  /// it as that one request, with an error that names the bound, before any check of the
+  /// arguments. A Janet script's commands have the script wire's own bound, so this one does not
+  /// apply to them.
+  public let maxDriverArgumentBytes: Int?
+
   public init(
     appletType: String, version: AppletSchemaVersion, commands: [AppletMessageSchema],
-    events: [AppletMessageSchema], retired: [AppletRetiredCommand] = []
+    events: [AppletMessageSchema], retired: [AppletRetiredCommand] = [],
+    maxDriverArgumentBytes: Int? = nil
   ) {
     precondition(
       retired.allSatisfy { gone in !commands.contains { $0.name == gone.name } },
       "a retired command name cannot also be a live command")
+
+    precondition((maxDriverArgumentBytes ?? 1) > 0, "a driver argument bound must be positive")
 
     self.appletType = appletType
     self.version = version
     self.commands = commands
     self.events = events
     self.retired = retired
+    self.maxDriverArgumentBytes = maxDriverArgumentBytes
   }
 
   public func retiredCommand(named name: String) -> AppletRetiredCommand? {
@@ -401,6 +419,19 @@ extension AppletValueSchema {
     case (.object(let schema), .object(let fields)):
       try schema.validate(fields, at: path)
 
+    case (.tagged(let field, let cases), .object(let fields)):
+      let (name, schema) = try Self.taggedCase(of: fields, field: field, cases: cases, at: path)
+
+      var rest = fields
+      rest.removeValue(forKey: field)
+
+      for key in rest.keys.sorted() where schema.fields[key] == nil {
+        throw AppletCommandError(
+          .badArgument, "\(path) is a \(name), which has no field \"\(key)\"")
+      }
+
+      try schema.validate(rest, at: path)
+
     case (.json(let maxBytes, let maxDepth), _):
       var size = 0
 
@@ -421,8 +452,46 @@ extension AppletValueSchema {
     case .choice: return "a string"
     case .array: return "an array"
     case .object: return "an object"
+    case .tagged(let field, _): return "an object with a \"\(field)\" field"
     case .json: return "a JSON value"
     }
+  }
+
+  /// The case a tagged object names, with its name. The tag must be a string that names one of the
+  /// cases. The refusal lists the names the schema takes, so a caller sees what this build knows.
+  private static func taggedCase(
+    of fields: [String: JSONValue], field: String, cases: [String: AppletObjectSchema],
+    at path: String
+  ) throws(AppletCommandError) -> (String, AppletObjectSchema) {
+    let names = cases.keys.sorted().joined(separator: ", ")
+
+    guard let tag = fields[field] else {
+      throw AppletCommandError(
+        .badArgument, "\(path) needs the field \"\(field)\", one of \(names)")
+    }
+
+    guard case .string(let name) = tag else {
+      throw AppletCommandError(.badArgument, "\(path).\(field) must be one of \(names)")
+    }
+
+    guard let schema = cases[name] else {
+      throw AppletCommandError(
+        .badArgument,
+        "\(path).\(field) is \"\(name.prefix(64))\", which this build does not know. It takes "
+          + names)
+    }
+
+    return (name, schema)
+  }
+
+  /// The schema of the case a tagged object names, or nil when it names none. The walks over paths
+  /// use it, and leave an object that names no case to `validate`.
+  fileprivate static func taggedSchema(
+    of fields: [String: JSONValue], field: String, cases: [String: AppletObjectSchema]
+  ) -> AppletObjectSchema? {
+    guard case .string(let name)? = fields[field] else { return nil }
+
+    return cases[name]
   }
 
   /// Walks a JSON value, counting a close estimate of its encoded bytes. Stops at the first value
@@ -489,6 +558,10 @@ extension AppletValueSchema {
     case (.object(let schema), .object(let fields)):
       schema.collectPaths(in: fields, at: name, into: &found)
 
+    case (.tagged(let field, let cases), .object(let fields)):
+      Self.taggedSchema(of: fields, field: field, cases: cases)?
+        .collectPaths(in: fields, at: name, into: &found)
+
     default:
       return
     }
@@ -505,6 +578,13 @@ extension AppletValueSchema {
       return .array(values.map { element.transformingPaths(in: $0, transform) })
 
     case (.object(let schema), .object(let fields)):
+      return .object(schema.transformingPaths(in: fields, transform))
+
+    case (.tagged(let field, let cases), .object(let fields)):
+      guard let schema = Self.taggedSchema(of: fields, field: field, cases: cases) else {
+        return value
+      }
+
       return .object(schema.transformingPaths(in: fields, transform))
 
     default:
@@ -524,6 +604,13 @@ extension AppletValueSchema {
     case (.object(let schema), .object(let fields)):
       return .object(schema.strippingPaths(from: fields))
 
+    case (.tagged(let field, let cases), .object(let fields)):
+      guard let schema = Self.taggedSchema(of: fields, field: field, cases: cases) else {
+        return value
+      }
+
+      return .object(schema.strippingPaths(from: fields))
+
     default:
       return value
     }
@@ -536,6 +623,12 @@ extension AppletValueSchema {
     case .grantedFolder: return true
     case .array(let element, _): return element.holdsGrantedFolder
     case .object(let schema): return schema.fields.values.contains { $0.schema.holdsGrantedFolder }
+
+    case .tagged(_, let cases):
+      return cases.values.contains { schema in
+        schema.fields.values.contains { $0.schema.holdsGrantedFolder }
+      }
+
     default: return false
     }
   }

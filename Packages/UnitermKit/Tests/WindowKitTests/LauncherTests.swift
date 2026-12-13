@@ -33,6 +33,7 @@ final class LauncherModelTests: XCTestCase {
       model.visible.map(\.kind),
       [
         .terminal, .program, .dataViewer, .mapViewer, .browser, .imageViewer, .textViewer, .repl,
+        .canvas,
       ])
 
     model.filter = "RUNNING"
@@ -90,10 +91,13 @@ final class LauncherModelTests: XCTestCase {
     XCTAssertEqual(model.selection?.kind, .repl)
 
     model.move(by: 1)
+    XCTAssertEqual(model.selection?.kind, .canvas)
+
+    model.move(by: 1)
     XCTAssertEqual(model.selection?.kind, .terminal)
 
     model.move(by: -1)
-    XCTAssertEqual(model.selection?.kind, .repl)
+    XCTAssertEqual(model.selection?.kind, .canvas)
 
     model.filter = "zzz"
     model.move(by: 1)
@@ -445,8 +449,14 @@ final class LauncherTests: XCTestCase {
     XCTAssertEqual(view.model.selection?.kind, .repl)
 
     send(#selector(NSResponder.moveDown(_:)), from: view.filterField, in: view)
+    XCTAssertEqual(view.model.selection?.kind, .canvas)
+
+    send(#selector(NSResponder.moveDown(_:)), from: view.filterField, in: view)
     XCTAssertEqual(view.model.selection?.kind, .terminal)
     XCTAssertTrue(view.isFocused(view.filterField))
+
+    send(#selector(NSResponder.moveUp(_:)), from: view.filterField, in: view)
+    XCTAssertEqual(view.model.selection?.kind, .canvas)
 
     send(#selector(NSResponder.moveUp(_:)), from: view.filterField, in: view)
     XCTAssertEqual(view.model.selection?.kind, .repl)
@@ -518,10 +528,22 @@ final class LauncherTests: XCTestCase {
     XCTAssertTrue(window.performKeyEquivalent(with: try commandKey("8")))
     XCTAssertEqual(view.model.selection?.kind, .repl)
 
-    XCTAssertTrue(window.performKeyEquivalent(with: try commandKey("1")))
     XCTAssertTrue(window.performKeyEquivalent(with: try commandKey("9")))
+    XCTAssertEqual(view.model.selection?.kind, .canvas)
+
+    XCTAssertTrue(window.performKeyEquivalent(with: try commandKey("1")))
     XCTAssertEqual(view.model.selection?.kind, .terminal)
 
+    // A digit past the last visible entry is still the launcher's, so the menu never sees it, and
+    // it picks nothing.
+    view.setFilter("term")
+    window.makeFirstResponder(view.filterField)
+    XCTAssertEqual(view.model.visible.map(\.kind), [.terminal, .program])
+    XCTAssertTrue(window.performKeyEquivalent(with: try commandKey("1")))
+    XCTAssertTrue(window.performKeyEquivalent(with: try commandKey("3")))
+    XCTAssertEqual(view.model.selection?.kind, .terminal)
+
+    view.setFilter("")
     window.makeFirstResponder(nil)
     XCTAssertFalse(view.performKeyEquivalent(with: try commandKey("2")))
     XCTAssertEqual(view.model.selection?.kind, .terminal)

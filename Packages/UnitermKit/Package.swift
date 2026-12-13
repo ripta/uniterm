@@ -37,6 +37,8 @@ let package = Package(
     .library(name: "DataViewerApplet", targets: ["DataViewerApplet"]),
     .library(name: "GeoData", targets: ["GeoData"]),
     .library(name: "MapViewerApplet", targets: ["MapViewerApplet"]),
+    .library(name: "CanvasModel", targets: ["CanvasModel"]),
+    .library(name: "CanvasApplet", targets: ["CanvasApplet"]),
     .library(name: "PlaceSearch", targets: ["PlaceSearch"]),
     .library(name: "BrowserModel", targets: ["BrowserModel"]),
     .library(name: "BrowserInspector", targets: ["BrowserInspector"]),
@@ -197,6 +199,15 @@ let package = Package(
         "AppletKit", "AtomicFile", "FileWatching", "GeoData", "PlaceSearch", "SourceAccess",
         "StatusKit", "Theme",
       ]),
+    // The canvas's pure model: the scene of shapes in layers, who owns it, what each program staged,
+    // the bounds, and the geometry. It has no AppKit, so the rules test without a view, and a later
+    // export or save can run off the main thread.
+    .target(name: "CanvasModel", dependencies: ["ThemeCore"]),
+    // The canvas applet. It reads the exec wire's frame size, since a driver's canvas command has a
+    // bound of its own derived from it.
+    .target(
+      name: "CanvasApplet",
+      dependencies: ["AppletKit", "CanvasModel", "ExecDriver", "StatusKit", "Theme"]),
     // The browser's pure rules: which URL schemes load from which source, where a scheme-less
     // address goes, and the description payload. It has no AppKit and no WebKit, so the policy
     // tests without a web view.
@@ -364,8 +375,8 @@ let package = Package(
     .target(
       name: "AppletCatalog",
       dependencies: [
-        "AppletKit", "BrowserApplet", "DataViewerApplet", "ImageViewerApplet", "MapViewerApplet",
-        "QuestionsApplet", "ReplApplet", "TerminalApplet", "TextViewerApplet",
+        "AppletKit", "BrowserApplet", "CanvasApplet", "DataViewerApplet", "ImageViewerApplet",
+        "MapViewerApplet", "QuestionsApplet", "ReplApplet", "TerminalApplet", "TextViewerApplet",
       ]),
     .testTarget(name: "StatusKitTests", dependencies: ["StatusKit"]),
     .testTarget(
@@ -376,7 +387,7 @@ let package = Package(
         "DirectoryTestSupport",
         "AppletCatalog", "FileRouting", "AppletKit", "WindowKit", "BrowserApplet", "BrowserModel",
         "Preferences", "BrowserTestSupport", "TerminalApplet", "ReplApplet", "DataViewerApplet",
-        "MapViewerApplet",
+        "MapViewerApplet", "CanvasApplet",
         "ImageViewerApplet", "TextViewerApplet", "QuestionsApplet", "DefaultsTestSupport",
         "TerminalSurface", "Theme",
       ]),
@@ -499,6 +510,12 @@ let package = Package(
         "SourceAccess", "StatusKit",
         "Theme", "TableTestSupport", "AppletTestSupport", "ExecDriver", "ScriptWire",
         "BrowserTestSupport",
+      ]),
+    .testTarget(
+      name: "CanvasAppletTests",
+      dependencies: [
+        "CanvasApplet", "CanvasModel", "AppletKit", "AppletTestSupport", "ExecDriver",
+        "StatusKit", "Theme",
       ]),
     .testTarget(name: "BrowserModelTests", dependencies: ["BrowserModel", "LogTestSupport"]),
     .testTarget(
@@ -640,6 +657,7 @@ let package = Package(
         "QuestionForm",
         "QuestionsApplet", "DefaultsTestSupport", "ProcessTestSupport", "ProcessInspection",
         "AppletTestSupport", "ControllerTestSupport", "ExecNativeFixture", "ExecInterpreterFixture",
+        "CanvasApplet",
       ]),
   ],
   swiftLanguageModes: [.v6],

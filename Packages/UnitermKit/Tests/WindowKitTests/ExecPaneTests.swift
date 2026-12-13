@@ -3,6 +3,7 @@ import AppletFixtures
 import AppletKit
 import BrowserInspector
 import BrowserModel
+import CanvasApplet
 import ControllerPackage
 import DefaultsTestSupport
 import DirectoryTestSupport
@@ -66,6 +67,7 @@ final class ExecPaneFixture {
         opens: [], controlSupport: ControlCombination.all),
       TextViewerApplet.typeDeclaration, MapViewerApplet.typeDeclaration,
       ImageViewerApplet.typeDeclaration, BrowserApplet.typeDeclaration,
+      CanvasApplet.typeDeclaration,
     ]
 
   init() throws {

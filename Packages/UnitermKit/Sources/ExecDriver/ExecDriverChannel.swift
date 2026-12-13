@@ -18,10 +18,14 @@ import StatusKit
 /// the driver's authority away at once, and the child is shut down on other threads.
 @MainActor
 public final class ExecDriverChannel: AppletEventSink {
-  /// The grant a driver's commands act under. The window names the run's owner another way, so a
-  /// window that ends part of a run's authority ends this grant by this name.
-  public static func caller(paneIdentity: String) -> AppletCaller {
-    AppletCaller(grant: "driver \(paneIdentity)")
+  /// The grant a driver's commands to its own pane act under. The window names the run's owner
+  /// another way, so a window that ends part of a run's authority ends this grant by this name.
+  ///
+  /// `run` is the number the window issued the run, which no other run in the app shares. Each run
+  /// is a grant of its own, so an applet that keeps state for one run never serves it to the next
+  /// run in the same pane.
+  public static func caller(paneIdentity: String, run: UInt64) -> AppletCaller {
+    AppletCaller(grant: "driver \(paneIdentity) run \(run)")
   }
 
   /// Why a channel ended.
@@ -182,6 +186,10 @@ public final class ExecDriverChannel: AppletEventSink {
   private let openPaths: PathOpener?
   private let currentReads: @MainActor () -> CommandReads
   private let paneIdentity: String
+
+  /// The grant the driver's commands to its own pane act under, which is this run's alone.
+  public let ownGrant: AppletCaller
+
   private let places: Places
 
   private var transport: ExecTransport?
@@ -195,7 +203,8 @@ public final class ExecDriverChannel: AppletEventSink {
   /// its own: a channel that has ended commands nothing. `host` answers the driver's layout
   /// requests, its finds, and its commands to other panes, and nil refuses them. `paneIdentity` is
   /// the identity of the driver's own pane, which the hello carries. A command that names it acts
-  /// on the driver's own applet under `authority` alone.
+  /// on the driver's own applet under `authority` alone. `run` is the number the window issued this
+  /// run, which names the grant those commands carry.
   ///
   /// `producer` makes the channel's status producer. It runs once the child has its process ID, so
   /// the name it issues can carry the PID.
@@ -213,7 +222,7 @@ public final class ExecDriverChannel: AppletEventSink {
   public init(
     launch: ExecLaunch, command: [String]? = nil, transportEnded: (@MainActor () -> Void)? = nil,
     environment: ExecEnvironment, applet: any AppletCommandHandling,
-    paneIdentity: String, budget: ProgramBudgetSource, places: Places = .none,
+    paneIdentity: String, run: UInt64, budget: ProgramBudgetSource, places: Places = .none,
     dispatcher: ControlDispatcher, authority: @escaping ControlDispatcher.Authority,
     producer: @escaping @MainActor (pid_t) -> StatusProducer?,
     killGrace: DispatchTimeInterval = .seconds(2), registrar: (any ChildRegistrar)? = nil,
@@ -225,6 +234,7 @@ public final class ExecDriverChannel: AppletEventSink {
     openPaths = reads
     self.currentReads = currentReads
     self.paneIdentity = paneIdentity
+    ownGrant = Self.caller(paneIdentity: paneIdentity, run: run)
     self.budget = budget
     self.places = places
     self.launch = launch
@@ -723,9 +733,8 @@ public final class ExecDriverChannel: AppletEventSink {
         return authority()
       },
       reads: reads,
-      caller: { [paneIdentity, budget] in
-        CommandCaller(
-          identity: Self.caller(paneIdentity: paneIdentity), kind: .driver, budget: budget)
+      caller: { [ownGrant, budget] in
+        CommandCaller(identity: ownGrant, kind: .driver, budget: budget)
       },
       tab: tab,
       reply: { [weak self] result in

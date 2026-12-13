@@ -336,6 +336,12 @@ public final class ControlDispatcher {
       return .failure(AppletCommandError(.badArgument, "the arguments must be an object"))
     }
 
+    if caller.kind == .driver, let bound = schema.maxDriverArgumentBytes,
+      let refusal = Self.oversizeRefusal(fields, bound: bound, schema: schema)
+    {
+      return .failure(refusal)
+    }
+
     do {
       try declared.arguments.validate(fields, at: "the arguments")
     } catch {
@@ -517,6 +523,28 @@ public final class ControlDispatcher {
         reply, for: entry, applet: applet, grantAtStart: grantAtStart,
         needsNoReadGrant: schema?.replyNeedsNoReadGrant == true)
     }
+  }
+
+  /// The refusal for a driver's arguments past the applet's bound, or nil. The size is the
+  /// arguments as compact JSON with slashes unescaped, as the exec wire writes JSON. The text names
+  /// the bound, and nothing is cut.
+  static func oversizeRefusal(
+    _ fields: [String: JSONValue], bound: Int, schema: AppletCommandSchema
+  ) -> AppletCommandError? {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.withoutEscapingSlashes]
+
+    guard let size = try? encoder.encode(JSONValue.object(fields)).count else {
+      return AppletCommandError(.badArgument, "the arguments are not JSON a driver can send")
+    }
+
+    guard size > bound else { return nil }
+
+    return AppletCommandError(
+      .badArgument,
+      "the arguments are \(size) bytes as JSON, and the most one driver command to the "
+        + "\(schema.appletType) applet may carry is \(bound) bytes. Nothing ran. Send the rest in "
+        + "more commands")
   }
 
   // MARK: Powers

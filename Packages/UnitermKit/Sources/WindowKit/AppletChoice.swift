@@ -25,6 +25,10 @@ public enum AppletChoice: Sendable, Equatable {
   /// A Janet REPL. It starts in the home folder, whatever pane it is opened from.
   case repl
 
+  /// A canvas with nothing drawn. A program draws on it. It has no directory, so the pane's
+  /// directory goes unused.
+  case canvas
+
   /// A browser with no page loaded. It has no directory, so the pane's directory goes unused.
   case browser
 

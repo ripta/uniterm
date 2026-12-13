@@ -2,6 +2,7 @@ import AppKit
 import AppletCatalog
 import AppletKit
 import BrowserApplet
+import CanvasApplet
 import ChildGuard
 import DataViewerApplet
 import DirectoryResolution
@@ -652,6 +653,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       BrowserApplet.restoration(dataStore: websiteData.store, services: browserServices),
       ReplApplet.restoration(engine: engine, services: replServices, directories: directories),
       QuestionsApplet.restoration(),
+      CanvasApplet.restoration(),
     ]
 
     #if DEBUG
@@ -698,6 +700,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
       case .repl:
         return ReplApplet(engine: engine, services: replServices, directories: directories)
+
+      case .canvas:
+        return CanvasApplet()
 
       case .hosted(let typeID):
         #if DEBUG

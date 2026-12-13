@@ -62,7 +62,8 @@ final class ExecDriverChannelTests: XCTestCase {
 
     let channel = ExecDriverChannel(
       launch: launch, environment: environment, applet: other ?? applet,
-      paneIdentity: Self.paneIdentity, budget: ExecTestBudget.source, dispatcher: dispatcher,
+      paneIdentity: Self.paneIdentity, run: 1, budget: ExecTestBudget.source,
+      dispatcher: dispatcher,
       authority: { nil },
       producer: { [weak self] _ in self?.center.issueProducer(kind: .applet, name: "driver") },
       killGrace: killGrace, host: host, reads: reads, currentReads: currentReads,
@@ -115,7 +116,7 @@ final class ExecDriverChannelTests: XCTestCase {
 
     let channel = ExecDriverChannel(
       launch: launch, command: [ExecTestDriver.perl, "-w", ExecTestDriver.script],
-      environment: environment, applet: applet, paneIdentity: Self.paneIdentity,
+      environment: environment, applet: applet, paneIdentity: Self.paneIdentity, run: 1,
       budget: ExecTestBudget.source,
       dispatcher: dispatcher, authority: { nil },
       producer: { [weak self] _ in self?.center.issueProducer(kind: .applet, name: "driver") },

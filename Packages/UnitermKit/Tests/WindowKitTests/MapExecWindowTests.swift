@@ -455,20 +455,24 @@ final class MapExecWindowTests: XCTestCase {
     }
   }
 
-  /// The pane's driver grant, as its commands carry it.
+  /// The pane's driver grant, as its commands carry it. A pane with no running driver has a grant
+  /// no run holds.
   private func driverGrant(_ controller: MainWindowController, _ pane: NodeID) -> AppletCaller {
-    ExecDriverChannel.caller(
-      paneIdentity: controller.placeIdentities.pane(pane, in: controller.scriptWindowID))
+    controller.execAttachments[pane]?.ownGrant
+      ?? ExecDriverChannel.caller(
+        paneIdentity: controller.placeIdentities.pane(pane, in: controller.scriptWindowID), run: 0)
   }
 
   /// A `read-pins` of `handle` as the pane's driver sends it, through the window's dispatcher.
+  /// `grant` is a run's grant the test kept, for a read after that run ended.
   private func driverRead(
-    _ handle: String, _ controller: MainWindowController, _ pane: NodeID, _ map: MapViewerApplet
+    _ handle: String, _ controller: MainWindowController, _ pane: NodeID, _ map: MapViewerApplet,
+    as kept: AppletCaller? = nil
   ) async -> Result<JSONValue, AppletCommandError>? {
     final class Box { var result: Result<JSONValue, AppletCommandError>? }
 
     let box = Box()
-    let grant = driverGrant(controller, pane)
+    let grant = kept ?? driverGrant(controller, pane)
 
     controller.dispatcher.submit(
       AppletCommandSubmission(
@@ -528,6 +532,8 @@ final class MapExecWindowTests: XCTestCase {
 
     _ = try await driverHoldingAListing(fixture, controller, pane, map)
 
+    let grant = driverGrant(controller, pane)
+
     controller.execAttachments[pane]?.channel?.close()
 
     await waitUntil("the run ends") {
@@ -536,7 +542,7 @@ final class MapExecWindowTests: XCTestCase {
       return false
     }
 
-    let late = await driverRead("p1", controller, pane, map)
+    let late = await driverRead("p1", controller, pane, map, as: grant)
 
     XCTAssertTrue(isNotFound(late), "\(String(describing: late))")
   }

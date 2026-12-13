@@ -485,8 +485,7 @@ final class ExecDriverTrustTests: XCTestCase {
 
     XCTAssertTrue(attachment.readRemembered)
 
-    let grant = ExecDriverChannel.caller(
-      paneIdentity: controller.placeIdentities.pane(pane, in: controller.scriptWindowID))
+    let grant = try XCTUnwrap(attachment.ownGrant)
 
     func read() async -> Result<JSONValue, AppletCommandError>? {
       final class Box { var result: Result<JSONValue, AppletCommandError>? }

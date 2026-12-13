@@ -2,6 +2,7 @@ import AppKit
 import AppletCatalog
 import AppletKit
 import BrowserApplet
+import CanvasApplet
 import DataViewerApplet
 import FileRouting
 import ImageViewerApplet
@@ -22,7 +23,8 @@ final class BuiltInAppletsTests: XCTestCase {
   /// browser opens uniterm's tab sets and URI lists, and `http` and `https` links, as the owner.
   /// The REPL opens nothing, and neither does the Questions pane, which a program opens and takes
   /// no control. The terminal, the REPL, the text viewer, and the browser declare remote control.
-  /// The image viewer and the map viewer declare every combination.
+  /// The image viewer, the map viewer, and the canvas declare every combination. The canvas opens
+  /// nothing, since programs draw on it.
   func testTheCatalogIsTheTerminalOpeningFoldersAndTheDataViewerOpeningTables() {
     XCTAssertEqual(
       BuiltInApplets.declarations,
@@ -72,6 +74,9 @@ final class BuiltInAppletsTests: XCTestCase {
         AppletTypeDeclaration(
           typeID: "questions", displayName: "Questions", symbolName: "questionmark.bubble",
           opens: []),
+        AppletTypeDeclaration(
+          typeID: "canvas", displayName: "Canvas", symbolName: "scribble", opens: [],
+          controlSupport: ControlCombination.all),
       ])
   }
 
@@ -85,6 +90,7 @@ final class BuiltInAppletsTests: XCTestCase {
       "terminal": remote, "repl": remote, "data-viewer": [.disconnected],
       "map-viewer": ControlCombination.all, "browser": remote,
       "image-viewer": ControlCombination.all, "text-viewer": remote, "questions": [.disconnected],
+      "canvas": ControlCombination.all,
     ]
 
     XCTAssertEqual(Set(BuiltInApplets.declarations.map(\.typeID)), Set(expected.keys))
@@ -103,15 +109,16 @@ final class BuiltInAppletsTests: XCTestCase {
   }
 
   /// Catches an applet that takes applet commands before its own proposal designs them. Only the
-  /// browser, the text viewer, the map viewer, and the image viewer adopt the command hook. The terminal and the REPL may be
-  /// remote-controlled, and still refuse every command, since only an applet that adopts the hook
-  /// can take one.
+  /// browser, the text viewer, the map viewer, the image viewer, and the canvas adopt the command
+  /// hook. The terminal and the REPL may be remote-controlled, and still refuse every command,
+  /// since only an applet that adopts the hook can take one.
   func testOnlyTheViewersAndTheBrowserAdoptTheCommandHook() {
     let types: [(String, any Applet.Type, Bool)] = [
       ("terminal", TerminalApplet.self, false), ("repl", ReplApplet.self, false),
       ("data-viewer", DataViewerApplet.self, false), ("map-viewer", MapViewerApplet.self, true),
       ("browser", BrowserApplet.self, true), ("image-viewer", ImageViewerApplet.self, true),
       ("text-viewer", TextViewerApplet.self, true), ("questions", QuestionsApplet.self, false),
+      ("canvas", CanvasApplet.self, true),
     ]
 
     for (name, type, adopts) in types {
@@ -130,6 +137,7 @@ final class BuiltInAppletsTests: XCTestCase {
     (ImageViewerApplet.typeDeclaration, ImageViewerApplet.self),
     (TextViewerApplet.typeDeclaration, TextViewerApplet.self),
     (QuestionsApplet.typeDeclaration, QuestionsApplet.self),
+    (CanvasApplet.typeDeclaration, CanvasApplet.self),
   ]
 
   /// Catches a routed file that replaces what a pane shows, and a batch question that counts the

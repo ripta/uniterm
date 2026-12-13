@@ -471,6 +471,18 @@ public protocol Applet: AnyObject {
   /// applet that keeps nothing for a caller ignores it.
   func grantDidEnd(_ caller: AppletCaller)
 
+  /// The user revoked the run whose driver drives this pane, and `caller` is that run's grant on
+  /// its own pane. The run goes on, and the pane stays its own, so the grant has not ended. An
+  /// applet that keeps work for a run it should drop on a revoke, such as a canvas's staged changes,
+  /// drops it here. Nothing by default.
+  func driverWasRevoked(_ caller: AppletCaller)
+
+  /// A trust change ended what the run whose driver drives this pane read through `caller`, its
+  /// grant on its own pane. The run goes on. The applet drops what it kept for the caller's reads.
+  /// By default that is everything it kept for the caller, as `grantDidEnd(_:)` drops it. An applet
+  /// that keeps run state apart from reads, such as a canvas's owner, overrides it.
+  func driverReadsDidEnd(_ caller: AppletCaller)
+
   /// The host draws its control badge over the applet's top right corner, and this is how far in
   /// from the applet's trailing edge the badge reaches, gap included. Zero when no badge shows. An
   /// applet with a bar along its top edge keeps its trailing controls clear of that width.
@@ -521,6 +533,10 @@ extension Applet {
   public func controlDidChange(_ control: PaneControl) {}
 
   public func grantDidEnd(_ caller: AppletCaller) {}
+
+  public func driverWasRevoked(_ caller: AppletCaller) {}
+
+  public func driverReadsDidEnd(_ caller: AppletCaller) { grantDidEnd(caller) }
 
   public func hostBadgeReachDidChange(_ width: CGFloat) {}
 
