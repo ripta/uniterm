@@ -118,6 +118,23 @@ final class TerminalScrollbackTests: XCTestCase {
 
   // MARK: Quit and restore
 
+  /// Catches a quit that lists the scrollback folder once for each tab. The list grows by a file
+  /// with each tab saved, so that work would grow with the square of the tab count. A quit of five
+  /// tabs lists the folder once, and still saves every tab.
+  func testAQuitListsTheFolderOnceHoweverManyTabsItSaves() throws {
+    let engine = FakeEngine()
+    let applet = shell(tabs: 5, engine: engine)
+
+    for (index, session) in engine.sessions.enumerated() { session.scrollback = "tab \(index)\n" }
+
+    let before = store.sweeps.value
+
+    applet.willQuit()
+
+    XCTAssertEqual(store.sweeps.value - before, 1)
+    XCTAssertEqual(files().count, 5)
+  }
+
   /// Catches a relaunch that loses a tab's output, shows it in the wrong tab, or leaves it on
   /// disk. Two tabs save at quit. The restored tabs show their own text, and the files are gone.
   func testEachTabShowsItsOwnOutputAfterARelaunch() async throws {

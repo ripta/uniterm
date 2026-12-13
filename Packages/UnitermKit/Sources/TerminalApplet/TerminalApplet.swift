@@ -886,6 +886,8 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
   public func willQuit() {
     guard mode == .shell, let scrollbackStore else { return }
 
+    let writer = scrollbackStore.writer()
+
     for tab in tabs {
       if let previous = tab.savedScrollback {
         scrollbackStore.remove(previous)
@@ -895,7 +897,7 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
       guard let text = tab.session?.scrollbackText() ?? tab.pendingReplay else { continue }
 
       do {
-        tab.saveScrollback(try scrollbackStore.write(text))
+        tab.saveScrollback(try writer.write(text))
       } catch {
         Self.scrollbackLog.error("a tab's scrollback was not saved: \(String(describing: error))")
       }
