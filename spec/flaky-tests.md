@@ -73,6 +73,24 @@ fixed ones.
 
 ## Potential
 
+### `make test-ci`, a quiet run of `run-swift-tests.sh` that lost its scratch folder
+
+- Seen: 2026-12-13, once in one CI attempt, in `package (0)` of PR #252, run 49100959240. The check that runs
+  `scripts/run-swift-tests.sh` 64 times under `/bin/bash` failed with `1 of 64 passing runs under /bin/bash wrote to
+  standard error`. The run wrote `line 359: .../running.next: No such file or directory`, then
+  `line 102: .../family: No such file or directory`. #252 touches no script.
+- Cause, reproduced: macOS's bash 3.2 runs the script's EXIT trap, `rm -rf "$scratch"`, in a background job that is
+  signaled before it has finished starting. The `passing` fixture ends at once, so the script signals its watcher
+  right after forking it. The watcher then removed the scratch folder while the reader still wrote to it and before
+  the script read `family`. A shell that signals a job just after `&` ran the trap in the job in 33 of 40 runs. A copy
+  of the script that signals the watcher as it forks lost its folder in 7 of 8 runs.
+- Fix 2026-12-13: the EXIT trap removes the folder only in the script's own process. It compares the parent of a
+  process it execs with `$$`, since bash 3.2 has no `$BASHPID`. `test-ci.sh` now runs that early-signal copy 8 times
+  and requires a quiet run, all output, status 0, and no folder left behind. It failed 7 of 8 before the fix.
+- Status: fixed, awaiting clean runs. It has no Count line, since `scripts/flaky-clean-runs.py` counts XCTest
+  "started" lines and this check is a shell script. The early-signal check fails on nearly every run without the fix,
+  so each clean `package (0)` run is strong evidence on its own.
+
 ### A UI shard, cut off by its 38-minute test step with no test failed
 
 - Seen: 2026-12-12, once in CI, in `app (0)` of PR #248's run 48966876233, attempt 1. Every test that finished passed.
