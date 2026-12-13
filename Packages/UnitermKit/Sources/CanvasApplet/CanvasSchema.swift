@@ -205,6 +205,40 @@ public enum CanvasSchema {
         summary:
           "Reports the revision, the shapes, and whether this program owns the scene. It changes "
           + "nothing."),
+      AppletMessageSchema(
+        name: "next-clicks",
+        summary:
+          "Answers with the user's clicks after a cursor, the new cursor, and how many clicks were "
+          + "dropped before they were read. Only the program whose commit made the scene gets its "
+          + "clicks. With no cursor, or cursor 0, it reads from the oldest click kept since this "
+          + "program's first commit. It answers at once when a click is waiting, and otherwise "
+          + "after the timeout. Pass back the cursor each reply returns, since a read without one "
+          + "repeats every click kept. It changes nothing.",
+        arguments: AppletObjectSchema([
+          "cursor": .init(.integer(minimum: 0, maximum: 9_007_199_254_740_991), required: false),
+          "timeout-ms": .init(
+            .integer(minimum: 0, maximum: maxClickWaitMilliseconds), required: false),
+        ]),
+        example: .object(["cursor": .number(0), "timeout-ms": .number(10_000)]), mayWait: true,
+        replyNeedsNoReadGrant: true),
     ],
-    events: [], maxDriverArgumentBytes: maxDriverArgumentBytes)
+    events: [
+      AppletMessageSchema(
+        name: "click",
+        summary:
+          "The user clicked the scene this driver's commit made: the point in the scene's own "
+          + "coordinates, the revision it hit, and the id of the topmost clickable shape there. A "
+          + "click that hit no clickable shape has no shape.",
+        arguments: AppletObjectSchema([
+          "x": .init(coordinate), "y": .init(coordinate),
+          "revision": .init(.integer(minimum: 0, maximum: 9_007_199_254_740_991)),
+          "shape": .init(id, required: false),
+        ]),
+        example: .object([
+          "x": .number(120), "y": .number(80), "revision": .number(3), "shape": .string("box-1"),
+        ]))
+    ], maxDriverArgumentBytes: maxDriverArgumentBytes)
+
+  /// The longest a `next-clicks` call may wait.
+  public nonisolated static let maxClickWaitMilliseconds = 30_000
 }

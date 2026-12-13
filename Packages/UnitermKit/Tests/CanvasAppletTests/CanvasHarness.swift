@@ -7,12 +7,19 @@ import XCTest
 /// takes the path a program's command takes: the schema check, the driver bound, then the applet.
 @MainActor
 final class CanvasHarness {
-  let applet = CanvasApplet()
+  let applet: CanvasApplet
   let window: NSWindow
+
+  /// The `next-clicks` timeouts, which a test fires by hand.
+  let waits = ManualCanvasWaits()
+
   private var pending: [@MainActor () -> Void] = []
-  private lazy var dispatcher = ControlDispatcher { [weak self] body in self?.pending.append(body) }
+  private(set) lazy var dispatcher = ControlDispatcher { [weak self] body in
+    self?.pending.append(body)
+  }
 
   init(size: NSSize = NSSize(width: 400, height: 300)) {
+    applet = CanvasApplet(waitScheduler: waits.scheduler)
     window = NSWindow(
       contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered,
       defer: false)
@@ -51,6 +58,36 @@ final class CanvasHarness {
     return result ?? .failure(AppletCommandError(.failed, "no reply"))
   }
 
+  /// The reply to a command that may wait. It holds nil until the command answers.
+  final class Reply {
+    var result: Result<JSONValue, AppletCommandError>?
+  }
+
+  /// Sends a command and delivers it, but does not wait for a reply that pends. The test reads the
+  /// reply once it has made the command answer.
+  func begin(
+    _ name: String, _ arguments: [String: JSONValue] = [:], as grant: String = "driver 1",
+    kind: AppletCallerKind = .driver
+  ) -> Reply {
+    let reply = Reply()
+
+    dispatcher.submit(
+      AppletCommandSubmission(
+        appletType: "canvas", schemaVersion: AppletSchemaVersion(0, 0), name: name,
+        arguments: .object(arguments)),
+      to: applet, authority: { nil },
+      caller: { CommandCaller(identity: AppletCaller(grant: grant), kind: kind) },
+      reply: { reply.result = $0 })
+
+    while !pending.isEmpty {
+      let bodies = pending
+      pending = []
+      for body in bodies { body() }
+    }
+
+    return reply
+  }
+
   /// Sends a command that must succeed, and fails the test with the error when it does not.
   @discardableResult
   func ok(
@@ -80,6 +117,37 @@ final class CanvasHarness {
     case .failure(let error):
       return error
     }
+  }
+}
+
+/// A wait scheduler a test fires by hand, so no test sleeps for a timeout.
+@MainActor
+final class ManualCanvasWaits {
+  private var timers: [(id: Int, seconds: Double, action: @MainActor () -> Void)] = []
+  private var nextID = 0
+
+  /// The timeouts asked for and not yet fired or cancelled, in seconds.
+  var armed: [Double] { timers.map(\.seconds) }
+
+  var scheduler: CanvasWaitScheduler {
+    { [self] seconds, action in
+      nextID += 1
+
+      let id = nextID
+
+      timers.append((id, seconds, action))
+
+      return { [weak self] in self?.timers.removeAll { $0.id == id } }
+    }
+  }
+
+  /// Fires every armed timeout.
+  func fireAll() {
+    let due = timers
+
+    timers = []
+
+    for timer in due { timer.action() }
   }
 }
 

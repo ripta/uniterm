@@ -129,6 +129,10 @@ sub first_tab {
 # Messages held for the user's Next, oldest first. Each press sends the next one.
 my @on_advance;
 
+# Messages held for a canvas click, oldest first, each with the shape id the click must hit. The
+# first click on that shape sends every message held for it, in order, and they are not sent again.
+my @on_click;
+
 # Replaces each {"pane-id": "leafN"} under a layout with the pane identity at leaf N of an earlier
 # reply, and a "tab-id" of "leafN" with the identity of that leaf's first tab.
 sub resolve_leaves {
@@ -212,6 +216,13 @@ sub observe {
         command("show-slide", {index => $message->{data}{from} + 1});
         request(shift @on_advance) if @on_advance;
     }
+
+    if ($message->{type} eq "event" && $message->{name} eq "click") {
+        my $shape = $message->{data}{shape} // "";
+        my @due = grep { $_->{shape} eq $shape } @on_click;
+        @on_click = grep { $_->{shape} ne $shape } @on_click;
+        command($_->{message}{name}, $_->{message}{arguments}) for @due;
+    }
 }
 
 # Answers events and logs every line from the app to stderr, until stdin ends.
@@ -257,6 +268,12 @@ if ($mode eq "script") {
     print STDERR "driver ready\n";
     for my $message (map { $json->decode($_) } @rest) {
         resolve_own($message);
+        # A command marked "on-click" waits for a canvas click on the shape it names.
+        if (defined $message->{"on-click"}) {
+            my $shape = delete $message->{"on-click"};
+            push @on_click, {shape => $shape, message => $message};
+            next;
+        }
         if (defined $message->{type}) {
             request($message);
         } else {

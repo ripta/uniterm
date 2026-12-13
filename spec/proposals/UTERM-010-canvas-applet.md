@@ -502,7 +502,7 @@ None.
 
 ### M2: Clicks back to the program
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - A click on a clickable shape reaches an exec driver as an event, with its scene position, the revision, and the
   shape's id
@@ -510,6 +510,39 @@ None.
 - Only a program holding a grant over the pane receives clicks
 - Clicks wait in a bounded queue, and the program learns how many were dropped
 - A drag or scroll pans and zooms, and sends no click
+
+**As built:**
+
+- A click goes to the program whose commit made the scene, while it runs. It carries the point in the scene's own
+  coordinates, the revision, and the id of the topmost clickable shape there. A click on the live scene that hits no
+  clickable shape still goes, with no shape, since "Interaction" gives every click a position. A scene from an earlier
+  run takes no click. A click on a connector names the connector.
+- An attached exec driver gets each click as a `click` event, declared in the canvas schema at 0.0, only when its run
+  owns the scene. Event sinks now say which grant their receiver commands the pane under, so a driver attached to a
+  canvas whose scene a script drew never hears that script's clicks.
+- Every program, driver or script, also gets its clicks through `next-clicks`, a read that may wait. It takes an
+  optional cursor and an optional `timeout-ms`, from 0 to 30,000 and 10,000 by default. It answers with the clicks, the
+  new cursor, and the count dropped after the caller's cursor. With no cursor, or cursor 0, it reads from the oldest
+  click kept, so a click between the first commit and the first read is not lost. A cursor past the newest click is a
+  bad argument. The read hears a user's clear or a revoke once, as every command does. The end of a read grant leaves
+  it waiting, since the canvas keeps nothing for reads.
+- The owner's queue starts at its first commit and keeps 64 clicks, dropping the oldest. A reply carries at most 64. A
+  program that owns nothing is refused with `not-owned`, and the error names no other program. Only the owner has a
+  queue, so a second live program never sees the owner's clicks.
+- A waiting `next-clicks` fails when its run ends, when the pane closes, and on a revoke, per ADR-11. The revoke's
+  failure names the revoke and counts as the run's one notice of it. The revoked run's scene stays live, so its clicks
+  go on queuing. See the Decision Log.
+- A press that moves 3 points or less before it lets go is a click. Past that it is a drag, which pans from where it
+  began and sends no click. A tremor under 3 points no longer pans. A Control-click, the context-menu gesture, sends
+  nothing. The wheel, a pinch, and the arrow keys send nothing.
+- Tests prove each check through shared dispatch with a hand-fired timer. A real exec driver gets the event over the
+  exec wire and redraws on it. A real Janet script in the helper waits for a click and reads it. The perl driver
+  fixture gained commands held for a click on a named shape.
+- `CanvasUITests` holds two UI tests for clicks: one clicks a shape and waits for the driver to redraw, and one checks
+  that a drag before a click sends none. They compile but have not run, since the screen was locked for every UI run so
+  far.
+- M3 builds labels along lines, open paths, and connectors. Clicking one must count as clicking its shape, so M3 makes
+  those labels part of the shape's hit test.
 
 ### M3: Text measurement and self-sizing
 
@@ -710,6 +743,20 @@ None.
 - 2026-12-13 (work-queue, best guess, addition): The canvas gained View-menu Zoom In, Zoom Out, and Zoom to Fit on
   Command-plus, Command-minus, and Command-0, and arrow-key panning, so the keyboard reaches what the drag and the
   wheel do. The proposal names only the drag and the wheel.
+- 2026-12-13 (work-queue, best guess): M2 fails a waiting `next-clicks` on a revoke, since ADR-11 says a revocation
+  fails pending replies. The failure names the revoke and counts as the run's one notice, so its next command runs. The
+  revoked run keeps its pane, and M1 kept its scene live and clickable, so its click queue stays and clicks go on
+  queuing for it.
+- 2026-12-13 (work-queue, best guess): M2's `next-clicks` with no cursor reads from the oldest click the owner's queue
+  keeps, which starts at its first commit. The browser's `next-events` starts from now instead. Here a click between
+  the commit and the first read would otherwise be lost.
+- 2026-12-13 (work-queue, best guess): M2 refuses `next-clicks` from a program that owns nothing, with `not-owned`,
+  instead of letting it wait. It cannot get clicks until it commits, and a wait would time out with no reason given.
+- 2026-12-13 (work-queue, best guess): M2's bounds are 64 queued clicks, 64 clicks a reply, and a wait of 10 seconds
+  by default and 30 at most, as the text viewer's waits use. A press that moves 3 points or less is a click, and a
+  Control-click sends nothing.
+- 2026-12-13 (work-queue, best guess): M2 sends a click on the live scene that hits no clickable shape, with no shape
+  id, since "Interaction" gives every click a position and a shape id only when it hits one.
 
 ## References
 

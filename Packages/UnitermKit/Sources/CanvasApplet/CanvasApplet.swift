@@ -44,11 +44,17 @@ public final class CanvasApplet: Applet, AppletCommandHandling {
     return manager
   }()
 
+  /// The clicks the scene's owner has not read, and its calls waiting for them.
+  let clicks: CanvasClickHub
+
   private let tabID = AppletTabID.make()
   private var authority = PaneAuthority.none
 
-  public init() {
+  /// `waitScheduler` times out a `next-clicks` call. A test passes one it fires by hand.
+  public init(waitScheduler: @escaping CanvasWaitScheduler = CanvasWaits.realScheduler) {
+    clicks = CanvasClickHub(scheduler: waitScheduler)
     canvas.ownUndoManager = undoManager
+    canvas.onClick = { [weak self] point in self?.deliverClick(atViewPoint: point) }
     refresh()
   }
 
@@ -66,9 +72,11 @@ public final class CanvasApplet: Applet, AppletCommandHandling {
 
   public func start(origin: StartOrigin) {}
 
-  /// Drops what every program staged, the undo history, and the event stream.
+  /// Drops what every program staged, every click queue and waiting call, the undo history, and the
+  /// event stream.
   public func close() {
     board.discardAllStaging()
+    clicks.closeAll()
     undoManager.removeAllActions()
     events.close()
   }
@@ -94,13 +102,25 @@ public final class CanvasApplet: Applet, AppletCommandHandling {
 
   public func grantDidEnd(_ caller: AppletCaller) {
     board.grantEnded(caller)
+    clicks.end(caller, AppletCommandError(.notFound, "the program's run ended"))
     refresh()
   }
 
   /// The revoked driver goes on with this pane still its own. Its staged changes go, and its scene
-  /// stays live and takes clicks.
+  /// stays live and takes clicks, which go on queuing for it.
+  ///
+  /// A `next-clicks` call it has waiting fails with the revoke's error, since a revoke fails every
+  /// pending reply. That failure is how the program hears of the revoke, so its next command runs.
   public func driverWasRevoked(_ caller: AppletCaller) {
     board.revoked(caller)
+
+    guard clicks.isWaiting(caller) else { return }
+
+    do throws(CanvasError) {
+      try board.admit(caller)
+    } catch {
+      clicks.fail(waitersOf: caller, AppletCommandError(.refused, error.message))
+    }
   }
 
   /// The canvas keeps nothing for a program's reads, so a read grant's end leaves the run's scene
@@ -168,6 +188,24 @@ public final class CanvasApplet: Applet, AppletCommandHandling {
 
     return CanvasClickTarget(
       recipient: recipient, point: scenePoint, revision: board.revision, shapeID: shape?.id)
+  }
+
+  /// Sends a click at a point of the view to the program that owns the scene: into its queue, and
+  /// as a `click` event when the attached driver is that program. A scene from an earlier run, or
+  /// one no program drew, takes no click. A point far outside the extent is clamped to the
+  /// coordinates a scene may hold.
+  func deliverClick(atViewPoint point: CGPoint) {
+    guard let target = clickTarget(atViewPoint: point) else { return }
+
+    let limit = CanvasSchema.maxCoordinate
+    let click = CanvasClick(
+      x: min(max(Double(target.point.x), -limit), limit),
+      y: min(max(Double(target.point.y), -limit), limit), revision: target.revision,
+      shape: target.shapeID)
+
+    clicks.record(click, for: target.recipient)
+
+    if events.sinkGrant == target.recipient { events.emit("click", CanvasClickHub.value(click)) }
   }
 
   /// Hands the board's committed state to the view, and tells the host when the segments changed.

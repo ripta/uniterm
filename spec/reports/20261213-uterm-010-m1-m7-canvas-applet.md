@@ -18,7 +18,7 @@ exports as SVG and persists in a sidecar file. A Janet diagram module, with a la
 | Milestone | Status |
 |-----------|--------|
 | UTERM-010 M1 | DONE (UI classes not run: screen locked) |
-| UTERM-010 M2 | QUEUED |
+| UTERM-010 M2 | DONE (UI classes not run: screen locked) |
 | UTERM-010 M3 | QUEUED |
 | UTERM-010 M4 | QUEUED |
 | UTERM-010 M5 | QUEUED |
@@ -145,6 +145,46 @@ The reviewer found seven issues, and all seven went to the implementer:
 
 `adr-impact` found no conflict. It flagged one uncovered decision: each exec run's own-pane grant is now per run, and
 the host reports when it ends.
+
+## M2: clicks back to the program
+
+Commit: "Send canvas clicks to the program that owns the scene".
+
+Clicks go to the scene's owner, and only to the owner. An exec driver gets a `click` event. A Janet script reads clicks
+through `next-clicks`, which waits under ADR-11, with a cursor and `timeout-ms`. Clicks wait in a bounded queue, and
+the reply reports how many were dropped. A press that moves 3 points or less is a click. A drag pans, and the wheel,
+a pinch, and the arrow keys send nothing.
+
+### Checks
+
+- `make fmt`, `make lint`, `make check`: pass, rerun after the review fixes.
+- `caffeinate -dimsu make test-package`: 7,368 tests, 49 skipped, 0 failures, on the tree before the review fixes.
+  Those fixes changed comments, spec text, and the `next-clicks` summary string, so the package suite was not rerun.
+- `proposals.py check`: no finding on UTERM-010.
+- UI probe, 16:47 UTC: `make test-app-select UI_TESTS='CanvasUITests'`. The UI target compiled, including M2's two
+  new click tests. The runner then failed with "System authentication is running", because the screen was still
+  locked. `CanvasUITests` and `ExecPaneUITests` are recorded as not run.
+- No reach check ran. The change obviously reaches wire formats: a new event, a new command, and an event-sink grant
+  accessor in shared AppletKit. The full package suite already covers that, and no shared UI helper changed.
+
+### Best guesses
+
+- A revoke fails a waiting `next-clicks` with the revoke's error. That failure uses up the one-time revoke notice,
+  and the click queue stays.
+- With no cursor, or with cursor 0, a read starts at the oldest click kept since the owner's first commit.
+- A `next-clicks` from a program that owns nothing is refused with `not-owned`.
+- The queue holds 64 clicks, and a reply carries at most 64. The wait is 10 s by default and 30 s at most.
+- Control-click sends nothing.
+- A click that hits no shape is sent without a shape id.
+- `replyNeedsNoReadGrant` is true.
+
+### Review
+
+- `adr-impact` found no conflicts.
+- The reviewer found no correctness or security defect. It raised five comment and spec findings, all fixed. One was
+  an As built line that claimed UI coverage which never ran.
+- Notes folded in: the `next-clicks` summary now says to pass the cursor back, and the hub's backstop test says what it
+  guards.
 
 ### Edits the run found but did not make
 

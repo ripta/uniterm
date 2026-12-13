@@ -1,19 +1,20 @@
 import AppKit
 import AppletKit
-import CanvasApplet
 import ExecDriver
 import ExecTestSupport
 import PaneModel
 import XCTest
 
+@testable import CanvasApplet
 @testable import WindowKit
 
 /// A canvas pane with a real exec driver, in a real window.
 ///
-/// These prove that a driver draws on its own canvas through the exec wire, that its run's end
-/// marks the scene as from an earlier run, that a Restart's first commit replaces it whole, and
-/// that a driver's command over the canvas's bound is refused as that one request while the driver
-/// goes on. They cannot prove what the pane looks like on screen. `CanvasUITests` checks that.
+/// These prove that a driver draws on its own canvas through the exec wire, that its run's end marks
+/// the scene as from an earlier run, that a Restart's first commit replaces it whole, that a click on
+/// the driver's scene reaches it as an event over the exec wire, and that a driver's command over the
+/// canvas's bound is refused as that one request while the driver goes on. They cannot prove what
+/// the pane looks like on screen. `CanvasUITests` checks that.
 @MainActor
 final class CanvasWindowTests: XCTestCase {
   private func makeFixture() throws -> ExecPaneFixture {
@@ -173,6 +174,51 @@ final class CanvasWindowTests: XCTestCase {
     XCTAssertFalse(canvas.board.showsEarlierRun, "the live run's scene was marked as ended")
     XCTAssertEqual(canvas.board.clickRecipient, grant, "the live run's scene stopped taking clicks")
     XCTAssertEqual(canvas.board.scene.drawOrder.map(\.id), ["a"])
+  }
+
+  /// Catches a click that never reaches the driver over the exec wire, one whose event the channel
+  /// drops for not fitting its schema, and one that carries no position, revision, or shape. The
+  /// driver redraws on the click, as a program that answers clicks does.
+  func testAClickOnAShapeReachesTheDriverAsAnEventAndItRedraws() async throws {
+    let fixture = try makeFixture()
+    let (controller, pane, canvas) = try canvasPane(fixture)
+    let authority = fixture.windows.launchAuthority
+    let clickable =
+      #"{"type":"rect","id":"a","origin":{"x":10,"y":10},"size":{"width":40,"height":30},"#
+      + #""style":{"clickable":true}}"#
+    let marker =
+      #"{"on-click":"a","name":"add","arguments":{"layer":"marks","shapes":["#
+      + rect("marker", x: 200) + "]}}"
+    let redraw = #"{"on-click":"a","name":"commit","arguments":{}}"#
+
+    try controller.declareExecDriver(
+      script(fixture, [add([clickable]), commit, marker, redraw]), for: pane)
+    controller.runExecDriver(pane)
+    authority.decide(try XCTUnwrap(authority.requests.first?.id), .allowInPane)
+
+    await waitUntil("the driver commits") { canvas.board.revision == 1 }
+
+    let point = CGPoint(x: 30, y: 25).applying(canvas.canvas.sceneTransform)
+
+    canvas.deliverClick(atViewPoint: point)
+
+    await waitUntil("the driver redraws on the click") { canvas.board.revision == 2 }
+
+    XCTAssertEqual(canvas.board.scene.drawOrder.map(\.id), ["a", "marker"])
+
+    let history = controller.statusCenter.history.map(\.text)
+    let data = try XCTUnwrap(history.first { $0.hasPrefix("event data:") }, "\(history)")
+
+    XCTAssertTrue(history.contains("got event click"), "\(history)")
+    XCTAssertTrue(data.contains(#""shape":"a""#), data)
+    XCTAssertTrue(data.contains(#""revision":1"#), data)
+    XCTAssertTrue(data.contains(#""x":"#) && data.contains(#""y":"#), data)
+
+    let grant = try XCTUnwrap(controller.execAttachments[pane]?.ownGrant)
+    let sent = try XCTUnwrap(canvas.clicks.queue(of: grant)?.read(after: 0).clicks.first)
+
+    XCTAssertEqual(sent.x, 30, accuracy: 0.01)
+    XCTAssertEqual(sent.y, 25, accuracy: 0.01)
   }
 
   /// Catches a driver's canvas command over the bound that runs, that is cut to fit, or that ends

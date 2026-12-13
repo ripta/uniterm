@@ -292,12 +292,19 @@ public protocol AppletEventSink: AnyObject {
   /// scope to hold gets the empty access.
   var readAccess: ReadAccess { get }
 
+  /// The grant the sink's receiver sends its commands to this applet under, or nil when it has
+  /// none now. An applet that keeps state for one grant compares it with this, so an event about
+  /// that state reaches the sink only when its receiver holds the grant.
+  var commandGrant: AppletCaller? { get }
+
   /// The applet closed its outlet. The sink ends what it attached.
   func outletClosed()
 }
 
 extension AppletEventSink {
   public var readAccess: ReadAccess { .none }
+
+  public var commandGrant: AppletCaller? { nil }
 }
 
 /// The one place an applet emits events. With no sink connected, an event goes nowhere and nothing
@@ -321,6 +328,9 @@ public final class AppletEventOutlet {
 
   /// What the connected sink's receiver may be told, or nothing while no sink is connected.
   public var access: ReadAccess { sink?.readAccess ?? .none }
+
+  /// The grant the connected sink's receiver commands this applet under, or nil.
+  public var sinkGrant: AppletCaller? { sink?.commandGrant }
 
   public func emit(_ name: String, _ data: JSONValue = .object([:])) {
     sink?.deliver(event: name, data: data)

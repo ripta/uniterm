@@ -400,6 +400,9 @@ public final class ExecDriverChannel: AppletEventSink {
   /// not connected tells nothing, so a late event carries the empty access too.
   public var readAccess: ReadAccess { isConnected ? currentReads().access() : .none }
 
+  /// The run's own grant while the channel is connected, which its commands to this pane carry.
+  public var commandGrant: AppletCaller? { isConnected ? ownGrant : nil }
+
   public func outletClosed() {
     end(.closed)
   }

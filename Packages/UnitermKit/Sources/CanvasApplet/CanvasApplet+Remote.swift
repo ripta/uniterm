@@ -2,13 +2,13 @@ import AppletKit
 import CanvasModel
 
 extension CanvasApplet {
-  /// Runs one drawing command. Every command but `commit` and `status` stages: it changes the
-  /// scene the caller's next commit produces and nothing the pane shows. A command that throws
-  /// stages nothing.
+  /// Runs one drawing command. Every command but `commit`, `status`, and `next-clicks` stages: it
+  /// changes the scene the caller's next commit produces and nothing the pane shows. A command that
+  /// throws stages nothing.
   ///
   /// A command must come under a grant, since the scene's owner is a grant. A program's command
-  /// after the user cleared the canvas under it fails once, whatever the command, so the program
-  /// learns its staged changes are gone.
+  /// after the user cleared the canvas under it, or revoked it, fails once, whatever the command, so
+  /// the program learns its staged changes are gone. A `next-clicks` hears it too, before it reads.
   public func perform(_ command: ValidatedAppletCommand) throws(AppletCommandError)
     -> AppletCommandReply
   {
@@ -18,10 +18,28 @@ extension CanvasApplet {
     }
 
     do throws(CanvasError) {
-      return .immediate(try run(command.name, command.arguments, for: caller))
+      if command.name == "next-clicks" {
+        try board.admit(caller)
+      } else {
+        return .immediate(try run(command.name, command.arguments, for: caller))
+      }
     } catch {
       throw AppletCommandError(error.kind == .refused ? .refused : .badArgument, error.message)
     }
+
+    return try nextClicks(command.arguments, for: caller)
+  }
+
+  /// A read that waits for the owner's next clicks. It changes nothing, so it may hold its reply.
+  private func nextClicks(_ arguments: [String: JSONValue], for caller: AppletCaller)
+    throws(AppletCommandError) -> AppletCommandReply
+  {
+    let cursor = CanvasDecoding.number(arguments["cursor"]).map { UInt64($0) } ?? 0
+    let timeout =
+      CanvasDecoding.number(arguments["timeout-ms"]).map { Int($0) }
+      ?? CanvasClickHub.defaultWaitMilliseconds
+
+    return try clicks.read(caller, cursor: cursor, timeout: timeout)
   }
 
   private func run(_ name: String, _ arguments: [String: JSONValue], for caller: AppletCaller)
@@ -85,6 +103,7 @@ extension CanvasApplet {
     case "commit":
       let revision = try board.commit(caller)
 
+      clicks.owned(by: caller)
       undoManager.removeAllActions()
       refresh()
 

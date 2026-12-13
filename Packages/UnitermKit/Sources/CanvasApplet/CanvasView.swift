@@ -8,6 +8,10 @@ import Theme
 /// A drag pans and the scroll wheel zooms, about the pointer. A pinch zooms too. With the keyboard
 /// in the view, the arrow keys pan. None of these reach a program.
 ///
+/// A press that moves no farther than the slop before it lets go is a click, and goes to
+/// `onClick`. Past the slop it is a drag, which pans from where it began and sends no click. A
+/// Control-click is the context-menu gesture, so it sends no click either.
+///
 /// The scene draws in `draw(_:)`, not in layers of its own, so a view capture holds it.
 @MainActor
 final class CanvasView: NSView {
@@ -49,7 +53,21 @@ final class CanvasView: NSView {
   private let empty = CanvasView.badge(
     "Nothing drawn yet. A program draws here with drawing commands.")
 
-  private var dragStart: CGPoint?
+  /// Called with the point of a click in the view's own coordinates.
+  var onClick: (@MainActor (CGPoint) -> Void)?
+
+  /// Where the press began, while the mouse is down.
+  private var pressStart: CGPoint?
+
+  /// Where the last pan step left off, once the press has moved past the slop. Nil while the press
+  /// can still be a click.
+  private var dragPoint: CGPoint?
+
+  /// True when the press began with Control held.
+  private var pressIsControl = false
+
+  /// How far a press may move, in points, and still be a click.
+  static let clickSlop: CGFloat = 3
 
   /// How far one wheel step zooms. A trackpad's fine steps add up to the same rate.
   private static let zoomPerPoint = 0.01
@@ -147,20 +165,42 @@ final class CanvasView: NSView {
 
   override func mouseDown(with event: NSEvent) {
     window?.makeFirstResponder(self)
-    dragStart = convert(event.locationInWindow, from: nil)
+    pressStart = convert(event.locationInWindow, from: nil)
+    dragPoint = nil
+    pressIsControl = event.modifierFlags.contains(.control)
   }
 
   override func mouseDragged(with event: NSEvent) {
     let point = convert(event.locationInWindow, from: nil)
 
-    guard let start = dragStart else { return }
+    guard let start = pressStart else { return }
 
-    pan(by: CGVector(dx: point.x - start.x, dy: point.y - start.y))
-    dragStart = point
+    if dragPoint == nil {
+      guard hypot(point.x - start.x, point.y - start.y) > Self.clickSlop else { return }
+
+      dragPoint = start
+    }
+
+    guard let last = dragPoint else { return }
+
+    pan(by: CGVector(dx: point.x - last.x, dy: point.y - last.y))
+    dragPoint = point
   }
 
   override func mouseUp(with event: NSEvent) {
-    dragStart = nil
+    defer {
+      pressStart = nil
+      dragPoint = nil
+    }
+
+    guard let start = pressStart, dragPoint == nil, !pressIsControl else { return }
+
+    let point = convert(event.locationInWindow, from: nil)
+
+    // A press that moved past the slop with no drag event in between is still a drag.
+    guard hypot(point.x - start.x, point.y - start.y) <= Self.clickSlop else { return }
+
+    onClick?(start)
   }
 
   override func scrollWheel(with event: NSEvent) {

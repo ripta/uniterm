@@ -13,6 +13,12 @@ public enum CanvasLimits {
 
   /// The extent of a fresh canvas, until a program declares one.
   public static let defaultExtent = CanvasSize(width: 800, height: 600)
+
+  /// The most clicks a program's queue holds before the oldest goes.
+  public static let maxQueuedClicks = 64
+
+  /// The most clicks one `next-clicks` reply carries.
+  public static let maxClicksPerReply = 64
 }
 
 /// A kept scene: shapes in named layers, the extent they are drawn in, and the background behind

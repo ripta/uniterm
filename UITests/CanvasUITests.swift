@@ -7,10 +7,11 @@ import XCTest
 /// draws two shapes and commits.
 ///
 /// What only the real app shows: the launcher's Canvas row, the drawing on screen, the drag and the
-/// wheel reaching the view, the pane's screenshot, Clear Canvas in its menu and Cmd-Z after it, and
-/// the colors in each appearance. The canvas view's accessibility value names its revision, its
-/// shapes, its zoom, and its pan, so the tests read state from it, not from pixels. The package
-/// tests prove the rules on owners, staging, bounds, and colors.
+/// wheel reaching the view, a click reaching the driver while a drag sends none, the pane's
+/// screenshot, Clear Canvas in its menu and Cmd-Z after it, and the colors in each appearance. The
+/// canvas view's accessibility value names its revision, its shapes, its zoom, and its pan, so the
+/// tests read state from it, not from pixels. The package tests prove the rules on owners, staging,
+/// bounds, and colors.
 @MainActor
 final class CanvasUITests: UnitermUITestCase {
   private static var driverScript: String {
@@ -29,14 +30,38 @@ final class CanvasUITests: UnitermUITestCase {
 
   private static let commit = #"{"name":"commit","arguments":{}}"#
 
-  /// Plants one window whose only pane is an empty canvas with the drawing driver declared.
-  private func plantCanvas() throws {
+  /// The same drawing with the wide box and the dot clickable.
+  private static let clickableDraw =
+    draw
+    .replacingOccurrences(of: #""stroke-width":4}"#, with: #""stroke-width":4,"clickable":true}"#)
+    .replacingOccurrences(of: #""fill":"peach"}"#, with: #""fill":"peach","clickable":true}"#)
+
+  /// What the driver sends on its first click on each shape. A click on the wide box adds two
+  /// markers and commits, so it shows as revision 2 with four shapes. A click on the dot adds one
+  /// and commits, so after nothing else it shows as revision 2 with three shapes. The counts tell
+  /// the two apart, so a test sees which click reached the driver first.
+  private static let onClick = [
+    #"{"on-click":"wide","name":"add","arguments":{"layer":"marks","shapes":["#
+      + #"{"type":"circle","id":"wide-1","center":{"x":400,"y":300},"radius":30,"#
+      + #""style":{"fill":"red"}},"#
+      + #"{"type":"circle","id":"wide-2","center":{"x":500,"y":300},"radius":30,"#
+      + #""style":{"fill":"red"}}]}}"#,
+    #"{"on-click":"wide","name":"commit","arguments":{}}"#,
+    #"{"on-click":"dot","name":"add","arguments":{"layer":"marks","shapes":["#
+      + #"{"type":"circle","id":"dot-1","center":{"x":400,"y":400},"radius":30,"#
+      + #""style":{"fill":"green"}}]}}"#,
+    #"{"on-click":"dot","name":"commit","arguments":{}}"#,
+  ]
+
+  /// Plants one window whose only pane is an empty canvas with the drawing driver declared. A
+  /// driver that reacts to clicks makes the wide box clickable, and redraws on its first click.
+  private func plantCanvas(reactsToClicks: Bool = false) throws {
+    let messages =
+      reactsToClicks ? [Self.clickableDraw, Self.commit] + Self.onClick : [Self.draw, Self.commit]
     let control: [String: Any] = [
       "access": "disconnected", "driver": "exec",
       "exec": [
-        "argv": [
-          "/usr/bin/perl", Self.driverScript, "script", "canvas", "0.0", Self.draw, Self.commit,
-        ],
+        "argv": ["/usr/bin/perl", Self.driverScript, "script", "canvas", "0.0"] + messages,
         "environmentKeys": [String](),
       ],
     ]
@@ -59,10 +84,10 @@ final class CanvasUITests: UnitermUITestCase {
 
   /// Launches with the planted canvas, runs its driver, approves it once, and waits for the drawing.
   /// Returns the app, its window, and the canvas view.
-  private func launchDrawnCanvas(appearance: String = "light") throws -> (
-    XCUIApplication, XCUIElement, XCUIElement
-  ) {
-    try plantCanvas()
+  private func launchDrawnCanvas(appearance: String = "light", reactsToClicks: Bool = false) throws
+    -> (XCUIApplication, XCUIElement, XCUIElement)
+  {
+    try plantCanvas(reactsToClicks: reactsToClicks)
 
     let app = launchApp(settings: ["appearance": appearance])
 
@@ -172,6 +197,63 @@ final class CanvasUITests: UnitermUITestCase {
       "the wheel did not zoom. The canvas says '\(canvas.value as? String ?? "nothing")'")
 
     keepScreenshot(of: window, named: "canvas-panned-zoomed")
+  }
+
+  /// Catches a click on a clickable shape that never reaches the driver in the real app. The
+  /// driver adds a marker and commits when the click arrives, so the view's revision moves to 2.
+  ///
+  /// Attaches `canvas-clicked`.
+  func testAClickOnAShapeReachesTheDriverAndItRedraws() throws {
+    let (_, window, canvas) = try launchDrawnCanvas(reactsToClicks: true)
+
+    canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+
+    XCTAssertTrue(
+      waitFor(canvas, timeout: 10) { $0.hasPrefix("revision 2, 4 shapes") },
+      "the click never reached the driver. The canvas says '\(canvas.value as? String ?? "")'")
+
+    keepScreenshot(of: window, named: "canvas-clicked")
+  }
+
+  /// Catches a drag that sends a click as well as panning. The drag starts on the wide box, and a
+  /// plain click on the dot follows it. The dot's click alone shows as revision 2 with three
+  /// shapes. Had the drag sent a click, the wide box's markers would land first, and the canvas
+  /// would never show that state.
+  func testADragSendsNoClickToTheDriver() throws {
+    let (_, _, canvas) = try launchDrawnCanvas(reactsToClicks: true)
+    let start = canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+
+    start.click(forDuration: 0.2, thenDragTo: start.withOffset(CGVector(dx: 80, dy: 40)))
+
+    XCTAssertTrue(
+      waitFor(canvas, timeout: 5) { !$0.contains("pan 0 0") },
+      "the drag did not pan. The canvas says '\(canvas.value as? String ?? "nothing")'")
+
+    try scenePoint(x: 120, y: 120, of: canvas).click()
+
+    XCTAssertTrue(
+      waitFor(canvas, timeout: 10) { $0.hasPrefix("revision 2, 3 shapes") },
+      "the drag sent a click, or the click on the dot never reached the driver. The canvas says "
+        + "'\(canvas.value as? String ?? "")'")
+  }
+
+  /// The place on screen that shows a point of the 800 by 600 extent, under the pan the view's
+  /// value reports. The zoom must be the fit.
+  private func scenePoint(x: Double, y: Double, of canvas: XCUIElement) throws -> XCUICoordinate {
+    let value = canvas.value as? String ?? ""
+    let parts = try XCTUnwrap(value.range(of: #"pan -?\d+ -?\d+"#, options: .regularExpression))
+    let numbers = value[parts].split(separator: " ").dropFirst().compactMap { Double($0) }
+
+    let pan = try XCTUnwrap(numbers.count == 2 ? (numbers[0], numbers[1]) : nil, value)
+    let size = canvas.frame.size
+    let scale = min(size.width / 800, size.height / 600)
+    let left = (size.width - 800 * scale) / 2 + pan.0
+    let top = (size.height - 600 * scale) / 2 + pan.1
+
+    XCTAssertTrue(value.contains("zoom 1.00"), value)
+
+    return canvas.coordinate(withNormalizedOffset: .zero).withOffset(
+      CGVector(dx: left + x * scale, dy: top + y * scale))
   }
 
   /// Catches a canvas whose screenshot is refused, blank, or missing its drawing. The saved PNG is
