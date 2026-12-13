@@ -73,6 +73,10 @@ Decisions that are not trivial:
    the selection, or opens something. A page's side effect is outside that wording. Settling the gap edits an
    implemented proposal's settled text, or records a new decision beside it.
 
+A third reading on 2026-12-12 agrees with the notes above. It also found a tension behind decision 2. UTERM-075 line 146
+says a refusal is immediate and nothing runs. A pop-up cannot meet that rule, since the click has already run when the
+WebKit callback arrives. Any refusal at the callback is therefore a new kind of refusal, and the user must pick it.
+
 A regression test is possible. It would click the link in `BrowserInputTests` until the Opening budget is spent and
 expect `rate-limited` behavior. Its shape depends on decisions 1 and 2.
 
