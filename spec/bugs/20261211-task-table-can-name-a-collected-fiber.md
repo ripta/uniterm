@@ -123,3 +123,22 @@ Corrected test shape:
 Corrected vendoring notes: the Janet tarball is cached under `.cache/janet/dl`, so this machine needs no network. The
 vendor script rebuilds the core image. The collector's section defines no core function, so no recorded line moves.
 `janet.h` need not change.
+
+## Sweep Attempts
+
+- 2026-12-12. A sweep wrote the fix and its test, and rolled both back. They sit in the stash named
+  `bug-sweep: 20261211-task-table-can-name-a-collected-fiber`.
+  - The fix agent reported `fixed`. Patch `ThirdParty/janet-patches/002-forget-freed-fiber.patch` removes a fiber from
+    `active_tasks` when the collector frees it, guarded by the task flag. `janet.c` and `janet.pin` were regenerated
+    with `scripts/vendor-janet.sh --record`.
+  - The regression test is `ScriptEventLoopTests.testCollectedParkedFiberLeavesTheTaskTable`. Without the fix it failed
+    with `("2") is not equal to ("1")`. With the fix it passed, and so did its class.
+  - The reach check found a reach: memory safety between a script and the host. So the check took `make check`,
+    `make test-helper-sandbox`, and the full `make test-package`. The first two passed.
+  - `make test-package` failed one test: `ImageViewerAppletTests.HelperClientTests.testAHelperOfAnotherVersionIsRefused`,
+    at `HelperClientTests.swift:484` to `486`. The client saw no end in 21.6 s.
+  - With the fix stashed, the same full run passed, that test included. The sweep's rule does not pin a test that
+    passes at the earlier commit. So the fix did not land.
+  - The failing test starts a `/bin/sh` stand-in for the image helper. It runs no Janet. The sweep's coordinator reads
+    the failure as a flake of the stand-in family in `spec/flaky-tests.md`, not as a break by this fix. That reading
+    is not proved. One passing run does not prove it.
