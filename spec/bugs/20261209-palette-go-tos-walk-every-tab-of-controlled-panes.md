@@ -7,6 +7,12 @@ it. The walk is cached in `paletteGoToLinks` and rebuilt only on show, on a cont
 from the target pane.
 **Found:** 2026-12-09, in the work for UTERM-058 M3
 
+**Re-estimated:** 2026-12-12 (unattended triage; still large, needs design). The code matches this report.
+`controlledTargets(of:)` still walks `publishedTabs.all` per reachable pane, and `goToLinks(target:)` in
+`MainWindowController+Palette.swift` caches the result. UTERM-058 files the walk as this bug, so it is not a contract
+that makes the walk intended. Non-trivial decisions: who owns a cross-window index, and how an authority-marker change
+reaches it. Not run: the 10,000-tab repro.
+
 ## Observed
 
 When the tab the palette opens on carries a controller's chip, showing the palette lists a go-to row for each tab the
