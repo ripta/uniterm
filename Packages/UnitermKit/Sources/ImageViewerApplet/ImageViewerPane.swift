@@ -359,6 +359,13 @@ public final class ImageViewerApplet: Applet, SourceReplacing, TabAdding, Viewer
     tab.start(origin: tab.userStartOrigin ?? startedOrigin)
   }
 
+  /// The window ends a driver's attachment between this and `close`, which ends its read grant. A
+  /// pane the user closes is no grant end, so each tab lets its driven load go first and says
+  /// nothing of a listing that `close` stops anyway.
+  public func paneWillClose() {
+    for tab in tabs { tab.releaseDrivenLoad() }
+  }
+
   public func close() {
     closed = true
     sourceSwap.cancel()

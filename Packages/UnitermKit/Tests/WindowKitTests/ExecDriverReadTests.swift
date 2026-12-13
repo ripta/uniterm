@@ -12,6 +12,7 @@ import ScriptHost
 import ScriptWire
 import SourceAccess
 import XCTest
+import os
 
 @testable import ImageViewerApplet
 @testable import WindowKit
@@ -1050,6 +1051,95 @@ final class ExecDriverReadTests: XCTestCase {
       XCTAssertTrue(event.contains(#""outside-scope":true"#), event)
       XCTAssertFalse(event.contains("o.png"), event)
     }
+  }
+
+  /// The words the image pane posts when a driver's grant ends while its folder still lists.
+  private static let notListedToTheEnd = "was not listed to the end"
+
+  /// A driver whose image pane shows a folder of three images under its grant, with the folder's
+  /// scan held on `release` before its third batch. The show has settled on the first image, and the
+  /// listing still runs for the driver.
+  private func driverListingAFolder(release: DispatchSemaphore) async throws -> Anchor {
+    let folder = base.appendingPathComponent("scope/held", isDirectory: true)
+
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+
+    for name in ["a.png", "b.png", "c.png"] {
+      try ImageFixtures.write(ImageFixtures.png(), named: name, in: folder)
+    }
+
+    // Every scan of the folder holds, since a folder show scans aside before the tab's own scan.
+    let held = OSAllocatedUnfairLock(initialState: false)
+    let pace = ScanPace(
+      batchSize: 1,
+      beforeBatch: { batch in
+        guard batch == 2 else { return }
+
+        held.withLock { $0 = true }
+        release.wait()
+        release.signal()
+      })
+    let start = scopePath
+    let anchor = try startAnchor(
+      [request([folder.path]), show(folder.path)], type: ImageViewerDescription.typeID,
+      applet: {
+        ImageViewerApplet(
+          startDirectory: start,
+          settings: HelperSettings(location: HelperLocation(url: ImageFixtures.packageHelper())),
+          helperBudget: .shared, bitmapBudget: .shared, scanPace: pace, directories: .testing())
+      })
+
+    try await allow(anchor)
+
+    let tab = try viewer(anchor).selected
+
+    await waitUntil("the show settles while the folder still lists", detail: "\(anchor.log)") {
+      settled(anchor).count == 1 && held.withLock { $0 } && tab.scanTask != nil
+    }
+
+    XCTAssertTrue(settled(anchor).first?.contains(#""partial":true"#) == true, "\(settled(anchor))")
+    XCTAssertNotNil(tab.drivenLoad, "the listing is no longer the driver's")
+
+    return anchor
+  }
+
+  /// Catches the user's own close of a driver's image pane read as the end of the driver's grant.
+  /// The close ends the driver's attachment before the applet closes, so the grant's end reached a
+  /// tab that still listed, and the window's status said the folder "was not listed to the end"
+  /// for a pane the user had just closed.
+  func testClosingADriversImagePaneMidListingPostsNoGrantEndedNotice() async throws {
+    let release = DispatchSemaphore(value: 0)
+
+    defer { release.signal() }
+
+    let anchor = try await driverListingAFolder(release: release)
+
+    anchor.controller.openPane(.terminalShell, axis: .row)
+    anchor.controller.closePane(anchor.pane, appletEnded: false)
+
+    XCTAssertNil(anchor.controller.execAttachments[anchor.pane], "the pane did not close")
+    XCTAssertFalse(
+      history(anchor.controller).contains { $0.contains("read grant ended") },
+      "\(history(anchor.controller))")
+  }
+
+  /// Catches a fix for the close that also silences a real end of the grant. The user revokes the
+  /// driver while its folder still lists in a pane that stays open, and the window's status says
+  /// once that the folder was not listed to the end.
+  func testRevokingADriverMidListingStillSaysTheFolderWasNotListedToTheEnd() async throws {
+    let release = DispatchSemaphore(value: 0)
+
+    defer { release.signal() }
+
+    let anchor = try await driverListingAFolder(release: release)
+    let tab = try viewer(anchor).selected
+
+    anchor.controller.revokeController(anchor.pane)
+
+    XCTAssertNil(tab.scanTask, "the listing still runs after the grant ended")
+    XCTAssertEqual(
+      history(anchor.controller).filter { $0.contains(Self.notListedToTheEnd) }.count, 1,
+      "\(history(anchor.controller))")
   }
 
   /// Catches a badge that lists past its bound. A grant of eleven directories names eight and
