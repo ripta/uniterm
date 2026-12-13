@@ -51,7 +51,16 @@ keep="${RUN_SWIFT_TESTS_KEEP:-}"
 keep_count="${RUN_SWIFT_TESTS_KEEP_COUNT:-10}"
 
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/run-swift-tests.XXXXXX")"
-trap 'rm -rf "$scratch"' EXIT
+
+# Only the script's own process removes the scratch folder. bash 3.2 runs this EXIT trap in a
+# background job that is signaled before it has finished starting, and the watcher is signaled that
+# early when the command ends at once. The job's $$ is still the script's pid, but the parent of a
+# process it execs is the job itself. bash 3.2 has no $BASHPID.
+remove_scratch() {
+  [[ "$(exec /bin/sh -c 'echo "$PPID"')" == "$$" ]] || return 0
+  rm -rf "$scratch"
+}
+trap remove_scratch EXIT
 
 state="$scratch/running"
 pipe="$scratch/output"

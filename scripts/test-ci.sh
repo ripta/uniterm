@@ -444,6 +444,44 @@ if ((quiet_failures > 0)); then
 fi
 echo "PASS: passing runs under /bin/bash stay quiet"
 
+# bash 3.2 runs the script's EXIT trap in a background job that is signaled before it has finished
+# starting. The watcher is signaled that early when the command ends at once. This copy signals the
+# watcher as it forks, which lands in that window on most runs.
+early="$scratch/run-swift-tests-early.sh"
+sed -e 's/^watch_tests &$/exec 3>\&2 2>\/dev\/null; watch_tests \&/' \
+  -e 's/^watcher=\$!$/watcher=$!; kill "$watcher"; wait "$watcher" || true; exec 2>\&3 3>\&-/' \
+  "$root/scripts/run-swift-tests.sh" >"$early"
+if ! grep -q '^watcher=\$!; kill "\$watcher"' "$early"; then
+  echo "FAIL: the early-signal check found no watcher launch to patch in run-swift-tests.sh" >&2
+  exit 1
+fi
+
+mkdir -p "$scratch/early-tmp"
+early_failures=0
+for run in 1 2 3 4 5 6 7 8; do
+  early_status=0
+  TMPDIR="$scratch/early-tmp" RUN_SWIFT_TESTS_POLL=1 RUN_SWIFT_TESTS_GRACE=5 RUN_SWIFT_TESTS_KEEP="" \
+    /bin/bash "$early" 30 "$watch_dir/passing" >"$scratch/early-out" 2>"$scratch/early-err" ||
+    early_status=$?
+
+  if ((early_status != 0)) || [[ -s "$scratch/early-err" ]] ||
+    ! grep -qF "after the tests" "$scratch/early-out"; then
+    early_failures=$((early_failures + 1))
+    cp "$scratch/early-err" "$scratch/early-err-kept"
+  fi
+done
+if ((early_failures > 0)); then
+  echo "FAIL: $early_failures of 8 runs whose watcher was signaled as it started lost their scratch folder" >&2
+  cat "$scratch/early-err-kept" >&2
+  exit 1
+fi
+if [[ -n "$(ls -A "$scratch/early-tmp")" ]]; then
+  echo "FAIL: runs whose watcher was signaled as it started left their scratch folder behind" >&2
+  ls -A "$scratch/early-tmp" >&2
+  exit 1
+fi
+echo "PASS: a watcher signaled as it starts leaves the scratch folder to the script"
+
 # A UI test build signs the helpers with Xcode's test exceptions, and a later plain build in the same
 # folder keeps the app's copies of them. So the UI tests must never build where the helper sandbox
 # probes and `make run` read the app.
