@@ -1,8 +1,8 @@
 # A driver's wait-save fails as refused when its run ends
 
-**Status:** open, not confirmed
-**Validation:** not confirmed. Traced through the dispatcher's order at a run end. No test drives an exec driver
-that holds a read grant through a waiting `wait-save`.
+**Status:** open
+**Estimate:** medium. Two non-trivial decisions: where the exemption lives, and what a read grant that ends alone does
+to a waiting `wait-save`. See "Triage 2026-12-12".
 **Observed:** 2026-12-12, in the final review of the browser's program save
 
 ## Observed
@@ -47,5 +47,58 @@ Both fixes change the dispatcher's order for every applet. That is a design call
 - Let `endedGrant` skip a reply the applet says it ends itself. The grant-ended error then stays for replies that
   need the grant.
 
-Not checked: the browser's `grantDidEnd` is keyed by the grant owner's description. Whether that key matches the
-save entry's caller was not tested.
+The key question is settled by the triage below. See "Triage 2026-12-12".
+
+## Triage 2026-12-12
+
+Confirmed by trace. No test drives it, and the triage ran none.
+
+The trace agrees with "Cause" above. Two points add to it:
+
+- A revoke sets `attachment.revoked`, so `readGrantToken` is nil. A run end calls `resetPowers`, which leaves
+  `.granted` and bumps `readGeneration`. Either way `entry.grant()` differs from `grantAtStart`.
+  `MainWindowController+Exec.swift:592` runs `revalidatePending` before `releaseDriverOwner` reaches `ownerEnded`.
+- `PendingReply.cancel` settles the reply and calls `onCancel`. The save's `onCancel` clears `entry.waiting`. So the
+  later `endSaves` finds no waiter to fail as `ended`. The panel is still dismissed.
+
+The earlier "not checked" key is fine for a driver's command to another pane. That command carries
+`AppletCaller(grant: owner.description)` (`MainWindowController+Exec.swift:765`), and `ownerEnded` builds the same
+value (`MainWindowController+Control.swift:389`).
+
+The contract is the `ended` reply. Three places state it:
+
+- `BrowserApplet+ProgramSave.swift:12-15` says a waiting `wait-save` fails as ended when the run ends or is revoked.
+- UTERM-049 says a revocation or run end fails a pending `wait-save` as ended (the Design Decisions bullet and the
+  M3 check), and its Decision Log entry of 2026-12-12 adds the `ended` code for it.
+- `BrowserProgramSaveTests` checks `ended` for `grantDidEnd`, but it calls the applet directly. It never goes
+  through the dispatcher.
+
+`docs/scripting.md` "Saving Tabs" now describes the `refused` answer. That text follows the code. It does not set a
+new contract. The general rule at "A reply still pending when the grant ends fails with a `refused` error" stays right
+for replies that need the grant.
+
+No external version moves. `ended` landed in place at version 0, and nothing here touches
+`spec/declared-stable-versions.md`. A driver reads the error code, so the change is visible to it. That fits a
+breaking change in place at 0.
+
+Design decisions, both non-trivial:
+
+1. Where the exemption lives.
+   - End the applet's own waits before the grant-ended cancel. This reorders the dispatcher for every applet. No other
+     applet's `grantDidEnd` settles a reply today, so the order change would mostly be inert. The next applet that
+     does would silently get the same order.
+   - Let a reply opt out of `endedGrant`. `endedGrant` says a reply that carries nothing a grant gave it stands, and
+     `wait-save` needs only `pane-control`. The opt-out could be a flag on the command's schema entry, next to
+     `mayWait`, or a property on `PendingReply`. It leaves every other applet's replies as they are.
+   - Neither is clearly better on correctness. They differ in public AppletKit shape and in what a future applet
+     inherits.
+2. What a read grant that ends alone does to a waiting `wait-save`. This is the withdrawal of a driver package's
+   remembered `path-read` approval, with the driver keeping its control. `docs/scripting.md` now says the wait fails
+   as `refused` in other panes. An exemption changes that: the wait keeps waiting, as the panel does. Keeping
+   `refused` there needs an exemption that applies only at a run end and a revoke. That is a second mechanism.
+
+One more thing the fix needs checked first. A driver's command to its own pane carries
+`ExecDriverChannel.caller(paneIdentity:)` (`ExecDriverChannel.swift:726-728`), which is `"driver <paneIdentity>"`.
+`ownerEnded` passes `"driver <owner id>"`. For a save in the driver's own pane, `endSaves(of:)` may not match on a run
+end. Only `endListings` at `MainWindowController+ExecPackage.swift:635` builds the pane-identity form. Whether a
+browser pane can host an exec driver that saves its own tabs was not traced. The fix's test should cover both panes.
