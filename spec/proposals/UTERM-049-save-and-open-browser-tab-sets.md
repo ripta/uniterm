@@ -1,6 +1,6 @@
 # UTERM-049: Save and Open Browser Tab Sets
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-22
 **Updated:** 2026-12-12
 
