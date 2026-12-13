@@ -188,6 +188,8 @@ The extension and `dev.uniterm.tabs` are one-way doors. The `text/uri-list` iden
 for a type no applet declares is ignored, and the router falls back to the types the system registers for `.uris`. See
 Risks.
 
+**Decided by:** proposal-reviewer (autonomous), 2026-11-22
+
 ### The tab-set format's fields
 
 Original question: what does the JSON hold beyond each tab's URL and title and the selected tab?
@@ -329,6 +331,10 @@ power would make every program reimplement the format and add a power to read ta
 the write would fail after the file was written when the run is revoked mid-write, and the program would save again.
 A reply settled when the user confirms would hide a failed write from the program. The handle tells the program every
 outcome, and an interruption never misreports one.
+
+**Pending override:** with no window on screen, the command fails with `failed` and shows nothing, since an
+app-modal panel would block the main thread. The user has not ruled on this. Recommended by the work-queue run as
+its best guess.
 
 ### How the tag wins on open
 
@@ -650,8 +656,9 @@ Starts after UTERM-018 M5, which builds the script file open.
 - `save-tabs` spends one turn of UTERM-075's questions kind through the gate, once the panel shows. A `save-tabs` past
   the budget is refused as `rate-limited`, and no panel shows. A refusal before the panel spends nothing. Amended
   2026-12-05; see Decision Log.
-- A script or controller's tab-file open spends UTERM-075's opening kind, as UTERM-018 M5's script file open does.
-  Amended 2026-12-05; see Decision Log.
+- A script or controller's tab-file open spends UTERM-075's opening kind. With a threshold
+  sheet, the turn is spent as the sheet shows, and a cancel keeps it spent. With no sheet, it is spent at the make.
+  Amended 2026-12-05 and 2026-12-12; see Decision Log.
 - A script or controller with path-read, pane control, and browser navigation opens a tab file through UTERM-018's
   script file open, into a new browser pane beside its source pane, with the same tabs, load, and sheet as the user's
   open. The pane joins the run's owned group
@@ -699,7 +706,9 @@ Starts after UTERM-018 M5, which builds the script file open.
 - While a script open's sheet is up in a window, other script file opens into that window are refused. A revocation
   while the sheet is up leaves the sheet, and the answer makes nothing. A file the reader refuses is refused with the
   reader's message.
-- The coordinator runs the UI classes for this milestone.
+- The coordinator ran `BrowserRemoteUITests`, `ScriptOpenUITests`, `BrowserUITests`, and `MapViewerUITests` on this
+  milestone's tree: 55 tests, all passed, and no crash report. The review fixes after that run reach
+  `ScriptOpenUITests`, which the coordinator ran again: 5 of 5 passed, and no crash report followed.
 
 ## Decision Log
 

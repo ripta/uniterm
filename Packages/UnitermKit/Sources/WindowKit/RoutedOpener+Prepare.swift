@@ -54,7 +54,7 @@ extension RoutedOpener {
   }
 
   /// Runs the type's preparation off the main thread. It reads and checks the file, and has no
-  /// effect. A program's open checks its powers between this, the question, and the make.
+  /// effect.
   func read(_ file: URL, type: String, typeID: String) async -> Result<
     PreparedSource, PrepareFailure
   > {

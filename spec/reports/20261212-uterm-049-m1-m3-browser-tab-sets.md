@@ -309,3 +309,44 @@ None outside the milestone.
 ### ADR candidates
 
 None.
+
+## Row review
+
+Commit: "Correct comments and proposal text the tab-set review found".
+
+The review found no correctness or security failure in how the three milestones fit together. One write at a time
+holds across the user's save and a program's save. The script's open reuses the user's read, ask, and build steps,
+with no second code path. Nothing of the M2 refusal is left behind. `docs/scripting.md` matches the build.
+
+### Findings
+
+- A doc comment stated the wrong order for a run's end: fixed.
+- Two save doc comments went stale once a program could save: fixed.
+- A sentence on the router's read described its caller: cut.
+- "The extension and the type identifiers" had no "Decided by" line: added.
+- The M3 As built block stated a plan for the UI classes, not their results: fixed.
+- The M3 check on the opening turn still named the older timing: amended.
+- The decision "A program saves tabs through the user's save panel" says the command shows the user's panel. The
+  build fails and shows nothing when the pane's window is not on screen. The user confirmed parts of that decision in
+  November, so its text is untouched. It carries a Pending override line with the run's best guess. `proposals.py
+  check` reports the override as unanswered, and it stays for the user.
+
+### Notes left to the user
+
+- A script's tab-file open in a minimized window can raise an app-modal "Open N tabs?" question, as the user's open
+  does. `save-tabs` refuses the same case. The two differ.
+- The 2026-12-12 Decision Log entry on the off-screen window is not tagged `override pending`.
+
+### ADR check
+
+No confirmed conflict. The sheet fix is confirmed in the final code.
+
+- The tab-set file writes `"version": 1`. The check reads this as a plausible clash with the External Versions rule.
+  The proposal's 2026-11-27 entry says the format's version is not an external version. Left as built, for the user.
+- ADR-18 P4, advisory: the reader drops unknown keys inside a tab entry.
+- ADR-16, advisory: the open's reply names the new pane and its first tab, not every tab.
+- ADR-08: the pane build after a confirmed sheet runs on the main thread, bounded by the 32 MiB cap.
+
+### Checks
+
+`make fmt`, `make lint`, `make check`: pass. No test suite ran, since the fixes are comments and prose.

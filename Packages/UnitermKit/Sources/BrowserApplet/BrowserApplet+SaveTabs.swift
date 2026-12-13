@@ -8,7 +8,9 @@ import UniformTypeIdentifiers
 /// What Save Tabs As keeps for a pane: the save in flight, and the hooks a test replaces.
 @MainActor
 struct TabSaving {
-  /// The save that runs now, from the panel to the end of the write. One runs at a time in a pane.
+  /// The save that runs now. The user's save holds it from the panel to the end of the write. A
+  /// program's save holds it for the write only, and `programPanel` covers the panel. One runs at a
+  /// time in a pane.
   var inFlight: Task<Void, Never>?
 
   /// Asks where the tabs go and in which format.
@@ -39,7 +41,8 @@ extension TabSetFormat {
 }
 
 extension BrowserApplet {
-  /// False while a save runs, so a second Save Tabs As waits for the first to end.
+  /// False while a save runs or a program's panel is up. A second Save Tabs As from the user does
+  /// nothing, and a program's second save is refused as busy.
   var canSaveTabs: Bool {
     !closed && tabSaving.inFlight == nil && tabSaving.programPanel == nil
   }
