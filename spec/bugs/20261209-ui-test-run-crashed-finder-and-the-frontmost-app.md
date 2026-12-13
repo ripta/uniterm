@@ -1,10 +1,10 @@
 # A UI test run crashed Finder and the user's frontmost app when it ended
 
-**Status:** open
-**Validation:** confirmed. Reproduced on CI runners in 2 of 2 jobs, and absent in 2 of 2 control jobs. The method
-and the proof are in `spec/reports/20261210-ui-run-app-crash-cause.md`.
-**Estimate:** large; needs design. The cause is in Apple's code. The remaining fixes are non-trivial. See "Triage,
-2026-12-12" and "Fix".
+**Status:** proposed 2026-12-12. See [UTERM-082](../proposals/UTERM-082-a-local-ui-run-cannot-crash-the-users-apps.md).
+**Estimate:** large; three non-trivial decisions. The cause is in Apple's code. The decisions are whether to close the
+exposure that is left, which mechanism keeps the user's apps out of reach, and whether a run says when it starts
+under a new daemon. UTERM-082 carries them. The proof of the cause is in
+`spec/reports/20261210-ui-run-app-crash-cause.md`.
 **Found:** 2026-12-09, in the work for UTERM-062 M5
 
 ## Observed
@@ -126,6 +126,13 @@ The bug is not fixed, and it cannot be fixed in full from this repo.
   the user's call.
 
 So the status stays open. The cause is Apple's, and the only mitigations left are non-trivial ones.
+
+### Triage, 2026-12-12, second run
+
+Still a bug, by the recorded CI repro and a trace. This run reproduced nothing and ran no UI class, since the repro
+needs `testmanagerd` ended. `grep` still finds no `com.apple.finder` in `UITests`, the `Makefile`, or
+`scripts/run-ui-tests.sh`. Nothing was built. Each fix left is a design call, or rests on a fact nobody has checked.
+UTERM-082 is the draft that carries them, with the checks as its first milestone.
 
 ## Cause
 
