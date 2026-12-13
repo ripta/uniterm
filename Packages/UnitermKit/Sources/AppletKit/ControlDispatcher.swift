@@ -114,6 +114,9 @@ public final class ControlDispatcher {
     /// delivered. A reply fails once they differ.
     let grant: @MainActor () -> UInt64?
     let grantAtStart: UInt64?
+
+    /// True when the command's schema says its reply carries nothing a read grant gave it.
+    let needsNoReadGrant: Bool
   }
 
   public let maximumQueued: Int
@@ -497,7 +500,9 @@ public final class ControlDispatcher {
       entry.reply(.success(reply))
 
     case .pending(let reply):
-      guard applet.commandSchema.command(named: entry.command.name)?.mayWait == true else {
+      let schema = applet.commandSchema.command(named: entry.command.name)
+
+      guard schema?.mayWait == true else {
         let name = entry.command.name
         let refusal = AppletCommandError(
           .failed, "the \(name) command is not one that may wait for a reply")
@@ -508,7 +513,9 @@ public final class ControlDispatcher {
         return
       }
 
-      hold(reply, for: entry, applet: applet, grantAtStart: grantAtStart)
+      hold(
+        reply, for: entry, applet: applet, grantAtStart: grantAtStart,
+        needsNoReadGrant: schema?.replyNeedsNoReadGrant == true)
     }
   }
 
@@ -612,7 +619,7 @@ public final class ControlDispatcher {
 
   private func hold(
     _ reply: PendingReply, for entry: Entry, applet: any AppletCommandHandling,
-    grantAtStart: UInt64?
+    grantAtStart: UInt64?, needsNoReadGrant: Bool
   ) {
     guard pending.count < maximumPending else {
       let busy = AppletCommandError(
@@ -642,7 +649,8 @@ public final class ControlDispatcher {
 
     pending[id] = PendingEntry(
       applet: applet, reply: reply, authority: entry.authority, answer: entry.reply,
-      caller: caller, grant: entry.grant, grantAtStart: grantAtStart)
+      caller: caller, grant: entry.grant, grantAtStart: grantAtStart,
+      needsNoReadGrant: needsNoReadGrant)
 
     let current = entry.caller
 
@@ -697,8 +705,10 @@ public final class ControlDispatcher {
 
   /// The refusal for a reply built under a read grant that has since ended, or nil. A reply
   /// started with no grant stands whatever the caller is given later, since it carries nothing a
-  /// grant gave it.
+  /// grant gave it. So does a reply whose command's schema says it needs no read grant.
   private static func endedGrant(of entry: PendingEntry) -> AppletCommandError? {
+    guard !entry.needsNoReadGrant else { return nil }
+
     guard let started = entry.grantAtStart, entry.grant() != started else { return nil }
 
     return grantEnded

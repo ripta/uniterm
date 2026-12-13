@@ -90,6 +90,11 @@ public struct AppletMessageSchema: Sendable, Equatable {
   /// pending reply from any other command.
   public let mayWait: Bool
 
+  /// True for a command whose pending reply carries nothing a read grant gave it. The end of the
+  /// caller's read grant then leaves the reply standing, and the applet answers it. Every other
+  /// pending reply started under a read grant fails once that grant ends.
+  public let replyNeedsNoReadGrant: Bool
+
   /// The power a caller must hold for this command, on top of its control of the pane. Shared
   /// dispatch refuses the command without it, at submission and again at delivery. Nil needs
   /// none.
@@ -124,7 +129,7 @@ public struct AppletMessageSchema: Sendable, Equatable {
 
   public init(
     name: String, summary: String, arguments: AppletObjectSchema = .empty,
-    example: JSONValue = .object([:]), mayWait: Bool = false,
+    example: JSONValue = .object([:]), mayWait: Bool = false, replyNeedsNoReadGrant: Bool = false,
     requires permission: AppletCommandPermission? = nil,
     orAny alternatePermissions: Set<AppletCommandPermission> = [], capability: String? = nil,
     since minor: Int = 0, actsOnPane: Bool = false, takes: ProgramBudgetKind? = nil,
@@ -143,6 +148,7 @@ public struct AppletMessageSchema: Sendable, Equatable {
     self.arguments = arguments
     self.example = example
     self.mayWait = mayWait
+    self.replyNeedsNoReadGrant = replyNeedsNoReadGrant
     self.permission = permission
     self.alternatePermissions = alternatePermissions
     self.capability = capability

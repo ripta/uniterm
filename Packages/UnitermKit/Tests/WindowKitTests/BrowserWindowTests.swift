@@ -864,7 +864,7 @@ final class BrowserWindowTests: XCTestCase {
 /// A save panel that shows nothing and never answers on its own. It counts the panels it showed
 /// and the ones dismissed, and a dismissal answers nil, as the system's panel does.
 @MainActor
-private final class WindowSavePanel {
+final class WindowSavePanel {
   private(set) var shown = 0
   private(set) var dismissals = 0
 

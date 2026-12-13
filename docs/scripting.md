@@ -521,6 +521,8 @@ version is still 0, and the app's hello is the same one it always sent. A driver
   driver's own image pane that started under the grant is such a reply. The failure reports no effect undone, since a
   wait changes nothing. The driver keeps its channel, and a later event or reply carries the empty access. A command
   sent before the grant and delivered after it is built with the access at delivery.
+- A reply that carries nothing from the grant is the exception. The browser's `wait-save` is one. It stands when the
+  grant ends, and the pane answers it.
 
 ### Driver captures
 
@@ -1242,14 +1244,8 @@ nothing more, and save every tab of the pane, whoever opened it.
 - The run's end, a revocation, a change of the pane's control, and the pane's close dismiss a panel that is still up,
   and nothing is written. A write already running finishes, and you hear its outcome as for your own save. Either way a
   waiting `wait-save` fails as `ended`, which never says the save was undone.
-- An exec driver that holds a read grant meets one more answer. A `wait-save` it sent under the grant fails as
-  `refused`, with the message that the run's read grant ended, once that grant ends. A revocation and the run's end
-  both end the grant first, so for such a driver they fail the wait this way, not as `ended`. The run's saves end right
-  after, so the panel is still dismissed and nothing is written.
-- The read grant can also end alone, when you withdraw a driver package's remembered `path-read` approval and the
-  driver keeps its control. In a pane other than the driver's own, only the wait ends. The panel stays up, the handle
-  stays, and a new `wait-save` waits again. In the driver's own pane, that withdrawal ends the driver's saves there
-  first, so the wait fails as `ended` and the panel is dismissed.
+- An exec driver's read grant that ends alone leaves its save and its wait standing, since `wait-save` carries nothing
+  the grant gave.
 - A connection holds at most 32 handles across its panes. A new one drops its oldest settled handle, and one whose
   every handle is still open is refused with `busy`.
 - `browser/save-tabs` is the capability for the three commands. An older uniterm refuses each by name as an unknown

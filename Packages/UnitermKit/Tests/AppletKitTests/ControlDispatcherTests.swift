@@ -512,6 +512,37 @@ final class ControlDispatcherTests: XCTestCase {
     XCTAssertEqual(setup.dispatch.pendingCount, 0)
   }
 
+  /// Catches a reply whose command needs no read grant that is failed when the grant ends. Its
+  /// schema says the reply carries nothing the grant gave it, so it stands after revalidation and
+  /// answers the caller once the applet completes it. The same wait from an applet whose schema
+  /// says nothing still fails with the grant.
+  func testAReplyWhoseCommandNeedsNoReadGrantOutlivesTheGrant() {
+    let unbound = waiting()
+    let plain = waiting()
+    let token = GrantToken(1)
+
+    unbound.applet.waitNeedsNoReadGrant = true
+
+    grantedWait("wait", for: "deadline", on: unbound, token: token)
+    grantedWait("wait", for: "deadline", on: plain, token: token)
+    turn()
+
+    token.value = nil
+    unbound.dispatch.revalidatePending()
+    plain.dispatch.revalidatePending()
+
+    XCTAssertNil(unbound.results.all["wait"], "the grant's end failed a wait that needs no grant")
+    XCTAssertEqual(unbound.applet.cancelledWaits, 0)
+    XCTAssertEqual(unbound.dispatch.pendingCount, 1)
+    XCTAssertEqual(plain.results.all["wait"], .failure(ControlDispatcher.grantEnded))
+
+    token.value = 2
+    set("the deadline", on: unbound)
+
+    XCTAssertEqual(unbound.results.all["wait"], .success(.object(["length": .number(12)])))
+    XCTAssertEqual(unbound.dispatch.pendingCount, 0)
+  }
+
   /// Catches a wait that held no grant being failed by one that came later, and a command sent
   /// before the grant and delivered after it. The first survives and answers. The second is built
   /// with the grant at delivery, so it fails when that grant ends.
