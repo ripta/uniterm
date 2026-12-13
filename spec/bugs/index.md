@@ -151,3 +151,5 @@
 | [20261212-a-tab-save-that-ends-after-its-window-closed-says-nothing](20261212-a-tab-save-that-ends-after-its-window-closed-says-nothing.md) | A tab save that ends after its window closed says nothing | open, not confirmed |
 | [20261212-a-drivers-wait-save-fails-as-refused-when-its-run-ends](20261212-a-drivers-wait-save-fails-as-refused-when-its-run-ends.md) | A driver's wait-save fails as refused when its run ends | open, not confirmed |
 | [20261212-the-webkit-record-of-a-deep-profile-differs-between-runs](20261212-the-webkit-record-of-a-deep-profile-differs-between-runs.md) | The WebKit record of a deep profile differs between runs of the same code | open, not confirmed |
+| [20261212-a-map-save-as-that-ends-after-its-pane-closed-watches-a-stopped-tab](20261212-a-map-save-as-that-ends-after-its-pane-closed-watches-a-stopped-tab.md) | A map Save As that ends after its pane closed watches a stopped tab | open, not confirmed |
+| [20261212-dont-save-does-not-stop-a-map-write-already-under-way](20261212-dont-save-does-not-stop-a-map-write-already-under-way.md) | Don't Save does not stop a map write already under way | open, not confirmed |
