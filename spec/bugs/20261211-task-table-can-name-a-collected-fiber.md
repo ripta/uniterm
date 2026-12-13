@@ -1,7 +1,7 @@
 # Janet's task table can name a fiber the collector has freed
 
-**Status:** open, not confirmed
-**Validation:** not confirmed. Traced in the vendored `janet.c`. No run showed a crash or a bad read.
+**Status:** open
+**Estimate:** small; no open design decisions. Fix in the vendored file, as a second carried patch. See "Triage 2026-12-12".
 **Observed:** 2026-12-11, while fixing `20261207-interrupted-repl-entries-leave-tasks-behind.md`
 
 ## Observed
@@ -40,3 +40,43 @@ as before, so a crash may need an allocator that poisons freed blocks, such as a
   `(ev/all-tasks)` call exposed.
 
 This is Janet's own behavior, so it may be worth reporting upstream once a run confirms it.
+
+## Triage 2026-12-12
+
+Confirmed by trace in `Packages/UnitermKit/Sources/CJanet/janet.c`. No run was made, because a triage run writes no test.
+The path is deterministic and does not depend on collector timing, since `(gccollect)` forces the collection.
+
+- `janet_schedule_general` puts the fiber in `active_tasks` and sets the task flag.
+- `janet_ev_mark` marks only the spawn queue and the timers. `janet_collect` marks nothing else from the table.
+- `janet_deinit_block` frees a fiber without touching `active_tasks`.
+- `janet_cfun_ev_all_tasks` pushes every key it finds, freed or not.
+- `abandon_form` in `uniterm_janet.c` then calls `janet_schedule` on each key. That reads and writes `fiber->gc.flags`
+  of freed memory.
+- The REPL keeps the last value in `_`. So the fiber is freed only after the next successful entry replaces `_`. This
+  matches the repro.
+- The final `janet_clear_memory` runs before `janet_ev_deinit_common` frees the table. A removal at free time is safe at
+  shutdown too.
+
+The interrupted-entries fix added `janet_ev_forget_task` as patch `001-forget-task.patch`. So a carried patch against
+the vendored Janet already exists, and the vendor script applies each patch in order.
+
+### Fix options
+
+- Vendored, complete (recommended). Add `002` to `ThirdParty/janet-patches`. In `janet_deinit_block`, in the fiber case,
+  drop the fiber from `active_tasks` when it carries the task flag. The table never names a freed fiber. A parked fiber
+  that nothing names is still collected. It covers `abandon_form` and a script's own `(ev/all-tasks)`. The cost is a
+  second carried patch. Re-vendoring needs the network, and `--record` rewrites `janet.pin`. The edit adds lines inside
+  the collector's section, so check that the core image's recorded line numbers do not move. `001` avoids this by
+  sitting at the end of its file.
+- Host only. Cannot be complete. The host cannot see which entries the collector freed. It could forget every task when
+  a form ends with the loop idle. A collection inside the same form still frees a parked fiber first. Even the lock
+  around `ev/all-tasks` comes too late. A script's own `(ev/all-tasks)` stays exposed.
+- Mark `active_tasks` in `janet_ev_mark`. Also vendored. It makes every parked fiber immortal until something removes
+  its entry. That leaks, and it needs a rule for when a parked fiber leaves. It is less robust than the first option.
+
+### Expected regression test
+
+In `Packages/UnitermKit/Tests/ScriptHostTests/ScriptEventLoopTests.swift`, beside the test near line 192. Drive the REPL
+with these entries. Spawn `(ev/spawn (ev/take (ev/chan)))`. Enter one more form so `_` moves on. Enter `(gccollect)`.
+Print `(length (ev/all-tasks))`. The count must equal the baseline taken before the spawn. On the unfixed code it is
+one higher, which needs no sanitizer. A second test may press Ctrl-C afterward and check that the REPL stays alive.
