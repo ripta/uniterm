@@ -853,30 +853,32 @@ final class CanvasAppletTests: XCTestCase {
 
   // MARK: Description
 
-  /// Catches a description that carries the scene, which a layout save would encode on the main
-  /// thread at every save, and a restore of a newer version that is not kept as bytes. A restored
-  /// canvas is empty and runs no program.
-  func testTheDescriptionHoldsNoSceneAndRestoresAnEmptyCanvas() throws {
+  /// Catches a saved description that carries the scene, which a layout save would encode on the
+  /// main thread at every save, and a restore of a newer version that is not kept as bytes. A
+  /// canvas with no scene file saves an empty payload. Its saved description restores an empty
+  /// canvas, and restoring runs no program.
+  func testTheSavedDescriptionHoldsNoSceneAndANewerOneIsKept() throws {
     let canvas = harness()
 
     canvas.ok("add", Draw.add("n", Draw.rect("a")))
     canvas.ok("commit")
 
-    let description = canvas.applet.describe()
+    let description = canvas.applet.savedDescription()
 
     XCTAssertEqual(description.type, "canvas")
-    XCTAssertEqual(description.version, 1)
+    XCTAssertEqual(description.version, 2)
     XCTAssertEqual(description.payload, .object([:]))
+    XCTAssertNil(description.undoState)
 
     let restorers = AppletRestorers([CanvasApplet.restoration()])
     let restored = try restorers.prepare(description).build()
 
     XCTAssertEqual((restored as? CanvasApplet)?.board.scene.shapeCount, 0)
 
-    let newer = AppletDescription(type: "canvas", version: 2, payload: .object([:]))
+    let newer = AppletDescription(type: "canvas", version: 3, payload: .object([:]))
 
     XCTAssertThrowsError(try restorers.prepare(newer).build()) { error in
-      XCTAssertEqual(error as? AppletRestoreError, .newerVersion(found: 2, supported: 1))
+      XCTAssertEqual(error as? AppletRestoreError, .newerVersion(found: 3, supported: 2))
     }
   }
 

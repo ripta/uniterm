@@ -150,6 +150,41 @@ final class LayoutSaverTests: XCTestCase {
     XCTAssertEqual(failures.value, 1)
   }
 
+  /// Catches a quit that tidies files beside a layout whose last save failed. The wait reports
+  /// whether the newest write worked, even after the main queue already took its outcome, and a
+  /// saver that never wrote reports false.
+  func testWaitForWritesReportsWhetherTheNewestWriteWorked() async {
+    let fails = Counter()
+    let saver = LayoutSaver(
+      debounce: 1, scheduler: ManualScheduler().schedule,
+      snapshot: { SavedLayout(windows: []) },
+      write: { _ in if fails.value > 0 { throw Boom(description: "disk full") } },
+      onFailure: { _ in })
+    saver.enable()
+
+    XCTAssertFalse(saver.waitForWrites(), "a saver that never wrote reported a write")
+
+    saver.saveNow()
+    XCTAssertTrue(saver.waitForWrites())
+
+    fails.value = 1
+    saver.saveNow()
+    saver.waitForWrites()
+    await mainQueueTurn()
+    XCTAssertFalse(saver.waitForWrites(), "the failure was forgotten once reported")
+
+    fails.value = 0
+    saver.saveNow()
+    XCTAssertTrue(saver.waitForWrites())
+  }
+
+  /// Returns after every block already queued on the main queue has run.
+  private func mainQueueTurn() async {
+    await withCheckedContinuation { continuation in
+      DispatchQueue.main.async { continuation.resume() }
+    }
+  }
+
   /// Catches a quit that returns while the last write is still running. The write is held open,
   /// and `waitForWrites` must not return until it ends.
   func testWaitForWritesBlocksUntilTheWriteEnds() {

@@ -262,6 +262,39 @@ final class CanvasUITests: UnitermUITestCase {
       "undo did not bring the drawing back. The canvas says '\(canvas.value as? String ?? "")'")
   }
 
+  /// Catches a scene that a quit and a relaunch lose, or that comes back live. The driver draws, the
+  /// app quits, and the relaunch over the same layout folder shows the drawing from the canvas's
+  /// scene file, with the Earlier run segment, and runs nothing.
+  ///
+  /// Attaches `canvas-relaunched`.
+  func testARelaunchShowsTheSceneAsFromAnEarlierRun() throws {
+    let closeWindowsOnQuit = ["-NSQuitAlwaysKeepsWindows", "NO"]
+    let (app, window, _) = try launchCanvasDrawing(
+      [Self.draw, Self.commit], shapes: 2, arguments: closeWindowsOnQuit)
+
+    app.typeKey("q", modifierFlags: .command)
+
+    // A running exec driver does not make a close or a quit ask, as with the map and the image
+    // viewer. The quit goes straight through.
+    XCTAssertTrue(
+      app.wait(for: .notRunning, timeout: 15),
+      "the app did not quit. It shows \(window.sheets.count) sheets")
+
+    let relaunched = launchApp(arguments: closeWindowsOnQuit, settings: ["appearance": "light"])
+    let restored = mainWindow(in: relaunched)
+    let canvas = restored.descendants(matching: .any)["canvas-view"]
+
+    XCTAssertTrue(canvas.appears(timeout: 20), "the relaunch shows no canvas")
+    XCTAssertTrue(
+      waitFor(canvas, timeout: 10) {
+        $0.hasPrefix("revision 1, 2 shapes") && $0.hasSuffix(", from an earlier run")
+      },
+      "the relaunch lost the scene, or shows it live. The canvas says "
+        + "'\(canvas.value as? String ?? "nothing")'")
+
+    keepScreenshot(of: restored, named: "canvas-relaunched")
+  }
+
   /// Catches token colors drawn in one flavor whatever the appearance. The middle of the saved
   /// screenshot is the box's blue, Latte's in light and Mocha's in dark.
   ///
@@ -374,9 +407,9 @@ extension UnitermUITestCase {
 
   /// Plants one window whose only pane is an empty canvas with a driver that sends `messages`,
   /// launches, runs the driver, approves it once, and waits for the drawing of `shapes` shapes.
-  /// Returns the app, its window, and the canvas view.
+  /// Returns the app, its window, and the canvas view. `arguments` go to the app's launch.
   func launchCanvasDrawing(
-    _ messages: [String], appearance: String = "light", shapes: Int
+    _ messages: [String], appearance: String = "light", shapes: Int, arguments: [String] = []
   ) throws -> (XCUIApplication, XCUIElement, XCUIElement) {
     let control: [String: Any] = [
       "access": "disconnected", "driver": "exec",
@@ -401,7 +434,7 @@ extension UnitermUITestCase {
     let data = try JSONSerialization.data(withJSONObject: layout)
     try plantLayout(String(decoding: data, as: UTF8.self))
 
-    let app = launchApp(settings: ["appearance": appearance])
+    let app = launchApp(arguments: arguments, settings: ["appearance": appearance])
 
     XCTAssertTrue(waitForForeground(app, activating: true))
 

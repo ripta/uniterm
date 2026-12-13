@@ -50,7 +50,35 @@ public struct CanvasBoard<Caller: Hashable & Sendable & CustomStringConvertible>
   /// The live programs whose next command must hear why their staged changes went.
   private var notices: [Caller: Notice] = [:]
 
+  /// Why the pane takes no drawing, or nil when it takes it. A canvas whose saved scene this build
+  /// cannot read is locked, so nothing it commits can replace the file a newer build may read.
+  public private(set) var lockReason: String?
+
   public init() {}
+
+  /// A board showing a scene from a saved state, as from an earlier run that no grant of this
+  /// launch made. A scene that holds anything is one revision, so a click on it never names the
+  /// revision of a fresh canvas.
+  public init(restoring scene: CanvasScene) {
+    self.scene = scene
+    revision = scene.isFresh ? 0 : 1
+    ownership = scene.isFresh ? .none : .ended(nil)
+  }
+
+  /// A board that takes no drawing, for a pane whose saved scene this build cannot read.
+  public init(lockedBecause reason: String) {
+    lockReason = reason
+  }
+
+  /// Throws the refusal a locked pane gives, or nothing.
+  private func checkUnlocked() throws(CanvasError) {
+    guard let lockReason else { return }
+
+    throw CanvasError(
+      "this canvas's saved scene could not be read: \(lockReason). It is kept unchanged until a "
+        + "build that reads it runs, so this pane takes no drawing. Nothing was staged. Draw on "
+        + "a new canvas", kind: .refused)
+  }
 
   /// The grant whose clicks the canvas takes now: the live owner, or nobody.
   public var clickRecipient: Caller? {
@@ -123,6 +151,7 @@ public struct CanvasBoard<Caller: Hashable & Sendable & CustomStringConvertible>
     _ change: (inout CanvasScene) throws -> Void
   ) throws(CanvasError) {
     try admit(caller)
+    try checkUnlocked()
 
     var current = staging[caller] ?? Staging(scene: base(for: caller), bytes: 0)
     let total = (resetsStaging ? 0 : current.bytes) + bytes
@@ -151,6 +180,7 @@ public struct CanvasBoard<Caller: Hashable & Sendable & CustomStringConvertible>
   /// fresh canvas for a new run.
   public mutating func commit(_ caller: Caller) throws(CanvasError) -> Int {
     try admit(caller)
+    try checkUnlocked()
 
     if case .live(let live) = ownership, live != caller {
       throw CanvasError(
@@ -200,14 +230,18 @@ public struct CanvasBoard<Caller: Hashable & Sendable & CustomStringConvertible>
     public let scene: CanvasScene
   }
 
-  /// True when Clear Canvas has something to clear.
-  public var canClear: Bool { !scene.isFresh }
+  /// True when Clear Canvas has something to clear. A locked pane has nothing it may clear.
+  public var canClear: Bool { lockReason == nil && !scene.isFresh }
 
   /// The user's Clear Canvas: a clear and a commit, as one revision. A live owner's staged changes
   /// go, and its next command fails with an error that says the user cleared the canvas. The
   /// owner stays the owner. Returns what an undo brings back.
+  ///
+  /// A locked pane clears nothing, and returns its scene as it is.
   public mutating func clearByUser() -> Snapshot {
     let before = Snapshot(scene: scene)
+
+    guard lockReason == nil else { return before }
 
     if case .live(let live) = ownership {
       staging[live] = nil

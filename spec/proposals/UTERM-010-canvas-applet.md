@@ -9,7 +9,16 @@
 - UTERM-001
 - UTERM-004
 - UTERM-054, for the pane screenshot M1 checks the canvas adopts
-- UTERM-051, for the off-main restore step that M3's sidecar read uses
+- UTERM-051, for the off-main restore step that M5's sidecar read uses
+
+## ADR Deviations
+
+- ADR-05 P1 and P2, no carve-out: M5 adds an app-wide maintenance hook beside the lifecycle events P1 lists. The host
+  calls it when it takes the layout lock, once the launch has settled, and at quit, and P2 says the host does nothing
+  else on an applet's behalf. The hook is not a per-pane lifecycle event. It is registered once for each applet type,
+  for the whole app, and no pane's applet hears it. It finishes the type's own writes and removes the files no layout
+  names, which no pane can know. The user chose a host hook at launch and at quit for the sweep, in the 2026-11-27
+  (addition) entry, since applets have only a per-pane `willQuit`. Whether to amend ADR-05 for it is the user's call.
 
 ## Summary
 
@@ -669,7 +678,7 @@ None.
 
 ### M5: Persist the scene in a sidecar
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - A canvas's committed scene comes back after a relaunch from its sidecar, and after an undo from memory, marked as from
   an earlier run, and restoring runs no program. Undo works in a second instance
@@ -681,6 +690,56 @@ None.
 - A second instance writes no sidecars
 - A description whose sidecar is missing restores an empty scene with a notice
 - The sidecar is read and written off the main thread
+
+**As built:**
+
+- The scene lives in `canvas/<UUID>.v2.json` beside the layout file, in a folder private to the user. The canvas makes
+  the UUID. It names no file until its scene first changes in the instance that holds the layout lock. The description
+  is now version 2, with the payload `{}` or `{"sidecar": "<UUID>"}`. A version 1 description still restores, as a
+  canvas with no file. See the Decision Log.
+- The file holds the extent, the background, and the layers in draw order, an empty layer included. Each shape is
+  written as a program writes it to `add`, and a fitted shape also keeps its size. Reading checks each shape through
+  the canvas schema and the command decoding, then the whole scene through the commit's own check. A file that fails
+  any check is unreadable as a whole. Fitted shapes are refit with this build's fonts after the check, as M3 asked. A
+  file past 16 MiB is never read. A test shows the largest committable scenes write under that bound, and another
+  pins the file's form. See the Decision Log.
+- The first change makes the name and tells the host at once, so the layout names the file on the layout saver's own
+  timing. Commits, Clear Canvas, and its undo feed the writer, and a clear writes the empty scene. The writer keeps
+  the layout saver's timing, which became one generic saver for both. A close and the quit start the pending write.
+  Quit also writes again each scene whose last write failed, and waits for every write before the lock goes. A canvas
+  that undo reopens takes the closed one's writer, so two writes of one file never run at once.
+- Undo carries the scene in the undo part, and the reopen reads no file, in a second instance too. In the instance
+  that writes, a reopened canvas writes its scene back, since a tidy may have removed the file while the pane was
+  closed. The saved description never holds the scene.
+- A restored scene shows as from an earlier run, at revision 1, with no owner, so no click goes anywhere. A missing
+  file restores an empty canvas with a warning. A file this build cannot read locks the pane. Staging, commits, and
+  Clear Canvas are refused with an error that names the reason, and the pane shows a warning and a "Scene not loaded"
+  segment. A newer build's file for the ID, with none of this build's version beside it, counts as unreadable. A
+  locked pane carries no undo part, so a reopen reads the file again and stays locked. See the Decision Log.
+- A name the canvas made that is already taken on disk when its first write runs is never written. The canvas drops
+  the name, makes another, and writes again, up to four names in all. When every one is taken, it names no file,
+  writes no more, and warns. The pane keeps taking drawing either way. A taken name stays refused for the run, so a
+  closed canvas that undo reopens under it takes a new name too. See the Decision Log.
+- An app-wide maintenance hook lets an applet keep files beside the layout, which the sweep needed. Only the instance
+  that holds the layout lock calls it. It turns writes on before any applet is built, and off wherever the lock goes,
+  a launch that ends early included. The launch sweep runs off the main thread once the saver starts. See "ADR
+  Deviations" for ADR-05.
+- Quit tells the applets, saves the layout, and waits for the save. It stops the launch sweep without waiting for it,
+  which waits at most for one removal under way. It then finishes the scene writes, sweeps only when that final save
+  succeeded, stops the writes, and lets the lock go. The quit sweep runs on the main thread, so it names its bound, as
+  ADR-08 asks. It reads at most 64 layout files holding 32 MiB together, and looks at most at 4,096 names in the
+  canvas folder. Past either bound it reads nothing and removes nothing, and the next launch's sweep does the full
+  work. The scene writes it waits for are at most two for each canvas. See the Decision Log.
+- The sweep reads every layout file: the current one, each `layout.kept-N.json`, and each older build's
+  `layout.aside-N.json`. It walks them as raw JSON and decodes only canvas payloads. It removes nothing when it cannot
+  be sure it saw every canvas description: an unreadable or newer file, a kept window or node, a member or node kind
+  this build does not know, a pane with no type, or a canvas description it cannot read. It keeps every version of a
+  named ID, and an unnamed file of a version newer than this build's. It touches only names of the scene file's own
+  form. It never removes the file of an ID this process holds a writer for or wrote this run, checked under the lock
+  that guards that set just before each removal. At launch it spares files newer than the launch, and removes the
+  temporary files a crash left, never this process's own. See the Decision Log.
+- `CanvasUITests` gained a test that draws, quits, relaunches over the same layout folder, and sees the scene and the
+  Earlier run segment. It was written and not run in this milestone.
 
 ### M6: The Janet diagram module
 
@@ -937,6 +996,68 @@ None.
 - 2026-12-13 (work-queue, best guess): M4's Export as SVG takes the scene when the user chooses it, before the panel
   shows, so the file holds what the user saw then. The panel starts on the desktop, as the screenshot's does, and
   suggests Canvas.svg.
+- 2026-12-13 (work-queue): Correction of fact. Dependencies said UTERM-051's off-main restore step is the one "that
+  M3's sidecar read uses." The sidecar is M5's, so it now says M5.
+- 2026-12-13 (work-queue, best guess): M5 names each sidecar by a UUID the canvas makes, as the terminal's scrollback
+  store does. A pane's node ID is per window and can recur in another window or a later launch, so two canvases could
+  share a file.
+- 2026-12-13 (work-queue, best guess): M5's canvas names no sidecar until its scene first changes in the instance that
+  holds the layout lock. It then tells the host at once, so the layout names the file before a crash could leave it
+  unnamed. The description became version 2, with the payload `{}` or `{"sidecar": "<UUID>"}`. A canvas that never
+  drew writes no file, and a second instance makes no name.
+- 2026-12-13 (work-queue, best guess): M5's quit sweep runs only when the final layout save reached the disk. "When
+  the sidecar is written and removed" says the sweep runs "at quit after the final layout save." A save that failed
+  leaves an older layout file, which may name too few sidecars, and the sweep would delete a live scene. The pending
+  writes still finish before the lock goes.
+- 2026-12-13 (work-queue, best guess): M5's launch sweep spares every sidecar changed after the launch began. The
+  sweep runs once the saver starts, off the main thread. A canvas opened since may have written a file the layout does
+  not name yet. Each file's time is read again just before it is removed. The quit sweep has no such guard, since the
+  final layout save names every live canvas's file.
+- 2026-12-13 (work-queue, best guess): M5 made the layout saver a generic saver, so each sidecar writer keeps the same
+  timing: a quiet second, 10 seconds at most, one write at a time, and the newest waiting. Its wait now reports
+  whether the newest write worked, which the quit sweep reads.
+- 2026-12-13 (work-queue, best guess): M5's sweep reads the older `layout.aside-N.json` copies beside each
+  `layout.kept-N.json`, since a copy whose rename failed keeps the older name until a later launch. It also counts a
+  window, a node, a description, or a top-level member with a member this build does not know as unreadable, along
+  with an unknown node kind. The layout reader keeps each of those as bytes, and a newer build may hold canvas
+  descriptions inside them. A canvas description of a newer version, or a version 2 payload of any other form, stops
+  the sweep the same way.
+- 2026-12-13 (work-queue, best guess): M5's sidecar writes each shape as a program writes it to `add`, and reads it
+  back through the canvas schema, the command decoding, and the commit's check. A hand-edited or damaged file then
+  meets every refusal a program's commands meet, and fails whole. A fitted shape keeps its size in the file, and is
+  refit after the check, so a refit never makes a file this build wrote unreadable.
+- 2026-12-13 (work-queue, best guess): M5 counts a newer build's sidecar for a named ID, with none of this build's
+  version beside it, as a sidecar this build cannot read, so its pane locks and shows why. Reading it as missing would
+  show an empty canvas with a misleading notice.
+- 2026-12-13 (work-queue, best guess): M5's canvas never writes a name it made that is already taken on disk when its
+  first write runs. It drops the name, so its description never names a file it did not write, and makes another, up
+  to four names in all. When all four are taken, it names no file, writes no more, and warns. The pane keeps taking
+  drawing, since its scene is in memory. A taken name stays refused for the run, so a closed canvas that undo reopens
+  under it makes a new name too. An earlier version of this entry locked the pane on the first taken name. The review
+  changed it, since the lock left the description naming the foreign file, and a lock is for a file this build cannot
+  read that the description named.
+- 2026-12-13 (work-queue, best guess): M5's quit sweep runs on the main thread, so it names its bound, as ADR-08's
+  "names the bound that keeps the wait short" asks. It reads at most 64 layout files holding 32 MiB together, and
+  looks at most at 4,096 names in the canvas folder. Past either bound it reads nothing and removes nothing.
+  Kept-aside copies are never deleted, so without the bound the quit's wait would grow for good. The launch sweep, off
+  the main thread, has no bound and does the full work. The quit stops the launch sweep instead of waiting for it.
+  Stopping waits at most for one removal under way, and removing less is always safe. An earlier version waited for
+  the launch sweep and scanned every layout file at quit, and the review sent it back.
+- 2026-12-13 (work-queue, best guess): M5's launch sweep removes the temporary files of the scene file's own form,
+  `<UUID>.v<N>.json.tmp-<pid>`, that a crash left. It removes them only at launch, only when older than the launch,
+  and never one of this process's own pid, which may be a write in flight. As every sweep, only the instance that holds
+  the layout lock runs it.
+- 2026-12-13 (work-queue, best guess): M5's sweep keeps an unnamed sidecar of a version newer than this build's, and
+  removes only versions this build reads, per ADR-18's rule that data a build cannot read is kept. An earlier version
+  removed an unnamed sidecar of any version, and the review sent it back.
+- 2026-12-13 (work-queue, best guess): M5's sweep never removes the file of an ID this process holds a writer for, or
+  wrote this run. It checks that set just before each removal, under the lock that guards it, so no writer can claim
+  the ID in between. That closes the window a clock that moved backward opens past the launch's time guard, and the
+  window between reading a file's time and removing it. Quit also writes again each scene whose last write failed,
+  not only a scene with a pending change, so a failure that cleared before quit still reaches the disk.
+- 2026-12-13 (work-queue, best guess): M5's canvas that undo reopens, in the instance that writes, writes its scene
+  back under its name. A restored canvas closed early in a launch can lose its file to the launch sweep, when a layout
+  save that drops the pane lands first. Without the write, the next relaunch would report the file missing.
 
 ## References
 

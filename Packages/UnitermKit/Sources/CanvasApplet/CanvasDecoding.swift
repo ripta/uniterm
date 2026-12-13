@@ -26,14 +26,17 @@ enum CanvasDecoding {
     return shapes
   }
 
-  static func shape(_ fields: [String: JSONValue], measure: any CanvasTextMeasuring)
-    throws(CanvasError) -> CanvasShape
-  {
+  /// `keepsSizes` is for a scene read back from its file, where a fitted shape holds the size it was
+  /// fitted to. Every shape then names its size, and none is fitted here.
+  static func shape(
+    _ fields: [String: JSONValue], measure: any CanvasTextMeasuring, keepsSizes: Bool = false
+  ) throws(CanvasError) -> CanvasShape {
     let id = try name(fields["id"], what: "a shape's id")
     let style = try style(fields["style"], of: id)
     let type = string(fields["type"]) ?? ""
     let label = try label(fields["label"], of: id)
     let fit = label?.fit == true
+    let sized = fit && !keepsSizes
     var geometry: CanvasGeometry
 
     switch type {
@@ -41,19 +44,19 @@ enum CanvasDecoding {
       geometry = .line(from: point(fields["from"]), to: point(fields["to"]))
 
     case "rect":
-      try checkSize(["size"], in: fields, of: id, type: type, fit: fit)
+      try checkSize(["size"], in: fields, of: id, type: type, fit: sized)
 
       geometry = .rect(
         origin: point(fields["origin"]), size: size(fields["size"]),
         cornerRadius: number(fields["corner-radius"]) ?? 0)
 
     case "circle":
-      try checkSize(["radius"], in: fields, of: id, type: type, fit: fit)
+      try checkSize(["radius"], in: fields, of: id, type: type, fit: sized)
 
       geometry = .circle(center: point(fields["center"]), radius: number(fields["radius"]) ?? 0)
 
     case "ellipse":
-      try checkSize(["radius-x", "radius-y"], in: fields, of: id, type: type, fit: fit)
+      try checkSize(["radius-x", "radius-y"], in: fields, of: id, type: type, fit: sized)
 
       geometry = .ellipse(
         center: point(fields["center"]), radiusX: number(fields["radius-x"]) ?? 0,
@@ -89,7 +92,7 @@ enum CanvasDecoding {
         "the shape \"\(id)\" has the type \"\(type)\", which this build does not know")
     }
 
-    if let label, fit { geometry = geometry.fitted(to: label, measure: measure) }
+    if let label, sized { geometry = geometry.fitted(to: label, measure: measure) }
 
     return CanvasShape(id: id, geometry: geometry, style: style, label: label)
   }

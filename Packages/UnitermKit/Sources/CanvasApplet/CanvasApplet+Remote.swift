@@ -121,6 +121,7 @@ extension CanvasApplet {
       clicks.owned(by: caller)
       undoManager.removeAllActions()
       refresh()
+      sceneDidChange()
 
       return .object([
         "revision": .number(Double(revision)),

@@ -21,7 +21,7 @@ exports as SVG and persists in a sidecar file. A Janet diagram module, with a la
 | UTERM-010 M2 | DONE (UI classes passed later, at 20:16 and 20:18 UTC) |
 | UTERM-010 M3 | DONE (UI classes passed later, at 20:16 UTC) |
 | UTERM-010 M4 | DONE |
-| UTERM-010 M5 | QUEUED |
+| UTERM-010 M5 | DONE |
 | UTERM-010 M6 | QUEUED |
 | UTERM-010 M7 | QUEUED |
 
@@ -314,6 +314,99 @@ The reviewer raised four findings, and all are fixed:
 - The UI tests had never run. They now pass.
 
 The reviewer's notes were folded in: a self-comparing test half was dropped, and the cap's doc comment was split.
+
+## M5: persist the scene in a sidecar
+
+Commit: "Keep each canvas's scene in a file beside the layout, and tidy the files no layout names".
+
+Each canvas keeps its committed scene in its own file, `canvas/<uuid>.v2.json`, beside the layout. The canvas mints
+the uuid, and names the file in its description only once its first write is submitted.
+
+- **Writing:** writes follow the layout saver's timing, now a generic `DebouncedSaver`. A write waits for a quiet
+  second and is never more than 10 s late. Writes are atomic, run off main, and flush at quit before the layout lock
+  is released.
+- **Restore:** a relaunch brings the scene back off main, marked as from an earlier run. It runs no program, and it
+  refits fitted shapes.
+- **Undo:** undo brings the scene back from memory, so it works in a second instance.
+- **Missing or unreadable files:** a missing file restores an empty scene with a notice. An unreadable file is never
+  overwritten, and its pane takes no commits.
+
+An app-wide `AppletMaintenance` hook sweeps the canvas folder. Only the instance that holds the layout lock runs it.
+
+What the sweep keeps:
+- Any file that `layout.json`, a kept copy, or an aside copy names. It reads those files as raw JSON and never decodes
+  another applet's payload.
+- Everything, when any layout file, or any canvas description in one, cannot be read.
+- Files newer than the launch, during the launch sweep.
+- Files this process has a writer for. That guard closes the clock-skew window and the rename race.
+- Versions newer than this build's.
+
+What else bounds the sweep:
+- The quit sweep runs only after a successful final layout save.
+- The quit sweep has a stated bound of 64 layout files and 32 MiB in total. Past it, the quit sweep reads nothing and
+  deletes nothing.
+
+### Checks
+
+- `make fmt`, `make lint`, `make check`: pass.
+- `caffeinate -dimsu make test-package`: 7,489 tests, 48 skipped, 0 failures, after both fix rounds. The first pass
+  had 7,480 tests and 0 failures.
+- `proposals.py check`: no finding on UTERM-010.
+- First UI run, 22:19 UTC: `make test-app-select UI_TESTS='CanvasUITests LayoutUITests'`, 26 tests, 0 failures, on
+  the first pass. That includes the relaunch test.
+- UI run after the review fixes, 23:07 UTC: 4 `CanvasUITests` failed.
+  - Three were setup failures that depend on focus and the pointer: a click point that came back infinite, the Pending
+    Requests panel that never opened, and a drag that did not pan. The frontmost app at test start was WezTerm or
+    Chrome, so the machine was in use. Those three passed on the rerun with no code change. They are recorded as
+    contention from user activity, not as fixed.
+  - The relaunch test failed in both runs: "the quit did not ask about the running driver". The fix round had made
+    the test wait for a quit sheet unconditionally, because the reviewer believed the sheet was deterministic. It
+    never appears.
+  - Cause: the user decided on 2026-11-20 (UTERM-008) that an applet with a live exec driver closes and quits without
+    asking. The canvas follows that rule. The test's earlier conditional click had passed only because the sheet was
+    absent.
+  - Fix: the test now waits for the app to stop running. No product code changed.
+- UI run after the test fix, 23:33 UTC: `CanvasUITests` passed, 10 tests and 0 failures.
+- Crash folder after every run: no report that counts. The only new reports are from package-test helper processes,
+  which recur all day and do not load `XCTAutomationSupport`.
+- No reach check ran. The change obviously reaches persisted data, and the full package suite ran.
+
+### Best guesses
+
+- Names:
+  - Sidecar names are minted uuids, never pane or node IDs.
+  - A canvas names its file lazily, so a v1 `{}` description still restores.
+  - If a freshly minted name is taken, the canvas mints a new one, up to 4 in all. If every one is taken, it names
+    nothing and warns. It never locks for this.
+- The sweep:
+  - The launch sweep spares files newer than the launch. It also removes stale temp files a crash left.
+  - The quit sweep has the bounds above. Quit does not wait for the launch sweep; it stops it, and the stop waits for
+    at most one removal.
+  - The scan also reads `layout.aside-N.json` copies.
+- Writing:
+  - At quit, a scene whose last write failed is written again.
+  - A canvas that undo reopens writes its scene back under its name, and takes over the closed canvas's writer.
+
+### Review
+
+- `adr-impact` raised three plausible conflicts:
+  - ADR-05: the new app-wide hook sits beside a closed list of lifecycle events. This is now an `## ADR Deviations`
+    entry in the proposal, citing the user's 2026-11-27 choice of a host hook. ADR-05 is unedited, and whether to
+    amend it is the user's call.
+  - ADR-08: the quit path had no stated bound. It now has one.
+  - ADR-18 (advisory): the sweep could delete a newer-version orphan. It now keeps newer versions.
+- The reviewer traced every delete and overwrite path and found them safe. All six findings are fixed:
+  - the quit bound
+  - a freshly minted name that is taken now gets a new name, instead of the description pointing at a foreign file
+  - a missing Decision Log entry
+  - a read test whose expected value came from its own setup
+  - a format golden that covered too little
+  - a UI test that branched on timing
+- The reviewer's two notes became guards: protected IDs re-checked before removal, and a retry at quit of a failed
+  write.
+- Gap: the quit-guard test and the quit-order test were never seen failing. An attempt to break the code deliberately
+  was denied, and the order test was written after the code. The reviewer traced both and found that each one
+  discriminates.
 
 ## UI runs once the screen unlocked
 

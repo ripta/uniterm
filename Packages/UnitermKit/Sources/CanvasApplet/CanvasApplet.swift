@@ -19,8 +19,10 @@ public struct CanvasClickTarget: Equatable, Sendable {
 /// A run is a grant, and the scene belongs to the grant whose commit made it. See `CanvasBoard` for
 /// the rules on owners, staging, and the user's clear.
 ///
-/// The description holds no scene, so a layout save never encodes one. A restored or reopened
-/// canvas starts empty, and restoring runs no program.
+/// The committed scene is kept in a file beside the layout, which the description names, so a
+/// layout save never encodes the scene. See `CanvasSidecars`. A relaunch brings the scene back from
+/// that file, and an undo from the description's undo part, marked as from an earlier run either
+/// way. Restoring runs no program.
 @MainActor
 public final class CanvasApplet: Applet, AppletCommandHandling {
   public let typeID = CanvasSchema.typeID
@@ -67,25 +69,67 @@ public final class CanvasApplet: Applet, AppletCommandHandling {
   let tabID = AppletTabID.make()
   private var authority = PaneAuthority.none
 
+  /// Where the committed scene is kept.
+  let sidecars: CanvasSidecars
+
+  /// The scene file the description names, or nil until the scene first changes in an instance
+  /// that writes.
+  private(set) var sidecarID: UUID?
+
+  /// The writer of the scene file, once the canvas has one.
+  private var writer: CanvasSidecarWriter?
+
+  /// How many names the canvas has made for its file.
+  private var freshNamesMade = 0
+
+  /// True once every name the canvas may make was taken. It writes no more.
+  private var gaveUpWriting = false
+
+  /// What the restore found, for the notice `start` gives and for whether the scene is written
+  /// again. It is the fresh canvas's for a canvas that was not restored.
+  private let restore: CanvasRestore
+
   /// `waitScheduler` times out a `next-clicks` call. A test passes one it fires by hand.
   /// `savePicker` asks where Export as SVG writes. A UI test passes one it answers through files.
+  /// `sidecars` keeps the committed scene beside the layout. A canvas without one keeps its scene
+  /// in memory alone.
   public convenience init(
     waitScheduler: @escaping CanvasWaitScheduler = CanvasWaits.realScheduler,
     savePicker: @escaping SavePicker = { request, window in
       await SystemSavePanel.pick(request, over: window)
-    }
+    },
+    sidecars: CanvasSidecars = .disabled
   ) {
-    self.init(waitScheduler: waitScheduler, savePicker: savePicker, resultLimits: .live)
+    self.init(
+      waitScheduler: waitScheduler, savePicker: savePicker, resultLimits: .live,
+      sidecars: sidecars)
   }
 
-  /// `resultLimits` bounds what programs' exports keep. A test passes small ones.
+  /// `resultLimits` bounds what programs' exports keep. A test passes small ones. `restore` is
+  /// what the restore step found.
   init(
     waitScheduler: @escaping CanvasWaitScheduler, savePicker: @escaping SavePicker,
-    resultLimits: ResultLimits
+    resultLimits: ResultLimits, sidecars: CanvasSidecars = .disabled,
+    restore: CanvasRestore = .fresh
   ) {
     clicks = CanvasClickHub(scheduler: waitScheduler)
     exports = CanvasExports(limits: resultLimits)
     exporting = CanvasExporting(choose: savePicker)
+    self.sidecars = sidecars
+    self.restore = restore
+    sidecarID = restore.sidecar
+
+    switch restore.content {
+    case .empty, .missing:
+      break
+
+    case .fromMemory(let scene), .fromFile(let scene):
+      board = CanvasBoard(restoring: scene)
+
+    case .unreadable(let reason):
+      board = CanvasBoard(lockedBecause: reason)
+    }
+
     canvas.ownUndoManager = undoManager
     canvas.onClick = { [weak self] point in self?.deliverClick(atViewPoint: point) }
     exports.onFinish = { [weak self] owner, handle, size in
@@ -97,19 +141,58 @@ public final class CanvasApplet: Applet, AppletCommandHandling {
   public var title: String { "Canvas" }
 
   public var segments: [AppletSegment] {
-    guard board.showsEarlierRun else { return [] }
+    var segments: [AppletSegment] = []
 
-    return [AppletSegment(symbolName: "clock.arrow.circlepath", text: "Earlier run")]
+    if board.lockReason != nil {
+      segments.append(
+        AppletSegment(symbolName: "exclamationmark.triangle", text: "Scene not loaded"))
+    }
+
+    if board.showsEarlierRun {
+      segments.append(AppletSegment(symbolName: "clock.arrow.circlepath", text: "Earlier run"))
+    }
+
+    return segments
   }
 
   public var publishedTabs: AppletTabList {
     AppletTabList(first: authority.applyingOneTabMarker(to: AppletTab(id: tabID, title: title)))
   }
 
-  public func start(origin: StartOrigin) {}
+  /// Says when the restore found the scene file gone, or found one this build cannot read. A scene
+  /// that undo brought back from memory is written again, since the file may have been tidied
+  /// away while the pane was closed.
+  public func start(origin: StartOrigin) {
+    let loadOrigin = origin.loadOrigin
+
+    switch restore.content {
+    case .missing:
+      AppletAlerts().deliver(
+        AppletNotice(
+          .warning,
+          "A canvas's saved scene was not found, so the canvas starts empty. A program can draw "
+            + "on it again."),
+        origin: loadOrigin, from: self, to: host)
+
+    case .unreadable(let reason):
+      AppletAlerts().deliver(
+        AppletNotice(
+          .warning,
+          "A canvas's saved scene could not be read: \(reason). It is kept unchanged, and the "
+            + "canvas takes no drawing until a build that reads it runs."),
+        origin: loadOrigin, from: self, to: host)
+
+    case .fromMemory:
+      if sidecarID != nil { sceneDidChange() }
+
+    case .empty, .fromFile:
+      break
+    }
+  }
 
   /// Drops what every program staged, every click queue and waiting call, every export and the
-  /// user's export in flight, the undo history, and the event stream.
+  /// user's export in flight, the undo history, and the event stream. The scene's pending write
+  /// starts now, and finishes after the close.
   public func close() {
     isClosed = true
     board.discardAllStaging()
@@ -118,14 +201,29 @@ public final class CanvasApplet: Applet, AppletCommandHandling {
     exporting.inFlight?.cancel()
     undoManager.removeAllActions()
     events.close()
+    releaseWriter()
+  }
+
+  /// Starts the scene's pending write, so quit finds it on its way to the disk.
+  public func willQuit() {
+    writer?.flush()
   }
 
   public func focus() {
     canvas.window?.makeFirstResponder(canvas)
   }
 
+  /// The description, with the committed scene in its undo part. A locked pane carries none, so a
+  /// reopen reads its file again and stays locked.
   public func describe() -> AppletDescription {
-    CanvasDescription.description()
+    CanvasDescription.description(
+      sidecar: sidecarID,
+      undo: board.lockReason == nil ? CanvasUndoState(scene: board.scene) : nil)
+  }
+
+  /// The description a layout file holds. It never carries the scene.
+  public func savedDescription() -> AppletDescription {
+    CanvasDescription.description(sidecar: sidecarID)
   }
 
   public func apply(_ palette: ThemePalette) {
@@ -197,6 +295,7 @@ public final class CanvasApplet: Applet, AppletCommandHandling {
 
     registerUndo { applet in applet.undoClear(before) }
     refresh()
+    sceneDidChange()
   }
 
   private func undoClear(_ snapshot: CanvasBoard<AppletCaller>.Snapshot) {
@@ -204,6 +303,89 @@ public final class CanvasApplet: Applet, AppletCommandHandling {
 
     registerUndo { applet in applet.clearCanvas() }
     refresh()
+    sceneDidChange()
+  }
+
+  // MARK: The scene file
+
+  /// The committed scene changed: a program committed, or the user cleared it or undid a clear.
+  /// The scene file is written once the changes stop for a moment. A cleared scene is written as an
+  /// empty scene, never by removing the file.
+  ///
+  /// The first change in an instance that writes makes the file's name, and tells the host at once,
+  /// so the layout names the file within the layout saver's own timing. A locked pane, a closed one,
+  /// and a canvas in an instance that does not write never write.
+  func sceneDidChange() {
+    guard board.lockReason == nil, !isClosed, !gaveUpWriting, sidecars.canWrite else { return }
+
+    if writer == nil {
+      let fresh = sidecarID == nil
+
+      if fresh { freshNamesMade += 1 }
+
+      let id = sidecarID ?? sidecars.makeID()
+      let taken = sidecars.writers.writer(for: id, fresh: fresh, sidecars: sidecars)
+
+      taken.isHeld = true
+      taken.onFailure = { [weak self] error in self?.sidecarWriteFailed(error) }
+      writer = taken
+
+      if fresh {
+        sidecarID = id
+        host?.appletDidChange(self)
+      }
+    }
+
+    writer?.changed(board.scene)
+  }
+
+  /// Hands the writer back, with its pending write started.
+  private func releaseWriter() {
+    writer?.flush()
+    dropWriter()
+  }
+
+  private func dropWriter() {
+    writer?.isHeld = false
+    writer?.onFailure = nil
+    writer = nil
+  }
+
+  /// The most names a canvas makes for its file: the first, and three more when each is taken.
+  static let maxFreshNames = 4
+
+  /// A write of the scene file failed.
+  ///
+  /// A name the canvas made that turned out to be taken is dropped, so the description never names
+  /// a file the canvas did not write, and the canvas makes another name and writes again. The scene
+  /// is in memory, so nothing is lost and the pane keeps taking drawing. When every name it may make
+  /// is taken, it names no file, writes no more, and says so.
+  ///
+  /// Any other failure is reported, once until a write succeeds, and the next change or the quit
+  /// tries again.
+  private func sidecarWriteFailed(_ error: any Error) {
+    guard case .nameTaken = error as? CanvasSidecarError else {
+      AppletAlerts().deliver(
+        .warning, "A canvas's scene could not be saved: \(error)", from: self, to: host)
+      return
+    }
+
+    dropWriter()
+    sidecarID = nil
+    host?.appletDidChange(self)
+
+    guard freshNamesMade < Self.maxFreshNames else {
+      gaveUpWriting = true
+
+      AppletAlerts().deliver(
+        .warning,
+        "A canvas's scene could not be saved: each of the \(Self.maxFreshNames) names it made "
+          + "for its file was already taken. The scene stays in this pane, but a relaunch will "
+          + "not bring it back.", from: self, to: host)
+      return
+    }
+
+    sceneDidChange()
   }
 
   /// Registers one undo step. The stack does not group by event, so a step outside an undo or a

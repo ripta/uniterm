@@ -658,6 +658,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let directories = self.directories
     let canvasExportPicker = canvasSavePicker()
 
+    // Canvases keep their scenes beside the layout file. The layout's persistence turns the store's
+    // writes on once this instance holds the layout lock, so a second instance writes none.
+    let canvasSidecars = CanvasSidecars(directory: try? layoutDirectory())
+
     let restorationList: [AppletRestoration] = [
       TerminalApplet.restoration(
         engine: engine, directories: directories, scrollbackStore: scrollbackStore),
@@ -668,7 +672,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       BrowserApplet.restoration(dataStore: websiteData.store, services: browserServices),
       ReplApplet.restoration(engine: engine, services: replServices, directories: directories),
       QuestionsApplet.restoration(),
-      CanvasApplet.restoration(savePicker: canvasExportPicker),
+      CanvasApplet.restoration(sidecars: canvasSidecars, savePicker: canvasExportPicker),
     ]
 
     #if DEBUG
@@ -717,7 +721,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return ReplApplet(engine: engine, services: replServices, directories: directories)
 
       case .canvas:
-        return CanvasApplet(savePicker: canvasExportPicker)
+        return CanvasApplet(savePicker: canvasExportPicker, sidecars: canvasSidecars)
 
       case .hosted(let typeID):
         #if DEBUG
@@ -867,7 +871,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     do {
       persistence = LayoutPersistence(
         directory: try layoutDirectory(), windows: windows, restorers: restorers,
-        debounce: layoutDebounce(), readHold: layoutReadHold())
+        debounce: layoutDebounce(), maintenance: [canvasSidecars], readHold: layoutReadHold())
     } catch {
       logger.error("the layout folder is not available: \(String(describing: error))")
       persistence = nil

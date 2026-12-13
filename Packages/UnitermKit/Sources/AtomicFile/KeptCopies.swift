@@ -30,6 +30,15 @@ public struct KeptCopies: Sendable {
   /// The copies under the new name, oldest first.
   public var files: [URL] { entries(prefix).map(\.url) }
 
+  /// Every copy under either name, the new form first, each oldest first. Unlike `files`, it throws
+  /// when the folder cannot be listed, so a caller that must see every copy never takes an empty
+  /// list for none.
+  public func allCopies() throws -> [URL] {
+    let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+
+    return (entries(prefix, in: names) + entries(olderPrefix, in: names)).map(\.url)
+  }
+
   /// Moves `source` in as the newest copy and returns where it went. Throws when it cannot move,
   /// and leaves `source` where it was.
   public func keep(_ source: URL) throws(AtomicFileError) -> URL {
@@ -115,12 +124,16 @@ public struct KeptCopies: Sendable {
     }
   }
 
-  /// The names of one form, by index. The rule is the one the pruning builds used: the prefix, the
-  /// suffix, and an `Int` between them.
+  /// The names of one form in the folder, by index. A folder that cannot be listed has none.
   private func entries(_ prefix: String) -> [(index: Int, url: URL)] {
-    let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+    entries(
+      prefix, in: (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? [])
+  }
 
-    return names.compactMap { name in
+  /// The names of one form among `names`, by index. The rule is the one the pruning builds used:
+  /// the prefix, the suffix, and an `Int` between them.
+  private func entries(_ prefix: String, in names: [String]) -> [(index: Int, url: URL)] {
+    names.compactMap { name in
       guard name.hasPrefix(prefix), name.hasSuffix(Self.suffix) else { return nil }
 
       let digits = name.dropFirst(prefix.count).dropLast(Self.suffix.count)
