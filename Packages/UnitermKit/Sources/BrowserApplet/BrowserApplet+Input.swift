@@ -30,7 +30,7 @@ extension BrowserApplet {
       at: target.view.convert(point, to: nil), count: count, windowNumber: target.windowNumber)
 
     try focus(target, for: command)
-    deliver(events, to: target.view)
+    deliver(events, to: target, for: command)
 
     return .immediate(.object(["events": .number(Double(events.count))]))
   }
@@ -57,7 +57,7 @@ extension BrowserApplet {
     }
 
     try focus(target, for: command)
-    deliver(events, to: target.view)
+    deliver(events, to: target, for: command)
 
     return .immediate(.object(["events": .number(Double(events.count))]))
   }
@@ -93,7 +93,7 @@ extension BrowserApplet {
     let events = TrustedInput.events(for: stroke, windowNumber: target.windowNumber)
 
     try focus(target, for: command)
-    deliver(events, to: target.view)
+    deliver(events, to: target, for: command)
 
     return .immediate(.object(["events": .number(Double(events.count))]))
   }
@@ -120,7 +120,7 @@ extension BrowserApplet {
     let events = strokes.flatMap { TrustedInput.events(for: $0, windowNumber: target.windowNumber) }
 
     try focus(target, for: command)
-    deliver(events, to: target.view)
+    deliver(events, to: target, for: command)
 
     return .immediate(.object(["events": .number(Double(events.count))]))
   }
@@ -129,6 +129,7 @@ extension BrowserApplet {
 
   @MainActor
   struct InputTarget {
+    let tab: BrowserTab
     let view: BrowserWebView
     let window: NSWindow
     var windowNumber: Int { window.windowNumber }
@@ -151,7 +152,7 @@ extension BrowserApplet {
       throw AppletCommandError(.failed, "no window shows the tab, so input has nowhere to go")
     }
 
-    return InputTarget(view: view, window: window)
+    return InputTarget(tab: owned, view: view, window: window)
   }
 
   /// A point of the web view, in its own coordinates from the top-left corner. A point outside the
@@ -207,7 +208,9 @@ extension BrowserApplet {
     return (held as? NSView)?.isDescendant(of: view) ?? false
   }
 
-  private func deliver(_ events: [NSEvent], to view: BrowserWebView) {
-    for event in events { view.deliver(event) }
+  private func deliver(
+    _ events: [NSEvent], to target: InputTarget, for command: ValidatedAppletCommand
+  ) {
+    target.tab.deliver(events, to: target.view, for: command.budget)
   }
 }

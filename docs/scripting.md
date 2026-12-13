@@ -635,7 +635,7 @@ nothing is never refused.
 | ----------- | -------------------------------------------------------------------------------------------------------------- |
 | `keyboard`  | The browser's `click`, `scroll`, `press-key`, and `type-text`, when they move the keyboard to the tab. The browser's `navigate`, when the load moves the keyboard to a page that did not hold it |
 | `selection` | The browser's `select`, when it shows another tab. `zoom-pane` and `unzoom-pane`, when they change which panes the window shows |
-| `opening`   | The browser's `open`, `open-pane`, `open-tab`, `open-file`, `request-layout`, `open-window`, and `place-window`, when it moves the window. An exec driver's layout. `uniterm open`, under a terminal session's allowance to open files. A Launch Services open from an app the user allowed for its session |
+| `opening`   | A tab the page opens in answer to the browser's `click`, `scroll`, `press-key`, or `type-text`. The browser's `open`, `open-pane`, `open-tab`, `open-file`, `request-layout`, `open-window`, and `place-window`, when it moves the window. An exec driver's layout. `uniterm open`, under a terminal session's allowance to open files. A Launch Services open from an app the user allowed for its session |
 | `questions` | `open-form`, the `ask-*` functions, `uniterm ask`, and the browser's `save-tabs`, once its panel shows             |
 
 - Input or `navigate` to a tab that already holds the keyboard spends nothing. So does `select` of the tab already
@@ -1214,6 +1214,10 @@ only after a user's act, are open to it. Input is the only way to give a page us
   to another pane of the same window.
 - A click counts as the user's click for the browser's own gates. A link to another app and a download it starts go
   through as they do for the user.
+- A tab the page opens in answer to a program's input spends one `opening` turn of the program's budget. That covers a
+  click on a link that opens a new tab, and a page handler that calls `window.open`. One input command spends one turn,
+  however many tabs the page opens for it. The input has already run by then, so a program past its budget gets no
+  `:rate-limited` answer. The tab does not open, and the user sees the limit line.
 
 ### Saving Tabs
 

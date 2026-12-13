@@ -173,6 +173,10 @@ final class BrowserWebView: WKWebView {
   /// link the user clicked from a link a script clicked.
   var onMouseUp: (() -> Void)?
 
+  /// Called when the user's own mouse button or key press reaches the view, and never for an event
+  /// a program's command delivered.
+  var onUserInput: (() -> Void)?
+
   /// The mouse buttons numbered 4 and 5 have button numbers 3 and 4, counting from 0.
   static func historyButton(forButtonNumber number: Int) -> HistoryButton? {
     switch number {
@@ -252,9 +256,34 @@ final class BrowserWebView: WKWebView {
   }
 
   override func mouseUp(with event: NSEvent) {
+    noteIfUsers(event)
     onMouseUp?()
 
     super.mouseUp(with: event)
+  }
+
+  override func mouseDown(with event: NSEvent) {
+    noteIfUsers(event)
+
+    super.mouseDown(with: event)
+  }
+
+  override func rightMouseDown(with event: NSEvent) {
+    noteIfUsers(event)
+
+    super.rightMouseDown(with: event)
+  }
+
+  override func keyDown(with event: NSEvent) {
+    noteIfUsers(event)
+
+    super.keyDown(with: event)
+  }
+
+  /// Tells the tab that the user's own input arrived. An event a program's command delivered is
+  /// marked as synthesized, and is not the user's.
+  private func noteIfUsers(_ event: NSEvent) {
+    if !SynthesizedEvents.contains(event) { onUserInput?() }
   }
 
   override func otherMouseDown(with event: NSEvent) {

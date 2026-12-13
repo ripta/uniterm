@@ -6,6 +6,26 @@ import OSLog
 import StatusKit
 import WebKit
 
+/// One input command of a program, and whose budget a window it opens spends.
+///
+/// The browser's own gates treat a program's input as the user's. The budget does not, so the
+/// command's source is carried from the command to any window the page opens in answer to it. The
+/// source is nil when the command named none. The host's gate refuses such a spend, so a caller
+/// that forgets its source cannot pass unbudgeted.
+///
+/// A command spends one turn however many windows it opens, so the input remembers that it paid.
+@MainActor
+final class ProgramInput {
+  let source: ProgramBudgetSource?
+
+  /// True once a window this input opened spent its turn.
+  var paid = false
+
+  init(source: ProgramBudgetSource?) {
+    self.source = source
+  }
+}
+
 /// What a tab tells its applet. The applet turns each into a notice, a refresh, or both.
 @MainActor
 protocol BrowserTabDelegate: AnyObject {
@@ -42,10 +62,12 @@ protocol BrowserTabDelegate: AnyObject {
 
   /// A page asked for a new window. The applet answers with the tab it built from `configuration`,
   /// or nil to refuse. WebKit needs the web view back before this returns. `byUser` is true when
-  /// the user's own click on a link, or choice from the context menu, asked for it.
+  /// a click on a link, or the user's choice from the context menu, asked for it. `program` is set
+  /// when the tab's latest input was a program's and not the user's own, so the applet can spend
+  /// the program's budget for the tab.
   func tab(
     _ tab: BrowserTab, openWindowWith configuration: WKWebViewConfiguration,
-    for action: WKNavigationAction, byUser: Bool
+    for action: WKNavigationAction, byUser: Bool, program: ProgramInput?
   ) -> BrowserTab?
 
   /// The page's script called `window.close()` on a window it opened.
@@ -328,6 +350,15 @@ final class BrowserTab: NSObject {
   /// context menu. The next request for a window takes it, once, within the same bound.
   private var windowGesture = LinkGesture()
 
+  /// The program's input command that the web view saw last, or nil when the user's own mouse or
+  /// key input came after it, or no program has sent any.
+  ///
+  /// A page opens a window only in answer to input, since the browser turns off windows a script
+  /// opens with no gesture. So a window request while this is set answers the program's input,
+  /// and the window is the program's open. The user's next input in the page clears it, so the
+  /// user's own window is never counted against a program.
+  private var programInput: ProgramInput?
+
   /// The last few link decisions, each with the file it named and what it found of a mouse-up. A
   /// click refused as a page's own reads here as a spent note or a late decision.
   private(set) var linkDecisions: [String] = []
@@ -456,6 +487,7 @@ final class BrowserTab: NSObject {
     view.allowsBackForwardNavigationGestures = true
     view.setAccessibilityIdentifier("browser-web")
     view.onMouseUp = { [weak self] in self?.noteMouseUp() }
+    view.onUserInput = { [weak self] in self?.noteUserInput() }
     view.onMenuChoice = { [weak self] in self?.noteUserWindowRequest() }
     view.onDownloadLinkChoice = { [weak self] lookup in self?.downloadLinkedFile(from: lookup) }
     view.onDownloadImageChoice = { [weak self] lookup in self?.downloadImage(from: lookup) }
@@ -897,6 +929,20 @@ final class BrowserTab: NSObject {
   /// the user, once, within the bound.
   func noteMouseUp() {
     gesture.noteMouseUp(at: clock())
+  }
+
+  /// The user's own mouse or key input reached the web view, so a window the page opens next is
+  /// the user's and not a program's.
+  func noteUserInput() {
+    programInput = nil
+  }
+
+  /// Hands the events of one input command of a program to the web view, as the user's own would
+  /// arrive. A window the page opens in answer is counted against the program.
+  func deliver(_ events: [NSEvent], to view: BrowserWebView, for source: ProgramBudgetSource?) {
+    programInput = ProgramInput(source: source)
+
+    for event in events { view.deliver(event) }
   }
 
   var hasLoadedNothing: Bool { !isMaterialized || (webView.url == nil && !isLoading) }
@@ -1999,7 +2045,9 @@ extension BrowserTab: WKUIDelegate {
     if byUser { loadOrigin = .user }
 
     return delegate?.tab(
-      self, openWindowWith: configuration, for: navigationAction, byUser: byUser)?.webView
+      self, openWindowWith: configuration, for: navigationAction, byUser: byUser,
+      program: programInput
+    )?.webView
   }
 
   func webViewDidClose(_ webView: WKWebView) {

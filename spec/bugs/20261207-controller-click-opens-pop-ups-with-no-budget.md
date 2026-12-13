@@ -1,8 +1,10 @@
 # A controller's click can open selected pop-up tabs and spend no budget
 
-**Status:** open
-**Validation:** traced in code on 2026-12-07. Not run in the app or a test.
-**Estimate:** medium; needs design. Four decisions are non-trivial and are named in "Triage notes".
+**Status:** fixed 2026-12-12
+**Fixed:** 2026-12-12. A tab the page opens in answer to a program's input now spends one Opening turn of the
+program's budget, for a followed link and for a handler's `window.open` alike. A program past its budget gets no tab,
+and the user sees the limit line. See "Fix note (2026-12-12)".
+**Estimate:** medium. Each decision the notes below call non-trivial has one complete option. See "Fix note".
 **Observed:** 2026-12-07, by the design critic of a bug sweep, while checking the page fullscreen bug
 
 ## Observed
@@ -79,6 +81,52 @@ WebKit callback arrives. Any refusal at the callback is therefore a new kind of 
 
 A regression test is possible. It would click the link in `BrowserInputTests` until the Opening budget is spent and
 expect `rate-limited` behavior. Its shape depends on decisions 1 and 2.
+
+## Fix note (2026-12-12)
+
+Confirmed with a test through the applet. `testAProgramsClickOnAWindowLinkSpendsItsOpeningBudget` in
+`BrowserInputTests` clicks a `target="_blank"` link six times with a budgeted driver. On the unfixed code the sixth
+pop-up opened, selected, with no refusal.
+
+The Cause section names two paths, and both are fixed. A followed link reaches the applet as the user's. A handler's
+`window.open` reaches it as the page's script. The script-tab limit did not bound the second path either: once the
+user answers yes for a page, that limit admits every tab.
+`testAProgramsClickOnAButtonThatOpensAWindowSpendsItsOpeningBudget` covers it. That test was written with the fix and
+was not run on the unfixed code.
+
+How each decision in "Triage notes" was resolved. Each is a best guess of this run, recorded in UTERM-075's Decision
+Log for the user to rule on.
+
+1. Kind: Opening. The effect is a new tab, and UTERM-075 says a path added later takes the kind of its effect. One
+   input command spends one turn however many tabs open. A tab that opens selected spends no Selection turn, as the
+   browser's `open` spends no Keyboard turn.
+2. Past the budget: the tab is refused. Opening it in the background, or selected anyway, still adds a tab for every
+   input, so neither bounds the effect. The program gets no `rate-limited` answer, since its input already replied.
+   The user gets the limit line.
+3. Source key: the tab remembers its latest program input, with the command's source. The user's own mouse button or
+   key press in the page clears it. A page opens a window only in answer to input, so a window request while the mark
+   is set answers the program's input. The flow is explicit in the tab's contract with its applet. It is new state
+   that flows from a command to a later callback, which CLAUDE.md "Applet Attributes" says to raise.
+4. UTERM-075: a new Decision Log entry of 2026-12-12 records the path. No settled text changed.
+
+Files changed:
+
+- `BrowserApplet/BrowserTab.swift`: `ProgramInput`, the tab's latest program input, and `deliver(_:to:for:)`.
+- `BrowserApplet/BrowserWebView.swift`: the view tells the tab when the user's own mouse or key input arrives.
+- `BrowserApplet/BrowserApplet.swift`: a window that answers a program's input goes through the host's Opening gate.
+- `BrowserApplet/BrowserApplet+Input.swift`: input commands deliver through the tab, with the command's source.
+- `docs/scripting.md`: the Opening row and the input notes.
+
+What stays as it was:
+
+- The user's own click spends nothing, also right after a program's input.
+  `testTheUsersInputAfterAProgramsMakesTheNextWindowTheUsers` and `BrowserPopupTests` cover it.
+- A click still counts as the user's for the browser's own gates.
+  `testASynthesizedClickLetsThePageOpenAPopUp` still passes.
+- An input with no source cannot open its window. `testAWindowFromAProgramsClickWithNoSourceIsRefused` covers it.
+
+Known limit: a window that the user's earlier input allowed, and that the page opens only after a program's input,
+is counted against the program. The cost is one turn, or one refused tab when the program has none.
 
 ## Related
 

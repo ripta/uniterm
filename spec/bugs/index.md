@@ -122,7 +122,7 @@
 | [20261207-empty-objects-say-has-no-rows](20261207-empty-objects-say-has-no-rows.md) | A JSON array of empty objects says it has no rows while the status bar counts them | fixed |
 | [20261207-interrupted-repl-entries-leave-tasks-behind](20261207-interrupted-repl-entries-leave-tasks-behind.md) | An interrupted REPL entry leaves its fibers in Janet's task table | fixed |
 | [20261207-ev-wait-in-an-imported-file-returns-at-once](20261207-ev-wait-in-an-imported-file-returns-at-once.md) | An `ev/` wait at the top of a file loaded by Janet's `import` still returns at once | fixed |
-| [20261207-controller-click-opens-pop-ups-with-no-budget](20261207-controller-click-opens-pop-ups-with-no-budget.md) | A controller's click can open selected pop-up tabs and spend no budget | open, not confirmed |
+| [20261207-controller-click-opens-pop-ups-with-no-budget](20261207-controller-click-opens-pop-ups-with-no-budget.md) | A controller's click can open selected pop-up tabs and spend no budget | fixed |
 | [20261207-palette-ui-test-open-tab-wait-proves-nothing](20261207-palette-ui-test-open-tab-wait-proves-nothing.md) | The palette UI tests' wait for a new tab's prompt may pass on the first tab's prompt | fixed |
 | [20261207-terminal-restore-reads-scrollback-files-on-main-thread](20261207-terminal-restore-reads-scrollback-files-on-main-thread.md) | A restored terminal reads and deletes its scrollback files on the main thread | fixed |
 | [20261208-pane-close-starts-a-thread-with-no-cap](20261208-pane-close-starts-a-thread-with-no-cap.md) | Each pane close starts its own thread, with no cap on how many run at once | fixed |
