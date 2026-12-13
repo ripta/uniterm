@@ -67,3 +67,23 @@ notice is dropped again. That case is the sibling bug `20261212-a-tab-save-that-
 Its decision, a place that outlives the window, is not settled here. The fix above does not depend on it. If the
 sibling gets a fallback inside `PaneStatusHost`, this bug's fix is still needed, since the pane guard drops the
 notice before it reaches the host.
+
+## Sweep critique (2026-12-12)
+
+The sweep's critic checked the estimate against the code. It found no open design decision, and the size holds. It
+added these points.
+
+- The sentence above about a close that asks to save is too broad. Only the Save answer waits for the save. Two paths
+  reach the bug. One is Save As on a clean map, where the close asks nothing. The other is Don't Save while a Save is
+  still writing. After the fix, that user sees "could not be saved" just after choosing Don't Save. The notice is
+  true, since the write had already started.
+- The bug is a regression. The write failure went straight to the host until the map viewer got a tab for each file.
+  That change added `post` with its `closed` guard. No ADR, proposal, or doc says a closed pane posts nothing.
+- Only the write failure passes the guard. The read-back refusal, Save As before its panel, and Save before its write
+  each stop at a `closed` check of their own. The map has no success notice, open or closed.
+- The comment on the tab's shut down says a closed tab reports nothing. The fix rewords it.
+- The test must close the applet only after the write has started. A close before that stops the save quietly, and
+  the test would pass for the wrong reason. `BrowserTabSaveTests` has the two signals to copy.
+
+Noted, not part of this fix: a Save As that succeeds after the pane closed still sets the tab's path and starts a file
+watcher on a stopped tab. The watcher's callback does nothing, and it ends with the tab. Traced, not run.
