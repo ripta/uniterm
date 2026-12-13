@@ -4,11 +4,12 @@ restrict:
     message: "scratchpad executables may not take arguments"
   - glob: "/private/tmp/claude-501/s/*"
     message: "scratchpad executables may not take arguments"
-  - prefix: [rt, cg]
-    message: "use cg_* tools instead of calling the rt binary"
   - prefix: [cg]
     message: "use cg_* tools instead of calling the cg binary"
+  - prefix: [rt, cg]
+    message: "use cg_* tools instead of calling the rt binary"
 allow:
+  - prefix: [./Packages/UnitermKit/.build/arm64-apple-macosx/debug/ScriptHelper]
   - exact: [./scripts/check-sandbox-off.sh]
   - exact: [./scripts/check-sandbox-off.sh, .build/DerivedData/Build/Products/Debug/uniterm.app]
   - exact: [./scripts/check-test-pasteboards.sh]
