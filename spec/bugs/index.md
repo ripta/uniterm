@@ -150,3 +150,4 @@
 | [20261212-a-map-save-that-fails-after-its-pane-closed-says-nothing](20261212-a-map-save-that-fails-after-its-pane-closed-says-nothing.md) | A map save that fails after its pane closed says nothing | open, not confirmed |
 | [20261212-a-tab-save-that-ends-after-its-window-closed-says-nothing](20261212-a-tab-save-that-ends-after-its-window-closed-says-nothing.md) | A tab save that ends after its window closed says nothing | open, not confirmed |
 | [20261212-a-drivers-wait-save-fails-as-refused-when-its-run-ends](20261212-a-drivers-wait-save-fails-as-refused-when-its-run-ends.md) | A driver's wait-save fails as refused when its run ends | open, not confirmed |
+| [20261212-the-webkit-record-of-a-deep-profile-differs-between-runs](20261212-the-webkit-record-of-a-deep-profile-differs-between-runs.md) | The WebKit record of a deep profile differs between runs of the same code | open, not confirmed |
