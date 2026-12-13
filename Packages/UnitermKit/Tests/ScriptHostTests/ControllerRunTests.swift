@@ -437,14 +437,19 @@ final class ControllerRunTests: XCTestCase {
   }
 
   /// Catches a command that relays signals or loses them in the package loader. Ctrl-C's SIGINT,
-  /// sent to the command's own process, stops a Janet entry that spins, and one stuck in a module
-  /// it imports, with the status a script that Ctrl-C stopped gets.
+  /// sent to the command's own process, stops a Janet entry that spins, one stuck in a module it
+  /// imports, and one whose module waits on the loop, with the status a script that Ctrl-C
+  /// stopped gets.
   func testSIGINTStopsAJanetPackageInItsEntryAndInAModuleLoad() async throws {
     let cases: [[String: String]] = [
       ["main.janet": "(print \"ready\")\n(flush)\n(while true)\n"],
       [
         "main.janet": "(import ./lib/spin)\n",
         "lib/spin.janet": "(print \"ready\")\n(flush)\n(while true)\n",
+      ],
+      [
+        "main.janet": "(import ./lib/wait)\n",
+        "lib/wait.janet": "(print \"ready\")\n(flush)\n(ev/sleep 30)\n",
       ],
     ]
 
@@ -508,6 +513,7 @@ final class ControllerRunTests: XCTestCase {
         "(ev/sleep 0.1)\n(error \"raised after the wait\")\n",
         "lib/broken.janet:2:1: raised after the wait"
       ),
+      ("(def x 1)\n(inc :not-a-number)\n", "lib/broken.janet:2:1: "),
     ]
 
     for (source, message) in cases {
@@ -522,6 +528,39 @@ final class ControllerRunTests: XCTestCase {
       XCTAssertTrue(failed.standardError.contains("lib/broken.janet"), failed.standardError)
       XCTAssertFalse(failed.standardOutput.contains("not reached"), failed.standardOutput)
     }
+  }
+
+  /// Catches a loader that turns a module's error value into text. An entry that catches a
+  /// failed import gets the value the module raised, so it can read the value's fields.
+  func testAPackageModulesErrorValueReachesTheCodeThatCatchesTheImport() async throws {
+    let package = try janetPackage([
+      "main.janet": """
+      (try
+        (import ./lib/broken)
+        ([failure] (print (get failure :kind))))
+      (print "end")
+
+      """,
+      "lib/broken.janet": "(error {:kind :out-of-stock})\n",
+    ])
+    let caught = try await runJanet(package)
+
+    XCTAssertEqual(caught.status, 0, caught.standardError)
+    XCTAssertEqual(caught.standardOutput, "out-of-stock\nend\n")
+  }
+
+  /// Catches a package module that prints Janet's compile warnings while the entry prints none
+  /// for the same code. A package's files are all compiled alike.
+  func testAPackageModulePrintsNoCompileWarningTheEntryWouldNotPrint() async throws {
+    let code = "(defn old :deprecated [] 1)\n(print (old))\n"
+    let entry = try await runJanet(try janetPackage(["main.janet": code]))
+    let module = try await runJanet(
+      try janetPackage(["main.janet": "(import ./lib/m)\n", "lib/m.janet": code]))
+
+    XCTAssertEqual(entry.standardOutput, "1\n", entry.standardError)
+    XCTAssertEqual(module.standardOutput, "1\n", module.standardError)
+    XCTAssertFalse(entry.standardError.contains("warning"), entry.standardError)
+    XCTAssertFalse(module.standardError.contains("warning"), module.standardError)
   }
 
   // MARK: Native

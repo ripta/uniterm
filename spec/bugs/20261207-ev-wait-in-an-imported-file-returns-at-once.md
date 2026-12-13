@@ -122,8 +122,13 @@ The fix makes the package loader agree with them.
 - `DeclaredFileRunTests`: `testAFileThatWaitsWhileItLoadsFinishesBeforeTheScriptGoesOn` pins the plain `import` and
   `dofile` behavior. It passed before the fix, so it pins the behavior and not a bug.
 
-Behavior that changed: a package module may wait while it loads. A package module's compile now goes through Janet's
-own `run-context`, as a plain imported file's does. Whether that prints lint warnings the old loader did not was not
-checked.
+Behavior that changed: a package module may wait while it loads. Three things stay as they were, each with a test in
+`ControllerRunTests`.
+
+- A module's error value that is not text reaches the code that catches the import unchanged. A text error gains the
+  module's file and line.
+- Ctrl-C during a module's wait ends the run with status 130.
+- A module prints no compile warning. Janet's `run-context` prints lint warnings, and the entry's compile prints none,
+  so the loader turns them off for a module.
 
 UTERM-003's Decision Log has a 2026-12-12 entry that replaces "A module that waits while it loads fails its import."

@@ -4268,8 +4268,12 @@ static const JanetReg package_cfuns[] = {
  * runs the loop as it does for a wait in the entry. So the import returns once the module has
  * loaded. A loader that ran each form on a fiber of its own from C could not wait.
  *
- * A module that fails raises in the importing code, in a message that names the module's file and
- * the failing line.
+ * `run-context` prints Janet's lint warnings, and the entry's own compile prints none. The loader
+ * turns them off for a module, so a package's files are all compiled alike.
+ *
+ * A module that fails raises in the importing code. A parse error, a compile error, and an error
+ * whose value is text raise a message that names the module's file and the failing line. Any other
+ * error value is raised as it is, so code that catches the import can read it.
  */
 static void install_package_loader(JanetTable *env) {
     janet_cfuns(env, NULL, package_cfuns);
@@ -4281,14 +4285,17 @@ static void install_package_loader(JanetTable *env) {
         "(put module/loaders :uniterm-package\n"
         "  (fn [path & _]\n"
         "    (def [env source] (_uniterm/package-open path))\n"
+        "    (put env *lint-warn* :none)\n"
         "    (var sent false)\n"
         "    (var failure nil)\n"
+        "    (var raised nil)\n"
         "    (defn fail [message]\n"
         "      (put env :exit true)\n"
-        "      (unless failure (set failure message)))\n"
-        "    (defn raised [fiber value]\n"
-        "      (def frame (find |(get $ :source-line) (debug/stack fiber)))\n"
-        "      (def text (if (bytes? value) value (string/format \"%q\" value)))\n"
+        "      (unless (or failure raised) (set failure message)))\n"
+        "    (defn located [fiber text]\n"
+        "      (def stack (debug/stack fiber))\n"
+        "      (def frame (or (find |(and (= (get $ :source) path) (get $ :source-line)) stack)\n"
+        "                     (find |(get $ :source-line) stack)))\n"
         "      (if frame\n"
         "        (string (get frame :source path) \":\" (frame :source-line) \":\"\n"
         "                (frame :source-column) \": \" text)\n"
@@ -4309,8 +4316,14 @@ static void install_package_loader(JanetTable *env) {
         "                                         \": compile error: \" message)))\n"
         "       :on-status (fn [fiber value]\n"
         "                    (unless (= (fiber/status fiber) :dead)\n"
-        "                      (fail (raised fiber value))))})\n"
+        "                      (put env :exit true)\n"
+        "                      (unless (or failure raised) (set raised [fiber value]))))})\n"
         "    (when failure (error failure))\n"
+        "    (when raised\n"
+        "      (def [fiber value] raised)\n"
+        "      (if (bytes? value)\n"
+        "        (error (located fiber value))\n"
+        "        (propagate value fiber)))\n"
         "    env))\n";
     Janet ignored;
 
