@@ -731,8 +731,10 @@ public final class DebugControl {
 
     timedEpisode = episode
 
-    timer = Task { @MainActor [weak self, clock, deadline] in
-      try? await clock.sleep(for: deadline)
+    let wake = clock.sleeper(after: deadline)
+
+    timer = Task { @MainActor [weak self] in
+      try? await wake()
 
       guard !Task.isCancelled, let self, timedEpisode == episode, !stopped else { return }
 
@@ -866,5 +868,16 @@ public final class DebugControl {
     }
 
     return .ended
+  }
+}
+
+extension Clock where Duration == Swift.Duration {
+  /// A sleep until `duration` past now, with the end instant read at this call. The deadline's task
+  /// starts on a later turn of the main actor, and a sleep that read the clock there would count the
+  /// deadline from that turn instead of from the pause.
+  fileprivate func sleeper(after duration: Duration) -> @Sendable () async throws -> Void {
+    let end = now.advanced(by: duration)
+
+    return { try await self.sleep(until: end, tolerance: nil) }
   }
 }

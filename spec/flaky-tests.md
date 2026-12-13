@@ -105,6 +105,38 @@ fixed ones.
   stand-in now uses. The new 0.7 s stand-in test failed before the fix and passes now.
 - Status: fixed locally, no CI sighting. Stays under Potential until CI runs are clean.
 
+### `DebuggerTests.testAStepPausesAgainInTheSameEpisodeWithoutRestartingTheDeadline`, a deadline counted from a late timer
+
+- Seen: 2026-12-12, once, in a full local `caffeinate -dimsu make test-package` run on `develop`, cg run X96VVD. It did
+  not run in CI, so it adds nothing to N. The test ran in the full serial run, after
+  `testARecoveryForTheUserResumesThePageAndTurnsDebuggingOff`. Its class passed alone 15 of 15 times, and four other
+  full runs that day passed it. The work in flight touched no inspector code.
+- Evidence: `DebuggerTests.swift:712`, the shared `expectUntil`, failed after its 20 s wait with
+  `[breakpointResolved(breakpoint: 1, line: 2, column: 2)]`. The test took 24.55 s. The wait that failed was the last
+  one, for the deadline's recovery, not the wait for the step's pause. Had the step's wait failed, the next line would
+  have read `heard.pauses[1]` from fewer than two pauses and trapped, and no trap happened. The episode check after it
+  raised no error either. So both pauses arrived in one episode, and the deadline never fired after the manual clock
+  moved 31 s.
+- Cause, reproduced: `DebugControl.startTimer` started a task that called `clock.sleep(for: deadline)`. That task runs
+  on a later turn of the main actor, and the sleep read the clock only then. The test moves its `ManualClock` 20 s as
+  soon as it sees the first pause. When the test's poll was already queued ahead of the timer's task, the clock moved
+  first, and the deadline landed at 50 s. The test's 31 s never reached it. A busy full run makes that order more
+  likely. The same delay applied in the app, where the deadline counted from the task's first turn instead of from the
+  pause that the class's doc names.
+- Forced order: `testTheDeadlineCountsFromThePauseEvenWhenItsTimerStartsLate` moves the clock 31 s inside the first
+  pause's callback. That runs in the same turn as `startTimer`, before the timer's task can start. Before the fix it
+  failed after 24.56 s with the sighting's text, `[breakpointResolved(breakpoint: 1, line: 2, column: 2)]`, and
+  `clock=31.0 seconds sleeps=1`. It passes with the fix.
+- Fix: "Count the debugger deadline from the pause, not from its timer's first turn". `startTimer` reads the end instant
+  when the pause arrives and sleeps until it. `testTheDeadlineResumesThePageAndARecurringBreakpointCannotPauseItAgain`
+  moves the clock the same way, so the fix covers its first stage too. Its own sighting above failed at a later stage
+  and has another cause.
+- Tracing kept: the step test's waits now name their stage, and print the pauses' episodes, the watch ends, the manual
+  clock's time, and its count of sleeps. A sleep count of 1 with the clock past 30 s at the deadline wait would mean a
+  deadline set from a late reading again.
+- No N: one local sighting, so no Count line.
+- Status: fixed locally, no CI sighting. Stays under Potential until CI runs are clean.
+
 ### A UI shard, cut off by its 38-minute test step with no test failed
 
 - Seen: 2026-12-12, once in CI, in `app (0)` of PR #248's run 48966876233, attempt 1. Every test that finished passed.

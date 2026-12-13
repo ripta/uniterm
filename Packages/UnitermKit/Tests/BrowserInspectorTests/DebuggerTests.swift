@@ -458,13 +458,47 @@ final class DebuggerTests: XCTestCase {
 
     try control.step(.over)
 
-    await expectUntil({ heard.pauses.count >= 2 }, "\(heard.notices)")
+    await expectUntil(
+      { heard.pauses.count >= 2 },
+      "the step did not pause again: \(heard.notices) \(state(heard, clock))")
     XCTAssertEqual(heard.pauses[0].episode, heard.pauses[1].episode)
 
     clock.advance(by: .seconds(11))
 
     await expectUntil(
-      { heard.notices.contains(.recovered(reason: "deadline")) }, "\(heard.notices)")
+      { heard.notices.contains(.recovered(reason: "deadline")) },
+      "no deadline recovery: \(heard.notices) \(state(heard, clock))")
+
+    await control.stop()
+  }
+
+  /// Catches a deadline counted from when its timer's task first runs instead of from the pause.
+  /// That task runs on a later turn of the main actor, so a clock that moved first pushed the
+  /// deadline out by as much as it moved. Here the clock passes the deadline inside the pause
+  /// callback, before the timer's task can run, and the deadline must still fire.
+  func testTheDeadlineCountsFromThePauseEvenWhenItsTimerStartsLate() async throws {
+    let server = try await FixtureServer.start(handler: pages)
+
+    defer { server.stop() }
+
+    let fixture = await page(server)
+    let clock = ManualClock()
+    let heard = Heard()
+
+    let control = try await DebugControl.start(
+      on: fixture.webView, gate: gate, clock: clock,
+      onPause: { pause in
+        if heard.pauses.isEmpty { clock.advance(by: .seconds(31)) }
+
+        heard.pauses.append(pause)
+      },
+      onNotice: { heard.notices.append($0) }, onEnd: { heard.ends.append($0) })
+
+    _ = try armed(control, server)
+
+    await expectUntil(
+      { heard.notices.contains(.recovered(reason: "deadline")) },
+      "no deadline recovery: \(heard.notices) \(state(heard, clock))")
 
     await control.stop()
   }
@@ -710,6 +744,12 @@ extension DebuggerTests {
     let found = await until(20, condition)
 
     XCTAssertTrue(found, message())
+  }
+
+  /// The pauses by episode, and where the manual clock and its sleeps stood. The deadline's timer
+  /// is the only sleep on the clock until a recovery starts.
+  fileprivate func state(_ heard: Heard, _ clock: ManualClock) -> String {
+    "pauses=\(heard.pauses.map(\.episode)) ends=\(heard.ends) clock=\(clock.now.offset) sleeps=\(clock.sleeping)"
   }
 
   fileprivate func boundedCount(in webView: WKWebView, seconds: Double) async -> Int? {
