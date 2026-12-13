@@ -31,7 +31,6 @@ final class TerminalSessionIntegrationTests: XCTestCase {
   private var restrictedFolders: [URL] = []
 
   override func setUp() async throws {
-    continueAfterFailure = false
     _ = NSApplication.shared
 
     sandbox = FileManager.default.temporaryDirectory.appending(
@@ -850,6 +849,8 @@ final class TerminalSessionIntegrationTests: XCTestCase {
 
     XCTAssertEqual(requests.count, 1, "a flood of writes queued a prompt for each")
     XCTAssertEqual(pasteboard.string(forType: .string), "BEFORE-FLOOD")
+
+    guard requests.count == 1 else { throw CancellationError() }
 
     requests[0].resolve(.deny)
     try await Task.sleep(for: .milliseconds(300))

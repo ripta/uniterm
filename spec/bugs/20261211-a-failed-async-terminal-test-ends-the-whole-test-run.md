@@ -1,6 +1,7 @@
 # A failed async terminal test ends the whole test run
 
-**Status:** open
+**Status:** fixed 2026-12-12
+**Fixed:** 2026-12-12
 **Validation:** confirmed under lldb on 2026-12-11. `xctest` exits normally with status 75. It is not a crash
 **Estimate:** medium; no open design decisions. Triaged 2026-12-12, details under "Estimate, 2026-12-12". The
 "Sweep critique (2026-12-12)" section corrects the size, the flood test's fix, and the check's rule
@@ -89,3 +90,16 @@ The check's rule:
 
 Keeping the setting and making each precondition throw does not fix the bug. Any recorded failure ends the run, and
 `waitUntil` records one before it throws.
+
+## Fix, 2026-12-12
+
+The five package test classes that held async tests no longer set `continueAfterFailure = false`:
+`TerminalSessionIntegrationTests`, `TerminalFrameCaptureTests`, `SessionLeaderSignalTests`,
+`SurfaceCreationFileCallTests`, and `ReplProcessTreeTests`. A failed assertion in an async test now fails that one test,
+and the rest of the run goes on.
+
+The flood test in `TerminalSessionIntegrationTests` now stops with a thrown error when the request count is not 1. It
+no longer reaches `requests[0]` with a wrong count. A read of the other post-assert lines found no other trap.
+
+`scripts/check-async-continue-after-failure.sh` is wired into `make check`. It pins the fix, not the status-75 exit.
+It failed on the five files before the fix and passes after it.
