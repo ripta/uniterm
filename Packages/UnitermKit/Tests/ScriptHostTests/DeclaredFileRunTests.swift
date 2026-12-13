@@ -497,6 +497,29 @@ final class DeclaredFileRunTests: XCTestCase {
     XCTAssertTrue(result.standardError.contains("sibling"), result.standardError)
   }
 
+  /// Catches a file loaded by Janet's own `import` or `dofile` that returns at its first wait
+  /// and drops what follows. The file finishes loading before the script goes on, as a package
+  /// module does. The order of the lines is the proof, so no time is measured.
+  func testAFileThatWaitsWhileItLoadsFinishesBeforeTheScriptGoesOn() async throws {
+    let module = work.appendingPathComponent("waits.janet")
+
+    try Data("(print \"start\")\n(do (ev/sleep 0.1) (print \"after\"))\n(def value 7)\n".utf8)
+      .write(to: module)
+
+    let importing = try source(
+      "(import ./waits)\n(print waits/value)\n(print \"end\")\n", named: "importing")
+    let imported = try await run(importing, allow: ["fs-read"])
+
+    XCTAssertEqual(imported.status, 0, imported.standardError)
+    XCTAssertEqual(imported.standardOutput, "start\nafter\n7\nend\n")
+
+    let running = try source("(dofile \"\(module.path)\")\n(print \"end\")\n", named: "running")
+    let ran = try await run(running, allow: ["fs-read"])
+
+    XCTAssertEqual(ran.status, 0, ran.standardError)
+    XCTAssertEqual(ran.standardOutput, "start\nafter\nend\n")
+  }
+
   /// Catches a declared file that reaches the bundled module's calls without the power it
   /// declared. The error names the permission and the declaration, and the calls it did declare
   /// still run.

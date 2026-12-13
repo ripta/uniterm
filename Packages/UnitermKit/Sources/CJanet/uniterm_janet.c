@@ -4109,9 +4109,9 @@ static void bind_declaration_form(JanetTable *env) {
  * The package loader.
  *
  * One package runs per VM, on the VM's thread, so its files are kept in statics for the run. The
- * resolver and the loader are host functions with names no script would choose, reached through
+ * resolver and the opener are host functions with names no script would choose, reached through
  * the one module path and the one loader this file installs. A script that calls them directly
- * gets nothing the import could not give it.
+ * gets only its own package's files, which an import already gives it.
  */
 static const uniterm_package *active_package;
 static JanetTable *package_env;
@@ -4230,12 +4230,11 @@ static Janet cfun_package_resolve(int32_t argc, Janet *argv) {
 }
 
 /*
- * The one module loader. It runs a package file in a fresh environment whose current file is the
- * file's packaged path, as Janet's own source loader does, and returns that environment. A failure
- * in the module raises in the importing code.
+ * Hands the one module loader a package file: its source, and a fresh environment whose current
+ * file is the file's packaged path, as Janet's own source loader sets up.
  */
-static Janet cfun_package_load(int32_t argc, Janet *argv) {
-    janet_arity(argc, 1, -1);
+static Janet cfun_package_open(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
 
     const char *name = (const char *)janet_getstring(argv, 0);
     int index = package_index(name);
@@ -4248,104 +4247,29 @@ static Janet cfun_package_load(int32_t argc, Janet *argv) {
     janet_table_put(env, janet_ckeywordv("current-file"), janet_cstringv(name));
     janet_table_put(env, janet_ckeywordv("source"), janet_cstringv(name));
 
-    Janet rooted = janet_wrap_table(env);
+    Janet opened[2] = {janet_wrap_table(env),
+                       janet_stringv(active_package->sources[index],
+                                     (int32_t)active_package->lengths[index])};
 
-    janet_gcroot(rooted);
-
-    const uint8_t *source = active_package->sources[index];
-    size_t length = active_package->lengths[index];
-    JanetParser *parser = janet_abstract(&janet_parser_type, sizeof(JanetParser));
-    Janet parser_value = janet_wrap_abstract(parser);
-    JanetString where = janet_cstring(name);
-    Janet where_value = janet_wrap_string(where);
-    size_t offset = 0;
-    JanetSignal failed = JANET_SIGNAL_OK;
-    Janet failure = janet_wrap_nil();
-
-    janet_gcroot(parser_value);
-    janet_gcroot(where_value);
-    janet_parser_init(parser);
-
-    while (failed == JANET_SIGNAL_OK) {
-        while (failed == JANET_SIGNAL_OK && janet_parser_has_more(parser)) {
-            Janet form = janet_parser_produce(parser);
-            JanetCompileResult compiled = janet_compile(form, env, where);
-
-            if (compiled.status != JANET_COMPILE_OK) {
-                failure = janet_wrap_string(janet_formatc("%s:%d:%d: compile error: %S", name,
-                                                          compiled.error_mapping.line,
-                                                          compiled.error_mapping.column,
-                                                          compiled.error));
-                failed = JANET_SIGNAL_ERROR;
-
-                break;
-            }
-
-            JanetFiber *fiber = janet_fiber(janet_thunk(compiled.funcdef), 64, 0, NULL);
-            Janet value = janet_wrap_nil();
-
-            fiber->env = env;
-
-            JanetSignal signal = janet_continue(fiber, janet_wrap_nil(), &value);
-
-            if (signal == JANET_SIGNAL_EVENT) {
-                /*
-                 * The importing form's fiber is the root that a wait would resume, and it is
-                 * running this loader. The wait can never finish here, so its timers go stale.
-                 */
-                janet_root_fiber()->sched_id++;
-                failed = JANET_SIGNAL_ERROR;
-                failure = janet_wrap_string(janet_formatc(
-                    "%s: a module cannot wait on the event loop while it loads, so call ev/ "
-                    "functions from a function the entry runs",
-                    name));
-            } else if (signal != JANET_SIGNAL_OK) {
-                failed = signal == JANET_SIGNAL_INTERRUPT ? JANET_SIGNAL_INTERRUPT
-                                                          : JANET_SIGNAL_ERROR;
-                failure = value;
-            }
-        }
-
-        if (failed != JANET_SIGNAL_OK) break;
-
-        enum JanetParserStatus status = janet_parser_status(parser);
-
-        if (status == JANET_PARSE_DEAD) break;
-
-        if (status == JANET_PARSE_ERROR) {
-            failure = janet_wrap_string(janet_formatc("%s:%d:%d: parse error: %s", name,
-                                                      (int32_t)parser->line,
-                                                      (int32_t)parser->column,
-                                                      janet_parser_error(parser)));
-            failed = JANET_SIGNAL_ERROR;
-
-            break;
-        }
-
-        if (offset >= length) {
-            janet_parser_eof(parser);
-        } else {
-            janet_parser_consume(parser, source[offset++]);
-        }
-    }
-
-    janet_gcunroot(parser_value);
-    janet_gcunroot(where_value);
-    janet_gcunroot(rooted);
-
-    if (failed != JANET_SIGNAL_OK) janet_signalv(failed, failure);
-
-    return janet_wrap_table(env);
+    return janet_wrap_tuple(janet_tuple_n(opened, 2));
 }
 
 static const JanetReg package_cfuns[] = {
     {"_uniterm/package-resolve", cfun_package_resolve, NULL},
-    {"_uniterm/package-load", cfun_package_load, NULL},
+    {"_uniterm/package-open", cfun_package_open, NULL},
     {NULL, NULL, NULL}};
 
 /*
  * Replaces Janet's module paths and loaders with the package's, in the arrays every import reads.
  * Janet's source, native, and image loaders are removed, not only bypassed.
+ *
+ * The loader runs a module's forms with Janet's own `run-context`, inside the importing form's
+ * fiber. A module that waits on the event loop while it loads suspends that fiber, and the host
+ * runs the loop as it does for a wait in the entry. So the import returns once the module has
+ * loaded. A loader that ran each form on a fiber of its own from C could not wait.
+ *
+ * A module that fails raises in the importing code, in a message that names the module's file and
+ * the failing line.
  */
 static void install_package_loader(JanetTable *env) {
     janet_cfuns(env, NULL, package_cfuns);
@@ -4354,7 +4278,40 @@ static void install_package_loader(JanetTable *env) {
         "(array/clear module/paths)\n"
         "(array/push module/paths [(fn [path] (_uniterm/package-resolve path)) :uniterm-package])\n"
         "(each loader (keys module/loaders) (put module/loaders loader nil))\n"
-        "(put module/loaders :uniterm-package (fn [path & _] (_uniterm/package-load path)))\n";
+        "(put module/loaders :uniterm-package\n"
+        "  (fn [path & _]\n"
+        "    (def [env source] (_uniterm/package-open path))\n"
+        "    (var sent false)\n"
+        "    (var failure nil)\n"
+        "    (defn fail [message]\n"
+        "      (put env :exit true)\n"
+        "      (unless failure (set failure message)))\n"
+        "    (defn raised [fiber value]\n"
+        "      (def frame (find |(get $ :source-line) (debug/stack fiber)))\n"
+        "      (def text (if (bytes? value) value (string/format \"%q\" value)))\n"
+        "      (if frame\n"
+        "        (string (get frame :source path) \":\" (frame :source-line) \":\"\n"
+        "                (frame :source-column) \": \" text)\n"
+        "        (string path \": \" text)))\n"
+        "    (run-context\n"
+        "      {:env env\n"
+        "       :source path\n"
+        "       :chunks (fn [buffer _]\n"
+        "                 (unless sent\n"
+        "                   (set sent true)\n"
+        "                   (buffer/push buffer source)))\n"
+        "       :on-parse-error (fn [parser where]\n"
+        "                         (def [line column] (parser/where parser))\n"
+        "                         (fail (string where \":\" line \":\" column \": parse error: \"\n"
+        "                                       (parser/error parser))))\n"
+        "       :on-compile-error (fn [message _ where line column]\n"
+        "                           (fail (string where \":\" (or line 0) \":\" (or column 0)\n"
+        "                                         \": compile error: \" message)))\n"
+        "       :on-status (fn [fiber value]\n"
+        "                    (unless (= (fiber/status fiber) :dead)\n"
+        "                      (fail (raised fiber value))))})\n"
+        "    (when failure (error failure))\n"
+        "    env))\n";
     Janet ignored;
 
     if (janet_dostring(env, setup, "uniterm-package-loader", &ignored) != 0) {

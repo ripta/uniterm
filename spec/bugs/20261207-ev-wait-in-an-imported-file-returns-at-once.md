@@ -1,9 +1,13 @@
 # An `ev/` wait at the top of a file loaded by Janet's `import` still returns at once
 
-**Status:** open
-**Estimate:** medium; one non-trivial decision: whether a wait in a plain imported file fails or waits. The 2026-12-10 sweep's critic traced that a plain `import` probably already waits, so failing it would break a working wait (see "Sweep critique"). Triage judged the call trivial, and the critic disputed it. A later emulation run on 2026-12-10 showed the plain import waits (see "Repro run"). It did not go through the host.
+**Status:** fixed 2026-12-12
+**Fixed:** 2026-12-12. The reported symptom was false: a file loaded by Janet's own `import` or `dofile` already waits.
+A run through the host confirmed it. What was wrong was the other loader. A package module that waited failed its
+import. The package loader now runs a module's forms with Janet's `run-context`, inside the importing form's fiber, so a
+package module that waits finishes loading before its import returns. See "Fix note (2026-12-12)".
+**Estimate:** medium; one decision, which way the two loaders agree. Waiting everywhere is the complete option. It
+leaves one behavior and breaks no wait that works.
 **Observed:** 2026-12-07, while fixing `20261206-ev-sleep-returns-at-once-in-scripts.md`
-**Validation:** reported by the fix's implementer from the code. Not reproduced. The 2026-12-10 triage traced the code and ran nothing. No `janet` binary is installed, and a triage run adds no test.
 
 ## Observed
 
@@ -94,3 +98,32 @@ A run through the host was tried. The built `ScriptHelper run --allow fs-read` o
 No existing package test covers a wait inside a plain `import`. `testAnImportFromADeclaredFileFindsNothing` in `DeclaredFileRunTests.swift` covers only a module without a wait.
 
 The reported symptom is not reproduced. What remains is the design question above, which only the user settles. A package test with `fs-read` granted, asserting that the import waits, would confirm the result through the host.
+
+## Fix note (2026-12-12)
+
+Host run. A scratch test ran three scripts through the real host with `fs-read` granted.
+
+- `(import ./waits)`, where the module sleeps 0.5 s between two prints: status 0, output `start`, `after`, `1`, `end`,
+  in 0.73 s.
+- `(dofile ".../waits.janet")`: status 0, output `start`, `after`, `end`.
+- `(print "end")` alone, as a baseline: 0.02 s.
+
+So the plain loaders wait, and nothing is dropped. The REPL was not run. It installs the same form driver, by trace.
+
+The fix makes the package loader agree with them.
+
+- `Packages/UnitermKit/Sources/CJanet/uniterm_janet.c`: the C loader that ran each module form on a fiber of its own is
+  gone. A host function now hands the loader a module's source and a fresh environment, and the loader runs them with
+  `run-context`. A failing module raises in the importing code, in a message that names the module's file and line.
+- `ControllerRunTests`: `testAPackageModuleThatWaitsFinishesLoadingBeforeItsImportReturns` failed on the unfixed code
+  with "a module cannot wait on the event loop while it loads". It covers a nested import that waits too.
+  `testAFailingPackageModuleFailsItsImportAndNamesItsFile` covers a parse error, a compile error, and an error raised
+  after a wait.
+- `DeclaredFileRunTests`: `testAFileThatWaitsWhileItLoadsFinishesBeforeTheScriptGoesOn` pins the plain `import` and
+  `dofile` behavior. It passed before the fix, so it pins the behavior and not a bug.
+
+Behavior that changed: a package module may wait while it loads. A package module's compile now goes through Janet's
+own `run-context`, as a plain imported file's does. Whether that prints lint warnings the old loader did not was not
+checked.
+
+UTERM-003's Decision Log has a 2026-12-12 entry that replaces "A module that waits while it loads fails its import."

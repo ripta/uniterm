@@ -463,10 +463,9 @@ final class ControllerRunTests: XCTestCase {
     }
   }
 
-  /// Catches a package entry that drops the rest of a function at `ev/sleep`, and a module that
-  /// waits while it loads. The entry runs its forms on the loop. A module is loaded inside the
-  /// importing form's fiber, so a wait there cannot finish, and it must fail the import by name.
-  func testAPackageEntryWaitsOnTheLoopAndAModuleThatWaitsFailsItsImport() async throws {
+  /// Catches a package entry that drops the rest of a function at `ev/sleep`. The entry runs its
+  /// forms on the loop.
+  func testAPackageEntryWaitsOnTheLoop() async throws {
     let waiting = try janetPackage([
       "main.janet": "(defn f [] (ev/sleep 0.1) (print \"after\"))\n(f)\n(print \"end\")\n"
     ])
@@ -474,17 +473,55 @@ final class ControllerRunTests: XCTestCase {
 
     XCTAssertEqual(entry.status, 0, entry.standardError)
     XCTAssertEqual(entry.standardOutput, "after\nend\n")
+  }
 
+  /// Catches a package module whose wait fails its import, or drops what follows the wait. A
+  /// module that waits while it loads finishes loading before the import returns, as a file
+  /// loaded by Janet's own `import` does. The order of the lines is the proof, so no time is
+  /// measured. It cannot prove how long the wait took.
+  func testAPackageModuleThatWaitsFinishesLoadingBeforeItsImportReturns() async throws {
     let module = try janetPackage([
-      "main.janet": "(import ./lib/wait)\n(print \"not reached\")\n",
-      "lib/wait.janet": "(ev/sleep 0.1)\n",
-    ])
-    let failed = try await runJanet(module)
+      "main.janet": "(import ./lib/wait)\n(print wait/value)\n(print \"end\")\n",
+      "lib/wait.janet": """
+      (print "start")
+      (do (ev/sleep 0.1) (print "after"))
+      (import ./deeper)
+      (def value deeper/value)
 
-    XCTAssertEqual(failed.status, 1, failed.standardError)
-    XCTAssertTrue(
-      failed.standardError.contains("cannot wait on the event loop"), failed.standardError)
-    XCTAssertFalse(failed.standardOutput.contains("not reached"), failed.standardOutput)
+      """,
+      "lib/deeper.janet": "(ev/sleep 0.1)\n(print \"deeper\")\n(def value 7)\n",
+    ])
+    let loaded = try await runJanet(module)
+
+    XCTAssertEqual(loaded.status, 0, loaded.standardError)
+    XCTAssertEqual(loaded.standardOutput, "start\nafter\ndeeper\n7\nend\n")
+  }
+
+  /// Catches a package module whose failure is lost, or lets the entry run on. Each failure ends
+  /// the run and names the module's file, whether the module fails to parse, to compile, or
+  /// raises after a wait.
+  func testAFailingPackageModuleFailsItsImportAndNamesItsFile() async throws {
+    let cases = [
+      ("(print \"open\"\n", "parse error"),
+      ("(def x 1)\n(missing-function 1)\n", "lib/broken.janet:2:1: compile error"),
+      (
+        "(ev/sleep 0.1)\n(error \"raised after the wait\")\n",
+        "lib/broken.janet:2:1: raised after the wait"
+      ),
+    ]
+
+    for (source, message) in cases {
+      let package = try janetPackage([
+        "main.janet": "(import ./lib/broken)\n(print \"not reached\")\n",
+        "lib/broken.janet": source,
+      ])
+      let failed = try await runJanet(package)
+
+      XCTAssertEqual(failed.status, 1, "\(message): \(failed.standardError)")
+      XCTAssertTrue(failed.standardError.contains(message), failed.standardError)
+      XCTAssertTrue(failed.standardError.contains("lib/broken.janet"), failed.standardError)
+      XCTAssertFalse(failed.standardOutput.contains("not reached"), failed.standardOutput)
+    }
   }
 
   // MARK: Native
