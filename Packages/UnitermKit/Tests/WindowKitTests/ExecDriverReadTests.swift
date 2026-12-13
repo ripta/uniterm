@@ -4,12 +4,16 @@ import AppletKit
 import ControllerPackage
 import ExecDriver
 import ExecTestSupport
+import HelperHost
+import ImageTestSupport
+import ImageViewerModel
 import PaneModel
 import ScriptHost
 import ScriptWire
 import SourceAccess
 import XCTest
 
+@testable import ImageViewerApplet
 @testable import WindowKit
 
 /// An exec driver's request to have paths read, from the window's side. A real driver process sits
@@ -880,6 +884,172 @@ final class ExecDriverReadTests: XCTestCase {
 
     XCTAssertEqual(messages(anchor).count, 1, "a second failure reached the driver")
     XCTAssertEqual(anchor.log.filter { $0 == "got error refused" }.count, 1)
+  }
+
+  // MARK: A driver's image pane
+
+  /// A folder of two images in the scope, with a link to an image outside it, and a text file and
+  /// an image outside the scope. The fixture's paths are real, so the pane reports them as written.
+  private func pictures() throws -> (folder: URL, outside: URL) {
+    let folder = base.appendingPathComponent("scope/pics", isDirectory: true)
+    let outside = base.appendingPathComponent("outside", isDirectory: true)
+
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+
+    for name in ["a.png", "b.png"] {
+      try ImageFixtures.write(ImageFixtures.png(), named: name, in: folder)
+    }
+
+    try ImageFixtures.write(ImageFixtures.png(width: 40, height: 40), named: "o.png", in: outside)
+    try Data("not an image".utf8).write(to: outside.appendingPathComponent("notes.txt"))
+    try FileManager.default.createSymbolicLink(
+      atPath: folder.appendingPathComponent("link.png").path,
+      withDestinationPath: outside.appendingPathComponent("o.png").path)
+
+    return (folder, outside)
+  }
+
+  /// An image pane that decodes through the helper built beside the tests.
+  private func imagePane() -> () -> any Applet {
+    let start = scopePath
+
+    return {
+      ImageViewerApplet(
+        startDirectory: start,
+        settings: HelperSettings(location: HelperLocation(url: ImageFixtures.packageHelper())),
+        helperBudget: .shared, bitmapBudget: .shared, directories: .testing())
+    }
+  }
+
+  private func viewer(_ anchor: Anchor) throws -> ImageViewerApplet {
+    try XCTUnwrap(anchor.controller.paneArea.applet(for: anchor.pane) as? ImageViewerApplet)
+  }
+
+  private func settle(_ name: String, _ arguments: String = "{}") -> String {
+    #"settle:{"name":"\#(name)","arguments":\#(arguments)}"#
+  }
+
+  private func show(_ path: String) -> String {
+    settle("show", #"{"path":"\#(path)"}"#)
+  }
+
+  /// What each settled wait answered, oldest first, as JSON text.
+  private func settled(_ anchor: Anchor) -> [String] {
+    anchor.log.filter { $0.hasPrefix("settled: ") }.map { String($0.dropFirst(9)) }
+  }
+
+  /// Catches a driver's read grant that never reaches the image viewer, a command that names no
+  /// tab acting on a tab uniterm picked, a step onto a link out of the scope, and an outside path
+  /// that tells its cause apart. A real driver asks for a pictures folder, the user allows it, and
+  /// the driver drives its own image pane.
+  ///
+  /// A step with no tab is refused before it reaches the pane. A show of the folder settles on
+  /// its first image with the path, the index, the count, and the partial flag, and so does a step
+  /// once the listing ends, in the reply and the event alike. The step onto the link is skipped,
+  /// and no path outside the scope reaches the driver. Outside the scope, a show of an image the
+  /// driver may not read, a text file, and a missing path each get the one error. A show of a file
+  /// in the scope lists the file's folder beside it, so a step finds its siblings.
+  ///
+  /// The read grant, the redaction, and the tab rule were built before this test. It pins them for
+  /// a real driver and a real image pane.
+  func testADriverHoldingAGrantShowsAndStepsItsImagePaneByTab() async throws {
+    let (folder, outside) = try pictures()
+    let noTab =
+      #"request:{"type":"command","name":"next","pane-id":"@own","applet":"image-viewer","schema":[0,0],"arguments":{}}"#
+    let anchor = try startAnchor(
+      [
+        request([folder.path]), noTab, show(folder.path), "listed", settle("next"),
+        settle("last"), show(outside.appendingPathComponent("o.png").path),
+        show(outside.appendingPathComponent("notes.txt").path),
+        show(outside.appendingPathComponent("none.png").path),
+        show(folder.appendingPathComponent("b.png").path), "listed", settle("first"),
+      ], type: ImageViewerDescription.typeID, applet: imagePane())
+
+    try await allow(anchor)
+
+    let pane = try viewer(anchor)
+
+    await waitUntil("every command is answered", detail: "\(anchor.log)") {
+      messages(anchor).count == 4 && settled(anchor).count == 5
+    }
+
+    let refusals = messages(anchor)
+
+    XCTAssertTrue(refusals[0].contains("has tabs, so the next command names one"), "\(refusals)")
+    XCTAssertEqual(
+      Array(refusals.dropFirst()),
+      Array(repeating: "error message: uniterm cannot read that path for you", count: 3))
+
+    // The temporary folder lies under a link, so the scope is written through it. The pane reports
+    // the real path, which the driver's resolved scope still holds.
+    let real = try XCTUnwrap(realpath(folder.path, nil).map { String(cString: $0) })
+    let replies = settled(anchor)
+
+    XCTAssertTrue(replies[0].contains(#""index":0"#), replies[0])
+    XCTAssertTrue(replies[0].contains(#""path":"\#(real)/a.png""#), replies[0])
+    XCTAssertTrue(replies[0].contains(#""count":"#) && replies[0].contains(#""partial":"#))
+    XCTAssertEqual(
+      replies[1],
+      #"{"count":3,"index":1,"outside-scope":false,"partial":false,"path":"\#(real)/b.png","state":"shown"}"#
+    )
+    XCTAssertEqual(replies[2], #"{"state":"superseded"}"#, "the step onto the link showed it")
+    XCTAssertTrue(replies[3].contains(#""path":"\#(real)/b.png""#), replies[3])
+    XCTAssertEqual(
+      replies[4],
+      #"{"count":3,"index":0,"outside-scope":false,"partial":false,"path":"\#(real)/a.png","state":"shown"}"#,
+      "a file's siblings did not list")
+    XCTAssertNotEqual(pane.selected.committedName, "link.png")
+
+    let events = anchor.log.filter { $0.hasPrefix("event data:") }
+
+    XCTAssertTrue(
+      events.contains { $0.contains(#""index":1"#) && $0.contains("\(real)/b.png") }, "\(events)")
+    XCTAssertFalse(
+      anchor.log.contains { $0.contains("/outside/") },
+      "a path outside the scope reached the driver")
+  }
+
+  /// Catches a driver told what a folder outside its scope holds, through a step or an event. The
+  /// driver holds a grant for the pictures folder, and the user opens the outside folder in the
+  /// driver's pane. Each step the driver sends is refused with the one error, and every event it
+  /// hears says only that the image is outside its scope.
+  ///
+  /// This pins what the redaction built before it does for a real driver.
+  func testAPaneWhoseSourceIsOutsideTheDriversScopeTellsItNothing() async throws {
+    let (folder, outside) = try pictures()
+    let opened = base.appendingPathComponent("opened")
+    let anchor = try startAnchor(
+      [request([folder.path]), "wait:\(opened.path)", settle("next"), settle("first")],
+      type: ImageViewerDescription.typeID, applet: imagePane())
+
+    try await allow(anchor)
+
+    let pane = try viewer(anchor)
+
+    try pane.replaceSource(with: outside, startDirectory: outside.path)
+
+    await waitUntil("the user's folder shows and is listed") {
+      pane.selected.committedName == "o.png" && pane.selected.listing.isComplete
+    }
+
+    try Data().write(to: opened)
+
+    await waitUntil("both steps are refused", detail: "\(anchor.log)") {
+      messages(anchor).count == 2
+    }
+
+    XCTAssertEqual(
+      messages(anchor),
+      Array(repeating: "error message: uniterm cannot read that path for you", count: 2))
+
+    let events = anchor.log.filter { $0.hasPrefix("event data:") }
+
+    XCTAssertFalse(events.isEmpty, "the driver heard nothing of what the pane shows")
+
+    for event in events {
+      XCTAssertTrue(event.contains(#""outside-scope":true"#), event)
+      XCTAssertFalse(event.contains("o.png"), event)
+    }
   }
 
   /// Catches a badge that lists past its bound. A grant of eleven directories names eight and

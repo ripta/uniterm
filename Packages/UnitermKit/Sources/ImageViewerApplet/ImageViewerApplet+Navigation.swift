@@ -152,6 +152,7 @@ extension ImageTab {
       sort: listing.sort, isOrdered: ordered != nil)
 
     listing = outcome.listing
+    listingStopped = false
     prefetchFailed = []
     dropPrefetched()
 

@@ -634,6 +634,8 @@ let package = Package(
         "ControllerTrust", "TestProcessGuard", "TextViewerApplet", "SourceAccess", "AtomicFile",
         "MapViewerApplet", "ImageViewerApplet", "BrowserApplet", "BrowserModel",
         "BrowserTestSupport", "DataViewerApplet",
+        // An exec driver's image pane decodes through the unsandboxed helper built beside the tests.
+        "HelperHost", "ImageTestSupport", "ImageDecoderHelper", "ImageViewerModel",
         "QuestionForm",
         "QuestionsApplet", "DefaultsTestSupport", "ProcessTestSupport", "ProcessInspection",
         "AppletTestSupport", "ControllerTestSupport", "ExecNativeFixture", "ExecInterpreterFixture",

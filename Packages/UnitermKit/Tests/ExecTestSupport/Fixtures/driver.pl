@@ -153,11 +153,18 @@ sub resolve_leaves {
     }
 }
 
+# The partial flag of the last event that carried one, or undef before any did. A viewer's event
+# carries it only when the driver's read scope holds what the pane shows.
+my $last_partial;
+
 # Logs one line from the app to stderr, and answers an advance request. Each line goes out as one
 # string. STDERR is unbuffered, so a list would be one write per piece, and a reader can wake
 # between them.
 sub observe {
     my ($message) = @_;
+    $last_partial = $message->{data}{partial}
+        if $message->{type} eq "event" && ref $message->{data} eq "HASH"
+        && exists $message->{data}{partial};
     print STDERR "got $message->{type}" . (defined $message->{name} ? " $message->{name}" : "")
         . (defined $message->{command} ? " $message->{command}" : "")
         . (defined $message->{error} ? " $message->{error}{code}" : "") . "\n";
@@ -263,7 +270,11 @@ if ($mode eq "script") {
     # argument "wait:PATH" waits until that file exists, so a test decides when the next goes. An
     # argument "command:JSON" sends a command to the driver's own pane, with the JSON's "name" and
     # "arguments", and does not wait for its answer. An argument "request:JSON" sends that message
-    # as a request, such as a read request, and waits for its answer.
+    # as a request, such as a read request, and waits for its answer. An argument "settle:JSON"
+    # sends a command to the driver's own pane as "command:" does, then waits on the handle its
+    # reply names, and logs what the wait answers as "settled: JSON". A refusal has no handle, so
+    # it is logged as any error is and the next argument goes at once. An argument "listed" waits
+    # until an event since the last "settle:" says the pane's folder listing has ended.
     read_app_hello();
     hello($protocol, $schema);
     print STDERR "driver ready\n";
@@ -277,6 +288,43 @@ if ($mode eq "script") {
         if ($text =~ /^command:(.*)$/) {
             my $own = $json->decode($1);
             command($own->{name}, $own->{arguments});
+            next;
+        }
+        if ($text eq "listed") {
+            until (defined $last_partial && !$last_partial) {
+                my $line = <STDIN>;
+                last unless defined $line;
+                observe($json->decode($line));
+            }
+            next;
+        }
+        if ($text =~ /^settle:(.*)$/) {
+            my $own = $json->decode($1);
+            # The tab is found first, so the find's request ID is spent before the command's.
+            first_tab();
+            # A listing that ended before this command says nothing about what it shows.
+            $last_partial = undef;
+            my $id = $next_id;
+            command($own->{name}, $own->{arguments});
+            my $handle;
+            while (my $line = <STDIN>) {
+                my $message = $json->decode($line);
+                observe($message);
+                next unless defined $message->{id} && $message->{id} == $id;
+                $handle = $message->{result}{handle} if ref $message->{result} eq "HASH";
+                last;
+            }
+            next unless defined $handle;
+            my $wait_id = $next_id;
+            command("wait", {handle => $handle, "timeout-ms" => 20000});
+            while (my $line = <STDIN>) {
+                my $message = $json->decode($line);
+                observe($message);
+                next unless defined $message->{id} && $message->{id} == $wait_id;
+                print STDERR "settled: " . $json->encode($message->{result}) . "\n"
+                    if defined $message->{result};
+                last;
+            }
             next;
         }
         if ($text =~ /^request:(.*)$/) {

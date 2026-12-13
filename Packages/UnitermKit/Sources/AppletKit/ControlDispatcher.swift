@@ -135,6 +135,17 @@ public final class ControlDispatcher {
   private var pending: [Int: PendingEntry] = [:]
   private var nextPendingID = 0
 
+  /// The read grants of delivered commands that some work still holds. Dispatch keeps them
+  /// weakly, so a watch goes once nothing an applet started holds it.
+  private var watches: [WeakWatch] = []
+
+  private struct WeakWatch {
+    weak var watch: ReadGrantWatch?
+  }
+
+  /// How many watches dispatch still keeps, live or not yet pruned.
+  var keptWatchCount: Int { watches.count }
+
   public init(
     maximumQueued: Int = 256, deliveriesPerTurn: Int = 32, maximumPending: Int = 64,
     maximumPendingPerCaller: Int = 16,
@@ -425,6 +436,7 @@ public final class ControlDispatcher {
 
     let access = entry.access()
     let grantAtStart = entry.grant()
+    let watch = grantAtStart.map { ReadGrantWatch(started: $0, current: entry.grant) }
     var opened: [String: OpenedPath] = [:]
 
     for (name, result) in entry.opened {
@@ -465,8 +477,10 @@ public final class ControlDispatcher {
       name: entry.command.name, arguments: entry.command.arguments, opened: opened,
       access: access, caller: caller.identity, tab: entry.tab,
       permissions: caller.permissions, standing: caller.standing, callerKind: caller.kind,
-      imageFolder: imageFolder, budget: caller.budget)
+      imageFolder: imageFolder, budget: caller.budget, readGrant: watch)
     let outcome: AppletCommandReply
+
+    if let watch { keep(watch) }
 
     do {
       outcome = try applet.perform(command)
@@ -654,6 +668,9 @@ public final class ControlDispatcher {
   /// Asks every pending reply's authority again, and fails each one that is refused now or whose
   /// applet is gone. The window calls it whenever a caller's authority may have ended: a
   /// revocation, a run's end, a disconnect, or a pane's close.
+  ///
+  /// It also tells the work a command started under a read grant that the grant ended. See
+  /// `ReadGrantWatch`.
   public func revalidatePending() {
     for id in pending.keys.sorted() {
       guard let entry = pending[id] else { continue }
@@ -664,6 +681,16 @@ public final class ControlDispatcher {
         entry.reply.cancel(refusal)
       }
     }
+
+    for kept in watches { kept.watch?.recheck() }
+
+    watches.removeAll { $0.watch?.hasEnded ?? true }
+  }
+
+  /// Keeps `watch` for `revalidatePending`, and drops the watches nothing holds any more.
+  private func keep(_ watch: ReadGrantWatch) {
+    watches.removeAll { $0.watch == nil }
+    watches.append(WeakWatch(watch: watch))
   }
 
   /// The refusal for a reply built under a read grant that has since ended, or nil. A reply

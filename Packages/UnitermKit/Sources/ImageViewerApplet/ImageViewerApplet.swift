@@ -72,6 +72,24 @@ final class ImageTab: ViewerTab {
   var asideTask: AsideLoad?
   var asideGeneration = 0
 
+  /// The read grant of a program's load that has taken the tab and not yet settled. See
+  /// `ImageTab+DrivenLoad`.
+  var drivenLoad: ReadGrantWatch?
+
+  /// The generation of the scan that load started, while it is the tab's scan.
+  var drivenScan: Int?
+
+  /// True once a driven load's listing ended with its grant, before the folder was listed to the
+  /// end. A Reload that lists the folder clears it.
+  var listingStopped = false
+
+  /// The display source a driven load left undecoded when its grant ended. Its late answers are
+  /// dropped.
+  ///
+  /// Source numbers never repeat, so it stays set across later loads until that answer arrives. A
+  /// later image may open, or show from the cache, while the dropped decode is still in flight.
+  var droppedSource: UInt32?
+
   /// True from the moment the pane opens the shown image in the helper again, as after the helper
   /// lost its source, until the helper answers. The answer replaces the source the image on
   /// screen is bound to.
@@ -99,7 +117,12 @@ final class ImageTab: ViewerTab {
   var folderNotListed = false
   var notListedNoticePosted = false
   var scanTask: Task<Void, Never>? {
-    didSet { if scanTask == nil { resumeSettleWaiters() } }
+    didSet {
+      guard scanTask == nil else { return }
+
+      settleDrivenLoad()
+      resumeSettleWaiters()
+    }
   }
   var scanGeneration = 0
   var reloadBuffer: [ListedImage]?
@@ -396,6 +419,9 @@ final class ImageTab: ViewerTab {
     loading?.cancel()
     loadGeneration += 1
     loadOrigin = origin
+    drivenLoad = nil
+    drivenScan = nil
+    listingStopped = false
     stopSlideshow()
     clearImage()
     backdropReclaimed = false
@@ -473,6 +499,9 @@ final class ImageTab: ViewerTab {
       postNotListedNotice()
     } else {
       startScan()
+
+      // A driver's open is watched before its source loads, so its listing is noted here.
+      if drivenLoad != nil { drivenScan = scanGeneration }
     }
 
     refresh()
@@ -672,6 +701,13 @@ final class ImageTab: ViewerTab {
   }
 
   private func failed(_ request: DecodeRequest?, _ kind: FailureKind, _ text: String) {
+    // A failed open of a dropped source never arrives, since the connection delivers one only for
+    // the source the tab shows.
+    if let request, request.source == droppedSource {
+      droppedSource = nil
+      return
+    }
+
     if let request, request.kind == .aside {
       asideDecodeFailed(request, kind, text)
       return
@@ -757,6 +793,11 @@ final class ImageTab: ViewerTab {
   }
 
   private func received(_ request: DecodeRequest, _ header: ImageHeader, _ pixels: Data) {
+    if request.source == droppedSource {
+      droppedSource = nil
+      return
+    }
+
     if request.kind == .aside {
       asideArrived(request, header, pixels)
       return
@@ -1307,6 +1348,7 @@ final class ImageTab: ViewerTab {
     defer {
       syncHiddenBackdrop()
       observeRemote()
+      settleDrivenLoad()
       resumeSettleWaiters()
     }
 
@@ -1372,6 +1414,13 @@ final class ImageTab: ViewerTab {
       segments.append(
         AppletSegment(
           symbolName: "folder.badge.questionmark", text: "Folder not listed", style: .warning))
+    }
+
+    if listingStopped {
+      segments.append(
+        AppletSegment(
+          symbolName: "folder.badge.questionmark", text: "Folder not fully listed",
+          style: .warning))
     }
 
     return segments

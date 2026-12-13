@@ -13,7 +13,7 @@ import SourceAccess
 /// Nothing from a file the caller may not read leaves the pane. A reply and an event carry the
 /// image's path, its place in the listing, and the listing's size only when the caller's scope
 /// holds both the source and the image's own real path. Otherwise they say only that the image is
-/// outside the scope. An exec driver holds no path-reading power, so its events always say so.
+/// outside the scope.
 extension ImageViewerApplet: AppletCommandHandling {
   public var commandSchema: AppletCommandSchema { Self.remoteSchema }
 
@@ -36,7 +36,8 @@ extension ImageViewerApplet: AppletCommandHandling {
 
       try tab.requireRoom()
 
-      return try tab.show(opened: opened, scope: scope, realPath: realPath)
+      return try tab.show(
+        opened: opened, scope: scope, realPath: realPath, grant: command.readGrant)
 
     case "next":
       return try tab.stepRemotely(.next, access: command.access)
@@ -96,7 +97,8 @@ extension ImageViewerApplet: AppletCommandHandling {
       let tab = insertEmptyTab(startDirectory: currentDirectory, for: caller)
 
       do {
-        reply = try tab.open(opened: opened, scope: scope, realPath: realPath)
+        reply = try tab.open(
+          opened: opened, scope: scope, realPath: realPath, grant: command.readGrant)
       } catch let error as AppletCommandError {
         failure = error
 
@@ -143,9 +145,9 @@ extension ImageTab {
 
   /// Starts a program's show: the file loads beside what the tab shows, and the handle stays held
   /// until it commits.
-  func show(opened: OpenedPath, scope: ReadScope, realPath: String) throws(AppletCommandError)
-    -> AppletCommandReply
-  {
+  func show(
+    opened: OpenedPath, scope: ReadScope, realPath: String, grant: ReadGrantWatch? = nil
+  ) throws(AppletCommandError) -> AppletCommandReply {
     try requireRoom()
 
     let reply = try started(.show, wanted: nil, held: true)
@@ -154,7 +156,7 @@ extension ImageTab {
       throw AppletCommandError(.failed, "the pane could not keep a result for the command")
     }
 
-    beginShow(opened: opened, scope: scope, realPath: realPath, handle: handle)
+    beginShow(opened: opened, scope: scope, realPath: realPath, handle: handle, grant: grant)
 
     return reply
   }
@@ -162,9 +164,9 @@ extension ImageTab {
   /// Loads a source the host opened for a program's open, as this tab's own first load. The tab
   /// has its name at once, and a file that fails shows its reason in the tab, so the pane never
   /// keeps an empty tab for it. The handle settles on what the tab shows, or on the failure.
-  func open(opened: OpenedPath, scope: ReadScope, realPath: String) throws(AppletCommandError)
-    -> AppletCommandReply
-  {
+  func open(
+    opened: OpenedPath, scope: ReadScope, realPath: String, grant: ReadGrantWatch? = nil
+  ) throws(AppletCommandError) -> AppletCommandReply {
     try requireRoom()
 
     supersedeAside()
@@ -181,6 +183,8 @@ extension ImageTab {
       await SourceLoader.load(
         opened: opened, scope: scope, realPath: realPath, sort: sort, types: supported)
     }
+
+    watchDrivenLoad(grant)
 
     return try started(.show, wanted: nil)
   }
@@ -337,7 +341,7 @@ extension ImageTab {
 }
 
 extension ImageViewerApplet {
-  /// The image viewer's remote commands and its one event, at schema 1.0.
+  /// The image viewer's remote commands and its one event.
   ///
   /// Show names a file or a folder, and the host opens it inside the caller's read scope before the
   /// pane sees the command. A step at either end answers with the image on screen. Zoom takes fit,

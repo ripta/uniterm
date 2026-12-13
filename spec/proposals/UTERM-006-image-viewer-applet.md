@@ -1,8 +1,8 @@
 # UTERM-006: Image Viewer Applet
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-10-31
-**Updated:** 2026-11-27
+**Updated:** 2026-12-12
 
 ## Dependencies
 
@@ -169,9 +169,10 @@ power to read a path for a controller is defined once, outside this proposal.
 - Commands: `show` (a file or folder path), `next`, `previous`, `first`, and `last` in the order "Navigation" settles,
   and `zoom` (fit, actual, or a scale). Event: `shown`, with the path, the index, the count, and whether the count is
   still partial while the folder lists. A remote caller has no event channel, so it learns the same fields from the
-  reply to `wait` on a command's handle. An exec driver holds no path-reading power, so in M4 it takes `zoom` and
-  receives `shown` with no path, index, or count, only that the image is outside scope. Its `show` and stepping wait on
-  a driver path-read power in M5. Amended 2026-11-17; see Decision Log.
+  reply to `wait` on a command's handle. An exec driver reads paths under the read grant UTERM-065 defines. With the
+  grant it takes every command, and its `shown` carries what a controller with the same scope is told. Without the
+  grant it takes `zoom`, and receives `shown` with no path, index, or count, only that the image is outside scope.
+  Amended 2026-12-12; see Decision Log.
 - When the pane's source lies outside the controller's directory scope, whether the user opened it or a restore found
   it, `shown` carries no path, index, or count, only that the image is outside scope. `next`, `previous`, `first`, and
   `last` from that controller are refused with the scope error, since stepping would reveal what the folder holds.
@@ -651,22 +652,68 @@ Amended 2026-11-17; see Decision Log.
 
 ### M5: Exec driver reads
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 Waits on UTERM-065, which defines the driver path-read power, and on UTERM-062 M4, which gives the image viewer
-tabs. Also waits on UTERM-063 M2, which builds the guards against stale drivers. Amended 2026-11-27; see Decision Log.
+tabs. Also waits on UTERM-063 M2, which builds the guards against stale drivers. Amended 2026-12-12; see Decision Log.
 
 - An exec driver can `show` a file or a folder in its scope, and step through it
 - The viewer's command schema is at 0.0, so M5's changes to its commands land in place with no schema bump. An older
   driver's command is read with its old meaning or refused by name, per UTERM-063
 - A driver's `show`, stepping, and `zoom` name the tab they act on, per UTERM-062 "What a program addresses in a viewer
   pane", and a command that names no tab is refused
-- A driver's `show` path outside its scope is refused with one error, whether it is missing, not an image, or denied
+- A driver's `show` path outside its scope is refused with one error, whether it is missing, not an image, or denied. A
+  driver that holds no read grant, and one whose grant ended, are told so in errors of their own, per UTERM-065
 - A driver's `shown` carries the path, index, count, and partial flag when its scope holds the source and the image
 - A pane whose source is outside the driver's scope sends that driver no path, index, or count, and refuses its stepping
   commands
 - Every file a folder source opens for a driver passes the same scope check, so a symlinked member cannot reach outside it
-- Ending or revoking the driver's grant stops its queued reads
+- Ending or revoking the driver's grant stops its queued reads, including every load a driver's command started that
+  has not settled: a `show` until its first image shows and its listing ends, and an `open` likewise. A read already
+  running off the main actor may finish, and nothing it finds reaches the pane
+
+**As built:**
+
+- Most checks were already met when M5 started, by UTERM-065's grant and its access in replies and events, UTERM-062's
+  tab rule, and UTERM-063's version 0. New package tests pin them for a driver: an image pane driven through shared
+  dispatch, and a real driver process on a real image pane in a window. Each test that pins built behavior says so.
+- One gap was open. A driver's `show` or `open` went on reading after its grant ended: before a `show` commits, and
+  after, through its first decode, its listing, and its prefetch. Revalidation failed only a `wait` on it. Dispatch now
+  hands a command made under a driver's read grant a watch of that grant, and checks the watches whenever the window
+  revalidates. The viewer watches the two things a driver's command started: the source's first image, until it
+  shows or fails, and the scan that load started, until it ends.
+- When the grant ends first, a `show` not yet committed is dropped, its handle fails as an unreadable path, and the
+  pane keeps what it showed. After the commit, or in an `open`'s tab, what happens depends on whether the first image
+  has shown.
+  - Before it shows, the image does not load and the tab says why. That holds for an `open` of a folder that has listed
+    nothing yet, which has no image to load. The handle fails as an unreadable path, and the status bar says the grant
+    ended.
+  - After it shows, only the driver's listing stops. The handle already settled as shown, and nothing fails. The
+    listing ends with what it has, as a folder that could not be listed to its end does. So the count is final, a sort
+    applies, and the slideshow wraps. Replies and `shown` events report the count as not partial, as for a folder that
+    could not be listed to its end. A "Folder not fully listed" segment stays until a Reload lists the folder. The
+    status bar says once that the folder was not listed to the end. A step anyone took after the image showed goes on,
+    and so does a user's Reload, which replaced the driver's scan. The image on screen is never replaced.
+  - In both cases a waiting prefetch that no step rides is dropped. A read already running off the main actor, such as
+    a decode in the helper, may finish, and its answer is dropped. What the user does in the pane afterwards is the
+    user's own.
+- Five regression tests failed first with the viewer handed no watch, which is how the code was before the fix. Two hold
+  a load before the commit: a folder's scan and a file's decode. Two hold one after the commit: the listing, and a first
+  image whose decode spins. One holds an `open`'s first image. See the Decision Log, 2026-12-12.
+- Row review found three faults in the first build, and each now has a regression test that failed on that build. An
+  `open` of a folder that had listed nothing sat on "Opening…" for good, with its handle unanswered. The grant's end
+  stopped a user's step, a controller's `next`, and a user's Reload made while the listing ran, and replaced the image
+  on screen. A stopped listing stayed partial with no scan behind it, so a sort never applied. A fourth test pins a
+  display open's failure that the dropped source had swallowed. It hands the failure to the tab directly, since no
+  fixture forces the reopen that would produce it.
+- A driver's scope written through a link, such as the package tests' temporary folder under `/var`, holds the real
+  paths the pane reports, since [the bug](../bugs/20261117-read-scope-compared-as-written-hides-real-paths.md) M4 found
+  was fixed. The window test shows it for a driver.
+- The window tests needed the image helper, so the WindowKit test target depends on it and on the image test support.
+  The driver fixture gained two steps: one waits on the handle a command answers with, and one waits until the pane's
+  listing ends.
+- New UI test: `ExecPaneUITests/testADriverAsksToReadAFolderTheUserAllowsAndItStepsAnImagePane`. It was built but not
+  run in the milestone. The coordinator runs it.
 
 ## Decision Log
 
@@ -910,6 +957,58 @@ tabs. Also waits on UTERM-063 M2, which builds the guards against stale drivers.
   1.0 rule applies only after a declaration. The one-way-door risk said "The schema's major and minor versions let
   either side refuse before any effect". It now says a stale driver is refused by name. M4's checks and As built are
   history of the work as built at schema 1.0, and are unchanged. M5 already said its changes land in place.
+- 2026-12-12: From UTERM-065, a correction of fact during M5. Amended the Commands bullet of "Control levels", since
+  UTERM-065, which the user accepted on 2026-11-26, gives a driver a read grant. The bullet said: "An exec driver holds
+  no path-reading power, so in M4 it takes `zoom` and receives `shown` with no path, index, or count, only that the
+  image is outside scope. Its `show` and stepping wait on a driver path-read power in M5." The user's 2026-11-17 split
+  stands. Only the fact it rested on changed.
+- 2026-12-12: (work-queue best guess) M5's "one error" covers failures inside a grant. UTERM-065's decision "The same
+  power as a controller's" makes failures outside the scope read alike, and its read frames give a missing grant and an
+  ended grant their own errors. Amended M5's outside-scope check. It said: "A driver's `show` path outside its scope is
+  refused with one error, whether it is missing, not an image, or denied". If wrong, the two grant errors fold into the
+  one unreadable error, and a driver can no longer tell a revoke from a path outside its scope.
+- 2026-12-12: (work-queue best guess) "Stops its queued reads" includes every load a driver's command started that has
+  not settled, not only a command still queued or a `wait` still pending. A `show` and an `open` settle once their
+  first image has shown or failed and their listing has ended, or once their source fails to load. Amended M5's last check. It said: "Ending or revoking the
+  driver's grant stops its queued reads". When the grant ends first, a `show` not yet committed is dropped, and the pane
+  keeps what it showed. After the commit, or in an `open`'s tab, an image not yet shown does not load, and the tab says
+  why. Once it has shown, the driver's listing ends with what it has. A waiting prefetch is dropped. A handle still
+  waiting fails as an unreadable path, with no new failure code, since the driver learns of the end from the grant's
+  `read` ended frame. The user sees a status bar warning. Amended later the same day; see the entry on what the watch
+  stops. A read already running off the main actor may finish, and nothing it finds reaches
+  the pane. What the user does in the pane afterwards, such as stepping or Reload, is the user's own. A step a driver
+  sent that is already moving is not stopped, since it changed the selection when it was sent. A first draft of this
+  milestone stopped a `show` only up to its commit. Review found the reads after the commit and in an `open`, and the
+  plan's guess already covered them. If wrong, the boundary moves to the commit, and the pane goes on listing and
+  decoding for a driver whose grant ended.
+- 2026-12-12: (work-queue best guess) The symlink check covers a folder the driver showed, whose members open through
+  the driver's scope. A folder the user opened is redacted for the driver, as best guess 6 of 2026-11-17 settled for
+  controllers. If wrong, a folder the user opened would also skip a member that links outside the driver's scope, which
+  hides an image from the user for the driver's sake.
+- 2026-12-12: (work-queue best guess) The end of a driver's grant reaches work a command started through shared
+  dispatch, not through the image viewer alone. A command made under a grant that can end carries a watch of it, and
+  the window's revalidation, which already fails replies built under the grant, also runs the watch's handlers. A
+  controller's commands carry none, so nothing a controller starts changes. If wrong, each applet would track the grant
+  itself, and the text viewer and the map would need their own copies.
+- 2026-12-12: (work-queue best guess) Row review narrowed what the end of a driver's grant stops to what the driver's
+  command started. That is the source's first image, until it shows or fails, and the scan that load started, until
+  it ends. A step anyone takes after the first image shows, and a user's Reload, which replaces that scan, are left
+  alone. The image on screen is never replaced. This keeps the earlier entry's "A step a driver sent that is already
+  moving is not stopped". The first build could not tell a later step from the first image. It stopped such a step,
+  failed a controller's pending `next`, cancelled a user's Reload, and replaced the image on screen. An `open` of a
+  folder that had listed nothing now fails as the first image does. It sat on "Opening…" with its handle unanswered.
+  A listing the grant's end stops now ends with what it has listed, as a folder that could not be listed to its end
+  does, so sort, slideshow wrap, and the count work. A "Folder not fully listed" segment says so until a Reload lists
+  the folder, unless the listing holds no image. A reply or `shown` event then reports the count as not partial, as it
+  does for a folder that could not be listed to its end. A first image that fails no longer lets the listing go
+  unwatched. Amended the As built block and the earlier entry. The As built said: "The viewer watches each load a
+  driver's command started until it settles, which is when its first image shows and its listing ends", "After the
+  commit, or in an `open`'s tab, the listing stops where it is and stays partial", and "In each case the handle fails
+  as an unreadable path and the status bar says the grant ended". The earlier entry said the same of the listing, and
+  "The handle fails as an unreadable path", and "A `show` and an `open` settle once their first image shows and their
+  listing ends, or once they fail". The handle of a `show` whose first image had shown had already settled as shown,
+  so nothing fails then. If wrong about the listing, it stays partial, and a sort waits for a Reload. If wrong about the boundary, the
+  grant's end would stop work the user or a controller started.
 
 ## References
 

@@ -7,7 +7,7 @@
 | [UTERM-003](UTERM-003-janet-scripting.md) | Embedded Janet, host API, `uniterm run`, and the REPL applet | implemented |
 | [UTERM-004](UTERM-004-control-and-trust.md) | Pane control, durable controller trust, scoped approvals, and layout requests | implemented |
 | [UTERM-005](UTERM-005-browser-applet.md) | WebKit browser applet with tabs and a security indicator | implemented |
-| [UTERM-006](UTERM-006-image-viewer-applet.md) | Image viewer applet with folder slideshow | accepted |
+| [UTERM-006](UTERM-006-image-viewer-applet.md) | Image viewer applet with folder slideshow | implemented |
 | [UTERM-007](UTERM-007-text-viewer-applet.md) | Viewer for Markdown, RTF, Word, and PDF | implemented |
 | [UTERM-008](UTERM-008-map-viewer-applet.md) | MapKit applet with custom pins | implemented |
 | [UTERM-009](UTERM-009-data-viewer-applet.md) | Table viewer for CSV, JSON, and spreadsheets | implemented |
