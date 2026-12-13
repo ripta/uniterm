@@ -2516,11 +2516,14 @@ static const JanetReg uniterm_cfuns[] = {
      "be the applet that opens the file. With no :pane, it opens in a new pane beside the "
      "script's own, only for an applet that never takes a file in place, such as the terminal for "
      "a folder. That needs pane-control, and a pane that loads a page also needs "
-     "browser-navigation. The outcome cancelled is kept for a question an open may ask, which no "
-     "file type asks yet. A failure raises a struct of :kind and :message, and nothing changes. "
-     "The kind is :not-found when no pane the script may address opens the file, :refused for a "
-     "missing power, which the message names, and :rate-limited when the script is out of "
-     "opening turns."},
+     "browser-navigation. A tab file that lists more than 15 tabs asks you in a sheet first. "
+     "When you cancel, it returns {:outcome cancelled}, which is an answer, not a failure. A "
+     "failure raises a struct of :kind and :message, and adds no tab or pane. The kind is "
+     ":not-found when no pane the script may address opens the file, and when the open needs a "
+     "new pane and the script lacks pane-control. It is :refused for a missing path-read or "
+     "browser-navigation power, which the message names, and :rate-limited when the script is "
+     "out of opening turns. A sheet spends the open's turn as it shows, and a cancel or a later "
+     "failure keeps it spent."},
     {"send", cfun_send,
      "(uniterm/send place name content)\n\nSends content to a viewer pane. The name is a file "
      "name such as \"report.csv\", and its extension picks how the viewer reads the content. "

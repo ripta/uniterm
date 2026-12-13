@@ -350,3 +350,79 @@ No confirmed conflict. The sheet fix is confirmed in the final code.
 ### Checks
 
 `make fmt`, `make lint`, `make check`: pass. No test suite ran, since the fixes are comments and prose.
+
+## A flaky test fixed during the row
+
+Commit: "Count the debugger deadline from the pause, not from its timer's first turn".
+
+The unowned failure in M2 has a cause. The deadline that resumes a paused page counted from its timer task's first
+turn, not from the pause. The test moves its clock right after the pause. When the clock moved first, the deadline
+never fired. A new test forces that order. It failed before the fix with the sighting's text, and passes after. The
+full package suite ran 7,273 tests with 0 failures. The entry in `spec/flaky-tests.md` stays under Potential with no
+Count line, since the one sighting was local.
+
+The recover step's cleanup timer uses the same pattern. Nothing has failed from it, so it was left.
+
+## Final review of the run
+
+Range: the whole run, all three rows, 19 commits at the time of the review.
+
+Commits: "Leave a closing image pane's driven load out of the grant's end" and "Correct what the final review found
+in the open-file help, the docs, and two proposals".
+
+The rows fit together. `open-file` is coherent for every file type after all three rows. Pane close orders the save
+ends before the driver teardown. No ADR file changed in the range, so no ADR needed review.
+
+### Findings
+
+- The `open-file` help text in Janet was stale after the tab-set work: fixed.
+- `docs/scripting.md` said a missing power is `:refused`. A missing pane-control is `:not-found`: fixed.
+- The nearest-pane proposal's As built held claims the tab-set work made false, and "Not run" lines for UI classes
+  that ran: corrected as corrections of fact.
+- "Bounds on opening a file" carried one "Decided by" line, the agent's, over a section that holds the user's
+  2026-11-22 direction. It is split. "A file past the tab threshold asks first" is the user's. The threshold of 15,
+  the prepare step, and the read bound stay the agent's.
+- Plausible, then confirmed by a failing test: closing an image pane while a driver lists a folder into it posted
+  "The driver's read grant ended" for the pane the user had just closed. Fixed. The image viewer lets go of each
+  tab's driven load as the pane closes. A second test checks that a real grant end still posts its notice.
+- Note, `uniterm open` can be refused as busy, with exit 77: documented, in the docs and the usage text.
+- Note, how a driver's waiting `wait-save` ends when its read grant ends: documented, and see the bug below.
+- Note, a helper's doc comment described its caller: trimmed. The adapter digest and the WebKit record moved with it.
+
+### ADR check
+
+- ADR-05 P1, confirmed conflict. P1 lists the applet lifecycle events as start, willQuit, and close. The run added a
+  fourth event the host sends, as a pane is about to close. The browser uses it so a waiting `wait-save` ends as
+  `ended`, and the image viewer now uses it for the fix above. The tab-set proposal records the deviation. No ADR
+  was edited. Whether to amend ADR-05 is the user's call.
+- ADR-18 P1, weak advisory: the tab-set reader refuses a whole file for one wrong-typed entry.
+- ADR-15, advisory: a program's ambiguous file fails where the user's open shows a chooser, and `save-tabs` is
+  refused as busy while a question is up.
+
+### Checks
+
+- `make fmt`, `make lint`, `make check`: pass.
+- Full package suite: 7,275 tests, 48 skipped, 0 failures. Two small edits came after it. The classes that cover
+  them, `ExecDriverReadTests`, `ImageViewerControlTests`, `ScriptOpenCommandTests`, and `ProgramBudgetDocsTests`,
+  ran after: 88 tests, 0 failures.
+- WebKit smoke check: passed. UI test build: succeeded.
+- UI classes at 17:18: `ScriptOpenUITests`, `ScriptRunUITests`, `ImageViewerUITests`, `ExecPaneUITests`, 43 tests,
+  all passed. No crash report is newer than the run.
+- `proposals.py check`: four unanswered Pending overrides, on UTERM-048, 049, 052, and 053.
+- `proposals.py freeze`: two additions to the tab-set proposal show, the ADR Deviations section and the split-out
+  decision. Both are this review's fixes. The freeze has no form for an added section.
+
+### Bugs found
+
+- Fixed: the stray grant-ended notice on an image pane's close, in "Leave a closing image pane's driven load out of
+  the grant's end".
+- Filed: `spec/bugs/20261212-a-drivers-wait-save-fails-as-refused-when-its-run-ends.md`. Traced, not reproduced.
+  Its fix changes the dispatcher's order for every applet, which is a design call.
+
+### Left to the user
+
+- Amend ADR-05 P1 for the new event, or not.
+- The Pending override on a save asked for while the pane's window is off screen.
+- The tab-set file's `"version": 1` against the External Versions rule.
+- The type chooser has no production caller.
+- The two freeze additions above.

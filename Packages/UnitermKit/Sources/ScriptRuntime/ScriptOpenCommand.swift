@@ -24,6 +24,9 @@ enum ScriptOpenCommand {
     The command exits 80 when this terminal session has opened too often. Its budget refills over
     time, so try again later, or name every path in one command.
 
+    The command exits 77 when uniterm refuses the request, such as when you deny it, or when 16
+    opens from programs already wait in uniterm. A busy refusal asks nothing, so try again later.
+
     The command exits 0 once uniterm took the request. That says nothing about any file, since a
     missing file, a type no applet opens, and a file that opened all look the same here. uniterm
     reports what it could not open in its own status bar.

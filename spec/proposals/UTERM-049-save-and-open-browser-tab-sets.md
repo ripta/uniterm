@@ -31,6 +31,16 @@
 - UTERM-018 — "Scripts and controllers" and M5. A script's file open may make a pane under pane control, for an applet
   whose open always makes one. Amended 2026-11-22.
 
+## ADR Deviations
+
+- ADR-05 P1, no carve-out: P1 lists the lifecycle events as start, willQuit, and close. M3 added a fourth that the host
+  sends, `paneWillClose`, before it fails the replies that wait on a closing pane and before the applet's `close`. A
+  waiting `wait-save` then ends as `ended`, which never claims the save was undone, instead of failing as not found.
+  Honoring P1 would leave the browser to learn of the close only in `close`, after the dispatcher has failed the wait
+  as not found. A program could then not tell a pane that closed from a handle that never existed. The image viewer
+  also uses the event, so a pane the user closes never reads as the end of a driver's read grant. The user has not
+  ruled on amending ADR-05 to add the event.
+
 ## Summary
 
 A browser pane saves its tabs to a file. The save panel's format control offers a uniterm tab-set JSON format, the
@@ -247,12 +257,21 @@ needs no rule to move the selection. Skipping would add that rule, and a pane wi
 empty tab set that the open refuses. Making `url` optional now keeps version 1 readers able to read every later file
 with empty entries, with no version bump.
 
+### A file past the tab threshold asks first
+
+Decision: a file past a tab threshold asks once in a sheet before anything is made, for every source. "Bounds on
+opening a file" settles the threshold.
+
+Rationale: the user chose this.
+
+**Decided by:** user, 2026-11-22
+
 ### Bounds on opening a file
 
 Original question: a tab file can list any number of URLs. Lazy loading bounds the fetches. What bounds the file's
 size and the pane's tab count?
 
-Decision: the tab threshold is 15. A file that lists more than 15 tabs asks before anything is made. Every tab file is
+Decision: the threshold of "A file past the tab threshold asks first" is 15 tabs. Every tab file is
 bounded at 32 MiB, the map's and the Markdown viewer's limit. The open stats the file, reads at most the limit plus one
 byte, and parses, all off the main thread. A file over the limit is refused with a message that names it. Only then
 does the threshold sheet show, and only after it does the pane exist. Save Tabs As applies the same limit to the
@@ -946,6 +965,21 @@ Starts after UTERM-018 M5, which builds the script file open.
 - 2026-12-12: The script open of a tab file checks every power after the read, after the sheet, and after the
   completion, which runs off the main thread after the sheet. "How a program opens a tab file" and the M3 check name
   the check after the sheet. The completion is a later wait, so the last check follows it. (work-queue, best guess)
+- 2026-12-12: Final review, correction of fact in who decided "Bounds on opening a file". The run gave the whole
+  decision `**Decided by:** proposal-reviewer (autonomous), 2026-11-22`. Its direction is the user's: the user chose
+  on 2026-11-22 that a file past a tab threshold asks once in a sheet before anything is made, for every source. Only
+  the threshold of 15, the prepare step, and the read bound are the reviewer's. The direction is now its own settled
+  decision, "A file past the tab threshold asks first", decided by the user on 2026-11-22. "Bounds on opening a file"
+  keeps the mechanism and its autonomous line. Its decision's first line read "Decision: the tab threshold is 15. A
+  file that lists more than 15 tabs asks before anything is made. Every tab file is". It now names the new decision's
+  threshold as 15 tabs. No decision
+  changed. (work-queue, best guess)
+- 2026-12-12: Final review, correction of fact. The proposal departs from accepted ADR-05 P1 and listed no deviation.
+  P1 lists the lifecycle events as start, willQuit, and close, and M3 added `paneWillClose`, as the entry above on the
+  pane close records. The new `## ADR Deviations` section names it, with the reason and what honoring P1 would cost.
+  The user has not ruled on amending ADR-05, and no ADR was edited. The image viewer also uses the event now: the
+  final review found that a user's close of a driver's image pane posted that the driver's read grant ended.
+  (work-queue, best guess)
 
 ## References
 

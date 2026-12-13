@@ -270,8 +270,9 @@ never hands the file to another app.
   `:not-found`. So does a file that several applets open equally, and one no applet opens. Nothing is asked.
 
 The reply is `{:outcome "opened" :window-id ... :pane-id ... :tab-id ...}`, with `:new-pane true` when the call made a
-pane. A failure raises a struct of `:kind` and `:message`. A missing power is `:refused`, and its message names the
-power. A tab or a pane the call adds spends one `opening` turn, and a call past its budget is `:rate-limited`.
+pane. A failure raises a struct of `:kind` and `:message`. A missing `path-read` or `browser-navigation` power is
+`:refused`, and its message names the power. A missing `pane-control` is `:not-found` instead, since no pane the
+script may address opens the file then. Its message names the power too. A tab or a pane the call adds spends one `opening` turn, and a call past its budget is `:rate-limited`.
 
 A tab file, `.uniterm-tabs` or `.uris`, opens in a new browser pane, as your own open of it does, with the same tabs and
 only the selected tab loading. It needs `pane-control` and `browser-navigation`, whatever the file holds, and the
@@ -690,6 +691,12 @@ is keyed by the sending app, and its budget ends with the app:
 the form that opens many paths for one turn, and exits 80. `uniterm ask` exits 80 for the same refusal. No other
 outcome of either command exits 80, and `uniterm ask` keeps 75 for a pane that holds as many forms as it may. An older
 `uniterm open` treats the new answer as a failure and never as success.
+
+`uniterm open` is also refused as busy while 16 program opens already wait or run in uniterm. The count holds every
+allowed `uniterm open` and every allowed open from another app, until it has run. The refusal comes before any
+question, and it spends no turn. The command prints "Too many requests wait for you in uniterm. Try again later." and exits 77, the
+status of every other refusal, such as one you denied. An open you have just allowed is never refused this way, since
+it already waited on your answer.
 
 `open-pane`, `open-tab`, and `open-file` raise a struct of `:kind` and `:message` on every failure, as `send-command`
 does.
@@ -1231,6 +1238,14 @@ nothing more, and save every tab of the pane, whoever opened it.
 - The run's end, a revocation, a change of the pane's control, and the pane's close dismiss a panel that is still up,
   and nothing is written. A write already running finishes, and you hear its outcome as for your own save. Either way a
   waiting `wait-save` fails as `ended`, which never says the save was undone.
+- An exec driver that holds a read grant meets one more answer. A `wait-save` it sent under the grant fails as
+  `refused`, with the message that the run's read grant ended, once that grant ends. A revocation and the run's end
+  both end the grant first, so for such a driver they fail the wait this way, not as `ended`. The run's saves end right
+  after, so the panel is still dismissed and nothing is written.
+- The read grant can also end alone, when you withdraw a driver package's remembered `path-read` approval and the
+  driver keeps its control. In a pane other than the driver's own, only the wait ends. The panel stays up, the handle
+  stays, and a new `wait-save` waits again. In the driver's own pane, that withdrawal ends the driver's saves there
+  first, so the wait fails as `ended` and the panel is dismissed.
 - A connection holds at most 32 handles across its panes. A new one drops its oldest settled handle, and one whose
   every handle is still open is refused with `busy`.
 - `browser/save-tabs` is the capability for the three commands. An older uniterm refuses each by name as an unknown
