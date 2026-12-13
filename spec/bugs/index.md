@@ -149,3 +149,4 @@
 | [20261211-a-failed-move-aside-past-the-read-bound-loses-a-carried-host](20261211-a-failed-move-aside-past-the-read-bound-loses-a-carried-host.md) | A failed move aside of a file past the read bound loses the host its save carried | open, not confirmed |
 | [20261212-a-map-save-that-fails-after-its-pane-closed-says-nothing](20261212-a-map-save-that-fails-after-its-pane-closed-says-nothing.md) | A map save that fails after its pane closed says nothing | open, not confirmed |
 | [20261212-a-tab-save-that-ends-after-its-window-closed-says-nothing](20261212-a-tab-save-that-ends-after-its-window-closed-says-nothing.md) | A tab save that ends after its window closed says nothing | open, not confirmed |
+| [20261212-a-drivers-wait-save-fails-as-refused-when-its-run-ends](20261212-a-drivers-wait-save-fails-as-refused-when-its-run-ends.md) | A driver's wait-save fails as refused when its run ends | open, not confirmed |
