@@ -1,6 +1,7 @@
 # A map save that fails after its pane closed says nothing
 
-**Status:** open
+**Status:** fixed 2026-12-12
+**Fixed:** 2026-12-12
 **Estimate:** small; no open design decisions for the pane-closed case. See "Triage 2026-12-12".
 **Observed:** 2026-12-12, while building the browser's Save Tabs As on the map viewer's save
 
@@ -87,3 +88,9 @@ added these points.
 
 Noted, not part of this fix: a Save As that succeeds after the pane closed still sets the tab's path and starts a file
 watcher on a stopped tab. The watcher's callback does nothing, and it ends with the tab. Traced, not run.
+
+## Fix 2026-12-12
+
+A map save whose write fails after its pane closed now tells the user. `MapTab.write` in `MapViewerApplet.swift` sends the failure notice through the new `postWriteFailure` in `MapViewerPane.swift`. A closed pane delivers that one notice to its host. Every other notice stays dropped for a closed pane. The tab's shut down comment now says so. The regression test is `PinEditSafetyTests.testAWriteFailureAfterThePaneClosedStillReachesTheUser`.
+
+Not covered: a pane that was its window's only pane. Its window goes with it, so the host drops the notice. That case is the sibling bug `20261212-a-tab-save-that-ends-after-its-window-closed-says-nothing.md`.

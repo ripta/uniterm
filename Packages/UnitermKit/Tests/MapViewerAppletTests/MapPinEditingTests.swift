@@ -1032,6 +1032,43 @@ final class PinEditSafetyTests: XCTestCase {
       host.posts.filter { $0.text.contains("could not be saved") }.map(\.level), [.error])
   }
 
+  /// Catches a write failure lost when the pane closes during the write. The save had already
+  /// started, so the user must still hear that the file was not saved.
+  func testAWriteFailureAfterThePaneClosedStillReachesTheUser() async throws {
+    let scratch = try GeoScratch(self)
+    let (applet, host, _) = try await loaded(scratch)
+    applet.addPin(at: GeoCoordinate(latitude: 2, longitude: 2))
+    await applet.editing?.value
+
+    let (started, startedSignal) = AsyncStream.makeStream(of: Void.self)
+    let (release, releaseSignal) = AsyncStream.makeStream(of: Void.self)
+
+    applet.writeFile = { _, _ in
+      startedSignal.yield()
+
+      for await _ in release { break }
+
+      return .failure(CocoaError(.fileWriteNoPermission))
+    }
+
+    let saving = Task { await applet.save() }
+
+    for await _ in started { break }
+
+    applet.close()
+    releaseSignal.yield()
+
+    let saved = await saving.value
+
+    XCTAssertFalse(saved)
+    XCTAssertEqual(
+      host.posts.filter {
+        $0.text.contains("places.geojson") && $0.text.contains("could not be saved")
+      }
+      .map(\.level),
+      [.error])
+  }
+
   /// Catches Clear File Pins dropping unsaved pins without asking. Cancel keeps them, and
   /// confirming clears.
   func testClearingWithUnsavedPinsAsksFirst() async throws {
