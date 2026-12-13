@@ -1,7 +1,8 @@
 # Janet's task table can name a fiber the collector has freed
 
 **Status:** open
-**Estimate:** small; no open design decisions. Fix in the vendored file, as a second carried patch. See "Triage 2026-12-12".
+**Estimate:** small to medium; no open design decisions. Fix in the vendored file, as a second carried patch. The path,
+the repro, and the test plan below are corrected in "Sweep critique (2026-12-12)".
 **Observed:** 2026-12-11, while fixing `20261207-interrupted-repl-entries-leave-tasks-behind.md`
 
 ## Observed
@@ -80,3 +81,45 @@ In `Packages/UnitermKit/Tests/ScriptHostTests/ScriptEventLoopTests.swift`, besid
 with these entries. Spawn `(ev/spawn (ev/take (ev/chan)))`. Enter one more form so `_` moves on. Enter `(gccollect)`.
 Print `(length (ev/all-tasks))`. The count must equal the baseline taken before the spawn. On the unfixed code it is
 one higher, which needs no sanitizer. A second test may press Ctrl-C afterward and check that the REPL stays alive.
+
+## Sweep critique (2026-12-12)
+
+The sweep's critic checked the estimate against the code. It agreed with both fix decisions. It found the path above
+wrong, and with it the repro and the expected test.
+
+The filed path cannot happen. A fiber that parks through the loop holds the loop's listener count above zero. So the
+REPL entry `(ev/spawn (ev/take (ev/chan)))` never returns to the prompt. `run_loop_to_idle` blocks in `kevent` until
+Ctrl-C. `abandon_form` then forgets the fiber while it is still alive. No stale entry is left. The `_` reasoning does
+not apply either.
+
+The bug is real on another path: a collection inside one form. Traced, not run.
+
+1. In `(do (ev/spawn (ev/take (ev/chan))) (ev/sleep 0.05) (gccollect) ...)`, the spawned fiber parks.
+2. The sleep's timer wakes the driver, and `(gccollect)` frees the parked fiber.
+3. `janet_deinit_block` drops the fiber's listener count. Its entry stays in `active_tasks`.
+4. The form can now end. A later `(ev/all-tasks)`, or the walk in `abandon_form` at a Ctrl-C, touches freed memory.
+
+An automatic collection in a form that allocates a lot can do the same with no `gccollect`.
+
+Why the chosen fix is safe:
+
+- `active_tasks` is plain allocated storage, not a collector block. `janet_table_remove` writes a tombstone. It neither
+  allocates nor rehashes. The lookup compares pointer bits and never reads through a key.
+- Janet already expects a parked fiber that nothing names to be collected. Channels, streams, timers, and threads mark
+  or root every fiber that can still be resumed. So the patch hides no wider problem.
+- Marking `active_tasks` would be worse than a leak. It would hold the listener count up, and a form that parks a fiber
+  on an unreachable channel would hang until Ctrl-C.
+- Keep the task-flag guard. The table starts at capacity 0, and a lookup on an empty table asserts.
+
+Corrected test shape:
+
+- Take the baseline and the check from forms of the same shape, since a driver that waited is in the table itself.
+  Baseline: `(do (ev/sleep 0.05) (gccollect) (length (ev/all-tasks)))`. Check: the same form with a parking spawn before
+  the sleep. The unfixed code reads one higher.
+- Spawn inside a helper that returns nil, such as `(defn park [] (ev/spawn (ev/take (ev/chan))) nil)`. A stale stack
+  slot may otherwise keep the fiber reachable. This part is not traced.
+- `gccollect` is reachable. The sandbox does not cover it.
+
+Corrected vendoring notes: the Janet tarball is cached under `.cache/janet/dl`, so this machine needs no network. The
+vendor script rebuilds the core image. The collector's section defines no core function, so no recorded line moves.
+`janet.h` need not change.
