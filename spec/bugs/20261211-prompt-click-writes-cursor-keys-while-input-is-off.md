@@ -1,7 +1,9 @@
 # A click on a shell prompt may write cursor keys while the terminal's input is off
 
 **Status:** open
-**Estimate:** small; no open design decisions. Follow the scroll fix: a per-call no-write flag in the libghostty patch. See Triage notes.
+**Estimate:** medium; needs design. Two decisions are non-trivial: how far the no-write flag reaches, and how the flag
+crosses the C interface. The 2026-12-12 sweep's triage judged every decision trivial, and its critic disputed that. See
+"Sweep critique".
 **Observed:** 2026-12-11, while fixing the scroll that wrote cursor keys with input off
 
 ## Observed
@@ -74,3 +76,35 @@ Expected regression test, in `TerminalSessionIntegrationTests`: run
 `/bin/sh -c 'printf "\033]133;A;click_events=1\033\\\\prompt> \033]133;B\033\\\\"; exec cat -v'`. Turn input off. Send a
 left down and up with the `point` helper inside the prompt line. Turn input on, send a marker, and assert the screen has
 no `^[[<`. Assert that the same click writes `^[[<` with input on. Also assert a drag still selects text.
+
+## Sweep critique (2026-12-12)
+
+The sweep's critic checked the estimate above against the code. It found two decisions that are not trivial, so the
+sweep wrote no fix.
+
+1. How far the flag reaches. The triage notes say only the release path writes. That holds only while the view's check
+   stays true. `mouseDown` and `mouseUp` check `mouseMayReach` at `GhosttySurfaceView.swift:810` and `:820`, which takes
+   and drops libghostty's lock. `mouseButtonCallback` takes the lock again. A child that turns mouse reporting on between
+   the two gets a press or release report while input is off. The scroll fix removed this same check-then-act. The race
+   is plausible and was not run. The options:
+   - Skip only the prompt click under the flag, and keep `mouseMayReach`. The report race stays for clicks.
+   - Follow the scroll pattern: always send the left click with the flag, and drop the report under the lock. With the
+     mouse captured and input off, a click then either returns early, as today, or falls through to text selection.
+     A user can see that difference.
+   - Cover motion too. `ghostty_surface_mouse_pos` has the same race for motion reports, and that call has no flag.
+     Covering it changes a second export.
+2. How the flag crosses the C interface. The options differ in misuse resistance and in the patch to carry:
+   - An extra argument to `ghostty_surface_mouse_button`. All six Swift call sites then state their write intent.
+   - A new export. It is additive, and only `mouseDown` and `mouseUp` change.
+   - A bit above bit 15 of the C `mods` int, masked in the export. The export already truncates to 16 bits, so the bit
+     never reaches `input.Mods`. `ghostty_input_mods_e` is shared with key events and motion, so the bit is easy to
+     misuse.
+
+Corrections to the triage notes:
+
+- A stray bit in `input.Mods` would redraw only on clicks made with input off, not on every click.
+- The `point` test helper never calls `ghostty_surface_mouse_pos`. The regression test must send `.mouseMoved` to the
+  cell first, as `testAScrollWritesNoMouseReportWhileInputIsOff` does. It must also pass `modifiers: []`, since `point`
+  defaults to Command.
+- A new patch file follows the one-patch-per-concern pattern of 001 to 008. No pin changes, since the patch digest is
+  already part of the artifact key and the CI cache keys.
