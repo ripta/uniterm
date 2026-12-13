@@ -18334,6 +18334,12 @@ static void janet_deinit_block(JanetGCObject *mem) {
             } else if (f->gc.flags & JANET_FIBER_EV_GCFLAG_SUSPENDED) {
                 janet_ev_dec_refcount();
             }
+            /* The task table is not a GC root, so a parked fiber that nothing else names is freed
+             * while its entry stays. Readers of the table would then touch freed memory. The flag
+             * guard matters, since the table starts empty and a lookup on an empty table asserts. */
+            if (f->gc.flags & JANET_FIBER_EV_GCFLAG_ROOT) {
+                janet_table_remove(&janet_vm.active_tasks, janet_wrap_fiber(f));
+            }
 #endif
             janet_free(f->data);
         }

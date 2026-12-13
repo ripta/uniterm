@@ -1,8 +1,7 @@
 # Janet's task table can name a fiber the collector has freed
 
-**Status:** open
-**Estimate:** small to medium; no open design decisions. Fix in the vendored file, as a second carried patch. The path,
-the repro, and the test plan below are corrected in "Sweep critique (2026-12-12)".
+**Status:** fixed 2026-12-12
+**Fixed:** 2026-12-12
 **Observed:** 2026-12-11, while fixing `20261207-interrupted-repl-entries-leave-tasks-behind.md`
 
 ## Observed
@@ -142,3 +141,16 @@ vendor script rebuilds the core image. The collector's section defines no core f
   - The failing test starts a `/bin/sh` stand-in for the image helper. It runs no Janet. The sweep's coordinator reads
     the failure as a flake of the stand-in family in `spec/flaky-tests.md`, not as a break by this fix. That reading
     is not proved. One passing run does not prove it.
+
+## Fix (2026-12-12)
+
+A triage run reapplied the sweep's fix and test on current `develop`. Before the fix, the regression test failed with
+`("2") is not equal to ("1")`. So the bug still reproduced, deterministically.
+
+The fix adds `ThirdParty/janet-patches/002-forget-freed-fiber.patch`. When the collector frees a fiber that carries the
+task flag, the patch removes the fiber's entry from `active_tasks`. So Janet's task table never names a freed fiber. A
+script's `(ev/all-tasks)` and the walk in `abandon_form` at a Ctrl-C both see only live fibers. A parked fiber that
+nothing names is still collected. `janet.c` and `janet.pin` were regenerated with `scripts/vendor-janet.sh --record`.
+
+The regression test is `ScriptEventLoopTests.testCollectedParkedFiberLeavesTheTaskTable`. It and its class pass. So do
+`make check` and `make test-helper-sandbox`. The full `make test-package` passed as well, with no failures.

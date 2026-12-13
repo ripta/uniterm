@@ -184,6 +184,54 @@ final class ScriptEventLoopTests: XCTestCase {
     channel.end()
   }
 
+  /// Catches Janet's task table naming a fiber the collector has freed. A fiber that parks on a
+  /// channel nothing else names is collected inside the same form. Its table entry must go with
+  /// it, since `ev/all-tasks` and the walk at an interrupt would otherwise read freed memory.
+  ///
+  /// Both forms wait and collect, so the driver fiber is in the table for each. Only the parked
+  /// fiber differs. A fresh table entry for a freed fiber shows as a count one higher.
+  func testCollectedParkedFiberLeavesTheTaskTable() async throws {
+    let channel = openTestRepl(host: host, history: [])
+    let events = ReplEvents(channel)
+    let repl = try ReplProcess(address: channel.launch.address, environment: environment(channel))
+
+    expect(await waitUntil { events.attachedProcess != nil })
+
+    repl.write("(defn park [] (ev/spawn (ev/take (ev/chan))) nil)\n")
+
+    expect(await waitUntil { events.lastEvaluating == false })
+
+    repl.write(
+      "(print \"BASE-\" (do (ev/sleep 0.05) (gccollect) (length (ev/all-tasks))) \"-END\")\n")
+
+    expect(await repl.waitForOutput("-END\n", timeout: .seconds(10)), repl.standardOutput)
+    expect(await waitUntil { events.lastEvaluating == false })
+
+    repl.write(
+      "(print \"CHECK-\" (do (park) (ev/sleep 0.05) (gccollect) (length (ev/all-tasks))) \"-END\")\n"
+    )
+
+    expect(await repl.waitForOutput("CHECK-", timeout: .seconds(10)), repl.standardOutput)
+    expect(
+      await pollUntil(timeout: .seconds(10)) {
+        repl.standardOutput.components(separatedBy: "-END\n").count == 3
+      }, repl.standardOutput)
+
+    func count(after label: String) throws -> Int {
+      let output = repl.standardOutput
+      let start = try XCTUnwrap(output.range(of: label), output)
+      let digits = output[start.upperBound...].prefix { $0.isNumber }
+
+      return try XCTUnwrap(Int(digits), output)
+    }
+
+    XCTAssertEqual(
+      try count(after: "CHECK-"), try count(after: "BASE-"),
+      "a collected fiber stayed in the task table")
+
+    channel.end()
+  }
+
   /// Catches an interrupted entry whose fibers stay in Janet's task table. Each Ctrl-C would add
   /// more for the rest of the REPL's life. The table does not keep a fiber alive, so a stale entry
   /// may also name a fiber the collector has freed, and the next Ctrl-C reads every entry.
