@@ -154,3 +154,4 @@
 | [20261212-a-map-save-as-that-ends-after-its-pane-closed-watches-a-stopped-tab](20261212-a-map-save-as-that-ends-after-its-pane-closed-watches-a-stopped-tab.md) | A map Save As that ends after its pane closed watches a stopped tab | open, not confirmed |
 | [20261212-dont-save-does-not-stop-a-map-write-already-under-way](20261212-dont-save-does-not-stop-a-map-write-already-under-way.md) | Don't Save does not stop a map write already under way | open, not confirmed |
 | [20261212-a-drivers-save-from-its-own-pane-may-outlive-its-run](20261212-a-drivers-save-from-its-own-pane-may-outlive-its-run.md) | A driver's save from its own pane may outlive its run | open, not confirmed |
+| [20261212-the-async-continue-after-failure-check-misreads-strings-and-async-calls](20261212-the-async-continue-after-failure-check-misreads-strings-and-async-calls.md) | The async continue-after-failure check misreads strings and `async` calls | open, not confirmed |
