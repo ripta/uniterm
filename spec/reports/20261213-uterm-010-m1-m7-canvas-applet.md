@@ -606,6 +606,45 @@ Commit: "Refuse a canvas layout route past the canvas's waypoint cap, and pin th
   - No UI class: the fixes touch no UI.
   - The ImageZoomTests flake did not recur.
 
+## Final review
+
+The range is the run's nine commits: seven milestones, the row-review fixes, and the row finish. This review was
+also the run's ADR review.
+
+- No code defects. Four comment fixes and one new test landed in "Prove a revoke ends a script's waiting canvas click
+  read, and fix the bounds comments".
+  - The header's bounds comment claimed every bound is checked before anything is sent. The waypoint check runs
+    after the nodes are staged.
+  - The new test revokes a real script helper while it waits on `next-clicks`. It checks that the wait fails as the
+    run ending. With the line it guards removed, the test failed.
+  - `make fmt`, `make lint`, `make check`: pass. `caffeinate -dimsu make test-package`: 7,533 tests, 49 skipped,
+    0 failures.
+- For the user: the quit sweep built in M5 skips the sweep after a failed final save, and when the folder passes its
+  bound. That narrows the 2026-11-27 sweep rule. The `**Pending override:**` line is the only `proposals.py check`
+  finding this range caused.
+- ADRs:
+  - The range adds or edits no ADR.
+  - The ADR-05 deviation is confirmed. Whether to amend ADR-05 is the user's call.
+  - The quit write wait under ADR-08 is a soft spot, not a violation.
+  - The candidate "applet-owned files beside the layout, with a host sweep" does not meet the ADR bar. It has one
+    member, the canvas, and its form is a storage mechanism. The run does not recommend it.
+- Notes, not fixed:
+  - A script's own hand-made `:waypoints` past 256 still gets the canvas's late refusal.
+  - The literal "256" and "1 MiB" in the docs are not pinned.
+- Freeze hunks of origin `other` remain in UTERM-003, 017, 042, 058, and 075. This run made none of them.
+
+## ImageZoomTests flake
+
+`ImageViewerAppletTests.ImageZoomTests.testTheHelperReleasesAPrefetchedBitmapOnceItIsSent` failed once in M6's
+review-fix package run. The cause is unknown.
+
+- Commit: "Trace the helper's state when a prefetched bitmap never arrives". Each wait now prints the client's events,
+  whether the helper still runs, and its decode count. The next sighting will name the ended reason.
+- `spec/flaky-tests.md` has a new Potential entry. It has no Count line, because the sighting was local.
+- Suspected, not confirmed: the helper answers a liveness ping only after it finishes writing a 64 MiB body. On a
+  loaded machine, that can pass the test's 500 ms pong grace. A fix would be a design call in the helper host.
+- Five later full package runs passed the test.
+
 ## UI runs once the screen unlocked
 
 These runs happened during M4's review, while the tree held M4's uncommitted change on top of M1-M3.
