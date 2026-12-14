@@ -40,9 +40,15 @@
 #define UNITERM_JANET_MAX_FORM_BYTES (32 * 1024)
 
 /*
- * The canvas's bounds that the uniterm/canvas module checks before it sends, so a diagram past one
- * is refused by name and not part sent. The canvas applet holds the same numbers: CanvasLimits
- * holds the staged bytes, and CanvasSchema the rest. A test proves they agree.
+ * The canvas's bounds, which the uniterm/canvas module checks so it can refuse a diagram by name.
+ *
+ * Most checks run before anything is sent. The waypoint check runs once the nodes' sizes are read,
+ * after the nodes are staged, so a refusal there leaves them staged until the next call redraws.
+ *
+ * The canvas applet holds the same numbers: CanvasLimits holds the staged bytes, and CanvasSchema
+ * the rest.
+ *
+ * A test proves they agree.
  */
 #define UNITERM_JANET_CANVAS_MAX_STAGED_BYTES (1024 * 1024)
 #define UNITERM_JANET_CANVAS_MAX_LISTED 4096

@@ -478,6 +478,16 @@ final class CanvasScriptTests: XCTestCase {
   private func startScript(_ script: String, named name: String) throws -> (
     CanvasApplet, Task<(Int32, String, String), any Error>
   ) {
+    let (canvas, run, _) = try startScriptInWindow(script, named: name)
+
+    return (canvas, run)
+  }
+
+  /// Runs `script` as `startScript` does, and also returns the window, so a test can act on the
+  /// canvas's pane through it.
+  private func startScriptInWindow(_ script: String, named name: String) throws -> (
+    CanvasApplet, Task<(Int32, String, String), any Error>, MainWindowController
+  ) {
     let fixture = try ExecPaneFixture()
     addTeardownBlock { @MainActor in fixture.cleanUp() }
 
@@ -514,7 +524,67 @@ final class CanvasScriptTests: XCTestCase {
 
     let socket = host.instanceAddress
 
-    return (canvas, Task { try await PresentationTests.run(script: file, socket: socket) })
+    return (
+      canvas, Task { try await PresentationTests.run(script: file, socket: socket) }, controller
+    )
+  }
+
+  /// Lays out a canvas beside the script's pane, draws a box, commits, and waits for a click. It
+  /// prints whether the wait answered, and the kind and message it failed with.
+  static let revokedWaitScript = """
+    (import uniterm)
+
+    (def me (get (uniterm/list-windows) 0))
+    (def layout
+      (uniterm/request-layout
+        (me :pane-id)
+        {:split :row
+         :children [{:pane-id (me :pane-id)}
+                    {:open :canvas :control :remote-controlled}]}))
+
+    (def [_ placed] (layout :panes))
+    (def canvas (placed :tab-id))
+
+    (uniterm/send-command canvas :canvas [0 0] :add
+      {:layer "nodes"
+       :shapes [{:type "rect" :id "box" :origin {:x 10 :y 10} :size {:width 40 :height 30}}]})
+    (uniterm/send-command canvas :canvas [0 0] :commit {})
+
+    (def [ok err]
+      (protect (uniterm/send-command canvas :canvas [0 0] :next-clicks {:timeout-ms 20000})))
+
+    (print ok " " (get err :kind) " " (get err :message))
+    """
+
+  /// Catches a revoke that leaves a script's `next-clicks` waiting, or that fails it as a driver's
+  /// revoke does. A script's grant ends with the revoke, so its wait fails as `not-found`, "the
+  /// program's run ended". A driver keeps its own pane, so its revoke fails the wait naming the
+  /// revoke, which the canvas's own tests prove.
+  func testARevokeEndsAScriptsWaitingNextClicksAsTheRunsEnd() async throws {
+    let (canvas, run, controller) = try startScriptInWindow(
+      Self.revokedWaitScript, named: "revoked.janet")
+    let deadline = Date().addingTimeInterval(30)
+
+    while Date() < deadline, canvas.board.revision != 1 || canvas.clicks.waitCount != 1 {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+
+    guard canvas.clicks.waitCount == 1,
+      let pane = controller.paneIDs.first(where: { controller.paneArea.applet(for: $0) === canvas })
+    else {
+      run.cancel()
+
+      let (status, output, errors) = try await run.value
+
+      return XCTFail("the script never waited for a click: \(status) \(output) \(errors)")
+    }
+
+    controller.revokeController(pane)
+
+    let (status, output, errors) = try await run.value
+
+    XCTAssertEqual(status, 0, errors)
+    XCTAssertEqual(output, "false not-found the program's run ended\n", errors)
   }
 
   /// Catches any break on the path from a canvas click to a waiting script: the held reply, the

@@ -1541,11 +1541,15 @@ final class ScriptCanvasJanetTests: XCTestCase {
     XCTAssertEqual(Array(sent[(marked + 1)...]), Self.redraw + ["add", "commit"])
   }
 
-  /// Catches a module bound that drifts from the bound it stands for, which would turn a refusal
-  /// by name into a late refusal from the canvas, or refuse a diagram the canvas takes. The module
-  /// holds no bound of its own: the shim defines each one into its scope from the header. So the
-  /// header is held here to the shim's command bound and to the canvas's own numbers. The tests of
-  /// each refusal prove the module checks and names them.
+  /// Holds the canvas module's bounds to the shim's and the canvas's own numbers.
+  ///
+  /// Catches a bound that moves on one side alone. The module would then leave a diagram to the
+  /// canvas's late refusal, or refuse one the canvas takes.
+  ///
+  /// The module holds no bound of its own. The shim defines each one into its scope from the header,
+  /// so the header is what gets pinned.
+  ///
+  /// The tests of each refusal prove instead that the module checks each bound and names it.
   func testTheModulesBoundsMatchTheShimAndTheCanvas() {
     XCTAssertEqual(
       Int(UNITERM_JANET_MAX_COMMAND_ARGUMENT_BYTES), ScriptProtocol.maxCommandArgumentBytes)

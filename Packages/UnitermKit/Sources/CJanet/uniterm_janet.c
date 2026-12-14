@@ -3991,8 +3991,11 @@ static const char canvas_helper_source[] =
     "    (+= start bounds-chunk))\n"
     "  sizes)\n"
     "\n"
-    "# Refuses a route that keeps more bend points than a connector takes. A route's points are known\n"
-    "# only once the nodes' sizes are read, so the nodes are staged by now, and the next call redraws.\n"
+    "# Refuses a route that keeps more bend points than a connector takes.\n"
+    "#\n"
+    "# A route's points are known only once the nodes' sizes are read, and the canvas measures only\n"
+    "# staged shapes. So the nodes are staged by now, the refusal leaves them staged, and the next call\n"
+    "# redraws.\n"
     "(defn- check-routes [edges routes]\n"
     "  (eachp [e item] edges\n"
     "    (def kept (length (in routes e)))\n"
@@ -4336,10 +4339,7 @@ static void register_canvas_module(JanetTable *env, JanetTable *uniterm_module) 
                     janet_table_get(uniterm_module, janet_csymbolv("send-command")));
     janet_cfuns(scope, NULL, canvas_internal_cfuns);
 
-    /*
-     * The bounds come from the header, not from literals in the source, so the module cannot drift
-     * from the shim or from the canvas. A test holds the header to the canvas's own numbers.
-     */
+    /* The module's bounds come from the header, not from literals in its source. */
     janet_def(scope, "command-bound", janet_wrap_integer(UNITERM_JANET_MAX_COMMAND_ARGUMENT_BYTES),
               NULL);
     janet_def(scope, "staging-bound", janet_wrap_integer(UNITERM_JANET_CANVAS_MAX_STAGED_BYTES),
