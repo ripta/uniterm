@@ -743,14 +743,48 @@ None.
 
 ### M6: The Janet diagram module
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - A script creates shapes through the module and gets their ids back
 - A script connects two shapes by id with an arrowhead, and the edge follows when a shape moves
 - Removing a node through the module removes its connectors in the same commit
 - One module drawing call is one committed revision
-- Ids the module makes never collide with ids a script writes by hand
+- Ids the module makes never collide with ids a script writes by hand. A hand-written id may not start with `~`, which
+  the module's ids start with
 - Re-evaluating a drawing in the REPL, which keeps one grant, redraws through the module without an id error
+
+Amended 2026-12-13; see Decision Log.
+
+**As built:**
+
+- `(import uniterm/canvas)` finds the module built in, from a script, a controller package, and the REPL. A packaged
+  file of that name never runs. The module runs over `send-command` alone, so it holds no host access of its own. Its
+  names and its prefix are in the Decision Log.
+- Each call changes the diagram's model, then sends what changed since the last commit, then one commit. A moved node
+  goes alone as an `update`, and the canvas reroutes its connectors. A batch sends only its net change. The staging
+  half and the commit half are apart, with an empty place step before staging, for M7's layout to fill.
+- Module ids carry a reserved `~` prefix, and the canvas schema is unchanged. See the Decision Log.
+- A diagram redraws the pane whole, from a `clear`, on its first call and after a failure. A new diagram on a pane
+  supersedes the older one. See the Decision Log.
+- A call that fails puts the model back as it was and raises the error as it came. See the Decision Log. A read marks
+  the diagram for a redraw only when its failure may have left the canvas out of step. `box` is refused inside a batch
+  of the same diagram. See the Decision Log.
+- A call that never finished leaves its snapshot behind, and the next call restores it and redraws whole. A test
+  reaches that path with a fiber that yields inside a batch and is never resumed, and another with a commit whose
+  reply comes back interrupted. No test sends Ctrl-C mid-call, which takes the same path.
+- `remove-node` sends one `remove` of the node and every connector that joins it, each once, a loop to itself
+  included. A redraw refuses a connector to a shape added by hand. See the Decision Log.
+- Shapes are packed into commands by their exact JSON size, from a size function that no import or binding exposes to
+  a script. Each command stays at or under 32 KiB and 4096 entries, and the call still commits once. A shape that
+  cannot fit one command is refused by name before anything is sent. The canvas's staging refusal reaches the script
+  intact, and a later, smaller call recovers. A diagram past the staging bound cannot be redrawn. See the Decision Log.
+- The lint counts each helper as a sent command under every way to import the module. It resolves a name against
+  every bundled module before calling it unknown, so two modules under one prefix both resolve. A test checks the
+  lint's list against the module's exports.
+- Tests prove each check in the shim against a stand-in canvas, a test with the collector forced while the helpers
+  install included. A real script draws on a real canvas through the helper end to end: ids, a connector whose box
+  changes when its node moves, a removal, hand-written ids, a redraw, and a drawing past 32 KiB in one revision. A real
+  REPL helper redraws a drawing twice against a stand-in canvas that refuses a repeated id.
 
 ### M7: Layered layout
 
@@ -1058,6 +1092,43 @@ None.
 - 2026-12-13 (work-queue, best guess): M5's canvas that undo reopens, in the instance that writes, writes its scene
   back under its name. A restored canvas closed early in a launch can lose its file to the launch sweep, when a layout
   save that drops the pane lands first. Without the write, the next relaunch would report the file missing.
+- 2026-12-13 (work-queue, best guess): M6's module is `uniterm/canvas`, imported with the prefix `canvas/`, and exports
+  `diagram`, `node`, `connect`, `update-node`, `move-node`, `remove-node`, `disconnect`, `batch`, `graph`, `box`, and
+  `revision`. No name clashes with the browser helpers. `layout` is left for M7. A node's `:at` is a rectangle's
+  top-left corner and a circle's or ellipse's center, since that is where the canvas places a fitted shape.
+- 2026-12-13 (work-queue, best guess): M6's ids are `~n` or `~e` and a number from one counter that is never reset,
+  and every id a script passes to the module that starts with `~` must be one the diagram made. The canvas schema is
+  unchanged. A reserved character keeps the two kinds of id apart with no change to the wire. A schema rule against
+  `~` would also refuse a driver's own ids. The M6 check said "Ids the module makes never collide with ids a script
+  writes by hand." It now adds that a hand-written id may not start with `~`. A script that sends such an id with
+  `send-command` itself can still collide, and the docs say not to.
+- 2026-12-13 (work-queue, best guess): M6 redraws a diagram whole, from a `clear`, on its first call and on the call
+  after any failure. A new `diagram` on a pane replaces the older one, which then raises `:superseded`. A REPL that
+  evaluates a drawing again makes a new diagram, so it redraws in one revision with fresh ids. The clear also removes
+  shapes the script added by hand. Tracking what the scene holds instead would need a read the canvas does not offer,
+  and a user's clear or a revoke leaves the module unable to know.
+- 2026-12-13 (work-queue, best guess): M6 puts the model back as it was before a call that fails, not only a failed
+  batch. A redraw stages the whole model, so a model that kept a refused change would fail the same way on every later
+  call.
+- 2026-12-13 (work-queue, best guess): M6 lets a connector end at a shape the script added by hand, and refuses it by
+  name on a redraw, before anything is sent. The redraw's clear removes that shape, so the canvas would refuse the
+  commit on every redraw. Disconnecting the connector lets the next call redraw.
+- 2026-12-13 (work-queue, best guess): M6 packs shapes into commands by their exact JSON size, from a size function
+  that shares the bridge's writer. No import or binding exposes it to a script. Janet inlines it into the module's
+  functions as a constant, so a disassembly can reach it, which grants nothing a script lacks. An earlier version of
+  this entry said only the module's scope sees it. An estimate could pass the 32 KiB bound and be refused, or waste
+  commands. A diagram whose shapes pass the canvas's 1 MiB staging bound together cannot be redrawn in one commit, and
+  its redraws fail with the canvas's error.
+- 2026-12-13 (work-queue, best guess): M6 refuses `box` inside a batch of the same diagram, as `:bad-argument`, before
+  anything is sent. The batch's changes reach the canvas only when it ends, so a box read inside it would ask about a
+  shape the canvas lacks, or answer with a box from before a move. M7's layout reads bounds inside the flush, so this
+  does not limit it. A failed `box` marks the diagram for a redraw only on `:refused`, which may be the canvas's notice
+  of a user's clear or a revoke, or on `:interrupted`. A read refused for a bad id leaves the canvas as it was, and a
+  redraw's clear would remove the shapes added by hand. An earlier version marked the diagram on any failed read, and
+  the review sent it back.
+- 2026-12-13 (work-queue): The lint resolved a name against the browser module's helpers and called it unknown before
+  it tried the canvas module's. Two modules imported under one prefix then reported the second module's helpers as
+  unknown. It now tries every bundled module first.
 
 ## References
 

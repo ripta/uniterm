@@ -124,6 +124,118 @@ final class CanvasScriptTests: XCTestCase {
     (print (length out) " " (> chunks 1) " " (string/has-prefix? "<svg " out))
     """
 
+  /// Lays out a canvas beside the script's pane and draws through the diagram module. It draws two
+  /// nodes and a connector in one call, moves a node and reads the connector's box on each side of
+  /// the move, adds shapes by hand under ids a careless module might make, draws a node connected
+  /// to one of them, removes a node, and draws the first drawing again under the same grant. It
+  /// prints the revision after each step, and the kind of error the replaced diagram raises.
+  static let diagramScript = """
+    (import uniterm)
+    (import uniterm/canvas)
+
+    (def me (get (uniterm/list-windows) 0))
+    (def layout
+      (uniterm/request-layout
+        (me :pane-id)
+        {:split :row
+         :children [{:pane-id (me :pane-id)}
+                    {:open :canvas :control :remote-controlled}]}))
+
+    (def [_ placed] (layout :panes))
+    (def pane (placed :tab-id))
+
+    (defn shapes []
+      ((uniterm/send-command pane :canvas [0 0] :status {}) :shapes))
+
+    (defn draw []
+      (def d (canvas/diagram pane))
+      (def g (canvas/graph d [{:key :a :label "A" :at [20 20]} {:key :b :label "B" :at [300 200]}]
+                             [[:a :b]]))
+      [d ((g :nodes) :a) ((g :nodes) :b) ((g :edges) 0)])
+
+    (def [d a b e] (draw))
+    (print "drawn " (canvas/revision d) " " (shapes))
+
+    (def before (canvas/box d e))
+    (canvas/move-node d b 300 400)
+    (def after (canvas/box d e))
+    (print "moved " (canvas/revision d) " " (not= before after))
+
+    (uniterm/send-command pane :canvas [0 0] :add
+      {:layer "hand"
+       :shapes (seq [id :in ["n1" "e1" "node-1" "1" "box"]]
+                 {:type "rect" :id id :origin {:x 500 :y 20} :size {:width 10 :height 10}})})
+    (uniterm/send-command pane :canvas [0 0] :commit {})
+    (canvas/connect d (canvas/node d "C" :at [20 300]) "box")
+    (print "hand " (canvas/revision d) " " (shapes))
+
+    (canvas/remove-node d a)
+    (print "removed " (canvas/revision d) " " (shapes))
+
+    (def [again] (draw))
+    (def [ok err] (protect (canvas/node d "late")))
+    (print "redrawn " (canvas/revision again) " " (shapes) " " (err :kind))
+    """
+
+  /// Lays out a canvas beside the script's pane and draws 150 nodes with labels of 1.5 KB, joined
+  /// in a chain, in one call. That is far past one command's 32 KiB, so the module splits it. It
+  /// prints the revision and the shape count.
+  static let largeDiagramScript = """
+    (import uniterm)
+    (import uniterm/canvas)
+
+    (def me (get (uniterm/list-windows) 0))
+    (def layout
+      (uniterm/request-layout
+        (me :pane-id)
+        {:split :row
+         :children [{:pane-id (me :pane-id)}
+                    {:open :canvas :control :remote-controlled}]}))
+
+    (def [_ placed] (layout :panes))
+    (def pane (placed :tab-id))
+
+    (def d (canvas/diagram pane :width 2000 :height 9200))
+    (canvas/graph d
+      (seq [i :range [0 150]]
+        {:key i :label (string i " " (string/repeat "w" 1500)) :at [10 (* i 60)] :size [1900 50]})
+      (seq [i :range [1 150]] [(- i 1) i]))
+
+    (print (canvas/revision d) " "
+           ((uniterm/send-command pane :canvas [0 0] :status {}) :shapes))
+    """
+
+  /// Catches any break between the diagram module and a real canvas: ids the canvas refuses, a
+  /// connector that does not follow a moved node, a removal the commit refuses, ids that collide
+  /// with ones a script wrote by hand, and a redraw under one grant that repeats an id. Each call is
+  /// one revision, and the redraw leaves only the second drawing.
+  func testAScriptDrawsMovesRemovesAndRedrawsThroughTheDiagramModule() async throws {
+    let (canvas, run) = try startScript(Self.diagramScript, named: "diagram.janet")
+    let (status, output, errors) = try await run.value
+
+    XCTAssertEqual(status, 0, errors)
+    XCTAssertEqual(
+      output,
+      "drawn 1 3\nmoved 2 true\nhand 5 10\nremoved 6 8\nredrawn 7 3 superseded\n", errors)
+    XCTAssertEqual(canvas.board.revision, 7)
+    XCTAssertNil(canvas.board.scene.shape("box"), "the redraw cleared the shapes added by hand")
+
+    for id in ["~n6", "~n7", "~e8"] {
+      XCTAssertNotNil(canvas.board.scene.shape(id), "the second drawing holds \(id)")
+    }
+  }
+
+  /// Catches a drawing larger than one command that the module sends whole, which the script wire
+  /// refuses, or commits in parts. It lands as one revision with every shape.
+  func testALargeDiagramSplitsAcrossCommandsAndCommitsOnce() async throws {
+    let (canvas, run) = try startScript(Self.largeDiagramScript, named: "large.janet")
+    let (status, output, errors) = try await run.value
+
+    XCTAssertEqual(status, 0, errors)
+    XCTAssertEqual(output, "1 299\n", errors)
+    XCTAssertEqual(canvas.board.revision, 1)
+  }
+
   /// Catches any break on the path from a script's export to the bytes it reads: the handle, the
   /// held read, the bytes a reply carries to a script, and the Janet reply reader. The size the
   /// script joined matches the user's Export as SVG of the same canvas.

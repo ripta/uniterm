@@ -22,7 +22,7 @@ exports as SVG and persists in a sidecar file. A Janet diagram module, with a la
 | UTERM-010 M3 | DONE (UI classes passed later, at 20:16 UTC) |
 | UTERM-010 M4 | DONE |
 | UTERM-010 M5 | DONE |
-| UTERM-010 M6 | QUEUED |
+| UTERM-010 M6 | DONE |
 | UTERM-010 M7 | QUEUED |
 
 ## Plan-time answers from the user
@@ -407,6 +407,82 @@ What else bounds the sweep:
 - Gap: the quit-guard test and the quit-order test were never seen failing. An attempt to break the code deliberately
   was denied, and the order test was written after the code. The reviewer traced both and found that each one
   discriminates.
+
+## M6: the Janet diagram module
+
+Commit: "Add a Janet module that draws canvas diagrams in one revision per call".
+
+`uniterm/canvas` is embedded in the Janet shim and cached the way `uniterm/browser` is. A packaged file of the same
+name is never read. The module keeps a model of each diagram's nodes and edges.
+
+Each call:
+- Validates locally.
+- Sends only the net change since the last commit.
+- Packs commands by exact JSON size under the 32 KiB bridge cap, using a private `json-size` cfun.
+- Commits once.
+
+Ids:
+- Ids the module makes are `~n<N>` and `~e<N>`, from one counter for the whole run.
+- A hand-written id that starts with `~` is refused.
+- The canvas schema does not change.
+
+Other behavior:
+- `remove-node` removes the node's connectors in the same commit.
+- A new `diagram` on a pane, or the first call after any failure, redraws whole from a `clear` in one commit. So
+  re-evaluating a drawing in the REPL causes no id error.
+- `box` is refused inside a batch of the same diagram.
+- ScriptLint knows the helpers. A drift guard checks the lint's list against the module's real exports.
+
+### Checks
+
+- `make fmt`, `make lint`, `make check`: pass. `check` includes `check-janet-isolation` and `check-janet-vendor`.
+- `proposals.py check`: no finding on UTERM-010.
+- `caffeinate -dimsu make test-package`, first pass: 7,510 tests, 49 skipped, 0 failures.
+- `caffeinate -dimsu make test-package`, after the review fixes: 7,514 tests, 48 skipped, 2 failures, both in one test.
+  The test is `ImageViewerAppletTests.ImageZoomTests.testTheHelperReleasesAPrefetchedBitmapOnceItIsSent`, at lines 968
+  and 970. It waited about 21 s, and no prefetched 4000x4000 image arrived.
+  - It passed alone, in 0.24 s, and inside its whole class in class order.
+  - This round changed nothing in the image viewer or its helper.
+  - It is not in `spec/flaky-tests.md`. Whether full-suite load or an earlier test class starves the helper is
+    unresolved, and it was not reproduced in shard order.
+  - It does not block M6, under "Test Failures". It is handled before the run ends, per CLAUDE.md "Flaky Tests".
+- LogStoreTests: 4 tests passed, run separately because `make` stopped at the failure.
+- `make test-package-select` on ScriptCanvasJanetTests and ScriptLintTests: pass.
+- M6 has no UI classes.
+- No reach check ran. The change reaches the scripting wire, and the full package suite covers it.
+
+### Best guesses
+
+- API:
+  - `:at` is a rect's top-left corner, but a circle's or ellipse's center, because that is where the canvas places a
+    fitted shape.
+  - `:size` is `[w h]`. A node with no `:size` fits itself to its label.
+- Every failed call rolls back the model. A failed flush always marks the diagram for a full redraw. A failed read
+  marks it only on `:refused` or `:interrupted`.
+- A connector to a hand-added shape is allowed, but a redraw refuses it by name, because the clear would remove its
+  end.
+- A redraw removes shapes a script added by hand. The docs say so.
+- A diagram whose shapes pass the canvas's 1 MiB staging bound cannot be redrawn.
+- The M6 check on id collisions was amended: a hand-written id may not start with `~`.
+
+### Review
+
+- `adr-impact` found no conflicts.
+- The reviewer decoded and ran the module source under the vendored Janet, and found nothing blocking. Its five
+  findings and one note are all fixed:
+  - `box` inside a batch read an unstaged scene. It is now refused, and a failed read forces a redraw only when the
+    canvas may be out of step.
+  - The abandoned-call and interrupted-commit paths now have tests.
+  - Two docs were inaccurate: the failure wording and the `json-size` reach.
+  - Comment craft.
+  - The note: the lint called canvas helpers unknown when browser and canvas shared a prefix.
+- The regression tests for the `box` fix and the lint fix failed with their fixes switched off.
+
+### Implementer tool slip
+
+The implementer ran `cg_run ["python3","-I","-c", ...]` to find text offsets in the proposal. The script only read
+the file. Its brief banned ad hoc scripts, and the user declined the prompt. The coordinator told it to stay inside
+its tool list, and it did not retry.
 
 ## UI runs once the screen unlocked
 

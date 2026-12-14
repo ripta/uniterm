@@ -2418,6 +2418,28 @@ static const JanetReg browser_internal_cfuns[] = {
     {"unguard-handle", cfun_unguard_handle, "(unguard-handle handle)\n\nFor the browser helpers."},
     {NULL, NULL, NULL}};
 
+/*
+ * The bytes a value takes as JSON, written as `send-command` writes the arguments. The canvas
+ * helpers pack shapes into commands under the argument bound with it, so the count must match the
+ * bridge's own writer byte for byte. A value the writer refuses raises its error.
+ */
+static Janet cfun_json_size(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+
+    json_context context = {"the shape", 16 * 1024 * 1024, 0};
+    JanetBuffer *json = janet_buffer(256);
+
+    json_value(json, argv[0], 0, &context);
+
+    if (json->count > context.limit) json_too_large(&context);
+
+    return janet_wrap_number((double)json->count);
+}
+
+static const JanetReg canvas_internal_cfuns[] = {
+    {"json-size", cfun_json_size, "(json-size value)\n\nFor the canvas helpers."},
+    {NULL, NULL, NULL}};
+
 static const JanetReg uniterm_cfuns[] = {
     {"api-version", cfun_api_version,
      "(uniterm/api-version)\n\nThe version of the host API. It stays 0 until uniterm's "
@@ -3539,6 +3561,553 @@ static const char browser_helper_source[] =
     "\n"
     "\n";
 
+/*
+ * The canvas diagram helpers, which `(import uniterm/canvas)` finds as a built-in module. Like the
+ * browser helpers, the source runs in a scope that sees the core environment and `send-command`,
+ * plus `json-size`. No import or binding exposes `json-size` to a script.
+ *
+ * A diagram keeps a model of its nodes and connectors. Each call sends what changed since the last
+ * commit, then one commit.
+ *
+ * A diagram whose scene may differ from its model redraws whole: a clear, then every shape, in one
+ * commit. A new diagram is one, and so is one whose last call failed.
+ *
+ * Ids the module makes start with `~`, which ids a script passes may not, so the two never
+ * collide.
+ *
+ * The module's state lives as long as the module, which a REPL keeps across forms.
+ */
+static const char *const canvas_helper_names[] = {
+    "diagram",     "node",       "connect", "update-node", "move-node", "remove-node",
+    "disconnect", "batch",      "graph",   "box",         "revision"};
+
+static const char canvas_helper_source[] =
+    "(def- state @{:next 0 :current @{}})\n"
+    "(def- tag @{})\n"
+    "(def- batch-key :uniterm/canvas-batch)\n"
+    "(def- command-bound 32768)\n"
+    "(def- listed-bound 4096)\n"
+    "(def- node-layer \"nodes\")\n"
+    "(def- edge-layer \"edges\")\n"
+    "(def- node-options [:label :at :size :shape :style :font :padding :corner-radius])\n"
+    "(def- edge-options [:label :font :style :start-marker :end-marker :waypoints])\n"
+    "\n"
+    "(defn- failure [kind message]\n"
+    "  (error {:kind kind :message message}))\n"
+    "\n"
+    "(def- add-wrapper\n"
+    "  (max (json-size {:layer node-layer :shapes []}) (json-size {:layer edge-layer :shapes []})))\n"
+    "\n"
+    "(defn- fresh [prefix]\n"
+    "  (put state :next (+ 1 (state :next)))\n"
+    "  [(string \"~\" prefix (state :next)) (state :next)])\n"
+    "\n"
+    "(defn- current [d]\n"
+    "  (unless (and (table? d) (= (get d :tag) tag))\n"
+    "    (failure :bad-argument \"expected a diagram that canvas/diagram made\"))\n"
+    "  (unless (= (get (state :current) (d :pane)) d)\n"
+    "    (failure :superseded\n"
+    "             \"a later canvas/diagram call on this pane replaced this diagram, so it draws no more. Draw with the newer one\")))\n"
+    "\n"
+    "(defn- text-id [id what]\n"
+    "  (unless (bytes? id) (failure :bad-argument (string what \" must be a string or a keyword\")))\n"
+    "  (def text (string id))\n"
+    "  (when (empty? text) (failure :bad-argument (string what \" is empty\")))\n"
+    "  text)\n"
+    "\n"
+    "(defn- known-id [d id what]\n"
+    "  (def text (text-id id what))\n"
+    "  (when (and (string/has-prefix? \"~\" text) (nil? (get (d :items) text)))\n"
+    "    (failure :bad-argument\n"
+    "             (string what \" \" text \" starts with ~, which only the ids this diagram made may. \"\n"
+    "                     \"A shape added by hand takes an id that starts with any other character\")))\n"
+    "  text)\n"
+    "\n"
+    "(defn- item-of [d id kind]\n"
+    "  (def what (if (= kind :node) \"the node\" \"the connector\"))\n"
+    "  (def text (known-id d id what))\n"
+    "  (def item (get (d :items) text))\n"
+    "  (unless (and item (= (item :kind) kind))\n"
+    "    (failure :not-found (string \"this diagram made no \" (string/slice what 4) \" \" text)))\n"
+    "  text)\n"
+    "\n"
+    "(defn- check-options [options allowed what]\n"
+    "  (unless (dictionary? options)\n"
+    "    (failure :bad-argument (string what \" must be a struct or a table\")))\n"
+    "  (eachk key options\n"
+    "    (unless (index-of key allowed)\n"
+    "      (failure :bad-argument (string what \" has no option \" key)))))\n"
+    "\n"
+    "(defn- pair [value what]\n"
+    "  (unless (and (indexed? value) (= (length value) 2) (number? (in value 0)) (number? (in value 1)))\n"
+    "    (failure :bad-argument (string what \" must be two numbers, such as [10 20]\")))\n"
+    "  (tuple (in value 0) (in value 1)))\n"
+    "\n"
+    "(defn- point [p]\n"
+    "  {:x (in p 0) :y (in p 1)})\n"
+    "\n"
+    "(defn- frozen [spec key what]\n"
+    "  (def value (spec key))\n"
+    "  (unless (nil? value)\n"
+    "    (unless (dictionary? value) (failure :bad-argument (string what \" must be a struct or a table\")))\n"
+    "    (put spec key (freeze value))))\n"
+    "\n"
+    "(defn- numeric [spec key what]\n"
+    "  (unless (or (nil? (spec key)) (number? (spec key)))\n"
+    "    (failure :bad-argument (string what \" must be a number\"))))\n"
+    "\n"
+    "(defn- labelled [spec]\n"
+    "  (def label (spec :label))\n"
+    "  (unless (nil? label)\n"
+    "    (unless (bytes? label) (failure :bad-argument \"a label must be a string\"))\n"
+    "    (put spec :label (string label))))\n"
+    "\n"
+    "(defn- marker [value what]\n"
+    "  (unless (and (bytes? value) (index-of (keyword value) [:none :arrow :dot]))\n"
+    "    (failure :bad-argument (string what \" is :none, :arrow, or :dot\")))\n"
+    "  (keyword value))\n"
+    "\n"
+    "(defn- node-spec [base options]\n"
+    "  (def spec (merge base options))\n"
+    "  (def kind (spec :shape))\n"
+    "  (unless (and (bytes? kind) (index-of (keyword kind) [:rect :circle :ellipse]))\n"
+    "    (failure :bad-argument \"a node's :shape is :rect, :circle, or :ellipse\"))\n"
+    "  (put spec :shape (keyword kind))\n"
+    "  (labelled spec)\n"
+    "  (put spec :at (pair (spec :at) \"a node's :at\"))\n"
+    "  (unless (nil? (spec :size)) (put spec :size (pair (spec :size) \"a node's :size\")))\n"
+    "  (frozen spec :style \"a node's :style\")\n"
+    "  (frozen spec :font \"a node's :font\")\n"
+    "  (numeric spec :padding \"a node's :padding\")\n"
+    "  (numeric spec :corner-radius \"a node's :corner-radius\")\n"
+    "  (when (and (spec :corner-radius) (not= (spec :shape) :rect))\n"
+    "    (failure :bad-argument \"only a :rect node takes a :corner-radius\"))\n"
+    "  (table/to-struct spec))\n"
+    "\n"
+    "(defn- node-shape [id spec]\n"
+    "  (def at (spec :at))\n"
+    "  (def size (spec :size))\n"
+    "  (def label (spec :label))\n"
+    "  (when (and (nil? size) (nil? label))\n"
+    "    (failure :bad-argument (string \"the node \" id \" needs a :size, or a label to fit itself to\")))\n"
+    "  (def fields @{:type (string (spec :shape)) :id id})\n"
+    "  (unless (nil? label)\n"
+    "    (def text @{:text label})\n"
+    "    (unless (nil? (spec :font)) (put text :font (spec :font)))\n"
+    "    (unless (nil? (spec :padding)) (put text :padding (spec :padding)))\n"
+    "    (when (nil? size) (put text :fit true))\n"
+    "    (put fields :label (table/to-struct text)))\n"
+    "  (case (spec :shape)\n"
+    "    :rect (do\n"
+    "            (put fields :origin (point at))\n"
+    "            (unless (nil? size) (put fields :size {:width (in size 0) :height (in size 1)}))\n"
+    "            (unless (nil? (spec :corner-radius)) (put fields :corner-radius (spec :corner-radius))))\n"
+    "    :circle (do\n"
+    "              (put fields :center (point at))\n"
+    "              (unless (nil? size) (put fields :radius (/ (max (in size 0) (in size 1)) 2))))\n"
+    "    (do\n"
+    "      (put fields :center (point at))\n"
+    "      (unless (nil? size)\n"
+    "        (put fields :radius-x (/ (in size 0) 2))\n"
+    "        (put fields :radius-y (/ (in size 1) 2)))))\n"
+    "  (unless (nil? (spec :style)) (put fields :style (spec :style)))\n"
+    "  (table/to-struct fields))\n"
+    "\n"
+    "(defn- edge-spec [base options]\n"
+    "  (def spec (merge base options))\n"
+    "  (labelled spec)\n"
+    "  (put spec :end-marker (marker (spec :end-marker) \"a connector's :end-marker\"))\n"
+    "  (unless (nil? (spec :start-marker))\n"
+    "    (put spec :start-marker (marker (spec :start-marker) \"a connector's :start-marker\")))\n"
+    "  (frozen spec :style \"a connector's :style\")\n"
+    "  (frozen spec :font \"a connector's :font\")\n"
+    "  (def waypoints (spec :waypoints))\n"
+    "  (unless (nil? waypoints)\n"
+    "    (unless (indexed? waypoints)\n"
+    "      (failure :bad-argument \"a connector's :waypoints must be a list of points such as [[10 20]]\"))\n"
+    "    (put spec :waypoints (tuple ;(map |(pair $ \"a waypoint\") waypoints))))\n"
+    "  (table/to-struct spec))\n"
+    "\n"
+    "(defn- edge-shape [id spec]\n"
+    "  (def fields @{:type \"connector\" :id id :from (spec :from) :to (spec :to)\n"
+    "                :end-marker (string (spec :end-marker))})\n"
+    "  (unless (nil? (spec :start-marker)) (put fields :start-marker (string (spec :start-marker))))\n"
+    "  (unless (nil? (spec :label))\n"
+    "    (put fields :label (if (nil? (spec :font))\n"
+    "                         {:text (spec :label)}\n"
+    "                         {:text (spec :label) :font (spec :font)})))\n"
+    "  (unless (nil? (spec :waypoints)) (put fields :waypoints (tuple ;(map point (spec :waypoints)))))\n"
+    "  (unless (nil? (spec :style)) (put fields :style (spec :style)))\n"
+    "  (table/to-struct fields))\n"
+    "\n"
+    "# Checks the shape before the model holds it: it must be data the bridge writes, and fit one\n"
+    "# command with room for the add around it.\n"
+    "(defn- put-item [d id kind order spec]\n"
+    "  (def shape (if (= kind :node) (node-shape id spec) (edge-shape id spec)))\n"
+    "  (def what (if (= kind :node) \"the node \" \"the connector \"))\n"
+    "  (def [ok bytes] (protect (json-size shape)))\n"
+    "  (unless ok (failure :bad-argument (string what id \" cannot be sent: \" bytes)))\n"
+    "  (when (> (+ bytes add-wrapper) command-bound)\n"
+    "    (failure :bad-argument\n"
+    "             (string what id \" would be \" bytes \" bytes as JSON. One command carries at most \"\n"
+    "                     command-bound \" bytes, so it cannot be sent. Shorten its label\")))\n"
+    "  (put (d :items) id {:id id :kind kind :seq order :spec spec :shape shape :bytes bytes})\n"
+    "  (put (d :dirty) id true))\n"
+    "\n"
+    "(defn- link [d end edge]\n"
+    "  (def at (d :edges-at))\n"
+    "  (when (nil? (at end)) (put at end @{}))\n"
+    "  (put (at end) edge true))\n"
+    "\n"
+    "(defn- unlink [d end edge]\n"
+    "  (def edges ((d :edges-at) end))\n"
+    "  (unless (nil? edges)\n"
+    "    (put edges edge nil)\n"
+    "    (when (empty? edges) (put (d :edges-at) end nil))))\n"
+    "\n"
+    "(defn- drop-item [d id]\n"
+    "  (put (d :items) id nil)\n"
+    "  (put (d :dirty) id true))\n"
+    "\n"
+    "(defn- drop-edge [d edge]\n"
+    "  (def spec ((get (d :items) edge) :spec))\n"
+    "  (unlink d (spec :from) edge)\n"
+    "  (unlink d (spec :to) edge)\n"
+    "  (drop-item d edge))\n"
+    "\n"
+    "(defn- add-node [d options]\n"
+    "  (check-options options node-options \"a node\")\n"
+    "  (def [id order] (fresh \"n\"))\n"
+    "  (put-item d id :node order (node-spec {:shape :rect :at [0 0]} options))\n"
+    "  id)\n"
+    "\n"
+    "(defn- change-node [d id options]\n"
+    "  (def id (item-of d id :node))\n"
+    "  (def item (get (d :items) id))\n"
+    "  (put-item d id :node (item :seq) (node-spec (item :spec) options))\n"
+    "  id)\n"
+    "\n"
+    "(defn- endpoint [d id]\n"
+    "  (def text (known-id d id \"the shape\"))\n"
+    "  (def item (get (d :items) text))\n"
+    "  (when (and item (= (item :kind) :edge))\n"
+    "    (failure :bad-argument\n"
+    "             (string \"the connector \" text \" cannot be an end of another connector. A connector joins two shapes that are not connectors\")))\n"
+    "  text)\n"
+    "\n"
+    "(defn- add-edge [d from to options]\n"
+    "  (check-options options edge-options \"a connector\")\n"
+    "  (def from (endpoint d from))\n"
+    "  (def to (endpoint d to))\n"
+    "  (def [id order] (fresh \"e\"))\n"
+    "  (put-item d id :edge order (edge-spec {:end-marker :arrow} (merge options {:from from :to to})))\n"
+    "  (link d from id)\n"
+    "  (link d to id)\n"
+    "  id)\n"
+    "\n"
+    "(defn- send [d command arguments]\n"
+    "  (def reply (send-command (d :pane) :canvas [0 0] command arguments))\n"
+    "  (when (nil? reply) (failure :interrupted \"the call was interrupted\"))\n"
+    "  reply)\n"
+    "\n"
+    "# Sends entries, each a value and its bytes as JSON, in as few commands as fit the argument\n"
+    "# bound and at most 4096 entries a command. The count is exact: the wrapper, each value, and a\n"
+    "# comma between two values.\n"
+    "(defn- send-chunked [d command extra list-key entries]\n"
+    "  (def wrapper (json-size (merge extra {list-key []})))\n"
+    "  (var chunk @[])\n"
+    "  (var used wrapper)\n"
+    "  (defn ship []\n"
+    "    (send d command (merge extra {list-key chunk}))\n"
+    "    (set chunk @[])\n"
+    "    (set used wrapper))\n"
+    "  (each [value bytes] entries\n"
+    "    (def more (if (empty? chunk) bytes (+ bytes 1)))\n"
+    "    (when (and (not (empty? chunk))\n"
+    "               (or (> (+ used more) command-bound) (>= (length chunk) listed-bound)))\n"
+    "      (ship))\n"
+    "    (set used (+ used (if (empty? chunk) bytes (+ bytes 1))))\n"
+    "    (array/push chunk value))\n"
+    "  (unless (empty? chunk) (ship)))\n"
+    "\n"
+    "(defn- send-adds [d items]\n"
+    "  (each [kind layer] [[:node node-layer] [:edge edge-layer]]\n"
+    "    (def entries (seq [item :in items :when (= (item :kind) kind)] [(item :shape) (item :bytes)]))\n"
+    "    (unless (empty? entries) (send-chunked d :add {:layer layer} :shapes entries))))\n"
+    "\n"
+    "# Where a layout will set each node's :at and each connector's :waypoints before the changes\n"
+    "# are staged. Until then every shape stays where the script put it.\n"
+    "(defn- place [d] d)\n"
+    "\n"
+    "# A redraw clears the canvas, so a connector to a shape added by hand would name a shape the\n"
+    "# commit lacks. It is refused here, by name, before anything is sent.\n"
+    "(defn- check-redraw [d]\n"
+    "  (eachp [id item] (d :items)\n"
+    "    (when (= (item :kind) :edge)\n"
+    "      (each end [((item :spec) :from) ((item :spec) :to)]\n"
+    "        (when (nil? (get (d :items) end))\n"
+    "          (failure :bad-argument\n"
+    "                   (string \"the connector \" id \" joins \" end \", a shape this diagram did not make. \"\n"
+    "                           \"This call redraws the whole diagram, which clears the canvas, so that \"\n"
+    "                           \"shape would be gone. Disconnect \" id \", then draw again\")))))))\n"
+    "\n"
+    "(defn- stage-redraw [d]\n"
+    "  (send d :clear {})\n"
+    "  (send d :set-extent {:width (d :width) :height (d :height)})\n"
+    "  (unless (nil? (d :background)) (send d :set-background {:color (d :background)}))\n"
+    "  (send d :set-layer-order {:layers [edge-layer node-layer]})\n"
+    "  (send-adds d (sort-by |($ :seq) (values (d :items)))))\n"
+    "\n"
+    "(defn- stage-diff [d]\n"
+    "  (def adds @[])\n"
+    "  (def updates @[])\n"
+    "  (def removes @[])\n"
+    "  (eachk id (d :dirty)\n"
+    "    (def now (get (d :items) id))\n"
+    "    (def was (get (d :synced) id))\n"
+    "    (cond\n"
+    "      (and now (nil? was)) (array/push adds now)\n"
+    "      (and now (not= (now :shape) (was :shape))) (array/push updates now)\n"
+    "      (and was (nil? now)) (array/push removes id)))\n"
+    "  (send-adds d (sort-by |($ :seq) adds))\n"
+    "  (unless (empty? updates)\n"
+    "    (send-chunked d :update {} :shapes\n"
+    "                  (map |[($ :shape) ($ :bytes)] (sort-by |($ :seq) updates))))\n"
+    "  (unless (empty? removes)\n"
+    "    (send-chunked d :remove {} :ids (map |[$ (json-size $)] (sort removes)))))\n"
+    "\n"
+    "# The staging half of a flush. A diagram whose scene may differ from its model redraws whole.\n"
+    "(defn- stage-changes [d whole]\n"
+    "  (place d)\n"
+    "  (if whole (stage-redraw d) (stage-diff d)))\n"
+    "\n"
+    "# The commit half. Only an answered commit marks the scene as matching the model.\n"
+    "(defn- commit-changes [d]\n"
+    "  (def reply (send d :commit {}))\n"
+    "  (put d :revision (reply :revision))\n"
+    "  (put d :synced (table/clone (d :items)))\n"
+    "  (put d :dirty @{})\n"
+    "  (put d :unsynced false)\n"
+    "  reply)\n"
+    "\n"
+    "(defn- flush [d]\n"
+    "  (def whole (d :unsynced))\n"
+    "  (when whole (check-redraw d))\n"
+    "  (put d :unsynced true)\n"
+    "  (stage-changes d whole)\n"
+    "  (commit-changes d))\n"
+    "\n"
+    "(defn- snapshot [d]\n"
+    "  @{:items (table/clone (d :items))\n"
+    "    :dirty (table/clone (d :dirty))\n"
+    "    :edges-at (tabseq [[end edges] :pairs (d :edges-at)] end (table/clone edges))})\n"
+    "\n"
+    "(defn- restore [d saved]\n"
+    "  (eachp [key value] saved (put d key value))\n"
+    "  (put d :saved nil))\n"
+    "\n"
+    "# Runs f as one call, whose changes reach the canvas as one commit.\n"
+    "#\n"
+    "# When the call fails, the model goes back to how it was and the error is raised as it came.\n"
+    "#\n"
+    "# A call inside a batch of the same diagram only changes the model.\n"
+    "#\n"
+    "# A call that never finished leaves its snapshot behind. Ctrl-C does that, and so does a fiber\n"
+    "# that yields inside a batch and is never resumed. The next call restores the snapshot and\n"
+    "# redraws whole.\n"
+    "(defn- change [d f]\n"
+    "  (current d)\n"
+    "  (if (= (dyn batch-key) d)\n"
+    "    (f)\n"
+    "    (do\n"
+    "      (unless (nil? (d :saved))\n"
+    "        (restore d (d :saved))\n"
+    "        (put d :unsynced true))\n"
+    "      (def saved (snapshot d))\n"
+    "      (put d :saved saved)\n"
+    "      (def result\n"
+    "        (try\n"
+    "          (with-dyns [batch-key d] (f))\n"
+    "          ([err fiber] (restore d saved) (propagate err fiber))))\n"
+    "      (try\n"
+    "        (flush d)\n"
+    "        ([err fiber] (restore d saved) (propagate err fiber)))\n"
+    "      (put d :saved nil)\n"
+    "      result)))\n"
+    "\n"
+    "(defn diagram\n"
+    "  \"(canvas/diagram pane &named :width :height :background)\n"
+    "\n"
+    "Returns a new diagram on a canvas pane, and makes it the pane's diagram. An older diagram of the pane then raises a :superseded failure. Nothing is sent until the first drawing call, which redraws the pane whole: it clears the canvas, shapes added by hand included, sets the extent, 800 by 600 unless given, and the background when given, and draws every shape, in one commit.\"\n"
+    "  [pane &named width height background]\n"
+    "  (when (nil? pane) (failure :bad-argument \"the pane is missing\"))\n"
+    "  (unless (and (or (nil? width) (number? width)) (or (nil? height) (number? height)))\n"
+    "    (failure :bad-argument \"the :width and :height must be numbers\"))\n"
+    "  (unless (or (nil? background) (bytes? background))\n"
+    "    (failure :bad-argument \"the :background must be a color such as :base or #ffffff\"))\n"
+    "  (def d @{:tag tag :pane pane :width (or width 800) :height (or height 600)\n"
+    "           :background (if (nil? background) nil (string background))\n"
+    "           :items @{} :edges-at @{} :dirty @{} :synced @{} :unsynced true})\n"
+    "  (put (state :current) pane d)\n"
+    "  d)\n"
+    "\n"
+    "(defn node\n"
+    "  \"(canvas/node d label &named :at :size :shape :style :font :padding :corner-radius)\n"
+    "\n"
+    "Draws a node and returns its id, which starts with ~n, in one commit. :shape is :rect, the default, :circle, or :ellipse. :at is [x y]: a rectangle's top-left corner, or a circle's or ellipse's center, and [0 0] unless given. :size is [width height]. With no :size the node fits itself to its label, with :padding around it. :style and :font are the canvas's own fields.\"\n"
+    "  [d label &named at size shape style font padding corner-radius]\n"
+    "  (change d (fn []\n"
+    "              (add-node d {:label label :at at :size size :shape shape :style style :font font\n"
+    "                           :padding padding :corner-radius corner-radius}))))\n"
+    "\n"
+    "(defn update-node\n"
+    "  \"(canvas/update-node d id &named :label :at :size :shape :style :font :padding :corner-radius)\n"
+    "\n"
+    "Changes the named fields of a node this diagram made, keeps the rest, and commits. A fitted node refits to a new label. Its connectors follow it, and are not sent again. Returns the id.\"\n"
+    "  [d id &named label at size shape style font padding corner-radius]\n"
+    "  (change d (fn []\n"
+    "              (change-node d id {:label label :at at :size size :shape shape :style style\n"
+    "                                 :font font :padding padding :corner-radius corner-radius}))))\n"
+    "\n"
+    "(defn move-node\n"
+    "  \"(canvas/move-node d id x y)\n"
+    "\n"
+    "Moves a node this diagram made to x and y, as :at places it, and commits. Its connectors follow it, and are not sent again. Returns the id.\"\n"
+    "  [d id x y]\n"
+    "  (change d (fn [] (change-node d id {:at [x y]}))))\n"
+    "\n"
+    "(defn connect\n"
+    "  \"(canvas/connect d from to &named :label :font :style :start-marker :end-marker :waypoints)\n"
+    "\n"
+    "Draws a connector from one shape to another and returns its id, which starts with ~e, in one commit. Each end is a node this diagram made, or the id of a shape added by hand. An end that is a connector is refused. :end-marker is :arrow unless given, and each marker is :none, :arrow, or :dot. :waypoints is a list of [x y] points the line bends through. The connector follows either shape when it moves.\"\n"
+    "  [d from to &named label font style start-marker end-marker waypoints]\n"
+    "  (change d (fn []\n"
+    "              (add-edge d from to {:label label :font font :style style :start-marker start-marker\n"
+    "                                   :end-marker end-marker :waypoints waypoints}))))\n"
+    "\n"
+    "(defn remove-node\n"
+    "  \"(canvas/remove-node d id)\n"
+    "\n"
+    "Removes a node this diagram made, and every connector that joins it, in one commit.\"\n"
+    "  [d id]\n"
+    "  (change d (fn []\n"
+    "              (def id (item-of d id :node))\n"
+    "              (each edge (keys (get (d :edges-at) id @{}))\n"
+    "                (unless (nil? (get (d :items) edge)) (drop-edge d edge)))\n"
+    "              (put (d :edges-at) id nil)\n"
+    "              (drop-item d id)\n"
+    "              nil)))\n"
+    "\n"
+    "(defn disconnect\n"
+    "  \"(canvas/disconnect d id)\n"
+    "\n"
+    "Removes a connector this diagram made, in one commit.\"\n"
+    "  [d id]\n"
+    "  (change d (fn []\n"
+    "              (drop-edge d (item-of d id :edge))\n"
+    "              nil)))\n"
+    "\n"
+    "(defn batch\n"
+    "  \"(canvas/batch d f)\n"
+    "\n"
+    "Calls f, and sends every change the diagram's calls in it make as one commit, then returns what f returned. When f raises, nothing is sent, the diagram is as it was before, and the error is raised as it came.\"\n"
+    "  [d f]\n"
+    "  (unless (or (function? f) (cfunction? f)) (failure :bad-argument \"canvas/batch takes a function\"))\n"
+    "  (change d f))\n"
+    "\n"
+    "(defn graph\n"
+    "  \"(canvas/graph d nodes edges)\n"
+    "\n"
+    "Draws many nodes and connectors in one commit. nodes is a list of structs, each with a :key and the options canvas/node takes, the label as :label. edges is a list of [from to] or [from to options], where an end is a key of nodes or an id. Returns {:nodes {key id} :edges [id ...]}.\"\n"
+    "  [d nodes edges]\n"
+    "  (unless (and (indexed? nodes) (indexed? edges))\n"
+    "    (failure :bad-argument \"canvas/graph takes a list of nodes and a list of edges\"))\n"
+    "  (change d (fn []\n"
+    "              (def ids @{})\n"
+    "              (each spec nodes\n"
+    "                (unless (dictionary? spec) (failure :bad-argument \"each node of a graph must be a struct\"))\n"
+    "                (def key (spec :key))\n"
+    "                (when (nil? key) (failure :bad-argument \"each node of a graph needs a :key\"))\n"
+    "                (when (has-key? ids key)\n"
+    "                  (failure :bad-argument (string \"the graph names the key \" key \" twice\")))\n"
+    "                (def options (merge spec))\n"
+    "                (put options :key nil)\n"
+    "                (put ids key (add-node d options)))\n"
+    "              (def made @[])\n"
+    "              (each edge edges\n"
+    "                (unless (and (indexed? edge) (<= 2 (length edge) 3))\n"
+    "                  (failure :bad-argument \"each edge of a graph is [from to] or [from to options]\"))\n"
+    "                (def end |(get ids $ $))\n"
+    "                (array/push made (add-edge d (end (in edge 0)) (end (in edge 1)) (get edge 2 {}))))\n"
+    "              {:nodes (table/to-struct ids) :edges (tuple ;made)})))\n"
+    "\n"
+    "# A :refused read may be the canvas's one notice of a user's clear or a revoke, and an\n"
+    "# interrupted one leaves the canvas unknown. Either may leave the canvas out of step with the\n"
+    "# model, so the next call redraws. A read refused for a bad id changes nothing on the canvas.\n"
+    "(defn box\n"
+    "  \"(canvas/box d id)\n"
+    "\n"
+    "Reads a shape's box in scene units, as the canvas draws it: a struct with :id, :x, :y, :width, and :height, and :label for a label along the shape. It changes nothing. It reads the scene the last commit made, so inside a batch of the same diagram it is refused as :bad-argument, since the batch's changes are not on the canvas yet.\"\n"
+    "  [d id]\n"
+    "  (current d)\n"
+    "  (when (= (dyn batch-key) d)\n"
+    "    (failure :bad-argument\n"
+    "             (string \"canvas/box cannot read inside a batch of the same diagram, since the batch's \"\n"
+    "                     \"changes are not on the canvas until the batch ends. Read the box after the batch\")))\n"
+    "  (def text (known-id d id \"the shape\"))\n"
+    "  (try\n"
+    "    (in ((send d :bounds {:ids [text]}) :bounds) 0)\n"
+    "    ([err fiber]\n"
+    "      (when (and (dictionary? err) (index-of (err :kind) [:refused :interrupted]))\n"
+    "        (put d :unsynced true))\n"
+    "      (propagate err fiber))))\n"
+    "\n"
+    "(defn revision\n"
+    "  \"(canvas/revision d)\n"
+    "\n"
+    "Returns the revision of the diagram's last commit, or nil before its first.\"\n"
+    "  [d]\n"
+    "  (current d)\n"
+    "  (d :revision))\n"
+    "\n";
+
+static void register_canvas_module(JanetTable *env, JanetTable *uniterm_module) {
+    JanetTable *module = janet_table(0);
+    JanetTable *scope = janet_table(0);
+    Janet ignored;
+
+    janet_gcroot(janet_wrap_table(module));
+    janet_gcroot(janet_wrap_table(scope));
+
+    scope->proto = env;
+    janet_table_put(scope, janet_csymbolv("send-command"),
+                    janet_table_get(uniterm_module, janet_csymbolv("send-command")));
+    janet_cfuns(scope, NULL, canvas_internal_cfuns);
+
+    if (helper_gc_stress) janet_collect();
+
+    if (janet_dostring(scope, canvas_helper_source, "uniterm-canvas-module", &ignored) != 0) {
+        janet_gcunroot(janet_wrap_table(scope));
+        janet_gcunroot(janet_wrap_table(module));
+        janet_panic("the uniterm/canvas module's helpers did not install");
+    }
+
+    for (size_t index = 0; index < sizeof(canvas_helper_names) / sizeof(canvas_helper_names[0]);
+         index++) {
+        Janet name = janet_csymbolv(canvas_helper_names[index]);
+
+        janet_table_put(module, name, janet_table_get(scope, name));
+    }
+
+    Janet cache_binding = janet_table_get(env, janet_csymbolv("module/cache"));
+    Janet cache_value = janet_table_get(janet_unwrap_table(cache_binding), janet_ckeywordv("value"));
+
+    janet_table_put(janet_unwrap_table(cache_value), janet_cstringv("uniterm/canvas"),
+                    janet_wrap_table(module));
+    janet_gcunroot(janet_wrap_table(scope));
+    janet_gcunroot(janet_wrap_table(module));
+}
+
 static void register_browser_module(JanetTable *env, JanetTable *uniterm_module) {
     JanetTable *module = janet_table(0);
     JanetTable *scope = janet_table(0);
@@ -3594,6 +4163,7 @@ static void register_module(JanetTable *env) {
                     janet_wrap_table(module));
 
     register_browser_module(env, module);
+    register_canvas_module(env, module);
 
     janet_gcunroot(janet_wrap_table(module));
 }
@@ -4182,8 +4752,8 @@ static int package_join(const char *base, const char *relative, char *out, size_
 }
 
 /*
- * The one module path. `uniterm` and `uniterm/browser` are the bundled modules, and a packaged file
- * of either name is never read.
+ * The one module path. `uniterm`, `uniterm/browser`, and `uniterm/canvas` are the bundled modules,
+ * and a packaged file of any of those names is never read.
  *
  * Only a path that starts with ./ or ../ names a file of the package, as `<path>.janet` or
  * `<path>/init.janet`. Anything else finds nothing, such as a bare name Janet would look for on its
@@ -4197,6 +4767,8 @@ static Janet cfun_package_resolve(int32_t argc, Janet *argv) {
     if (strcmp(path, "uniterm") == 0) return janet_cstringv("uniterm");
 
     if (strcmp(path, "uniterm/browser") == 0) return janet_cstringv("uniterm/browser");
+
+    if (strcmp(path, "uniterm/canvas") == 0) return janet_cstringv("uniterm/canvas");
 
     if (strncmp(path, "./", 2) != 0 && strncmp(path, "../", 3) != 0) return janet_wrap_nil();
 

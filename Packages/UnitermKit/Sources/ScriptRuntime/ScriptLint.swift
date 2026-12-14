@@ -195,6 +195,9 @@ enum ScriptLint {
     "parser/insert", "parser/trace",
   ]
 
+  /// The modules uniterm bundles, which an import finds without a file.
+  private static let bundledModules: Set<String> = ["uniterm", "uniterm/browser", "uniterm/canvas"]
+
   private static let loopVerbs: Set<String> = [
     ":in", ":keys", ":pairs", ":range", ":range-to", ":down", ":down-to", ":iterate", ":generate",
   ]
@@ -214,6 +217,10 @@ enum ScriptLint {
     /// The prefixes the `uniterm/browser` module's helpers are named by. Each helper sends a
     /// command, so a call of one counts as a sent command.
     var browserPrefixes: [String] = []
+
+    /// The prefixes the `uniterm/canvas` module's helpers are named by. Each helper sends canvas
+    /// commands, so a call of one counts as a sent command.
+    var canvasPrefixes: [String] = []
     var scopes: [Set<String>] = [[]]
     var macroDepth = 0
     var uses: [Use] = []
@@ -242,6 +249,7 @@ enum ScriptLint {
         if let imported = importedPrefixes(form) {
           prefixes.append(contentsOf: imported.uniterm)
           browserPrefixes.append(contentsOf: imported.browser)
+          canvasPrefixes.append(contentsOf: imported.canvas)
 
           return
         }
@@ -250,11 +258,13 @@ enum ScriptLint {
       for child in form.children { collectImports(child) }
     }
 
-    /// The prefixes a module form gives the `uniterm` module and the `uniterm/browser` module, or
-    /// nil when the form is not an import. An import of another module gives empty lists. A path
-    /// that is not a literal, or an import whose prefix is given two ways, is recorded as a dynamic
-    /// finding by the walk.
-    private func importedPrefixes(_ form: Form) -> (uniterm: [String], browser: [String])? {
+    /// The prefixes a module form gives the `uniterm` module and the `uniterm/browser` and
+    /// `uniterm/canvas` modules, or nil when the form is not an import. An import of another module
+    /// gives empty lists. A path that is not a literal, or an import whose prefix is given two ways,
+    /// is recorded as a dynamic finding by the walk.
+    private func importedPrefixes(_ form: Form) -> (
+      uniterm: [String], browser: [String], canvas: [String]
+    )? {
       let head = form.children[0].text
       let arguments = Array(form.children.dropFirst())
 
@@ -263,13 +273,14 @@ enum ScriptLint {
         let names = arguments.compactMap { Self.moduleName($0) }
 
         return (
-          names.contains("uniterm") ? [""] : [], names.contains("uniterm/browser") ? [""] : []
+          names.contains("uniterm") ? [""] : [], names.contains("uniterm/browser") ? [""] : [],
+          names.contains("uniterm/canvas") ? [""] : []
         )
 
       case "import", "import*":
         guard let path = arguments.first, let name = Self.moduleName(path, in: head),
-          name == "uniterm" || name == "uniterm/browser"
-        else { return ([], []) }
+          ScriptLint.bundledModules.contains(name)
+        else { return ([], [], []) }
 
         var alias: String?
         var prefix: String?
@@ -289,11 +300,13 @@ enum ScriptLint {
           index += 2
         }
 
-        if alias != nil, prefix != nil { return ([], []) }
+        if alias != nil, prefix != nil { return ([], [], []) }
 
-        if name == "uniterm/browser" { return ([], [prefix ?? alias ?? "browser/"]) }
+        if name == "uniterm/browser" { return ([], [prefix ?? alias ?? "browser/"], []) }
 
-        return ([prefix ?? alias ?? "uniterm/"], [])
+        if name == "uniterm/canvas" { return ([], [], [prefix ?? alias ?? "canvas/"]) }
+
+        return ([prefix ?? alias ?? "uniterm/"], [], [])
 
       default:
         return nil
@@ -463,7 +476,7 @@ enum ScriptLint {
         return
       }
 
-      if name == "uniterm" || name == "uniterm/browser" {
+      if ScriptLint.bundledModules.contains(name) {
         var hasAlias = false
         var hasPrefix = false
 
@@ -729,30 +742,45 @@ enum ScriptLint {
       "discard-save",
     ]
 
+    /// The helpers of the `uniterm/canvas` module. Each sends canvas commands, or reads the
+    /// diagram a call that sent them made.
+    static let canvasHelpers: Set<String> = [
+      "diagram", "node", "connect", "update-node", "move-node", "remove-node", "disconnect",
+      "batch", "graph", "box", "revision",
+    ]
+
     private enum Lookup {
       case function(String)
       case unknown
       case none
     }
 
+    /// Resolves a name against every bundled module before calling it unknown, so two modules
+    /// imported under one prefix each find their own functions.
     private func lookup(_ name: String) -> Lookup {
+      var unknown = false
+
       for prefix in prefixes where name.hasPrefix(prefix) {
         let function = String(name.dropFirst(prefix.count))
 
         if moduleFunctions.contains(function) { return .function(function) }
 
-        if !prefix.isEmpty, !function.isEmpty { return .unknown }
+        if !prefix.isEmpty, !function.isEmpty { unknown = true }
       }
 
-      for prefix in browserPrefixes where name.hasPrefix(prefix) {
-        let function = String(name.dropFirst(prefix.count))
+      let helpers = [(browserPrefixes, Self.browserHelpers), (canvasPrefixes, Self.canvasHelpers)]
 
-        if Self.browserHelpers.contains(function) { return .function("send-command") }
+      for (modulePrefixes, functions) in helpers {
+        for prefix in modulePrefixes where name.hasPrefix(prefix) {
+          let function = String(name.dropFirst(prefix.count))
 
-        if !prefix.isEmpty, !function.isEmpty { return .unknown }
+          if functions.contains(function) { return .function("send-command") }
+
+          if !prefix.isEmpty, !function.isEmpty { unknown = true }
+        }
       }
 
-      return .none
+      return unknown ? .unknown : .none
     }
 
     private func resolve(_ name: String) -> String? {
