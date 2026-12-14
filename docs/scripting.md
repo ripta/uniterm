@@ -1532,6 +1532,7 @@ commands for you, so each needs pane control of the canvas pane. A packaged file
 | `(canvas/graph d nodes edges)`                                           | Draws many nodes and connectors as one call        |
 | `(canvas/box d id)`                                                      | Reads a shape's box, as `bounds` answers, outside a batch |
 | `(canvas/revision d)`                                                    | The revision of the diagram's last commit          |
+| `(canvas/layout d &named :direction :rank-gap :node-gap :margin)`        | Places the nodes in ranks and routes the connectors |
 
 - **One call, one revision.** Each drawing call sends what changed and one `commit`, so the user never sees a call
   half done. `batch` and `graph` make one call of many. A node that moves is sent alone, with an `update`, and the
@@ -1566,4 +1567,26 @@ commands for you, so each needs pane control of the canvas pane. A packaged file
   before anything is sent. The canvas stages at most 1 MiB before a commit. A call that would stage more fails with
   the canvas's error intact, and a later, smaller call recovers. A redraw stages every shape, so a diagram whose shapes
   pass 1 MiB together cannot be redrawn, and its redraws fail with that error.
-- **Layout.** The module places nothing on its own yet. A layered layout is planned.
+- **Layout.** `layout` places the diagram's nodes in ranks, top to bottom with `:direction :tb`, the default, or left
+  to right with `:lr`. It reads each node's size from the canvas, so a node that fits its label is placed by its real
+  size. It routes each connector between two of the diagram's nodes through waypoints. An edge that skips ranks bends
+  in the gaps between them and passes no node. An edge between adjacent ranks stays straight unless that line would
+  pass through another node. `:rank-gap` is the space between ranks, 48 unless given. `:node-gap` is the space between
+  nodes in a rank, 32 unless given. `:margin` is the space around the drawing, 20 unless given. The gaps must be from
+  4 to 10,000, and the margin from 0 to 10,000. Every coordinate it sets is whole. The canvas clips its drawing to the
+  extent, so a diagram's `:width` and `:height` are the extent's least size. When the drawing is larger, the layout
+  grows the extent to hold it. It never shrinks it.
+- **What a layout leaves alone.** A layout places once, with one commit, and returns
+  `{:ranks :nodes :bend-points :width :height}`, the last two the drawing's size with its margin. Inside a `batch` of
+  the same diagram it returns nil, since it runs when the batch ends, and the batch still commits once. A node drawn later goes where its `:at` puts it, and `move-node` after a layout sends that node alone. A
+  connector to a shape you added by hand keeps its own waypoints. A loop to itself gets none, and repeated edges
+  between the same two nodes share one route. A cycle is laid out with one of its edges pointing back up.
+- **Layout bounds.** Before it sends anything, a layout works out how many bend points its edges could take. When they
+  could pass the canvas's 1 MiB staging bound, or make one connector pass a command's 32 KiB, it is refused as
+  `:bad-argument` by name, nothing is sent, and the message gives the bend-point count. Lay such a diagram out in
+  parts, as smaller diagrams. The bound is reckoned high, so a layout near it may be refused that would have fit. The
+  canvas counts staged bytes its own way, so a layout that passes this check can still meet the canvas's own staging
+  refusal partway through. That error is raised as it came, and the next call redraws whole, as after any failure.
+- **Layout size.** A canvas coordinate is at most 10,000,000. A layout whose gaps and margin alone would pass that, for
+  its count of ranks and its widest rank, is refused by name before anything is sent. One that passes it only once
+  the nodes' sizes are known is refused after the nodes are staged, and the next call redraws whole.

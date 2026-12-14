@@ -13,6 +13,7 @@
 #include <unistd.h>
 
 #include "janet.h"
+#include "uniterm_canvas_layout.h"
 #include "uniterm_line.h"
 #include "uniterm_text.h"
 
@@ -25,6 +26,9 @@
  */
 static uint64_t live_bytes;
 static uint64_t memory_cap = UNITERM_JANET_DEFAULT_MEMORY_CAP;
+
+/* The most `live_bytes` has reached since the last reset, for cost measurements. */
+static uint64_t peak_bytes;
 
 /*
  * The failure path formats nothing and uses no stdio. The text is built when the cap is set, and
@@ -72,7 +76,12 @@ static void memory_limit_exceeded(void) {
 }
 
 static void count_add(size_t bytes) {
-    __atomic_fetch_add(&live_bytes, (uint64_t)bytes, __ATOMIC_RELAXED);
+    uint64_t live = __atomic_add_fetch(&live_bytes, (uint64_t)bytes, __ATOMIC_RELAXED);
+    uint64_t peak = __atomic_load_n(&peak_bytes, __ATOMIC_RELAXED);
+
+    while (live > peak && !__atomic_compare_exchange_n(&peak_bytes, &peak, live, 1,
+                                                       __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
+    }
 }
 
 static void count_sub(size_t bytes) {
@@ -134,6 +143,23 @@ void uniterm_janet_free(void *pointer) {
 
 uint64_t uniterm_janet_live_bytes(void) {
     return __atomic_load_n(&live_bytes, __ATOMIC_RELAXED);
+}
+
+void uniterm_janet_reset_peak_bytes(void) {
+    __atomic_store_n(&peak_bytes, __atomic_load_n(&live_bytes, __ATOMIC_RELAXED),
+                     __ATOMIC_RELAXED);
+}
+
+uint64_t uniterm_janet_peak_bytes(void) {
+    return __atomic_load_n(&peak_bytes, __ATOMIC_RELAXED);
+}
+
+int uniterm_janet_optimized(void) {
+#ifdef __OPTIMIZE__
+    return 1;
+#else
+    return 0;
+#endif
 }
 
 const char *uniterm_janet_version(void) {
@@ -3575,11 +3601,14 @@ static const char browser_helper_source[] =
  * Ids the module makes start with `~`, which ids a script passes may not, so the two never
  * collide.
  *
+ * The layered layout's source is in uniterm_canvas_layout.c. It runs in the same scope first, and
+ * a flush calls it when the script asked for a layout.
+ *
  * The module's state lives as long as the module, which a REPL keeps across forms.
  */
 static const char *const canvas_helper_names[] = {
     "diagram",     "node",       "connect", "update-node", "move-node", "remove-node",
-    "disconnect", "batch",      "graph",   "box",         "revision"};
+    "disconnect", "batch",      "graph",   "box",         "revision",  "layout"};
 
 static const char canvas_helper_source[] =
     "(def- state @{:next 0 :current @{}})\n"
@@ -3591,6 +3620,13 @@ static const char canvas_helper_source[] =
     "(def- edge-layer \"edges\")\n"
     "(def- node-options [:label :at :size :shape :style :font :padding :corner-radius])\n"
     "(def- edge-options [:label :font :style :start-marker :end-marker :waypoints])\n"
+    "(def- staging-bound 1048576)\n"
+    "(def- staging-margin 65536)\n"
+    "(def- bounds-chunk 256)\n"
+    "(def- point-bytes 24)\n"
+    "(def- spacing-bound 10000)\n"
+    "(def- max-coordinate 10000000)\n"
+    "(def- layout-advice \"Lay the diagram out in parts, as smaller diagrams\")\n"
     "\n"
     "(defn- failure [kind message]\n"
     "  (error {:kind kind :message message}))\n"
@@ -3742,7 +3778,7 @@ static const char canvas_helper_source[] =
     "\n"
     "# Checks the shape before the model holds it: it must be data the bridge writes, and fit one\n"
     "# command with room for the add around it.\n"
-    "(defn- put-item [d id kind order spec]\n"
+    "(defn- put-item [d id kind order spec &opt advice]\n"
     "  (def shape (if (= kind :node) (node-shape id spec) (edge-shape id spec)))\n"
     "  (def what (if (= kind :node) \"the node \" \"the connector \"))\n"
     "  (def [ok bytes] (protect (json-size shape)))\n"
@@ -3750,7 +3786,7 @@ static const char canvas_helper_source[] =
     "  (when (> (+ bytes add-wrapper) command-bound)\n"
     "    (failure :bad-argument\n"
     "             (string what id \" would be \" bytes \" bytes as JSON. One command carries at most \"\n"
-    "                     command-bound \" bytes, so it cannot be sent. Shorten its label\")))\n"
+    "                     command-bound \" bytes, so it cannot be sent. \" (or advice \"Shorten its label\"))))\n"
     "  (put (d :items) id {:id id :kind kind :seq order :spec spec :shape shape :bytes bytes})\n"
     "  (put (d :dirty) id true))\n"
     "\n"
@@ -3835,9 +3871,138 @@ static const char canvas_helper_source[] =
     "    (def entries (seq [item :in items :when (= (item :kind) kind)] [(item :shape) (item :bytes)]))\n"
     "    (unless (empty? entries) (send-chunked d :add {:layer layer} :shapes entries))))\n"
     "\n"
-    "# Where a layout will set each node's :at and each connector's :waypoints before the changes\n"
-    "# are staged. Until then every shape stays where the script put it.\n"
-    "(defn- place [d] d)\n"
+    "# What sending ids would change, against sent, the shapes the canvas's staged scene holds.\n"
+    "(defn- plan [d sent ids]\n"
+    "  (def adds @[])\n"
+    "  (def updates @[])\n"
+    "  (def removes @[])\n"
+    "  (each id ids\n"
+    "    (def now (get (d :items) id))\n"
+    "    (def was (get sent id))\n"
+    "    (cond\n"
+    "      (and now (nil? was)) (array/push adds now)\n"
+    "      (and now (not= (now :shape) (was :shape))) (array/push updates now)\n"
+    "      (and was (nil? now)) (array/push removes id)))\n"
+    "  {:adds (sort-by |($ :seq) adds) :updates (sort-by |($ :seq) updates) :removes (sort removes)})\n"
+    "\n"
+    "(defn- plan-bytes [planned]\n"
+    "  (var bytes 0)\n"
+    "  (each item (planned :adds) (+= bytes (item :bytes)))\n"
+    "  (each item (planned :updates) (+= bytes (item :bytes)))\n"
+    "  (each id (planned :removes) (+= bytes (json-size id)))\n"
+    "  bytes)\n"
+    "\n"
+    "(defn- send-plan [d sent planned]\n"
+    "  (send-adds d (planned :adds))\n"
+    "  (unless (empty? (planned :updates))\n"
+    "    (send-chunked d :update {} :shapes (map |[($ :shape) ($ :bytes)] (planned :updates))))\n"
+    "  (unless (empty? (planned :removes))\n"
+    "    (send-chunked d :remove {} :ids (map |[$ (json-size $)] (planned :removes))))\n"
+    "  (each item (planned :adds) (put sent (item :id) item))\n"
+    "  (each item (planned :updates) (put sent (item :id) item))\n"
+    "  (each id (planned :removes) (put sent id nil)))\n"
+    "\n"
+    "(defn- layout-options [direction rank-gap node-gap margin]\n"
+    "  (def direction (if (nil? direction) :tb direction))\n"
+    "  (unless (and (bytes? direction) (index-of (keyword direction) [:tb :lr]))\n"
+    "    (failure :bad-argument \"a layout's :direction is :tb or :lr\"))\n"
+    "  (defn amount [value fallback least what]\n"
+    "    (def value (if (nil? value) fallback value))\n"
+    "    (unless (and (number? value) (>= value least) (<= value spacing-bound))\n"
+    "      (failure :bad-argument\n"
+    "               (string \"a layout's \" what \" must be a number from \" least \" to \" spacing-bound)))\n"
+    "    value)\n"
+    "  {:direction (keyword direction)\n"
+    "   :rank-gap (amount rank-gap 48 4 \":rank-gap\")\n"
+    "   :node-gap (amount node-gap 32 4 \":node-gap\")\n"
+    "   :margin (amount margin 20 0 \":margin\")})\n"
+    "\n"
+    "# The bytes a connector takes as JSON with an empty list of waypoints, so the list's key and\n"
+    "# brackets count, and each bend point adds at most point-bytes to it.\n"
+    "(defn- bare-bytes [item]\n"
+    "  (def spec (merge (item :spec)))\n"
+    "  (put spec :waypoints [])\n"
+    "  (json-size (edge-shape (item :id) spec)))\n"
+    "\n"
+    "# Refuses a layout whose drawing must pass the canvas's largest coordinate, before anything is\n"
+    "# sent.\n"
+    "#\n"
+    "# Ranking needs no sizes, so it has run. The gaps and the margin alone set a least size: each rank\n"
+    "# past the first adds the rank gap and a unit, and each node past the first in a rank adds the node\n"
+    "# gap and a unit. Node sizes only add to it, so a check after the placement catches the rest.\n"
+    "(defn- check-layout-reach [ranked options]\n"
+    "  (def rank (ranked :rank))\n"
+    "  (def counts @{})\n"
+    "  (each r rank (put counts r (+ 1 (get counts r 0))))\n"
+    "  (def depth (length counts))\n"
+    "  (def widest (max 0 ;(values counts)))\n"
+    "  (def along (+ (* 2 (options :margin)) (* (max 0 (- depth 1)) (+ 1 (options :rank-gap)))))\n"
+    "  (def across (+ (* 2 (options :margin)) (* (max 0 (- widest 1)) (+ 1 (options :node-gap)))))\n"
+    "  (when (> (max along across) max-coordinate)\n"
+    "    (failure :bad-argument\n"
+    "             (string \"the layout would be at least \" (max along across) \" units long, with \" depth\n"
+    "                     \" ranks and \" widest \" nodes in its widest rank, and a canvas coordinate is at most \"\n"
+    "                     max-coordinate \". Nothing was sent. Use smaller gaps, or \" layout-advice))))\n"
+    "\n"
+    "# Refuses a layout whose bend points could pass a bound, before anything is sent.\n"
+    "#\n"
+    "# Ranking needs no sizes, so it has run. An edge takes at most two bend points for each rank it\n"
+    "# spans, each at most point-bytes. Each node may go once before the bounds read and once after it.\n"
+    "#\n"
+    "# The canvas counts staged bytes its own way, so the bound keeps a margin, and the canvas's own\n"
+    "# refusal still stands behind it.\n"
+    "(defn- check-layout-size [d nodes edges ranked]\n"
+    "  (def rank (ranked :rank))\n"
+    "  (def laid @{})\n"
+    "  (var total 0)\n"
+    "  (var points 0)\n"
+    "  (each item nodes\n"
+    "    (put laid (item :id) true)\n"
+    "    (+= total (* 2 (+ (item :bytes) 16))))\n"
+    "  (eachp [e item] edges\n"
+    "    (put laid (item :id) true)\n"
+    "    (def edge (in (ranked :edges) e))\n"
+    "    (def bends (if (nil? edge) 0 (* 2 (- (in rank (in edge 1)) (in rank (in edge 0))))))\n"
+    "    (def bytes (+ (bare-bytes item) (* bends point-bytes)))\n"
+    "    (+= points bends)\n"
+    "    (+= total bytes)\n"
+    "    (when (> (+ bytes add-wrapper) command-bound)\n"
+    "      (failure :bad-argument\n"
+    "               (string \"the layout could give the connector \" (item :id) \" \" bends\n"
+    "                       \" bend points, which would make it about \" bytes \" bytes as JSON. \"\n"
+    "                       \"One command carries at most \" command-bound \" bytes, so nothing was sent. \"\n"
+    "                       layout-advice))))\n"
+    "  (eachk id (d :dirty)\n"
+    "    (unless (laid id)\n"
+    "      (def item (get (d :items) id))\n"
+    "      (+= total (if item (item :bytes) (json-size id)))))\n"
+    "  (when (> total (- staging-bound staging-margin))\n"
+    "    (failure :bad-argument\n"
+    "             (string \"the layout could stage about \" total \" bytes, with up to \" points\n"
+    "                     \" bend points, and the canvas stages at most \" staging-bound\n"
+    "                     \" bytes, 1 MiB, before a commit. Nothing was sent. \" layout-advice))))\n"
+    "\n"
+    "# Each node's [width height], as the canvas's bounds read answers for the scene this flush\n"
+    "# stages. A reply's size limit allows 256 boxes, so the read goes in chunks.\n"
+    "(defn- read-sizes [d nodes]\n"
+    "  (def sizes @[])\n"
+    "  (var start 0)\n"
+    "  (while (< start (length nodes))\n"
+    "    (def chunk (map |($ :id) (array/slice nodes start (min (length nodes) (+ start bounds-chunk)))))\n"
+    "    (each box ((send d :bounds {:ids chunk}) :bounds)\n"
+    "      (array/push sizes [(box :width) (box :height)]))\n"
+    "    (+= start bounds-chunk))\n"
+    "  sizes)\n"
+    "\n"
+    "(defn- apply-layout [d nodes edges result]\n"
+    "  (eachp [i item] nodes\n"
+    "    (put-item d (item :id) :node (item :seq) (node-spec (item :spec) {:at (in (result :at) i)})))\n"
+    "  (eachp [e item] edges\n"
+    "    (def route (in (result :routes) e))\n"
+    "    (def spec (merge (item :spec)))\n"
+    "    (put spec :waypoints nil)\n"
+    "    (put-item d (item :id) :edge (item :seq)\n"
+    "              (edge-spec spec (if (empty? route) {} {:waypoints route})) layout-advice)))\n"
     "\n"
     "# A redraw clears the canvas, so a connector to a shape added by hand would name a shape the\n"
     "# commit lacks. It is refused here, by name, before anything is sent.\n"
@@ -3851,35 +4016,86 @@ static const char canvas_helper_source[] =
     "                           \"This call redraws the whole diagram, which clears the canvas, so that \"\n"
     "                           \"shape would be gone. Disconnect \" id \", then draw again\")))))))\n"
     "\n"
-    "(defn- stage-redraw [d]\n"
+    "(defn- stage-reset [d]\n"
     "  (send d :clear {})\n"
     "  (send d :set-extent {:width (d :width) :height (d :height)})\n"
     "  (unless (nil? (d :background)) (send d :set-background {:color (d :background)}))\n"
-    "  (send d :set-layer-order {:layers [edge-layer node-layer]})\n"
+    "  (send d :set-layer-order {:layers [edge-layer node-layer]}))\n"
+    "\n"
+    "(defn- stage-redraw [d]\n"
+    "  (stage-reset d)\n"
     "  (send-adds d (sort-by |($ :seq) (values (d :items)))))\n"
     "\n"
     "(defn- stage-diff [d]\n"
-    "  (def adds @[])\n"
-    "  (def updates @[])\n"
-    "  (def removes @[])\n"
-    "  (eachk id (d :dirty)\n"
-    "    (def now (get (d :items) id))\n"
-    "    (def was (get (d :synced) id))\n"
-    "    (cond\n"
-    "      (and now (nil? was)) (array/push adds now)\n"
-    "      (and now (not= (now :shape) (was :shape))) (array/push updates now)\n"
-    "      (and was (nil? now)) (array/push removes id)))\n"
-    "  (send-adds d (sort-by |($ :seq) adds))\n"
-    "  (unless (empty? updates)\n"
-    "    (send-chunked d :update {} :shapes\n"
-    "                  (map |[($ :shape) ($ :bytes)] (sort-by |($ :seq) updates))))\n"
-    "  (unless (empty? removes)\n"
-    "    (send-chunked d :remove {} :ids (map |[$ (json-size $)] (sort removes)))))\n"
+    "  (def sent (table/clone (d :synced)))\n"
+    "  (send-plan d sent (plan d sent (keys (d :dirty)))))\n"
     "\n"
-    "# The staging half of a flush. A diagram whose scene may differ from its model redraws whole.\n"
-    "(defn- stage-changes [d whole]\n"
-    "  (place d)\n"
-    "  (if whole (stage-redraw d) (stage-diff d)))\n"
+    "# The canvas clips what it draws to the extent, so a layout larger than the diagram's extent\n"
+    "# grows it to hold the drawing.\n"
+    "#\n"
+    "# It never shrinks it. Later redraws keep the grown extent.\n"
+    "(defn- grow-extent [d drawing]\n"
+    "  (def width (max (d :width) (drawing :width)))\n"
+    "  (def height (max (d :height) (drawing :height)))\n"
+    "  (unless (and (= width (d :width)) (= height (d :height)))\n"
+    "    (put d :width width)\n"
+    "    (put d :height height)\n"
+    "    (send d :set-extent {:width width :height height})))\n"
+    "\n"
+    "(defn- prepare-layout [d request]\n"
+    "  (def nodes (sort-by |($ :seq) (seq [item :in (d :items) :when (= (item :kind) :node)] item)))\n"
+    "  (def index @{})\n"
+    "  (eachp [i item] nodes (put index (item :id) i))\n"
+    "  (def edges\n"
+    "    (sort-by |($ :seq)\n"
+    "             (seq [item :in (d :items)\n"
+    "                   :when (and (= (item :kind) :edge) (has-key? index ((item :spec) :from))\n"
+    "                              (has-key? index ((item :spec) :to)))]\n"
+    "               item)))\n"
+    "  (def pairs (map |[(index (($ :spec) :from)) (index (($ :spec) :to))] edges))\n"
+    "  (def ranked (layout-ranks (length nodes) pairs))\n"
+    "  (check-layout-reach ranked request)\n"
+    "  (check-layout-size d nodes edges ranked)\n"
+    "  {:nodes nodes :edges edges :pairs pairs :ranked ranked})\n"
+    "\n"
+    "# A flush that lays the diagram out.\n"
+    "#\n"
+    "# The nodes go first, since a fitted node has no size until it is staged. Their bounds are read,\n"
+    "# and the layout places them and routes the connectors between them. What that changed goes next,\n"
+    "# against the shapes already sent.\n"
+    "#\n"
+    "# Connectors to shapes added by hand keep their own waypoints.\n"
+    "(defn- stage-laid-out [d whole request prepared]\n"
+    "  (def {:nodes nodes :edges edges :pairs pairs :ranked ranked} prepared)\n"
+    "  (def sent (if whole @{} (table/clone (d :synced))))\n"
+    "  (when whole (stage-reset d))\n"
+    "  (def ahead (plan d sent (map |($ :id) nodes)))\n"
+    "  (def staged (plan-bytes ahead))\n"
+    "  (send-plan d sent ahead)\n"
+    "  (if (empty? nodes)\n"
+    "    (put d :laid-out {:ranks 0 :nodes 0 :bend-points 0 :width 0 :height 0})\n"
+    "    (let [sizes (read-sizes d nodes)\n"
+    "          centered (map |(not= (($ :spec) :shape) :rect) nodes)\n"
+    "          result (layout-graph (length nodes) pairs sizes centered request ranked)]\n"
+    "      (apply-layout d nodes edges result)\n"
+    "      (put d :laid-out {:ranks (result :ranks) :nodes (length nodes) :bend-points (result :bends)\n"
+    "                        :width (result :width) :height (result :height)})))\n"
+    "  (def placed (plan d sent (if whole (keys (d :items)) (keys (d :dirty)))))\n"
+    "  (def projected (+ staged (plan-bytes placed)))\n"
+    "  (when (> projected (- staging-bound staging-margin))\n"
+    "    (failure :bad-argument\n"
+    "             (string \"the layout would stage \" projected \" bytes, with \"\n"
+    "                     ((d :laid-out) :bend-points) \" bend points, and the canvas stages at most \"\n"
+    "                     staging-bound \" bytes, 1 MiB, before a commit. Nothing it placed was sent. \"\n"
+    "                     layout-advice)))\n"
+    "  (def drawn (d :laid-out))\n"
+    "  (when (> (max (drawn :width) (drawn :height)) max-coordinate)\n"
+    "    (failure :bad-argument\n"
+    "             (string \"the layout would be \" (drawn :width) \" by \" (drawn :height)\n"
+    "                     \" units, and a canvas coordinate is at most \" max-coordinate\n"
+    "                     \". Nothing it placed was sent. Use smaller nodes or gaps, or \" layout-advice)))\n"
+    "  (grow-extent d drawn)\n"
+    "  (send-plan d sent placed))\n"
     "\n"
     "# The commit half. Only an answered commit marks the scene as matching the model.\n"
     "(defn- commit-changes [d]\n"
@@ -3890,20 +4106,37 @@ static const char canvas_helper_source[] =
     "  (put d :unsynced false)\n"
     "  reply)\n"
     "\n"
+    "# Sends what changed and commits it.\n"
+    "#\n"
+    "# A diagram whose scene may differ from its model redraws whole.\n"
+    "#\n"
+    "# A requested layout runs here, once, and the request ends with the flush. Its checks run before\n"
+    "# anything is sent, so their refusal leaves the canvas in step with the model.\n"
     "(defn- flush [d]\n"
     "  (def whole (d :unsynced))\n"
     "  (when whole (check-redraw d))\n"
+    "  (def request (d :layout))\n"
+    "  (def prepared (when request (prepare-layout d request)))\n"
     "  (put d :unsynced true)\n"
-    "  (stage-changes d whole)\n"
+    "  (cond\n"
+    "    request (stage-laid-out d whole request prepared)\n"
+    "    whole (stage-redraw d)\n"
+    "    (stage-diff d))\n"
+    "  (put d :layout nil)\n"
     "  (commit-changes d))\n"
     "\n"
     "(defn- snapshot [d]\n"
     "  @{:items (table/clone (d :items))\n"
     "    :dirty (table/clone (d :dirty))\n"
-    "    :edges-at (tabseq [[end edges] :pairs (d :edges-at)] end (table/clone edges))})\n"
+    "    :edges-at (tabseq [[end edges] :pairs (d :edges-at)] end (table/clone edges))\n"
+    "    :width (d :width)\n"
+    "    :height (d :height)\n"
+    "    :layout (d :layout)})\n"
     "\n"
+    "# A table holds no nil, so a layout request the call made is cleared by name.\n"
     "(defn- restore [d saved]\n"
     "  (eachp [key value] saved (put d key value))\n"
+    "  (put d :layout (get saved :layout))\n"
     "  (put d :saved nil))\n"
     "\n"
     "# Runs f as one call, whose changes reach the canvas as one commit.\n"
@@ -3938,7 +4171,7 @@ static const char canvas_helper_source[] =
     "(defn diagram\n"
     "  \"(canvas/diagram pane &named :width :height :background)\n"
     "\n"
-    "Returns a new diagram on a canvas pane, and makes it the pane's diagram. An older diagram of the pane then raises a :superseded failure. Nothing is sent until the first drawing call, which redraws the pane whole: it clears the canvas, shapes added by hand included, sets the extent, 800 by 600 unless given, and the background when given, and draws every shape, in one commit.\"\n"
+    "Returns a new diagram on a canvas pane, and makes it the pane's diagram. An older diagram of the pane then raises a :superseded failure. Nothing is sent until the first drawing call, which redraws the pane whole: it clears the canvas, shapes added by hand included, sets the extent, and the background when given, and draws every shape, in one commit. :width and :height, 800 by 600 unless given, are the extent's least size: a layout whose drawing is larger grows the extent to hold it.\"\n"
     "  [pane &named width height background]\n"
     "  (when (nil? pane) (failure :bad-argument \"the pane is missing\"))\n"
     "  (unless (and (or (nil? width) (number? width)) (or (nil? height) (number? height)))\n"
@@ -4069,6 +4302,16 @@ static const char canvas_helper_source[] =
     "  [d]\n"
     "  (current d)\n"
     "  (d :revision))\n"
+    "\n"
+    "(defn layout\n"
+    "  \"(canvas/layout d &named :direction :rank-gap :node-gap :margin)\n"
+    "\n"
+    "Places the diagram's nodes in ranks, using each node's size as the canvas measures it, and routes each connector between two of them through bend points, so an edge that skips ranks passes no node. It commits once. :direction is :tb, top to bottom and the default, or :lr, left to right. :rank-gap is the space between ranks, 48 unless given. :node-gap is the space between nodes in a rank, 32 unless given. :margin is the space around the drawing, 20 unless given. The placement happens once: a node drawn later goes where its :at puts it. A connector to a shape added by hand keeps its own waypoints, and a loop to itself gets none. When the drawing is larger than the diagram's extent, the extent grows to hold it, and never shrinks. Returns {:ranks :nodes :bend-points :width :height}, the last two the drawing's size, or nil inside a batch of the same diagram, where the layout runs when the batch ends. A layout whose bend points could pass the canvas's 1 MiB staging bound is refused as :bad-argument before anything is sent.\"\n"
+    "  [d &named direction rank-gap node-gap margin]\n"
+    "  (def options (layout-options direction rank-gap node-gap margin))\n"
+    "  (def inside (= (dyn batch-key) d))\n"
+    "  (change d (fn [] (put d :layout options) nil))\n"
+    "  (if inside nil (d :laid-out)))\n"
     "\n";
 
 static void register_canvas_module(JanetTable *env, JanetTable *uniterm_module) {
@@ -4083,6 +4326,15 @@ static void register_canvas_module(JanetTable *env, JanetTable *uniterm_module) 
     janet_table_put(scope, janet_csymbolv("send-command"),
                     janet_table_get(uniterm_module, janet_csymbolv("send-command")));
     janet_cfuns(scope, NULL, canvas_internal_cfuns);
+
+    if (helper_gc_stress) janet_collect();
+
+    if (janet_dostring(scope, uniterm_canvas_layout_source, "uniterm-canvas-layout", &ignored) !=
+        0) {
+        janet_gcunroot(janet_wrap_table(scope));
+        janet_gcunroot(janet_wrap_table(module));
+        janet_panic("the uniterm/canvas module's layout did not install");
+    }
 
     if (helper_gc_stress) janet_collect();
 

@@ -746,7 +746,7 @@ enum ScriptLint {
     /// diagram a call that sent them made.
     static let canvasHelpers: Set<String> = [
       "diagram", "node", "connect", "update-node", "move-node", "remove-node", "disconnect",
-      "batch", "graph", "box", "revision",
+      "batch", "graph", "box", "revision", "layout",
     ]
 
     private enum Lookup {

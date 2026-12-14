@@ -1,5 +1,6 @@
 import AppKit
 import AppletKit
+import CanvasModel
 import Foundation
 import ScriptHost
 import ScriptTestSupport
@@ -223,6 +224,211 @@ final class CanvasScriptTests: XCTestCase {
     for id in ["~n6", "~n7", "~e8"] {
       XCTAssertNotNil(canvas.board.scene.shape(id), "the second drawing holds \(id)")
     }
+  }
+
+  /// Lays out a canvas beside the script's pane and draws a chain of four ranks, a wide node in
+  /// the second, a node beside the chain, and an edge from the top to the bottom that skips the two
+  /// ranks between. It lays the diagram out top to bottom and prints the rank count, the node
+  /// count, whether any bend points came back, and the revision.
+  static let layoutScript = """
+    (import uniterm)
+    (import uniterm/canvas)
+
+    (def me (get (uniterm/list-windows) 0))
+    (def layout
+      (uniterm/request-layout
+        (me :pane-id)
+        {:split :row
+         :children [{:pane-id (me :pane-id)}
+                    {:open :canvas :control :remote-controlled}]}))
+
+    (def [_ placed] (layout :panes))
+    (def pane (placed :tab-id))
+
+    (def d (canvas/diagram pane :width 1200 :height 900))
+    (canvas/graph d
+      [{:key :a :label "Top"}
+       {:key :b :label "A wide node in the middle of the long edge"}
+       {:key :c :label "Lower" :shape :ellipse}
+       {:key :e :label "Bottom" :shape :circle}
+       {:key :x :label "Beside"}]
+      [[:a :b] [:b :c] [:c :e] [:a :e] [:x :c]])
+    (def stats (canvas/layout d))
+    (print (stats :ranks) " " (stats :nodes) " " (> (stats :bend-points) 0) " " (canvas/revision d))
+    """
+
+  /// Lays out a canvas beside the script's pane and draws three seeded random graphs of 8, 30, and
+  /// 200 nodes, loops to themselves and repeated edges included, each a new diagram laid out with
+  /// its graph in one batch, top to bottom or left to right. The largest is the size the layout's
+  /// cost is measured at, so it shows that size fits the real canvas's staging bound. After each
+  /// graph it waits for a click, so the test can read the scene, and prints the revision and the
+  /// clicks it got.
+  static let randomLayoutScript = """
+    (import uniterm)
+    (import uniterm/canvas)
+
+    (def me (get (uniterm/list-windows) 0))
+    (def layout
+      (uniterm/request-layout
+        (me :pane-id)
+        {:split :row
+         :children [{:pane-id (me :pane-id)}
+                    {:open :canvas :control :remote-controlled}]}))
+
+    (def [_ placed] (layout :panes))
+    (def pane (placed :tab-id))
+
+    (var seed 11)
+    (defn pick [n]
+      (set seed (mod (* seed 48271) 2147483647))
+      (mod seed n))
+
+    (var cursor nil)
+    (each [count links direction] [[8 12 :tb] [30 45 :lr] [200 300 :tb]]
+      (def d (canvas/diagram pane :width 3000 :height 3000))
+      (def nodes
+        (seq [i :range [0 count]]
+          {:key i :label (string "n" i (string/repeat "m" (pick 8)))
+           :shape (case (mod i 5) 0 :circle 2 :ellipse :rect)}))
+      (def edges (seq [_ :range [0 links]] [(pick count) (pick count)]))
+      (canvas/batch d (fn [] (canvas/graph d nodes edges) (canvas/layout d :direction direction)))
+      (def got
+        (uniterm/send-command pane :canvas [0 0] :next-clicks
+          (if cursor {:cursor cursor :timeout-ms 30000} {:timeout-ms 30000})))
+      (set cursor (got :cursor))
+      (print (canvas/revision d) " " (length (got :clicks))))
+    """
+
+  /// Catches a laid-out edge that crosses a node on a real canvas, where the nodes fit themselves
+  /// to labels in real fonts and the canvas draws each connector from outline to outline. The edge
+  /// from the top to the bottom bends through waypoints, the ranks run down the scene, and no
+  /// segment of any connector's route passes through a node that is not one of its ends.
+  func testALongEdgeBendsThroughWaypointsAndCrossesNoNodeBetweenRanks() async throws {
+    let (canvas, run) = try startScript(Self.layoutScript, named: "layout.janet")
+    let (status, output, errors) = try await run.value
+
+    XCTAssertEqual(status, 0, errors)
+    XCTAssertEqual(output, "4 5 true 2\n", errors)
+
+    let scene = canvas.board.scene
+
+    guard case .connector(_, _, let waypoints, _, _) = scene.shape("~e9")?.geometry else {
+      return XCTFail("the long edge is missing")
+    }
+
+    XCTAssertGreaterThanOrEqual(waypoints.count, 2)
+
+    let measure = CanvasFonts()
+    let tops = ["~n1", "~n2", "~n3", "~n4"].compactMap {
+      scene.shape($0)?.bounds(in: scene, measure: measure)
+    }
+
+    XCTAssertEqual(tops.count, 4)
+
+    for (above, below) in zip(tops, tops.dropFirst()) {
+      XCTAssertGreaterThan(below.minY, above.maxY)
+    }
+
+    assertNoRouteCrossesANode(scene)
+  }
+
+  /// Catches a laid-out graph whose edges cross nodes or whose nodes overlap on a real canvas,
+  /// across graphs of several sizes, shapes, and both directions, and a layout the real canvas's
+  /// staging bound refuses. Each graph is checked while the script waits, then a click lets it draw
+  /// the next.
+  func testSeededRandomGraphsLeaveNoEdgeThroughAnyNode() async throws {
+    let (canvas, run) = try startScript(Self.randomLayoutScript, named: "random-layout.janet")
+
+    for revision in 1...3 {
+      let deadline = Date().addingTimeInterval(30)
+
+      while Date() < deadline, canvas.board.revision != revision || canvas.clicks.waitCount != 1 {
+        try await Task.sleep(for: .milliseconds(10))
+      }
+
+      guard canvas.board.revision == revision, canvas.clicks.waitCount == 1 else {
+        run.cancel()
+
+        let (status, output, errors) = try await run.value
+
+        return XCTFail("the script never drew graph \(revision): \(status) \(output) \(errors)")
+      }
+
+      XCTAssertGreaterThan(canvas.board.scene.drawOrder.count, 0)
+      assertNoRouteCrossesANode(canvas.board.scene, "graph \(revision)")
+      canvas.deliverClick(atViewPoint: CGPoint(x: 30, y: 25).applying(canvas.canvas.sceneTransform))
+    }
+
+    let (status, output, errors) = try await run.value
+
+    XCTAssertEqual(status, 0, errors)
+    XCTAssertEqual(output, "1 1\n2 1\n3 1\n", errors)
+  }
+
+  /// Fails when two nodes of `scene` overlap, or a segment of a connector's route passes through
+  /// the inside of a node that is not one of its ends. The route and the boxes are the canvas's
+  /// own, in the fonts it draws with.
+  private func assertNoRouteCrossesANode(
+    _ scene: CanvasScene, _ context: String = "", file: StaticString = #filePath,
+    line: UInt = #line
+  ) {
+    let measure = CanvasFonts()
+    let nodes = scene.drawOrder.filter { !$0.geometry.isConnector }
+    let boxes = nodes.map { ($0.id, $0.bounds(in: scene, measure: measure)) }
+    var problems: [String] = []
+
+    for (index, first) in boxes.enumerated() {
+      for second in boxes.dropFirst(index + 1)
+      where first.1.minX < second.1.maxX && second.1.minX < first.1.maxX
+        && first.1.minY < second.1.maxY && second.1.minY < first.1.maxY
+      {
+        problems.append("\(first.0) \(first.1) overlaps \(second.0) \(second.1)")
+      }
+    }
+
+    for shape in scene.drawOrder {
+      guard case .connector(let from, let to, _, _, _) = shape.geometry else { continue }
+
+      guard let route = shape.route(in: scene, measure: measure) else {
+        problems.append("\(shape.id) has no route")
+        continue
+      }
+
+      for (start, end) in zip(route, route.dropFirst()) {
+        for (id, box) in boxes where id != from && id != to && Self.crosses(start, end, box) {
+          problems.append("\(shape.id) runs from \(start) to \(end) through \(id) \(box)")
+        }
+      }
+    }
+
+    XCTAssertEqual(
+      problems.count, 0, "\(context) " + problems.prefix(5).joined(separator: "\n"), file: file,
+      line: line)
+  }
+
+  /// True when the segment from `p` to `q` passes through the inside of `box`. Touching an edge
+  /// does not count.
+  private static func crosses(_ p: CGPoint, _ q: CGPoint, _ box: CGRect) -> Bool {
+    var low = 0.0
+    var high = 1.0
+
+    for (start, end, least, most) in [
+      (p.x, q.x, box.minX, box.maxX), (p.y, q.y, box.minY, box.maxY),
+    ] {
+      let delta = end - start
+
+      if delta == 0 {
+        guard start > least, start < most else { return false }
+      } else {
+        let first = (least - start) / delta
+        let second = (most - start) / delta
+
+        low = max(low, min(first, second))
+        high = min(high, max(first, second))
+      }
+    }
+
+    return low < high
   }
 
   /// Catches a drawing larger than one command that the module sends whole, which the script wire

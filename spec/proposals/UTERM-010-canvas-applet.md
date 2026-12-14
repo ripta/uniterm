@@ -788,12 +788,60 @@ Amended 2026-12-13; see Decision Log.
 
 ### M7: Layered layout
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - A 200-node, 300-edge layered layout runs in the vendored Janet build under the default sandbox, with its time and
   peak memory recorded in the As built block. When they are too high, the user decides whether the layout waits
 - The module lays out a graph top to bottom and left to right on measured node sizes
 - An edge that spans several ranks bends through waypoints and crosses no node between them
+
+**As built:**
+
+- The first check ran in the shim, under the default sandbox, against the stand-in canvas: 200 nodes of mixed shapes
+  with fitted labels, and 300 random edges, loops to themselves and repeats included, laid out with the graph in one
+  batch. In a build that optimizes Swift and the vendored C, the wall time was 0.100 seconds at the median and 0.101 at
+  most, over five runs. The VM held 6,899,136 bytes at its peak, about 6.6 MiB. The same graph drawn with no layout
+  peaked 1,982,720 bytes lower, which is the layout's own share. The debug build that `make test-package` uses took
+  0.293 seconds at the median and 0.295 at most, with the same peak. Both are far under the run's threshold of 2 seconds or
+  64 MiB, judged by the most of five runs, so the layout ships. The time leaves out the real canvas's round trips. The
+  full numbers, the build flavors, the bend-point count, and the staged bytes are in the Decision Log.
+- `make canvas-layout-cost` repeats the measurement. It builds with `-Xcc -O2` as well as `-Xswiftc -O`, since the
+  Swift flag leaves C unoptimized, in a scratch path of its own. It prints whether the C was optimized, from a witness
+  the CJanet target compiles. The allocator wrapper gained a peak mark for it. See the Decision Log.
+- `canvas/layout` asks for a layout of the whole diagram, which the call's one commit carries. It takes `:direction`,
+  `:tb` or `:lr`, and `:rank-gap`, `:node-gap`, and `:margin`. It returns the rank, node, and bend-point counts and the
+  drawing's size, or nil inside a batch of the same diagram. A layout and a graph in one batch commit once. A failed or
+  abandoned call drops its request with the rest of its changes. See the Decision Log for the return value and the
+  defaults.
+- A drawing larger than the diagram's extent grows the extent to hold it, since the canvas clips to the extent. See
+  the Decision Log.
+- A layout's flush stages the nodes first, reads their bounds 256 ids at a time, lays out, then sends what the
+  placement changed and the connectors, against the shapes it already sent. M6's empty place step before staging is
+  gone. See the Decision Log.
+- The layout reverses back edges for ranking, ranks by longest path with sources moved down beside their nearest
+  successor, puts a dummy node in each rank an edge skips, cuts crossings with barycenter sweeps and then median sweeps,
+  and places each rank by the priority method. It works on node indexes in creation order, and every sort breaks its
+  ties on an index. Two fresh runs send the same bytes. The same graph made in the same order under other ids, which
+  iterate the module's tables in another order, lays out the same. Nodes with no edges line up in the order they were
+  made. A graph whose edges are made in another order may lay out differently, since creation order is the contract.
+- An edge bends only in the gaps between ranks, and crosses a rank only at its dummy's place, which no node holds. See
+  the Decision Log for the routing. A loop to itself gets no waypoints, and repeated edges share one route. A connector
+  to a shape added by hand keeps its own waypoints. Every coordinate the layout sets is whole.
+- Before anything is sent, a layout bounds the bend points its edges could take. One that could pass the 1 MiB staging
+  bound, or make one connector pass 32 KiB, is refused by name as `:bad-argument`, and the next call is not a redraw.
+  The bound is reckoned high, and counts each connector's waypoint list from its key. A second, exact check after the
+  placement guards coordinates past a million units, and no test reaches it, since the first check refuses every
+  layout the tests can build first. See the Decision Log.
+- The gaps and the margin are capped at 10,000. A layout whose gaps and margin alone would pass the canvas's largest
+  coordinate, 10,000,000, for its ranks and its widest rank, is refused by name before anything is sent. One whose node
+  sizes take it past that is refused after the bounds read, before the placement is sent. See the Decision Log.
+- The layout's source is a file of its own in the CJanet target, run in the canvas module's scope before the module.
+  See the Decision Log.
+- Tests prove each check in the shim against the stand-in, whose bounds now answer every id from its staged shape. A
+  real script lays out on a real canvas twice end to end. One run checks that a long edge bends and that no connector's
+  route, as the canvas draws it, passes through a node that is not one of its ends. The other checks three seeded
+  random graphs in both directions. The largest has 200 nodes and 300 edges, so the measured size fits the real
+  canvas's staging bound too.
 
 ## Decision Log
 
@@ -1129,6 +1177,75 @@ Amended 2026-12-13; see Decision Log.
 - 2026-12-13 (work-queue): The lint resolved a name against the browser module's helpers and called it unknown before
   it tried the canvas module's. Two modules imported under one prefix then reported the second module's helpers as
   unknown. It now tries every bundled module first.
+- 2026-12-13 (work-queue, best guess): M7's threshold for "too slow or too large" in "Automatic layout" is over 2
+  seconds of wall time in a build that optimizes the C, or over 64 MiB at the VM's peak, judged by the most of five
+  runs. Under it the layout ships. Over it the code would still land, with the numbers recorded, and the user would
+  decide whether the layout waits. The measurement came in far under, so the user's decision is unchanged.
+- 2026-12-13 (work-queue): M7's measurement, five runs of each case in the shim under the default sandbox, against the
+  stand-in canvas. The graph has 200 nodes with fitted labels, every seventh a circle and every seventh from the fourth
+  an ellipse, and 300 edges between seeded random nodes. Times are min, median, and max in seconds. "Script" is the
+  script's own `os/clock` around the call, and "less the stand-in" is the wall time less the time inside the stand-in.
+  Peak bytes are the VM's, counted by the allocator wrapper from a reset just before the run, VM start included. Each
+  peak was the same in all five runs.
+
+  | Case | Build | Wall | Script | Less the stand-in | Peak bytes |
+  | --- | --- | --- | --- | --- | --- |
+  | Diagram only | C -O2 | 0.0055, 0.0056, 0.0067 | 0 | 0.0055, 0.0056, 0.0067 | 3,258,496 |
+  | Graph, no layout | C -O2 | 0.0251, 0.0254, 0.0263 | 0.0194, 0.0196, 0.0205 | 0.0096, 0.0097, 0.0100 | 4,916,416 |
+  | Graph and layout | C -O2 | 0.0998, 0.1001, 0.1010 | 0.0938, 0.0942, 0.0950 | 0.0774, 0.0780, 0.0783 | 6,899,136 |
+  | Diagram only | debug, C -O0 | 0.0125, 0.0126, 0.0137 | 0 | 0.0125, 0.0126, 0.0137 | 3,258,496 |
+  | Graph, no layout | debug, C -O0 | 0.0583, 0.0589, 0.0613 | 0.0455, 0.0460, 0.0480 | 0.0237, 0.0239, 0.0255 | 4,916,416 |
+  | Graph and layout | debug, C -O0 | 0.2925, 0.2932, 0.2954 | 0.2792, 0.2796, 0.2819 | 0.2380, 0.2384, 0.2403 | 6,899,136 |
+
+  The laid-out graph has 2,110 waypoints and stages 110,575 bytes of command arguments, against 43,931 with no layout.
+  The optimized build is `make canvas-layout-cost`, Swift at -O and C at -O2, and its witness reported the C
+  optimized. The debug build is `make test-package-select` with UNITERM_CANVAS_LAYOUT_COST set, and its witness
+  reported the C unoptimized. Janet is 1.43.0.
+- 2026-12-13 (work-queue, best guess): M7 measures memory as the peak of the bytes Janet's allocator wrapper counts,
+  which already kept the live count exactly. The peak covers every block the VM holds, garbage not yet collected
+  included, and nothing else the test process holds. The process's footprint would mix in the test runner and the
+  stand-in, so it was not used. The layout's own share is its peak less the same graph's with no layout.
+- 2026-12-13 (work-queue, best guess): M7 moved the layout's seam. M6 left an empty place step before staging, but the
+  canvas measures only staged shapes, and a fitted node has no size until it is staged. A layout's flush now stages the
+  nodes, reads their bounds, lays out, and sends what the placement changed and the connectors, in one commit. Each
+  later send is diffed against the shapes the flush already sent, so a node new in the call goes as an add and then
+  an update. The bounds read takes 256 ids, since a reply carries at most 63 KiB.
+- 2026-12-13 (work-queue, best guess): M7 routes an edge through ports. It leaves below its source's center at the
+  edge of the source's rank, passes each rank it skips at its dummy's place, top edge and bottom edge, and enters above
+  its target's center at the edge of the target's rank. Points on a straight line are dropped. Its slanted segments
+  then sit in the gaps between ranks, where no node is, and the place a dummy holds keeps the node gap from every node.
+  An edge between adjacent ranks stays straight unless that line passes through another node's box. Edges joining
+  box centers through the dummies alone could cut the corner of a node beside them.
+- 2026-12-13 (work-queue, best guess): M7 leaves repeated edges between the same two nodes on one route, drawn over
+  each other. Each keeps its own connector, so a click and a label still name it. Spreading them apart would take a
+  second route for each.
+- 2026-12-13 (work-queue, best guess): M7 refuses a layout whose bend points could pass a bound before it sends
+  anything. Ranking needs no sizes, so it runs first. The estimate gives each edge two bend points for each rank it
+  spans, at 24 bytes each, on top of the connector with an empty waypoint list, its key included. It counts each node
+  twice. Past 1 MiB less 64 KiB it refuses by name, with the bend-point count, as `:bad-argument`. A connector that
+  could pass 32 KiB is refused the same way. The canvas counts staged bytes its own way, so its own refusal still
+  stands behind this. A second check runs on the placed shapes before they go,
+  and catches only coordinates longer than six digits. Refusing after the nodes were staged would leave them staged
+  until the next call's redraw.
+- 2026-12-13 (work-queue, best guess): M7's layout grows the diagram's extent when the drawing, with its margin, is
+  larger. The canvas clips its drawing to the extent, so a layout of more than a few dozen nodes in the default 800
+  by 600 would lose part of the drawing. It never shrinks the extent, so a script that declared a larger one keeps
+  it, and later redraws keep the grown one. "The shape vocabulary" says the program declares the extent, and here the
+  module declares it on the script's behalf. Leaving the extent alone and reporting the drawing's size was the other
+  option. A script cannot change a diagram's extent once made, so it would have to draw a new diagram to fit.
+- 2026-12-13 (work-queue, best guess): M7's `layout` returns `{:ranks :nodes :bend-points :width :height}`, the last
+  two the drawing's size, and nil inside a batch of the same diagram, where the layout runs only when the batch ends.
+  Its defaults are a rank gap of 48, a node gap of 32, and a margin of 20. Each gap must be at least 4 and the margin
+  at least 0, so rounding to whole units never closes a gap.
+- 2026-12-13 (work-queue, best guess): M7 caps each gap and the margin at 10,000, and refuses a larger one by name.
+  The canvas refuses a coordinate or an extent past 10,000,000. Without a cap, a huge gap would pass that partway
+  through a flush, after the nodes were staged. A cap alone cannot keep every coordinate in bounds, since a long chain
+  of ranks adds a gap per rank. So a layout whose gaps and margin alone would pass the bound, for its rank count and
+  its widest rank, is refused before anything is sent. Node sizes are known only after the bounds read, so one that
+  passes the bound only with them is refused then, before the placement is sent, and the next call redraws.
+- 2026-12-13 (work-queue, best guess): M7 keeps the layout's Janet source in a file of its own in the CJanet target,
+  run in the canvas module's scope before the module's source. It stays separable from the module, which mattered while
+  the measurement could still have held the layout back.
 
 ## References
 

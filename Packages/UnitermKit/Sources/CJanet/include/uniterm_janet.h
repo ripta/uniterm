@@ -426,6 +426,16 @@ size_t uniterm_janet_environment_count(void);
 /* The bytes the VM holds now, as counted by the allocator wrapper. */
 uint64_t uniterm_janet_live_bytes(void);
 
+/*
+ * The most bytes the VM has held since the last reset, as counted by the allocator wrapper. A
+ * reset starts the mark at the bytes held now. Cost measurements read it.
+ */
+void uniterm_janet_reset_peak_bytes(void);
+uint64_t uniterm_janet_peak_bytes(void);
+
+/* Nonzero when the C compiler optimized this target, so a cost measurement can name its build. */
+int uniterm_janet_optimized(void);
+
 /* The Janet release this build embeds, such as "1.43.0". */
 const char *uniterm_janet_version(void);
 

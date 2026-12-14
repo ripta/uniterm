@@ -562,7 +562,8 @@ final class ScriptLintTests: XCTestCase {
         name: "the other helpers",
         source: declared
           + "(import uniterm/canvas)\n(canvas/update-node d a :label \"b\")\n"
-          + "(canvas/disconnect d e)\n(canvas/box d a)\n(canvas/revision d)\n",
+          + "(canvas/disconnect d e)\n(canvas/box d a)\n(canvas/revision d)\n"
+          + "(canvas/layout d :direction :lr)\n",
         kinds: [], fragments: []),
       Case(
         name: "a misspelled helper",

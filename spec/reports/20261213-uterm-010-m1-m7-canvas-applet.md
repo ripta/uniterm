@@ -23,7 +23,7 @@ exports as SVG and persists in a sidecar file. A Janet diagram module, with a la
 | UTERM-010 M4 | DONE |
 | UTERM-010 M5 | DONE |
 | UTERM-010 M6 | DONE |
-| UTERM-010 M7 | QUEUED |
+| UTERM-010 M7 | DONE |
 
 ## Plan-time answers from the user
 
@@ -483,6 +483,92 @@ Other behavior:
 The implementer ran `cg_run ["python3","-I","-c", ...]` to find text offsets in the proposal. The script only read
 the file. Its brief banned ad hoc scripts, and the user declined the prompt. The coordinator told it to stay inside
 its tool list, and it did not retry.
+
+## M7: layered layout
+
+Commit: "Lay out canvas diagrams in ranks, with long edges routed around nodes".
+
+`canvas/layout` is a layered (Sugiyama-style) layout, written in Janet. Its source sits in its own file,
+`uniterm_canvas_layout.c`, which loads in the module's scope.
+
+The layout runs these steps:
+1. Remove cycles, with an iterative depth-first walk.
+2. Rank the nodes by longest path, then tighten the ranks.
+3. Add a dummy for each rank a long edge skips.
+4. Sweep to reduce crossings, barycenter first and median after.
+5. Place nodes on their measured sizes, read through `bounds` after the nodes are staged.
+6. Transpose for left to right.
+7. Round every coordinate to an integer.
+
+How a layout is sent and routed:
+- Long edges route through ports at the band edges, so no edge crosses a node.
+- One layout is one revision.
+- The flush moved its `place` step to after node staging, because a fitted node has no size until then.
+- Each new node goes as an add, then an update.
+
+### Measurement
+
+The threshold was 2 s wall time in the optimized build, or 64 MiB peak, judged by the max of five runs. The layout
+is far under both, so it ships.
+
+| Case | Build | Wall s (min, median, max) | Peak bytes |
+| --- | --- | --- | --- |
+| Diagram only | C -O2 | 0.0055, 0.0056, 0.0067 | 3,258,496 |
+| Graph, no layout | C -O2 | 0.0251, 0.0254, 0.0263 | 4,916,416 |
+| Graph and layout | C -O2 | 0.0998, 0.1001, 0.1010 | 6,899,136 |
+| Graph and layout | debug, C -O0 | 0.2925, 0.2932, 0.2954 | 6,899,136 |
+
+- The layout's own share of memory is 1,982,720 bytes: its peak minus the same graph with no layout. The peak comes
+  from the shim allocator's own count, which is what the 1 GiB cap enforces.
+- The laid-out graph has 2,110 waypoints and stages 110,575 bytes. The 1 MiB staging bound has plenty of room.
+- The times are measured against the stand-in canvas. The same graph commits on a real canvas in an end-to-end test.
+- `make canvas-layout-cost` builds with Swift -O and C -O2. A witness, `uniterm_janet_optimized()`, proves the C was
+  really optimized.
+
+### Checks
+
+- `make fmt`, `make lint`, `make check`: pass.
+- `caffeinate -dimsu make test-package`: 7,529 tests, 0 failures on the first pass, and 7,530 after the fixes. 49 tests
+  skipped. The ImageZoomTests flake from M6 did not recur in either run.
+- `make canvas-layout-cost`, and a debug cost run: both pass.
+- `proposals.py check`: reports only that UTERM-010 should now be `implemented` and its row should move. That step
+  waits for the row review, by section 3.
+- M7 has no UI classes.
+- No reach check ran. The change is inside the Janet module and the shim, and the full package suite covers it.
+
+### Best guesses
+
+- **Extent growth: worth the user's review.** When the drawing plus its margin is larger than the diagram's extent,
+  the layout grows the extent. It never shrinks it.
+  - Why: the canvas clips to its extent, so the default 800x600 would cut off any sizable layout. A script cannot
+    change an extent after making the diagram.
+  - The alternative leaves the extent alone and only reports the drawing's size.
+  - Withdrawing it means removing `grow-extent`, keeping `:width` and `:height` in the return value, and adjusting
+    the extent-growth test.
+- Defaults: rank gap 48, node gap 32, margin 20.
+  - Each gap must be at least 4, so rounding never closes one.
+  - Each gap and the margin is capped at 10,000.
+  - A layout whose coordinates would pass the canvas's 10,000,000 bound is refused by name. The check runs before
+    sending, on gaps and margin, then again after the bounds read, on node sizes.
+- The staging-size guard runs on an upper-bound estimate from the ranking, before anything is staged, with 64 KiB of
+  margin. Its exact second check is unreachable by tests.
+- Parallel edges share one route and draw on top of each other. Each keeps its own connector.
+- Return value: `{:ranks :nodes :bend-points :width :height}`, or nil inside a batch.
+- Creation order is the determinism contract. Edge creation order picks back edges, so shuffling edges may change
+  the layout.
+
+### Review
+
+- `adr-impact` found no conflicts. Its one candidate is the extent growth, which is listed above as a best guess, not
+  an ADR. The canvas schema caps coordinates at 1e7, and the layout now refuses past that, so the growth is bounded.
+- The reviewer found no correctness or security failure. All six findings and three notes are fixed:
+  - The determinism test could not catch a table-order regression, because Janet's hash is fixed in this build. It
+    now redraws under shifted ids and compares by creation index. With the creation-order sort removed, it failed.
+  - Comment placement and density, and line wraps.
+  - The Makefile variable's placement.
+  - The size estimate left out the waypoint list's key.
+  - Layout options had no caps.
+  - The `diagram` docstring was stale.
 
 ## UI runs once the screen unlocked
 
