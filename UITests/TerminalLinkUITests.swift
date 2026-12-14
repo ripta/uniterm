@@ -12,7 +12,7 @@ import XCTest
 final class TerminalLinkUITests: UnitermUITestCase {
   /// Launches a terminal beside a browser pane, starts the fixture server from the terminal, and
   /// returns the address of a page it serves.
-  private func launchBesideABrowser() throws -> (
+  private func launchBesideABrowser(settings: [String: String] = [:]) throws -> (
     app: XCUIApplication, window: XCUIElement, terminal: XCUIElement,
     server: BrowserFixtureServer, link: String
   ) {
@@ -29,7 +29,7 @@ final class TerminalLinkUITests: UnitermUITestCase {
       {"weight":0.5,"node":{"kind":"pane","id":2,"applet":\(page)}}]}}]}
       """)
 
-    let app = launchApp()
+    let app = launchApp(settings: settings)
     let window = mainWindow(in: app)
     let terminal = waitForTerminal(in: app)
     let server = BrowserFixtureServer(scratch: scratch)
@@ -223,8 +223,13 @@ final class TerminalLinkUITests: UnitermUITestCase {
   /// opens with no word. An OSC 7 naming another host marks the tab remote. The overlay then names
   /// the loopback address and says it resolves on this Mac, and the click still opens it, as it
   /// must under an `ssh -L` forward.
+  ///
+  /// It keeps the overlay with its notice in Light and in Dark for a person to judge. The first
+  /// hover lets Command go without a click, and the second, in Dark, clicks.
   func testOnRemoteOutputALoopbackAddressShowsTheNoticeAndStillOpens() throws {
-    let (app, window, terminal, server, link) = try launchBesideABrowser()
+    let check = "uterm-018-m4-remote-notice-look"
+    let (app, window, terminal, server, link) = try launchBesideABrowser(
+      settings: ["appearance": "light"])
     let script = scratch + "-remote.sh"
 
     addTeardownBlock { try? FileManager.default.removeItem(atPath: script) }
@@ -246,23 +251,33 @@ final class TerminalLinkUITests: UnitermUITestCase {
     let notice = window.staticTexts["terminal-link-notice"]
     let point = firstRow(of: terminal)
 
-    XCUIElement.perform(withKeyModifiers: .command) {
-      moveOnto(point, from: emptyArea(of: terminal))
+    func hoverAndKeep(_ appearance: String, thenClick click: Bool) {
+      XCUIElement.perform(withKeyModifiers: .command) {
+        moveOnto(point, from: emptyArea(of: terminal))
 
-      XCTAssertTrue(notice.appears(timeout: 10), "no notice with Command held over the address")
-      XCTAssertEqual(preview.value as? String, link)
-      XCTAssertTrue(
-        (notice.value as? String ?? "").contains("resolves on this Mac"),
-        "the notice reads \(notice.value as? String ?? "")")
+        XCTAssertTrue(
+          notice.appears(timeout: 10),
+          "in \(appearance), no notice with Command held over the address")
+        XCTAssertEqual(preview.value as? String, link)
+        XCTAssertTrue(
+          (notice.value as? String ?? "").contains("resolves on this Mac"),
+          "the notice reads \(notice.value as? String ?? "")")
 
-      let shot = XCTAttachment(screenshot: window.screenshot())
+        settleForScreenshot()
+        keepForReview(window, check: check, name: appearance)
 
-      shot.name = "remote-local-notice"
-      shot.lifetime = .keepAlways
-      add(shot)
-
-      point.click()
+        if click { point.click() }
+      }
     }
+
+    hoverAndKeep("light", thenClick: false)
+
+    chooseAppearance("Dark", in: app)
+    XCTAssertTrue(
+      waitFor(window.groups["pane-1"], timeout: 10) { $0 == "focused" },
+      "the terminal lost the focus to Settings. \(focusReport(app))")
+
+    hoverAndKeep("dark", thenClick: true)
 
     assertOpenedInTheBrowser(window, server)
   }

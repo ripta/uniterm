@@ -686,6 +686,144 @@ final class BrowserRemoteUITests: UnitermUITestCase {
     XCTAssertTrue(lines.contains("absent false"), "find matched text the page lacks: \(lines)")
   }
 
+  /// A page about 6,000 points tall with a word near its end. It reports its scroll offset and its
+  /// selection to the server whenever either changes. Its title turns to Go once the server serves
+  /// `/go.txt`, which the test writes after its first screenshot.
+  private static let tallPage = """
+    <!doctype html><title>Tall</title>
+    <h1>Top of the tall fixture</h1>
+    <div style="height:6000px"></div>
+    <p>The word uniterm-far-needle sits near the end.</p>
+    <div style="height:200px"></div>
+    <script>
+    function report() {
+      fetch('/report?y=' + Math.round(window.scrollY) + '&sel='
+        + encodeURIComponent(String(window.getSelection())));
+    }
+    window.addEventListener('scroll', report);
+    document.addEventListener('selectionchange', report);
+    function poll() {
+      fetch('/go.txt').then(function (answer) {
+        if (answer.ok) { document.title = 'Go'; } else { setTimeout(poll, 200); }
+      });
+    }
+    poll();
+    </script>
+    """
+
+  /// Keeps a controller's tab before and after its find, for a person to judge. Catches a find that
+  /// answers without the match, that leaves the page at its top, or that selects nothing. The page
+  /// reports its scroll offset and selection to the server, so the test reads both from the log,
+  /// and the matched paragraph must sit inside the pane once the find answers.
+  ///
+  /// The script waits after the page loads until the page's title turns to Go, which the test sets
+  /// off after the first screenshot. The selection's color is WebKit's own.
+  func testAControllersFindScrollsToItsMatchAndSelectsIt() throws {
+    let check = "uterm-019-m4-find-on-screen"
+
+    try write("PROMPT='%% '\nRPROMPT=''\n", to: scratch + "-shell/.zshrc")
+
+    let app = launchApp(settings: ["appearance": "light"])
+    let window = mainWindow(in: app)
+    let server = BrowserFixtureServer(scratch: scratch)
+
+    addTeardownBlock { server.stop() }
+
+    _ = waitForTerminal(in: app)
+    enableRemoteControl(pane: 1, in: app)
+    try server.write(page: "seed.html", "<!doctype html><title>Seed</title><p>seed</p>")
+    try server.write(page: "tall.html", Self.tallPage)
+
+    let port = try server.start(in: self, app: app)
+    let run = try startScript(
+      """
+      (declare-permissions {:name "Synthetic Find Controller"}
+        {:kind :pane-control}
+        {:kind :browser-navigation}
+        {:kind :browser-read}
+        {:kind :pane-capture})
+
+      (import uniterm)
+      (import uniterm/browser)
+
+      \(browserLayoutSource(port: port))
+
+      (def opened
+        (uniterm/send-command browser :browser 0 :open {:url "http://127.0.0.1:\(port)/tall.html"}))
+      (def tab (opened :tab-id))
+      (def reader (browser/events browser tab :cursor (opened :cursor)))
+
+      (browser/wait-for reader "navigation-finished" 30000)
+      (print "loaded")
+      (flush)
+
+      (var waited 0)
+
+      (while (and (not= ((uniterm/send-command tab :browser 0 :read {}) :title) "Go")
+                  (< waited 600))
+        (os/sleep 0.1)
+        (++ waited))
+
+      (def found (browser/await-find reader (browser/find-text tab "uniterm-far-needle") 30000))
+      (print "present " (get found "match-found"))
+      """, named: "far-find", in: app)
+
+    answerFirstReview(in: app, pressing: "pending-requests-allow-session")
+
+    XCTAssertEqual(
+      waitForFile(run.output, timeout: 40), "loaded\n",
+      "the controller's tab never loaded. The script's status: "
+        + "\(text(of: run.status)) \(text(of: run.errors))")
+
+    let pane = window.groups.matching(
+      NSPredicate(format: "identifier BEGINSWITH 'pane-' AND identifier != 'pane-1'")
+    ).firstMatch
+    let page = window.webViews.firstMatch
+    let needle = page.staticTexts.matching(
+      NSPredicate(format: "value CONTAINS %@", "uniterm-far-needle")
+    ).firstMatch
+
+    XCTAssertTrue(pane.appears(timeout: 10), "the layout opened no pane")
+    XCTAssertTrue(
+      page.staticTexts["Top of the tall fixture"].appears(timeout: 15), "the page never showed")
+
+    settleForScreenshot()
+    keepForReview(pane, check: check, name: "light-before")
+
+    try server.write(page: "go.txt", "go\n")
+
+    let result = try XCTUnwrap(waitForFile(run.status), "the script never ended")
+
+    XCTAssertEqual(result, "exit=0\n", "\(text(of: run.errors))\n\(text(of: run.output))")
+    XCTAssertEqual(text(of: run.output), "loaded\npresent true\n", "find missed the far word")
+
+    // The page reports its state on every scroll and every selection change. The reports can reach
+    // the log out of order, so the test looks for one that holds both the scroll and the match.
+    func scrolledToTheSelectedMatch(_ line: String) -> Bool {
+      guard let offset = firstMatch(#"y=(-?\d+)"#, in: line).flatMap({ Int($0) }) else {
+        return false
+      }
+
+      let selection = firstMatch(#"sel=([^ &]*)"#, in: line)?.removingPercentEncoding ?? ""
+
+      return offset > 3000 && selection == "uniterm-far-needle"
+    }
+
+    XCTAssertTrue(
+      pollUntil(timeout: 15) {
+        server.requests("GET /report?y=").contains { scrolledToTheSelectedMatch($0) }
+      },
+      "the find did not scroll to its match and select it. The page's reports: "
+        + "\(server.requests("GET /report?"))")
+    XCTAssertTrue(needle.exists, "the page has no matched paragraph")
+    XCTAssertTrue(
+      pane.frame.contains(CGPoint(x: needle.frame.midX, y: needle.frame.midY)),
+      "the matched paragraph \(needle.frame) is outside the pane \(pane.frame)")
+
+    settleForScreenshot()
+    keepForReview(pane, check: check, name: "light-match")
+  }
+
   // MARK: Saving tabs
 
   /// The source of a controller that holds pane control alone, makes a browser pane beside its

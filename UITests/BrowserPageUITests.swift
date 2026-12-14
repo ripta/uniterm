@@ -562,6 +562,164 @@ final class BrowserPageUITests: UnitermUITestCase {
       "the segment stayed after the long download finished")
   }
 
+  // MARK: Pages that could not connect securely
+
+  /// Opens a browser pane beside the terminal from the launcher, as `launchWithPage` does, with no
+  /// address typed yet.
+  private func openBrowserBesideTheTerminal(in app: XCUIApplication, window: XCUIElement) {
+    app.typeKey("d", modifierFlags: .command)
+    XCTAssertTrue(launcher(in: window).appears(timeout: 5), "no launcher. \(focusReport(app))")
+
+    app.typeKey("5", modifierFlags: .command)
+    app.typeKey(.return, modifierFlags: [])
+
+    XCTAssertTrue(waitUntilGone(launcher(in: window)))
+    XCTAssertTrue(browser(in: window).appears(timeout: 10), "no browser pane")
+  }
+
+  /// Narrows the browser pane to about 250 points by dragging the divider, as the stopped page's
+  /// test does.
+  private func narrowTheBrowser(in window: XCUIElement) {
+    let pane = browser(in: window)
+    let divider = window.descendants(matching: .any)
+      .matching(NSPredicate(format: "identifier BEGINSWITH 'divider-'")).firstMatch
+
+    XCTAssertTrue(divider.appears(timeout: 5), "no divider")
+
+    let grip = divider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+
+    grip.press(
+      forDuration: 0.2, thenDragTo: grip.withOffset(CGVector(dx: pane.frame.width - 250, dy: 0)))
+
+    XCTAssertEqual(pane.frame.width, 250, accuracy: 30, "the drag did not narrow the pane")
+  }
+
+  /// Keeps the pane that offers Load over HTTP in Light and Dark, wide and narrow, for a person to
+  /// judge. It also catches a scheme-less address the browser does not try over HTTPS first, a
+  /// failed HTTPS load that offers nothing, and a Load over HTTP that does not load the page.
+  ///
+  /// The address is `[::ffff:7f00:1]`, the IPv4-mapped form of 127.0.0.1. The browser's loopback
+  /// rule takes only `localhost`, 127.0.0.0/8 in four decimal parts, and `[::1]`, so this address
+  /// takes HTTPS, and WebKit writes it back the same way, so the failure names the typed server.
+  /// A typed 127.0.0.1 would load over HTTP at once and never offer. The loopback server answers a
+  /// TLS handshake by closing the connection, as a server that speaks no TLS does, and serves the
+  /// page over plain HTTP.
+  func testALoadThatCannotConnectSecurelyShowsTheOffer() throws {
+    let check = "uterm-005-m4-load-over-http-offer"
+    let probe = LoopbackSchemeServer(scratch: scratch, mode: .plain)
+
+    addTeardownBlock { probe.stop() }
+
+    let app = launchApp(settings: ["appearance": "light"])
+    let window = mainWindow(in: app)
+
+    _ = waitForTerminal(in: app)
+
+    let port = try probe.start(in: self, app: app)
+
+    openBrowserBesideTheTerminal(in: app, window: window)
+    navigate(app, to: "[::ffff:7f00:1]:\(port)/offer.html")
+
+    let heading = window.staticTexts["browser-error-title"]
+    let offer = window.buttons["browser-load-over-http"]
+    let reload = window.buttons["browser-error-reload"]
+    let status = statusMessage(in: window)
+
+    XCTAssertTrue(
+      waitFor(heading, timeout: 30) { $0.hasPrefix("Could not connect securely to ") },
+      "no offer. The server saw \(probe.requests). The status bar reads "
+        + "'\(status.exists ? status.value as? String ?? "" : "nothing")'")
+    XCTAssertTrue(waitUntilHittable(offer), "the offer has no Load over HTTP button")
+    XCTAssertFalse(reload.exists && reload.isHittable, "a Reload shows beside the offer")
+    XCTAssertTrue(
+      probe.requests.contains("tls"),
+      "the browser's HTTPS attempt never reached the loopback server through the mapped address, "
+        + "so the offer came from a connection that failed elsewhere: \(probe.requests)")
+    XCTAssertFalse(
+      probe.requests.contains { $0.hasPrefix("GET ") },
+      "the server saw a plain request before the user chose: \(probe.requests)")
+
+    settleForScreenshot()
+    keepForReview(window, check: check, name: "light-offer")
+
+    chooseAppearance("Dark", in: app)
+    settleForScreenshot()
+    keepForReview(window, check: check, name: "dark-offer")
+
+    narrowTheBrowser(in: window)
+
+    let area = browser(in: window).frame
+
+    XCTAssertTrue(area.contains(offer.frame), "Load over HTTP \(offer.frame) leaves \(area)")
+    XCTAssertTrue(waitUntilHittable(offer), "Load over HTTP cannot take a click in a narrow pane")
+
+    settleForScreenshot()
+    keepForReview(window, check: check, name: "dark-offer-narrow")
+
+    chooseAppearance("Light", in: app)
+    settleForScreenshot()
+    keepForReview(window, check: check, name: "light-offer-narrow")
+
+    offer.click()
+
+    XCTAssertTrue(
+      probe.waitForRequest("GET /offer.html"),
+      "Load over HTTP never asked for the page. The server saw \(probe.requests)")
+    XCTAssertTrue(waitUntilGone(heading), "the offer stayed after Load over HTTP")
+    XCTAssertTrue(
+      web(in: window).staticTexts["Plain fixture"].appears(timeout: 15),
+      "the page never showed over HTTP")
+  }
+
+  /// Keeps the pane for a server whose certificate is not trusted, in Light and Dark, for a person
+  /// to judge. It also catches a self-signed server that loads, that gets no message, or whose
+  /// message offers Load over HTTP or Reload.
+  ///
+  /// The loopback server's certificate is self-signed, made by `openssl` when the server starts,
+  /// for a synthetic name. The browser overrides no trust, so the handshake fails.
+  func testASelfSignedServerShowsTheCertificateMessage() throws {
+    let check = "uterm-005-m4-certificate-error-pane"
+    let probe = LoopbackSchemeServer(scratch: scratch, mode: .tls)
+
+    addTeardownBlock { probe.stop() }
+
+    let app = launchApp(settings: ["appearance": "light"])
+    let window = mainWindow(in: app)
+
+    _ = waitForTerminal(in: app)
+
+    let port = try probe.start(in: self, app: app)
+
+    openBrowserBesideTheTerminal(in: app, window: window)
+    navigate(app, to: "https://127.0.0.1:\(port)/")
+
+    let heading = window.staticTexts["browser-error-title"]
+    let detail = window.staticTexts["browser-error-detail"]
+    let offer = window.buttons["browser-load-over-http"]
+    let reload = window.buttons["browser-error-reload"]
+
+    XCTAssertTrue(
+      waitFor(heading, timeout: 30) { $0 == "The certificate for 127.0.0.1 is not trusted" },
+      "no certificate message. The server saw \(probe.requests). The heading reads "
+        + "'\(heading.exists ? heading.value as? String ?? "" : "nothing")'")
+    XCTAssertTrue(
+      (detail.value as? String ?? "").hasPrefix(
+        "The browser did not connect, because the site could not prove who it is."),
+      "the paragraph reads \(detail.value as? String ?? "")")
+    XCTAssertFalse(offer.exists && offer.isHittable, "a certificate failure offers Load over HTTP")
+    XCTAssertFalse(reload.exists && reload.isHittable, "a certificate failure offers Reload")
+    XCTAssertFalse(
+      probe.requests.contains { $0.hasPrefix("GET ") },
+      "a request crossed the untrusted handshake: \(probe.requests)")
+
+    settleForScreenshot()
+    keepForReview(window, check: check, name: "light-certificate")
+
+    chooseAppearance("Dark", in: app)
+    settleForScreenshot()
+    keepForReview(window, check: check, name: "dark-certificate")
+  }
+
   // MARK: Web content failure
 
   /// Asks the app's debug hook for the state of every web view in the window, and attaches it with
@@ -670,5 +828,194 @@ final class BrowserPageUITests: UnitermUITestCase {
     XCTAssertTrue(waitUntilGone(heading), "the message stayed after Reload")
     XCTAssertTrue(
       web(in: window).staticTexts["Stop fixture"].appears(timeout: 15), "the page never came back")
+  }
+}
+
+/// A loopback server for the pages that could not connect securely. Like `BrowserFixtureServer`,
+/// it runs from the terminal's shell, since the sandboxed UI test runner accepts no connection from
+/// the app, and it leaves the shell's session so a quit does not end it. It exits when `stop` asks
+/// or its lifetime runs out.
+///
+/// In `plain` mode it closes any connection whose first byte starts a TLS handshake, as a server
+/// that speaks no TLS does, and logs `tls`. Any other request gets a page that reads Plain fixture,
+/// logged as `METHOD TARGET`. In `tls` mode it speaks TLS with a self-signed certificate that
+/// `openssl` makes at start for the synthetic name `uniterm-fixture.invalid`. It logs `handshake
+/// failed` when the client refuses the certificate, and `METHOD TARGET` for a request that crossed.
+private struct LoopbackSchemeServer {
+  enum Mode: String {
+    case plain
+    case tls
+  }
+
+  let root: String
+  let mode: Mode
+  let portFile: String
+  let log: String
+
+  init(scratch: String, mode: Mode) {
+    self.mode = mode
+    root = scratch + "-scheme-\(mode.rawValue)"
+    portFile = root + "/port"
+    log = root + "/requests.log"
+  }
+
+  private static let script = #"""
+    use strict;
+    use warnings;
+    use IO::Socket::INET;
+    use IO::Select;
+    use POSIX qw(setsid);
+
+    $SIG{PIPE} = 'IGNORE';
+
+    my ($mode, $root, $portfile, $log, $lifetime) = @ARGV;
+
+    defined(my $pid = fork) or die "no fork: $!";
+    exit 0 if $pid;
+    setsid();
+    open STDIN, '<', '/dev/null';
+    open STDOUT, '>', '/dev/null';
+    open STDERR, '>>', "$log.err";
+    $SIG{CHLD} = 'IGNORE';
+
+    my $listener;
+
+    if ($mode eq 'tls') {
+      require IO::Socket::SSL;
+      $listener = IO::Socket::SSL->new(
+        Listen => 16, LocalAddr => '127.0.0.1', LocalPort => 0, Proto => 'tcp', ReuseAddr => 1,
+        SSL_server => 1, SSL_cert_file => "$root/cert.pem", SSL_key_file => "$root/key.pem",
+        SSL_startHandshake => 0
+      ) or die "no listener: $IO::Socket::SSL::SSL_ERROR";
+    } else {
+      $listener = IO::Socket::INET->new(
+        Listen => 16, LocalAddr => '127.0.0.1', LocalPort => 0, Proto => 'tcp', ReuseAddr => 1
+      ) or die "no listener: $!";
+    }
+
+    open my $out, '>', "$portfile.tmp" or die;
+    print $out $listener->sockport, "\n";
+    close $out;
+    rename "$portfile.tmp", $portfile;
+
+    my $deadline = time + $lifetime;
+    my $select = IO::Select->new($listener);
+
+    while (time < $deadline && !-e "$root/.stop") {
+      next unless $select->can_read(0.5);
+      my $client = $listener->accept or next;
+      my $child = fork;
+      if (!defined $child || $child) { close $client; next; }
+      close $listener;
+      $mode eq 'tls' ? secure($client) : plain($client);
+      exit 0;
+    }
+
+    exit 0;
+
+    sub logline {
+      open my $fh, '>>', $log or return;
+      print $fh "$_[0]\n";
+      close $fh;
+    }
+
+    sub respond {
+      my ($client, $request) = @_;
+      my ($method, $target) = $request =~ m{^(\S+)\s+(\S+)} or return;
+      logline("$method $target");
+      my $body = "<!doctype html><title>Plain</title><p>Plain fixture</p>";
+      print $client "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n"
+        . "Cache-Control: no-store\r\nContent-Length: " . length($body)
+        . "\r\nConnection: close\r\n\r\n$body";
+    }
+
+    sub plain {
+      my $client = shift;
+      my $request = '';
+      sysread($client, $request, 4096) or return;
+
+      if (substr($request, 0, 1) eq "\x16") {
+        logline('tls');
+        close $client;
+        return;
+      }
+
+      while ($request !~ /\r\n\r\n/) {
+        my $more = '';
+        sysread($client, $more, 4096) or last;
+        $request .= $more;
+      }
+
+      respond($client, $request);
+      close $client;
+    }
+
+    sub secure {
+      my $client = shift;
+
+      unless ($client->accept_SSL) {
+        logline('handshake failed');
+        return;
+      }
+
+      my $request = <$client> // '';
+      respond($client, $request);
+      close $client;
+    }
+    """#
+
+  /// Starts the server from the terminal of `app`, which must show a prompt, and returns its port.
+  @MainActor
+  func start(
+    in test: UnitermUITestCase, app: XCUIApplication, lifetime: Int = 600,
+    file: StaticString = #filePath, line: UInt = #line
+  ) throws -> String {
+    try FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
+    try test.write(Self.script, to: root + "/server.pl")
+
+    let certificate =
+      mode == .tls
+      ? """
+      /usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+        -subj "/CN=uniterm-fixture.invalid" \
+        -keyout "\(root)/key.pem" -out "\(root)/cert.pem" 2>> "\(log).err"
+
+      """ : ""
+
+    try test.write(
+      """
+      \(certificate)/usr/bin/perl "\(root)/server.pl" \(mode.rawValue) "\(root)" "\(portFile)" \
+      "\(log)" \(lifetime)
+      printf '\\033[H\\033[2J\\033[3J'
+      """, to: root + "/start.sh")
+
+    test.runInTerminal(root + "/start.sh", in: app)
+
+    let port = try XCTUnwrap(
+      test.waitForFile(portFile, timeout: 30),
+      "the \(mode.rawValue) server never listened. Its error output: "
+        + ((try? String(contentsOfFile: log + ".err", encoding: .utf8)) ?? "none"),
+      file: file, line: line)
+
+    return port.trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  /// The logged lines, oldest first.
+  var requests: [String] {
+    ((try? String(contentsOfFile: log, encoding: .utf8)) ?? "")
+      .split(separator: "\n").map(String.init)
+  }
+
+  /// Waits until a logged line starts with `prefix`.
+  @MainActor
+  func waitForRequest(_ prefix: String, timeout: TimeInterval = 20) -> Bool {
+    pollUntil(timeout: timeout) { requests.contains { $0.hasPrefix(prefix) } }
+  }
+
+  /// Asks the server to exit and removes its folder. The server checks twice a second.
+  func stop() {
+    FileManager.default.createFile(atPath: root + "/.stop", contents: Data())
+    Thread.sleep(forTimeInterval: 1)
+    try? FileManager.default.removeItem(atPath: root)
   }
 }

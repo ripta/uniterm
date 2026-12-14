@@ -438,6 +438,143 @@ final class ScriptRunUITests: UnitermUITestCase {
       "the reply's size, the bytes read, and the \(image.count) bytes written disagree: \(errors)")
   }
 
+  /// Catches a script's capture of a real terminal tab, a real web page, or a real map that comes
+  /// back the wrong size or blank. The package tests prove each capture against fixture views in a
+  /// test host. Only the real app shows that a terminal, a loaded page, and MapKit's view give an
+  /// image of what the pane shows.
+  ///
+  /// The script opens a browser pane and a map pane with no file beside its own terminal, opens a
+  /// loopback page in a tab of its own, then waits until the test has seen the page load. It captures its own tab, the page's
+  /// tab, and the map's tab, each by its handle, and writes the three PNGs one after another to its
+  /// standard output. Each PNG must be its view's size at the screen's scale, and not one flat
+  /// color. The test cannot prove the images show the right pixels.
+  ///
+  /// A map whose tiles failed to load refuses its capture by design, with `tiles-unavailable`. The
+  /// test then skips once the terminal's and the page's images have passed, since the machine has no
+  /// map to capture.
+  func testAScriptCapturesARealTerminalPageAndMap() throws {
+    let app = launchApp()
+    let window = mainWindow(in: app)
+    let server = BrowserFixtureServer(scratch: scratch)
+
+    addTeardownBlock { server.stop() }
+
+    _ = waitForTerminal(in: app)
+    enableRemoteControl(pane: 1, in: app)
+
+    try server.write(
+      page: "capture.html",
+      """
+      <!doctype html><title>Capture</title><h1>Capture fixture</h1>
+      <div style="background:#2a6fdb;width:240px;height:120px"></div>
+      <p>The amber lantern swings over the quiet harbor.</p>
+      """)
+
+    let port = try server.start(in: self, app: app)
+    let release = scratch + "-real-captures.release"
+    let run = try startHeldScript(
+      """
+      (declare-permissions {:name "Synthetic Real Captures"}
+        {:kind :pane-control}
+        {:kind :pane-capture}
+        {:kind :browser-navigation})
+
+      (import uniterm)
+
+      \(Self.writePNG)
+
+      (def me (get (uniterm/list-windows) 0))
+      (def layout
+        (uniterm/request-layout
+          (me :pane-id)
+          {:split :row
+           :children [{:pane-id (me :pane-id)}
+                      {:open :browser :control :remote-controlled}
+                      {:open :map-viewer :control :remote-controlled}]}))
+
+      (def [_ web atlas] (layout :panes))
+      (def page
+        (uniterm/send-command (web :pane-id) :browser 0 :open
+                              {:url "http://127.0.0.1:\(port)/capture.html"}))
+
+      (file/read stdin :line)
+
+      (eprint "terminal " (write-png (uniterm/capture :own-tab)))
+      (eprint "browser " (write-png (uniterm/capture (page :tab-id))))
+
+      (def [ok result] (protect (uniterm/capture (atlas :tab-id))))
+
+      (if ok
+        (eprint "map " (write-png result))
+        (eprint "map refused "
+                (if (struct? result) (string (result :kind) " " (result :message)) result)))
+      """, named: "real-captures", release: release, in: app)
+
+    answerFirstReview(in: app, pressing: "pending-requests-allow-session")
+
+    // The pane also holds the tab the layout opened, which loads nothing, so the page's web view is
+    // the one that shows the fixture's heading.
+    let page = window.webViews.containing(
+      NSPredicate(format: "value == 'Capture fixture' OR label == 'Capture fixture'")
+    ).firstMatch
+    let mapView = window.descendants(matching: .any)["map-viewer-map"]
+
+    XCTAssertTrue(
+      page.staticTexts["Capture fixture"].appears(timeout: 30),
+      "the page never showed. The server saw \(server.requests). The script's standard error: "
+        + ((try? String(contentsOfFile: run.errors, encoding: .utf8)) ?? "none"))
+    XCTAssertTrue(mapView.appears(timeout: 20), "the script's map pane never showed")
+
+    try write("go\n", to: release)
+
+    let result = try XCTUnwrap(waitForFile(run.status), "the shell never finished the script")
+    let errors = (try? String(contentsOfFile: run.errors, encoding: .utf8)) ?? ""
+
+    XCTAssertEqual(result, "exit=0\n", errors)
+
+    let lines = errors.split(separator: "\n").map(String.init)
+
+    func length(of name: String) -> Int? {
+      lines.first { $0.hasPrefix(name + " ") }.flatMap { Int($0.dropFirst(name.count + 1)) }
+    }
+
+    let output = try Data(contentsOf: URL(fileURLWithPath: run.output))
+    let folder = URL(fileURLWithPath: scratch + "-real-captures", isDirectory: true)
+    var offset = 0
+
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+
+    // The PNGs sit in the output in the order the script captured them, each as long as the script
+    // said it read.
+    func nextPNG(_ name: String) throws -> URL {
+      let count = try XCTUnwrap(
+        length(of: name), "the script gave no length for \(name): \(errors)")
+      let bytes = output.subdata(in: offset..<min(offset + count, output.count))
+      let file = folder.appendingPathComponent("\(name).png")
+
+      XCTAssertEqual(bytes.count, count, "the output holds less of \(name) than the script read")
+      XCTAssertEqual(Array(bytes.prefix(8)), Self.pngSignature, "\(name)'s capture is not a PNG")
+      try bytes.write(to: file)
+      offset += count
+
+      return file
+    }
+
+    let terminal = window.groups["pane-1"].textViews["terminal"]
+
+    try expectSavedScreenshot(at: try nextPNG("terminal"), toCover: terminal, in: window)
+    try expectSavedScreenshot(at: try nextPNG("browser"), toCover: page, in: window)
+
+    if let refusal = lines.first(where: { $0.hasPrefix("map refused ") }) {
+      XCTAssertTrue(refusal.contains("tiles-unavailable"), "the map's capture failed: \(refusal)")
+      throw XCTSkip("the map's tiles did not load on this machine, so its capture is refused")
+    }
+
+    try expectSavedScreenshot(at: try nextPNG("map"), toCover: mapView, in: window)
+    XCTAssertEqual(offset, output.count, "the output holds more than the three PNGs")
+  }
+
   /// Starts a script as `startScript` does, with its standard input held closed to it until the
   /// test writes the file at `release`. The script waits by reading a line, since its sandbox opens
   /// no file.

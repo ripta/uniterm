@@ -130,7 +130,8 @@ fixed ones.
   overwrites it. The light launch wrote `appearance` first, so the dark launch may have read light. The local run did
   not show it, so the read is not stable.
 - Fix: the light and dark checks are now two tests, `testTokenColorsFollowTheLightAppearance` and
-  `testTokenColorsFollowTheDarkAppearance`. Each launches once into a suite of its own.
+  `testTokenColorsFollowTheDarkAppearance`. Each has a suite of its own. Every launch in a test seeds the same
+  appearance, so no launch can read the other appearance from the suite.
 - Tracing added: the app logs each palette it resolves under the `appearance` category, with the setting it read, the
   app's effective appearance, and the flavor. The kept log now takes that category. A line that reads `setting dark`
   with a light box points away from the settings, at how the window applies the palette. `setting light` or
