@@ -271,6 +271,26 @@ fixed ones.
   the helper started and whether any frame arrived. Read it in the failure line of the test.
 - Status: open. Seen once locally.
 
+### `ImageZoomTests.testTheHelperReleasesAPrefetchedBitmapOnceItIsSent`, no prefetched image in 20 s
+
+- Seen: 2026-12-13, once, in a full local `caffeinate -dimsu make test-package` run on `develop`, not first in its
+  class. It did not run in CI, so it adds nothing to N. It passed alone in 0.24 s, and in its whole class in class
+  order. Three later full runs that day passed it.
+- Evidence: `ImageZoomTests.swift:968` and `970` at the time. The wait for the 4000 by 4000 prefetch ran out after
+  about 21 s, and `log.images` was empty. The failure message carried no state.
+- Cause: unknown. The prefetch was accepted, and the queue was idle, so it went to the helper at once. From there the
+  client's watchdog ends the request well inside 20 s if no image comes. So something ended it, or the client never
+  ran its watchdog. Which one is unknown.
+- Suspected, not confirmed: a pong held behind the image. The helper's pong and the image body share the socket's
+  write lock and one ordered stream. A ping sent while the 64 MiB body is in transit is answered only after the whole
+  frame is written, read, and handled on the main actor. The test settings give that 500 ms. A loaded machine could
+  end a healthy helper as `unresponsive` that way. No test holds the reply long enough to show it.
+- Tracing added: each of the test's three waits now prints the client's events, `isRunning`, `decodesSent`, and
+  `lastFootprint`. The next sighting shows the `ended` event and its reason. `unresponsive` points at the late pong.
+  `overranTimeBound` means a slow decode. `overFootprint`, `crashed`, and `misbehaved` name themselves. No `ended`
+  event at all means nothing arrived. Read it in the failure line of the test.
+- Status: open. Seen once locally.
+
 ### `DebuggerTests.testTheDeadlineResumesThePageAndARecurringBreakpointCannotPauseItAgain`, no pause after debugging started again
 
 - Seen: 2026-12-10, once, in a full local `caffeinate -dimsu make test-package` run on `develop`. It did not run in CI,
