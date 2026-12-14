@@ -311,7 +311,7 @@ None.
 - The walk opens the grant's root without following a link, so a folder swapped for a link after the real-path check is
   not entered.
 - UI tests for an image from the input folder and for a tall image are written. The coordinator runs them. A case
-  sensitive volume is proven by injecting the comparison, so a real one is a hand check.
+  sensitive volume is proven by injecting the comparison, and also on a real one by `CaseSensitiveVolumeTests`.
 
 ## Decision Log
 
@@ -424,6 +424,10 @@ None.
   the dispatcher hands it, never as a path the caller names. The argument reads as null to the applet. ADR-14 P8 and P15
   state the powers and not how authority reaches an applet, and later applets are bound by it. Undecided. Found in
   UTERM-030 M2.
+- 2026-12-14: Correction of fact in M2's As built. It said "so a real one is a hand check". A package test,
+  `CaseSensitiveVolumeTests`, now attaches a real case-sensitive APFS image and runs the slide walk on it. A name or a
+  link in another case does not reach the grant's case twin. The test skips, naming the reason, where a disk image
+  cannot be attached.
 
 ## References
 
