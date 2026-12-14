@@ -1,6 +1,6 @@
 # UTERM-010: Canvas Applet
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-10-31
 **Updated:** 2026-12-13
 
