@@ -587,12 +587,14 @@ let package = Package(
         "DocumentTestSupport", "TableTestSupport", "BrowserTestSupport", "ProcessTestSupport",
       ]),
     .testTarget(name: "ScriptWireTests", dependencies: ["ScriptWire", "TableTestSupport"]),
-    // Holds the shim's reply reader against crafted bytes, so it reaches the Janet C target.
+    // Holds the shim's reply reader against crafted bytes, so it reaches the Janet C target. The
+    // canvas targets let a test hold the canvas module's bounds to the canvas's own.
     .testTarget(
       name: "ScriptRuntimeTests",
       dependencies: [
         "ScriptRuntime", "ScriptWire", "CJanet", "ControllerPackage", "ControllerTestSupport",
-        "SourceAccess", "AppletKit", "TextViewerModel", "TextViewerApplet",
+        "SourceAccess", "AppletKit", "TextViewerModel", "TextViewerApplet", "CanvasApplet",
+        "CanvasModel",
       ]),
     .testTarget(
       name: "ScriptHostTests",

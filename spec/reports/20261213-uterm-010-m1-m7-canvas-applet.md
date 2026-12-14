@@ -570,6 +570,42 @@ is far under both, so it ships.
   - Layout options had no caps.
   - The `diagram` docstring was stale.
 
+## Row review
+
+Base: `develop` was reset onto rewritten history mid-run, at 11:45 local, after M3's commit. The recorded base
+stopped being an ancestor of HEAD. Its rewritten copy, with the same subject, sits directly under M1's commit. The
+row review used that copy. The range holds the run's seven commits and nothing else. The coordinator blocked on the
+user for 3 h 37 min over this question, which `git log` already answered. The rule that asks was sent to the
+coding-standards guardian.
+
+Commit: "Refuse a canvas layout route past the canvas's waypoint cap, and pin the module's bounds to their sources".
+
+- `adr-impact` found no new conflicts. The ADR-05 deviation is already recorded.
+  - Its ADR candidate: applet-owned files beside the layout, and the host sweep that deletes the ones no layout names.
+    M5 raised the same candidate.
+  - Its soft spot under ADR-08: the quit wait on canvas writes is bounded for each canvas, but the total grows with
+    the number of canvases. That matches the layout saver's existing quit wait.
+- The reviewer's findings:
+  - **The waypoint cap.** The layout never checked the canvas's 256-waypoint cap. The trace confirmed it: a 200-rank
+    graph routed one connector through 400 waypoints. Fixed:
+    - A route over 256 is refused by name, after the bounds read and before any placement or connector is sent. The
+      next call redraws.
+    - The module's bounds are now defined from shim header macros, and a test pins each one to its Swift or C source.
+    - The new regression test failed with the check removed.
+  - **M6's As built** described the moved `place` step as if it were still current. Fixed.
+  - **The quit-sweep narrowing** narrows the user's sweep rule. A `**Pending override:**` line now sits beside the
+    decision, and the settled text is unchanged.
+  - **Stale "never run" UI notes.** Corrected as corrections of fact. The ninth test in the 8-of-9 run was M4's
+    export test. The coordinator's brief misnamed it, and the implementer did not repeat the error.
+  - **Notes:** the script-route revoke wording and the `bounds` reply cap are now documented. Undocumented raw
+    canvas commands are dismissed, because the map's commands are not documented either.
+- Checks:
+  - `make fmt`, `make lint`, `make check`: pass.
+  - `caffeinate -dimsu make test-package`: 7,532 tests, 49 skipped, 0 failures.
+  - ScriptCanvasJanetTests: 35 of 35.
+  - No UI class: the fixes touch no UI.
+  - The ImageZoomTests flake did not recur.
+
 ## UI runs once the screen unlocked
 
 These runs happened during M4's review, while the tree held M4's uncommitted change on top of M1-M3.

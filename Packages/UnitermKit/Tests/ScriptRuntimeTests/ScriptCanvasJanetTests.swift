@@ -1,4 +1,6 @@
 import CJanet
+import CanvasApplet
+import CanvasModel
 import Foundation
 import ScriptWire
 import XCTest
@@ -6,8 +8,9 @@ import XCTest
 /// `uniterm/canvas`'s diagram helpers, run in the real shim against a stand-in canvas that keeps a
 /// staged and a committed scene. The stand-in refuses what the canvas refuses where it matters
 /// here: an id the staged scene holds, a change to an id it lacks, a remove that lists an id twice,
-/// a connector whose end is missing or is a connector, and staging past a bound. A command after a
-/// user's clear fails once, as the canvas's does. It is one scene, whatever pane a command names.
+/// a connector whose end is missing or is a connector, a connector with more waypoints than the
+/// schema takes, and staging past a bound. A command after a user's clear fails once, as the
+/// canvas's does. It is one scene, whatever pane a command names.
 ///
 /// They prove what the module sends, in what commands and commits, and how it recovers. They cannot
 /// prove what the real canvas draws, which `CanvasScriptTests` proves end to end.
@@ -134,6 +137,8 @@ final class ScriptCanvasJanetTests: XCTestCase {
             return .failure(.badArgument, "the staged scene already holds the id \"\(id)\"")
           }
 
+          if let refusal = Self.waypointRefusal(shape) { return refusal }
+
           scene.append(Placed(layer: layer, shape: shape))
         }
 
@@ -144,6 +149,8 @@ final class ScriptCanvasJanetTests: XCTestCase {
           guard let index = scene.firstIndex(where: { $0.id == id }) else {
             return .failure(.badArgument, "the staged scene holds no id \"\(id)\"")
           }
+
+          if let refusal = Self.waypointRefusal(shape) { return refusal }
 
           scene[index].shape = shape
         }
@@ -236,6 +243,18 @@ final class ScriptCanvasJanetTests: XCTestCase {
 
     /// The commands sent since the `index`th.
     func commands(since index: Int) -> [String] { Array(commands.dropFirst(index)) }
+
+    /// The canvas schema's refusal of a connector with more waypoints than it takes.
+    static func waypointRefusal(_ shape: [String: Any]) -> Reply? {
+      let count = (shape["waypoints"] as? [Any])?.count ?? 0
+
+      guard count > CanvasSchema.maxWaypoints else { return nil }
+
+      return .failure(
+        .badArgument,
+        "the connector \"\(shape["id"] as? String ?? "")\" has \(count) waypoints, and a "
+          + "connector takes at most \(CanvasSchema.maxWaypoints)")
+    }
 
     /// A shape's box, as the stand-in measures it. A fitted label is 7 units a character wide and
     /// 14 tall, plus its padding, 4 unless given, on each side. A fitted circle or ellipse passes
@@ -1520,6 +1539,63 @@ final class ScriptCanvasJanetTests: XCTestCase {
 
     XCTAssertEqual(sent[marked - 1], "bounds", "nothing placed was sent")
     XCTAssertEqual(Array(sent[(marked + 1)...]), Self.redraw + ["add", "commit"])
+  }
+
+  /// Catches a module bound that drifts from the bound it stands for, which would turn a refusal
+  /// by name into a late refusal from the canvas, or refuse a diagram the canvas takes. The module
+  /// holds no bound of its own: the shim defines each one into its scope from the header. So the
+  /// header is held here to the shim's command bound and to the canvas's own numbers. The tests of
+  /// each refusal prove the module checks and names them.
+  func testTheModulesBoundsMatchTheShimAndTheCanvas() {
+    XCTAssertEqual(
+      Int(UNITERM_JANET_MAX_COMMAND_ARGUMENT_BYTES), ScriptProtocol.maxCommandArgumentBytes)
+    XCTAssertEqual(Int(UNITERM_JANET_CANVAS_MAX_STAGED_BYTES), CanvasLimits.maxStagedBytes)
+    XCTAssertEqual(Int(UNITERM_JANET_CANVAS_MAX_LISTED), CanvasSchema.maxListed)
+    XCTAssertEqual(Double(UNITERM_JANET_CANVAS_MAX_COORDINATE), CanvasSchema.maxCoordinate)
+    XCTAssertEqual(Int(UNITERM_JANET_CANVAS_MAX_WAYPOINTS), CanvasSchema.maxWaypoints)
+  }
+
+  /// Catches a layout route with more bend points than a connector takes, 256, that reaches the
+  /// canvas and is refused there, late. The two long edges run 200 ranks with a chain of nodes
+  /// between them, each wider than the last. The edge on the right is held off by each wider node
+  /// in turn, so its route turns at every rank and keeps about 400 points. The size and staging
+  /// bounds leave it alone.
+  ///
+  /// The points are known only once the nodes' sizes are read, so the refusal comes after the
+  /// bounds read, with no placement sent, and the next call redraws.
+  func testALayoutRouteWithMoreThan256BendPointsIsRefusedByName() {
+    let host = Host()
+
+    assertRuns(
+      """
+      (def d (canvas/diagram "pane-1"))
+      (def ends [{:key :s1 :size [20 20]} {:key :s2 :size [20 20]}])
+      (def chain (seq [r :range [1 200]] {:key r :size [(+ 400 (* 2 r)) 20]}))
+      (def g (canvas/graph d
+               (array/concat @[] ends chain [{:key :t1 :size [20 20]} {:key :t2 :size [20 20]}])
+               (array/concat @[[:s1 :t1] [:s2 :t2] [:s1 1] [:s2 1]]
+                             (seq [r :range [1 199]] [r (+ r 1)])
+                             [[199 :t1] [199 :t2]])))
+      (def stepped (in (g :edges) 1))
+      (def [ok err] (protect (canvas/layout d)))
+      (assert (not ok) (string/format "laid out: %q" err))
+      (assert (= (err :kind) :bad-argument) (string (err :kind)))
+      (assert (string/find "Nothing it placed was sent" (err :message)) (err :message))
+      (assert (string/find (string "the connector " stepped " ") (err :message)) (err :message))
+      (assert (string/find "at most 256" (err :message)) (err :message))
+      (uniterm/send-command "pane-1" :canvas [0 0] :report {})
+      (canvas/node d "after")
+      """, host: host)
+
+    let commands = host.canvas.commands
+
+    guard let mark = commands.firstIndex(of: "report"), mark > 0 else {
+      return XCTFail("the script stopped before its report: \(commands.suffix(5))")
+    }
+
+    XCTAssertEqual(commands[mark - 1], "bounds", "nothing placed was sent")
+    XCTAssertEqual(Array(commands[(mark + 1)...].prefix(3)), Self.redraw)
+    XCTAssertEqual(commands.last, "commit")
   }
 
   /// Catches a bounds read past what one reply may carry. Three hundred nodes read their sizes in

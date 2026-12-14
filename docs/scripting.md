@@ -1561,7 +1561,10 @@ commands for you, so each needs pane control of the canvas pane. A packaged file
 - **Reading a box.** `box` reads the scene the last commit made. Inside a `batch` of the same diagram it is refused as
   `:bad-argument`, since the batch's changes are not on the canvas yet. Read the box after the batch. A read the canvas
   refuses for a bad id changes nothing. A refused read that carries the canvas's notice of a user's clear or a revoke,
-  or an interrupted read, makes the next call redraw whole.
+  or an interrupted read, makes the next call redraw whole. `box` reads one id. The canvas's own `bounds` command
+  takes up to 1,024 ids, but a reply to a script carries at most 63 KiB. So a `bounds` sent with
+  `uniterm/send-command` for many ids can fail as `:reply-lost`, with "the command ran, but its reply is too large for
+  one reply". Read 256 ids at a time, as `layout` does.
 - **Bounds.** One command carries at most 32 KiB of arguments. The module packs shapes into as many commands as that
   takes, counting their JSON bytes exactly, and still commits once. A single shape past the bound is refused by name
   before anything is sent. The canvas stages at most 1 MiB before a commit. A call that would stage more fails with
@@ -1587,6 +1590,10 @@ commands for you, so each needs pane control of the canvas pane. A packaged file
   parts, as smaller diagrams. The bound is reckoned high, so a layout near it may be refused that would have fit. The
   canvas counts staged bytes its own way, so a layout that passes this check can still meet the canvas's own staging
   refusal partway through. That error is raised as it came, and the next call redraws whole, as after any failure.
+  A connector takes at most 256 waypoints. A layout that would give one connector more bend points than that is
+  refused as `:bad-argument`, naming the connector and its count. A route's bend points are known only once the
+  nodes' sizes are read, so that refusal comes after the nodes are staged, before any placement is sent, and the next
+  call redraws whole.
 - **Layout size.** A canvas coordinate is at most 10,000,000. A layout whose gaps and margin alone would pass that, for
   its count of ranks and its widest rank, is refused by name before anything is sent. One that passes it only once
   the nodes' sizes are known is refused after the nodes are staged, and the next call redraws whole.

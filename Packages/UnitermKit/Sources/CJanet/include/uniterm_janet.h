@@ -40,6 +40,16 @@
 #define UNITERM_JANET_MAX_FORM_BYTES (32 * 1024)
 
 /*
+ * The canvas's bounds that the uniterm/canvas module checks before it sends, so a diagram past one
+ * is refused by name and not part sent. The canvas applet holds the same numbers: CanvasLimits
+ * holds the staged bytes, and CanvasSchema the rest. A test proves they agree.
+ */
+#define UNITERM_JANET_CANVAS_MAX_STAGED_BYTES (1024 * 1024)
+#define UNITERM_JANET_CANVAS_MAX_LISTED 4096
+#define UNITERM_JANET_CANVAS_MAX_COORDINATE 10000000
+#define UNITERM_JANET_CANVAS_MAX_WAYPOINTS 256
+
+/*
  * A call callback returns this plus a failure kind when the app answered with a failure, so a
  * function that raises a structured error can name the kind. Any other nonzero status is a
  * failure on the helper's side.

@@ -290,6 +290,11 @@ see named, or that a set-aside layout still names. Writing at quit only would lo
 crash.
 
 **Decided by:** user, 2026-11-27
+**Pending override:** narrow the quit sweep, as M5 built it. It runs only when the final layout save reached the disk,
+since a failed save leaves an older layout file that may name too few sidecars. It reads and removes nothing past 64
+layout files, 32 MiB of them together, or 4,096 names in the canvas folder, since it runs on the main thread and
+ADR-08 asks it to name its bound. Removing less is always safe, and the next launch's sweep does the full work. See
+the Decision Log entries of 2026-12-13 on the quit sweep. Recommended by work-queue (best guess).
 
 ### Connectors whose shapes go away
 
@@ -538,9 +543,10 @@ None.
 - The owner's queue starts at its first commit and keeps 64 clicks, dropping the oldest. A reply carries at most 64. A
   program that owns nothing is refused with `not-owned`, and the error names no other program. Only the owner has a
   queue, so a second live program never sees the owner's clicks.
-- A waiting `next-clicks` fails when its run ends, when the pane closes, and on a revoke, per ADR-11. The revoke's
-  failure names the revoke and counts as the run's one notice of it. The revoked run's scene stays live, so its clicks
-  go on queuing. See the Decision Log.
+- A waiting `next-clicks` fails when its run ends, when the pane closes, and on a revoke, per ADR-11. For an exec
+  driver, the revoke's failure names the revoke and counts as the run's one notice of it. The revoked driver's scene
+  stays live, so its clicks go on queuing. A revoked script's grant ends instead, so its waiting `next-clicks` or
+  `read-result` fails as `notFound`, "the program's run ended". See the Decision Log.
 - A press that moves 3 points or less before it lets go is a click. Past that it is a drag, which pans from where it
   began and sends no click. A tremor under 3 points no longer pans. A Control-click, the context-menu gesture, sends
   nothing. The wheel, a pinch, and the arrow keys send nothing.
@@ -548,8 +554,10 @@ None.
   exec wire and redraws on it. A real Janet script in the helper waits for a click and reads it. The perl driver
   fixture gained commands held for a click on a named shape.
 - `CanvasUITests` holds two UI tests for clicks: one clicks a shape and waits for the driver to redraw, and one checks
-  that a drag before a click sends none. They compile but have not run, since the screen was locked for every UI run so
-  far.
+  that a drag before a click sends none. Both passed in the run's later UI checks. When the screen unlocked,
+  `CanvasUITests` passed 8 of 9 tests, these two included, and `ExecPaneUITests`, `ScriptRunUITests`,
+  `ScreenshotReviewUITests`, and `LauncherUITests` passed 75 of 75. After M4's fix, `CanvasUITests` and
+  `CommandPaletteUITests` passed 32 of 32, these two included.
 - M3 builds labels along lines, open paths, and connectors. Clicking one must count as clicking its shape, so M3 makes
   those labels part of the shape's hit test.
 
@@ -613,8 +621,9 @@ None.
 - A Janet script's `measure-text` reply is proven in the helper, by a script that prints how its sizes relate.
 - The scene model's fixed measure, which model tests use, breaks lines only at the line breaks the text holds. Only the
   fonts' measure wraps.
-- `CanvasUITests` gained a test that clicks a connector's label and waits for the driver to redraw. It was written but
-  not run in this milestone, and the UI test target was not compiled here.
+- `CanvasUITests` gained a test that clicks a connector's label and waits for the driver to redraw. It was not run in
+  this milestone. It passed in the run's later UI checks: in `CanvasUITests`' 8 of 9 once the screen unlocked, and in
+  `CanvasUITests` and `CommandPaletteUITests`' 32 of 32 after M4's fix.
 
 ### M4: Export the scene as SVG
 
@@ -671,8 +680,9 @@ None.
   perl fixture. A real Janet script exports and reads several chunks.
 - `CanvasUITests` gained a test that exports through the Canvas menu a label holding `</text><script>`, and parses the
   file. Its first UI run failed while the other eight `CanvasUITests` passed. The shared planting helper waited for
-  "1 shapes", and the view names one shape in the singular. The helper now spells the count as the view does. The
-  fixed test, and `CommandPaletteUITests`'s new test that runs Export as SVG… from the palette, have not run since.
+  "1 shapes", and the view names one shape in the singular. The helper now spells the count as the view does. After
+  the fix, `CanvasUITests` and `CommandPaletteUITests` passed 32 of 32. That run held the fixed test and
+  `CommandPaletteUITests`'s new test that runs Export as SVG… from the palette.
   The planting helpers moved into an extension in `CanvasUITests.swift`, which both classes use.
 - That a browser draws the file as the pane does is left as a hand check. No test opens the file in a browser.
 
@@ -739,7 +749,9 @@ None.
   that guards that set just before each removal. At launch it spares files newer than the launch, and removes the
   temporary files a crash left, never this process's own. See the Decision Log.
 - `CanvasUITests` gained a test that draws, quits, relaunches over the same layout folder, and sees the scene and the
-  Earlier run segment. It was written and not run in this milestone.
+  Earlier run segment. It was not run in this milestone. A later fix made the test expect a quit that asks
+  nothing for a driver, per UTERM-008's 2026-11-20 decision. After that fix, `CanvasUITests` passed 10 of 10, the relaunch test
+  included.
 
 ### M6: The Janet diagram module
 
@@ -762,7 +774,8 @@ Amended 2026-12-13; see Decision Log.
   names and its prefix are in the Decision Log.
 - Each call changes the diagram's model, then sends what changed since the last commit, then one commit. A moved node
   goes alone as an `update`, and the canvas reroutes its connectors. A batch sends only its net change. The staging
-  half and the commit half are apart, with an empty place step before staging, for M7's layout to fill.
+  half and the commit half are apart, with an empty place step before staging, for M7's layout to fill. M7 later moved
+  that step to after the nodes are staged, since a fitted node has no size until then. See M7's As built.
 - Module ids carry a reserved `~` prefix, and the canvas schema is unchanged. See the Decision Log.
 - A diagram redraws the pane whole, from a `clear`, on its first call and after a failure. A new diagram on a pane
   supersedes the older one. See the Decision Log.
@@ -835,6 +848,14 @@ Amended 2026-12-13; see Decision Log.
 - The gaps and the margin are capped at 10,000. A layout whose gaps and margin alone would pass the canvas's largest
   coordinate, 10,000,000, for its ranks and its widest rank, is refused by name before anything is sent. One whose node
   sizes take it past that is refused after the bounds read, before the placement is sent. See the Decision Log.
+- A connector takes at most 256 waypoints. A route that keeps more bend points than that is refused by name as
+  `:bad-argument`, with the connector and its count. A route's points are known only after the bounds read, so the
+  check runs then, on the late path: the nodes are staged, no placement or connector is sent, and the next call
+  redraws. A test builds such a route, about 400 points, with a chain of ever wider nodes between two long edges. See
+  the Decision Log.
+- The module keeps no copy of a canvas or shim bound. The shim defines the command, staging, listing, coordinate, and
+  waypoint bounds into the module's scope from its header, and a test holds the header to the shim's and the canvas's
+  own numbers. See the Decision Log.
 - The layout's source is a file of its own in the CJanet target, run in the canvas module's scope before the module.
   See the Decision Log.
 - Tests prove each check in the shim against the stand-in, whose bounds now answer every id from its staged shape. A
@@ -1246,6 +1267,31 @@ Amended 2026-12-13; see Decision Log.
 - 2026-12-13 (work-queue, best guess): M7 keeps the layout's Janet source in a file of its own in the CJanet target,
   run in the canvas module's scope before the module's source. It stays separable from the module, which mattered while
   the measurement could still have held the layout back.
+- 2026-12-13 (work-queue, best guess): M7 refuses a layout route that keeps more bend points than a connector takes,
+  256, by name as `:bad-argument`, before any connector is sent. The size estimate could not catch it, since 256
+  points come to about 6 KiB, far under a command's 32 KiB. A chain of ever wider nodes between two long edges makes
+  the right edge turn at every rank, and 200 ranks kept 400 points, which the canvas refused late, after the
+  placement went out. The kept points are known only after the bounds read, which needs the nodes staged, so the
+  check runs then and the next call redraws. A bound from rank spans alone could run before staging, but it would
+  refuse long edges that straighten to a few points and lay out today.
+- 2026-12-13 (work-queue, best guess): The canvas module copied five bounds as literals: the command bound, the
+  staging bound, the listed bound, the largest coordinate, and now the waypoint bound. The shim now defines each into
+  the module's scope from its header, so the module keeps no copy, and a package test holds each header value to its
+  source: the shim's command bound and ScriptProtocol's, CanvasLimits' staged bytes, and CanvasSchema's listed,
+  coordinate, and waypoint bounds. The module's private bindings die with its scope, so a test cannot read them
+  through the module. Exposing them to scripts would add to the scripting API.
+- 2026-12-13 (work-queue, override pending): "When the sidecar is written and removed" says a sweep removes sidecars
+  "at launch and again at quit after the final layout save." As built, the quit sweep is skipped when the final save
+  failed, and it reads and removes nothing past 64 layout files, 32 MiB, or 4,096 names. The run recommends that
+  narrowing, since removing less is always safe. The user's text stays as written until the user answers, and the
+  recommendation sits beside it as a Pending override.
+- 2026-12-13 (work-queue): Correction of fact in the As built notes, after the run's later UI checks passed. M2 said
+  "They compile but have not run, since the screen was locked for every UI run so far." M3 said "It was written but
+  not run in this milestone, and the UI test target was not compiled here." M4 said "The fixed test, and
+  `CommandPaletteUITests`'s new test that runs Export as SVG… from the palette, have not run since." M5 said "It was
+  written and not run in this milestone." Each now names the run that passed it. M2 also said "The revoke's failure
+  names the revoke and counts as the run's one notice of it." That holds only for an exec driver. A revoked script's
+  grant ends, so its waiting read fails as `notFound`, "the program's run ended".
 
 ## References
 

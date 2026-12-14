@@ -3590,7 +3590,8 @@ static const char browser_helper_source[] =
 /*
  * The canvas diagram helpers, which `(import uniterm/canvas)` finds as a built-in module. Like the
  * browser helpers, the source runs in a scope that sees the core environment and `send-command`,
- * plus `json-size`. No import or binding exposes `json-size` to a script.
+ * plus `json-size` and the bounds the header defines. No import or binding exposes either to a
+ * script.
  *
  * A diagram keeps a model of its nodes and connectors. Each call sends what changed since the last
  * commit, then one commit.
@@ -3614,18 +3615,14 @@ static const char canvas_helper_source[] =
     "(def- state @{:next 0 :current @{}})\n"
     "(def- tag @{})\n"
     "(def- batch-key :uniterm/canvas-batch)\n"
-    "(def- command-bound 32768)\n"
-    "(def- listed-bound 4096)\n"
     "(def- node-layer \"nodes\")\n"
     "(def- edge-layer \"edges\")\n"
     "(def- node-options [:label :at :size :shape :style :font :padding :corner-radius])\n"
     "(def- edge-options [:label :font :style :start-marker :end-marker :waypoints])\n"
-    "(def- staging-bound 1048576)\n"
     "(def- staging-margin 65536)\n"
     "(def- bounds-chunk 256)\n"
     "(def- point-bytes 24)\n"
     "(def- spacing-bound 10000)\n"
-    "(def- max-coordinate 10000000)\n"
     "(def- layout-advice \"Lay the diagram out in parts, as smaller diagrams\")\n"
     "\n"
     "(defn- failure [kind message]\n"
@@ -3994,6 +3991,17 @@ static const char canvas_helper_source[] =
     "    (+= start bounds-chunk))\n"
     "  sizes)\n"
     "\n"
+    "# Refuses a route that keeps more bend points than a connector takes. A route's points are known\n"
+    "# only once the nodes' sizes are read, so the nodes are staged by now, and the next call redraws.\n"
+    "(defn- check-routes [edges routes]\n"
+    "  (eachp [e item] edges\n"
+    "    (def kept (length (in routes e)))\n"
+    "    (when (> kept max-waypoints)\n"
+    "      (failure :bad-argument\n"
+    "               (string \"the layout would give the connector \" (item :id) \" \" kept\n"
+    "                       \" bend points, and a connector takes at most \" max-waypoints\n"
+    "                       \" waypoints. Nothing it placed was sent. \" layout-advice)))))\n"
+    "\n"
     "(defn- apply-layout [d nodes edges result]\n"
     "  (eachp [i item] nodes\n"
     "    (put-item d (item :id) :node (item :seq) (node-spec (item :spec) {:at (in (result :at) i)})))\n"
@@ -4077,6 +4085,7 @@ static const char canvas_helper_source[] =
     "    (let [sizes (read-sizes d nodes)\n"
     "          centered (map |(not= (($ :spec) :shape) :rect) nodes)\n"
     "          result (layout-graph (length nodes) pairs sizes centered request ranked)]\n"
+    "      (check-routes edges (result :routes))\n"
     "      (apply-layout d nodes edges result)\n"
     "      (put d :laid-out {:ranks (result :ranks) :nodes (length nodes) :bend-points (result :bends)\n"
     "                        :width (result :width) :height (result :height)})))\n"
@@ -4306,7 +4315,7 @@ static const char canvas_helper_source[] =
     "(defn layout\n"
     "  \"(canvas/layout d &named :direction :rank-gap :node-gap :margin)\n"
     "\n"
-    "Places the diagram's nodes in ranks, using each node's size as the canvas measures it, and routes each connector between two of them through bend points, so an edge that skips ranks passes no node. It commits once. :direction is :tb, top to bottom and the default, or :lr, left to right. :rank-gap is the space between ranks, 48 unless given. :node-gap is the space between nodes in a rank, 32 unless given. :margin is the space around the drawing, 20 unless given. The placement happens once: a node drawn later goes where its :at puts it. A connector to a shape added by hand keeps its own waypoints, and a loop to itself gets none. When the drawing is larger than the diagram's extent, the extent grows to hold it, and never shrinks. Returns {:ranks :nodes :bend-points :width :height}, the last two the drawing's size, or nil inside a batch of the same diagram, where the layout runs when the batch ends. A layout whose bend points could pass the canvas's 1 MiB staging bound is refused as :bad-argument before anything is sent.\"\n"
+    "Places the diagram's nodes in ranks, using each node's size as the canvas measures it, and routes each connector between two of them through bend points, so an edge that skips ranks passes no node. It commits once. :direction is :tb, top to bottom and the default, or :lr, left to right. :rank-gap is the space between ranks, 48 unless given. :node-gap is the space between nodes in a rank, 32 unless given. :margin is the space around the drawing, 20 unless given. The placement happens once: a node drawn later goes where its :at puts it. A connector to a shape added by hand keeps its own waypoints, and a loop to itself gets none. When the drawing is larger than the diagram's extent, the extent grows to hold it, and never shrinks. Returns {:ranks :nodes :bend-points :width :height}, the last two the drawing's size, or nil inside a batch of the same diagram, where the layout runs when the batch ends. A layout whose bend points could pass the canvas's 1 MiB staging bound is refused as :bad-argument before anything is sent. A layout that would give one connector more than 256 bend points, the most a connector takes, is refused as :bad-argument once the nodes' sizes are read, before any placement is sent, and the next call redraws.\"\n"
     "  [d &named direction rank-gap node-gap margin]\n"
     "  (def options (layout-options direction rank-gap node-gap margin))\n"
     "  (def inside (= (dyn batch-key) d))\n"
@@ -4326,6 +4335,19 @@ static void register_canvas_module(JanetTable *env, JanetTable *uniterm_module) 
     janet_table_put(scope, janet_csymbolv("send-command"),
                     janet_table_get(uniterm_module, janet_csymbolv("send-command")));
     janet_cfuns(scope, NULL, canvas_internal_cfuns);
+
+    /*
+     * The bounds come from the header, not from literals in the source, so the module cannot drift
+     * from the shim or from the canvas. A test holds the header to the canvas's own numbers.
+     */
+    janet_def(scope, "command-bound", janet_wrap_integer(UNITERM_JANET_MAX_COMMAND_ARGUMENT_BYTES),
+              NULL);
+    janet_def(scope, "staging-bound", janet_wrap_integer(UNITERM_JANET_CANVAS_MAX_STAGED_BYTES),
+              NULL);
+    janet_def(scope, "listed-bound", janet_wrap_integer(UNITERM_JANET_CANVAS_MAX_LISTED), NULL);
+    janet_def(scope, "max-coordinate", janet_wrap_integer(UNITERM_JANET_CANVAS_MAX_COORDINATE),
+              NULL);
+    janet_def(scope, "max-waypoints", janet_wrap_integer(UNITERM_JANET_CANVAS_MAX_WAYPOINTS), NULL);
 
     if (helper_gc_stress) janet_collect();
 
