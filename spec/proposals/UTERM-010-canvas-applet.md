@@ -273,8 +273,9 @@ Decision: a canvas writes its sidecar on the timing the layout saver uses. A wri
 more than 10 seconds late. One write is in flight at a time, the newest scene wins, and each write is atomic. Pending
 writes flush at quit, before the layout lock is released. A crash loses at most the last few seconds of drawing.
 
-A sweep removes sidecars, at launch and again at quit after the final layout save. Only the instance that holds the
-layout lock runs it. The sweep keeps every sidecar that the current layout or any kept-aside layout names. It deletes
+A sweep removes sidecars, at launch and again at quit after the final layout save. The quit sweep runs only when that
+save reached the disk. It reads and removes nothing past 64 layout files, 32 MiB of them together, or 4,096 names in
+the canvas folder, and the next launch's sweep does the full work. Only the instance that holds the layout lock runs it. The sweep keeps every sidecar that the current layout or any kept-aside layout names. It deletes
 nothing when any layout, or any canvas description in one, cannot be read.
 
 A sidecar's format version follows its description's version, and a format change writes a new file name, so an older
@@ -282,19 +283,14 @@ build never overwrites a newer sidecar. A sidecar this build cannot read, whatev
 byte-for-byte and never overwritten. The pane shows a notice and takes no commits until a build that can read it runs.
 A pane whose description this build cannot read is kept as bytes, per ADR-06 and ADR-18.
 
-Amended 2026-11-27; see Decision Log.
+Amended 2026-11-27 and 2026-12-14; see Decision Log.
 
 Rationale: deleting a sidecar when undo can no longer reopen its pane needs a hook no applet has. It can also race the
 debounced layout write. A sweep that counts only the current layout would delete sidecars that an older build cannot
 see named, or that a set-aside layout still names. Writing at quit only would lose every scene since the last quit on a
 crash.
 
-**Decided by:** user, 2026-11-27
-**Pending override:** narrow the quit sweep, as M5 built it. It runs only when the final layout save reached the disk,
-since a failed save leaves an older layout file that may name too few sidecars. It reads and removes nothing past 64
-layout files, 32 MiB of them together, or 4,096 names in the canvas folder, since it runs on the main thread and
-ADR-08 asks it to name its bound. Removing less is always safe, and the next launch's sweep does the full work. See
-the Decision Log entries of 2026-12-13 on the quit sweep. Recommended by work-queue (best guess).
+**Decided by:** user, 2026-12-14
 
 ### Connectors whose shapes go away
 
@@ -1285,6 +1281,10 @@ Amended 2026-12-13; see Decision Log.
   failed, and it reads and removes nothing past 64 layout files, 32 MiB, or 4,096 names. The run recommends that
   narrowing, since removing less is always safe. The user's text stays as written until the user answers, and the
   recommendation sits beside it as a Pending override.
+- 2026-12-14: the user accepted the quit-sweep limits. "When the sidecar is written and removed" now says the quit
+  sweep runs only when the final layout save reached the disk, and reads and removes nothing past 64 layout files,
+  32 MiB, or 4,096 names. The Pending override line is removed. The user also kept the ADR-05 maintenance hook as a
+  deviation, with no amendment.
 - 2026-12-13 (work-queue): Correction of fact in the As built notes, after the run's later UI checks passed. M2 said
   "They compile but have not run, since the screen was locked for every UI run so far." M3 said "It was written but
   not run in this milestone, and the UI test target was not compiled here." M4 said "The fixed test, and
