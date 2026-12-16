@@ -4,7 +4,7 @@
 |-----|-------------|--------|
 | [20261101-status-bar-segment-leading-after-dark](20261101-status-bar-segment-leading-after-dark.md) | Status bar directory segment jumps to the leading edge after switching to Dark | fixed |
 | [20261114-policy-file-newer-format-read-as-broken](20261114-policy-file-newer-format-read-as-broken.md) | A newer policy file that holds a boolean, null, or fraction is moved aside as broken | fixed |
-| [20261114-second-ctrl-c-test-flaky-under-full-suite](20261114-second-ctrl-c-test-flaky-under-full-suite.md) | The second-Ctrl-C test sometimes sees the first Ctrl-C end the script | open |
+| [20261114-second-ctrl-c-test-flaky-under-full-suite](20261114-second-ctrl-c-test-flaky-under-full-suite.md) | The second-Ctrl-C test sometimes sees the first Ctrl-C end the script | fixed |
 | [20261114-launcher-rows-short-of-filter-box-with-legacy-scroller](20261114-launcher-rows-short-of-filter-box-with-legacy-scroller.md) | The launcher's rows end 17 points short of the filter box while a legacy scroller shows | fixed |
 | [20261115-loader-variables-reach-hardened-command-with-sip-off](20261115-loader-variables-reach-hardened-command-with-sip-off.md) | A loader variable reaches the hardened `uniterm` command on a Mac with SIP off | fixed |
 | [20261115-sent-markdown-images-escape-sent-folder](20261115-sent-markdown-images-escape-sent-folder.md) | Images in Markdown a script sends resolve anywhere on the volume | fixed |
@@ -156,3 +156,4 @@
 | [20261212-a-drivers-save-from-its-own-pane-may-outlive-its-run](20261212-a-drivers-save-from-its-own-pane-may-outlive-its-run.md) | A driver's save from its own pane may outlive its run | open, not confirmed |
 | [20261212-the-async-continue-after-failure-check-misreads-strings-and-async-calls](20261212-the-async-continue-after-failure-check-misreads-strings-and-async-calls.md) | The async continue-after-failure check misreads strings and `async` calls | open, not confirmed |
 | [20261215-pause-page-group-check-looks-one-hop](20261215-pause-page-group-check-looks-one-hop.md) | A controller may pause a page whose pop-up chain still shares its page group | open, not confirmed |
+| [20261216-repl-stuck-in-c-tests-interrupt-on-a-blocked-thread](20261216-repl-stuck-in-c-tests-interrupt-on-a-blocked-thread.md) | Two REPL stuck-in-C tests send the first interrupt on a blocked thread, not a started read | open, not confirmed |

@@ -239,6 +239,20 @@ fixed ones.
   did not yet hold the fix.
 - Status: fixed. Stays under Potential until CI runs are clean.
 
+### `ScriptLimitsTests.testASecondCtrlCEndsAScriptStuckInACallTheInterruptNeverReaches`, a first interrupt sent before the read
+
+- Seen: four times, all locally, in full package runs on 2026-11-14, twice on 2026-11-27, and on 2026-12-08. Three of
+  them were `make ci-package` in landing worktrees, one under heavy load from two other suites. The first Ctrl-C ended
+  the script with `interrupted`, and the second found it `reaped`. It never failed in CI, so it adds nothing to N. The
+  history is in `spec/bugs/20261114-second-ctrl-c-test-flaky-under-full-suite.md`.
+- Cause, reproduced: the test sent the first SIGINT once the helper's main thread was in a kernel wait. A short wait on
+  the way to the read passes that check too. The old fixture, with a 0.5 s sleep between its marker and its read,
+  failed the same three assertions on every run.
+- Fix 2026-12-16: the fixture reads two bytes in one call, and the test writes one. The test sends the first SIGINT
+  once its own read end of the pipe shows nothing unread. The fixture keeps a 0.2 s sleep before the read, so the old
+  check fails on every run and the new one passes.
+- Status: fixed locally, no CI sighting. Stays under Potential until CI runs are clean.
+
 ### `make test-ci`, a quiet run of `run-swift-tests.sh` that lost its scratch folder
 
 - Seen: 2026-12-13, once in one CI attempt, in `package (0)` of PR #252, run 49100959240. The check that runs

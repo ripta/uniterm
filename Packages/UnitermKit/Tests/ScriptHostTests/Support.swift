@@ -381,6 +381,19 @@ func mainThreadIsWaiting(_ pid: pid_t) -> Bool {
   return info.pth_run_state == TH_STATE_WAITING
 }
 
+/// The bytes written to `pipe` that no reader has taken yet, or -1 when the count cannot be read.
+/// The test's own read end shares the pipe with a helper's standard input, so a count that drops
+/// shows the helper took bytes.
+func unreadBytes(in pipe: Pipe) -> Int32 {
+  var count: Int32 = 0
+
+  return ioctl(pipe.fileHandleForReading.fileDescriptor, fionread, &count) == 0 ? count : -1
+}
+
+/// `FIONREAD` from `sys/filio.h`, which Swift cannot import: `_IOR('f', 127, int)` is `IOC_OUT`,
+/// 0x40000000, with the 4-byte size at bit 16, 'f' at bit 8, and 127.
+private let fionread: UInt = 0x4004_667F
+
 /// Waits until the process's main thread is blocked, for at most `timeout`.
 func waitUntilBlocked(_ pid: pid_t, timeout: Duration = .seconds(10)) async -> Bool {
   await pollUntil(timeout: timeout, interval: .milliseconds(10)) { mainThreadIsWaiting(pid) }
