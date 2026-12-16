@@ -1185,8 +1185,10 @@ final class BrowserTab: NSObject {
     view.uiDelegate = nil
     (view as? BrowserWebView)?.onHistoryButton = nil
     (view as? BrowserWebView)?.onMouseUp = nil
+    (view as? BrowserWebView)?.onUserInput = nil
     (view as? BrowserWebView)?.onMenuChoice = nil
     (view as? BrowserWebView)?.onDownloadLinkChoice = nil
+    (view as? BrowserWebView)?.onDownloadImageChoice = nil
     view.removeFromSuperview()
   }
 
