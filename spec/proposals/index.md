@@ -81,8 +81,8 @@
 | [UTERM-077](UTERM-077-reopen-a-closed-pane-when-the-window-fits-it.md) | Cmd-Shift-T reopens a closed pane whenever the window has room for it, even with uneven sibling weights | accepted |
 | [UTERM-078](UTERM-078-a-page-may-enter-fullscreen-under-a-bound.md) | A browser page may enter fullscreen on the user's own click, and a controller-driven entry is bounded by UTERM-075's budget | accepted |
 | [UTERM-079](UTERM-079-a-tab-can-run-the-uniterm-command.md) | A tab can run `uniterm run` as the examples say, with the install step named and `PATH` settled | accepted |
-| [UTERM-080](UTERM-080-accessibility-answers-while-a-page-waits-in-a-dialog.md) | Accessibility queries return while a browser page waits in its own dialog, with the card answering alone | draft |
-| [UTERM-081](UTERM-081-a-controller-can-command-the-tabs-of-a-restored-pane-it-adopts.md) | A controller that adopts a restored terminal or browser pane can command the tabs the user gives it | draft |
+| [UTERM-080](UTERM-080-accessibility-answers-while-a-page-waits-in-a-dialog.md) | Accessibility queries return while a browser page waits in its own dialog, with the card answering alone | designing |
+| [UTERM-081](UTERM-081-a-controller-can-command-the-tabs-of-a-restored-pane-it-adopts.md) | A controller that adopts a restored terminal or browser pane can command the tabs the user gives it | accepted |
 | [UTERM-082](UTERM-082-a-local-ui-run-cannot-crash-the-users-apps.md) | A local UI test run cannot crash apps the user left open, even after the test daemon restarts | draft |
 
 ## Dependency Graph
