@@ -11,7 +11,9 @@
 
 ## Impacts
 
-None known.
+- UTERM-080 — M2, and "What ends a fullscreen when uniterm or the user asks, and the page does not answer?". UTERM-080
+  M4 depends on M2. When another tab's dialog blocks a fullscreen page's content process, it sends `cancelOperation`
+  under this proposal's 10 s bound, or dismisses that dialog if a probe shows the exit waits.
 
 ## ADR Deviations
 
@@ -458,6 +460,8 @@ None.
 - 2026-12-15: Review gate: kept all. No decision changed.
 - 2026-12-15: Accepted by the user. No decision earns an ADR: the bound applies ADR-14 P15, and the rest is mechanism inside
   the browser applet.
+- 2026-12-15: Impacts names UTERM-080, whose M4 depends on M2 and works inside the bound on leaving fullscreen. No
+  decision changed.
 
 ## References
 
