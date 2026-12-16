@@ -155,3 +155,4 @@
 | [20261212-dont-save-does-not-stop-a-map-write-already-under-way](20261212-dont-save-does-not-stop-a-map-write-already-under-way.md) | Don't Save does not stop a map write already under way | open, not confirmed |
 | [20261212-a-drivers-save-from-its-own-pane-may-outlive-its-run](20261212-a-drivers-save-from-its-own-pane-may-outlive-its-run.md) | A driver's save from its own pane may outlive its run | open, not confirmed |
 | [20261212-the-async-continue-after-failure-check-misreads-strings-and-async-calls](20261212-the-async-continue-after-failure-check-misreads-strings-and-async-calls.md) | The async continue-after-failure check misreads strings and `async` calls | open, not confirmed |
+| [20261215-pause-page-group-check-looks-one-hop](20261215-pause-page-group-check-looks-one-hop.md) | A controller may pause a page whose pop-up chain still shares its page group | open, not confirmed |
