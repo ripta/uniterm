@@ -5,9 +5,10 @@ name: ci
 # the start and other apps come forward during the run. It also records whether the runner is a
 # virtual machine, and what display it has.
 #
-# The first run's reach is read from each app's log as automation mode turns off, and from vmmap
-# where the runner allows it. testmanagerd is then ended, and the same class runs again. An app the
-# first run reached holds a session from the old daemon, so it should crash as the second run ends.
+# testmanagerd is ended after the first run, and the same class runs again. An app both runs
+# reached holds a session from each daemon, so it should crash as the second run ends. The test
+# names TextEdit, so a TextEdit crash shows the mechanism fired. vmmap told nothing apart on this
+# runner, since nearly every process listed the automation framework before any run.
 
 on:
   pull_request:
@@ -80,16 +81,6 @@ jobs:
           echo "testmanagerd before the first run: $(pgrep -lf testmanagerd | tr '\n' ' ' || true)"
           touch "$RUNNER_TEMP/first-run-start"
 
-      - name: Scan before the first run
-        run: |
-          for pid in $(lsappinfo list | grep -oE 'pid = [0-9]+' | awk '{print $3}' | sort -un); do
-            if out=$(sudo vmmap "$pid" 2>&1); then
-              echo "$out" | grep -q XCTAutomationSupport && echo "loaded: $pid $(ps -o comm= -p "$pid")"
-            else
-              echo "vmmap failed: $pid $(ps -o comm= -p "$pid"): $(echo "$out" | head -1)"
-            fi
-          done
-
       - name: First run
         env:
           GIT_ALLOW_PROTOCOL: file
@@ -107,14 +98,6 @@ jobs:
             echo "$name pid: $(pgrep -x "$name" || echo none)"
           done
           echo "testmanagerd after the first run: $(pgrep -lf testmanagerd | tr '\n' ' ' || true)"
-          echo "--- vmmap after the first run"
-          for pid in $(lsappinfo list | grep -oE 'pid = [0-9]+' | awk '{print $3}' | sort -un); do
-            if out=$(sudo vmmap "$pid" 2>&1); then
-              echo "$out" | grep -q XCTAutomationSupport && echo "loaded: $pid $(ps -o comm= -p "$pid")"
-            else
-              echo "vmmap failed: $pid $(ps -o comm= -p "$pid"): $(echo "$out" | head -1)"
-            fi
-          done
           echo "--- automation-mode lines since the first run started"
           /usr/bin/log show --start "$(date -r "$RUNNER_TEMP/first-run-start" '+%Y-%m-%d %H:%M:%S')" --style compact \
             --predicate 'eventMessage CONTAINS[c] "Automation Mode has been disabled"' || true
