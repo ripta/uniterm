@@ -1,7 +1,7 @@
 # Status bar directory segment jumps to the leading edge after switching to Dark
 
-**Status:** open
-**Triaged:** 2026-11-14 (not reproducible; see investigation notes)
+**Status:** fixed 2026-12-16
+**Fixed:** 2026-12-16, by the commit "Give the status bar's spare room to the message area"
 **Observed:** 2026-11-01, during the user's visual check of the foundation proposal
 
 ## Observed behavior
@@ -62,3 +62,24 @@ Triage run on 2026-11-14.
   where the applet segment sits, so a pass says nothing about this bug.
 - The report has no repro, so no further attempt was made. The UI test route needs a display and the Touch ID prompt.
 - The cause is still the unconfirmed hypothesis under "Analysis". The next step is unchanged.
+
+## Resolution
+
+Triage run on 2026-12-16.
+
+The commit "Give the status bar's spare room to the message area" fixed the cause that "Analysis" proposed. A
+reviewer had seen the unseen-warning indicator float partway along an idle bar. That is the same fault in a different
+segment. Each segment view is a stack view, so its content hugging set nothing between two segments. Every segment
+hugged alike, and the solver chose which one took the bar's spare room. The commit gives each segment view its own
+hugging priority. The message area hugs at 1, and every other segment hugs at default-high. The message area now takes
+the spare room every time.
+
+- `StatusBarTests.testTheMessageAreaTakesTheSpareRoomAndTheSlotsSitAtTheTrailingEdge` checks this, with a folder and
+  `~` applet segment. It asserts that no segment's layout is ambiguous. It also asserts that the applet segment stays
+  narrow at the trailing edge, idle or with a message showing.
+- The test and the rest of `StatusBarTests` pass on the current build.
+- With the two hugging lines removed, the test fails. Every segment reports an ambiguous layout, and a non-message
+  segment stretches to 370 points. That is this bug's shape.
+- The theme switch was only the trigger that made the solver lay out again. With one answer for the spare room, no
+  relayout can move the applet segment. The original repro was never deterministic, so the test pins the cause, not
+  the Dark switch itself.
