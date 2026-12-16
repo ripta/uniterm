@@ -1,69 +1,47 @@
 name: ci
 
+# A throwaway repro for spec/bugs/20261209-ui-test-run-crashed-finder-and-the-frontmost-app.md.
+# This branch is never merged. It asks which apps a UI run reaches when a helper app is in front at
+# the start and other apps come forward during the run. It also records whether the runner is a
+# virtual machine, and what display it has.
+#
+# The first run's reach is read from each app's log as automation mode turns off, and from vmmap
+# where the runner allows it. testmanagerd is then ended, and the same class runs again. An app the
+# first run reached holds a session from the old daemon, so it should crash as the second run ends.
+
 on:
-  push:
-    branches: [main]
   pull_request:
-  workflow_dispatch:
 
 permissions:
   contents: read
 
-# A newer push to the same branch or PR makes an older run's result moot.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  changes:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    # The tested-tree check reads which PR a push merged and that PR's ci check.
-    permissions:
-      contents: read
-      pull-requests: read
-      checks: read
-    outputs:
-      build_required: ${{ steps.changes.outputs.build_required }}
-      tested: ${{ steps.tested.outputs.tested || 'false' }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Verify CI gating
-        run: make test-ci
-
-      - name: Detect build inputs
-        id: changes
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: make ci-changes
-
-      - name: Look for a merged PR that passed this tree
-        id: tested
-        if: github.event_name == 'push' && steps.changes.outputs.build_required == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          HEAD_SHA: ${{ github.sha }}
-        run: make ci-tested-tree
-
-  # Prepare on a miss before the test jobs start, so only one runner fetches from upstream.
-  # A tested push still runs this job to seed main's cache for later PRs.
-  swiftpm:
-    needs: changes
-    if: needs.changes.outputs.build_required == 'true'
+  repro:
     runs-on: macos-26
-    timeout-minutes: 20
-    outputs:
-      cache-key: ${{ steps.key.outputs.key }}
-      cache-hit: ${{ steps.cache.outputs.cache-hit == 'true' }}
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Record the runner
+        run: |
+          echo "hv_vmm_present: $(sysctl -n kern.hv_vmm_present 2>/dev/null || echo unknown)"
+          echo "hw.model: $(sysctl -n hw.model)"
+          echo "cpu: $(sysctl -n machdep.cpu.brand_string 2>/dev/null || echo unknown)"
+          echo "ncpu: $(sysctl -n hw.ncpu)"
+          echo "memsize: $(sysctl -n hw.memsize)"
+          sw_vers
+          csrutil status || true
+          system_profiler SPDisplaysDataType || true
+          df -h / || true
+          ls /System/Applications
+
+      - uses: ./.github/actions/macos-setup
 
       - name: Name the SwiftPM cache
         id: key
@@ -71,281 +49,125 @@ jobs:
           PINS_HASH: ${{ hashFiles('Packages/UnitermKit/Package.resolved', 'uniterm.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
         run: |
           xcode_build=$(sed -n 's/^XCODE_BUILD=//p' ghostty.pin)
-          if [[ -z "$xcode_build" || -z "$PINS_HASH" ]]; then
-            echo "The SwiftPM cache key requires the pinned Xcode build and package pins." >&2
-            exit 1
-          fi
           echo "key=swiftpm-v1-${RUNNER_ARCH}-${xcode_build}-${PINS_HASH}" >>"$GITHUB_OUTPUT"
 
-      - name: Look for the exact SwiftPM cache
+      - name: Restore main's SwiftPM cache
         id: cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .cache/swiftpm/shared/repositories
           key: ${{ steps.key.outputs.key }}
-          lookup-only: true
 
-      - if: steps.cache.outputs.cache-hit != 'true'
-        uses: ./.github/actions/macos-setup
-
-      - name: Fill and verify the shared SwiftPM cache
+      - name: Fill the SwiftPM cache on a miss
         if: steps.cache.outputs.cache-hit != 'true'
         run: make swiftpm-prepare-cache
 
-      - name: Bundle the repositories for this run
-        if: steps.cache.outputs.cache-hit != 'true' && needs.changes.outputs.tested != 'true'
-        run: tar -cf "$RUNNER_TEMP/swiftpm-repositories.tar" -C .cache/swiftpm/shared repositories
-
-      - name: Publish the repositories for this run
-        if: steps.cache.outputs.cache-hit != 'true' && needs.changes.outputs.tested != 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: swiftpm-repositories
-          path: ${{ runner.temp }}/swiftpm-repositories.tar
-          if-no-files-found: error
-          overwrite: true
-
-      - name: Save main's SwiftPM cache
-        if: steps.cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .cache/swiftpm/shared/repositories
-          key: ${{ steps.key.outputs.key }}
-
-  # Package tests and UI shards run in parallel after SwiftPM preparation. A push whose tree a
-  # merged PR already passed skips both.
-  #
-  # The package tests run as two jobs, each with about half of the test targets. One job for all of
-  # them needed about 49.5 minutes on run 48735698981's runner: about 6 to build, 35 to test, and 8
-  # for the other checks. The same tests took 1.3 to 1.5 times as long on some runners as on others.
-  # On that slow runner, half 0 needs about 28.5 minutes with the checks, and half 1 about 27.5.
-  # The cap leaves a slower runner and some suite growth room past that.
-  #
-  # Those 40 minutes assume a warm Ghostty cache. A change to ghostty.pin or a Ghostty patch misses
-  # it, and GhosttyKit then builds from source in every macOS job, about 9 minutes on run
-  # 48966876233. That build has a step and a limit of its own, so the job cap is the step's 15
-  # minutes plus the 40.
-  package:
-    needs: [changes, swiftpm]
-    if: needs.changes.outputs.build_required == 'true' && needs.changes.outputs.tested != 'true'
-    runs-on: macos-26
-    timeout-minutes: 55
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [0, 1]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - uses: ./.github/actions/macos-setup
-
-      - uses: ./.github/actions/restore-swiftpm
-        with:
-          cache-key: ${{ needs.swiftpm.outputs.cache-key }}
-          cache-hit: ${{ needs.swiftpm.outputs.cache-hit }}
+      - name: Set the prepared cache path
+        run: echo "SWIFTPM_PREPARED_CACHE=$GITHUB_WORKSPACE/.cache/swiftpm/shared" >>"$GITHUB_ENV"
 
       - name: Build GhosttyKit when the cache missed
         timeout-minutes: 15
         run: make ghostty
 
-      # A check script once died with a bus error and left no record of which process crashed. Marking
-      # the job's start lets a failed job keep only the crash reports it caused.
-      - name: Mark the job start for crash reports
-        run: touch "$RUNNER_TEMP/package-job-start"
-
-      - name: Package job ${{ matrix.shard }} of 2
-        env:
-          GIT_ALLOW_PROTOCOL: file
-        run: make ci-package-shard SHARD=${{ matrix.shard }}
-
-      - name: Collect crash reports from this job
-        if: failure() || cancelled()
+      - name: Start the long-lived apps
         run: |
-          mkdir -p .build/crash-reports
-          for dir in "$HOME/Library/Logs/DiagnosticReports" /Library/Logs/DiagnosticReports; do
-            [[ -d "$dir" ]] || continue
-            find "$dir" -type f -newer "$RUNNER_TEMP/package-job-start" \
-              \( -name '*.ips' -o -name '*.crash' \) -exec cp {} .build/crash-reports/ \;
-          done
-          ls -l .build/crash-reports
-
-      - name: Keep the crash reports
-        if: failure() || cancelled()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: package-crash-reports-shard-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
-          path: .build/crash-reports
-          retention-days: 7
-          if-no-files-found: ignore
-
-  app:
-    needs: [changes, swiftpm]
-    if: needs.changes.outputs.build_required == 'true' && needs.changes.outputs.tested != 'true'
-    runs-on: macos-26
-    # Job timeout accounts for: setup up to 5 min, then the GhosttyKit step up to 15 min, then the test step, app build included, up to 38 min, then the crash report step up to 1 min, then collection up to 2 min and upload up to 5 min, for 66 min
-    timeout-minutes: 66
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [0, 1, 2]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - uses: ./.github/actions/macos-setup
-
-      - uses: ./.github/actions/restore-swiftpm
-        with:
-          cache-key: ${{ needs.swiftpm.outputs.cache-key }}
-          cache-hit: ${{ needs.swiftpm.outputs.cache-hit }}
-
-      # A cold Ghostty cache builds GhosttyKit from source, about 9 minutes. Inside the test step that
-      # build ate the margin of the 38 minutes, and run 48966876233's shard 0 was cut off in its last
-      # class with no test failed. On a warm cache this step only links the artifact.
-      - name: Build GhosttyKit when the cache missed
-        timeout-minutes: 15
-        run: make ghostty
-
-      # Local UI runs have crashed apps that are not uniterm as they ended, passing runs included. The
-      # marker bounds the crash reports this shard leaves, and the app lists name what a crash could
-      # reach. lsappinfo reads Launch Services, so it starts no automation session of its own.
-      - name: Mark the shard start for crash reports
-        run: |
-          touch "$RUNNER_TEMP/ui-shard-start"
+          open -b com.apple.TextEdit
+          sleep 5
+          open -b com.apple.calculator
+          sleep 5
           echo "Frontmost app: $(lsappinfo info -only name "$(lsappinfo front)")"
           lsappinfo visibleProcessList
+          echo "testmanagerd before the first run: $(pgrep -lf testmanagerd | tr '\n' ' ' || true)"
+          touch "$RUNNER_TEMP/first-run-start"
 
-      - name: Shard ${{ strategy.job-index }} of ${{ strategy.job-total }}
-        id: test
-        timeout-minutes: 38
+      - name: Scan before the first run
+        run: |
+          for pid in $(lsappinfo list | grep -oE 'pid = [0-9]+' | awk '{print $3}' | sort -un); do
+            if out=$(sudo vmmap "$pid" 2>&1); then
+              echo "$out" | grep -q XCTAutomationSupport && echo "loaded: $pid $(ps -o comm= -p "$pid")"
+            else
+              echo "vmmap failed: $pid $(ps -o comm= -p "$pid"): $(echo "$out" | head -1)"
+            fi
+          done
+
+      - name: First run
         env:
           GIT_ALLOW_PROTOCOL: file
-        run: make test-app-shard SHARD=${{ strategy.job-index }} SHARDS=${{ strategy.job-total }}
-
-      # Runs after a passing shard too, since the crashes seen locally followed passing runs.
-      - name: Report crash reports from this shard
-        if: always() && steps.test.outcome != 'skipped'
-        timeout-minutes: 1
         run: |
-          # The local crashes came within a second of the last test, and a report lands a few
-          # seconds after its crash.
+          start=$(date +%s)
+          make test-app-select UI_TESTS=AutomationReachReproUITests
+          echo "first run took $(( $(date +%s) - start )) s"
+
+      - name: Read the first run's reach
+        if: always()
+        run: |
           sleep 15
           echo "Frontmost app: $(lsappinfo info -only name "$(lsappinfo front)")"
-          lsappinfo visibleProcessList
-          scripts/report-crash-reports.py "$RUNNER_TEMP/ui-shard-start" .build/crash-reports
+          for name in TextEdit Calculator Stickies Chess Finder; do
+            echo "$name pid: $(pgrep -x "$name" || echo none)"
+          done
+          echo "testmanagerd after the first run: $(pgrep -lf testmanagerd | tr '\n' ' ' || true)"
+          echo "--- vmmap after the first run"
+          for pid in $(lsappinfo list | grep -oE 'pid = [0-9]+' | awk '{print $3}' | sort -un); do
+            if out=$(sudo vmmap "$pid" 2>&1); then
+              echo "$out" | grep -q XCTAutomationSupport && echo "loaded: $pid $(ps -o comm= -p "$pid")"
+            else
+              echo "vmmap failed: $pid $(ps -o comm= -p "$pid"): $(echo "$out" | head -1)"
+            fi
+          done
+          echo "--- automation-mode lines since the first run started"
+          /usr/bin/log show --start "$(date -r "$RUNNER_TEMP/first-run-start" '+%Y-%m-%d %H:%M:%S')" --style compact \
+            --predicate 'eventMessage CONTAINS[c] "Automation Mode has been disabled"' || true
+          scripts/report-crash-reports.py "$RUNNER_TEMP/first-run-start" .build/crash-reports/first-run
+
+      - name: Restart testmanagerd
+        if: always()
+        run: |
+          sudo killall testmanagerd || true
+          for _ in 1 2 3 4 5 6 7 8 9 10; do
+            pgrep -x testmanagerd >/dev/null || break
+            sleep 1
+          done
+          pgrep -x testmanagerd >/dev/null && sudo killall -9 testmanagerd || true
+          sleep 2
+          echo "testmanagerd after the restart: $(pgrep -lf testmanagerd | tr '\n' ' ' || echo none)"
+          open -b com.apple.calculator
+          sleep 5
+          echo "Frontmost app: $(lsappinfo info -only name "$(lsappinfo front)")"
+          touch "$RUNNER_TEMP/second-run-start"
+
+      - name: Second run
+        if: always()
+        env:
+          GIT_ALLOW_PROTOCOL: file
+        run: make test-app-select UI_TESTS=AutomationReachReproUITests
+
+      - name: Read which apps the second run crashed
+        if: always()
+        run: |
+          sleep 15
+          for name in TextEdit Calculator Stickies Chess Finder; do
+            echo "$name pid: $(pgrep -x "$name" || echo none)"
+          done
+          echo "testmanagerd after the second run: $(pgrep -lf testmanagerd | tr '\n' ' ' || true)"
+          # ReportCrash took about 38 s to write a report on a runner.
+          for _ in $(seq 1 12); do
+            find ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports -newer "$RUNNER_TEMP/second-run-start" \
+              -name '*.ips' 2>/dev/null | grep -qE 'TextEdit|Calculator|Stickies|Chess|Finder' && break
+            sleep 10
+          done
+          sleep 30
+          ls -la ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports 2>/dev/null || true
+          scripts/report-crash-reports.py "$RUNNER_TEMP/second-run-start" .build/crash-reports/second-run
+          echo "--- automation-mode lines since the second run started"
+          /usr/bin/log show --start "$(date -r "$RUNNER_TEMP/second-run-start" '+%Y-%m-%d %H:%M:%S')" --style compact \
+            --predicate 'eventMessage CONTAINS[c] "Automation Mode has been disabled"' || true
 
       - name: Keep the crash reports
-        if: always() && steps.test.outcome != 'skipped'
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ui-crash-reports-shard-${{ strategy.job-index }}-attempt-${{ github.run_attempt }}
+          name: xct-reach-repro-attempt-${{ github.run_attempt }}
           path: .build/crash-reports
           retention-days: 7
           if-no-files-found: ignore
-
-      - name: Collect kept log if test step did not complete
-        if: always() && steps.test.outcome != 'success' && steps.test.outcome != 'skipped'
-        run: |
-          # A test step that ran to its end already collected its log. Only a step its timeout stopped has none.
-          if [[ -f ".build/DerivedData-test/ui-test-kept-log-shard-${{ strategy.job-index }}.txt.gz" ]]; then
-            echo "The test step already kept its log, skipping kept log collection"
-            exit 0
-          fi
-
-          if [[ -f .build/DerivedData-test/ui-test-start-time.txt ]]; then
-            start_time=$(cat .build/DerivedData-test/ui-test-start-time.txt)
-            scripts/collect-ui-test-log.sh "$start_time" ".build/DerivedData-test/ui-test-kept-log-shard-${{ strategy.job-index }}.txt.gz"
-          else
-            echo "No start time recorded, skipping kept log collection"
-          fi
-
-      - name: Keep the UI test results
-        if: failure() || cancelled()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ui-test-results-shard-${{ strategy.job-index }}-attempt-${{ github.run_attempt }}
-          path: |
-            .build/DerivedData-test/Logs/Test/*.xcresult
-            .build/DerivedData-test/ui-test-kept-log-shard-*.txt.gz
-          retention-days: 7
-          if-no-files-found: ignore
-
-  # The offline rebuild proves the pinned Ghostty rebuilds with the network off. Its result depends
-  # only on the files and the runner image that the proof key names. Once a run proves a key, later
-  # runs with the same key end early. A pull request reads the keys that main saved.
-  ghostty-offline:
-    needs: changes
-    if: needs.changes.outputs.build_required == 'true'
-    runs-on: macos-26
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Name what the rebuild depends on
-        id: proof
-        run: scripts/ghostty-proof-key.sh
-
-      - name: Look for an earlier proof
-        id: earlier
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .cache/ghostty-offline-proof
-          key: ${{ steps.proof.outputs.key }}
-          lookup-only: true
-
-      # Only main's runs save the Ghostty cache that pull requests read. A push whose tree a merged PR
-      # already passed skips the package and app jobs, so this job rebuilds when that cache is gone,
-      # and the setup action saves it again. GitHub evicts a cache that no run read for a week.
-      - name: Look for main's Ghostty cache
-        id: ghostty-cache
-        if: github.event_name == 'push'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .cache/ghostty
-          # The macOS setup action's Ghostty cache key. make test-ci checks that the two agree.
-          key: ghostty-${{ runner.arch }}-${{ hashFiles('ghostty.pin', 'ThirdParty/ghostty-patches/*.patch') }}
-          lookup-only: true
-
-      - name: Report the earlier proof
-        if: steps.earlier.outputs.cache-hit == 'true' && !(github.event_name == 'push' && steps.ghostty-cache.outputs.cache-hit != 'true')
-        run: echo "An earlier run proved ${{ steps.proof.outputs.key }}, so the rebuild is skipped."
-
-      - if: steps.earlier.outputs.cache-hit != 'true' || (github.event_name == 'push' && steps.ghostty-cache.outputs.cache-hit != 'true')
-        uses: ./.github/actions/macos-setup
-
-      - name: make ghostty-offline-check
-        if: steps.earlier.outputs.cache-hit != 'true' || (github.event_name == 'push' && steps.ghostty-cache.outputs.cache-hit != 'true')
-        run: make ghostty-offline-check
-
-      - name: Record the proof
-        if: steps.earlier.outputs.cache-hit != 'true'
-        run: |
-          mkdir -p .cache/ghostty-offline-proof
-          echo "${{ steps.proof.outputs.key }}" >.cache/ghostty-offline-proof/key
-
-      - if: steps.earlier.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .cache/ghostty-offline-proof
-          key: ${{ steps.proof.outputs.key }}
-
-  # Keep the required check present even when macOS jobs are intentionally skipped or fail.
-  ci:
-    needs: [changes, swiftpm, package, app, ghostty-offline]
-    if: always()
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Require the expected job results
-        env:
-          CHANGES_RESULT: ${{ needs.changes.result }}
-          BUILD_REQUIRED: ${{ needs.changes.outputs.build_required }}
-          TESTED: ${{ needs.changes.outputs.tested }}
-          SWIFTPM_RESULT: ${{ needs.swiftpm.result }}
-          PACKAGE_RESULT: ${{ needs.package.result }}
-          APP_RESULT: ${{ needs.app.result }}
-          GHOSTTY_OFFLINE_RESULT: ${{ needs.ghostty-offline.result }}
-        run: make ci-result
