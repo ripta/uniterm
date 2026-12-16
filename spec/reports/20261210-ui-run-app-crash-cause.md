@@ -186,6 +186,12 @@ This is the proof:
   The 00:16 run's log adds two more: Preview and CharacterPalette each logged "Automation Mode has been disabled"
   once as the run ended, so each held one session, and no test drives either. XCUITest reaches apps beyond the ones
   a test names. The 22:13 and 22:41 windows hold no such line, perhaps because the log dropped it.
+- Added on 2026-12-15: a second CI repro, draft PR #256, narrowed this. Around a restart, only the app the test named
+  through `XCUIApplication(bundleIdentifier:)` got a session and crashed. The app in front when the run started, an
+  app that came forward mid-run, and an app in front when XCUITest sent an event got none. So being in front is not
+  what gave WezTerm and Chrome their sessions. What did is still unknown. On that runner `vmmap` listed the framework
+  in nearly every process before any run, so the `vmmap` check under "What follows" did not tell reached apps apart
+  there. UTERM-082 holds the details.
 
 ## Why the daemon restarted
 

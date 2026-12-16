@@ -9,8 +9,8 @@ actually removes the page, whether the pause view is covered too, and whether th
 blocked". The regression test is a new UI test that fails today, so a fix can have one. No existing test queries the
 card while the page waits, so the cause is still unconfirmed.
 **Observed:** 2026-12-06, in two UI test runs that read a page dialog's card
-**Validation:** not confirmed. Two UI tests hung at the same point, and the run's logs fit this cause. No other cause
-was ruled out, and VoiceOver was not tried.
+**Validation:** confirmed 2026-12-15 by a UI spike. A query for the card stalls while the page waits, and leaving the
+web view out of the accessibility tree makes it answer. VoiceOver was not tried. See "Confirmed, 2026-12-15".
 
 ## Observed
 
@@ -111,3 +111,17 @@ A design critic checked the triage estimate on 2026-12-07 and disputed it.
 ## Third triage, 2026-12-10, interactive run
 
 Code trace only, as before. The cause is still unconfirmed. The user chose a proposal. The three open decisions are in UTERM-080, with the confirming UI test as its first milestone.
+
+## Confirmed, 2026-12-15
+
+A throwaway UI test opened a page that calls `confirm()` in the user's own browser tab, and timed one query for the
+card. The test and its candidates are on the local branch `agent/discovery/uterm-080-spike`.
+
+- With no change, the query never returned. The test's one-minute allowance ended it.
+- Marking the web view as not an element stalled the same way.
+- Leaving the web view out of `BrowserView.accessibilityChildren` while the card shows answered in 0.165 s.
+- Hiding the web view while the card shows answered in 0.162 s, and changes what the pane draws.
+- The existing pause-card UI test passed. Its queries answered while the page was paused in the debugger, so a pause
+  does not stall the snapshot the way a dialog does.
+
+The results are in UTERM-080 under "Facts checked on 2026-12-15".

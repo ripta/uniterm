@@ -2,7 +2,7 @@
 
 **Status:** draft
 **Created:** 2026-12-10
-**Updated:** 2026-12-10
+**Updated:** 2026-12-15
 
 ## Dependencies
 
@@ -19,8 +19,8 @@ None.
 ## Summary
 
 Cmd-Shift-T reopens a closed pane whenever the window has room for it. Today a window that is exactly as wide as its
-panes' minimums refuses the reopen when the sibling panes have uneven weights. The refusal message says the window is
-too small. The window is as large as it was before the pane closed.
+panes' minimums refuses the reopen when the sibling panes have uneven weights. The refusal says the pane "does not fit
+in the window. Make the window larger, then try again." The window is as large as it was before the pane closed.
 
 ## Motivation
 
@@ -46,6 +46,10 @@ The app's own commands produce uneven weights. `PanePlacementTests` splits, clos
 `layOut` calls the same `fits` and throws `noRoom` for the same reason. So does the new-window check
 `paneAreaHoldsItsPanes`. A fix limited to `insert` leaves those paths refused.
 
+`split(_:axis:in:)` makes its own unclamped check inline, without calling `fits`. It checks the target and the new pane
+on the unclamped layout, then the tree's minimum. A change to `fits` does not reach it. Whether it refuses a split that
+the clamped layout would fit, when weights are uneven, was not probed.
+
 The bug is filed as `spec/bugs/20261205-reopen-refused-in-a-window-that-fits-the-pane.md`. A design critic and two
 sweeps disputed whether the weights choice is trivial. This proposal settles it.
 
@@ -69,8 +73,14 @@ Applies when neither tried weight set fits and the tree's minimum does.
 
 - Keep the recorded weights, and judge `fits` on the clamped layout. The window shows the clamped layout anyway, and no
   weight is lost. `fits` is shared, so `layOut` and the new-window check change too. The test
-  `testAWeightThatDoesNotFitFallsBackToAnEqualShare` pins the equal-share fallback and would change. It keeps a 0.05
-  weight today in a window where its minimum does not fit, and the new check would keep it in a window where it does.
+  `testAWeightThatDoesNotFitFallsBackToAnEqualShare` pins the equal-share fallback and would change. It runs at 1000
+  points wide, far above the tree's 200 point minimum. A 0.05 weight gives the new pane 50 points by weight, so today's
+  check refuses it and the equal share follows. A clamped check would accept 0.05, since the clamped layout gives the
+  pane its 100 point minimum. The test would then see 0.95 and 0.05.
+- Checked 2026-12-15: `allocate` in `PaneLayout.swift` pins each child below its minimum at that minimum and shares the
+  rest by weight. So the clamped layout keeps every minimum whenever the tree's minimum fits. A clamped `fits` reduces
+  to the check `fits` already makes last, that `candidate.minimumSize` fits the size. That check does not depend on
+  weights, so under the first option the equal-share fallback could never succeed where the recorded weight failed.
 - Rewrite every split's weights from the clamped frames. Each pane keeps the width it shows now. A later widening no
   longer restores the user's proportions. Rewriting only the split the pane goes into is not enough, since an uneven
   split elsewhere still fails.
@@ -82,6 +92,10 @@ Applies when neither tried weight set fits and the tree's minimum does.
 - Change the shared `fits`, so all three callers agree.
 - Add a helper for `insert` alone. `layOut` keeps throwing `noRoom` for the same window, so the layout and the reopen
   disagree.
+
+Checked 2026-12-15: the private `fits` has two callers, `insert` and `layOut`. The public `fits(in:)` has one app
+caller, `paneAreaHoldsItsPanes`, which `WindowSet` calls. `split(_:axis:in:)` makes its own unclamped check inline and
+calls neither. "All three callers" leaves it out, so either option should say whether `split` changes too.
 
 ## Risks
 
@@ -104,6 +118,11 @@ Milestones wait for the open questions above.
 ## Decision Log
 
 - 2026-12-10: Drafted from the bug file after a triage run. The user chose to open a proposal over fixing it now.
+- 2026-12-15 (discovery run): Facts checked against the code before design review. Correction of fact: the first
+  weights option said the fallback test "keeps a 0.05 weight today in a window where its minimum does not fit, and the
+  new check would keep it in a window where it does." The test runs at 1000 points and discards 0.05 today. The Summary
+  said "The refusal message says the window is too small", and now quotes the message. Added: `split` makes its own
+  unclamped check outside `fits`, and a clamped `fits` makes the equal-share fallback dead. No decision was made.
 
 ## References
 
