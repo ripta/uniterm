@@ -1129,10 +1129,10 @@ final class HSTSStoreKeptEntriesTests: XCTestCase {
     XCTAssertEqual(names, ["hsts.json", "hsts.lock", "layout.json"])
   }
 
-  /// Catches a clear that reports success when its write failed. A newer file past the bound
-  /// gives the clear no state to remember, so nothing is owed, but the call itself must still
-  /// report failure, and the file keeps its bytes. It writes a 4 MiB file, about 0.3 s, since only
-  /// a file past the bound gives a clear no state.
+  /// Catches a clear that reports success when its write failed beside a newer file past the
+  /// bound. The call must report failure, and the file keeps its bytes until a later save
+  /// finishes the clear. It writes a 4 MiB file, about 0.3 s. `HSTSFilePendingTests` proves the
+  /// owed clear lands.
   func testAClearWhoseWriteFailsBesideAFilePastTheBoundReportsFailure() async throws {
     let text = #"{"version":3,"pad":""# + String(repeating: "p", count: HSTSStore.maxBytes) + #""}"#
 

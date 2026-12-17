@@ -66,15 +66,19 @@ struct HSTSFile: Sendable {
     case undecided
   }
 
-  /// The file as one read found it: missing, or one file's identity and its bytes by length and
-  /// digest. Nil stands for a state no read could pin down, such as a failed read or a file past
-  /// the bound. Nil never matches, not even another nil.
+  /// The file as one read found it: missing, one file's identity and its bytes by length and
+  /// digest, or a file past the bound by its identity alone. Nil stands for a state no read could
+  /// pin down, such as a failed read. Nil never matches, not even another nil.
   ///
   /// The identity tells two files with the same bytes apart. Another instance that records a host
   /// and then clears leaves the same empty bytes, in a new file.
+  ///
+  /// A file past the bound has no digest, since the launch reads only its start. Its identity
+  /// still pins it: every write replaces the file or changes its modification time.
   enum FileState: Equatable, Sendable {
     case missing
     case bytes(identity: LockedFile.FileIdentity, count: Int, digest: Data)
+    case pastBound(identity: LockedFile.FileIdentity)
 
     init(_ data: Data, identity: LockedFile.FileIdentity) {
       self = .bytes(
@@ -203,11 +207,13 @@ struct HSTSFile: Sendable {
             return (Self.parse([UInt8](data)), FileState(data, identity: identity), identity)
           }
 
-          guard whole else { return (Self.pastBound([UInt8](data)), nil, identity) }
+          let state = FileState.pastBound(identity: identity)
+
+          guard whole else { return (Self.pastBound([UInt8](data)), state, identity) }
 
           afterBoundedRead?()
 
-          return (try Self.judgeWhole(readAt), nil, identity)
+          return (try Self.judgeWhole(readAt), state, identity)
         })
     } catch CocoaError.fileReadNoSuchFile {
       return (.missing, .missing, nil)
