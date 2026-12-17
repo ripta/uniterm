@@ -26,12 +26,14 @@ final class BrowserInputTests: XCTestCase {
         #f { position: absolute; left: 20px; top: 120px; width: 240px }
         #m { position: absolute; left: 20px; top: 180px }
         #d { position: absolute; left: 20px; top: 210px }
+        #n { position: absolute; left: 20px; top: 250px }
         #tall { position: absolute; left: 0; top: 300px; width: 10px; height: 6000px }
         </style>
         <button id=b>b</button>
         <input id=f>
         <a id=m href="mailto:a@example.com">mail</a>
         <a id=d href="/file.txt" download>file</a>
+        <a id=n href="/popup" target="_blank">new</a>
         <div id=tall></div>
         <script>
         window.log = [];
@@ -530,6 +532,118 @@ final class BrowserInputTests: XCTestCase {
       try takeKeyboardAway(harness)
       _ = try driver.fields(driver.send("press-key", ["key": .string("q")], on: second))
     }
+  }
+
+  /// Catches a program that opens tabs without limit by clicking a link that opens a window. The
+  /// click is the program's, so the tab it opens spends the program's Opening budget, as its
+  /// `open-tab` does.
+  func testAProgramsClickOnAWindowLinkSpendsItsOpeningBudget() async throws {
+    try await assertAClickThatOpensAWindowSpendsOpening(x: 25, y: 258)
+  }
+
+  /// Catches the same loop through a click handler that calls `window.open`, which the browser
+  /// counts as the page's script and not as a followed link.
+  func testAProgramsClickOnAButtonThatOpensAWindowSpendsItsOpeningBudget() async throws {
+    try await assertAClickThatOpensAWindowSpendsOpening(x: 40, y: 50)
+  }
+
+  /// The open that made the first tab took one Opening turn, so five pop-ups open. The sixth click
+  /// opens nothing, and the user is told once. A turn comes back after 10 seconds. The tab holds
+  /// the keyboard before each click, so no click is refused for the Keyboard budget instead.
+  private func assertAClickThatOpensAWindowSpendsOpening(
+    x: Double, y: Double, line: UInt = #line
+  ) async throws {
+    let harness = try await make()
+    defer { harness.stop() }
+
+    let (driver, clock) = budgeted(harness)
+    let (tab, owned) = try await opened(driver, "/input", titled: "Input")
+
+    func clickWithTheTabInFront() throws {
+      XCTAssertTrue(harness.applet.selectTab(id: owned.id), line: line)
+      XCTAssertTrue(try XCTUnwrap(harness.window).makeFirstResponder(owned.webView), line: line)
+
+      _ = try driver.fields(click(driver, tab, x: x, y: y))
+    }
+
+    for number in 1...5 {
+      try clickWithTheTabInFront()
+
+      await harness.host.until("pop-up \(number) opens") {
+        harness.applet.tabCount == 2 + number
+      }
+    }
+
+    XCTAssertTrue(harness.host.recording.refusedSources.isEmpty, line: line)
+
+    try clickWithTheTabInFront()
+
+    await harness.host.until("the sixth click's window is decided") {
+      harness.applet.tabCount == 8 || !harness.host.recording.refusedSources.isEmpty
+    }
+
+    XCTAssertEqual(
+      harness.applet.tabCount, 7,
+      "the sixth pop-up opened past the budget. Link decisions: \(owned.linkDecisions)", line: line)
+    XCTAssertEqual(harness.host.recording.refusedSources, [Self.program], line: line)
+    XCTAssertTrue(
+      harness.applet.tab === owned, "the refused pop-up moved the selection", line: line)
+
+    clock.now += 10
+
+    try clickWithTheTabInFront()
+
+    await harness.host.until("a pop-up opens once a turn is back") { harness.applet.tabCount == 8 }
+  }
+
+  /// Catches a window of the user's own that is counted against a program. A program's input is
+  /// the tab's latest until the user's own arrives. After that, a link the user clicks opens its
+  /// window and spends nothing, here although the program names no source and could spend none.
+  func testTheUsersInputAfterAProgramsMakesTheNextWindowTheUsers() async throws {
+    let harness = try await make()
+    defer { harness.stop() }
+
+    let driver = controller(harness)
+    let (tab, owned) = try await opened(driver, "/input", titled: "Input")
+
+    driver.budget = nil
+
+    XCTAssertTrue(try XCTUnwrap(harness.window).makeFirstResponder(owned.webView))
+
+    _ = try driver.fields(click(driver, tab, x: 30, y: 125))
+
+    owned.noteUserInput()
+    owned.noteMouseUp()
+
+    _ = try await owned.webView.evaluateJavaScript("document.getElementById('n').click(); void 0")
+
+    await harness.host.until("the user's window opens") { harness.applet.tabCount == 3 }
+  }
+
+  /// Catches a program's click that names no source and opens its window unbudgeted. The host's
+  /// gate fails a spend with no source, so the window is refused and no tab is added.
+  func testAWindowFromAProgramsClickWithNoSourceIsRefused() async throws {
+    let harness = try await make()
+    defer { harness.stop() }
+
+    let driver = controller(harness)
+    let (_, owned) = try await opened(driver, "/input", titled: "Input")
+    let address = harness.server.url("/popup")
+
+    let refused = harness.applet.tab(
+      owned, openWindowWith: WKWebViewConfiguration(),
+      for: BrowserTabBoundTests.FakeAction(address), byUser: true,
+      program: ProgramInput(source: nil))
+
+    XCTAssertNil(refused)
+    XCTAssertEqual(harness.applet.tabCount, 2)
+
+    let users = harness.applet.tab(
+      owned, openWindowWith: WKWebViewConfiguration(),
+      for: BrowserTabBoundTests.FakeAction(address), byUser: true, program: nil)
+
+    XCTAssertNotNil(users, "the user's own click opens its window and spends nothing")
+    XCTAssertEqual(harness.applet.tabCount, 3)
   }
 
   /// Catches a program caller that forgets its source and passes unbudgeted. A command with no

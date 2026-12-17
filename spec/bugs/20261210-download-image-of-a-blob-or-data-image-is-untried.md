@@ -3,6 +3,7 @@
 **Status:** open
 **Validation:** not confirmed; no run tried it, and the outcome is WebKit's.
 **Found:** 2026-12-10, while fixing Download Image
+**Triaged:** 2026-12-12 (not reproducible without WebKit; see investigation notes)
 
 ## Observed
 
@@ -31,3 +32,24 @@ A UI test settles it. `BrowserPageUITests/testDownloadImageSavesThroughTheBrowse
 Depends on the run. If WebKit saves both, add the two cases to the UI test and close this. If one saves nothing, the
 options are to read the image's bytes in the page and save them through the browser's downloads, or to refuse the
 scheme with a message. That is a design call.
+
+## Investigation Notes
+
+Triaged 2026-12-12 by an unattended run. It traced the code and ran no test. The outcome is inconclusive.
+
+- The code matches Observed. `AddressUnderPoint.script` in `BrowserWebView.swift:84-103` returns `img.currentSrc` or
+  `src` resolved to an absolute address, so a `data:` or `blob:` source reaches `BrowserTab.download` at
+  `BrowserTab.swift:1762-1783`. `SchemePolicy.decideDownload` allows both. The tab then calls
+  `webView.startDownload(using: URLRequest(url:))`.
+- No existing test covers it. `BrowserDownloadTests.testBlobAndDataExportsSave` covers a clicked link. That route is a
+  navigation that WebKit marks as a download, not `startDownload(using:)` on a `blob:` or `data:` request. It does not
+  settle this bug, so it was not run.
+- `BrowserPageUITests.testDownloadImageSavesThroughTheBrowsersDownloads` serves an SVG over http. Its comment at
+  `UITests/BrowserPageUITests.swift:425-426` says it proves nothing for these two schemes.
+- Whether WebKit resolves a `blob:` request started outside the page's process is WebKit's behavior. The code gives no
+  answer. A `data:` request has no such doubt, but it has no test either.
+
+A test that would settle it is a package test in `BrowserAppletTests`. Load a page with an `img` whose `src` is a
+`data:` address and one whose `src` is a `createObjectURL` address. Call `tab.downloadImage(from:)` with a task that
+returns each image's address. Wait for the download to finish, then check the file in `harness.downloadsDirectory` and
+the status post. `testBlobAndDataExportsSave` is the model. A UI test of the menu item would also do.

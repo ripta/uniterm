@@ -61,7 +61,6 @@ final class SessionLeaderSignalTests: XCTestCase {
   private var registrar: RecordingRegistrar!
 
   override func setUp() async throws {
-    continueAfterFailure = false
     _ = NSApplication.shared
 
     sandbox = FileManager.default.temporaryDirectory.appending(

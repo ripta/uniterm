@@ -31,7 +31,7 @@ final class PaletteMainThreadReadTests: XCTestCase {
     fixture?.cleanUp()
   }
 
-  private func build(_ count: Int) throws {
+  private func makeBrowser(_ count: Int) throws -> BrowserApplet {
     let services = BrowserServices(
       searchEngine: { .duckDuckGo }, hsts: HSTSStore(), downloadsDirectory: { nil },
       reveal: NoReveal(), capabilities: BrowserCapabilities.shipped,
@@ -45,8 +45,12 @@ final class PaletteMainThreadReadTests: XCTestCase {
       type: BrowserDescription.typeID, version: BrowserDescription.currentVersion,
       payload: JSONValue(encoding: BrowserDescription(tabs: tabs, selected: 0)))
 
-    browser = try BrowserApplet(
+    return try BrowserApplet(
       restoring: description, dataStore: WKWebsiteDataStore.nonPersistent(), services: services)
+  }
+
+  private func build(_ count: Int) throws {
+    browser = try makeBrowser(count)
 
     let made = browser!
 
@@ -140,6 +144,50 @@ final class PaletteMainThreadReadTests: XCTestCase {
     XCTAssertLessThanOrEqual(shows[1], 16)
     XCTAssertLessThanOrEqual(keystrokes[1], 16)
     XCTAssertLessThanOrEqual(wakes[1], 16)
+  }
+
+  /// Catches a go-to build that reads every tab of a pane its controller can act on. A controller
+  /// owns three tabs of a browser pane in its group. Finding them reads those three entries at 10
+  /// tabs, at 100, and at 1,000, and names them in the order the bar shows them. A walk would read
+  /// every tab. This counts the pane's entries only. It cannot prove what a window's menu draws.
+  func testFindingAControllersTabsReadsOnlyThoseTabsWhateverTheTabCount() throws {
+    let owner = GroupOwner(connection: 7)
+    let grant = AppletCaller(grant: owner.description)
+    var found: [Int] = []
+
+    for count in [10, 100, 1_000] {
+      try build(count)
+
+      let owned = try makeBrowser(count)
+
+      let pane = try controller.paneArea.split(
+        controller.focusedPane, .row, adding: owned, forSourceless: owner)
+
+      controller.enableRemoteControl(pane)
+
+      let mine = [owned.tabs[count - 1].id, owned.tabs[2].id, owned.tabs[count / 2].id]
+
+      owned.setOwners(grant, for: mine)
+      owned.refresh(.changed(Set(mine)))
+
+      XCTAssertNotNil(owned.tabs[2].entry.markers[.authority], "the fixture marked no tab")
+
+      let before = owned.store.entryReads
+      let targets = controller.controlledTargets(of: owner)
+
+      found.append(owned.store.entryReads - before)
+
+      XCTAssertEqual(
+        targets.map(\.tab), [owned.tabs[2].id, owned.tabs[count / 2].id, owned.tabs[count - 1].id],
+        "tabs=\(count)")
+      XCTAssertEqual(Set(targets.map(\.pane)), [pane], "tabs=\(count)")
+
+      fixture.cleanUp()
+      browser.close()
+      owned.close()
+    }
+
+    XCTAssertEqual(found, [3, 3, 3], "the entries read at 10, 100, and 1,000 tabs")
   }
 
   /// Catches a tab menu that copies every tab to decide whether Close Other Tabs and Close Tabs to

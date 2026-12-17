@@ -31,7 +31,6 @@ final class TerminalSessionIntegrationTests: XCTestCase {
   private var restrictedFolders: [URL] = []
 
   override func setUp() async throws {
-    continueAfterFailure = false
     _ = NSApplication.shared
 
     sandbox = FileManager.default.temporaryDirectory.appending(
@@ -851,6 +850,8 @@ final class TerminalSessionIntegrationTests: XCTestCase {
     XCTAssertEqual(requests.count, 1, "a flood of writes queued a prompt for each")
     XCTAssertEqual(pasteboard.string(forType: .string), "BEFORE-FLOOD")
 
+    guard requests.count == 1 else { throw CancellationError() }
+
     requests[0].resolve(.deny)
     try await Task.sleep(for: .milliseconds(300))
     XCTAssertEqual(pasteboard.string(forType: .string), "BEFORE-FLOOD")
@@ -1657,6 +1658,7 @@ final class TerminalSessionIntegrationTests: XCTestCase {
     switch type {
     case .leftMouseDown: session.view.mouseDown(with: event)
     case .leftMouseUp: session.view.mouseUp(with: event)
+    case .leftMouseDragged: session.view.mouseDragged(with: event)
     default: session.view.mouseMoved(with: event)
     }
   }
@@ -1981,6 +1983,115 @@ final class TerminalSessionIntegrationTests: XCTestCase {
     for _ in 0..<5 { view.scrollWheel(with: try wheel(40)) }
 
     try await waitUntil("the scroll to be reported to a pane that takes input") {
+      screen(session).contains("^[[<")
+    }
+  }
+
+  /// A child at a shell prompt that takes clicks. It prints the prompt marks with `click_events`,
+  /// so libghostty writes a click on the prompt line to the pty as `ESC [ < 0 ; x ; y M`. The child
+  /// never asks to hear the mouse. The tty echoes what it reads, so a click shows as `^[[<`.
+  private func startClickablePrompt() async throws -> (session: any TerminalSession, row: Int) {
+    let session = try startProgram([
+      "/bin/sh", "-c",
+      "printf '\\033]133;A;click_events=1\\033\\\\prompt> \\033]133;B\\033\\\\'; exec cat -v",
+    ])
+
+    try await waitUntil("the prompt") { screen(session).contains("prompt>") }
+
+    // `login` may print a line above the prompt, and a click above the prompt writes nothing.
+    let lines = screen(session).split(separator: "\n", omittingEmptySubsequences: false)
+    let row = try XCTUnwrap(lines.firstIndex { $0.contains("prompt>") })
+
+    return (session, row)
+  }
+
+  /// A left click on one cell with no modifier. The pointer is placed first, since libghostty
+  /// reads the click's cell from the last motion.
+  private func click(_ session: any TerminalSession, row: Int, column: Int) throws {
+    try point(session, row: row, column: column, type: .mouseMoved, modifiers: [])
+    try point(session, row: row, column: column, type: .leftMouseDown, modifiers: [])
+    try point(session, row: row, column: column, type: .leftMouseUp, modifiers: [])
+  }
+
+  /// Proves the prompt fixture: with input on, a click on the prompt line is written to the child.
+  /// Without this, the next test could pass because the fixture never takes a click.
+  func testAClickOnAPromptIsWrittenWhileInputIsOn() async throws {
+    let (session, row) = try await startClickablePrompt()
+
+    try click(session, row: row, column: 12)
+
+    try await waitUntil("the click to reach a pane that takes input") {
+      screen(session).contains("^[[<")
+    }
+  }
+
+  /// Catches a click that writes to a pane that takes no input. The child has not asked to hear
+  /// the mouse, so the view lets the click through for selection, and only libghostty stands
+  /// between the click and the prompt's click event.
+  func testAClickOnAPromptWritesNothingWhileInputIsOff() async throws {
+    let (session, row) = try await startClickablePrompt()
+
+    session.acceptsInput = false
+
+    try click(session, row: row, column: 12)
+
+    session.acceptsInput = true
+    session.send(text: "MARKWORD\n")
+
+    try await waitUntil("the child to echo the marker") { screen(session).contains("MARKWORD") }
+    XCTAssertFalse(
+      screen(session).contains("^[["),
+      "a click wrote to a pane that takes no input. Screen: \(screen(session))")
+  }
+
+  /// Catches a fix that drops every click while input is off. A drag across the prompt still
+  /// selects text, so Copy is offered.
+  func testADragStillSelectsTextWhileInputIsOff() async throws {
+    let (session, row) = try await startClickablePrompt()
+    let view = try XCTUnwrap(session.view as? GhosttySurfaceView)
+    let copyItem = NSMenuItem(
+      title: "Copy", action: #selector(TerminalMenuActions.copy(_:)), keyEquivalent: "c")
+
+    session.acceptsInput = false
+
+    XCTAssertFalse(view.validateMenuItem(copyItem), "Copy is enabled with nothing selected")
+
+    try point(session, row: row, column: 1, type: .mouseMoved, modifiers: [])
+    try point(session, row: row, column: 1, type: .leftMouseDown, modifiers: [])
+    try point(session, row: row, column: 6, type: .leftMouseDragged, modifiers: [])
+    try point(session, row: row, column: 6, type: .leftMouseUp, modifiers: [])
+
+    XCTAssertTrue(view.validateMenuItem(copyItem), "the drag selected nothing")
+  }
+
+  /// A click and a drag on a child that hears the mouse write no report while input is off. This
+  /// passed before libghostty refused the report itself, since the view checks first. It pins the
+  /// rule and cannot show the window between the view's check and libghostty's lock.
+  ///
+  /// The second half proves the child really hears the mouse: with input on, the click is reported.
+  func testAClickWritesNoMouseReportWhileInputIsOff() async throws {
+    let session = try startProgram([
+      "/bin/sh", "-c", "printf '\\033[?1003h\\033[?1006h'; echo MOUSEON; exec cat -v",
+    ])
+
+    try await waitUntil("the mouse modes") { screen(session).contains("MOUSEON") }
+
+    session.acceptsInput = false
+
+    try click(session, row: 2, column: 2)
+    try point(session, row: 2, column: 6, type: .leftMouseDragged, modifiers: [])
+
+    session.acceptsInput = true
+    session.send(text: "MARKWORD\n")
+
+    try await waitUntil("the child to echo the marker") { screen(session).contains("MARKWORD") }
+    XCTAssertFalse(
+      screen(session).contains("^[[<"),
+      "a click wrote a mouse report to a pane that takes no input")
+
+    try click(session, row: 2, column: 2)
+
+    try await waitUntil("the click to be reported to a pane that takes input") {
       screen(session).contains("^[[<")
     }
   }

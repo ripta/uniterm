@@ -99,7 +99,6 @@ final class ReplProcessTreeTests: XCTestCase {
   private var window: NSWindow!
 
   override func setUp() async throws {
-    continueAfterFailure = false
     _ = NSApplication.shared
 
     directory = try Self.makeSocketDirectory()

@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Keeps terminal tabs' scrollback from a quit to the next launch.
 ///
@@ -11,23 +12,70 @@ public struct ScrollbackStore: Sendable {
   /// A file this old was left by a quit whose layout never came back, such as one set aside.
   static let staleAge: TimeInterval = 30 * 24 * 60 * 60
 
+  /// How many times the store listed its folder for stale files. A test reads it to show a quit
+  /// lists the folder once, however many tabs it saves.
+  final class Sweeps: Sendable {
+    private let count = OSAllocatedUnfairLock(initialState: 0)
+
+    var value: Int { count.withLock { $0 } }
+
+    func note() { count.withLock { $0 += 1 } }
+  }
+
+  let sweeps = Sweeps()
+
   public init(directory: URL) {
     self.directory = directory
   }
 
-  /// Writes one tab's text and returns its ID. It also deletes stale files.
+  /// Writes one tab's text and returns its ID. It also deletes stale files. A caller with several
+  /// texts to save takes a `writer()`, so the folder is set up and swept once for all of them.
   public func write(_ text: String) throws -> String {
+    try writer().write(text)
+  }
+
+  /// A writer for the texts of one save, such as one quit.
+  public func writer() -> Writer {
+    Writer(store: self)
+  }
+
+  /// Writes the texts of one save. Its first write makes the folder private and deletes stale
+  /// files. Later writes only add their file, so a save of many tabs lists the folder once. A
+  /// writer that is never asked to write touches nothing.
+  ///
+  /// Each text is at most `ScrollbackText.limit` bytes when it comes from a session, so each write
+  /// has a known size.
+  public final class Writer {
+    private let store: ScrollbackStore
+    private var isReady = false
+
+    fileprivate init(store: ScrollbackStore) {
+      self.store = store
+    }
+
+    /// Writes one text and returns its ID.
+    public func write(_ text: String) throws -> String {
+      if !isReady {
+        try store.prepareFolder()
+        isReady = true
+      }
+
+      let id = UUID().uuidString
+      let file = store.url(for: id)
+
+      try Data(text.utf8).write(to: file, options: .atomic)
+      try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+
+      return id
+    }
+  }
+
+  private func prepareFolder() throws {
     try FileManager.default.createDirectory(
       at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
 
     removeStaleFiles()
-
-    let id = UUID().uuidString
-    let file = url(for: id)
-    try Data(text.utf8).write(to: file, options: .atomic)
-    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
-    return id
   }
 
   /// Reads the text with this ID and leaves its file in place. Nil when the ID is not one this
@@ -58,6 +106,8 @@ public struct ScrollbackStore: Sendable {
   }
 
   func removeStaleFiles(now: Date = Date()) {
+    sweeps.note()
+
     let manager = FileManager.default
     let names = (try? manager.contentsOfDirectory(atPath: directory.path)) ?? []
 
@@ -71,7 +121,7 @@ public struct ScrollbackStore: Sendable {
     }
   }
 
-  private func url(for id: String) -> URL {
+  fileprivate func url(for id: String) -> URL {
     directory.appending(path: "\(id).txt")
   }
 }

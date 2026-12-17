@@ -1390,7 +1390,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
 
   func tab(
     _ opener: BrowserTab, openWindowWith configuration: WKWebViewConfiguration,
-    for action: WKNavigationAction, byUser: Bool
+    for action: WKNavigationAction, byUser: Bool, program: ProgramInput?
   ) -> BrowserTab? {
     guard !closed, let openerIndex = position(of: opener) else { return nil }
 
@@ -1401,8 +1401,37 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
       return nil
     }
 
-    if !byUser, !admitsScriptTab(from: opener, address: action.request.url) { return nil }
+    guard let program, !program.paid else {
+      if !byUser, !admitsScriptTab(from: opener, address: action.request.url) { return nil }
 
+      return insertPopup(from: opener, at: openerIndex, adopting: configuration, byUser: byUser)
+    }
+
+    // A window the page opens in answer to a program's input is the program's open. It goes
+    // through the host's gate as the program's `open-tab` does, and a program with no Opening turn
+    // left gets no tab. The input itself has already run, so the refusal reaches the user as the
+    // limit line and the program as a tab that never appears. One input command pays once, however
+    // many windows it opens, and its later windows still meet the limit on a script's tabs.
+    var popup: BrowserTab?
+
+    _ = try? host?.applet(self, take: .opening, for: program.source) {
+      guard byUser || admitsScriptTab(from: opener, address: action.request.url) else {
+        return false
+      }
+
+      popup = insertPopup(from: opener, at: openerIndex, adopting: configuration, byUser: byUser)
+      program.paid = true
+
+      return true
+    }
+
+    return popup
+  }
+
+  private func insertPopup(
+    from opener: BrowserTab, at openerIndex: Int, adopting configuration: WKWebViewConfiguration,
+    byUser: Bool
+  ) -> BrowserTab {
     let popup = BrowserTab(
       id: .make(), adopting: configuration, opener: opener, openedByUser: byUser,
       dataStore: dataStore, hsts: services.hsts, blocking: services.makeTabBlocking(),

@@ -895,7 +895,8 @@ final class MapTab: ViewerTab {
   }
 
   /// Ends the tab's work and its hold on memory. Its loads, its watcher, its listings, and its undo
-  /// history go. A closed tab asks nothing and reports nothing.
+  /// history go. A closed tab asks nothing and reports nothing, except that a write already under
+  /// way still says when it fails.
   func shutDown() {
     closed = true
     defer { resumeSettleWaiters() }
@@ -1671,11 +1672,12 @@ extension MapTab {
       return true
 
     case .failure(let error):
-      post(
+      pane?.postWriteFailure(
         AppletNotice(
           .error,
           "\u{201C}\(url.lastPathComponent)\u{201D} could not be saved: "
-            + error.localizedDescription))
+            + error.localizedDescription),
+        from: self)
 
       return false
     }

@@ -100,10 +100,12 @@ public final class AppletTabEntry {
   public func update(title: String, markers: AppletMarkerSet) -> Bool {
     guard title != self.title || markers != self.markers else { return false }
 
+    let old = self.markers
+
     self.title = title
     self.markers = markers
 
-    store?.noteChanged(id)
+    store?.noteUpdated(self, markersWere: old)
 
     return true
   }
@@ -153,6 +155,11 @@ public final class AppletTabStore {
 
   private var journal = Journal()
 
+  /// The tabs whose authority marker names each grant. The store keeps it at each of its own
+  /// writes: an insert, a remove, and an entry update whose marker differs. So a reader that wants
+  /// one grant's tabs reads those tabs and never walks the rest.
+  private var byAuthority: [AppletCaller: Set<AppletTabID>] = [:]
+
   /// The selected ID as of the last drain.
   private var reportedSelection: AppletTabID
 
@@ -184,6 +191,7 @@ public final class AppletTabStore {
     for (position, entry) in entries.enumerated() {
       entry.position = position
       entry.store = self
+      index(entry.id, under: entry.markers)
     }
   }
 
@@ -211,6 +219,39 @@ public final class AppletTabStore {
     guard byID[id] != nil else { return }
 
     journal.change(id)
+  }
+
+  fileprivate func noteUpdated(_ entry: AppletTabEntry, markersWere old: AppletMarkerSet) {
+    guard byID[entry.id] === entry else { return }
+
+    if old[.authority]?.owners != entry.markers[.authority]?.owners {
+      unindex(entry.id, under: old)
+      index(entry.id, under: entry.markers)
+    }
+
+    journal.change(entry.id)
+  }
+
+  private func index(_ id: AppletTabID, under markers: AppletMarkerSet) {
+    for owner in markers[.authority]?.owners ?? [] { byAuthority[owner, default: []].insert(id) }
+  }
+
+  private func unindex(_ id: AppletTabID, under markers: AppletMarkerSet) {
+    for owner in markers[.authority]?.owners ?? [] {
+      byAuthority[owner]?.remove(id)
+
+      if byAuthority[owner]?.isEmpty == true { byAuthority[owner] = nil }
+    }
+  }
+
+  /// The entries whose authority marker names `owner`, in tab order. It reads those entries and no
+  /// others, so its cost follows the tabs the grant can act on and not the tab count.
+  public func entries(withAuthorityOf owner: AppletCaller) -> [AppletTabEntry] {
+    guard let ids = byAuthority[owner] else { return [] }
+
+    entryReads += ids.count
+
+    return ids.compactMap { byID[$0] }.sorted { $0.position < $1.position }
   }
 
   /// Whether `takeChange` would return a change that names something.
@@ -254,6 +295,7 @@ public final class AppletTabStore {
     for entry in new {
       byID[entry.id] = entry
       entry.store = self
+      index(entry.id, under: entry.markers)
       journal.insert(entry.id)
     }
 
@@ -319,6 +361,7 @@ public final class AppletTabStore {
 
         byID[id] = made
         made.store = self
+        index(id, under: made.markers)
         journal.insert(id)
         next.append(made)
       }
@@ -335,6 +378,7 @@ public final class AppletTabStore {
   private func forget(_ entry: AppletTabEntry) {
     byID[entry.id] = nil
     entry.store = nil
+    unindex(entry.id, under: entry.markers)
     journal.remove(entry.id)
   }
 
@@ -467,6 +511,12 @@ public struct AppletTabList {
     guard let store, store.entry(for: id) != nil else { return nil }
 
     return store.details(id)
+  }
+
+  /// The IDs of the tabs whose authority marker names `owner`, in tab order. It reads those tabs
+  /// and no others.
+  public func ids(withAuthorityOf owner: AppletCaller) -> [AppletTabID] {
+    store?.entries(withAuthorityOf: owner).map(\.id) ?? []
   }
 
   public func tab(for id: AppletTabID) -> AppletTab? {

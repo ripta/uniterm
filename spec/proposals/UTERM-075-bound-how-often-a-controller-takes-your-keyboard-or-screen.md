@@ -823,6 +823,21 @@ Log, 2026-12-05.
     the user changes a user's decision, and UTERM-075's decision names only UTERM-062's bound. The text and hook stay.
     UTERM-039's log records that the opening kind is the rate it asks for. The question for the user: close the
     deferral, remove the hook, and mark the deviation closed, or keep them. M2's check was narrowed to match.
+- 2026-12-12 (bug triage, best guesses for the user to rule on): Amended for a bug. A tab the page opens in answer to
+  a program's `click`, `scroll`, `press-key`, or `type-text` spends one Opening turn of the program's budget. This
+  applies "A path added later takes the kind of its effect". It covers a followed link that opens a window and a
+  handler's `window.open`. See `bugs/20261207-controller-click-opens-pop-ups-with-no-budget.md`. The guesses:
+  - The kind is Opening, spent once for an input command however many tabs open, as "A command spends one turn of its
+    kind" says. Not built: Selection when the tab opens selected, and no spend at all.
+  - A program past its budget gets no tab. Not built: opening the tab in the background, and opening it selected
+    anyway. Both still add a tab for every input, so neither bounds the effect.
+  - The input has already run and replied by then. So this refusal is not the immediate, named answer that "A refusal
+    is immediate, and nothing runs" describes. The user sees the limit line, and the program sees no tab. That
+    decision's text is unchanged, and this path is an exception to it.
+  - The source travels from the input command to WebKit's later request for a window. The tab remembers its latest
+    program input until the user's own mouse or key input arrives. This is new state that flows from a command to a
+    later callback, which CLAUDE.md "Applet Attributes" says the user decides.
+  - A later tab of an input that already paid still meets the browser's limit on tabs a page's script opens.
 
 ## References
 

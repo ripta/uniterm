@@ -310,7 +310,7 @@ lint: fmt-check ## Lint Swift sources and check the scripts parse
 	sh -n Support/ghostty-bin/ghostty
 
 .PHONY: check
-check: check-ghosttykit-imports check-private-webkit check-janet-isolation check-resolved-directory check-janet-vendor check-test-defaults check-test-pasteboards check-log-store-tests check-ui-wheel check-external-versions check-no-setenv ## Check the Swift language mode, the GhosttyKit, private WebKit, and Janet boundaries, that no raw path reaches a terminal start, the vendored Janet, test defaults domains, test pasteboard names, log store tests, UI test wheels, external versions, that nothing edits the process environment, and that the sandbox is off
+check: check-ghosttykit-imports check-private-webkit check-janet-isolation check-resolved-directory check-janet-vendor check-test-defaults check-test-pasteboards check-log-store-tests check-ui-wheel check-external-versions check-no-setenv check-async-continue-after-failure ## Check the Swift language mode, the GhosttyKit, private WebKit, and Janet boundaries, that no raw path reaches a terminal start, the vendored Janet, test defaults domains, test pasteboard names, log store tests, UI test wheels, external versions, that nothing edits the process environment, that no async test sits beside continueAfterFailure = false, and that the sandbox is off
 	scripts/check-swift-mode.sh
 	scripts/check-sandbox-off.sh
 
@@ -340,6 +340,11 @@ check-external-versions: ## Fail when an external version moves off 0 without be
 check-no-setenv: ## Fail when code linked into the app or the package test process calls setenv, unsetenv, or putenv
 	scripts/check-no-setenv.sh --self-test
 	scripts/check-no-setenv.sh
+
+.PHONY: check-async-continue-after-failure
+check-async-continue-after-failure: ## Fail when a test file holds an async test and sets continueAfterFailure to false, which lets one failure end the whole test run
+	scripts/check-async-continue-after-failure.sh --self-test
+	scripts/check-async-continue-after-failure.sh
 
 .PHONY: check-resolved-directory
 check-resolved-directory: ## Fail when a raw path could reach a terminal session start, or a second resolver is built

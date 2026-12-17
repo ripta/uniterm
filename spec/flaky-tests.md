@@ -233,6 +233,22 @@ fixed ones.
   0.7 s before they write. Both ended as unresponsive before the fix, and pass now.
 - Status: fixed locally, no CI sighting. Stays under Potential until CI runs are clean.
 
+### `HelperClientTests.testAHelperOfAnotherVersionIsRefused`, no end seen from a stand-in in 20 s
+
+- Seen: 2026-12-12, once, in a full local `caffeinate -dimsu make test-package` run on `develop`, with an uncommitted
+  patch to the vendored Janet in the tree. It did not run in CI, so it adds nothing to N. The same full run passed
+  18 minutes later without that patch. The test runs no Janet.
+- Evidence: `HelperClientTests.swift:484` to `486`. The wait for `log.ended` ran out after 21.6 s, and `log.ended` was
+  nil. The failure message carried no state. The next stand-in test in the class,
+  `testAnOversizeImageFrameIsRefusedOnItsHeader`, passed in 3.2 s, where it takes well under 1 s alone.
+- Cause: unknown. This is not the watchdog entry above, which ended as `unresponsive`. Here nothing ended at all.
+  Suspected, not confirmed: the stand-in's frame never reached the client. `Harness.standIn` holds probes until the
+  first frame, so a stand-in whose frame never arrives is never ended, and the test can only time out. A stand-in
+  that never started, or a `printf` whose write to descriptor 3 failed, would both look like this.
+- Tracing added: the wait's message now prints the client's events and `isRunning`. The next sighting shows whether
+  the helper started and whether any frame arrived. Read it in the failure line of the test.
+- Status: open. Seen once locally.
+
 ### `DebuggerTests.testTheDeadlineResumesThePageAndARecurringBreakpointCannotPauseItAgain`, no pause after debugging started again
 
 - Seen: 2026-12-10, once, in a full local `caffeinate -dimsu make test-package` run on `develop`. It did not run in CI,

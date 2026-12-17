@@ -1,0 +1,112 @@
+diff --git i/include/ghostty.h w/include/ghostty.h
+--- i/include/ghostty.h
++++ w/include/ghostty.h
+@@ -1289,14 +1289,19 @@
+ GHOSTTY_API void ghostty_surface_paste_text(ghostty_surface_t, const char*, uintptr_t);
+ GHOSTTY_API void ghostty_surface_preedit(ghostty_surface_t, const char*, uintptr_t);
+ GHOSTTY_API bool ghostty_surface_mouse_captured(ghostty_surface_t);
++// The last argument of the button and position calls is no_write: the event writes
++// nothing to the pty. No mouse report is sent, and a click on a shell prompt moves no
++// cursor. A click or a drag that only selects text still works.
+ GHOSTTY_API bool ghostty_surface_mouse_button(ghostty_surface_t,
+                                                  ghostty_input_mouse_state_e,
+                                                  ghostty_input_mouse_button_e,
+-                                                 ghostty_input_mods_e);
++                                                 ghostty_input_mods_e,
++                                                 bool no_write);
+ GHOSTTY_API void ghostty_surface_mouse_pos(ghostty_surface_t,
+                                               double,
+                                               double,
+-                                              ghostty_input_mods_e);
++                                              ghostty_input_mods_e,
++                                              bool no_write);
+ GHOSTTY_API void ghostty_surface_mouse_scroll(ghostty_surface_t,
+                                                  double,
+                                                  double,
+diff --git i/src/Surface.zig w/src/Surface.zig
+--- i/src/Surface.zig
++++ w/src/Surface.zig
+@@ -247,6 +247,11 @@
+ 
+     /// The last x/y sent for mouse reports.
+     event_point: ?terminal.point.Coordinate = null,
++
++    /// True when the mouse event being handled must write nothing to the pty. An embedder sets
++    /// it with each button and motion event, for a terminal that takes no input. Only the thread
++    /// that delivers mouse events reads or writes it.
++    no_write: bool = false,
+ 
+     /// The pressure stage for the mouse. This should always be none if
+     /// the mouse is not pressed.
+@@ -3975,6 +3980,15 @@
+     // If we have an inspector, we always queue a render
+     if (self.inspector != null) {
+         defer self.queueRender() catch {};
++    }
++
++    // A button that may not write is dropped whole when the child hears the mouse, before any
++    // state is recorded, as if the embedder never sent it. The checks further down cover a child
++    // that starts to hear the mouse after this one.
++    if (self.mouse.no_write) {
++        self.renderer_state.mutex.lockUncancelable(global.io());
++        defer self.renderer_state.mutex.unlock(global.io());
++        if (self.isMouseReporting()) return false;
+     }
+ 
+     // Always record our latest mouse state
+@@ -4104,6 +4118,11 @@
+         self.renderer_state.mutex.lockUncancelable(global.io());
+         defer self.renderer_state.mutex.unlock(global.io());
+         if (self.isMouseReporting()) report: {
++            // A mouse report is a write. It is refused here, under the lock that guards the
++            // mouse mode. An embedder cannot check the mode itself and then send the button,
++            // since the read thread may turn reporting on between the two calls.
++            if (self.mouse.no_write) return false;
++
+             // If we have shift-pressed and we aren't allowed to capture it,
+             // then we do not do a mouse report.
+             if (mods.shift and !shift_capture) break :report;
+@@ -4345,6 +4364,9 @@
+ fn maybePromptClick(self: *Surface) !bool {
+     const t: *terminal.Terminal = self.renderer_state.terminal;
+     const screen: *terminal.Screen = t.screens.active;
++
++    // A prompt click writes a click event or cursor keys, and it needs no mouse reporting.
++    if (self.mouse.no_write) return false;
+ 
+     // If our screen doesn't handle any prompt clicks, then we never
+     // do anything.
+@@ -4821,6 +4843,10 @@
+ 
+     // Do a mouse report
+     if (self.isMouseReporting()) report: {
++        // A motion report is a write too. Motion under reporting selects nothing, so there is
++        // nothing left to do.
++        if (self.mouse.no_write) return;
++
+         // Shift overrides mouse "grabbing" in the window, taken from Kitty.
+         // This only applies if there is a mouse button pressed so that
+         // movement reports are not affected.
+diff --git i/src/apprt/embedded.zig w/src/apprt/embedded.zig
+--- i/src/apprt/embedded.zig
++++ w/src/apprt/embedded.zig
+@@ -2203,7 +2203,9 @@
+         action: input.MouseButtonState,
+         button: input.MouseButton,
+         mods: c_int,
++        no_write: bool,
+     ) bool {
++        surface.core_surface.mouse.no_write = no_write;
+         return surface.mouseButtonCallback(
+             action,
+             button,
+@@ -2220,7 +2222,9 @@
+         x: f64,
+         y: f64,
+         mods: c_int,
++        no_write: bool,
+     ) void {
++        surface.core_surface.mouse.no_write = no_write;
+         surface.cursorPosCallback(
+             x,
+             y,

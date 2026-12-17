@@ -136,7 +136,7 @@ final class BrowserTabDriftTests: XCTestCase {
           _ = applet.tab(
             opener, openWindowWith: WKWebViewConfiguration(),
             for: BrowserTabBoundTests.FakeAction(URL(string: "https://example.test/pop/\(step)")!),
-            byUser: Bool.random(using: &random))
+            byUser: Bool.random(using: &random), program: nil)
         }
       }
 

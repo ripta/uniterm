@@ -140,6 +140,9 @@ extension MainWindowController {
   /// Every tab a controller can act on, in every window it reaches. A tab counts when it carries
   /// an authority marker for the controller and its window still grants it. A driver's number is
   /// unique only within its window, so a driver is looked for in this window alone.
+  ///
+  /// Each pane answers from its own index of marked tabs, so this reads the tabs the controller
+  /// can act on and never walks a pane's other tabs.
   func controlledTargets(of owner: GroupOwner) -> [GoToTarget] {
     let grant = AppletCaller(grant: owner.description)
     let windows = owner.kind == .driver ? [self] : windowsInMenuOrder
@@ -152,9 +155,8 @@ extension MainWindowController {
           window.grantedOwnerSet(for: pane, applet: applet).contains(owner)
         else { continue }
 
-        for tab in applet.publishedTabs.all
-        where tab.markers[.authority]?.owners.contains(grant) == true {
-          targets.append(GoToTarget(window: window.scriptWindowID, pane: pane, tab: tab.id))
+        for tab in applet.publishedTabs.ids(withAuthorityOf: grant) {
+          targets.append(GoToTarget(window: window.scriptWindowID, pane: pane, tab: tab))
         }
       }
     }

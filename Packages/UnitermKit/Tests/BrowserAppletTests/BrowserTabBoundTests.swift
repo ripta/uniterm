@@ -279,7 +279,8 @@ final class BrowserTabBoundTests: XCTestCase {
       for number in 0..<3 {
         _ = applet.tab(
           page, openWindowWith: WKWebViewConfiguration(),
-          for: FakeAction(URL(string: "https://example.test/pop/\(number)")!), byUser: false)
+          for: FakeAction(URL(string: "https://example.test/pop/\(number)")!), byUser: false,
+          program: nil)
       }
 
       reads.append(applet.scriptGroupReads - before)

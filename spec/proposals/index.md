@@ -83,6 +83,7 @@
 | [UTERM-079](UTERM-079-a-tab-can-run-the-uniterm-command.md) | A tab can run `uniterm run` as the examples say, with the install step named and `PATH` settled | draft |
 | [UTERM-080](UTERM-080-accessibility-answers-while-a-page-waits-in-a-dialog.md) | Accessibility queries return while a browser page waits in its own dialog, with the card answering alone | draft |
 | [UTERM-081](UTERM-081-a-controller-can-command-the-tabs-of-a-restored-pane-it-adopts.md) | A controller that adopts a restored terminal or browser pane can command the tabs the user gives it | draft |
+| [UTERM-082](UTERM-082-a-local-ui-run-cannot-crash-the-users-apps.md) | A local UI test run cannot crash apps the user left open, even after the test daemon restarts | draft |
 
 ## Dependency Graph
 

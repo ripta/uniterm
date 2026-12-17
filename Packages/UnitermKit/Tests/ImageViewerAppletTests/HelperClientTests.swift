@@ -481,7 +481,9 @@ final class HelperClientTests: XCTestCase {
 
     client.open(try openedFile(ImageFixtures.png(), in: folder))
 
-    await expectEventually { log.ended != nil }
+    await expectEventually("no end, with events \(log.events), running \(client.isRunning)") {
+      log.ended != nil
+    }
     XCTAssertEqual(log.ended, .versionMismatch)
     XCTAssertFalse(log.ended?.offersRetry ?? true)
   }
@@ -545,7 +547,9 @@ final class HelperClientTests: XCTestCase {
 
     client.open(try openedFile(ImageFixtures.png(), in: folder))
 
-    await expectEventually { log.ended != nil }
+    await expectEventually("no end, with events \(log.events), running \(client.isRunning)") {
+      log.ended != nil
+    }
     XCTAssertEqual(log.ended, .versionMismatch)
   }
 

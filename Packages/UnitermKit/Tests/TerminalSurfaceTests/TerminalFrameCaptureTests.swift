@@ -21,7 +21,6 @@ final class TerminalFrameCaptureTests: XCTestCase {
   private var sessions: [any TerminalSession] = []
 
   override func setUp() async throws {
-    continueAfterFailure = false
     _ = NSApplication.shared
 
     sandbox = FileManager.default.temporaryDirectory.appending(

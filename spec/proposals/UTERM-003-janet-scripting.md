@@ -1010,6 +1010,11 @@ Amended 2026-11-09; see Decision Log.
   Ctrl-C ends the wait. A module that waits while it loads fails its import. The notes of 2026-11-09 and the As built
   lines that say the loop never runs describe the code before this fix. See
   `bugs/20261206-ev-sleep-returns-at-once-in-scripts.md`.
+- 2026-12-12: Amended the package loader for a bug. A module that waits while it loads now finishes loading before
+  its import returns, in a package as in a file loaded by Janet's own `import` or `dofile`. The package loader runs a
+  module's forms inside the importing form's fiber, so the host's loop serves the wait. Replaces "A module that waits
+  while it loads fails its import" in the entry of 2026-12-07, which held only for packages. See
+  `bugs/20261207-ev-wait-in-an-imported-file-returns-at-once.md`.
 
 ## References
 
