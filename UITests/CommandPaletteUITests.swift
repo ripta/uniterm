@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 
 /// Drives the command palette in the launched app. Each test proves a contract that only AppKit's
@@ -879,9 +880,61 @@ final class CommandPaletteUITests: UnitermUITestCase {
       let focus =
         terminal.frame == focusedFrame ? "holds the keyboard" : "does not hold the keyboard"
 
-      parts.append("Terminal \(index) \(focus), and its text ends \(tail).")
+      parts.append(
+        "Terminal \(index) \(focus) at \(Self.text(terminal.frame)), and its text ends \(tail).")
     }
 
-    return (parts + [focusReport(app)]).joined(separator: " ")
+    return (parts + [focusHolders(in: app), appWindows(), focusReport(app)])
+      .joined(separator: " ")
+  }
+
+  /// Every element in the app that claims keyboard focus, with its type and frame. In one failure a
+  /// `CompletionListTableView`, a class name Safari's frameworks use, held focus while a terminal
+  /// claimed it too. Its frame against the terminals' and the browser's says which view it serves.
+  private func focusHolders(in app: XCUIApplication) -> String {
+    let holders = app.descendants(matching: .any)
+      .matching(NSPredicate(format: "hasKeyboardFocus == true")).allElementsBoundByIndex
+    let browser = app.descendants(matching: .any)["browser"]
+    var parts = holders.filter(\.exists).map { element in
+      let label = element.label.isEmpty ? "" : " labeled '\(element.label)'"
+      return
+        "'\(element.identifier)' \(element.elementType.rawValue)\(label) at \(Self.text(element.frame))"
+    }
+
+    if parts.isEmpty { parts = ["none"] }
+
+    let browserFrame = browser.exists ? Self.text(browser.frame) : "none"
+
+    return "Focus holders: \(parts.joined(separator: "; ")). The browser is at \(browserFrame)."
+  }
+
+  /// uniterm's windows on screen, front first, as name, layer, and frame. A completion list is a
+  /// window of its own, so its layer and place show who opened it.
+  private func appWindows() -> String {
+    guard
+      let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID)
+        as? [[String: Any]]
+    else { return "The window list is unreadable." }
+
+    let windows = list.compactMap { info -> String? in
+      guard info[kCGWindowOwnerName as String] as? String == "uniterm",
+        let bounds = info[kCGWindowBounds as String] as? [String: CGFloat],
+        let x = bounds["X"], let y = bounds["Y"], let width = bounds["Width"],
+        let height = bounds["Height"]
+      else { return nil }
+
+      let name = info[kCGWindowName as String] as? String ?? ""
+      let layer = info[kCGWindowLayer as String] as? Int ?? 0
+      let frame = Self.text(CGRect(x: x, y: y, width: width, height: height))
+
+      return "'\(name)' layer \(layer) at \(frame)"
+    }
+
+    return
+      "uniterm's windows, front first: \(windows.isEmpty ? "none" : windows.joined(separator: "; "))."
+  }
+
+  private static func text(_ frame: CGRect) -> String {
+    "{\(Int(frame.minX)), \(Int(frame.minY)), \(Int(frame.width)) x \(Int(frame.height))}"
   }
 }
