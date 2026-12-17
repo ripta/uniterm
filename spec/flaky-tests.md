@@ -347,10 +347,17 @@ fixed ones.
 - Likely cause, not confirmed: a completion list from WebKit's `SafariPlatformSupport` takes keyboard focus and
   swallows the Return. The same framework's `SPRoundedWindow` already intercepts pointer moves in UI runs with a web
   view. See the hover test's comment in `CommandPaletteUITests.swift`.
-- Not known: what opens the completion list in a blank page, and whether a user's Return can be lost the same way.
-  The next step is to record each window's class, level, and owner, and the key window's first responder, when the
-  marker wait fails.
-- Status: likely cause named, not confirmed. Tracing for the window's owner is not yet added.
+- `CompletionListTableView` is a class name in Safari's frameworks in the system's shared cache. Its selectors sit
+  beside Safari's address-field completion and saved-account matching. WebKit loads Safari's support frameworks
+  into a web view's host, which fits the browser pane. It does not rule out AppKit's own text completion for the
+  terminal.
+- Not known: what opens the completion list, and whether a user's Return can be lost the same way.
+- Tracing added 2026-12-17: both marker waits now also name every element that claims keyboard focus, with its type
+  and frame, the browser's frame, and uniterm's windows on screen with their layer and frame. At the next sighting, a
+  list framed over the browser or in a window beside it points at WebKit. A list at a terminal's cursor points at
+  AppKit's text completion for the terminal, which `GhosttySurfaceView` does not turn off. It adopts no
+  `NSTextInputTraits`.
+- Status: likely cause named, not confirmed. Tracing in place.
 
 ### `ClosePreparationTests.testAnInsertThatFailsAfterTheFitCheckKeepsTheEntryAndItsPreparation`, a reopen that claimed the step first
 
