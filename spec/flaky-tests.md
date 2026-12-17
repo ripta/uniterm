@@ -144,6 +144,20 @@ fixed ones.
   `makeDefaults` is not fixed, so any test that launches twice with different appearances can still read the first.
 - Status: open. Seen once in CI.
 
+### `BrowserRemoteUITests.testAControllersFindScrollsToItsMatchAndSelectsIt`, a CONTAINS query that threw on a number
+
+- Seen: 2026-12-16, once locally, in a `make test-app-select UI_TESTS='BrowserRemoteUITests'` run. The other 10 tests
+  of the class passed. The check for the matched paragraph failed with `throwing "NSInvalidArgumentException: Can't
+  use in/contains operator with collection 1 (not a collection)" - the page has no matched paragraph`. It never failed
+  in CI, so it adds nothing to N. It ran 8th of 11 in its class, not first.
+- Cause, read from the exception: the query matched the page's static texts with `value CONTAINS`. One element of the
+  page reported the number 1 as its value, and the predicate throws on a value that is not a string. Which element
+  carries a number depends on what the page's accessibility tree holds at the moment of the query.
+- Fix 2026-12-16: the query matches the paragraph's exact text, as the same test already does for the page's top
+  paragraph. An equality never throws on a number. The test then passed alone. The failure was not reproduced on
+  demand, so the change pins the fix, not the sighting.
+- Status: fixed locally, no CI sighting. Stays under Potential until CI runs are clean.
+
 ### `make test-ci`, a quiet run of `run-swift-tests.sh` that lost its scratch folder
 
 - Seen: 2026-12-13, once in one CI attempt, in `package (0)` of PR #252, run 49100959240. The check that runs

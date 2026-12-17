@@ -779,9 +779,9 @@ final class BrowserRemoteUITests: UnitermUITestCase {
       NSPredicate(format: "identifier BEGINSWITH 'pane-' AND identifier != 'pane-1'")
     ).firstMatch
     let page = window.webViews.firstMatch
-    let needle = page.staticTexts.matching(
-      NSPredicate(format: "value CONTAINS %@", "uniterm-far-needle")
-    ).firstMatch
+    // An exact match, since a CONTAINS predicate throws on any element of the page whose value is a
+    // number.
+    let needle = page.staticTexts["The word uniterm-far-needle sits near the end."]
 
     XCTAssertTrue(pane.appears(timeout: 10), "the layout opened no pane")
     XCTAssertTrue(
