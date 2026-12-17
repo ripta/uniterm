@@ -2,7 +2,7 @@
 
 **Status:** accepted
 **Created:** 2026-12-11
-**Updated:** 2026-12-15
+**Updated:** 2026-12-17
 
 ## Dependencies
 
@@ -305,6 +305,7 @@ The hand-over and its consent text ship together, so no run gains a tab the user
 - 2026-12-15: No decision earns an ADR. ADR-14 P1 and P3 already decide the principle behind the mark, and the rule for
   owners while controlled is a mechanism inside two applets. The user accepted the proposal. It said "The workaround is `open-tab`, which the controller
   owns." The browser refuses a program's `open-tab`.
+- 2026-12-17: Scheduled as UTERM-081 M1-M2 in queue.md.
 
 ## References
 

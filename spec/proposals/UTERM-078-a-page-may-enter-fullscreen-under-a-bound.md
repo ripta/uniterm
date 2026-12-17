@@ -2,7 +2,7 @@
 
 **Status:** accepted
 **Created:** 2026-12-10
-**Updated:** 2026-12-15
+**Updated:** 2026-12-17
 
 ## Dependencies
 
@@ -462,6 +462,7 @@ None.
   the browser applet.
 - 2026-12-15: Impacts names UTERM-080, whose M4 depends on M2 and works inside the bound on leaving fullscreen. No
   decision changed.
+- 2026-12-17: Scheduled as UTERM-078 M1-M2 in queue.md.
 
 ## References
 

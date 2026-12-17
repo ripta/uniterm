@@ -2,7 +2,7 @@
 
 **Status:** accepted
 **Created:** 2026-12-12
-**Updated:** 2026-12-16
+**Updated:** 2026-12-17
 
 ## Dependencies
 
@@ -659,6 +659,7 @@ None.
   at the next Makefile run's start.
 - 2026-12-16: Accepted. No decision earns an ADR. Each governs how this project runs its own tests, and `CLAUDE.md`
   "UI Runs and Other Apps" is their home.
+- 2026-12-17: Scheduled as UTERM-082 M1-M5 in queue.md.
 
 ## References
 

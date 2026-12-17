@@ -2,7 +2,7 @@
 
 **Status:** accepted
 **Created:** 2026-12-10
-**Updated:** 2026-12-15
+**Updated:** 2026-12-17
 
 ## Dependencies
 
@@ -478,6 +478,7 @@ Depends on UTERM-078 M2, which lets pages enter fullscreen.
   leaves fullscreen, or the other tab's dialog is dismissed with a notice, by a probe run first.
 - 2026-12-15: The user accepted the proposal. No decision earns an ADR: ADR-07 already states the principle, and each
   rule here stays inside the browser applet.
+- 2026-12-17: Scheduled as UTERM-080 M1-M4 in queue.md.
 
 ## References
 

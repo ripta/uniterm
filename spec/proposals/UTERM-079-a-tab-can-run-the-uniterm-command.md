@@ -2,7 +2,7 @@
 
 **Status:** accepted
 **Created:** 2026-12-10
-**Updated:** 2026-12-15
+**Updated:** 2026-12-17
 
 ## Dependencies
 
@@ -263,6 +263,7 @@ None.
 - 2026-12-15: ADR candidate (cuts across the system): a program run from a pane reaches the app that pane belongs to.
   Declined: it shapes only the pane environment, one component.
 - 2026-12-15: Accepted after the review gate.
+- 2026-12-17: Scheduled as UTERM-079 M1-M2 in queue.md.
 
 ## References
 
