@@ -753,6 +753,8 @@ final class TerminalLinkClickTests: XCTestCase {
 private final class BareHost: AppletHost {
   var texts: [String] = []
 
+  func outcomeRoute() -> (any AppletOutcomeRoute)? { nil }
+
   func applet(
     _ applet: any Applet, send delivery: StatusDelivery, level: StatusLevel, text: String
   ) -> StatusRecordID? {

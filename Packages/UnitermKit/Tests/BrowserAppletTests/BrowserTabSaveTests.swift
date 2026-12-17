@@ -353,6 +353,43 @@ final class BrowserTabSaveTests: XCTestCase {
       posts(host).last?.text ?? "")
   }
 
+  /// Catches a write failure lost when the pane's window closes during the write. The window takes
+  /// the pane's host with it, so the applet holds no host by the time the write fails. The route the
+  /// save took from the host when it began must still carry the failure.
+  func testAFailureAfterTheWindowClosedTakesTheRouteTheSaveBeganWith() async throws {
+    let (applet, host) = try restored([("https://example.com/", "Ex")], selected: 0)
+    let (started, startedSignal) = AsyncStream.makeStream(of: Void.self)
+    let (release, releaseSignal) = AsyncStream.makeStream(of: Void.self)
+
+    applet.tabSaving.write = { _, _ in
+      startedSignal.yield()
+
+      for await _ in release { break }
+
+      return .failure(CocoaError(.fileWriteNoPermission))
+    }
+
+    let save = Task {
+      await applet.writeTabs(
+        to: SavePanelChoice(
+          url: URL(fileURLWithPath: "/nonexistent/orphan.uniterm-tabs"),
+          contentType: TabSetFormat.tabSet.contentType))
+    }
+
+    for await _ in started { break }
+
+    applet.close()
+    applet.host = nil
+    releaseSignal.yield()
+
+    _ = await save.value
+
+    XCTAssertEqual(posts(host).last?.level, .error)
+    XCTAssertTrue(
+      posts(host).last?.text.contains("\u{201C}orphan.uniterm-tabs\u{201D}") ?? false,
+      posts(host).last?.text ?? "")
+  }
+
   /// Catches a save that writes after its pane closed while the panel was up. The user's pick
   /// arrives after the close, and nothing is written or said.
   func testAPaneThatClosesWhileThePanelIsUpWritesNothing() async throws {

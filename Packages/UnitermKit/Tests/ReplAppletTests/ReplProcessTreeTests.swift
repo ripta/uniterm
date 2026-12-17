@@ -24,6 +24,8 @@ private final class SessionRecordingHost: AppletHost {
     self.scriptHost = scriptHost
   }
 
+  func outcomeRoute() -> (any AppletOutcomeRoute)? { nil }
+
   func applet(
     _ applet: any Applet, send delivery: StatusDelivery, level: StatusLevel, text: String
   ) -> StatusRecordID? {

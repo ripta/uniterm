@@ -913,6 +913,36 @@ public final class WindowSet {
     return true
   }
 
+  /// Whether `controller`'s window is one of the set's open windows. A window leaves the set as it
+  /// closes, before its controller is released.
+  func holds(_ controller: MainWindowController) -> Bool {
+    controllers.contains { $0 === controller }
+  }
+
+  /// Shows an outcome whose window has closed, when no window is open. The default is an alert,
+  /// so the user hears at once. Tests replace it.
+  var presentOrphanedOutcome: @MainActor (AppletNotice) -> Void = WindowSet.runOutcomeAlert
+
+  /// Shows the outcome of the user's work whose window closed before the work ended. The active
+  /// window's bar shows it, with the host as its source, since a pane number from the closed window
+  /// names another pane here. It always takes a turn on the bar, since the pane that might have
+  /// explained it is gone. With no window open, it shows in an alert at once instead of waiting
+  /// for a window, since a quit before then would lose it.
+  func deliverOrphaned(_ notice: AppletNotice) {
+    guard let controller = activeController else { return presentOrphanedOutcome(notice) }
+
+    controller.statusCenter.deliver(
+      .message, level: notice.level, source: .uniterm, text: notice.text)
+  }
+
+  private static let runOutcomeAlert: @MainActor (AppletNotice) -> Void = { notice in
+    let alert = NSAlert()
+    alert.alertStyle = notice.level == .info ? .informational : .warning
+    alert.messageText = notice.text
+    alert.addButton(withTitle: "OK")
+    alert.runModal()
+  }
+
   /// Posts to the active window. With no window open, the message waits and goes to the next
   /// window that opens. The wait is bounded. Past the limit, the oldest info or warning goes
   /// first, and an error goes only when every held message is one. What goes is counted, and the

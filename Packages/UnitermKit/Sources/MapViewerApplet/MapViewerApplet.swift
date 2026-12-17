@@ -1661,7 +1661,12 @@ extension MapTab {
   /// the pane's own path the save started from. That path may be a link, and `url` its resolved
   /// target, so the two are never compared. Save As passes nil, since it records its bytes once the
   /// pane takes the new file.
+  ///
+  /// The route is taken before the write, since the pane, its window, and its host may all be gone
+  /// by the time it fails.
   private func write(_ bytes: Data, to url: URL, recordingFor path: String?) async -> Bool {
+    let route = pane?.host?.outcomeRoute()
+
     switch await writeFile(bytes, url) {
     case .success:
       if let path, path == record.path { savedDocument = bytes }
@@ -1672,12 +1677,16 @@ extension MapTab {
       return true
 
     case .failure(let error):
-      pane?.postWriteFailure(
-        AppletNotice(
-          .error,
-          "\u{201C}\(url.lastPathComponent)\u{201D} could not be saved: "
-            + error.localizedDescription),
-        from: self)
+      let notice = AppletNotice(
+        .error,
+        "\u{201C}\(url.lastPathComponent)\u{201D} could not be saved: " + error.localizedDescription
+      )
+
+      if let pane {
+        pane.postWriteFailure(notice, from: self, through: route)
+      } else {
+        route?.deliver(notice)
+      }
 
       return false
     }

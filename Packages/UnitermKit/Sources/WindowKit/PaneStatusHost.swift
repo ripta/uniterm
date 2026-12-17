@@ -48,6 +48,27 @@ final class PaneStatusHost: AppletHost {
     window?.statusCenter.deliver(delivery, level: level, source: source, text: text)
   }
 
+  /// The route holds this host weakly and the window set strongly. The set outlives every window,
+  /// so the route still reaches the user once the window and this host are gone.
+  func outcomeRoute() -> (any AppletOutcomeRoute)? {
+    guard let set = window?.windowSet else { return nil }
+
+    return PaneOutcomeRoute(host: self, set: set)
+  }
+
+  /// Delivers an outcome as the pane's own notice, while the pane's window is still open. False
+  /// once the window has closed. A closing window may still exist for a turn, but the set no longer
+  /// holds it, and its bar is gone from the screen.
+  func deliverToOpenWindow(_ notice: AppletNotice) -> Bool {
+    guard let window, window.windowSet?.holds(window) == true else { return false }
+
+    window.statusCenter.deliver(
+      AppletAlerts.delivery(of: notice, origin: .user), level: notice.level, source: source,
+      text: notice.text)
+
+    return true
+  }
+
   func appletDidExit(_ applet: any Applet) {
     window?.appletDidExit(applet)
   }

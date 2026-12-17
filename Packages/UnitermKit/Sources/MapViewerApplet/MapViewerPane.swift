@@ -541,14 +541,19 @@ public final class MapViewerApplet: Applet, SourceReplacing, TabAdding, ViewerTa
   /// This one notice outlives the pane. The write had already started, so the user must learn the
   /// file was not saved. Every other notice stays dropped for a closed pane. An open pane delivers
   /// it as any other notice. A closed pane has no tabs on show, and the notice names its file.
-  func postWriteFailure(_ notice: AppletNotice, from tab: MapTab) {
+  ///
+  /// A closed pane delivers it through the route the write took when it began. The pane's window
+  /// may have closed too, and taken the pane's host with it.
+  func postWriteFailure(
+    _ notice: AppletNotice, from tab: MapTab, through route: (any AppletOutcomeRoute)?
+  ) {
     guard closed else {
       post(notice, origin: .user, from: tab)
 
       return
     }
 
-    alerts.deliver(notice, origin: .user, from: self, to: host)
+    alerts.deliver(notice, through: route, from: self, to: host)
   }
 
   /// Asks the user a yes or no question for a tab, through the host.
