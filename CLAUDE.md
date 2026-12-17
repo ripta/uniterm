@@ -94,6 +94,11 @@ pays for itself, so this project goes further than logging it.
 - When the cause is unknown, add the tracing or logging that would name it at the next sighting, and land that. The
   entry in `spec/flaky-tests.md` says what the new evidence will show and where to read it.
 - The fix follows the rules in `spec/flaky-tests.md`: never a retry, a longer wait, or a weaker assertion.
+- A CI job that failed from a flake is not rerun until a fix or new tracing for it has landed. This overrides the
+  merge-fix loop's rule that allows one rerun of a flaky check.
+- A job that never ran gets a rerun. An example is a job GitHub cancelled because no runner picked it up. Rerun only
+  that job, with `gh run rerun --job <id>`. Never use `gh run rerun --failed` when a flaked job is among the failures.
+  It reruns the flaked shard too.
 
 ## External Versions
 
