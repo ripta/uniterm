@@ -155,5 +155,5 @@
 | [20261212-dont-save-does-not-stop-a-map-write-already-under-way](20261212-dont-save-does-not-stop-a-map-write-already-under-way.md) | Don't Save does not stop a map write already under way | proposed |
 | [20261212-a-drivers-save-from-its-own-pane-may-outlive-its-run](20261212-a-drivers-save-from-its-own-pane-may-outlive-its-run.md) | A driver's save from its own pane may outlive its run | not-reproducible |
 | [20261212-the-async-continue-after-failure-check-misreads-strings-and-async-calls](20261212-the-async-continue-after-failure-check-misreads-strings-and-async-calls.md) | The async continue-after-failure check misreads strings and `async` calls | fixed |
-| [20261215-pause-page-group-check-looks-one-hop](20261215-pause-page-group-check-looks-one-hop.md) | A controller may pause a page whose pop-up chain still shares its page group | open, not confirmed |
+| [20261215-pause-page-group-check-looks-one-hop](20261215-pause-page-group-check-looks-one-hop.md) | A controller may pause a page whose pop-up chain still shares its page group | fixed |
 | [20261216-repl-stuck-in-c-tests-interrupt-on-a-blocked-thread](20261216-repl-stuck-in-c-tests-interrupt-on-a-blocked-thread.md) | Two REPL stuck-in-C tests send the first interrupt on a blocked thread, not a started read | open, not confirmed |

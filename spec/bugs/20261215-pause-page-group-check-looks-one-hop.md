@@ -1,7 +1,8 @@
 # A controller may pause a page whose pop-up chain still shares its page group
 
-**Status:** open
-**Validation:** not confirmed; traced in code during the UTERM-080 review, not run.
+**Status:** fixed 2026-12-16
+**Fixed:** 2026-12-16
+**Estimate:** small; no open design decisions (see "Fix 2026-12-16")
 
 ## Observed
 
@@ -32,3 +33,22 @@ Expected: the pause is refused. Suspected actual: it is allowed, and C's timers 
 Follow the relation through every hop, and keep the link when an intermediate tab closes. Design call: either keep a
 strong record of each tab's page-group root, or ask WebKit which pages share the group. UTERM-080 needs the same chain
 for its fallback when a content process id is unknown, so the two could share one helper.
+
+## Fix 2026-12-16
+
+A regression test reproduced it. Page A opened pop-up B, and B opened pop-up C. B closed and was released, and C then
+named no opener. A controller's `watch-debugger` on A was allowed.
+
+The design call resolved one way. Asking WebKit by content process does not name the page group: the smoke record
+shows a pause stops a pop-up's timers but not a view of the same process pool. The process id also reads nil on a
+macOS that drops the private property. A record taken when each tab opens follows the link WebKit makes, since a
+pop-up joins its opener's group when it opens. The record never drops that link, so it errs toward refusing.
+
+- `BrowserTab.swift`: each tab keeps `pageGroup`, its own ID or the group of the tab that opened it. It is a value,
+  so the link holds after a tab between them closes. A pop-up whose web view is rebuilt keeps its group, which errs
+  toward refusing a pause.
+- `BrowserApplet+Debug.swift`: `requireIsolatedPageGroup` refuses a tab when any other open tab shares its group.
+- `BrowserDebuggerTests.swift`: the regression test. It failed before the fix.
+
+Not proved by a run: that C still freezes with A once B is gone. The check refuses either way, which is the safe side.
+UTERM-080's fallback for an unknown content process can read the same field.
