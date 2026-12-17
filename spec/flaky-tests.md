@@ -337,7 +337,20 @@ fixed ones.
   shared focus report. At the next sighting, the marker in terminal 1 means the click did not move the keyboard. The
   command line with no marker line means the shell took the keys and never ran them. Neither means the keys went
   nowhere a terminal shows.
-- Status: cause unknown, tracing in place.
+- Seen again: 2026-12-17, in CI `app (0)` attempt 2 of #257, run 50009063109, at 09:07. #257 changes the palette's
+  go-to tab lookup and the terminal's mouse calls, but the first sighting predates both. The tracing fired.
+- Evidence: terminal 0 held the keyboard. Its text ended `% echo far-marker` with no output line, so the click moved
+  the keyboard and the shell echoed every key. Only the Return never ran. The focus report found a
+  `CompletionListTableView`, labeled `Auto-Complete 0 Results`, with keyboard focus. uniterm's own sources make no
+  such table. The layout holds a blank browser, and the first sighting saw a `SafariPlatformSupport` window go key
+  just before the click.
+- Likely cause, not confirmed: a completion list from WebKit's `SafariPlatformSupport` takes keyboard focus and
+  swallows the Return. The same framework's `SPRoundedWindow` already intercepts pointer moves in UI runs with a web
+  view. See the hover test's comment in `CommandPaletteUITests.swift`.
+- Not known: what opens the completion list in a blank page, and whether a user's Return can be lost the same way.
+  The next step is to record each window's class, level, and owner, and the key window's first responder, when the
+  marker wait fails.
+- Status: likely cause named, not confirmed. Tracing for the window's owner is not yet added.
 
 ### `ClosePreparationTests.testAnInsertThatFailsAfterTheFitCheckKeepsTheEntryAndItsPreparation`, a reopen that claimed the step first
 
