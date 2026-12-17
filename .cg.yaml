@@ -10,6 +10,7 @@ restrict:
     message: "use cg_* tools instead of calling the rt binary"
 allow:
   - prefix: [./Packages/UnitermKit/.build/arm64-apple-macosx/debug/ScriptHelper]
+  - prefix: [./scripts/check-async-continue-after-failure.sh]
   - exact: [./scripts/check-sandbox-off.sh]
   - exact: [./scripts/check-sandbox-off.sh, .build/DerivedData/Build/Products/Debug/uniterm.app]
   - exact: [./scripts/check-test-pasteboards.sh]
