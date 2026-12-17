@@ -1602,6 +1602,10 @@ extension MapTab {
     guard await readAccepts(captured, revision: revision) else { return false }
     guard await write(bytes, to: url, recordingFor: nil) else { return false }
 
+    // The file is saved. A tab that closed during the write keeps the file it closed with, as its
+    // pane's reopen does, and starts no watch.
+    guard !closed else { return true }
+
     record.path = url.path
     record.bookmark = nil
     record.startDirectory = url.deletingLastPathComponent().path
