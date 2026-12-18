@@ -1,8 +1,8 @@
 # UTERM-082: A Local UI Run Cannot Crash the User's Apps
 
-**Status:** draft
+**Status:** accepted
 **Created:** 2026-12-12
-**Updated:** 2026-12-12
+**Updated:** 2026-12-16
 
 ## Dependencies
 
@@ -51,107 +51,614 @@ What has landed:
 What is still exposed:
 
 - The daemon can crash by itself. It did once in 17 days, at 22:21 on 2026-12-09. That crash has its own bug,
-  `spec/bugs/20261209-testmanagerd-crashed-as-a-ui-run-ended.md`. After it, the next run puts every long-lived app it
-  reaches at risk.
-- XCUITest reads the frontmost app before each event. Whatever the user left in front gets a session.
-- A Calculator the user had open before the run is driven by four tests, since the helper leaves it running.
+  `spec/bugs/20261209-testmanagerd-crashed-as-a-ui-run-ended.md`. After it, every long-lived app stays at risk for as
+  long as it outlives the restart. It crashes at the end of the first run that opens a session into it under the new
+  daemon. That run need not be the first one after the restart. The fourth crash, WezTerm at 23:02 on 2026-12-12,
+  came under a daemon that had served two runs before.
+- Local runs reached apps that no test names. WezTerm, Chrome, Preview, and CharacterPalette each held a session. How
+  a run reached them is unknown. A CI repro on 2026-12-15 found that being in front when XCUITest sends an event is not
+  enough. See "Facts checked on 2026-12-15". The fourth crash's kept log gives one lead. The run's only request for a
+  session into WezTerm came during `PaneInspectorUITests.testATabsMarkersShowInItsSectionAndGoWhenTheTabDropsThem`.
+  It came after the test's clicks on the Window menu, and before its next scroll. `testmanagerd` had just found no
+  interrupting elements over a 69 by 34 element. It looked up WezTerm 63 ms later, on the same thread. WezTerm was
+  in front at the test's start, and behind uniterm at the reach. The log is kept in
+  `.build/crash-evidence-20261212/`.
+- A Calculator the user had open before the run is driven by six tests. Four call the helper, which leaves it
+  running. `TextViewerUITests` and `MenuBarUITests` carry their own copies of the helper's code.
+- `MenuBarUITests.testTheDropDownRendersLikeASystemMenu` names Control Center and opens its battery drop-down, as a
+  reference capture. Control Center outlives every daemon.
 
 Two things were tried or decided already, and this proposal does not reopen them:
 
 - A guard that stopped a local run after a daemon restart landed as "Stop a UI run that would crash apps an earlier
   run reached". It was removed the same week by "Remove the guard that stopped local UI runs". It blocked every local
-  run until other apps were reopened, for a case seen once in 17 days.
+  run until other apps were reopened, for a case seen once in 17 days. Narrowed 2026-12-15; see Decision Log. That
+  guard's set, every app that had loaded `XCTAutomationSupport`, stays retired. "Does a local run say when it starts
+  under a new daemon?" brings back a stop for the apps a run opened a session into, and no others.
 - A report to Apple. The bug file records that the user decided against it on 2026-12-10. It is out of scope here.
 
 Fixing the daemon's own crash is also out of scope. It belongs to its bug.
 
+### Facts checked on 2026-12-15
+
+A throwaway CI repro ran as draft PR #256, closed unmerged. One job ran one UI class twice and ended `testmanagerd`
+between the runs, as the cause report's repro did. An app that both runs reached holds a session from each daemon, so it
+crashes as the second run ends. The second round's results:
+
+| App | What the run did to it | After the restart |
+|---|---|---|
+| Calculator | In front when each run started, the way a helper app would be | survived |
+| Stickies | Came forward mid-run from uniterm's shell, then went behind before XCUITest's next event | survived |
+| Chess | Came forward from uniterm's shell, and was in front when XCUITest sent an event, in both runs | survived |
+| Finder | Stayed behind | survived |
+| TextEdit | Named by the test through `XCUIApplication(bundleIdentifier:)` | crashed, `EXC_BAD_ACCESS` at `0x20` |
+
+- The TextEdit crash is the positive control. It shows the mechanism fired in this job.
+- Each app that holds a session logs "Automation Mode has been disabled" once for each session as a run ends. Only
+  TextEdit logged it: once after the first run, and twice after the second. No other app logged it.
+- So on this runner, only the app the test named got a session. An app in front at an event got none.
+- That leaves the local reach unexplained. Something in a local full-suite run reached WezTerm, Chrome, Preview, and
+  CharacterPalette, and this repro did not reproduce it.
+- `vmmap` cannot tell reached apps apart on the runner. Nearly every process listed `XCTAutomationSupport` before
+  any run, including loginwindow, the Dock, Finder, and TextEdit. The cause report's `vmmap` check does not hold there.
+- The first round's test failed early, so it sent no event while another app was in front. Nothing crashed after
+  its restart, and it named no app, so it showed nothing. Its poll slept the main thread, so the runner never saw Chess
+  come forward.
+
+The CI runner is itself a macOS guest:
+
+- `kern.hv_vmm_present` is 1. The model is `VirtualMac2,1`, an "Apple M1 (Virtual)" with 3 CPUs and 7 GB of memory, on
+  macOS 26.7.3 with SIP disabled. Its host name is `Ankas-Virtual-Machine`, an Anka guest. Anka, Tart, and UTM all run
+  macOS guests through Apple's Virtualization framework.
+- CI runs every UI class in this guest on each pull request, so the display, WebKit, and MapKit classes run in a guest
+  of this kind today.
+- A scoped run's time in a guest on this Mac was not measured. CI's guest runs on other hardware, so its times do not
+  compare.
+- Tart's quick start says its macOS Tahoe base image is a 25 GB download. No source states the size of an image with
+  Xcode. The disk a guest takes on this Mac was not measured.
+
+The second login session:
+
+- `com.apple.testmanagerd` is a LaunchAgent limited to the `Aqua` and `LoginWindow` session types. So each GUI login
+  session gets its own daemon. A second account's run needs that account logged in to the GUI.
+- Whether a UI run can start in a session that is not in front was not checked. Web search was not available to the
+  session that checked.
+
+The user decided on 2026-12-15 not to create virtual machines or more user accounts on this Mac. So the guest and
+second-session facts above that need one stay unmeasured.
+
 ## Design Decisions (Settled)
-
-None yet.
-
-## Design Decisions (Open)
 
 ### Does uniterm close the exposure that is left?
 
-Candidates, with "no change" first:
+Candidates were: no change; close it fully, through a guest, a second login session, or sending local runs to CI;
+close the known reaches and find the unknown one at its next sighting; and close the known reaches only.
 
-- **No change.** The rules in `CLAUDE.md` stay the whole answer. The exposure left needs the daemon to crash by
-  itself, which was seen once in 17 days. When it happens, the next local run may crash the app in front and any open
-  Calculator. Unsaved work in those apps is lost. The session's check after the run reports it, and does not prevent
-  it. The bug would close as won't fix, which only the user decides.
-- **Keep the user's apps out of reach**, by one of the mechanisms in the next question.
+Decision: close every reach the code or the evidence names, and find the unknown reach after every run, while it is
+still harmless.
 
-### Which mechanism keeps the user's apps out of reach?
+- Every test that names an app of the user's stops naming it. Six call sites name Calculator: the four through
+  `bringCalculatorForward`, plus `TextViewerUITests` and `MenuBarUITests`, which have their own copies. One test
+  names Control Center. See "What replaces the reaches into Calculator?" and "What happens to the reach into Control
+  Center?".
+- After every local UI run, passing or failing, the UI targets list each process outside the build that the run
+  opened a session into. `testmanagerd` logs each such request at default level, as "requested endpoint for process
+  with pid N", so a run can read its own window. A reach under one daemon is harmless. So the list names a reach on
+  its first, harmless occurrence, before a restart makes it fatal.
+- The 2026-12-12 reach into WezTerm is chased now, not at its next sighting. The kept log ties it to one test,
+  `PaneInspectorUITests.testATabsMarkersShowInItsSectionAndGoWhenTheTabDropsThem`, between a click on a Window menu
+  item and the scroll that follows it. The test can be rerun with another long-lived app open, and its list read. No
+  daemon restart is needed. A local rerun puts an app outside the build in front, one the user is not running, and
+  quits it after the run, since a reach under one daemon is harmless. A CI rerun is the cross-check. The cause found
+  is removed in the same milestone.
 
-No candidate is ranked yet. Each rests on a fact that M1 checks.
+The full close is out of reach. A guest or a second login session on this Mac contradicts the user's decision of
+2026-12-15. Sending local runs to CI would need a push the user approves for each scoped check. It would also amend
+`CLAUDE.md` "Test Scope", and compete for CI's cap of five macOS jobs. Unattended runs would lose their UI checks.
+
+Leaves undone: a reach that happens only on a local machine, and meets a daemon crash before its fix lands, still
+crashes the app. The after-run list tells the session which test caused it.
+
+The after-run list is its own record. It does not change what UTERM-060 keeps after a failed run.
+
+**Decided by:** proposal-reviewer (autonomous), 2026-12-15
+
+### What replaces the reaches into Calculator?
+
+Original question: which mechanism keeps the user's apps out of reach? Its candidates are kept at the end of this
+entry. The decision above settled the direction, so the question became what replaces the six reaches into
+Calculator.
+
+Candidates this review weighed: a test-owned helper app; Calculator, skipping the test when the user's Calculator
+runs; Calculator, quit and relaunched before the test; and also bringing the helper forward from the Makefile before
+the first test.
+
+Decision: a test-owned helper app. It is its own target, built with the UI test bundle and kept outside the app
+bundle. Every one of the six sites goes through one helper function, which launches the helper fresh and quits it in
+teardown. No test names the user's Calculator.
+
+- It is the only candidate that owns the other app's whole lifecycle, whatever the reach mechanism turns out to be.
+  Folding the six sites into one function also removes the two copies.
+- Skipping when Calculator runs would silently drop six tests' local coverage whenever the user has Calculator open.
+  An unattended run would still pass.
+- Quitting and relaunching loses the user's Calculator state, and still names a user's app.
+- Bringing the helper forward from the Makefile is left out. The local log shows WezTerm in front at all 44 test
+  starts of the fourth crash's run, and it got no session from them. The CI repro shows the same for an app in front
+  at an event. No failure mode names this step. If the WezTerm chase finds that the reach lands on whatever app is in
+  front, the step comes back as a new decision.
+
+ADR-10 governs the helpers the app ships, so it does not cover this fixture. That holds only while the fixture stays
+outside the app bundle.
+
+The original question's candidates, as the proposal held them before this review:
 
 - **Run local UI tests in a macOS virtual machine.** This is the complete option. The guest holds none of the user's
   apps, so no run can reach one, whatever the daemon does. It also frees the user's screen and keyboard during a run.
   It costs 60 to 100 GB of disk and a setup step. Unchecked: which tool runs the guest, how much slower the suite
   gets, and whether the display, WebKit, and MapKit tests behave the same inside it. Some terminal tests already fail on
-  the host when its display is off, so a guest's display is a real question.
+  the host when its display is off, so a guest's display is a real question. Checked 2026-12-15: CI already runs every
+  UI class in an Anka guest on Apple's Virtualization framework. The disk estimate and the slowdown on this Mac stay
+  unchecked, and the user decided not to create a guest on this Mac.
 - **Run local UI tests in a second login session.** A second user account holds none of the user's apps either. It
   needs no disk for a guest. Unchecked: whether a UI run can start in a session that is not in front, and whether each
-  login session gets its own `testmanagerd`.
+  login session gets its own `testmanagerd`. Checked 2026-12-15: the LaunchAgent plist gives each GUI session its own
+  daemon. Whether a run starts in a session not in front stays unchecked, and the user decided not to create another
+  account on this Mac.
 - **A test-owned app in both exposed places.** The Makefile's UI targets bring a small helper app forward before the
   first test, so XCUITest's own reads land on it. The four tests that bring Calculator forward bring the helper
   instead, so a Calculator the user left open is never driven. This changes nothing about how a run starts. Unchecked:
   whether XCUITest reads only the frontmost app, or every app that comes forward during a run. If it reads more, this
-  option leaves the user's apps exposed whenever one comes forward.
+  option leaves the user's apps exposed whenever one comes forward. Checked 2026-12-15: in the CI repro, neither the
+  app in front at the start nor the app in front at an event got a session. So a helper in front draws nothing that the
+  repro shows a need for. The four tests' half covers a reach the repro did show, since a named app gets a session.
 - **The helper app for the four tests only.** It covers an open Calculator and nothing else. The frontmost app stays
   exposed.
 
+**Decided by:** proposal-reviewer (autonomous), 2026-12-15
+
+### What happens to the reach into Control Center?
+
+`MenuBarUITests.testTheDropDownRendersLikeASystemMenu` names `com.apple.controlcenter`, and opens the battery
+drop-down when Control Center lists one. A person reads that capture beside uniterm's drop-down. The `exists` query
+opens a session even on a Mac with no battery item. Control Center outlives every daemon. launchd relaunches it after
+a crash, but its crash report would count under `CLAUDE.md` and stop the session's UI runs.
+
+Candidates were: drop the battery capture everywhere; capture it through the raw Accessibility API from the test
+runner; open it on CI only; end Control Center when the test finishes; and keep it.
+
+Decision: drop the battery capture everywhere. The test keeps its structural checks and its capture of uniterm's own
+drop-down. Its doc comment loses the battery capture.
+
+- The capture's consumer is finished. UTERM-076 M3 is `DONE`, and the user's check on 2026-12-07 found that the
+  drop-down matches the system's.
+- A raw Accessibility capture would reach Control Center outside the after-run list, by design. It would also need
+  the runner to be trusted for Accessibility, and a prompt on CI has nobody to answer it.
+- A capture on CI only would need an exemption in the CI failure below. CI keeps test results only when a job fails,
+  so a passing run's capture is lost. The CI guest likely shows no battery item at all.
+- Ending Control Center from a test ends a system process on the user's Mac. Its relaunch re-lays out the menu bar
+  while other `MenuBarUITests` run.
+- Keeping it contradicts "Does uniterm close the exposure that is left?", which lists this reach as one to close.
+
+Leaves undone: a person judging the drop-down's look opens the battery menu by hand, with one click on the same bar.
+
+**Decided by:** proposal-reviewer (autonomous), 2026-12-15
+
+### What does a run do when its after-run list names a process outside the build?
+
+Candidates were: print and pass everywhere; fail on CI only for an outside process still running at the run's end;
+fail on CI for any outside process; fail everywhere; and a source check that fails when `UITests` names a bundle ID
+outside the build.
+
+Decision: CI fails for any entry the build does not own, whether or not that process still runs. Every entry is
+printed, locally and on CI, in the run's closing summary, with its bundle ID, pid, and the test that was running. A
+local run passes on the list alone. Before the failure turns on, the list is read on every CI shard, and each entry
+it finds is removed or shown to be the build's own. The failure turns on only after the Control Center removal and
+the WezTerm chase have landed, since an entry the chase owns cannot be removed before it. An entry that can be
+neither removed nor shown to be the build's own becomes a new decision, and the failure stays off until it is
+settled. No allowlist is built here. A process on an allowlist would pass CI and still crash on the user's Mac after
+a restart.
+
+- On CI nothing can crash, since each runner starts with a new daemon. A CI failure stands in for the local danger.
+  It stops a reach from landing.
+- A filter on whether the process still runs answers the wrong question. A test that launches TextEdit and ends it
+  passes CI with TextEdit gone. On the user's Mac, `XCUIApplication.launch()` first ends the user's running TextEdit,
+  and loses its unsaved work.
+- Failing a local run would make a passing run exit nonzero for a reach that is harmless under one daemon. The printed
+  entry is enough there, since the session reads it.
+- The build owns a process when its path sits under this run's build products, or its responsible process does. A
+  `/Users/` prefix is not that test, since a user's app in `~/Applications` would pass it.
+- The source check is left out. It guards the same contract as the CI failure, which already catches a named app
+  before it lands, and it would miss a reach that comes from anything but a name.
+
+This brings a new failure into every pull request's CI. It is tagged as an addition.
+
+**Decided by:** user, 2026-12-16
+
 ### Does a local run say when it starts under a new daemon?
 
-This is separate from the mechanism, and only matters when the user's apps stay in reach.
+Original question, with its candidates before this review: "No", as today, where the session learns of a crash from
+the reports folder after the run. Or "A line, and no stop", where the UI targets record the daemon each run ended
+under, and a run that starts under another daemon prints one line that names the apps at risk.
 
-- **No.** As today. The session learns of a crash from the reports folder after the run.
-- **A line, and no stop.** The UI targets record the daemon each run ended under. A run that starts under another
-  daemon prints one line that names the apps at risk, and goes on. This is the removed guard's record without its
-  stop. It prevents nothing by itself. It tells the user which apps to reopen before the run ends.
+Candidates this review weighed:
+
+- No.
+- A line compared only with the last run's daemon. It fails the fourth crash's pattern. A run under the new daemon
+  that does not reach the app records the new daemon, and the next run warns about nothing.
+- A line carried forward, with no stop. It repeats at every run's start and in its closing summary until the app
+  exits.
+- A stop for the reached apps, with no instruction to reopen them early.
+- A reopen-now instruction, the carried record, and a stop for the reached apps.
+
+Decision: the reopen-now instruction, the carried record, and a stop for the reached apps.
+
+- The closing summary of a run whose list names an app outside the build tells the user to reopen that app now,
+  while its session is harmless. `CLAUDE.md` "UI Runs and Other Apps" has the session tell the user at once.
+  Reopening clears the session, since the session lives in the process.
+- After each run, the UI targets add each reached app to a record kept per user, shared by every worktree as the run
+  lock is. Each entry keeps
+  the app's pid, start time, and bundle ID, or its executable path when it has no bundle ID, and the daemon pid that
+  reached it, with that daemon's start time. That pid comes from the run's own `testmanagerd` log lines. The record is
+  merged across runs, and written inside the lock.
+- The record lives in a per-user folder outside `/tmp`, one the system does not purge. macOS's `tmp_cleaner` runs
+  every night and deletes old files in `/tmp`, so a record there could vanish before the restart it guards against.
+  The pid and start time make an entry from before a reboot harmless, since it matches no running app. Each write
+  prunes the entries whose app no longer runs. The lock stays in `/tmp`.
+- A local run refuses to start while a recorded app still runs with the same pid, start time, and bundle ID, and a
+  daemon other than the current one reached it. The refusal names each such app, and says to reopen it. Finding no
+  daemon at the start counts as a new daemon.
+- The stop has no override. An override would be a knob that an agent could set to get past the stop. A session
+  whose run refuses records the refused classes as not run.
+- The stop follows the app, not the terminal that starts the run. When the app at risk is the terminal the user works
+  in, the only way out is to reopen it. That closes its shells, at a moment the user picks. The crash the stop
+  prevents would close them at a moment nobody picks, as the run ends.
+
+Why the stop, and not only a line. Agents start most local runs, and read output only when the run ends. A line at
+the start reaches an agent only after that run may have crashed the app. A crashed terminal takes its shells with it,
+which is data loss. The stop prevents that crash. The line does not.
+
+The removed guard's reason does not carry to this stop. That guard counted every app that had loaded
+`XCTAutomationSupport`, which is nearly every process, so it blocked every run after a restart. This stop counts only
+the apps a run opened a session into. In the fourth crash's run, two of 46 endpoint requests went outside the build:
+one into Calculator, which a test names, and one into WezTerm. After the reaches the tests name are gone, the record
+is normally empty.
+
+This narrows Motivation's statement that the proposal does not reopen the removed guard. Motivation now says what this
+decision brings back. It is tagged as an addition.
+
+Leaves undone: a run outside the Makefile targets, such as a raw `xcodebuild` or Xcode's own test button, meets no
+stop of its own. Its reaches are recorded at the next Makefile run's start, which reads the log since the last read.
+If the system log keeps too little for that, a run outside the Makefile targets writes no record. A daemon that
+restarts mid-run is caught only at the next run's start. An app reached before this lands is never recorded, so the
+first restart after it lands is unguarded for that app. Amended 2026-12-16; see Decision Log.
+
+Held at the review gate: the whole-proposal review found four more cases this stop would need. They are the record's
+format across worktrees at different commits, a run interrupted before it writes the record, a record that cannot be
+read, and what the refusal says for a system process that cannot be reopened by hand. Each one exists only because of
+the stop. They are not built into the design until the user decides whether the stop stays. The user kept the stop
+with these four cases on 2026-12-16. "How the record survives worktrees, interruptions, and faults" settles them.
+
+Dissent left standing: none at the ruling. The design judge ruled on it after three critic passes. The coordinator's
+last pick was the carried line with no stop. The judge found that the line reaches an agent-driven run too late, and
+that correctness outranks the stop's cost to local runs.
+
+**Decided by:** user, 2026-12-16
+
+### How the record survives worktrees, interruptions, and faults
+
+The user kept the stop with four cases on 2026-12-16. This settles each one.
+
+Checkouts at different commits share the record. Candidates were: fields only added, and unknown ones ignored; a
+format number that a newer record bumps; and both. Decision: both, with three rules.
+
+- Fields are only added, and the format number goes up only for a change an older reader would misread.
+- A writer keeps every field it does not know, on each entry it keeps. Every run merges and prunes, so every reader is
+  also a writer. Without this rule an older worktree's run would strip a newer field for everyone.
+- A field missing from an entry reads as the value that stops the run.
+- A reader meeting a lower format number reads it with that number's meaning. A reader meeting a higher one refuses to
+  start, names the file, and says to run from an up-to-date checkout.
+- The record is internal to uniterm's own scripts, so `CLAUDE.md` "External Versions" does not bind its number.
+
+A run interrupted before it writes the record. Candidates were: write it from the exit trap; leave a start marker that
+the next run reads; and both. Decision: both, with the record behind its own lock.
+
+- One after-run function runs on every exit path, the exit trap included, so Ctrl-C and SIGTERM still write.
+- Each run leaves a start marker with its log window's start. The next run's start finds a marker with no finished
+  record, reads that window from the log, and records its reaches before it checks the stop. The marker is cleared
+  only after a read and merge that succeeded. A run ended by SIGKILL is covered this way.
+- The record has a lock of its own, and each write goes to a temporary file that is then renamed into place. The
+  screen lock cannot serve, since `lockf` releases it on SIGTERM to the process group while the child's exit trap
+  still runs. A waiting run could then start and write over the trap's write.
+
+A record that cannot be read. Candidates were: refuse; warn and start as if empty; and move it aside and start.
+Decision: refuse.
+
+- The refusal names the file and what could not be read. It lists every bundle ID and path a plain scan of the file
+  finds.
+- It says that after a logout or a restart every entry is harmless, since none matches a running pid and start time,
+  so the file is safe to delete then. Only the user deletes it.
+- Warning and starting would run unguarded, and that run's own write would replace the file and lose its entries.
+
+The refusal for a process the user cannot reopen by hand. Candidates were: say to log out; print the command that ends
+it; and say "reopen it", as for an app. Decision: say it by kind, with logging out as the fallback.
+
+- A regular app: quit it and reopen it.
+- A background app job, or a named launchd job that launchd starts again: the command that restarts it, such as
+  `launchctl kickstart -k gui/<uid>/<label>`. The kind comes from `launchctl print gui/<uid>` and the app's
+  activation policy.
+- A process that is not managed, or whose kind is unknown: log out and back in. Ending such a process by hand, such as
+  `loginwindow`, would end the login session without save prompts.
+- "Reopen it" fails for a process such as CharacterPalette, which has no way to quit in the interface. The stop has no
+  override, so that would leave the user stuck.
+
+`CLAUDE.md` "UI Runs and Other Apps" says a session never deletes or edits the record, and never quits, ends, or
+reopens an app a refusal names. It tells the user. An agent that ran the printed command would close a terminal's
+shells at a moment the user did not pick.
+
+Leaves undone: a checkout from before the stop lands writes no record and checks none.
+
+**Decided by:** proposal-reviewer (autonomous), 2026-12-16
+
+### What happens when the guard itself fails, and to runs outside the Makefile?
+
+Three more cases turned up while settling the four above. The user decided all three at the review gate.
+
+Decision: both failures fail closed, and each run's start reads the log since the last read.
+
+- A run whose write to the record fails exits nonzero, even when its tests passed.
+- A start that cannot read a leftover marker's log window, because the window has aged out of the system log,
+  refuses. It says why.
+- The record keeps the time through which the log was last read. Each Makefile run's start reads the endpoint lines of
+  this user's daemons from that time to now, for every test session. So a run from Xcode or a raw `xcodebuild` gets
+  recorded at the next Makefile run's start, before that run checks the stop. This subsumes the start marker's read.
+- That read rests on a fact nobody has measured. The system log must keep a few days of these lines, and reading them
+  at the start must be quick. M5 measures it first, with `log show` over a 3-day window on this Mac. If it fails, the
+  read is not built, and the refusal decision's Leaves undone line says what stays unguarded.
+- Reading every test session means another worktree's uniterm shows up in the lines. A process counts as the build's
+  own when it sits under any checkout's build products, or the runner is its responsible process.
+
+**Decided by:** user, 2026-12-16
+
+## Design Decisions (Open)
+
+None.
 
 ## Risks
 
-- **A virtual machine or a second session changes what the UI tests prove** — likelihood: medium, impact: medium.
-  Tests that need a real display, WebKit's GPU process, or MapKit may pass or fail differently there. Mitigation: M1
-  runs the classes that reach each of the three in the candidate setup, and compares them with a run on the host,
-  before any decision rests on it.
-- **The helper app does not draw XCUITest's reads** — likelihood: unknown until M1, impact: high. If XCUITest reads
-  apps other than the one in front, the helper leaves the user's apps exposed and the bug stays. Mitigation: M1's CI
-  repro settles it before the mechanism is chosen.
-- **Local UI runs get slower or harder to start** — likelihood: medium, impact: medium. A guest adds boot and sync
-  time to every scoped run, and scoped runs are how most fixes are checked. Mitigation: M1 measures one scoped class
-  both ways.
+- **The WezTerm chase does not find what reached the user's apps** — likelihood: medium, impact: high. Chrome,
+  Preview, and CharacterPalette were reached too, with no test tied to them. A cause found for WezTerm may not explain
+  them. Mitigation: the after-run list names every reach on its first, harmless occurrence, with the test that was
+  running. The closing summary asks the user to reopen the app then. The stop covers an app the user has not yet
+  reopened when the daemon restarts.
+- **Apple changes the log line the reach list reads** — likelihood: medium, impact: high. "requested endpoint for
+  process with pid N" is not a published interface. A new macOS or Xcode could reword it. The list would then come up
+  empty, so the CI failure, the reopen-now instruction, and the stop would all go quiet with nothing to show it. The
+  line that gives each pid its bundle ID and path is unpublished too. Mitigation: a run in which a test launched
+  uniterm always opens a session into it. Such a run whose log holds no endpoint line fails its after-run step,
+  locally and on CI. A run that only lists the classes, or whose tests all skip, opens none and is not held to this.
+  An endpoint whose path cannot be resolved counts as outside the build, so a reworded path line fails loudly.
+- **The CI failure fires on system processes outside the build** — likelihood: medium, impact: medium. No one has read
+  a full suite's list. WebKit's processes and AppKit's XPC services live outside the build products. Mitigation: M2
+  reads the list on every CI shard before the failure turns on in M4. An entry that can be neither removed nor shown
+  to be the build's own becomes a new decision, and the failure stays off until it is settled.
+- **The stop refuses local runs while the user keeps a reached app open** — likelihood: low, impact: medium. The
+  terminal the user works in is the likeliest case. Starting the run from another terminal does not help, since the
+  stop follows the app. Accepted: the refusal names the app, and reopening it clears the stop. For a terminal, that
+  closes its shells at a moment the user picks, instead of a crash at a moment nobody picks. The case needs a reach
+  the tests no longer name, and a daemon restart before the user reopens the app. CI still runs every class on each
+  pull request.
+- **Another worktree's uniterm is reached by this run** — likelihood: low, impact: medium. A debug uniterm that another
+  session keeps open from another worktree's build has the same bundle ID. Whether XCUITest attaches to it, or ends it
+  at `launch()`, is unchecked. Mitigation: M2 runs one test with another worktree's uniterm open, and records what the
+  list shows. Its path sits outside this run's build products, so the list names it if it is reached.
+- **The helper app trips the project's sandbox check** — likelihood: high, impact: low. `scripts/check-sandbox-off.sh`
+  fails unless every target in the project turns the App Sandbox off. Mitigation: M1 builds the helper with the
+  sandbox off and outside the app bundle, so ADR-10, which covers shipped helpers, does not reach it.
 
 ## Milestones
 
-### M1: Check the facts the mechanisms rest on
+### M1: Tests stop naming the user's apps
 
 **Status:** NOT STARTED
 
-Milestones after this one wait for the open questions above. This one runs before they are settled, since it is what
-settles them. Its CI repro needs a pushed branch, so it needs the user's approval to push.
+- A test-owned helper app builds as its own target with the UI test bundle, outside the app bundle, with the App
+  Sandbox off, and `scripts/check-sandbox-off.sh` passes.
+- The six sites that named Calculator go through one helper function. It launches the helper from this build's
+  products by URL, never by bundle ID, and quits it in teardown. `grep` finds no `com.apple.calculator` in `UITests`.
+- The helper shows one small window at a fixed frame clear of the window frames the tests plant, so it covers no
+  uniterm element the tests click.
+- `MenuBarUITests.testTheDropDownRendersLikeASystemMenu` no longer names Control Center, and its doc comment no longer
+  names the battery capture. `grep` finds no bundle ID outside the build in an `XCUIApplication(bundleIdentifier:)`
+  call in `UITests`.
+- The UI classes these sites live in pass: `PaneInspectorUITests`, `PendingRequestsUITests`, `QuestionsWireUITests`,
+  `TextViewerUITests`, and `MenuBarUITests`.
 
-- A CI repro like the one in the cause report shows which apps hold `XCTAutomationSupport` after a run with a helper
-  app in front and a second app that comes forward mid-run. It never runs on the user's machine.
-- A note names a tool that runs a macOS guest on this machine, with the disk it took.
-- One scoped UI class is timed on the host and in the guest.
-- The classes that reach the display, WebKit, and MapKit run in the guest, and each difference from the host is
-  listed.
-- A note says whether a UI run starts in a second login session, and whether that session has its own daemon.
-
-### M2: Build the chosen mechanism
+### M2: Each run lists the processes it reached
 
 **Status:** NOT STARTED
 
-- A local UI run that starts under a new `testmanagerd` leaves every app of the user's running.
-- `CLAUDE.md` "UI Runs and Other Apps" says what a session still checks after a run.
+- After every local UI run, passing or failing, the UI targets print each process outside the build that the run
+  opened a session into, with its bundle ID, pid, and the test that was running. They read it from the run's own
+  `testmanagerd` lines, and take only the lines whose test session is this run's runner.
+- A process counts as the build's own when its path sits under this run's build products, or its responsible process
+  does. An app in `~/Applications` counts as outside. The path comes from the run's own log, since most reached
+  processes have exited by the run's end. It is read from the session lines of the form
+  `<bundle>@<path> processName: X pid: N`, which the fixtures use too. An endpoint whose path or owner cannot be
+  resolved counts as outside.
+- `scripts/report-crash-reports.py` classifies a crash the same way. Today its `/Users/` prefix marks a crash of an
+  app in `~/Applications` as the build's own, so that crash gets no warning.
+- A run in which a test launched uniterm, and whose log holds no endpoint line, fails its after-run step, locally and
+  on CI. A run that only lists the classes, or whose tests all skip, passes it. Whether a test launched uniterm comes
+  from the runner's own marks, not from Apple's lines, so a reworded log cannot turn this check off.
+- Fixture logs prove the parser. An outside endpoint with its path line yields that entry and the running test's name.
+  A log with only the build's own endpoints yields nothing. An unresolvable pid counts as outside. A crash-report
+  fixture whose process sits under `/Users/<name>/Applications` is flagged outside the build.
+- One test runs with another worktree's uniterm open, and the As built block records what the list shows.
+- The list is read on every CI shard, and the As built block records each entry and whether it was removed or shown
+  to be the build's own. An entry that can be neither becomes a new decision in this proposal.
+
+### M3: The reach into WezTerm is found and removed
+
+**Status:** NOT STARTED
+
+- `PaneInspectorUITests.testATabsMarkersShowInItsSectionAndGoWhenTheTabDropsThem` is rerun locally, with an app
+  outside the build in front that the user is not running. That app is quit after the run. A CI rerun with a
+  long-lived app open is the cross-check. Each list shows whether the test opened a session into that app, and the
+  As built block records both results.
+- The rerun app is in front at the test's start and behind uniterm at the point of the reach, as WezTerm was.
+- The As built block names the `XCUIElement` call in flight at the reach, read from the gesture records.
+- When a rerun reproduces it, the cause is named, and the test no longer reaches the app. The rerun shows no endpoint
+  into it.
+- When neither rerun reproduces it, the As built block says so, with what was tried. The first risk then stays as
+  written, and the after-run list names the reach at its next sighting.
+- When the cause is that the reach lands on whatever app is in front, bringing the helper forward before the first
+  test is raised as a new decision, not built here.
+
+### M4: CI fails on a reach outside the build
+
+**Status:** NOT STARTED
+
+- The failure turns on only after M1 and M3 have landed, and after M2's read left no entry undecided.
+- A CI shard fails when its list names a process outside the build, whether or not that process still runs. A local
+  run passes on the list alone.
+- A throwaway branch whose test names an app outside the build fails its shard, and the As built block records it.
+
+### M5: A run warns and stops for an app a past daemon reached
+
+**Status:** NOT STARTED
+
+- A run whose list names an app outside the build says, in its closing summary, to reopen that app now.
+- The UI targets keep the per-user record in a folder outside `/tmp` that the system does not purge, and that a
+  sandboxed session in this project can read and write. `~/.config` is denied to those sessions. It is merged
+  across runs, written inside the lock, and pruned of apps that no longer run. Each entry keeps the daemon's pid and
+  start time.
+- A local run refuses to start while a recorded app still runs with the same pid, start time, and bundle ID, and a
+  daemon other than the current one reached it. An entry with no bundle ID matches on its executable path. The
+  refusal names each such app. A test proves the fourth crash's pattern: an app reached under one daemon is still
+  named after two runs under the next.
+- Finding no daemon at a run's start counts as a new daemon.
+- No app that a Makefile run reached and recorded can crash after a daemon restart, since a run that would reach it
+  again refuses first. This replaces the check that a run under a new daemon "leaves every app of the user's
+  running", which no design passes for a reach that no run has recorded.
+- `CLAUDE.md` "UI Runs and Other Apps" says what a session does with the list and with a refusal. It tells the user at
+  once, and records the refused classes as not run. It never deletes or edits the record, and never quits, ends, or
+  reopens an app a refusal names.
+- A record written by a newer format with an unknown field keeps that field after an older checkout's run merges it.
+  An entry missing a field stops the run. A record with a higher format number refuses and names the file.
+- A run ended by SIGTERM writes its reaches from the exit trap. A run ended by SIGKILL leaves a marker, and the next
+  run's start records that window's reaches before it checks the stop. The marker stays when that read fails.
+- A run queued behind one that SIGTERM ended cannot write over the first run's record write. The record has its own
+  lock, and each write is a rename of a finished file.
+- An unreadable record refuses the run, names the file, lists the bundle IDs and paths a plain scan finds, and says
+  it is safe to delete after a logout or restart.
+- The refusal gives the step for each kind of process: quit and reopen for an app, the restart command for a launchd
+  job, and logging out for a process that is not managed or whose kind is unknown.
+- `make test-ci` points its run at a scratch record, so a real record on the machine neither refuses it nor fails it.
+- A run whose write to the record fails exits nonzero, even when its tests passed. A start that cannot read a leftover
+  marker's window refuses, and says why.
+- First in this milestone: `log show` over a 3-day window on this Mac is timed, and the As built block records whether
+  the 2026-12-12 endpoint lines would still be found at that age. When the log keeps enough, each start reads the
+  endpoint lines since the record's last read, for every test session. A UI test started from Xcode is then named at
+  the next Makefile run's start. When it does not, the As built block says so, and the read is not built.
 
 ## Decision Log
 
 - 2026-12-12: Drafted from the bug file by a triage run. (bug triage) The run built nothing, since each fix left is a
   design call or rests on an unchecked fact. The removed guard and the declined report to Apple are recorded in
   Motivation as closed.
+- 2026-12-15 (discovery run): A CI repro, draft PR #256, closed unmerged, and a research pass checked the facts M1
+  named. The results are under "Facts checked on 2026-12-15". M1 was a design spike, which is not a milestone. It is
+  removed, and M2 is now M1. No queue row names either. The user decided on 2026-12-15 not to create virtual machines
+  or more user accounts on this Mac, so the guest timing, the guest's disk, and the second-session start stay
+  unchecked. Correction of fact: Motivation said "XCUITest reads the frontmost app before each event. Whatever the
+  user left in front gets a session." The repro gave no session to the app in front at an event. No decision was
+  made.
+- 2026-12-15: Review start: 1 milestone, 0 settled decisions, 3 risks, no `**Live after:**` lines or row gates, no
+  queue rows. Out of scope: the removed run guard, a report to Apple, and the daemon's own crash. The user asked for
+  an autonomous review of the three open questions. Baseline commit: "Record what discovery found for the six draft
+  proposals".
+- 2026-12-15: Correction of fact. Motivation said "After it, the next run puts every long-lived app it reaches at
+  risk." The bug file's fourth crash, on 2026-12-12 at 23:02, came under a daemon nearly two days old, which had
+  served two runs before. So an app stays exposed for as long as it outlives a restart, until the first run that
+  opens a session into it under the new daemon. Motivation now says so, and names that crash.
+- 2026-12-15: Correction of fact. Motivation said "A Calculator the user had open before the run is driven by four
+  tests, since the helper leaves it running." Six tests drive it, and one test names Control Center. Motivation now
+  lists them, and names the fourth crash's lead on how the run reached WezTerm.
+- 2026-12-15 (autonomous): Close every reach the tests name, list each run's reaches into other processes after every
+  run, and chase the 2026-12-12 reach into WezTerm now. A full close needs a guest or a second account on this Mac,
+  which the user decided against, or local runs sent to CI. Converged in 1 pass.
+- 2026-12-15 (autonomous): The six Calculator call sites move to one helper function that drives a test-owned helper
+  app, built outside the app bundle. The Makefile does not bring the helper forward, since being in front gave no
+  app a session. Converged in 1 pass.
+- 2026-12-15 (autonomous): Drop the battery drop-down capture from `MenuBarUITests`, so no test names Control
+  Center. UTERM-076's check against it is done. Converged in 2 passes.
+- 2026-12-15 (autonomous, addition): CI fails for any process outside the build that a run opened a session into,
+  once every shard's list has been read. Every entry is printed locally and on CI, and a local run passes on the list
+  alone. Brings in a new CI failure on every pull request. Converged in 2 passes.
+- 2026-12-15 (autonomous, judge, addition): A run tells the user to reopen each reached app now. A carried per-user
+  record keeps each reach with the daemon that made it. A local run refuses to start while a recorded app that
+  another daemon reached still runs, with no override. The judge ruled after three passes, on the budget trigger. The
+  line alone reaches an agent-driven run only after that run may have crashed the app. This narrows Motivation's
+  statement that the removed guard is not reopened. Motivation said "Two things were tried or decided already, and
+  this proposal does not reopen them". It now says that guard's set stays retired, and that a stop for the reached
+  apps comes back.
+- 2026-12-15 (autonomous): Risks rewritten for the settled design. The three risks before named a guest or a second
+  session, and a helper in front. No decision builds those, so they are withdrawn. Five risks replace them, each
+  mitigated or accepted. The one accepted is that the stop refuses local runs while the user keeps a reached app open.
+- 2026-12-15 (autonomous): Milestones rewritten for the settled design. M1 "Build the chosen mechanism" had no queue
+  row, so its number was free. It is now four milestones: tests stop naming the user's apps, each run lists the
+  processes it reached, the reach into WezTerm is found and removed, and a run warns and stops for an app a past
+  daemon reached.
+- 2026-12-15 (autonomous): Coherence review, first pass. Fixes:
+  1. The stop follows the app, so starting a run from another terminal does not clear it. The decision and the
+     accepted risk said it did. Both now give the real way out, which is reopening the app.
+  2. Correction of fact: "one of 46 endpoint requests went outside the build" is two of 46, Calculator and WezTerm.
+  3. Correction of fact: the lead said the WezTerm reach came "about 60 ms after its click on a context menu item". It
+     came after a click on a Window menu item, during a check for interrupting elements, before the panel scrolled.
+  4. The record moves out of `/tmp`, since `tmp_cleaner` purges it nightly. Each entry keeps the daemon's start time
+     too, since pids wrap within days.
+  5. The CI failure moves to its own milestone, M4, after M1 and M3. An entry the WezTerm chase owns cannot be
+     removed before the chase lands. An entry that can be neither removed nor owned becomes a new decision, and no
+     allowlist is built. The stop is now M5.
+  6. M3 reruns the test locally too, and records a result when neither rerun reproduces the reach.
+  7. Risk 2's premise is narrowed to runs that launch uniterm. Another worktree's uniterm is a new risk.
+  8. M1 and M2 gain checks that can fail: a fixed frame for the helper's window, and fixture logs for the parser.
+- 2026-12-15 (autonomous): Growth stop on the stop for reached apps. The coherence review found four more cases that
+  exist only because of it: the record's format across worktrees at different commits, a run interrupted before it
+  writes the record, an unreadable record, and the refusal's wording for a system process. They are held, not built,
+  and the question of whether the stop stays goes to the review gate.
+- 2026-12-15 (autonomous): Coherence review re-check converged. Correction of fact: the lead said "`testmanagerd` was
+  checking for interrupting elements over a 69 by 34 element when it looked up WezTerm." The check had ended 63 ms
+  before the lookup, on the same thread. Four checks are routed: M3 names the call in flight at the reach and places
+  its rerun app as WezTerm was. M2 reads paths from the session lines, and decides that a test launched uniterm from
+  the runner's own marks. M5 matches an entry with no bundle ID on its path.
+- 2026-12-16: Review gate, first call. The user kept the stop for reached apps, with its four held cases, as the
+  growth question's keep answer. The four cases resume under autonomous mode. The user kept CI failing on a reach
+  outside the build. The user narrowed the old milestone check "leaves every app of the user's running" to recorded
+  apps, now an M5 check. The user answered the question on the 2026-12-15 decision about virtual machines and user
+  accounts with a question of their own, so nothing rests on a new reading of it yet.
+- 2026-12-16: The user said a VM needs a stated reason. The settled design needs none. The one reason a VM was listed
+  was to keep every app out of reach from a reach nobody has explained. The after-run list, the reopen-now
+  instruction, and the stop cover that case on this Mac. So the reading the review used stands: no guest and no
+  second account is part of the design.
+- 2026-12-16 (autonomous): The four held cases are settled, after the user's keep. The record keeps unknown fields,
+  reads a missing field as a stop, and refuses a newer format. An interrupted run writes from its exit trap, and
+  leaves a marker the next run reads. The record has its own lock and atomic writes, since `lockf` releases the
+  screen lock on SIGTERM while the exit trap runs. An unreadable record refuses and lists what it can. The refusal
+  gives a step for each kind of process, with logging out as the fallback. `CLAUDE.md` forbids a session from deleting
+  the record or acting on a refusal. Converged in 1 pass.
+- 2026-12-16 (autonomous): Growth stop again on the stop for reached apps. The same pass found three more cases the
+  keep did not name: a run whose record write fails, a marker whose log window has aged out of retention, and reading
+  the log at each start for runs the Makefile did not start. The last one would also change the user's decision's
+  Leaves undone line. All three are held for the review gate.
+- 2026-12-16 (addition): Review gate, second call. The user chose to fail closed on a failed record write and on a
+  marker window that aged out of the log. The user chose to read the log since the last read at each start, so runs
+  outside the Makefile get recorded, if a 3-day log read proves workable first. Changed by the user: the refusal
+  decision's Leaves undone line said "a run outside the Makefile targets, such as a raw `xcodebuild` or Xcode's own
+  test button, writes no record and meets no stop." It now says such a run meets no stop of its own, and is recorded
+  at the next Makefile run's start.
+- 2026-12-16: Accepted. No decision earns an ADR. Each governs how this project runs its own tests, and `CLAUDE.md`
+  "UI Runs and Other Apps" is their home.
 
 ## References
 
@@ -159,3 +666,6 @@ settles them. Its CI repro needs a pushed branch, so it needs the user's approva
 - `spec/bugs/20261209-testmanagerd-crashed-as-a-ui-run-ended.md`
 - `spec/reports/20261210-ui-run-app-crash-cause.md`
 - `CLAUDE.md` "UI Runs and Other Apps"
+- space-armada/uniterm PR #256, the 2026-12-15 reach repro, closed unmerged. Its branch is
+  `agent/discovery/uterm-082-reach` on the fork
+- Tart's quick start, https://tart.run/quick-start/, for the 25 GB base image

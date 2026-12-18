@@ -1,16 +1,19 @@
 # UTERM-080: Accessibility Answers While a Page Waits in a Dialog
 
-**Status:** draft
+**Status:** accepted
 **Created:** 2026-12-10
-**Updated:** 2026-12-10
+**Updated:** 2026-12-15
 
 ## Dependencies
 
-None.
+- UTERM-078 M2, for M4 only. Pages cannot enter fullscreen until it lands.
 
 ## Impacts
 
-None known.
+- UTERM-078 — "What happens to a blocked page in fullscreen?" and M4 rely on its "What ends a fullscreen when uniterm or
+  the user asks, and the page does not answer?" and its 10 s bound.
+- UTERM-078 — "Which pages leave the tree?". A page in fullscreen moves out of `BrowserView`, so the rule cannot take it
+  out of the tree. See the risk "A blocked page in fullscreen".
 
 ## ADR Deviations
 
@@ -22,7 +25,7 @@ A snapshot of the app returns while a browser page waits in its own dialog. The 
 
 ## Motivation
 
-A page called `confirm()` in a browser pane, and uniterm showed its dialog card over the page. A UI test then asked whether the card's note existed. The XCTest runner logged a snapshot fetch from testmanagerd with a 65-second wait, and the test's 1-minute allowance ended it first. The Light and Dark runs stopped at the same query. The bug is not confirmed. Two runs hung at the same point, and the logs fit this cause. No other cause was ruled out, and VoiceOver was not tried.
+A page called `confirm()` in a browser pane, and uniterm showed its dialog card over the page. A UI test then asked whether the card's note existed. The XCTest runner logged a snapshot fetch from testmanagerd with a 65-second wait, and the test's 1-minute allowance ended it first. The Light and Dark runs stopped at the same query. A UI spike on 2026-12-15 confirmed the bug and its cause, under "Facts checked on 2026-12-15". VoiceOver was not tried.
 
 The likely cause is in `BrowserView.show(page:)`. It stacks the error page, the dialog card, and the pause view above the web view. The web view stays in the accessibility tree. While the page waits in `confirm()`, its content process does not answer, so a snapshot that asks the web view for its tree does not return. Nothing in `Sources/BrowserApplet` hides the web view from accessibility. `BrowserView` is itself an accessibility group.
 
@@ -30,11 +33,30 @@ Two UI tests avoid the query on purpose. See the doc comment on `testADialogInAC
 
 The bug is filed as `spec/bugs/20261206-accessibility-stalls-while-a-page-waits-in-a-dialog.md`.
 
+### Facts checked on 2026-12-15
+
+A throwaway UI test opened a page in the user's own browser tab. The page called `confirm()`, and the test timed one
+query for the card, `browser-dialog`, and its OK button. Each candidate sat behind a debug-only environment variable.
+The test and the candidates are on the local branch `agent/discovery/uterm-080-spike`, as the seed of the regression
+test.
+
+| Change | Query before the dialog | Query while the page waits |
+|---|---|---|
+| None | 0.11 s | never returned; the test's 1 minute allowance ended it |
+| The web view marked as not an element | 0.08 s | never returned |
+| `BrowserView.accessibilityChildren` leaves out the web view while the card shows | 0.11 s | 0.165 s, card and OK found |
+| The web view hidden while the card shows | 0.09 s | 0.162 s, card and OK found |
+
+- The cause is confirmed. The web view in the accessibility tree is what stalls the snapshot.
+- The existing pause-card UI test, `testAPausedPageShowsACardAndResumeClearsIt`, passed locally. Its queries for
+  `browser-paused`, `browser-paused-resume`, and `browser-paused-controller` answered while the page was paused in the
+  debugger, each within about 0.4 s. So a debugger pause does not stall the snapshot the way a dialog does.
+- A page dialog while the page is fullscreen ends fullscreen at once, per UTERM-078's probe. The card then shows in the
+  pane, never over a fullscreen page.
+- `syncDialog` has 10 call sites in 9 functions, not 11. `BrowserApplet.close()` also hides the card directly, without
+  `syncDialog`.
+
 ## Design Decisions (Settled)
-
-None yet.
-
-## Design Decisions (Open)
 
 ### Which API removes the page from the tree?
 
@@ -42,7 +64,25 @@ None yet.
 - Override `accessibilityChildren` on the web view, or on `BrowserView`, to return the card alone while it shows.
 - Hide the web view itself. This changes what the pane draws, and a sighted user would no longer see the page under the scrim.
 
-A UI test that queries the card while the page waits settles which one works.
+Checked 2026-12-15: the first candidate stalls like no change. The second and third both answer in about 0.16 s. The
+third changes what the pane draws.
+
+Chosen: override `accessibilityChildren` on `BrowserView`. While the page is out of the tree, the override leaves the
+page's web view out of the children. It decides at call time, by the rule in "Which pages leave the tree?", so no
+flag can go stale. The spike measured it at 0.165 s with the card and its OK button found, and the pane draws the same as before.
+
+Marking the web view as not an element stalled like no change. Hiding the web view answered too. But it removes the
+page a sighted user sees under the 70% scrim, and a hidden web view may report itself not visible to the page. An
+override on `BrowserWebView` was not measured. It would need the web view to learn its tab's card state, which brings
+back the stale-flag risk.
+
+The children list is not the only path to the web view. `BrowserApplet.focus()` makes the web view first responder
+whatever the page's process does. So a pane that takes the keyboard while its page is out of the tree puts focus in the
+blocked page. Keys
+then go to the page, and the app's focused element resolves into the web view. VoiceOver also walks navigation order,
+which the spike did not check. Both are checks on M1, so the fix covers every path an assistive client uses.
+
+**Decided by:** proposal-reviewer (autonomous), 2026-12-15
 
 ### Does the debugger pause view count?
 
@@ -51,30 +91,393 @@ A UI test that queries the card while the page waits settles which one works.
 - Cover only the dialog card. Plain behavior.
 - Cover the pause view too. The error page is not covered, since a page under it is not waiting.
 
-### Is the rule "card showing" or "process blocked"?
+Checked 2026-12-15: a debugger pause does not stall a query, per the pause-card UI test above. The pause view shows in
+two modes. `.paused` covers a paused page, and `.stopped` covers a debugger that could not confirm a resume.
+`holdsDialog` groups only `.paused` with a dialog.
+
+Chosen: cover only the dialog card. A paused page still answers a snapshot, so no failure needs a change. The grouping
+in `holdsDialog` serves the hang bound, where it means a silent page is not hung. It says nothing about accessibility.
+Leaving a paused page out of the tree would take it from VoiceOver users to fix nothing. A VoiceOver user can still
+reach page elements under the pause view that a sighted user cannot click. Nothing traced shows harm from that.
+
+**Decided by:** proposal-reviewer (autonomous), 2026-12-15
+
+### Which pages leave the tree?
+
+Asked as: is the rule "card showing" or "process blocked"?
 
 - Derive it from what `BrowserView` shows. The page leaves the tree while the card shows, whatever the process does. A pop-up that shares its opener's process and waits on the opener's `alert()` shows no card, so it still stalls.
 - Derive it from the process. This covers the pop-up. It needs a signal for a blocked process, which WebKit may not give.
 
+Checked 2026-12-15: WebKit's public API gives no signal for a blocked process. The host does keep each pop-up's opener,
+as a weak `opener` on `BrowserTab`, and `PageDialogs` can tell whether a tab holds a dialog. So the host could know that
+a pop-up's opener waits, without WebKit. A pop-up adopts the configuration WebKit hands it for its opener. Only code
+comments say the two share a content process. One says a pause of an opener stopped its pop-up's timers.
+
+Probed 2026-12-15, on the local branch `agent/discovery/uterm-080-popup-probe`: a page opened a pop-up with a click,
+and the pop-up opened selected. The background opener then called `alert()`, and the pop-up showed no card. Before the
+alert, a query for the address bar answered in 0.076 s. After it, the next query never returned, and the test's 1
+minute allowance ended it. So an opener's `alert()` does stall a snapshot while its pop-up is selected.
+
+Probed 2026-12-15, on the same branch: pane 1's page waited in `confirm()` under its card, with the spike's children
+filter leaving that page out. Pane 2 showed a page of the same site. The query answered in 0.116 s, with the card
+found. So in the plain case a page of the same site in another pane does not share the blocked process. The doc comment
+on `LiveContentViews` still says a content process can serve a tab in another pane. No probe has shown a case where it
+does.
+
+Chosen: a page leaves the tree while its content process also serves a page that waits in one of its own dialogs. A
+page under its own card is one case of the rule, since the dialog's page shares its own process.
+
+- An app-wide registry, like `LiveContentViews`, holds the live `PageDialogs` instances weakly. Which tabs wait is
+  read from their pending entries at call time, so the registry mirrors no dialog state. It does not use
+  `BrowserTab.holdsDialog`, which also counts a debugger pause.
+- At call time, through a provider the applet installs on `BrowserView`, the applet compares its selected page's
+  content process id with the ids of the waiting pages. `BrowserView` itself still holds no browsing state. The id
+  comes from `PrivateWebKit.contentProcessIdentifier`, the read hang recovery already uses. No id is stored, so none can
+  go stale.
+- When an id is unknown, as on a macOS that does not report it, the page leaves the tree while any tab in its whole
+  opener chain holds a dialog. The chain runs both ways and through every hop.
+- When the rule takes out the selected page and no card shows, the override puts a placeholder in its place. It is a
+  non-editing view that draws nothing and can take the keyboard. It names the tab whose dialog waits and says to
+  select that tab. Keyboard focus never goes to the blocked web view.
+
+The rule follows the process, which is what blocks. So a pop-up WebKit moved to another process stays in the tree, and
+a tab in another pane that shares the blocked process leaves it. A rule on the card alone leaves the probed pop-up stall
+in place. That fails the Summary, since the opener waits in its own dialog and the snapshot of the app never returns.
+A rule on the opener alone misses a chain of more than one hop and a tab in another pane. It also takes out a pop-up
+that no longer shares the process. Taking every browser page out while any dialog waits meets the goal too. But a
+background tab's dialog waits until the user selects that tab, so VoiceOver would lose every page for that long.
+
+Leaves undone: with no process id, a tab in another pane that shares the blocked process stays in the tree. So does a
+pop-up whose intermediate opener closed, since `opener` is weak. A sighted user sees a page that does not respond, with
+no visible note. A visible note would be a new UI element, and it is not part of this design.
+
+**Decided by:** user, 2026-12-15
+
+### Do capture and PDF output use the same rule?
+
+A capture of a tab and a page's PDF output already refuse a page under its own dialog. They check
+`dialogs.first(for: tab)` in `BrowserApplet+Capture.swift` and `BrowserApplet+PageOutput.swift`. Their doc comments say
+`takeSnapshot` and `createPDF` do not complete while the page's process waits. A selected pop-up whose opener waits in
+`alert()` passes that check. So the call is not refused at once, and it runs until the host's time bound. That is
+traced in code, not probed.
+
+Chosen: both use the rule in "Which pages leave the tree?". A capture or a PDF of a page whose content process serves a
+waiting dialog is refused at once, with the same refusal a page under its own dialog gets. This is the same failure as
+the stall: the host asks a blocked process and waits. One rule then serves accessibility, capture, and PDF output.
+
+Leaves undone: nothing for these two calls. Other host calls that wait on the content process were not surveyed.
+
+**Decided by:** user, 2026-12-15
+
+### Do run end and the hang bound use the same rule?
+
+A run end spares a scripted tab from its rebuild only when the tab has a dialog of its own. Otherwise it calls
+`rebuild`, and the rebuild ends the tab's content process with SIGKILL first. The hang bound skips a replacement only
+when `holdsDialog` is true for the tab itself. A pop-up shares its opener's content process, as the probe showed. So a
+run end, or a hang bound on a reload of the pop-up, can kill the process under an opener that waits in its own dialog.
+The opener's page dies, its dialog is dismissed, and input it held but had not sent is lost. The run-end path is traced
+in code. The hang-bound path is not probed.
+
+Chosen, amended 2026-12-15; see Decision Log:
+
+- A rebuild at run end, of a tab with no dialog of its own, drops the old view and ends its content process only when
+  no other live view uses that process. That is the check `killUnused` already makes against `LiveContentViews`. A
+  tab with its own dialog keeps waiting to be rebuilt, and its rebuild still ends its process, as today, even when
+  another tab shares it. Otherwise the page, which a run scripted, would resume on the dismissed answer. A tab that
+  shares the process recovers as it does from any lost process.
+- The hang bound treats a tab whose content process serves a waiting dialog as waiting, not hung, by the rule in
+  "Which pages leave the tree?". It does not replace the view, so it ends no process.
+
+The kill on a rebuild exists so that a page waiting in its own dialog never resumes on the answer. A tab with no
+dialog has no answer to resume on. Dropping its view ends its document without the kill. Deferring the rebuild instead
+would not help: the rebuild would still end the shared process after the opener's dialog is answered, so the opener's
+page would die right after the user answered it.
+
+Leaves undone: when a scripted tab waits in its own dialog at run end, answering it still ends the process another tab
+shares, as today. That tab reloads, and input it held is lost. A process that spins and is shared with another tab
+is still ended by the hang bound, as today, since it serves no waiting dialog.
+
+**Decided by:** user, 2026-12-15
+
+### How does a page that becomes blocked hear it?
+
+The rule is read at call time, which answers queries. Nothing fires when a page becomes blocked or unblocked. So focus
+already inside the selected pop-up stays in its web view when the opener calls `alert()`, since `syncDialog` finds no
+dialog for the pop-up and returns. VoiceOver keeps a cached tree, so without a layout-changed notification it keeps the
+stale page or the stale placeholder. A tab in another pane hears nothing from the other pane's dialog.
+
+- Each dialog that starts or ends announces the change. Each browser pane checks its page against the rule, posts a
+  layout-changed notification, and moves focus out of a page that is now blocked.
+- No announcement. Focus inside a page that becomes blocked stays there, and VoiceOver may read a stale tree.
+
+Chosen: each dialog that starts or ends announces the change, in both directions. The live `PageDialogs` lists make the
+announcement themselves, from their four mutators: `hold`, `settle`, `dismissAll(for:)`, and `dismissAll()`. So no
+`syncDialog` call site can miss it, and `close()`, which dismisses without `syncDialog`, is covered. Each browser pane
+then checks its page against the rule. It posts a layout-changed notification that names the element now in the page's
+place, so VoiceOver's cursor moves off blocked content. It moves focus out of a page that is now blocked. When the page
+returns to the tree, a pane whose keyboard sat on the page's stand-in gives it back to the page.
+
+Announcing only within the dialog's own pane covers every traced case, since a pop-up always opens in its opener's
+pane. But it leaves the settled rule's cross-pane case with focus in a page the rule takes out. No announcement leaves
+focus in a page that becomes blocked, against the settled rule.
+
+**Decided by:** proposal-reviewer (autonomous), 2026-12-15
+
+### Where does focus go when the selected page is out of the tree and no card shows?
+
+Focus never goes to the blocked web view. The address bar is an editable field, so typing would land there and a
+Return would submit it as an address.
+
+- A non-editing responder, such as the placeholder or `BrowserView` itself.
+- The address bar.
+- The placeholder as a non-editing first responder, and the blocked web view refusing first responder at call time,
+  through the same provider.
+
+Chosen: keyboard focus goes to the placeholder, made a non-editing view that can take first responder. The blocked web
+view refuses first responder at call time, through the provider the override uses, so no path can hand it the
+keyboard. That covers a mouse click on the frozen page too: with no card, nothing covers the page, and a click would
+otherwise make the web view first responder. VoiceOver reads the focused placeholder, which names the tab whose dialog
+waits, and a test can find it. Focus on `BrowserView` itself would read only as a group. The address bar is editable,
+and a stray Return would reload the page.
+
+The user's 2026-12-15 gate answer made the placeholder focusable in "Which pages leave the tree?".
+
+**Decided by:** proposal-reviewer (autonomous), 2026-12-15
+
+### What happens to a blocked page in fullscreen?
+
+A page in fullscreen sits in WebKit's own fullscreen window, outside `BrowserView`. Per UTERM-078's probe, nothing
+leaves fullscreen while the page's process is busy except ending the process.
+
+- An accessibility override on `BrowserWebView` that asks the same call-time provider. The web view keeps its class in
+  WebKit's fullscreen window. Whether an override on the web view itself keeps WebKit's web area out of the tree is not
+  probed. The spike measured only the parent's override.
+- End the content process at once. The pop-up leaves fullscreen, and the opener's page dies under its dialog.
+- Accept the risk. A snapshot stalls while a fullscreen pop-up's opener waits in a dialog. The opener's card can be
+  answered only from the pane, and the busy pop-up cannot leave fullscreen. So the user's only way out is UTERM-078's
+  Esc panel and its Replace Page choice, which ends the process and the opener's page with it.
+- Leave fullscreen as WebKit does for a page's own dialog. When a dialog starts in a process that also serves another
+  tab's fullscreen page, uniterm sends `cancelOperation` to that page's window. The page returns to the pane, where the
+  override covers it and the user can reach the card.
+- Dismiss the other tab's dialog. While a page in the dialog's process is fullscreen, the other tab's dialog is
+  answered as dismissed at once, and the pane posts a notice that names the tab and says its dialog was dismissed.
+  Nothing stalls and nothing dies, but the page's question gets the cancel answer without the user seeing it.
+
+Chosen, conditional on a probe: leave fullscreen with `cancelOperation` when the dialog starts. If the probe shows the
+exit waits on the blocked process, dismiss the other tab's dialog instead. M4 runs the probe first.
+
+UTERM-078's finding that nothing leaves fullscreen while the process is busy came from a page that spun, not one that
+waits on a dialog reply. Whether `cancelOperation` exits while the process waits on another page's `alert()` is not
+known. Leaving fullscreen keeps the dialog and the page. It reuses what WebKit does for a page's own dialog, and adds
+no rule. An accessibility override on `BrowserWebView` alone would fix the snapshot at best. A sighted user would stay
+stuck, since Esc waits on the process and the card sits in the pane behind WebKit's window. Their only exit would be
+UTERM-078's Replace Page, which ends the opener's page. Ending the process at once loses the opener's dialog and input,
+against M3. Accepting the risk leaves the stall and the same kill-only exit.
+
+The probe needs a standalone `WKWebView` with element fullscreen on, as UTERM-078's probes used. It was not run in this
+review. Nothing here can be built before UTERM-078 M2 lets pages enter fullscreen, so M4 depends on it.
+
+Leaves undone: until the probe runs, which of the two mechanisms ships is open. The fallback answers the opener's
+question with Cancel without showing it.
+
+**Decided by:** user, 2026-12-15
+
+## Design Decisions (Open)
+
+None.
+
 ## Risks
 
-- **The cause is wrong** — likelihood: unknown, impact: high. Hiding the page then removes it from VoiceOver while the stall stays. Mitigation: the first milestone confirms the cause with a UI test before any fix.
-- **A flag set in `syncDialog` goes stale** — likelihood: medium, impact: medium. `syncDialog` has 11 callers, and the selected web view is swapped in through `show(page:)`. Mitigation: derive the hidden state from what `BrowserView` shows.
+- **The cause is wrong** — likelihood: low, impact: high. Hiding the page would then remove it from VoiceOver while the stall stays. Mitigation: the 2026-12-15 spike confirmed the cause. Leaving the web view out of the tree made the query answer.
+- **A flag set in `syncDialog` goes stale** — likelihood: medium, impact: medium. `syncDialog` has 10 call sites, `BrowserApplet.close()` hides the card without it, and the selected web view is swapped in through `show(page:)`. Mitigation: the override decides at call time, from the page it holds and the registry of waiting views, so no flag is stored.
+
+- **A blocked page in fullscreen** — likelihood: medium once UTERM-078 lands, impact: high. A pop-up in fullscreen sits
+  in WebKit's own fullscreen window, outside `BrowserView`. Per UTERM-078's probe, only a page's own dialog ends
+  fullscreen. So a fullscreen pop-up whose opener waits in `alert()` would stall a snapshot that the override cannot
+  reach. UTERM-078's probe found that no request leaves fullscreen while the page's process is busy, and only ending the
+  process did. Mitigation: M4 leaves fullscreen when the dialog starts, or dismisses the other tab's dialog if the
+  probe shows the exit waits. See "What happens to a blocked page in fullscreen?".
+- **WebKit runs a frame in its own process** — likelihood: low, impact: medium. With site isolation, a cross-site
+  frame's dialog would wait in a process whose id differs from the main frame's id, so the comparison would miss it.
+  Mitigation: an M1 check puts the dialog in a cross-site frame, so the tests fail if WebKit turns this on.
+- **The id read runs on every accessibility call** — likelihood: low, impact: low. The read checks the selector's
+  name and encoding each time, and VoiceOver queries often. Accepted: the read has no side effect and does not touch
+  the content process, so its cost is bounded.
 
 ## Milestones
 
-### M1: Confirm the cause
+### M1: The card answers while the page waits
 
 **Status:** NOT STARTED
 
-Milestones wait for the open questions above.
-
 - A UI test waits for the card and then queries `browser-dialog-controller` while the page waits in `confirm()`. It hangs today.
-- The result says whether the web view's absence from the tree is enough.
+- A UI test selects a pop-up whose background opener waits in `alert()`. A query for the address bar and for the
+  placeholder answers. It hangs today.
+- With the card showing, focusing the pane puts the keyboard on the card, not the page. With the page out of the tree
+  and no card, focusing the pane never puts the keyboard in the page. In both, a query that reads the focused element
+  answers while the page waits.
+- Every path that gives the keyboard to the page honors the rule: `focus()`, Escape in the address bar, a typed load,
+  a new tab, lost content, a pop-up's insertion, a controller's input, and a click on the page area.
+- The pop-up is selected with the keyboard in it when its opener calls `alert()`. Focus leaves the page, and a query
+  that reads the focused element answers. After the opener's dialog is settled by any path, including a controller and
+  a closed pane, focus that sat on the stand-in returns to the page.
+- VoiceOver's cursor resting on the pop-up's content when its opener calls `alert()` moves to the placeholder.
+- For a page's own dialog, focus and the layout-changed notification end on the card, not on the placeholder, though
+  the announcement runs before `syncDialog` shows the card.
+- When focus returns to the page, the rule already reads the page as not blocked, and only one of the announcement and
+  `syncDialog` moves focus.
+- A test builds a tab in another pane that shares a blocked process, or records that the cross-pane announcement is
+  pinned by the fix, not by a reproduced bug.
+- A load that moves a page to a new process while its opener waits returns the page to the tree and gives its focus
+  back.
+- The focusable stand-in draws nothing on screen, no focus ring included.
+- The placeholder takes the keyboard only while its page is out of the tree with no card. A click on a gap in the
+  chrome while the page is in the tree leaves focus where it was.
+- The indexed children calls and the hit test leave out the web view while the page is out of the tree. A hit test
+  over the page area returns the card or the placeholder.
+- VoiceOver's cursor resting on page content when the dialog opens does not stall VoiceOver.
+- With the content process id unreadable, a pop-up whose opener waits leaves the tree through the opener chain.
+- A paused page stays in the tree. A query for a page element answers while the page is paused in the debugger.
+- A pop-up opened by a cross-site frame is selected while that frame waits in `alert()`. A query answers. The check
+  fails if WebKit puts the frame in its own process.
+- An accessibility probe, or a VoiceOver hand check, shows that navigation order also leaves out the web view while
+  the page is out of the tree.
+- After the opener's dialog is answered, the pop-up's page is back in the tree without the tab being reselected.
+- For each wait the host answers, a probe shows whether a snapshot stalls while it waits: `alert()`, `confirm()`,
+  `prompt()`, and the open-app question held in `decidePolicyFor`. Each wait that stalls takes its page out by the rule.
+
+### M2: Capture and PDF refuse a page whose process waits
+
+**Status:** NOT STARTED
+
+- A capture of a selected pop-up whose opener waits in `alert()` fails at once with `pageBlocked`. Today it runs to
+  the host's time bound.
+- A PDF of the same page fails at once, with the same error code a page under its own dialog gets.
+- Each refusal's message names the tab whose dialog waits and says to answer it there. It does not send the caller to
+  a dialog on the page itself.
+- A capture and a PDF of a page whose opener is not waiting still succeed.
+
+### M3: Run end and the hang bound spare a process that serves a waiting dialog
+
+**Status:** NOT STARTED
+
+- A run ends while its pop-up is scripted and its opener waits in `alert()`. The pop-up is rebuilt, and the opener's
+  page and dialog survive, both before and after the dialog is answered. Today the shared process is killed.
+- A run ends while the opener and its pop-up are both scripted, and the opener waits in its dialog. The pop-up's
+  rebuild leaves the process alone while the opener uses it. Answering the opener ends the process, so the opener's
+  page never resumes, and neither tab stays marked as ended on a view that already recovered.
+- A rebuilt tab whose process no other view uses still has that process ended, at run end and after its own dialog is
+  answered. The tab's own view does not count as another user of its process.
+- A pop-up rebuilt while its opener waits loads in a new process, or loads once the dialog is answered. The hang bound
+  does not replace it meanwhile, including while its new view has no process id yet.
+- A timer the run set in a pop-up that is rebuilt while its opener waits never runs once the opener's dialog is
+  answered. The test has the timer mark the opener's title, and the mark never appears.
+- A reload of a pop-up whose opener waits in `alert()` runs out the hang bound without the shared process being
+  killed.
+
+### M4: A blocked page in fullscreen returns to its pane
+
+**Status:** NOT STARTED
+
+Depends on UTERM-078 M2, which lets pages enter fullscreen.
+
+- A standalone `WKWebView` probe, with element fullscreen on, shows whether `cancelOperation` takes a fullscreen pop-up
+  out of fullscreen while its opener waits in `alert()`. The result and the mechanism it picks are recorded in the As
+  built block.
+- A pop-up in fullscreen whose opener calls `alert()` leaves fullscreen, or the opener's dialog is dismissed with a
+  notice that names the tab, by the probe's result. A query answers either way.
+- The dismissal's notice uses a named pane surface, and VoiceOver announces it.
+- The `cancelOperation` M4 sends falls under UTERM-078's 10 s bound, and an exit that waits never reaches its Replace
+  Page panel, which would end the opener's page.
 
 ## Decision Log
 
 - 2026-12-10: Drafted from the bug file after a triage run. The user chose to open a proposal over fixing it now.
+- 2026-12-15 (discovery run): A UI spike confirmed the cause and timed each candidate. The results are under "Facts
+  checked on 2026-12-15". M1 was "Confirm the cause", a design spike, which is not a milestone. The spike did that
+  work, so M1 now carries the fix's regression test only. Its check "The result says whether the web view's absence
+  from the tree is enough" is answered and removed. Correction of fact: the risk said "`syncDialog` has 11 callers";
+  it has 10 call sites. No decision was made.
+- 2026-12-15: Review start: 1 milestone, 0 settled decisions, 2 risks, no `**Live after:**` lines or row gates, no
+  out-of-scope statements; at the commit "Record what discovery found for the six draft proposals". The user asked for
+  an autonomous review of the three open questions.
+- 2026-12-15 (autonomous): The page leaves the accessibility tree through an `accessibilityChildren` override on
+  `BrowserView`, decided at call time from what the view shows.
+- 2026-12-15 (autonomous): Only the dialog card takes the page out of the tree. The debugger pause view does not,
+  since a paused page still answers a snapshot.
+- 2026-12-15 (autonomous): Routed two checks to M1: focusing the pane puts the keyboard on the card while it shows, and
+  navigation order leaves out the web view too.
+- 2026-12-15 (autonomous): A probe showed a selected pop-up stalls a snapshot while its background opener waits in
+  `alert()`. A page leaves the tree while its content process serves a page that waits in a dialog, by process id at
+  call time, with the whole opener chain when the id is unknown. A page taken out with no card gets an accessibility
+  placeholder. Converged in 2 passes.
+- 2026-12-15 (autonomous): No addition for a visible note on a page that waits on another tab's dialog.
+- 2026-12-15 (autonomous, addition): Capture and PDF output refuse a page by the same rule, since a pop-up whose opener
+  waits passes their own-dialog check and runs to the host's time bound. Brings in M2.
+- 2026-12-15 (autonomous): Routed four checks to M1: the pop-up regression test, focus with no card, the page's return
+  after the dialog ends, and the list of delegate calls that hold the process.
+- 2026-12-15 (autonomous): Coherence review. The registry holds the live `PageDialogs` instances and reads them at
+  call time, and the applet answers through a provider on `BrowserView`. The placeholder no longer moves focus to the
+  address bar. Both are corrections to this review's own wording.
+- 2026-12-15 (autonomous, addition): Run end and the hang bound use the same rule, since both can kill a process that
+  an opener shares while it waits in its own dialog. Brings in M3.
+- 2026-12-15 (autonomous): Routed to M1: every keyboard path, indexed children and hit test, VoiceOver's resting
+  cursor, the unreadable-id fallback, a paused page staying in the tree, and a stall probe for each host-answered wait.
+  Routed to M2: each refusal names the waiting tab.
+- 2026-12-15 (autonomous): Growth check fired on the rule in "Which pages leave the tree?". Its passes added the
+  registry, the id fallback, and the placeholder. This pass found three more cases: an announcement when a page becomes
+  blocked, so focus inside it moves and VoiceOver hears the change; a non-editing focus target; and a fullscreen exit.
+  They are held for the review gate, not added.
+- 2026-12-15 (autonomous): Risks added: a blocked page in fullscreen, left unmitigated for the gate; a frame in its own
+  process; the id read's cost, accepted.
+- 2026-12-15 (autonomous): A probe found that a page of the same site in another pane did not share the blocked
+  process.
+- 2026-12-15 (autonomous, addition): Amended "Do run end and the hang bound use the same rule?". It said a tab whose
+  process serves a waiting dialog "is not rebuilt at run end, and waits to be rebuilt as a tab with its own dialog
+  does". The re-check showed the deferred rebuild still kills the shared process once the opener's dialog is answered.
+  Now a rebuild ends the old process only when no other live view uses it, and the hang bound treats a process that
+  serves a waiting dialog as waiting. This also spares a shared process when the other tab holds no dialog, such as
+  unsent input.
+- 2026-12-15 (autonomous): The held cases are listed as open questions for the gate. The fullscreen case now lists an
+  override on `BrowserWebView`, ending the process, or accepting the risk, since UTERM-078's probe shows no exit
+  works while the process is busy. Routed to M1: a cross-site frame's dialog. Routed to M3: both tabs scripted.
+
+- 2026-12-15 (autonomous): Amended "Do run end and the hang bound use the same rule?" again. It said a tab with its own
+  dialog "keeps waiting to be rebuilt, as today. Its rebuild ends the process the same way, so it never kills a process
+  another live tab uses." The final re-check showed that a spared process lets the scripted page resume on the
+  dismissed answer. That tab's rebuild now ends its process as today. Routed to M3: the tab's own view does not count
+  as another user, and a rebuilt pop-up is not replaced while its opener waits. The cross-site check now selects a
+  pop-up the frame opened.
+
+- 2026-12-15 (autonomous): The closing re-check converged. The run-end Leaves undone line now covers either tab waiting
+  in its own dialog. Routed to M3: a dropped pop-up's timer never runs, and the hang bound holds before the new view
+  has a process id.
+- 2026-12-15: Review gate: kept all. The user kept the process rule in "Which pages leave the tree?" with its cases, so
+  the three held questions are settled next. The user kept capture and PDF output under the rule (M2), the run-end and
+  hang-bound fix (M3), and a scripted tab's rebuild still ending a shared process after its own dialog.
+- 2026-12-15 (autonomous): Each dialog that starts or ends announces it from the `PageDialogs` mutators. Each pane
+  then posts a layout-changed notification, and moves focus out of a blocked page and back when it returns.
+- 2026-12-15 (autonomous, override pending): Focus goes to the placeholder as a non-editing view, and the blocked web
+  view refuses first responder. This changes the user's text "an accessibility element only", so it is a pending
+  override on "Which pages leave the tree?".
+- 2026-12-15 (autonomous, addition): A fullscreen page whose process serves another tab's dialog leaves fullscreen
+  when the dialog starts. If a probe shows the exit waits, the other tab's dialog is dismissed with a notice instead.
+  Conditional on the probe, which M4 runs first. Brings in M4, which depends on UTERM-078 M2.
+- 2026-12-15 (autonomous): Routed to M1: a click on the page area, focus leaving a page that becomes blocked and
+  returning after any settle, and VoiceOver's resting cursor in the pop-up case.
+- 2026-12-15 (autonomous): Re-check fixes. The focus decision now says where focus goes while the pending override is
+  open, or if the user keeps "an accessibility element only": to `BrowserView` itself. The fullscreen fallback no
+  longer claims the held-limit dismissal posts a notice today, since it does not. Its notice is new. Impacts names
+  UTERM-078's fullscreen bound. Routed seven checks to M1 and one to M4.
+- 2026-12-15 (autonomous): The closing re-check converged. Routed to M1: `BrowserView` takes the keyboard only while
+  its page is out, and focus returns from either stand-in. Routed to M4: the notice's surface, announced to VoiceOver.
+- 2026-12-15: Review gate: one decision changed, one kept. Pending override answered by the user: in "Which pages leave
+  the tree?" the placeholder was "an accessibility element only", and the user chose a focusable, non-editing
+  placeholder. The focus decision's fallback to `BrowserView` is withdrawn. The user kept M4: a blocked fullscreen page
+  leaves fullscreen, or the other tab's dialog is dismissed with a notice, by a probe run first.
+- 2026-12-15: The user accepted the proposal. No decision earns an ADR: ADR-07 already states the principle, and each
+  rule here stays inside the browser applet.
 
 ## References
 
