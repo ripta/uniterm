@@ -35,6 +35,16 @@ final class PlaceholderPaneReviewUITests: UnitermUITestCase {
     let window = mainWindow(in: app)
     let shellTerminal = waitForTerminal(in: app)
 
+    // Every key string below is already in the shell's text before any key goes to a placeholder.
+    // A runner's hostname, which the prompt shows, can hold one by chance, as `...574a3def3570`
+    // once did. The checks must tell keys that arrived from text that was there.
+    let typedKeys = "abcdefghijkl"
+
+    app.typeText("echo \(typedKeys)\n")
+    XCTAssertTrue(
+      waitFor(shellTerminal, timeout: 10) { $0.components(separatedBy: typedKeys).count > 2 },
+      "the shell never echoed \(typedKeys)")
+
     let left = window.groups["pane-1"]
     let middle = window.groups["pane-2"]
 
@@ -49,8 +59,8 @@ final class PlaceholderPaneReviewUITests: UnitermUITestCase {
     settleForScreenshot()
     keepForReview(window, check: Self.check, name: "light-wide")
 
-    // The shell's text before the keys goes into each failure. A CI run once found "abc" in the
-    // shell while every key went to the placeholder, so the text may have held it all along.
+    // Each check counts the keys in the shell's text before and after, so text that was there
+    // first never reads as keys that arrived. Both texts go into each failure.
     let shellBefore = shellTerminal.value as? String ?? ""
 
     left.click()
@@ -58,8 +68,8 @@ final class PlaceholderPaneReviewUITests: UnitermUITestCase {
     Thread.sleep(forTimeInterval: 0.5)
 
     let shellAfter = shellTerminal.value as? String ?? ""
-    XCTAssertFalse(
-      shellAfter.contains("abc"),
+    XCTAssertEqual(
+      occurrences(of: "abc", in: shellAfter), occurrences(of: "abc", in: shellBefore),
       "keys typed into the placeholder reached the shell. Before: \(shellBefore.debugDescription). "
         + "After: \(shellAfter.debugDescription)")
     XCTAssertEqual(left.value as? String, "focused", "a click at the pane's edge left it unfocused")
@@ -89,8 +99,8 @@ final class PlaceholderPaneReviewUITests: UnitermUITestCase {
       Thread.sleep(forTimeInterval: 0.5)
 
       let shellAfter = shellTerminal.value as? String ?? ""
-      XCTAssertFalse(
-        shellAfter.contains(path.keys),
+      XCTAssertEqual(
+        occurrences(of: path.keys, in: shellAfter), occurrences(of: path.keys, in: shellBefore),
         "keys typed after a click on the placeholder's \(path.name) reached the shell. Before: "
           + "\(shellBefore.debugDescription). After: \(shellAfter.debugDescription)")
       XCTAssertEqual(
@@ -272,5 +282,9 @@ final class PlaceholderPaneReviewUITests: UnitermUITestCase {
     }
 
     XCTAssertTrue(pane.buttons["placeholder-close"].exists, "\(pane) has no Close Pane button")
+  }
+
+  private func occurrences(of keys: String, in text: String) -> Int {
+    text.components(separatedBy: keys).count - 1
   }
 }
