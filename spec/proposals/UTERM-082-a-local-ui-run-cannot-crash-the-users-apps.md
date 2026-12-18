@@ -272,7 +272,9 @@ a restart.
 
 This brings a new failure into every pull request's CI. It is tagged as an addition.
 
-**Decided by:** user, 2026-12-16
+Amended 2026-12-17; see Decision Log.
+
+**Decided by:** user, 2026-12-17
 
 ### Does a local run say when it starts under a new daemon?
 
@@ -418,7 +420,9 @@ Decision: both failures fail closed, and each run's start reads the log since th
 - Reading every test session means another worktree's uniterm shows up in the lines. A process counts as the build's
   own when it sits under any checkout's build products.
 
-**Decided by:** user, 2026-12-16
+Amended 2026-12-17; see Decision Log.
+
+**Decided by:** user, 2026-12-17
 
 ## Design Decisions (Open)
 
@@ -515,8 +519,7 @@ same window is left out. Endpoint lines from a session that logged no runner mar
 here predate the mark, and the parser fails each one that way, naming its runner pid.
 
 The responsible process never appears in `testmanagerd`'s lines, so ownership rests on the path alone. See Decision
-Log. A reach takes its
-identity only from a live line at or before it. In both real logs, every reach had one: all 27 on 2026-12-17 and all
+Log. A reach takes its identity only from a live line at or before it. In both real logs, every reach had one: all 27 on 2026-12-17 and all
 46 on 2026-12-12.
 
 The crash summary treats a process as the build's own when its path sits under the build products. Crash reports on
@@ -841,6 +844,8 @@ should write the record with no warning about the window's log line.
   outside the Makefile?" said "A process counts as the build's own when it sits under any checkout's build products,
   or the runner is its responsible process." Both now name the path alone. The Pending override that recommended this
   is removed. A process uniterm starts outside the products, such as a WebKit content process, counts as outside.
+  The user approved this fix on 2026-12-17. Both decisions were the user's of 2026-12-16, with the responsible-process
+  half. They are now the user's of 2026-12-17, by path alone.
 - 2026-12-17 (work-queue, best guess): M4 built. The user decided none of these.
   1. A shard's list that is missing or cannot be read fails the shard once the failure is on, and is a warning while it
      is off. Its reaches are unknown, and a missing list must not pass for an empty one.
