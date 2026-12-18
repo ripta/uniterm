@@ -85,9 +85,11 @@ XCODEBUILD := $(call xcodebuild_into,$(DERIVED_DATA))
 XCODEBUILD_TEST := $(call xcodebuild_into,$(TEST_DERIVED_DATA))
 # The UI test build's products. A process a UI run reaches counts as the build's own only under here.
 ui_products = UNITERM_UI_PRODUCTS="$(abspath $(TEST_DERIVED_DATA))/Build/Products"
+#
 # Each UI recipe clears UNITERM_UI_RECORD_DIR as literal text, not through a variable, so nothing set in the
 # environment or on the command line moves a run off the user's record of reached apps and past its stop. Only
 # test-ci's fixtures, which call the runner directly, point it at a scratch folder.
+
 UI_TEST_FLAGS := -test-timeouts-enabled YES \
 	-default-test-execution-time-allowance 60 -maximum-test-execution-time-allowance 120 \
 	-collect-test-diagnostics never
