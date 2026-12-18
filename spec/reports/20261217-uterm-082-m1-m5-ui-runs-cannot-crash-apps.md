@@ -306,3 +306,25 @@ start refuse until the user logs out and deletes the marker. That is the fail-cl
 - An `application.*` launchd label goes by activation policy.
 - Endpoint lines from a session with no runner mark are recorded as outside the build.
 - The record runs on CI too. A fresh runner has no record, so it never refuses there.
+
+## Final review of the second run
+
+No code findings. The review checked how M2, M4, and M5 fit: the JSON the CI check reads, what the finish step reads,
+the exit path's order, and the record on CI. It also checked the range for ADRs, and it adds or edits none.
+
+- The correction left the two narrowed decisions without an Amended marker: fixed. Both now say `Decided by: user,
+  2026-12-17`, since the user approved the fix that day.
+- A Makefile comment sat above the wrong definition: fixed.
+- A leftover short line in M2's As built: rewrapped.
+
+`make test-ci` passed after these fixes.
+
+The row stays in `queue.md`, since M3 is held. No row review ran, since the row is not finished.
+
+### Commits of the second run
+
+1. "Drop the responsible-process half of UTERM-082's ownership rule, which nothing can read"
+2. "Report each process a CI shard reached outside the build, as a warning for now"
+3. "Refuse a UI run while an app an earlier daemon reached still runs"
+4. "Mark UTERM-082's two narrowed decisions as amended, and move a Makefile comment off the wrong definition"
+5. "Record the end of the UTERM-082 M3-M5 run"
