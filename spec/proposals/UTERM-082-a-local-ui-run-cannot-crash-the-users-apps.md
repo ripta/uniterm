@@ -455,9 +455,8 @@ None.
   pull request.
 - **Another worktree's uniterm is reached by this run** — likelihood: low, impact: medium. A debug uniterm that another
   session keeps open from another worktree's build has the same bundle ID. Whether XCUITest attaches to it, or ends it
-  at `launch()`, is unchecked. Mitigation: M3 runs one test with another worktree's uniterm open, and records what the
-  list shows. Its path sits outside this run's build products, so the list names it if it is reached. Amended
-  2026-12-17; see Decision Log.
+  at `launch()`, is unchecked. Mitigation: its path sits outside this run's build products, so the list names it if it
+  is reached. No run has checked this yet. Amended 2026-12-17; see Decision Log.
 - **The helper app trips the project's sandbox check** — likelihood: high, impact: low. `scripts/check-sandbox-off.sh`
   fails unless every target in the project turns the App Sandbox off. Mitigation: M1 builds the helper with the
   sandbox off and outside the app bundle, so ADR-10, which covers shipped helpers, does not reach it.
@@ -551,14 +550,15 @@ Decision Log.
 
 ### M3: The reach into WezTerm is found and removed
 
-**Status:** NOT STARTED
+**Status:** DONE
 
-- `PaneInspectorUITests.testATabsMarkersShowInItsSectionAndGoWhenTheTabDropsThem` is rerun locally, with an app
-  outside the build in front that the user is not running. That app is quit after the run. The list shows whether
-  the test opened a session into that app, and the As built block records the result. M6 holds the CI rerun that
-  cross-checks it. Amended 2026-12-17; see Decision Log.
-- One test runs with another worktree's uniterm open, and the As built block records what the list shows.
-- The rerun app is in front at the test's start and behind uniterm at the point of the reach, as WezTerm was.
+Amended 2026-12-17; see Decision Log.
+
+- `PaneInspectorUITests.testATabsMarkersShowInItsSectionAndGoWhenTheTabDropsThem` is rerun locally, with no app
+  opened by the run. The list shows whether the test opened a session into an app outside the build, and the As built
+  block records the result. M6 holds the CI rerun with a long-lived app open that cross-checks it.
+- The check with another worktree's uniterm open is not run here. The risk "Another worktree's uniterm is reached by
+  this run" stays as written, and the after-run list names that uniterm if a run reaches it.
 - The As built block names the `XCUIElement` call in flight at the reach, read from the gesture records.
 - When a rerun reproduces it, the cause is named, and the test no longer reaches the app. The rerun shows no endpoint
   into it.
@@ -566,6 +566,78 @@ Decision Log.
   written, and the after-run list names the reach at its next sighting.
 - When the cause is that the reach lands on whatever app is in front, bringing the helper forward before the first
   test is raised as a new decision, not built here.
+
+**As built:**
+
+The test was run once with `make test-app-select` at 23:19 on 2026-12-17. The run opened no app of its own, and
+WezTerm, pid 69378, was frontmost at the test's start. The after-run list named one reach: WezTerm, at 23:19:18.755,
+during this test. The test failed at its header click, with no element labeled "Tab 2". WezTerm crashed at
+23:19:22.9 as the run ended. The crash was `EXC_BAD_ACCESS` at 0x20 in `XCTAutomationSupport`, in
+`-[XCTAutomationSession initWithAccessibilityFramework:dataSource:]_block_invoke`. Its report is
+`wezterm-gui-2026-12-17-231925.ips`. That is the mechanism this proposal describes: an app that holds a session from an
+earlier daemon is reached under a new one.
+
+The call in flight was the header's `click()`. The gesture records show the click, its check for interrupting elements,
+then "Synthesize event", then "Scroll element to visible" with a scroll by 192.5 and -368.
+
+The kept log confirms these facts:
+
+- The header's frame was `{{1255, 751}, {69, 34}}`, in top-left screen points. The panel's scroll view was
+  `{{1244, 98}, {476, 604}}`, so its visible part ended at y 702. The header lay 49 points below it, outside the panel.
+- The header's interrupting-element check named only uniterm, pid 65504, and found nothing. So did the scroll view's
+  check, which came later.
+- Between those two checks, `testmanagerd` looked up WezTerm's bundle and path, and the run requested an endpoint into
+  pid 69378 at 18.755. WezTerm was still in the background then.
+- The scroll was synthesized at 18.884, at the point 382, 289. That is where the test's last click landed: the Pane
+  Inspector item of the Window menu. The menu had closed, and the main window spans y 417 to 1017, so the point lay
+  over no uniterm window.
+- WezTerm became frontmost at 18.853, before the scroll. The panel hides when uniterm deactivates, which explains the
+  missing "Tab 2".
+
+These are inferred:
+
+- Why the endpoint was requested. The lines between the checks are private. The likely cause is XCUI resolving what
+  sits at a point outside uniterm's windows, either the header's own hit point or the pointer's spot. WezTerm's window
+  sat behind uniterm there, since it was frontmost at the test's start.
+- Why WezTerm came forward. A Command key went down at 18.635 and up at 18.852, from no test process: source pid 0, not
+  `testmanagerd`. WezTerm became frontmost 1 ms after it went up. That fits a Command-Tab from outside the run. It came
+  after the endpoint request, so it did not cause the reach.
+
+The cause is the test's own click on an element outside the visible part of a scroll view, which hands XCUI a point
+outside uniterm. M2's list of 2026-12-17 also named a WezTerm reach in
+`testExpandingACollapsedTerminalTabShowsItsProcess`, which clicks a collapsed tab's header the same way.
+
+The fix is a call beside `sendWheel`, `clickInScrollView`. It wheels the scroll view until the element lies inside its
+visible part, then clicks the element's middle through a coordinate built from the window. A coordinate click never
+scrolls. An element that never comes into view fails the test and gets no click. The first wheel that moves the
+element sets the wheel's direction, since that follows the machine's scroll setting. The pane inspector's clicks on its
+scrolling content all go through it: both tab headers, the title label, the node's Copy, and the terminal mode's Copy.
+`TextViewerUITests.testTheContentsSidebarListsMarkdownHeadings` clicks "Section 28" in a sidebar of over 40 headings,
+and goes through it too. A search of the other UI tests' clicks on rows, cells, texts, and headers found no other
+element that can sit outside a scroll view's visible part. `UnitermUITestCase` is unchanged.
+
+The reach lands on whatever window sits under the point, so the last bullet's case holds in part. The fix keeps the
+point inside uniterm's own windows, so no helper needs to come forward for this reach. No new decision is raised.
+
+The fix was checked with two narrowed runs on 2026-12-17, which the user authorized. Neither run opened an app, and
+neither left a new crash report:
+
+- At 23:30, the two header tests and `testTheContentsSidebarListsMarkdownHeadings` ran: 3 tests, 0 failures. The list
+  said "The UI run opened no session outside the build, in 3 endpoint request(s)."
+- From 23:31 to 23:34, all of `PaneInspectorUITests` ran: 23 tests, 1 failure. The list said "The UI run opened no
+  session outside the build, in 24 endpoint request(s)."
+
+So the rerun shows no endpoint into WezTerm, and the bullet on a reproduced reach is met.
+
+The failure was `testAPickClickOnAWindowThatIsNotKeyLeavesItUnkeyedAndBehind`, in `openFromWindowMenu`. It failed with
+"Invalid parameter not satisfying: point.x != INFINITY && point.y != INFINITY". WezTerm, pid 68607, became frontmost
+at 23:31:28.88 during that test, and uniterm came back at 23:31:31.76. So the Window menu item had no point on screen.
+M1's run also failed this test, at a different line and for a different reason: it had waited on the screen lock behind
+another session's run. This change does not touch `openFromWindowMenu`, so the failure is not caused by this change.
+What brought WezTerm forward is not confirmed.
+
+Not run: the rerun with an app outside the build in front, and the run with another worktree's uniterm open. The user
+forbade the run from opening any other app on 2026-12-17. See Decision Log.
 
 ### M4: CI fails on a reach outside the build
 
@@ -885,6 +957,16 @@ should write the record with no warning about the window's log line.
   itself between runs." launchd logged "service inactive: com.apple.testmanagerd" at 21:09:24 on 2026-12-17, about 55
   minutes after its last run, with no crash report. It now says the daemon exits after about an hour idle, and the next
   run starts a new one.
+- 2026-12-17 (work-queue, best guess): M3's two checks that need another app amended to what ran. The user forbade
+  the run from opening any other app on 2026-12-17. The first bullet said "`PaneInspectorUITests.testATabsMarkersShow
+  InItsSectionAndGoWhenTheTabDropsThem` is rerun locally, with an app outside the build in front that the user is not
+  running. That app is quit after the run. The list shows whether the test opened a session into that app, and the As
+  built block records the result. M6 holds the CI rerun that cross-checks it." The second said "One test runs with
+  another worktree's uniterm open, and the As built block records what the list shows." The third said "The rerun app
+  is in front at the test's start and behind uniterm at the point of the reach, as WezTerm was." The rerun now opens
+  no app, the worktree check is not run, and the third bullet is gone. The risk "Another worktree's uniterm is reached
+  by this run" said "Mitigation: M3 runs one test with another worktree's uniterm open, and records what the list
+  shows." It now says no run has checked it.
 
 ## References
 

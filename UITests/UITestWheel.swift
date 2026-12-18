@@ -111,6 +111,100 @@ extension UnitermUITestCase {
     wheelPoint.scroll(byDeltaX: deltaX, deltaY: deltaY)
     trace?.end()
   }
+
+  /// Clicks `target`, an element inside the scroll view `scroller`, without letting XCUI scroll it
+  /// into view. Use it for any element a scroll view may hold outside its visible part.
+  ///
+  /// An element's own `click()` on a target outside the visible part makes XCUI resolve what sits
+  /// at points outside uniterm's windows, and then scroll at the pointer's last spot. Both can land
+  /// on another app's window. XCUI then opens an automation session into that app, and a later
+  /// `testmanagerd` crashes it. A local run reached WezTerm that way, clicking a pane inspector
+  /// header that lay below the panel's visible part.
+  ///
+  /// So the call wheels the scroll view through `sendWheel` until the target lies inside its
+  /// visible part, then clicks the target's middle through a coordinate built from `window`. A
+  /// coordinate click never scrolls. A target that never comes into view fails the test with a
+  /// "scroll reveal:" message, and the call sends no click.
+  ///
+  /// Which way a wheel moves the content follows the machine's scroll direction setting. A wheel
+  /// that moves the target sets the direction for the next one. A wheel that moves nothing, such as
+  /// one pushing a list already at its top, flips the direction for the next one.
+  func clickInScrollView(
+    _ target: XCUIElement, scroller: XCUIElement, in window: XCUIElement,
+    context: @autoclosure () -> String = ""
+  ) {
+    guard revealInScrollView(target, scroller: scroller, in: window, context: context()) else {
+      return
+    }
+
+    let frame = target.frame
+    let windowFrame = window.frame
+    let point = CGPoint(x: frame.midX, y: frame.midY)
+
+    guard windowFrame.contains(point) else {
+      XCTFail(
+        "scroll reveal: the target's middle \(point) lies outside the window \(windowFrame). "
+          + context())
+      return
+    }
+
+    window.coordinate(withNormalizedOffset: .zero)
+      .withOffset(CGVector(dx: point.x - windowFrame.minX, dy: point.y - windowFrame.minY))
+      .click()
+  }
+
+  /// Wheels `scroller` until `target` lies inside its visible part. A target taller than the
+  /// visible part counts as shown once its middle is inside. Returns false after failing the test
+  /// when the target is missing or never comes into view.
+  private func revealInScrollView(
+    _ target: XCUIElement, scroller: XCUIElement, in window: XCUIElement, context: String
+  ) -> Bool {
+    guard target.exists, scroller.exists else {
+      XCTFail(
+        "scroll reveal: the target exists \(target.exists), the scroll view exists "
+          + "\(scroller.exists). \(context)")
+      return false
+    }
+
+    func shown() -> Bool {
+      let visible = scroller.frame
+      let frame = target.frame
+
+      guard frame.height <= visible.height else {
+        return visible.contains(CGPoint(x: frame.midX, y: frame.midY))
+      }
+
+      return visible.insetBy(dx: -1, dy: -1).contains(frame)
+    }
+
+    var direction: CGFloat = 1
+
+    for _ in 0..<8 {
+      if shown() { return true }
+
+      let before = target.frame
+      let wanted = scroller.frame.midY - before.midY
+      let delta = direction * wanted
+
+      sendWheel(deltaY: delta, at: scroller, in: window, context: context)
+      _ = pollUntil(timeout: 2) { abs(target.frame.midY - before.midY) > 1 }
+
+      let moved = target.frame.midY - before.midY
+
+      if abs(moved) > 1 {
+        direction = (moved > 0) == (delta > 0) ? 1 : -1
+      } else {
+        direction = -direction
+      }
+    }
+
+    if shown() { return true }
+
+    XCTFail(
+      "scroll reveal: the target never came into view. target \(target.frame), visible part "
+        + "\(scroller.frame). \(context)")
+    return false
+  }
 }
 
 /// A local trace of what the runner sees around one wheel. It reads the pointer when the settle

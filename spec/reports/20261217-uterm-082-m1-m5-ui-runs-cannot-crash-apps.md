@@ -193,7 +193,7 @@ carries that run's state.
 
 | Milestone | Run status |
 |---|---|
-| UTERM-082 M3 | HELD: Chrome and WezTerm still hold sessions from the daemon that exited |
+| UTERM-082 M3 | DONE |
 | UTERM-082 M4 | DONE |
 | UTERM-082 M5 | DONE, with its real UI run not run |
 
@@ -328,3 +328,60 @@ The row stays in `queue.md`, since M3 is held. No row review ran, since the row 
 3. "Refuse a UI run while an app an earlier daemon reached still runs"
 4. "Mark UTERM-082's two narrowed decisions as amended, and move a Makefile comment off the wrong definition"
 5. "Record the end of the UTERM-082 M3-M5 run"
+
+## M3: The reach into WezTerm is found and removed
+
+Status: DONE. The user told the run to go ahead with UI runs, and later not to open any other app.
+
+### The crash
+
+The first UI run opened Chess, as the plan's best guess. It failed before testing: "Timed out while enabling
+automation mode." Chess was closed before the next run, and no run opened another app after the user forbade it.
+
+The rerun of `PaneInspectorUITests/testATabsMarkersShowInItsSectionAndGoWhenTheTabDropsThem` at 23:19 reproduced the
+reach, and crashed WezTerm, pid 69378, as the run ended.
+
+- The report is `wezterm-gui-2026-12-17-231925.ips`. It shows `EXC_BAD_ACCESS` at `0x20`, in `XCTAutomationSupport`
+  `__66-[XCTAutomationSession initWithAccessibilityFramework:dataSource:]_block_invoke` +200.
+- It counts under `CLAUDE.md`. The user said WezTerm runs inside a terminal multiplexer, so no work was lost. The user
+  then asked for the narrowed UI runs below.
+
+### Cause and fix
+
+- The test clicked a tab header 49 points below the inspector panel's visible part. XCUITest auto-scrolled at the
+  last pointer position, which lay over no uniterm window. testmanagerd opened a session into WezTerm between its two
+  interrupting-element checks.
+- `clickInScrollView` in `UITests/UITestWheel.swift` wheels the scroll view until the target is visible, then clicks
+  it through a window-relative point. A wheel that moves nothing turns the direction around. The two tab-header tests,
+  three other panel clicks, and `TextViewerUITests.testTheContentsSidebarListsMarkdownHeadings` use it.
+
+### Checks
+
+| Check | Result |
+|---|---|
+| `make lint`, `make check`, `build-for-testing` | pass |
+| The three changed tests, after the fix | 3 passed, no session outside the build in 3 endpoint requests |
+| `PaneInspectorUITests` whole | 23 tests, 1 failure, no session outside the build in 24 endpoint requests |
+| The three changed tests, after the review fixes | 3 passed, no session outside the build in 3 endpoint requests |
+
+No new crash report followed any of these runs.
+
+The one class failure was `testAPickClickOnAWindowThatIsNotKeyLeavesItUnkeyedAndBehind`, at line 46 in
+`openFromWindowMenu`: "point.x != INFINITY". WezTerm, pid 68607, was in front from 23:31:28.88 to 23:31:31.76. The
+change does not touch that line. What brought WezTerm forward is not confirmed. A Command key from outside the run
+showed in the 23:19 log, which may mean the person at the machine switched apps. M1's run failed this test too, at a
+different line, for a different reason.
+
+### Review
+
+Three findings, all fixed:
+- the wheel direction never flipped on a machine whose scroll setting is the opposite one
+- a false claim that M1's run failed the same way
+- a repeated doc comment
+
+`adr-impact` found no conflicts.
+
+### Not run
+
+The rerun with an app outside the build in front, and the run with another worktree's uniterm open, did not run. The
+user forbade the run from opening any other app. M3's checks are amended to match.

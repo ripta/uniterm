@@ -934,7 +934,12 @@ final class TextViewerUITests: UnitermUITestCase {
     XCTAssertTrue(last.appears(timeout: 20), "the sidebar listed no headings")
     attachScreenshot("text viewer, Markdown with the contents sidebar", of: window, in: app)
 
-    last.click()
+    // The sidebar lists more headings than it shows, so XCUI must not scroll to this one itself.
+    clickInScrollView(
+      last,
+      scroller: window.scrollViews.containing(.table, identifier: "text-viewer-contents")
+        .firstMatch,
+      in: window)
     attachScreenshot("text viewer, Markdown after choosing a heading", of: window, in: app)
   }
 
