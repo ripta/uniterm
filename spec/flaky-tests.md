@@ -156,7 +156,9 @@ fixed ones.
 - Fix 2026-12-16: the query matches the paragraph's exact text, as the same test already does for the page's top
   paragraph. An equality never throws on a number. The test then passed alone. The failure was not reproduced on
   demand, so the change pins the fix, not the sighting.
-- Status: fixed locally, no CI sighting. Stays under Potential until CI runs are clean.
+- Seen in CI: 2026-12-18, in the `app (0)` shard of PR #263, run 50261835042, with the same exception. That run's head
+  did not yet hold the fix.
+- Status: fixed. Stays under Potential until CI runs are clean.
 
 ### `make test-ci`, a quiet run of `run-swift-tests.sh` that lost its scratch folder
 
