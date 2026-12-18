@@ -166,8 +166,9 @@ def identity(sightings: dict[int, list[Sighting]], pid: int, key: tuple[str, int
 def activation_policy(sightings: dict[int, list[Sighting]], pid: int, key: tuple[str, int]) -> str | None:
     """Gives the activation policy the last session line logged for the process the reach found.
 
-    Only the session lines carry it. The search stops at a line that says the process is not
-    running, since a policy before that belongs to the pid's earlier owner.
+    Only the session lines carry it. A "Got bundle ID" line says nothing about it, so the search
+    passes over those. The search stops at a line that says the process is not running, since a
+    policy before that belongs to the pid's earlier owner.
     """
     for sighting in reversed([s for s in sightings.get(pid, []) if s[0] <= key]):
         if not sighting[3]:
@@ -229,13 +230,16 @@ def read(lines: list[str], roots: list[str]) -> dict:
 
         session = SESSION.search(message)
         if session:
+            # testmanagerd names the activation policy only when it is not regular. Its lines for
+            # uniterm, WezTerm, Chrome, and the test-owned app carry none, and every accessory
+            # process's line does. So a session line with no policy is a regular app's.
             sightings.setdefault(int(session["pid"]), []).append(
                 (
                     key,
                     known(session["bundle"]),
                     known(session["path"]),
                     session["state"] != "not running",
-                    session["policy"],
+                    session["policy"] or "regular",
                 )
             )
             continue

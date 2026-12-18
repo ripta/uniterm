@@ -388,7 +388,9 @@ it; and say "reopen it", as for an app. Decision: say it by kind, with logging o
   `launchctl kickstart -k gui/<uid>/<label>`. The kind comes from `launchctl print gui/<uid>`. An app that Launch
   Services opened also shows there, under an `application.<bundle>.<n>.<n>` label. Restarting that job does not reopen
   the app, so such a label goes by the app's activation policy instead.
-- A regular app: quit it and reopen it. The activation policy comes from `testmanagerd`'s session line.
+- A regular app: quit it and reopen it. The activation policy comes from `testmanagerd`'s session line, which names
+  it only when it is not regular. When the log gave none, an app Launch Services opened takes the policy its
+  `Info.plist` declares. Amended 2026-12-18; see Decision Log.
 - A process that is not managed, or whose kind is unknown: log out and back in. Ending such a process by hand, such as
   `loginwindow`, would end the login session without save prompts. Amended 2026-12-17; see Decision Log.
 - "Reopen it" fails for a process such as CharacterPalette, which has no way to quit in the interface. The stop has no
@@ -426,7 +428,22 @@ Amended 2026-12-17; see Decision Log.
 
 ## Design Decisions (Open)
 
-None.
+### Does a run guard against an app that comes in front of uniterm mid-test?
+
+On 2026-12-17 WezTerm came in front of uniterm about 250 ms after a test activated it, and the next click's check for
+interrupting elements opened a session into it. See M3's As built block. What brought WezTerm forward is not
+confirmed. M3's last bullet raises this case as a new decision. Candidates:
+
+- **No guard.** The after-run list names the reach, the reopen-now line asks the user to reopen the app, and the stop
+  refuses a run that could crash it. This is no addition. It leaves the reach itself possible whenever an app comes
+  forward during a run.
+- **Re-activate uniterm before each pointer event.** A check in the shared test helpers reads the frontmost app
+  without accessibility, and activates uniterm when another app is in front. It narrows the window, but cannot close
+  it, since an app can come forward between the check and XCUI's own. It adds scope: a wrapper every click must use.
+- **Bring the test-owned helper forward before the first test.** Settled earlier as a step that comes back only for
+  this case. It would not have covered this reach, since WezTerm came forward after uniterm was active.
+
+Unchecked: what brought WezTerm forward. The run's window, from 23:54:40, may still be in the system log.
 
 ## Risks
 
@@ -639,6 +656,35 @@ What brought WezTerm forward is not confirmed.
 Not run: the rerun with an app outside the build in front, and the run with another worktree's uniterm open. The user
 forbade the run from opening any other app on 2026-12-17. See Decision Log.
 
+A later reach, on 2026-12-17, is not this cause. The reach is recorded here because it is the case this milestone's
+last bullet names. `make test-app-select UI_TESTS=CanvasUITests` passed at 23:54 to 23:57, and its list named one reach:
+WezTerm, pid 68607, at 23:55:02.479, during `CanvasUITests.testADragSendsNoClickToTheDriver`. The result bundle's
+activity log confirms these facts:
+
+- The call in flight was the canvas driver's Run button click in `launchCanvasDrawing`, before the test's drag. Its
+  check for interrupting elements began at 02.459. At 02.514 it reported one interrupting element: WezTerm's window,
+  `{{28, 270}, {1612, 695}}`. XCUI then ran its interruption monitors over that window, activated uniterm again, and
+  clicked. The endpoint request at 02.479 falls inside that check.
+- uniterm had been activated at 02.198, and the test's wait for the Run button began at 02.207.
+- The drag began at 07.259, and its check, like the click on the dot after it, found nothing. Both points lie inside the
+  canvas. No other endpoint in the run went outside the build.
+
+So the point was inside uniterm's window, and WezTerm's window lay over it. `clickInScrollView` cannot help: a
+coordinate click runs the same check. The UI tests' other `press(forDuration:thenDragTo:)` and
+`click(forDuration:thenDragTo:)` calls were read for the M3 cause too. Each starts inside uniterm's window, on the
+element its check runs over. Each ends inside the window, or drags the window's corner or title bar, which the window
+follows. Where a resize stops at the window's minimum or the screen's edge, the pointer can end outside. Whether the
+end of a drag opens a session was not checked, and no run has shown one. None was changed.
+
+What put WezTerm in front between 02.207 and 02.459 is not confirmed. The test's frontmost record is dropped on a
+passing test, and a passing run keeps no log. The run's start was 23:54:40, and the system log held about 5 hours at
+22:45, so its window can still be read with `scripts/collect-ui-test-log.sh`. That read was not run here. M3's own run
+saw WezTerm come forward at 23:19:18.853 and 23:31:28.88 too, the first after a Command key from outside the run.
+
+This is the case the last bullet raises as a new decision. Bringing the helper forward before the first test would not
+have covered it, since WezTerm came forward after uniterm was active. The decision is under Design Decisions (Open),
+for the user, and nothing is built for it. See Decision Log.
+
 ### M4: CI fails on a reach outside the build
 
 **Status:** DONE
@@ -728,15 +774,20 @@ than the list's JSON. So the shard's class-list run, which keeps no JSON, is rec
 failed still records what it can. That is a second `log show` over the run's window.
 
 - An entry keeps the app's pid and start time from `ps`, its bundle ID and path from the log, its executable, and its
-  activation policy from the session line. It keeps the reaching daemon's pid, and that daemon's start time only while
-  that daemon still runs and started before the reach. A process that started after its reach is the pid's next owner,
-  and is not recorded.
+  activation policy from the session line. A live session line with no policy reads as regular. In the 23:31 kept log,
+  every accessory process's line names its policy, and no line of a regular app does. No third policy was seen, so
+  that `testmanagerd` names every policy but regular is inferred. A pid that only a "Got bundle ID" line named has no policy. It keeps the
+  reaching daemon's pid, and that daemon's start time only while that daemon still runs and started before the reach.
+  A process that started after its reach is the pid's next owner, and is not recorded. Amended 2026-12-18; see
+  Decision Log.
 - The stop asks whether the daemon that reached the app still runs, with the same pid and start time. No daemon at
   the start, or several, needs no rule of its own. An app matches on pid, start time, and the bundle ID in its
   bundle's `Info.plist`, or on its path when it has no bundle ID. A bundle that cannot be read cannot rule it out.
 - The kind comes from `launchctl print gui/<uid>`. A job whose label does not start with `application.` gets the
   `kickstart -k` command. launchd gives an app that Launch Services opened such a label, and restarting it does not
-  reopen the app. A regular app gets quit and reopen. Anything else gets logging out.
+  reopen the app. A regular app gets quit and reopen. An entry with no policy whose pid has an `application.` label
+  takes the policy its bundle's `Info.plist` declares: regular unless `LSUIElement` or `LSBackgroundOnly` is set.
+  Anything else gets logging out. Amended 2026-12-18; see Decision Log.
 - The finish step prints the reopen-now lines, with the same step by kind, for each app it recorded.
 - Each run logs a line with its marker's token through `logger`, at the default level of the endpoint lines, before
   it writes the marker. A leftover marker whose line the log no longer holds has aged out, and the start refuses. A
@@ -763,6 +814,15 @@ Not run: a real UI run. Chrome, WezTerm, and Finder still hold sessions from a d
 names them, since they were reached before the record existed. So no UI run starts until the user reopens them. The
 review read that `ps -o comm` gives full paths on this Mac. The first real run's start should pass, and its finish
 should write the record with no warning about the window's log line.
+
+A real run did write the record, on 2026-12-17: `CanvasUITests` at 23:54. Its finish
+recorded WezTerm, pid 68607, with its executable, and told the user to log out for it. The list's JSON gave every
+reach, uniterm's own included, an activation policy of null. The kept log of 23:31 shows why: of its session lines,
+only accessory processes carry "activation policy:", and none of the 86 for WezTerm or the 122 live ones for uniterm
+do. The fixtures had written "activation policy: regular", a line `testmanagerd` never logs. The fix and its fixtures
+are in the Decision Log. The WezTerm entry already in the record has no policy. WezTerm's `Info.plist` sets neither
+`LSUIElement` nor `LSBackgroundOnly`, so the entry gets quit and reopen once launchd lists the pid under an
+`application.` label. That label was not read here.
 
 ## Decision Log
 
@@ -967,6 +1027,22 @@ should write the record with no warning about the window's log line.
   no app, the worktree check is not run, and the third bullet is gone. The risk "Another worktree's uniterm is reached
   by this run" said "Mitigation: M3 runs one test with another worktree's uniterm open, and records what the list
   shows." It now says no run has checked it.
+- 2026-12-18 (work-queue, best guess): The reach into WezTerm during
+  `CanvasUITests.testADragSendsNoClickToTheDriver` is not a point outside uniterm's window. The Run button's check for
+  interrupting elements found WezTerm's window over the button, so no test was changed. M3's last bullet raises this
+  case as a new decision: whether anything should stop another app from coming in front during a run. It goes to the
+  user, and nothing is built for it. Bringing the helper forward before the first test would not have covered this
+  reach. M3's As built block records the facts.
+- 2026-12-18 (work-queue, best guess): Correction of fact in M5. The refusal and the reopen-now lines said to log out
+  for WezTerm, a regular app. `testmanagerd` names a session's activation policy only when it is not regular, and the
+  list read a line with none as no policy. The fixtures had written "activation policy: regular", which the real log
+  never holds. A live session line with no policy now reads as regular. An entry with no policy whose pid launchd lists
+  under an `application.` label takes the policy its bundle's `Info.plist` declares. That covers an entry recorded
+  before this fix, and a reach the log named only through a "Got bundle ID" line. Launch Services opened such an app,
+  and a quit costs the user far less than a logout. An app whose `Info.plist` sets `LSUIElement` or `LSBackgroundOnly`
+  still gets logging out. The refusal decision's bullet "A regular app: quit it and reopen it. The activation policy
+  comes from `testmanagerd`'s session line." and M5's As built block now say so. `make test-ci` fixtures write the
+  real line's shape, and two of them failed before the fix.
 
 ## References
 

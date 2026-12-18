@@ -139,8 +139,8 @@ def is_daemon(process: Process | None) -> bool:
     return process is not None and process.uid == os.getuid() and os.path.basename(process.command) == "testmanagerd"
 
 
-def bundle_of(command: str) -> str | None:
-    """Gives the bundle ID of the app whose executable is `command`, or None when it cannot be read."""
+def info_of(command: str) -> dict | None:
+    """Gives the Info.plist of the bundle whose executable is `command`, or None when it cannot be read."""
     if not os.path.isabs(command):
         return None
 
@@ -149,12 +149,36 @@ def bundle_of(command: str) -> str | None:
         if parent.suffix and info.is_file():
             try:
                 with open(info, "rb") as handle:
-                    value = plistlib.load(handle).get("CFBundleIdentifier")
+                    value = plistlib.load(handle)
             except (OSError, plistlib.InvalidFileException, ValueError):
                 return None
-            return value if isinstance(value, str) else None
+            return value if isinstance(value, dict) else None
 
     return None
+
+
+def bundle_of(command: str) -> str | None:
+    """Gives the bundle ID of the app whose executable is `command`, or None when it cannot be read."""
+    info = info_of(command)
+    value = info.get("CFBundleIdentifier") if info is not None else None
+    return value if isinstance(value, str) else None
+
+
+def declared_policy(command: str | None) -> str | None:
+    """Gives the activation policy an app's Info.plist declares, or None when it cannot be read.
+
+    An app is regular unless its Info.plist sets LSUIElement or LSBackgroundOnly. An app can change
+    its policy while it runs, so this stands in only where the log gave none.
+    """
+    info = info_of(command) if command is not None else None
+    if info is None:
+        return None
+
+    if info.get("LSBackgroundOnly") in (True, "1", "YES"):
+        return "prohibited"
+    if info.get("LSUIElement") in (True, "1", "YES"):
+        return "accessory"
+    return "regular"
 
 
 def within(command: str, path: str) -> bool:
@@ -375,13 +399,22 @@ def step(entry: dict, labels: dict[int, str] | None) -> str:
 
     launchd names an app Launch Services opened "application.<bundle>.<n>.<n>". Restarting that job
     does not reopen the app, so only another label counts as a job launchd starts again.
+
+    The policy comes from the session line. A reach the log named only through a "Got bundle ID"
+    line has none, and neither does an entry recorded before session lines with no policy read as
+    regular. For an app Launch Services opened, its Info.plist then gives the policy. Without that
+    label, nothing shows the process is an app, so its kind stays unknown.
     """
     pid = integer(entry, "pid")
     label = labels.get(pid) if labels is not None and pid is not None else None
     if label is not None and not label.startswith("application."):
         return f"restart it with: launchctl kickstart -k gui/{os.getuid()}/{label}"
 
-    if text(entry, "activation_policy") == "regular":
+    policy = text(entry, "activation_policy")
+    if policy is None and label is not None:
+        policy = declared_policy(text(entry, "executable"))
+
+    if policy == "regular":
         return "quit it and open it again"
 
     return (
