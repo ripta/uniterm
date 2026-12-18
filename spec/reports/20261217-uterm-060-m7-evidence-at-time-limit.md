@@ -167,3 +167,25 @@ new step limits are proven only on the next CI run.
   this milestone's commit, since M7's check depends on it.
 - `spec/bugs/20261217-a-timed-out-ui-step-keeps-running-its-tests.md` stays open. Its last line still says M7 read the
   run as proof of the job-limit path.
+
+### Row and final review
+
+One review covered the row and the run, since the row is the run's only row and has one milestone. It also served as
+the run's ADR review: the range adds or edits no ADR.
+
+- The narrowing changed wording that the 2026-11-27 entry credits to the user: fixed by recording in the 2026-12-17
+  entry that the user was asked and did not care, so it stands as the run's best guess and the user may reopen it.
+- The bug file's "Found by" line still named the job's limit: fixed.
+- Note, no test for the budget sum: fixed with a case whose job limit is 70. A mutation that never prints fails it.
+- Note, the `test-ci` help text: fixed.
+- Note, not acted on: the 2-minute collection limit has about a 2x margin over a full 38-minute window, by linear
+  scaling of the 40.5 s measured. Overrunning it loses only the kept log.
+
+`make test-ci` passed after these fixes. The row moved from `queue.md` to `history.md`. UTERM-060 stays `accepted`,
+since M5 is open.
+
+### Commits of the second run
+
+1. "Bound every CI app step after setup, and finish the time-limit upload check"
+2. "Test the app job's budget sum, and say the user left M7's narrowing to the run"
+3. "Finish the UTERM-060 M7 row"
