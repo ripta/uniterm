@@ -83,6 +83,8 @@ xcodebuild_into = xcodebuild -project uniterm.xcodeproj -scheme uniterm \
 	-clonedSourcePackagesDirPath $(SOURCE_PACKAGES) $(xcode_swiftpm_ci_flags)
 XCODEBUILD := $(call xcodebuild_into,$(DERIVED_DATA))
 XCODEBUILD_TEST := $(call xcodebuild_into,$(TEST_DERIVED_DATA))
+# The UI test build's products. A process a UI run reaches counts as the build's own only under here.
+ui_products = UNITERM_UI_PRODUCTS="$(abspath $(TEST_DERIVED_DATA))/Build/Products"
 UI_TEST_FLAGS := -test-timeouts-enabled YES \
 	-default-test-execution-time-allowance 60 -maximum-test-execution-time-allowance 120 \
 	-collect-test-diagnostics never
@@ -263,16 +265,16 @@ data-footprint: ghostty ## Measure the process footprint of loaded data files ag
 # system attachments and captures screenshots, not recordings, so a direct xcodebuild test
 # records nothing either.
 .PHONY: test-app
-test-app: ghostty ## Run the UI tests with xcodebuild. They need a GUI session and Accessibility permission. A local run needs the pointer and keyboard left alone. A failed run keeps XCTest's event log in .build/DerivedData-test/ui-test-kept-log.txt.gz
-	UNITERM_UI_KEPT_LOG="$(TEST_DERIVED_DATA)/ui-test-kept-log.txt.gz" \
+test-app: ghostty ## Run the UI tests with xcodebuild. They need a GUI session and Accessibility permission. A local run needs the pointer and keyboard left alone. A failed run keeps XCTest's event log in .build/DerivedData-test/ui-test-kept-log.txt.gz. Every run ends by listing the processes outside the build it reached
+	UNITERM_UI_KEPT_LOG="$(TEST_DERIVED_DATA)/ui-test-kept-log.txt.gz" $(ui_products) \
 		scripts/run-ui-tests.sh $(XCODEBUILD_TEST) $(UI_TEST_FLAGS) test
 
 # Like test-package-select, an empty list fails instead of running the whole suite. This fails loudly
 # when a named class does not exist, so a selection that matches nothing cannot pass.
 .PHONY: test-app-select
-test-app-select: ghostty ## Run only the named UI test classes or methods, e.g. make test-app-select UI_TESTS='TabsUITests PaneTreeUITests/testCommandZLeavesAClosedPaneClosed'. A local run needs the pointer and keyboard left alone. A failed run keeps XCTest's event log in .build/DerivedData-test/ui-test-kept-log.txt.gz
+test-app-select: ghostty ## Run only the named UI test classes or methods, e.g. make test-app-select UI_TESTS='TabsUITests PaneTreeUITests/testCommandZLeavesAClosedPaneClosed'. A local run needs the pointer and keyboard left alone. A failed run keeps XCTest's event log in .build/DerivedData-test/ui-test-kept-log.txt.gz. Every run ends by listing the processes outside the build it reached
 	$(if $(strip $(value UI_TESTS)),,$(error UI_TESTS is empty. Name the tests to run, or use make test-app for the full suite))
-	UNITERM_UI_KEPT_LOG="$(TEST_DERIVED_DATA)/ui-test-kept-log.txt.gz" \
+	UNITERM_UI_KEPT_LOG="$(TEST_DERIVED_DATA)/ui-test-kept-log.txt.gz" $(ui_products) \
 		scripts/run-ui-test-selection.sh "$(TEST_DERIVED_DATA)" $(call shell_quote,$(value UI_TESTS)) "$(EXPECTED_TESTS)" "$(UI_TEST_TARGET)" $(XCODEBUILD_TEST) $(UI_TEST_FLAGS)
 
 .PHONY: test-app-shard
@@ -284,7 +286,7 @@ test-app-shard: ghostty ## Run one shard of the UI tests, e.g. make test-app-sha
 	@echo "Building test bundle..."
 	$(XCODEBUILD_TEST) build-for-testing
 	@echo "Enumerating test classes under screen lock..."
-	@scripts/run-ui-tests.sh scripts/list-ui-test-classes.sh $(XCODEBUILD_TEST) >$(TEST_DERIVED_DATA)/class-list.txt
+	@$(ui_products) scripts/run-ui-tests.sh scripts/list-ui-test-classes.sh $(XCODEBUILD_TEST) >$(TEST_DERIVED_DATA)/class-list.txt
 	@echo "Splitting into $(SHARDS) shards..."
 	@scripts/shard-ui-tests.sh $(SHARD) $(SHARDS) $(TEST_DERIVED_DATA)/class-list.txt $(TEST_DERIVED_DATA)/shard-$(SHARD)-count.txt >$(TEST_DERIVED_DATA)/shard-$(SHARD).txt
 	@if [[ ! -s $(TEST_DERIVED_DATA)/shard-$(SHARD).txt ]]; then \
@@ -295,7 +297,7 @@ test-app-shard: ghostty ## Run one shard of the UI tests, e.g. make test-app-sha
 	echo "Shard $(SHARD) of $(SHARDS) runs: $$shard_classes"; \
 	echo "Reproduce this shard with: make test-app-select UI_TESTS='$$shard_classes' EXPECTED_TESTS=$$test_count"; \
 	echo "Selected $$test_count tests"; \
-	UNITERM_UI_KEPT_LOG="$(TEST_DERIVED_DATA)/ui-test-kept-log-shard-$(SHARD).txt.gz" \
+	UNITERM_UI_KEPT_LOG="$(TEST_DERIVED_DATA)/ui-test-kept-log-shard-$(SHARD).txt.gz" $(ui_products) \
 		scripts/run-ui-test-selection.sh "$(TEST_DERIVED_DATA)" "$$shard_classes" "$$test_count" "$(UI_TEST_TARGET)" $(XCODEBUILD_TEST) $(UI_TEST_FLAGS)
 
 .PHONY: ghostty-offline-check

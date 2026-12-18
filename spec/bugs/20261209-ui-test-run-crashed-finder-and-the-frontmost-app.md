@@ -272,7 +272,8 @@ step. A CI shard that shows the `XCTAutomationSession` stack outside the build s
 user's machine. One that runs `PaneInspectorUITests` and shows nothing weakens that lead.
 
 The same script reads a local run's reports:
-`scripts/report-crash-reports.py <a file touched before the run> <folder to copy them to>`.
+`scripts/report-crash-reports.py <a file touched before the run> <folder to copy them to> --products
+.build/DerivedData-test/Build/Products`.
 
 ### The first CI run, 2026-12-10 10:32
 

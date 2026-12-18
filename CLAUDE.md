@@ -84,6 +84,12 @@ session. Runs crashed Finder, WezTerm, and Chrome this way. See
   clean.
 - No test drives an app the user may have open, such as Finder or Calculator. A test that needs another app in front
   brings the test-owned app forward, through `bringOtherAppForward` in `UITests/OtherAppForeground.swift`.
+- Each UI run through `make` ends by listing, on stderr, every process outside the build that it opened a session
+  into. Each entry names the process, its pid, and the test that was running. Tell the user each entry at once, and
+  name it in the session's report. The reach is harmless under this daemon. After a restart, the next run that reaches
+  the process crashes it.
+- A run whose list could not be read fails, even when its tests passed. Its reaches are unknown, so say so to the
+  user. Do not treat it as a clean list.
 
 ## Flaky Tests
 

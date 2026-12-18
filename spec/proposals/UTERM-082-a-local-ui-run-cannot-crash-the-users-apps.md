@@ -273,6 +273,10 @@ a restart.
 This brings a new failure into every pull request's CI. It is tagged as an addition.
 
 **Decided by:** user, 2026-12-16
+**Pending override:** drop "or its responsible process does" from the ownership rule, since it is not built.
+`testmanagerd`'s lines never name a responsible process, and most reached processes have exited by the run's end, so
+nothing can read it. That leaves a process uniterm starts outside the products, such as a WebKit content process,
+counting as outside. Recommended by work-queue (best guess).
 
 ### Does a local run say when it starts under a new daemon?
 
@@ -438,9 +442,10 @@ None.
   locally and on CI. A run that only lists the classes, or whose tests all skip, opens none and is not held to this.
   An endpoint whose path cannot be resolved counts as outside the build, so a reworded path line fails loudly.
 - **The CI failure fires on system processes outside the build** — likelihood: medium, impact: medium. No one has read
-  a full suite's list. WebKit's processes and AppKit's XPC services live outside the build products. Mitigation: M2
-  reads the list on every CI shard before the failure turns on in M4. An entry that can be neither removed nor shown
-  to be the build's own becomes a new decision, and the failure stays off until it is settled.
+  a full suite's list. WebKit's processes and AppKit's XPC services live outside the build products. Mitigation: M6
+  reads the list on every CI shard before it turns the failure on. An entry that can be neither removed nor shown
+  to be the build's own becomes a new decision, and the failure stays off until it is settled. Amended 2026-12-17;
+  see Decision Log.
 - **The stop refuses local runs while the user keeps a reached app open** — likelihood: low, impact: medium. The
   terminal the user works in is the likeliest case. Starting the run from another terminal does not help, since the
   stop follows the app. Accepted: the refusal names the app, and reopening it clears the stop. For a terminal, that
@@ -449,8 +454,9 @@ None.
   pull request.
 - **Another worktree's uniterm is reached by this run** — likelihood: low, impact: medium. A debug uniterm that another
   session keeps open from another worktree's build has the same bundle ID. Whether XCUITest attaches to it, or ends it
-  at `launch()`, is unchecked. Mitigation: M2 runs one test with another worktree's uniterm open, and records what the
-  list shows. Its path sits outside this run's build products, so the list names it if it is reached.
+  at `launch()`, is unchecked. Mitigation: M3 runs one test with another worktree's uniterm open, and records what the
+  list shows. Its path sits outside this run's build products, so the list names it if it is reached. Amended
+  2026-12-17; see Decision Log.
 - **The helper app trips the project's sandbox check** — likelihood: high, impact: low. `scripts/check-sandbox-off.sh`
   fails unless every target in the project turns the App Sandbox off. Mitigation: M1 builds the helper with the
   sandbox off and outside the app bundle, so ADR-10, which covers shipped helpers, does not reach it.
@@ -473,7 +479,9 @@ None.
 - The UI classes these sites live in pass: `PaneInspectorUITests`, `PendingRequestsUITests`, `QuestionsWireUITests`,
   `TextViewerUITests`, and `MenuBarUITests`.
 
-**As built:** The helper's window sits at x 0 to 96 and y 0 to 64. The lowest frame any test plants starts at y 80,
+**As built:**
+
+The helper's window sits at x 0 to 96 and y 0 to 64. The lowest frame any test plants starts at y 80,
 in `ScreenshotReviewUITests`, not the y 100 most layouts use. The helper function tells this build's app from another
 checkout's copy by bundle path, not bundle ID, and a missing app fails the test. The full suite passed, 485 tests.
 `TextViewerUITests.testAnEditedFileReloadsInPlaceAndByRename`, which does not use the helper, failed twice in scoped
@@ -481,36 +489,75 @@ runs before that. The helper was not running either time. See its entry under Po
 
 ### M2: Each run lists the processes it reached
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - After every local UI run, passing or failing, the UI targets print each process outside the build that the run
   opened a session into, with its bundle ID, pid, and the test that was running. They read it from the run's own
   `testmanagerd` lines, and take only the lines whose test session is this run's runner.
-- A process counts as the build's own when its path sits under this run's build products, or its responsible process
-  does. An app in `~/Applications` counts as outside. The path comes from the run's own log, since most reached
-  processes have exited by the run's end. It is read from the session lines of the form
-  `<bundle>@<path> processName: X pid: N`, which the fixtures use too. An endpoint whose path or owner cannot be
-  resolved counts as outside.
+- A process counts as the build's own when its path sits under this run's build products. An app in
+  `~/Applications` counts as outside. The path comes from the run's own log, since most reached processes have exited
+  by the run's end. It is read from the session lines of the form `<bundle>@<path> processName: X pid: N`, and from
+  the lines `Got bundle ID <bundle> and path <path> for pid N`. The fixtures use both. Neither line is a reach by
+  itself, since `testmanagerd` logs a session line for every app whose state changes. An endpoint with no live line
+  naming its pid before it counts as outside. Amended 2026-12-17; see Decision Log.
 - `scripts/report-crash-reports.py` classifies a crash the same way. Today its `/Users/` prefix marks a crash of an
   app in `~/Applications` as the build's own, so that crash gets no warning.
 - A run in which a test launched uniterm, and whose log holds no endpoint line, fails its after-run step, locally and
   on CI. A run that only lists the classes, or whose tests all skip, passes it. Whether a test launched uniterm comes
-  from the runner's own marks, not from Apple's lines, so a reworded log cannot turn this check off.
+  from the runner's own marks, not from Apple's lines, so a reworded log cannot turn this check off. A window whose
+  endpoint lines name a test session that logged no runner mark fails it too, so a lost mark cannot pass an empty list.
 - Fixture logs prove the parser. An outside endpoint with its path line yields that entry and the running test's name.
   A log with only the build's own endpoints yields nothing. An unresolvable pid counts as outside. A crash-report
   fixture whose process sits under `/Users/<name>/Applications` is flagged outside the build.
-- One test runs with another worktree's uniterm open, and the As built block records what the list shows.
-- The list is read on every CI shard, and the As built block records each entry and whether it was removed or shown
-  to be the build's own. An entry that can be neither becomes a new decision in this proposal.
+
+**As built:**
+
+The runner logs two marks of its own: its bundle path at each test's start, and "Launched uniterm" after each launch.
+The list reads only runners whose bundle sits under this run's build products, so another checkout's runner in the
+same window is left out. Endpoint lines from a session that logged no runner mark fail the list. Both real logs read
+here predate the mark, and the parser fails each one that way, naming its runner pid.
+
+The responsible process never appears in `testmanagerd`'s lines, so ownership rests on the path alone. That part of
+the user's decision is not built, and a Pending override under it records why; see Decision Log. A reach takes its
+identity only from a live line at or before it. In both real logs, every reach had one: all 27 on 2026-12-17 and all
+46 on 2026-12-12.
+
+The crash summary treats a process as the build's own when its path sits under the build products. Crash reports on
+this Mac redact every path under a home folder or the per-user temporary folder to `/Users/USER/*/<executable>`, but
+keep the main image's UUID. For a redacted process, the summary matches that UUID against the LC_UUID of each
+executable in the products, read from the Mach-O header. It also counts a process that `xctest` started, as the
+package tests' helpers are. A user's app that only shares a name with one of the build's counts as outside. A redacted
+`xctest` copy whose parent has exited counts as outside. No CI report was read, so CI's redaction is unchecked.
+
+The Control Center reach of 2026-12-17 logged a "requested endpoint" line at 20:07:22.150, 8 ms after its
+interrupting-element line. So the endpoint line names it, and no reach showed up as a session line alone. The same
+run reached two more processes outside the build. Chrome, pid 4023, was reached at 20:07:21.054 in the same test.
+WezTerm, pid 69378, was reached at 20:07:56.016 in `testExpandingACollapsedTerminalTabShowsItsProcess`. Pids wrapped
+within that run. The fixtures copy these lines' shapes. `log show` with the list's predicate over that run's
+3-minute window took 2.6 s and gave 555 lines. A full suite's read is not measured.
+
+A CI kept log from an Anka runner, shard 0 on 2026-12-12, holds 152 test starts and 162 endpoint lines. The parser's
+endpoint pattern matches all 162. Its session pattern matches all 2,736 session lines, and its other path pattern all
+700 "Got bundle ID" lines. The launch check would not fail a CI shard on these line shapes. That log was kept with the
+kept-log predicate, not the list's own, so the list's predicate is unchecked on CI.
+
+The first real UI run is the first time the runner marks are logged, since the UI test bundle was not compiled here.
+That run should print "N endpoint request(s)" with N above zero, or a list of entries. An error naming a session with
+no runner mark means the mark did not match the products folder.
+
+Not run: the UI test bundle's build, since no target the run may use builds it, and a UI run crashed Control Center
+earlier this session. The CI read moved to M6, and the check with another worktree's uniterm open moved to M3; see
+Decision Log.
 
 ### M3: The reach into WezTerm is found and removed
 
 **Status:** NOT STARTED
 
 - `PaneInspectorUITests.testATabsMarkersShowInItsSectionAndGoWhenTheTabDropsThem` is rerun locally, with an app
-  outside the build in front that the user is not running. That app is quit after the run. A CI rerun with a
-  long-lived app open is the cross-check. Each list shows whether the test opened a session into that app, and the
-  As built block records both results.
+  outside the build in front that the user is not running. That app is quit after the run. The list shows whether
+  the test opened a session into that app, and the As built block records the result. M6 holds the CI rerun that
+  cross-checks it. Amended 2026-12-17; see Decision Log.
+- One test runs with another worktree's uniterm open, and the As built block records what the list shows.
 - The rerun app is in front at the test's start and behind uniterm at the point of the reach, as WezTerm was.
 - The As built block names the `XCUIElement` call in flight at the reach, read from the gesture records.
 - When a rerun reproduces it, the cause is named, and the test no longer reaches the app. The rerun shows no endpoint
@@ -524,9 +571,22 @@ runs before that. The helper was not running either time. See its entry under Po
 
 **Status:** NOT STARTED
 
-- The failure turns on only after M1 and M3 have landed, and after M2's read left no entry undecided.
-- A CI shard fails when its list names a process outside the build, whether or not that process still runs. A local
-  run passes on the list alone.
+- The failure turns on only after M1 and M3 have landed, and after M6's read left no entry undecided. Until then the
+  CI step reports each entry as a warning and does not fail the shard. M6 makes the one-line change that turns it on.
+- With the failure on, a CI shard fails when its list names a process outside the build, whether or not that process
+  still runs. Fixtures prove it. A local run passes on the list alone. Amended 2026-12-17; see Decision Log.
+
+### M6: CI reads the list and the failure turns on
+
+**Status:** NOT STARTED
+
+- The list is read on every CI shard of the landed M2 to M4, and the As built block records each entry and whether
+  it was removed or shown to be the build's own. An entry that can be neither becomes a new decision in this
+  proposal.
+- A CI rerun of `PaneInspectorUITests.testATabsMarkersShowInItsSectionAndGoWhenTheTabDropsThem` with a long-lived app
+  open cross-checks M3's local rerun. The As built block records whether its list names that app.
+- The CI step that reads the list fails a shard on an entry outside the build, once M1 and M3 have landed and the read
+  above left no entry undecided.
 - A throwaway branch whose test names an app outside the build fails its shard, and the As built block records it.
 
 ### M5: A run warns and stops for an app a past daemon reached
@@ -666,6 +726,52 @@ runs before that. The helper was not running either time. See its entry under Po
 - 2026-12-16: Accepted. No decision earns an ADR. Each governs how this project runs its own tests, and `CLAUDE.md`
   "UI Runs and Other Apps" is their home.
 - 2026-12-17: Scheduled as UTERM-082 M1-M5 in queue.md.
+- 2026-12-17 (work-queue, best guess): Split M6 from M2 to M4, since the run never pushes, and reading CI's list
+  needs CI shard runs of the landed work. Queue row `UTERM-082 M6` added. M4 still builds the shard check, fixture
+  tested, with the CI step warning instead of failing. The text moved:
+  1. M2 said "The list is read on every CI shard, and the As built block records each entry and whether it was
+     removed or shown to be the build's own. An entry that can be neither becomes a new decision in this proposal."
+     It is now M6's first check.
+  2. M3 said "A CI rerun with a long-lived app open is the cross-check. Each list shows whether the test opened a
+     session into that app, and the As built block records both results." The CI rerun is now M6's second check.
+  3. M4 said "The failure turns on only after M1 and M3 have landed, and after M2's read left no entry undecided." It
+     now names M6's read, and says the CI step warns until M6 turns the failure on.
+  4. M4 said "A CI shard fails when its list names a process outside the build, whether or not that process still
+     runs." It now says so of the failure once on, proved by fixtures.
+  5. M4's check "A throwaway branch whose test names an app outside the build fails its shard, and the As built block
+     records it." is now M6's last check.
+  6. The third risk's mitigation said "M2 reads the list on every CI shard before the failure turns on in M4." It now
+     names M6.
+- 2026-12-17 (work-queue, best guess): Correction of fact in M2. It said "It is read from the session lines of the
+  form `<bundle>@<path> processName: X pid: N`, which the fixtures use too." The run of 2026-12-17 resolved Control
+  Center and Chrome through "Got bundle ID ... and path ... for pid N" lines as well. It also logged session lines for
+  Chrome while no endpoint reached it. So both lines give a path, and neither is a reach.
+- 2026-12-17 (work-queue, best guess): M2 built. The user decided none of these.
+  1. The runner marks its bundle path and each launch of uniterm in its own test-marks log category.
+  2. A reach is listed once for each pid, path, and test. A pid takes the process its last live line named at or
+     before the reach. A line that says the process is not running ends that identity. A pid with no such line is
+     unresolved, which counts as outside. No real reach in either kept log needed a line after it.
+  3. The list's own failure exits 1, and the UI targets then fail the run. A failed list prints no summary line that
+     reads as clean. A window with no endpoint lines and no runner of this build lists nothing and passes. Endpoint
+     lines from a session with no runner mark fail the list.
+  4. Every reach, the build's own included, goes to `ui-run-reaches.json` beside the kept log, with its daemon and
+     session pids, for M4 and M5 to read. The file is written only for a list that was read whole.
+  5. A crash report's redacted process is the build's own when its main image's UUID is the LC_UUID of an executable
+     in the products, or when `xctest` started it. A redacted `xctest` copy whose parent has exited counts as outside.
+- 2026-12-17 (work-queue, best guess): M2's check "One test runs with another worktree's uniterm open, and the As
+  built block records what the list shows." moved to M3, the next milestone with a local UI rerun. UI runs stopped
+  this session, so M2 could not run it. The risk "Another worktree's uniterm is reached by this run" said "Mitigation:
+  M2 runs one test with another worktree's uniterm open". It now names M3.
+- 2026-12-17 (work-queue, override pending): The user's decision on what a run does with an outside entry says the
+  build owns a process when "its path sits under this run's build products, or its responsible process does." The
+  second half is not built. `testmanagerd`'s lines never name a responsible process, and most reached processes have
+  exited by the run's end. A process uniterm starts outside the products, such as a WebKit content process, counts as
+  outside. The decision's text stands, with a Pending override under it, until the user answers.
+- 2026-12-17 (work-queue, best guess): M2's ownership check amended to match what is built. It said "A process counts
+  as the build's own when its path sits under this run's build products, or its responsible process does." and "An
+  endpoint whose path or owner cannot be resolved counts as outside." It now names the path alone, and an endpoint
+  with no live line naming its pid before it. M2's launch check also says that endpoint lines from a session with no
+  runner mark fail the list.
 
 ## References
 

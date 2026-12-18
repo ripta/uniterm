@@ -41,10 +41,57 @@ if [[ -n "${UNITERM_UI_KEPT_LOG:-}" ]]; then
   start_time_file="$kept_dir/ui-test-start-time.txt"
   mkdir -p "$kept_dir"
   echo "$start_time" >"$start_time_file"
+
+  # An earlier run's list must never pass for this run's, when this run's list cannot be read.
+  rm -f "$kept_dir/ui-run-reaches.json"
 fi
 
 log="$(mktemp "${TMPDIR:-/tmp}/uniterm-ui-tests.XXXXXX")"
-trap 'rm -f "$log" "$holder"' EXIT
+
+# After every run, passing, failing, or interrupted, list each process outside the build that the
+# run opened an automation session into. Under a later testmanagerd, the next run that reaches such a
+# process crashes it as that run ends. See CLAUDE.md "UI Runs and Other Apps".
+#
+# The list goes to stderr, since a caller may capture stdout, as test-app-shard does for its class
+# list. A list that cannot be read fails the run, even one whose tests passed, so a silent step never
+# passes for an empty list.
+list_reaches() {
+  if [[ -z "${UNITERM_UI_PRODUCTS:-}" ]]; then
+    echo "error: UNITERM_UI_PRODUCTS does not name the build products, so this run's reaches are unknown." >&2
+    echo "Run the UI tests through make, which sets it." >&2
+    return 1
+  fi
+
+  local args=(--products "$UNITERM_UI_PRODUCTS" --since "$start_time")
+  if [[ -n "${kept_dir:-}" ]]; then
+    args+=(--json "$kept_dir/ui-run-reaches.json")
+  fi
+
+  python3 "$(dirname "$0")/ui-run-reaches.py" "${args[@]}" >&2
+}
+
+on_exit() {
+  local status=$?
+
+  # A second Ctrl-C during the list must not skip the cleanup below.
+  trap - EXIT
+  trap '' INT TERM
+
+  if ! list_reaches; then
+    echo "error: the after-run list of reached processes failed, so this run fails." >&2
+    if [[ "$status" -eq 0 ]]; then
+      status=1
+    fi
+  fi
+
+  rm -f "$log" "$holder"
+  exit "$status"
+}
+
+# Ctrl-C and SIGTERM exit through on_exit too, with the status a shell gives each signal.
+trap on_exit EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 if "$@" 2>&1 | tee "$log"; then
   exit 0

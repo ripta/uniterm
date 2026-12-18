@@ -329,6 +329,372 @@ if proof_key "${image[@]}" >/dev/null 2>&1 && [[ -n "$(proof_key "${image[@]}" 2
 fi
 echo "PASS: a missing input produces no key"
 
+# The after-run list of reached processes parses testmanagerd's compact log lines. The fixtures copy
+# the shapes of a real run's lines, from the run on 2026-12-17 that reached Control Center, Chrome,
+# and WezTerm. They add the runner's own marks, which that run predates.
+reach="$scratch/reach"
+reach_products="$reach/Build/Products"
+reach_runner="$reach_products/Debug/uniterm UITests-Runner.app"
+reach_app="$reach_products/Debug/uniterm.app"
+mkdir -p "$reach_runner" "$reach_app"
+
+reach_mark() {
+  printf '2026-12-17 %s Df uniterm UITests-Runner[%s:13cf6580] [dev.uniterm.uitests:test-marks] %s\n' "$1" "$2" "$3"
+}
+
+reach_endpoint() {
+  printf '2026-12-17 %s Df testmanagerd[95534:13cf9c38] [com.apple.dt.xctest:Default] Test session <XCTestSession: 0xb06cfa3e0> pid %s requested endpoint for process with pid %s, preferredBackendPath /System/Library/PrivateFrameworks/XCTAutomationSupport.framework\n' \
+    "$1" "$2" "$3"
+}
+
+# Arguments: time, runner pid, bundle ID with its path as testmanagerd joins them, process name, pid.
+reach_session() {
+  printf '2026-12-17 %s Df testmanagerd[95534:13cf9c38] [com.apple.dt.xctest:Default] <XCTestSession: 0xb06cfa3e0> pid %s %s processName: %s pid: %s state: running background activation policy: accessory\n' \
+    "$1" "$2" "$3" "$4" "$5"
+}
+
+reach_got() {
+  printf '2026-12-17 %s Df testmanagerd[95534:13cf9c38] [com.apple.dt.xctest:Default] Got bundle ID %s and path %s for pid %s\n' \
+    "$1" "$2" "$3" "$4"
+}
+
+# A test of this build's runner that launches this build's uniterm, as pid 2611.
+reach_test() {
+  local time="$1" runner="$2" test="$3"
+  reach_mark "$time" "$runner" "Runner bundle: $reach_runner"
+  reach_mark "$time" "$runner" "Test start: -[$test]"
+  reach_mark "$time" "$runner" "Launched uniterm"
+  reach_session "$time" "$runner" "dev.uniterm.app@$reach_app" uniterm 2611
+  reach_endpoint "$time" "$runner" 2611
+}
+
+expect_reaches() {
+  local name="$1" want="$2" expected="$3" absent="${4:-}" actual=0
+  python3 "$root/scripts/ui-run-reaches.py" --products "$reach_products" --log "$reach/log" \
+    --json "$reach/json" >"$reach/out" 2>"$reach/err" || actual=$?
+  cat "$reach/out" "$reach/err" >"$reach/both"
+  if [[ "$actual" != "$want" ]] || ! grep -qF -- "$expected" "$reach/both" ||
+    { [[ -n "$absent" ]] && grep -qF -- "$absent" "$reach/both"; }; then
+    echo "FAIL: $name: expected exit $want with \"$expected\"${absent:+ and no \"$absent\"}, got exit $actual" >&2
+    cat "$reach/both" >&2
+    exit 1
+  fi
+  echo "PASS: $name"
+}
+
+expect_reach_json() {
+  local name="$1" filter="$2"
+  if ! jq -e "$filter" "$reach/json" >/dev/null; then
+    echo "FAIL: $name: the JSON does not satisfy $filter" >&2
+    cat "$reach/json" >&2
+    exit 1
+  fi
+  echo "PASS: $name"
+}
+
+cc_test="PaneInspectorUITests testATabsMarkersShowInItsSectionAndGoWhenTheTabDropsThem"
+{
+  reach_test 20:07:17.530 95231 "$cc_test"
+  reach_session 20:07:17.772 95231 "com.google.Chrome@/Applications/Google Chrome.app" "google chrome" 4023
+  printf '2026-12-17 20:07:22.142 Df testmanagerd[95534:13cf9c38] [com.apple.dt.xctest:Default] Found interrupting elements (\n'
+  printf '    "AX element pid: 1086, token: PgQAAAAAAABvY29jOQMAAAAAAAA="\n)\n'
+  reach_got 20:07:22.143 com.apple.controlcenter /System/Library/CoreServices/ControlCenter.app 1086
+  reach_session 20:07:22.148 95231 "com.apple.controlcenter@/System/Library/CoreServices/ControlCenter.app" controlcenter 1086
+  reach_endpoint 20:07:22.150 95231 1086
+  reach_mark 20:07:28.899 95231 "Test end: -[$cc_test]"
+} >"$reach/log"
+expect_reaches "a reach into Control Center is listed with the test that made it" 0 \
+  "com.apple.controlcenter, pid 1086, /System/Library/CoreServices/ControlCenter.app, during PaneInspectorUITests.testATabsMarkersShowInItsSectionAndGoWhenTheTabDropsThem, at 2026-12-17 20:07:22.150"
+expect_reaches "a process whose state testmanagerd only logged is not a reach" 0 "1 process(es) outside" "google chrome"
+expect_reaches "the build's own uniterm is not listed" 0 "1 process(es) outside" "pid 2611"
+expect_reach_json "the JSON keeps every reach, with its daemon and session" \
+  '(.entries | length == 2)
+   and (.entries[] | select(.pid == 2611) | .owned == true)
+   and (.entries[] | select(.pid == 1086) | .bundle == "com.apple.controlcenter"
+     and .path == "/System/Library/CoreServices/ControlCenter.app"
+     and .test == "PaneInspectorUITests.testATabsMarkersShowInItsSectionAndGoWhenTheTabDropsThem"
+     and .timestamp == "2026-12-17 20:07:22.150" and .daemon_pid == 95534 and .session_pid == 95231
+     and .owned == false)'
+
+reach_test 20:06:28.455 95231 "PaneInspectorUITests testABrowserTabShowsItsAddressAndLoadState" >"$reach/log"
+expect_reaches "a run that reached only the build's own processes lists nothing" 0 \
+  "opened no session outside the build, in 1 endpoint request(s)"
+
+{
+  reach_test 20:07:17.530 95231 "$cc_test"
+  reach_got 20:07:21.043 com.google.Chrome "/Applications/Google Chrome.app" 4023
+  reach_endpoint 20:07:21.054 95231 4023
+} >"$reach/log"
+expect_reaches "a path with spaces is read whole" 0 "com.google.Chrome, pid 4023, /Applications/Google Chrome.app, during"
+
+{
+  reach_test 20:07:17.530 95231 "$cc_test"
+  reach_endpoint 20:07:21.054 95231 4500
+} >"$reach/log"
+expect_reaches "a reached pid that no line names counts as outside" 0 \
+  "no bundle ID in the log, pid 4500, no path in the log"
+
+{
+  reach_test 20:06:38.000 95231 "$cc_test"
+  reach_got 20:06:38.600 com.apple.WebKit.WebContent "(null)" 95793
+  reach_session 20:06:38.665 95231 com.apple.WebKit.WebContent com.apple.webkit.webcontent 95793
+  reach_endpoint 20:06:38.700 95231 95793
+} >"$reach/log"
+expect_reaches "a process logged with no path counts as outside" 0 \
+  "com.apple.WebKit.WebContent, pid 95793, no path in the log"
+
+{
+  reach_test 20:07:00.000 95231 "$cc_test"
+  reach_session 20:07:01.000 95231 "dev.uniterm.app@$reach/Build/Products-other/Debug/uniterm.app" uniterm 3001
+  reach_endpoint 20:07:01.001 95231 3001
+} >"$reach/log"
+expect_reaches "a folder that only shares the products folder's prefix is outside" 0 "pid 3001, $reach/Build/Products-other"
+
+{
+  reach_test 20:07:00.000 95231 "$cc_test"
+  reach_session 20:07:01.000 95231 "com.github.wez.wezterm@/Users/someone/Applications/WezTerm.app" wezterm-gui 69378
+  reach_endpoint 20:07:01.001 95231 69378
+} >"$reach/log"
+expect_reaches "an app in a home folder's Applications is outside" 0 \
+  "com.github.wez.wezterm, pid 69378, /Users/someone/Applications/WezTerm.app"
+
+other_runner="$reach/other/Build/Products/Debug/uniterm UITests-Runner.app"
+{
+  reach_test 20:07:00.000 95231 "$cc_test"
+  reach_mark 20:07:00.100 777 "Runner bundle: $other_runner"
+  reach_mark 20:07:00.100 777 "Test start: -[MenuBarUITests testTheDropDownRendersLikeASystemMenu]"
+  reach_session 20:07:01.000 777 "com.apple.controlcenter@/System/Library/CoreServices/ControlCenter.app" controlcenter 1086
+  reach_endpoint 20:07:01.001 777 1086
+} >"$reach/log"
+expect_reaches "another checkout's runner and its reaches are left out" 0 \
+  "Left out a runner from another build: $other_runner" "pid 1086"
+
+{
+  reach_test 20:07:00.000 95231 "$cc_test"
+  reach_mark 20:07:05.000 95231 "Test end: -[$cc_test]"
+  reach_session 20:07:05.100 95231 "com.github.wez.wezterm@/Applications/WezTerm.app" wezterm-gui 69378
+  reach_endpoint 20:07:05.101 95231 69378
+} >"$reach/log"
+expect_reaches "a reach after a test's end names the test before it" 0 \
+  "during between tests, after PaneInspectorUITests.testATabsMarkersShowInItsSectionAndGoWhenTheTabDropsThem"
+
+{
+  reach_mark 20:06:59.000 95231 "Runner bundle: $reach_runner"
+  reach_session 20:06:59.100 95231 "com.github.wez.wezterm@/Applications/WezTerm.app" wezterm-gui 69378
+  reach_endpoint 20:06:59.101 95231 69378
+  reach_test 20:07:00.000 95231 "$cc_test"
+} >"$reach/log"
+expect_reaches "a reach before any test says so" 0 \
+  "com.github.wez.wezterm, pid 69378, /Applications/WezTerm.app, during before the first test"
+
+# Pids wrap within a run, and the compact log is not strictly in time order. The lines are written
+# out of order on purpose. pid 2611 is this build's uniterm first, then WezTerm, and each reach takes
+# the process the pid named at that moment.
+{
+  reach_session 20:07:30.000 95231 "com.github.wez.wezterm@/Applications/WezTerm.app" wezterm-gui 2611
+  reach_endpoint 20:07:30.001 95231 2611
+  reach_test 20:07:17.530 95231 "$cc_test"
+  reach_mark 20:07:28.899 95231 "Test end: -[$cc_test]"
+  reach_test 20:07:29.000 95231 "PaneInspectorUITests testExpandingACollapsedTerminalTabShowsItsProcess"
+} >"$reach/log"
+expect_reaches "a reused pid takes the process it named at the reach" 0 \
+  "com.github.wez.wezterm, pid 2611, /Applications/WezTerm.app, during PaneInspectorUITests.testExpandingACollapsedTerminalTabShowsItsProcess"
+expect_reach_json "a reused pid's earlier reach stays the build's own" \
+  '[.entries[] | select(.pid == 2611) | .owned] | sort == [false, true, true]'
+
+{
+  reach_test 20:07:00.000 95231 "$cc_test"
+  reach_endpoint 20:07:01.001 95231 4600
+  reach_session 20:07:01.050 95231 "com.apple.Preview@/System/Applications/Preview.app" preview 4600
+} >"$reach/log"
+expect_reaches "a reach with no line naming its pid before it counts as outside" 0 \
+  "no bundle ID in the log, pid 4600, no path in the log"
+
+# A pid whose uniterm has quit names no process at the next reach. The dead uniterm's path must not
+# vouch for it, or a reach into the user's app would pass as the build's own.
+reach_ended() {
+  printf '2026-12-17 %s Df testmanagerd[95534:13cf9c38] [com.apple.dt.xctest:Default] <XCTestSession: 0xb06cfa3e0> pid 95231 dev.uniterm.app@%s processName: uniterm pid: 2611 state: not running event: 38\n' \
+    "$1" "$reach_app"
+}
+{
+  reach_test 20:07:00.000 95231 "$cc_test"
+  reach_ended 20:07:05.000
+  reach_endpoint 20:07:06.001 95231 2611
+} >"$reach/log"
+expect_reaches "a reused pid after its uniterm quit counts as outside" 0 \
+  "no bundle ID in the log, pid 2611, no path in the log"
+
+# A session that logged no runner bundle mark could be this build's runner with its mark lost, so
+# its reaches fail the list instead of passing it empty. The real log of 2026-12-17 has this shape,
+# since it predates the mark.
+{
+  reach_session 20:07:01.000 95231 "com.apple.controlcenter@/System/Library/CoreServices/ControlCenter.app" controlcenter 1086
+  reach_endpoint 20:07:01.001 95231 1086
+} >"$reach/log"
+printf 'stale\n' >"$reach/json"
+expect_reaches "endpoint lines from a session with no runner mark fail the list" 1 \
+  "endpoint lines name test session pid 95231, which logged no runner bundle mark" "No UI test"
+if [[ -e "$reach/json" ]]; then
+  echo "FAIL: a failed list left a JSON file" >&2
+  exit 1
+fi
+echo "PASS: a failed list leaves no JSON file"
+
+# The runner's marks can share a millisecond, and the log may order them either way.
+{
+  reach_mark 20:07:00.000 95231 "Launched uniterm"
+  reach_mark 20:07:00.000 95231 "Runner bundle: $reach_runner"
+} >"$reach/log"
+expect_reaches "a launch logged before the runner's bundle mark still counts" 1 \
+  "launched uniterm, but no endpoint line names its session"
+
+{
+  reach_mark 20:07:00.000 95231 "Runner bundle: $reach_runner"
+  reach_mark 20:07:00.000 95231 "Test start: -[$cc_test]"
+  reach_mark 20:07:00.100 95231 "Launched uniterm"
+  printf '2026-12-17 20:07:00.200 Df testmanagerd[95534:13cf9c38] [com.apple.dt.xctest:Default] Test session <XCTestSession: 0xb06cfa3e0> pid 95231 asked for an endpoint into pid 2611\n'
+} >"$reach/log"
+expect_reaches "a launch with no endpoint line fails, since the log may be reworded" 1 \
+  "launched uniterm, but no endpoint line names its session" "opened no session"
+
+{
+  reach_mark 20:07:00.000 95231 "Runner bundle: $reach_runner"
+  reach_mark 20:07:00.000 95231 "Test start: -[$cc_test]"
+  reach_mark 20:07:00.500 95231 "Test end: -[$cc_test]"
+} >"$reach/log"
+expect_reaches "a run whose tests launched nothing passes with no endpoint line" 0 \
+  "opened no session outside the build, in 0 endpoint request(s)"
+
+printf '2026-12-17 20:07:00.000 Df testmanagerd[95534:13cf9c38] [com.apple.dt.xctest:Default] Checking accessibility\n' \
+  >"$reach/log"
+expect_reaches "a window with no runner marks and no endpoint lines lists nothing and passes" 0 \
+  "No UI test of this build ran in this window"
+
+{
+  reach_test 20:07:17.530 95231 "$cc_test"
+  reach_got 20:07:21.043 com.google.Chrome "/Applications/Google Chrome.app" 4023
+  reach_endpoint 20:07:21.054 95231 4023
+} >"$reach/log"
+GITHUB_ACTIONS=true expect_reaches "under GitHub Actions each outside entry is a warning" 0 \
+  "::warning title=UI run reached a process outside the build::com.google.Chrome, pid 4023"
+
+# The crash report summary decides which crashes are the build's own by the same rule. A report
+# redacts a path under a home folder to /Users/USER/*/<executable>, but keeps the main image's UUID.
+# So a redacted process is matched by the LC_UUID of an executable in the products. The fixtures
+# build two tiny Mach-O executables, one thin and one universal. Each row's shape was seen in a real
+# report.
+crash="$scratch/crash"
+crash_products="$crash/Build/Products"
+mkdir -p "$crash/reports"
+
+if ! python3 -B - "$root/scripts/report-crash-reports.py" "$crash_products" "$crash/reports" <<'PY'; then
+import importlib.util
+import json
+import os
+import struct
+import sys
+import uuid
+from pathlib import Path
+
+spec = importlib.util.spec_from_file_location("report_crash_reports", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+
+products_dir = sys.argv[2]
+reports = Path(sys.argv[3])
+
+RUNNER_UUID = "16a22cd3-4130-3d38-9612-5ce6b549542b"
+OTHER_UUID = "0f0e0d0c-0b0a-0908-0706-050403020100"
+HELPER_UUIDS = ["11111111-2222-3333-4444-555555555555", "66666666-7777-8888-9999-aaaaaaaaaaaa"]
+
+
+def thin(image_uuid):
+    """A 64-bit Mach-O header with one load command, LC_UUID."""
+    header = struct.pack("<IiiIIIII", 0xFEEDFACF, 0x0100000C, 0, 2, 1, 24, 0, 0)
+    return header + struct.pack("<II", 0x1B, 24) + uuid.UUID(image_uuid).bytes
+
+
+def executable(relative, data):
+    path = Path(products_dir) / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    os.chmod(path, 0o755)
+
+
+executable("Debug/uniterm UITests-Runner.app/Contents/MacOS/uniterm UITests-Runner", thin(RUNNER_UUID))
+
+slices = [thin(u) for u in HELPER_UUIDS]
+fat = struct.pack(">II", 0xCAFEBABE, len(slices))
+offset = 4096
+for data in slices:
+    fat += struct.pack(">iiIII", 0x0100000C, 0, offset, len(data), 12)
+    offset += 4096
+body = bytearray(fat.ljust(4096, b"\0"))
+for data in slices:
+    body += data.ljust(4096, b"\0")
+executable("Debug/uniterm.app/Contents/Helpers/ImageDecoder", bytes(body))
+
+products = module.Products([products_dir])
+
+rows = [
+    ("a redacted app in a home folder is outside", "/Users/USER/*/wezterm-gui", "launchd", True),
+    (
+        "an app in a home folder's Applications is outside",
+        "/Users/someone/Applications/WezTerm.app/Contents/MacOS/wezterm-gui",
+        "launchd",
+        True,
+    ),
+    (
+        "a system app is outside",
+        "/System/Library/CoreServices/ControlCenter.app/Contents/MacOS/ControlCenter",
+        "launchd",
+        True,
+    ),
+    ("a redacted runner whose UUID the products hold is the build's own", "/Users/USER/*/uniterm UITests-Runner", "launchd", False, RUNNER_UUID),
+    ("a redacted process that only shares the runner's name is outside", "/Users/USER/*/uniterm UITests-Runner", "launchd", True, OTHER_UUID),
+    ("a redacted helper matching a universal file's second slice is the build's own", "/Users/USER/*/ImageDecoder", "launchd", False, HELPER_UUIDS[1].upper()),
+    (
+        "a process under the products is the build's own",
+        products_dir + "/Debug/uniterm.app/Contents/MacOS/uniterm",
+        "launchd",
+        False,
+    ),
+    (
+        "a folder that shares the products folder's prefix is outside",
+        products_dir + "-other/Debug/uniterm.app/Contents/MacOS/uniterm",
+        "launchd",
+        True,
+    ),
+    ("a helper xctest started is the build's own", "/Users/USER/*/ImageDecoderHelper", "xctest", False),
+    ("a redacted xctest copy with no known parent is outside", "/private/var/folders/*/xctest", "Exited process", True),
+]
+
+failed = False
+for index, (name, proc_path, parent, outside, *image) in enumerate(rows):
+    report = reports / f"case-{index}.ips"
+    header = {"bug_type": "309", "app_name": "case"}
+    used = [{"uuid": image[0] if image else OTHER_UUID, "path": proc_path}]
+    body = {
+        "procPath": proc_path,
+        "parentProc": parent,
+        "exception": {"type": "EXC_BAD_ACCESS"},
+        "threads": [],
+        "usedImages": used,
+    }
+    report.write_text(json.dumps(header) + "\n" + json.dumps(body))
+
+    _, _, actual = module.summarize(report, products)
+    if actual != outside:
+        print(f"FAIL: {name}: expected outside={outside}, got {actual}", file=sys.stderr)
+        failed = True
+    else:
+        print(f"PASS: {name}")
+
+sys.exit(1 if failed else 0)
+PY
+  exit 1
+fi
+
 # The swift test watchdog samples with macOS's `sample`, so it is proved only on macOS. The changes
 # job runs these checks on Linux, and half 0 of the package jobs runs them again on macOS.
 if [[ "$(uname -s)" != Darwin ]]; then
@@ -1026,9 +1392,20 @@ mkdir -p "$runner_bin"
 printf '#!/usr/bin/env bash\nexit 0\n' >"$runner_bin/swift"
 chmod +x "$runner_bin/swift"
 
+# A stub `log` serves the after-run list its window from a fixture file, or fails as `log show` can.
+cat >"$runner_bin/log" <<'STUB'
+#!/usr/bin/env bash
+if [[ -n "${RUNNER_LOG_FAIL:-}" ]]; then
+  echo "log: Cannot open the log store" >&2
+  exit 64
+fi
+cat "${RUNNER_LOG_FIXTURE:-/dev/null}"
+STUB
+chmod +x "$runner_bin/log"
+
 runner_kept_log="$scratch/fresh-checkout/DerivedData-test/ui-test-kept-log.txt.gz"
 if ! PATH="$runner_bin:$PATH" UNITERM_UI_LOCK_HELD=1 UNITERM_UI_LOCK_FILE="$scratch/runner.lock" \
-  UNITERM_UI_KEPT_LOG="$runner_kept_log" \
+  UNITERM_UI_KEPT_LOG="$runner_kept_log" UNITERM_UI_PRODUCTS="$reach_products" \
   bash "$root/scripts/run-ui-tests.sh" true >"$scratch/runner-out" 2>&1; then
   echo "FAIL: the UI test runner stops in a checkout with no test build folder" >&2
   cat "$scratch/runner-out" >&2
@@ -1039,6 +1416,78 @@ if [[ ! -s "$(dirname "$runner_kept_log")/ui-test-start-time.txt" ]]; then
   exit 1
 fi
 echo "PASS: the UI test runner creates the kept log's folder before it records the start time"
+
+# Every run ends with the list of processes outside the build that it reached, on every exit path.
+# The list goes to stderr, since test-app-shard keeps the runner's stdout as its class list.
+{
+  reach_test 20:07:17.530 95231 "$cc_test"
+  reach_got 20:07:21.043 com.google.Chrome "/Applications/Google Chrome.app" 4023
+  reach_endpoint 20:07:21.054 95231 4023
+} >"$scratch/runner-reaches"
+{
+  reach_mark 20:07:00.000 95231 "Runner bundle: $reach_runner"
+  reach_mark 20:07:00.100 95231 "Launched uniterm"
+} >"$scratch/runner-reworded"
+
+run_runner() {
+  local status=0
+  PATH="$runner_bin:$PATH" UNITERM_UI_LOCK_HELD=1 UNITERM_UI_LOCK_FILE="$scratch/runner.lock" \
+    bash "$root/scripts/run-ui-tests.sh" "$@" >"$scratch/runner-stdout" 2>"$scratch/runner-stderr" || status=$?
+  echo "$status"
+}
+
+expect_runner() {
+  local name="$1" want="$2" actual="$3" expected="$4"
+  if [[ "$actual" != "$want" ]] || ! grep -qF -- "$expected" "$scratch/runner-stderr" ||
+    [[ -s "$scratch/runner-stdout" ]]; then
+    echo "FAIL: $name: expected exit $want, \"$expected\" on stderr, and nothing on stdout; got exit $actual" >&2
+    echo "stdout:" >&2
+    cat "$scratch/runner-stdout" >&2
+    echo "stderr:" >&2
+    cat "$scratch/runner-stderr" >&2
+    exit 1
+  fi
+  echo "PASS: $name"
+}
+
+status="$(UNITERM_UI_PRODUCTS="$reach_products" RUNNER_LOG_FIXTURE="$scratch/runner-reaches" run_runner true)"
+expect_runner "a passing run lists its reach outside the build on stderr and passes" 0 "$status" \
+  "com.google.Chrome, pid 4023, /Applications/Google Chrome.app"
+
+status="$(UNITERM_UI_PRODUCTS="$reach_products" RUNNER_LOG_FIXTURE="$scratch/runner-reaches" run_runner false)"
+expect_runner "a failing run still lists its reaches" 1 "$status" "com.google.Chrome, pid 4023"
+
+status="$(UNITERM_UI_PRODUCTS="$reach_products" RUNNER_LOG_FIXTURE="$scratch/runner-reworded" run_runner true)"
+expect_runner "a passing run fails when uniterm launched and no endpoint line was logged" 1 "$status" \
+  "the after-run list of reached processes failed"
+
+status="$(UNITERM_UI_PRODUCTS="$reach_products" RUNNER_LOG_FAIL=1 run_runner true)"
+expect_runner "a passing run fails when the log cannot be read" 1 "$status" "could not read the run's log"
+
+status="$(UNITERM_UI_PRODUCTS="" run_runner true)"
+expect_runner "a run with no products folder named fails" 1 "$status" "UNITERM_UI_PRODUCTS does not name"
+
+# SIGTERM reaches the runner while its test command still runs. Two fifos hold the fake command until
+# the signal has landed, so the test needs no sleep.
+mkfifo "$scratch/runner-ready" "$scratch/runner-release"
+cat >"$scratch/runner-wait" <<'FAKE'
+#!/usr/bin/env bash
+echo ready >"$1"
+read -r _ <"$2"
+FAKE
+chmod +x "$scratch/runner-wait"
+
+PATH="$runner_bin:$PATH" UNITERM_UI_LOCK_HELD=1 UNITERM_UI_LOCK_FILE="$scratch/runner.lock" \
+  UNITERM_UI_PRODUCTS="$reach_products" RUNNER_LOG_FIXTURE="$scratch/runner-reaches" \
+  bash "$root/scripts/run-ui-tests.sh" "$scratch/runner-wait" "$scratch/runner-ready" "$scratch/runner-release" \
+  >"$scratch/runner-stdout" 2>"$scratch/runner-stderr" &
+runner_pid=$!
+read -r _ <"$scratch/runner-ready"
+kill -TERM "$runner_pid"
+echo release >"$scratch/runner-release"
+status=0
+wait "$runner_pid" || status=$?
+expect_runner "a run ended by SIGTERM still lists its reaches" 143 "$status" "com.google.Chrome, pid 4023"
 
 # A new worktree must find the main checkout's Ghostty cache. A worktree with its own empty cache
 # rebuilds Ghostty and fetches its packages, which fails while a package host is down.
