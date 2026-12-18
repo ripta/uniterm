@@ -71,6 +71,25 @@ final class BrowserWebsiteDataTests: XCTestCase {
     await store.httpCookieStore.allCookies().map(\.name)
   }
 
+  /// Sets `k` in the page's local storage and reads it back in the same call. Says what came back,
+  /// or what the page threw, for a failure message.
+  private func writeLocalStorage(in harness: BrowserHarness) async -> String {
+    do {
+      let value = try await harness.tab.webView.callAsyncJavaScript(
+        "localStorage.setItem('k', 'v'); return localStorage.getItem('k')", contentWorld: .page)
+
+      return "read back \(String(describing: value))"
+    } catch {
+      return "threw \(error)"
+    }
+  }
+
+  private static func describe(_ records: [WKWebsiteDataRecord]) -> String {
+    let lines = records.map { "\($0.displayName): \($0.dataTypes.sorted())" }
+
+    return lines.isEmpty ? "no records" : lines.sorted().joined(separator: "; ")
+  }
+
   /// Catches a changed identifier. WebKit cannot move data between stores, so a new value orphans
   /// every login and all site data. The test pins the value.
   func testTheStoreIdentifierNeverChanges() {
@@ -160,13 +179,21 @@ final class BrowserWebsiteDataTests: XCTestCase {
 
     await harness.load("/set", expecting: "Set")
     await otherPane.load("/set", expecting: "Set")
-    await harness.run("localStorage.setItem('k', 'v')")
+    let written = await writeLocalStorage(in: harness)
     hsts.record(host: "example.com", header: "max-age=3600")
 
     let localStorage: Set<String> = [WKWebsiteDataTypeLocalStorage]
+    let asked = ContinuousClock.now
     let before = await shared.dataRecords(ofTypes: localStorage)
+    let answered = ContinuousClock.now - asked
 
-    XCTAssertFalse(before.isEmpty, "a real page made no local storage to clear")
+    if before.isEmpty {
+      let held = await shared.dataRecords(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes())
+
+      XCTFail(
+        "a real page made no local storage to clear. The page's write \(written). The store "
+          + "answered in \(answered). It holds \(Self.describe(held))")
+    }
 
     let requests = harness.server.requests.count
 

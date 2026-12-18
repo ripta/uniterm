@@ -73,6 +73,24 @@ fixed ones.
 
 ## Potential
 
+### `BrowserWebsiteDataTests.testClearRemovesTheCookieAndTheHostsAndReloadsNoTab`, no local storage to clear
+
+- Seen: 2026-12-18, once in CI, in `package (0)` of PR #263, run 50294102713, attempt 1. PR #263 changes no browser
+  code. `BrowserWebsiteDataTests.swift:169` failed with "a real page made no local storage to clear" after 3.782 s.
+  The other 11 tests of the class passed. The job's log shows no network process restart near the failure.
+- Not reproduced: `make test-package-select PACKAGE_TESTS='BrowserWebsiteDataTests'` passed 5 runs of 5 on macOS
+  26.7.3, the test taking 0.29 s each time.
+- Cause: unknown. Three causes fit the failure line. The page's write may not have taken effect, since the test ran
+  it through `try?` and dropped any error. The write may not have reached the network process when the store was
+  asked. Messages from the page and from the app reach that process over separate connections, so nothing orders
+  them. Or the store may have answered from a network process that lost the write.
+- Tracing added: the failure message now names what the page's write read back, or what it threw, how long the
+  store took to answer, and every record the store holds, by site and type. A write that threw or read back nil
+  points at the page. A good read-back with no records at all points at the store's answer. A good read-back with a
+  record for the fixture's site of other types, such as cookies, but no local storage, points at the write arriving
+  after the question. A long answer time points at a busy or restarted network process.
+- Status: open. Seen once in CI.
+
 ### `BrowserPageExceptionTests`, two loads through the CONNECT relay that never finished
 
 - Seen: 2026-12-18, once in one CI attempt, in the `package (0)` job of PR #260. Neither test ran first in its job.
