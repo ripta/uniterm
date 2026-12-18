@@ -2,8 +2,8 @@
 set -euo pipefail
 
 # Some checks pass only after CI produces something no local run can cause: a failure of one rare
-# flake, or a job that reaches its time limit. This reports each of them from GitHub, so nobody
-# rereads CI by hand to learn that nothing changed.
+# flake, or enough runs to measure again. This reports each of them from GitHub, so nobody rereads
+# CI by hand to learn that nothing changed.
 #
 # Finished runs never change, so each answer from GitHub is kept under .build and read once.
 
@@ -11,7 +11,6 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 gh="${CI_WAITING_EVIDENCE_GH:-gh}"
 repo="${CI_WAITING_EVIDENCE_REPO:-space-armada/uniterm}"
 cache="${CI_WAITING_EVIDENCE_CACHE:-$root/.build/ci-waiting-evidence}"
-workflow="${CI_WAITING_EVIDENCE_WORKFLOW:-$root/.github/workflows/ci.yml}"
 flaky="${CI_WAITING_EVIDENCE_FLAKY:-$root/spec/flaky-tests.md}"
 
 stall_test="ShortcutOwnershipUITests testARemapOntoAnAppletKeyWinsAndWarnsOnce"
@@ -57,27 +56,14 @@ pages() {
   done
 }
 
-test_step_limit() {
-  local minutes
-  minutes="$(awk '/id: test$/ { found = 1 } found && /timeout-minutes:/ { print $2; exit }' "$workflow")"
-  [[ "$minutes" =~ ^[0-9]+$ ]] || fail "Could not read the test step's time limit from $workflow."
-
-  echo $((minutes * 60))
-}
-
-# One line per app job of a run attempt: id, name, conclusion, start, end, and the test step's
-# length in seconds.
+# One line per app job of a run attempt: id, name, conclusion, start, and end.
 attempt_jobs() {
   local run="$1" attempt="$2" file="$cache/jobs-$1-$2.tsv"
 
   if [[ ! -f "$file" ]]; then
     "$gh" api "repos/$repo/actions/runs/$run/attempts/$attempt/jobs?per_page=100" --jq '
-      def seconds: sub("\\.[0-9]+"; "") | fromdateiso8601;
       .jobs[] | select(.name | startswith("app (")) |
-      ((.steps // []) | map(select(.name | startswith("Shard "))) | first) as $test |
-      [.id, .name, (.conclusion // "none"), .started_at, (.completed_at // ""),
-       (if $test != null and $test.started_at != null and $test.completed_at != null
-        then ($test.completed_at | seconds) - ($test.started_at | seconds) else 0 end)] | @tsv' \
+      [.id, .name, (.conclusion // "none"), .started_at, (.completed_at // "")] | @tsv' \
       >"$scratch/jobs" || fail "Could not list the jobs of run $run attempt $attempt."
     mv "$scratch/jobs" "$file"
   fi
@@ -124,12 +110,9 @@ verdict() {
   fi
 }
 
-limit="$(test_step_limit)"
-
 : >"$scratch/seen"
 : >"$scratch/stall"
 : >"$scratch/stall-read"
-: >"$scratch/limit"
 : >"$scratch/unread"
 : >"$scratch/remeasure"
 
@@ -143,7 +126,7 @@ while read -r run attempts event run_conclusion created; do
   ran_tests=0
 
   for ((attempt = 1; attempt <= attempts; attempt++)); do
-    while IFS=$'\t' read -r job name conclusion started _ test_seconds; do
+    while IFS=$'\t' read -r job name conclusion started _; do
       ran_tests=1
 
       # A rerun attempt lists the jobs it did not rerun again, with their first times.
@@ -153,24 +136,11 @@ while read -r run attempts event run_conclusion created; do
       fi
       echo "$key" >>"$scratch/seen"
 
-      where="run $run attempt $attempt, $name"
-
-      if [[ "$test_seconds" -ge $((limit - 30)) ]]; then
-        shard="${name//[^0-9]/}"
-        artifact="ui-test-results-shard-$shard-attempt-$attempt"
-        uploaded="$("$gh" api "repos/$repo/actions/runs/$run/artifacts?per_page=100" \
-          --jq "[.artifacts[] | select(.name == \"$artifact\")] | length")" \
-          || fail "Could not list the artifacts of run $run."
-        if [[ "$uploaded" -gt 0 ]]; then
-          echo "$where: the test step ran $((test_seconds / 60)) minutes, and $artifact was uploaded" >>"$scratch/limit"
-        else
-          echo "$where: the test step ran $((test_seconds / 60)) minutes, and $artifact is missing" >>"$scratch/limit"
-        fi
-      fi
-
       if [[ "$conclusion" == success ]]; then
         continue
       fi
+
+      where="run $run attempt $attempt, $name"
 
       if ! lines="$(job_test_lines "$job")"; then
         echo "$where" >>"$scratch/unread"
@@ -205,14 +175,6 @@ fi
 if [[ -s "$scratch/stall-read" ]]; then
   echo "  Already read, so not counted:"
   sed 's/^/    read: /' "$scratch/stall-read"
-fi
-
-echo "App jobs whose test step reached its $((limit / 60)) minute limit since $since:"
-if [[ -s "$scratch/limit" ]]; then
-  echo "  FIRED:"
-  sed 's/^/  /' "$scratch/limit"
-else
-  echo "  WAITING: none."
 fi
 
 remeasured="$(wc -l <"$scratch/remeasure" | tr -d ' ')"
