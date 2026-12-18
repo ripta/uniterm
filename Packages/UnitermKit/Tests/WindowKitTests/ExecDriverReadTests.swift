@@ -14,6 +14,7 @@ import SourceAccess
 import XCTest
 import os
 
+@testable import BrowserApplet
 @testable import ImageViewerApplet
 @testable import WindowKit
 
@@ -885,6 +886,105 @@ final class ExecDriverReadTests: XCTestCase {
 
     XCTAssertEqual(messages(anchor).count, 1, "a second failure reached the driver")
     XCTAssertEqual(anchor.log.filter { $0 == "got error refused" }.count, 1)
+  }
+
+  // MARK: A driver's save of a browser member's tabs
+
+  /// Catches a driver's waiting `wait-save` that a run's end or a revoke fails as refused, though the
+  /// wait carries nothing the grant gave it. A driver holding a read grant lays out a browser
+  /// member, saves its tabs, and waits on the handle. The browser ends the save and dismisses the
+  /// panel once.
+  ///
+  /// A revoke keeps the driver's channel, so the driver hears the wait fail as ended. A run's end
+  /// closes the channel, so no answer reaches the driver to read its kind. Each leg also watches
+  /// the wait itself. The dispatcher must leave it to the browser, which fails it as ended, and
+  /// never cancel it first.
+  func testADriversWaitSaveIsEndedByTheBrowserWhenItsRunEndsOrIsRevoked() async throws {
+    let layout =
+      #"{"split":"row","children":[{"pane-id":"@own"},"#
+      + #"{"open":"browser","control":"remote-controlled"}]}"#
+    let ask = #"{"type":"request-read","await":true,"directories":["\#(scopePath)"]}"#
+    let save =
+      #"{"leaf":1,"applet":"browser","schema":[0,0],"name":"save-tabs","arguments":{},"await":true}"#
+    let wait =
+      #"{"leaf":1,"applet":"browser","schema":[0,0],"name":"wait-save","arguments":{"handle":"s1"}}"#
+
+    for leg in ["run end", "revoke"] {
+      let fixture = try makeFixture()
+      let panel = WindowSavePanel()
+
+      fixture.opensRealBrowser = true
+      fixture.browserSavePanel = panel.present
+
+      let controller = try fixture.openWindow()
+      let pane = controller.focusedPane
+
+      controller.enableRemoteControl(pane)
+
+      let declaration = try ExecDeclaration(
+        arguments: ExecTestDriver.arguments(
+          "layout", type: SlidesFixture.typeID, [layout, ask, save, wait]),
+        directory: scopePath, environmentKeys: [])
+
+      try controller.declareExecDriver(declaration, for: pane)
+      controller.runExecDriver(pane)
+
+      let launches = fixture.windows.launchAuthority
+
+      launches.decide(try XCTUnwrap(launches.requests.first?.id), .allowOnce)
+
+      await waitUntil("\(leg): the request reaches the panel", detail: "\(history(controller))") {
+        !fixture.windows.permissionRequests.rows.isEmpty
+      }
+
+      fixture.windows.permissionRequests.decide(
+        try XCTUnwrap(fixture.windows.permissionRequests.rows.first?.id), .allowForSession)
+
+      await waitUntil("\(leg): the wait is held", detail: "\(history(controller))") {
+        panel.shown == 1 && controller.dispatcher.pendingCount == 1
+      }
+
+      XCTAssertNotNil(controller.execAttachments[pane]?.readGrant, leg)
+
+      let member = try XCTUnwrap(controller.paneIDs.last)
+      let browser = try XCTUnwrap(controller.paneArea.applet(for: member) as? BrowserApplet)
+      let held = try XCTUnwrap(browser.services.saveHandles.entry("s1")?.waiting, leg)
+      var cancelled = false
+      let release = held.onCancel
+
+      held.onCancel = {
+        cancelled = true
+        release?()
+      }
+
+      if leg == "revoke" {
+        controller.revokeController(member)
+
+        await waitUntil("\(leg): the driver hears the wait fail", detail: "\(history(controller))")
+        {
+          history(controller).contains { $0.hasPrefix("got error") }
+        }
+
+        let texts = history(controller).filter { $0.hasPrefix("error message:") }
+
+        XCTAssertEqual(
+          history(controller).filter { $0.hasPrefix("got error") }, ["got error ended"],
+          "\(leg): \(texts)")
+      } else {
+        controller.execAttachments[pane]?.channel?.close()
+
+        await waitUntil("\(leg): the run ends") {
+          if case .ended? = controller.execAttachments[pane]?.state { return true }
+          return false
+        }
+      }
+
+      XCTAssertFalse(
+        cancelled, "\(leg): the dispatcher failed the wait before the browser ended it")
+      XCTAssertTrue(held.isSettled, leg)
+      XCTAssertEqual(controller.dispatcher.pendingCount, 0, leg)
+      XCTAssertEqual(panel.dismissals, 1, leg)
+    }
   }
 
   // MARK: A driver's image pane

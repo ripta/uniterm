@@ -88,11 +88,15 @@ import AppletKit
     /// False stands in for an applet that forgot to mark its waiting command.
     public var declaresWaits = true
 
+    /// True stands in for an applet whose wait carries nothing a read grant gave it.
+    public var waitNeedsNoReadGrant = false
+
     public var commandSchema: AppletCommandSchema {
       let commands = Self.schema.commands.map { command in
         AppletMessageSchema(
           name: command.name, summary: command.summary, arguments: command.arguments,
-          example: command.example, mayWait: declaresWaits && command.mayWait)
+          example: command.example, mayWait: declaresWaits && command.mayWait,
+          replyNeedsNoReadGrant: waitNeedsNoReadGrant && command.mayWait)
       }
 
       return AppletCommandSchema(

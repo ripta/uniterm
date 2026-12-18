@@ -1,8 +1,7 @@
 # A driver's wait-save fails as refused when its run ends
 
-**Status:** open
-**Estimate:** medium. Two non-trivial decisions: where the exemption lives, and what a read grant that ends alone does
-to a waiting `wait-save`. See "Triage 2026-12-12".
+**Status:** fixed 2026-12-13
+**Fixed:** 2026-12-13
 **Observed:** 2026-12-12, in the final review of the browser's program save
 
 ## Observed
@@ -102,3 +101,41 @@ One more thing the fix needs checked first. A driver's command to its own pane c
 `ownerEnded` passes `"driver <owner id>"`. For a save in the driver's own pane, `endSaves(of:)` may not match on a run
 end. Only `endListings` at `MainWindowController+ExecPackage.swift:635` builds the pane-identity form. Whether a
 browser pane can host an exec driver that saves its own tabs was not traced. The fix's test should cover both panes.
+
+## Fix (2026-12-13)
+
+A triage run re-traced the bug against the current code, and the user chose the reply opt-out. Building the fix found a
+second cause, for a revoke. The user chose to fix both.
+
+The run end. `AppletMessageSchema` gains `replyNeedsNoReadGrant`, beside `mayWait`. The dispatcher's grant-ended check
+skips a pending reply whose command declares it. The browser's `wait-save` declares it, since it answers with a path
+the user picked, which is nothing the read grant gave. A run end now leaves the wait to the browser, which fails it as
+`ended`. A read grant that ends alone leaves the save and its wait standing.
+
+The revoke. The cause in "Cause" above was only half right. `end(_:revokedFrom:)` marks the attachment revoked before
+`endDriverPowers` revalidates. The member command's authority then refuses the wait with "You revoked this driver's
+control of other panes", before the grant-ended check runs. A driver with no read grant got the same. The revoke path
+now tells every pane's applet `grantDidEnd` before it marks any attachment revoked. That is the order `ownerEnded`
+already uses for controllers. A second `grantDidEnd` from the later `ownerEnded` finds nothing left in each applet.
+
+The reorder also changes what a revoked driver hears in two other places. Each now matches what a revoked controller
+already hears. Neither has a test:
+
+- A map viewer's waiting pin listing fails as `not-found`, "the caller's grant ended, so the listing ended", where it
+  failed as `refused`. Confirmed in `MapViewerPane.grantDidEnd` and `MapPinListings.drop`.
+- A browser raw-event wait likely fails as `not-found`, "bridge-ended: the raw session ended (run-ended)". Traced only.
+
+The "driver's own pane" case in the triage notes cannot happen. A browser pane cannot host an exec driver, since
+`BrowserCommands.swift` declares no exec combination.
+
+`docs/scripting.md` now states the `ended` contract for drivers again. It drops the `refused` bullets and the own-pane
+claim. It adds an exception for `wait-save` to the general read-grant rule.
+
+Tests:
+
+- `ControlDispatcherTests.testAReplyWhoseCommandNeedsNoReadGrantOutlivesTheGrant` failed before the opt-out, with the
+  grant-ended refusal.
+- `ExecDriverReadTests.testADriversWaitSaveIsEndedByTheBrowserWhenItsRunEndsOrIsRevoked` uses a real driver with a read
+  grant and a real browser member. The run-end leg failed before the opt-out with "the dispatcher failed the wait before
+  the browser ended it". The revoke leg failed before the reorder with `got error refused`.
+- Both pass now. So do 14 WindowKit, AppletKit, and browser classes, 251 tests, and `make check`.

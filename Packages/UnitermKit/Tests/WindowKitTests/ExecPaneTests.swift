@@ -46,6 +46,9 @@ final class ExecPaneFixture {
   /// capture. Without it a browser choice is a slides fixture.
   var opensRealBrowser = false
 
+  /// Shows a real browser's save panel. Nil leaves the browser's own default.
+  var browserSavePanel: SavePanelPresenter?
+
   /// Makes the next pane's applet, once. It wins over the flags above.
   var nextApplet: (() -> any Applet)?
 
@@ -119,7 +122,7 @@ final class ExecPaneFixture {
       }
 
       if opensRealBrowser, case .browser = choice {
-        return BrowserApplet(dataStore: .nonPersistent(), services: Self.browserServices)
+        return BrowserApplet(dataStore: .nonPersistent(), services: browserServices)
       }
 
       if let make = nextApplet {
@@ -138,11 +141,13 @@ final class ExecPaneFixture {
     }
   }
 
-  private static var browserServices: BrowserServices {
+  /// Each browser pane gets services of its own, so its first save's handle is `s1`.
+  private var browserServices: BrowserServices {
     BrowserServices(
       searchEngine: { .duckDuckGo }, hsts: HSTSStore(), downloadsDirectory: { nil },
       reveal: NoReveal(), capabilities: BrowserCapabilities.shipped,
-      privateCapabilities: PrivateCapabilityReport(available: [.userGestureScript]))
+      privateCapabilities: PrivateCapabilityReport(available: [.userGestureScript]),
+      savePanel: browserSavePanel ?? SystemSavePanel.begin)
   }
 
   /// Ends every driver's group with SIGKILL before the windows close, the way a quit does. A close

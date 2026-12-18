@@ -344,6 +344,11 @@ extension MainWindowController {
 
     controllerAuthority?.revokeControllers(connections)
 
+    // Applets hear the end before any driver is marked revoked. A revoked driver's authority
+    // refuses its waiting replies at the next revalidation, so an applet that ends its own waits,
+    // such as a save that fails its wait as ended, must answer them first.
+    for owner in owners { grantDidEnd(of: owner) }
+
     for attachment in execAttachments.values {
       if let owner = attachment.owner, owners.contains(owner) {
         let heldCommands = attachment.grantedCommands != nil
@@ -386,11 +391,8 @@ extension MainWindowController {
     if let connection = owner.connection { adoptionRunEnded(connection) }
 
     let released = paneArea.releaseOwner(owner)
-    let grant = AppletCaller(grant: owner.description)
 
-    for pane in paneIDs {
-      paneArea.applet(for: pane)?.grantDidEnd(grant)
-    }
+    grantDidEnd(of: owner)
 
     for pane in released where contains(pane: pane) {
       pushControl(paneControls.bump(pane), to: pane)
@@ -406,6 +408,15 @@ extension MainWindowController {
     // the rows here, since the mark refresh also runs while a tab exits and would retitle its row
     // before the tab closes.
     updateCommandPaletteInPlace()
+  }
+
+  /// Tells every pane's applet that the owner's grant ended.
+  private func grantDidEnd(of owner: GroupOwner) {
+    let grant = AppletCaller(grant: owner.description)
+
+    for pane in paneIDs {
+      paneArea.applet(for: pane)?.grantDidEnd(grant)
+    }
   }
 
   /// Hands the pane's applet its new control. Every change of an existing pane's control issues a

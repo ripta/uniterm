@@ -1080,7 +1080,7 @@ extension BrowserApplet: AppletCommandHandling {
         summary:
           "Answers with how a save-tabs handle settled: saved with the path written, cancelled, or failed with the message the user saw. It waits until the save settles, and a second wait answers the same. A save that ends first, as when the run ends or the pane closes, fails the wait as ended, which never says the save was undone. A handle that was freed or never made is not found.",
         arguments: saveHandleArguments, example: .object(["handle": .string("s1")]), mayWait: true,
-        capability: "browser/save-tabs", actsOnPane: true),
+        replyNeedsNoReadGrant: true, capability: "browser/save-tabs", actsOnPane: true),
       AppletMessageSchema(
         name: "discard-save",
         summary:

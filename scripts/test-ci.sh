@@ -520,6 +520,41 @@ for target in build test-helper-sandbox; do
 done
 echo "PASS: test-app-shard builds into the same folder as test-app"
 
+# `swift test --filter` takes a regular expression, so a name may hold `|`, `$`, or a quote. Each name
+# must reach swift as typed, as one argument. A fake swift records what it got, one argument a line.
+fake_swift="$scratch/fake-swift"
+mkdir -p "$fake_swift"
+cat >"$fake_swift/swift" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$@" >"$FAKE_SWIFT_ARGS"
+EOF
+chmod +x "$fake_swift/swift"
+
+expect_filters() {
+  local name="$1" tests="$2" expected="$3" status=0
+  : >"$scratch/swift-args"
+  PATH="$fake_swift:$PATH" FAKE_SWIFT_ARGS="$scratch/swift-args" \
+    make -C "$root" -o ghostty test-package-select PACKAGE_TESTS="$tests" >"$scratch/log" 2>&1 || status=$?
+  if [[ $status -ne 0 ]] || [[ "$(grep -A1 -x -- --filter "$scratch/swift-args" | grep -vx -- --filter)" != "$expected" ]]; then
+    echo "FAIL: test-package-select: $name: exit $status, swift got:" >&2
+    cat "$scratch/swift-args" "$scratch/log" >&2
+    exit 1
+  fi
+}
+
+expect_filters "a pipe" 'OpenWithTests|RoutedOpenerTests' 'OpenWithTests|RoutedOpenerTests'
+expect_filters "a dollar" 'Foo$ ^Foo\.bar$' $'Foo$\n^Foo\\.bar$'
+expect_filters "a quote and a backtick" "it's \`echo\`" $'it\'s\n`echo`'
+echo "PASS: test-package-select passes each name to swift as typed"
+
+ui_selection="$(make -C "$root" -n -o ghostty test-app-select UI_TESTS="A|B it's \"q\" \$x \`echo\`")"
+if [[ "$ui_selection" != *"'A|B it'\\''s \"q\" \$x \`echo\`'"* ]]; then
+  echo "FAIL: test-app-select does not quote its names as typed:" >&2
+  echo "$ui_selection" >&2
+  exit 1
+fi
+echo "PASS: test-app-select passes its names as typed"
+
 status=0
 run_watch 30 failing || status=$?
 expect_watch_status "a failing run passes its status through" 3 "$status"
