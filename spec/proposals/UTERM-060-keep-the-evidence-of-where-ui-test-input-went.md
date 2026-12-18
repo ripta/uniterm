@@ -636,6 +636,11 @@ Split from M6 on 2026-11-27; see Decision Log.
 
 - The test results and the kept log still upload when a CI `app` job reaches its time limit
 
+**Pending override:** count run 48966876233's `app (0)` as M7's proof, or narrow the check to the test step's limit.
+The step limits and setup add up to the job's limit, so a long test run reaches the step's limit first. That path is
+proven: the results and the kept log uploaded after it fired. The job-limit path may never fire once the GhosttyKit
+build has its own step. See the 2026-12-17 Decision Log entry. Recommended by work-queue (best guess).
+
 ## Decision Log
 
 - 2026-11-25: Drafted from the `ShortcutOwnershipUITests` sighting on #109, as an in-app receipt log. The user chose keys
@@ -808,6 +813,26 @@ Split from M6 on 2026-11-27; see Decision Log.
   stays NOT STARTED with its checks unchanged. It keeps waiting for a Cmd-T stall. The reading went to the test's
   entry in `spec/flaky-tests.md`. The script now lists this failure as read and no longer fires on it. (run best
   guess)
+- 2026-12-17: `make ci-waiting-evidence` fired on `app (0)` of run 48966876233, attempt 1, on 2026-12-12. Its
+  test step hit its own 38-minute limit at 11:47:09.6 UTC, with no test failed. The job did not reach its limit. It
+  ended after 40:03, against a job limit of 51 minutes. The step limits and setup add up to that job limit. So a long
+  test run reaches the step's limit first. The step-limit path is proven: the follow-up step collected the kept log,
+  and the upload ran after it. The job-limit path, where a long collection pushes the job past its limit, is not
+  proven. M7 stays NOT STARTED, and its check is unchanged. A pending override under the check recommends counting
+  this run or narrowing the check. The evidence:
+  - The tests started only at 11:22:37.6, because a cold GhosttyKit build ran inside the step. The commit "Give a cold
+    GhosttyKit build its own step and limit in the macOS jobs" has since moved that build into its own step.
+  - Collection ran from 11:47:26 to 11:48:07, with about 11 minutes left in the job. Its `log show` and gzip took
+    40.5 s, against 8.4 s and 7.0 s on M6's shards. The collection step has no `timeout-minutes`. Its 2 minutes exist
+    only in the job limit's budget comment.
+  - `ui-test-results-shard-0-attempt-1` is 18,424,527 bytes, uploaded by 11:48:11.9. It holds two `.xcresult` bundles
+    and `ui-test-kept-log-shard-0.txt.gz`, 3,860,726 bytes. The kept log holds 506,730 lines from 11:22:36.276 to
+    11:47:25.834. Of them, 434,665 name `testmanagerd`, and 666 are the runner's lines.
+  - The step's timeout did not stop the tests. See
+    `spec/bugs/20261217-a-timed-out-ui-step-keeps-running-its-tests.md`. The runner's last test start is at
+    11:47:22.0. The larger bundle's test action finished at 11:47:54.6, with all 156 of its tests passed. The kept log
+    ends at 11:47:25.8, partway into that last test, 29 s before the test action finished. The bundle finished 13 s
+    before the upload began. (run best guess)
 
 ## References
 
