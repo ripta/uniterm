@@ -185,3 +185,69 @@ is unchanged. A `**Pending override:**` line sits under it.
 
 - Landing M2 turns the launch guard on in CI. If CI's log lacks the lines under the new predicate, every UI shard
   fails. The line shapes match on a CI kept log, which is the evidence so far.
+
+## Second Run: M3 to M5
+
+A second work-queue run on 2026-12-17 took `next 1`, with UTERM-060 held, since its M5 trigger is WAITING. This report
+carries that run's state.
+
+| Milestone | Run status |
+|---|---|
+| UTERM-082 M3 | HELD: Chrome and WezTerm still hold sessions from the daemon that exited |
+| UTERM-082 M4 | DONE |
+| UTERM-082 M5 | QUEUED |
+
+### Correction before the milestones
+
+"Drop the responsible-process half of UTERM-082's ownership rule, which nothing can read" removed the part of two
+decisions that named a responsible process, along with the Pending override on it. Nothing logs a responsible
+process, so it was never a choice. It is a correction of fact.
+
+### UI runs held
+
+`testmanagerd` pid 95534, which served the run that crashed Control Center, went inactive at 21:09:24. launchd logged
+"service inactive: com.apple.testmanagerd". It left no crash report. The daemon exits on its own after about an hour
+idle. Chrome, pid 4023, and WezTerm, pid 69378, still hold sessions from it, and the next UI run starts a new daemon.
+This exact test reached both of them. So no UI run starts until the user reopens both. The user was told at once.
+
+`CLAUDE.md` "UI Runs and Other Apps" says the daemon does not restart by itself between runs. The idle exit above
+contradicts that.
+
+### M5's first check, measured early
+
+`log show` with the list's predicate over 3 days, from 2026-12-14 22:05, took 48.0 s and returned 17,869 lines with 799
+endpoint lines. The earliest line was at 17:49:20 on 2026-12-17. A `testmanagerd` read from 2026-12-12 to 2026-12-17
+12:00 found 5,142 lines, none of them endpoint, session, or test-mark lines. So the 2026-12-12 endpoint lines are gone
+at 5 days. `log show` also refuses to run in the sandbox: "Cannot run while sandboxed".
+
+## M4: CI fails on a reach outside the build
+
+Status: DONE.
+
+- `scripts/ui-run-reaches.py --check <json> --on-outside warn|fail` reads a shard's list. With `fail`, any entry
+  outside the build fails the shard, whether or not the process still runs. A list that is missing or damaged fails
+  with `fail` and warns with `warn`.
+- The `app` job's step "Check the processes this shard reached" ships with `warn`. Changing it to `fail` turns the
+  failure on. The step has a 1-minute limit, and the job limit rose from 69 to 70.
+- The check step makes the only annotations. The list itself makes none, so no entry shows twice.
+
+### Checks
+
+`make test-ci`, `make lint`, and `make check` passed. A Ruby YAML parse of `ci.yml` passed. `shellcheck` showed no new
+findings. No UI class ran, since the UI targets did not change. The step has not yet run on CI.
+
+### Review
+
+- A docstring with a chained sentence and a repeated reason, and a redundant fixture comment: fixed.
+- The As built block repeated the Decision Log's reasons: fixed.
+- `adr-impact`: no conflicts. ADR-18 is a loose fit, advisory only.
+- Note for M6, not acted on: once the check fails a shard whose tests passed, the kept log is not collected and the
+  list is not uploaded. M3-style digging would then lack the gesture records. A cheap fix is to collect the log when
+  the check step fails, and to add `ui-run-reaches.json` to the upload paths.
+- The freeze shows hunks with origin `other` on UTERM-003, 010, 017, 042, 058, 072, and 075, left for the user.
+
+### Best guesses
+
+- A missing or damaged list fails closed once the failure is on.
+- The check step owns the annotations.
+- The switch is a required `--on-outside` option with no default.

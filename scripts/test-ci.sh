@@ -575,8 +575,96 @@ expect_reaches "a window with no runner marks and no endpoint lines lists nothin
   reach_got 20:07:21.043 com.google.Chrome "/Applications/Google Chrome.app" 4023
   reach_endpoint 20:07:21.054 95231 4023
 } >"$reach/log"
-GITHUB_ACTIONS=true expect_reaches "under GitHub Actions each outside entry is a warning" 0 \
-  "::warning title=UI run reached a process outside the build::com.google.Chrome, pid 4023"
+# The shard's check step owns the annotations, so the list makes none of its own. Each entry would
+# otherwise show up twice on the pull request.
+GITHUB_ACTIONS=true expect_reaches "under GitHub Actions the list itself makes no annotation" 0 \
+  "com.google.Chrome, pid 4023" "::warning"
+cp "$reach/json" "$reach/outside.json"
+
+reach_test 20:06:28.455 95231 "PaneInspectorUITests testABrowserTabShowsItsAddressAndLoadState" >"$reach/log"
+expect_reaches "the build's own reaches still go to the JSON" 0 "opened no session outside the build"
+cp "$reach/json" "$reach/own.json"
+
+expect_reach_check() {
+  local name="$1" list="$2" mode="$3" want="$4" expected="$5" absent="${6:-}" actual=0
+  GITHUB_ACTIONS=true python3 "$root/scripts/ui-run-reaches.py" --check "$list" --on-outside "$mode" \
+    >"$reach/check" 2>&1 || actual=$?
+  if [[ "$actual" != "$want" ]] || ! grep -qF -- "$expected" "$reach/check" ||
+    { [[ -n "$absent" ]] && grep -qF -- "$absent" "$reach/check"; }; then
+    echo "FAIL: $name: expected exit $want with \"$expected\"${absent:+ and no \"$absent\"}, got exit $actual" >&2
+    cat "$reach/check" >&2
+    exit 1
+  fi
+  echo "PASS: $name"
+}
+
+expect_reach_check "with the failure on, a reach outside the build fails the shard" "$reach/outside.json" fail 1 \
+  "::error title=UI run reached a process outside the build::com.google.Chrome, pid 4023"
+expect_reach_check "with the failure off, a reach outside the build warns and passes" "$reach/outside.json" warn 0 \
+  "::warning title=UI run reached a process outside the build::com.google.Chrome, pid 4023" "::error"
+expect_reach_check "with the failure on, a list of only the build's own passes" "$reach/own.json" fail 0 \
+  "opened no session outside the build, in 1 reach(es)" "::"
+expect_reach_check "with the failure off, a list of only the build's own passes quietly" "$reach/own.json" warn 0 \
+  "opened no session outside the build" "::"
+
+# The check never asks whether a process still runs. This shell's own pid runs, and a finished child's
+# pid does not.
+sleep 0 &
+gone_pid=$!
+wait "$gone_pid"
+for pid in "$$" "$gone_pid"; do
+  printf '{"entries": [{"bundle": "com.example.Other", "path": "/Applications/Other.app", "pid": %s,
+    "test": "T.t", "timestamp": "2026-12-17 20:07:21.054", "owned": false}]}\n' "$pid" >"$reach/pid.json"
+  expect_reach_check "with the failure on, an outside process with pid $pid fails" "$reach/pid.json" fail 1 \
+    "com.example.Other, pid $pid, /Applications/Other.app"
+done
+
+# Each file below names its fault: none at all, an owned flag that is not exactly true or false, JSON
+# cut off mid-write, an empty file, and JSON with no entries list.
+printf '{"entries": [{"bundle": "com.example.Other", "pid": 1, "owned": "true"}]}\n' >"$reach/owned-a-string.json"
+printf '{"entries": [' >"$reach/cut-off.json"
+: >"$reach/empty.json"
+printf '[]\n' >"$reach/no-entries.json"
+for list in missing.json owned-a-string.json cut-off.json empty.json no-entries.json; do
+  expect_reach_check "with the failure on, the list $list fails" "$reach/$list" fail 1 \
+    "::error title=UI run's reaches are unknown::"
+  expect_reach_check "with the failure off, the list $list warns and passes" "$reach/$list" warn 0 \
+    "::warning title=UI run's reaches are unknown::"
+done
+
+# The workflow's own step ships with the failure off, and turning it on is one word on its run line.
+check_step="$(awk '
+  /- name: Check the processes this shard reached/ { found = 1; next }
+  found && /^        run: / { sub(/^        run: /, ""); print; exit }
+' "$root/.github/workflows/ci.yml")"
+if [[ "$check_step" != *"--on-outside warn"* ]]; then
+  echo "FAIL: the shard's reach check in ci.yml does not ship with --on-outside warn: \"$check_step\"" >&2
+  exit 1
+fi
+echo "PASS: the shard's reach check in ci.yml ships with the failure off"
+
+expect_check_step() {
+  local name="$1" step="$2" list="$3" want="$4" actual=0
+  local dir="$scratch/check-step-$RANDOM"
+  mkdir -p "$dir/scripts" "$dir/.build/DerivedData-test"
+  cp "$root/scripts/ui-run-reaches.py" "$dir/scripts/"
+  if [[ -n "$list" ]]; then
+    cp "$list" "$dir/.build/DerivedData-test/ui-run-reaches.json"
+  fi
+  printf '%s\n' "$step" >"$dir/step.sh"
+  (cd "$dir" && env -u GITHUB_ACTIONS bash step.sh >"$dir/out" 2>&1) || actual=$?
+  if [[ "$actual" != "$want" ]] || ! grep -qF "com.google.Chrome, pid 4023" "$dir/out"; then
+    echo "FAIL: $name: expected exit $want with the Chrome entry, got exit $actual" >&2
+    cat "$dir/out" >&2
+    exit 1
+  fi
+  echo "PASS: $name"
+}
+
+expect_check_step "the shipped step reads the shard's list and passes on a reach outside the build" \
+  "$check_step" "$reach/outside.json" 0
+expect_check_step "the step with the failure turned on fails on the same list" \
+  "${check_step/--on-outside warn/--on-outside fail}" "$reach/outside.json" 1
 
 # The crash report summary decides which crashes are the build's own by the same rule. A report
 # redacts a path under a home folder to /Users/USER/*/<executable>, but keeps the main image's UUID.
@@ -1275,10 +1363,10 @@ awk '/^  # The offline rebuild proves/ && !done { print "      - uses: actions/u
 expect_budget "an unnamed app step after setup with no limit is caught" "$scratch/ci-unnamed.yml" \
   'the step "actions/upload-artifact@v0" has no timeout-minutes'
 
-awk '/^  app:$/ { job = 1 } job && /^    timeout-minutes:/ { print "    timeout-minutes: 70"; job = 0; next } { print }' \
+awk '/^  app:$/ { job = 1 } job && /^    timeout-minutes:/ { print "    timeout-minutes: 71"; job = 0; next } { print }' \
   "$root/.github/workflows/ci.yml" >"$scratch/ci-over.yml"
 expect_budget "a job limit that is not the step limits plus setup is caught" "$scratch/ci-over.yml" \
-  "setup 5 plus the step limits 64 is not the job limit 70"
+  "setup 5 plus the step limits 65 is not the job limit 71"
 
 # The waiting-evidence report reads only GitHub. The fake serves one file per endpoint and applies
 # the script's own --jq filter, so the filters are proved too. A log with no file is one GitHub no
