@@ -868,7 +868,8 @@ on that run holds the full reading.
   over a full suite's window runs after the tests, inside the job's time limit. If it pushed the job past the limit,
   the job would be cancelled, and its upload, the test results included, would never run. M6 measures it on a failed
   shard. M7 requires the results and the kept log to upload even when the job reaches its limit." The time-limit check
-  left `make ci-waiting-evidence`. (run best guess)
+  left `make ci-waiting-evidence`. The user was asked on 2026-12-17 which way M7 should finish, and answered that they
+  did not care. So the narrowing stands as the run's best guess, and the user may reopen it. (run best guess)
 
 ## References
 
