@@ -204,6 +204,12 @@ final class CanvasWindowTests: XCTestCase {
 
     await waitUntil("the driver redraws on the click") { canvas.board.revision == 2 }
 
+    // The driver logs the click on stderr and redraws on stdout. The app reads the two pipes apart,
+    // so the redraw can land before the log does.
+    await waitUntil("the driver logs the click") {
+      controller.statusCenter.history.contains { $0.text.hasPrefix("event data:") }
+    }
+
     XCTAssertEqual(canvas.board.scene.drawOrder.map(\.id), ["a", "marker"])
 
     let history = controller.statusCenter.history.map(\.text)
@@ -292,6 +298,12 @@ final class CanvasWindowTests: XCTestCase {
     authority.decide(try XCTUnwrap(authority.requests.first?.id), .allowInPane)
 
     await waitUntil("the driver commits after the refusal") { canvas.board.revision == 1 }
+
+    // The driver sends every line before it reads an answer, and logs the refusal on stderr when it
+    // does. So the commit can land before the refusal's log.
+    await waitUntil("the driver logs the refusal") {
+      controller.statusCenter.history.contains { $0.text.hasPrefix("error message:") }
+    }
 
     XCTAssertEqual(canvas.board.scene.drawOrder.map(\.id), ["after"])
     XCTAssertFalse(hasEnded(controller, pane), "the refusal ended the driver")
