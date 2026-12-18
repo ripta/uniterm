@@ -4,8 +4,12 @@ set -euo pipefail
 # Real Git history exercises classification and the final status gate, not GitHub's scheduler.
 root="$(cd "$(dirname "$0")/.." && pwd)"
 scratch="$(mktemp -d)"
-trap 'rm -rf "$scratch"' EXIT
+trap 'chmod -R u+w "$scratch" 2>/dev/null; rm -rf "$scratch"' EXIT
 repo="$scratch/repo"
+
+# The UI runner's fixtures keep their record of reached apps here, so the user's real record neither
+# refuses them nor takes their entries.
+export UNITERM_UI_RECORD_DIR="$scratch/ui-run-record"
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 git init --quiet "$repo"
@@ -347,10 +351,11 @@ reach_endpoint() {
     "$1" "$2" "$3"
 }
 
-# Arguments: time, runner pid, bundle ID with its path as testmanagerd joins them, process name, pid.
+# Arguments: time, runner pid, bundle ID with its path as testmanagerd joins them, process name, pid,
+# and the activation policy, accessory unless given.
 reach_session() {
-  printf '2026-12-17 %s Df testmanagerd[95534:13cf9c38] [com.apple.dt.xctest:Default] <XCTestSession: 0xb06cfa3e0> pid %s %s processName: %s pid: %s state: running background activation policy: accessory\n' \
-    "$1" "$2" "$3" "$4" "$5"
+  printf '2026-12-17 %s Df testmanagerd[95534:13cf9c38] [com.apple.dt.xctest:Default] <XCTestSession: 0xb06cfa3e0> pid %s %s processName: %s pid: %s state: running background activation policy: %s\n' \
+    "$1" "$2" "$3" "$4" "$5" "${6:-accessory}"
 }
 
 reach_got() {
@@ -414,7 +419,7 @@ expect_reach_json "the JSON keeps every reach, with its daemon and session" \
      and .path == "/System/Library/CoreServices/ControlCenter.app"
      and .test == "PaneInspectorUITests.testATabsMarkersShowInItsSectionAndGoWhenTheTabDropsThem"
      and .timestamp == "2026-12-17 20:07:22.150" and .daemon_pid == 95534 and .session_pid == 95231
-     and .owned == false)'
+     and .activation_policy == "accessory" and .owned == false)'
 
 reach_test 20:06:28.455 95231 "PaneInspectorUITests testABrowserTabShowsItsAddressAndLoadState" >"$reach/log"
 expect_reaches "a run that reached only the build's own processes lists nothing" 0 \
@@ -974,6 +979,29 @@ for target in build test-helper-sandbox; do
 done
 echo "PASS: test-app-shard builds into the same folder as test-app"
 
+# The stop has no override. A UI run through make clears the record's folder variable in the
+# recipe's own text, so a value set in the environment or on the command line never reaches the
+# runner. Only these fixtures, which call the runner directly, use a scratch record.
+for target in test-app "test-app-select UI_TESTS=TabsUITests" "test-app-shard SHARD=0 SHARDS=1"; do
+  # shellcheck disable=SC2086 # the target string carries its own arguments
+  recipe="$(UNITERM_UI_RECORD_DIR=/bypass make -C "$root" -n $target UNITERM_UI_RECORD_DIR=/bypass)"
+  runner_lines="$(printf '%s\n' "$recipe" |
+    awk '{ if (sub(/\\$/, "")) { joined = joined $0; next } print joined $0; joined = "" }' |
+    grep -E 'scripts/run-ui-test(s|-selection)\.sh' || true)"
+  if [[ -z "$runner_lines" ]]; then
+    echo "FAIL: make $target runs no UI runner" >&2
+    exit 1
+  fi
+  while IFS= read -r line; do
+    if ! grep -qE 'UNITERM_UI_RECORD_DIR= [^;]*scripts/run-ui-test(s|-selection)\.sh' <<<"$line" ||
+      grep -qF /bypass <<<"$line"; then
+      echo "FAIL: make $target can move a UI run off the user's record: $line" >&2
+      exit 1
+    fi
+  done <<<"$runner_lines"
+done
+echo "PASS: no variable moves a make UI run off the user's record"
+
 # `swift test --filter` takes a regular expression, so a name may hold `|`, `$`, or a quote. Each name
 # must reach swift as typed, as one argument. A fake swift records what it got, one argument a line.
 fake_swift="$scratch/fake-swift"
@@ -1529,6 +1557,8 @@ printf '#!/usr/bin/env bash\nexit 0\n' >"$runner_bin/swift"
 chmod +x "$runner_bin/swift"
 
 # A stub `log` serves the after-run list its window from a fixture file, or fails as `log show` can.
+# It also serves each line the stub `logger` wrote, as the system log would, unless the window has
+# aged out.
 cat >"$runner_bin/log" <<'STUB'
 #!/usr/bin/env bash
 if [[ -n "${RUNNER_LOG_FAIL:-}" ]]; then
@@ -1536,8 +1566,35 @@ if [[ -n "${RUNNER_LOG_FAIL:-}" ]]; then
   exit 64
 fi
 cat "${RUNNER_LOG_FIXTURE:-/dev/null}"
+if [[ -z "${RUNNER_LOG_AGED_OUT:-}" ]]; then
+  cat "${RUNNER_LOGGER_FILE:-/dev/null}"
+fi
 STUB
 chmod +x "$runner_bin/log"
+
+cat >"$runner_bin/logger" <<'STUB'
+#!/usr/bin/env bash
+printf '2026-12-17 20:00:00.000 Df logger[100:200] %s\n' "$*" >>"${RUNNER_LOGGER_FILE:-/dev/null}"
+STUB
+chmod +x "$runner_bin/logger"
+export RUNNER_LOGGER_FILE="$scratch/runner-logger"
+
+# The record's process table, from a fixture file. With none, only launchd runs.
+cat >"$runner_bin/ps" <<'STUB'
+#!/usr/bin/env bash
+if [[ -n "${RUNNER_PS_FIXTURE:-}" ]]; then
+  cat "$RUNNER_PS_FIXTURE"
+else
+  echo "    1     0 Thu Dec 17 08:00:00 2026     /sbin/launchd"
+fi
+STUB
+chmod +x "$runner_bin/ps"
+
+cat >"$runner_bin/launchctl" <<'STUB'
+#!/usr/bin/env bash
+cat "${RUNNER_LAUNCHCTL_FIXTURE:-/dev/null}"
+STUB
+chmod +x "$runner_bin/launchctl"
 
 runner_kept_log="$scratch/fresh-checkout/DerivedData-test/ui-test-kept-log.txt.gz"
 if ! PATH="$runner_bin:$PATH" UNITERM_UI_LOCK_HELD=1 UNITERM_UI_LOCK_FILE="$scratch/runner.lock" \
@@ -1567,6 +1624,7 @@ echo "PASS: the UI test runner creates the kept log's folder before it records t
 
 run_runner() {
   local status=0
+  rm -rf "$UNITERM_UI_RECORD_DIR"
   PATH="$runner_bin:$PATH" UNITERM_UI_LOCK_HELD=1 UNITERM_UI_LOCK_FILE="$scratch/runner.lock" \
     bash "$root/scripts/run-ui-tests.sh" "$@" >"$scratch/runner-stdout" 2>"$scratch/runner-stderr" || status=$?
   echo "$status"
@@ -1613,8 +1671,82 @@ read -r _ <"$2"
 FAKE
 chmod +x "$scratch/runner-wait"
 
+# The record of reached apps reads the process table from `ps`, and tells the apps by their bundle's
+# Info.plist. The fake apps live in the scratch folder, so no real app's bundle decides a fixture.
+uid="$(id -u)"
+apps="$scratch/apps"
+fake_app() {
+  local dir="$apps/$1.app"
+  mkdir -p "$dir/Contents/MacOS"
+  printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>%s</string></dict></plist>\n' \
+    "$2" >"$dir/Contents/Info.plist"
+  echo "$dir/Contents/MacOS/$1"
+}
+chrome_exe="$(fake_app "Google Chrome" com.google.Chrome)"
+cc_exe="$(fake_app ControlCenter com.apple.controlcenter)"
+palette_exe="$(fake_app CharacterPalette com.apple.CharacterPaletteIM)"
+other_exe="$(fake_app Other com.example.Other)"
+
+ps_row() {
+  printf '%6s %5s %s     %s\n' "$1" "$2" "$3" "$4"
+}
+
+lstart_epoch() {
+  LC_ALL=C date -j -f '%a %b %d %H:%M:%S %Y' "$1" +%s
+}
+
+daemon_a_start="Thu Dec 17 19:00:00 2026"
+chrome_start="Thu Dec 17 20:00:00 2026"
+cc_start="Thu Dec 17 08:01:00 2026"
+daemon_a_epoch="$(lstart_epoch "$daemon_a_start")"
+chrome_epoch="$(lstart_epoch "$chrome_start")"
+cc_epoch="$(lstart_epoch "$cc_start")"
+
+# Daemon A reached the apps. Daemon B is the one a restart starts, about an hour after A's last run.
+{
+  ps_row 1 0 "Thu Dec 17 08:00:00 2026" /sbin/launchd
+  ps_row 95534 "$uid" "$daemon_a_start" /usr/libexec/testmanagerd
+  ps_row 4023 "$uid" "$chrome_start" "$chrome_exe"
+  ps_row 1086 "$uid" "$cc_start" "$cc_exe"
+} >"$scratch/ps-daemon-a"
+{
+  ps_row 1 0 "Thu Dec 17 08:00:00 2026" /sbin/launchd
+  ps_row 96000 "$uid" "Thu Dec 17 21:09:30 2026" /usr/libexec/testmanagerd
+  ps_row 4023 "$uid" "$chrome_start" "$chrome_exe"
+  ps_row 1086 "$uid" "$cc_start" "$cc_exe"
+  ps_row 1200 "$uid" "$cc_start" "$palette_exe"
+  ps_row 1300 "$uid" "$cc_start" "$other_exe"
+} >"$scratch/ps-daemon-b"
+{
+  ps_row 1 0 "Thu Dec 17 08:00:00 2026" /sbin/launchd
+  ps_row 4023 "$uid" "$chrome_start" "$chrome_exe"
+  ps_row 1086 "$uid" "$cc_start" "$cc_exe"
+} >"$scratch/ps-no-daemon"
+{
+  ps_row 1 0 "Thu Dec 17 08:00:00 2026" /sbin/launchd
+  ps_row 95534 "$uid" "$daemon_a_start" /usr/libexec/testmanagerd
+} >"$scratch/ps-apps-quit"
+{
+  ps_row 1 0 "Thu Dec 17 08:00:00 2026" /sbin/launchd
+  ps_row 95534 "$uid" "$daemon_a_start" /usr/libexec/testmanagerd
+  ps_row 4023 "$uid" "Thu Dec 17 20:08:00 2026" "$chrome_exe"
+} >"$scratch/ps-pid-reused"
+
+record_file="$UNITERM_UI_RECORD_DIR/record.json"
+
+expect_record_json() {
+  local name="$1" filter="$2"
+  if ! jq -e "$filter" "$record_file" >/dev/null; then
+    echo "FAIL: $name: the record does not satisfy $filter" >&2
+    cat "$record_file" >&2
+    exit 1
+  fi
+  echo "PASS: $name"
+}
+
 PATH="$runner_bin:$PATH" UNITERM_UI_LOCK_HELD=1 UNITERM_UI_LOCK_FILE="$scratch/runner.lock" \
   UNITERM_UI_PRODUCTS="$reach_products" RUNNER_LOG_FIXTURE="$scratch/runner-reaches" \
+  RUNNER_PS_FIXTURE="$scratch/ps-daemon-a" \
   bash "$root/scripts/run-ui-tests.sh" "$scratch/runner-wait" "$scratch/runner-ready" "$scratch/runner-release" \
   >"$scratch/runner-stdout" 2>"$scratch/runner-stderr" &
 runner_pid=$!
@@ -1624,6 +1756,319 @@ echo release >"$scratch/runner-release"
 status=0
 wait "$runner_pid" || status=$?
 expect_runner "a run ended by SIGTERM still lists its reaches" 143 "$status" "com.google.Chrome, pid 4023"
+expect_record_json "a run ended by SIGTERM writes its reaches to the record from the exit trap" \
+  "(.format == 1) and (.entries | length == 1) and (.entries[0] | .bundle == \"com.google.Chrome\" and .pid == 4023
+     and .start == $chrome_epoch and .daemon_pid == 95534 and .daemon_start == $daemon_a_epoch)"
+if compgen -G "$UNITERM_UI_RECORD_DIR/markers/*.json" >/dev/null; then
+  echo "FAIL: a run that recorded its reaches left its marker" >&2
+  exit 1
+fi
+echo "PASS: a run that recorded its reaches clears its marker"
+
+# A run ended by SIGKILL runs no trap. Its marker stays, and the next start reads that run's window
+# before it checks the stop. Daemon A is gone by then, so its reach into Chrome stops the run.
+rm -rf "$UNITERM_UI_RECORD_DIR"
+PATH="$runner_bin:$PATH" UNITERM_UI_LOCK_HELD=1 UNITERM_UI_LOCK_FILE="$scratch/runner.lock" \
+  UNITERM_UI_PRODUCTS="$reach_products" RUNNER_PS_FIXTURE="$scratch/ps-daemon-a" \
+  bash "$root/scripts/run-ui-tests.sh" "$scratch/runner-wait" "$scratch/runner-ready" "$scratch/runner-release" \
+  >"$scratch/runner-stdout" 2>"$scratch/runner-stderr" &
+runner_pid=$!
+read -r _ <"$scratch/runner-ready"
+kill -KILL "$runner_pid"
+echo release >"$scratch/runner-release"
+wait "$runner_pid" 2>/dev/null || true
+if ! compgen -G "$UNITERM_UI_RECORD_DIR/markers/*.json" >/dev/null; then
+  echo "FAIL: a run ended by SIGKILL left no marker" >&2
+  exit 1
+fi
+echo "PASS: a run ended by SIGKILL leaves its marker"
+
+record_step() {
+  local status=0
+  PATH="$runner_bin:$PATH" python3 "$root/scripts/ui-run-record.py" "$@" --record "$UNITERM_UI_RECORD_DIR" \
+    --products "$reach_products" >"$scratch/record-out" 2>"$scratch/record-err" || status=$?
+  echo "$status"
+}
+
+expect_record() {
+  local name="$1" want="$2" actual="$3" expected="$4" absent="${5:-}"
+  if [[ "$actual" != "$want" ]] || { [[ -n "$expected" ]] && ! grep -qF -- "$expected" "$scratch/record-err"; } ||
+    { [[ -n "$absent" ]] && grep -qF -- "$absent" "$scratch/record-err"; }; then
+    echo "FAIL: $name: expected exit $want with \"$expected\"${absent:+ and no \"$absent\"}, got exit $actual" >&2
+    cat "$scratch/record-err" >&2
+    exit 1
+  fi
+  echo "PASS: $name"
+}
+
+# Each step the record names for an app is the line under that app.
+expect_step() {
+  local name="$1" app="$2" step="$3"
+  if ! grep -F -A1 -- "$app" "$scratch/record-err" | grep -qF -- "$step"; then
+    echo "FAIL: $name: no \"$step\" under \"$app\"" >&2
+    cat "$scratch/record-err" >&2
+    exit 1
+  fi
+  echo "PASS: $name"
+}
+
+status="$(RUNNER_LOG_FIXTURE="$scratch/runner-reaches" RUNNER_PS_FIXTURE="$scratch/ps-daemon-b" record_step start --since 1)"
+expect_record "the next start records a killed run's window and then stops for its reach" 1 "$status" \
+  "com.google.Chrome, pid 4023, /Applications/Google Chrome.app, reached by testmanagerd pid 95534"
+expect_record_json "a reach whose daemon is gone is recorded with no daemon start time" \
+  '(.entries | length == 1) and (.entries[0] | .pid == 4023 and (has("daemon_start") | not))'
+if compgen -G "$UNITERM_UI_RECORD_DIR/markers/*.json" >/dev/null; then
+  echo "FAIL: a marker whose window was recorded stayed" >&2
+  exit 1
+fi
+echo "PASS: a marker goes once its window is recorded"
+
+# A marker whose window cannot be read stays, and the run refuses. The witness line is the one a run
+# logs at its start. A window whose witness the log no longer holds has aged out.
+rm -rf "$UNITERM_UI_RECORD_DIR"
+mkdir -p "$UNITERM_UI_RECORD_DIR/markers"
+kept_marker="$UNITERM_UI_RECORD_DIR/markers/run-1-1-kept.json"
+printf '{"format": 1, "since": 1, "products": ["%s"], "token": "kept-token"}\n' "$reach_products" >"$kept_marker"
+
+status="$(RUNNER_LOG_FAIL=1 RUNNER_PS_FIXTURE="$scratch/ps-daemon-a" record_step start --since 2)"
+expect_record "a start that cannot read a leftover window refuses and keeps the marker" 1 "$status" \
+  "its window cannot be read: the log could not be read"
+[[ -e "$kept_marker" ]] || { echo "FAIL: a failed read removed the marker" >&2; exit 1; }
+
+printf '2026-12-17 20:00:00.000 Df logger[100:200] uniterm UI run window start kept-token\n' >>"$RUNNER_LOGGER_FILE"
+status="$(RUNNER_LOG_AGED_OUT=1 RUNNER_PS_FIXTURE="$scratch/ps-daemon-a" record_step start --since 2)"
+expect_record "a start whose leftover window aged out of the log refuses, says so, and keeps the marker" 1 \
+  "$status" "so that window has aged out of the system log"
+[[ -e "$kept_marker" ]] || { echo "FAIL: an aged-out window removed the marker" >&2; exit 1; }
+expect_record "the refusal says when the marker is safe to delete" 1 "$status" "safe to delete then"
+
+status="$(RUNNER_PS_FIXTURE="$scratch/ps-daemon-a" record_step start --since 2)"
+expect_record "a start that reads the leftover window passes and clears the marker" 0 "$status" "" "error"
+[[ ! -e "$kept_marker" ]] || { echo "FAIL: a read window kept its marker" >&2; exit 1; }
+[[ -e "$(cat "$scratch/record-out")" ]] || { echo "FAIL: the start's marker does not exist" >&2; exit 1; }
+echo "PASS: a start prints its own marker on stdout"
+
+# A finish whose own log line is gone warns, since a SIGKILL would then leave a window the next start
+# reads as aged out.
+own_marker="$(cat "$scratch/record-out")"
+cp "$own_marker" "$scratch/own-marker.json"
+status="$(RUNNER_LOG_AGED_OUT=1 RUNNER_PS_FIXTURE="$scratch/ps-daemon-a" \
+  record_step finish --since 2 --marker "$own_marker")"
+expect_record "a finish whose own log line is missing warns" 0 "$status" \
+  "warning: the log holds no 'uniterm UI run window start' line for this run"
+
+# SIGTERM releases the screen lock while the trap still runs, so a queued run's start can read the
+# trap's marker as a leftover first. The trap then says so, and does not warn about its log line.
+cp "$scratch/own-marker.json" "$own_marker"
+status="$(RUNNER_PS_FIXTURE="$scratch/ps-daemon-a" record_step start --since 3)"
+expect_record "a queued start reads a marker its trap has not cleared yet" 0 "$status" "" "error"
+[[ ! -e "$own_marker" ]] || { echo "FAIL: the queued start kept the trap's marker" >&2; exit 1; }
+status="$(RUNNER_PS_FIXTURE="$scratch/ps-daemon-a" record_step finish --since 2 --marker "$own_marker")"
+expect_record "a finish whose marker another run read says so and does not warn" 0 "$status" \
+  "This run's marker was already read by another run" "warning"
+
+# The fourth crash: WezTerm was reached under one daemon, and crashed at the end of the third run
+# under the next. Here two runs under daemon B reach nothing outside the build, and the apps that
+# daemon A reached are still named. A record that kept only the last run's daemon would name nothing.
+{
+  reach_test 20:07:17.530 95231 "$cc_test"
+  reach_session 20:07:21.040 95231 "com.google.Chrome@/Applications/Google Chrome.app" "google chrome" 4023 regular
+  reach_endpoint 20:07:21.054 95231 4023
+  reach_session 20:07:22.148 95231 "com.apple.controlcenter@/System/Library/CoreServices/ControlCenter.app" controlcenter 1086
+  reach_endpoint 20:07:22.150 95231 1086
+} >"$scratch/record-reaches"
+reach_test 21:20:00.000 95231 "$cc_test" >"$scratch/record-own"
+printf '%s\n' "gui/$uid = {" "	services = {" \
+  "		    1086      - 	com.apple.controlcenter" \
+  "		    4023      - 	application.com.google.Chrome.1234.5678" \
+  "		    1200      - 	application.com.apple.CharacterPaletteIM.1.2" \
+  "		       0      - 	com.apple.notrunning" \
+  "	}" "}" >"$scratch/launchctl-services"
+export RUNNER_LAUNCHCTL_FIXTURE="$scratch/launchctl-services"
+
+rm -rf "$UNITERM_UI_RECORD_DIR"
+status="$(RUNNER_LOG_FIXTURE="$scratch/record-reaches" RUNNER_PS_FIXTURE="$scratch/ps-daemon-a" \
+  record_step finish --since 1 --marker "$UNITERM_UI_RECORD_DIR/markers/none.json")"
+expect_record "a run that reached apps outside the build says to reopen them now" 0 "$status" \
+  "Reopen each app below now, while its one automation session is harmless"
+expect_step "the reopen step for a regular app is to quit and reopen it" "com.google.Chrome, pid 4023" \
+  "To reopen it, quit it and open it again."
+expect_step "the reopen step for a launchd job restarts it" "com.apple.controlcenter, pid 1086" \
+  "To reopen it, restart it with: launchctl kickstart -k gui/$uid/com.apple.controlcenter."
+expect_record_json "the record keeps each app with the daemon that reached it" \
+  "(.entries | length == 2) and all(.entries[]; .daemon_pid == 95534 and .daemon_start == $daemon_a_epoch)
+     and (.entries | map(.pid) | sort == [1086, 4023])"
+
+status="$(RUNNER_PS_FIXTURE="$scratch/ps-daemon-a" record_step start --since 2)"
+expect_record "a start under the daemon that reached the apps passes" 0 "$status" "" "error"
+rm -rf "$UNITERM_UI_RECORD_DIR/markers"
+
+for run in first second; do
+  status="$(RUNNER_LOG_FIXTURE="$scratch/record-own" RUNNER_PS_FIXTURE="$scratch/ps-daemon-b" \
+    record_step finish --since 3 --marker "$UNITERM_UI_RECORD_DIR/markers/none.json")"
+  expect_record "the $run run under the next daemon records nothing new" 0 "$status" "" "Reopen"
+done
+status="$(RUNNER_PS_FIXTURE="$scratch/ps-daemon-b" record_step start --since 4)"
+expect_record "after two runs under the next daemon, the start still stops for Chrome" 1 "$status" \
+  "com.google.Chrome, pid 4023, /Applications/Google Chrome.app, reached by testmanagerd pid 95534"
+expect_record "after two runs under the next daemon, the start still stops for Control Center" 1 "$status" \
+  "com.apple.controlcenter, pid 1086"
+expect_record "the refusal names the current daemon" 1 "$status" "The current testmanagerd is pid 96000."
+status="$(RUNNER_PS_FIXTURE="$scratch/ps-daemon-b" record_step start --since 5)"
+expect_record "the stop has no override and repeats at the next start" 1 "$status" "com.google.Chrome, pid 4023"
+
+status="$(RUNNER_PS_FIXTURE="$scratch/ps-no-daemon" record_step start --since 6)"
+expect_record "no daemon at the start counts as a new one" 1 "$status" \
+  "No testmanagerd runs now, so the next run starts a new one."
+
+status="$(RUNNER_PS_FIXTURE="$scratch/ps-apps-quit" record_step start --since 7)"
+expect_record "once the apps quit, the start passes" 0 "$status" "" "error"
+expect_record_json "the start prunes the apps that no longer run" '.entries == []'
+rm -rf "$UNITERM_UI_RECORD_DIR/markers"
+
+status="$(RUNNER_LOG_FIXTURE="$scratch/record-reaches" RUNNER_PS_FIXTURE="$scratch/ps-pid-reused" \
+  record_step finish --since 8 --marker "$UNITERM_UI_RECORD_DIR/markers/none.json")"
+expect_record "a pid whose process started after the reach is not the app reached" 0 "$status" "" "Reopen"
+expect_record_json "a reused pid is not recorded" '.entries == []'
+
+# A record a newer checkout wrote keeps every field this one does not know. Every writer prunes, so
+# the app that quit goes, and the app that still runs keeps its unknown field.
+write_record() {
+  mkdir -p "$UNITERM_UI_RECORD_DIR"
+  printf '%s\n' "$1" >"$record_file"
+}
+chrome_entry="\"pid\": 4023, \"start\": $chrome_epoch, \"bundle\": \"com.google.Chrome\", \"activation_policy\": \"regular\""
+write_record "{\"format\": 1, \"future\": {\"kept\": true}, \"entries\": [
+  {$chrome_entry, \"daemon_pid\": 95534, \"daemon_start\": $daemon_a_epoch, \"future_field\": \"kept\"},
+  {\"pid\": 5555, \"start\": 1, \"bundle\": \"com.example.Gone\", \"daemon_pid\": 95534, \"daemon_start\": 1}]}"
+status="$(RUNNER_PS_FIXTURE="$scratch/ps-daemon-a" record_step start --since 9)"
+expect_record "a record with unknown fields passes under its daemon" 0 "$status" "" "error"
+expect_record_json "an older writer keeps the unknown fields of the record and of each entry it keeps" \
+  '.future.kept == true and (.entries | length == 1) and .entries[0].future_field == "kept"'
+rm -rf "$UNITERM_UI_RECORD_DIR/markers"
+
+write_record "{\"format\": 1, \"entries\": [{$chrome_entry, \"daemon_pid\": 95534}]}"
+status="$(RUNNER_PS_FIXTURE="$scratch/ps-daemon-a" record_step start --since 10)"
+expect_record "an entry missing its daemon's start time stops the run" 1 "$status" "com.google.Chrome, pid 4023"
+
+write_record '{"format": 1, "entries": [{"bundle": "com.example.NoPid", "daemon_pid": 95534}]}'
+status="$(RUNNER_PS_FIXTURE="$scratch/ps-daemon-a" record_step start --since 11)"
+expect_record "an entry missing its pid stops the run" 1 "$status" "com.example.NoPid, pid unknown"
+
+write_record '{"format": 2, "entries": []}'
+status="$(RUNNER_PS_FIXTURE="$scratch/ps-daemon-a" record_step start --since 12)"
+expect_record "a record in a higher format refuses and names the file" 1 "$status" \
+  "the record of reached apps, $record_file, is in format 2"
+expect_record "a record in a higher format says to run from an up-to-date checkout" 1 "$status" \
+  "Run the UI tests from an up-to-date checkout."
+
+write_record '{"format": 1, "entries": [{"bundle": "com.example.Garbled", "path": "/Applications/Garbled.app", "pid": 7'
+status="$(RUNNER_PS_FIXTURE="$scratch/ps-daemon-a" record_step start --since 13)"
+expect_record "an unreadable record refuses and names the file" 1 "$status" \
+  "the record of reached apps, $record_file, cannot be read"
+expect_record "an unreadable record lists the bundle IDs a plain scan finds" 1 "$status" "    com.example.Garbled"
+expect_record "an unreadable record lists the paths a plain scan finds" 1 "$status" "    /Applications/Garbled.app"
+expect_record "an unreadable record says when it is safe to delete" 1 "$status" \
+  "After a logout or a restart, no entry in it can match a running app"
+grep -qF '"pid": 7' "$record_file" || { echo "FAIL: a refused start changed the unreadable record" >&2; exit 1; }
+echo "PASS: a refused start leaves the unreadable record as it was"
+
+# The refusal says how to clear each app by its kind. launchd names an app that Launch Services opened
+# application.<bundle>.<n>.<n>, and restarting that job does not reopen the app.
+write_record "{\"format\": 1, \"entries\": [
+  {$chrome_entry, \"daemon_pid\": 95534, \"daemon_start\": $daemon_a_epoch},
+  {\"pid\": 1086, \"start\": $cc_epoch, \"bundle\": \"com.apple.controlcenter\", \"activation_policy\": \"accessory\",
+   \"daemon_pid\": 95534, \"daemon_start\": $daemon_a_epoch},
+  {\"pid\": 1200, \"start\": $cc_epoch, \"bundle\": \"com.apple.CharacterPaletteIM\", \"activation_policy\": \"accessory\",
+   \"daemon_pid\": 95534, \"daemon_start\": $daemon_a_epoch},
+  {\"pid\": 1300, \"start\": $cc_epoch, \"bundle\": \"com.example.Other\",
+   \"daemon_pid\": 95534, \"daemon_start\": $daemon_a_epoch}]}"
+status="$(RUNNER_PS_FIXTURE="$scratch/ps-daemon-b" record_step start --since 14)"
+expect_step "the refusal says to quit and reopen a regular app" "com.google.Chrome, pid 4023" \
+  "To clear it, quit it and open it again."
+expect_step "the refusal gives the restart command for a launchd job" "com.apple.controlcenter, pid 1086" \
+  "To clear it, restart it with: launchctl kickstart -k gui/$uid/com.apple.controlcenter."
+expect_step "the refusal says to log out for an app with no way to quit" "com.apple.CharacterPaletteIM, pid 1200" \
+  "To clear it, log out and back in."
+expect_step "the refusal says to log out for a process of unknown kind" "com.example.Other, pid 1300" \
+  "To clear it, log out and back in."
+
+# The record has its own lock. A run queued behind one that SIGTERM ended waits for the first run's
+# write, then merges with it. It does not write over it. The fixture holds the lock, writes the first
+# run's entry, and releases the lock only once the queued writer said it waits.
+rm -rf "$UNITERM_UI_RECORD_DIR"
+mkdir -p "$UNITERM_UI_RECORD_DIR"
+mkfifo "$scratch/lock-held" "$scratch/lock-release" "$scratch/lock-waiting"
+cat >"$scratch/lock-hold" <<'FAKE'
+#!/usr/bin/env bash
+echo held >"$1"
+read -r _ <"$2"
+FAKE
+chmod +x "$scratch/lock-hold"
+lockf -k "$UNITERM_UI_RECORD_DIR/record.lock" "$scratch/lock-hold" "$scratch/lock-held" "$scratch/lock-release" &
+holder_pid=$!
+read -r _ <"$scratch/lock-held"
+
+PATH="$runner_bin:$PATH" RUNNER_LOG_FIXTURE="$scratch/runner-reaches" RUNNER_PS_FIXTURE="$scratch/ps-daemon-a" \
+  python3 "$root/scripts/ui-run-record.py" finish --record "$UNITERM_UI_RECORD_DIR" --products "$reach_products" \
+  --since 1 --marker "$UNITERM_UI_RECORD_DIR/markers/none.json" 2>"$scratch/lock-waiting" &
+writer_pid=$!
+exec 3<"$scratch/lock-waiting"
+first_line=""
+read -r first_line <&3 || true
+if [[ "$first_line" != "Waiting for another UI run to finish writing the record of reached apps." ]]; then
+  echo "FAIL: a queued writer did not wait for the record's lock: \"$first_line\"" >&2
+  exit 1
+fi
+echo "PASS: a queued writer waits for the record's lock"
+
+write_record "{\"format\": 1, \"entries\": [{\"pid\": 1086, \"start\": $cc_epoch, \"bundle\": \"com.apple.controlcenter\",
+  \"daemon_pid\": 95534, \"daemon_start\": $daemon_a_epoch}]}"
+echo release >"$scratch/lock-release"
+wait "$holder_pid"
+cat <&3 >/dev/null
+exec 3<&-
+status=0
+wait "$writer_pid" || status=$?
+if [[ "$status" != 0 ]]; then
+  echo "FAIL: the queued writer failed with exit $status" >&2
+  exit 1
+fi
+expect_record_json "the queued writer merges with the first run's write instead of writing over it" \
+  '.entries | map(.pid) | sort == [1086, 4023]'
+if compgen -G "$UNITERM_UI_RECORD_DIR/.record.json.*" >/dev/null; then
+  echo "FAIL: a record write left its temporary file" >&2
+  exit 1
+fi
+echo "PASS: each record write renames its finished file into place"
+
+# A run whose record write fails exits nonzero, even when its tests passed. The fake test command
+# makes the record's folder read-only, so the exit trap cannot write the record.
+cat >"$scratch/record-read-only" <<'FAKE'
+#!/usr/bin/env bash
+chmod a-w "$UNITERM_UI_RECORD_DIR"
+FAKE
+chmod +x "$scratch/record-read-only"
+status="$(UNITERM_UI_PRODUCTS="$reach_products" RUNNER_LOG_FIXTURE="$scratch/runner-reaches" \
+  RUNNER_PS_FIXTURE="$scratch/ps-daemon-a" run_runner "$scratch/record-read-only")"
+chmod -R u+w "$UNITERM_UI_RECORD_DIR"
+expect_runner "a passing run whose record write fails exits nonzero" 1 "$status" \
+  "this run's reaches could not be written to the record of reached apps"
+
+# test-ci's runs use the scratch record. A real record at the default place, here one that cannot be
+# read, neither refuses them nor takes their entries. Without the scratch record, the same run refuses.
+fake_home="$scratch/home"
+mkdir -p "$fake_home/.local/state/uniterm/ui-run-record"
+printf 'not a record\n' >"$fake_home/.local/state/uniterm/ui-run-record/record.json"
+status="$(HOME="$fake_home" UNITERM_UI_PRODUCTS="$reach_products" run_runner true)"
+expect_runner "a real record at the default place does not touch test-ci's runs" 0 "$status" \
+  "No UI test of this build ran in this window"
+status=0
+HOME="$fake_home" PATH="$runner_bin:$PATH" UNITERM_UI_LOCK_HELD=1 UNITERM_UI_RECORD_DIR='' \
+  UNITERM_UI_LOCK_FILE="$scratch/runner.lock" UNITERM_UI_PRODUCTS="$reach_products" \
+  bash "$root/scripts/run-ui-tests.sh" true >"$scratch/runner-stdout" 2>"$scratch/runner-stderr" || status=$?
+expect_runner "with the folder variable cleared, as make clears it, a run reads the user's record" 1 "$status" \
+  "$fake_home/.local/state/uniterm/ui-run-record/record.json, cannot be read"
 
 # A new worktree must find the main checkout's Ghostty cache. A worktree with its own empty cache
 # rebuilds Ghostty and fetches its packages, which fails while a package host is down.

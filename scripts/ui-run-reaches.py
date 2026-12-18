@@ -69,6 +69,7 @@ ENDPOINT = re.compile(
 SESSION = re.compile(
     r"<XCTestSession: [^>]*> pid \d+ (?P<bundle>[^@\s]+)(?:@(?P<path>.*?))? "
     r"processName: .*? pid: (?P<pid>\d+) state: (?P<state>not running|\S+)"
+    r"(?:.*? activation policy: (?P<policy>\w+))?"
 )
 
 GOT_BUNDLE = re.compile(r"Got bundle ID (?P<bundle>\S+) and path (?P<path>.*) for pid (?P<pid>\d+)$")
@@ -144,7 +145,7 @@ def running_test(runner: Runner, key: tuple[str, int]) -> str:
     return test_name(current)
 
 
-Sighting = tuple[tuple[str, int], "str | None", "str | None", bool]
+Sighting = tuple[tuple[str, int], "str | None", "str | None", bool, "str | None"]
 
 
 def identity(sightings: dict[int, list[Sighting]], pid: int, key: tuple[str, int]) -> tuple[str | None, str | None]:
@@ -160,6 +161,21 @@ def identity(sightings: dict[int, list[Sighting]], pid: int, key: tuple[str, int
         return before[-1][1], before[-1][2]
 
     return None, None
+
+
+def activation_policy(sightings: dict[int, list[Sighting]], pid: int, key: tuple[str, int]) -> str | None:
+    """Gives the activation policy the last session line logged for the process the reach found.
+
+    Only the session lines carry it. The search stops at a line that says the process is not
+    running, since a policy before that belongs to the pid's earlier owner.
+    """
+    for sighting in reversed([s for s in sightings.get(pid, []) if s[0] <= key]):
+        if not sighting[3]:
+            return None
+        if sighting[4] is not None:
+            return sighting[4]
+
+    return None
 
 
 def read(lines: list[str], roots: list[str]) -> dict:
@@ -214,15 +230,38 @@ def read(lines: list[str], roots: list[str]) -> dict:
         session = SESSION.search(message)
         if session:
             sightings.setdefault(int(session["pid"]), []).append(
-                (key, known(session["bundle"]), known(session["path"]), session["state"] != "not running")
+                (
+                    key,
+                    known(session["bundle"]),
+                    known(session["path"]),
+                    session["state"] != "not running",
+                    session["policy"],
+                )
             )
             continue
 
         got = GOT_BUNDLE.search(message)
         if got:
-            sightings.setdefault(int(got["pid"]), []).append((key, known(got["bundle"]), known(got["path"]), True))
+            sightings.setdefault(int(got["pid"]), []).append(
+                (key, known(got["bundle"]), known(got["path"]), True, None)
+            )
+
+    def entry(reach: Reach, test: str) -> dict:
+        bundle, path = identity(sightings, reach.pid, reach.key)
+        return {
+            "bundle": bundle,
+            "path": path,
+            "pid": reach.pid,
+            "test": test,
+            "timestamp": reach.timestamp,
+            "daemon_pid": reach.daemon_pid,
+            "session_pid": reach.session_pid,
+            "activation_policy": activation_policy(sightings, reach.pid, reach.key),
+            "owned": under(path, roots),
+        }
 
     entries = []
+    unclaimed = []
     seen: set[tuple[int, str | None, str]] = set()
     unknown: set[int] = set()
     for reach in reaches:
@@ -230,32 +269,22 @@ def read(lines: list[str], roots: list[str]) -> dict:
         if runner is None:
             if reach.session_pid not in foreign_pids:
                 unknown.add(reach.session_pid)
+                unclaimed.append(entry(reach, f"a test session pid {reach.session_pid} that logged no runner mark"))
             continue
 
         runner.endpoints += 1
-        bundle, path = identity(sightings, reach.pid, reach.key)
-        test = running_test(runner, reach.key)
+        listed = entry(reach, running_test(runner, reach.key))
 
-        if (reach.pid, path, test) in seen:
+        if (reach.pid, listed["path"], listed["test"]) in seen:
             continue
-        seen.add((reach.pid, path, test))
+        seen.add((reach.pid, listed["path"], listed["test"]))
 
-        entries.append(
-            {
-                "bundle": bundle,
-                "path": path,
-                "pid": reach.pid,
-                "test": test,
-                "timestamp": reach.timestamp,
-                "daemon_pid": reach.daemon_pid,
-                "session_pid": reach.session_pid,
-                "owned": under(path, roots),
-            }
-        )
+        entries.append(listed)
 
     return {
         "runners": runners,
         "entries": entries,
+        "unclaimed": unclaimed,
         "foreign": sorted(foreign),
         "endpoints": sum(runner.endpoints for runner in runners.values()),
         "silent": sorted(pid for pid, runner in runners.items() if runner.launched_uniterm and runner.endpoints == 0),
@@ -269,10 +298,10 @@ def describe(entry: dict) -> str:
     return f"{bundle}, pid {entry.get('pid')}, {path}, during {entry.get('test')}, at {entry.get('timestamp')}"
 
 
-def show_log(since: int) -> list[str]:
+def show_log(since: int, predicate: str = PREDICATE) -> list[str]:
     start = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(since))
     result = subprocess.run(
-        ["log", "show", "--style", "compact", "--info", "--start", start, "--predicate", PREDICATE],
+        ["log", "show", "--style", "compact", "--info", "--start", start, "--predicate", predicate],
         capture_output=True,
         text=True,
         errors="replace",
