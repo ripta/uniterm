@@ -2,6 +2,7 @@ import AppKit
 import AppletCatalog
 import AppletKit
 import BrowserApplet
+import CanvasApplet
 import DataViewerApplet
 import DirectoryTestSupport
 import ImageViewerApplet
@@ -98,6 +99,7 @@ final class CurrentDirectoryContractTests: XCTestCase {
         ]
       },
       "questions": Entry(expected: nil) { _ in [QuestionsApplet()] },
+      "canvas": Entry(expected: nil) { _ in [CanvasApplet()] },
     ]
   }
 

@@ -1503,3 +1503,97 @@ whose capability is missing is refused with `unsupported`, and the message names
 - `run-script` gives the page no user activation, so it adds no power that input grants. Where the compatibility record
   does not cover the running WebKit, uniterm cannot run a script without activation. There `run-script` also needs
   `browser-input`, and a caller without it is refused with `permission-missing` and an error that names browser input.
+
+## Canvas Diagrams
+
+`(import uniterm/canvas)` finds the diagram module, which is built in like `uniterm/browser`. Its helpers send canvas
+commands for you, so each needs pane control of the canvas pane. A packaged file named `uniterm/canvas` is never read.
+
+```janet
+(import uniterm/canvas)
+
+(def d (canvas/diagram pane))
+(def a (canvas/node d "Start" :at [20 20]))
+(def b (canvas/node d "End" :at [240 20]))
+(def e (canvas/connect d a b :label "go"))
+(canvas/move-node d b 240 160)
+```
+
+| Helper                                                                   | What it does                                       |
+| ------------------------------------------------------------------------ | -------------------------------------------------- |
+| `(canvas/diagram pane &named :width :height :background)`                | Starts a diagram and makes it the pane's diagram   |
+| `(canvas/node d label &named :at :size :shape :style :font :padding :corner-radius)` | Draws a node and returns its id |
+| `(canvas/update-node d id &named ...)`                                   | Changes the named fields of a node                 |
+| `(canvas/move-node d id x y)`                                            | Moves a node                                       |
+| `(canvas/connect d from to &named :label :font :style :start-marker :end-marker :waypoints)` | Draws a connector and returns its id |
+| `(canvas/disconnect d id)`                                               | Removes a connector                                |
+| `(canvas/remove-node d id)`                                              | Removes a node and every connector that joins it   |
+| `(canvas/batch d f)`                                                     | Runs `f` and sends its calls' changes as one call  |
+| `(canvas/graph d nodes edges)`                                           | Draws many nodes and connectors as one call        |
+| `(canvas/box d id)`                                                      | Reads a shape's box, as `bounds` answers, outside a batch |
+| `(canvas/revision d)`                                                    | The revision of the diagram's last commit          |
+| `(canvas/layout d &named :direction :rank-gap :node-gap :margin)`        | Places the nodes in ranks and routes the connectors |
+
+- **One call, one revision.** Each drawing call sends what changed and one `commit`, so the user never sees a call
+  half done. `batch` and `graph` make one call of many. A node that moves is sent alone, with an `update`, and the
+  canvas reroutes its connectors. A batch that adds a node and removes it sends neither.
+- **Nodes.** `:shape` is `:rect`, the default, `:circle`, or `:ellipse`. `:at` is `[x y]`, a rectangle's top-left
+  corner or a circle's or ellipse's center, and `[0 0]` unless given. `:size` is `[width height]`. A node with no
+  `:size` fits itself to its label. `:style` and `:font` take the canvas's own fields. Nodes draw in a layer named
+  `nodes`, above the layer `edges` that connectors draw in.
+- **Connectors.** An end is a node the diagram made, or the id of a shape you added by hand. A connector cannot end at
+  a connector. `:end-marker` is `:arrow` unless given.
+- **Ids.** The module's ids start with `~`: `~n` and a number for a node, and `~e` and a number for a connector. The
+  number never repeats while the module is loaded, across diagrams and panes, and a REPL keeps the module from one form
+  to the next. An id you pass that starts with `~` must be one this diagram made, or it is refused as `:bad-argument`.
+  So an id you write by hand, such as `n1` or `box`, never collides with one the module makes. Do not give a shape you
+  add by hand an id that starts with `~`.
+- **Redraws.** A diagram's first call redraws the pane whole: a `clear`, the extent, the background when given, the
+  layer order, and every shape, in one commit. The clear removes shapes you added by hand. A new `diagram` on the same
+  pane starts over this way, so the same drawing evaluated twice under one grant replaces the scene in one revision,
+  with no id error. The older diagram then raises `:superseded`. A connector to a shape you added by hand cannot be
+  redrawn, since the clear removes the shape, and a redraw refuses it by name until you disconnect it.
+- **Failures.** When a call fails, the canvas shows no part of it, and the diagram goes back to how it was before the
+  call. The error is raised as it came, such as the canvas's own refusal after the user's Clear Canvas or a revoke. The
+  diagram then redraws whole on the next call. A `batch` whose function raises sends nothing. A call that never
+  finished, such as one Ctrl-C stopped or one in a fiber that yielded inside a batch and was never resumed, is undone
+  the same way at the next call.
+- **Reading a box.** `box` reads the scene the last commit made. Inside a `batch` of the same diagram it is refused as
+  `:bad-argument`, since the batch's changes are not on the canvas yet. Read the box after the batch. A read the canvas
+  refuses for a bad id changes nothing. A refused read that carries the canvas's notice of a user's clear or a revoke,
+  or an interrupted read, makes the next call redraw whole. `box` reads one id. The canvas's own `bounds` command
+  takes up to 1,024 ids, but a reply to a script carries at most 63 KiB. So a `bounds` sent with
+  `uniterm/send-command` for many ids can fail as `:reply-lost`, with "the command ran, but its reply is too large for
+  one reply". Read 256 ids at a time, as `layout` does.
+- **Bounds.** One command carries at most 32 KiB of arguments. The module packs shapes into as many commands as that
+  takes, counting their JSON bytes exactly, and still commits once. A single shape past the bound is refused by name
+  before anything is sent. The canvas stages at most 1 MiB before a commit. A call that would stage more fails with
+  the canvas's error intact, and a later, smaller call recovers. A redraw stages every shape, so a diagram whose shapes
+  pass 1 MiB together cannot be redrawn, and its redraws fail with that error.
+- **Layout.** `layout` places the diagram's nodes in ranks, top to bottom with `:direction :tb`, the default, or left
+  to right with `:lr`. It reads each node's size from the canvas, so a node that fits its label is placed by its real
+  size. It routes each connector between two of the diagram's nodes through waypoints. An edge that skips ranks bends
+  in the gaps between them and passes no node. An edge between adjacent ranks stays straight unless that line would
+  pass through another node. `:rank-gap` is the space between ranks, 48 unless given. `:node-gap` is the space between
+  nodes in a rank, 32 unless given. `:margin` is the space around the drawing, 20 unless given. The gaps must be from
+  4 to 10,000, and the margin from 0 to 10,000. Every coordinate it sets is whole. The canvas clips its drawing to the
+  extent, so a diagram's `:width` and `:height` are the extent's least size. When the drawing is larger, the layout
+  grows the extent to hold it. It never shrinks it.
+- **What a layout leaves alone.** A layout places once, with one commit, and returns
+  `{:ranks :nodes :bend-points :width :height}`, the last two the drawing's size with its margin. Inside a `batch` of
+  the same diagram it returns nil, since it runs when the batch ends, and the batch still commits once. A node drawn later goes where its `:at` puts it, and `move-node` after a layout sends that node alone. A
+  connector to a shape you added by hand keeps its own waypoints. A loop to itself gets none, and repeated edges
+  between the same two nodes share one route. A cycle is laid out with one of its edges pointing back up.
+- **Layout bounds.** Before it sends anything, a layout works out how many bend points its edges could take. When they
+  could pass the canvas's 1 MiB staging bound, or make one connector pass a command's 32 KiB, it is refused as
+  `:bad-argument` by name, nothing is sent, and the message gives the bend-point count. Lay such a diagram out in
+  parts, as smaller diagrams. The bound is reckoned high, so a layout near it may be refused that would have fit. The
+  canvas counts staged bytes its own way, so a layout that passes this check can still meet the canvas's own staging
+  refusal partway through. That error is raised as it came, and the next call redraws whole, as after any failure.
+  A connector takes at most 256 waypoints. A layout that would give one connector more bend points than that is
+  refused as `:bad-argument`, naming the connector and its count. A route's bend points are known only once the
+  nodes' sizes are read, so that refusal comes after the nodes are staged, before any placement is sent, and the next
+  call redraws whole.
+- **Layout size.** A canvas coordinate is at most 10,000,000. A layout whose gaps and margin alone would pass that, for
+  its count of ranks and its widest rank, is refused by name before anything is sent. One that passes it only once
+  the nodes' sizes are known is refused after the nodes are staged, and the next call redraws whole.

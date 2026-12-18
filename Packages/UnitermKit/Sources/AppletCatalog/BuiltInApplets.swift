@@ -1,5 +1,6 @@
 import AppletKit
 import BrowserApplet
+import CanvasApplet
 import DataViewerApplet
 import ImageViewerApplet
 import MapViewerApplet
@@ -21,6 +22,7 @@ public enum BuiltInApplets {
     TextViewerApplet.typeDeclaration,
     ReplApplet.typeDeclaration,
     QuestionsApplet.typeDeclaration,
+    CanvasApplet.typeDeclaration,
   ]
 
   /// The applet types that take a routed file as a tab of its own.
@@ -47,7 +49,7 @@ public enum BuiltInApplets {
     [
       TerminalApplet.commandSet, DataViewerApplet.commandSet, MapViewerApplet.commandSet,
       BrowserApplet.commandSet, ImageViewerApplet.commandSet, TextViewerApplet.commandSet,
-      ReplApplet.commandSet, QuestionsApplet.commandSet,
+      ReplApplet.commandSet, QuestionsApplet.commandSet, CanvasApplet.commandSet,
     ]
   }
 }

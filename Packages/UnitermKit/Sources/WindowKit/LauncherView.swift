@@ -194,6 +194,10 @@ private final class LauncherListDocument: NSView {
 ///
 /// The parts above the list give up the scroller's width along with it, so every part keeps one
 /// right edge. `onGutterChange` hands them the new width before the second solve.
+///
+/// A change of scroller style tiles outside any layout pass, as when the user plugs in a mouse
+/// under the automatic setting. So a tile that moves the clip view also asks for the scroll view's
+/// own layout, which then hands on the gutter.
 @MainActor
 private final class LauncherListScroll: NSScrollView {
   var onGutterChange: ((CGFloat) -> Void)?
@@ -211,6 +215,7 @@ private final class LauncherListScroll: NSScrollView {
 
     if contentView.frame.width != width {
       clipWidthChanged = true
+      needsLayout = true
     }
   }
 

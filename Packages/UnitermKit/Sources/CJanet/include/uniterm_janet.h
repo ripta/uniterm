@@ -40,6 +40,22 @@
 #define UNITERM_JANET_MAX_FORM_BYTES (32 * 1024)
 
 /*
+ * The canvas's bounds, which the uniterm/canvas module checks so it can refuse a diagram by name.
+ *
+ * Most checks run before anything is sent. The waypoint check runs once the nodes' sizes are read,
+ * after the nodes are staged, so a refusal there leaves them staged until the next call redraws.
+ *
+ * The canvas applet holds the same numbers: CanvasLimits holds the staged bytes, and CanvasSchema
+ * the rest.
+ *
+ * A test proves they agree.
+ */
+#define UNITERM_JANET_CANVAS_MAX_STAGED_BYTES (1024 * 1024)
+#define UNITERM_JANET_CANVAS_MAX_LISTED 4096
+#define UNITERM_JANET_CANVAS_MAX_COORDINATE 10000000
+#define UNITERM_JANET_CANVAS_MAX_WAYPOINTS 256
+
+/*
  * A call callback returns this plus a failure kind when the app answered with a failure, so a
  * function that raises a structured error can name the kind. Any other nonzero status is a
  * failure on the helper's side.
@@ -425,6 +441,16 @@ size_t uniterm_janet_environment_count(void);
 
 /* The bytes the VM holds now, as counted by the allocator wrapper. */
 uint64_t uniterm_janet_live_bytes(void);
+
+/*
+ * The most bytes the VM has held since the last reset, as counted by the allocator wrapper. A
+ * reset starts the mark at the bytes held now. Cost measurements read it.
+ */
+void uniterm_janet_reset_peak_bytes(void);
+uint64_t uniterm_janet_peak_bytes(void);
+
+/* Nonzero when the C compiler optimized this target, so a cost measurement can name its build. */
+int uniterm_janet_optimized(void);
 
 /* The Janet release this build embeds, such as "1.43.0". */
 const char *uniterm_janet_version(void);

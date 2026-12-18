@@ -192,7 +192,7 @@ final class LauncherUITests: UnitermUITestCase {
     Thread.sleep(forTimeInterval: 0.5)
     attach(window, named: "launcher-quarter-height")
 
-    let last = pane.buttons["launcher-repl"]
+    let last = pane.buttons["launcher-canvas"]
 
     XCTAssertFalse(last.isHittable, "the pane is tall enough to show every entry")
 
@@ -229,7 +229,7 @@ final class LauncherUITests: UnitermUITestCase {
     Thread.sleep(forTimeInterval: 0.5)
     attach(window, named: "launcher-quarter-height-wheel")
 
-    for _ in 1..<8 {
+    for _ in 1..<9 {
       app.typeKey(.downArrow, modifierFlags: [])
     }
 

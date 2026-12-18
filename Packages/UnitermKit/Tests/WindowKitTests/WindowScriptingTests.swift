@@ -1068,6 +1068,20 @@ final class WindowScriptingTests: XCTestCase {
     XCTAssertNotNil(fixture.tab(of: created["tab-id"]), "the new pane names its first tab")
   }
 
+  /// Catches a canvas that a script cannot start. The kind `canvas` asks the factory for a canvas
+  /// pane, in the script's group, and the reply names it.
+  func testAScriptOpensACanvasPane() async throws {
+    let fixture = makeFixture()
+    let (controller, pane) = try fixture.openWindow()
+
+    let created = try record(
+      try await fixture.openPane(kind: "canvas", beside: pane, axis: nil, directory: nil))
+
+    XCTAssertEqual(fixture.choices.last, .canvas)
+    XCTAssertEqual(controller.paneIDs.count, 2)
+    XCTAssertNotNil(fixture.pane(of: created["pane-id"]))
+  }
+
   /// Catches a pane that starts in the working directory of whatever runs the script, or that
   /// ignores the directory its neighbour reports through the applet contract.
   func testAPaneOpenedWithNoDirectoryStartsWhereItsNeighbourReports() async throws {

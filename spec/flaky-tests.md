@@ -95,6 +95,30 @@ fixed ones.
   that moment. Read it in the failure line of the test.
 - Status: open. Seen once in CI.
 
+### `CanvasUITests.testTokenColorsFollowTheAppearance`, a dark launch drawn light
+
+- Seen: 2026-12-18, once in one CI attempt, in the `app (0)` shard job of PR #260, run 50216148180. It did not run
+  first in its shard. The shard ran `BrowserBlockingUITests BrowserPageUITests BrowserRemoteUITests BrowserUITests
+  CanvasUITests CommandPaletteUITests ControllerConsentUITests ControllerRunUITests DataViewerUITests
+  DirectoryWaitUITests DockedPaletteUITests ExecPaneUITests FileOpenUITests FormLayoutUITests`. It passed in a local
+  run the same day, on macOS 26.7.3 with the system in light, as the runner was.
+- Evidence: `CanvasUITests.swift:319` at the time: "in dark the box drew (30, 102, 245), not (137, 180, 250)". That is
+  Latte's blue. The `canvas-dark` attachment shows the whole window light, its chrome and status bar included, so the
+  app ran light, not just the canvas. The test launched twice into one scratch settings suite, light first and then
+  dark. The kept log records no appearance from the app.
+- Cause: suspected, not confirmed. A `dark` setting resolves to Mocha whatever the system shows, so a window drawn
+  wholly light means the app read the setting as `light` or `system`. `makeDefaults` in the app delegate says a suite
+  opened by path on macOS 26.7 can keep answering with a value another process wrote, even after this process
+  overwrites it. The light launch wrote `appearance` first, so the dark launch may have read light. The local run did
+  not show it, so the read is not stable.
+- Fix: the light and dark checks are now two tests, `testTokenColorsFollowTheLightAppearance` and
+  `testTokenColorsFollowTheDarkAppearance`. Each launches once into a suite of its own.
+- Tracing added: the app logs each palette it resolves under the `appearance` category, with the setting it read, the
+  app's effective appearance, and the flavor. The kept log now takes that category. A line that reads `setting dark`
+  with a light box points away from the settings, at how the window applies the palette. `setting light` or
+  `setting system` under a dark seed confirms the stale read. Read it in the kept log of the failed shard.
+- Status: open. Seen once in CI.
+
 ### `make test-ci`, a quiet run of `run-swift-tests.sh` that lost its scratch folder
 
 - Seen: 2026-12-13, once in one CI attempt, in `package (0)` of PR #252, run 49100959240. The check that runs
@@ -269,6 +293,26 @@ fixed ones.
   that never started, or a `printf` whose write to descriptor 3 failed, would both look like this.
 - Tracing added: the wait's message now prints the client's events and `isRunning`. The next sighting shows whether
   the helper started and whether any frame arrived. Read it in the failure line of the test.
+- Status: open. Seen once locally.
+
+### `ImageZoomTests.testTheHelperReleasesAPrefetchedBitmapOnceItIsSent`, no prefetched image in 20 s
+
+- Seen: 2026-12-13, once, in a full local `caffeinate -dimsu make test-package` run on `develop`, not first in its
+  class. It did not run in CI, so it adds nothing to N. It passed alone in 0.24 s, and in its whole class in class
+  order. Three later full runs that day passed it.
+- Evidence: `ImageZoomTests.swift:968` and `970` at the time. The wait for the 4000 by 4000 prefetch ran out after
+  about 21 s, and `log.images` was empty. The failure message carried no state.
+- Cause: unknown. The prefetch was accepted, and the queue was idle, so it went to the helper at once. From there the
+  client's watchdog ends the request well inside 20 s if no image comes. So something ended it, or the client never
+  ran its watchdog. Which one is unknown.
+- Suspected, not confirmed: a pong held behind the image. The helper's pong and the image body share the socket's
+  write lock and one ordered stream. A ping sent while the 64 MiB body is in transit is answered only after the whole
+  frame is written, read, and handled on the main actor. The test settings give that 500 ms. A loaded machine could
+  end a healthy helper as `unresponsive` that way. No test holds the reply long enough to show it.
+- Tracing added: each of the test's three waits now prints the client's events, `isRunning`, `decodesSent`, and
+  `lastFootprint`. The next sighting shows the `ended` event and its reason. `unresponsive` points at the late pong.
+  `overranTimeBound` means a slow decode. `overFootprint`, `crashed`, and `misbehaved` name themselves. No `ended`
+  event at all means nothing arrived. Read it in the failure line of the test.
 - Status: open. Seen once locally.
 
 ### `DebuggerTests.testTheDeadlineResumesThePageAndARecurringBreakpointCannotPauseItAgain`, no pause after debugging started again

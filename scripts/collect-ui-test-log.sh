@@ -31,6 +31,10 @@ echo "Collecting testmanagerd log from the run..."
 predicate="process == 'testmanagerd' OR subsystem == 'dev.uniterm.uitests'"
 predicate+=" OR (process == 'uniterm' AND subsystem == 'dev.uniterm.app' AND category == 'input-recording')"
 predicate+=" OR (process == 'uniterm' AND subsystem == 'dev.uniterm.app' AND category == 'focus')"
+
+# The appearance category names the setting each palette was resolved from, so a window drawn in
+# the wrong flavor shows what the app read. It carries setting values only.
+predicate+=" OR (process == 'uniterm' AND subsystem == 'dev.uniterm.app' AND category == 'appearance')"
 predicate+=" OR (process == 'uniterm' AND eventMessage CONTAINS 'QUARANTINED DUE TO HIGH LOGGING VOLUME')"
 
 # Decide whether to compress the output.

@@ -542,6 +542,11 @@ final class FakeWindowAPI: ScriptWindowAPI {
   var commandHold: (@MainActor (String, Int) async -> Void)?
   private(set) var commandCounts: [String: Int] = [:]
 
+  /// A stand-in applet a test puts ahead of the fixture's own rules. It takes the applet type, the
+  /// command, and the arguments as JSON, and answers or throws as the applet would. A nil answer
+  /// leaves the command to the rules below.
+  var commandAnswer: (@MainActor (String, String, String) throws -> ScriptValue?)?
+
   /// Stands in for shared dispatch. A chart type or any schema version but 0.0 is unsupported,
   /// and the command `explode` is refused. Anything else echoes what arrived, with a negative and a
   /// fractional number so the reply proves both reach the script.
@@ -566,6 +571,8 @@ final class FakeWindowAPI: ScriptWindowAPI {
     callers.append(caller)
 
     try check(Self.reference(target))
+
+    if let answer = try commandAnswer?(appletType, command, arguments) { return answer }
 
     guard appletType == "fixture-slides" || appletType == "browser" else {
       throw ScriptCallError.unsupported("the pane runs a fixture-slides applet, not \(appletType)")

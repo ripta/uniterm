@@ -75,9 +75,21 @@ public final class LayoutPersistence {
   private let afterLaunch: @MainActor (@escaping @MainActor () -> Void) -> Void
   private let restorers: AppletRestorers
   private let readHold: @Sendable () -> Void
+  private let maintenance: [any AppletMaintenance]
+  private let tidyQueue = DispatchQueue(label: "dev.uniterm.layout-tidy", qos: .utility)
 
   private var readInFlight = false
   private var quitReply: (@MainActor () -> Void)?
+
+  /// True once the maintenance hooks heard that this instance holds the lock, until they hear that
+  /// it lets the lock go. A second instance never sets it, so it runs no hook.
+  private var maintains = false
+
+  /// When this launch began, before it took the lock. A file the launch's own panes write is newer.
+  private var launchStartedAt = Date()
+
+  /// Stops the launch's tidy, once it has started.
+  private var launchTidyStop: AppletMaintenanceStop?
 
   /// The stack of the thread that reads the layout. The decode recurses with the file's nesting, so
   /// the thread gets at least as much stack as the main thread, not a secondary thread's default.
@@ -86,14 +98,15 @@ public final class LayoutPersistence {
   /// `directory` holds the layout file. The debounce is how long the layout must stay unchanged
   /// before it is written. `restorers` turn each saved description into an applet. `readHold`
   /// runs on the read's thread after the launch marker is written and before any applet is
-  /// prepared. The app passes nothing but a debug hook.
+  /// prepared. The app passes nothing but a debug hook. `maintenance` keeps the files applets
+  /// store beside the layout.
   public convenience init(
     directory: URL, windows: WindowSet, restorers: AppletRestorers, debounce: TimeInterval = 1,
-    readHold: @escaping @Sendable () -> Void = {}
+    maintenance: [any AppletMaintenance] = [], readHold: @escaping @Sendable () -> Void = {}
   ) {
     self.init(
       store: LayoutStore(directory: directory), windows: windows, restorers: restorers,
-      debounce: debounce, readHold: readHold)
+      debounce: debounce, maintenance: maintenance, readHold: readHold)
   }
 
   init(
@@ -103,6 +116,7 @@ public final class LayoutPersistence {
     afterLaunch: @escaping @MainActor (@escaping @MainActor () -> Void) -> Void = { action in
       DispatchQueue.main.async { MainActor.assumeIsolated { action() } }
     },
+    maintenance: [any AppletMaintenance] = [],
     readHold: @escaping @Sendable () -> Void = {}
   ) {
     self.store = store
@@ -110,6 +124,7 @@ public final class LayoutPersistence {
     self.afterLaunch = afterLaunch
     self.restorers = restorers.adding(LauncherApplet.restoration)
     self.readHold = readHold
+    self.maintenance = maintenance
 
     saver = LayoutSaver(
       debounce: debounce, scheduler: scheduler,
@@ -143,6 +158,8 @@ public final class LayoutPersistence {
   ) {
     precondition(!readInFlight, "a launch is already reading")
 
+    launchStartedAt = Date()
+
     let writer: Bool
 
     do {
@@ -168,6 +185,10 @@ public final class LayoutPersistence {
 
       return
     }
+
+    maintains = true
+
+    for hook in maintenance { hook.launchWillRestore(directory: store.directory) }
 
     readInFlight = true
 
@@ -248,7 +269,7 @@ public final class LayoutPersistence {
         store.abandonLaunch(markerBefore: read.markerBefore)
       }
 
-      store.release()
+      releaseLock()
       completion(.quit)
       reply()
       return
@@ -256,7 +277,7 @@ public final class LayoutPersistence {
 
     switch result {
     case .failure(let error):
-      store.release()
+      releaseLock()
 
       finish(completion) {
         try self.openDefault(
@@ -291,7 +312,7 @@ public final class LayoutPersistence {
         do {
           notice = try store.commitMoveAside(read)
         } catch {
-          store.release()
+          releaseLock()
 
           finish(completion) {
             try self.openDefault(
@@ -308,13 +329,14 @@ public final class LayoutPersistence {
       }
     } catch {
       store.finishLaunch()
-      store.release()
+      releaseLock()
       completion(.failed(error))
       return
     }
 
     windows.onLayoutChange = { [weak self] in self?.saver.layoutDidChange() }
     saver.enable()
+    startTidy(.launch(startedAt: launchStartedAt))
 
     completion(.finished(outcome))
     afterLaunch { [store] in store.finishLaunch() }
@@ -326,21 +348,93 @@ public final class LayoutPersistence {
     saver.waitForWrites()
   }
 
+  /// Blocks until the tidy the launch started has finished.
+  func waitForTidy() {
+    tidyQueue.sync {}
+  }
+
   /// Writes the layout now, waits for it to reach the disk, stops further saves, and lets go of the
   /// lock. Quitting calls it, so a change made an instant before the quit is still on disk.
   ///
   /// When this instance saves, each applet hears that the app is quitting first, so its last
   /// description can hold what it saves only at quit.
+  ///
+  /// The files applets keep beside the layout finish their writes next, before the lock goes. They
+  /// are tidied only when the final layout save reached the disk. A layout file that failed to save
+  /// may name too few of them, and the tidy would remove a live pane's file.
+  ///
+  /// The quit never waits for the launch's tidy. It stops it, which waits at most for one removal
+  /// under way. The quit's own tidy runs on the main thread within `LayoutDescriptionScan.Limit.quit`,
+  /// and a folder past it is left to the next launch's tidy.
   public func saveForQuit() {
-    if saver.isEnabled {
+    let saving = saver.isEnabled
+
+    if saving {
       windows.prepareLayoutForQuit()
     }
 
     saver.saveNow()
-    saver.waitForWrites()
+
+    let saved = saver.waitForWrites()
+
+    if maintains {
+      launchTidyStop?.stop()
+
+      for hook in maintenance { hook.finishWrites() }
+
+      if saving && saved { runQuitTidy() }
+    }
+
     saver.disable()
     windows.onLayoutChange = nil
+    releaseLock()
+  }
+
+  /// Tells the hooks that nothing more is written, then lets go of the lock.
+  private func releaseLock() {
+    if maintains {
+      for hook in maintenance { hook.disableWrites() }
+
+      maintains = false
+    }
+
     store.release()
+  }
+
+  /// Starts the launch's tidy on its own queue, so the launch's windows never wait for it. It reads
+  /// every layout file with no bound. The quit stops it.
+  private func startTidy(_ phase: AppletMaintenancePhase) {
+    guard maintains, !maintenance.isEmpty else { return }
+
+    let hooks = maintenance
+    let stop = AppletMaintenanceStop()
+    let directory = store.directory
+    let context = AppletMaintenanceContext(
+      directory: directory, phase: phase, stop: stop,
+      descriptions: { type in
+        LayoutDescriptionScan.scan(
+          directory: directory, type: type, shouldStop: { stop.isStopped })
+      })
+
+    launchTidyStop = stop
+
+    tidyQueue.async {
+      for hook in hooks { hook.run(context) }
+    }
+  }
+
+  /// Runs the quit's tidy now, on the main thread, within the quit's bound.
+  private func runQuitTidy() {
+    guard !maintenance.isEmpty else { return }
+
+    let directory = store.directory
+    let context = AppletMaintenanceContext(
+      directory: directory, phase: .quit,
+      descriptions: { type in
+        LayoutDescriptionScan.scan(directory: directory, type: type, limit: .quit)
+      })
+
+    for hook in maintenance { hook.run(context) }
   }
 
   // MARK: Restore

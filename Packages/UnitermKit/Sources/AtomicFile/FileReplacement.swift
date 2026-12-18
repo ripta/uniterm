@@ -17,12 +17,32 @@ public enum FileReplacement {
   public static func writeSynchronously(_ bytes: Data, to url: URL) -> Result<
     Void, any Error
   > {
+    writeSynchronously(to: url) { handle in try handle.write(contentsOf: bytes) }
+  }
+
+  /// Writes beside `url` through `fill`, which writes the file's bytes to the handle in as many
+  /// pieces as it likes, then swaps the new file in. A file too large to hold in memory streams
+  /// this way. When `fill` throws, as when its work is cancelled, the temporary file is removed and
+  /// the old file stays as it was.
+  public static func writeSynchronously(
+    to url: URL, _ fill: (FileHandle) throws -> Void
+  ) -> Result<Void, any Error> {
     let manager = FileManager.default
     let temporary = url.deletingLastPathComponent().appendingPathComponent(
       ".uniterm-\(UUID().uuidString)")
 
     do {
-      try bytes.write(to: temporary, options: .withoutOverwriting)
+      try Data().write(to: temporary, options: .withoutOverwriting)
+
+      let handle = try FileHandle(forWritingTo: temporary)
+
+      do {
+        try fill(handle)
+        try handle.close()
+      } catch {
+        try? handle.close()
+        throw error
+      }
 
       if manager.fileExists(atPath: url.path) {
         _ = try manager.replaceItemAt(url, withItemAt: temporary)

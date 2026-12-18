@@ -37,6 +37,8 @@ let package = Package(
     .library(name: "DataViewerApplet", targets: ["DataViewerApplet"]),
     .library(name: "GeoData", targets: ["GeoData"]),
     .library(name: "MapViewerApplet", targets: ["MapViewerApplet"]),
+    .library(name: "CanvasModel", targets: ["CanvasModel"]),
+    .library(name: "CanvasApplet", targets: ["CanvasApplet"]),
     .library(name: "PlaceSearch", targets: ["PlaceSearch"]),
     .library(name: "BrowserModel", targets: ["BrowserModel"]),
     .library(name: "BrowserInspector", targets: ["BrowserInspector"]),
@@ -196,6 +198,19 @@ let package = Package(
         "DirectoryResolution",
         "AppletKit", "AtomicFile", "FileWatching", "GeoData", "PlaceSearch", "SourceAccess",
         "StatusKit", "Theme",
+      ]),
+    // The canvas's pure model: the scene of shapes in layers, who owns it, what each program staged,
+    // the bounds, and the geometry. It has no AppKit, so the rules test without a view, and a later
+    // export or save can run off the main thread.
+    .target(name: "CanvasModel", dependencies: ["ThemeCore"]),
+    // The canvas applet. It reads the exec wire's frame size, since a driver's canvas command has a
+    // bound of its own derived from it. Its SVG export writes through AtomicFile's file replacement.
+    // Its scene files beside the layout save on the layout saver's timing, from LayoutKit, and write
+    // through AtomicFile's private writer.
+    .target(
+      name: "CanvasApplet",
+      dependencies: [
+        "AppletKit", "AtomicFile", "CanvasModel", "ExecDriver", "LayoutKit", "StatusKit", "Theme",
       ]),
     // The browser's pure rules: which URL schemes load from which source, where a scheme-less
     // address goes, and the description payload. It has no AppKit and no WebKit, so the policy
@@ -364,8 +379,8 @@ let package = Package(
     .target(
       name: "AppletCatalog",
       dependencies: [
-        "AppletKit", "BrowserApplet", "DataViewerApplet", "ImageViewerApplet", "MapViewerApplet",
-        "QuestionsApplet", "ReplApplet", "TerminalApplet", "TextViewerApplet",
+        "AppletKit", "BrowserApplet", "CanvasApplet", "DataViewerApplet", "ImageViewerApplet",
+        "MapViewerApplet", "QuestionsApplet", "ReplApplet", "TerminalApplet", "TextViewerApplet",
       ]),
     .testTarget(name: "StatusKitTests", dependencies: ["StatusKit"]),
     .testTarget(
@@ -376,7 +391,7 @@ let package = Package(
         "DirectoryTestSupport",
         "AppletCatalog", "FileRouting", "AppletKit", "WindowKit", "BrowserApplet", "BrowserModel",
         "Preferences", "BrowserTestSupport", "TerminalApplet", "ReplApplet", "DataViewerApplet",
-        "MapViewerApplet",
+        "MapViewerApplet", "CanvasApplet",
         "ImageViewerApplet", "TextViewerApplet", "QuestionsApplet", "DefaultsTestSupport",
         "TerminalSurface", "Theme",
       ]),
@@ -500,6 +515,12 @@ let package = Package(
         "Theme", "TableTestSupport", "AppletTestSupport", "ExecDriver", "ScriptWire",
         "BrowserTestSupport",
       ]),
+    .testTarget(
+      name: "CanvasAppletTests",
+      dependencies: [
+        "CanvasApplet", "CanvasModel", "AppletKit", "AppletTestSupport", "ExecDriver",
+        "LayoutKit", "StatusKit", "Theme",
+      ]),
     .testTarget(name: "BrowserModelTests", dependencies: ["BrowserModel", "LogTestSupport"]),
     .testTarget(
       name: "EasyListConversionTests",
@@ -566,12 +587,14 @@ let package = Package(
         "DocumentTestSupport", "TableTestSupport", "BrowserTestSupport", "ProcessTestSupport",
       ]),
     .testTarget(name: "ScriptWireTests", dependencies: ["ScriptWire", "TableTestSupport"]),
-    // Holds the shim's reply reader against crafted bytes, so it reaches the Janet C target.
+    // Holds the shim's reply reader against crafted bytes, so it reaches the Janet C target. The
+    // canvas targets let a test hold the canvas module's bounds to the canvas's own.
     .testTarget(
       name: "ScriptRuntimeTests",
       dependencies: [
         "ScriptRuntime", "ScriptWire", "CJanet", "ControllerPackage", "ControllerTestSupport",
-        "SourceAccess", "AppletKit", "TextViewerModel", "TextViewerApplet",
+        "SourceAccess", "AppletKit", "TextViewerModel", "TextViewerApplet", "CanvasApplet",
+        "CanvasModel",
       ]),
     .testTarget(
       name: "ScriptHostTests",
@@ -640,6 +663,7 @@ let package = Package(
         "QuestionForm",
         "QuestionsApplet", "DefaultsTestSupport", "ProcessTestSupport", "ProcessInspection",
         "AppletTestSupport", "ControllerTestSupport", "ExecNativeFixture", "ExecInterpreterFixture",
+        "CanvasApplet",
       ]),
   ],
   swiftLanguageModes: [.v6],

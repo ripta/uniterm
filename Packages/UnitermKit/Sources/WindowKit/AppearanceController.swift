@@ -1,4 +1,5 @@
 import AppKit
+import OSLog
 import Preferences
 import Theme
 
@@ -61,11 +62,21 @@ public final class AppearanceController {
     }
   }
 
+  private static let logger = Logger(subsystem: "dev.uniterm.app", category: "appearance")
+
+  /// Each resolution is logged, so a window drawn in the wrong flavor shows whether the setting
+  /// read back as something else. The effective appearance is the app's, after the setting
+  /// applied, so it matches the system's only under the `system` setting.
   private func resolvedPalette() -> ThemePalette {
     let preference = store.value(of: .appearance)
     let systemIsDark = Self.isDark(application.effectiveAppearance)
-    return ThemePalette(
-      flavor: AppearanceResolver.flavor(for: preference, systemIsDark: systemIsDark))
+    let flavor = AppearanceResolver.flavor(for: preference, systemIsDark: systemIsDark)
+
+    Self.logger.log(
+      "setting \(preference.rawValue, privacy: .public), effective dark \(systemIsDark, privacy: .public), flavor \(String(describing: flavor), privacy: .public)"
+    )
+
+    return ThemePalette(flavor: flavor)
   }
 
   private static func nsAppearance(for preference: AppearancePreference) -> NSAppearance? {

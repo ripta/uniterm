@@ -2,6 +2,7 @@ import AppKit
 import AppletCatalog
 import AppletKit
 import BrowserApplet
+import CanvasApplet
 import ChildGuard
 import DataViewerApplet
 import DirectoryResolution
@@ -210,6 +211,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     #endif
 
     return SystemScreenshotPanel.pick
+  }
+
+  /// The save panel that a canvas's Export as SVG asks through. A debug build honors
+  /// `UNITERM_SAVE_PANEL_ANSWER` as the screenshot panel does.
+  private func canvasSavePicker() -> SavePicker {
+    #if DEBUG
+      if let path = debugEnvironment["UNITERM_SAVE_PANEL_ANSWER"] {
+        let hook = SavePanelTestHook(answerFile: URL(fileURLWithPath: path))
+
+        return { request, window in await hook.pick(request, over: window) }
+      }
+    #endif
+
+    return { request, window in await SystemSavePanel.pick(request, over: window) }
   }
 
   /// UI tests set `UNITERM_LAYOUT_DIR` so the saved layout stays out of the developer's Application
@@ -641,6 +656,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     let directories = self.directories
+    let canvasExportPicker = canvasSavePicker()
+
+    // Canvases keep their scenes beside the layout file. The layout's persistence turns the store's
+    // writes on once this instance holds the layout lock, so a second instance writes none.
+    let canvasSidecars = CanvasSidecars(directory: try? layoutDirectory())
 
     let restorationList: [AppletRestoration] = [
       TerminalApplet.restoration(
@@ -652,6 +672,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       BrowserApplet.restoration(dataStore: websiteData.store, services: browserServices),
       ReplApplet.restoration(engine: engine, services: replServices, directories: directories),
       QuestionsApplet.restoration(),
+      CanvasApplet.restoration(sidecars: canvasSidecars, savePicker: canvasExportPicker),
     ]
 
     #if DEBUG
@@ -698,6 +719,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
       case .repl:
         return ReplApplet(engine: engine, services: replServices, directories: directories)
+
+      case .canvas:
+        return CanvasApplet(savePicker: canvasExportPicker, sidecars: canvasSidecars)
 
       case .hosted(let typeID):
         #if DEBUG
@@ -847,7 +871,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     do {
       persistence = LayoutPersistence(
         directory: try layoutDirectory(), windows: windows, restorers: restorers,
-        debounce: layoutDebounce(), readHold: layoutReadHold())
+        debounce: layoutDebounce(), maintenance: [canvasSidecars], readHold: layoutReadHold())
     } catch {
       logger.error("the layout folder is not available: \(String(describing: error))")
       persistence = nil

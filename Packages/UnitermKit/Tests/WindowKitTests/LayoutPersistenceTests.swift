@@ -43,7 +43,8 @@ final class LaunchFixture {
   init(
     directory: URL, screens: [ScreenArea] = [LaunchFixture.main],
     visible: NSRect = NSRect(x: 0, y: 0, width: 4000, height: 3000),
-    restorers extra: [AppletRestoration] = [], readHold: @escaping @Sendable () -> Void = {}
+    restorers extra: [AppletRestoration] = [], maintenance: [any AppletMaintenance] = [],
+    readHold: @escaping @Sendable () -> Void = {}
   ) {
     let defaults = testDefaults.defaults
     let settings = SettingsStore(defaults: defaults)
@@ -108,7 +109,7 @@ final class LaunchFixture {
     self.store = store
     persistence = LayoutPersistence(
       store: store, windows: windows, restorers: restore, scheduler: scheduler.schedule,
-      afterLaunch: { controls.finishers.append($0) }, readHold: readHold)
+      afterLaunch: { controls.finishers.append($0) }, maintenance: maintenance, readHold: readHold)
   }
 
   /// The launch, waited for. A launch that ends with no window throws, and a quit never comes here.

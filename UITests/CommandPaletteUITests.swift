@@ -126,6 +126,37 @@ final class CommandPaletteUITests: UnitermUITestCase {
       "Split Right did not open a pane")
   }
 
+  /// Catches an Export as SVG the palette leaves out for a canvas pane, or one that does not run
+  /// from it. The canvas's driver draws one box, Enter runs the command, and the file is written.
+  func testThePaletteListsExportAsSVGForACanvasPaneAndRunsIt() throws {
+    let draw = [
+      #"{"name":"add","arguments":{"layer":"n","shapes":[{"type":"rect","id":"box","#
+        + #""origin":{"x":100,"y":100},"size":{"width":200,"height":100}}]}}"#,
+      #"{"name":"commit","arguments":{}}"#,
+    ]
+    let (app, window, canvas) = try launchCanvasDrawing(draw, shapes: 1)
+    let target = URL(fileURLWithPath: NSTemporaryDirectory())
+      .appendingPathComponent("uniterm-palette-\(UUID().uuidString).svg")
+
+    addTeardownBlock { try? FileManager.default.removeItem(at: target) }
+
+    canvas.click()
+    showPalette(in: app)
+    app.typeText("export as svg")
+
+    XCTAssertTrue(
+      suggestion("Export as SVG\u{2026}", in: app).appears(timeout: 5),
+      "the palette does not list Export as SVG for a canvas")
+
+    app.typeKey(.return, modifierFlags: [])
+
+    XCTAssertTrue(waitUntilGone(palette(in: app)))
+
+    try answerCanvasExport(with: target, in: window)
+
+    XCTAssertTrue(try CanvasExportFile(contentsOf: target).parsed, "the exported file is not XML")
+  }
+
   /// Catches a palette that still lists the pane-wide revoke as "Revoke Controller". The command
   /// keeps its ID and reads "Revoke All Controllers", and it shows dimmed with no controller.
   func testThePaneWideRevokeCommandReadsRevokeAllControllers() {

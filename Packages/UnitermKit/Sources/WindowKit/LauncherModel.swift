@@ -10,6 +10,7 @@ struct LauncherEntry: Equatable {
     case browser
     case imageViewer
     case textViewer
+    case canvas
     case repl
   }
 
@@ -46,6 +47,9 @@ struct LauncherEntry: Equatable {
     LauncherEntry(
       kind: .repl, name: "REPL",
       detail: "Runs Janet code against uniterm", symbol: "curlybraces"),
+    LauncherEntry(
+      kind: .canvas, name: "Canvas",
+      detail: "Shows the diagrams a program draws", symbol: "scribble"),
   ]
 }
 
@@ -172,6 +176,9 @@ struct LauncherModel: Equatable {
     case .textViewer:
       return .success(.textViewer)
 
+    case .canvas:
+      return .success(.canvas)
+
     case .repl:
       return .success(.repl)
 
@@ -191,6 +198,7 @@ extension LauncherEntry.Kind {
     case .browser: return "launcher-browser"
     case .imageViewer: return "launcher-image-viewer"
     case .textViewer: return "launcher-text-viewer"
+    case .canvas: return "launcher-canvas"
     case .repl: return "launcher-repl"
     }
   }

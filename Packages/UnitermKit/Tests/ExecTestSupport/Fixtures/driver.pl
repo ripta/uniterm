@@ -129,6 +129,10 @@ sub first_tab {
 # Messages held for the user's Next, oldest first. Each press sends the next one.
 my @on_advance;
 
+# Messages held for a canvas click, oldest first, each with the shape id the click must hit. The
+# first click on that shape sends every message held for it, in order, and they are not sent again.
+my @on_click;
+
 # Replaces each {"pane-id": "leafN"} under a layout with the pane identity at leaf N of an earlier
 # reply, and a "tab-id" of "leafN" with the identity of that leaf's first tab.
 sub resolve_leaves {
@@ -212,6 +216,13 @@ sub observe {
         command("show-slide", {index => $message->{data}{from} + 1});
         request(shift @on_advance) if @on_advance;
     }
+
+    if ($message->{type} eq "event" && $message->{name} eq "click") {
+        my $shape = $message->{data}{shape} // "";
+        my @due = grep { $_->{shape} eq $shape } @on_click;
+        @on_click = grep { $_->{shape} ne $shape } @on_click;
+        command($_->{message}{name}, $_->{message}{arguments}) for @due;
+    }
 }
 
 # Answers events and logs every line from the app to stderr, until stdin ends.
@@ -257,6 +268,12 @@ if ($mode eq "script") {
     print STDERR "driver ready\n";
     for my $message (map { $json->decode($_) } @rest) {
         resolve_own($message);
+        # A command marked "on-click" waits for a canvas click on the shape it names.
+        if (defined $message->{"on-click"}) {
+            my $shape = delete $message->{"on-click"};
+            push @on_click, {shape => $shape, message => $message};
+            next;
+        }
         if (defined $message->{type}) {
             request($message);
         } else {
@@ -506,6 +523,56 @@ if ($mode eq "script") {
         $ask->({type => "discard", handle => $handle});
         $ask->({type => "read-result", handle => $handle, offset => 0});
         print STDERR "after discard done\n";
+    }
+    serve();
+} elsif ($mode eq "canvas-export") {
+    # Sends each command in the file the first argument names, one JSON message per line, and waits
+    # for each answer. It then exports its canvas as SVG, reads the file one chunk at a time at the
+    # offset its bytes so far reach, until a read answers with no bytes, and writes what it joined
+    # to the file the second argument names. It logs the size, the chunk count, and each offset.
+    my ($messages, $out) = @rest;
+    open my $file, "<", $messages or die "driver: cannot read $messages: $!\n";
+    my @lines = grep { /\S/ } map { chomp; $_ } <$file>;
+    close $file;
+    read_app_hello();
+    hello($protocol, $schema);
+    print STDERR "driver ready\n";
+
+    my $ask = sub {
+        my ($name, $arguments) = @_;
+        my $id = $next_id;
+        command($name, $arguments);
+        while (my $line = <STDIN>) {
+            my $answer = $json->decode($line);
+            observe($answer);
+            return $answer if defined $answer->{id} && $answer->{id} == $id;
+        }
+        return undef;
+    };
+
+    $ask->($_->{name}, $_->{arguments}) for map { $json->decode($_) } @lines;
+
+    my $exported = $ask->("export-svg", {});
+    my $handle = $exported && $exported->{type} eq "reply" ? $exported->{result}{handle} : undef;
+    if (defined $handle) {
+        my ($joined, @offsets) = ("");
+        while (1) {
+            my $chunk = $ask->("read-result", {handle => $handle, offset => length($joined)});
+            last unless $chunk && $chunk->{type} eq "reply";
+            push @offsets, $chunk->{result}{offset};
+            my $bytes = decode_base64($chunk->{result}{data});
+            last if length($bytes) == 0;
+            $joined .= $bytes;
+        }
+        open(my $written, ">", "$out.part") or die "cannot write $out.part: $!";
+        binmode($written);
+        print $written $joined;
+        close($written);
+        rename("$out.part", $out);
+        print STDERR "exported " . length($joined) . " bytes in " . (scalar(@offsets) - 1)
+            . " chunks at @offsets\n";
+    } else {
+        print STDERR "export refused\n";
     }
     serve();
 } elsif ($mode eq "pending-order") {

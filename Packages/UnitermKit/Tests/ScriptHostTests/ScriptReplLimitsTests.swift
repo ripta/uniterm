@@ -1070,6 +1070,98 @@ final class ScriptReplLimitsTests: XCTestCase {
 
     channel.end()
   }
+
+  // MARK: Canvas diagrams
+
+  /// Catches a REPL redraw that repeats an id, which a canvas refuses, and a module whose state
+  /// does not survive from one form to the next. The same drawing typed twice under one grant
+  /// redraws from a clear with fresh ids, and the stand-in canvas, which refuses an id its staged
+  /// scene holds, refuses nothing. The id counter goes on across the two drawings.
+  func testRedrawingADiagramTwiceInTheReplRefusesNoId() async throws {
+    let windows = FakeWindowAPI()
+    let canvas = DuplicateRefusingCanvas()
+
+    windows.commandAnswer = { type, command, arguments in
+      type == "canvas" ? try canvas.perform(command, arguments) : nil
+    }
+
+    let host = try makeHost(windows: windows)
+    let channel = openTestRepl(host: host, history: [])
+    let events = ReplEvents(channel)
+    let repl = try start(channel)
+
+    expect(await attached(events))
+
+    repl.write("(import uniterm/canvas)\n")
+
+    let drawing = [
+      "(def d (canvas/diagram \"p:1\"))", "(def a (canvas/node d \"A\"))",
+      "(def b (canvas/node d \"B\" :at [100 0]))", "(canvas/connect d a b)",
+      "(print \"drawn \" (canvas/revision d) \" \" a)",
+    ]
+
+    for line in drawing { repl.write(line + "\n") }
+
+    expect(await repl.waitForOutput("drawn 3 ~n1\n"), repl.standardOutput + repl.standardError)
+
+    for line in drawing { repl.write(line + "\n") }
+
+    expect(await repl.waitForOutput("drawn 6 ~n4\n"), repl.standardOutput + repl.standardError)
+    XCTAssertEqual(canvas.refused, [])
+    XCTAssertEqual(canvas.committed, ["~n4", "~n5", "~e6"])
+
+    channel.end()
+  }
+}
+
+/// A canvas reduced to its ids. It keeps a staged and a committed list, refuses an `add` of an id
+/// the staged list holds, and empties the staged list on a `clear`.
+@MainActor
+private final class DuplicateRefusingCanvas {
+  private(set) var committed: [String] = []
+  private(set) var refused: [String] = []
+  private var staged: [String]?
+  private var revision = 0
+
+  func perform(_ command: String, _ arguments: String) throws -> ScriptValue {
+    let fields =
+      (try? JSONSerialization.jsonObject(with: Data(arguments.utf8))) as? [String: Any] ?? [:]
+    var scene = staged ?? committed
+
+    switch command {
+    case "clear":
+      scene = []
+
+    case "add":
+      for shape in fields["shapes"] as? [[String: Any]] ?? [] {
+        let id = shape["id"] as? String ?? ""
+
+        guard !scene.contains(id) else {
+          refused.append(id)
+
+          throw ScriptCallError.badArgument("the staged scene already holds the id \"\(id)\"")
+        }
+
+        scene.append(id)
+      }
+
+    case "commit":
+      committed = scene
+      staged = nil
+      revision += 1
+
+      return .record([
+        "revision": .integer(UInt64(revision)), "shapes": .integer(UInt64(scene.count)),
+      ])
+
+    default:
+      break
+    }
+
+    staged = scene
+
+    return .record([:])
+  }
 }
 
 /// The helpers a test started, found by process ID. The reaper's kill closure runs off the main

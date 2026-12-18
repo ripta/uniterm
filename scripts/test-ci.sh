@@ -1011,6 +1011,13 @@ if ! grep -qF -- "QUARANTINED" "$scratch/collector-predicate"; then
 fi
 echo "PASS: the kept log's predicate selects the log's quarantine line"
 
+if ! grep -qF -- "category == 'appearance'" "$scratch/collector-predicate"; then
+  echo "FAIL: the kept log's predicate does not select the app's appearance lines" >&2
+  cat "$scratch/collector-predicate" >&2
+  exit 1
+fi
+echo "PASS: the kept log's predicate selects the app's appearance lines"
+
 # A fresh checkout has no test build folder yet. The runner must create the kept log's folder before it
 # writes the start time there. A stub `swift` stands in for the GUI session check, and a held lock skips
 # the screen lock, so only the setup runs.

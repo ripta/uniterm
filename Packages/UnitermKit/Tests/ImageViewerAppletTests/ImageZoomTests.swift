@@ -948,11 +948,18 @@ final class ImageZoomTests: XCTestCase {
       case .success(.file(let next)) = SourceOpener.open(path: file.path)
     else { return XCTFail("the fixtures did not open") }
 
+    // A full run once saw the image wait run out with no state to read. The helper's events say
+    // whether it ended, and how: a late pong, a decode past the time bound, or a crash.
+    func state() -> String {
+      "events \(log.events), running \(client.isRunning), sent \(client.decodesSent), "
+        + "footprint \(String(describing: client.lastFootprint))"
+    }
+
     client.open(shown)
-    await expectEventually { log.opened != nil }
+    await expectEventually("the open, with \(state())") { log.opened != nil }
 
     let id = try XCTUnwrap(client.open(next, role: .prefetch))
-    await expectEventually {
+    await expectEventually("the prefetch open, with \(state())") {
       log.events.contains { if case .prefetchOpened = $0 { return true } else { return false } }
     }
 
@@ -965,7 +972,7 @@ final class ImageZoomTests: XCTestCase {
     let resting = try XCTUnwrap(client.currentFootprint)
 
     XCTAssertNotNil(client.prefetch(info, maxPixel: 4000))
-    await expectEventually { !log.images.isEmpty }
+    await expectEventually("the prefetched image, with \(state())") { !log.images.isEmpty }
 
     let image = try XCTUnwrap(log.images.last)
     XCTAssertEqual([image.width, image.height], [4000, 4000])

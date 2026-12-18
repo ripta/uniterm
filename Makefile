@@ -32,6 +32,8 @@ CONFIGURATION ?= Debug
 FUZZ_SCRATCH ?= .build/swiftpm-fuzz
 # Where `make map-cost` keeps its optimized package build.
 MAP_COST_SCRATCH ?= .build/swiftpm-release
+# Where `make canvas-layout-cost` keeps its build, which optimizes the C as well as the Swift.
+CANVAS_LAYOUT_COST_SCRATCH ?= .build/swiftpm-release-c
 # How many mutated inputs each fuzz test of `make fuzz` tries. `make test-package` runs the same
 # fuzzers at a small count.
 FUZZ_ITERATIONS ?= 5000
@@ -232,6 +234,18 @@ palette-cost: ghostty ## Measure the palette's main-thread send and apply, the w
 	cd $(PACKAGE_DIR) && UNITERM_PALETTE_COST=1 \
 		swift test -Xswiftc -O --scratch-path ../../$(MAP_COST_SCRATCH) \
 		--filter PaletteCostTests
+
+# The diagram module's layered layout runs in a script's Janet VM. This lays out a 200-node, 300-edge
+# graph in the shim against a stand-in canvas, and prints min/median/max over five runs of the wall
+# time, the script's own time, and the peak bytes the VM held, beside the same graph drawn with no
+# layout and an empty run. -Xswiftc -O leaves C at -O0, so it adds -Xcc -O2 for the vendored Janet,
+# in a scratch path of its own so the other cost targets keep their builds. It prints whether the C
+# was optimized, and asserts counts only.
+.PHONY: canvas-layout-cost
+canvas-layout-cost: ghostty ## Measure the diagram module's layered layout of 200 nodes and 300 edges in a build that optimizes Swift and C. Prints numbers, asserts counts
+	cd $(PACKAGE_DIR) && UNITERM_CANVAS_LAYOUT_COST=1 \
+		swift test -Xswiftc -O -Xcc -O2 --scratch-path ../../$(CANVAS_LAYOUT_COST_SCRATCH) \
+		--filter CanvasLayoutCostTests
 
 # The data viewer's ceiling counts the bytes its leases were charged, and the process holds more than
 # that for the same rows. This loads a synthetic CSV at each size in DATA_FOOTPRINT_MIB and prints the

@@ -1,3 +1,4 @@
+import CJanet
 import Foundation
 import ScriptWire
 import XCTest
@@ -517,6 +518,116 @@ final class ScriptLintTests: XCTestCase {
           found.contains { $0.message.contains(fragment) }, "\(item.name): \(summary(found))")
       }
     }
+  }
+
+  // MARK: The canvas module
+
+  /// Catches a call of the `uniterm/canvas` module that the lint does not count as a sent command,
+  /// and a misspelled helper it would let pass. Each helper sends canvas commands, so it uses pane
+  /// control, and each way to name the module resolves. A name the module does not export is
+  /// unknown.
+  func testTheCanvasModulesHelpersCountAsSentCommands() {
+    let declared = declaration(["pane-control"])
+    let cases = [
+      Case(
+        name: "declared and used",
+        source: declared
+          + "(import uniterm/canvas)\n(def d (canvas/diagram p))\n(canvas/node d \"a\")\n",
+        kinds: [], fragments: []),
+      Case(
+        name: "undeclared",
+        source: "(declare-permissions)\n(import uniterm/canvas)\n(canvas/node d \"a\")\n",
+        kinds: [.undeclaredPower], fragments: ["canvas/node needs pane-control"]),
+      Case(
+        name: "an alias",
+        source: declared + "(import uniterm/canvas :as c)\n(c/connect d a b)\n",
+        kinds: [], fragments: []),
+      Case(
+        name: "a prefix string",
+        source: declared + "(import uniterm/canvas :prefix \"draw-\")\n(draw-move-node d a 1 2)\n",
+        kinds: [], fragments: []),
+      Case(
+        name: "use",
+        source: declared + "(use uniterm/canvas)\n(remove-node d a)\n",
+        kinds: [], fragments: []),
+      Case(
+        name: "import*",
+        source: declared + "(import* \"uniterm/canvas\" :as \"c\")\n(c/graph d [] [])\n",
+        kinds: [], fragments: []),
+      Case(
+        name: "a string module name",
+        source: declared + "(import \"uniterm/canvas\" :as c)\n(c/batch d f)\n",
+        kinds: [], fragments: []),
+      Case(
+        name: "the other helpers",
+        source: declared
+          + "(import uniterm/canvas)\n(canvas/update-node d a :label \"b\")\n"
+          + "(canvas/disconnect d e)\n(canvas/box d a)\n(canvas/revision d)\n"
+          + "(canvas/layout d :direction :lr)\n",
+        kinds: [], fragments: []),
+      Case(
+        name: "a misspelled helper",
+        source: declared + "(import uniterm/canvas)\n(canvas/node d \"a\")\n(canvas/typo d)\n",
+        kinds: [.unknownFunction], fragments: ["canvas/typo"]),
+      Case(
+        name: "the browser and canvas modules under one prefix",
+        source: declared
+          + "(import uniterm/browser :prefix \"ui-\")\n(import uniterm/canvas :prefix \"ui-\")\n"
+          + "(ui-capabilities p)\n(ui-node d \"a\")\n",
+        kinds: [], fragments: []),
+      Case(
+        name: "a misspelled helper under a shared prefix",
+        source: declared
+          + "(import uniterm/browser :prefix \"ui-\")\n(import uniterm/canvas :prefix \"ui-\")\n"
+          + "(ui-node d \"a\")\n(ui-typo d)\n",
+        kinds: [.unknownFunction], fragments: ["ui-typo"]),
+      Case(
+        name: "importing uniterm alone binds no canvas prefix",
+        source: "(declare-permissions)\n(import uniterm)\n(canvas/node d \"a\")\n",
+        kinds: [], fragments: []),
+    ]
+
+    for item in cases {
+      let found = findings(item.source)
+
+      XCTAssertEqual(found.map(\.kind), item.kinds, "\(item.name): \(summary(found))")
+
+      for fragment in item.fragments {
+        XCTAssertTrue(
+          found.contains { $0.message.contains(fragment) }, "\(item.name): \(summary(found))")
+      }
+    }
+  }
+
+  /// Catches the lint's list of canvas helpers drifting from the module. The module's exports, as
+  /// a script that imports it sees them, are exactly the list, and each is a function.
+  func testTheLintsCanvasHelpersAreTheModulesExports() {
+    let expected = ScriptLint.Walker.canvasHelpers.sorted().map { "\"canvas/\($0)\"" }
+    let source = Array(
+      """
+      (import uniterm/canvas)
+      (def names
+        (sorted (seq [name :in (all-bindings (curenv) true)
+                      :when (string/has-prefix? "canvas/" name)]
+                  (string name))))
+      (assert (deep= names @[\(expected.joined(separator: " "))]) (string/join names " "))
+      (each name names
+        (assert (function? (get-in (curenv) [(symbol name) :value])) name))
+      """.utf8)
+    var failure = uniterm_script_failure()
+    var shim = uniterm_host(userdata: nil, post_status: nil, call: nil)
+
+    let status = source.withUnsafeBufferPointer {
+      uniterm_janet_run(
+        &shim, "canvas-exports", $0.baseAddress, $0.count, uniterm_janet_default_sandbox, nil, 0,
+        &failure)
+    }
+
+    let text = withUnsafeBytes(of: failure.message) {
+      String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self)
+    }
+
+    XCTAssertEqual(status, UNITERM_SCRIPT_OK, text)
   }
 
   // MARK: Asking

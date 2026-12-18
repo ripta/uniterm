@@ -33,6 +33,7 @@ final class LauncherModelTests: XCTestCase {
       model.visible.map(\.kind),
       [
         .terminal, .program, .dataViewer, .mapViewer, .browser, .imageViewer, .textViewer, .repl,
+        .canvas,
       ])
 
     model.filter = "RUNNING"
@@ -90,10 +91,13 @@ final class LauncherModelTests: XCTestCase {
     XCTAssertEqual(model.selection?.kind, .repl)
 
     model.move(by: 1)
+    XCTAssertEqual(model.selection?.kind, .canvas)
+
+    model.move(by: 1)
     XCTAssertEqual(model.selection?.kind, .terminal)
 
     model.move(by: -1)
-    XCTAssertEqual(model.selection?.kind, .repl)
+    XCTAssertEqual(model.selection?.kind, .canvas)
 
     model.filter = "zzz"
     model.move(by: 1)
@@ -445,8 +449,14 @@ final class LauncherTests: XCTestCase {
     XCTAssertEqual(view.model.selection?.kind, .repl)
 
     send(#selector(NSResponder.moveDown(_:)), from: view.filterField, in: view)
+    XCTAssertEqual(view.model.selection?.kind, .canvas)
+
+    send(#selector(NSResponder.moveDown(_:)), from: view.filterField, in: view)
     XCTAssertEqual(view.model.selection?.kind, .terminal)
     XCTAssertTrue(view.isFocused(view.filterField))
+
+    send(#selector(NSResponder.moveUp(_:)), from: view.filterField, in: view)
+    XCTAssertEqual(view.model.selection?.kind, .canvas)
 
     send(#selector(NSResponder.moveUp(_:)), from: view.filterField, in: view)
     XCTAssertEqual(view.model.selection?.kind, .repl)
@@ -518,10 +528,22 @@ final class LauncherTests: XCTestCase {
     XCTAssertTrue(window.performKeyEquivalent(with: try commandKey("8")))
     XCTAssertEqual(view.model.selection?.kind, .repl)
 
-    XCTAssertTrue(window.performKeyEquivalent(with: try commandKey("1")))
     XCTAssertTrue(window.performKeyEquivalent(with: try commandKey("9")))
+    XCTAssertEqual(view.model.selection?.kind, .canvas)
+
+    XCTAssertTrue(window.performKeyEquivalent(with: try commandKey("1")))
     XCTAssertEqual(view.model.selection?.kind, .terminal)
 
+    // A digit past the last visible entry is still the launcher's, so the menu never sees it, and
+    // it picks nothing.
+    view.setFilter("term")
+    window.makeFirstResponder(view.filterField)
+    XCTAssertEqual(view.model.visible.map(\.kind), [.terminal, .program])
+    XCTAssertTrue(window.performKeyEquivalent(with: try commandKey("1")))
+    XCTAssertTrue(window.performKeyEquivalent(with: try commandKey("3")))
+    XCTAssertEqual(view.model.selection?.kind, .terminal)
+
+    view.setFilter("")
     window.makeFirstResponder(nil)
     XCTAssertFalse(view.performKeyEquivalent(with: try commandKey("2")))
     XCTAssertEqual(view.model.selection?.kind, .terminal)
@@ -568,12 +590,15 @@ final class LauncherTests: XCTestCase {
   /// Catches parts that start or end at different x positions. The title, the subtitle, the
   /// filter box, and every row share one left edge and one right edge. The command box indents
   /// to the row text and ends where the list ends.
+  ///
+  /// It runs with legacy scrollers and with overlay ones, since the system setting decides the
+  /// default. A list that overflows the pane shows a legacy scroller, and the parts above the list
+  /// follow its width only on the second layout pass that the scroller asks for.
   func testTheLauncherPartsShareOneLeftEdge() throws {
     let (_, launcher) = try openLauncher()
     let view = launcher.launcher
+    let scroll = try XCTUnwrap(descendants(of: view).compactMap { $0 as? NSScrollView }.first)
     view.choose(.program)
-    controller.window?.contentView?.layoutSubtreeIfNeeded()
-    view.layoutSubtreeIfNeeded()
 
     // A label's frame reaches 2 points past its text on each side. Auto Layout lines up the
     // alignment rect, which is the text's own edge and the one the eye sees.
@@ -582,22 +607,31 @@ final class LauncherTests: XCTestCase {
       return view.convert(rect, from: part)
     }
 
-    let rows = view.rows.map(frame)
-    XCTAssertEqual(rows.count, LauncherEntry.all.count)
-    XCTAssertGreaterThan(rows[0].width, 200)
+    for (style, styleName) in [(NSScroller.Style.legacy, "legacy"), (.overlay, "overlay")] {
+      scroll.scrollerStyle = style
+      settle(view, in: controller.window)
 
-    let filter = frame(view.filterBox)
-    for (name, part) in [
-      ("title", frame(view.titleLabel)), ("subtitle", frame(view.subtitleLabel)),
-      ("first row", rows[0]), ("second row", rows[1]),
-    ] {
-      XCTAssertEqual(part.minX, filter.minX, accuracy: 0.5, "\(name) starts off the filter's edge")
-      XCTAssertEqual(part.maxX, filter.maxX, accuracy: 0.5, "\(name) ends off the filter's edge")
+      let rows = view.rows.map(frame)
+      XCTAssertEqual(rows.count, LauncherEntry.all.count)
+      XCTAssertGreaterThan(rows[0].width, 200)
+
+      let filter = frame(view.filterBox)
+      for (name, part) in [
+        ("title", frame(view.titleLabel)), ("subtitle", frame(view.subtitleLabel)),
+        ("first row", rows[0]), ("second row", rows[1]),
+      ] {
+        XCTAssertEqual(
+          part.minX, filter.minX, accuracy: 0.5,
+          "\(styleName): \(name) starts off the filter's edge")
+        XCTAssertEqual(
+          part.maxX, filter.maxX, accuracy: 0.5, "\(styleName): \(name) ends off the filter's edge")
+      }
+
+      let command = frame(view.commandBox)
+      XCTAssertEqual(
+        command.minX, filter.minX + LauncherRowView.textLeading, accuracy: 0.5, styleName)
+      XCTAssertEqual(command.maxX, filter.maxX, accuracy: 0.5, styleName)
     }
-
-    let command = frame(view.commandBox)
-    XCTAssertEqual(command.minX, filter.minX + LauncherRowView.textLeading, accuracy: 0.5)
-    XCTAssertEqual(command.maxX, filter.maxX, accuracy: 0.5)
   }
 
   /// Catches a launcher whose constraints cannot all hold in a pane that is tiny or has no size
@@ -770,22 +804,29 @@ final class LauncherTests: XCTestCase {
     return (view, window)
   }
 
-  /// Lays the launcher out until no view asks for another pass, the way the window's display cycle
-  /// does. A view that marks itself during a pass gets its layout on the next cycle.
+  /// Lays the launcher out at `size` until it settles.
   private func lay(out view: LauncherView, in window: NSWindow, at size: NSSize) {
     window.setContentSize(size)
     view.frame = NSRect(origin: .zero, size: size)
 
+    settle(view, in: window)
+
+    XCTAssertEqual(view.frame.size, size, "the launcher did not keep its pane's size")
+  }
+
+  /// Lays the launcher out until no view asks for another pass, the way the window's display cycle
+  /// does. A view that marks itself during a pass gets its layout on the next cycle.
+  private func settle(
+    _ view: LauncherView, in window: NSWindow?, file: StaticString = #filePath, line: UInt = #line
+  ) {
     for _ in 0..<4 {
-      window.contentView?.layoutSubtreeIfNeeded()
+      window?.contentView?.layoutSubtreeIfNeeded()
       guard ([view] + descendants(of: view)).contains(where: \.needsLayout) else { break }
     }
 
     XCTAssertFalse(
       ([view] + descendants(of: view)).contains(where: \.needsLayout),
-      "the launcher's layout did not settle")
-
-    XCTAssertEqual(view.frame.size, size, "the launcher did not keep its pane's size")
+      "the launcher's layout did not settle", file: file, line: line)
   }
 
   private func descendants(of root: NSView) -> [NSView] {
