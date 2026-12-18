@@ -352,10 +352,15 @@ reach_endpoint() {
 }
 
 # Arguments: time, runner pid, bundle ID with its path as testmanagerd joins them, process name, pid,
-# and the activation policy, accessory unless given.
+# and the activation policy, accessory unless given. testmanagerd names the policy only when it is not
+# regular, so a regular app's line has none, as in the real log.
 reach_session() {
-  printf '2026-12-17 %s Df testmanagerd[95534:13cf9c38] [com.apple.dt.xctest:Default] <XCTestSession: 0xb06cfa3e0> pid %s %s processName: %s pid: %s state: running background activation policy: %s\n' \
-    "$1" "$2" "$3" "$4" "$5" "${6:-accessory}"
+  local policy=" activation policy: ${6:-accessory}"
+  if [[ "${6:-}" == regular ]]; then
+    policy=""
+  fi
+  printf '2026-12-17 %s Df testmanagerd[95534:13cf9c38] [com.apple.dt.xctest:Default] <XCTestSession: 0xb06cfa3e0> pid %s %s processName: %s pid: %s state: running background%s event: 7\n' \
+    "$1" "$2" "$3" "$4" "$5" "$policy"
 }
 
 reach_got() {
@@ -457,11 +462,13 @@ expect_reaches "a folder that only shares the products folder's prefix is outsid
 
 {
   reach_test 20:07:00.000 95231 "$cc_test"
-  reach_session 20:07:01.000 95231 "com.github.wez.wezterm@/Users/someone/Applications/WezTerm.app" wezterm-gui 69378
+  reach_session 20:07:01.000 95231 "com.github.wez.wezterm@/Users/someone/Applications/WezTerm.app" wezterm-gui 69378 regular
   reach_endpoint 20:07:01.001 95231 69378
 } >"$reach/log"
 expect_reaches "an app in a home folder's Applications is outside" 0 \
   "com.github.wez.wezterm, pid 69378, /Users/someone/Applications/WezTerm.app"
+expect_reach_json "a session line that names no activation policy is a regular app's" \
+  '.entries[] | select(.pid == 69378) | .activation_policy == "regular"'
 
 other_runner="$reach/other/Build/Products/Debug/uniterm UITests-Runner.app"
 {
@@ -1675,17 +1682,20 @@ chmod +x "$scratch/runner-wait"
 # Info.plist. The fake apps live in the scratch folder, so no real app's bundle decides a fixture.
 uid="$(id -u)"
 apps="$scratch/apps"
+# Arguments: the app's name, its bundle ID, and any more Info.plist keys, as plist XML.
 fake_app() {
   local dir="$apps/$1.app"
   mkdir -p "$dir/Contents/MacOS"
-  printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>%s</string></dict></plist>\n' \
-    "$2" >"$dir/Contents/Info.plist"
+  printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>%s</string>%s</dict></plist>\n' \
+    "$2" "${3:-}" >"$dir/Contents/Info.plist"
   echo "$dir/Contents/MacOS/$1"
 }
 chrome_exe="$(fake_app "Google Chrome" com.google.Chrome)"
 cc_exe="$(fake_app ControlCenter com.apple.controlcenter)"
 palette_exe="$(fake_app CharacterPalette com.apple.CharacterPaletteIM)"
 other_exe="$(fake_app Other com.example.Other)"
+wezterm_exe="$(fake_app WezTerm com.github.wez.wezterm)"
+menulet_exe="$(fake_app Menulet com.example.Menulet '<key>LSUIElement</key><true/>')"
 
 ps_row() {
   printf '%6s %5s %s     %s\n' "$1" "$2" "$3" "$4"
@@ -1716,6 +1726,8 @@ cc_epoch="$(lstart_epoch "$cc_start")"
   ps_row 1086 "$uid" "$cc_start" "$cc_exe"
   ps_row 1200 "$uid" "$cc_start" "$palette_exe"
   ps_row 1300 "$uid" "$cc_start" "$other_exe"
+  ps_row 1400 "$uid" "$cc_start" "$wezterm_exe"
+  ps_row 1500 "$uid" "$cc_start" "$menulet_exe"
 } >"$scratch/ps-daemon-b"
 {
   ps_row 1 0 "Thu Dec 17 08:00:00 2026" /sbin/launchd
@@ -1882,6 +1894,8 @@ printf '%s\n' "gui/$uid = {" "	services = {" \
   "		    1086      - 	com.apple.controlcenter" \
   "		    4023      - 	application.com.google.Chrome.1234.5678" \
   "		    1200      - 	application.com.apple.CharacterPaletteIM.1.2" \
+  "		    1400      - 	application.com.github.wez.wezterm.3.4" \
+  "		    1500      - 	application.com.example.Menulet.5.6" \
   "		       0      - 	com.apple.notrunning" \
   "	}" "}" >"$scratch/launchctl-services"
 export RUNNER_LAUNCHCTL_FIXTURE="$scratch/launchctl-services"
@@ -1982,6 +1996,10 @@ write_record "{\"format\": 1, \"entries\": [
   {\"pid\": 1200, \"start\": $cc_epoch, \"bundle\": \"com.apple.CharacterPaletteIM\", \"activation_policy\": \"accessory\",
    \"daemon_pid\": 95534, \"daemon_start\": $daemon_a_epoch},
   {\"pid\": 1300, \"start\": $cc_epoch, \"bundle\": \"com.example.Other\",
+   \"daemon_pid\": 95534, \"daemon_start\": $daemon_a_epoch},
+  {\"pid\": 1400, \"start\": $cc_epoch, \"bundle\": \"com.github.wez.wezterm\", \"path\": \"$apps/WezTerm.app\",
+   \"executable\": \"$wezterm_exe\", \"daemon_pid\": 95534, \"daemon_start\": $daemon_a_epoch},
+  {\"pid\": 1500, \"start\": $cc_epoch, \"bundle\": \"com.example.Menulet\", \"executable\": \"$menulet_exe\",
    \"daemon_pid\": 95534, \"daemon_start\": $daemon_a_epoch}]}"
 status="$(RUNNER_PS_FIXTURE="$scratch/ps-daemon-b" record_step start --since 14)"
 expect_step "the refusal says to quit and reopen a regular app" "com.google.Chrome, pid 4023" \
@@ -1992,6 +2010,13 @@ expect_step "the refusal says to log out for an app with no way to quit" "com.ap
   "To clear it, log out and back in."
 expect_step "the refusal says to log out for a process of unknown kind" "com.example.Other, pid 1300" \
   "To clear it, log out and back in."
+
+# An entry the log gave no policy, shaped like the real record's WezTerm entry of 2026-12-17. Launch
+# Services opened it, so its Info.plist says what kind of app it is.
+expect_step "the refusal says to quit and reopen an app with no recorded policy whose Info.plist makes it regular" \
+  "com.github.wez.wezterm, pid 1400" "To clear it, quit it and open it again."
+expect_step "the refusal says to log out for an app with no recorded policy whose Info.plist makes it an agent" \
+  "com.example.Menulet, pid 1500" "To clear it, log out and back in."
 
 # The record has its own lock. A run queued behind one that SIGTERM ended waits for the first run's
 # write, then merges with it. It does not write over it. The fixture holds the lock, writes the first
