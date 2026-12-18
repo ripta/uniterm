@@ -750,6 +750,19 @@ fixed ones.
 - Tracing: the status failure now prints the channel's events from before the kill and after it. At the next sighting,
   an `.ended` among the events before the kill means the connection was lost first. No `.ended` there means the
   helper exited between the close and the kill.
+- Seen again: 2026-12-18, once in one CI attempt, in `package (1)` of PR #260, run 50225974692. It did not run first in
+  its job. The test took 0.079 s and read 74 again, with `.byToken`. The events before the kill held only `.attached`.
+  After it they held `.terminated(.stoppedByUser)` and `.ended`. #260 does not touch the REPL channel or the reaper.
+- What the sighting rules out: the reaper kills only when the helper's identity reads running, and that read is false
+  for a zombie. So the helper had not finished exiting when the kill went out. Nor had the app seen its connection
+  end. The earlier tracing's reading of "no `.ended`" assumed the app's events keep pace with the helper. They reach
+  the channel on the main actor, so a lost connection the helper saw first may not show yet. The helper's own reads
+  retry `EINTR`, so the `SIGCONT` that `terminate` sends to the group just before the kill does not end a read.
+- Suspected cause: the helper was already inside `_exit(74)` when the kill arrived. A signal to a process that is
+  exiting succeeds and changes nothing. What ended its connection first is still unknown. Not confirmed.
+- Tracing added: the failure now also prints the helper's liveness just before the kill, and its standard error. The
+  helper writes `uniterm: <reason>` there before it exits with 74, so the next sighting names the path that ended it.
+  The REPL's quit text, "uniterm quit, or closed this REPL's connection", means its socket read ended.
 - Status: unresolved.
 
 ### `PlaceholderPaneReviewUITests.testPlaceholdersBesideAShellForReview`, keys reached the shell

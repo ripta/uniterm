@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import ProcessInspection
 import ScriptTestSupport
 import ScriptWire
 import StatusKit
@@ -779,9 +780,11 @@ final class ScriptReplTests: XCTestCase {
     expect(await attached(events))
     XCTAssertEqual(events.attachedProcess?.pid, repl.pid)
 
-    // A CI run once read exit 74, the helper's lost-connection code, after a signal that
-    // succeeded. The events before the kill show whether the connection was already gone.
+    // CI runs read exit 74, the helper's lost-connection code, after a signal that succeeded.
+    // The events and the helper's liveness before the kill show whether it was already leaving.
+    // The helper names its reason on standard error before it exits with 74.
     let eventsBeforeKill = events.all
+    let livenessBeforeKill = ProcessInspection.liveness(of: repl.pid)
 
     channel.terminate(.stoppedByUser)
 
@@ -789,8 +792,12 @@ final class ScriptReplTests: XCTestCase {
 
     let status = await repl.exitStatus()
 
+    if status != SIGKILL { _ = await repl.waitForError("uniterm:", timeout: .seconds(5)) }
+
     XCTAssertEqual(
-      status, SIGKILL, "events before the kill: \(eventsBeforeKill). After: \(events.all)")
+      status, SIGKILL,
+      "events before the kill: \(eventsBeforeKill), liveness \(livenessBeforeKill). "
+        + "After: \(events.all). Standard error: \(repl.standardError.debugDescription)")
   }
 
   private func makeHost(reaper: ProcessReaper) throws -> (host: ScriptHost, directory: URL) {
