@@ -73,6 +73,28 @@ fixed ones.
 
 ## Potential
 
+### `BrowserPageExceptionTests`, two loads through the CONNECT relay that never finished
+
+- Seen: 2026-12-18, once in one CI attempt, in the `package (0)` job of PR #260. Neither test ran first in its job.
+  `testADocumentExceptionNeverLiftsBlocksForAPageWhoseUserinfoNamesItsHost` and
+  `testAHidingOnlyExceptionNeverLiftsBlocksOnAHostThatStartsWithItsDigits` each timed out waiting until the page
+  finishes loading, after 34 s and 30.5 s. The tests between them passed in under a second. So did
+  `testADocumentExceptionLiftsBlocksOnItsOwnPagesOnly`, which loads through the relay three times. The PR did not
+  touch the browser. Both tests passed in a local class run the same day.
+- Evidence: `BrowserPageExceptionTests.swift:80` at the time. Both failing tests reach a host other than `127.0.0.1`,
+  so their loads go through `ConnectRelay`. The failure message carried no state.
+- Cause: unknown. The load could have stalled in the relay's accept, its CONNECT read, its connection to the fixture
+  server, or its tunnel. It could also have stalled in WebKit after the page came back, or the title could have
+  arrived without the load ending.
+- Tracing added: the wait's message now names the title, `isLoading`, the web view's address, whether an error page
+  shows, the applet's posts, every request the fixture server read, and the relay's trace. The trace lists each
+  tunnel's steps in order: accept, the client's and server's states, the CONNECT, the established reply, and how many
+  bytes each direction carried before it ended. No `GET /page/a` in `served` means the request never reached the
+  server, and the trace's last step shows where it stopped. A served page with title `loaded` and loading still true
+  points at WebKit. `harness.host.until` now builds its message only when the wait runs out, so the state is read at
+  that moment. Read it in the failure line of the test.
+- Status: open. Seen once in CI.
+
 ### `make test-ci`, a quiet run of `run-swift-tests.sh` that lost its scratch folder
 
 - Seen: 2026-12-13, once in one CI attempt, in `package (0)` of PR #252, run 49100959240. The check that runs

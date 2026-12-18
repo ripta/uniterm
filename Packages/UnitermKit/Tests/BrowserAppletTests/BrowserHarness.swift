@@ -86,9 +86,11 @@ final class EventHost: AppletHost {
 
   /// Returns once `condition` holds. It checks first, then waits for the applet's next report. A
   /// condition that never holds ends the test with a failure after `seconds`, so a hung page fails
-  /// instead of hanging the run. The timer runs only on that path.
+  /// instead of hanging the run. The timer runs only on that path, and so does `message`, so a
+  /// message can carry the state at the moment the wait ran out.
   func until(
-    _ message: String, seconds: Int = 30, file: StaticString = #filePath, line: UInt = #line,
+    _ message: @autoclosure () -> String, seconds: Int = 30, file: StaticString = #filePath,
+    line: UInt = #line,
     _ condition: @MainActor @escaping () -> Bool
   ) async {
     if condition() { return }
@@ -110,7 +112,7 @@ final class EventHost: AppletHost {
       if condition() { return }
 
       if timedOut {
-        XCTFail("timed out waiting until \(message)", file: file, line: line)
+        XCTFail("timed out waiting until \(message())", file: file, line: line)
         return
       }
     }
