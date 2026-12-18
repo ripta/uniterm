@@ -1275,6 +1275,11 @@ awk '/^  # The offline rebuild proves/ && !done { print "      - uses: actions/u
 expect_budget "an unnamed app step after setup with no limit is caught" "$scratch/ci-unnamed.yml" \
   'the step "actions/upload-artifact@v0" has no timeout-minutes'
 
+awk '/^  app:$/ { job = 1 } job && /^    timeout-minutes:/ { print "    timeout-minutes: 70"; job = 0; next } { print }' \
+  "$root/.github/workflows/ci.yml" >"$scratch/ci-over.yml"
+expect_budget "a job limit that is not the step limits plus setup is caught" "$scratch/ci-over.yml" \
+  "setup 5 plus the step limits 64 is not the job limit 70"
+
 # The waiting-evidence report reads only GitHub. The fake serves one file per endpoint and applies
 # the script's own --jq filter, so the filters are proved too. A log with no file is one GitHub no
 # longer serves.
