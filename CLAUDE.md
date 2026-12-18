@@ -79,8 +79,8 @@ session. Runs crashed Finder, WezTerm, and Chrome this way. See
   thread, and go on with the UI runs.
 - A session that cannot read that folder says so after the first UI run. It does not go on as if the folder were
   clean.
-- No test drives Finder. A test that needs another app in front brings Calculator forward, through
-  `UITests/OtherAppForeground.swift`.
+- No test drives an app the user may have open, such as Finder or Calculator. A test that needs another app in front
+  brings the test-owned app forward, through `bringOtherAppForward` in `UITests/OtherAppForeground.swift`.
 
 ## Flaky Tests
 

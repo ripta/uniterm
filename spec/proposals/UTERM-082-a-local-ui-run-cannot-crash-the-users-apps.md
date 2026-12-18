@@ -459,7 +459,7 @@ None.
 
 ### M1: Tests stop naming the user's apps
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - A test-owned helper app builds as its own target with the UI test bundle, outside the app bundle, with the App
   Sandbox off, and `scripts/check-sandbox-off.sh` passes.
@@ -472,6 +472,12 @@ None.
   call in `UITests`.
 - The UI classes these sites live in pass: `PaneInspectorUITests`, `PendingRequestsUITests`, `QuestionsWireUITests`,
   `TextViewerUITests`, and `MenuBarUITests`.
+
+**As built:** The helper's window sits at x 0 to 96 and y 0 to 64. The lowest frame any test plants starts at y 80,
+in `ScreenshotReviewUITests`, not the y 100 most layouts use. The helper function tells this build's app from another
+checkout's copy by bundle path, not bundle ID, and a missing app fails the test. The full suite passed, 485 tests.
+`TextViewerUITests.testAnEditedFileReloadsInPlaceAndByRename`, which does not use the helper, failed twice in scoped
+runs before that. The helper was not running either time. See its entry under Potential in `spec/flaky-tests.md`.
 
 ### M2: Each run lists the processes it reached
 

@@ -46,7 +46,7 @@ while IFS= read -r file; do
   if [ "$allowed" = "0" ]; then
     fail "$relative imports Janet. Only the script helper targets may."
   fi
-done < <(grep -rlE "$import_pattern" "$ROOT/App" "$ROOT/Helpers" "$ROOT/UITests" "$ROOT/Packages/UnitermKit/Sources" "$ROOT/Packages/UnitermKit/Tests" --include='*.swift' 2>/dev/null || true)
+done < <(grep -rlE "$import_pattern" "$ROOT/App" "$ROOT/Helpers" "$ROOT/UITests" "$ROOT/UITestFixtures" "$ROOT/Packages/UnitermKit/Sources" "$ROOT/Packages/UnitermKit/Tests" --include='*.swift' 2>/dev/null || true)
 
 manifest="$ROOT/Packages/UnitermKit/Package.swift"
 if [ -f "$manifest" ]; then

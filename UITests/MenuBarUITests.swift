@@ -539,8 +539,7 @@ final class MenuBarUITests: UnitermUITestCase {
   /// Catches a drop-down that does not read like a system one. The rendered menu shows uniterm's
   /// header, the script's title with its value, a grey status line, a heading, a pick-one group
   /// with a checkmark, a list, an action, and uniterm's Revoke line, in the mock's order. The test
-  /// keeps the menu's capture for a person to read beside the battery icon's, which it also opens
-  /// when Control Center lists one. It cannot judge the look.
+  /// keeps the menu's capture for a person to read. It cannot judge the look.
   func testTheDropDownRendersLikeASystemMenu() throws {
     let app = launchApp()
 
@@ -579,25 +578,6 @@ final class MenuBarUITests: UnitermUITestCase {
     XCTAssertLessThan(position("On Save"), position("#41 passed"))
 
     closeDropDown(in: app)
-
-    let control = XCUIApplication(bundleIdentifier: "com.apple.controlcenter")
-    let battery = control.statusItems.matching(
-      NSPredicate(format: "label CONTAINS[c] 'battery' OR title CONTAINS[c] 'battery'")
-    ).firstMatch
-
-    if battery.exists {
-      battery.click()
-
-      _ = pollUntil(timeout: 5) { control.windows.count > 0 || control.menus.count > 0 }
-
-      let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-
-      attachment.name = "battery-dropdown-\(appearanceName)"
-      attachment.lifetime = .keepAlways
-      add(attachment)
-      keepCorner("battery-dropdown-\(appearanceName)")
-      control.typeKey(.escape, modifierFlags: [])
-    }
   }
 
   /// Catches a tinted icon that loses its color when its drop-down opens. The red icon draws red
@@ -631,47 +611,27 @@ final class MenuBarUITests: UnitermUITestCase {
   }
 
   /// Catches a drop-down that works only while uniterm is in front, and a choice that brings uniterm
-  /// forward. Calculator is frontmost. The menu opens, a list entry is chosen, the controller reads
-  /// the event with the menu bar input and the entry's value, and Calculator is still the frontmost
-  /// app. Calculator stands in for any other app. Its accessibility tree is tiny, so the clicks
-  /// through it stay cheap. Finder's tree held the desktop, and each click took about 26 s.
+  /// forward. The test-owned app is frontmost. The menu opens, a list entry is chosen, the controller
+  /// reads the event with the menu bar input and the entry's value, and the test-owned app is still
+  /// the frontmost app. It stands in for any other app. Its accessibility tree is tiny, so the
+  /// clicks through it stay cheap. Finder's tree held the desktop, and each click took about 26 s.
   func testChoosingARowWorksFromAnotherAppAndBringsNothingForward() throws {
     let app = launchApp()
     let run = try startWatcher(tail: serveEvents, named: "other-app", in: app)
-    let other = "com.apple.calculator"
-    let calculator = XCUIApplication(bundleIdentifier: other)
+    let other = try bringOtherAppForward()
 
-    if calculator.state == .notRunning {
-      calculator.launch()
-
-      addTeardownBlock {
-        if calculator.state != .notRunning {
-          calculator.terminate()
-        }
-      }
-    } else {
-      calculator.activate()
-    }
-
-    XCTAssertTrue(
-      pollUntil(timeout: 10) {
-        NSWorkspace.shared.frontmostApplication?.bundleIdentifier == other
-      }, "Calculator never came forward")
-
-    click(at: center(of: app.statusItems.firstMatch), through: calculator)
+    click(at: center(of: app.statusItems.firstMatch), through: other)
 
     let entry = dropDown(in: app).menuItems["#41 passed"]
     let opened = pollUntil(timeout: 10) { entry.isHittable }
 
-    XCTAssertTrue(opened, "the drop-down never opened over Calculator")
-    click(at: center(of: entry), through: calculator)
+    XCTAssertTrue(opened, "the drop-down never opened over the test-owned app")
+    click(at: center(of: entry), through: other)
 
     XCTAssertTrue(
       pollUntil(timeout: 20) { outputText(run).contains("open-build menu-bar 41") },
       "the controller never read the choice. \(outputText(run))")
-    XCTAssertEqual(
-      NSWorkspace.shared.frontmostApplication?.bundleIdentifier, other,
-      "choosing a row brought another app forward")
+    XCTAssertTrue(otherAppIsFrontmost, "choosing a row brought \(frontmostAppName) forward")
   }
 
   /// Catches a drop-down that cannot change while open, and one that moves uniterm's lines when it

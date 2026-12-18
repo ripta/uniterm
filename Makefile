@@ -72,7 +72,7 @@ UNTIL ?=
 WEBKIT_RECORD ?= $(abspath Packages/UnitermKit/Sources/BrowserInspector/Resources/webkit-compatibility.json)
 
 PACKAGE_DIR := Packages/UnitermKit
-SWIFT_DIRS := App Helpers UITests $(PACKAGE_DIR)/Sources $(PACKAGE_DIR)/Tests $(PACKAGE_DIR)/Package.swift
+SWIFT_DIRS := App Helpers UITestFixtures UITests $(PACKAGE_DIR)/Sources $(PACKAGE_DIR)/Tests $(PACKAGE_DIR)/Package.swift
 swiftpm_ci_flags = $(if $(SWIFTPM_PREPARED_CACHE),--cache-path "$(abspath $(SWIFTPM_PREPARED_CACHE))" --only-use-versions-from-resolved-file)
 xcode_swiftpm_ci_flags = $(if $(SWIFTPM_PREPARED_CACHE),-packageCachePath "$(abspath $(SWIFTPM_PREPARED_CACHE))" -scmProvider system -onlyUsePackageVersionsFromResolvedFile)
 # The fixtures of test-ci hang on purpose, so only the targets that run real tests name the folder.
@@ -332,6 +332,7 @@ lint: fmt-check ## Lint Swift sources and check the scripts parse
 .PHONY: check
 check: check-ghosttykit-imports check-private-webkit check-janet-isolation check-resolved-directory check-janet-vendor check-test-defaults check-test-pasteboards check-log-store-tests check-ui-wheel check-external-versions check-no-setenv check-async-continue-after-failure ## Check the Swift language mode, the GhosttyKit, private WebKit, and Janet boundaries, that no raw path reaches a terminal start, the vendored Janet, test defaults domains, test pasteboard names, log store tests, UI test wheels, external versions, that nothing edits the process environment, that no async test sits beside continueAfterFailure = false, and that the sandbox is off
 	scripts/check-swift-mode.sh
+	scripts/check-sandbox-off.sh --self-test
 	scripts/check-sandbox-off.sh
 
 .PHONY: check-test-pasteboards

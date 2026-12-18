@@ -15,7 +15,8 @@
 #
 # What it leaves out:
 #   - Separate executables, by rule. Each executableTarget in Package.swift runs in a process of
-#     its own, and so do Helpers/ and the UI test runner, which it never scans.
+#     its own, and so do Helpers/, the UI test runner, and the UI test fixtures, which it never
+#     scans.
 #   - Vendored code, by the VENDORED list below. It names the files scripts/vendor-janet.sh copies
 #     into the CJanet target. A new vendored file gets a line there.
 #

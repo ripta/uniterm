@@ -1,39 +1,74 @@
 import AppKit
 import XCTest
 
-extension XCTestCase {
-  /// The app a test brings forward to make uniterm inactive.
-  static let otherAppBundle = "com.apple.calculator"
+private struct OtherAppMissing: Error {}
 
-  /// Brings Calculator forward and waits until it is the frontmost app.
+extension UnitermUITestCase {
+  /// The test-owned app a test brings forward to make uniterm inactive. Its source is in
+  /// `UITestFixtures/`.
+  static let otherAppName = "UITestOtherApp.app"
+
+  /// The test-owned app in this build's products folder, beside the test runner, or nil when the
+  /// build did not make it.
+  var otherAppURL: URL? {
+    var folder = Bundle(for: Self.self).bundleURL.deletingLastPathComponent()
+
+    for _ in 0..<8 {
+      let app = folder.appendingPathComponent(Self.otherAppName)
+
+      if FileManager.default.fileExists(atPath: app.path) {
+        return app.standardizedFileURL.resolvingSymlinksInPath()
+      }
+
+      folder.deleteLastPathComponent()
+    }
+
+    return nil
+  }
+
+  /// Whether the frontmost app is this build's test-owned app. It compares bundle paths, so a copy
+  /// from another checkout's build does not count.
+  var otherAppIsFrontmost: Bool {
+    guard let url = otherAppURL else { return false }
+
+    return NSWorkspace.shared.frontmostApplication?.bundleURL?.standardizedFileURL
+      .resolvingSymlinksInPath() == url
+  }
+
+  /// The frontmost app's name, for a failure message.
+  var frontmostAppName: String {
+    NSWorkspace.shared.frontmostApplication?.localizedName ?? "none"
+  }
+
+  /// Launches the test-owned app fresh, waits until it is the frontmost app, and quits it in
+  /// teardown. A missing app fails the test, since a skip would count the test as run.
   ///
-  /// XCUITest loads Apple's automation framework into each app a test drives. A test that drives
-  /// Finder puts that framework into the user's own Finder, and a run once crashed it. Calculator
-  /// has a tiny accessibility tree, and a test that launches it also quits it.
-  ///
-  /// A Calculator that was already running is activated and left running.
+  /// XCUITest opens an automation session into each app a test drives. An app that holds a session
+  /// from an earlier testmanagerd crashes as the run ends. A test that drove the user's own
+  /// Calculator or Finder put that app at risk. This app is launched by URL from this build's
+  /// products, never by bundle ID, so no test reaches an app the user has open.
   @MainActor
   @discardableResult
-  func bringCalculatorForward() -> XCUIApplication {
-    let calculator = XCUIApplication(bundleIdentifier: Self.otherAppBundle)
+  func bringOtherAppForward() throws -> XCUIApplication {
+    guard let url = otherAppURL else {
+      XCTFail("\(Self.otherAppName) was not found beside the test runner")
+      throw OtherAppMissing()
+    }
 
-    if calculator.state == .notRunning {
-      calculator.launch()
+    let other = XCUIApplication(url: url)
 
-      addTeardownBlock {
-        if calculator.state != .notRunning {
-          calculator.terminate()
-        }
+    other.launch()
+
+    addTeardownBlock {
+      if other.state != .notRunning {
+        other.terminate()
       }
-    } else {
-      calculator.activate()
     }
 
     XCTAssertTrue(
-      pollUntil(timeout: 10) {
-        NSWorkspace.shared.frontmostApplication?.bundleIdentifier == Self.otherAppBundle
-      }, "Calculator never came forward")
+      pollUntil(timeout: 10) { otherAppIsFrontmost },
+      "the test-owned app never came forward. In front: \(frontmostAppName)")
 
-    return calculator
+    return other
   }
 }
