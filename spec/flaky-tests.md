@@ -73,6 +73,26 @@ fixed ones.
 
 ## Potential
 
+### `CanvasWindowTests.testADriversCommandOverTheCanvasBoundIsRefusedAndTheDriverGoesOn`, the refusal's log read before it arrived
+
+- Seen: 2026-12-18, in CI `package (1)` attempt 1 of main's run 50237962343, at 06:21. Seen again the same day, in
+  `package (1)` attempt 2 of PR #268's run 50381614101, at 21:01. #268 changes only a browser tab's detach. Both times
+  `CanvasWindowTests.swift:301` and `302` failed, and the status history held only `["driver ready"]`.
+- Evidence: the wait for the commit passed, and so did the draw order check before the failed asserts. So the driver's
+  commit had landed, and its log of the refusal had not.
+- Cause: the test waited on the wrong signal. In script mode the driver sends every line before it reads an answer. It
+  logs the refusal on stderr only once it reads the error, and the app reads stderr apart from the commands on stdout.
+  So the commit can land before the log does.
+- Fix: "Wait for the canvas driver's log before reading it in two canvas tests". The test now also waits for the
+  refusal's `error message:` line. `testAClickOnAShapeReachesTheDriverAsAnEventAndItRedraws` had the same gap, never
+  seen to fail. The driver logs the click on stderr and redraws on stdout, so that test now waits for the click's
+  `event data:` line. The race cannot be forced without a seam in the product, so the change pins the fix, not the
+  sighting.
+- N: 2 failures in the 12 CI attempts that ran the test from 2026-12-13 to 2026-12-18.
+- Count: `CanvasWindowTests.testADriversCommandOverTheCanvasBoundIsRefusedAndTheDriverGoesOn` since "Wait for the canvas
+  driver's log before reading it in two canvas tests", N 6.
+- Status: fixed. Stays under Potential until CI runs are clean.
+
 ### The `changes` job, a full-history checkout fetch that stalled until the job limit
 
 - Seen: 2026-12-18, once in CI, in the `changes` job of PR #267's run 50380972893, attempt 1. The PR changes only a
