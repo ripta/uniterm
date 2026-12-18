@@ -8,9 +8,9 @@ import XCTest
 ///
 /// The pages come from `BrowserFixtureServer`. A page asks for two images, one the list blocks and
 /// one it does not, and the server's log says which reached it. The list manager imports through the
-/// app's open-panel answer file, so no system panel shows. Three screenshots are kept with the test
-/// results for a person to review: the toolbar with blocking on and off, and the manager with a row.
-/// Two more show the manager after a subscription and with a failed update.
+/// app's open-panel answer file, so no system panel shows. Ten screenshots are kept with the test
+/// results for a person to review: the toolbar with blocking on and off, the manager in each of its
+/// states, the subscribe sheet, and a subscription's detail and failed update.
 @MainActor
 final class BrowserBlockingUITests: UnitermUITestCase {
   private var server: BrowserFixtureServer!

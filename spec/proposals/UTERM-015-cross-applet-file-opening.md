@@ -721,7 +721,8 @@ Amended 2026-11-17; see Decision Log.
   devices are judged by `fstatat` and never opened, and a pipe swapped in after the look is opened without blocking and
   refused. A rename and a link swap between the look and the open are tested with a hook in that gap.
 - Case and normalization tests follow the volume they run on. On a case-insensitive volume a name in another case
-  opens, and on a case-sensitive one it does not. The suite did not run on a case-sensitive volume.
+  opens, and on a case-sensitive one it does not. `CaseSensitiveVolumeTests` runs the scoped open on a real
+  case-sensitive APFS image.
 - A path argument type is part of the applet command schema. The dispatcher hands the applet an opened file or folder
   and a null in place of the path. A folder opens each member through the same check. A caller that brings no opens,
   such as an exec driver, cannot name a path.
@@ -1496,6 +1497,10 @@ Amended 2026-11-03 and 2026-11-04; see Decision Log. Moved from M2. This milesto
   File > Open does, and a folder still opens a new terminal pane beside the clicked one. This replaces, for terminal
   clicks, the earlier 2026-12-12 entry's "A program's open and a terminal click keep both rules", and the 2026-11-17
   M6 best guess 9, that a click "opens beside the clicked pane".
+- 2026-12-14: Correction of fact in M4's As built. It said "The suite did not run on a case-sensitive volume." A package
+  test, `CaseSensitiveVolumeTests`, now attaches a real case-sensitive APFS image and runs the scoped open on it. A
+  request for the scope's case twin, directly or through a link, is refused. The test skips, naming the reason, where a
+  disk image cannot be attached.
 
 ## References
 

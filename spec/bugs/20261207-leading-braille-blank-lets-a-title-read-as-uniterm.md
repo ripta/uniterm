@@ -103,8 +103,8 @@ map by best practice.
 - Tests. `StatusCenterTests/testReadsAsHostThroughLookAlikeLetters` and
   `testReadsAsHostWhenARightToLeftTitleDrawsTheNameFirst` failed before the fix, eight cases in all.
   `StatusBarContentTests/testARightToLeftTitleIsIsolatedInTheBarAndTheHistory` pins the isolate.
-  `StatusBarUITests/testARightToLeftTitleKeepsItsPlaceAndALookAlikeTitleShowsAsTheKind` sets the three titles from a
-  real terminal and keeps a screenshot of each bar for review.
+  `StatusBarUITests/testARightToLeftTitleKeepsItsPlaceAndALookAlikeTitleShowsAsTheKind` sets five titles from a
+  real terminal and keeps a screenshot of each bar, and of the history rows, for review.
 
 A review of the first cut found a way past it. `א - uniterm` still drew the name first, since punctuation or a digit
 before the last left-to-right run draws to that run's right. The first cut compared whatever followed the last

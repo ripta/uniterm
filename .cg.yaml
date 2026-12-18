@@ -44,6 +44,7 @@ allow:
   - prefix: [ls]
   - prefix: [lsof]
   - prefix: [nm]
+  - prefix: [openssl, version]
   - prefix: [otool]
   - prefix: [pgrep]
   - prefix: [plutil, -p]

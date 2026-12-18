@@ -295,31 +295,94 @@ final class CanvasUITests: UnitermUITestCase {
     keepScreenshot(of: restored, named: "canvas-relaunched")
   }
 
+  /// The check id of the canvas states a person judges by hand.
+  private static let canvasLookCheck = "uterm-010-m1-canvas-look"
+
   /// Catches token colors drawn in one flavor whatever the appearance. The middle of the saved
   /// screenshot is the box's blue, Latte's in light.
   ///
-  /// Attaches `canvas-light`.
+  /// It also keeps the canvas in each Light state a person judges: the drawn scene, an empty canvas,
+  /// and a canvas whose scene file this build cannot read, with its warning. Each state asserts what
+  /// the view's value or the status bar says before its screenshot. Every launch seeds light, so no
+  /// launch can read another appearance from the settings suite.
   func testTokenColorsFollowTheLightAppearance() throws {
-    try checkTokenColors(appearance: "light", blue: (0x1E, 0x66, 0xF5))
+    let app = try checkTokenColors(appearance: "light", blue: (0x1E, 0x66, 0xF5))
+
+    app.terminate()
+
+    try keepEmptyCanvasForReview(appearance: "light")
+
+    let sidecar = UUID().uuidString
+    let folder = layoutDirectory.appendingPathComponent("canvas", isDirectory: true)
+
+    try plantCanvas(payload: #"{"sidecar":"\#(sidecar)"}"#)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    try Data("this is not a scene file\n".utf8).write(
+      to: folder.appendingPathComponent("\(sidecar).v2.json"))
+
+    let unread = launchApp(settings: ["appearance": "light"])
+    let unreadWindow = mainWindow(in: unread)
+
+    XCTAssertTrue(
+      unreadWindow.descendants(matching: .any)["canvas-view"].appears(timeout: 20),
+      "a canvas whose scene file cannot be read did not restore as a canvas")
+    XCTAssertTrue(
+      segment("Scene not loaded", in: unreadWindow).appears(timeout: 10),
+      "no Scene not loaded segment")
+
+    settleForScreenshot()
+    keepForReview(unreadWindow, check: Self.canvasLookCheck, name: "not-loaded-light")
   }
 
   /// The same check in dark, where the box is Mocha's blue. It is a test of its own, so its launch
   /// has a settings suite no earlier launch wrote. A launch into a suite another process wrote can
   /// keep reading that process's value. See `makeDefaults` in the app delegate.
   ///
-  /// Attaches `canvas-dark`.
+  /// It also keeps the canvas in each Dark state a person judges: the drawn scene, the same scene
+  /// relaunched from its scene file with its segment, and an empty canvas. Every launch seeds dark.
   func testTokenColorsFollowTheDarkAppearance() throws {
-    try checkTokenColors(appearance: "dark", blue: (0x89, 0xB4, 0xFA))
+    let closeWindowsOnQuit = ["-NSQuitAlwaysKeepsWindows", "NO"]
+    let app = try checkTokenColors(
+      appearance: "dark", blue: (0x89, 0xB4, 0xFA), arguments: closeWindowsOnQuit)
+
+    // The scene stays for the relaunch, which shows it from its scene file. A quit writes the file
+    // and asks nothing, as in `testARelaunchShowsTheSceneAsFromAnEarlierRun`.
+    app.typeKey("q", modifierFlags: .command)
+    XCTAssertTrue(app.wait(for: .notRunning, timeout: 15), "the app did not quit")
+
+    let relaunched = launchApp(arguments: closeWindowsOnQuit, settings: ["appearance": "dark"])
+    let restored = mainWindow(in: relaunched)
+    let earlier = restored.descendants(matching: .any)["canvas-view"]
+
+    XCTAssertTrue(earlier.appears(timeout: 20), "the relaunch shows no canvas")
+    XCTAssertTrue(
+      waitFor(earlier, timeout: 10) { $0.hasSuffix(", from an earlier run") },
+      "the relaunch does not show the scene as from an earlier run. The canvas says "
+        + "'\(earlier.value as? String ?? "nothing")'")
+    XCTAssertTrue(
+      segment("Earlier run", in: restored).appears(timeout: 10), "no Earlier run segment")
+
+    settleForScreenshot()
+    keepForReview(restored, check: Self.canvasLookCheck, name: "earlier-run-dark")
+    relaunched.terminate()
+
+    try keepEmptyCanvasForReview(appearance: "dark")
   }
 
-  private func checkTokenColors(appearance: String, blue: (Int, Int, Int)) throws {
-    let (app, window, _) = try launchDrawnCanvas(appearance: appearance)
+  /// Launches the drawn scene in `appearance`, keeps it for review, and checks that the middle of
+  /// the saved screenshot is `blue`. Returns the app, still running, for the caller to end.
+  private func checkTokenColors(
+    appearance: String, blue: (Int, Int, Int), arguments: [String] = []
+  ) throws -> XCUIApplication {
+    let (app, window, _) = try launchCanvasDrawing(
+      [Self.draw, Self.commit], appearance: appearance, shapes: 2, arguments: arguments)
     let target = URL(fileURLWithPath: NSTemporaryDirectory())
       .appendingPathComponent("uniterm-canvas-\(appearance)-\(UUID().uuidString).png")
 
     defer { try? FileManager.default.removeItem(at: target) }
 
-    keepScreenshot(of: window, named: "canvas-\(appearance)")
+    settleForScreenshot()
+    keepForReview(window, check: Self.canvasLookCheck, name: "drawn-\(appearance)")
     try saveFocusedTabScreenshot(to: target, in: app, window: window)
 
     let middle = try centerPixel(of: target)
@@ -329,6 +392,44 @@ final class CanvasUITests: UnitermUITestCase {
       abs(middle.0 - blue.0) <= 24 && abs(middle.1 - blue.1) <= 24
         && abs(middle.2 - blue.2) <= 24,
       "in \(appearance) the box drew \(middle), not \(blue)")
+
+    return app
+  }
+
+  /// Launches an empty canvas in `appearance` and keeps it for review.
+  private func keepEmptyCanvasForReview(appearance: String) throws {
+    try plantCanvas(payload: "{}")
+
+    let empty = launchApp(settings: ["appearance": appearance])
+    let emptyWindow = mainWindow(in: empty)
+
+    XCTAssertTrue(
+      emptyWindow.descendants(matching: .any)["canvas-empty"].appears(timeout: 20),
+      "the empty canvas does not say how it gets a drawing")
+
+    settleForScreenshot()
+    keepForReview(emptyWindow, check: Self.canvasLookCheck, name: "empty-\(appearance)")
+    empty.terminate()
+  }
+
+  /// The status bar segment that reads `text`.
+  private func segment(_ text: String, in window: XCUIElement) -> XCUIElement {
+    window.descendants(matching: .any).matching(
+      NSPredicate(
+        format: "identifier BEGINSWITH 'status-applet-' AND (value == %@ OR label == %@)", text,
+        text)
+    ).firstMatch
+  }
+
+  /// Plants one window whose only pane is a canvas with no driver, at description version 2 with
+  /// `payload`.
+  private func plantCanvas(payload: String) throws {
+    try plantLayout(
+      """
+      {"version":3,"windows":[{"frame":{"x":120,"y":120,"width":1000,"height":640},\
+      "highWaterMark":1,"focusedPane":1,
+      "tree":{"kind":"pane","id":1,"applet":{"type":"canvas","version":2,"payload":\(payload)}}}]}
+      """)
   }
 
   /// The color at the middle of a saved PNG.
@@ -383,6 +484,192 @@ final class CanvasUITests: UnitermUITestCase {
     XCTAssertTrue(file.texts.contains(Self.markup), "the label's text is not in the file")
   }
 
+  /// A 300 by 200 scene on a translucent teal background, with every shape type. A red box and a
+  /// green circle overlap, the circle on top. A blue ellipse and an amber triangle stand alone. A
+  /// circle clips a label too long for it, a box fits its label, and a connector from the box to
+  /// the ellipse has a dot, an arrow, and a label with a background. No shape touches the extent's
+  /// edge, so the background shows along all four.
+  private static let svgScene: [String] = [
+    #"{"name":"set-extent","arguments":{"width":300,"height":200}}"#,
+    ##"{"name":"set-background","arguments":{"color":"#2a9d8f80"}}"##,
+    #"{"name":"add","arguments":{"layer":"scene","shapes":["#
+      + svgShapes.joined(separator: ",") + "]}}",
+    commit,
+  ]
+
+  /// The shapes of `svgScene`, in draw order, each as the driver sends it.
+  private static let svgShapes: [String] = [
+    #"{"type":"rect","id":"r","origin":{"x":20,"y":20},"size":{"width":100,"height":70},"#
+      + ##""style":{"fill":"#c84040","stroke":"#202020","stroke-width":2}}"##,
+    #"{"type":"circle","id":"c","center":{"x":130,"y":80},"radius":35,"#
+      + ##""style":{"fill":"#3c9a3c"}}"##,
+    #"{"type":"ellipse","id":"e","center":{"x":235,"y":45},"radius-x":45,"radius-y":25,"#
+      + ##""style":{"fill":"#4062c8"}}"##,
+    #"{"type":"path","id":"p","segments":[{"type":"move","to":{"x":200,"y":120}},"#
+      + #"{"type":"line","to":{"x":285,"y":120}},{"type":"line","to":{"x":242,"y":185}},"#
+      + ##"{"type":"close"}],"style":{"fill":"#d0a030"}}"##,
+    #"{"type":"line","id":"l","from":{"x":140,"y":190},"to":{"x":185,"y":160},"#
+      + ##""style":{"stroke":"#202020","stroke-width":2}}"##,
+    #"{"type":"text","id":"t","anchor":{"x":20,"y":190},"text":"Plain text","#
+      + #""font":{"size":11}}"#,
+    #"{"type":"circle","id":"clip","center":{"x":45,"y":135},"radius":22,"#
+      + #""label":{"text":"A long clipped label"},"style":{"fill":"surface1"}}"#,
+    #"{"type":"rect","id":"fit","origin":{"x":85,"y":130},"#
+      + #""label":{"text":"Fitted","fit":true},"style":{"fill":"surface0"}}"#,
+    #"{"type":"connector","id":"k","from":"r","to":"e","start-marker":"dot","#
+      + #""end-marker":"arrow","label":{"text":"edge","background":"surface1"}}"#,
+  ]
+
+  /// Points of `svgScene` with an opaque literal fill and nothing drawn over them, and the color
+  /// each must show. The overlap's green proves the circle draws above the box.
+  private static let svgSamples: [(name: String, x: Double, y: Double, color: (Int, Int, Int))] = [
+    ("the box alone", 40, 35, (0xC8, 0x40, 0x40)),
+    ("the circle alone", 150, 95, (0x3C, 0x9A, 0x3C)),
+    ("the overlap", 110, 70, (0x3C, 0x9A, 0x3C)),
+    ("the ellipse", 235, 45, (0x40, 0x62, 0xC8)),
+    ("the triangle", 242, 145, (0xD0, 0xA0, 0x30)),
+  ]
+
+  /// `#2a9d8f` at alpha `0x80` blended over the appearance's mantle, Latte's `#e6e9ef` and Mocha's
+  /// `#181825`. The pane and the file both paint this opaque blend.
+  private static let svgBackground: [String: (Int, Int, Int)] = [
+    "light": (136, 195, 191), "dark": (33, 91, 90),
+  ]
+
+  private static let shellApplet: [String: Any] = [
+    "type": "terminal", "version": 1,
+    "payload": ["mode": "shell", "tabs": [["workingDirectory": NSNull()]], "selectedTab": 0],
+  ]
+
+  private static let blankBrowserApplet: [String: Any] = [
+    "type": "browser", "version": 1,
+    "payload": ["tabs": [["url": "about:blank", "title": "Blank"]], "selected": 0],
+  ]
+
+  /// Keeps a scene and the SVG file it exports, opened in a browser pane, in Light for a person to
+  /// judge. See `checkExportedSVG(appearance:)`.
+  func testAnExportedSVGDrawsAsThePaneDoesInLight() throws {
+    try checkExportedSVG(appearance: "light")
+  }
+
+  /// The Dark half of `testAnExportedSVGDrawsAsThePaneDoesInLight`. It is a test of its own, so its
+  /// one launch seeds a settings suite no Light launch wrote. A Dark launch after a Light one in the
+  /// same suite read `light` in CI.
+  func testAnExportedSVGDrawsAsThePaneDoesInDark() throws {
+    try checkExportedSVG(appearance: "dark")
+  }
+
+  /// Keeps a scene and the SVG file it exports, opened in a browser pane, in `appearance` for a
+  /// person to judge. It also catches a file whose fills, z-order, or extent differ from the pane's.
+  /// Both captures show the extent, found by its background color, with the proportions the scene
+  /// declares, and each sample point shows its shape's color in both.
+  ///
+  /// The file is written into the loopback fixture server's folder and loaded from there, since the
+  /// browser refuses `file:` addresses. The server starts from the terminal beside the canvas. The
+  /// test cannot judge text, markers, or strokes, which the review does.
+  private func checkExportedSVG(appearance: String) throws {
+    let check = "uterm-010-m4-svg-matches-pane"
+    let server = BrowserFixtureServer(scratch: scratch)
+
+    addTeardownBlock { server.stop() }
+
+    let (app, window, canvas) = try launchCanvasDrawing(
+      Self.svgScene, appearance: appearance, shapes: 9,
+      beside: [Self.shellApplet, Self.blankBrowserApplet])
+    let canvasPane = window.groups["pane-1"]
+    let browserPane = window.groups["pane-3"]
+    let paneShot = URL(fileURLWithPath: scratch + "-svg-pane-\(appearance).png")
+    let browserShot = URL(fileURLWithPath: scratch + "-svg-browser-\(appearance).png")
+    let name = "scene-\(appearance).svg"
+
+    addTeardownBlock {
+      try? FileManager.default.removeItem(at: paneShot)
+      try? FileManager.default.removeItem(at: browserShot)
+    }
+
+    let terminal = window.groups["pane-2"].textViews["terminal"]
+
+    XCTAssertTrue(
+      waitFor(terminal, timeout: 40) { $0.contains("% ") }, "the shell never showed a prompt")
+    terminal.click()
+
+    let address = try server.start(in: self, app: app)
+
+    canvas.click()
+    settleForScreenshot()
+    keepForReview(canvasPane, check: check, name: "pane-\(appearance)")
+    try saveFocusedTabScreenshot(to: paneShot, in: app, window: window)
+
+    canvas.click()
+    app.menuBars.menuBarItems["Canvas"].click()
+
+    let item = app.menuBars.menuItems["Export as SVG\u{2026}"]
+
+    XCTAssertTrue(item.appears(timeout: 5), "the Canvas menu has no Export as SVG")
+    item.click()
+
+    try answerCanvasExport(
+      with: URL(fileURLWithPath: server.root + "/pages/" + name), in: window)
+
+    let field = browserPane.descendants(matching: .any)["browser-address"]
+
+    XCTAssertTrue(field.appears(timeout: 10), "the browser pane has no address field")
+    field.click()
+    app.typeKey("a", modifierFlags: .command)
+    app.typeText("http://127.0.0.1:\(address)/\(name)\n")
+
+    XCTAssertTrue(server.waitForRequest("GET /\(name)"), "the browser never asked for the file")
+    XCTAssertTrue(
+      waitFor(field, timeout: 15) { $0.hasSuffix("/\(name)") },
+      "the browser does not show the file's address")
+    XCTAssertTrue(
+      pollUntil(timeout: 20) { !self.segment("Loading", in: window).exists },
+      "the browser never finished loading the file")
+
+    settleForScreenshot()
+    keepForReview(browserPane, check: check, name: "browser-\(appearance)")
+    try saveFocusedTabScreenshot(to: browserShot, in: app, window: window)
+
+    try expectTheSameDrawing(in: paneShot, and: browserShot, appearance: appearance)
+
+    app.terminate()
+  }
+
+  /// Finds the extent in each capture by the background's color, and checks its proportions, a
+  /// background point, and each of `svgSamples` against colors computed from the scene.
+  private func expectTheSameDrawing(in pane: URL, and file: URL, appearance: String) throws {
+    let background = try XCTUnwrap(Self.svgBackground[appearance])
+
+    for (source, url) in [("the pane", pane), ("the file", file)] {
+      let image = try SampledImage(contentsOf: url)
+      let extent = try XCTUnwrap(
+        image.bounds(near: background),
+        "in \(appearance), no pixel of \(source)'s capture is the background \(background)")
+
+      XCTAssertEqual(
+        extent.width / extent.height, 1.5, accuracy: 0.05,
+        "in \(appearance), \(source) draws the 300 by 200 extent as \(extent)")
+
+      func check(_ what: String, x: Double, y: Double, _ expected: (Int, Int, Int)) {
+        let point = (
+          x: Int(extent.minX + CGFloat(x) / 300 * extent.width),
+          y: Int(extent.minY + CGFloat(y) / 200 * extent.height)
+        )
+        let drawn = image.pixel(x: point.x, y: point.y)
+
+        XCTAssertTrue(
+          SampledImage.isClose(drawn, expected),
+          "in \(appearance), \(source) shows \(what) at \(point) as \(drawn), not \(expected)")
+      }
+
+      check("the background", x: 270, y: 100, background)
+
+      for sample in Self.svgSamples {
+        check(sample.name, x: sample.x, y: sample.y, sample.color)
+      }
+    }
+  }
+
   /// A label that holds markup a reader must never run.
   private static let markup = "</text><script>alert(1)</script>"
 
@@ -411,11 +698,15 @@ extension UnitermUITestCase {
       .appendingPathComponent("Packages/UnitermKit/Tests/ExecTestSupport/Fixtures/driver.pl").path
   }
 
-  /// Plants one window whose only pane is an empty canvas with a driver that sends `messages`,
+  /// Plants one window whose first pane is an empty canvas with a driver that sends `messages`,
   /// launches, runs the driver, approves it once, and waits for the drawing of `shapes` shapes.
   /// Returns the app, its window, and the canvas view. `arguments` go to the app's launch.
+  ///
+  /// Each applet description in `beside` becomes a pane to the canvas's right, in a row of equal
+  /// widths, numbered from 2. With none, the canvas is the window's only pane.
   func launchCanvasDrawing(
-    _ messages: [String], appearance: String = "light", shapes: Int, arguments: [String] = []
+    _ messages: [String], appearance: String = "light", shapes: Int, arguments: [String] = [],
+    beside: [[String: Any]] = []
   ) throws -> (XCUIApplication, XCUIElement, XCUIElement) {
     let control: [String: Any] = [
       "access": "disconnected", "driver": "exec",
@@ -424,15 +715,30 @@ extension UnitermUITestCase {
         "environmentKeys": [String](),
       ],
     ]
+    let canvasPane: [String: Any] = [
+      "kind": "pane", "id": 1, "control": control,
+      "applet": ["type": "canvas", "version": 1, "payload": [String: Any]()],
+    ]
+    let panes =
+      [canvasPane]
+      + beside.enumerated().map { index, applet in
+        ["kind": "pane", "id": index + 2, "applet": applet] as [String: Any]
+      }
+    let tree: [String: Any] =
+      beside.isEmpty
+      ? canvasPane
+      : [
+        "kind": "split", "id": panes.count + 1, "axis": "row",
+        "children": panes.map {
+          ["weight": 1.0 / Double(panes.count), "node": $0] as [String: Any]
+        },
+      ]
     let layout: [String: Any] = [
       "version": 3,
       "windows": [
         [
-          "frame": ["x": 120, "y": 120, "width": 1000, "height": 640], "highWaterMark": 1,
-          "tree": [
-            "kind": "pane", "id": 1, "control": control,
-            "applet": ["type": "canvas", "version": 1, "payload": [String: Any]()],
-          ],
+          "frame": ["x": 120, "y": 120, "width": 1000, "height": 640],
+          "highWaterMark": beside.isEmpty ? 1 : panes.count + 1, "tree": tree,
         ]
       ],
     ]
@@ -566,5 +872,77 @@ struct CanvasExportFile {
     ) {
       inText = false
     }
+  }
+}
+
+/// A saved PNG's pixels as sRGB, read row by row from the top left, so a test samples a capture by
+/// its own coordinates.
+private struct SampledImage {
+  let width: Int
+  let height: Int
+  private let pixels: [UInt8]
+
+  init(contentsOf url: URL) throws {
+    let data = try Data(contentsOf: url)
+    let source = try XCTUnwrap(CGImageSourceCreateWithData(data as CFData, nil))
+    let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+    let columns = image.width
+    let rows = image.height
+    var buffer = [UInt8](repeating: 0, count: columns * rows * 4)
+
+    let drawn = buffer.withUnsafeMutableBytes { raw -> Bool in
+      guard
+        let context = CGContext(
+          data: raw.baseAddress, width: columns, height: rows, bitsPerComponent: 8,
+          bytesPerRow: columns * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+      else { return false }
+
+      context.draw(image, in: CGRect(x: 0, y: 0, width: columns, height: rows))
+
+      return true
+    }
+
+    XCTAssertTrue(drawn, "\(url.lastPathComponent) could not be drawn to read its pixels")
+
+    width = columns
+    height = rows
+    pixels = buffer
+  }
+
+  /// The color at a pixel, or black for a point outside the image.
+  func pixel(x: Int, y: Int) -> (Int, Int, Int) {
+    guard (0..<width).contains(x), (0..<height).contains(y) else { return (0, 0, 0) }
+
+    let at = (y * width + x) * 4
+
+    return (Int(pixels[at]), Int(pixels[at + 1]), Int(pixels[at + 2]))
+  }
+
+  /// The smallest rectangle that holds every pixel close to `color`, or nil when none is.
+  func bounds(near color: (Int, Int, Int)) -> CGRect? {
+    var minX = width
+    var minY = height
+    var maxX = -1
+    var maxY = -1
+
+    for y in 0..<height {
+      for x in 0..<width where Self.isClose(pixel(x: x, y: y), color) {
+        minX = min(minX, x)
+        minY = min(minY, y)
+        maxX = max(maxX, x)
+        maxY = max(maxY, y)
+      }
+    }
+
+    guard maxX >= minX, maxY >= minY else { return nil }
+
+    return CGRect(x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1)
+  }
+
+  /// Within 24 of each other on every channel, the margin the canvas's color tests allow for
+  /// color matching between the screen and the file.
+  static func isClose(_ a: (Int, Int, Int), _ b: (Int, Int, Int)) -> Bool {
+    abs(a.0 - b.0) <= 24 && abs(a.1 - b.1) <= 24 && abs(a.2 - b.2) <= 24
   }
 }

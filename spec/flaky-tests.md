@@ -130,12 +130,35 @@ fixed ones.
   overwrites it. The light launch wrote `appearance` first, so the dark launch may have read light. The local run did
   not show it, so the read is not stable.
 - Fix: the light and dark checks are now two tests, `testTokenColorsFollowTheLightAppearance` and
-  `testTokenColorsFollowTheDarkAppearance`. Each launches once into a suite of its own.
+  `testTokenColorsFollowTheDarkAppearance`. Each has a suite of its own. Every launch in a test seeds the same
+  appearance, so no launch can read the other appearance from the suite.
 - Tracing added: the app logs each palette it resolves under the `appearance` category, with the setting it read, the
   app's effective appearance, and the flavor. The kept log now takes that category. A line that reads `setting dark`
   with a light box points away from the settings, at how the window applies the palette. `setting light` or
   `setting system` under a dark seed confirms the stale read. Read it in the kept log of the failed shard.
+- Second sighting: 2026-12-18, in the `app (0)` shard of PR #263, run 50261835042.
+  `CanvasUITests.testAnExportedSVGDrawsAsThePaneDoes` launched light, then dark, into one suite. The dark launch's
+  kept log reads `setting light, effective dark false, flavor latte`, and its pane capture is light. That confirms the
+  stale read for a second launch in a different appearance. The test is now two tests,
+  `testAnExportedSVGDrawsAsThePaneDoesInLight` and `testAnExportedSVGDrawsAsThePaneDoesInDark`. The app-side cause in
+  `makeDefaults` is not fixed, so any test that launches twice with different appearances can still read the first.
 - Status: open. Seen once in CI.
+
+### `BrowserRemoteUITests.testAControllersFindScrollsToItsMatchAndSelectsIt`, a CONTAINS query that threw on a number
+
+- Seen: 2026-12-16, once locally, in a `make test-app-select UI_TESTS='BrowserRemoteUITests'` run. The other 10 tests
+  of the class passed. The check for the matched paragraph failed with `throwing "NSInvalidArgumentException: Can't
+  use in/contains operator with collection 1 (not a collection)" - the page has no matched paragraph`. It never failed
+  in CI, so it adds nothing to N. It ran 8th of 11 in its class, not first.
+- Cause, read from the exception: the query matched the page's static texts with `value CONTAINS`. One element of the
+  page reported the number 1 as its value, and the predicate throws on a value that is not a string. Which element
+  carries a number depends on what the page's accessibility tree holds at the moment of the query.
+- Fix 2026-12-16: the query matches the paragraph's exact text, as the same test already does for the page's top
+  paragraph. An equality never throws on a number. The test then passed alone. The failure was not reproduced on
+  demand, so the change pins the fix, not the sighting.
+- Seen in CI: 2026-12-18, in the `app (0)` shard of PR #263, run 50261835042, with the same exception. That run's head
+  did not yet hold the fix.
+- Status: fixed. Stays under Potential until CI runs are clean.
 
 ### `make test-ci`, a quiet run of `run-swift-tests.sh` that lost its scratch folder
 
