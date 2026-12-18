@@ -12,15 +12,28 @@ final class ConnectRelay: @unchecked Sendable {
   private let target: UInt16
   private let queue = DispatchQueue(label: "uniterm.test.connect-relay")
 
+  private let lock = NSLock()
+
   /// The hosts the web view asked to reach, in order. A test reads it to show the proxy was used.
-  private let hostsLock = NSLock()
   private var hosts: [String] = []
 
+  /// Every step of every tunnel, in order, each tagged with its connection's number. A test puts it
+  /// in a failure message, so a load that never finished shows which step it stopped at.
+  private var steps: [String] = []
+  private var connections = 0
+
   var tunneledHosts: [String] {
-    hostsLock.lock()
-    defer { hostsLock.unlock() }
+    lock.lock()
+    defer { lock.unlock() }
 
     return hosts
+  }
+
+  var trace: [String] {
+    lock.lock()
+    defer { lock.unlock() }
+
+    return steps
   }
 
   var port: UInt16 { listener.port?.rawValue ?? 0 }
@@ -75,12 +88,26 @@ final class ConnectRelay: @unchecked Sendable {
     store.proxyConfigurations = [ProxyConfiguration(httpCONNECTProxy: endpoint)]
   }
 
-  private func accept(_ client: NWConnection) {
-    client.start(queue: queue)
-    readHead(client, held: Data())
+  private func record(_ number: Int, _ step: String) {
+    lock.lock()
+    steps.append("c\(number) \(step)")
+    lock.unlock()
   }
 
-  private func readHead(_ client: NWConnection, held: Data) {
+  private func accept(_ client: NWConnection) {
+    lock.lock()
+    connections += 1
+    let number = connections
+    lock.unlock()
+
+    record(number, "accepted")
+
+    client.stateUpdateHandler = { [self] state in record(number, "client \(state)") }
+    client.start(queue: queue)
+    readHead(client, number: number, held: Data())
+  }
+
+  private func readHead(_ client: NWConnection, number: Int, held: Data) {
     client.receive(minimumIncompleteLength: 1, maximumLength: 16 * 1024) {
       [self] data, _, isComplete, error in
       var buffer = held
@@ -89,9 +116,13 @@ final class ConnectRelay: @unchecked Sendable {
 
       guard let end = buffer.range(of: Data("\r\n\r\n".utf8)) else {
         if error != nil || isComplete {
+          record(
+            number,
+            "head ended after \(buffer.count) bytes, complete \(isComplete), "
+              + "error \(String(describing: error))")
           client.cancel()
         } else {
-          readHead(client, held: buffer)
+          readHead(client, number: number, held: buffer)
         }
 
         return
@@ -101,32 +132,39 @@ final class ConnectRelay: @unchecked Sendable {
       let words = head.split(separator: "\r\n").first?.split(separator: " ") ?? []
 
       guard words.count >= 2, words[0] == "CONNECT" else {
+        record(number, "not a CONNECT: \(words.prefix(2).joined(separator: " "))")
         client.cancel()
         return
       }
 
       let host = String(words[1].split(separator: ":").first ?? "")
 
-      hostsLock.lock()
+      lock.lock()
       hosts.append(host)
-      hostsLock.unlock()
+      lock.unlock()
+
+      record(number, "CONNECT \(words[1])")
 
       let server = NWConnection(
         host: "127.0.0.1", port: NWEndpoint.Port(rawValue: target) ?? .any, using: .tcp)
       let early = Data(buffer[end.upperBound...])
 
       server.stateUpdateHandler = { [self] state in
+        record(number, "server \(state)")
+
         switch state {
         case .ready:
-          server.stateUpdateHandler = nil
+          server.stateUpdateHandler = { [self] state in record(number, "server \(state)") }
 
           client.send(
             content: Data("HTTP/1.1 200 Connection Established\r\n\r\n".utf8),
-            completion: .contentProcessed { _ in
+            completion: .contentProcessed { [self] error in
+              record(number, "established sent, error \(String(describing: error))")
+
               if !early.isEmpty { server.send(content: early, completion: .idempotent) }
 
-              self.pipe(from: client, to: server)
-              self.pipe(from: server, to: client)
+              pipe(number, "to server", from: client, to: server, carried: early.count)
+              pipe(number, "to client", from: server, to: client, carried: 0)
             })
 
         case .failed, .cancelled:
@@ -141,15 +179,25 @@ final class ConnectRelay: @unchecked Sendable {
     }
   }
 
-  private func pipe(from source: NWConnection, to destination: NWConnection) {
+  private func pipe(
+    _ number: Int, _ direction: String, from source: NWConnection, to destination: NWConnection,
+    carried: Int
+  ) {
     source.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) {
       [self] data, _, isComplete, error in
+      let carried = carried + (data?.count ?? 0)
+
       if let data, !data.isEmpty {
         destination.send(
           content: data, completion: .contentProcessed { _ in })
       }
 
       if error != nil || isComplete {
+        record(
+          number,
+          "\(direction) ended after \(carried) bytes, complete \(isComplete), "
+            + "error \(String(describing: error))")
+
         destination.send(
           content: nil, contentContext: .finalMessage, isComplete: true,
           completion: .contentProcessed { _ in
@@ -160,7 +208,7 @@ final class ConnectRelay: @unchecked Sendable {
         return
       }
 
-      pipe(from: source, to: destination)
+      pipe(number, direction, from: source, to: destination, carried: carried)
     }
   }
 }

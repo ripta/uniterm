@@ -77,7 +77,20 @@ final class BrowserPageExceptionTests: XCTestCase {
 
     harness.applet.submit(address: address)
 
-    await harness.host.until("the page finishes loading") { [applet = harness.applet] in
+    // CI once saw two loads through the relay never finish, with no state to read. The relay's
+    // trace shows the step a tunnel stopped at, and the server's log shows whether the page or
+    // its image was asked for.
+    func state() -> String {
+      let served = harness.server.requests.map { "\($0.method) \($0.path)" }
+
+      return "title \(String(describing: harness.applet.title)), "
+        + "loading \(harness.tab.isLoading), url \(String(describing: harness.tab.webView.url)), "
+        + "error page \(harness.tab.errorPage != nil), posts \(harness.posts.map(\.text)), "
+        + "served \(served), relay \(relay?.trace ?? [])"
+    }
+
+    await harness.host.until("the page finishes loading, with \(state())") {
+      [applet = harness.applet] in
       applet.title == "loaded" && !applet.tab.isLoading
     }
 
