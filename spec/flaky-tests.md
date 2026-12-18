@@ -73,6 +73,23 @@ fixed ones.
 
 ## Potential
 
+### The `changes` job, a full-history checkout fetch that stalled until the job limit
+
+- Seen: 2026-12-18, once in CI, in the `changes` job of PR #267's run 50380972893, attempt 1. The PR changes only a
+  bug file under `spec/bugs/`. `actions/checkout` started its `git fetch` of every branch and tag at 20:22:54 UTC and
+  printed nothing more. The job's 5-minute limit cancelled it at 20:27:53, and `ci` then failed on the cancelled
+  `changes`.
+- Measurement: the same step on PR #266's run, started minutes earlier on the same repository, finished in seconds.
+  Of the last 150 `ci` runs, this is the only one whose `changes` job did not succeed.
+- Cause: unknown. The fetch received no pack data, so the stall came before or during the transfer from GitHub. The
+  log does not say whether it stalled at connect, at the ref advertisement, or in the pack.
+- Tracing: "Keep git's traces when the changes job's checkout stalls". The checkout step now has a 3-minute limit of
+  its own, so the job keeps time to upload `checkout-trace-changes-attempt-<N>`. That artifact holds git's event trace
+  and its curl trace. At the next sighting, the event trace's last region names the fetch phase that stalled, and the
+  curl trace's last lines name the request.
+- No N: a job timeout names no test, so it has no Count line.
+- Status: tracing added. Stays under Potential until a sighting names the cause.
+
 ### `BrowserWebsiteDataTests.testClearRemovesTheCookieAndTheHostsAndReloadsNoTab`, no local storage to clear
 
 - Seen: 2026-12-18, once in CI, in `package (0)` of PR #263, run 50294102713, attempt 1. PR #263 changes no browser

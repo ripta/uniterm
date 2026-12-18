@@ -27,10 +27,33 @@ jobs:
       build_required: ${{ steps.changes.outputs.build_required }}
       tested: ${{ steps.tested.outputs.tested || 'false' }}
     steps:
+      # The full-history fetch once stalled with no output until the job limit cancelled it, which
+      # also cancelled every step that could keep evidence. The step limit leaves the job time to keep
+      # git's traces. The event trace times each phase of the fetch, and the curl trace shows which
+      # request stalled. Git redacts the authorization header in the curl trace.
+      - name: Make the checkout trace folder
+        run: mkdir -p "$RUNNER_TEMP/checkout-trace"
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
+        env:
+          GIT_TRACE2_EVENT: ${{ runner.temp }}/checkout-trace/trace2.json
+          GIT_TRACE_CURL: ${{ runner.temp }}/checkout-trace/curl.txt
+          GIT_TRACE_CURL_NO_DATA: '1'
+          GIT_TRACE_REDACT: '1'
         with:
           fetch-depth: 0
           persist-credentials: false
+
+      - name: Keep the checkout traces
+        if: failure()
+        timeout-minutes: 1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: checkout-trace-changes-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/checkout-trace
+          retention-days: 7
+          if-no-files-found: warn
 
       - name: Verify CI gating
         run: make test-ci
