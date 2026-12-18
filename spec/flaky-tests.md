@@ -95,6 +95,30 @@ fixed ones.
   that moment. Read it in the failure line of the test.
 - Status: open. Seen once in CI.
 
+### `CanvasUITests.testTokenColorsFollowTheAppearance`, a dark launch drawn light
+
+- Seen: 2026-12-18, once in one CI attempt, in the `app (0)` shard job of PR #260, run 50216148180. It did not run
+  first in its shard. The shard ran `BrowserBlockingUITests BrowserPageUITests BrowserRemoteUITests BrowserUITests
+  CanvasUITests CommandPaletteUITests ControllerConsentUITests ControllerRunUITests DataViewerUITests
+  DirectoryWaitUITests DockedPaletteUITests ExecPaneUITests FileOpenUITests FormLayoutUITests`. It passed in a local
+  run the same day, on macOS 26.7.3 with the system in light, as the runner was.
+- Evidence: `CanvasUITests.swift:319` at the time: "in dark the box drew (30, 102, 245), not (137, 180, 250)". That is
+  Latte's blue. The `canvas-dark` attachment shows the whole window light, its chrome and status bar included, so the
+  app ran light, not just the canvas. The test launched twice into one scratch settings suite, light first and then
+  dark. The kept log records no appearance from the app.
+- Cause: suspected, not confirmed. A `dark` setting resolves to Mocha whatever the system shows, so a window drawn
+  wholly light means the app read the setting as `light` or `system`. `makeDefaults` in the app delegate says a suite
+  opened by path on macOS 26.7 can keep answering with a value another process wrote, even after this process
+  overwrites it. The light launch wrote `appearance` first, so the dark launch may have read light. The local run did
+  not show it, so the read is not stable.
+- Fix: the light and dark checks are now two tests, `testTokenColorsFollowTheLightAppearance` and
+  `testTokenColorsFollowTheDarkAppearance`. Each launches once into a suite of its own.
+- Tracing added: the app logs each palette it resolves under the `appearance` category, with the setting it read, the
+  app's effective appearance, and the flavor. The kept log now takes that category. A line that reads `setting dark`
+  with a light box points away from the settings, at how the window applies the palette. `setting light` or
+  `setting system` under a dark seed confirms the stale read. Read it in the kept log of the failed shard.
+- Status: open. Seen once in CI.
+
 ### `make test-ci`, a quiet run of `run-swift-tests.sh` that lost its scratch folder
 
 - Seen: 2026-12-13, once in one CI attempt, in `package (0)` of PR #252, run 49100959240. The check that runs

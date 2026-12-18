@@ -296,33 +296,39 @@ final class CanvasUITests: UnitermUITestCase {
   }
 
   /// Catches token colors drawn in one flavor whatever the appearance. The middle of the saved
-  /// screenshot is the box's blue, Latte's in light and Mocha's in dark.
+  /// screenshot is the box's blue, Latte's in light.
   ///
-  /// Attaches `canvas-light` and `canvas-dark`.
-  func testTokenColorsFollowTheAppearance() throws {
-    let expected: [(appearance: String, blue: (Int, Int, Int))] = [
-      ("light", (0x1E, 0x66, 0xF5)), ("dark", (0x89, 0xB4, 0xFA)),
-    ]
+  /// Attaches `canvas-light`.
+  func testTokenColorsFollowTheLightAppearance() throws {
+    try checkTokenColors(appearance: "light", blue: (0x1E, 0x66, 0xF5))
+  }
 
-    for (appearance, blue) in expected {
-      let (app, window, _) = try launchDrawnCanvas(appearance: appearance)
-      let target = URL(fileURLWithPath: NSTemporaryDirectory())
-        .appendingPathComponent("uniterm-canvas-\(appearance)-\(UUID().uuidString).png")
+  /// The same check in dark, where the box is Mocha's blue. It is a test of its own, so its launch
+  /// has a settings suite no earlier launch wrote. A launch into a suite another process wrote can
+  /// keep reading that process's value. See `makeDefaults` in the app delegate.
+  ///
+  /// Attaches `canvas-dark`.
+  func testTokenColorsFollowTheDarkAppearance() throws {
+    try checkTokenColors(appearance: "dark", blue: (0x89, 0xB4, 0xFA))
+  }
 
-      defer { try? FileManager.default.removeItem(at: target) }
+  private func checkTokenColors(appearance: String, blue: (Int, Int, Int)) throws {
+    let (app, window, _) = try launchDrawnCanvas(appearance: appearance)
+    let target = URL(fileURLWithPath: NSTemporaryDirectory())
+      .appendingPathComponent("uniterm-canvas-\(appearance)-\(UUID().uuidString).png")
 
-      keepScreenshot(of: window, named: "canvas-\(appearance)")
-      try saveFocusedTabScreenshot(to: target, in: app, window: window)
+    defer { try? FileManager.default.removeItem(at: target) }
 
-      let middle = try centerPixel(of: target)
+    keepScreenshot(of: window, named: "canvas-\(appearance)")
+    try saveFocusedTabScreenshot(to: target, in: app, window: window)
 
-      XCTAssertTrue(
-        abs(middle.0 - blue.0) <= 24 && abs(middle.1 - blue.1) <= 24
-          && abs(middle.2 - blue.2) <= 24,
-        "in \(appearance) the box drew \(middle), not \(blue)")
+    let middle = try centerPixel(of: target)
 
-      app.terminate()
-    }
+    // The kept log's appearance lines name the setting the app read at launch.
+    XCTAssertTrue(
+      abs(middle.0 - blue.0) <= 24 && abs(middle.1 - blue.1) <= 24
+        && abs(middle.2 - blue.2) <= 24,
+      "in \(appearance) the box drew \(middle), not \(blue)")
   }
 
   /// The color at the middle of a saved PNG.
