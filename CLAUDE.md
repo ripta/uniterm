@@ -71,7 +71,10 @@ session. Runs crashed Finder, WezTerm, and Chrome this way. See
 
 - Never end `testmanagerd`, and never suggest ending it, with `killall`, `kill`, or `launchctl`. A new daemon is
   what puts every open app at risk. Two of the three restarts behind the crashes were such a command, typed by hand.
-  The daemon does not restart by itself between runs. See "Why the daemon restarted" in the report above.
+  See "Why the daemon restarted" in the report above.
+- The daemon also exits by itself after about an hour idle, and the next run starts a new one. launchd logged
+  "service inactive" for it on 2026-12-17, about 55 minutes after its last run, with no crash report. So an idle gap
+  of about an hour or more ends the daemon that gave an app its session.
 - After each local UI run, list `~/Library/Logs/DiagnosticReports` and its `Retired` folder. Look for reports
   newer than the run's start that are not uniterm's, such as `testmanagerd`, Finder, or another app.
 - Read each such report before acting on it. It counts against the run only when its process is `testmanagerd`, or
@@ -90,6 +93,17 @@ session. Runs crashed Finder, WezTerm, and Chrome this way. See
   the process crashes it.
 - A run whose list could not be read fails, even when its tests passed. Its reaches are unknown, so say so to the
   user. Do not treat it as a clean list.
+- The UI targets keep each reached app that still runs in a record per user, in
+  `~/.local/state/uniterm/ui-run-record/`. The run's closing summary says to reopen each one now, with the step for
+  its kind. Pass that to the user at once.
+- A run refuses to start while a recorded app still runs and the daemon that reached it does not. The refusal names
+  each app and the step that clears it. It also refuses when the record cannot be read, or when a run that ended early
+  left a marker whose log window cannot be read. Tell the user at once, with the refusal's text. Record the refused
+  classes as not run. There is no override.
+- Never delete or edit the record or its markers. Never quit, end, reopen, or kickstart an app that a refusal or a
+  closing summary names, and never run a command either one prints. Pass the text to the user. Reopening the user's
+  terminal closes its shells, at a moment only the user picks.
+- A run whose write to the record fails exits nonzero, even when its tests passed. Say so to the user.
 
 ## Flaky Tests
 

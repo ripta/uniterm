@@ -195,7 +195,7 @@ carries that run's state.
 |---|---|
 | UTERM-082 M3 | HELD: Chrome and WezTerm still hold sessions from the daemon that exited |
 | UTERM-082 M4 | DONE |
-| UTERM-082 M5 | QUEUED |
+| UTERM-082 M5 | DONE, with its real UI run not run |
 
 ### Correction before the milestones
 
@@ -251,3 +251,58 @@ findings. No UI class ran, since the UI targets did not change. The step has not
 - A missing or damaged list fails closed once the failure is on.
 - The check step owns the annotations.
 - The switch is a required `--on-outside` option with no default.
+
+## M5: A run warns and stops for an app a past daemon reached
+
+Status: DONE. Its real UI run did not run, since Chrome, WezTerm, and Finder still hold sessions from the daemon that
+exited. The review found Finder's reach at 18:51.
+
+### What changed
+
+- `scripts/ui-run-record.py` keeps the per-user record in `~/.local/state/uniterm/ui-run-record/`, behind its own lock
+  and atomic renames. `scripts/run-ui-tests.sh` runs its start step after the screen lock, and its finish step from
+  the exit trap.
+- A start refuses while a recorded app still runs and the daemon that reached it does not. The refusal gives a step
+  for each kind of process. There is no override.
+  - The Makefile UI recipes set `UNITERM_UI_RECORD_DIR=''` literally, so no variable can move a run off the record.
+    `make test-ci` reaches a scratch record by calling the script directly.
+- A run ended by SIGKILL leaves a marker. A witness `logger` line marks its window, and the marker is written after it.
+  The next start reads that window first. A window that aged out of the log refuses.
+- The closing summary tells the user to reopen each reached app now.
+- `CLAUDE.md`:
+  - It corrects the daemon fact: the daemon exits after about an hour idle.
+  - It forbids a session from acting on a refusal or a closing summary.
+- The start-of-run read since the last read is not built. The log keeps too little.
+
+### Checks
+
+`make test-ci`, `make lint`, and `make check` passed, with about 50 new fixtures. `bash -n` passed, and `shellcheck`
+showed no new findings. No UI run.
+
+### Review
+
+Nine findings, all fixed:
+- the record-folder variable worked as an override
+- a decision narrowed only in the log
+- an untagged Decision Log entry
+- two facts in As built: the `logger` line lands, and the log holds about 5 hours
+- the marker was written before its witness line
+- a false warning after SIGTERM
+- CLAUDE.md's "any idle gap"
+- the never-act rule, extended to the closing summary
+- stacked clauses in printed text
+
+`adr-impact` found no conflicts. ADR-18 is outside its scope.
+
+### Cost to know about
+
+The log store held about 5 hours at 22:45. A run ended by SIGKILL, followed by a gap of a few hours, makes every later
+start refuse until the user logs out and deletes the marker. That is the fail-closed choice the user made on
+2026-12-16. A silent window sticks the same way, though no real input is known to make one.
+
+### Best guesses
+
+- The finish step reads the log over its own window, not the list's JSON.
+- An `application.*` launchd label goes by activation policy.
+- Endpoint lines from a session with no runner mark are recorded as outside the build.
+- The record runs on CI too. A fresh runner has no record, so it never refuses there.

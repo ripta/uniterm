@@ -382,12 +382,13 @@ Decision: refuse.
 The refusal for a process the user cannot reopen by hand. Candidates were: say to log out; print the command that ends
 it; and say "reopen it", as for an app. Decision: say it by kind, with logging out as the fallback.
 
-- A regular app: quit it and reopen it.
-- A background app job, or a named launchd job that launchd starts again: the command that restarts it, such as
-  `launchctl kickstart -k gui/<uid>/<label>`. The kind comes from `launchctl print gui/<uid>` and the app's
-  activation policy.
+- A named launchd job that launchd starts again: the command that restarts it, such as
+  `launchctl kickstart -k gui/<uid>/<label>`. The kind comes from `launchctl print gui/<uid>`. An app that Launch
+  Services opened also shows there, under an `application.<bundle>.<n>.<n>` label. Restarting that job does not reopen
+  the app, so such a label goes by the app's activation policy instead.
+- A regular app: quit it and reopen it. The activation policy comes from `testmanagerd`'s session line.
 - A process that is not managed, or whose kind is unknown: log out and back in. Ending such a process by hand, such as
-  `loginwindow`, would end the login session without save prompts.
+  `loginwindow`, would end the login session without save prompts. Amended 2026-12-17; see Decision Log.
 - "Reopen it" fails for a process such as CharacterPalette, which has no way to quit in the interface. The stop has no
   override, so that would leave the user stuck.
 
@@ -601,13 +602,12 @@ passes with an entry outside the build is M2's, and is unchanged.
 
 ### M5: A run warns and stops for an app a past daemon reached
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - A run whose list names an app outside the build says, in its closing summary, to reopen that app now.
-- The UI targets keep the per-user record in a folder outside `/tmp` that the system does not purge, and that a
-  sandboxed session in this project can read and write. `~/.config` is denied to those sessions. It is merged
-  across runs, written inside the lock, and pruned of apps that no longer run. Each entry keeps the daemon's pid and
-  start time.
+- The UI targets keep the per-user record in `~/.local/state/uniterm/ui-run-record/`, outside `/tmp`, where the
+  system does not purge it. It is merged across runs, written inside its own lock, and pruned of apps that no longer
+  run. Each entry keeps the daemon's pid and start time. Amended 2026-12-17; see Decision Log.
 - A local run refuses to start while a recorded app still runs with the same pid, start time, and bundle ID, and a
   daemon other than the current one reached it. An entry with no bundle ID matches on its executable path. The
   refusal names each such app. A test proves the fourth crash's pattern: an app reached under one daemon is still
@@ -636,6 +636,58 @@ passes with an entry outside the build is M2's, and is unchanged.
   the 2026-12-12 endpoint lines would still be found at that age. When the log keeps enough, each start reads the
   endpoint lines since the record's last read, for every test session. A UI test started from Xcode is then named at
   the next Makefile run's start. When it does not, the As built block says so, and the read is not built.
+
+**As built:**
+
+The log does not keep enough, so the read since the last read is not built. `log show` with the list's predicate
+over 3 days from 2026-12-14 22:05 took 48.0 s and returned 17,869 lines. Of those, 799 were endpoint lines, the
+earliest at 2026-12-17 17:49:20. A `testmanagerd` read from 2026-12-12 to 2026-12-17 12:00 found 5,142 lines and no
+endpoint, session, or test-mark line. So the 2026-12-12 endpoint lines were gone at 5 days. A run outside the
+Makefile targets writes no record, as the refusal decision's Leaves undone line says. The start marker's read stays,
+since its window is short and recent.
+
+`scripts/ui-run-record.py` keeps the record, and `scripts/run-ui-tests.sh` calls it. Its start step runs once the run
+holds the screen. It reads each leftover marker's window, prunes, checks the stop, and then leaves this run's marker.
+Its finish step runs from the exit trap. It reads the run's own window from the log, with the list's parser, rather
+than the list's JSON. So the shard's class-list run, which keeps no JSON, is recorded too, and a run whose list
+failed still records what it can. That is a second `log show` over the run's window.
+
+- An entry keeps the app's pid and start time from `ps`, its bundle ID and path from the log, its executable, and its
+  activation policy from the session line. It keeps the reaching daemon's pid, and that daemon's start time only while
+  that daemon still runs and started before the reach. A process that started after its reach is the pid's next owner,
+  and is not recorded.
+- The stop asks whether the daemon that reached the app still runs, with the same pid and start time. No daemon at
+  the start, or several, needs no rule of its own. An app matches on pid, start time, and the bundle ID in its
+  bundle's `Info.plist`, or on its path when it has no bundle ID. A bundle that cannot be read cannot rule it out.
+- The kind comes from `launchctl print gui/<uid>`. A job whose label does not start with `application.` gets the
+  `kickstart -k` command. launchd gives an app that Launch Services opened such a label, and restarting it does not
+  reopen the app. A regular app gets quit and reopen. Anything else gets logging out.
+- The finish step prints the reopen-now lines, with the same step by kind, for each app it recorded.
+- Each run logs a line with its marker's token through `logger`, at the default level of the endpoint lines, before
+  it writes the marker. A leftover marker whose line the log no longer holds has aged out, and the start refuses. A
+  finish whose own line is missing prints a warning and passes. A finish whose marker another run already read says
+  so instead. `logger -t uniterm-ui-run` lands as a `Df logger[...]` line, which the record's predicate matches.
+- The log store held about 5 hours at 22:45 on 2026-12-17. Its oldest kernel and launchd line was at 17:52, and its
+  oldest `testmanagerd` line at 18:30. So a run ended by SIGKILL, followed by a gap of a few hours, makes every later
+  start refuse. That lasts until the user logs out and deletes the marker.
+- A leftover window whose runner launched uniterm with no endpoint line refuses too, since its reaches are unknown.
+  Endpoint lines from a session with no runner mark are recorded, as outside the build. The refusal for a marker names
+  it and says it is safe to delete after a logout or a restart.
+- `make test-ci` exports `UNITERM_UI_RECORD_DIR` to a scratch folder, and fakes `ps`, `launchctl`, `logger`, and
+  `log`. Its fixtures call the runner directly. Every Makefile UI recipe clears the variable in its own text, so no
+  value in the environment or on the command line moves a make run off the user's record. A fixture reads each
+  recipe with `make -n` to prove it. The record runs on CI too. A CI runner starts with no record, so it never refuses
+  there.
+
+`CLAUDE.md` "UI Runs and Other Apps" now says what a session does with the reopen-now lines and with a refusal. It
+also corrects "The daemon does not restart by itself between runs." launchd logged "service inactive" for it at
+21:09:24 on 2026-12-17, about 55 minutes after its last run, with no crash report. So the stop fires after any idle
+gap while a reached app still runs.
+
+Not run: a real UI run. Chrome, WezTerm, and Finder still hold sessions from a daemon that exited, and no record
+names them, since they were reached before the record existed. So no UI run starts until the user reopens them. The
+review read that `ps -o comm` gives full paths on this Mac. The first real run's start should pass, and its finish
+should write the record with no warning about the window's log line.
 
 ## Decision Log
 
@@ -797,6 +849,37 @@ passes with an entry outside the build is M2's, and is unchanged.
      in the test step's log.
   3. The failure is switched by a required option on the step's run line, with no default, so the shipped state is
      visible in `ci.yml` and the flip is one word.
+- 2026-12-17 (work-queue, best guess): M5's record check amended. It said "The UI targets keep the per-user record in
+  a folder outside `/tmp` that the system does not purge, and that a sandboxed session in this project can read and
+  write. `~/.config` is denied to those sessions." `log show` refuses to run in the sandbox, with "Cannot run while
+  sandboxed", so every UI run already runs outside it, and the sandbox clause guards nothing. The record now lives in
+  `~/.local/state/uniterm/ui-run-record/`, and the check names it. The check also says the record's lock is its own,
+  as the record decision already says.
+- 2026-12-17 (work-queue, best guess): The read since the last read is not built. The 3-day `log show` held endpoint
+  lines only from that day, and the 2026-12-12 ones were gone at 5 days. The decision made the read conditional on
+  that measurement, so this applies it.
+- 2026-12-17 (work-queue, best guess): M5 built. The user decided none of these.
+  1. The exit trap's write reads the run's window from the log itself, not the list's JSON, so a run with no JSON is
+     recorded too.
+  2. A marker's window counts as aged out when the log no longer holds a line the run logged through `logger` at its
+     start. That line's retention matching the endpoint lines' is unmeasured.
+  3. A leftover window whose runner launched uniterm with no endpoint line refuses, as a window that cannot be read.
+     A refusal for a marker says the marker is safe to delete after a logout or a restart, as the unreadable record's
+     does.
+  4. Endpoint lines from a session with no runner mark are recorded as outside the build, not dropped.
+  5. The stop asks whether the reaching daemon still runs with the same pid and start time. A launchd job gets
+     `kickstart -k` only when its label is not Launch Services' `application.` label.
+  6. The record runs on CI too, with no switch. A fresh runner has no record, so it never refuses there.
+- 2026-12-17 (work-queue, best guess): The refusal decision narrowed to what M5 builds. Its kickstart bullet said "A
+  background app job, or a named launchd job that launchd starts again: the command that restarts it, such as
+  `launchctl kickstart -k gui/<uid>/<label>`. The kind comes from `launchctl print gui/<uid>` and the app's activation
+  policy." launchd lists every app Launch Services opened under an `application.` label, and restarting that job does
+  not reopen the app. So only a job with another label gets the command. An `application.` job goes by its activation
+  policy: quit and reopen for a regular app, and logging out otherwise.
+- 2026-12-17 (work-queue, best guess): Correction of fact in `CLAUDE.md` "UI Runs and Other Apps". It said "The daemon does not restart by
+  itself between runs." launchd logged "service inactive: com.apple.testmanagerd" at 21:09:24 on 2026-12-17, about 55
+  minutes after its last run, with no crash report. It now says the daemon exits after about an hour idle, and the next
+  run starts a new one.
 
 ## References
 
