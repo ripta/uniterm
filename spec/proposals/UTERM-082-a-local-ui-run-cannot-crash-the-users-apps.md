@@ -565,12 +565,26 @@ Decision Log.
 
 ### M4: CI fails on a reach outside the build
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - The failure turns on only after M1 and M3 have landed, and after M6's read left no entry undecided. Until then the
   CI step reports each entry as a warning and does not fail the shard. M6 makes the one-line change that turns it on.
 - With the failure on, a CI shard fails when its list names a process outside the build, whether or not that process
   still runs. Fixtures prove it. A local run passes on the list alone. Amended 2026-12-17; see Decision Log.
+
+**As built:**
+
+The check is a mode of the list's own script. It reads the JSON the test step wrote, and never asks whether a process
+still runs. The app job runs it right after the test step, with a 1-minute limit, so the job's limit rose to 70
+minutes. Turning the failure on is one word on the step's run line, `warn` to `fail`. A fixture runs the step's own
+command from `ci.yml` both ways.
+
+A list that is missing or cannot be read fails the shard with the failure on, and is a warning with it off. An entry
+counts as the build's own only when its owned flag is exactly true. The check step makes the only annotations, and the
+list itself makes none. See Decision Log.
+
+The step has not run on CI, since the run never pushes. M6's read is its first run there. The local-run fixture that
+passes with an entry outside the build is M2's, and is unchanged.
 
 ### M6: CI reads the list and the failure turns on
 
@@ -775,6 +789,14 @@ Decision Log.
   outside the Makefile?" said "A process counts as the build's own when it sits under any checkout's build products,
   or the runner is its responsible process." Both now name the path alone. The Pending override that recommended this
   is removed. A process uniterm starts outside the products, such as a WebKit content process, counts as outside.
+- 2026-12-17 (work-queue, best guess): M4 built. The user decided none of these.
+  1. A shard's list that is missing or cannot be read fails the shard once the failure is on, and is a warning while it
+     is off. Its reaches are unknown, and a missing list must not pass for an empty one.
+  2. The check step owns the GitHub annotations. M2's list made a warning annotation for each entry outside the build
+     during the test step. It no longer does, since the check step would repeat each one. The list's plain lines stay
+     in the test step's log.
+  3. The failure is switched by a required option on the step's run line, with no default, so the shipped state is
+     visible in `ci.yml` and the flip is one word.
 
 ## References
 
