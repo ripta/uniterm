@@ -265,7 +265,7 @@ a restart.
   and loses its unsaved work.
 - Failing a local run would make a passing run exit nonzero for a reach that is harmless under one daemon. The printed
   entry is enough there, since the session reads it.
-- The build owns a process when its path sits under this run's build products, or its responsible process does. A
+- The build owns a process when its path sits under this run's build products. A
   `/Users/` prefix is not that test, since a user's app in `~/Applications` would pass it.
 - The source check is left out. It guards the same contract as the CI failure, which already catches a named app
   before it lands, and it would miss a reach that comes from anything but a name.
@@ -273,10 +273,6 @@ a restart.
 This brings a new failure into every pull request's CI. It is tagged as an addition.
 
 **Decided by:** user, 2026-12-16
-**Pending override:** drop "or its responsible process does" from the ownership rule, since it is not built.
-`testmanagerd`'s lines never name a responsible process, and most reached processes have exited by the run's end, so
-nothing can read it. That leaves a process uniterm starts outside the products, such as a WebKit content process,
-counting as outside. Recommended by work-queue (best guess).
 
 ### Does a local run say when it starts under a new daemon?
 
@@ -419,7 +415,7 @@ Decision: both failures fail closed, and each run's start reads the log since th
   at the start must be quick. M5 measures it first, with `log show` over a 3-day window on this Mac. If it fails, the
   read is not built, and the refusal decision's Leaves undone line says what stays unguarded.
 - Reading every test session means another worktree's uniterm shows up in the lines. A process counts as the build's
-  own when it sits under any checkout's build products, or the runner is its responsible process.
+  own when it sits under any checkout's build products.
 
 **Decided by:** user, 2026-12-16
 
@@ -517,8 +513,8 @@ The list reads only runners whose bundle sits under this run's build products, s
 same window is left out. Endpoint lines from a session that logged no runner mark fail the list. Both real logs read
 here predate the mark, and the parser fails each one that way, naming its runner pid.
 
-The responsible process never appears in `testmanagerd`'s lines, so ownership rests on the path alone. That part of
-the user's decision is not built, and a Pending override under it records why; see Decision Log. A reach takes its
+The responsible process never appears in `testmanagerd`'s lines, so ownership rests on the path alone. See Decision
+Log. A reach takes its
 identity only from a live line at or before it. In both real logs, every reach had one: all 27 on 2026-12-17 and all
 46 on 2026-12-12.
 
@@ -772,6 +768,13 @@ Decision Log.
   endpoint whose path or owner cannot be resolved counts as outside." It now names the path alone, and an endpoint
   with no live line naming its pid before it. M2's launch check also says that endpoint lines from a session with no
   runner mark fail the list.
+- 2026-12-17: Correction of fact. Two decisions named a responsible process, which nothing can read:
+  `testmanagerd`'s lines never name one, and most reached processes have exited by the run's end. "What does a run do
+  when its after-run list names a process outside the build?" said "The build owns a process when its path sits under
+  this run's build products, or its responsible process does." "What happens when the guard itself fails, and to runs
+  outside the Makefile?" said "A process counts as the build's own when it sits under any checkout's build products,
+  or the runner is its responsible process." Both now name the path alone. The Pending override that recommended this
+  is removed. A process uniterm starts outside the products, such as a WebKit content process, counts as outside.
 
 ## References
 
