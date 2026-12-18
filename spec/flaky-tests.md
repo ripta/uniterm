@@ -825,12 +825,19 @@ fixed ones.
   to the placeholder.
 - Checked: `PlaceholderView` has no `keyDown`, and nothing in the window or applet layers overrides `keyDown` or adds
   a key event monitor that reaches a terminal. An unhandled key there ends at the window with a beep.
-- Suspected cause: the shell's text held "abc" before the keys, such as in a random part of its prompt or a path. Not
-  confirmed. The CI result kept no screenshot of the shell.
-- Tracing: each "reached the shell" failure now names the shell's text before the click and after the keys. At the
-  next sighting, read the failure message. When the before text already holds the keys, the cause is the shell's own
-  text. When it does not, read the shard's kept log for the key records, as above.
-- Status: unresolved.
+- Seen again: 2026-12-18, in CI `app (1)` of PR #263, run 50269480384. PR #263 changes no code this test reaches.
+  `PlaceholderPaneReviewUITests.swift:92` failed for the click on the placeholder's center, which types `def`.
+- Cause, confirmed by the tracing: the shell's text before the click already held `def`, in the runner's hostname
+  `...-fa0a4920-91b9-475f-9207-574a3def3570-...`, which the prompt shows. The text after the keys was the same. A
+  runner's hostname holds random hex, so `abc` and `def` turn up in it by chance. The first sighting fits the same
+  cause.
+- Reproduced: the test now echoes `abcdefghijkl` in the shell before any key goes to a placeholder, so every key
+  string is in the shell's text first. The old checks failed on that every run.
+- Fix 2026-12-18: each check compares how often the keys appear in the shell's text before and after, in place of
+  asking whether the text holds them. The test passed locally with the keys planted.
+- No N is counted. The planted keys reproduce the cause on every run, which is stronger evidence than a streak of
+  clean CI runs.
+- Status: fixed. Stays under Potential until CI runs are clean.
 
 ### `ImageViewerAppletTests.HelperSandboxTests.testEverySampleableReportedTypeDecodesOrNamesItsFormat`, HEIF encode hung
 
