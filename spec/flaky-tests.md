@@ -136,6 +136,12 @@ fixed ones.
   app's effective appearance, and the flavor. The kept log now takes that category. A line that reads `setting dark`
   with a light box points away from the settings, at how the window applies the palette. `setting light` or
   `setting system` under a dark seed confirms the stale read. Read it in the kept log of the failed shard.
+- Second sighting: 2026-12-18, in the `app (0)` shard of PR #263, run 50261835042.
+  `CanvasUITests.testAnExportedSVGDrawsAsThePaneDoes` launched light, then dark, into one suite. The dark launch's
+  kept log reads `setting light, effective dark false, flavor latte`, and its pane capture is light. That confirms the
+  stale read for a second launch in a different appearance. The test is now two tests,
+  `testAnExportedSVGDrawsAsThePaneDoesInLight` and `testAnExportedSVGDrawsAsThePaneDoesInDark`. The app-side cause in
+  `makeDefaults` is not fixed, so any test that launches twice with different appearances can still read the first.
 - Status: open. Seen once in CI.
 
 ### `make test-ci`, a quiet run of `run-swift-tests.sh` that lost its scratch folder

@@ -546,87 +546,93 @@ final class CanvasUITests: UnitermUITestCase {
     "payload": ["tabs": [["url": "about:blank", "title": "Blank"]], "selected": 0],
   ]
 
-  /// Keeps a scene and the SVG file it exports, opened in a browser pane, in Light and Dark for a
+  /// Keeps a scene and the SVG file it exports, opened in a browser pane, in Light for a person to
+  /// judge. See `checkExportedSVG(appearance:)`.
+  func testAnExportedSVGDrawsAsThePaneDoesInLight() throws {
+    try checkExportedSVG(appearance: "light")
+  }
+
+  /// The Dark half of `testAnExportedSVGDrawsAsThePaneDoesInLight`. It is a test of its own, so its
+  /// one launch seeds a settings suite no Light launch wrote. A Dark launch after a Light one in the
+  /// same suite read `light` in CI.
+  func testAnExportedSVGDrawsAsThePaneDoesInDark() throws {
+    try checkExportedSVG(appearance: "dark")
+  }
+
+  /// Keeps a scene and the SVG file it exports, opened in a browser pane, in `appearance` for a
   /// person to judge. It also catches a file whose fills, z-order, or extent differ from the pane's.
   /// Both captures show the extent, found by its background color, with the proportions the scene
   /// declares, and each sample point shows its shape's color in both.
   ///
   /// The file is written into the loopback fixture server's folder and loaded from there, since the
-  /// browser refuses `file:` addresses. The server starts once, from the terminal beside the canvas,
-  /// and outlives the first launch. The test cannot judge text, markers, or strokes, which the
-  /// review does.
-  func testAnExportedSVGDrawsAsThePaneDoes() throws {
+  /// browser refuses `file:` addresses. The server starts from the terminal beside the canvas. The
+  /// test cannot judge text, markers, or strokes, which the review does.
+  private func checkExportedSVG(appearance: String) throws {
     let check = "uterm-010-m4-svg-matches-pane"
     let server = BrowserFixtureServer(scratch: scratch)
-    var port: String?
 
     addTeardownBlock { server.stop() }
 
-    for appearance in ["light", "dark"] {
-      let (app, window, canvas) = try launchCanvasDrawing(
-        Self.svgScene, appearance: appearance, shapes: 9,
-        beside: [Self.shellApplet, Self.blankBrowserApplet])
-      let canvasPane = window.groups["pane-1"]
-      let browserPane = window.groups["pane-3"]
-      let paneShot = URL(fileURLWithPath: scratch + "-svg-pane-\(appearance).png")
-      let browserShot = URL(fileURLWithPath: scratch + "-svg-browser-\(appearance).png")
-      let name = "scene-\(appearance).svg"
+    let (app, window, canvas) = try launchCanvasDrawing(
+      Self.svgScene, appearance: appearance, shapes: 9,
+      beside: [Self.shellApplet, Self.blankBrowserApplet])
+    let canvasPane = window.groups["pane-1"]
+    let browserPane = window.groups["pane-3"]
+    let paneShot = URL(fileURLWithPath: scratch + "-svg-pane-\(appearance).png")
+    let browserShot = URL(fileURLWithPath: scratch + "-svg-browser-\(appearance).png")
+    let name = "scene-\(appearance).svg"
 
-      addTeardownBlock {
-        try? FileManager.default.removeItem(at: paneShot)
-        try? FileManager.default.removeItem(at: browserShot)
-      }
-
-      if port == nil {
-        let terminal = window.groups["pane-2"].textViews["terminal"]
-
-        XCTAssertTrue(
-          waitFor(terminal, timeout: 40) { $0.contains("% ") }, "the shell never showed a prompt")
-        terminal.click()
-        port = try server.start(in: self, app: app)
-      }
-
-      let address = try XCTUnwrap(port, "the fixture server has no port")
-
-      canvas.click()
-      settleForScreenshot()
-      keepForReview(canvasPane, check: check, name: "pane-\(appearance)")
-      try saveFocusedTabScreenshot(to: paneShot, in: app, window: window)
-
-      canvas.click()
-      app.menuBars.menuBarItems["Canvas"].click()
-
-      let item = app.menuBars.menuItems["Export as SVG\u{2026}"]
-
-      XCTAssertTrue(item.appears(timeout: 5), "the Canvas menu has no Export as SVG")
-      item.click()
-
-      try answerCanvasExport(
-        with: URL(fileURLWithPath: server.root + "/pages/" + name), in: window)
-
-      let field = browserPane.descendants(matching: .any)["browser-address"]
-
-      XCTAssertTrue(field.appears(timeout: 10), "the browser pane has no address field")
-      field.click()
-      app.typeKey("a", modifierFlags: .command)
-      app.typeText("http://127.0.0.1:\(address)/\(name)\n")
-
-      XCTAssertTrue(server.waitForRequest("GET /\(name)"), "the browser never asked for the file")
-      XCTAssertTrue(
-        waitFor(field, timeout: 15) { $0.hasSuffix("/\(name)") },
-        "the browser does not show the file's address")
-      XCTAssertTrue(
-        pollUntil(timeout: 20) { !self.segment("Loading", in: window).exists },
-        "the browser never finished loading the file")
-
-      settleForScreenshot()
-      keepForReview(browserPane, check: check, name: "browser-\(appearance)")
-      try saveFocusedTabScreenshot(to: browserShot, in: app, window: window)
-
-      try expectTheSameDrawing(in: paneShot, and: browserShot, appearance: appearance)
-
-      app.terminate()
+    addTeardownBlock {
+      try? FileManager.default.removeItem(at: paneShot)
+      try? FileManager.default.removeItem(at: browserShot)
     }
+
+    let terminal = window.groups["pane-2"].textViews["terminal"]
+
+    XCTAssertTrue(
+      waitFor(terminal, timeout: 40) { $0.contains("% ") }, "the shell never showed a prompt")
+    terminal.click()
+
+    let address = try server.start(in: self, app: app)
+
+    canvas.click()
+    settleForScreenshot()
+    keepForReview(canvasPane, check: check, name: "pane-\(appearance)")
+    try saveFocusedTabScreenshot(to: paneShot, in: app, window: window)
+
+    canvas.click()
+    app.menuBars.menuBarItems["Canvas"].click()
+
+    let item = app.menuBars.menuItems["Export as SVG\u{2026}"]
+
+    XCTAssertTrue(item.appears(timeout: 5), "the Canvas menu has no Export as SVG")
+    item.click()
+
+    try answerCanvasExport(
+      with: URL(fileURLWithPath: server.root + "/pages/" + name), in: window)
+
+    let field = browserPane.descendants(matching: .any)["browser-address"]
+
+    XCTAssertTrue(field.appears(timeout: 10), "the browser pane has no address field")
+    field.click()
+    app.typeKey("a", modifierFlags: .command)
+    app.typeText("http://127.0.0.1:\(address)/\(name)\n")
+
+    XCTAssertTrue(server.waitForRequest("GET /\(name)"), "the browser never asked for the file")
+    XCTAssertTrue(
+      waitFor(field, timeout: 15) { $0.hasSuffix("/\(name)") },
+      "the browser does not show the file's address")
+    XCTAssertTrue(
+      pollUntil(timeout: 20) { !self.segment("Loading", in: window).exists },
+      "the browser never finished loading the file")
+
+    settleForScreenshot()
+    keepForReview(browserPane, check: check, name: "browser-\(appearance)")
+    try saveFocusedTabScreenshot(to: browserShot, in: app, window: window)
+
+    try expectTheSameDrawing(in: paneShot, and: browserShot, appearance: appearance)
+
+    app.terminate()
   }
 
   /// Finds the extent in each capture by the background's color, and checks its proportions, a
