@@ -97,11 +97,12 @@ session. Runs crashed Finder, WezTerm, and Chrome this way. See
 - The UI targets keep each reached app that still runs in a record per user, in
   `~/.local/state/uniterm/ui-run-record/`. The run's closing summary says to reopen each one now, with the step for
   its kind. Pass that to the user at once.
-- A run refuses to start while a recorded app still runs and the daemon that reached it does not. The refusal names
-  each app and the step that clears it. It also refuses when the record cannot be read, or when a run that ended early
-  left a marker whose log window cannot be read. Tell the user at once, with the refusal's text. Record the refused
-  classes as not run. There is no override.
-- Never delete or edit the record or its markers. Never quit, end, reopen, or kickstart an app that a refusal or a
+- A run warns at its start when a recorded app still runs and the daemon that reached it does not. The run goes on. An
+  open app never blocks a run, so do not hold a run back for one or ask the user to reopen it first. Pass the warning
+  on in the run's report.
+- A run refuses to start only when the record cannot be read, or when a run that ended early left a marker whose log
+  window cannot be read. Tell the user at once, with the refusal's text. Record the refused classes as not run.
+- Never delete or edit the record or its markers. Never quit, end, reopen, or kickstart an app that a warning or a
   closing summary names, and never run a command either one prints. Pass the text to the user. Reopening the user's
   terminal closes its shells, at a moment only the user picks.
 - A run whose write to the record fails exits nonzero, even when its tests passed. Say so to the user.
