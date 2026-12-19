@@ -573,7 +573,24 @@ fixed ones.
   list framed over the browser or in a window beside it points at WebKit. A list at a terminal's cursor points at
   AppKit's text completion for the terminal, which `GhosttySurfaceView` does not turn off. It adopts no
   `NSTextInputTraits`.
-- Status: likely cause named, not confirmed. Tracing in place.
+- Seen again: 2026-12-19, in CI `app (0)` attempt 1 of #273, run 50447111733, at 05:29. #273 changes no focus or key
+  code. The tracing fired.
+- Evidence: the list sat at `{740, 106, 314 x 225}`, under uniterm's own address field and not over web content. At
+  launch the keyboard went to `browser-address`, then to terminal 0. The `SPRoundedWindow` turned key 0.7 s after that.
+  `testmanagerd` sent the Return, key 36, and uniterm never took it off its queue. In the same shard the window also
+  opened under the palette's field in windows with no web view. So WebKit is not the cause.
+- Cause: macOS's AutoFill panel for one-time codes. AppKit offers it for any text field that takes focus, and it opens
+  late, after the keyboard has moved on. A plain AppKit window with one text field opened the same
+  `SPRoundedWindow`, and a debugger stack showed `displayOTPAutoFillRelativeToRect:` building it. A user can lose a
+  Return the same way.
+- Fix: "Keep macOS's one-time-code panel off uniterm's text fields". The app's `Info.plist` sets
+  `NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac`, so only a field that asks for codes gets the panel. uniterm
+  has no such field. In the plain window, the panel was built in 11 of 13 runs without the key and 0 of 13 with it.
+- Not the fix: the `NSAutoFillHeuristicControllerEnabled` default, which Ghostty's app sets. On macOS 26.7.3 the panel
+  was still built with it off.
+- Not proved: the panel's absence in the running app. At the next UI run, the kept log holds no `window_became_key`
+  line with `class=SPRoundedWindow`. One that does means the key did not work, and reopens this cause.
+- Status: fixed, awaiting clean CI runs. N is not counted yet, so it has no Count line.
 
 ### `ClosePreparationTests.testAnInsertThatFailsAfterTheFitCheckKeepsTheEntryAndItsPreparation`, a reopen that claimed the step first
 
@@ -1007,7 +1024,10 @@ fixed ones.
   it takes key, and why it failed only this test are unknown.
 - Next sighting: in the shard's kept log, look for a `window_became_key ... class=SPRoundedWindow` line just before
   the failing test's key, and for the key's own input record.
-- Status: unresolved.
+- Likely cause, found 2026-12-19: the panel is macOS's AutoFill panel for one-time codes. The entry for
+  `CommandPaletteUITests.testClearScreenFromABrowserClearsTheOutlinedTerminal`
+  holds the evidence and the fix. This sighting matches it, but was not traced to the same stack.
+- Status: likely fixed, awaiting clean CI runs.
 
 ### `NetworkControlTests.testARegexRuleAndARemovedRule`
 
@@ -2995,6 +3015,10 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
 - Status: unresolved. "Record the bundle of each window that takes the keyboard" logs the bundle, level, and frame of
   each window that turns key. The bundle is now known to be `SafariPlatformSupport.framework`. What shows it and when is
   not yet known.
+- Likely cause, found 2026-12-19: the window is macOS's AutoFill panel for one-time codes. The entry for
+  `CommandPaletteUITests.testClearScreenFromABrowserClearsTheOutlinedTerminal`
+  holds the evidence and the fix. These sightings match it, but were not traced to the same stack. The sightings
+  before #172 named no window class.
 
 ### `PaneTreeUITests.testVerticalFocusKeysReachUnitermFromAFocusedTerminal`
 
