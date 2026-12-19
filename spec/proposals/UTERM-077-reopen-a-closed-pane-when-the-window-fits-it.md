@@ -2,7 +2,7 @@
 
 **Status:** accepted
 **Created:** 2026-12-10
-**Updated:** 2026-12-15
+**Updated:** 2026-12-17
 
 ## Dependencies
 
@@ -260,6 +260,7 @@ None.
 - 2026-12-15: Review gate: kept all four decisions.
 - 2026-12-15: ADR candidates: none. Each decision is local pane-tree layout policy and fails the Architecture test.
 - 2026-12-15: Accepted.
+- 2026-12-17: Scheduled as UTERM-077 M1 in queue.md.
 
 ## References
 
