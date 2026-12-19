@@ -73,6 +73,28 @@ fixed ones.
 
 ## Potential
 
+### `TerminalSessionIntegrationTests.testAClickOnAPromptWritesNothingWhileInputIsOff`, a prompt erased by the first resize
+
+- Seen: 2026-12-19, in CI `package (0)` attempt 1 of PR #268's run 50429287644, at 02:25. The wait for the prompt ran
+  out after 20 s, with only `login`'s "Last login" line on the screen. Seen again the same day, in `package (0)`
+  attempt 1 of PR #272's run 50432122449, at 03:03, in `testATimedOutWaitWouldNameTheSessionsProcesses`. That test
+  uses the same prompt fixture, `startClickablePrompt`.
+- Evidence: the second sighting ran with the new process report. `cat -v` had run for 20 s. So the shell had already
+  printed the prompt, and the terminal had lost it.
+- Cause, reproduced: libghostty erases a marked prompt when the terminal resizes, and expects the shell to draw it
+  again. The fixture's child draws its prompt once. The window sizes a new session as its child starts, so a fast
+  child could print its prompt before that resize.
+- Fix: "Keep the clickable prompt fixture's prompt through a resize". The fixture marks its prompt `redraw=0`, which
+  tells libghostty to leave it. `testAResizeLeavesTheClickablePromptOnScreen` resizes after the prompt. It failed
+  before the fix with the screen CI showed, and passes now.
+- Also added: "Name the session's processes when a terminal test's wait times out". Each timed-out wait in the class
+  prints the processes under the test from `ps`, with their state and the load averages.
+- N: 2 failures in the 27 CI attempts that ran the fixture's tests from 2026-12-12 to 2026-12-19.
+- Count: `TerminalSessionIntegrationTests.testAClickOnAPromptWritesNothingWhileInputIsOff`,
+  `TerminalSessionIntegrationTests.testATimedOutWaitWouldNameTheSessionsProcesses` since "Keep the clickable prompt
+  fixture's prompt through a resize", N 14.
+- Status: fixed. Stays under Potential until CI runs are clean.
+
 ### `DocumentHelperTests.testACrashingHelperLeavesThePaneRunningWithAMessage`, a fresh helper ended before its hello
 
 - Seen: 2026-12-19, once in CI, in `package (1)` attempt 1 of PR #268's run 50414563888, at 00:51. #268 changes only
