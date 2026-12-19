@@ -73,6 +73,34 @@ fixed ones.
 
 ## Potential
 
+### `ExecResultHoldTests.testARevokeReplacesQueuedCaptureReplyChunksWithEndedErrors`, a revoke before the last reads arrived
+
+- Seen: 2026-12-19, once, in a local `make test-package` run while another project's tests kept the machine at a load
+  average of about 23. The run's branch changed no exec driver code.
+- Evidence: `ExecResultHoldTests.swift:306` found 5 chunk answers where at most 1 is allowed. Answers 2 to 8 were
+  `ended` errors, and answers 9 to 12 were chunks.
+- Cause, reproduced: the test revoked once the driver's "reads sent" line arrived and one read was held. That line comes
+  through stderr, and the reads come through stdout, so the line can arrive first. The last 4 reads reached the channel
+  after the revoke, and were answered as usual. With the fixture made to write the line before its last 4 reads, the
+  test failed with the same 12 answers.
+- Fix: "Revoke only once every capture read has arrived". The test counts the reads the host answered and the reads the
+  channel holds, and revokes once they make 12. It passed with the same forced order.
+- N: none. No CI attempt has failed this way.
+- Status: fixed. Stays under Potential, since an entry with no CI failure has no N.
+
+### `PackageProtocolTests.testARefusedNativeRunsFolderIsGoneBeforeTheRefusalArrives`, a read that failed under outside load
+
+- Seen: 2026-12-19, once, in the same local run as the entry above. The test took 17.1 s.
+- Evidence: the test threw `HelperWire.WireError error 5`, which is `io`. The raw peer's reads give up after 10 s, so a
+  timed-out read is the likely cause. The error's text leaves out its `errno`, so the log does not prove it.
+- Unchecked: which step was slow. The test sends 401 files, and the app writes them all and removes them before it
+  refuses. The test took 0.5 s in a later run on the same machine, under a higher load average.
+- New evidence: "Name the failed read in the refused package test". The next failure's message gives the read's error
+  with its `errno`, the time since the send, and the number of items left in the runs root. `io(35)` is a timed-out
+  read. Items left then mean the app was still writing or removing files, and none means it was slow to answer.
+- N: none. No CI attempt has failed this way.
+- Status: unresolved.
+
 ### `TerminalSessionIntegrationTests.testAClickOnAPromptWritesNothingWhileInputIsOff`, a prompt erased by the first resize
 
 - Seen: 2026-12-19, in CI `package (0)` attempt 1 of PR #268's run 50429287644, at 02:25. The wait for the prompt ran
