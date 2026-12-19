@@ -16,15 +16,18 @@ only in the first grid's area.
 
 - The app makes the session, which starts the child, and only then sizes the view. See `TerminalApplet.swift:1276` and
   `1301`. `ReplApplet.swift:460` also makes the session before it lays out its view.
-- `GhosttySurfaceView` gives itself a frame of 800 by 600 points at line 83, but passes no size to `ghostty_surface_new`.
+- `GhosttySurfaceView` gives itself a frame of 800 by 600 points at line 83, but passes no size to
+  `ghostty_surface_new`.
 - In the pinned Ghostty, `src/apprt/embedded.zig:514` starts each surface at 800 by 600 pixels. `ghostty.h` has no field
   for a first size.
 - `src/termio/Thread.zig` holds a resize for 25 ms before it applies it to the pty and the terminal.
 
 ## Repro
 
-At the engine, with `TerminalFrameCaptureTests`' window of 800 by 400 points at 2x scale: make a session whose child runs
-`printf '\033[48;2;255;0;0m\033[2J\033[H'; stty size > file; exec sleep 600`. Size its view 30 ms after the file appears.
+At the engine, with `TerminalFrameCaptureTests`' window of 800 by 400 points at 2x scale: make a session whose child
+runs
+`printf '\033[48;2;255;0;0m\033[2J\033[H'; stty size > file; exec sleep 600`. Size its view 30 ms after the file
+appears.
 
 - Expected: the file holds `23 99`, and the whole frame is red.
 - Actual: the file holds `17 49`, and 453152 of the frame's 1280000 pixels are red. The frame never corrects itself.
@@ -43,6 +46,14 @@ This needs a design call, since it changes the engine's contract.
 - Make the session only once the pane has a size. This alone does not fix it, since libghostty would still start the
   child at 800 by 600 pixels. It is a part of the option above.
 - Leave it. A program that draws once at its start can then draw on the wrong grid on a fast machine.
+
+## Workarounds
+
+Remove both once a session starts at its pane's size:
+
+- The wait for `stty size` in `TerminalFrameCaptureTests.launch(script:)`.
+- The `redraw=0` mark in `TerminalSessionIntegrationTests.startClickablePrompt`, which keeps a prompt through the first
+  resize.
 
 ## Found by
 
