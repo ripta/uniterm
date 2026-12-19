@@ -51,6 +51,10 @@ class UnitermUITestCase: XCTestCase {
     // gesture.
     //
     // The name includes the class and method.
+    //
+    // The runner's bundle path tells this build's runner from another checkout's, whose marks can
+    // share the log window. The after-run list of reached processes reads only this build's.
+    logger.log("Runner bundle: \(Bundle.main.bundlePath, privacy: .public)")
     logger.log("Test start: \(self.name, privacy: .public)")
     super.invokeTest()
     logger.log("Test end: \(self.name, privacy: .public)")
@@ -230,6 +234,10 @@ class UnitermUITestCase: XCTestCase {
     if !realOpenPanel { app.launchEnvironment["UNITERM_OPEN_PANEL_ANSWER"] = openPanelAnswer }
     app.launchEnvironment["UNITERM_SAVE_PANEL_ANSWER"] = savePanelAnswer
     app.launch()
+
+    // The mark records the launch in the runner's own words, so a reworded testmanagerd log cannot
+    // hide it.
+    logger.log("Launched uniterm")
     app.activate()
     launched.append(app)
     return app

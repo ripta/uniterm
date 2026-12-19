@@ -254,7 +254,8 @@ jobs:
           sleep 15
           echo "Frontmost app: $(lsappinfo info -only name "$(lsappinfo front)")"
           lsappinfo visibleProcessList
-          scripts/report-crash-reports.py "$RUNNER_TEMP/ui-shard-start" .build/crash-reports
+          scripts/report-crash-reports.py "$RUNNER_TEMP/ui-shard-start" .build/crash-reports \
+            --products .build/DerivedData-test/Build/Products
 
       - name: Keep the crash reports
         if: always() && steps.test.outcome != 'skipped'

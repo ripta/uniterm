@@ -485,6 +485,9 @@ final class TextViewerUITests: UnitermUITestCase {
     app.typeKey("7", modifierFlags: .command)
     app.typeKey(.return, modifierFlags: [])
     XCTAssertTrue(waitUntilGone(launcher(in: window)))
+    XCTAssertTrue(
+      viewer(in: window).appears(timeout: 10),
+      "the launcher opened no text viewer. \(focusReport(app))")
 
     // A viewer the user picks for a new pane asks for its file at once.
     choose(file, in: app, window: window)
@@ -1471,9 +1474,9 @@ final class TextViewerUITests: UnitermUITestCase {
 
   /// Lays out a terminal beside a text viewer that shows a Markdown file, clicks a sentence in the
   /// page, and ends the page's content process through the app's debug hook. With `fromBehind`,
-  /// Calculator comes forward before the kill, and uniterm comes back only once the stopped message
-  /// shows, as a user who switched away and back would see it. It then types j five times and
-  /// checks that the terminal shows none of them.
+  /// the test-owned app comes forward before the kill, and uniterm comes back only once the stopped
+  /// message shows, as a user who switched away and back would see it. It then types j five times
+  /// and checks that the terminal shows none of them.
   private func checkTheKeysStayWithAStoppedPage(fromBehind: Bool) throws {
     try write("PROMPT='%% '\nRPROMPT=''\n", to: scratch + "-shell/.zshrc")
 
@@ -1504,25 +1507,7 @@ final class TextViewerUITests: UnitermUITestCase {
       "the click did not focus the text viewer. \(focusReport(app))")
 
     if fromBehind {
-      let other = "com.apple.calculator"
-      let calculator = XCUIApplication(bundleIdentifier: other)
-
-      if calculator.state == .notRunning {
-        calculator.launch()
-
-        addTeardownBlock {
-          if calculator.state != .notRunning {
-            calculator.terminate()
-          }
-        }
-      } else {
-        calculator.activate()
-      }
-
-      XCTAssertTrue(
-        pollUntil(timeout: 10) {
-          NSWorkspace.shared.frontmostApplication?.bundleIdentifier == other
-        }, "Calculator never came forward")
+      try bringOtherAppForward()
     }
 
     let answer = killShownPage()
@@ -1562,9 +1547,10 @@ final class TextViewerUITests: UnitermUITestCase {
     try checkTheKeysStayWithAStoppedPage(fromBehind: false)
   }
 
-  /// Catches the same handoff when the page stops while uniterm is in the background. Calculator
-  /// is in front when the process ends, and uniterm comes back after the stopped message shows.
-  /// The j keys typed then reach no terminal. A hand check found them typed into the terminal.
+  /// Catches the same handoff when the page stops while uniterm is in the background. The
+  /// test-owned app is in front when the process ends, and uniterm comes back after the stopped
+  /// message shows. The j keys typed then reach no terminal. A hand check found them typed into
+  /// the terminal.
   func testAPageThatStopsWhileUnitermIsBehindKeepsTheKeyboardOnReturn() throws {
     try checkTheKeysStayWithAStoppedPage(fromBehind: true)
   }

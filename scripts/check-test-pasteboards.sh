@@ -25,6 +25,7 @@ while IFS= read -r match; do
     'Use NSPasteboard(name: NSPasteboard.Name("uniterm-test-\(UUID().uuidString)")).' >&2
   status=1
 done < <(grep -rn "withUniqueName" "$ROOT/App" "$ROOT/Packages/UnitermKit" "$ROOT/UITests" \
+  "$ROOT/UITestFixtures" \
   --include='*.swift' --exclude-dir=.build 2>/dev/null || true)
 
 if [ "$status" = "0" ]; then

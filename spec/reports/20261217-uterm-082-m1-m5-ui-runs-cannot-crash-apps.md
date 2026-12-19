@@ -1,0 +1,187 @@
+# UTERM-082 M1 to M5: A Local UI Run Cannot Crash the User's Apps
+
+Work-queue run of 2026-12-17, row 2 of 3. The run state is in `20261217-uterm-060-m7-evidence-at-time-limit.md`.
+
+## UI runs stopped for this session
+
+A UI run crashed Control Center as it ended. Per `CLAUDE.md` "UI Runs and Other Apps", the session starts no more UI
+runs. Every UI class a later milestone names is recorded as not run.
+
+- Report: `~/Library/Logs/DiagnosticReports/ControlCenter-2026-12-17-200936.ips`. It counts, since
+  `XCTAutomationSupport` is among its loaded images.
+- Control Center, pid 1086, had run since 2026-11-24. It died with `EXC_BAD_ACCESS` at `0x20`, at 20:09:32.94 local
+  time. That was 50 ms after a `PaneInspectorUITests` run's tests finished.
+- Crashed thread 6: `__66-[XCTAutomationSession initWithAccessibilityFramework:dataSource:]_block_invoke` +200, then
+  `_dispatch_call_block_and_release`, `_dispatch_client_callout`, `_dispatch_root_queue_drain`,
+  `_dispatch_worker_thread2`, `_pthread_wqthread`, and `start_wqthread`.
+- The reach: at 20:07:22.142 local time, testmanagerd (pid 95534) logged "Found interrupting elements" naming pid 1086,
+  while it checked a uniterm window. It then resolved pid 1086 to `com.apple.controlcenter` and opened a session for the
+  runner, pid 95231. The test running then was
+  `PaneInspectorUITests.testATabsMarkersShowInItsSectionAndGoWhenTheTabDropsThem`. That is the test M3 chases for the
+  WezTerm reach. The evidence points at testmanagerd's interrupting-element check, which reaches the app whose element
+  sits over the target.
+- The kept log is `.build/DerivedData-test/ui-test-kept-log.txt.gz`.
+
+## M1: Tests stop naming the user's apps
+
+Status: DONE.
+
+### What changed
+
+- A test-owned app, `UITestOtherApp`, builds from `UITestFixtures/` as its own target. The UI test target depends on
+  it. Nothing embeds it in `uniterm.app`, and its App Sandbox is off.
+- The six sites that named Calculator call `bringOtherAppForward()`. It launches the fixture by URL from this build's
+  products, and terminates it in teardown. A missing fixture fails the test, so a dropped dependency cannot pass six
+  tests unrun.
+- `MenuBarUITests.testTheDropDownRendersLikeASystemMenu` no longer reaches Control Center.
+- `scripts/check-sandbox-off.sh` checks the fixture. It fails when any build file names the fixture's product, whatever
+  the copy phase is called. `make check` runs its new `--self-test` first.
+- The other path-list checks scan `UITestFixtures` too.
+
+### Checks
+
+| Check | Result |
+|---|---|
+| `make lint` | pass |
+| `make check` | pass |
+| `make test-ci` | pass |
+| `make test-app`, the full suite, before the review fixes | pass: 485 tests, 0 failures, 61.7 min |
+| The five touched classes, before the fixes | 78 tests, 1 failure in `TextViewerUITests` |
+| `TextViewerUITests` alone, before the fixes | the same test failed again, while Chrome and WezTerm took the front |
+| The five touched classes, after the fixes | 78 tests, 2 failures in `PaneInspectorUITests` |
+| `PaneInspectorUITests` alone, after the fixes | 23 tests, 1 failure; this run crashed Control Center |
+
+The scope was the plan's: the full suite, since `OtherAppForeground.swift` is a shared UI test helper and the fixture
+joins the UI test bundle.
+
+### Unowned failures
+
+None of these tests uses the fixture. Each passed in the full suite and in the first scoped run, and no file they read
+changed between those runs.
+
+- `TextViewerUITests.testAnEditedFileReloadsInPlaceAndByRename` failed twice before the fixes, with two different
+  messages. Its traced run shows the fixture terminated before the test began. The second run had Chrome and WezTerm
+  take the front. The sighting is in `spec/flaky-tests.md` under Potential. The test now asserts that the launcher
+  opened a text viewer, with a focus report, so the next sighting names which step failed. It passed with that
+  assertion.
+- `PaneInspectorUITests.testAMapsOwnMonitorNeverSeesAPickClick` failed at line 769, "a right-click ended pick mode".
+  Chrome took the front 9 s before it.
+- `PaneInspectorUITests.testPickingABackgroundTabExpandsItWithoutSelectingOrClosingIt` failed at line 473, with no
+  other app in front.
+- `PaneInspectorUITests.testAPickClickOnAWindowThatIsNotKeyLeavesItUnkeyedAndBehind` failed at line 646. The run waited
+  on the screen lock behind another session's UI run, from `.claude/worktrees/develop-canvas-applet`.
+
+The three `PaneInspectorUITests` failures are not yet in `spec/flaky-tests.md`. The Control Center stop came first.
+
+Other crash reports seen did not count. They were `xctest` reports from `test-ci`'s stuck-test fixtures, and about 40
+`elastane` reports. Neither loads `XCTAutomationSupport`.
+
+### Review
+
+- A missing fixture skipped tests: fixed, it fails them.
+- The `TextViewerUITests` failure: traced. The fixture is not involved, and the cause stays unresolved.
+- The embed check missed a copy phase not named "Embed": fixed, with self-test cases.
+- A false claim in the fixture's header, a long line, and reasons repeated at three sites: fixed.
+- The As built block read as a code description: cut to decisions and residuals.
+- `adr-impact`: consistent with ADR-10, since the fixture is not a shipped helper. No conflicts.
+
+### Restart
+
+The first implementer stalled 35 minutes on a permission prompt for a direct script run. It was stopped. A fresh
+implementer continued from its partial work, with a closed list of commands.
+
+### Best guesses
+
+- The fixture's bundle ID is `dev.uniterm.UITestOtherApp`. Nothing depends on it, since later milestones classify by
+  path.
+- Its window is 96 by 64 points at the screen's bottom-left corner. The lowest frame a test plants starts at y 80.
+
+## M2: Each run lists the processes it reached
+
+Status: DONE. The run stopped after this milestone, at the user's request. M3, M4, and M5 did not start.
+
+### What changed
+
+- `scripts/ui-run-reaches.py` reads the run's `testmanagerd` lines and the runner's own marks. It lists each process
+  outside the build that the run opened a session into, with its bundle ID, pid, path, and the running test.
+- `scripts/run-ui-tests.sh` calls it on every exit path: pass, fail, Ctrl-C, and SIGTERM. Its output goes to standard
+  error, so the class list on standard output stays clean. A passing run whose list fails exits nonzero.
+- The runner logs "Runner bundle:" at each test's start and "Launched uniterm" after each launch.
+- `scripts/report-crash-reports.py` no longer calls every path under `/Users/` the build's own. A redacted report
+  counts as the build's own when its main image's UUID matches an executable in the products, or `xctest` started it.
+- `ui-run-reaches.json` sits beside the kept log, for the later milestones. It is written only when the list was read.
+- `CLAUDE.md` "UI Runs and Other Apps" says what a session does with the list.
+
+### Checks
+
+| Check | Result |
+|---|---|
+| `make lint` | pass |
+| `make check` | pass |
+| `make test-ci` | pass, with fixtures for the parser, the exit paths, and the crash classifier |
+| `xcodebuild build-for-testing` | pass. It compiles the UI test bundle and runs no test |
+| The parser on the 2026-12-12 log, with a runner mark added | 46 endpoints: WezTerm and Calculator outside, as the proposal says |
+| The parser on the 2026-12-17 log, with a runner mark added | Chrome, Control Center, and WezTerm outside |
+| The parser's patterns on a CI kept log | match all 162 endpoint lines, 2,736 session lines, and 700 bundle lines |
+
+The scope was the plan's, less the UI classes.
+
+### UI checks not run
+
+UI runs stopped this session. So these did not run:
+
+- `make test-app-select UI_TESTS='PaneInspectorUITests MenuBarUITests'`, the end-to-end proof of the after-run step.
+- The failing-run case through a real UI run.
+
+No log yet holds the new runner marks. The first real UI run is the first proof that they arrive. A real run should
+print a count of endpoint requests above zero, or a list. "No UI test ran in this window" after a real run means the
+runner's bundle path did not match the products folder.
+
+The step's own `log show` predicate has not run on CI. The CI kept log above used the kept-log predicate.
+
+### Facts for M3
+
+The 2026-12-17 run that crashed Control Center reached three processes outside the build, not one:
+
+- Chrome, pid 4023, at 20:07:21.054, in `testATabsMarkersShowInItsSectionAndGoWhenTheTabDropsThem`.
+- Control Center, pid 1086, at 20:07:22.150, in the same test. That is 8 ms after the "Found interrupting elements"
+  line that names it.
+- WezTerm, pid 69378, at 20:07:56.016, in `testExpandingACollapsedTerminalTabShowsItsProcess`.
+
+### Best guesses
+
+- **The CI-only checks moved to a new M6, by amendment.** M6 takes M2's read on every CI shard, M3's CI cross-check,
+  and M4's throwaway-branch proof. It also turns the CI failure on. The run never pushes. A queue row for M6 follows
+  the M1-M5 row. If this is wrong, the three bullets go back, and M2 to M4 wait on CI runs.
+- **The other-worktree check moved from M2 to M3, by amendment.** It needs a local UI run, and M3 is the next
+  milestone with one.
+- **Exit codes.** The list exits 1 when `log show` fails, when a runner launched uniterm and no endpoint line names
+  its session, or when endpoint lines name a session that is no known runner. It exits 0 when the window holds no
+  endpoint line and no runner of this build.
+- **An identity must come before the reach.** A reach with no identity line at or before it counts as outside. Every
+  reach in both real logs had one, 27 of 27 and 46 of 46.
+
+### Pending override for the user
+
+The decision "What does a run do when its after-run list names a process outside the build?" says a process is the
+build's own when "its responsible process does" sit under the build products. That half is not built.
+`testmanagerd`'s lines never name a responsible process, and most reached processes have exited by the run's end. So a
+process uniterm starts outside the products, such as a WebKit content process, counts as outside. The decision's text
+is unchanged. A `**Pending override:**` line sits under it.
+
+### Review
+
+- M2 marked DONE with a check not run: fixed, the check moved to M3.
+- The dropped responsible-process rule: recorded as a pending override.
+- An unrecognised runner passed empty: fixed, it fails and names the session pids.
+- A failed list still wrote its JSON and a clean summary line: fixed.
+- The crash classifier matched by executable name: fixed, it matches the main image's UUID.
+- A reach borrowed an identity line from after it: fixed, the fallback is gone.
+- A stale usage line in a bug file, a long As built line, and a comment about another file: fixed.
+- A second Ctrl-C could skip cleanup: fixed.
+- `adr-impact`: no conflicts, and no uncovered decision.
+
+### Left open
+
+- Landing M2 turns the launch guard on in CI. If CI's log lacks the lines under the new predicate, every UI shard
+  fails. The line shapes match on a CI kept log, which is the evidence so far.

@@ -812,7 +812,8 @@ final class PaneInspectorUITests: UnitermUITestCase {
 
   /// Catches a pick mode that outlives what should end it. The app going inactive ends it. So does
   /// closing the panel. So does closing the window under the pointer.
-  func testPickModeEndsWhenTheAppDeactivatesThePanelClosesOrTheWindowUnderThePointerCloses() {
+  func testPickModeEndsWhenTheAppDeactivatesThePanelClosesOrTheWindowUnderThePointerCloses() throws
+  {
     let app = launchInspecting()
     _ = waitForTerminal(in: app)
 
@@ -821,7 +822,7 @@ final class PaneInspectorUITests: UnitermUITestCase {
     pickButton(in: app).click()
     XCTAssertTrue(waitForPicking(true, in: app))
 
-    bringCalculatorForward()
+    try bringOtherAppForward()
     XCTAssertTrue(
       pollUntil(timeout: 20) { app.state == .runningBackground }, "the app never went inactive")
 

@@ -52,6 +52,9 @@ The full UI suite takes 25 to 40 minutes and needs the screen left alone. Run it
   dispatch are examples. Every test launching the app does not mean every test checks the launch. Run the classes
   that test the changed behavior.
 - Run the full suite only for a change to shared UI test helpers, or when the user asks for it.
+- A helper is shared only when the tests that use it cannot be listed, such as `UnitermUITestCase`. A helper file
+  with a known set of callers is not shared. Run the classes that call it. A new target in the UI test bundle is not
+  a reason for a full run either.
 - A `/work-queue` plan names the UI classes for each milestone and review. It names the full suite only under the
   bullet above.
 - CI runs the full UI suite on every pull request that needs a build, so landing still covers what a scoped check
@@ -79,8 +82,14 @@ session. Runs crashed Finder, WezTerm, and Chrome this way. See
   thread, and go on with the UI runs.
 - A session that cannot read that folder says so after the first UI run. It does not go on as if the folder were
   clean.
-- No test drives Finder. A test that needs another app in front brings Calculator forward, through
-  `UITests/OtherAppForeground.swift`.
+- No test drives an app the user may have open, such as Finder or Calculator. A test that needs another app in front
+  brings the test-owned app forward, through `bringOtherAppForward` in `UITests/OtherAppForeground.swift`.
+- Each UI run through `make` ends by listing, on stderr, every process outside the build that it opened a session
+  into. Each entry names the process, its pid, and the test that was running. Tell the user each entry at once, and
+  name it in the session's report. The reach is harmless under this daemon. After a restart, the next run that reaches
+  the process crashes it.
+- A run whose list could not be read fails, even when its tests passed. Its reaches are unknown, so say so to the
+  user. Do not treat it as a clean list.
 
 ## Flaky Tests
 

@@ -10,17 +10,34 @@ code repo, so the code commits are the specs commits. The run is serial. No row 
 | Milestone | Run status |
 |---|---|
 | UTERM-060 M7 | BLOCKED: awaits the user's ruling on its pending override |
-| UTERM-082 M1 to M5 | QUEUED |
-| UTERM-078 M1 to M2 | QUEUED |
+| UTERM-082 M1 | DONE |
+| UTERM-082 M2 | DONE |
+| UTERM-082 M3 to M5 | QUEUED: not started, the user stopped the run before M3 |
+| UTERM-078 M1 to M2 | QUEUED: not started |
 | UTERM-060 M5 | HELD |
 
 UTERM-060 M5 is held. `make ci-waiting-evidence` reported its trigger as WAITING: no CI failure of the remapped
 shortcut test since 2026-11-26.
 
+The user stopped the run before UTERM-082 M3. No row review and no final review ran, since no row finished. The
+UTERM-082 row stays in `queue.md`.
+
+A UI run crashed Control Center during UTERM-082 M1, so the session started no more UI runs after it. The UTERM-082
+report has the crash report's name and the crashed thread's stack.
+
 Later row reports:
 
 - `20261217-uterm-082-m1-m5-ui-runs-cannot-crash-apps.md`
-- `20261217-uterm-078-m1-m2-page-fullscreen-under-a-bound.md`
+
+Commits the run made on `develop`, in order:
+
+1. "Move the fired time-limit row above the waiting Cmd-T row"
+2. "File the UI test step that keeps running past its timeout"
+3. "Record the step-limit evidence for the time-limit upload, and ask whether it proves M7"
+4. "Bring a test-owned app forward instead of the user's Calculator"
+5. "Say which UI test helpers count as shared for a full run"
+6. "List the processes outside the build that each UI run reached"
+7. "Allow cg runs of the UI reach list script"
 
 ## Planning Evidence
 

@@ -223,6 +223,24 @@ fixed ones.
   `makeDefaults` is not fixed, so any test that launches twice with different appearances can still read the first.
 - Status: open. Seen once in CI.
 
+### `TextViewerUITests.testAnEditedFileReloadsInPlaceAndByRename`, no open panel asked for, then no shell prompt
+
+- Seen: 2026-12-17, twice locally, then passed in a full `make test-app` run the same evening. It never failed in CI
+  this time, so it adds nothing to N.
+  - First, at 18:37:14, in a scoped run of five classes. "the app never asked for an open panel" after 10 s. The
+    launcher closed after Cmd-7 and Return. The test-owned app from `UITests/OtherAppForeground.swift` was not running:
+    its last launch, in `QuestionsWireUITests`, was terminated at 18:36:37. No other app came forward between uniterm's
+    activation at 18:37:03 and the failure.
+  - Second, at 18:42:17, in `TextViewerUITests` alone. "the shell never showed a prompt" after 42 s. The kept log's
+    frontmost lines show Chrome in front at 18:41:36, 1.5 s into the test, then uniterm, then Chrome at 18:42:03 and
+    WezTerm at 18:42:06. Another app took the front mid-test, so this sighting is no evidence about the test.
+- Cause: unknown for the first sighting. Either Cmd-7 did not pick the text viewer, or the viewer did not ask for its
+  file. The log cannot tell them apart.
+- Tracing 2026-12-17: the test now checks that the launcher opened a text viewer before it answers the open panel. The
+  check's message carries the focus report. At the next sighting, a failure there names a wrong pick and what held
+  focus. A failure at the open panel then means the viewer opened and never asked.
+- Status: tracing landed, cause unknown.
+
 ### `BrowserRemoteUITests.testAControllersFindScrollsToItsMatchAndSelectsIt`, a CONTAINS query that threw on a number
 
 - Seen: 2026-12-16, once locally, in a `make test-app-select UI_TESTS='BrowserRemoteUITests'` run. The other 10 tests

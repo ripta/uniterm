@@ -39,7 +39,7 @@
 set -euo pipefail
 
 MODULE="Packages/UnitermKit/Sources/BrowserInspector"
-SCAN_DIRS=(App Helpers UITests Packages/UnitermKit/Sources Packages/UnitermKit/Tests)
+SCAN_DIRS=(App Helpers UITests UITestFixtures Packages/UnitermKit/Sources Packages/UnitermKit/Tests)
 
 allowed_prefixes=(
   "$MODULE/"

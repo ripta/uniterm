@@ -44,6 +44,12 @@
 # command's own code runs. With SIP off, dyld keeps them, and the command drops them itself by
 # re-exec when it starts. The flag still matters there, since a command without it would load them
 # on every Mac and the app could not tell it from a clean one.
+#
+# The UI test fixtures are apps the UI tests build and launch, named in FIXTURES. They are not
+# helpers. Nothing copies them into uniterm.app, so the shipped-helper rules do not reach them. The
+# check insists that each one's build settings turn the App Sandbox off, that no build file in any
+# phase copies it, and that a built app holds no copy of it. `--self-test` proves that part against
+# scratch copies of the project file.
 
 set -euo pipefail
 
@@ -54,6 +60,7 @@ status=0
 HELPERS="ImageDecoder DocumentDecoder ListConverter"
 COMMANDS="uniterm"
 GUARDS="ChildGuard"
+FIXTURES="UITestOtherApp"
 COMMAND_ENTITLEMENTS="Helpers/UnitermCLI/UnitermCLI.entitlements"
 COMMAND_ALLOWED="com.apple.security.cs.allow-unsigned-executable-memory"
 
@@ -61,6 +68,109 @@ fail() {
   echo "error: $*" >&2
   status=1
 }
+
+# Prints a line for each problem with a test fixture in a project file: a build configuration that
+# does not turn the App Sandbox off, a missing configuration or product, and any build file that
+# copies the fixture's product. A build file counts whatever its phase is called, by its file
+# reference or by the product name it carries.
+fixture_problems() {
+  python3 -I - "$@" <<'PY'
+import re
+import sys
+
+text = open(sys.argv[1]).read()
+blocks = re.split(r"(?=\n\t\t[0-9A-F]{24} /\* [A-Za-z]+ \*/ = \{\n\t\t\tisa = XCBuildConfiguration;)", text)
+build_files = re.findall(
+    r"^\t\t[0-9A-F]{24} /\* (.*?) \*/ = \{isa = PBXBuildFile;([^\n]*)", text, re.MULTILINE)
+
+for name in sys.argv[2:]:
+    seen = 0
+
+    for block in blocks:
+        if "isa = XCBuildConfiguration;" not in block or f"PRODUCT_NAME = {name};" not in block:
+            continue
+
+        seen += 1
+
+        if "ENABLE_APP_SANDBOX = NO;" not in block:
+            print(f"a {name} build configuration does not turn the App Sandbox off.")
+
+    if seen == 0:
+        print(f"the project has no {name} build configuration.")
+
+    product = f"{name}.app"
+    references = re.findall(
+        rf"^\t\t([0-9A-F]{{24}}) /\* {re.escape(product)} \*/ = \{{isa = PBXFileReference;",
+        text, re.MULTILINE)
+
+    if not references:
+        print(f"the project has no product reference for {product}.")
+
+    for comment, body in build_files:
+        reference = re.search(r"fileRef = ([0-9A-F]{24})", body)
+        named = re.match(rf"{re.escape(name)}(\.app)? in ", comment) or product in body
+
+        if named or (reference and reference.group(1) in references):
+            print(f"the build file '{comment}' copies the {name} test fixture into a product.")
+PY
+}
+
+# Proves the fixture check against scratch copies of the project file.
+self_test() {
+  local scratch failures=0
+  scratch="$(mktemp -d "${TMPDIR:-/tmp}/check-sandbox-off.XXXXXX")"
+  trap 'rm -rf "$scratch"' RETURN
+
+  local copy="$scratch/project.pbxproj"
+  local reference
+  reference="$(grep -oE '^'$'\t\t''[0-9A-F]{24} /\* UITestOtherApp\.app \*/ = \{isa = PBXFileReference;' \
+    "$PROJECT" | grep -oE '[0-9A-F]{24}')"
+
+  expect() {
+    local label="$1" want="$2" output
+    output="$(fixture_problems "$copy" UITestOtherApp)"
+
+    if [ "$want" = "accept" ] && [ -n "$output" ]; then
+      echo "self-test: $label was rejected: $output" >&2
+      failures=1
+    elif [ "$want" = "reject" ] && [ -z "$output" ]; then
+      echo "self-test: $label was accepted" >&2
+      failures=1
+    fi
+  }
+
+  with_build_file() {
+    awk -v line="$1" '{ print } /^\/\* Begin PBXBuildFile section \*\/$/ { print line }' \
+      "$PROJECT" >"$copy"
+  }
+
+  cp "$PROJECT" "$copy"
+  expect "the project as it stands" accept
+
+  with_build_file $'\t\t''7A00000000000000000000F1 /* UITestOtherApp.app in CopyFiles */ = {isa = PBXBuildFile; fileRef = '"$reference"' /* UITestOtherApp.app */; };'
+  expect "a copy phase not named Embed" reject
+
+  with_build_file $'\t\t''7A00000000000000000000F1 /* Other in Resources */ = {isa = PBXBuildFile; fileRef = '"$reference"'; };'
+  expect "a build file that names only the fixture's reference" reject
+
+  with_build_file $'\t\t''7A00000000000000000000F1 /* Other in Resources */ = {isa = PBXBuildFile; fileRef = 7A00000000000000000000F2 /* UITestOtherApp.app */; };'
+  expect "a build file that names the fixture's product" reject
+
+  cp "$PROJECT" "$copy"
+  perl -0pi -e 's/(ENABLE_APP_SANDBOX = )NO;(\n(?:\t\t\t\t[^\n]*\n)*?\t\t\t\tPRODUCT_NAME = UITestOtherApp;)/${1}YES;$2/' \
+    "$copy"
+  expect "a fixture with the App Sandbox on" reject
+
+  return "$failures"
+}
+
+if [ "${1:-}" = "--self-test" ]; then
+  if self_test; then
+    echo "The fixture check rejects and accepts the cases it should."
+    exit 0
+  fi
+  exit 1
+fi
 
 settings="$(grep -E 'ENABLE_APP_SANDBOX' "$PROJECT" || true)"
 [ -n "$settings" ] || fail "$PROJECT does not set ENABLE_APP_SANDBOX."
@@ -320,6 +430,18 @@ if [ "$#" -ge 1 ]; then
       if printf '%s\n' "$signed" | grep -q 'com.apple.'; then
         fail "the built $guard_name carries an entitlement. It may hold none."
       fi
+    fi
+  done
+fi
+
+while IFS= read -r problem; do
+  fail "$problem"
+done < <(fixture_problems "$PROJECT" $FIXTURES)
+
+if [ "$#" -ge 1 ]; then
+  for fixture_name in $FIXTURES; do
+    if [ -n "$(find "$1" -name "$fixture_name*" -print -quit)" ]; then
+      fail "the built app holds a copy of the $fixture_name test fixture."
     fi
   done
 fi

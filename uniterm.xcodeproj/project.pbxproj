@@ -85,6 +85,13 @@
 			remoteGlobalIDString = 7A00000000000000000000B5;
 			remoteInfo = ListConverter;
 		};
+		7A00000000000000000000D5 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 7A0000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 7A00000000000000000000D0;
+			remoteInfo = UITestOtherApp;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -113,6 +120,7 @@
 		7A0000000000000000000073 /* uniterm */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = uniterm; sourceTree = BUILT_PRODUCTS_DIR; };
 		7A00000000000000000000A0 /* ChildGuard */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = ChildGuard; sourceTree = BUILT_PRODUCTS_DIR; };
 		7A00000000000000000000B2 /* ListConverter */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = ListConverter; sourceTree = BUILT_PRODUCTS_DIR; };
+		7A00000000000000000000D1 /* UITestOtherApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = UITestOtherApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -226,6 +234,11 @@
 			path = Helpers;
 			sourceTree = "<group>";
 		};
+		7A00000000000000000000D2 /* UITestFixtures */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = UITestFixtures;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -306,6 +319,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		7A00000000000000000000D4 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -315,6 +335,7 @@
 				7A0000000000000000000004 /* App */,
 				7A0000000000000000000005 /* UITests */,
 				7A0000000000000000000051 /* Helpers */,
+				7A00000000000000000000D2 /* UITestFixtures */,
 				7A0000000000000000000003 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -329,6 +350,7 @@
 				7A00000000000000000000B2 /* ListConverter */,
 				7A0000000000000000000073 /* uniterm */,
 				7A00000000000000000000A0 /* ChildGuard */,
+				7A00000000000000000000D1 /* UITestOtherApp.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -401,6 +423,7 @@
 			);
 			dependencies = (
 				7A0000000000000000000023 /* PBXTargetDependency */,
+				7A00000000000000000000D6 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				7A0000000000000000000005 /* UITests */,
@@ -522,6 +545,27 @@
 			productReference = 7A00000000000000000000A0 /* ChildGuard */;
 			productType = "com.apple.product-type.tool";
 		};
+		7A00000000000000000000D0 /* UITestOtherApp */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 7A00000000000000000000D7 /* Build configuration list for PBXNativeTarget "UITestOtherApp" */;
+			buildPhases = (
+				7A00000000000000000000D3 /* Sources */,
+				7A00000000000000000000D4 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				7A00000000000000000000D2 /* UITestFixtures */,
+			);
+			name = UITestOtherApp;
+			packageProductDependencies = (
+			);
+			productName = UITestOtherApp;
+			productReference = 7A00000000000000000000D1 /* UITestOtherApp.app */;
+			productType = "com.apple.product-type.application";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -554,6 +598,9 @@
 					7A00000000000000000000A4 = {
 						CreatedOnToolsVersion = 26.0;
 					};
+					7A00000000000000000000D0 = {
+						CreatedOnToolsVersion = 26.0;
+					};
 				};
 			};
 			buildConfigurationList = 7A0000000000000000000011 /* Build configuration list for PBXProject "uniterm" */;
@@ -580,6 +627,7 @@
 				7A00000000000000000000B5 /* ListConverter */,
 				7A0000000000000000000077 /* UnitermCLI */,
 				7A00000000000000000000A4 /* ChildGuard */,
+				7A00000000000000000000D0 /* UITestOtherApp */,
 			);
 		};
 /* End PBXProject section */
@@ -698,6 +746,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		7A00000000000000000000D3 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -730,6 +785,11 @@
 			isa = PBXTargetDependency;
 			target = 7A00000000000000000000B5 /* ListConverter */;
 			targetProxy = 7A00000000000000000000B3 /* PBXContainerItemProxy */;
+		};
+		7A00000000000000000000D6 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 7A00000000000000000000D0 /* UITestOtherApp */;
+			targetProxy = 7A00000000000000000000D5 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -1024,6 +1084,34 @@
 			};
 			name = Release;
 		};
+		7A00000000000000000000D8 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_APP_SANDBOX = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.uniterm.UITestOtherApp;
+				PRODUCT_NAME = UITestOtherApp;
+				SKIP_INSTALL = YES;
+			};
+			name = Debug;
+		};
+		7A00000000000000000000D9 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_APP_SANDBOX = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.uniterm.UITestOtherApp;
+				PRODUCT_NAME = UITestOtherApp;
+				SKIP_INSTALL = YES;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -1095,6 +1183,15 @@
 			buildConfigurations = (
 				7A00000000000000000000B7 /* Debug */,
 				7A00000000000000000000B8 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		7A00000000000000000000D7 /* Build configuration list for PBXNativeTarget "UITestOtherApp" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7A00000000000000000000D8 /* Debug */,
+				7A00000000000000000000D9 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
