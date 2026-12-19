@@ -1220,6 +1220,66 @@ FAKE
 expect_followup "a shard that failed its tests keeps the log its test step collected" "first copy" 0 "first copy"
 expect_followup "a shard stopped by its timeout gets a log from the follow-up step" "" 1 "second copy"
 
+# Checks the app job's time budget in a workflow file, as the job's comment in ci.yml lays it out.
+#
+# Setup is the steps before the first named step, and runs inside a fixed 5-minute budget. Every
+# step after setup, named or not, carries its own timeout-minutes. Those limits plus setup's budget
+# equal the job's limit.
+#
+# Prints each problem, or nothing when the budget holds.
+app_budget_problem() {
+  awk -v setup=5 '
+    function check() {
+      if (step != "" && !bounded) { print "the step \"" step "\" has no timeout-minutes"; bad = 1 }
+    }
+    /^  app:$/ { job = 1; next }
+    job && /^  [^ ]/ { exit }
+    !job { next }
+    /^    timeout-minutes:/ { limit = $2; next }
+    /^      - / {
+      check()
+      if ($2 == "name:") { after_setup = 1 }
+      step = ""; bounded = 0
+      if (after_setup) { step = substr($0, index($0, $2) + length($2) + 1) }
+      next
+    }
+    step != "" && /^        timeout-minutes:/ { bounded = 1; sum += $2 }
+    END {
+      check()
+      if (bad) exit
+      if (limit == "") { print "the app job has no timeout-minutes"; exit }
+      if (setup + sum != limit) print "setup " setup " plus the step limits " sum " is not the job limit " limit
+    }
+  ' "$1"
+}
+
+expect_budget() {
+  local name="$1" file="$2" expected="$3" problem
+  problem="$(app_budget_problem "$file")"
+  if [[ "$problem" != "$expected" ]]; then
+    echo "FAIL: $name: expected \"$expected\", got \"$problem\"" >&2
+    exit 1
+  fi
+  echo "PASS: $name"
+}
+
+expect_budget "the app job's step limits add up to its limit" "$root/.github/workflows/ci.yml" ""
+
+sed '/- name: Keep the UI test results/,/uses:/{/timeout-minutes:/d;}' \
+  "$root/.github/workflows/ci.yml" >"$scratch/ci-unbounded.yml"
+expect_budget "a named app step with no limit is caught" "$scratch/ci-unbounded.yml" \
+  'the step "Keep the UI test results" has no timeout-minutes'
+
+awk '/^  # The offline rebuild proves/ && !done { print "      - uses: actions/upload-artifact@v0"; print ""; done = 1 } { print }' \
+  "$root/.github/workflows/ci.yml" >"$scratch/ci-unnamed.yml"
+expect_budget "an unnamed app step after setup with no limit is caught" "$scratch/ci-unnamed.yml" \
+  'the step "actions/upload-artifact@v0" has no timeout-minutes'
+
+awk '/^  app:$/ { job = 1 } job && /^    timeout-minutes:/ { print "    timeout-minutes: 70"; job = 0; next } { print }' \
+  "$root/.github/workflows/ci.yml" >"$scratch/ci-over.yml"
+expect_budget "a job limit that is not the step limits plus setup is caught" "$scratch/ci-over.yml" \
+  "setup 5 plus the step limits 64 is not the job limit 70"
+
 # The waiting-evidence report reads only GitHub. The fake serves one file per endpoint and applies
 # the script's own --jq filter, so the filters are proved too. A log with no file is one GitHub no
 # longer serves.
@@ -1238,10 +1298,6 @@ case "$path" in
     path="${path#actions/runs/}"
     file="jobs-${path%%/*}-$(sed -E 's|.*/attempts/([0-9]+)/.*|\1|' <<<"$path").json"
     ;;
-  actions/runs/*/artifacts\?*)
-    path="${path#actions/runs/}"
-    file="artifacts-${path%%/*}.json"
-    ;;
   actions/jobs/*/logs)
     path="${path#actions/jobs/}"
     file="log-${path%%/*}.txt"
@@ -1258,9 +1314,9 @@ FAKE
 chmod +x "$evidence_gh"
 
 evidence_job() {
-  local id="$1" shard="$2" conclusion="$3" started="$4" completed="$5" test_end="$6"
-  printf '{"id":%s,"name":"app (%s)","conclusion":"%s","started_at":"%s","completed_at":"%s","steps":[{"name":"Shard %s of 3","started_at":"%s","completed_at":"%s"}]}' \
-    "$id" "$shard" "$conclusion" "$started" "$completed" "$shard" "$started" "$test_end"
+  local id="$1" shard="$2" conclusion="$3" started="$4" completed="$5"
+  printf '{"id":%s,"name":"app (%s)","conclusion":"%s","started_at":"%s","completed_at":"%s"}' \
+    "$id" "$shard" "$conclusion" "$started" "$completed"
 }
 
 evidence_log() {
@@ -1274,12 +1330,9 @@ other="LauncherUITests testAShortPaneKeepsTheFilterBoxAndScrollsToTheLastEntry"
 shortcut="ShortcutOwnershipUITests testARemapOntoAnAppletKeyWinsAndWarnsOnce"
 printf '{"workflow_runs":[]}' >"$evidence/empty-runs.json"
 printf '# Flaky Tests\n\n## Potential\n\n### An entry with no Count line\n\n- Seen: once.\n' >"$evidence/flaky-none.md"
-printf '{"artifacts":[]}' >"$evidence/artifacts-3.json"
-printf '      - id: tested\n        timeout-minutes: 5\n      - id: test\n        timeout-minutes: 38\n' \
-  >"$evidence/ci.yml"
 
-# Run 1 failed the shortcut test. Run 2 failed a shard and reran it. Run 3's first shard ran to the
-# test step's limit, and its log is gone. Only run 5 counts toward the second first-try measurement:
+# Run 1 failed the shortcut test. Run 2 failed a shard and reran it. Run 3's first shard was
+# cancelled, and its log is gone. Only run 5 counts toward the second first-try measurement:
 # run 2 is too early, run 6 is a push, run 7 was cancelled, and run 8 ran no app job.
 cat >"$evidence/runs.json" <<'RUNS'
 {"workflow_runs":[
@@ -1293,19 +1346,19 @@ cat >"$evidence/runs.json" <<'RUNS'
   {"id":8,"name":"ci","run_attempt":1,"event":"pull_request","conclusion":"success","created_at":"2026-12-06T12:00:00Z"}]}
 RUNS
 printf '{"jobs":[{"id":9,"name":"package","conclusion":"success","started_at":"2026-11-27T09:00:00Z","completed_at":"2026-11-27T09:20:00Z"},%s]}' \
-  "$(evidence_job 10 0 failure 2026-11-27T09:00:00Z 2026-11-27T09:12:00Z 2026-11-27T09:11:00Z)" >"$evidence/jobs-1-1.json"
+  "$(evidence_job 10 0 failure 2026-11-27T09:00:00Z 2026-11-27T09:12:00Z)" >"$evidence/jobs-1-1.json"
 printf '{"jobs":[%s,%s]}' \
-  "$(evidence_job 20 0 success 2026-11-27T11:00:00Z 2026-11-27T11:10:00Z 2026-11-27T11:09:00Z)" \
-  "$(evidence_job 21 1 failure 2026-11-27T11:00:00Z 2026-11-27T11:12:00Z 2026-11-27T11:11:00Z)" >"$evidence/jobs-2-1.json"
+  "$(evidence_job 20 0 success 2026-11-27T11:00:00Z 2026-11-27T11:10:00Z)" \
+  "$(evidence_job 21 1 failure 2026-11-27T11:00:00Z 2026-11-27T11:12:00Z)" >"$evidence/jobs-2-1.json"
 printf '{"jobs":[%s,%s]}' \
-  "$(evidence_job 22 0 success 2026-11-27T11:00:00Z 2026-11-27T11:10:00Z 2026-11-27T11:09:00Z)" \
-  "$(evidence_job 23 1 success 2026-11-27T11:30:00Z 2026-11-27T11:42:00Z 2026-11-27T11:41:00Z)" >"$evidence/jobs-2-2.json"
+  "$(evidence_job 22 0 success 2026-11-27T11:00:00Z 2026-11-27T11:10:00Z)" \
+  "$(evidence_job 23 1 success 2026-11-27T11:30:00Z 2026-11-27T11:42:00Z)" >"$evidence/jobs-2-2.json"
 printf '{"jobs":[%s,%s]}' \
-  "$(evidence_job 30 0 cancelled 2026-11-27T12:00:00Z 2026-11-27T12:40:00Z 2026-11-27T12:38:00Z)" \
-  "$(evidence_job 31 1 success 2026-11-27T12:00:00Z 2026-11-27T12:10:00Z 2026-11-27T12:09:00Z)" >"$evidence/jobs-3-1.json"
+  "$(evidence_job 30 0 cancelled 2026-11-27T12:00:00Z 2026-11-27T12:40:00Z)" \
+  "$(evidence_job 31 1 success 2026-11-27T12:00:00Z 2026-11-27T12:10:00Z)" >"$evidence/jobs-3-1.json"
 for late in 5 6 7; do
   printf '{"jobs":[%s]}' \
-    "$(evidence_job "${late}0" 0 success 2026-12-06T09:00:00Z 2026-12-06T09:10:00Z 2026-12-06T09:09:00Z)" >"$evidence/jobs-$late-1.json"
+    "$(evidence_job "${late}0" 0 success 2026-12-06T09:00:00Z 2026-12-06T09:10:00Z)" >"$evidence/jobs-$late-1.json"
 done
 printf '{"jobs":[{"id":80,"name":"changes","conclusion":"success","started_at":"2026-12-06T12:00:00Z","completed_at":"2026-12-06T12:01:00Z"}]}' \
   >"$evidence/jobs-8-1.json"
@@ -1321,7 +1374,7 @@ evidence_log 31 "$other" passed
 expect_evidence() {
   local name="$1" expected="$2"
   CI_WAITING_EVIDENCE_GH="$evidence_gh" CI_WAITING_EVIDENCE_REPO=example/repo FAKE_EVIDENCE="$evidence" \
-    CI_WAITING_EVIDENCE_CACHE="$scratch/evidence-cache-$RANDOM" CI_WAITING_EVIDENCE_WORKFLOW="$evidence/ci.yml" \
+    CI_WAITING_EVIDENCE_CACHE="$scratch/evidence-cache-$RANDOM" \
     CI_WAITING_EVIDENCE_FLAKY="$evidence/flaky-none.md" \
     bash "$root/scripts/ci-waiting-evidence.sh" >"$scratch/evidence-out" 2>&1 || {
     echo "FAIL: $name: the report exited with an error" >&2
@@ -1337,13 +1390,8 @@ expect_evidence() {
 }
 
 expect_evidence "a shortcut test failure fires" "run 1 attempt 1, app (0)"
-expect_evidence "a job at the test step's limit fires and names its missing upload" \
-  "run 3 attempt 1, app (0): the test step ran 38 minutes, and ui-test-results-shard-0-attempt-1 is missing"
 expect_evidence "a job with no log is listed apart, not judged" \
   "Logs GitHub would not serve, so these jobs are not read above:"
-
-printf '{"artifacts":[{"name":"ui-test-results-shard-0-attempt-1"}]}' >"$evidence/artifacts-3.json"
-expect_evidence "a job at the limit names its upload" "ui-test-results-shard-0-attempt-1 was uploaded"
 
 # The script's own start moves with each measurement, so the fixture names the start its runs sit around.
 export CI_WAITING_EVIDENCE_REMEASURE_SINCE=2026-12-05T19:08:00Z

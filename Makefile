@@ -125,7 +125,7 @@ clean-test-processes: ## End xctest processes orphaned by a hung or cancelled te
 ##@ Test
 
 .PHONY: test-ci
-test-ci: ## Verify CI change detection, result gating, the package test time limit, and the waiting-evidence report with fixtures
+test-ci: ## Verify CI change detection, result gating, the package test time limit, the app job's step-limit budget, and the waiting-evidence report with fixtures
 	bash scripts/test-ci.sh
 
 .PHONY: test

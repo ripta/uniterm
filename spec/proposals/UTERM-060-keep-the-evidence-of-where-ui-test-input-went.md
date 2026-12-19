@@ -2,7 +2,7 @@
 
 **Status:** accepted
 **Created:** 2026-11-25
-**Updated:** 2026-12-04
+**Updated:** 2026-12-17
 
 ## Impacts
 
@@ -316,10 +316,11 @@ None.
   confirmed". M1's check that a failed `log show` says so detects it at the first failure. The in-app record is lost
   then too, which is accepted: without XCTest's event lines, its records could not be matched to unconfirmed events.
 - **Keeping the log adds time to a failed CI job** — likelihood: medium, impact: high. Mitigation: a `log show` over a
-  full suite's window runs after the tests, inside the job's time limit. If it pushed the job past the limit, the job
-  would be cancelled, and its upload, the test results included, would never run. M6 measures it on a failed shard.
-  M7 requires the results and the kept log to upload even when the job reaches its limit. Amended 2026-11-27; see
-  Decision Log.
+  shard's window runs after the tests, in a step with its own 2-minute limit. A collection that ran past it would lose
+  the kept log, but the step's failure does not stop the upload, so the test results would still upload. Each step
+  after setup carries its own limit, and the job's limit is their sum plus setup's budget. So only a slow setup can
+  carry a job to its limit, which would cancel the upload. M6 measures the collection on a failed shard. M7 proves the
+  upload after the test step reaches its limit. Amended 2026-12-17; see Decision Log.
 - **Recording changes the timing it measures** — likelihood: medium, impact: medium. Mitigation: pointer moves arrive
   at about 100 a second. In the `TerminalLinkUITests` entry, only the pointer moves and the debug logging differed
   between a failing and a passing run. M2 measures the cost over a burst that includes moves, and skips the hit test
@@ -628,18 +629,37 @@ All clock times here are UTC, on 2026-11-27. The proof is the first two failed s
 - The artifacts expire on 2026-12-04, after 7 days.
 - The upload at a job's time limit moved to M7. See Decision Log.
 
-### M7: The evidence uploads at a job's time limit
+### M7: The evidence uploads at the test step's time limit, and every later step is bounded
 
-**Status:** NOT STARTED
+**Status:** DONE
 
-Split from M6 on 2026-11-27; see Decision Log.
+Split from M6 on 2026-11-27. Amended 2026-12-17; see Decision Log.
 
-- The test results and the kept log still upload when a CI `app` job reaches its time limit
+- The test results and the kept log still upload when a CI `app` shard's test step reaches its time limit
+- Each step of a CI `app` job after setup carries its own time limit, and those limits plus setup's budget add up to
+  the job's limit. So only setup can carry a job to its limit
 
-**Pending override:** count run 48966876233's `app (0)` as M7's proof, or narrow the check to the test step's limit.
-The step limits and setup add up to the job's limit, so a long test run reaches the step's limit first. That path is
-proven: the results and the kept log uploaded after it fired. The job-limit path may never fire once the GhosttyKit
-build has its own step. See the 2026-12-17 Decision Log entry. Recommended by work-queue (best guess).
+**As built:**
+
+The proof is `app (0)` of run 48966876233, attempt 1, on 2026-12-12. Times are UTC. The 2026-12-17 Decision Log entry
+on that run holds the full reading.
+
+- The test step reached its 38-minute limit at 11:47:09.6, with no test failed. The job ended after 40:03, inside its
+  limit of 51 minutes at the time.
+- The follow-up collection step ran from 11:47:26 to 11:48:07. Its `log show` and gzip took 40.5 s over a window of
+  about 25 minutes.
+- `ui-test-results-shard-0-attempt-1` uploaded by 11:48:11.9, at 18,424,527 bytes. It holds two `.xcresult` bundles and
+  `ui-test-kept-log-shard-0.txt.gz`, at 3,860,726 bytes. The kept log holds 506,730 lines, from 11:22:36.276 to
+  11:47:25.834. Of them, 434,665 name `testmanagerd`, and 666 are the runner's lines.
+- The shard-start mark now has a 1-minute limit, the crash report upload 2 minutes, the collection step 2 minutes, and
+  the results upload 5 minutes. The job's limit rose from 66 to 69 minutes to cover the two steps the budget left out.
+  `make test-ci` checks that every `app` step after setup has a limit and that the limits add up to the job's.
+- The new step limits take effect on the next CI run. No CI run has proven them yet.
+- The 2-minute collection limit trades the kept log for the upload. A collection that ran past it would leave no
+  kept log, or a partial one. The test results would still upload.
+- The test step's timeout did not stop the tests. That stays open in
+  `spec/bugs/20261217-a-timed-out-ui-step-keeps-running-its-tests.md`.
+- `make ci-waiting-evidence` no longer checks for an `app` job at the test step's limit, since this milestone finished.
 
 ## Decision Log
 
@@ -833,6 +853,23 @@ build has its own step. See the 2026-12-17 Decision Log entry. Recommended by wo
     11:47:22.0. The larger bundle's test action finished at 11:47:54.6, with all 156 of its tests passed. The kept log
     ends at 11:47:25.8, partway into that last test, 29 s before the test action finished. The bundle finished 13 s
     before the upload began. (run best guess)
+- 2026-12-17: M7 amended and finished on run 48966876233's `app (0)`. Its heading read "The evidence uploads at a
+  job's time limit", and now names the test step's limit and the bounded steps after it. Its check read: "The test
+  results and the kept log still upload when a CI `app` job reaches its time limit". A pending override under it
+  recommended counting this run as the proof, or narrowing the check to the test step's limit, since the step limits
+  and setup add up to the job's limit. The check now reads that the results and the kept log upload when a shard's
+  test step reaches its limit. A second check makes the job's limit unreachable after setup. Every step of the `app`
+  job after setup now carries its own `timeout-minutes`, and the job's limit is their sum plus setup's 5 minutes. The
+  collection step gets 2 minutes and the results upload 5, the budgets the job's comment already named. The plan held
+  that only setup, the collection, and the upload lacked a limit. That was wrong. The shard-start mark and the crash
+  report upload lacked one too, and the budget left both out. They get 1 and 2 minutes, and the job's limit rises from
+  66 to 69 minutes. A step stopped at its own limit fails, and the steps after it still run. So no step after setup
+  can cancel the upload. The risk "Keeping the log adds time to a failed CI job" now says so. It read: "a `log show`
+  over a full suite's window runs after the tests, inside the job's time limit. If it pushed the job past the limit,
+  the job would be cancelled, and its upload, the test results included, would never run. M6 measures it on a failed
+  shard. M7 requires the results and the kept log to upload even when the job reaches its limit." The time-limit check
+  left `make ci-waiting-evidence`. The user was asked on 2026-12-17 which way M7 should finish, and answered that they
+  did not care. So the narrowing stands as the run's best guess, and the user may reopen it. (run best guess)
 
 ## References
 

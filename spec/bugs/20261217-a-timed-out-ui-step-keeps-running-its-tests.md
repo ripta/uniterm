@@ -49,4 +49,4 @@ This needs a design call.
 
 ## Found by
 
-UTERM-060 M7, which read this run as the proof that the evidence uploads at a job's time limit.
+UTERM-060 M7, which read this run as the proof that the evidence uploads at the test step's time limit.
