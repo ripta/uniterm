@@ -19,11 +19,15 @@ final class ExecResultHoldTests: XCTestCase {
   private var ended: [ExecDriverChannel.End] = []
   private var channels: [ExecDriverChannel] = []
 
+  /// How many capture reads `windowHost` has answered.
+  private var answeredCaptureReads = 0
+
   override func setUp() async throws {
     center = StatusCenter()
     applet = ResultFixture()
     dispatcher = ControlDispatcher()
     ended = []
+    answeredCaptureReads = 0
   }
 
   override func tearDown() async throws {
@@ -205,6 +209,8 @@ final class ExecResultHoldTests: XCTestCase {
 
       switch request {
       case .readResult(_, let offset):
+        answeredCaptureReads += 1
+
         let chunk = Data(repeating: 7, count: ResultLimits.live.driverChunkBytes)
 
         reply(
@@ -281,9 +287,13 @@ final class ExecResultHoldTests: XCTestCase {
     let gate = NSTemporaryDirectory() + "gate-\(UUID().uuidString)"
     let channel = try mixed(captures: 12, commands: 0, gate: gate)
 
-    await waitUntil("the driver has sent its reads") {
-      historyTexts.contains("reads sent") && channel.heldReadCount > 0
+    // The driver's "reads sent" line comes through stderr, so it can arrive before the last reads do.
+    // A read that arrives after the revoke is answered with a chunk.
+    await waitUntil("every read has reached the channel") {
+      answeredCaptureReads + channel.heldReadCount == 12
     }
+
+    XCTAssertGreaterThan(channel.heldReadCount, 0, "no read was held")
 
     let revoked = AppletCommandError(.refused, "revoked", reason: "ended")
 

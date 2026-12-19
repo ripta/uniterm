@@ -1004,12 +1004,14 @@ final class ExecDriverChannelTests: XCTestCase {
   /// proves the channel asks for the drop.
   func testEndingTheCommandsDropsTheInvocationsThatWaitBehindAStalledReader() async throws {
     let release = scratch.appendingPathComponent("release")
+    let received = scratch.appendingPathComponent("received")
     var answer: ControlDispatcher.Reply?
 
     let channel = try start(
       "declare",
       [
-        #"{"commands":[{"name":"rerun","title":"Rerun"}]}"#, "wait:\(release.path)",
+        #"{"commands":[{"name":"rerun","title":"Rerun"}]}"#, "record:\(received.path)",
+        "wait:\(release.path)",
       ],
       host: { request, reply in
         if case .declareCommands = request { answer = reply }
@@ -1038,14 +1040,23 @@ final class ExecDriverChannelTests: XCTestCase {
 
     XCTAssertTrue(FileManager.default.createFile(atPath: release.path, contents: Data()))
 
+    // The history cannot prove this. The app keeps 64 lines of stderr between two drains and drops
+    // the rest, and the driver logs two lines for each event.
+    var frames: [Substring] = []
+
     await waitUntil("the driver hears the end of its commands") {
-      historyTexts.contains("commands state: ended revoked")
+      let text = (try? String(contentsOf: received, encoding: .utf8)) ?? ""
+
+      frames = text.split(separator: "\n")
+
+      return frames.contains { $0.contains(#""type":"commands""#) && $0.contains("revoked") }
     }
 
     XCTAssertEqual(channel.phase, .connected)
-    XCTAssertTrue(historyTexts.contains("got event slide-shown"))
+    XCTAssertEqual(
+      frames.filter { $0.contains(#""type":"event""#) }.count, 400, "the driver missed an event")
     XCTAssertFalse(
-      historyTexts.contains { $0.hasPrefix("got invocation") }, "the driver heard an invocation")
+      frames.contains { $0.contains(#""type":"invocation""#) }, "the driver heard an invocation")
   }
 
   /// Catches a run's end that still writes what waits in the queue. The driver ignores SIGTERM and

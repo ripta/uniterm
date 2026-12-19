@@ -541,9 +541,24 @@ final class PackageProtocolTests: XCTestCase {
       peer, begin: contents.begin(entry: .native, capabilities: []), segments: contents.segments)
 
     let runs = self.runs.path
+    let sent = ContinuousClock.now
     let (text, folders) = try await Task.detached { () throws -> (String, [String]) in
       while true {
-        let frame = try peer.readFrame(limit: ScriptAppMessage.bodyLimit(type:))
+        let frame: (type: UInt8, body: Data)
+
+        // A failed read throws an error whose report leaves out its errno. The message adds it, and
+        // the files left in the runs root tell a slow write or removal from a missing answer.
+        do {
+          frame = try peer.readFrame(limit: ScriptAppMessage.bodyLimit(type:))
+        } catch {
+          let left = FileManager.default.enumerator(atPath: runs)?.allObjects.count ?? 0
+
+          XCTFail(
+            "no refusal \(ContinuousClock.now - sent) after the send: \(error), "
+              + "\(left) items in the runs root")
+          throw error
+        }
+
         let folders = (try? FileManager.default.contentsOfDirectory(atPath: runs)) ?? []
 
         switch try ScriptAppMessage.decode(type: frame.type, body: frame.body) {
