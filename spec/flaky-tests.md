@@ -73,6 +73,22 @@ fixed ones.
 
 ## Potential
 
+### `ExecDriverChannelTests.testEndingTheCommandsDropsTheInvocationsThatWaitBehindAStalledReader`, a dropped stderr line
+
+- Seen: 2026-12-19, once, in CI run 50536417588, job `package (0)`, on PR #279, which did not change this test or the
+  code it covers.
+- Evidence: `ExecDriverChannelTests.swift:1041` failed with "timed out waiting until the driver hears the end of its
+  commands". The test took 18.1 s.
+- Cause, reproduced: the driver logged two stderr lines for each of 400 events, and the test looked for a later line in
+  the status history. The app keeps 64 lines of stderr between two drains on the main thread and drops the rest. A main
+  thread that drained too slowly lost the line the test waited for. With the main thread held for 1.5 s after the
+  release, the test failed the same way. A lost line could also have hidden an invocation the driver heard.
+- Fix: "Read what the driver heard from a file, not from its stderr". The driver writes each message it reads to a file,
+  and the test also requires all 400 events. It passed with the same hold, and it failed with the product's drop of
+  queued invocations removed.
+- N: not counted yet. The CI attempts that ran the test before the fix have not been listed.
+- Status: fixed. Stays under Potential until its N is counted and reached.
+
 ### `ExecResultHoldTests.testARevokeReplacesQueuedCaptureReplyChunksWithEndedErrors`, a revoke before the last reads arrived
 
 - Seen: 2026-12-19, once, in a local `make test-package` run while another project's tests kept the machine at a load

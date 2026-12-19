@@ -161,6 +161,11 @@ sub resolve_leaves {
 # carries it only when the driver's read scope holds what the pane shows.
 my $last_partial;
 
+# The file a "record:PATH" argument opened, or undef. observe then writes each message there, and
+# logs nothing. The app keeps only so much stderr between two reads of it and drops the rest, so a
+# test that must miss no message reads this file.
+my $record;
+
 # Logs one line from the app to stderr, and answers an advance request. Each line goes out as one
 # string. STDERR is unbuffered, so a list would be one write per piece, and a reader can wake
 # between them.
@@ -169,6 +174,10 @@ sub observe {
     $last_partial = $message->{data}{partial}
         if $message->{type} eq "event" && ref $message->{data} eq "HASH"
         && exists $message->{data}{partial};
+    if (defined $record) {
+        print $record $json->encode($message) . "\n";
+        return;
+    }
     print STDERR "got $message->{type}" . (defined $message->{name} ? " $message->{name}" : "")
         . (defined $message->{command} ? " $message->{command}" : "")
         . (defined $message->{error} ? " $message->{error}{code}" : "") . "\n";
@@ -285,6 +294,7 @@ if ($mode eq "script") {
     # Sends each declaration in the arguments, a JSON object with a "commands" list, one at a time.
     # It waits for the answer to one before it sends the next, and logs every line it reads. An
     # argument "wait:PATH" waits until that file exists, so a test decides when the next goes. An
+    # argument "record:PATH" writes every later line to that file and logs none of them. An
     # argument "command:JSON" sends a command to the driver's own pane, with the JSON's "name" and
     # "arguments", and does not wait for its answer. An argument "request:JSON" sends that message
     # as a request, such as a read request, and waits for its answer. An argument "settle:JSON"
@@ -300,6 +310,11 @@ if ($mode eq "script") {
         if ($text =~ /^wait:(.*)$/) {
             my $path = $1;
             wait_until(sub { -e $path });
+            next;
+        }
+        if ($text =~ /^record:(.*)$/) {
+            open($record, ">", $1) or die "cannot write $1: $!";
+            $record->autoflush(1);
             next;
         }
         if ($text =~ /^command:(.*)$/) {
