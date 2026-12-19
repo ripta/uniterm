@@ -304,6 +304,29 @@ final class BrowserTabsTests: XCTestCase {
     XCTAssertEqual(harness.applet.tabCount, 1)
   }
 
+  /// Catches a detached web view that keeps a callback into its tab. A view that outlived its tab
+  /// and still took input would clear the tab's controller attribution, or start an image download
+  /// for it. The test holds the view, so it outlives the close.
+  func testAClosedTabsWebViewKeepsNoCallbackIntoTheTab() async throws {
+    let harness = try await harness()
+    defer { harness.stop() }
+
+    harness.applet.openTab()
+    await harness.load("/b", expecting: "B")
+
+    let view = try XCTUnwrap(harness.applet.tab.webView as? BrowserWebView)
+
+    let result = await harness.applet.closeCurrentTab()
+
+    XCTAssertEqual(result, .closed)
+    XCTAssertNil(view.onHistoryButton)
+    XCTAssertNil(view.onMouseUp)
+    XCTAssertNil(view.onUserInput)
+    XCTAssertNil(view.onMenuChoice)
+    XCTAssertNil(view.onDownloadLinkChoice)
+    XCTAssertNil(view.onDownloadImageChoice)
+  }
+
   /// Catches a bar close that resolves its index only when the close runs. A tab closes before the
   /// queued close runs, so the clicked tab shifts down one place. The clicked tab closes, and its
   /// neighbor stays.
