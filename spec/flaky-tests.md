@@ -92,7 +92,8 @@ fixed ones.
   failed before the fix with 452608 red pixels, and passes now. The fix replaces "Make the frame capture fixture's child
   wait for its size", which held the child back in the fixture alone.
 - Checked on the M6: 2026-12-19, with the class run alone in 5 rounds. Before the fix, 23 of 35 test runs failed. With it,
-  all 40 passed, the new test included, and none took longer than 1.2 s. A full package run there is still to come.
+  all 40 passed, the new test included, and none took longer than 1.2 s. The class also passed in 3 of 3 full CI-style
+  runs there later that day.
 - The app had the same fault. See `spec/bugs/20261219-a-fast-program-draws-before-its-pane-is-sized.md`.
 - N: none. No CI attempt has failed this way.
 - Status: fixed, and confirmed on the M6. Stays under Potential, since an entry with no CI failure has no N.
@@ -113,9 +114,12 @@ fixed ones.
   `testTwoControllersWithDifferentSettingsDoNotUndoEachOther` failed before the fix with 11 changes where 1 was due.
 - Also fixed: "Release each window test's fixture when the test ends". The test went from 2.9 s to 0.4 s after the other
   window tests on the M3 Max.
-- Not explained: why it hung only after the UI tests. The fix has not run on the M6.
+- Checked on the M6: 2026-12-19, in 3 full CI-style runs across two VMs, with the window tests from M on after the UI
+  tests. That is the order that hung. All 3 runs passed, and this test took 0.24 to 0.31 s. The runs used a Makefile
+  patch, not merged, that runs the window tests as a target of their own.
+- Not explained: why it hung only after the UI tests.
 - N: none. No CI attempt is known to have failed this way.
-- Status: fixed. Stays under Potential, since an entry with no CI failure has no N.
+- Status: fixed, and confirmed on the M6. Stays under Potential, since an entry with no CI failure has no N.
 
 ### `ExecDriverChannelTests.testEndingTheCommandsDropsTheInvocationsThatWaitBehindAStalledReader`, a dropped stderr line
 
