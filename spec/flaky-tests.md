@@ -2926,7 +2926,13 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
   start in the run.
 - Checked: both passed alone right after, and the whole `TerminalUITests` class passed, 12 tests. The row changes the
   main window's key-equivalent route only for synthesized browser events, which a terminal key never is.
-- Status: unresolved. It fails only in the full suite's order.
+- Seen again: 2026-12-19, in a local run of `TerminalUITests` and `ReplUITests`, in
+  `testCommandQAsksWhileAProgramRunsAndCancelKeepsTheApp` alone. The kept log shows a person typing. uniterm took three
+  `keyDown` events with `source_pid=0` in the terminal, one of them between the keys of the test's `sleep 300`. So the
+  shell did not get that command as typed, and Cmd-Q then had no running program to ask about. Pointer moves with
+  `source_pid=0` and two activations of Chrome fall in the same test. It passed 6 of 6 reruns.
+- Status: the 2026-12-19 sighting is outside input, not a flake. The 2026-11-29 sightings stay unresolved, since they kept
+  no such log.
 
 ### `ExecPaneUITests.testWindowShortcutsWorkWhileTheDriverStalls`, quit by outside keys
 
