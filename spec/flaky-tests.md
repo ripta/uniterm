@@ -97,6 +97,26 @@ fixed ones.
 - N: none. No CI attempt has failed this way.
 - Status: fixed, and confirmed on the M6. Stays under Potential, since an entry with no CI failure has no N.
 
+### `WindowSetTests.testAnAppearanceChangeReachesEveryOpenWindow`, two appearance controllers undoing each other
+
+- Seen: 2026-12-19, in local runs on the M6. The window tests from M on ran after about 30 minutes of UI tests in the same
+  VM. The test took 91.6 s once, and passed the 120 s limit twice. It never hung in a freshly started VM.
+- Evidence: a sample of the hung process had 1,838 of 1,885 main-thread samples in an appearance controller's write of
+  the app's appearance.
+- Cause: each controller wrote its own setting back whenever the app's effective appearance changed. Two live
+  controllers with different settings undid each other for as long as both lived. Reproduced on an M3 Max with two
+  controllers and no windows. They passed 4,000 writes, and nothing else on the main actor got a turn.
+- The second controller came from an earlier test. XCTest keeps every test instance until the process ends, and 27 test
+  classes never cleared their fixture. When this test started, 394 controllers and 236 main windows were still alive.
+  Each appearance change redrew all of those windows, which is why the test slowed down as more tests ran before it.
+- Fix: "Stop two appearance controllers from undoing each other". Only a settings change writes the app's appearance now.
+  `testTwoControllersWithDifferentSettingsDoNotUndoEachOther` failed before the fix with 11 changes where 1 was due.
+- Also fixed: "Release each window test's fixture when the test ends". The test went from 2.9 s to 0.4 s after the other
+  window tests on the M3 Max.
+- Not explained: why it hung only after the UI tests. The fix has not run on the M6.
+- N: none. No CI attempt is known to have failed this way.
+- Status: fixed. Stays under Potential, since an entry with no CI failure has no N.
+
 ### `ExecDriverChannelTests.testEndingTheCommandsDropsTheInvocationsThatWaitBehindAStalledReader`, a dropped stderr line
 
 - Seen: 2026-12-19, once, in CI run 50536417588, job `package (0)`, on PR #279, which did not change this test or the
