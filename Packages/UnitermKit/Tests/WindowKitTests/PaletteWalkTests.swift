@@ -50,6 +50,7 @@ final class PaletteWalkTests: XCTestCase {
 
   override func tearDown() async throws {
     fixture.cleanUp()
+    fixture = nil
   }
 
   private func makeFixture() throws -> WindowFixture {

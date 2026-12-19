@@ -20,6 +20,7 @@ final class FocusMarkTests: XCTestCase {
 
   override func tearDown() async throws {
     fixture.cleanUp()
+    fixture = nil
   }
 
   /// Catches a mark that follows a responder AppKit picks on its own in a window that is not key,

@@ -20,6 +20,7 @@ final class TabMenuTests: XCTestCase {
 
   override func tearDown() async throws {
     fixture.cleanUp()
+    fixture = nil
   }
 
   private func applet(_ pane: NodeID? = nil) throws -> FakeApplet {

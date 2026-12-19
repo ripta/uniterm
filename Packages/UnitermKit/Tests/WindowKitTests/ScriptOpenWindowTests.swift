@@ -52,6 +52,11 @@ final class ScriptOpenWindowTests: XCTestCase {
     host.stop()
     fixture.cleanUp()
     try? FileManager.default.removeItem(at: directory)
+
+    fixture = nil
+    spy = nil
+    host = nil
+    anchor = nil
   }
 
   private func connect(_ paths: [String]) async throws -> FramedSocket {

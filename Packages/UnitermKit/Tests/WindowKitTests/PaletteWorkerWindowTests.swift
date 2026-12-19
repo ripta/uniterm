@@ -33,6 +33,10 @@ final class PaletteWorkerWindowTests: XCTestCase {
 
   override func tearDown() async throws {
     fixture.cleanUp()
+    fixture = nil
+    stepped = nil
+    refreshWake = nil
+    pendingWake = nil
   }
 
   private func applet(_ pane: NodeID) throws -> FakeApplet {

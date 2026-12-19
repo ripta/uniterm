@@ -70,6 +70,10 @@ final class ExternalFormWindowTests: XCTestCase {
     for controller in windows.controllers { controller.window?.close() }
 
     testDefaults.discard()
+
+    testDefaults = nil
+    windows = nil
+    scripting = nil
   }
 
   private func caller(window: UInt64? = nil) -> ScriptCaller {

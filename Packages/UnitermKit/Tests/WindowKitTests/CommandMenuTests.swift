@@ -23,6 +23,9 @@ final class CommandMenuTests: XCTestCase {
   override func tearDown() async throws {
     NSApp.mainMenu = savedMenu
     fixture.cleanUp()
+
+    fixture = nil
+    installed = nil
   }
 
   private func registry(extra: [AppletCommandSet] = []) -> CommandRegistry {

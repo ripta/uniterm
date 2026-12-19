@@ -56,6 +56,9 @@ final class ExecScriptDriverTests: XCTestCase {
     fixture.cleanUp()
     host.stop()
     try? FileManager.default.removeItem(at: folder)
+
+    host = nil
+    fixture = nil
   }
 
   // MARK: Helpers

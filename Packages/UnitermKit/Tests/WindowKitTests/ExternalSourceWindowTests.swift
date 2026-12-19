@@ -75,6 +75,10 @@ final class ExternalSourceWindowTests: XCTestCase {
     for controller in windows.controllers { controller.window?.close() }
 
     testDefaults.discard()
+
+    testDefaults = nil
+    windows = nil
+    scripting = nil
   }
 
   // MARK: Helpers

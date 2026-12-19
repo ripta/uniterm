@@ -46,6 +46,9 @@ final class CommandPaletteTests: XCTestCase {
   override func tearDown() async throws {
     NSApp.mainMenu = savedMenu
     fixture.cleanUp()
+
+    fixture = nil
+    installed = nil
   }
 
   private func applet(_ pane: NodeID) throws -> FakeApplet {

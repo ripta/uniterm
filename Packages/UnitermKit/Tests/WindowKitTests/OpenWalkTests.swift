@@ -195,6 +195,7 @@ final class OpenWalkTests: XCTestCase {
 
   override func tearDown() async throws {
     fixture.cleanUp()
+    fixture = nil
   }
 
   private let link = URL(string: "https://example.com/page")!

@@ -60,6 +60,9 @@ final class PopOutHostWindowTests: XCTestCase {
     host.stop()
     fixture.cleanUp()
     try? FileManager.default.removeItem(at: directory)
+
+    fixture = nil
+    host = nil
   }
 
   private func connect() async throws -> FramedSocket {

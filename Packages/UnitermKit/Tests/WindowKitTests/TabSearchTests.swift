@@ -25,6 +25,8 @@ final class TabSearchTests: XCTestCase {
 
   override func tearDown() async throws {
     fixture.cleanUp()
+    fixture = nil
+    wake = nil
   }
 
   private func applet(_ pane: NodeID) throws -> FakeApplet {

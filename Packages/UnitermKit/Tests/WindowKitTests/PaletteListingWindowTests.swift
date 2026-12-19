@@ -31,6 +31,9 @@ final class PaletteListingWindowTests: XCTestCase {
 
   override func tearDown() async throws {
     fixture.cleanUp()
+    fixture = nil
+    stepped = nil
+    refreshWake = nil
   }
 
   private func applet(_ pane: NodeID) throws -> FakeApplet {
