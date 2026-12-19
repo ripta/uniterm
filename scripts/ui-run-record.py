@@ -31,8 +31,8 @@ the daemon that reached it. Start times are seconds since the epoch. Fields are 
 keeps every field it does not know, on the record and on each entry. A field that is missing or has
 the wrong type reads as the value that warns. A record with a higher format refuses.
 
-Exit status: 0 when the step did its work. 1 when start refuses the run, or finish could not record
-the run's reaches. 2 on a usage error.
+Exit status: 0 when the step did its work. 1 when start or finish could not use the record. 2 on a
+usage error. run-ui-tests.sh only warns on a 1, so the record never stops a run or changes its result.
 """
 
 from __future__ import annotations
@@ -79,7 +79,7 @@ SERVICE_LINE = re.compile(r"^(?P<pid>\d+)\s+\S+\s+(?P<label>\S+)$")
 
 
 class Refusal(Exception):
-    """A start that must not run, or a finish that could not record. The text says why."""
+    """A start or a finish that could not use the record. The text says why."""
 
 
 @dataclass
@@ -291,7 +291,7 @@ def scan(raw: bytes) -> list[str]:
 
 def unreadable(path: Path, reason: str, raw: bytes) -> Refusal:
     lines = [f"error: the record of reached apps, {path}, cannot be read: {reason}."]
-    lines.append("A UI run does not start without it, since it names the apps a run must not reach.")
+    lines.append("It names the apps a run could crash, and no run records its reaches until it can be read.")
     found = scan(raw)
     if found:
         lines.append("A plain scan of the file finds these bundle IDs and paths:")
@@ -480,7 +480,7 @@ def stuck(marker: Path, reason: str) -> str:
     return "\n".join(
         [
             f"error: a UI run left the marker {marker}, and its window cannot be read: {reason}.",
-            "That run ended before it recorded the apps it reached, so a run that starts now could crash one.",
+            "That run ended before it recorded the apps it reached, so a run could crash one of them.",
             "After a logout or a restart, nothing that run reached can still hold its session, so the marker is",
             "safe to delete then. Only the user deletes it.",
         ]
@@ -622,7 +622,7 @@ def finish(record: Path, products: list[str], since: int, marker: Path) -> int:
     elif not witnessed:
         print(
             f"warning: the log holds no '{WITNESS}' line for this run. A run that ends by SIGKILL could then not be "
-            "recorded later, and the next start would refuse.",
+            "recorded later, and no later run would record its own reaches.",
             file=sys.stderr,
         )
 

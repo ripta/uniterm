@@ -2076,7 +2076,7 @@ if compgen -G "$UNITERM_UI_RECORD_DIR/.record.json.*" >/dev/null; then
 fi
 echo "PASS: each record write renames its finished file into place"
 
-# A run whose record write fails exits nonzero, even when its tests passed. The fake test command
+# A run whose record write fails warns, and keeps the status its tests gave it. The fake test command
 # makes the record's folder read-only, so the exit trap cannot write the record.
 cat >"$scratch/record-read-only" <<'FAKE'
 #!/usr/bin/env bash
@@ -2086,11 +2086,11 @@ chmod +x "$scratch/record-read-only"
 status="$(UNITERM_UI_PRODUCTS="$reach_products" RUNNER_LOG_FIXTURE="$scratch/runner-reaches" \
   RUNNER_PS_FIXTURE="$scratch/ps-daemon-a" run_runner "$scratch/record-read-only")"
 chmod -R u+w "$UNITERM_UI_RECORD_DIR"
-expect_runner "a passing run whose record write fails exits nonzero" 1 "$status" \
+expect_runner "a passing run whose record write fails warns and passes" 0 "$status" \
   "this run's reaches could not be written to the record of reached apps"
 
 # test-ci's runs use the scratch record. A real record at the default place, here one that cannot be
-# read, neither refuses them nor takes their entries. Without the scratch record, the same run refuses.
+# read, neither warns them nor takes their entries. Without the scratch record, the same run warns.
 fake_home="$scratch/home"
 mkdir -p "$fake_home/.local/state/uniterm/ui-run-record"
 printf 'not a record\n' >"$fake_home/.local/state/uniterm/ui-run-record/record.json"
@@ -2101,8 +2101,16 @@ status=0
 HOME="$fake_home" PATH="$runner_bin:$PATH" UNITERM_UI_LOCK_HELD=1 UNITERM_UI_RECORD_DIR='' \
   UNITERM_UI_LOCK_FILE="$scratch/runner.lock" UNITERM_UI_PRODUCTS="$reach_products" \
   bash "$root/scripts/run-ui-tests.sh" true >"$scratch/runner-stdout" 2>"$scratch/runner-stderr" || status=$?
-expect_runner "with the folder variable cleared, as make clears it, a run reads the user's record" 1 "$status" \
+expect_runner "with the folder variable cleared, as make clears it, a run reads the user's record" 0 "$status" \
   "$fake_home/.local/state/uniterm/ui-run-record/record.json, cannot be read"
+expect_runner "a run whose record cannot be read goes on without it" 0 "$status" \
+  "warning: this run goes on, and the apps it reaches are not recorded."
+status=0
+HOME="$fake_home" PATH="$runner_bin:$PATH" UNITERM_UI_LOCK_HELD=1 UNITERM_UI_RECORD_DIR='' \
+  UNITERM_UI_LOCK_FILE="$scratch/runner.lock" UNITERM_UI_PRODUCTS="$reach_products" \
+  bash "$root/scripts/run-ui-tests.sh" false >"$scratch/runner-stdout" 2>"$scratch/runner-stderr" || status=$?
+expect_runner "a failing run whose record cannot be read still fails" 1 "$status" \
+  "warning: this run goes on, and the apps it reaches are not recorded."
 
 # A new worktree must find the main checkout's Ghostty cache. A worktree with its own empty cache
 # rebuilds Ghostty and fetches its packages, which fails while a package host is down.

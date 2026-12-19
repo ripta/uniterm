@@ -1049,7 +1049,9 @@ are in the Decision Log. The WezTerm entry already in the record has no policy. 
 - 2026-12-18 (user): The stop for an open app is replaced with a warning, and the run goes on. This supersedes the
   stop the user kept on 2026-12-16. The stop blocked a run because WezTerm was open, and clearing it meant quitting
   the app the stop was there to protect. M5's exit criteria that name a refusal for an open app now mean the warning.
-  The refusals for a record or a leftover window that cannot be read are unchanged.
+  A record or a leftover window that cannot be read, and a record that cannot be written, now warn too. A crash of
+  another app no longer stops a session's UI runs. Correction of fact: the user works in a terminal multiplexer, so a
+  crash of the terminal app does not end its shells.
 
 ## References
 
