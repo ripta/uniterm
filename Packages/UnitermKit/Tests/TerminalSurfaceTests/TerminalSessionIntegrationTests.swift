@@ -2046,10 +2046,15 @@ final class TerminalSessionIntegrationTests: XCTestCase {
   /// A child at a shell prompt that takes clicks. It prints the prompt marks with `click_events`,
   /// so libghostty writes a click on the prompt line to the pty as `ESC [ < 0 ; x ; y M`. The child
   /// never asks to hear the mouse. The tty echoes what it reads, so a click shows as `^[[<`.
-  private func startClickablePrompt() async throws -> (session: any TerminalSession, row: Int) {
+  ///
+  /// The child draws its prompt once, so it marks the prompt `redraw=0`. Without that, libghostty
+  /// erases the prompt on a resize and waits for a shell to draw it again.
+  private func startClickablePrompt(
+    then rest: String = "exec cat -v"
+  ) async throws -> (session: any TerminalSession, row: Int) {
     let session = try startProgram([
       "/bin/sh", "-c",
-      "printf '\\033]133;A;click_events=1\\033\\\\prompt> \\033]133;B\\033\\\\'; exec cat -v",
+      "printf '\\033]133;A;redraw=0;click_events=1\\033\\\\prompt> \\033]133;B\\033\\\\'; \(rest)",
     ])
 
     try await waitUntil("the prompt") { screen(session).contains("prompt>") }
@@ -2085,6 +2090,24 @@ final class TerminalSessionIntegrationTests: XCTestCase {
 
     XCTAssertTrue(report.contains("login"), report)
     XCTAssertTrue(report.contains("load averages"), report)
+  }
+
+  /// Catches a prompt fixture whose prompt a resize erases. libghostty clears a marked prompt when
+  /// the terminal resizes, for the shell to draw again, and this child never does. The window sizes
+  /// a new session as its child starts, so that resize can land after the prompt. This test resizes
+  /// after the prompt on purpose.
+  func testAResizeLeavesTheClickablePromptOnScreen() async throws {
+    let (session, _) = try await startClickablePrompt(
+      then: "trap 'stty size | sed \"s/^/S:/;s/ /x/\"' WINCH; while :; do sleep 0.05; done")
+
+    session.resize(to: CGSize(width: 400, height: 200))
+
+    let size = session.gridSize
+    let expected = "S:\(size.rows)x\(size.columns)"
+
+    try await waitUntil("stty to report \(expected)") { screen(session).contains(expected) }
+
+    XCTAssertTrue(screen(session).contains("prompt>"), screen(session))
   }
 
   /// Proves the prompt fixture: with input on, a click on the prompt line is written to the child.

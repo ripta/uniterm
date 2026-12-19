@@ -73,20 +73,27 @@ fixed ones.
 
 ## Potential
 
-### `TerminalSessionIntegrationTests.testAClickOnAPromptWritesNothingWhileInputIsOff`, no prompt in 20 s
+### `TerminalSessionIntegrationTests.testAClickOnAPromptWritesNothingWhileInputIsOff`, a prompt erased by the first resize
 
-- Seen: 2026-12-19, once in CI, in `package (0)` attempt 1 of PR #268's run 50429287644, at 02:25. #268 changes only a
-  browser tab's detach. `TerminalSessionIntegrationTests.swift:146` failed with "timed out waiting for the prompt".
-- Evidence: the screen held only `login`'s "Last login" line. The test before it runs the same fixture, and passed in
-  0.2 s. So `login` started and wrote to the terminal, and the program's `prompt>` never showed.
-- Cause: unknown. Three causes fit. `login` could have stalled before it started the program. The shell could have
-  stalled before its `printf`. The program could have written its prompt, and the terminal not shown it.
-- Tracing: "Name the session's processes when a terminal test's wait times out". Each timed-out wait in the class now
-  prints the processes under the test from `ps`, with their state, wait channel, and CPU time, and the load averages.
-  At the next sighting, a `login` with no child names `login`. A child that still runs `/bin/sh` names the shell. A
-  running `cat -v` names the terminal.
-- No N: one sighting and no fix yet.
-- Status: tracing added. Stays under Potential until a sighting names the cause.
+- Seen: 2026-12-19, in CI `package (0)` attempt 1 of PR #268's run 50429287644, at 02:25. The wait for the prompt ran
+  out after 20 s, with only `login`'s "Last login" line on the screen. Seen again the same day, in `package (0)`
+  attempt 1 of PR #272's run 50432122449, at 03:03, in `testATimedOutWaitWouldNameTheSessionsProcesses`. That test
+  uses the same prompt fixture, `startClickablePrompt`.
+- Evidence: the second sighting ran with the new process report. `cat -v` had run for 20 s. So the shell had already
+  printed the prompt, and the terminal had lost it.
+- Cause, reproduced: libghostty erases a marked prompt when the terminal resizes, and expects the shell to draw it
+  again. The fixture's child draws its prompt once. The window sizes a new session as its child starts, so a fast
+  child could print its prompt before that resize.
+- Fix: "Keep the clickable prompt fixture's prompt through a resize". The fixture marks its prompt `redraw=0`, which
+  tells libghostty to leave it. `testAResizeLeavesTheClickablePromptOnScreen` resizes after the prompt. It failed
+  before the fix with the screen CI showed, and passes now.
+- Also added: "Name the session's processes when a terminal test's wait times out". Each timed-out wait in the class
+  prints the processes under the test from `ps`, with their state and the load averages.
+- N: 2 failures in the 27 CI attempts that ran the fixture's tests from 2026-12-12 to 2026-12-19.
+- Count: `TerminalSessionIntegrationTests.testAClickOnAPromptWritesNothingWhileInputIsOff`,
+  `TerminalSessionIntegrationTests.testATimedOutWaitWouldNameTheSessionsProcesses` since "Keep the clickable prompt
+  fixture's prompt through a resize", N 14.
+- Status: fixed. Stays under Potential until CI runs are clean.
 
 ### `DocumentHelperTests.testACrashingHelperLeavesThePaneRunningWithAMessage`, a fresh helper ended before its hello
 
