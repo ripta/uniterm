@@ -80,10 +80,8 @@ session. Runs crashed Finder, WezTerm, and Chrome this way. See
   newer than the run's start that are not uniterm's, such as `testmanagerd`, Finder, or another app.
 - Read each such report before acting on it. It counts against the run only when its process is `testmanagerd`, or
   when `XCTAutomationSupport` is among its loaded images. The crashes this section is about all held that library.
-- When one counts, start no more UI runs in that session. Tell the user at once, with the report's name and the
-  crashed thread's stack. Record the remaining UI classes as not run.
-- A report that does not count stops nothing. Name it in the session's report, with its process and its crashed
-  thread, and go on with the UI runs.
+- A crash of another app never stops the UI runs. Name each report in the session's report, with its process and its
+  crashed thread, say whether it counts, and go on.
 - A session that cannot read that folder says so after the first UI run. It does not go on as if the folder were
   clean.
 - No test drives an app the user may have open, such as Finder or Calculator. A test that needs another app in front
@@ -100,12 +98,11 @@ session. Runs crashed Finder, WezTerm, and Chrome this way. See
 - A run warns at its start when a recorded app still runs and the daemon that reached it does not. The run goes on. An
   open app never blocks a run, so do not hold a run back for one or ask the user to reopen it first. Pass the warning
   on in the run's report.
-- A run refuses to start only when the record cannot be read, or when a run that ended early left a marker whose log
-  window cannot be read. Tell the user at once, with the refusal's text. Record the refused classes as not run.
+- The record never stops a run or changes its result. A run that cannot read or write it warns and goes on. Pass that
+  warning on in the run's report too.
 - Never delete or edit the record or its markers. Never quit, end, reopen, or kickstart an app that a warning or a
-  closing summary names, and never run a command either one prints. Pass the text to the user. Reopening the user's
-  terminal closes its shells, at a moment only the user picks.
-- A run whose write to the record fails exits nonzero, even when its tests passed. Say so to the user.
+  closing summary names, and never run a command either one prints. Pass the text to the user.
+- The user works in a terminal multiplexer, so a crash of the terminal app does not end its shells.
 
 ## Flaky Tests
 
