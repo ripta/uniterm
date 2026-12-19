@@ -21,10 +21,10 @@ public final class AppearanceController {
     self.palette = .latte
 
     store.watch(.appearance)
-    storeObservation = store.addObserver { [weak self] in self?.refresh() }
+    storeObservation = store.addObserver { [weak self] in self?.applySetting() }
     systemObservation = application.observe(\.effectiveAppearance, options: [.new]) {
       [weak self] _, _ in
-      Task { @MainActor in self?.refresh() }
+      Task { @MainActor in self?.updatePalette() }
     }
 
     applyApplicationAppearance()
@@ -43,9 +43,14 @@ public final class AppearanceController {
     observers[id] = nil
   }
 
-  private func refresh() {
+  private func applySetting() {
     applyApplicationAppearance()
+    updatePalette()
+  }
 
+  /// Follows the app's effective appearance and never writes it. A controller that wrote its
+  /// setting back here would undo any other controller's change, and the two would never stop.
+  private func updatePalette() {
     let updated = resolvedPalette()
     guard updated != palette else { return }
 
