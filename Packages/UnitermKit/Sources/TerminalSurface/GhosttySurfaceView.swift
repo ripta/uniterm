@@ -72,15 +72,20 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
   /// environment. Its bytes reach the child unchanged. libghostty still applies its own removals and
   /// its own variables to it, then the launch's environment. Nil starts the child from libghostty's
   /// copy.
+  ///
+  /// The child starts on the grid that fits `area`. An empty area leaves the first grid to
+  /// libghostty.
   init(
     app: ghostty_app_t, launch: TerminalLaunch, clipboardPolicy: TerminalClipboardPolicy,
-    pasteboard: NSPasteboard, shellCommand: String? = nil,
+    area: TerminalArea, pasteboard: NSPasteboard, shellCommand: String? = nil,
     baseEnvironment: BaseEnvironment? = nil, registrar: (any ChildRegistrar)? = nil
   ) throws {
     self.clipboardPolicy = clipboardPolicy
     self.pasteboard = pasteboard
     self.registrar = registrar
-    super.init(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+    super.init(
+      frame: NSRect(
+        origin: .zero, size: area.isEmpty ? CGSize(width: 800, height: 600) : area.size))
     setAccessibilityIdentifier("terminal")
 
     var config = ghostty_surface_config_new()
@@ -89,7 +94,11 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
     config.platform_tag = GHOSTTY_PLATFORM_MACOS
     config.platform = ghostty_platform_u(
       macos: ghostty_platform_macos_s(nsview: Unmanaged.passUnretained(self).toOpaque()))
-    config.scale_factor = Double(NSScreen.main?.backingScaleFactor ?? 2)
+    config.scale_factor = Double(area.scale)
+    if !area.isEmpty {
+      config.width = UInt32(area.size.width * area.scale)
+      config.height = UInt32(area.size.height * area.scale)
+    }
     config.font_size = 0
     config.command = nil
     config.wait_after_command = false

@@ -87,11 +87,11 @@ fixed ones.
   and nothing colored the cells the resize added. On an M3 Max the child drew after about 58 ms, measured once. The
   test sized the view after about 6 ms, so the resize was due at about 31 ms, and 6 rounds there passed. With the resize
   forced to land after the draw, the M3 Max gave the same two pixel counts.
-- Fix: "Make the frame capture fixture's child wait for its size". The child waits until its own `stty size` gives the
-  final grid, and then draws. `testAChildThatRunsBeforeItsViewIsSizedStillDrawsTheWholeScreen` sizes the view only once
-  the child runs. It failed before the fix with 453152 red pixels, and passes now. The class passed 5 rounds alone on
-  the M3 Max. It has not run on the M6 with the fix.
-- The app starts a session in the same order. See `spec/bugs/20261219-a-fast-program-draws-before-its-pane-is-sized.md`.
+- Fix: "Start each terminal on its pane's grid". A session takes its size when it is made, so the child never sees another
+  grid. `testAChildThatDrawsBeforeItsViewIsPlacedDrawsTheWholeScreen` places the view only once the child has drawn. It
+  failed before the fix with 452608 red pixels, and passes now. The fix replaces "Make the frame capture fixture's child
+  wait for its size", which held the child back in the fixture alone. It has not run on the M6.
+- The app had the same fault. See `spec/bugs/20261219-a-fast-program-draws-before-its-pane-is-sized.md`.
 - N: none. No CI attempt has failed this way.
 - Status: fixed. Stays under Potential until it passes on the M6.
 

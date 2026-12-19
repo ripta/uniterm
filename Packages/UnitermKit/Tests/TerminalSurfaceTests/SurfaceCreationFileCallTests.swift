@@ -108,7 +108,9 @@ final class SurfaceCreationFileCallTests: XCTestCase {
     let launch = TerminalLaunch.program(
       ["/bin/sleep", "30"], workingDirectory: .testing(start.path),
       fallbackDirectory: .testing(sandbox.appending(path: "home").path))
-    let session = try engine.makeSession(launch: launch, clipboardPolicy: .interactive)
+    let session = try engine.makeSession(
+      launch: launch, clipboardPolicy: .interactive,
+      area: TerminalArea(filling: window.contentView!))
     sessions.append(session)
 
     session.view.frame = window.contentView!.bounds

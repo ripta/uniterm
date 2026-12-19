@@ -340,13 +340,47 @@ public enum TerminalFrameFailure: Error, Sendable, Equatable {
   case unsupported
 }
 
+/// The space a session's view will fill: its size in points, and its window's backing scale.
+public struct TerminalArea: Sendable, Equatable {
+  public let size: CGSize
+  public let scale: CGFloat
+
+  public init(size: CGSize, scale: CGFloat) {
+    self.size = size
+    self.scale = scale
+  }
+
+  /// The area of `size` inside `view`. The scale is that of the view's own window, which may sit on
+  /// another display than the main one. A view in no window takes the main display's.
+  @MainActor
+  public init(size: CGSize, in view: NSView) {
+    self.init(
+      size: size,
+      scale: view.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2)
+  }
+
+  /// The whole of `view`.
+  @MainActor
+  public init(filling view: NSView) {
+    self.init(size: view.bounds.size, in: view)
+  }
+
+  /// True when there is no space to draw in, as in a pane that was never laid out.
+  public var isEmpty: Bool { size.width <= 0 || size.height <= 0 }
+}
+
 /// Owns the engine and makes sessions.
 @MainActor
 public protocol TerminalEngine: AnyObject {
   /// Makes a session that runs `launch`. The clipboard policy is in place before the child can
   /// write any output, so its first escape sequence already meets it.
-  func makeSession(launch: TerminalLaunch, clipboardPolicy: TerminalClipboardPolicy) throws
-    -> any TerminalSession
+  ///
+  /// The child starts on the grid that fits `area`. Pass the area the view is about to fill. A later
+  /// resize reaches the child late, and a child that draws once before it arrives never draws the
+  /// rest. An empty area starts the child on a grid of the engine's choice.
+  func makeSession(
+    launch: TerminalLaunch, clipboardPolicy: TerminalClipboardPolicy, area: TerminalArea
+  ) throws -> any TerminalSession
 
   /// Updates the palette of every running session, and of sessions made later.
   func apply(palette: ThemePalette) throws

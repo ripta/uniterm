@@ -1,0 +1,44 @@
+diff --git i/include/ghostty.h w/include/ghostty.h
+--- i/include/ghostty.h
++++ w/include/ghostty.h
+@@ -539,6 +539,13 @@
+   ghostty_env_var_s* base_env_vars;
+   size_t base_env_var_count;
+   bool use_base_env;
++  // The surface's size in pixels, the same that ghostty_surface_set_size takes. The child starts on
++  // the grid that fits it. A later ghostty_surface_set_size reaches the child's pty and terminal
++  // only after a delay, so a child could draw on the first grid before then.
++  //
++  // When either is zero, the surface starts at 800 by 600 pixels.
++  uint32_t width;
++  uint32_t height;
+ } ghostty_surface_config_s;
+ 
+ // The options of ghostty_init_with_options. Every field may be zero.
+diff --git i/src/apprt/embedded.zig w/src/apprt/embedded.zig
+--- i/src/apprt/embedded.zig
++++ w/src/apprt/embedded.zig
+@@ -513,6 +513,11 @@
+         base_env_vars: ?[*]EnvVar = null,
+         base_env_var_count: usize = 0,
+         use_base_env: bool = false,
++
++        /// The surface's size in pixels. When either is zero, the surface starts at 800 by 600. See
++        /// the header.
++        width: u32 = 0,
++        height: u32 = 0,
+     };
+ 
+     pub fn init(self: *Surface, app: *App, opts: Options) !void {
+@@ -525,7 +530,10 @@
+                 .x = @floatCast(opts.scale_factor),
+                 .y = @floatCast(opts.scale_factor),
+             },
+-            .size = .{ .width = 800, .height = 600 },
++            .size = if (opts.width > 0 and opts.height > 0)
++                .{ .width = opts.width, .height = opts.height }
++            else
++                .{ .width = 800, .height = 600 },
+             .cursor_pos = .{ .x = -1, .y = -1 },
+         };
+ 

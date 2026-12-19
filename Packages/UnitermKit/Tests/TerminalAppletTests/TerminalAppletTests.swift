@@ -113,14 +113,18 @@ final class FakeEngine: TerminalEngine {
   /// When set, the next sessions fail to start with this error.
   var failure: (any Error)?
 
-  func makeSession(launch: TerminalLaunch, clipboardPolicy: TerminalClipboardPolicy) throws
-    -> any TerminalSession
-  {
+  /// The area each session was started for, in order.
+  var areas: [TerminalArea] = []
+
+  func makeSession(
+    launch: TerminalLaunch, clipboardPolicy: TerminalClipboardPolicy, area: TerminalArea
+  ) throws -> any TerminalSession {
     if let failure { throw failure }
 
     let session = FakeSession(launch: launch)
     session.clipboardPolicies = [clipboardPolicy]
     sessions.append(session)
+    areas.append(area)
     return session
   }
 
@@ -141,6 +145,41 @@ final class TerminalAppletTests: XCTestCase {
     applet.start(origin: .user)
     retained.append(applet)
     return (applet, engine, host, engine.sessions[0])
+  }
+
+  // MARK: Starting size
+
+  /// Catches a shell that starts on a grid its pane does not have. Each way a tab starts must pass
+  /// the size its view then gets: the first tab, a second tab, whose start brings the tab bar into
+  /// view, and a tab reopened beside one other. A shell started 28 points too tall would be resized
+  /// after it drew.
+  func testEachTabStartsAtTheSizeItsViewGets() async throws {
+    let engine = FakeEngine()
+    let applet = TerminalApplet(engine: engine, directories: .testing(home: NSHomeDirectory()))
+    let host = RecordingHost()
+    applet.host = host
+    retained.append(applet)
+    applet.view.frame = NSRect(x: 0, y: 0, width: 500, height: 300)
+
+    applet.start(origin: .user)
+
+    XCTAssertEqual(engine.areas.map(\.size), [CGSize(width: 500, height: 300)])
+    XCTAssertEqual(engine.sessions[0].view.frame.size, engine.areas[0].size)
+
+    let second = try XCTUnwrap(applet.openResolvedTab())
+
+    XCTAssertEqual(
+      engine.areas.last?.size, CGSize(width: 500, height: 300 - AppletTabBar.height))
+    XCTAssertEqual(engine.sessions[1].view.frame.size, engine.areas[1].size)
+
+    _ = await applet.closeTabs(ids: [second])
+    let stamp = try XCTUnwrap(applet.closedTabStamps.last)
+    _ = await applet.reopenTab(stamp: stamp, resolving: .testing(home: NSHomeDirectory()))
+
+    XCTAssertEqual(engine.areas.count, 3)
+    XCTAssertEqual(
+      engine.areas.last?.size, CGSize(width: 500, height: 300 - AppletTabBar.height))
+    XCTAssertEqual(engine.sessions.last?.view.frame.size, engine.areas.last?.size)
   }
 
   /// What every launch carries and nothing else, when the caller added no variables.

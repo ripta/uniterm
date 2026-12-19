@@ -50,51 +50,33 @@ final class TerminalFrameCaptureTests: XCTestCase {
     try? FileManager.default.removeItem(at: sandbox)
   }
 
-  /// Runs a shell script in a session sized to the window. The script ends in `exec sleep`, so
-  /// closing the session leaves no process behind.
+  /// Runs a shell script in a session. The script ends in `exec sleep`, so closing the session
+  /// leaves no process behind.
   private func start(script: String) throws -> any TerminalSession {
     let session = try launch(script: script)
-    try size(session)
+    host(session)
 
     return session
   }
 
-  /// Starts the child of a session that has no size yet. The child runs the script once its terminal
-  /// has the size that `size(_:)` gives it.
-  ///
-  /// A session starts on a grid of 800 by 600 pixels, and libghostty applies a resize 25 ms late. A
-  /// child that drew before then would color only that small grid, and nothing would color the rest.
-  /// So the child compares its own `stty size` with the grid the test wrote. The view's `gridSize`
-  /// changes before the terminal does, so it cannot tell the test when to go on.
+  /// Starts the child on the window's grid, with its view in no window yet.
   private func launch(script: String) throws -> any TerminalSession {
-    let gate =
-      ": > '\(waiting.path)'; "
-      + "until [ -s '\(grid.path)' ] && [ \"$(stty size)\" = \"$(cat '\(grid.path)')\" ]; "
-      + "do sleep 0.01; done; "
     let launch = TerminalLaunch.program(
-      ["/bin/sh", "-c", gate + script], workingDirectory: .testing(sandbox.path),
+      ["/bin/sh", "-c", script], workingDirectory: .testing(sandbox.path),
       fallbackDirectory: .testing(sandbox.path))
-    let session = try engine.makeSession(launch: launch, clipboardPolicy: .interactive)
+    let session = try engine.makeSession(
+      launch: launch, clipboardPolicy: .interactive,
+      area: TerminalArea(filling: window.contentView!))
 
     sessions.append(session)
 
     return session
   }
 
-  /// Puts a launched session in the window, and tells its child the grid to wait for.
-  private func size(_ session: any TerminalSession) throws {
+  private func host(_ session: any TerminalSession) {
     session.view.frame = window.contentView!.bounds
     window.contentView!.addSubview(session.view)
-
-    let size = session.gridSize
-    try "\(size.rows) \(size.columns)\n".write(to: grid, atomically: true, encoding: .utf8)
   }
-
-  /// The file a child makes once it runs, before it waits for its size.
-  private var waiting: URL { sandbox.appending(path: "waiting") }
-
-  /// The file that holds the final grid, as `stty size` prints it.
-  private var grid: URL { sandbox.appending(path: "grid") }
 
   private func frame(of session: any TerminalSession) async -> Result<
     TerminalFrame, TerminalFrameFailure
@@ -131,11 +113,7 @@ final class TerminalFrameCaptureTests: XCTestCase {
       try await Task.sleep(for: .milliseconds(50))
     }
 
-    let expected = (try? String(contentsOf: grid, encoding: .utf8)) ?? "none"
-    XCTFail(
-      "timed out waiting for \(description). Last frame: \(last?.summary ?? "none"). "
-        + "The child waited for the grid \(expected.trimmingCharacters(in: .newlines)), "
-        + "and the view's is now \(session.gridSize.rows) \(session.gridSize.columns)")
+    XCTFail("timed out waiting for \(description). Last frame: \(last?.summary ?? "none")")
     throw CancellationError()
   }
 
@@ -143,20 +121,28 @@ final class TerminalFrameCaptureTests: XCTestCase {
   private static let blue = #"\033[48;2;0;0;255m"#
   private static let clear = #"\033[2J\033[H"#
 
-  /// Catches a fixture whose child can draw before its terminal has its size. The child is running
-  /// before the view is sized, which is what a fast machine does by chance. A child that drew at
-  /// once would color only the small grid a session starts with, and the frame would stay that way.
-  func testAChildThatRunsBeforeItsViewIsSizedStillDrawsTheWholeScreen() async throws {
-    let session = try launch(script: #"printf "\#(Self.red)\#(Self.clear)"; exec sleep 600"#)
+  /// Catches a session whose child starts on another grid than its area's. The child draws once and
+  /// notes its size, all before its view joins the window, which a fast machine does by chance. A
+  /// child on a smaller grid would color only that grid, and the frame would stay that way.
+  func testAChildThatDrawsBeforeItsViewIsPlacedDrawsTheWholeScreen() async throws {
+    let drawn = sandbox.appending(path: "drawn")
+    let session = try launch(
+      script: #"printf "\#(Self.red)\#(Self.clear)"; stty size > '\#(drawn.path)'; exec sleep 600"#)
+    let grid = session.gridSize
     let deadline = ContinuousClock.now + .seconds(20)
+    var size = ""
 
-    while !FileManager.default.fileExists(atPath: waiting.path) {
-      guard ContinuousClock.now < deadline else { return XCTFail("the child never ran") }
+    while size.isEmpty {
+      guard ContinuousClock.now < deadline else { return XCTFail("the child never drew") }
 
       try await Task.sleep(for: .milliseconds(5))
+      size = (try? String(contentsOf: drawn, encoding: .utf8)) ?? ""
     }
 
-    try size(session)
+    host(session)
+
+    XCTAssertEqual(session.gridSize, grid, "placing the view resized the terminal")
+    XCTAssertEqual(size, "\(grid.rows) \(grid.columns)\n", "the child started on another grid")
 
     _ = try await waitForFrame(of: session, "the red screen") {
       $0.count(.red) > $0.width * $0.height / 2
