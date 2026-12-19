@@ -49,9 +49,9 @@ start_time=$(date +%s)
 record="${UNITERM_UI_RECORD_DIR:-$HOME/.local/state/uniterm/ui-run-record}"
 record_script="$(dirname "$0")/ui-run-record.py"
 
-# A run refuses to start while an app an earlier daemon reached still runs, since this run could
-# crash it as the run ends. The start also records the reaches of any run that ended before its
-# exit trap could.
+# The start warns about each app an earlier daemon reached that still runs, since this run could
+# crash it as the run ends. The run goes on. The start also records the reaches of any run that ended
+# before its exit trap could. It fails only when the record or such a run's window cannot be read.
 if ! marker="$(python3 "$record_script" start --record "$record" --products "$UNITERM_UI_PRODUCTS" --since "$start_time")"; then
   rm -f "$holder"
   exit 1

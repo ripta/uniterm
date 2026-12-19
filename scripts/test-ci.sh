@@ -1778,7 +1778,7 @@ fi
 echo "PASS: a run that recorded its reaches clears its marker"
 
 # A run ended by SIGKILL runs no trap. Its marker stays, and the next start reads that run's window
-# before it checks the stop. Daemon A is gone by then, so its reach into Chrome stops the run.
+# before it checks the record. Daemon A is gone by then, so the start warns about its reach into Chrome.
 rm -rf "$UNITERM_UI_RECORD_DIR"
 PATH="$runner_bin:$PATH" UNITERM_UI_LOCK_HELD=1 UNITERM_UI_LOCK_FILE="$scratch/runner.lock" \
   UNITERM_UI_PRODUCTS="$reach_products" RUNNER_PS_FIXTURE="$scratch/ps-daemon-a" \
@@ -1825,12 +1825,13 @@ expect_step() {
 }
 
 status="$(RUNNER_LOG_FIXTURE="$scratch/runner-reaches" RUNNER_PS_FIXTURE="$scratch/ps-daemon-b" record_step start --since 1)"
-expect_record "the next start records a killed run's window and then stops for its reach" 1 "$status" \
+expect_record "the next start records a killed run's window, warns about its reach, and runs" 0 "$status" \
   "com.google.Chrome, pid 4023, /Applications/Google Chrome.app, reached by testmanagerd pid 95534"
 expect_record_json "a reach whose daemon is gone is recorded with no daemon start time" \
   '(.entries | length == 1) and (.entries[0] | .pid == 4023 and (has("daemon_start") | not))'
-if compgen -G "$UNITERM_UI_RECORD_DIR/markers/*.json" >/dev/null; then
-  echo "FAIL: a marker whose window was recorded stayed" >&2
+marker_files=("$UNITERM_UI_RECORD_DIR"/markers/*.json)
+if [[ "${#marker_files[@]}" != 1 || "${marker_files[0]}" != "$(cat "$scratch/record-out")" ]]; then
+  echo "FAIL: a marker whose window was recorded stayed, or the start left none of its own" >&2
   exit 1
 fi
 echo "PASS: a marker goes once its window is recorded"
@@ -1923,17 +1924,22 @@ for run in first second; do
   expect_record "the $run run under the next daemon records nothing new" 0 "$status" "" "Reopen"
 done
 status="$(RUNNER_PS_FIXTURE="$scratch/ps-daemon-b" record_step start --since 4)"
-expect_record "after two runs under the next daemon, the start still stops for Chrome" 1 "$status" \
+expect_record "after two runs under the next daemon, the start still warns about Chrome" 0 "$status" \
   "com.google.Chrome, pid 4023, /Applications/Google Chrome.app, reached by testmanagerd pid 95534"
-expect_record "after two runs under the next daemon, the start still stops for Control Center" 1 "$status" \
+expect_record "after two runs under the next daemon, the start still warns about Control Center" 0 "$status" \
   "com.apple.controlcenter, pid 1086"
-expect_record "the refusal names the current daemon" 1 "$status" "The current testmanagerd is pid 96000."
+expect_record "the warning names the current daemon" 0 "$status" "The current testmanagerd is pid 96000."
+[[ -e "$(cat "$scratch/record-out")" ]] || { echo "FAIL: a start that warns left no marker" >&2; exit 1; }
+echo "PASS: a start that warns still prints its marker on stdout"
+rm -rf "$UNITERM_UI_RECORD_DIR/markers"
 status="$(RUNNER_PS_FIXTURE="$scratch/ps-daemon-b" record_step start --since 5)"
-expect_record "the stop has no override and repeats at the next start" 1 "$status" "com.google.Chrome, pid 4023"
+expect_record "the warning repeats at the next start" 0 "$status" "com.google.Chrome, pid 4023"
+rm -rf "$UNITERM_UI_RECORD_DIR/markers"
 
 status="$(RUNNER_PS_FIXTURE="$scratch/ps-no-daemon" record_step start --since 6)"
-expect_record "no daemon at the start counts as a new one" 1 "$status" \
-  "No testmanagerd runs now, so the next run starts a new one."
+expect_record "no daemon at the start counts as a new one" 0 "$status" \
+  "No testmanagerd runs now, so this run starts a new one."
+rm -rf "$UNITERM_UI_RECORD_DIR/markers"
 
 status="$(RUNNER_PS_FIXTURE="$scratch/ps-apps-quit" record_step start --since 7)"
 expect_record "once the apps quit, the start passes" 0 "$status" "" "error"
@@ -1963,11 +1969,13 @@ rm -rf "$UNITERM_UI_RECORD_DIR/markers"
 
 write_record "{\"format\": 1, \"entries\": [{$chrome_entry, \"daemon_pid\": 95534}]}"
 status="$(RUNNER_PS_FIXTURE="$scratch/ps-daemon-a" record_step start --since 10)"
-expect_record "an entry missing its daemon's start time stops the run" 1 "$status" "com.google.Chrome, pid 4023"
+expect_record "an entry missing its daemon's start time warns" 0 "$status" "com.google.Chrome, pid 4023"
+rm -rf "$UNITERM_UI_RECORD_DIR/markers"
 
 write_record '{"format": 1, "entries": [{"bundle": "com.example.NoPid", "daemon_pid": 95534}]}'
 status="$(RUNNER_PS_FIXTURE="$scratch/ps-daemon-a" record_step start --since 11)"
-expect_record "an entry missing its pid stops the run" 1 "$status" "com.example.NoPid, pid unknown"
+expect_record "an entry missing its pid warns" 0 "$status" "com.example.NoPid, pid unknown"
+rm -rf "$UNITERM_UI_RECORD_DIR/markers"
 
 write_record '{"format": 2, "entries": []}'
 status="$(RUNNER_PS_FIXTURE="$scratch/ps-daemon-a" record_step start --since 12)"
@@ -1987,7 +1995,7 @@ expect_record "an unreadable record says when it is safe to delete" 1 "$status" 
 grep -qF '"pid": 7' "$record_file" || { echo "FAIL: a refused start changed the unreadable record" >&2; exit 1; }
 echo "PASS: a refused start leaves the unreadable record as it was"
 
-# The refusal says how to clear each app by its kind. launchd names an app that Launch Services opened
+# The warning says how to clear each app by its kind. launchd names an app that Launch Services opened
 # application.<bundle>.<n>.<n>, and restarting that job does not reopen the app.
 write_record "{\"format\": 1, \"entries\": [
   {$chrome_entry, \"daemon_pid\": 95534, \"daemon_start\": $daemon_a_epoch},
@@ -2002,21 +2010,22 @@ write_record "{\"format\": 1, \"entries\": [
   {\"pid\": 1500, \"start\": $cc_epoch, \"bundle\": \"com.example.Menulet\", \"executable\": \"$menulet_exe\",
    \"daemon_pid\": 95534, \"daemon_start\": $daemon_a_epoch}]}"
 status="$(RUNNER_PS_FIXTURE="$scratch/ps-daemon-b" record_step start --since 14)"
-expect_step "the refusal says to quit and reopen a regular app" "com.google.Chrome, pid 4023" \
+expect_step "the warning says to quit and reopen a regular app" "com.google.Chrome, pid 4023" \
   "To clear it, quit it and open it again."
-expect_step "the refusal gives the restart command for a launchd job" "com.apple.controlcenter, pid 1086" \
+expect_step "the warning gives the restart command for a launchd job" "com.apple.controlcenter, pid 1086" \
   "To clear it, restart it with: launchctl kickstart -k gui/$uid/com.apple.controlcenter."
-expect_step "the refusal says to log out for an app with no way to quit" "com.apple.CharacterPaletteIM, pid 1200" \
+expect_step "the warning says to log out for an app with no way to quit" "com.apple.CharacterPaletteIM, pid 1200" \
   "To clear it, log out and back in."
-expect_step "the refusal says to log out for a process of unknown kind" "com.example.Other, pid 1300" \
+expect_step "the warning says to log out for a process of unknown kind" "com.example.Other, pid 1300" \
   "To clear it, log out and back in."
 
 # An entry the log gave no policy, shaped like the real record's WezTerm entry of 2026-12-17. Launch
 # Services opened it, so its Info.plist says what kind of app it is.
-expect_step "the refusal says to quit and reopen an app with no recorded policy whose Info.plist makes it regular" \
+expect_step "the warning says to quit and reopen an app with no recorded policy whose Info.plist makes it regular" \
   "com.github.wez.wezterm, pid 1400" "To clear it, quit it and open it again."
-expect_step "the refusal says to log out for an app with no recorded policy whose Info.plist makes it an agent" \
+expect_step "the warning says to log out for an app with no recorded policy whose Info.plist makes it an agent" \
   "com.example.Menulet, pid 1500" "To clear it, log out and back in."
+rm -rf "$UNITERM_UI_RECORD_DIR/markers"
 
 # The record has its own lock. A run queued behind one that SIGTERM ended waits for the first run's
 # write, then merges with it. It does not write over it. The fixture holds the lock, writes the first

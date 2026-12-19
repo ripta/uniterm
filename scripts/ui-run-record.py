@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Keeps the per-user record of apps outside the build that UI runs reached, and stops a run that
-would crash one.
+"""Keeps the per-user record of apps outside the build that UI runs reached, and warns when a run
+could crash one.
 
     ui-run-record.py start --record DIR --products DIR [--products DIR ...] --since EPOCH
     ui-run-record.py finish --record DIR --products DIR [--products DIR ...] --since EPOCH --marker FILE
@@ -12,9 +12,10 @@ spec/reports/20261210-ui-run-app-crash-cause.md.
 
 start runs once a run holds the screen. It reads the window of each run that left a marker and never
 finished, such as one ended by SIGKILL, and records its reaches. It prunes the apps that no longer
-run. Then it refuses the run while a recorded app still runs and the daemon that reached it does not.
-Otherwise it leaves this run's marker and prints its path on stdout. A daemon exits by itself after
-about an hour idle, so the refusal follows any idle gap while a reached app stays open.
+run. Then it warns on stderr about each recorded app that still runs while the daemon that reached it
+does not. An open app never stops a run. It leaves this run's marker and prints its path on stdout. A
+daemon exits by itself after about an hour idle, so the warning follows any idle gap while a reached
+app stays open.
 
 finish runs from the run's exit trap, on every exit path. It reads the run's own window, records
 each app outside the build that is still running, and removes the run's marker. It says to reopen
@@ -28,7 +29,7 @@ Record format 1 is {"format": 1, "entries": [...]}. An entry keeps the app's pid
 bundle ID and path from the log, its executable and activation policy, and the pid and start time of
 the daemon that reached it. Start times are seconds since the epoch. Fields are only added. A writer
 keeps every field it does not know, on the record and on each entry. A field that is missing or has
-the wrong type reads as the value that stops the run. A record with a higher format refuses.
+the wrong type reads as the value that warns. A record with a higher format refuses.
 
 Exit status: 0 when the step did its work. 1 when start refuses the run, or finish could not record
 the run's reaches. 2 on a usage error.
@@ -245,7 +246,7 @@ def recorded(result: dict, table: dict[int, Process]) -> list[dict]:
 
     A process that started after its reach is the pid's next owner, so the app reached has exited.
     The daemon's start time is kept only while that daemon still runs and started before the reach.
-    Without it, the entry stops the next run, since nothing shows the daemon is the current one.
+    Without it, the next start warns about the entry, since nothing shows the daemon is the current one.
     """
     entries = []
     for reach in result["entries"] + result["unclaimed"]:
@@ -551,9 +552,9 @@ def start(record: Path, products: list[str], since: int) -> int:
             for marker, _ in windows:
                 marker.path.unlink(missing_ok=True)
 
-        stopping = [entry for entry in data["entries"] if still_runs(entry, table) and not daemon_runs(entry, table)]
-        if stopping:
-            raise Refusal(refusal(stopping, table, path))
+        at_risk = [entry for entry in data["entries"] if still_runs(entry, table) and not daemon_runs(entry, table)]
+        if at_risk:
+            print(warning(at_risk, table), file=sys.stderr)
 
         # The log line goes first. A kill between the two steps then leaves only a harmless line, never a
         # marker whose window would read as aged out.
@@ -572,24 +573,23 @@ def start(record: Path, products: list[str], since: int) -> int:
     return 0
 
 
-def refusal(stopping: list[dict], table: dict[int, Process], path: Path) -> str:
+def warning(at_risk: list[dict], table: dict[int, Process]) -> str:
     labels = services()
     current = sorted(pid for pid, process in table.items() if is_daemon(process))
 
-    lines = ["error: this UI run does not start, since it could crash an app outside the build."]
+    lines = ["warning: this UI run could crash an app outside the build as it ends. It runs anyway."]
     lines.append("An earlier testmanagerd opened an automation session into each app below, and that daemon no longer")
-    lines.append("runs. The next run that reaches the app crashes it as the run ends. The app keeps the session until")
-    lines.append("it quits, so reopening it clears the stop:")
-    for entry in stopping:
+    lines.append("runs. A run that reaches the app again crashes it as the run ends. The app keeps the session until")
+    lines.append("it quits, so reopening it clears the risk:")
+    for entry in at_risk:
         lines.append(f"    {describe(entry)}")
         lines.append(f"        To clear it, {step(entry, labels)}.")
 
     if current:
         lines.append(f"The current testmanagerd is pid {', '.join(str(pid) for pid in current)}.")
     else:
-        lines.append("No testmanagerd runs now, so the next run starts a new one.")
+        lines.append("No testmanagerd runs now, so this run starts a new one.")
 
-    lines.append(f"Then run again. The record is {path}. Do not delete or edit it.")
     return "\n".join(lines)
 
 
@@ -629,8 +629,8 @@ def finish(record: Path, products: list[str], since: int, marker: Path) -> int:
     if added:
         labels = services()
         print("Reopen each app below now, while its one automation session is harmless.", file=sys.stderr)
-        print("testmanagerd restarts after about an hour idle. After that, a UI run refuses to start while the app", file=sys.stderr)
-        print("still runs:", file=sys.stderr)
+        print("testmanagerd restarts after about an hour idle. After that, a UI run that reaches the app", file=sys.stderr)
+        print("again can crash it:", file=sys.stderr)
         for entry in added:
             print(f"    {describe(entry)}", file=sys.stderr)
             print(f"        To reopen it, {step(entry, labels)}.", file=sys.stderr)
@@ -639,7 +639,7 @@ def finish(record: Path, products: list[str], since: int, marker: Path) -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Keep the record of apps a UI run reached, and stop a run that would crash one.")
+    parser = argparse.ArgumentParser(description="Keep the record of apps a UI run reached, and warn when a run could crash one.")
     parser.add_argument("step", choices=("start", "finish"))
     parser.add_argument("--record", required=True, help="the record's folder")
     parser.add_argument("--products", action="append", required=True, help="a build products folder")
