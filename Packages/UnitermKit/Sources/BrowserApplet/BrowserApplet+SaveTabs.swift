@@ -126,6 +126,7 @@ extension BrowserApplet {
     let selected = selectedIndex
     let limit = tabSaving.limit
     let onEncode = tabSaving.onEncode
+    let route = host?.outcomeRoute()
 
     let encoded = await Task.detached(priority: .userInitiated) {
       () -> Result<Data, TabSet.EncodeFailure> in
@@ -144,18 +145,20 @@ extension BrowserApplet {
     switch encoded {
     case .failure(.nothingStorable(let format)):
       return refuseTabSave(
+        route,
         "Nothing was saved. No tab holds a web address, and a \(format.displayName) lists "
           + "only addresses.")
 
     case .failure(.tooLarge(let limit)):
       return refuseTabSave(
+        route,
         "Nothing was saved. The tabs make a file larger than \(TabSet.describe(limit: limit)), "
           + "the limit for a tab file.")
 
     case .success(let bytes):
       switch await tabSaving.write(bytes, choice.url) {
       case .success:
-        tellTabSave(.info, "Saved the tabs as \(name).")
+        tellTabSave(route, .info, "Saved the tabs as \(name).")
 
         return .saved(choice.url.path)
 
@@ -164,24 +167,27 @@ extension BrowserApplet {
           "\(name) could not be saved: \(error.localizedDescription) "
           + "Any earlier file of that name is unchanged."
 
-        tellTabSave(.error, text)
+        tellTabSave(route, .error, text)
 
         return .failed(text)
       }
     }
   }
 
-  private func refuseTabSave(_ text: String) -> TabSaveOutcome {
-    tellTabSave(.warning, text)
+  private func refuseTabSave(_ route: (any AppletOutcomeRoute)?, _ text: String)
+    -> TabSaveOutcome
+  {
+    tellTabSave(route, .warning, text)
 
     return .failed(text)
   }
 
-  /// Delivers a save's outcome even after the pane closed during the write. The host keeps the
-  /// pane's ID once the pane is gone, so the window's status bar still says the write failed.
-  ///
-  /// The host holds its window weakly. An outcome that arrives after the window closed is dropped.
-  private func tellTabSave(_ level: StatusLevel, _ text: String) {
-    alerts.deliver(AppletNotice(level, text), origin: .user, from: self, to: host)
+  /// Delivers a save's outcome even after the pane or its window closed during the write, through
+  /// the route the save took when it began. The window takes the pane's host with it, so the host
+  /// alone cannot carry an outcome that ends after the window.
+  private func tellTabSave(
+    _ route: (any AppletOutcomeRoute)?, _ level: StatusLevel, _ text: String
+  ) {
+    alerts.deliver(AppletNotice(level, text), through: route, from: self, to: host)
   }
 }

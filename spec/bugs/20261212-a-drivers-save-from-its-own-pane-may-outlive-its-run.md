@@ -1,8 +1,8 @@
 # A driver's save from its own pane may outlive its run
 
-**Status:** open, not confirmed
-**Validation:** not confirmed. Two caller names were read side by side. Nobody traced whether they can differ, or
-whether a browser pane can host a driver that saves its own tabs.
+**Status:** not-reproducible 2026-12-16
+**Resolution:** the case cannot happen. A browser pane cannot host an exec driver, so no driver saves from its own
+pane. A run's end also ends the own-pane grant by its own name. See "Triage 2026-12-16".
 **Observed:** 2026-12-12, by a triage agent in a bug sweep, while it traced a driver's `wait-save` at a run end
 
 ## Observed
@@ -44,3 +44,19 @@ Not estimated. It depends on the trace.
 
 Related: `20261212-a-drivers-wait-save-fails-as-refused-when-its-run-ends.md`. Its regression test should cover a save
 from the driver's own pane too.
+
+## Triage 2026-12-16
+
+The trace settles it. No run was needed.
+
+- The two names do differ. A driver's own-pane grant is now `driver <pane identity> run <id>`
+  (`ExecDriverChannel.caller(paneIdentity:run:)`). `GroupOwner.description` is `driver <id>`.
+- The difference is by design. Each name is ended on its own path. `releaseDriverOwner`, in
+  `MainWindowController+Exec.swift`, tells the driven applet that `ownGrant` ended. Then its `ownerEnded` call ends
+  the owner's grant for every pane. The browser's `grantDidEnd` ends that caller's saves through `endRun(of:)`.
+- A browser pane cannot host a driver in any case. Its control support is `[.disconnected, .remoteControlled]`, in
+  `BrowserCommands.swift`, with no exec. `declareExecDriver` refuses an applet without exec support. The support has
+  read this way since "Let a controller drive its own browser tabs", before the bug was filed. `save-tabs` exists only
+  on the browser, so no driver can save from its own pane.
+- The line in `docs/scripting.md` holds. A run's end dismisses the panel of every save the driver made, and
+  `ExecDriverReadTests.testADriversWaitSaveIsEndedByTheBrowserWhenItsRunEndsOrIsRevoked` proves it for a member pane.

@@ -1,9 +1,8 @@
 # A failed move aside past the read bound loses a carried host
 
-**Status:** open
-**Validation:** traced, not reproduced, on 2026-12-11
-**Estimate:** small, but one non-trivial design decision: which rule decides what a save carries over a file whose
-state cannot be pinned (see "Triage 2026-12-12")
+**Status:** fixed 2026-12-16
+**Fixed:** 2026-12-16
+**Estimate:** small; no open design decisions. Option 1 is the complete fix (see "Fix 2026-12-16").
 
 ## Observed
 
@@ -69,3 +68,24 @@ Both fixes are defensible, and nothing in the code, docs, or UTERM-072 picks bet
 intended. The user decides. Size is small whichever is chosen. Both touch `HSTSFile.swift`, and the regression test
 goes in `HSTSFilePendingTests.swift`. It makes the move aside fail on a file past the bound, saves A, then saves B,
 and expects both hosts in the file.
+
+## Fix 2026-12-16
+
+The regression test reproduced the loss on the unfixed code. The fresh file held only B.
+
+A file identity already records the device, the inode, and the modification time to the nanosecond. Every write
+replaces the file or changes that time. So a file past the bound can be pinned by its identity alone, and option 1
+loses no real proof strength. Option 2 is weaker. Suppose another instance clears, and then an older build writes a
+file past the bound. Option 2 would bring the carried host back over that clear. Option 1 sees a new file and drops
+it. Option 1 also fixes a second loss with the same cause. A failed clear of a file past the bound forgave itself, so
+a newer build's hosts stayed on disk. So option 1 is the complete fix, and the decision was trivial.
+
+- `HSTSFile.swift`: `FileState` gains `pastBound(identity:)`. A read past the bound returns it, on the launch read and
+  on the queue's whole read alike.
+- `HSTSFilePendingTests.swift`: two regression tests. A change carried past a failed move aside lands with the next
+  save. A clear that failed beside a newer file past the bound lands with the next save. Both failed before the fix.
+- `HSTSStoreKeptEntriesTests.swift`: a doc comment that said a file past the bound gives a clear no state.
+- UTERM-072's Decision Log records the change to its rule that a file past the bound never matches.
+
+A carried change, or an owed clear, now lands with the next save that finds the same file past the bound. A save still
+drops it when another writer replaced or changed the file.

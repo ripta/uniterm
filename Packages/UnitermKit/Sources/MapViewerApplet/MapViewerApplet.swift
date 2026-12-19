@@ -1602,6 +1602,10 @@ extension MapTab {
     guard await readAccepts(captured, revision: revision) else { return false }
     guard await write(bytes, to: url, recordingFor: nil) else { return false }
 
+    // The file is saved. A tab that closed during the write keeps the file it closed with, as its
+    // pane's reopen does, and starts no watch.
+    guard !closed else { return true }
+
     record.path = url.path
     record.bookmark = nil
     record.startDirectory = url.deletingLastPathComponent().path
@@ -1661,7 +1665,12 @@ extension MapTab {
   /// the pane's own path the save started from. That path may be a link, and `url` its resolved
   /// target, so the two are never compared. Save As passes nil, since it records its bytes once the
   /// pane takes the new file.
+  ///
+  /// The route is taken before the write, since the pane, its window, and its host may all be gone
+  /// by the time it fails.
   private func write(_ bytes: Data, to url: URL, recordingFor path: String?) async -> Bool {
+    let route = pane?.host?.outcomeRoute()
+
     switch await writeFile(bytes, url) {
     case .success:
       if let path, path == record.path { savedDocument = bytes }
@@ -1672,12 +1681,16 @@ extension MapTab {
       return true
 
     case .failure(let error):
-      pane?.postWriteFailure(
-        AppletNotice(
-          .error,
-          "\u{201C}\(url.lastPathComponent)\u{201D} could not be saved: "
-            + error.localizedDescription),
-        from: self)
+      let notice = AppletNotice(
+        .error,
+        "\u{201C}\(url.lastPathComponent)\u{201D} could not be saved: " + error.localizedDescription
+      )
+
+      if let pane {
+        pane.postWriteFailure(notice, from: self, through: route)
+      } else {
+        route?.deliver(notice)
+      }
 
       return false
     }

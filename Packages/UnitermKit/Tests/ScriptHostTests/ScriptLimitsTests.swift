@@ -102,29 +102,29 @@ final class ScriptLimitsTests: XCTestCase {
   /// Catches a second Ctrl-C that cannot end a script stuck in a C call. The script reads standard
   /// input, which never ends, so it waits in a C call that Janet's interrupt flag never reaches.
   /// The first Ctrl-C leaves it running, and the second ends the process at once.
+  ///
+  /// It also catches a first interrupt sent before the read begins. The fixture waits a moment
+  /// first, so a test that sent it on a blocked main thread would stop the script at the call.
   func testASecondCtrlCEndsAScriptStuckInACallTheInterruptNeverReaches() async throws {
     let input = Pipe()
-    let marker = directory.appendingPathComponent("stuck").path
     let stuck = try ScriptFixtures.start(
-      socket: host.instanceAddress, script: ScriptFixtures.script("stuck-in-c"),
-      allow: ["fs-write"], arguments: [marker], input: input)
+      socket: host.instanceAddress, script: ScriptFixtures.script("stuck-in-c"), input: input)
 
     defer {
       stuck.signal(SIGKILL)
       withExtendedLifetime(input) {}
     }
 
-    let deadline = ContinuousClock.now + .seconds(20)
+    // An interrupt that lands before the read begins stops the script at the call. The script
+    // reads two bytes in one call, and the test sends one. Once the pipe holds nothing, the helper
+    // took that byte inside the call and waits there for the second, so the first interrupt can
+    // land only inside the call. A blocked main thread proves less: the fixture's short wait before
+    // the read looks the same, as a file close or a lock does under load.
+    try input.fileHandleForWriting.write(contentsOf: Data("x".utf8))
 
-    while !FileManager.default.fileExists(atPath: marker), ContinuousClock.now < deadline {
-      try await Task.sleep(for: .milliseconds(10))
-    }
-
-    XCTAssertTrue(FileManager.default.fileExists(atPath: marker), "the script never began")
-
-    // The marker comes just before the read. An interrupt that lands before the read begins would
-    // stop the script at the call, so the first interrupt waits until the main thread is blocked.
-    expect(await waitUntilBlocked(stuck.pid), "the script never blocked in the read")
+    expect(
+      await waitUntil(timeout: .seconds(20)) { unreadBytes(in: input) == 0 },
+      "the script never began its read")
     XCTAssertEqual(stuck.signal(SIGINT), .sent)
 
     // Cost: this 1 s wait proves a negative. A helper stuck in C survives one interrupt, and no

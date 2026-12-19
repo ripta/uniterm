@@ -83,6 +83,12 @@ public final class RecordingHost: AppletHost {
     return lastRecord
   }
 
+  /// A route that records into this host, as the pane's own window would show the outcome. It
+  /// holds the host strongly, so a test that drops the applet's host still sees the outcome.
+  public func outcomeRoute() -> (any AppletOutcomeRoute)? {
+    RecordingOutcomeRoute(host: self)
+  }
+
   /// The banner notices the applet raised or cleared, in order. A clear records nil.
   public private(set) var banners: [LoadFailureNotice?] = []
 
@@ -259,5 +265,28 @@ public final class RecordingHost: AppletHost {
   public func applet(_ applet: any Applet, sessionEnded tab: AppletTabID, pid: pid_t, started: Int)
   {
     endedSessions.append(Session(tab: tab, pid: pid, started: started))
+  }
+}
+
+/// The route `RecordingHost` hands out. It records each outcome as a user-origin notice.
+@MainActor
+private final class RecordingOutcomeRoute: AppletOutcomeRoute {
+  private let host: RecordingHost
+
+  init(host: RecordingHost) {
+    self.host = host
+  }
+
+  func deliver(_ notice: AppletNotice) {
+    host.record(notice)
+  }
+}
+
+extension RecordingHost {
+  fileprivate func record(_ notice: AppletNotice) {
+    sent.append(
+      Sent(
+        delivery: AppletAlerts.delivery(of: notice, origin: .user), level: notice.level,
+        text: notice.text))
   }
 }

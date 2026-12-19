@@ -87,6 +87,15 @@ public enum AppletPermissionAnswer: Sendable, Equatable {
   case allowForSession
 }
 
+/// Carries one outcome to the user, whether or not the window that started the work is still open.
+/// While the pane's window is open, the outcome reaches that window as the pane's own notice. Once
+/// the window has closed, it shows on the bar of the active window, or in an alert when no window is
+/// open. The user hears it either way.
+@MainActor
+public protocol AppletOutcomeRoute: AnyObject {
+  func deliver(_ notice: AppletNotice)
+}
+
 /// The pane side of the applet contract. The host knows which pane an applet runs in, so it fills in
 /// the message source.
 @MainActor
@@ -97,6 +106,14 @@ public protocol AppletHost: AnyObject {
   func applet(
     _ applet: any Applet, send delivery: StatusDelivery, level: StatusLevel, text: String
   ) -> StatusRecordID?
+
+  /// A route for the outcome of work the user started, such as a save, that may end after the
+  /// pane's window closed. The applet takes it when the work begins and holds it until the outcome
+  /// is delivered. The window takes its hosts with it when it closes, so a host the applet asks at
+  /// the end may already be gone. Nil when the host has no such route.
+  ///
+  /// The protocol has no default for it, so a host cannot drop a late outcome by omission.
+  func outcomeRoute() -> (any AppletOutcomeRoute)?
 
   /// The applet has nothing left to run, so its pane should close.
   func appletDidExit(_ applet: any Applet)

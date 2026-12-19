@@ -50,6 +50,20 @@ public struct AppletAlerts {
       text: notice.text)
   }
 
+  /// Delivers the outcome of the user's own work through the route the work took when it began.
+  /// The route reaches the user even after the window closed. With no route, the outcome goes to
+  /// the host, as a user-origin notice.
+  public func deliver(
+    _ notice: AppletNotice, through route: (any AppletOutcomeRoute)?, from applet: any Applet,
+    to host: (any AppletHost)?
+  ) {
+    guard let route else {
+      return deliver(notice, origin: .user, from: applet, to: host)
+    }
+
+    route.deliver(notice)
+  }
+
   /// Delivers an alert that has no load behind it, such as a terminal notification.
   public func deliver(
     _ level: StatusLevel, _ text: String, from applet: any Applet, to host: (any AppletHost)?

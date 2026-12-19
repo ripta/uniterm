@@ -25,6 +25,8 @@ final class EventHost: AppletHost {
     return recording.applet(applet, send: delivery, level: level, text: text)
   }
 
+  func outcomeRoute() -> (any AppletOutcomeRoute)? { recording.outcomeRoute() }
+
   func applet(_ applet: any Applet, openLink request: LinkRequest) async -> LinkOpenOutcome {
     Task { @MainActor [events] in events.continuation.yield() }
 

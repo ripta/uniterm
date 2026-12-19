@@ -12,7 +12,7 @@ import XCTest
 
 /// Several windows over one settings store and one appearance controller, as the app has them.
 @MainActor
-private final class WindowSetFixture {
+final class WindowSetFixture {
   let testDefaults = TestDefaults(prefix: "uniterm-windowset-test")
   let defaults: UserDefaults
   let store: SettingsStore

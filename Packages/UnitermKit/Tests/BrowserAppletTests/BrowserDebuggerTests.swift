@@ -509,6 +509,53 @@ final class BrowserDebuggerTests: XCTestCase {
     XCTAssertTrue(denied?.message.contains("shared-page-group") == true)
   }
 
+  /// Catches a pause allowed because the pop-up chain lost a link. Page A opens pop-up B, and B
+  /// opens pop-up C. B closes and is released, so C names no opener and no tab names A. C was born
+  /// into A's page group, so a pause of A must still be refused.
+  func testAPageWhosePopupChainLostAMiddleTabIsNotPaused() async throws {
+    let harness = try await make()
+    defer { harness.stop() }
+
+    let driver = controller(harness)
+    let (tab, owned) = try await opened(driver, "/opens")
+    let applet = harness.applet
+
+    _ = try? await owned.webView.evaluateJavaScript("window.open('/opens'); 0")
+
+    await harness.eventually("A's pop-up opens", seconds: 20) {
+      applet.tabs.contains { $0.opener === owned }
+    }
+
+    weak let middle = applet.tabs.first { $0.opener === owned }
+    let middleID = try XCTUnwrap(middle?.id)
+
+    await harness.eventually("B loads", seconds: 20) {
+      middle.map { !$0.isLoading && $0.currentURL?.path == "/opens" } ?? false
+    }
+
+    _ = try? await middle?.webView.evaluateJavaScript("window.open('/opens'); 0")
+
+    await harness.eventually("B's pop-up opens", seconds: 20) {
+      applet.tabs.contains { $0.opener != nil && $0.opener === middle }
+    }
+
+    let lastID = try XCTUnwrap(applet.tabs.first { $0.opener != nil && $0.opener === middle }?.id)
+
+    _ = await applet.closeTabs(ids: [middleID])
+
+    await harness.eventually("B is released", seconds: 20) { middle == nil }
+
+    let last = try XCTUnwrap(applet.tabs.first { $0.id == lastID }, "C closed with B")
+
+    XCTAssertNil(last.opener, "C still names an opener, so the test proves nothing")
+
+    let denied = refusal(driver.send("watch-debugger", on: tab))
+
+    XCTAssertEqual(denied?.code, .refused)
+    XCTAssertTrue(
+      denied?.message.contains("shared-page-group") == true, "\(String(describing: denied))")
+  }
+
   func testOnlyACallerHoldingBrowserDebugDebugsOrSees() async throws {
     let harness = try await make()
     defer { harness.stop() }

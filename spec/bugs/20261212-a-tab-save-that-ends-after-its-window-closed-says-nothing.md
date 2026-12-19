@@ -1,10 +1,9 @@
 # A tab save that ends after its window closed says nothing
 
-**Status:** open, not confirmed
-**Estimate:** small to medium; one non-trivial design decision, named under "Design call" below
-**Validation:** not confirmed. Traced from the close path to the notice's delivery, including every owner of the
-controller (see "Owners after close"). No test ran an in-flight save through a real window close. The drop is shown by
-reading, not by a run.
+**Status:** fixed 2026-12-16
+**Fixed:** 2026-12-16
+**Estimate:** small to medium; one non-trivial design decision, settled by the user on 2026-12-16 (see "Fix
+2026-12-16")
 **Observed:** 2026-12-12, in review of the browser's Save Tabs As
 
 ## Observed
@@ -89,3 +88,27 @@ or the host without going through the window. That is part of the fix and not a 
 
 The map viewer shares this remaining case. Its fix for a pane that closes while its window stays open is in.
 What stays open for the map is a pane that was its window's only pane. The same choice answers both.
+
+## Fix 2026-12-16
+
+The user asked which option was most robust. The answer was option 3, and the fix builds it. The active window's bar
+shows the outcome when a window is open. An alert shows it when none is.
+
+A regression test reproduced the drop first, through a real window set. A browser pane's held write failed after its
+window closed, and the window that was left showed nothing. Two applet tests failed the same way, one for the
+browser and one for the map, with the host dropped as a closing window drops it.
+
+- `AppletKit/Applet.swift`: a new `AppletOutcomeRoute`, and a new `AppletHost` requirement, `outcomeRoute()`.
+  `AppletAlerts.swift` delivers an outcome through it.
+- `WindowKit/PaneOutcomeRoute.swift`: the route holds the pane's host weakly and the window set strongly. While the
+  pane's window is open, the outcome shows there as the pane's own notice, as before.
+- `WindowKit/WindowSet.swift`: once the window is gone, the active window's bar shows the outcome, with uniterm as its
+  source. A pane number from the closed window would name another pane there. With no window open, an alert shows it
+  at once.
+- `BrowserApplet+SaveTabs.swift` takes the route when a save begins. The map's tab takes it before its write, since
+  the tab holds its pane weakly, so the pane may be gone too.
+- Tests: `LateSaveOutcomeTests` covers both window cases. `BrowserTabSaveTests` and `PinEditSafetyTests` each gained a
+  test for an outcome that outlives its host. The test hosts implement the new requirement.
+
+A save that ends after its window closed now says how it ended. Every browser outcome takes this route, success
+included. The map's write failure takes it, as before only the failure outlives its pane.

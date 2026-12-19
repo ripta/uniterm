@@ -1,7 +1,7 @@
 # Don't Save does not stop a map write already under way
 
-**Status:** open, not confirmed
-**Validation:** not confirmed. Traced from the close question to the save's task. No run showed it.
+**Status:** proposed, see [UTERM-083](../proposals/UTERM-083-dont-save-and-a-map-write-under-way.md)
+**Estimate:** medium; three linked design decisions, carried into UTERM-083 as open questions
 **Observed:** 2026-12-12, by a critic in a bug sweep, while it checked the reach of the fix for a map save that fails
 after its pane closed
 
@@ -36,3 +36,12 @@ This needs a design call: which of the user's two answers wins.
 - The earlier Save wins. The write finishes. This is today's behavior, and the fix is a comment that says so.
 - Don't Save wins. The close cancels a write that has not replaced the file yet.
 - The close does not ask while a save is under way. It waits for the save, as the Save answer does.
+
+## Triage 2026-12-16
+
+The trace holds on the current code. The tab's close question reads `unsavedWork`, which stays set until the write
+lands. The window's Don't Save only closes the tab, and the write goes on, as `shutDown`'s doc promises.
+
+The same check also drives the quit question and the pane inspector. `WindowSet.shouldQuit` does not wait for a write
+under way. So narrowing the check for the close would let a quit during a save ask nothing. The user chose a proposal,
+since the three decisions are linked: UTERM-083.

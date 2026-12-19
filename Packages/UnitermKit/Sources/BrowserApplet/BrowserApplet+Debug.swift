@@ -490,7 +490,7 @@ extension BrowserApplet {
   /// one, or one that is itself one. Measured on this build: a pause of an opener stopped its
   /// pop-up's timers, and left a view of the same process pool and a view of another pool running.
   func requireIsolatedPageGroup(_ tab: BrowserTab) throws(AppletCommandError) {
-    let related = tabs.contains { $0 !== tab && ($0.opener === tab || tab.opener === $0) }
+    let related = tabs.contains { $0 !== tab && $0.pageGroup == tab.pageGroup }
 
     guard !related else {
       throw AppletCommandError(

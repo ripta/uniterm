@@ -1,9 +1,7 @@
 # The second-Ctrl-C test sometimes sees the first Ctrl-C end the script
 
-**Status:** open
-**Triaged:** 2026-11-15 (not reproducible; see investigation notes)
-**Validation:** not confirmed. Seen three times in full package runs, on 2026-11-14 and twice on 2026-11-27. It passed alone and in
-another full run.
+**Status:** fixed 2026-12-16
+**Fixed:** 2026-12-16. See "Resolution".
 
 ## Observed
 
@@ -68,3 +66,24 @@ presentation extras batch. The head's last change touched only one UI test file,
 The same three assertions failed, at `ScriptLimitsTests.swift:136`, `:137`, and `:142`. The test took 1.038 s. Every
 other package test passed. Two other sessions were running a full UI suite and a full `make test` on the same machine at
 the time, so the machine was under heavy load. A `make ci-package` on the previous head passed an hour earlier.
+
+## Resolution
+
+Triage run on 2026-12-16. The cause in "Suspected cause" is reproduced and fixed.
+
+- Reproduced: the old test and fixture, with only `(os/sleep 0.5)` added between the marker and the read, failed the
+  same three assertions as the third and fourth sightings. They failed at `:136`, at `:137` with `reaped`, and at `:142`
+  with `stuck-in-c.janet: interrupted`. A main thread blocked in a short wait reads as blocked, so `waitUntilBlocked`
+  passed and the first SIGINT landed before the read. Under load, the file close or a lock wait does the same.
+- A second early window: with the sleep at the top of the fixture and no marker, the blocked check passed while the
+  helper was still starting. The first SIGINT came before evaluation began, and the handler ignored it. The second
+  then counted as a first, and the helper sat in the read until the 60 s SIGTERM.
+- Fix: the fixture reads two bytes in one `file/read`, which is one `fread`. The test writes one byte and sends the
+  first SIGINT once its own read end of the pipe shows nothing unread. The helper is then inside the C call, waiting
+  for the second byte, and Janet never checks its interrupt flag there. `unreadBytes(in:)` in `Support.swift` reads
+  the count with `FIONREAD`.
+- The fixture keeps a 0.2 s `os/sleep` before the read. With the old sync, the test then fails on every run. With the
+  new one, it passes. `ScriptLimitsTests` passes: 7 tests, 0 failures, this test in 1.27 s.
+- No product change. A first interrupt before the read ends the script, which is what a user wants there.
+- The two REPL tests that use the same blocked check are filed as
+  [20261216-repl-stuck-in-c-tests-interrupt-on-a-blocked-thread](20261216-repl-stuck-in-c-tests-interrupt-on-a-blocked-thread.md).

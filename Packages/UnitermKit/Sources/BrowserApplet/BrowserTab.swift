@@ -141,6 +141,15 @@ enum HistoryMove: Equatable {
 final class BrowserTab: NSObject {
   let id: AppletTabID
 
+  /// The tab that started this tab's page group: its own ID, or the group of the tab that opened
+  /// it. A pause freezes every page of a group, and a pop-up joins its opener's group when it
+  /// opens. The value is kept apart from `opener`, which is weak, so the link holds after a tab
+  /// between them closes.
+  ///
+  /// The record never leaves a group, even where WebKit's own link may have ended, as for a pop-up
+  /// whose web view was rebuilt. So it errs toward refusing a pause.
+  let pageGroup: AppletTabID
+
   /// The tab's web view. It is built on first use, so a restored tab nobody has looked at holds no
   /// web view and no content process. A web view whose content process ended or hung is replaced,
   /// so callers read this each time and never keep the value.
@@ -395,6 +404,7 @@ final class BrowserTab: NSObject {
   ) {
     self.blocking = blocking
     self.id = id
+    self.pageGroup = id
     self.entry = AppletTabEntry(id: id, title: "")
     self.record = record
     self.encodedRecord = encoded ?? record.encodedTree
@@ -426,6 +436,7 @@ final class BrowserTab: NSObject {
   ) {
     self.blocking = blocking
     self.id = id
+    self.pageGroup = opener.pageGroup
     self.entry = AppletTabEntry(id: id, title: "")
     self.record = BrowserDescription.Tab()
     self.encodedRecord = BrowserDescription.Tab().encodedTree

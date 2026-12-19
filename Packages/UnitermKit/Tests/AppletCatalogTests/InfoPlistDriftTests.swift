@@ -54,6 +54,15 @@ final class InfoPlistDriftTests: XCTestCase {
     XCTAssertFalse(plist.keys.contains { $0.localizedCaseInsensitiveContains("quarantine") })
   }
 
+  /// Catches the loss of the key that keeps macOS's one-time-code panel off uniterm's text fields.
+  /// Without it, AppKit may show that panel for any text field that takes focus, up to a second
+  /// later. The panel then swallows the next Return, even one typed into a terminal. The plist is
+  /// the app's real one. The test cannot prove that macOS honors the key.
+  func testOneTimeCodesAreOfferedOnlyToFieldsThatAskForThem() throws {
+    XCTAssertEqual(
+      try loadPlist()["NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac"] as? Bool, true)
+  }
+
   /// Catches an applet that declares a type the app never registers with Launch Services, a type
   /// registered with no applet behind it, a rank above Alternate that would displace another app,
   /// and a role other than Viewer. The plist is the app's real one.

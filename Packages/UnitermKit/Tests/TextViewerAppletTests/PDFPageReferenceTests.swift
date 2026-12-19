@@ -133,6 +133,12 @@ final class PDFPageReferenceTests: XCTestCase {
     return rig.applet.pageDrawer.activeProcessIDs.first
   }
 
+  /// A cancelled draw's helper is killed first. The drawer forgets it only once the draw resumes on
+  /// the main actor, which a busy machine can delay past the process's end.
+  private func waitUntilForgotten(_ pid: pid_t, in rig: RemoteRig) async -> Bool {
+    await Harness.eventually { !rig.applet.pageDrawer.activeProcessIDs.contains(pid) }
+  }
+
   // MARK: Showing
 
   /// Catches a page reference that does not draw. Page 2 of a letter-size PDF loads as a bitmap that
@@ -383,7 +389,11 @@ final class PDFPageReferenceTests: XCTestCase {
     let ended = await Harness.eventually { !Harness.isAlive(pid) }
 
     XCTAssertTrue(ended, "a step left the old slide's helper running")
-    XCTAssertTrue(rig.applet.pageDrawer.activeProcessIDs.isEmpty)
+
+    let forgotten = await waitUntilForgotten(pid, in: rig)
+
+    XCTAssertTrue(forgotten, "the drawer still counts the ended helper")
+    XCTAssertEqual(rig.applet.pageDrawer.activeProcessIDs, [])
   }
 
   /// Catches a reload that leaves the old page's helper running. Nothing cancels the draws by hand.
@@ -403,6 +413,10 @@ final class PDFPageReferenceTests: XCTestCase {
     let ended = await Harness.eventually { !Harness.isAlive(first) }
 
     XCTAssertTrue(ended, "a reload left the old helper running")
+
+    let forgotten = await waitUntilForgotten(first, in: rig)
+
+    XCTAssertTrue(forgotten, "the drawer still counts the ended helper")
     XCTAssertLessThanOrEqual(rig.applet.pageDrawer.activeProcessIDs.count, 1)
   }
 

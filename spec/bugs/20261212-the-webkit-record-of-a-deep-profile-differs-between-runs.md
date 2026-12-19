@@ -1,8 +1,10 @@
 # The WebKit record of a deep profile differs between runs of the same code
 
-**Status:** open, not confirmed
-**Validation:** not confirmed. Two smoke runs on 2026-12-12 wrote different outcomes for one profiler measurement.
-The only source change between them was a doc comment. Nothing was rerun to see how often each outcome comes.
+**Status:** by-design 2026-12-16
+**Resolution:** the line is a measurement of WebKit's cost, which the smoke driver's contract puts in the detail:
+"What WebKit does that the product does not depend on goes into the detail: ... and the sizes and costs of profiles
+and heap snapshots" (`Tests/BrowserInspectorSmokeTests/DebugDrivers.swift`, lines 85 to 87). Closed by the user on
+2026-12-16.
 **Observed:** 2026-12-12, in the final review's fixes for a work-queue run
 
 ## Observed
@@ -73,3 +75,21 @@ If the user would rather keep the committed record stable, these are design call
 
 Depends on the cause. If the size is unstable by nature, the record should not carry an outcome for it, or the
 fixture should produce a size that is stable. If the bound is wrong, fix the bound.
+
+## Triage 2026-12-16
+
+Seven `make test-webkit-smoke` runs with no source change, each writing its record outside the tree. The 1500 ms
+`/deep` profile was delivered 3 times, at 456527 to 489693 bytes. It was refused 4 times, at 40363393 to 45897023
+characters. The capability passed every time.
+
+The two numbers are in different units. A refusal counts the raw `ScriptProfiler.trackingComplete` message, which the
+frontend refuses past 32 MiB characters before it parses it (`InspectorBridgeScript.swift`, the `profParse` checks). A
+delivered profile counts the bytes after parsing, under the 8 MiB limit. So the "100 times larger" jump compares raw
+characters with parsed bytes. The raw message of a `/deep` profile sits near the 32 MiB bound, and the fixture's
+wall-clock loop decides which side it lands on. The second reading under "Cause" does not hold: the bound and its count
+are correct.
+
+The cost the user accepted: the committed record's `/deep` line changes on most smoke runs.
+
+The first six runs failed after every driver had run. Their record folder did not exist, so the record's write threw.
+The seventh run, with the folder made, passed. That failure was the triage's own setup, not a defect.

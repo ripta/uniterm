@@ -680,6 +680,13 @@ None.
   that build's clear can report success with hosts on disk. A running older build also undoes a newer build's clear:
   its next recorded host writes its whole list back." On macOS 26, the deployment target, such a build reads only
   the version, sees a newer file, and leaves it untouched. A test pins that. No pending override remains.
+- 2026-12-16: Bug fix, from `spec/bugs/20261211-a-failed-move-aside-past-the-read-bound-loses-a-carried-host.md`. A
+  file past the bound now has a state: its identity, the device, inode, and modification time in nanoseconds. It has
+  no digest, since the launch reads only its start. "Row review fixes" said: "A file past the bound is a state that
+  never matches." That rule dropped a change carried past a failed move aside, though nobody else wrote. The next save
+  moved the file aside and wrote a fresh file without the change. It also dropped a failed clear of a file past the
+  bound, so a newer build's hosts stayed on disk after the user was told the clear failed. Both now land with the next
+  save that finds the same file. A save still drops them when another writer replaced or changed the file.
 
 ## References
 

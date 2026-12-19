@@ -87,6 +87,56 @@ final class HSTSFilePendingTests: XCTestCase {
     XCTAssertTrue(pending.changes.isEmpty)
   }
 
+  /// Catches a carried change dropped when the file it waited on goes aside. A file past the read
+  /// bound with no version must go aside, and the read-only folder makes the move fail, so A is
+  /// carried. Nobody else writes. The next save moves the file aside and writes a fresh one, which
+  /// must hold A beside B.
+  func testAChangeCarriedPastAFailedMoveAsideLandsWithTheNextSave() throws {
+    let padding = String(repeating: "x", count: HSTSFile.maxBytes)
+
+    try Data(#"{"list":{"entries":[]},"padding":"\#(padding)"}"#.utf8).write(to: url)
+
+    let mine = file()
+    var pending = HSTSFile.Pending(seen: .missing)
+
+    try blockWrites()
+
+    XCTAssertFalse(mine.apply(.set(host: "a.example", entry: entry()), pending: &pending).done)
+    XCTAssertEqual(Set(pending.changes.keys), ["a.example"])
+
+    try unblockWrites()
+
+    let outcome = mine.apply(.set(host: "b.example", entry: entry()), pending: &pending)
+
+    XCTAssertTrue(outcome.done)
+    XCTAssertEqual(try hosts(), ["a.example", "b.example"], "the carried change was dropped")
+    XCTAssertEqual(outcome.list.map { Set($0.entries.keys) }, ["a.example", "b.example"])
+    XCTAssertTrue(pending.changes.isEmpty)
+  }
+
+  /// Catches a failed clear forgotten beside a file past the read bound. A newer build's file
+  /// past the bound stays untouched by a save, but a clear removes it. The clear's write fails in
+  /// the read-only folder. Nobody else writes, so the next save must finish the clear.
+  func testAClearThatFailedBesideAFilePastTheBoundLandsWithTheNextSave() throws {
+    let padding = String(repeating: "p", count: HSTSFile.maxBytes)
+
+    try Data(#"{"version":3,"padding":"\#(padding)"}"#.utf8).write(to: url)
+
+    let mine = file()
+    var pending = HSTSFile.Pending(seen: .missing)
+
+    try blockWrites()
+
+    XCTAssertFalse(mine.apply(.clear, pending: &pending).done)
+    XCTAssertTrue(pending.clearsFile, "the failed clear was not owed")
+
+    try unblockWrites()
+
+    XCTAssertTrue(mine.apply(.set(host: "b.example", entry: entry()), pending: &pending).done)
+    XCTAssertEqual(try hosts(), ["b.example"], "the owed clear did not land")
+    XCTAssertFalse(pending.clearsFile)
+  }
+
   /// Catches a carried set with no bound, and bookkeeping that outlives it. Saves fail at the lock
   /// for more hosts than the list holds. The set stays within the cap, and empties once a save
   /// lands.
