@@ -73,6 +73,21 @@ fixed ones.
 
 ## Potential
 
+### `TerminalSessionIntegrationTests.testAClickOnAPromptWritesNothingWhileInputIsOff`, no prompt in 20 s
+
+- Seen: 2026-12-19, once in CI, in `package (0)` attempt 1 of PR #268's run 50429287644, at 02:25. #268 changes only a
+  browser tab's detach. `TerminalSessionIntegrationTests.swift:146` failed with "timed out waiting for the prompt".
+- Evidence: the screen held only `login`'s "Last login" line. The test before it runs the same fixture, and passed in
+  0.2 s. So `login` started and wrote to the terminal, and the program's `prompt>` never showed.
+- Cause: unknown. Three causes fit. `login` could have stalled before it started the program. The shell could have
+  stalled before its `printf`. The program could have written its prompt, and the terminal not shown it.
+- Tracing: "Name the session's processes when a terminal test's wait times out". Each timed-out wait in the class now
+  prints the processes under the test from `ps`, with their state, wait channel, and CPU time, and the load averages.
+  At the next sighting, a `login` with no child names `login`. A child that still runs `/bin/sh` names the shell. A
+  running `cat -v` names the terminal.
+- No N: one sighting and no fix yet.
+- Status: tracing added. Stays under Potential until a sighting names the cause.
+
 ### `DocumentHelperTests.testACrashingHelperLeavesThePaneRunningWithAMessage`, a fresh helper ended before its hello
 
 - Seen: 2026-12-19, once in CI, in `package (1)` attempt 1 of PR #268's run 50414563888, at 00:51. #268 changes only

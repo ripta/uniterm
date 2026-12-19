@@ -143,12 +143,68 @@ final class TerminalSessionIntegrationTests: XCTestCase {
 
     while !condition() {
       if ContinuousClock.now > deadline {
-        XCTFail("timed out waiting for \(description). Screen:\n\(sessions.last.map(screen) ?? "")")
+        XCTFail(
+          "timed out waiting for \(description). Screen:\n\(sessions.last.map(screen) ?? "")\n"
+            + "Processes under the test:\n\(processesUnderTest())")
         throw CancellationError()
       }
 
       try await Task.sleep(for: .milliseconds(25))
     }
+  }
+
+  /// The processes under the test process, as `ps` lists them, with the machine's load averages.
+  ///
+  /// A session's child is `login`, which is setuid root, so this process cannot read its state. `ps`
+  /// can. A `login` with no child stalled before it started the program. A child that is still the
+  /// shell stalled in the shell. A program that is running wrote its output, so a missing screen
+  /// then points at the terminal.
+  private func processesUnderTest() -> String {
+    let ps = Process()
+    let output = Pipe()
+
+    ps.executableURL = URL(fileURLWithPath: "/bin/ps")
+    ps.arguments = ["-axo", "pid,ppid,stat,wchan,time,etime,command"]
+    ps.standardOutput = output
+    ps.standardError = FileHandle.nullDevice
+
+    do {
+      try ps.run()
+    } catch {
+      return "ps could not start: \(error)"
+    }
+
+    let listing = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+    ps.waitUntilExit()
+
+    let rows = listing.split(separator: "\n").dropFirst().compactMap {
+      line -> (pid: pid_t, parent: pid_t, line: Substring)? in
+      let fields = line.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: true)
+
+      guard fields.count == 3, let pid = pid_t(fields[0]), let parent = pid_t(fields[1]) else {
+        return nil
+      }
+
+      return (pid, parent, line)
+    }
+
+    var tree: Set<pid_t> = [getpid()]
+    var size = 0
+
+    while size != tree.count {
+      size = tree.count
+      tree.formUnion(rows.filter { tree.contains($0.parent) }.map(\.pid))
+    }
+
+    tree.subtract([getpid(), ps.processIdentifier])
+
+    var loads = [Double](repeating: 0, count: 3)
+    getloadavg(&loads, 3)
+
+    let header = "load averages \(loads), pid ppid stat wchan time etime command"
+
+    return ([header] + rows.filter { tree.contains($0.pid) }.map { String($0.line) })
+      .joined(separator: "\n")
   }
 
   /// `send(text:)` pastes, and a shell does not run a pasted newline. Enter is a real key event.
@@ -2011,6 +2067,24 @@ final class TerminalSessionIntegrationTests: XCTestCase {
     try point(session, row: row, column: column, type: .mouseMoved, modifiers: [])
     try point(session, row: row, column: column, type: .leftMouseDown, modifiers: [])
     try point(session, row: row, column: column, type: .leftMouseUp, modifiers: [])
+  }
+
+  /// Catches a timed-out wait whose report leaves out the session's processes. The report must name
+  /// both `login`, which only `ps` can read, and the program under it.
+  func testATimedOutWaitWouldNameTheSessionsProcesses() async throws {
+    _ = try await startClickablePrompt()
+
+    // The command lines of `login` and the shell hold the whole script, `cat -v` and `printf` both.
+    try await waitUntil("the report to name the program that replaced its shell") {
+      processesUnderTest().split(separator: "\n").contains {
+        $0.hasSuffix(" cat -v") && !$0.contains("printf")
+      }
+    }
+
+    let report = processesUnderTest()
+
+    XCTAssertTrue(report.contains("login"), report)
+    XCTAssertTrue(report.contains("load averages"), report)
   }
 
   /// Proves the prompt fixture: with input on, a click on the prompt line is written to the child.
