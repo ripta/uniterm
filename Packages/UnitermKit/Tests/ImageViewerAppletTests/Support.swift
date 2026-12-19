@@ -15,16 +15,25 @@ import XCTest
 /// Settings that point a client at the unsandboxed helper SwiftPM builds beside the tests. The
 /// times are short so a limit is reached in a fraction of a second. The helper is a real process,
 /// so a wait for its events polls, since nothing else says when another process has answered.
+///
+/// Probes wait for the helper's first frame. A freshly started helper on a loaded machine can take
+/// longer than the short pong grace to send its hello, and the watchdog would then end it as
+/// unresponsive before any decode began. The helper sends its hello before it reads a request, so
+/// every fault a test injects still comes after probes start.
 @MainActor
 enum Harness {
   static func settings(
     location: HelperLocation? = nil, timeBound: Duration = .seconds(10),
     footprintCap: Int = ImageHelperPolicy.perHelperCap, maxImageBytes: Int = 512 << 20
   ) -> HelperSettings {
-    HelperSettings(
+    var made = HelperSettings(
       location: location ?? HelperLocation(url: ImageFixtures.packageHelper()),
       timeBound: timeBound, probeInterval: .milliseconds(40), pongGrace: .milliseconds(500),
       footprintCap: footprintCap, maxImageBytes: maxImageBytes)
+
+    made.holdsProbesUntilFirstFrame = true
+
+    return made
   }
 
   /// Polls until `condition` holds or `seconds` pass. Returns whether it held.
@@ -46,8 +55,8 @@ enum Harness {
   /// writes `frame` to the socket, and then waits. A delay stands for a shell that is slow to start
   /// on a loaded machine.
   ///
-  /// A script cannot answer a ping, so probes wait for its first frame. Without that, a slow shell
-  /// is ended as unresponsive before the frame under test arrives.
+  /// A script cannot answer a ping. Probes wait for its first frame, as `settings` makes them, so a
+  /// slow shell is not ended as unresponsive before the frame under test arrives.
   static func standIn(writing octal: String, startDelay: Double = 0) throws -> HelperSettings {
     let path = NSTemporaryDirectory() + "uniterm-fake-helper-\(UUID().uuidString)"
     let script = "#!/bin/sh\nsleep \(startDelay)\nprintf '\(octal)' >&3\nexec /bin/sleep 30\n"
@@ -55,10 +64,7 @@ enum Harness {
     try script.write(toFile: path, atomically: true, encoding: .utf8)
     chmod(path, 0o755)
 
-    var made = Self.settings(location: HelperLocation(url: URL(fileURLWithPath: path)))
-    made.holdsProbesUntilFirstFrame = true
-
-    return made
+    return Self.settings(location: HelperLocation(url: URL(fileURLWithPath: path)))
   }
 }
 

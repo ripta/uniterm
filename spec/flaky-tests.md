@@ -73,6 +73,26 @@ fixed ones.
 
 ## Potential
 
+### `DocumentHelperTests.testACrashingHelperLeavesThePaneRunningWithAMessage`, a fresh helper ended before its hello
+
+- Seen: 2026-12-19, once in CI, in `package (1)` attempt 1 of PR #268's run 50414563888, at 00:51. #268 changes only
+  a browser tab's detach. `DocumentHelperTests.swift:43` read a message where it expected text: "“good.rtf” could not
+  be read. The document reader stopped answering." Line 44 then failed too.
+- Cause: the test harness's watchdog. `Harness.settings` probes the real helper every 40 ms with a 500 ms pong grace,
+  so a limit is reached fast. The app's grace is 3 s. The test starts a second helper right after the first one
+  crashed, on a runner that had just built the package. A helper that took more than about 540 ms to send its hello
+  was ended as unresponsive before it read the file. This is the same race as the stand-in entry for
+  `testAHelperThatSendsGarbageIsRefused` below, with the real helper's start in place of a shell's.
+- Fix: "Hold test helper probes until the helper's first frame". The document and image test harnesses now hold probes
+  until the helper's first frame for every helper, not only for stand-ins. Each helper sends its hello before it reads
+  a request, so every injected fault still comes after probes start. The two image and document targets pass, 588
+  tests. A real helper's start cannot be slowed without a seam in the product, so the change pins the fix, not the
+  sighting.
+- N: 1 failure in the 403 CI attempts that ran the test from 2026-11-08 to 2026-12-19.
+- Count: `DocumentHelperTests.testACrashingHelperLeavesThePaneRunningWithAMessage` since "Hold test helper probes until
+  the helper's first frame", N 403.
+- Status: fixed. Seen too rarely to reach its count soon, so it stays under Potential.
+
 ### `CanvasWindowTests.testADriversCommandOverTheCanvasBoundIsRefusedAndTheDriverGoesOn`, the refusal's log read before it arrived
 
 - Seen: 2026-12-18, in CI `package (1)` attempt 1 of main's run 50237962343, at 06:21. Seen again the same day, in

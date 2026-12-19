@@ -32,20 +32,29 @@ final class Scratch {
 enum Harness {
   /// Settings that point a pane at the unsandboxed helper SwiftPM builds beside the tests. The
   /// times are short so a limit is reached in a fraction of a second.
+  ///
+  /// Probes wait for the helper's first frame. A freshly started helper on a loaded machine can take
+  /// longer than the short pong grace to send its hello, and the watchdog would then end it as
+  /// unresponsive before any decode began. The helper sends its hello before it reads a request, so
+  /// every fault a test injects still comes after probes start.
   static func settings(
     location: HelperLocation? = nil, limits: TextViewerLimits = .standard
   ) -> DocumentHelperSettings {
-    DocumentHelperSettings(
+    var made = DocumentHelperSettings(
       location: location ?? HelperLocation(url: DocumentFixtures.packageHelper()),
       limits: limits, probeInterval: .milliseconds(40), pongGrace: .milliseconds(500))
+
+    made.holdsProbesUntilFirstFrame = true
+
+    return made
   }
 
   /// Settings for a script that stands in for a helper. The script waits `startDelay` seconds,
   /// writes `octal` to the socket, and then waits. A delay stands for a shell that is slow to start
   /// on a loaded machine.
   ///
-  /// A script cannot answer a ping, so probes wait for its first frame. Without that, a slow shell
-  /// is ended as unresponsive before the frame under test arrives.
+  /// A script cannot answer a ping. Probes wait for its first frame, as `settings` makes them, so a
+  /// slow shell is not ended as unresponsive before the frame under test arrives.
   static func standIn(
     writing octal: String, startDelay: Double = 0, in scratch: Scratch
   ) throws -> DocumentHelperSettings {
@@ -55,10 +64,7 @@ enum Harness {
     try script.write(toFile: path, atomically: true, encoding: .utf8)
     chmod(path, 0o755)
 
-    var made = settings(location: HelperLocation(url: URL(fileURLWithPath: path)))
-    made.holdsProbesUntilFirstFrame = true
-
-    return made
+    return settings(location: HelperLocation(url: URL(fileURLWithPath: path)))
   }
 
   /// A watch that never fires inside a test and never looks for a missing path, so a pane that a
