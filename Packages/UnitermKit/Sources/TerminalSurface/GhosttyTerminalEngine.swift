@@ -242,9 +242,9 @@ public final class GhosttyTerminalEngine: TerminalEngine {
     sessions.allObjects.contains { !$0.hasExited && $0.isRunningSomething }
   }
 
-  public func makeSession(launch: TerminalLaunch, clipboardPolicy: TerminalClipboardPolicy) throws
-    -> any TerminalSession
-  {
+  public func makeSession(
+    launch: TerminalLaunch, clipboardPolicy: TerminalClipboardPolicy, area: TerminalArea
+  ) throws -> any TerminalSession {
     guard let app else { throw TerminalEngineError.appCreateFailed }
 
     var launch = launch
@@ -260,7 +260,8 @@ public final class GhosttyTerminalEngine: TerminalEngine {
     let view: GhosttySurfaceView
     do {
       view = try GhosttySurfaceView(
-        app: app, launch: launch, clipboardPolicy: clipboardPolicy, pasteboard: pasteboard,
+        app: app, launch: launch, clipboardPolicy: clipboardPolicy, area: area,
+        pasteboard: pasteboard,
         shellCommand: replay?.command ?? ShellPick.command(path: shell),
         baseEnvironment: childBase, registrar: registrar)
     } catch {

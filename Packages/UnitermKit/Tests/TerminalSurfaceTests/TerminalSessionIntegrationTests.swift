@@ -105,7 +105,10 @@ final class TerminalSessionIntegrationTests: XCTestCase {
       workingDirectory: .testing(sandbox.appending(path: "work").path),
       fallbackDirectory: .testing(sandbox.appending(path: "fallback-home").path),
       environment: ["HOME": sandbox.appending(path: "home").path], replay: replay)
-    return host(try engine.makeSession(launch: launch, clipboardPolicy: policy), in: target)
+    let area = TerminalArea(filling: (target ?? window).contentView!)
+
+    return host(
+      try engine.makeSession(launch: launch, clipboardPolicy: policy, area: area), in: target)
   }
 
   /// The home that uniterm passes with a launch. It differs from the process's `HOME`, so a test
@@ -120,7 +123,10 @@ final class TerminalSessionIntegrationTests: XCTestCase {
     let launch = TerminalLaunch.program(
       words, workingDirectory: .testing((start ?? sandbox.appending(path: "work")).path),
       fallbackDirectory: .testing(passedHome.path))
-    return host(try engine.makeSession(launch: launch, clipboardPolicy: .interactive))
+    let area = TerminalArea(filling: window.contentView!)
+
+    return host(
+      try engine.makeSession(launch: launch, clipboardPolicy: .interactive, area: area))
   }
 
   private func host(

@@ -92,7 +92,9 @@ final class SessionLeaderSignalTests: XCTestCase {
     let home = sandbox.appending(path: "home", directoryHint: .isDirectory)
     let launch = TerminalLaunch.loginShell(
       workingDirectory: .testing(home.path), fallbackDirectory: .testing(home.path))
-    let session = try engine.makeSession(launch: launch, clipboardPolicy: .interactive)
+    let session = try engine.makeSession(
+      launch: launch, clipboardPolicy: .interactive,
+      area: TerminalArea(filling: window.contentView!))
     var identity: TerminalProcessIdentity?
 
     session.onEvent = { event in

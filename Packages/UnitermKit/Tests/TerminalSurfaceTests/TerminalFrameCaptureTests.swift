@@ -53,16 +53,29 @@ final class TerminalFrameCaptureTests: XCTestCase {
   /// Runs a shell script in a session. The script ends in `exec sleep`, so closing the session
   /// leaves no process behind.
   private func start(script: String) throws -> any TerminalSession {
+    let session = try launch(script: script)
+    host(session)
+
+    return session
+  }
+
+  /// Starts the child on the window's grid, with its view in no window yet.
+  private func launch(script: String) throws -> any TerminalSession {
     let launch = TerminalLaunch.program(
       ["/bin/sh", "-c", script], workingDirectory: .testing(sandbox.path),
       fallbackDirectory: .testing(sandbox.path))
-    let session = try engine.makeSession(launch: launch, clipboardPolicy: .interactive)
+    let session = try engine.makeSession(
+      launch: launch, clipboardPolicy: .interactive,
+      area: TerminalArea(filling: window.contentView!))
 
     sessions.append(session)
-    session.view.frame = window.contentView!.bounds
-    window.contentView!.addSubview(session.view)
 
     return session
+  }
+
+  private func host(_ session: any TerminalSession) {
+    session.view.frame = window.contentView!.bounds
+    window.contentView!.addSubview(session.view)
   }
 
   private func frame(of session: any TerminalSession) async -> Result<
@@ -107,6 +120,34 @@ final class TerminalFrameCaptureTests: XCTestCase {
   private static let red = #"\033[48;2;255;0;0m"#
   private static let blue = #"\033[48;2;0;0;255m"#
   private static let clear = #"\033[2J\033[H"#
+
+  /// Catches a session whose child starts on another grid than its area's. The child draws once and
+  /// notes its size, all before its view joins the window, which a fast machine does by chance. A
+  /// child on a smaller grid would color only that grid, and the frame would stay that way.
+  func testAChildThatDrawsBeforeItsViewIsPlacedDrawsTheWholeScreen() async throws {
+    let drawn = sandbox.appending(path: "drawn")
+    let session = try launch(
+      script: #"printf "\#(Self.red)\#(Self.clear)"; stty size > '\#(drawn.path)'; exec sleep 600"#)
+    let grid = session.gridSize
+    let deadline = ContinuousClock.now + .seconds(20)
+    var size = ""
+
+    while size.isEmpty {
+      guard ContinuousClock.now < deadline else { return XCTFail("the child never drew") }
+
+      try await Task.sleep(for: .milliseconds(5))
+      size = (try? String(contentsOf: drawn, encoding: .utf8)) ?? ""
+    }
+
+    host(session)
+
+    XCTAssertEqual(session.gridSize, grid, "placing the view resized the terminal")
+    XCTAssertEqual(size, "\(grid.rows) \(grid.columns)\n", "the child started on another grid")
+
+    _ = try await waitForFrame(of: session, "the red screen") {
+      $0.count(.red) > $0.width * $0.height / 2
+    }
+  }
 
   /// Catches a capture that is blank, in the wrong color, or missing what libghostty draws itself.
   /// The screen is red, with a block of blue cells and a Kitty graphics image of green. Each color

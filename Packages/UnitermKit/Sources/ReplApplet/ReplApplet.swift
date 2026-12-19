@@ -457,7 +457,10 @@ public final class ReplApplet: Applet, InputOwning, ControllerSuspending {
     let session: any TerminalSession
 
     do {
-      session = try engine.makeSession(launch: launch, clipboardPolicy: clipboardPolicy)
+      // A fresh helper hides the ended strip and has no suspended one, so its terminal fills the
+      // whole applet.
+      session = try engine.makeSession(
+        launch: launch, clipboardPolicy: clipboardPolicy, area: TerminalArea(filling: container))
     } catch {
       channel.end()
       showEnded("The REPL could not start: \(error.localizedDescription)")

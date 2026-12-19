@@ -38,7 +38,9 @@ public func dumpChildEnvironment(
     workingDirectory: .testing(directory.path), fallbackDirectory: .testing(directory.path),
     environment: launchEnvironment)
 
-  let session = try engine.makeSession(launch: launch, clipboardPolicy: .interactive)
+  let session = try engine.makeSession(
+    launch: launch, clipboardPolicy: .interactive,
+    area: TerminalArea(filling: window.contentView!))
   let (exited, signal) = AsyncStream<Void>.makeStream()
   session.onEvent = { event in
     if case .exited = event { signal.finish() }
