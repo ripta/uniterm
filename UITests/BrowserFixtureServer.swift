@@ -67,7 +67,7 @@ struct BrowserFixtureServer {
     my $deadline = time + $lifetime;
     my $select = IO::Select->new($listener);
 
-    while (time < $deadline && !-e "$root/.stop") {
+    while (time < $deadline && -e $portfile) {
       next unless $select->can_read(0.5);
       my $client = $listener->accept or next;
       my $child = fork;
@@ -263,10 +263,13 @@ struct BrowserFixtureServer {
     return true
   }
 
-  /// Asks the server to exit and removes its folder. The server checks twice a second.
+  /// Tells the server to exit and removes its folder, without waiting for the exit. The server runs
+  /// only while its port file exists, and it checks twice a second.
+  ///
+  /// The port file goes first, so a folder that cannot be removed whole still ends the server. A
+  /// file that is gone stays gone, so a server slow to check cannot miss it.
   func stop() {
-    FileManager.default.createFile(atPath: root + "/.stop", contents: Data())
-    Thread.sleep(forTimeInterval: 1)
+    try? FileManager.default.removeItem(atPath: portFile)
     try? FileManager.default.removeItem(atPath: root)
   }
 }

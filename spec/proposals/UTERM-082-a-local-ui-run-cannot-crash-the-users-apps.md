@@ -306,6 +306,8 @@ Decision: the reopen-now instruction, the carried record, and a stop for the rea
   every night and deletes old files in `/tmp`, so a record there could vanish before the restart it guards against.
   The pid and start time make an entry from before a reboot harmless, since it matches no running app. Each write
   prunes the entries whose app no longer runs. The lock stays in `/tmp`.
+- Superseded 2026-12-18 by the user: a local run warns and goes on. It no longer refuses because an app is open. The
+  rest of this decision is kept as the record of the stop. See Decision Log.
 - A local run refuses to start while a recorded app still runs with the same pid, start time, and bundle ID, and a
   daemon other than the current one reached it. The refusal names each such app, and says to reopen it. Finding no
   daemon at the start counts as a new daemon.
@@ -464,7 +466,8 @@ Unchecked: what brought WezTerm forward. The run's window, from 23:54:40, may st
   reads the list on every CI shard before it turns the failure on. An entry that can be neither removed nor shown
   to be the build's own becomes a new decision, and the failure stays off until it is settled. Amended 2026-12-17;
   see Decision Log.
-- **The stop refuses local runs while the user keeps a reached app open** — likelihood: low, impact: medium. The
+- **The stop refuses local runs while the user keeps a reached app open** — Happened 2026-12-18, and the user had the
+  stop replaced with a warning. See Decision Log. As first written: likelihood: low, impact: medium. The
   terminal the user works in is the likeliest case. Starting the run from another terminal does not help, since the
   stop follows the app. Accepted: the refusal names the app, and reopening it clears the stop. For a terminal, that
   closes its shells at a moment the user picks, instead of a crash at a moment nobody picks. The case needs a reach
@@ -1043,6 +1046,12 @@ are in the Decision Log. The WezTerm entry already in the record has no policy. 
   still gets logging out. The refusal decision's bullet "A regular app: quit it and reopen it. The activation policy
   comes from `testmanagerd`'s session line." and M5's As built block now say so. `make test-ci` fixtures write the
   real line's shape, and two of them failed before the fix.
+- 2026-12-18 (user): The stop for an open app is replaced with a warning, and the run goes on. This supersedes the
+  stop the user kept on 2026-12-16. The stop blocked a run because WezTerm was open, and clearing it meant quitting
+  the app the stop was there to protect. M5's exit criteria that name a refusal for an open app now mean the warning.
+  A record or a leftover window that cannot be read, and a record that cannot be written, now warn too. A crash of
+  another app no longer stops a session's UI runs. Correction of fact: the user works in a terminal multiplexer, so a
+  crash of the terminal app does not end its shells.
 
 ## References
 

@@ -49,12 +49,15 @@ start_time=$(date +%s)
 record="${UNITERM_UI_RECORD_DIR:-$HOME/.local/state/uniterm/ui-run-record}"
 record_script="$(dirname "$0")/ui-run-record.py"
 
-# A run refuses to start while an app an earlier daemon reached still runs, since this run could
-# crash it as the run ends. The start also records the reaches of any run that ended before its
-# exit trap could.
+# The start warns about each app an earlier daemon reached that still runs, since this run could
+# crash it as the run ends. The run goes on. The start also records the reaches of any run that ended
+# before its exit trap could.
+#
+# The record never stops a run or changes its result. When it cannot be used, the run goes on with no
+# marker, and the exit trap records nothing.
 if ! marker="$(python3 "$record_script" start --record "$record" --products "$UNITERM_UI_PRODUCTS" --since "$start_time")"; then
-  rm -f "$holder"
-  exit 1
+  echo "warning: this run goes on, and the apps it reaches are not recorded." >&2
+  marker=""
 fi
 
 # Write the start time to a file for CI to pick up if the test step times out.
@@ -101,12 +104,9 @@ on_exit() {
   fi
 
   # A run whose reaches are not recorded leaves its marker, and the next run's start reads its window.
-  if ! python3 "$record_script" finish --record "$record" --products "$UNITERM_UI_PRODUCTS" \
+  if [[ -n "$marker" ]] && ! python3 "$record_script" finish --record "$record" --products "$UNITERM_UI_PRODUCTS" \
     --since "$start_time" --marker "$marker" >&2; then
-    echo "error: this run's reaches could not be written to the record of reached apps, so this run fails." >&2
-    if [[ "$status" -eq 0 ]]; then
-      status=1
-    fi
+    echo "warning: this run's reaches could not be written to the record of reached apps." >&2
   fi
 
   rm -f "$log" "$holder"
