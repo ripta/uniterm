@@ -73,6 +73,28 @@ fixed ones.
 
 ## Potential
 
+### `TerminalFrameCaptureTests`, a child that drew before its terminal had its size
+
+- Seen: 2026-12-19, in local loops on the new CI machine, an Apple M6 with macOS 26.6.2 in a Tart VM. With the class run
+  alone on main, 3 tests failed in 5 of 5 rounds and 2 failed in 4 of 5. They are
+  `testAFrameCarriesTheColorSpaceItsSurfaceIsTaggedWith`, `testAFrameHoldsTheColorsAndTheImageThatAreOnScreen`,
+  `testAHiddenSessionGivesItsCurrentCellsAndNotItsLastFrame`, `testLiveSurfaceAcceptsKeysAndDrawsAfterMovingWindows`,
+  and `testTwoCapturesAtOnceEachGetTheirOwnFrame`. Full package runs there failed 0 to 2 of them.
+- Evidence: the stuck frames held 452608 or 453152 red pixels of 1600x800. The second is exactly 49 by 17 cells of 16 by
+  34 pixels. The first is one cell less. A session starts on a 49 by 17 grid, and the window gives it 99 by 23.
+- Cause, reproduced: libghostty starts each surface at 800 by 600 pixels, and applies a resize to the terminal 25 ms
+  late. The fixture's child colored the screen once. A child that drew before the resize colored only the first grid,
+  and nothing colored the cells the resize added. On an M3 Max the child drew after about 58 ms, and the resize landed
+  after about 31 ms, so 6 rounds there passed. With the resize forced to land after the draw, the M3 Max gave the same
+  two pixel counts.
+- Fix: "Make the frame capture fixture's child wait for its size". The child waits until its own `stty size` gives the
+  final grid, and then draws. `testAChildThatRunsBeforeItsViewIsSizedStillDrawsTheWholeScreen` sizes the view only once
+  the child runs. It failed before the fix with 453152 red pixels, and passes now. The class passed 5 rounds alone on
+  the M3 Max. It has not run on the M6 with the fix.
+- The app starts a session in the same order. See `spec/bugs/20261219-a-fast-program-draws-before-its-pane-is-sized.md`.
+- N: none. No CI attempt has failed this way.
+- Status: fixed. Stays under Potential until it passes on the M6.
+
 ### `ExecDriverChannelTests.testEndingTheCommandsDropsTheInvocationsThatWaitBehindAStalledReader`, a dropped stderr line
 
 - Seen: 2026-12-19, once, in CI run 50536417588, job `package (0)`, on PR #279, which did not change this test or the
