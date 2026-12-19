@@ -90,10 +90,12 @@ fixed ones.
 - Fix: "Start each terminal on its pane's grid". A session takes its size when it is made, so the child never sees another
   grid. `testAChildThatDrawsBeforeItsViewIsPlacedDrawsTheWholeScreen` places the view only once the child has drawn. It
   failed before the fix with 452608 red pixels, and passes now. The fix replaces "Make the frame capture fixture's child
-  wait for its size", which held the child back in the fixture alone. It has not run on the M6.
+  wait for its size", which held the child back in the fixture alone.
+- Checked on the M6: 2026-12-19, with the class run alone in 5 rounds. Before the fix, 23 of 35 test runs failed. With it,
+  all 40 passed, the new test included, and none took longer than 1.2 s. A full package run there is still to come.
 - The app had the same fault. See `spec/bugs/20261219-a-fast-program-draws-before-its-pane-is-sized.md`.
 - N: none. No CI attempt has failed this way.
-- Status: fixed. Stays under Potential until it passes on the M6.
+- Status: fixed, and confirmed on the M6. Stays under Potential, since an entry with no CI failure has no N.
 
 ### `ExecDriverChannelTests.testEndingTheCommandsDropsTheInvocationsThatWaitBehindAStalledReader`, a dropped stderr line
 
