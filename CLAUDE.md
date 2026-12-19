@@ -41,7 +41,7 @@ uniterm is UI-heavy, so the user's hands-on reviews produce a steady stream of t
 
 ## Test Scope
 
-The full UI suite takes 25 to 40 minutes and needs the screen left alone. Run it only when the change calls for it.
+The full UI suite takes about 60 minutes and needs the screen left alone. Run it only when the change calls for it.
 
 - For a small or local fix, run the regression test and the UI test classes the change reaches, with
   `make test-app-select UI_TESTS='...'`. Run the package tests with `make test-package-select` or `make test-package`.
