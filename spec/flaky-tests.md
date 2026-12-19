@@ -84,9 +84,9 @@ fixed ones.
   34 pixels. The first is one cell less. A session starts on a 49 by 17 grid, and the window gives it 99 by 23.
 - Cause, reproduced: libghostty starts each surface at 800 by 600 pixels, and applies a resize to the terminal 25 ms
   late. The fixture's child colored the screen once. A child that drew before the resize colored only the first grid,
-  and nothing colored the cells the resize added. On an M3 Max the child drew after about 58 ms, and the resize landed
-  after about 31 ms, so 6 rounds there passed. With the resize forced to land after the draw, the M3 Max gave the same
-  two pixel counts.
+  and nothing colored the cells the resize added. On an M3 Max the child drew after about 58 ms, measured once. The
+  test sized the view after about 6 ms, so the resize was due at about 31 ms, and 6 rounds there passed. With the resize
+  forced to land after the draw, the M3 Max gave the same two pixel counts.
 - Fix: "Make the frame capture fixture's child wait for its size". The child waits until its own `stty size` gives the
   final grid, and then draws. `testAChildThatRunsBeforeItsViewIsSizedStillDrawsTheWholeScreen` sizes the view only once
   the child runs. It failed before the fix with 453152 red pixels, and passes now. The class passed 5 rounds alone on

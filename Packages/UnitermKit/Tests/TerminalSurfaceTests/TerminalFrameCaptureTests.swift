@@ -131,7 +131,11 @@ final class TerminalFrameCaptureTests: XCTestCase {
       try await Task.sleep(for: .milliseconds(50))
     }
 
-    XCTFail("timed out waiting for \(description). Last frame: \(last?.summary ?? "none")")
+    let expected = (try? String(contentsOf: grid, encoding: .utf8)) ?? "none"
+    XCTFail(
+      "timed out waiting for \(description). Last frame: \(last?.summary ?? "none"). "
+        + "The child waited for the grid \(expected.trimmingCharacters(in: .newlines)), "
+        + "and the view's is now \(session.gridSize.rows) \(session.gridSize.columns)")
     throw CancellationError()
   }
 
