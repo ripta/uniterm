@@ -31,9 +31,31 @@ if ! swift -e 'import CoreGraphics; exit(CGSessionCopyCurrentDictionary() == nil
   exit 1
 fi
 
+# The after-run list and the record of reached apps both tell the build's own processes by this path.
+if [[ -z "${UNITERM_UI_PRODUCTS:-}" ]]; then
+  echo "error: UNITERM_UI_PRODUCTS does not name the build products, so this run's reaches would be unknown." >&2
+  echo "Run the UI tests through make, which sets it." >&2
+  rm -f "$holder"
+  exit 1
+fi
+
 # Record the start time for log collection. The timestamp is taken after the lock, so another
 # run's lines never fall in the window.
 start_time=$(date +%s)
+
+# The record of apps outside the build that runs reached, per user and shared by every worktree,
+# like the screen lock. It lives outside /tmp, which the system purges nightly. make test-ci points
+# it at a scratch folder.
+record="${UNITERM_UI_RECORD_DIR:-$HOME/.local/state/uniterm/ui-run-record}"
+record_script="$(dirname "$0")/ui-run-record.py"
+
+# A run refuses to start while an app an earlier daemon reached still runs, since this run could
+# crash it as the run ends. The start also records the reaches of any run that ended before its
+# exit trap could.
+if ! marker="$(python3 "$record_script" start --record "$record" --products "$UNITERM_UI_PRODUCTS" --since "$start_time")"; then
+  rm -f "$holder"
+  exit 1
+fi
 
 # Write the start time to a file for CI to pick up if the test step times out.
 if [[ -n "${UNITERM_UI_KEPT_LOG:-}" ]]; then
@@ -56,12 +78,6 @@ log="$(mktemp "${TMPDIR:-/tmp}/uniterm-ui-tests.XXXXXX")"
 # list. A list that cannot be read fails the run, even one whose tests passed, so a silent step never
 # passes for an empty list.
 list_reaches() {
-  if [[ -z "${UNITERM_UI_PRODUCTS:-}" ]]; then
-    echo "error: UNITERM_UI_PRODUCTS does not name the build products, so this run's reaches are unknown." >&2
-    echo "Run the UI tests through make, which sets it." >&2
-    return 1
-  fi
-
   local args=(--products "$UNITERM_UI_PRODUCTS" --since "$start_time")
   if [[ -n "${kept_dir:-}" ]]; then
     args+=(--json "$kept_dir/ui-run-reaches.json")
@@ -79,6 +95,15 @@ on_exit() {
 
   if ! list_reaches; then
     echo "error: the after-run list of reached processes failed, so this run fails." >&2
+    if [[ "$status" -eq 0 ]]; then
+      status=1
+    fi
+  fi
+
+  # A run whose reaches are not recorded leaves its marker, and the next run's start reads its window.
+  if ! python3 "$record_script" finish --record "$record" --products "$UNITERM_UI_PRODUCTS" \
+    --since "$start_time" --marker "$marker" >&2; then
+    echo "error: this run's reaches could not be written to the record of reached apps, so this run fails." >&2
     if [[ "$status" -eq 0 ]]; then
       status=1
     fi

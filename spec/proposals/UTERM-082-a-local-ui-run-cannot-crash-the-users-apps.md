@@ -265,18 +265,16 @@ a restart.
   and loses its unsaved work.
 - Failing a local run would make a passing run exit nonzero for a reach that is harmless under one daemon. The printed
   entry is enough there, since the session reads it.
-- The build owns a process when its path sits under this run's build products, or its responsible process does. A
+- The build owns a process when its path sits under this run's build products. A
   `/Users/` prefix is not that test, since a user's app in `~/Applications` would pass it.
 - The source check is left out. It guards the same contract as the CI failure, which already catches a named app
   before it lands, and it would miss a reach that comes from anything but a name.
 
 This brings a new failure into every pull request's CI. It is tagged as an addition.
 
-**Decided by:** user, 2026-12-16
-**Pending override:** drop "or its responsible process does" from the ownership rule, since it is not built.
-`testmanagerd`'s lines never name a responsible process, and most reached processes have exited by the run's end, so
-nothing can read it. That leaves a process uniterm starts outside the products, such as a WebKit content process,
-counting as outside. Recommended by work-queue (best guess).
+Amended 2026-12-17; see Decision Log.
+
+**Decided by:** user, 2026-12-17
 
 ### Does a local run say when it starts under a new daemon?
 
@@ -386,12 +384,15 @@ Decision: refuse.
 The refusal for a process the user cannot reopen by hand. Candidates were: say to log out; print the command that ends
 it; and say "reopen it", as for an app. Decision: say it by kind, with logging out as the fallback.
 
-- A regular app: quit it and reopen it.
-- A background app job, or a named launchd job that launchd starts again: the command that restarts it, such as
-  `launchctl kickstart -k gui/<uid>/<label>`. The kind comes from `launchctl print gui/<uid>` and the app's
-  activation policy.
+- A named launchd job that launchd starts again: the command that restarts it, such as
+  `launchctl kickstart -k gui/<uid>/<label>`. The kind comes from `launchctl print gui/<uid>`. An app that Launch
+  Services opened also shows there, under an `application.<bundle>.<n>.<n>` label. Restarting that job does not reopen
+  the app, so such a label goes by the app's activation policy instead.
+- A regular app: quit it and reopen it. The activation policy comes from `testmanagerd`'s session line, which names
+  it only when it is not regular. When the log gave none, an app Launch Services opened takes the policy its
+  `Info.plist` declares. Amended 2026-12-18; see Decision Log.
 - A process that is not managed, or whose kind is unknown: log out and back in. Ending such a process by hand, such as
-  `loginwindow`, would end the login session without save prompts.
+  `loginwindow`, would end the login session without save prompts. Amended 2026-12-17; see Decision Log.
 - "Reopen it" fails for a process such as CharacterPalette, which has no way to quit in the interface. The stop has no
   override, so that would leave the user stuck.
 
@@ -419,13 +420,30 @@ Decision: both failures fail closed, and each run's start reads the log since th
   at the start must be quick. M5 measures it first, with `log show` over a 3-day window on this Mac. If it fails, the
   read is not built, and the refusal decision's Leaves undone line says what stays unguarded.
 - Reading every test session means another worktree's uniterm shows up in the lines. A process counts as the build's
-  own when it sits under any checkout's build products, or the runner is its responsible process.
+  own when it sits under any checkout's build products.
 
-**Decided by:** user, 2026-12-16
+Amended 2026-12-17; see Decision Log.
+
+**Decided by:** user, 2026-12-17
 
 ## Design Decisions (Open)
 
-None.
+### Does a run guard against an app that comes in front of uniterm mid-test?
+
+On 2026-12-17 WezTerm came in front of uniterm about 250 ms after a test activated it, and the next click's check for
+interrupting elements opened a session into it. See M3's As built block. What brought WezTerm forward is not
+confirmed. M3's last bullet raises this case as a new decision. Candidates:
+
+- **No guard.** The after-run list names the reach, the reopen-now line asks the user to reopen the app, and the stop
+  refuses a run that could crash it. This is no addition. It leaves the reach itself possible whenever an app comes
+  forward during a run.
+- **Re-activate uniterm before each pointer event.** A check in the shared test helpers reads the frontmost app
+  without accessibility, and activates uniterm when another app is in front. It narrows the window, but cannot close
+  it, since an app can come forward between the check and XCUI's own. It adds scope: a wrapper every click must use.
+- **Bring the test-owned helper forward before the first test.** Settled earlier as a step that comes back only for
+  this case. It would not have covered this reach, since WezTerm came forward after uniterm was active.
+
+Unchecked: what brought WezTerm forward. The run's window, from 23:54:40, may still be in the system log.
 
 ## Risks
 
@@ -454,9 +472,8 @@ None.
   pull request.
 - **Another worktree's uniterm is reached by this run** — likelihood: low, impact: medium. A debug uniterm that another
   session keeps open from another worktree's build has the same bundle ID. Whether XCUITest attaches to it, or ends it
-  at `launch()`, is unchecked. Mitigation: M3 runs one test with another worktree's uniterm open, and records what the
-  list shows. Its path sits outside this run's build products, so the list names it if it is reached. Amended
-  2026-12-17; see Decision Log.
+  at `launch()`, is unchecked. Mitigation: its path sits outside this run's build products, so the list names it if it
+  is reached. No run has checked this yet. Amended 2026-12-17; see Decision Log.
 - **The helper app trips the project's sandbox check** — likelihood: high, impact: low. `scripts/check-sandbox-off.sh`
   fails unless every target in the project turns the App Sandbox off. Mitigation: M1 builds the helper with the
   sandbox off and outside the app bundle, so ADR-10, which covers shipped helpers, does not reach it.
@@ -517,9 +534,8 @@ The list reads only runners whose bundle sits under this run's build products, s
 same window is left out. Endpoint lines from a session that logged no runner mark fail the list. Both real logs read
 here predate the mark, and the parser fails each one that way, naming its runner pid.
 
-The responsible process never appears in `testmanagerd`'s lines, so ownership rests on the path alone. That part of
-the user's decision is not built, and a Pending override under it records why; see Decision Log. A reach takes its
-identity only from a live line at or before it. In both real logs, every reach had one: all 27 on 2026-12-17 and all
+The responsible process never appears in `testmanagerd`'s lines, so ownership rests on the path alone. See Decision
+Log. A reach takes its identity only from a live line at or before it. In both real logs, every reach had one: all 27 on 2026-12-17 and all
 46 on 2026-12-12.
 
 The crash summary treats a process as the build's own when its path sits under the build products. Crash reports on
@@ -551,14 +567,15 @@ Decision Log.
 
 ### M3: The reach into WezTerm is found and removed
 
-**Status:** NOT STARTED
+**Status:** DONE
 
-- `PaneInspectorUITests.testATabsMarkersShowInItsSectionAndGoWhenTheTabDropsThem` is rerun locally, with an app
-  outside the build in front that the user is not running. That app is quit after the run. The list shows whether
-  the test opened a session into that app, and the As built block records the result. M6 holds the CI rerun that
-  cross-checks it. Amended 2026-12-17; see Decision Log.
-- One test runs with another worktree's uniterm open, and the As built block records what the list shows.
-- The rerun app is in front at the test's start and behind uniterm at the point of the reach, as WezTerm was.
+Amended 2026-12-17; see Decision Log.
+
+- `PaneInspectorUITests.testATabsMarkersShowInItsSectionAndGoWhenTheTabDropsThem` is rerun locally, with no app
+  opened by the run. The list shows whether the test opened a session into an app outside the build, and the As built
+  block records the result. M6 holds the CI rerun with a long-lived app open that cross-checks it.
+- The check with another worktree's uniterm open is not run here. The risk "Another worktree's uniterm is reached by
+  this run" stays as written, and the after-run list names that uniterm if a run reaches it.
 - The As built block names the `XCUIElement` call in flight at the reach, read from the gesture records.
 - When a rerun reproduces it, the cause is named, and the test no longer reaches the app. The rerun shows no endpoint
   into it.
@@ -567,14 +584,129 @@ Decision Log.
 - When the cause is that the reach lands on whatever app is in front, bringing the helper forward before the first
   test is raised as a new decision, not built here.
 
+**As built:**
+
+The test was run once with `make test-app-select` at 23:19 on 2026-12-17. The run opened no app of its own, and
+WezTerm, pid 69378, was frontmost at the test's start. The after-run list named one reach: WezTerm, at 23:19:18.755,
+during this test. The test failed at its header click, with no element labeled "Tab 2". WezTerm crashed at
+23:19:22.9 as the run ended. The crash was `EXC_BAD_ACCESS` at 0x20 in `XCTAutomationSupport`, in
+`-[XCTAutomationSession initWithAccessibilityFramework:dataSource:]_block_invoke`. Its report is
+`wezterm-gui-2026-12-17-231925.ips`. That is the mechanism this proposal describes: an app that holds a session from an
+earlier daemon is reached under a new one.
+
+The call in flight was the header's `click()`. The gesture records show the click, its check for interrupting elements,
+then "Synthesize event", then "Scroll element to visible" with a scroll by 192.5 and -368.
+
+The kept log confirms these facts:
+
+- The header's frame was `{{1255, 751}, {69, 34}}`, in top-left screen points. The panel's scroll view was
+  `{{1244, 98}, {476, 604}}`, so its visible part ended at y 702. The header lay 49 points below it, outside the panel.
+- The header's interrupting-element check named only uniterm, pid 65504, and found nothing. So did the scroll view's
+  check, which came later.
+- Between those two checks, `testmanagerd` looked up WezTerm's bundle and path, and the run requested an endpoint into
+  pid 69378 at 18.755. WezTerm was still in the background then.
+- The scroll was synthesized at 18.884, at the point 382, 289. That is where the test's last click landed: the Pane
+  Inspector item of the Window menu. The menu had closed, and the main window spans y 417 to 1017, so the point lay
+  over no uniterm window.
+- WezTerm became frontmost at 18.853, before the scroll. The panel hides when uniterm deactivates, which explains the
+  missing "Tab 2".
+
+These are inferred:
+
+- Why the endpoint was requested. The lines between the checks are private. The likely cause is XCUI resolving what
+  sits at a point outside uniterm's windows, either the header's own hit point or the pointer's spot. WezTerm's window
+  sat behind uniterm there, since it was frontmost at the test's start.
+- Why WezTerm came forward. A Command key went down at 18.635 and up at 18.852, from no test process: source pid 0, not
+  `testmanagerd`. WezTerm became frontmost 1 ms after it went up. That fits a Command-Tab from outside the run. It came
+  after the endpoint request, so it did not cause the reach.
+
+The cause is the test's own click on an element outside the visible part of a scroll view, which hands XCUI a point
+outside uniterm. M2's list of 2026-12-17 also named a WezTerm reach in
+`testExpandingACollapsedTerminalTabShowsItsProcess`, which clicks a collapsed tab's header the same way.
+
+The fix is a call beside `sendWheel`, `clickInScrollView`. It wheels the scroll view until the element lies inside its
+visible part, then clicks the element's middle through a coordinate built from the window. A coordinate click never
+scrolls. An element that never comes into view fails the test and gets no click. The first wheel that moves the
+element sets the wheel's direction, since that follows the machine's scroll setting. The pane inspector's clicks on its
+scrolling content all go through it: both tab headers, the title label, the node's Copy, and the terminal mode's Copy.
+`TextViewerUITests.testTheContentsSidebarListsMarkdownHeadings` clicks "Section 28" in a sidebar of over 40 headings,
+and goes through it too. A search of the other UI tests' clicks on rows, cells, texts, and headers found no other
+element that can sit outside a scroll view's visible part. `UnitermUITestCase` is unchanged.
+
+The reach lands on whatever window sits under the point, so the last bullet's case holds in part. The fix keeps the
+point inside uniterm's own windows, so no helper needs to come forward for this reach. No new decision is raised.
+
+The fix was checked with two narrowed runs on 2026-12-17, which the user authorized. Neither run opened an app, and
+neither left a new crash report:
+
+- At 23:30, the two header tests and `testTheContentsSidebarListsMarkdownHeadings` ran: 3 tests, 0 failures. The list
+  said "The UI run opened no session outside the build, in 3 endpoint request(s)."
+- From 23:31 to 23:34, all of `PaneInspectorUITests` ran: 23 tests, 1 failure. The list said "The UI run opened no
+  session outside the build, in 24 endpoint request(s)."
+
+So the rerun shows no endpoint into WezTerm, and the bullet on a reproduced reach is met.
+
+The failure was `testAPickClickOnAWindowThatIsNotKeyLeavesItUnkeyedAndBehind`, in `openFromWindowMenu`. It failed with
+"Invalid parameter not satisfying: point.x != INFINITY && point.y != INFINITY". WezTerm, pid 68607, became frontmost
+at 23:31:28.88 during that test, and uniterm came back at 23:31:31.76. So the Window menu item had no point on screen.
+M1's run also failed this test, at a different line and for a different reason: it had waited on the screen lock behind
+another session's run. This change does not touch `openFromWindowMenu`, so the failure is not caused by this change.
+What brought WezTerm forward is not confirmed.
+
+Not run: the rerun with an app outside the build in front, and the run with another worktree's uniterm open. The user
+forbade the run from opening any other app on 2026-12-17. See Decision Log.
+
+A later reach, on 2026-12-17, is not this cause. The reach is recorded here because it is the case this milestone's
+last bullet names. `make test-app-select UI_TESTS=CanvasUITests` passed at 23:54 to 23:57, and its list named one reach:
+WezTerm, pid 68607, at 23:55:02.479, during `CanvasUITests.testADragSendsNoClickToTheDriver`. The result bundle's
+activity log confirms these facts:
+
+- The call in flight was the canvas driver's Run button click in `launchCanvasDrawing`, before the test's drag. Its
+  check for interrupting elements began at 02.459. At 02.514 it reported one interrupting element: WezTerm's window,
+  `{{28, 270}, {1612, 695}}`. XCUI then ran its interruption monitors over that window, activated uniterm again, and
+  clicked. The endpoint request at 02.479 falls inside that check.
+- uniterm had been activated at 02.198, and the test's wait for the Run button began at 02.207.
+- The drag began at 07.259, and its check, like the click on the dot after it, found nothing. Both points lie inside the
+  canvas. No other endpoint in the run went outside the build.
+
+So the point was inside uniterm's window, and WezTerm's window lay over it. `clickInScrollView` cannot help: a
+coordinate click runs the same check. The UI tests' other `press(forDuration:thenDragTo:)` and
+`click(forDuration:thenDragTo:)` calls were read for the M3 cause too. Each starts inside uniterm's window, on the
+element its check runs over. Each ends inside the window, or drags the window's corner or title bar, which the window
+follows. Where a resize stops at the window's minimum or the screen's edge, the pointer can end outside. Whether the
+end of a drag opens a session was not checked, and no run has shown one. None was changed.
+
+What put WezTerm in front between 02.207 and 02.459 is not confirmed. The test's frontmost record is dropped on a
+passing test, and a passing run keeps no log. The run's start was 23:54:40, and the system log held about 5 hours at
+22:45, so its window can still be read with `scripts/collect-ui-test-log.sh`. That read was not run here. M3's own run
+saw WezTerm come forward at 23:19:18.853 and 23:31:28.88 too, the first after a Command key from outside the run.
+
+This is the case the last bullet raises as a new decision. Bringing the helper forward before the first test would not
+have covered it, since WezTerm came forward after uniterm was active. The decision is under Design Decisions (Open),
+for the user, and nothing is built for it. See Decision Log.
+
 ### M4: CI fails on a reach outside the build
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - The failure turns on only after M1 and M3 have landed, and after M6's read left no entry undecided. Until then the
   CI step reports each entry as a warning and does not fail the shard. M6 makes the one-line change that turns it on.
 - With the failure on, a CI shard fails when its list names a process outside the build, whether or not that process
   still runs. Fixtures prove it. A local run passes on the list alone. Amended 2026-12-17; see Decision Log.
+
+**As built:**
+
+The check is a mode of the list's own script. It reads the JSON the test step wrote, and never asks whether a process
+still runs. The app job runs it right after the test step, with a 1-minute limit, so the job's limit rose to 70
+minutes. Turning the failure on is one word on the step's run line, `warn` to `fail`. A fixture runs the step's own
+command from `ci.yml` both ways.
+
+A list that is missing or cannot be read fails the shard with the failure on, and is a warning with it off. An entry
+counts as the build's own only when its owned flag is exactly true. The check step makes the only annotations, and the
+list itself makes none. See Decision Log.
+
+The step has not run on CI, since the run never pushes. M6's read is its first run there. The local-run fixture that
+passes with an entry outside the build is M2's, and is unchanged.
 
 ### M6: CI reads the list and the failure turns on
 
@@ -591,13 +723,12 @@ Decision Log.
 
 ### M5: A run warns and stops for an app a past daemon reached
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - A run whose list names an app outside the build says, in its closing summary, to reopen that app now.
-- The UI targets keep the per-user record in a folder outside `/tmp` that the system does not purge, and that a
-  sandboxed session in this project can read and write. `~/.config` is denied to those sessions. It is merged
-  across runs, written inside the lock, and pruned of apps that no longer run. Each entry keeps the daemon's pid and
-  start time.
+- The UI targets keep the per-user record in `~/.local/state/uniterm/ui-run-record/`, outside `/tmp`, where the
+  system does not purge it. It is merged across runs, written inside its own lock, and pruned of apps that no longer
+  run. Each entry keeps the daemon's pid and start time. Amended 2026-12-17; see Decision Log.
 - A local run refuses to start while a recorded app still runs with the same pid, start time, and bundle ID, and a
   daemon other than the current one reached it. An entry with no bundle ID matches on its executable path. The
   refusal names each such app. A test proves the fourth crash's pattern: an app reached under one daemon is still
@@ -626,6 +757,72 @@ Decision Log.
   the 2026-12-12 endpoint lines would still be found at that age. When the log keeps enough, each start reads the
   endpoint lines since the record's last read, for every test session. A UI test started from Xcode is then named at
   the next Makefile run's start. When it does not, the As built block says so, and the read is not built.
+
+**As built:**
+
+The log does not keep enough, so the read since the last read is not built. `log show` with the list's predicate
+over 3 days from 2026-12-14 22:05 took 48.0 s and returned 17,869 lines. Of those, 799 were endpoint lines, the
+earliest at 2026-12-17 17:49:20. A `testmanagerd` read from 2026-12-12 to 2026-12-17 12:00 found 5,142 lines and no
+endpoint, session, or test-mark line. So the 2026-12-12 endpoint lines were gone at 5 days. A run outside the
+Makefile targets writes no record, as the refusal decision's Leaves undone line says. The start marker's read stays,
+since its window is short and recent.
+
+`scripts/ui-run-record.py` keeps the record, and `scripts/run-ui-tests.sh` calls it. Its start step runs once the run
+holds the screen. It reads each leftover marker's window, prunes, checks the stop, and then leaves this run's marker.
+Its finish step runs from the exit trap. It reads the run's own window from the log, with the list's parser, rather
+than the list's JSON. So the shard's class-list run, which keeps no JSON, is recorded too, and a run whose list
+failed still records what it can. That is a second `log show` over the run's window.
+
+- An entry keeps the app's pid and start time from `ps`, its bundle ID and path from the log, its executable, and its
+  activation policy from the session line. A live session line with no policy reads as regular. In the 23:31 kept log,
+  every accessory process's line names its policy, and no line of a regular app does. No third policy was seen, so
+  that `testmanagerd` names every policy but regular is inferred. A pid that only a "Got bundle ID" line named has no policy. It keeps the
+  reaching daemon's pid, and that daemon's start time only while that daemon still runs and started before the reach.
+  A process that started after its reach is the pid's next owner, and is not recorded. Amended 2026-12-18; see
+  Decision Log.
+- The stop asks whether the daemon that reached the app still runs, with the same pid and start time. No daemon at
+  the start, or several, needs no rule of its own. An app matches on pid, start time, and the bundle ID in its
+  bundle's `Info.plist`, or on its path when it has no bundle ID. A bundle that cannot be read cannot rule it out.
+- The kind comes from `launchctl print gui/<uid>`. A job whose label does not start with `application.` gets the
+  `kickstart -k` command. launchd gives an app that Launch Services opened such a label, and restarting it does not
+  reopen the app. A regular app gets quit and reopen. An entry with no policy whose pid has an `application.` label
+  takes the policy its bundle's `Info.plist` declares: regular unless `LSUIElement` or `LSBackgroundOnly` is set.
+  Anything else gets logging out. Amended 2026-12-18; see Decision Log.
+- The finish step prints the reopen-now lines, with the same step by kind, for each app it recorded.
+- Each run logs a line with its marker's token through `logger`, at the default level of the endpoint lines, before
+  it writes the marker. A leftover marker whose line the log no longer holds has aged out, and the start refuses. A
+  finish whose own line is missing prints a warning and passes. A finish whose marker another run already read says
+  so instead. `logger -t uniterm-ui-run` lands as a `Df logger[...]` line, which the record's predicate matches.
+- The log store held about 5 hours at 22:45 on 2026-12-17. Its oldest kernel and launchd line was at 17:52, and its
+  oldest `testmanagerd` line at 18:30. So a run ended by SIGKILL, followed by a gap of a few hours, makes every later
+  start refuse. That lasts until the user logs out and deletes the marker.
+- A leftover window whose runner launched uniterm with no endpoint line refuses too, since its reaches are unknown.
+  Endpoint lines from a session with no runner mark are recorded, as outside the build. The refusal for a marker names
+  it and says it is safe to delete after a logout or a restart.
+- `make test-ci` exports `UNITERM_UI_RECORD_DIR` to a scratch folder, and fakes `ps`, `launchctl`, `logger`, and
+  `log`. Its fixtures call the runner directly. Every Makefile UI recipe clears the variable in its own text, so no
+  value in the environment or on the command line moves a make run off the user's record. A fixture reads each
+  recipe with `make -n` to prove it. The record runs on CI too. A CI runner starts with no record, so it never refuses
+  there.
+
+`CLAUDE.md` "UI Runs and Other Apps" now says what a session does with the reopen-now lines and with a refusal. It
+also corrects "The daemon does not restart by itself between runs." launchd logged "service inactive" for it at
+21:09:24 on 2026-12-17, about 55 minutes after its last run, with no crash report. So the stop fires after any idle
+gap while a reached app still runs.
+
+Not run: a real UI run. Chrome, WezTerm, and Finder still hold sessions from a daemon that exited, and no record
+names them, since they were reached before the record existed. So no UI run starts until the user reopens them. The
+review read that `ps -o comm` gives full paths on this Mac. The first real run's start should pass, and its finish
+should write the record with no warning about the window's log line.
+
+A real run did write the record, on 2026-12-17: `CanvasUITests` at 23:54. Its finish
+recorded WezTerm, pid 68607, with its executable, and told the user to log out for it. The list's JSON gave every
+reach, uniterm's own included, an activation policy of null. The kept log of 23:31 shows why: of its session lines,
+only accessory processes carry "activation policy:", and none of the 86 for WezTerm or the 122 live ones for uniterm
+do. The fixtures had written "activation policy: regular", a line `testmanagerd` never logs. The fix and its fixtures
+are in the Decision Log. The WezTerm entry already in the record has no policy. WezTerm's `Info.plist` sets neither
+`LSUIElement` nor `LSBackgroundOnly`, so the entry gets quit and reopen once launchd lists the pid under an
+`application.` label. That label was not read here.
 
 ## Decision Log
 
@@ -772,6 +969,80 @@ Decision Log.
   endpoint whose path or owner cannot be resolved counts as outside." It now names the path alone, and an endpoint
   with no live line naming its pid before it. M2's launch check also says that endpoint lines from a session with no
   runner mark fail the list.
+- 2026-12-17: Correction of fact. Two decisions named a responsible process, which nothing can read:
+  `testmanagerd`'s lines never name one, and most reached processes have exited by the run's end. "What does a run do
+  when its after-run list names a process outside the build?" said "The build owns a process when its path sits under
+  this run's build products, or its responsible process does." "What happens when the guard itself fails, and to runs
+  outside the Makefile?" said "A process counts as the build's own when it sits under any checkout's build products,
+  or the runner is its responsible process." Both now name the path alone. The Pending override that recommended this
+  is removed. A process uniterm starts outside the products, such as a WebKit content process, counts as outside.
+  The user approved this fix on 2026-12-17. Both decisions were the user's of 2026-12-16, with the responsible-process
+  half. They are now the user's of 2026-12-17, by path alone.
+- 2026-12-17 (work-queue, best guess): M4 built. The user decided none of these.
+  1. A shard's list that is missing or cannot be read fails the shard once the failure is on, and is a warning while it
+     is off. Its reaches are unknown, and a missing list must not pass for an empty one.
+  2. The check step owns the GitHub annotations. M2's list made a warning annotation for each entry outside the build
+     during the test step. It no longer does, since the check step would repeat each one. The list's plain lines stay
+     in the test step's log.
+  3. The failure is switched by a required option on the step's run line, with no default, so the shipped state is
+     visible in `ci.yml` and the flip is one word.
+- 2026-12-17 (work-queue, best guess): M5's record check amended. It said "The UI targets keep the per-user record in
+  a folder outside `/tmp` that the system does not purge, and that a sandboxed session in this project can read and
+  write. `~/.config` is denied to those sessions." `log show` refuses to run in the sandbox, with "Cannot run while
+  sandboxed", so every UI run already runs outside it, and the sandbox clause guards nothing. The record now lives in
+  `~/.local/state/uniterm/ui-run-record/`, and the check names it. The check also says the record's lock is its own,
+  as the record decision already says.
+- 2026-12-17 (work-queue, best guess): The read since the last read is not built. The 3-day `log show` held endpoint
+  lines only from that day, and the 2026-12-12 ones were gone at 5 days. The decision made the read conditional on
+  that measurement, so this applies it.
+- 2026-12-17 (work-queue, best guess): M5 built. The user decided none of these.
+  1. The exit trap's write reads the run's window from the log itself, not the list's JSON, so a run with no JSON is
+     recorded too.
+  2. A marker's window counts as aged out when the log no longer holds a line the run logged through `logger` at its
+     start. That line's retention matching the endpoint lines' is unmeasured.
+  3. A leftover window whose runner launched uniterm with no endpoint line refuses, as a window that cannot be read.
+     A refusal for a marker says the marker is safe to delete after a logout or a restart, as the unreadable record's
+     does.
+  4. Endpoint lines from a session with no runner mark are recorded as outside the build, not dropped.
+  5. The stop asks whether the reaching daemon still runs with the same pid and start time. A launchd job gets
+     `kickstart -k` only when its label is not Launch Services' `application.` label.
+  6. The record runs on CI too, with no switch. A fresh runner has no record, so it never refuses there.
+- 2026-12-17 (work-queue, best guess): The refusal decision narrowed to what M5 builds. Its kickstart bullet said "A
+  background app job, or a named launchd job that launchd starts again: the command that restarts it, such as
+  `launchctl kickstart -k gui/<uid>/<label>`. The kind comes from `launchctl print gui/<uid>` and the app's activation
+  policy." launchd lists every app Launch Services opened under an `application.` label, and restarting that job does
+  not reopen the app. So only a job with another label gets the command. An `application.` job goes by its activation
+  policy: quit and reopen for a regular app, and logging out otherwise.
+- 2026-12-17 (work-queue, best guess): Correction of fact in `CLAUDE.md` "UI Runs and Other Apps". It said "The daemon does not restart by
+  itself between runs." launchd logged "service inactive: com.apple.testmanagerd" at 21:09:24 on 2026-12-17, about 55
+  minutes after its last run, with no crash report. It now says the daemon exits after about an hour idle, and the next
+  run starts a new one.
+- 2026-12-17 (work-queue, best guess): M3's two checks that need another app amended to what ran. The user forbade
+  the run from opening any other app on 2026-12-17. The first bullet said "`PaneInspectorUITests.testATabsMarkersShow
+  InItsSectionAndGoWhenTheTabDropsThem` is rerun locally, with an app outside the build in front that the user is not
+  running. That app is quit after the run. The list shows whether the test opened a session into that app, and the As
+  built block records the result. M6 holds the CI rerun that cross-checks it." The second said "One test runs with
+  another worktree's uniterm open, and the As built block records what the list shows." The third said "The rerun app
+  is in front at the test's start and behind uniterm at the point of the reach, as WezTerm was." The rerun now opens
+  no app, the worktree check is not run, and the third bullet is gone. The risk "Another worktree's uniterm is reached
+  by this run" said "Mitigation: M3 runs one test with another worktree's uniterm open, and records what the list
+  shows." It now says no run has checked it.
+- 2026-12-18 (work-queue, best guess): The reach into WezTerm during
+  `CanvasUITests.testADragSendsNoClickToTheDriver` is not a point outside uniterm's window. The Run button's check for
+  interrupting elements found WezTerm's window over the button, so no test was changed. M3's last bullet raises this
+  case as a new decision: whether anything should stop another app from coming in front during a run. It goes to the
+  user, and nothing is built for it. Bringing the helper forward before the first test would not have covered this
+  reach. M3's As built block records the facts.
+- 2026-12-18 (work-queue, best guess): Correction of fact in M5. The refusal and the reopen-now lines said to log out
+  for WezTerm, a regular app. `testmanagerd` names a session's activation policy only when it is not regular, and the
+  list read a line with none as no policy. The fixtures had written "activation policy: regular", which the real log
+  never holds. A live session line with no policy now reads as regular. An entry with no policy whose pid launchd lists
+  under an `application.` label takes the policy its bundle's `Info.plist` declares. That covers an entry recorded
+  before this fix, and a reach the log named only through a "Got bundle ID" line. Launch Services opened such an app,
+  and a quit costs the user far less than a logout. An app whose `Info.plist` sets `LSUIElement` or `LSBackgroundOnly`
+  still gets logging out. The refusal decision's bullet "A regular app: quit it and reopen it. The activation policy
+  comes from `testmanagerd`'s session line." and M5's As built block now say so. `make test-ci` fixtures write the
+  real line's shape, and two of them failed before the fix.
 
 ## References
 

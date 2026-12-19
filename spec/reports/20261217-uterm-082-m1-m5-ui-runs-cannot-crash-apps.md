@@ -185,3 +185,203 @@ is unchanged. A `**Pending override:**` line sits under it.
 
 - Landing M2 turns the launch guard on in CI. If CI's log lacks the lines under the new predicate, every UI shard
   fails. The line shapes match on a CI kept log, which is the evidence so far.
+
+## Second Run: M3 to M5
+
+A second work-queue run on 2026-12-17 took `next 1`, with UTERM-060 held, since its M5 trigger is WAITING. This report
+carries that run's state.
+
+| Milestone | Run status |
+|---|---|
+| UTERM-082 M3 | DONE |
+| UTERM-082 M4 | DONE |
+| UTERM-082 M5 | DONE, with its real UI run not run |
+
+### Correction before the milestones
+
+"Drop the responsible-process half of UTERM-082's ownership rule, which nothing can read" removed the part of two
+decisions that named a responsible process, along with the Pending override on it. Nothing logs a responsible
+process, so it was never a choice. It is a correction of fact.
+
+### UI runs held
+
+`testmanagerd` pid 95534, which served the run that crashed Control Center, went inactive at 21:09:24. launchd logged
+"service inactive: com.apple.testmanagerd". It left no crash report. The daemon exits on its own after about an hour
+idle. Chrome, pid 4023, and WezTerm, pid 69378, still hold sessions from it, and the next UI run starts a new daemon.
+This exact test reached both of them. So no UI run starts until the user reopens both. The user was told at once.
+
+`CLAUDE.md` "UI Runs and Other Apps" says the daemon does not restart by itself between runs. The idle exit above
+contradicts that.
+
+### M5's first check, measured early
+
+`log show` with the list's predicate over 3 days, from 2026-12-14 22:05, took 48.0 s and returned 17,869 lines with 799
+endpoint lines. The earliest line was at 17:49:20 on 2026-12-17. A `testmanagerd` read from 2026-12-12 to 2026-12-17
+12:00 found 5,142 lines, none of them endpoint, session, or test-mark lines. So the 2026-12-12 endpoint lines are gone
+at 5 days. `log show` also refuses to run in the sandbox: "Cannot run while sandboxed".
+
+## M4: CI fails on a reach outside the build
+
+Status: DONE.
+
+- `scripts/ui-run-reaches.py --check <json> --on-outside warn|fail` reads a shard's list. With `fail`, any entry
+  outside the build fails the shard, whether or not the process still runs. A list that is missing or damaged fails
+  with `fail` and warns with `warn`.
+- The `app` job's step "Check the processes this shard reached" ships with `warn`. Changing it to `fail` turns the
+  failure on. The step has a 1-minute limit, and the job limit rose from 69 to 70.
+- The check step makes the only annotations. The list itself makes none, so no entry shows twice.
+
+### Checks
+
+`make test-ci`, `make lint`, and `make check` passed. A Ruby YAML parse of `ci.yml` passed. `shellcheck` showed no new
+findings. No UI class ran, since the UI targets did not change. The step has not yet run on CI.
+
+### Review
+
+- A docstring with a chained sentence and a repeated reason, and a redundant fixture comment: fixed.
+- The As built block repeated the Decision Log's reasons: fixed.
+- `adr-impact`: no conflicts. ADR-18 is a loose fit, advisory only.
+- Note for M6, not acted on: once the check fails a shard whose tests passed, the kept log is not collected and the
+  list is not uploaded. M3-style digging would then lack the gesture records. A cheap fix is to collect the log when
+  the check step fails, and to add `ui-run-reaches.json` to the upload paths.
+- The freeze shows hunks with origin `other` on UTERM-003, 010, 017, 042, 058, 072, and 075, left for the user.
+
+### Best guesses
+
+- A missing or damaged list fails closed once the failure is on.
+- The check step owns the annotations.
+- The switch is a required `--on-outside` option with no default.
+
+## M5: A run warns and stops for an app a past daemon reached
+
+Status: DONE. Its real UI run did not run, since Chrome, WezTerm, and Finder still hold sessions from the daemon that
+exited. The review found Finder's reach at 18:51.
+
+### What changed
+
+- `scripts/ui-run-record.py` keeps the per-user record in `~/.local/state/uniterm/ui-run-record/`, behind its own lock
+  and atomic renames. `scripts/run-ui-tests.sh` runs its start step after the screen lock, and its finish step from
+  the exit trap.
+- A start refuses while a recorded app still runs and the daemon that reached it does not. The refusal gives a step
+  for each kind of process. There is no override.
+  - The Makefile UI recipes set `UNITERM_UI_RECORD_DIR=''` literally, so no variable can move a run off the record.
+    `make test-ci` reaches a scratch record by calling the script directly.
+- A run ended by SIGKILL leaves a marker. A witness `logger` line marks its window, and the marker is written after it.
+  The next start reads that window first. A window that aged out of the log refuses.
+- The closing summary tells the user to reopen each reached app now.
+- `CLAUDE.md`:
+  - It corrects the daemon fact: the daemon exits after about an hour idle.
+  - It forbids a session from acting on a refusal or a closing summary.
+- The start-of-run read since the last read is not built. The log keeps too little.
+
+### Checks
+
+`make test-ci`, `make lint`, and `make check` passed, with about 50 new fixtures. `bash -n` passed, and `shellcheck`
+showed no new findings. No UI run.
+
+### Review
+
+Nine findings, all fixed:
+- the record-folder variable worked as an override
+- a decision narrowed only in the log
+- an untagged Decision Log entry
+- two facts in As built: the `logger` line lands, and the log holds about 5 hours
+- the marker was written before its witness line
+- a false warning after SIGTERM
+- CLAUDE.md's "any idle gap"
+- the never-act rule, extended to the closing summary
+- stacked clauses in printed text
+
+`adr-impact` found no conflicts. ADR-18 is outside its scope.
+
+### Cost to know about
+
+The log store held about 5 hours at 22:45. A run ended by SIGKILL, followed by a gap of a few hours, makes every later
+start refuse until the user logs out and deletes the marker. That is the fail-closed choice the user made on
+2026-12-16. A silent window sticks the same way, though no real input is known to make one.
+
+### Best guesses
+
+- The finish step reads the log over its own window, not the list's JSON.
+- An `application.*` launchd label goes by activation policy.
+- Endpoint lines from a session with no runner mark are recorded as outside the build.
+- The record runs on CI too. A fresh runner has no record, so it never refuses there.
+
+## Final review of the second run
+
+No code findings. The review checked how M2, M4, and M5 fit: the JSON the CI check reads, what the finish step reads,
+the exit path's order, and the record on CI. It also checked the range for ADRs, and it adds or edits none.
+
+- The correction left the two narrowed decisions without an Amended marker: fixed. Both now say `Decided by: user,
+  2026-12-17`, since the user approved the fix that day.
+- A Makefile comment sat above the wrong definition: fixed.
+- A leftover short line in M2's As built: rewrapped.
+
+`make test-ci` passed after these fixes.
+
+The row stays in `queue.md`, since M3 is held. No row review ran, since the row is not finished.
+
+### Commits of the second run
+
+1. "Drop the responsible-process half of UTERM-082's ownership rule, which nothing can read"
+2. "Report each process a CI shard reached outside the build, as a warning for now"
+3. "Refuse a UI run while an app an earlier daemon reached still runs"
+4. "Mark UTERM-082's two narrowed decisions as amended, and move a Makefile comment off the wrong definition"
+5. "Record the end of the UTERM-082 M3-M5 run"
+
+## M3: The reach into WezTerm is found and removed
+
+Status: DONE. The user told the run to go ahead with UI runs, and later not to open any other app.
+
+### The crash
+
+The first UI run opened Chess, as the plan's best guess. It failed before testing: "Timed out while enabling
+automation mode." Chess was closed before the next run, and no run opened another app after the user forbade it.
+
+The rerun of `PaneInspectorUITests/testATabsMarkersShowInItsSectionAndGoWhenTheTabDropsThem` at 23:19 reproduced the
+reach, and crashed WezTerm, pid 69378, as the run ended.
+
+- The report is `wezterm-gui-2026-12-17-231925.ips`. It shows `EXC_BAD_ACCESS` at `0x20`, in `XCTAutomationSupport`
+  `__66-[XCTAutomationSession initWithAccessibilityFramework:dataSource:]_block_invoke` +200.
+- It counts under `CLAUDE.md`. The user said WezTerm runs inside a terminal multiplexer, so no work was lost. The user
+  then asked for the narrowed UI runs below.
+
+### Cause and fix
+
+- The test clicked a tab header 49 points below the inspector panel's visible part. XCUITest auto-scrolled at the
+  last pointer position, which lay over no uniterm window. testmanagerd opened a session into WezTerm between its two
+  interrupting-element checks.
+- `clickInScrollView` in `UITests/UITestWheel.swift` wheels the scroll view until the target is visible, then clicks
+  it through a window-relative point. A wheel that moves nothing turns the direction around. The two tab-header tests,
+  three other panel clicks, and `TextViewerUITests.testTheContentsSidebarListsMarkdownHeadings` use it.
+
+### Checks
+
+| Check | Result |
+|---|---|
+| `make lint`, `make check`, `build-for-testing` | pass |
+| The three changed tests, after the fix | 3 passed, no session outside the build in 3 endpoint requests |
+| `PaneInspectorUITests` whole | 23 tests, 1 failure, no session outside the build in 24 endpoint requests |
+| The three changed tests, after the review fixes | 3 passed, no session outside the build in 3 endpoint requests |
+
+No new crash report followed any of these runs.
+
+The one class failure was `testAPickClickOnAWindowThatIsNotKeyLeavesItUnkeyedAndBehind`, at line 46 in
+`openFromWindowMenu`: "point.x != INFINITY". WezTerm, pid 68607, was in front from 23:31:28.88 to 23:31:31.76. The
+change does not touch that line. What brought WezTerm forward is not confirmed. A Command key from outside the run
+showed in the 23:19 log, which may mean the person at the machine switched apps. M1's run failed this test too, at a
+different line, for a different reason.
+
+### Review
+
+Three findings, all fixed:
+- the wheel direction never flipped on a machine whose scroll setting is the opposite one
+- a false claim that M1's run failed the same way
+- a repeated doc comment
+
+`adr-impact` found no conflicts.
+
+### Not run
+
+The rerun with an app outside the build in front, and the run with another worktree's uniterm open, did not run. The
+user forbade the run from opening any other app. M3's checks are amended to match.

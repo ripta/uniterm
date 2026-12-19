@@ -2,6 +2,7 @@
 """Lists the processes outside the build that a UI test run opened an automation session into.
 
     ui-run-reaches.py --products DIR [--products DIR ...] (--since EPOCH | --log FILE) [--json OUT]
+    ui-run-reaches.py --check JSON --on-outside (warn | fail)
 
 XCTAutomationSupport gives an app one session for each testmanagerd that reaches it. An app that
 holds sessions from two daemons crashes as the second run ends. A reach under one daemon is
@@ -22,9 +23,8 @@ Only a runner whose bundle sits under a --products folder counts, so another che
 same window is left out. A process is the build's own when its path sits under a --products folder.
 A pid with no path in the log counts as outside, since nothing shows it is the build's own.
 
-The list goes to stdout. Under GitHub Actions each entry outside the build also becomes a warning
-annotation. --json writes every reach, the build's own included, for later steps to read. It is
-written only when the list was read whole.
+The list goes to stdout. --json writes every reach, the build's own included, for later steps to
+read. It is written only when the list was read whole.
 
 Exit status: 0 when the list was read, whatever it holds. 1 when it cannot be trusted:
 - `log show` failed.
@@ -33,6 +33,15 @@ Exit status: 0 when the list was read, whatever it holds. 1 when it cannot be tr
 - An endpoint line names a session that logged no runner bundle mark. A runner of this build whose
   mark is missing would otherwise pass with an empty list.
 2 on a usage error.
+
+--check reads a list that --json wrote, for a CI shard, and reports each entry outside the build.
+Under GitHub Actions each one is also an annotation. Nothing can crash on CI, since each runner
+starts with a new daemon. The shard's failure stands in for the danger on a developer's Mac.
+
+--on-outside says what an entry outside the build does to the shard. With warn, it is a warning and
+the check exits 0. With fail, the check exits 1, whether or not the process still runs. A list that
+is missing or cannot be read holds unknown reaches. It is treated like an entry outside the build.
+The owned flag is trusted only when it is exactly true.
 """
 
 from __future__ import annotations
@@ -60,6 +69,7 @@ ENDPOINT = re.compile(
 SESSION = re.compile(
     r"<XCTestSession: [^>]*> pid \d+ (?P<bundle>[^@\s]+)(?:@(?P<path>.*?))? "
     r"processName: .*? pid: (?P<pid>\d+) state: (?P<state>not running|\S+)"
+    r"(?:.*? activation policy: (?P<policy>\w+))?"
 )
 
 GOT_BUNDLE = re.compile(r"Got bundle ID (?P<bundle>\S+) and path (?P<path>.*) for pid (?P<pid>\d+)$")
@@ -135,7 +145,7 @@ def running_test(runner: Runner, key: tuple[str, int]) -> str:
     return test_name(current)
 
 
-Sighting = tuple[tuple[str, int], "str | None", "str | None", bool]
+Sighting = tuple[tuple[str, int], "str | None", "str | None", bool, "str | None"]
 
 
 def identity(sightings: dict[int, list[Sighting]], pid: int, key: tuple[str, int]) -> tuple[str | None, str | None]:
@@ -151,6 +161,22 @@ def identity(sightings: dict[int, list[Sighting]], pid: int, key: tuple[str, int
         return before[-1][1], before[-1][2]
 
     return None, None
+
+
+def activation_policy(sightings: dict[int, list[Sighting]], pid: int, key: tuple[str, int]) -> str | None:
+    """Gives the activation policy the last session line logged for the process the reach found.
+
+    Only the session lines carry it. A "Got bundle ID" line says nothing about it, so the search
+    passes over those. The search stops at a line that says the process is not running, since a
+    policy before that belongs to the pid's earlier owner.
+    """
+    for sighting in reversed([s for s in sightings.get(pid, []) if s[0] <= key]):
+        if not sighting[3]:
+            return None
+        if sighting[4] is not None:
+            return sighting[4]
+
+    return None
 
 
 def read(lines: list[str], roots: list[str]) -> dict:
@@ -204,16 +230,42 @@ def read(lines: list[str], roots: list[str]) -> dict:
 
         session = SESSION.search(message)
         if session:
+            # testmanagerd names the activation policy only when it is not regular. Its lines for
+            # uniterm, WezTerm, Chrome, and the test-owned app carry none, and every accessory
+            # process's line does. So a session line with no policy is a regular app's.
             sightings.setdefault(int(session["pid"]), []).append(
-                (key, known(session["bundle"]), known(session["path"]), session["state"] != "not running")
+                (
+                    key,
+                    known(session["bundle"]),
+                    known(session["path"]),
+                    session["state"] != "not running",
+                    session["policy"] or "regular",
+                )
             )
             continue
 
         got = GOT_BUNDLE.search(message)
         if got:
-            sightings.setdefault(int(got["pid"]), []).append((key, known(got["bundle"]), known(got["path"]), True))
+            sightings.setdefault(int(got["pid"]), []).append(
+                (key, known(got["bundle"]), known(got["path"]), True, None)
+            )
+
+    def entry(reach: Reach, test: str) -> dict:
+        bundle, path = identity(sightings, reach.pid, reach.key)
+        return {
+            "bundle": bundle,
+            "path": path,
+            "pid": reach.pid,
+            "test": test,
+            "timestamp": reach.timestamp,
+            "daemon_pid": reach.daemon_pid,
+            "session_pid": reach.session_pid,
+            "activation_policy": activation_policy(sightings, reach.pid, reach.key),
+            "owned": under(path, roots),
+        }
 
     entries = []
+    unclaimed = []
     seen: set[tuple[int, str | None, str]] = set()
     unknown: set[int] = set()
     for reach in reaches:
@@ -221,32 +273,22 @@ def read(lines: list[str], roots: list[str]) -> dict:
         if runner is None:
             if reach.session_pid not in foreign_pids:
                 unknown.add(reach.session_pid)
+                unclaimed.append(entry(reach, f"a test session pid {reach.session_pid} that logged no runner mark"))
             continue
 
         runner.endpoints += 1
-        bundle, path = identity(sightings, reach.pid, reach.key)
-        test = running_test(runner, reach.key)
+        listed = entry(reach, running_test(runner, reach.key))
 
-        if (reach.pid, path, test) in seen:
+        if (reach.pid, listed["path"], listed["test"]) in seen:
             continue
-        seen.add((reach.pid, path, test))
+        seen.add((reach.pid, listed["path"], listed["test"]))
 
-        entries.append(
-            {
-                "bundle": bundle,
-                "path": path,
-                "pid": reach.pid,
-                "test": test,
-                "timestamp": reach.timestamp,
-                "daemon_pid": reach.daemon_pid,
-                "session_pid": reach.session_pid,
-                "owned": under(path, roots),
-            }
-        )
+        entries.append(listed)
 
     return {
         "runners": runners,
         "entries": entries,
+        "unclaimed": unclaimed,
         "foreign": sorted(foreign),
         "endpoints": sum(runner.endpoints for runner in runners.values()),
         "silent": sorted(pid for pid, runner in runners.items() if runner.launched_uniterm and runner.endpoints == 0),
@@ -255,15 +297,15 @@ def read(lines: list[str], roots: list[str]) -> dict:
 
 
 def describe(entry: dict) -> str:
-    bundle = entry["bundle"] or "no bundle ID in the log"
-    path = entry["path"] or "no path in the log"
-    return f"{bundle}, pid {entry['pid']}, {path}, during {entry['test']}, at {entry['timestamp']}"
+    bundle = entry.get("bundle") or "no bundle ID in the log"
+    path = entry.get("path") or "no path in the log"
+    return f"{bundle}, pid {entry.get('pid')}, {path}, during {entry.get('test')}, at {entry.get('timestamp')}"
 
 
-def show_log(since: int) -> list[str]:
+def show_log(since: int, predicate: str = PREDICATE) -> list[str]:
     start = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(since))
     result = subprocess.run(
-        ["log", "show", "--style", "compact", "--info", "--start", start, "--predicate", PREDICATE],
+        ["log", "show", "--style", "compact", "--info", "--start", start, "--predicate", predicate],
         capture_output=True,
         text=True,
         errors="replace",
@@ -274,14 +316,83 @@ def show_log(since: int) -> list[str]:
     return result.stdout.splitlines()
 
 
+def load_list(path: str) -> list[dict]:
+    """Reads the entries a list wrote with --json. Raises ValueError for anything else."""
+    try:
+        with open(path) as handle:
+            data = json.load(handle)
+    except FileNotFoundError:
+        raise ValueError(f"{path} does not exist") from None
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ValueError(f"{path} could not be read: {error}") from None
+
+    entries = data.get("entries") if isinstance(data, dict) else None
+    if not isinstance(entries, list):
+        raise ValueError(f"{path} holds no list of entries")
+
+    for index, entry in enumerate(entries):
+        if not isinstance(entry, dict) or not isinstance(entry.get("owned"), bool):
+            raise ValueError(f"{path} entry {index} does not say whether the build owns it")
+
+    return entries
+
+
+def check(path: str, on_outside: str) -> int:
+    annotate = os.environ.get("GITHUB_ACTIONS") == "true"
+    level = "error" if on_outside == "fail" else "warning"
+
+    try:
+        entries = load_list(path)
+    except ValueError as error:
+        message = f"the shard's list of reached processes is unknown: {error}"
+        print(f"{level}: {message}")
+        if annotate:
+            print(f"::{level} title=UI run's reaches are unknown::{message}")
+        return 1 if on_outside == "fail" else 0
+
+    outside = [entry for entry in entries if entry["owned"] is not True]
+    if not outside:
+        print(f"The shard opened no session outside the build, in {len(entries)} reach(es).")
+        return 0
+
+    print(f"The shard opened a session into {len(outside)} process(es) outside the build:")
+    for entry in outside:
+        print(f"    {describe(entry)}")
+        if annotate:
+            print(f"::{level} title=UI run reached a process outside the build::{describe(entry)}")
+
+    if on_outside == "fail":
+        print("A shard fails on a reach outside the build, whether or not that process still runs.")
+        return 1
+
+    print("The failure is off, so the shard passes. Each entry above is a warning.")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="List the processes outside the build a UI run reached.")
-    parser.add_argument("--products", action="append", required=True, help="a build products folder")
+    parser.add_argument("--products", action="append", help="a build products folder")
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--since", type=int, help="the run's start, in seconds since the epoch")
     source.add_argument("--log", help="a saved compact log, or - for stdin")
+    source.add_argument("--check", help="a list that --json wrote, to report for a CI shard")
     parser.add_argument("--json", help="write every reach here as JSON")
+    parser.add_argument(
+        "--on-outside", choices=("warn", "fail"), help="with --check: what an entry outside the build does"
+    )
     args = parser.parse_args()
+
+    if args.check is not None:
+        if args.on_outside is None:
+            parser.error("--check needs --on-outside warn or --on-outside fail")
+        if args.products or args.json:
+            parser.error("--check reads only the list, so it takes no --products or --json")
+        return check(args.check, args.on_outside)
+
+    if args.on_outside is not None:
+        parser.error("--on-outside goes only with --check")
+    if not args.products:
+        parser.error("--products is required to read a run's log")
 
     for products in args.products:
         if not os.path.isdir(products):
@@ -341,10 +452,6 @@ def main() -> int:
         print("No UI test of this build ran in this window, so no process was reached.")
     elif not errors:
         print(f"The UI run opened no session outside the build, in {result['endpoints']} endpoint request(s).")
-
-    if os.environ.get("GITHUB_ACTIONS") == "true":
-        for entry in outside:
-            print(f"::warning title=UI run reached a process outside the build::{describe(entry)}")
 
     if errors:
         for error in errors:

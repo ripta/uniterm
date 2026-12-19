@@ -20,6 +20,14 @@ final class PaneInspectorUITests: UnitermUITestCase {
     anyElement("inspector-section-pane", in: app)
   }
 
+  /// Clicks an element of the panel's scrolling content, whose sections can run past its visible
+  /// part.
+  private func clickInPanel(_ element: XCUIElement, in app: XCUIApplication) {
+    let shown = app.windows["pane-inspector"]
+
+    clickInScrollView(element, scroller: shown.scrollViews.firstMatch, in: shown)
+  }
+
   private func value(_ field: String, in app: XCUIApplication) -> String {
     let element = anyElement("inspector-value-\(field)", in: app)
 
@@ -239,7 +247,7 @@ final class PaneInspectorUITests: UnitermUITestCase {
     XCTAssertTrue(panel(in: app).appears(timeout: 10))
     note("opened")
 
-    anyElement("inspector-label-title", in: app).click()
+    clickInPanel(anyElement("inspector-label-title", in: app), in: app)
     note("clicked")
 
     let scroller = app.windows["pane-inspector"].scrollViews.firstMatch
@@ -248,7 +256,7 @@ final class PaneInspectorUITests: UnitermUITestCase {
     note("scrolled")
 
     let node = value("node", in: app)
-    anyElement("inspector-copy-node", in: app).click()
+    clickInPanel(anyElement("inspector-copy-node", in: app), in: app)
     XCTAssertTrue(
       pollUntil(timeout: 10) { board.string(forType: .string) == node },
       "Copy did not put the node ID on the test's pasteboard")
@@ -988,7 +996,7 @@ final class PaneInspectorUITests: UnitermUITestCase {
     let header = section(withPrefix: "Tab 1", in: app)
 
     XCTAssertEqual(header.value as? String, "collapsed")
-    header.click()
+    clickInPanel(header, in: app)
 
     XCTAssertTrue(
       pollUntil(timeout: 5) { cells.count == 2 }, "the expanded tab shows no process cell")
@@ -1043,7 +1051,7 @@ final class PaneInspectorUITests: UnitermUITestCase {
     openFromWindowMenu(in: app)
     XCTAssertTrue(panel(in: app).appears(timeout: 10))
 
-    anyElement("inspector-copy-applet-terminal-mode", in: app).click()
+    clickInPanel(anyElement("inspector-copy-applet-terminal-mode", in: app), in: app)
 
     XCTAssertTrue(
       pollUntil(timeout: 10) { board.string(forType: .string) == "shell" },
@@ -1112,7 +1120,7 @@ final class PaneInspectorUITests: UnitermUITestCase {
     XCTAssertEqual(header.value as? String, "collapsed")
     XCTAssertEqual(markerCells("runEnded", in: app).count, 0, "a collapsed tab drew its markers")
 
-    header.click()
+    clickInPanel(header, in: app)
 
     XCTAssertTrue(
       pollUntil(timeout: 10) { self.markerCells("runEnded", in: app).count == 1 },
