@@ -24,12 +24,13 @@ final class RefusingTabEngine: TerminalEngine {
 
   init(refusing refused: Set<String> = []) { self.refused = refused }
 
-  func makeSession(launch: TerminalLaunch, clipboardPolicy: TerminalClipboardPolicy) throws
-    -> any TerminalSession
-  {
+  func makeSession(
+    launch: TerminalLaunch, clipboardPolicy: TerminalClipboardPolicy, area: TerminalArea
+  ) throws -> any TerminalSession {
     if refused.contains(launch.workingDirectory.path) { throw Refused() }
 
-    return try inner.makeSession(launch: launch, clipboardPolicy: clipboardPolicy)
+    return try inner.makeSession(
+      launch: launch, clipboardPolicy: clipboardPolicy, area: area)
   }
 
   func apply(palette: ThemePalette) throws {}

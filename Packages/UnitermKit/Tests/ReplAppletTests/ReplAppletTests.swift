@@ -78,12 +78,16 @@ final class ReplFakeEngine: TerminalEngine {
   var sessions: [ReplFakeSession] = []
   var anySessionRunningSomething = false
 
-  func makeSession(launch: TerminalLaunch, clipboardPolicy: TerminalClipboardPolicy) throws
-    -> any TerminalSession
-  {
+  /// The area each session was started for, in order.
+  var areas: [TerminalArea] = []
+
+  func makeSession(
+    launch: TerminalLaunch, clipboardPolicy: TerminalClipboardPolicy, area: TerminalArea
+  ) throws -> any TerminalSession {
     let session = ReplFakeSession(launch: launch)
     session.clipboardPolicies = [clipboardPolicy]
     sessions.append(session)
+    areas.append(area)
 
     return session
   }
@@ -187,6 +191,25 @@ final class ReplAppletTests: XCTestCase {
     applet.authorityDidChange(.none)
 
     XCTAssertTrue(applet.publishedTabs.first.markers.isEmpty)
+  }
+
+  /// Catches a helper that starts on a grid its pane does not have. A restart matters most, since the
+  /// ended strip still covers part of the pane when the fresh helper starts.
+  func testAHelperStartsAtTheSizeItsViewGets() async throws {
+    let applet = ReplApplet(
+      engine: engine, services: services, directories: .testing(home: "/synthetic/home"))
+    applets.append(applet)
+    applet.view.frame = NSRect(x: 0, y: 0, width: 500, height: 300)
+
+    applet.start(origin: .user)
+    engine.sessions[0].onEvent?(.exited)
+    XCTAssertTrue(applet.isEnded)
+    applet.restart()
+
+    let pane = CGSize(width: 500, height: 300)
+
+    XCTAssertEqual(engine.areas.map(\.size), [pane, pane])
+    XCTAssertEqual(engine.sessions.last?.view.frame.size, pane)
   }
 
   private func makeApplet(
@@ -994,6 +1017,26 @@ final class ReplAppletTests: XCTestCase {
   }
 
   private var asked = 0
+
+  /// Catches a window that starts a pane before it lays it out. The terminal would then start on a
+  /// grid of the engine's choice. The window's first pane and a split each start at the size their
+  /// view has afterward, and at the window's own scale.
+  func testAWindowStartsEachPaneAtItsLaidOutSize() throws {
+    let (_, controller) = try makeWindows()
+    let scale = try XCTUnwrap(controller.window).backingScaleFactor
+
+    let first = try XCTUnwrap(engine.sessions.first)
+    XCTAssertFalse(engine.areas[0].isEmpty)
+    XCTAssertEqual(engine.areas[0], TerminalArea(size: first.view.frame.size, scale: scale))
+
+    _ = try XCTUnwrap(controller.openPane(.repl, axis: .row, from: controller.focusedPane))
+
+    XCTAssertEqual(engine.sessions.count, 2)
+    let second = try XCTUnwrap(engine.sessions.last)
+    XCTAssertFalse(engine.areas[1].isEmpty)
+    XCTAssertLessThan(engine.areas[1].size.width, engine.areas[0].size.width)
+    XCTAssertEqual(engine.areas[1], TerminalArea(size: second.view.frame.size, scale: scale))
+  }
 
   /// Catches a script that can type into a REPL. The refusal is the property the REPL declares,
   /// proved against a real REPL applet in a real window set, and nothing is written. The script

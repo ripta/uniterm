@@ -1273,7 +1273,8 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     var replaying = launch
     replaying.replay = tab.pendingReplay
 
-    let session = try engine.makeSession(launch: replaying, clipboardPolicy: clipboardPolicy)
+    let session = try engine.makeSession(
+      launch: replaying, clipboardPolicy: clipboardPolicy, area: startArea(for: tab))
     tab.pendingReplay = nil
 
     let before = tab.workingDirectory
@@ -1301,6 +1302,15 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     session.view.frame = sessionArea.bounds
     session.view.autoresizingMask = [.width, .height]
     sessionArea.addSubview(session.view)
+  }
+
+  /// The area the tab's terminal fills once the tab is in place. A tab can start before it joins the
+  /// others, and the tab bar it brings into view then has not taken its space yet.
+  private func startArea(for tab: Tab) -> TerminalArea {
+    let count = holds(tab) ? tabs.count : tabs.count + 1
+    let content = contentFrame(showingBar: AppletTabList.barShows(forTabCount: count))
+
+    return TerminalArea(size: content.size, in: container)
   }
 
   // MARK: Waiting for a directory
@@ -1451,18 +1461,24 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
   }
 
   private func layoutContents() {
-    let bounds = container.bounds
-    let barHeight = tabBar.isHidden ? 0 : AppletTabBar.height
+    tabBar.frame = NSRect(
+      x: 0, y: 0, width: container.bounds.width, height: AppletTabBar.height)
 
-    tabBar.frame = NSRect(x: 0, y: 0, width: bounds.width, height: AppletTabBar.height)
-
-    let content = NSRect(
-      x: 0, y: barHeight, width: bounds.width, height: max(0, bounds.height - barHeight))
+    let content = contentFrame(showingBar: !tabBar.isHidden)
 
     runPrompt.frame = content
     waitingView.frame = content
     sessionArea.frame = content
     linkPreview.place(in: content)
+  }
+
+  /// The space under the tab bar, or the whole applet when no bar shows.
+  private func contentFrame(showingBar: Bool) -> NSRect {
+    let bounds = container.bounds
+    let barHeight = showingBar ? AppletTabBar.height : 0
+
+    return NSRect(
+      x: 0, y: barHeight, width: bounds.width, height: max(0, bounds.height - barHeight))
   }
 
   // MARK: Events

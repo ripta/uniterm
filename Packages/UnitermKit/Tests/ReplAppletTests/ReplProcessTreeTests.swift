@@ -71,14 +71,15 @@ private final class InjectingEngine: TerminalEngine {
     self.variables = variables
   }
 
-  func makeSession(launch: TerminalLaunch, clipboardPolicy: TerminalClipboardPolicy) throws
-    -> any TerminalSession
-  {
+  func makeSession(
+    launch: TerminalLaunch, clipboardPolicy: TerminalClipboardPolicy, area: TerminalArea
+  ) throws -> any TerminalSession {
     var launch = launch
 
     launch.environment.merge(variables) { $1 }
 
-    return try engine.makeSession(launch: launch, clipboardPolicy: clipboardPolicy)
+    return try engine.makeSession(
+      launch: launch, clipboardPolicy: clipboardPolicy, area: area)
   }
 
   func apply(palette: ThemePalette) throws { try engine.apply(palette: palette) }

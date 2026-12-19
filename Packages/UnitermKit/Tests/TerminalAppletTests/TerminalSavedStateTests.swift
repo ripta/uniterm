@@ -22,12 +22,13 @@ private final class RefusingEngine: TerminalEngine {
 
   init(refusing refused: String) { self.refused = refused }
 
-  func makeSession(launch: TerminalLaunch, clipboardPolicy: TerminalClipboardPolicy) throws
-    -> any TerminalSession
-  {
+  func makeSession(
+    launch: TerminalLaunch, clipboardPolicy: TerminalClipboardPolicy, area: TerminalArea
+  ) throws -> any TerminalSession {
     if launch.workingDirectory.path == refused { throw Refused() }
 
-    return try inner.makeSession(launch: launch, clipboardPolicy: clipboardPolicy)
+    return try inner.makeSession(
+      launch: launch, clipboardPolicy: clipboardPolicy, area: area)
   }
 
   func apply(palette: ThemePalette) throws {}

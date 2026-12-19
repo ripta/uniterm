@@ -9,9 +9,9 @@ final class CatalogFakeEngine: TerminalEngine {
   var sessions: [CatalogFakeSession] = []
   var anySessionRunningSomething: Bool { false }
 
-  func makeSession(launch: TerminalLaunch, clipboardPolicy: TerminalClipboardPolicy) throws
-    -> any TerminalSession
-  {
+  func makeSession(
+    launch: TerminalLaunch, clipboardPolicy: TerminalClipboardPolicy, area: TerminalArea
+  ) throws -> any TerminalSession {
     let session = CatalogFakeSession(clipboardPolicy: clipboardPolicy)
     sessions.append(session)
     return session

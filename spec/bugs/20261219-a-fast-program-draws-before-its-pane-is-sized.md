@@ -1,6 +1,7 @@
 # A Program That Draws at Once Can Draw on a Grid Its Pane Does Not Have
 
-**Status:** open
+**Status:** fixed 2026-12-19
+**Fixed:** 2026-12-19
 **Validation:** confirmed at the terminal engine; not seen in the app
 
 ## Observed
@@ -25,8 +26,7 @@ only in the first grid's area.
 ## Repro
 
 At the engine, with `TerminalFrameCaptureTests`' window of 800 by 400 points at 2x scale: make a session whose child
-runs
-`printf '\033[48;2;255;0;0m\033[2J\033[H'; stty size > file; exec sleep 600`. Size its view 30 ms after the file
+runs `printf '\033[48;2;255;0;0m\033[2J\033[H'; stty size > file; exec sleep 600`. Size its view 30 ms after the file
 appears.
 
 - Expected: the file holds `23 99`, and the whole frame is red.
@@ -47,15 +47,26 @@ This needs a design call, since it changes the engine's contract.
   child at 800 by 600 pixels. It is a part of the option above.
 - Leave it. A program that draws once at its start can then draw on the wrong grid on a fast machine.
 
-## Workarounds
+## Fix 2026-12-19
 
-Remove both once a session starts at its pane's size:
+The user chose the first option. A session now starts on its pane's grid.
 
-- The wait for `stty size` in `TerminalFrameCaptureTests.launch(script:)`.
-- The `redraw=0` mark in `TerminalSessionIntegrationTests.startClickablePrompt`, which keeps a prompt through the first
-  resize.
+- `010-surface-initial-size.patch` adds a width and a height in pixels to libghostty's surface config. Zero keeps the
+  old 800 by 600.
+- `TerminalEngine.makeSession` takes a `TerminalArea`, the size in points and the backing scale of the pane's own
+  window. The scale came from the main display before, which is wrong for a window on another display.
+- `TerminalApplet` passes the area under the tab bar as it will be once the tab is in place. A second tab starts before
+  the bar shows, so the area then was 28 points too tall. `ReplApplet` passes its whole view.
+- A window lays out each pane before it starts the applet, so a pane has a size by then. A pane with none passes an
+  empty area, and libghostty picks the grid.
+
+`TerminalFrameCaptureTests.testAChildThatDrawsBeforeItsViewIsPlacedDrawsTheWholeScreen` failed before the patch with
+452608 red pixels, and passes now. `testEachTabStartsAtTheSizeItsViewGets`, `testAHelperStartsAtTheSizeItsViewGets`, and
+`testAWindowStartsEachPaneAtItsLaidOutSize` cover the sizes the applets pass.
+
+The wait for `stty size` in the frame capture fixture is gone. The clickable prompt fixture keeps its `redraw=0` mark,
+since `testAResizeLeavesTheClickablePromptOnScreen` resizes on purpose. The fix has not run on the M6.
 
 ## Found by
 
-The flaky `TerminalFrameCaptureTests` on the new CI machine. The tests' own fixture is fixed by "Make the frame capture
-fixture's child wait for its size". That change does not touch the app.
+The flaky `TerminalFrameCaptureTests` on the new CI machine.
