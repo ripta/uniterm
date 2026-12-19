@@ -592,6 +592,20 @@ fixed ones.
   line with `class=SPRoundedWindow`. One that does means the key did not work, and reopens this cause.
 - Status: fixed, awaiting clean CI runs. N is not counted yet, so it has no Count line.
 
+### `PDFPageReferenceTests.testTheLoadNeverWaitsOnAPageAndANewSlideEndsItsHelper`, an ended helper still counted
+
+- Seen: 2026-12-19, once, in CI `package (1)` attempt 1 of #273, run 50453192934, at 06:33. #273 changes no PDF or
+  text viewer code. The same job passed on #273's earlier head.
+- Evidence: `PDFPageReferenceTests.swift:386` found a helper in `activeProcessIDs` right after the helper's process
+  had ended.
+- Cause: the test, not the product. Cancelling a draw queues the helper's kill on the main actor. The draw resumes
+  there separately, and only then does the drawer forget the helper. The test waited for the process to end, then read
+  the list at once. A one-second delay put before the draw's return failed the test at the same line on its first run.
+- The same delay failed `testAReloadEndsTheOldPagesHelper`, which read the list the same way. CI has not seen that one.
+- Fix: "Wait for the page drawer to forget an ended helper". Both tests now wait for the drawer to drop the helper's
+  pid. With the delay still in, the whole class passed.
+- Status: fixed, awaiting clean CI runs. N is not counted yet, so it has no Count line.
+
 ### `ClosePreparationTests.testAnInsertThatFailsAfterTheFitCheckKeepsTheEntryAndItsPreparation`, a reopen that claimed the step first
 
 - Seen: 2026-12-09, once, in a full local `make test-package` run under `caffeinate`. It did not run in CI, so it adds
