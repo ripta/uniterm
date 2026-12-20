@@ -723,7 +723,7 @@ M2's, and is unchanged.
 - The CI step that reads the list fails a shard on an entry outside the build, once M1 and M3 have landed and the read
   above left no entry undecided.
 
-Amended 2026-12-19; see Decision Log.
+The check on a throwaway branch is now M7. Amended 2026-12-19; see Decision Log.
 
 **As built:**
 
