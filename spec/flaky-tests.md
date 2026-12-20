@@ -73,6 +73,16 @@ fixed ones.
 
 ## Potential
 
+### `BrowserProgramSaveTests.testSaveTabsShowsTheUsersPanelAndWritesWhatTheUsersSaveWrites`, a save before the title
+
+- Seen: 2026-12-19, once, in a full `make test-package` run in the UI test VM. Line 169 failed: ("130 bytes") is not equal
+  to ("145 bytes").
+- Cause: the test waited for the page to finish loading, not for its title. The title can arrive later. The program's save
+  then wrote a tab with no title, and the user's save after it wrote `, "title": "ok"`. That text is exactly 15 bytes.
+- Fix: "Wait for the page title before comparing two tab saves". The test now waits for the title too.
+- N: none. No CI attempt has failed this way.
+- Status: fixed. Stays under Potential, since an entry with no CI failure has no N.
+
 ### Package tests past the 120 s limit, with every dispatch thread blocked under PDFKit and Vision
 
 - Seen: 2026-12-19, CI run 50575840236 attempt 1, `package (1)`, on draft PR #283. That branch was main plus a CI workflow
@@ -91,19 +101,18 @@ fixed ones.
 - Evidence: the thread counts, one line per 5 s. The process held 4 to 8 threads for most of the run. Blocked threads then
   went from 3 at 03:50:55 to 30 at 03:51:06, 70 at 03:51:42, and 135 at 03:51:58. They never fell again. The climb runs
   through `TextAsideLoadTests`, `TextViewerCaptureTests`, `TextViewerRemoteTests`, and `TextViewerTabsTests`.
-- Mechanism: PDFKit looks for form fields in each PDF a test opens, and asks Vision to recognize the page. That work
-  blocked and held every dispatch thread. The named test opens no PDF. It was the next one to need a thread.
-- Inferred: the Vision jobs wait on work that needs a dispatch thread itself, so they can never finish. The sample does
-  not show what would signal their semaphores.
-- Not known: why this run stalled when others pass. The counts stayed low through `PDFPageReferenceTests` at 03:46, which
-  opens PDFs too.
+- Cause, reproduced outside the tests: `PDFView` sends each page that shows to Vision for text recognition. The work blocks
+  its dispatch threads and never lets them go. The named test opens no PDF. It was the next one to need a thread.
+- Evidence: a small program on macOS 27 opened PDFs in windows and then asked the global queue for an answer within 15 s.
+  With 40 documents the answer came, with 86 threads held. With 64 or more it never came. Opening one every 0.5 s hung
+  too. With PDFKit's page analysis off, 100 documents left 4 threads, and the answer came at once.
+- Not known: why the Vision jobs never end, and why this run stalled when others pass.
 - Not the entry on blocked animations below. No thread here is in `-[NSAnimation _runBlocking]`.
-- The app may have the same fault. See `spec/bugs/20261219-many-open-pdfs-can-use-up-the-dispatch-threads.md`.
-- Not fixed in the session that logged it. That Mac has no Xcode, so it could not build or run the package tests.
-- At the next sighting, read the same two sections in the `package` job's log. A climb through the same classes confirms
-  this entry.
+- Fix: "Keep PDFKit from using up the app's dispatch threads". The text viewer turns PDFKit's page analysis off.
+  `PDFPageAnalysisTests` failed before the fix and passes with it.
+- The app had the same fault. See `spec/bugs/20261219-many-open-pdfs-can-use-up-the-dispatch-threads.md`.
 - N: not counted. This is the first CI sighting.
-- Status: unresolved. What holds the threads is known. What stops the Vision jobs from ending is not.
+- Status: fixed. Stays under Potential until CI has enough clean runs.
 
 ### `TerminalFrameCaptureTests`, a child that drew before its terminal had its size
 
