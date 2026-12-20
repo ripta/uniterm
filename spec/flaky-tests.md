@@ -73,6 +73,19 @@ fixed ones.
 
 ## Potential
 
+### `LauncherUITests.testAShortPaneKeepsTheFilterBoxAndScrollsToTheLastEntry`, a reach into Finder
+
+- Seen: 2026-12-19, in a full `make test-app` run in the UI test VM. The test passed, and the run's list named the VM's
+  Finder, reached during it. On CI that reach fails the shard. No CI shard read so far has listed it.
+- Evidence: the reach came as the test asked whether the last entry was hittable, just after the arrow keys.
+- Cause: XCUI asks the system what sits at the entry's place on screen. The list was still scrolling, so that place lay
+  outside its visible part. Inferred: it lay below uniterm's window, over Finder's desktop. No frame was logged.
+- Reproduced: the test alone reached Finder in 2 of 6 runs in the VM.
+- Fix: "Ask whether a launcher entry can be clicked only once it shows". The test compares the entry's frame with the
+  list's first. With the fix, 18 of 18 runs reached nothing.
+- N: none. No CI attempt has failed this way.
+- Status: fixed. Stays under Potential, since an entry with no CI failure has no N.
+
 ### `BrowserProgramSaveTests.testSaveTabsShowsTheUsersPanelAndWritesWhatTheUsersSaveWrites`, a save before the title
 
 - Seen: 2026-12-19, once, in a full `make test-package` run in the UI test VM. Line 169 failed: ("130 bytes") is not equal
