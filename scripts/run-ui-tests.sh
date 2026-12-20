@@ -122,7 +122,15 @@ if "$@" 2>&1 | tee "$log"; then
   exit 0
 fi
 
-if grep -qiE 'automation mode|not authorized|failed to initialize for UI testing|timed out while loading accessibility' "$log"; then
+# A cancel or a timeout comes from the Touch ID prompt for Automation Mode, not from a missing
+# permission. Both can also carry the general wording below, so they are checked first.
+if grep -qi 'authentication canceled' "$log"; then
+  echo "error: the Touch ID prompt was declined, so the UI tests could not start. Run again when the screen" >&2
+  echo "is free, and approve the prompt." >&2
+elif grep -qi 'timed out while enabling automation mode' "$log"; then
+  echo "error: the Touch ID prompt was not answered in time, so the UI tests could not start. Run again, and" >&2
+  echo "approve the prompt within 60 seconds." >&2
+elif grep -qiE 'automation mode|not authorized|failed to initialize for UI testing|timed out while loading accessibility' "$log"; then
   echo "error: the UI tests could not drive the app. Grant Accessibility permission to Xcode and to the" >&2
   echo "terminal running make, in System Settings > Privacy & Security > Accessibility. Then run again." >&2
 fi

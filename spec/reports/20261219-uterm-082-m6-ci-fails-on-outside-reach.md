@@ -125,7 +125,8 @@ needs `/opt/homebrew/bin` ahead of it: `env PATH=/opt/homebrew/bin:/usr/bin:/bin
 
 ## Left open
 
-- UTERM-082 M7 needs the user's approval to push a throwaway branch.
+- UTERM-082 M7 finished after this run, on 2026-12-19, once the user approved its push. Its As built block has the result.
+- UTERM-082 stays `accepted` with every milestone finished, since the open question below is unanswered.
 - The proposal's open question, on an app that comes in front mid-test, is the user's. No CI list shows that case.
 - Run 50560596816 shard 1 reported that `/bin/zsh` crashed. Its stack shows Apple's shell taking a lock twice, in a signal
   handler that interrupted a print. `XCTAutomationSupport` was not loaded, so it does not count. No bug was filed.

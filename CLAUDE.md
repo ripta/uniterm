@@ -60,6 +60,12 @@ test, measured over 485 tests on 2026-12-17. Run it only when the change calls f
   bullet above.
 - CI runs the full UI suite on every pull request that needs a build, so landing still covers what a scoped check
   skips.
+- When `TerminalSessionIntegrationTests` fail with `surfaceCreateFailed`, check whether the display was off during the
+  run, with `pmset -g log`. On 2026-11-06 every failing run fell in a window when the display was off, and the tests
+  passed outside it. That is a correlation. The cause is not confirmed.
+- After a package test run that uses WebKit, look in `~/Library/Logs/DiagnosticReports` for `ExcUserFault_xctest`
+  reports newer than the run's start, and account for each one. A restart of WebKit's network process leaves such a
+  report while every test still passes. In the app, that restart drops session cookies.
 
 ## Where UI Tests Run
 
@@ -73,6 +79,24 @@ Each machine saves whether its UI tests run in a Tart VM or directly on it. See 
   takes over the user's screen.
 - A VM run leaves the screen free and cannot reach the user's apps. So "UI Runs and Other Apps" below applies only to
   runs directly on the machine. After a VM run, read the crash reports it names in `.build/ui-test-vm/crash-reports`.
+
+## UI Runs That Cannot Start
+
+A run directly on the machine may ask the user for Touch ID, to let XCTest enter Automation Mode. The prompt is the
+user's checkpoint. macOS remembers the approval for hours, so not every run asks.
+
+- Start UI runs like any other check. Do not announce a run, and do not wait for the user first.
+- Never suggest removing the prompt, such as with `automationmodetool enable-automationmode-without-authentication` or
+  `DevToolsSecurity -enable`.
+- "Timed out while enabling automation mode" means nobody answered the prompt within 60 seconds. Report the error as it
+  is, and run again. The session cannot see whether the prompt appeared, so do not guess.
+- "Authentication canceled" means the user declined, usually because they needed the screen. Do not retry at once. Run
+  again at the next natural point, such as after the next round of fixes.
+- In an unattended run, a timeout usually means the user is away. Record the UI classes as not run. Run them again once
+  the user is back, without being asked.
+- UI tests that cannot start never hold up a `/work-queue` milestone or row. Commit on the other checks. Name the UI
+  classes as not run in the As built block, the session report, and the final report. This does not cover UI tests that
+  ran and failed.
 
 ## UI Runs and Other Apps
 
