@@ -49,10 +49,27 @@ class GitHub:
         self.gh = args.gh
         self.repo = args.repo
         self.cache = args.cache
+        self.escapes_flag = self.knows_escapes_flag()
         os.makedirs(self.cache, exist_ok=True)
 
-    def call(self, path):
-        return subprocess.run([self.gh, "api", f"repos/{self.repo}/{path}"], capture_output=True)
+    def knows_escapes_flag(self):
+        """Whether this gh has --allow-escape-sequences, which gh 2.108 needs to print a CI log.
+
+        An older gh fails when it is passed the flag, and a gh whose help fails counts as one that
+        does not know it.
+        """
+        try:
+            out = subprocess.run([self.gh, "api", "--help"], capture_output=True)
+        except OSError:
+            return False
+        return out.returncode == 0 and b"--allow-escape-sequences" in out.stdout + out.stderr
+
+    def call(self, path, log=False):
+        """Only a log read takes the escape flag, after the path."""
+        command = [self.gh, "api", f"repos/{self.repo}/{path}"]
+        if log and self.escapes_flag:
+            command.append("--allow-escape-sequences")
+        return subprocess.run(command, capture_output=True)
 
     def json(self, path, cache_name=None):
         file = os.path.join(self.cache, cache_name) if cache_name else None
@@ -72,7 +89,7 @@ class GitHub:
         """A job's log, or None when GitHub no longer serves it."""
         file = os.path.join(self.cache, f"log-{job}.txt")
         if not os.path.exists(file):
-            out = self.call(f"actions/jobs/{job}/logs")
+            out = self.call(f"actions/jobs/{job}/logs", log=True)
             if out.returncode != 0:
                 return None
             open(file, "wb").write(out.stdout)

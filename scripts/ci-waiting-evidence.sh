@@ -40,6 +40,19 @@ fail() {
   exit 1
 }
 
+# gh 2.108 refuses to print a log that holds terminal escape sequences unless it gets
+# --allow-escape-sequences, and CI logs hold them. An older gh does not know the flag and fails when
+# it is passed. A gh whose help fails counts as one that does not know it. The flag goes on log reads
+# only.
+#
+# The help is captured before it is searched. A pipe into grep -q closes on gh at the first match, and
+# gh then fails, which pipefail reports as a gh that lacks the flag.
+log_flags=()
+gh_help="$("$gh" api --help 2>&1)" || gh_help=""
+if grep -qF -- --allow-escape-sequences <<<"$gh_help"; then
+  log_flags=(--allow-escape-sequences)
+fi
+
 # Prints every page of a list endpoint through one filter. The path already holds a query. The
 # list filter names the page's items, so an empty page ends the walk. A page whose items all fail
 # the filter must not end it.
@@ -77,7 +90,7 @@ job_test_lines() {
   local job="$1" file="$cache/tests-$1.txt"
 
   if [[ ! -f "$file" ]]; then
-    "$gh" api "repos/$repo/actions/jobs/$job/logs" >"$scratch/log" 2>/dev/null || return 1
+    "$gh" api "repos/$repo/actions/jobs/$job/logs" ${log_flags[@]+"${log_flags[@]}"} >"$scratch/log" 2>/dev/null || return 1
     grep -E "Test Case '-\[uniterm_UITests\.$stall_test\]' (started|passed|failed)" \
       "$scratch/log" >"$scratch/tests" || true
     mv "$scratch/tests" "$file"
