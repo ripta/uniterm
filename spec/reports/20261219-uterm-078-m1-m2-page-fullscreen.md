@@ -181,3 +181,40 @@ findings, since the first fix broke a user decision.
 - VoiceOver on the panel.
 - Fullscreen on real hardware, with uniterm's window in native full screen and without, on macOS 27.
 - Whether Replace Page closes a WebKit window that a tab switch left up.
+
+## Row review and finish
+
+The row review found two more ways the panel could name a healthy page: an Esc typed beside a page that fills another
+Space, and a tab switch while the page waited for the user's own answer. Both are fixed, with tests that failed first, in
+"Ask about a stuck page only when it holds the screen". The same round fixed an older bug, a dialog card left over a new
+tab, in "Show the right dialog card when a new tab opens". `adr-impact` found no conflict. Its one plausible finding, on
+ADR-05 P4, was traced: the watch of a closed page ends as soon as WebKit's window is gone, and the proposal now says how
+it meets P4.
+
+Checks on the final tree: `make lint` and `make check` pass, `test-package` ran 7649 tests with 45 skipped and 0
+failures, `BrowserFullscreenUITests` and `BrowserRemoteUITests` ran 35 tests with 0 failures, and the smoke run passed.
+The first smoke run lost `browser/profiler` to a crash inside WebKit's JavaScript compiler, and a second run passed.
+
+### Newer macOS builds
+
+The user asked why macOS 26.7 could not be tested. The UI test VM could not update in place, since its image has no
+recovery volume. A copy of it gained the 5.4 GB recovery container from Cirrus Labs' `macos-tahoe-vanilla` image, about
+1.3 GB of download, and then updated to macOS 26.7.4 (25G429). A copy of another account's macOS 27.3 VM gained the pinned
+Xcode.
+
+| Build | Fullscreen UI tests | Browser package tests |
+|---|---|---|
+| 26.7.4 (25G429) | 17 passed, 5 failed at the controller step | 1040 run, 21 skipped, 0 failures |
+| 27.3 | 17 passed, 5 failed at the controller step | not run |
+
+- Every closing and process-ending test passed on both builds, with no crash of uniterm. The crash that made the user rule
+  out holding a closed view came from macOS 26.7.2 in CI. 26.7.4 may have a fixed WebKit, so this does not prove 26.7.2.
+- The five failures were a test fault. On a build the compatibility record does not cover, the private capabilities stay
+  off, and the scripts stopped at their first check. Their skip sat inside an assertion, so it read as a failure. Fixed in
+  "Skip the fullscreen controller tests where WebKit's record says no". Programs themselves worked on both builds.
+- The user asked whether WebKit may briefly hold a closing page. They answered by asking for these tests, and gave no
+  further ruling. The results are what the run has to offer them.
+
+## Status
+
+Both milestones are DONE, UTERM-078 is implemented, and its row is in `history.md`. Nothing is pushed.

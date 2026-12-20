@@ -1,6 +1,6 @@
 # UTERM-078: A Page May Enter Fullscreen Under a Bound
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-12-10
 **Updated:** 2026-12-20
 
