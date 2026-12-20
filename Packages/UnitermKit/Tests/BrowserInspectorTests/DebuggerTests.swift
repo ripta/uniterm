@@ -448,6 +448,24 @@ final class DebuggerTests: XCTestCase {
     await control.stop()
   }
 
+  /// Catches a refusal named as an ended bridge or as a timeout. The caller counts a refused call as one
+  /// the page will not run, and the other two as calls it may still run.
+  func testEachFailureOfACallNamesWhetherThePageMayStillRunIt() {
+    let cases: [(any Error, DebugError)] = [
+      (InspectorError.timedOut, .timedOut), (CancellationError(), .ended),
+      (InspectorError.bridgeEnded(.ingressViolation("expired")), .ended),
+      (InspectorError.tooManyPending, .busy),
+      (InspectorError.protocolError("no"), .refused("the inspector refused the call")),
+      (InspectorError.methodRefused("m"), .refused("the inspector refused the call")),
+      (InspectorError.targetRefused("t"), .refused("the inspector refused the call")),
+      (InspectorError.commandTooLarge(1), .refused("the inspector refused the call")),
+    ]
+
+    for (error, expected) in cases {
+      XCTAssertEqual(DebugControl.debugError(error), expected, "\(error)")
+    }
+  }
+
   /// Catches a step that does not pause again, and one that restarts the deadline.
   func testAStepPausesAgainInTheSameEpisodeWithoutRestartingTheDeadline() async throws {
     let server = try await FixtureServer.start(handler: pages)

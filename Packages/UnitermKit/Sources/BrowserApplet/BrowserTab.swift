@@ -251,12 +251,12 @@ final class BrowserTab: NSObject {
   /// then. The web view stands in the first and not the second, so the pane's own window is read
   /// from the host and never from the view.
   weak var fullscreenWindow: NSWindow?
+  weak var paneWindowAtEntry: NSWindow?
 
   /// How the tab reads a web view's fullscreen state, and how it asks WebKit's window to leave. A
   /// package test replaces both, since no test puts a page fullscreen.
   var fullscreenStateOf: (WKWebView) -> WKWebView.FullscreenState = { $0.fullscreenState }
   var cancelFullscreenWindow: (NSWindow) -> Void = { $0.cancelOperation(nil) }
-  weak var paneWindowAtEntry: NSWindow?
 
   weak var delegate: (any BrowserTabDelegate)?
 

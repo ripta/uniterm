@@ -618,8 +618,8 @@ final class ActivationLedgerTests: XCTestCase {
       (RawError.protocolError("no such context"), true), (RawError.tooLarge(size: 1), true),
       (RawError.refused("run-budget"), true), (DebugError.staleFrame, true),
       (DebugError.notPaused, true), (RawError.timedOut, false), (RawError.ended, false),
-      (DebugError.ended, false),
-      (DebugError.refused("the inspector did not answer in time"), false),
+      (DebugError.ended, false), (DebugError.timedOut, false),
+      (DebugError.refused("the inspector refused the call"), true),
       (CancellationError(), false),
     ]
 

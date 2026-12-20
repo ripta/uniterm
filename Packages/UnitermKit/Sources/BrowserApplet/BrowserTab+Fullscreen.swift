@@ -128,14 +128,9 @@ final class ActivationCall {
   /// the end of the inspector's session the page may still run the call, so it stays on its way.
   func failed(_ error: any Error) {
     switch error {
-    case RawError.ended, RawError.timedOut: return
+    case RawError.ended, RawError.timedOut, DebugError.ended, DebugError.timedOut: return
 
-    case is RawError: answered()
-
-    // The debugger says `refused` for a timeout as well.
-    case DebugError.ended, DebugError.refused: return
-
-    case is DebugError: answered()
+    case is RawError, is DebugError: answered()
 
     default: return
     }
@@ -319,16 +314,30 @@ extension BrowserTab: FullscreenSubject {
     return fullscreenStateOf(current) != .notInFullscreen
   }
 
-  var coversScreen: Bool { fullscreenWindow?.isVisible == true }
+  var place: FullscreenPlace { FullscreenPlace(of: screenWindow) }
+
+  var waitsInItsOwnDialog: Bool { delegate?.tabHoldsDialog(self) == true }
+
+  /// WebKit's fullscreen window. The state can change before WebKit moves the view there, so a window
+  /// the tab has not noted yet is read from the view.
+  private var screenWindow: NSWindow? {
+    if let fullscreenWindow { return fullscreenWindow }
+
+    guard let window = current?.window, window !== paneWindowAtEntry else { return nil }
+
+    return window
+  }
 
   var holdsUnsentInput: Bool { hasUnsentInput }
 
   var reloadsOnReplace: Bool { true }
 
-  func answersEscape(in window: NSWindow?) -> Bool {
-    guard let window else { return false }
+  func escapeTarget(of window: NSWindow?) -> EscapeTarget? {
+    guard let window else { return nil }
 
-    return window === fullscreenWindow || window === paneWindowAtEntry || window === current?.window
+    if window === screenWindow { return .page }
+
+    return window === paneWindowAtEntry || window === current?.window ? .pane : nil
   }
 
   func endProcess() -> ProcessEnd {

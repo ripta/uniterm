@@ -14,6 +14,33 @@ enum ProcessEnd: Equatable {
   var freedTheScreen: Bool { self != .notEnded }
 }
 
+/// Where WebKit's fullscreen window is. The user can swipe back to uniterm's Space while the page
+/// fills another, so a window that is up does not always cover the screen.
+enum FullscreenPlace: Equatable {
+  case gone
+  case otherSpace
+  case activeSpace
+
+  @MainActor
+  init(of window: NSWindow?) {
+    guard let window, window.isVisible else {
+      self = .gone
+      return
+    }
+
+    self = window.isOnActiveSpace ? .activeSpace : .otherSpace
+  }
+}
+
+/// Which of a fullscreen page's windows a key reached.
+enum EscapeTarget {
+  /// The window that holds the page, which is WebKit's while the page is fullscreen.
+  case page
+
+  /// The window of the page's pane, which other panes share.
+  case pane
+}
+
 /// What the bound on a fullscreen page needs to know about the page it watches. A live tab is one
 /// subject. A closed tab's page is another, which holds no web view, so nothing keeps a closed view
 /// alive to watch it.
@@ -25,10 +52,12 @@ protocol FullscreenSubject: AnyObject {
   /// True until the page has left fullscreen. Only the page leaving ends the bound.
   var isUp: Bool { get }
 
-  /// Whether WebKit's fullscreen window still covers the screen. The panel then takes the keyboard,
-  /// since the keyboard may be in a window nobody can see. When the window is gone, the panel shows
-  /// without taking it, and its words do not claim the screen is covered.
-  var coversScreen: Bool { get }
+  /// Where WebKit's fullscreen window is.
+  var place: FullscreenPlace { get }
+
+  /// Whether the page waits for the user to answer a dialog it raised. It cannot leave before that,
+  /// and it is not stuck. A debugger's pause does not count.
+  var waitsInItsOwnDialog: Bool { get }
 
   /// Whether the page holds input that was not sent.
   var holdsUnsentInput: Bool { get }
@@ -36,9 +65,8 @@ protocol FullscreenSubject: AnyObject {
   /// Whether replacing the page loads it again in its pane. A closed tab's page loads nowhere.
   var reloadsOnReplace: Bool { get }
 
-  /// Whether a key event that reached `window` is the user's Esc for this page. The window is
-  /// WebKit's fullscreen window, or the pane's own window while WebKit's still covers the screen.
-  func answersEscape(in window: NSWindow?) -> Bool
+  /// Which of the page's windows `window` is, or nil when it is none of them.
+  func escapeTarget(of window: NSWindow?) -> EscapeTarget?
 
   /// Ends the page's content process, whoever else shares it and whatever it is doing.
   func endProcess() -> ProcessEnd
@@ -53,6 +81,13 @@ protocol FullscreenSubject: AnyObject {
 }
 
 extension FullscreenSubject {
+  /// Whether WebKit's fullscreen window covers the screen the user sees. The panel then takes the
+  /// keyboard, since the keyboard may be in a window nobody can see. Otherwise the panel shows without
+  /// taking it, and its words do not claim the screen is covered.
+  var coversScreen: Bool { place == .activeSpace }
+
+  var waitsInItsOwnDialog: Bool { false }
+
   func endsOnItsOwn() -> Bool { false }
 }
 
@@ -90,6 +125,9 @@ struct FullscreenEnvironment: Sendable {
   /// Calls back with true when uniterm becomes the frontmost app and false when it stops being.
   var watchActivity: @MainActor (@escaping @MainActor (Bool) -> Void) -> Cancel
 
+  /// Calls back when the user moves to another Space.
+  var watchSpaces: @MainActor (@escaping @MainActor () -> Void) -> Cancel
+
   /// Calls back with each key event that goes to one of uniterm's windows, before the window sees
   /// it. The bound reads Esc from these, since a view that was taken off screen gets no key.
   var watchKeys: @MainActor (@escaping @MainActor (NSEvent) -> Void) -> Cancel
@@ -115,6 +153,15 @@ struct FullscreenEnvironment: Sendable {
 
       return { for token in tokens { center.removeObserver(token) } }
     },
+    watchSpaces: { change in
+      let center = NSWorkspace.shared.notificationCenter
+
+      let token = center.addObserver(
+        forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
+      ) { _ in MainActor.assumeIsolated { change() } }
+
+      return { center.removeObserver(token) }
+    },
     watchKeys: { handler in
       let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
         MainActor.assumeIsolated { handler(event) }
@@ -135,6 +182,10 @@ struct FullscreenEnvironment: Sendable {
 /// Esc never restarts the wait. When the wait runs out and the page is still up, a panel asks the
 /// user whether to replace it. Only the page leaving fullscreen ends the bound. A callback from the
 /// page does not, and neither does a debugger pause or a page dialog.
+///
+/// A page that waits for the user to answer its own dialog is not stuck. While WebKit's window is gone
+/// too, the wait starts over instead of asking, so the page is asked about only if it stays after the
+/// answer.
 ///
 /// "Keep Waiting" closes the panel and starts no wait. The user's next Esc starts a new one.
 @MainActor
@@ -157,6 +208,7 @@ final class FullscreenBound {
   private var cancelWait: HangPolicy.Cancel?
   private var cancelKeys: FullscreenEnvironment.Cancel?
   private var cancelActivity: FullscreenEnvironment.Cancel?
+  private var cancelSpaces: FullscreenEnvironment.Cancel?
   private var panel: (any FullscreenPanelHandle)?
   private var watching = false
 
@@ -200,12 +252,16 @@ final class FullscreenBound {
 
     switch phase {
     case .idle, .declined:
-      phase = .waiting
-      cancelWait = policy.schedule(policy.bound) { [weak self] in self?.expired() }
+      startWait()
 
     case .waiting, .asking:
       break
     }
+  }
+
+  private func startWait() {
+    phase = .waiting
+    cancelWait = policy.schedule(policy.bound) { [weak self] in self?.expired() }
   }
 
   /// Hands the bound a different page, as a tab does when it closes while the page is up. A
@@ -238,8 +294,13 @@ final class FullscreenBound {
 
   /// The user's Esc reached `window`. A program's Esc goes to the web view directly and never
   /// comes here.
+  ///
+  /// The pane's window holds other panes too, so an Esc there is this page's only while the page
+  /// covers the screen, or once the user chose Keep Waiting, whose panel says that Esc asks again.
   func userEscape(in window: NSWindow?) {
-    guard let subject, subject.isUp, subject.answersEscape(in: window) else { return }
+    guard let subject, subject.isUp, let target = subject.escapeTarget(of: window) else { return }
+
+    guard target == .page || subject.coversScreen || phase == .declined else { return }
 
     requestToLeave()
   }
@@ -254,9 +315,13 @@ final class FullscreenBound {
       return
     }
 
+    if subject.place == .gone, subject.waitsInItsOwnDialog {
+      startWait()
+      return
+    }
+
     if subject.endsOnItsOwn() {
-      phase = .waiting
-      cancelWait = policy.schedule(policy.bound) { [weak self] in self?.expired() }
+      startWait()
       return
     }
 
@@ -275,6 +340,9 @@ final class FullscreenBound {
     cancelActivity = policy.environment.watchActivity { [weak self] active in
       self?.appActivityChanged(active)
     }
+
+    cancelSpaces?()
+    cancelSpaces = policy.environment.watchSpaces { [weak self] in self?.spaceChanged() }
 
     guard policy.environment.isAppActive() else {
       return
@@ -297,17 +365,35 @@ final class FullscreenBound {
     guard phase == .asking else { return }
 
     if active {
-      guard panel == nil, let question else { return }
+      guard panel == nil else { return }
 
-      var words = question
-      words.takesKeyboard = subject?.coversScreen ?? false
-      self.question = words
-
-      show(words)
+      showAgain()
     } else {
       panel?.dismiss()
       panel = nil
     }
+  }
+
+  /// The panel is on every Space, and the page on one. The panel gives the keyboard up when the user
+  /// leaves the page's Space, where they type into other windows, and takes it when they come back.
+  private func spaceChanged() {
+    guard phase == .asking, panel != nil, let question, let subject,
+      question.takesKeyboard != subject.coversScreen
+    else { return }
+
+    panel?.dismiss()
+    panel = nil
+
+    showAgain()
+  }
+
+  private func showAgain() {
+    guard let subject else { return }
+
+    let words = Self.words(for: subject)
+
+    question = words
+    show(words)
   }
 
   private func answered(_ answer: FullscreenAnswer) {
@@ -347,6 +433,9 @@ final class FullscreenBound {
 
     cancelActivity?()
     cancelActivity = nil
+
+    cancelSpaces?()
+    cancelSpaces = nil
   }
 
   private func stopListening() {
@@ -356,7 +445,7 @@ final class FullscreenBound {
   }
 
   /// The words of the question for `subject`. The panel never claims the screen is covered when
-  /// WebKit's window is gone, and a closed page promises no reload.
+  /// WebKit's window is gone or on another Space, and a closed page promises no reload.
   static func words(for subject: any FullscreenSubject) -> FullscreenQuestion {
     let name = subject.title.isEmpty ? "This page" : "\u{201C}\(subject.title)\u{201D}"
     let covers = subject.coversScreen
@@ -420,16 +509,18 @@ final class ClosedFullscreenSubject: FullscreenSubject {
     self.paneWindow = paneWindow
   }
 
-  var coversScreen: Bool { screenWindow?.isVisible == true }
+  var place: FullscreenPlace { FullscreenPlace(of: screenWindow) }
 
-  /// The page is up while WebKit's window covers the screen. WebKit tells nobody when it leaves,
-  /// since the web view that would hear of it is gone.
-  var isUp: Bool { coversScreen }
+  /// The page is up while WebKit's window is, on any Space. WebKit tells nobody when it leaves, since
+  /// the web view that would hear of it is gone.
+  var isUp: Bool { place != .gone }
 
-  func answersEscape(in window: NSWindow?) -> Bool {
-    guard let window else { return false }
+  func escapeTarget(of window: NSWindow?) -> EscapeTarget? {
+    guard let window else { return nil }
 
-    return window === screenWindow || window === paneWindow
+    if window === screenWindow { return .page }
+
+    return window === paneWindow ? .pane : nil
   }
 
   func endProcess() -> ProcessEnd {

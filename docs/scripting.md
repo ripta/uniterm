@@ -1460,7 +1460,8 @@ whose capability is missing is refused with `unsupported`, and the message names
   `string-too-long` with its `size`, an `object` whose `value` names its type, or an `error`. No object of the page's
   ever leaves it. `:gesture true` makes the page see user activation and needs `browser-input` as well. A tab the page
   opens in answer spends an `opening` turn. Without it no activation was measured on this build. An expression that
-  never returns leaves the page unable to resume, and the debugger ends with `cleanup-failed`.
+  never returns leaves the page unable to resume, and the debugger ends with `cleanup-failed`. A call with no answer
+  in time fails its handle with the kind `timed-out`, and the page may still run it.
 - `get-matched-styles` answers with a handle for the CSS rules that match the first element a selector finds, at most
   32 rules with 24 properties each, with their selector, origin, address, and `!important`. A reply the size of a whole
   page is cut in the frontend, and WebKit has relayed it through the app before the cut.

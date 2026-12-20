@@ -1,7 +1,7 @@
 {
   "entries" : [
     {
-      "adapterRevision" : "1f1239e18bcea2d3ce090d8aaf58f360ffc1c7fed1ea4b8eeee880f06536132f",
+      "adapterRevision" : "6fb0ffcd3a61270a3880ce786082250b46acb4be7278b46dddda0b5d6b503d47",
       "architecture" : "arm64",
       "capabilities" : {
         "browser/console" : {
@@ -79,7 +79,7 @@
           "result" : "pass"
         },
         "browser/heap-snapshot" : {
-          "detail" : "no pre-send size bound. A snapshot has no size parameter, and WebKit relays the whole result through the app before it can be measured. On the fixture: the reply is 184985 bytes, past the forward limit",
+          "detail" : "no pre-send size bound. A snapshot has no size parameter, and WebKit relays the whole result through the app before it can be measured. On the fixture: the reply is 185166 bytes, past the forward limit",
           "prerequisites" : [
             "WKPreferences _developerExtrasEnabled B16@0:8",
             "WKPreferences _setDeveloperExtrasEnabled: v20@0:8B16",
@@ -178,7 +178,7 @@
           "result" : "fail"
         },
         "browser/profiler" : {
-          "detail" : "a profile of at most 5000 ms, kept to 8388608 bytes after WebKit's relay; /busy 1500 ms profile 44265 bytes, +6 MB peak, 1600 ms, main actor stalled 35 ms; /deep 1500 ms profile refused at 42452003 characters, +139 MB peak, 1797 ms, main actor stalled 35 ms; /deep 5000 ms profile not delivered: timed-out, +0 MB peak, 23073 ms, main actor stalled 35 ms",
+          "detail" : "a profile of at most 5000 ms, kept to 8388608 bytes after WebKit's relay; /busy 1500 ms profile 32239 bytes, +4 MB peak, 1590 ms, main actor stalled 35 ms; /deep 1500 ms profile refused at 49020348 characters, +106 MB peak, 1824 ms, main actor stalled 54 ms; /deep 5000 ms profile not delivered: timed-out, +0 MB peak, 23052 ms, main actor stalled 35 ms",
           "prerequisites" : [
             "WKPreferences _developerExtrasEnabled B16@0:8",
             "WKPreferences _setDeveloperExtrasEnabled: v20@0:8B16",
@@ -198,7 +198,7 @@
           "result" : "pass"
         },
         "browser/raw-inspector" : {
-          "detail" : "admitted commands, a reset, and a result bound of 8388608 bytes after WebKit's relay; 239 page commands registered, 67 admitted, 0 not in the table; contexts: 1:normal,2:user,3:normal; an object id reads {\"injectedScriptId\":1,\"id\":1}; 4 MiB ASCII (4194304 chars): 4194361 bytes kept, +8 MB peak, 66 ms, main actor stalled 10 ms; 2 MiB of control characters (2097152 chars): too-large, +28 MB peak, 41 ms, main actor stalled 16 ms; past the limit (8388609 chars): too-large, +16 MB",
+          "detail" : "admitted commands, a reset, and a result bound of 8388608 bytes after WebKit's relay; 239 page commands registered, 67 admitted, 0 not in the table; contexts: 1:normal,2:user,3:normal; an object id reads {\"injectedScriptId\":1,\"id\":1}; 4 MiB ASCII (4194304 chars): 4194361 bytes kept, +8 MB peak, 70 ms, main actor stalled 8 ms; 2 MiB of control characters (2097152 chars): too-large, +27 MB peak, 40 ms, main actor stalled 21 ms; past the limit (8388609 chars): too-large, +16 MB ",
           "prerequisites" : [
             "WKPreferences _developerExtrasEnabled B16@0:8",
             "WKPreferences _setDeveloperExtrasEnabled: v20@0:8B16",

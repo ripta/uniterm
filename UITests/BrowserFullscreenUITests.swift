@@ -367,12 +367,62 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
     XCTAssertEqual(frames.before, frames.after)
   }
 
+  // MARK: The page on another Space
+
+  /// Fills another Space with the page, and goes back to the pane's, as a swipe does.
+  private func goBackToThePanesSpace(_ app: XCUIApplication, window: XCUIElement) {
+    let button = web(in: window).buttons["Enter fullscreen"]
+
+    XCTAssertTrue(button.appears(timeout: 15))
+    XCTAssertTrue(waitUntilHittable(button, timeout: 10))
+
+    button.click()
+
+    XCTAssertTrue(waitForEntry(), "the page is not fullscreen. \(describe())")
+    XCTAssertTrue(holds("webkit-window-on-active-space: true"), "\(describe())")
+
+    app.typeKey(.leftArrow, modifierFlags: [.control, .function])
+
+    XCTAssertTrue(
+      waitFor("webkit-window-on-active-space: false"), "the Space did not change. \(describe())")
+    XCTAssertTrue(holds("webkit-window: true"), "the page left with the Space. \(describe())")
+  }
+
+  /// Catches an Esc meant for uniterm's own window that asks whether to replace a healthy page. The
+  /// page fills another Space, where it stays.
+  func testAnEscBesideAPageThatFillsAnotherSpaceAsksNothing() throws {
+    try server.write(page: "fullscreen.html", Self.plain)
+
+    let (app, window) = try launch("/fullscreen.html")
+
+    goBackToThePanesSpace(app, window: window)
+
+    XCTAssertEqual(fullscreenDo("pane-key escape"), "done")
+    XCTAssertFalse(
+      pollUntil(timeout: 14) { holds("panel: true") }, "an Esc the page never had asked about it")
+    XCTAssertTrue(waitForEntry(), "the Esc reached the page. \(describe())")
+  }
+
+  /// Catches a closed page that keeps its Space, or a watch that goes on for it, when the user closes
+  /// the tab from the pane's Space.
+  func testClosingAPageThatFillsAnotherSpaceLeavesNothing() throws {
+    try server.write(page: "fullscreen.html", Self.plain)
+
+    let (app, window) = try launch("/fullscreen.html")
+
+    goBackToThePanesSpace(app, window: window)
+
+    XCTAssertEqual(fullscreenDo("menu w"), "done")
+
+    checkNothingIsLeft(app, "another Space")
+  }
+
   // MARK: A page dialog
 
   /// Catches a page dialog that leaves an empty pane under its card, as WebKit pulls the web view
   /// out of its window when a dialog ends fullscreen. The page is in its pane under the card, and
-  /// answering the card lets the page go on. It also catches the pane's taking the page back counted as
-  /// a request to leave, which asks whether to replace a healthy page while the user thinks.
+  /// answering the card lets the page go on. It also catches a question whether to replace a healthy
+  /// page while the user thinks, both when the pane takes the page back and after a tab switch.
   func testAPageDialogInFullscreenLeavesThePageInItsPaneUnderTheCard() throws {
     try server.write(page: "asking.html", Self.asking)
 
@@ -397,6 +447,16 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
     XCTAssertFalse(
       pollUntil(timeout: 14) { holds("panel: true") },
       "a page that waits for the user's answer was called stuck")
+
+    // A tab switch takes the page out of the pane and asks it to leave, which it cannot do before the
+    // user answers.
+    XCTAssertEqual(fullscreenDo("menu t"), "done")
+    XCTAssertTrue(waitFor("card: false"), "the new tab shows the other tab's card. \(describe())")
+    XCTAssertFalse(
+      pollUntil(timeout: 14) { holds("panel: true") },
+      "a page that waits for the user's answer in another tab was called stuck")
+    XCTAssertEqual(fullscreenDo("menu w"), "done")
+    XCTAssertTrue(waitFor("card: true"), "the card did not come back. \(describe())")
 
     XCTAssertEqual(fullscreenDo("click browser-dialog-ok"), "done")
     XCTAssertTrue(
@@ -442,9 +502,7 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
   /// Catches a busy page that keeps the screen after the user's Esc. WebKit cannot leave while the
   /// page's process is busy, so the panel shows after the bound over the screen the page still
   /// holds, and it takes the keyboard there. Replace Page ends the page, frees the screen, and loads
-  /// the page again in its tab. A tab switch away from a busy page is covered by the package tests
-  /// and a hand check, since the VM's WebKit has already closed its window by the time the panel
-  /// shows.
+  /// the page again in its tab.
   func testABusyPageAfterTheUsersEscShowsThePanelAndReplacePageGivesTheScreenBack() throws {
     try server.write(page: "busy.html", Self.busy)
 

@@ -614,6 +614,84 @@ final class BrowserFullscreenTests: XCTestCase {
     hidden.fullscreenStateOf = { $0.fullscreenState }
   }
 
+  /// A tab whose page reads as fullscreen, with the bound's panel and keys in the test's hands.
+  private func makeFullscreen(timer: ManualHangTimer, app: FakeFullscreenEnvironment) async throws
+    -> BrowserHarness
+  {
+    var policy = timer.policy
+
+    policy.environment = app.environment
+
+    let harness = try await BrowserHarness.make(
+      services: .testing(hang: policy), hosting: .window, handler: Self.handler())
+
+    await harness.load("/page", expecting: "Page")
+
+    let tab = harness.tab
+
+    tab.fullscreenStateOf = { _ in .inFullscreen }
+    tab.fullscreenStateChanged()
+
+    addTeardownBlock { @MainActor in
+      tab.fullscreenStateOf = { $0.fullscreenState }
+      harness.stop()
+    }
+
+    return harness
+  }
+
+  /// Catches an Esc meant for something else in the pane's window, such as a terminal pane, taken as
+  /// a request to leave while WebKit's window is not over the pane's. An Esc in WebKit's own window
+  /// always counts. After Keep Waiting one in the pane's window does too, since the user was told that
+  /// Esc asks the page again.
+  func testAnEscInThePanesWindowIsThePagesOnlyOverACoveredScreenOrAfterKeepWaiting() async throws {
+    let timer = ManualHangTimer()
+    let app = FakeFullscreenEnvironment()
+    let harness = try await makeFullscreen(timer: timer, app: app)
+    let tab = harness.tab
+    let webkit = NSWindow()
+    let pane = try XCTUnwrap(harness.applet.content.window)
+
+    tab.fullscreenWindow = webkit
+    tab.fullscreenBound.userEscape(in: pane)
+
+    XCTAssertEqual(tab.fullscreenBound.phase, .idle, "an Esc the page never had started the wait")
+
+    tab.fullscreenBound.userEscape(in: webkit)
+
+    XCTAssertEqual(tab.fullscreenBound.phase, .waiting)
+
+    timer.fire()
+    try XCTUnwrap(app.shown.first).press(.keepWaiting)
+    tab.fullscreenBound.userEscape(in: pane)
+
+    XCTAssertEqual(tab.fullscreenBound.phase, .waiting, "the Esc after Keep Waiting was not heard")
+  }
+
+  /// Catches a question about a healthy page that waits for the user's answer to its own dialog, as
+  /// after a tab switch under the card. WebKit's window is gone then. Once the dialog is answered, a
+  /// page that still has not left is asked about.
+  func testAPageThatWaitsInItsOwnDialogIsNotAskedAboutUntilTheDialogIsAnswered() async throws {
+    let timer = ManualHangTimer()
+    let app = FakeFullscreenEnvironment()
+    let harness = try await makeFullscreen(timer: timer, app: app)
+    let tab = harness.tab
+    let dialog = PageDialog(kind: .confirm, message: "Keep going?", source: "", tab: tab) { _ in }
+
+    XCTAssertTrue(harness.applet.tab(tab, present: dialog))
+
+    tab.fullscreenBound.requestToLeave()
+    timer.fire()
+    timer.fire()
+
+    XCTAssertTrue(app.panels.isEmpty, "a page that waits for the user was called stuck")
+
+    harness.applet.dialogs.settle(dialog, .accepted)
+    timer.fire()
+
+    XCTAssertEqual(app.shown.count, 1, "nothing asks about a page that stays after its answer")
+  }
+
   /// Catches the tab half of a late refusal: the gate refuses the entry, so the tab asks WebKit's
   /// window to leave, as the user's Esc does, and starts the wait at once.
   func testALateRefusalAsksWebKitsWindowToLeaveAndStartsTheWait() async throws {

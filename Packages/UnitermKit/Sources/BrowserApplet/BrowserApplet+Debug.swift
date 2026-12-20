@@ -460,6 +460,7 @@ extension BrowserApplet {
     case .busy, .tooManyBreakpoints: return AppletCommandError(.busy, text)
     case .invalid, .badSelector: return AppletCommandError(.badArgument, text)
     case .noNode, .noDocument, .refused: return AppletCommandError(.refused, text)
+    case .timedOut: return AppletCommandError(.failed, text)
     }
   }
 }

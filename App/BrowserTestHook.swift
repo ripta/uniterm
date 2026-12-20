@@ -66,7 +66,8 @@
 
     /// Does one thing a fullscreen test needs while a busy page makes every accessibility query
     /// hang, and answers `done` or what it could not find. The request's text is one command:
-    /// `key escape` goes to the key window as the user's key press would, `panel-key escape`,
+    /// `key escape` goes to the key window as the user's key press would, and `pane-key escape` to the
+    /// window the fullscreen page came from. `panel-key escape`,
     /// `panel-key tab`, and `panel-key space` go to the question's panel, and `panel-click replace`
     /// and `panel-click keep` press its buttons. `click IDENTIFIER` presses the button with that
     /// accessibility identifier in any window on screen, such as a page dialog's `browser-dialog-ok`.
@@ -84,6 +85,11 @@
       switch (verb, words.dropFirst().first) {
       case ("key", let name?):
         guard let window = NSApp.keyWindow ?? NSApp.mainWindow else { return "no key window" }
+
+        return postKey(name, to: window, through: nil)
+
+      case ("pane-key", let name?):
+        guard let window = windowUnderThePage() else { return "no window" }
 
         return postKey(name, to: window, through: nil)
 
@@ -111,7 +117,7 @@
             with: .keyDown, location: .zero, modifierFlags: .command,
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
             context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false,
-            keyCode: key == "w" ? 13 : 0)
+            keyCode: ["w": 13, "t": 17][key] ?? 0)
         else { return "no event" }
 
         // The user reaches the window by swiping to its Space, which makes it the key window.
@@ -226,13 +232,14 @@
 
     private func describeFullscreen() -> String {
       let visible = NSApp.windows.filter(\.isVisible)
-      let screenWindow = visible.contains {
+      let screenWindow = visible.first {
         String(describing: type(of: $0)).contains("WebCoreFullScreenWindow")
       }
       let panel = visible.first { $0.accessibilityIdentifier() == "fullscreen-panel" }
 
       var lines = [
-        "webkit-window: \(screenWindow)",
+        "webkit-window: \(screenWindow != nil)",
+        "webkit-window-on-active-space: \(screenWindow?.isOnActiveSpace == true)",
         "panel: \(panel != nil)",
         "panel-key: \(panel?.isKeyWindow == true)",
         "card: \(visible.contains { Self.holdsShownView(named: "browser-dialog", in: $0.contentView) })",

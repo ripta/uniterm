@@ -35,6 +35,8 @@ final class FakeFullscreenEnvironment {
 
   private(set) var panels: [FakePanel] = []
   private(set) var keyWatchers = 0
+  private(set) var spaceWatchers = 0
+  private var spaceHandler: (@MainActor () -> Void)?
   private var keyHandler: (@MainActor (NSEvent) -> Void)?
   private var activityHandlers: [Int: @MainActor (Bool) -> Void] = [:]
   private var nextWatch = 0
@@ -52,6 +54,15 @@ final class FakeFullscreenEnvironment {
         activityHandlers[id] = handler
 
         return { [self] in activityHandlers[id] = nil }
+      },
+      watchSpaces: { [self] handler in
+        spaceWatchers += 1
+        spaceHandler = handler
+
+        return { [self] in
+          spaceWatchers -= 1
+          spaceHandler = nil
+        }
       },
       watchKeys: { [self] handler in
         keyWatchers += 1
@@ -86,6 +97,8 @@ final class FakeFullscreenEnvironment {
     keyHandler?(event)
   }
 
+  func switchSpace() { spaceHandler?() }
+
   func becomeActive(_ active: Bool) {
     isActive = active
 
@@ -98,20 +111,22 @@ final class FakeFullscreenEnvironment {
 final class FakeFullscreenSubject: FullscreenSubject {
   var title = "Player"
   var isUp = true
-  var coversScreen = true
+  var place = FullscreenPlace.activeSpace
+  var waitsInItsOwnDialog = false
   var holdsUnsentInput = false
   var reloadsOnReplace = true
   var endResult = ProcessEnd.ended
-  var escapeWindows: [NSWindow] = []
+  var pageWindow: NSWindow?
+  var paneWindow: NSWindow?
   var spinEnds: [Bool] = []
 
   private(set) var ended = 0
   private(set) var replaced = 0
 
-  func answersEscape(in window: NSWindow?) -> Bool {
-    guard let window else { return true }
+  func escapeTarget(of window: NSWindow?) -> EscapeTarget? {
+    if window === pageWindow { return .page }
 
-    return escapeWindows.contains { $0 === window }
+    return window === paneWindow ? .pane : nil
   }
 
   func endProcess() -> ProcessEnd {
@@ -175,7 +190,7 @@ final class FullscreenBoundTests: XCTestCase {
     let page = NSWindow()
     let other = NSWindow()
 
-    subject.escapeWindows = [page]
+    subject.pageWindow = page
 
     bound.userEscape(in: other)
 
@@ -184,6 +199,64 @@ final class FullscreenBoundTests: XCTestCase {
     bound.userEscape(in: page)
 
     XCTAssertEqual(bound.phase, .waiting)
+  }
+
+  /// Catches an Esc typed beside the page, such as in a terminal pane of the same window, taken for the
+  /// page's while the page fills another Space. Over a covered screen the pane's window can hold the
+  /// keyboard, as after a tab switch away from a busy page, so an Esc there is the page's.
+  func testAnEscInThePanesWindowCountsWhileThePageCoversTheScreen() {
+    let pane = NSWindow()
+
+    subject.pageWindow = NSWindow()
+    subject.paneWindow = pane
+
+    for place in [FullscreenPlace.otherSpace, .gone] {
+      subject.place = place
+      bound.userEscape(in: pane)
+
+      XCTAssertEqual(bound.phase, .idle, "\(place)")
+    }
+
+    subject.place = .activeSpace
+    bound.userEscape(in: pane)
+
+    XCTAssertEqual(bound.phase, .waiting)
+  }
+
+  /// Catches a page that keeps the screen because it raised a dialog. It is spared the question only
+  /// once WebKit's window is gone.
+  func testAPageInItsOwnDialogIsAskedAboutWhileItsWindowIsUp() {
+    subject.waitsInItsOwnDialog = true
+
+    bound.requestToLeave()
+    timer.fire()
+
+    XCTAssertEqual(bound.phase, .asking)
+  }
+
+  /// Catches a panel that keeps the keyboard when the user swipes away from the page, where they type
+  /// into other windows, and one that leaves it with the page when they come back.
+  func testThePanelHoldsTheKeyboardOnlyOnThePagesSpace() throws {
+    app.type()
+    timer.fire()
+
+    XCTAssertTrue(try XCTUnwrap(app.shown.first).question.takesKeyboard)
+
+    app.switchSpace()
+
+    XCTAssertEqual(app.panels.count, 1, "the panel was shown again with nothing changed")
+
+    for (place, takes) in [(FullscreenPlace.otherSpace, false), (.activeSpace, true)] {
+      subject.place = place
+      app.switchSpace()
+
+      XCTAssertEqual(app.shown.count, 1, "\(place)")
+      XCTAssertEqual(app.shown.last?.question.takesKeyboard, takes, "\(place)")
+    }
+
+    bound.pageLeft()
+
+    XCTAssertEqual(app.spaceWatchers, 0, "the bound listens for a page that is out")
   }
 
   /// Catches a wait that starts for a page that is not up, so a late Esc after the page left would
@@ -220,7 +293,7 @@ final class FullscreenBoundTests: XCTestCase {
   /// when WebKit's window is already gone. The bound still runs until the page leaves, since the
   /// page is still up, but the words and the keyboard follow the window.
   func testAfterATabSwitchWithTheWindowGoneThePanelClaimsNothingAndTakesNoKeyboard() throws {
-    subject.coversScreen = false
+    subject.place = .gone
 
     bound.requestToLeave()
     timer.fire()
@@ -428,6 +501,7 @@ final class FullscreenBoundTests: XCTestCase {
   }
 
   /// The subject keeps a process identity and weak windows, so a window nobody holds reads as gone.
+  /// The watch of a closed page ends with that.
   func testAClosedPageReadsAGoneWindowAsLeft() {
     var window: NSWindow? = NSWindow()
 
@@ -436,6 +510,15 @@ final class FullscreenBoundTests: XCTestCase {
       process: .live, screenWindow: window, paneWindow: nil)
 
     XCTAssertFalse(closed.isUp, "a window that is not on screen is not covering it")
+
+    window?.orderFrontRegardless()
+
+    XCTAssertTrue(closed.isUp)
+    XCTAssertTrue(closed.coversScreen)
+
+    window?.orderOut(nil)
+
+    XCTAssertFalse(closed.isUp)
 
     window = nil
 

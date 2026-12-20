@@ -275,15 +275,26 @@ Decision: uniterm asks the page to leave, waits 10 s, then asks the user about t
   stays WebKit's.
 - One bound of 10 s covers every request to leave: the user's Esc, a late refusal, and a view taken off screen. Only the
   page leaving fullscreen ends it.
+- An Esc in WebKit's window is the page's. One in the pane's window, which other panes share, is the page's only while
+  the page covers the screen the user sees, or after "Keep Waiting".
 - When it runs out, a small panel over the fullscreen page says that the page is not answering, and offers "Replace Page"
   and "Keep Waiting". "Replace Page" ends the page's process, as Reload on a hung tab does, and that frees the screen.
   "Keep Waiting" closes the panel, and the user's next Esc starts a new 10 s.
+- A page that waits in its own dialog, with WebKit's window gone, is not asked about. The 10 s start over instead. A
+  debugger's pause does not count as a dialog.
 - uniterm's panels already show over its own full-screen windows. None has been tried over WebKit's. M1's first check
   tries it. If the panel does not show there, uniterm ends the page's process when the 10 s run out, with no question.
 
 A tab switch away from a busy page leaves WebKit's window over the screen until the bound runs out. The panel then shows
 over it. "Replace Page" on a tab that is no longer selected ends its page, and the tab loads again when the user selects
 it, as a lost background tab does.
+
+The panel takes the keyboard only on the Space the page covers. A closed page is watched only while WebKit's window is
+up, on any Space. The watch looks every 500 ms, and ends once that window is gone. That meets ADR-05 P4. What stays alive
+shows in a window of its own, and closing the page takes that window away. If it ever does not, the 10 s bound asks the
+user, and only their own "Keep Waiting" lets the page go on. The watch holds no web view, and it is the only way back.
+
+Amended 2026-12-20; see Decision Log.
 
 Rationale: bringing uniterm's window forward leaves the page over it, as a probe showed. Ending the process at 10 s with
 no question would discard work, so it is only the fallback. Ending the process freed the screen in a probe where the web
@@ -529,12 +540,19 @@ None.
   however busy the page is, so nothing is left to ask about. The package tests cover the question and its answers.
 - A page dialog in fullscreen leaves the state at entering for as long as the page waits, with the web view in no
   window. The pane takes the view back as soon as it has none. Taking it back first counted as a request to leave, so the
-  panel offered to replace a healthy page after 10 s. It starts no wait now, and the test looks 14 s into an open dialog.
+  panel offered to replace a healthy page after 10 s. It starts no wait now. A tab switch under the card still does, since
+  the page has to leave, and that wait asks nothing until the dialog is answered. The test looks 14 s into each.
+- The user can swipe back to uniterm's Space while a page fills another. An Esc typed there asks the page nothing, and
+  closing its tab from there takes the page's window away and ends the watch. UI tests swipe with the system's own
+  shortcut to check both. No state was found in which the watch goes on after WebKit's window is gone.
+- A new tab opened over a page's dialog kept the old tab's card. That was an older bug, found by the dialog test, and
+  it is fixed.
 - The native full screen test never left the normal window at first, since uniterm has no Control-Command-F. It now
   clicks the window's own button and reads the window's style mask before the page enters, and passes there.
 - A program's activation that was sent before the user's input is told apart from what is sent after it, so a late answer
   to an old call or key never stands for a newer one. A call that the inspector refused counts as answered. One that
-  timed out, or whose session ended, does not, since the page may still run it.
+  timed out, or whose session ended, does not, since the page may still run it. The debugger named a timeout as a refusal
+  at first, so its refusals did not count. A timeout has the name `timed-out` now, and scripts see it.
 - What stays undone:
   - While a program is out of turns, a frame that loads has no fullscreen functions, and neither has a page loaded from
     one that was busy, or that never reported an input, such as a press on a disabled control. The user's click there
@@ -552,9 +570,13 @@ None.
 - XCUITest hangs on a busy page in fullscreen, so those tests send keys and press buttons through the debug hook.
 - Left to the user: VoiceOver on the panel, the hand check on real hardware, with uniterm's window in native full screen
   and without, and whether a newer macOS build behaves as the VM's did.
-- Checks in the VM: the full `test-package` run passed 7643 tests with 45 skipped and 0 failures. The four UI classes
-  `BrowserFullscreenUITests`, `BrowserUITests`, `BrowserPageUITests`, and `BrowserRemoteUITests` passed 63 tests with 0
-  failures, and the run reached no process outside the build. `make lint` and `make check` pass.
+- Checks in the VM, on the tree after the row's review: the full `test-package` run had 7649 tests, 45 skipped and 0
+  failures. The UI classes `BrowserFullscreenUITests` and `BrowserRemoteUITests` passed 35 tests with 0 failures, and
+  the run reached no process outside the build. `BrowserUITests` and `BrowserPageUITests` passed before that review.
+  `make lint` and `make check` pass.
+- The WebKit smoke run was repeated, since the debugger's errors changed, and its 14 results match the old entry. A first
+  run recorded the profiler as failed. WebKit's content process had crashed in its own JavaScript compiler while the
+  page was profiled, so the run was made again.
 - The bug `20261206-page-fullscreen-is-promised-and-never-enabled` is closed.
 
 ## Decision Log
@@ -682,6 +704,13 @@ None.
   server redirects keeps the preference until that load ends. WebKit asks about a redirect as about a new load, and the
   tab forgot which load held the preference, so only the 10 s limit gave it back. Taking back the page on a dialog is
   also no request to leave, so it starts no 10 s wait.
+- 2026-12-20 (work-queue best guess): "What ends a fullscreen when uniterm or the user asks, and the page does not
+  answer?" is amended after the row's review. Before, any Esc in the pane's window counted, so one typed in a terminal
+  pane beside a page on another Space asked about a healthy page. Any page that had not left was asked about, also one
+  that waited in its own dialog after a tab switch. The panel took the keyboard whenever WebKit's window was up, on any
+  Space. The decision also said nothing of ADR-05 P4. It says now how the watch on a closed page meets it. Starting the
+  10 s over for a page in its dialog, and moving the keyboard as the user changes Spaces, are guesses. If wrong, the cost
+  is a question that comes later, or a panel that needs a click first.
 
 ## References
 
