@@ -1,0 +1,100 @@
+# UTERM-078 M1 to M2: A Page May Enter Fullscreen Under a Bound
+
+<!-- session-report owner: 606115b8-aadf-45c6-90b4-f213985b9e2e -->
+
+Work-queue run started 2026-12-19, row 1 of 2. A browser page can enter fullscreen once this row lands. A program's entries
+are bounded by its budget, and a busy page cannot keep the screen.
+
+## Run state
+
+- The run's base commit is the snip after "Ask whether a launcher entry can be clicked only once it shows". The user rebased
+  `develop` onto upstream after planning and before this base was recorded. No commit's content changed.
+- The specs live in the code repo, so the code commits are the specs commits.
+- The run is serial, on `develop`. It pushes nothing.
+
+| Milestone | Run status |
+|---|---|
+| UTERM-078 M1 | DONE |
+| UTERM-078 M2 | QUEUED |
+| UTERM-080 M1 | QUEUED |
+| UTERM-080 M2 | QUEUED |
+| UTERM-080 M3 | QUEUED |
+| UTERM-080 M4 | QUEUED |
+
+No row is held or blocked.
+
+### CI evidence for waiting rows
+
+`make ci-waiting-evidence` ran right after the plan was approved, since plan mode refused it. Nothing has fired.
+
+- The remapped shortcut test, which UTERM-060 M5 waits on: WAITING.
+- The next first-try measurement: WAITING, 46 of 50 runs.
+- All five flaky-test entries with a Count line: WAITING.
+- GitHub would not serve the logs of 57 jobs. This run has not read why. The UTERM-082 M6 report found 57 such jobs earlier on
+  2026-12-19, all cancelled.
+
+## Best guesses in the approved plan
+
+- **`AppletHost` gains a silent budget query.** The proposal's "needs no new host method" holds for the charge only.
+- **Any mouse button the user presses clears the mark, the middle one included.** Scrolling does not.
+- **Raw `emulateUserGesture` marks the tab for a worker target too.** The decision names the call with no exception.
+- **Probes run in the `uniterm-ui` VM, on its macOS version.** A probe on the user's Mac would take over the screen.
+
+## M1: A tab knows when a program acted last
+
+Status: DONE. Commits, in order: "Read the smoke check's counter in the paused frame", then "Charge a program for what its
+scripts open in a page". The second carries the proposal.
+
+### What the probe found
+
+The method and readings are in the proposal's As built block. In the VM, on macOS 26.6.2 (25G83), one run per case:
+
+- A uniterm panel showed over a busy fullscreen page, and took a click and keys. So M2 builds the panel, not the fallback.
+- WebKit's window was gone after the content process ended. The decision on ending a busy page does not reopen.
+- With the web view removed and `closeAllMediaPresentations` sent in the same turn, the window left the screen while the page
+  was still busy. `fullscreenState` went on reading in fullscreen until the process ended.
+
+### Checks
+
+| Check | Result |
+|---|---|
+| The 9 new and extended applet tests, on the unfixed code | all failed, for the reason each gap describes |
+| `make lint`, `make check` | pass |
+| `BrowserAppletTests`, `BrowserInspectorTests`, `ProgramBudgetDocsTests`, in the VM | 1184 tests, 21 skipped, 0 failures, 304 s |
+| `BrowserRemoteUITests`, in the VM | 11 tests, 0 failures, 122 s |
+| `test-webkit-smoke`, in the VM | pass, 84 s |
+
+The scope was the plan's, and nothing widened it. The change reaches an access boundary, a program's budget, which calls for
+the full suite by default. `CLAUDE.md` "Test Scope" overrides that. The tests that need the new inspector type could not run
+on the unfixed code, since they do not compile there. The smoke fix was not run as a tree of its own. It was run with M1.
+
+The UI run reached no process outside the build, and left no crash report. Each package run left one `ListConverterHelper`
+abort report. `ListConverterJobTests.testACrashingHelperEndsTheConversionWithoutTakingTheAppDown` causes it on purpose.
+
+### The compatibility record
+
+M1 changes the inspector adapter, so the record had to be made again. The smoke run first failed at "a resume runs the page
+again". The base commit failed the same way on 25G83. The cause was the check, which read the counter through a call WebKit
+refuses on a paused page. Why the check passed on 25G342 is not known.
+
+- The new record covers 25G83 only. All 14 capability results match the old 25G342 entry.
+- The private capabilities, such as the debugger and the console watch, are off on 25G342 until `make test-webkit-smoke` runs
+  there. The user's Mac runs 26A425, which neither record covers.
+
+### Review
+
+- Fixed: inner inspector calls defaulted to no activation, so a forgotten one failed only at run time. The defaults are gone.
+- Fixed: the As built block drew wider conclusions than one run per case supports.
+- Fixed: overlong lines in `docs/scripting.md`.
+- Dismissed: `programInput` is readable inside the module. M2's charge reads it.
+- Left as is: a command the bridge refuses after the send still leaves the mark. The proposal sets the mark at the send.
+- `adr-impact`: consistent with ADR-14 and ADR-13. No conflict, deviation, or uncovered decision.
+- The smoke check's fix came after the review, so the row review covers it.
+
+### Best guesses
+
+- **Raw activation marks only when the message asks for it and the controller holds browser input.** Without the permission
+  the message is refused, so it gives the page nothing.
+- **A history mouse button clears the mark.** The decision says any mouse button the user presses.
+- **M2's panel still appears after a tab switch, even when the screen is already free.** The proposal says only the page
+  leaving fullscreen ends the 10 s. If this is wrong, M2 drops the panel for that case.

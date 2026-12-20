@@ -156,9 +156,10 @@ extension WebKitSmokeTests {
       measured.append("a breakpoint pause reported reason \(pause?.reason ?? "?")")
 
       let plain = try await control.evaluate(
-        frame: 0, expression: "navigator.userActivation.isActive", gesture: false)
+        frame: 0, expression: "navigator.userActivation.isActive", activation: .none)
       let gesture = try await control.evaluate(
-        frame: 0, expression: "navigator.userActivation.isActive", gesture: true)
+        frame: 0, expression: "navigator.userActivation.isActive",
+        activation: .forProgram(mark: {}))
 
       measured.append(
         "emulated activation off gives \(plain.value ?? "?"), on gives \(gesture.value ?? "?")")
@@ -170,7 +171,7 @@ extension WebKitSmokeTests {
       // at the pause that the resumed page reaches.
       func pausedCounter() async throws -> Int {
         let value = try await control.evaluate(
-          frame: 0, expression: "count", gesture: false)
+          frame: 0, expression: "count", activation: .none)
 
         return value.value.flatMap { Int($0) } ?? -1
       }

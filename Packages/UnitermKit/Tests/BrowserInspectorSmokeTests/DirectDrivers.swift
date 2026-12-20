@@ -275,7 +275,7 @@ extension WebKitSmokeTests {
 
         do {
           try DirectWebKit.evaluate(
-            open, in: .page, withUserGesture: gesture, on: page.view,
+            open, in: .page, activation: gesture ? .forProgram(mark: {}) : .none, on: page.view,
             gate: gate(.userGestureScript)
           ) { _ in }
         } catch {
@@ -320,7 +320,7 @@ extension WebKitSmokeTests {
 
         try DirectWebKit.evaluate(
           "(function () { window.open('about:blank'); return location.pathname; })()", in: .page,
-          frame: subframe, withUserGesture: false, on: framed.view, gate: gate(.userGestureScript)
+          frame: subframe, activation: .none, on: framed.view, gate: gate(.userGestureScript)
         ) { answered = try? $0.get() }
         _ = await SmokePage.until { answered != nil }
         await SmokePage.settle(600)
@@ -343,7 +343,7 @@ extension WebKitSmokeTests {
       var started: Any?
 
       try DirectWebKit.evaluate(
-        parked, in: .page, withUserGesture: false, on: polled.view, gate: gate(.userGestureScript)
+        parked, in: .page, activation: .none, on: polled.view, gate: gate(.userGestureScript)
       ) { started = try? $0.get() }
       _ = await SmokePage.until { started != nil }
 
@@ -353,7 +353,7 @@ extension WebKitSmokeTests {
         var answer: Any?
 
         try DirectWebKit.evaluate(
-          "window.__parked()", in: .page, withUserGesture: false, on: polled.view,
+          "window.__parked()", in: .page, activation: .none, on: polled.view,
           gate: gate(.userGestureScript)
         ) { answer = try? $0.get() }
         _ = await SmokePage.until { answer != nil }
@@ -420,7 +420,7 @@ extension WebKitSmokeTests {
 
       try DirectWebKit.evaluate(
         "(function () { window.open('about:blank'); return 1; })()", in: .page,
-        withUserGesture: true, on: scaled.view, gate: gate(.userGestureScript)
+        activation: .forProgram(mark: {}), on: scaled.view, gate: gate(.userGestureScript)
       ) { _ in }
       _ = await SmokePage.until { !scaled.popups.isEmpty }
 

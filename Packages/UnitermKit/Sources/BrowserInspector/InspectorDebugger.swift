@@ -274,7 +274,7 @@ public final class DebugControl {
     enqueue { [weak self] in
       do {
         try await self?.send(
-          ControlProtocol.setBreakpointsActive, ["op": "dbg-on"])
+          ControlProtocol.setBreakpointsActive, ["op": "dbg-on"], activation: .none)
       } catch {
         self?.debugging = false
         self?.onNotice(
@@ -325,7 +325,8 @@ public final class DebugControl {
 
     enqueue { [weak self] in
       do {
-        let reply = try await self?.send(DebugProtocol.setBreakpointByUrl, operation)
+        let reply = try await self?.send(
+          DebugProtocol.setBreakpointByUrl, operation, activation: .none)
 
         if let locations = Self.locations(in: reply), let first = locations.first,
           self?.breakpoints[number] != nil
@@ -351,7 +352,7 @@ public final class DebugControl {
     enqueue { [weak self] in
       do {
         try await self?.send(
-          DebugProtocol.removeBreakpoint, ["op": "dbg-bp-remove", "id": number])
+          DebugProtocol.removeBreakpoint, ["op": "dbg-bp-remove", "id": number], activation: .none)
       } catch {
         self?.onNotice(.commandFailed(command: "remove-breakpoint", reason: Self.reason(of: error)))
       }
@@ -407,8 +408,11 @@ public final class DebugControl {
   // MARK: Evaluating
 
   /// Evaluates `expression` in a frame of the current pause. The page's value comes back as a
-  /// string, a number, or a tag, never as an object. With `gesture` the page sees user activation.
-  public func evaluate(frame: Int, expression: String, gesture: Bool) async throws -> DebugValue {
+  /// string, a number, or a tag, never as an object. With a program's `activation` the page sees
+  /// user activation, and the mark runs when the evaluation is sent, after the ones queued before it.
+  public func evaluate(frame: Int, expression: String, activation: PageActivation) async throws
+    -> DebugValue
+  {
     try requireDebugging()
 
     guard let pause = paused else { throw DebugError.notPaused }
@@ -426,9 +430,9 @@ public final class DebugControl {
         try await self.send(
           DebugProtocol.evaluateOnCallFrame,
           [
-            "op": "dbg-eval", "frame": frame, "expression": expression, "gesture": gesture,
-            "episode": pause.episode,
-          ])
+            "op": "dbg-eval", "frame": frame, "expression": expression,
+            "gesture": activation.isForProgram, "episode": pause.episode,
+          ], activation: activation)
       }
     } catch { throw Self.debugError(error) }
 
@@ -457,7 +461,7 @@ public final class DebugControl {
     do {
       reply = try await ordered {
         try await self.send(
-          DebugProtocol.matchedStyles, ["op": "dbg-css", "selector": selector])
+          DebugProtocol.matchedStyles, ["op": "dbg-css", "selector": selector], activation: .none)
       }
     } catch { throw Self.debugError(error) }
 
@@ -767,15 +771,18 @@ public final class DebugControl {
   }
 
   @discardableResult
-  private func send(_ method: String, _ operation: [String: Any]) async throws -> InspectorReply {
+  private func send(
+    _ method: String, _ operation: [String: Any], activation: PageActivation
+  ) async throws -> InspectorReply {
     guard let connection = session.live else { throw InspectorError.notReady }
 
-    return try await connection.debugOperation(method: method, operation: operation)
+    return try await connection.debugOperation(
+      method: method, operation: operation, activation: activation)
   }
 
   private func run(_ command: String, _ method: String, _ operation: [String: Any]) async {
     do {
-      try await send(method, operation)
+      try await send(method, operation, activation: .none)
     } catch {
       onNotice(.commandFailed(command: command, reason: Self.reason(of: error)))
     }

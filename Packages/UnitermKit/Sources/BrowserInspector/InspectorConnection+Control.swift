@@ -53,7 +53,7 @@ extension InspectorConnection {
 
     session.controlUsed = true
 
-    _ = try await transmit(session, method: method, operation: operation)
+    _ = try await transmit(session, method: method, operation: operation, activation: .none)
   }
 
   /// Puts the frontend back as it found it. Every rule the bridge added is removed, every request it

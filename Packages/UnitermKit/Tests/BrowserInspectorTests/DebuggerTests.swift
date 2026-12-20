@@ -403,33 +403,42 @@ final class DebuggerTests: XCTestCase {
 
     await expectUntil { !heard.pauses.isEmpty }
 
-    let number = try await control.evaluate(frame: 0, expression: "count >= 0", gesture: false)
+    var marks = 0
+
+    let number = try await control.evaluate(frame: 0, expression: "count >= 0", activation: .none)
 
     XCTAssertEqual(number, DebugValue(kind: "boolean", value: "true", size: nil))
+    XCTAssertEqual(marks, 0, "an evaluation with no activation marked")
 
-    let text = try await control.evaluate(frame: 0, expression: "'a' + 'b'", gesture: false)
+    let activated = try await control.evaluate(
+      frame: 0, expression: "1", activation: .forProgram(mark: { marks += 1 }))
+
+    XCTAssertEqual(activated.value, "1")
+    XCTAssertEqual(marks, 1, "an evaluation for a program marks once, when it is sent")
+
+    let text = try await control.evaluate(frame: 0, expression: "'a' + 'b'", activation: .none)
 
     XCTAssertEqual(text, DebugValue(kind: "string", value: "ab", size: nil))
 
-    let object = try await control.evaluate(frame: 0, expression: "document", gesture: false)
+    let object = try await control.evaluate(frame: 0, expression: "document", activation: .none)
 
     XCTAssertEqual(object.kind, "object")
     XCTAssertTrue(object.value?.contains("HTMLDocument") ?? false, "\(object)")
 
     let long = try await control.evaluate(
-      frame: 0, expression: "'x'.repeat(100000)", gesture: false)
+      frame: 0, expression: "'x'.repeat(100000)", activation: .none)
 
     XCTAssertEqual(long.kind, "string-too-long")
     XCTAssertEqual(long.size, 100_000)
 
     let thrown = try await control.evaluate(
-      frame: 0, expression: "(function () { throw new TypeError('boom') })()", gesture: false)
+      frame: 0, expression: "(function () { throw new TypeError('boom') })()", activation: .none)
 
     XCTAssertEqual(thrown.kind, "error")
     XCTAssertTrue(thrown.value?.contains("boom") ?? false)
 
     do {
-      _ = try await control.evaluate(frame: 99, expression: "1", gesture: false)
+      _ = try await control.evaluate(frame: 99, expression: "1", activation: .none)
 
       XCTFail("a frame that does not exist was evaluated")
     } catch {

@@ -26,6 +26,17 @@ final class ProgramInput {
   }
 }
 
+/// Which call runs a controller's script. The route decides whether the page sees a user's
+/// activation, so the public one names the program that activation is for.
+enum ScriptRoute {
+  /// The private evaluate, which gives the page no activation.
+  case privateCall(PrivateCapabilityGate)
+
+  /// WebKit's public call, which gives the page activation. The source is nil when the command
+  /// named none, and the host's gate then refuses to charge what the page opens.
+  case publicCall(activationFor: ProgramBudgetSource?)
+}
+
 /// What a tab tells its applet. The applet turns each into a notice, a refresh, or both.
 @MainActor
 protocol BrowserTabDelegate: AnyObject {
@@ -359,14 +370,16 @@ final class BrowserTab: NSObject {
   /// context menu. The next request for a window takes it, once, within the same bound.
   private var windowGesture = LinkGesture()
 
-  /// The program's input command that the web view saw last, or nil when the user's own mouse or
-  /// key input came after it, or no program has sent any.
+  /// The program whose call last gave the page a user's activation, or nil when the user's own
+  /// input came after it, or no program has given any. Input, a gesture script, an evaluation or a
+  /// raw call that asks for a gesture, and a script run through WebKit's public call each set it.
   ///
-  /// A page opens a window only in answer to input, since the browser turns off windows a script
-  /// opens with no gesture. So a window request while this is set answers the program's input,
-  /// and the window is the program's open. The user's next input in the page clears it, so the
-  /// user's own window is never counted against a program.
-  private var programInput: ProgramInput?
+  /// A page opens a window or enters fullscreen only in answer to activation, since the browser
+  /// turns off windows a script opens with no gesture. So a request while this is set answers the
+  /// program's call, and it is the program's open. The user's next mouse button or key other than
+  /// Esc clears it, so the user's own window is never counted against a program. Esc gives the
+  /// page no activation, so it keeps the mark. A rebuilt web view starts with none.
+  private(set) var programInput: ProgramInput?
 
   /// The last few link decisions, each with the file it named and what it found of a mouse-up. A
   /// click refused as a page's own reads here as a spent note or a late decision.
@@ -639,18 +652,19 @@ final class BrowserTab: NSObject {
     directSettings = DirectSettings()
   }
 
-  /// Runs a script with a user's activation in the main frame, and hands the page's answer to
-  /// `completion`. The expression is synchronous. The call refuses before it runs when the
-  /// capability is off.
+  /// Runs a script with a user's activation in the main frame for the program `source` names, and
+  /// hands the page's answer to `completion`. The expression is synchronous. The call refuses before
+  /// it runs when the capability is off.
   func runGestureScript(
     expression: String, world: ScriptWorld, gate: PrivateCapabilityGate,
+    for source: ProgramBudgetSource?,
     completion: @escaping @MainActor (Result<Any?, any Error>) -> Void
   ) throws {
     noteScripted()
 
     try DirectWebKit.evaluate(
-      expression, in: world.contentWorld, withUserGesture: true, on: webView, gate: gate,
-      completion: completion)
+      expression, in: world.contentWorld, activation: activation(for: source), on: webView,
+      gate: gate, completion: completion)
   }
 
   private func applyDirectSettings(to view: WKWebView) {
@@ -859,17 +873,26 @@ final class BrowserTab: NSObject {
   /// Runs a controller's script and hands the page's answer to `completion`. The body is wrapped,
   /// so the frame check and the result copy run in the page's own call.
   ///
-  /// With `gate` the run goes through the private evaluate, so the page sees no user activation.
-  /// Without it the run goes through WebKit's public call, which gives the page one. The caller
-  /// allows that only for a controller that also holds browser input.
+  /// With `route` private the run goes through the private evaluate, so the page sees no user
+  /// activation. With it public the run goes through WebKit's public call, which gives the page
+  /// one. The caller allows that only for a controller that also holds browser input, and the call
+  /// marks the tab for the program the route names.
   func runScript(
     body: String, arguments: [String: JSONValue], in frame: WKFrameInfo?, world: ScriptWorld,
-    gate: PrivateCapabilityGate?, isWanted: @escaping @MainActor () -> Bool = { true },
+    route: ScriptRoute, isWanted: @escaping @MainActor () -> Bool = { true },
     completion: @escaping @MainActor (Result<Any, any Error>) -> Void
   ) {
     noteScripted()
 
-    guard let gate else {
+    let gate: PrivateCapabilityGate
+
+    switch route {
+    case .privateCall(let given):
+      gate = given
+
+    case .publicCall(let source):
+      markProgramActivation(for: source)
+
       webView.callAsyncJavaScript(
         body, arguments: arguments.mapValues { $0.foundationValue }, in: frame,
         in: world.contentWorld, completionHandler: { result in completion(result) })
@@ -948,10 +971,23 @@ final class BrowserTab: NSObject {
     programInput = nil
   }
 
+  /// Records that a call of a program is giving the page a user's activation. Every call that does
+  /// so goes through this one function, and it requires the command's budget source. A source of
+  /// nil is a command that named none, which the host's gate refuses to charge.
+  func markProgramActivation(for source: ProgramBudgetSource?) {
+    programInput = ProgramInput(source: source)
+  }
+
+  /// The activation an inspector call gives the page for a program. The call runs the mark when it
+  /// is sent.
+  func activation(for source: ProgramBudgetSource?) -> PageActivation {
+    .forProgram(mark: { [weak self] in self?.markProgramActivation(for: source) })
+  }
+
   /// Hands the events of one input command of a program to the web view, as the user's own would
   /// arrive. A window the page opens in answer is counted against the program.
   func deliver(_ events: [NSEvent], to view: BrowserWebView, for source: ProgramBudgetSource?) {
-    programInput = ProgramInput(source: source)
+    markProgramActivation(for: source)
 
     for event in events { view.deliver(event) }
   }
@@ -1249,6 +1285,7 @@ final class BrowserTab: NSObject {
     resetDownloads()
     gesture = LinkGesture()
     windowGesture = LinkGesture()
+    programInput = nil
     generation &+= 1
 
     endHandOff()

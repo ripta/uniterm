@@ -752,6 +752,7 @@ final class DirectWebKitGateTests: XCTestCase {
   func testEachDirectCallNamesItsCapabilityWhenTheReportHasNone() {
     let view = WKWebView(frame: .zero)
     let gate = PrivateCapabilityGate(report: PrivateCapabilityReport(available: []))
+    var marks = 0
 
     XCTAssertThrowsError(try DirectWebKit.setDeviceScale(2, on: view, gate: gate)) {
       XCTAssertEqual(($0 as? PrivateCapabilityError)?.capability, .deviceScale)
@@ -765,9 +766,12 @@ final class DirectWebKitGateTests: XCTestCase {
 
     XCTAssertThrowsError(
       try DirectWebKit.evaluate(
-        "1", in: .page, withUserGesture: true, on: view, gate: gate, completion: { _ in })
+        "1", in: .page, activation: .forProgram(mark: { marks += 1 }), on: view, gate: gate,
+        completion: { _ in })
     ) {
       XCTAssertEqual(($0 as? PrivateCapabilityError)?.capability, .userGestureScript)
     }
+
+    XCTAssertEqual(marks, 0, "a refused call marked the tab")
   }
 }

@@ -266,7 +266,7 @@ final class PrivateScriptRun {
     }
 
     try DirectWebKit.evaluate(
-      source, in: world, frame: frame, withUserGesture: false, on: view, gate: gate,
+      source, in: world, frame: frame, activation: .none, on: view, gate: gate,
       completion: answer)
   }
 

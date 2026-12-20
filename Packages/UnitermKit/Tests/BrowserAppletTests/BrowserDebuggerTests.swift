@@ -427,6 +427,42 @@ final class BrowserDebuggerTests: XCTestCase {
     XCTAssertNotNil(gesture["handle"])
   }
 
+  /// Catches a gesture evaluation that gives the page activation and leaves the tab unmarked, and a
+  /// plain one that marks it. Only the call that asks for activation names its program.
+  func testAGestureEvaluationMarksTheTabForItsProgramAndAPlainOneDoesNot() async throws {
+    let harness = try await make()
+    defer { harness.stop() }
+
+    let driver = controller(harness, powers: powers.union([.browserInput]))
+    let (tab, owned) = try await opened(driver)
+
+    _ = try await armed(driver, tab)
+    await paused(driver, tab)
+
+    func evaluate(_ gesture: Bool) async throws {
+      let reply = try driver.fields(
+        driver.send(
+          "evaluate-on-frame",
+          ["frame": .number(0), "expression": .string("1"), "gesture": .bool(gesture)], on: tab))
+
+      guard case .string(let handle)? = reply["handle"] else { return XCTFail("\(reply)") }
+
+      await harness.eventually("the result is ready", seconds: 40) {
+        self.events(driver, tab, kind: "debugger").contains {
+          $0["state"] == .string("result") && $0["handle"] == .string(handle)
+        }
+      }
+    }
+
+    try await evaluate(false)
+
+    XCTAssertNil(owned.programInput, "a plain evaluation marked the tab")
+
+    try await evaluate(true)
+
+    XCTAssertEqual(owned.programInput?.source, driver.budget)
+  }
+
   func testMatchedRulesAndAProfileAnswerUnderHandles() async throws {
     let harness = try await make()
     defer { harness.stop() }

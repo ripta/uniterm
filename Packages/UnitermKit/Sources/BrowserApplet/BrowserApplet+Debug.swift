@@ -167,11 +167,12 @@ extension BrowserApplet {
     owned.noteScripted()
 
     let tab = owned.id
+    let activation = gesture ? owned.activation(for: command.budget) : PageActivation.none
 
     Task { @MainActor [weak self] in
       do {
         let value = try await control.evaluate(
-          frame: Int(frame), expression: expression, gesture: gesture)
+          frame: Int(frame), expression: expression, activation: activation)
 
         self?.finishDebugResult(handle, on: tab, kind: "evaluation", value: Self.json(of: value))
       } catch {

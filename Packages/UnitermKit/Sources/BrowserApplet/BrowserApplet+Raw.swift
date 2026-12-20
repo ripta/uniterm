@@ -90,12 +90,12 @@ extension BrowserApplet {
       let paramsJSON = String(data: data, encoding: .utf8)
     else { throw AppletCommandError(.badArgument, "the params do not encode") }
 
-    let gesture = command.permissions.contains(.browserInput)
+    let holdsInput = command.permissions.contains(.browserInput)
     let script = command.permissions.contains(.browserScript)
 
     do {
       try InspectorRawAdmission.check(
-        method: method, params: Self.object(of: fields), worker: worker != nil, gesture: gesture,
+        method: method, params: Self.object(of: fields), worker: worker != nil, gesture: holdsInput,
         script: script)
     } catch {
       throw Self.rawRefusal(of: error)
@@ -111,10 +111,14 @@ extension BrowserApplet {
 
     let tab = owned.id
 
+    let asksForGesture = fields["emulateUserGesture"] == .bool(true)
+    let activation = asksForGesture && holdsInput ? owned.activation(for: command.budget) : .none
+
     Task { @MainActor [weak self] in
       do {
         let bytes = try await control.send(
-          method: method, paramsJSON: paramsJSON, worker: worker, gesture: gesture, script: script,
+          method: method, paramsJSON: paramsJSON, worker: worker, activation: activation,
+          script: script,
           reserve: { [weak self] size in
             self?.results.growReservation(of: handle, to: 2 * size) ?? false
           })

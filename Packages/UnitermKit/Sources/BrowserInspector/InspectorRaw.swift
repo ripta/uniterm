@@ -60,8 +60,11 @@ public final class RawControl {
   ///
   /// A result past the inline size asks `reserve` for room before the host pulls it. A false answer
   /// refuses the result as `run-budget`, and nothing is kept.
+  ///
+  /// Parameters that ask for a user gesture are refused unless `activation` names the program whose
+  /// call it is, and its mark runs when the command is sent.
   public func send(
-    method: String, paramsJSON: String, worker: String?, gesture: Bool, script: Bool,
+    method: String, paramsJSON: String, worker: String?, activation: PageActivation, script: Bool,
     reserve: (@MainActor (Int) -> Bool)? = nil
   ) async throws -> Data {
     guard isActive, let connection = session.live else { throw RawError.ended }
@@ -69,8 +72,8 @@ public final class RawControl {
     try gate.run(.rawProtocol) {}
 
     return try await connection.rawSend(
-      method: method, paramsJSON: paramsJSON, worker: worker, gesture: gesture, script: script,
-      reserve: reserve)
+      method: method, paramsJSON: paramsJSON, worker: worker, activation: activation,
+      script: script, reserve: reserve)
   }
 
   /// Ends the control. The subscriptions end, the object group is released, and no later reply
