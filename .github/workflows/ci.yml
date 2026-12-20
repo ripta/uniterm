@@ -254,12 +254,13 @@ jobs:
 
       # Reports each process outside the build that this shard reached, from the test step's list.
       #
-      # The failure is off, so each entry is a warning. Change warn to fail below to turn it on, once
-      # every shard's list has been read and each entry removed or shown to be the build's own.
+      # An entry outside the build fails the shard, whether or not that process still runs. Change fail
+      # to warn below to turn the failure off, and each entry becomes a warning.
       - name: Check the processes this shard reached
+        id: reaches
         if: always() && steps.test.outcome != 'skipped'
         timeout-minutes: 1
-        run: python3 scripts/ui-run-reaches.py --check .build/DerivedData-test/ui-run-reaches.json --on-outside warn
+        run: python3 scripts/ui-run-reaches.py --check .build/DerivedData-test/ui-run-reaches.json --on-outside fail
 
       # Runs after a passing shard too, since the crashes seen locally followed passing runs.
       - name: Report crash reports from this shard
@@ -284,11 +285,13 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
-      - name: Collect kept log if test step did not complete
-        if: always() && steps.test.outcome != 'success' && steps.test.outcome != 'skipped'
+      - name: Collect the kept log if the shard did not keep one
+        if: always() && ((steps.test.outcome != 'success' && steps.test.outcome != 'skipped') || steps.reaches.outcome == 'failure')
         timeout-minutes: 2
         run: |
-          # A test step that ran to its end already collected its log. Only a step its timeout stopped has none.
+          # A test step that failed already collected its log. A step its timeout stopped has none, and
+          # neither has a shard whose tests passed and whose reach check failed. Its gesture records
+          # name the cause of a reach.
           if [[ -f ".build/DerivedData-test/ui-test-kept-log-shard-${{ strategy.job-index }}.txt.gz" ]]; then
             echo "The test step already kept its log, skipping kept log collection"
             exit 0
@@ -310,6 +313,7 @@ jobs:
           path: |
             .build/DerivedData-test/Logs/Test/*.xcresult
             .build/DerivedData-test/ui-test-kept-log-shard-*.txt.gz
+            .build/DerivedData-test/ui-run-reaches.json
           retention-days: 7
           if-no-files-found: ignore
 

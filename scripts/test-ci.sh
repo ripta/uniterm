@@ -644,19 +644,19 @@ for list in missing.json owned-a-string.json cut-off.json empty.json no-entries.
     "::warning title=UI run's reaches are unknown::"
 done
 
-# The workflow's own step ships with the failure off, and turning it on is one word on its run line.
+# The workflow's own step ships with the failure on, and turning it off is one word on its run line.
 check_step="$(awk '
   /- name: Check the processes this shard reached/ { found = 1; next }
   found && /^        run: / { sub(/^        run: /, ""); print; exit }
 ' "$root/.github/workflows/ci.yml")"
-if [[ "$check_step" != *"--on-outside warn"* ]]; then
-  echo "FAIL: the shard's reach check in ci.yml does not ship with --on-outside warn: \"$check_step\"" >&2
+if [[ "$check_step" != *"--on-outside fail"* ]]; then
+  echo "FAIL: the shard's reach check in ci.yml does not ship with --on-outside fail: \"$check_step\"" >&2
   exit 1
 fi
-echo "PASS: the shard's reach check in ci.yml ships with the failure off"
+echo "PASS: the shard's reach check in ci.yml ships with the failure on"
 
 expect_check_step() {
-  local name="$1" step="$2" list="$3" want="$4" actual=0
+  local name="$1" step="$2" list="$3" want="$4" expected="$5" actual=0
   local dir="$scratch/check-step-$RANDOM"
   mkdir -p "$dir/scripts" "$dir/.build/DerivedData-test"
   cp "$root/scripts/ui-run-reaches.py" "$dir/scripts/"
@@ -665,18 +665,53 @@ expect_check_step() {
   fi
   printf '%s\n' "$step" >"$dir/step.sh"
   (cd "$dir" && env -u GITHUB_ACTIONS bash step.sh >"$dir/out" 2>&1) || actual=$?
-  if [[ "$actual" != "$want" ]] || ! grep -qF "com.google.Chrome, pid 4023" "$dir/out"; then
-    echo "FAIL: $name: expected exit $want with the Chrome entry, got exit $actual" >&2
+  if [[ "$actual" != "$want" ]] || ! grep -qF -- "$expected" "$dir/out"; then
+    echo "FAIL: $name: expected exit $want with \"$expected\", got exit $actual" >&2
     cat "$dir/out" >&2
     exit 1
   fi
   echo "PASS: $name"
 }
 
-expect_check_step "the shipped step reads the shard's list and passes on a reach outside the build" \
-  "$check_step" "$reach/outside.json" 0
-expect_check_step "the step with the failure turned on fails on the same list" \
-  "${check_step/--on-outside warn/--on-outside fail}" "$reach/outside.json" 1
+expect_check_step "the shipped step fails the shard on a reach outside the build" \
+  "$check_step" "$reach/outside.json" 1 "com.google.Chrome, pid 4023"
+expect_check_step "the shipped step passes on a list of only the build's own" \
+  "$check_step" "$reach/own.json" 0 "opened no session outside the build"
+expect_check_step "the shipped step fails on a missing list" \
+  "$check_step" "" 1 "the shard's list of reached processes is unknown"
+expect_check_step "turning the failure off is one word, and the same list then passes" \
+  "${check_step/--on-outside fail/--on-outside warn}" "$reach/outside.json" 0 "com.google.Chrome, pid 4023"
+
+# A shard whose tests pass and whose check fails has not kept a log, and the gesture records in it
+# name the cause of a reach. The collection step must run for that failure too, and the upload must
+# carry the list.
+step_field() {
+  awk -v name="$1" -v field="$2" '
+    $0 ~ "- name: " name { found = 1; next }
+    found && /^      - / { exit }
+    found && $0 ~ "^        " field ":" { sub("^        " field ": ", ""); print; exit }
+  ' "$root/.github/workflows/ci.yml"
+}
+
+if ! grep -qF -- "id: reaches" <(awk '/- name: Check the processes this shard reached/ { found = 1; next } found && /^      - / { exit } found' "$root/.github/workflows/ci.yml"); then
+  echo "FAIL: the shard's reach check in ci.yml has no id for later steps to read" >&2
+  exit 1
+fi
+echo "PASS: the shard's reach check has an id"
+
+collect_if="$(step_field "Collect the kept log if the shard did not keep one" if)"
+if [[ "$collect_if" != *"steps.reaches.outcome == 'failure'"* || "$collect_if" != "always()"* ]]; then
+  echo "FAIL: the collection step does not run when the reach check fails: \"$collect_if\"" >&2
+  exit 1
+fi
+echo "PASS: the collection step runs when the reach check fails"
+
+if ! awk '/- name: Keep the UI test results/ { found = 1; next } found && /^      - / { exit } found' \
+  "$root/.github/workflows/ci.yml" | grep -qF ".build/DerivedData-test/ui-run-reaches.json"; then
+  echo "FAIL: the step that keeps the UI test results does not upload ui-run-reaches.json" >&2
+  exit 1
+fi
+echo "PASS: the step that keeps the UI test results uploads the list"
 
 # The crash report summary decides which crashes are the build's own by the same rule. A report
 # redacts a path under a home folder to /Users/USER/*/<executable>, but keeps the main image's UUID.
@@ -1343,7 +1378,7 @@ expect_split_error "invalid format fails" 1 "A" "invalid line format"
 # calls, so the test proves what the workflow's own script does, not GitHub's scheduling of it.
 followup_script() {
   awk '
-    /- name: Collect kept log if test step did not complete/ { found = 1; next }
+    /- name: Collect the kept log if the shard did not keep one/ { found = 1; next }
     found && /^        run: \|$/ { body = 1; next }
     body && /^$/ { print; next }
     body && /^          / { sub(/^          /, ""); print; next }
@@ -1448,6 +1483,50 @@ awk '/^  app:$/ { job = 1 } job && /^    timeout-minutes:/ { print "    timeout-
 expect_budget "a job limit that is not the step limits plus setup is caught" "$scratch/ci-over.yml" \
   "setup 5 plus the step limits 65 is not the job limit 71"
 
+# gh 2.108 refuses to print a response that holds a terminal escape sequence unless it gets
+# --allow-escape-sequences, and CI job logs hold such sequences. The fake gh programs source this guard
+# to behave the same way. FAKE_GH_FLAG says what the installed gh knows: "known" lists the flag in its
+# help, "unknown" is an older gh that lists nothing and fails when it is passed the flag, and "nohelp"
+# is an older gh whose help query fails as well. The flag belongs on log reads only.
+#
+# The real help lists the flag early and runs on for kilobytes. A caller that stops reading at the
+# match closes the pipe on gh, which then fails, so the fake's help runs on past what a pipe holds.
+export FAKE_GH_GUARD="$scratch/fake-gh-guard.sh"
+cat >"$FAKE_GH_GUARD" <<'GUARD'
+fake_gh_help() {
+  [[ "${FAKE_GH_FLAG:-known}" != nohelp ]] || exit 2
+  echo "      --jq expression   Filter fields with a jq expression"
+  if [[ "${FAKE_GH_FLAG:-known}" == known ]]; then
+    echo "      --allow-escape-sequences[=true|false]   Print escape sequences as they are"
+  fi
+
+  local line
+  for line in $(seq 2000); do
+    printf '      --option-%04d   A flag that fills the help, so its output outgrows the pipe buffer.\n' "$line"
+  done
+  exit 0
+}
+
+fake_gh_guard() {
+  local is_log="$1" file="$2" arg given=0
+  shift 2
+
+  for arg in "$@"; do
+    [[ "$arg" != --allow-escape-sequences* ]] || given=1
+  done
+
+  if ((given)); then
+    if [[ "$is_log" != 1 || "${FAKE_GH_FLAG:-known}" != known ]]; then
+      echo "unknown flag: --allow-escape-sequences" >&2
+      exit 1
+    fi
+  elif [[ "$is_log" == 1 && "${FAKE_GH_FLAG:-known}" == known ]] && grep -q $'\033' "$file"; then
+    echo "the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway" >&2
+    exit 1
+  fi
+}
+GUARD
+
 # The waiting-evidence report reads only GitHub. The fake serves one file per endpoint and applies
 # the script's own --jq filter, so the filters are proved too. A log with no file is one GitHub no
 # longer serves.
@@ -1458,6 +1537,9 @@ cat >"$evidence_gh" <<'FAKE'
 #!/usr/bin/env bash
 set -euo pipefail
 [[ "$1" == api ]] || exit 2
+source "$FAKE_GH_GUARD"
+[[ "$2" != --help ]] || fake_gh_help
+is_log=0
 path="${2#repos/example/repo/}"
 case "$path" in
   actions/runs\?*page=1) file=runs.json ;;
@@ -1469,10 +1551,12 @@ case "$path" in
   actions/jobs/*/logs)
     path="${path#actions/jobs/}"
     file="log-${path%%/*}.txt"
+    is_log=1
     ;;
   *) exit 2 ;;
 esac
 [[ -f "$FAKE_EVIDENCE/$file" ]] || exit 1
+fake_gh_guard "$is_log" "$FAKE_EVIDENCE/$file" "${@:3}"
 if [[ "${3:-}" == --jq ]]; then
   jq -r "$4" "$FAKE_EVIDENCE/$file"
 else
@@ -1489,7 +1573,7 @@ evidence_job() {
 
 evidence_log() {
   local job="$1" test="$2" result="$3"
-  printf "2026-11-27T00:00:00.0000000Z Test Case '-[uniterm_UITests.%s]' %s (1.000 seconds).\n" \
+  printf "\033[36;1m2026-11-27T00:00:00.0000000Z Test Case '-[uniterm_UITests.%s]' %s (1.000 seconds).\033[0m\n" \
     "$test" "$result" >>"$evidence/log-$job.txt"
 }
 
@@ -1557,9 +1641,18 @@ expect_evidence() {
   echo "PASS: $name"
 }
 
-expect_evidence "a shortcut test failure fires" "run 1 attempt 1, app (0)"
+expect_evidence "a shortcut test failure fires" "FIRED: read each failed shard's kept log for the Cmd-T events."
+if [[ "$(grep -A1 -F "FIRED: read each failed" "$scratch/evidence-out" | tail -n 1)" != "  run 1 attempt 1, app (0)" ]]; then
+  echo "FAIL: a shortcut test failure fires: the run listed under FIRED is not run 1 attempt 1, app (0)" >&2
+  cat "$scratch/evidence-out" >&2
+  exit 1
+fi
 expect_evidence "a job with no log is listed apart, not judged" \
   "Logs GitHub would not serve, so these jobs are not read above:"
+FAKE_GH_FLAG=unknown expect_evidence "a gh that does not know the escape flag still reads the logs" \
+  "FIRED: read each failed shard's kept log for the Cmd-T events."
+FAKE_GH_FLAG=nohelp expect_evidence "a gh whose help query fails still reads the logs" \
+  "FIRED: read each failed shard's kept log for the Cmd-T events."
 
 # The script's own start moves with each measurement, so the fixture names the start its runs sit around.
 export CI_WAITING_EVIDENCE_REMEASURE_SINCE=2026-12-05T19:08:00Z
@@ -2169,11 +2262,23 @@ git -C "$cache_repo" -c user.name=test -c user.email=test@example.invalid commit
 git -C "$cache_repo" worktree add -q "$scratch/ghostty-cache/wt" 2>/dev/null
 cache_main="$(cd "$cache_repo" && pwd -P)"
 
+# build-ghostty.sh reads the installed Xcode and SDK before it prints a path. The fakes answer with the
+# versions ghostty.pin names, so these fixtures need no Xcode, as the README promises.
+fake_xcode="$scratch/fake-xcode"
+mkdir -p "$fake_xcode"
+(
+  # shellcheck source=/dev/null
+  . "$root/ghostty.pin"
+  printf '#!/bin/sh\nprintf "Xcode %s\\nBuild version %s\\n"\n' "$XCODE_VERSION" "$XCODE_BUILD" >"$fake_xcode/xcodebuild"
+  printf '#!/bin/sh\necho "%s"\n' "$SDK_VERSION" >"$fake_xcode/xcrun"
+)
+chmod +x "$fake_xcode/xcodebuild" "$fake_xcode/xcrun"
+
 expect_cache() {
   local name="$1" want="$2"
   shift 2
   local got
-  got="$("$@")" || {
+  got="$(PATH="$fake_xcode:$PATH" "$@")" || {
     echo "FAIL: $name: build-ghostty.sh path failed" >&2
     exit 1
   }
@@ -2418,6 +2523,9 @@ mkdir -p "$counter"
 counter_gh="$counter/gh"
 cat >"$counter_gh" <<'FAKE'
 #!/usr/bin/env bash
+source "$FAKE_GH_GUARD"
+[[ "$2" != --help ]] || fake_gh_help
+is_log=0
 path="${2#repos/example/repo/}"
 case "$path" in
   commits\?*) file=commits.json ;;
@@ -2427,10 +2535,11 @@ case "$path" in
     run="${path#actions/runs/}"
     file="jobs-${run%%/*}-$(sed -E 's|.*/attempts/([0-9]+)/.*|\1|' <<<"$path").json"
     ;;
-  actions/jobs/*/logs) job="${path#actions/jobs/}"; file="log-${job%%/*}.txt" ;;
+  actions/jobs/*/logs) job="${path#actions/jobs/}"; file="log-${job%%/*}.txt"; is_log=1 ;;
   *) exit 2 ;;
 esac
 [[ -f "$FAKE_COUNTER/$file" ]] || exit 1
+fake_gh_guard "$is_log" "$FAKE_COUNTER/$file" "${@:3}"
 cat "$FAKE_COUNTER/$file"
 FAKE
 chmod +x "$counter_gh"
@@ -2468,7 +2577,7 @@ counter_log() {
   shift
   local line
   for line in "$@"; do
-    printf "2026-12-02T00:00:00.0Z Test Case '-[FooModule.%s]' %s.\n" "${line% *}" "${line##* }" >>"$counter/log-$job.txt"
+    printf "\033[36;1m2026-12-02T00:00:00.0Z Test Case '-[FooModule.%s]' %s.\033[0m\n" "${line% *}" "${line##* }" >>"$counter/log-$job.txt"
   done
 }
 
@@ -2522,6 +2631,10 @@ counter_runs "1:1:old 2:1:new 3:1:new 4:1:new 5:1:new 6:1:new 7:2:new 8:1:new"
 expect_counter "three clean runs since the last failure fire N 1" "FIRED: 3 of 3 consecutive clean runs"
 expect_counter "a failure is listed for reading" "read whether it belongs to this entry: run 3 attempt 1: a test failed"
 expect_counter "a log GitHub would not serve is listed" "log GitHub would not serve: run 7 attempt 1, package"
+FAKE_GH_FLAG=unknown expect_counter "a gh that does not know the escape flag still reads the logs" \
+  "FIRED: 3 of 3 consecutive clean runs"
+FAKE_GH_FLAG=nohelp expect_counter "a gh whose help query fails still reads the logs" \
+  "FIRED: 3 of 3 consecutive clean runs"
 grep -qF "run 1 attempt 1" "$counter/out" && {
   echo "FAIL: counter: a head without the fix was judged" >&2
   exit 1
@@ -2550,3 +2663,71 @@ if [[ "$status" == 0 ]] || ! grep -qF "matches 2 commits on main" "$counter/out"
   exit 1
 fi
 echo "PASS: the clean-run counter keeps each flaky entry's streak by the rule"
+
+# The first-try report reads a failed job's log through gh. Two failed runs on two branches each hold
+# one failed job. Its log carries escape sequences, so the runs prove the report reads it and names a
+# colored failing test under its own name. A name with an escape sequence in it, and a run
+# conclusion with one, must reach the output with no control character.
+report="$scratch/report"
+mkdir -p "$report"
+report_gh="$report/gh"
+cat >"$report_gh" <<'FAKE'
+#!/usr/bin/env bash
+source "$FAKE_GH_GUARD"
+[[ "$2" != --help ]] || fake_gh_help
+is_log=0
+path="${2#repos/example/repo/}"
+case "$path" in
+  actions/runs\?*page=1) file=runs.json ;;
+  actions/runs\?*) file=empty-runs.json ;;
+  actions/runs/*/attempts/*/jobs\?*) run="${path#actions/runs/}"; file="jobs-${run%%/*}.json" ;;
+  actions/jobs/*/logs) file=log.txt; is_log=1 ;;
+  commits/*/pulls) file=pulls.json ;;
+  *) exit 2 ;;
+esac
+[[ -f "$FAKE_REPORT/$file" ]] || exit 1
+fake_gh_guard "$is_log" "$FAKE_REPORT/$file" "${@:3}"
+cat "$FAKE_REPORT/$file"
+FAKE
+chmod +x "$report_gh"
+
+printf '{"workflow_runs":[]}' >"$report/empty-runs.json"
+printf '[]' >"$report/pulls.json"
+printf '{"workflow_runs":[{"id":1,"name":"ci","run_attempt":1,"conclusion":"failure","created_at":"2026-12-10T00:00:00Z","head_branch":"topic","head_sha":"abc"},{"id":2,"name":"ci","run_attempt":1,"conclusion":"failure\\u001b[2J","created_at":"2026-12-11T00:00:00Z","head_branch":"other","head_sha":"def"}]}' \
+  >"$report/runs.json"
+printf '{"jobs":[{"id":11,"name":"app (0)","conclusion":"failure","started_at":"2026-12-10T00:00:00Z","completed_at":"2026-12-10T00:12:00Z","labels":["macos-26"]}]}' \
+  >"$report/jobs-1.json"
+sed 's/"id":11/"id":21/' "$report/jobs-1.json" >"$report/jobs-2.json"
+printf "\033[36;1m2026-12-10T00:05:00.0Z Test Case '-[FooModule.FooTests testA]' failed (1.000 seconds).\033[0m\n" >"$report/log.txt"
+printf "2026-12-10T00:05:01.0Z Test Case '-[FooModule.BarTests ev\033[2Jil]' failed (1.000 seconds).\n" >>"$report/log.txt"
+
+expect_report() {
+  local name="$1"
+  FAKE_REPORT="$report" python3 "$root/scripts/ci-first-try-report.py" --gh "$report_gh" --repo example/repo \
+    --cache "$scratch/report-cache-$RANDOM" --since 2026-12-01T00:00:00Z --until 2026-12-20T00:00:00Z \
+    >"$report/out" 2>&1 || {
+    echo "FAIL: report: $name: it exited with an error" >&2
+    cat "$report/out" >&2
+    exit 1
+  }
+
+  local expected
+  for expected in "Failed jobs: 2, of which 0 have a log GitHub no longer serves" "Distinct failing tests: 2" \
+    "FooTests/testA" "BarTests/ev"; do
+    if ! grep -qF -- "$expected" "$report/out"; then
+      echo "FAIL: report: $name: expected \"$expected\"" >&2
+      cat "$report/out" >&2
+      exit 1
+    fi
+  done
+  if LC_ALL=C grep -q $'[\001-\010\013-\037\177]' "$report/out"; then
+    echo "FAIL: report: $name: the output holds a control character" >&2
+    cat -v "$report/out" >&2
+    exit 1
+  fi
+  echo "PASS: report: $name"
+}
+
+expect_report "a failed job's log holding an escape sequence is read"
+FAKE_GH_FLAG=unknown expect_report "a gh that does not know the escape flag still reads the logs"
+FAKE_GH_FLAG=nohelp expect_report "a gh whose help query fails still reads the logs"

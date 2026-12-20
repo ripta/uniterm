@@ -64,10 +64,30 @@ class Entry:
 class GitHub:
     def __init__(self, gh: str, repo: str, cache: Path):
         self.gh, self.repo, self.cache = gh, repo, cache
+        self.escapes_flag = self.knows_escapes_flag()
         cache.mkdir(parents=True, exist_ok=True)
 
-    def raw(self, path: str) -> bytes | None:
-        result = subprocess.run([self.gh, "api", path], capture_output=True)
+    def knows_escapes_flag(self) -> bool:
+        """Whether this gh has --allow-escape-sequences, which gh 2.108 needs to print a CI log.
+
+        An older gh fails when it is passed the flag, and a gh whose help fails counts as one that
+        does not know it.
+        """
+        try:
+            result = subprocess.run([self.gh, "api", "--help"], capture_output=True)
+        except OSError:
+            return False
+
+        return result.returncode == 0 and b"--allow-escape-sequences" in result.stdout + result.stderr
+
+    def raw(self, path: str, log: bool = False) -> bytes | None:
+        """The answer for a path. Only a log read takes the escape flag, after the path."""
+        command = [self.gh, "api", path]
+
+        if log and self.escapes_flag:
+            command.append("--allow-escape-sequences")
+
+        result = subprocess.run(command, capture_output=True)
 
         return result.stdout if result.returncode == 0 else None
 
@@ -184,7 +204,7 @@ def job_log(github: GitHub, job: int) -> str | None:
     if file.exists():
         return file.read_text(errors="replace")
 
-    data = github.raw(f"repos/{github.repo}/actions/jobs/{job}/logs")
+    data = github.raw(f"repos/{github.repo}/actions/jobs/{job}/logs", log=True)
 
     if data is None:
         return None

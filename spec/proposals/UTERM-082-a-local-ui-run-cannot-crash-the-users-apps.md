@@ -2,7 +2,7 @@
 
 **Status:** accepted
 **Created:** 2026-12-12
-**Updated:** 2026-12-17
+**Updated:** 2026-12-19
 
 ## Dependencies
 
@@ -463,9 +463,9 @@ Unchecked: what brought WezTerm forward. The run's window, from 23:54:40, may st
   An endpoint whose path cannot be resolved counts as outside the build, so a reworded path line fails loudly.
 - **The CI failure fires on system processes outside the build** — likelihood: medium, impact: medium. No one has read
   a full suite's list. WebKit's processes and AppKit's XPC services live outside the build products. Mitigation: M6
-  reads the list on every CI shard before it turns the failure on. An entry that can be neither removed nor shown
-  to be the build's own becomes a new decision, and the failure stays off until it is settled. Amended 2026-12-17;
-  see Decision Log.
+  read the list on every CI shard before it turned the failure on. It found no entry outside the build in 27 shards, so
+  none was left to decide. An entry that can be neither removed nor shown to be the build's own would have become a
+  new decision, with the failure staying off until it was settled. Amended 2026-12-19; see Decision Log.
 - **The stop refuses local runs while the user keeps a reached app open** — Happened 2026-12-18, and the user had the
   stop replaced with a warning. See Decision Log. As first written: likelihood: low, impact: medium. The
   terminal the user works in is the likeliest case. Starting the run from another terminal does not help, since the
@@ -692,10 +692,10 @@ for the user, and nothing is built for it. See Decision Log.
 
 **Status:** DONE
 
-- The failure turns on only after M1 and M3 have landed, and after M6's read left no entry undecided. Until then the
-  CI step reports each entry as a warning and does not fail the shard. M6 makes the one-line change that turns it on.
+- The failure turned on after M1 and M3 landed, and after M6's read left no entry undecided. Until then the CI step
+  reported each entry as a warning and did not fail the shard. M6 made the one-word change that turns it on.
 - With the failure on, a CI shard fails when its list names a process outside the build, whether or not that process
-  still runs. Fixtures prove it. A local run passes on the list alone. Amended 2026-12-17; see Decision Log.
+  still runs. Fixtures prove it. A local run passes on the list alone. Amended 2026-12-19; see Decision Log.
 
 **As built:**
 
@@ -708,12 +708,12 @@ A list that is missing or cannot be read fails the shard with the failure on, an
 counts as the build's own only when its owned flag is exactly true. The check step makes the only annotations, and the
 list itself makes none. See Decision Log.
 
-The step has not run on CI, since the run never pushes. M6's read is its first run there. The local-run fixture that
-passes with an entry outside the build is M2's, and is unchanged.
+The step first ran on CI in the runs M6 read. The local-run fixture that passes with an entry outside the build is
+M2's, and is unchanged.
 
 ### M6: CI reads the list and the failure turns on
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - The list is read on every CI shard of the landed M2 to M4, and the As built block records each entry and whether
   it was removed or shown to be the build's own. An entry that can be neither becomes a new decision in this
@@ -722,7 +722,35 @@ passes with an entry outside the build is M2's, and is unchanged.
   open cross-checks M3's local rerun. The As built block records whether its list names that app.
 - The CI step that reads the list fails a shard on an entry outside the build, once M1 and M3 have landed and the read
   above left no entry undecided.
-- A throwaway branch whose test names an app outside the build fails its shard, and the As built block records it.
+
+The check on a throwaway branch is now M7. Amended 2026-12-19; see Decision Log.
+
+**As built:**
+
+Nothing needed removing. The list was read on the app shards of 9 pull request runs that finished after the list
+landed, which is 27 shards. Every shard's list said "The UI run opened no session outside the build". Each run made 527
+endpoint requests, 173 on shard 0, 182 on shard 1, and 172 on shard 2. The first two of the 9 runs predate the check
+step. The other 7 runs, 21 shards, also ran it, and it agreed with the list each time. No entry was left to decide, so
+no new decision came out of the read.
+
+The cross-check ran as a side effect of those runs.
+`PaneInspectorUITests.testATabsMarkersShowInItsSectionAndGoWhenTheTabDropsThem` ran on shard 1 in all 9 and passed.
+Finder was a visible process at the start of each shard, and no list names it. The 7 runs that had the check step also
+carry M3's fix. The limit: no log shows whether Finder had a window behind uniterm at the click, which is how WezTerm
+was reached. So the check is met by its own words, since Finder is a long-lived app that stayed open. It does not show
+that the test would leave a window-bearing app alone.
+
+The failure is on. The check step's run line says `--on-outside fail`, and a shard whose list names a process outside
+the build, or cannot be read, fails. The step has an id. The step that collects a kept log now also runs when that
+check failed, since a shard whose tests passed and whose check failed keeps no log, and its gesture records name the
+cause of a reach. The step that keeps the UI test results uploads `ui-run-reaches.json` too. A failed check step
+leaves the crash report steps and the upload running, as they run on `always()` and `failure()`. `make test-ci` runs
+the shipped step both ways and checks the collection condition and the upload. The throwaway branch that proves a
+failing shard on CI is M7, since it needs a push.
+
+One shard, shard 1 of run 50560596816, warned of a crash outside the build. It was Apple's `/bin/zsh`,
+`EXC_BREAKPOINT`, "Trying to recursively lock an os_unfair_lock", in a signal handler that interrupted a print.
+`XCTAutomationSupport` was not among its images, so it does not count.
 
 ### M5: A run warns and stops for an app a past daemon reached
 
@@ -826,6 +854,14 @@ do. The fixtures had written "activation policy: regular", a line `testmanagerd`
 are in the Decision Log. The WezTerm entry already in the record has no policy. WezTerm's `Info.plist` sets neither
 `LSUIElement` nor `LSBackgroundOnly`, so the entry gets quit and reopen once launchd lists the pid under an
 `application.` label. That label was not read here.
+
+### M7: A throwaway branch proves the failing shard on CI
+
+**Status:** NOT STARTED
+
+- A throwaway branch whose test names an app outside the build fails its shard, and the As built block records it.
+  The branch needs a push the user approves. Until it runs, the proof is the fixture in `make test-ci` that runs
+  `ci.yml`'s own check command on a list that names an outside process.
 
 ## Decision Log
 
@@ -1052,6 +1088,26 @@ are in the Decision Log. The WezTerm entry already in the record has no policy. 
   A record or a leftover window that cannot be read, and a record that cannot be written, now warn too. A crash of
   another app no longer stops a session's UI runs. Correction of fact: the user works in a terminal multiplexer, so a
   crash of the terminal app does not end its shells.
+- 2026-12-19 (work-queue, best guess): M6 built, and its last check split into M7, since the run never pushes. The user
+  decided none of these.
+  1. M6's last bullet said "A throwaway branch whose test names an app outside the build fails its shard, and the As
+     built block records it." It is now M7. M6's text names where the check went. Queue row `UTERM-082 M7` added. Until
+     M7 runs, the proof is the fixture that runs `ci.yml`'s own command.
+  2. M4's first bullet said "The failure turns on only after M1 and M3 have landed, and after M6's read left no entry
+     undecided. Until then the CI step reports each entry as a warning and does not fail the shard. M6 makes the
+     one-line change that turns it on." It now says M6 turned it on. M4's As built block said "The step has not run on
+     CI, since the run never pushes. M6's read is its first run there." It now says the step first ran in the runs M6
+     read.
+  3. The third risk's mitigation said "M6 reads the list on every CI shard before it turns the failure on. An entry
+     that can be neither removed nor shown to be the build's own becomes a new decision, and the failure stays off until
+     it is settled." It now records that M6 read 27 shards and found no entry outside the build.
+  4. The collection step's condition and name changed with the failure. It ran only when the test step did not succeed,
+     and was named "Collect kept log if test step did not complete". It now also runs when the reach check failed, and
+     is named "Collect the kept log if the shard did not keep one". The upload also carries `ui-run-reaches.json`.
+  5. The cross-check is met by its own words. Finder stayed open and no list names it. No log shows whether Finder had
+     a window behind uniterm at the click, so the check does not show that a window-bearing app is left alone.
+  6. The outside-process decision's text is the user's, and is unchanged. Its sentence "Before the failure turns on,
+     the list is read on every CI shard" is now done.
 
 ## References
 

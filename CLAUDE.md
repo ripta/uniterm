@@ -103,6 +103,8 @@ session. Runs crashed Finder, WezTerm, and Chrome this way. See
   into. Each entry names the process, its pid, and the test that was running. Tell the user each entry at once, and
   name it in the session's report. The reach is harmless under this daemon. After a restart, the next run that reaches
   the process crashes it.
+- A CI shard fails when its list names a process outside the build. A local run does not fail for that, and the entry
+  is the session's to report.
 - A run whose list could not be read fails, even when its tests passed. Its reaches are unknown, so say so to the
   user. Do not treat it as a clean list.
 - The UI targets keep each reached app that still runs in a record per user, in
