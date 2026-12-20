@@ -139,6 +139,22 @@ fixed ones.
 - N: none. No CI attempt has failed this way.
 - Status: unresolved.
 
+### `TerminalSessionIntegrationTests.testAProgramStartedInATerminalLeadsItsOwnGroupAndStopsAsOne`, a group read before the child left the test's
+
+- Seen: 2026-12-20, once, in CI run 50560596816, job `package (0)` attempt 1, on PR #281, which changes no terminal or
+  process code.
+- Evidence: `TerminalSessionIntegrationTests.swift:1916` failed with "("Optional(31600)") is not equal to
+  ("Optional(61137)")". The child 61137 was in group 31600. A crash report from the same job names 31600 as the `xctest`
+  process, so the child was still in the test's own group.
+- Cause: the test read the child's group as soon as `processStarted` arrived. That event follows the fork, and the child
+  takes a group of its own only after it, before its exec of `login`. The event was right to name that child. The app
+  signals a group only once the child leads it, so it never signals its own group in that window.
+- Fix: "Wait for login's child before reading its process group". The wait for that child was already in the test, after
+  the group checks, and now comes before them. A child that never leads its own group still fails. The race was not
+  reproduced, so the test pins the fix, not the failure.
+- N: not counted yet. The CI attempts that ran the test before the fix have not been listed.
+- Status: fixed. Stays under Potential until its N is counted and reached.
+
 ### `TerminalSessionIntegrationTests.testAClickOnAPromptWritesNothingWhileInputIsOff`, a prompt erased by the first resize
 
 - Seen: 2026-12-19, in CI `package (0)` attempt 1 of PR #268's run 50429287644, at 02:25. The wait for the prompt ran
@@ -595,7 +611,19 @@ fixed ones.
   ESRCH after the `unreached` fits the lead, and the fix is then a design call in `ProcessInspection.signal` on what a
   task-less process that still has a start time reports. A matching start read means the member still lived, which
   points at the token read or at a permission refusal.
-- Status: cause unknown, tracing in place.
+- Seen again, another way: 2026-12-20, once, in CI run 50562661146, job `package (0)` attempt 1, on PR #282.
+  `SessionLeaderSignalTests.swift:203` found the leader still alive 10 s after the kills. No member read `unreached`.
+  The test took 12.8 s, so it had spent 2.8 s before that 10 s wait.
+- Likely cause of the second sighting, from the code and not reproduced: the test listed the session's members as soon
+  as the session reported its leader. That report follows the fork, and the leader makes its own session only later. A
+  list made before that is empty, so the test signalled nobody and then waited for a leader that still ran. The
+  process group entry above has the same race, proven by the group it read.
+- Fix for the second sighting: "Wait for the leader's child before listing its session". A child of the leader shows
+  that `login` runs. The test now also fails when the leader is not in its own session, and the last failure's message
+  lists each kill's result. A leader that outlives the kills with results listed would refute this cause.
+- N: not counted yet. The CI attempts that ran the test before the fix have not been listed.
+- Status: the second sighting is fixed if its likely cause holds. The first one's cause is unknown, with its tracing in
+  place.
 
 ### `InspectorConnectionTests.testAFailedCleanupNamesItsCause`, a time limit that started after the clock moved
 

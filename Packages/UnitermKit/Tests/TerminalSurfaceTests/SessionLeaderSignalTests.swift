@@ -88,6 +88,11 @@ final class SessionLeaderSignalTests: XCTestCase {
     try? FileManager.default.removeItem(at: sandbox)
   }
 
+  /// Starts a shell and returns once the session's leader has a child.
+  ///
+  /// The session reports its leader once the fork returns. The leader makes its own session only
+  /// after that, on its way to the exec of login. Until then it belongs to this process's session,
+  /// and a list of its own session's members is empty. A child shows that login runs.
   private func startShell() async throws -> (any TerminalSession, TerminalProcessIdentity) {
     let home = sandbox.appending(path: "home", directoryHint: .isDirectory)
     let launch = TerminalLaunch.loginShell(
@@ -110,7 +115,16 @@ final class SessionLeaderSignalTests: XCTestCase {
       try await Task.sleep(for: .milliseconds(25))
     }
 
-    return (session, try XCTUnwrap(identity, "the session never reported its child"))
+    let leader = try XCTUnwrap(identity, "the session never reported its child")
+
+    while ProcessInspection.children(of: leader.pid).isEmpty, ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(25))
+    }
+
+    XCTAssertFalse(
+      ProcessInspection.children(of: leader.pid).isEmpty, "the leader never started a child")
+
+    return (session, leader)
   }
 
   /// The leader is the session's own, and its shell is a member of the session. The guard reaches
@@ -125,15 +139,8 @@ final class SessionLeaderSignalTests: XCTestCase {
     XCTAssertEqual(getpgid(leader), leader)
     XCTAssertNotEqual(getsid(leader), getsid(0))
 
-    var shell: pid_t?
-    let deadline = ContinuousClock.now + .seconds(20)
-
-    while shell == nil, ContinuousClock.now < deadline {
-      shell = ProcessInspection.children(of: leader).first
-      try await Task.sleep(for: .milliseconds(25))
-    }
-
-    let member = try XCTUnwrap(shell, "the leader started no shell")
+    let member = try XCTUnwrap(
+      ProcessInspection.children(of: leader).first, "the leader started no shell")
 
     XCTAssertEqual(getsid(member), leader)
 
@@ -173,6 +180,9 @@ final class SessionLeaderSignalTests: XCTestCase {
       of: leader, scope: .session, recordedStartMicroseconds: started)
     var trail: [String] = []
 
+    XCTAssertTrue(
+      members.contains { $0.pid == leader }, "the leader \(leader) is not in its own session")
+
     for member in members {
       let result = ProcessInspection.signal(
         SIGKILL, pid: member.pid, startedMicroseconds: member.startedMicroseconds)
@@ -200,7 +210,9 @@ final class SessionLeaderSignalTests: XCTestCase {
       try await Task.sleep(for: .milliseconds(25))
     }
 
-    XCTAssertNil(ProcessInspection.startTimeMicroseconds(of: leader))
+    XCTAssertNil(
+      ProcessInspection.startTimeMicroseconds(of: leader),
+      "the leader \(leader) outlived the kills. Results: \(trail.joined(separator: "; "))")
   }
 
   func testASessionRegistersItsLeaderAndDropsItWhenItCloses() async throws {
