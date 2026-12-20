@@ -456,6 +456,102 @@ final class BrowserRemoteUITests: UnitermUITestCase {
     keepForReview(window, check: "browser-pause-marker", name: "light-background")
   }
 
+  // MARK: A program's keys
+
+  /// Catches a program's key that reaches the app menu. WebKit sends a key the page leaves unhandled
+  /// back through the application, where a plain letter can match an item, such as the Edit menu's own
+  /// Start Dictation and Emoji & Symbols. The page has no field, so it handles no letter. It reports
+  /// each key as it comes up, and WebKit has answered for a key before it sends the next one. The log
+  /// holds the menu items the test itself ran, which shows that it records.
+  func testAProgramsKeyThatThePageLeavesUnhandledReachesNoMenuItem() throws {
+    let command = try bundledCommand()
+
+    try write("PROMPT='%% '\nRPROMPT=''\n", to: scratch + "-shell/.zshrc")
+
+    let hook = scratch + "-browser-hook"
+    let app = launchApp(environment: ["UNITERM_TEST_BROWSER_DIR": hook])
+    let server = BrowserFixtureServer(scratch: scratch)
+
+    addTeardownBlock { server.stop() }
+
+    _ = waitForTerminal(in: app)
+    enableRemoteControl(pane: 1, in: app)
+    try server.write(
+      page: "keys.html",
+      """
+      <!doctype html><title>Keys</title><p>No field here</p>
+      <script>
+      document.addEventListener('keyup', function (e) { fetch('/report?up=' + e.key); });
+      fetch('/report?loaded');
+      </script>
+      """)
+
+    let port = try server.start(in: self, app: app)
+    let script = scratch + "-keys.janet"
+    let shell = scratch + "-keys.sh"
+
+    try write(
+      """
+      (declare-permissions {:name "Synthetic Typing Controller"}
+        {:kind :pane-control}
+        {:kind :browser-navigation}
+        {:kind :browser-read}
+        {:kind :browser-input})
+
+      (import uniterm)
+      (import uniterm/browser)
+
+      (def me (get (uniterm/list-windows) 0))
+      (def layout
+        (uniterm/request-layout
+          (me :pane-id)
+          {:split :row
+           :children [{:pane-id (me :pane-id)}
+                      {:open :browser :control :remote-controlled
+                       :url "http://127.0.0.1:\(port)/missing.html"}]}))
+      (def [_ placed] (layout :panes))
+      (def opened
+        (uniterm/send-command (placed :pane-id) :browser 0 :open
+          {:url "http://127.0.0.1:\(port)/keys.html"}))
+
+      (os/sleep 3)
+      (browser/type-text (opened :tab-id) "adez")
+      (os/sleep 20)
+      """, to: script)
+
+    try write(
+      """
+      attempts=0
+      while [ $attempts -lt 100 ]; do
+        "\(command)" run --socket "\(testSocket)" "\(script)" > "\(script).out" 2>&1
+        code=$?
+        [ $code -ne 69 ] && break
+        attempts=$((attempts + 1))
+        sleep 0.1
+      done
+      """, to: shell)
+
+    addTeardownBlock {
+      for path in [script, shell, script + ".out"] {
+        try? FileManager.default.removeItem(atPath: path)
+      }
+    }
+
+    runInTerminal(shell, in: app)
+    answerFirstReview(in: app, pressing: "pending-requests-allow-session")
+
+    XCTAssertTrue(
+      server.waitForRequest("GET /report?up=z", timeout: 40),
+      "the keys never reached the page. \(server.requests) \(text(of: script + ".out"))")
+
+    let ran = text(of: hook + "/menu-actions").split(separator: "\n").map(String.init)
+
+    XCTAssertFalse(ran.isEmpty, "the log recorded none of the test's own menu items")
+    XCTAssertFalse(
+      ran.contains { $0.contains("Dictation") || $0.contains("Emoji") },
+      "a program's key ran a menu item. \(ran)")
+  }
+
   // MARK: A dialog in a controller's tab
 
   private static let confirmMessage = "Delete the synthetic draft?"
