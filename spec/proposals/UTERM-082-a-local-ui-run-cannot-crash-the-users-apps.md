@@ -857,11 +857,30 @@ are in the Decision Log. The WezTerm entry already in the record has no policy. 
 
 ### M7: A throwaway branch proves the failing shard on CI
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - A throwaway branch whose test names an app outside the build fails its shard, and the As built block records it.
   The branch needs a push the user approves. Until it runs, the proof is the fixture in `make test-ci` that runs
   `ci.yml`'s own check command on a list that names an outside process.
+
+**As built:**
+
+The user approved the push on 2026-12-19. Draft PR #283 held main, the CI half of M6's change, and one test added to
+`WindowChromeUITests` that launches TextEdit by its bundle ID. It was closed unmerged, and its branch is deleted. Its CI
+run was 50575840236, attempt 1:
+
+| Shard | Tests | Reach check | Result |
+|---|---|---|---|
+| 0 | 159 passed | nothing outside the build, in 173 reaches | pass |
+| 1 | 165 ran, 1 skipped, 0 failed | nothing outside the build, in 182 reaches | pass |
+| 2 | 164 passed, the TextEdit test among them | TextEdit, pid 45059, with the test's name | fail |
+
+So the check alone failed shard 2. The required `ci` check failed with it. The shard then collected its kept log and
+uploaded it with `ui-run-reaches.json`. Both were downloaded and read. The list holds TextEdit as its one entry outside
+the build, and the kept log holds the endpoint request for the same pid at the same time.
+
+One package shard of the same run failed too, on a hang the branch did not cause. See "Package tests past the 120 s
+limit, with every dispatch thread blocked under PDFKit and Vision" in `spec/flaky-tests.md`.
 
 ## Decision Log
 
