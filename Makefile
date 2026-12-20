@@ -7,9 +7,15 @@ MAKEFLAGS += --warn-undefined-variables
 # The recipes and the repo's scripts run the first bash on PATH. The system bash 3.2 corrupted its
 # own heap under check-resolved-directory.sh and died with a bus error, so make refuses it here
 # rather than fail at random later.
+#
+# The targets below only hand over to a script the system bash can run, so a machine that runs its UI
+# tests in a VM needs no newer bash. A direct run goes through a second make, which checks.
+ui_handover_goals := test-app test-app-select test-app-shard ci-app ui-test-setup
 BASH_MAJOR := $(shell bash -c 'echo $${BASH_VERSINFO[0]}')
+ifneq ($(if $(MAKECMDGOALS),$(filter-out $(ui_handover_goals),$(MAKECMDGOALS)),help),)
 ifneq ($(filter 0 1 2 3,$(BASH_MAJOR)),)
 $(error The first bash on PATH is version $(BASH_MAJOR), and the scripts need bash 4 or later. Install one with `brew install bash`, and put its bin directory ahead of /bin on PATH)
+endif
 endif
 
 # Everything the build writes stays under the repo, so a sandboxed shell can run it.
@@ -46,6 +52,12 @@ DRY_RUN ?=
 TEST_TIME_LIMIT ?= 120
 # Where a package test that runs past TEST_TIME_LIMIT leaves its evidence. The newest ten files stay.
 TEST_HANG_DIR ?= .build/test-hangs
+# Where the UI tests run, vm or host. Empty uses the choice ui-test-setup saved on this machine.
+UI_TEST_RUNNER ?=
+# Set to 1 to let ui-test-setup download a VM image without a terminal to ask in.
+UI_TEST_VM_DOWNLOAD ?=
+# The Xcode archive ui-test-setup installs in a new VM. Empty looks in ~/Downloads and /Users/Shared.
+UI_TEST_XIP ?=
 # Space-separated UI test classes or Class/testMethod names, for test-app-select.
 UI_TESTS ?=
 # Expected test count for test-app-select. When set, the target fails if the bundle's started-test
@@ -265,25 +277,46 @@ data-footprint: ghostty ## Measure the process footprint of loaded data files ag
 		swift test -Xswiftc -O --scratch-path ../../$(MAP_COST_SCRATCH) \
 		--filter DataFootprintTests
 
+.PHONY: ui-test-setup
+ui-test-setup: ## Choose where this machine runs the UI tests, in a VM or directly, and set that up, e.g. make ui-test-setup UI_TEST_RUNNER=vm. With no choice named, it asks
+	UI_TEST_VM_DOWNLOAD="$(UI_TEST_VM_DOWNLOAD)" UI_TEST_XIP="$(UI_TEST_XIP)" scripts/ui-test-setup.sh $(UI_TEST_RUNNER)
+
+# The three UI targets hand over to their -here twins, in the VM or on this machine. The runner script
+# calls make by name, since a literal $(MAKE) in these recipes would start a run under make -n.
+ui_runner = UI_TEST_RUNNER="$(UI_TEST_RUNNER)" scripts/ui-test-runner.sh
+
+.PHONY: test-app
+test-app: ## Run the UI tests with xcodebuild. They run where ui-test-setup chose, and a run outside the VM needs the pointer and keyboard left alone. A failed run keeps XCTest's event log in .build/DerivedData-test/ui-test-kept-log.txt.gz. Every run ends by listing the processes outside the build it reached
+	$(ui_runner) test-app CONFIGURATION="$(CONFIGURATION)"
+
+.PHONY: test-app-select
+test-app-select: ## Run only the named UI test classes or methods, e.g. make test-app-select UI_TESTS='TabsUITests PaneTreeUITests/testCommandZLeavesAClosedPaneClosed'. They run where ui-test-setup chose, and a run outside the VM needs the pointer and keyboard left alone. A failed run keeps XCTest's event log in .build/DerivedData-test/ui-test-kept-log.txt.gz. Every run ends by listing the processes outside the build it reached
+	$(if $(strip $(value UI_TESTS)),,$(error UI_TESTS is empty. Name the tests to run, or use make test-app for the full suite))
+	$(ui_runner) test-app-select CONFIGURATION="$(CONFIGURATION)" EXPECTED_TESTS="$(EXPECTED_TESTS)" UI_TESTS=$(call shell_quote,$(value UI_TESTS))
+
+.PHONY: test-app-shard
+test-app-shard: ## Run one shard of the UI tests, e.g. make test-app-shard SHARD=0 SHARDS=3. They run where ui-test-setup chose, and a run outside the VM needs the pointer and keyboard left alone. A failed shard keeps XCTest's event log in .build/DerivedData-test/ui-test-kept-log-shard-SHARD.txt.gz
+	$(ui_runner) test-app-shard CONFIGURATION="$(CONFIGURATION)" SHARD="$(SHARD)" SHARDS="$(SHARDS)"
+
 # A failing UI test would otherwise attach a recording of the whole screen, with whatever else is
 # on it. The tests keep screenshots of uniterm's own elements instead. The scheme also keeps no
 # system attachments and captures screenshots, not recordings, so a direct xcodebuild test
 # records nothing either.
-.PHONY: test-app
-test-app: ghostty ## Run the UI tests with xcodebuild. They need a GUI session and Accessibility permission. A local run needs the pointer and keyboard left alone. A failed run keeps XCTest's event log in .build/DerivedData-test/ui-test-kept-log.txt.gz. Every run ends by listing the processes outside the build it reached
+.PHONY: test-app-here
+test-app-here: ghostty
 	UNITERM_UI_RECORD_DIR= UNITERM_UI_KEPT_LOG="$(TEST_DERIVED_DATA)/ui-test-kept-log.txt.gz" $(ui_products) \
 		scripts/run-ui-tests.sh $(XCODEBUILD_TEST) $(UI_TEST_FLAGS) test
 
 # Like test-package-select, an empty list fails instead of running the whole suite. This fails loudly
 # when a named class does not exist, so a selection that matches nothing cannot pass.
-.PHONY: test-app-select
-test-app-select: ghostty ## Run only the named UI test classes or methods, e.g. make test-app-select UI_TESTS='TabsUITests PaneTreeUITests/testCommandZLeavesAClosedPaneClosed'. A local run needs the pointer and keyboard left alone. A failed run keeps XCTest's event log in .build/DerivedData-test/ui-test-kept-log.txt.gz. Every run ends by listing the processes outside the build it reached
+.PHONY: test-app-select-here
+test-app-select-here: ghostty
 	$(if $(strip $(value UI_TESTS)),,$(error UI_TESTS is empty. Name the tests to run, or use make test-app for the full suite))
 	UNITERM_UI_RECORD_DIR= UNITERM_UI_KEPT_LOG="$(TEST_DERIVED_DATA)/ui-test-kept-log.txt.gz" $(ui_products) \
 		scripts/run-ui-test-selection.sh "$(TEST_DERIVED_DATA)" $(call shell_quote,$(value UI_TESTS)) "$(EXPECTED_TESTS)" "$(UI_TEST_TARGET)" $(XCODEBUILD_TEST) $(UI_TEST_FLAGS)
 
-.PHONY: test-app-shard
-test-app-shard: ghostty ## Run one shard of the UI tests, e.g. make test-app-shard SHARD=0 SHARDS=3. A local run needs the pointer and keyboard left alone. A failed shard keeps XCTest's event log in .build/DerivedData-test/ui-test-kept-log-shard-SHARD.txt.gz
+.PHONY: test-app-shard-here
+test-app-shard-here: ghostty
 	if [[ -z "$(SHARD)" ]]; then echo "Error: SHARD is empty. Set SHARD to the 0-based shard index" >&2; exit 1; fi; \
 	if [[ -z "$(SHARDS)" ]]; then echo "Error: SHARDS is empty. Set SHARDS to the total number of shards" >&2; exit 1; fi; \
 	if ! [[ "$(SHARD)" =~ ^[0-9]+$$ ]] || ! [[ "$(SHARDS)" =~ ^[0-9]+$$ ]]; then echo "Error: SHARD and SHARDS must be numbers" >&2; exit 1; fi; \

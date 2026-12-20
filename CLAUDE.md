@@ -41,8 +41,8 @@ uniterm is UI-heavy, so the user's hands-on reviews produce a steady stream of t
 
 ## Test Scope
 
-The full UI suite takes about 60 minutes and needs the screen left alone. That is about 8 seconds per test, measured
-over 485 tests on 2026-12-17. Run it only when the change calls for it.
+The full UI suite takes about 60 minutes, and outside a VM it needs the screen left alone. That is about 8 seconds per
+test, measured over 485 tests on 2026-12-17. Run it only when the change calls for it.
 
 - For a small or local fix, run the regression test and the UI test classes the change reaches, with
   `make test-app-select UI_TESTS='...'`. Run the package tests with `make test-package-select` or `make test-package`.
@@ -60,6 +60,19 @@ over 485 tests on 2026-12-17. Run it only when the change calls for it.
   bullet above.
 - CI runs the full UI suite on every pull request that needs a build, so landing still covers what a scoped check
   skips.
+
+## Where UI Tests Run
+
+Each machine saves whether its UI tests run in a Tart VM or directly on it. See "Where UI tests run" in `README.md`.
+
+- Run UI tests only through `make`, which follows the choice. Never call `xcodebuild test` or a `-here` target by hand.
+- When a run stops because the machine has no choice, ask the user, with the VM recommended. Then run
+  `make ui-test-setup UI_TEST_RUNNER=vm` or `UI_TEST_RUNNER=host` with their answer. Never choose for them.
+- When setup stops before a download, tell the user its size and ask. Add `UI_TEST_VM_DOWNLOAD=1` only once they agree.
+- When the VM cannot start, say so. Never switch to `UI_TEST_RUNNER=host` to get past it without asking, since that
+  takes over the user's screen.
+- A VM run leaves the screen free and cannot reach the user's apps. So "UI Runs and Other Apps" below applies only to
+  runs directly on the machine. After a VM run, read the crash reports it names in `.build/ui-test-vm/crash-reports`.
 
 ## UI Runs and Other Apps
 
