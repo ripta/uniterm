@@ -139,6 +139,22 @@ fixed ones.
 - N: none. No CI attempt has failed this way.
 - Status: unresolved.
 
+### `TerminalSessionIntegrationTests.testAProgramStartedInATerminalLeadsItsOwnGroupAndStopsAsOne`, a group read before the child left the test's
+
+- Seen: 2026-12-20, once, in CI run 50560596816, job `package (0)` attempt 1, on PR #281, which changes no terminal or
+  process code.
+- Evidence: `TerminalSessionIntegrationTests.swift:1916` failed with "("Optional(31600)") is not equal to
+  ("Optional(61137)")". The child 61137 was in group 31600. A crash report from the same job names 31600 as the `xctest`
+  process, so the child was still in the test's own group.
+- Cause: the test read the child's group as soon as `processStarted` arrived. That event follows the fork, and the child
+  takes a group of its own only after it, before its exec of `login`. The event was right to name that child. The app
+  signals a group only once the child leads it, so it never signals its own group in that window.
+- Fix: "Wait for login's child before reading its process group". The wait for that child was already in the test, after
+  the group checks, and now comes before them. A child that never leads its own group still fails. The race was not
+  reproduced, so the test pins the fix, not the failure.
+- N: not counted yet. The CI attempts that ran the test before the fix have not been listed.
+- Status: fixed. Stays under Potential until its N is counted and reached.
+
 ### `TerminalSessionIntegrationTests.testAClickOnAPromptWritesNothingWhileInputIsOff`, a prompt erased by the first resize
 
 - Seen: 2026-12-19, in CI `package (0)` attempt 1 of PR #268's run 50429287644, at 02:25. The wait for the prompt ran

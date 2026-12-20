@@ -1913,11 +1913,13 @@ final class TerminalSessionIntegrationTests: XCTestCase {
       _ = ProcessInspection.signalGroup(SIGKILL, leader: leader, startedMicroseconds: started)
     }
 
+    // The event arrives once the fork returns. The child leaves this process's group only after that,
+    // on its way to the exec of login. A child of its own shows that login runs, so the group is set.
+    try await waitUntil("login's child") { !children(of: leader).isEmpty }
+
     XCTAssertEqual(ProcessInspection.processGroup(of: leader), leader)
     XCTAssertNotEqual(leader, getpgrp())
     XCTAssertTrue(ProcessInspection.leadsItsOwnGroup(leader))
-
-    try await waitUntil("the shell's sleep") { !children(of: leader).isEmpty }
 
     XCTAssertEqual(
       ProcessInspection.signalGroup(SIGSTOP, leader: leader, startedMicroseconds: started), .byPid)
