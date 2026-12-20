@@ -2169,11 +2169,23 @@ git -C "$cache_repo" -c user.name=test -c user.email=test@example.invalid commit
 git -C "$cache_repo" worktree add -q "$scratch/ghostty-cache/wt" 2>/dev/null
 cache_main="$(cd "$cache_repo" && pwd -P)"
 
+# build-ghostty.sh reads the installed Xcode and SDK before it prints a path. The fakes answer with the
+# versions ghostty.pin names, so these fixtures need no Xcode, as the README promises.
+fake_xcode="$scratch/fake-xcode"
+mkdir -p "$fake_xcode"
+(
+  # shellcheck source=/dev/null
+  . "$root/ghostty.pin"
+  printf '#!/bin/sh\nprintf "Xcode %s\\nBuild version %s\\n"\n' "$XCODE_VERSION" "$XCODE_BUILD" >"$fake_xcode/xcodebuild"
+  printf '#!/bin/sh\necho "%s"\n' "$SDK_VERSION" >"$fake_xcode/xcrun"
+)
+chmod +x "$fake_xcode/xcodebuild" "$fake_xcode/xcrun"
+
 expect_cache() {
   local name="$1" want="$2"
   shift 2
   local got
-  got="$("$@")" || {
+  got="$(PATH="$fake_xcode:$PATH" "$@")" || {
     echo "FAIL: $name: build-ghostty.sh path failed" >&2
     exit 1
   }
