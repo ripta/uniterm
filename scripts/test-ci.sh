@@ -1642,6 +1642,11 @@ expect_evidence() {
 }
 
 expect_evidence "a shortcut test failure fires" "FIRED: read each failed shard's kept log for the Cmd-T events."
+if [[ "$(grep -A1 -F "FIRED: read each failed" "$scratch/evidence-out" | tail -n 1)" != "  run 1 attempt 1, app (0)" ]]; then
+  echo "FAIL: a shortcut test failure fires: the run listed under FIRED is not run 1 attempt 1, app (0)" >&2
+  cat "$scratch/evidence-out" >&2
+  exit 1
+fi
 expect_evidence "a job with no log is listed apart, not judged" \
   "Logs GitHub would not serve, so these jobs are not read above:"
 FAKE_GH_FLAG=unknown expect_evidence "a gh that does not know the escape flag still reads the logs" \
