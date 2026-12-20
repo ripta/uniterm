@@ -2,6 +2,7 @@
 """Summarizes the crash reports written since a marker file, and copies them out.
 
     report-crash-reports.py <marker> <output-dir> --products DIR [--products DIR ...]
+        [--reports-dir DIR ...] [--fail-on-app-crash]
 
 A UI test run loads XCTAutomationSupport into every app it reads, and runs have crashed apps that
 are not uniterm as they ended. A run that passes says nothing about that, so this names each report
@@ -12,7 +13,14 @@ The summary goes to stdout. A report whose process is not one of the build's own
 build. Finder, testmanagerd, and an app from /Applications or ~/Applications are examples. Under
 GitHub Actions, each such report also becomes a warning annotation, so a passing job still shows
 it. The build's own helpers crash on purpose in some tests, so their reports are listed without a
-warning. The script never fails on a crash it finds. It exits nonzero only when it cannot run.
+warning.
+
+The script fails on a crash only with --fail-on-app-crash, and then only for a crash of uniterm
+itself, the app under test. The app never ends on purpose by crashing, so a run that left such a
+report lost its app, whatever its tests said. The exit status is 3 then. Any other crash is listed
+and does not fail the run. The exit status is 2 when the script cannot run.
+
+--reports-dir replaces the folders that are read, such as with reports a VM run copied out.
 """
 
 from __future__ import annotations
@@ -42,12 +50,17 @@ REDACTED_PREFIXES = ("/Users/USER/*/", "/private/var/folders/*/", "/var/folders/
 # copied and named, but carry no crashed thread.
 CRASH_BUG_TYPE = "309"
 
+# The app under test. A report names its process as the executable's name.
+APP_PROCESS = "uniterm"
 
-def reports_since(marker: Path) -> list[Path]:
+APP_CRASH_EXIT = 3
+
+
+def reports_since(marker: Path, folders: list[Path] | None = None) -> list[Path]:
     since = marker.stat().st_mtime
     found = []
 
-    for folder in REPORT_DIRS:
+    for folder in folders if folders is not None else REPORT_DIRS:
         if not folder.is_dir():
             continue
 
@@ -238,11 +251,40 @@ def summarize(path: Path, products: Products) -> tuple[str, list[str], bool]:
     return title, lines, outside
 
 
+def is_app_crash(path: Path) -> bool:
+    """Whether the report is a crash of uniterm itself, not of a helper or of the test runner."""
+    if path.suffix == ".crash":
+        return path.name.startswith(f"{APP_PROCESS}-")
+
+    if path.suffix != ".ips":
+        return False
+
+    header_line, _, body_text = path.read_text(errors="replace").partition("\n")
+
+    try:
+        header = json.loads(header_line)
+        body = json.loads(body_text)
+    except json.JSONDecodeError:
+        # A report that cannot be read still carries the process name in its file name.
+        return path.name.startswith(f"{APP_PROCESS}-")
+
+    if str(header.get("bug_type", "?")) != CRASH_BUG_TYPE:
+        return False
+
+    return APP_PROCESS in (header.get("app_name"), body.get("procName"))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Summarize the crash reports written since a marker.")
     parser.add_argument("marker", help="a file whose modification time starts the window")
     parser.add_argument("output", help="the folder the reports are copied into")
     parser.add_argument("--products", action="append", required=True, help="a build products folder")
+    parser.add_argument(
+        "--reports-dir", action="append", type=Path, help="a folder to read instead of the default folders"
+    )
+    parser.add_argument(
+        "--fail-on-app-crash", action="store_true", help=f"exit {APP_CRASH_EXIT} when uniterm itself crashed"
+    )
     args = parser.parse_args()
 
     marker = Path(args.marker)
@@ -259,7 +301,7 @@ def main() -> int:
         print(f"error: marker {marker} does not exist, so no window to read reports from", file=sys.stderr)
         return 2
 
-    reports = reports_since(marker)
+    reports = reports_since(marker, args.reports_dir)
     if not reports:
         print("No crash reports were written since the marker.")
         return 0
@@ -268,7 +310,11 @@ def main() -> int:
     annotate = os.environ.get("GITHUB_ACTIONS") == "true"
 
     print(f"{len(reports)} crash report(s) were written since the marker:")
+    app_crashes = []
     for path in reports:
+        if is_app_crash(path):
+            app_crashes.append(path)
+
         shutil.copy2(path, out / path.name)
         title, lines, outside = summarize(path, products)
 
@@ -279,6 +325,11 @@ def main() -> int:
         if annotate and outside:
             detail = "%0A".join([title, *lines])
             print(f"::warning title=Crash report during the UI tests::{detail}")
+
+    if app_crashes and args.fail_on_app_crash:
+        names = ", ".join(path.name for path in app_crashes)
+        print(f"\nerror: uniterm itself crashed during the run: {names}", file=sys.stderr)
+        return APP_CRASH_EXIT
 
     return 0
 

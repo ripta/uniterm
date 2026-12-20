@@ -830,6 +830,79 @@ PY
   exit 1
 fi
 
+# A run in which uniterm itself crashed fails, whatever its tests said. A crash of a helper or of the
+# test runner is listed and never fails the run, since some tests crash the helpers on purpose.
+app_crash="$scratch/app-crash"
+mkdir -p "$app_crash/none" "$app_crash/helper" "$app_crash/app" "$app_crash/out"
+: >"$app_crash/marker"
+sleep 1
+
+write_crash_report() {
+  python3 -I - "$1" "$2" <<'PY'
+import json
+import sys
+
+folder, name = sys.argv[1:3]
+header = {"bug_type": "309", "app_name": name}
+body = {"procName": name, "procPath": "/Users/USER/*/" + name, "parentProc": "launchd", "exception": {"type": "EXC_BAD_ACCESS"}, "threads": [], "usedImages": []}
+with open(f"{folder}/{name}-2026-12-20-100000.ips", "w") as handle:
+    handle.write(json.dumps(header) + "\n" + json.dumps(body))
+PY
+}
+
+write_crash_report "$app_crash/helper" ImageDecoder
+mkdir -p "$app_crash/garbled-app" "$app_crash/garbled-helper" "$app_crash/old-format"
+printf 'not json\n{' >"$app_crash/garbled-app/uniterm-2026-12-20-100000.ips"
+printf 'not json\n{' >"$app_crash/garbled-helper/ImageDecoder-2026-12-20-100000.ips"
+printf 'Process: uniterm\n' >"$app_crash/old-format/uniterm-2026-12-20-100000.crash"
+write_crash_report "$app_crash/app" uniterm
+write_crash_report "$app_crash/app" ImageDecoder
+
+crash_status() {
+  local folder="$1"
+  shift
+  local status=0
+  python3 -I "$root/scripts/report-crash-reports.py" "$app_crash/marker" "$app_crash/out" \
+    --products "$app_crash/no-products" --reports-dir "$app_crash/$folder" "$@" >/dev/null 2>&1 || status=$?
+  echo "$status"
+}
+
+expect_crash_status() {
+  local name="$1" want="$2" got="$3"
+  if [[ "$got" != "$want" ]]; then
+    echo "FAIL: $name: expected exit $want, got $got" >&2
+    exit 1
+  fi
+  echo "PASS: $name"
+}
+
+expect_crash_status "a run with no crash report passes" 0 "$(crash_status none --fail-on-app-crash)"
+expect_crash_status "a crash of a helper does not fail the run" 0 "$(crash_status helper --fail-on-app-crash)"
+expect_crash_status "a crash of uniterm fails the run" 3 "$(crash_status app --fail-on-app-crash)"
+expect_crash_status "a crash of uniterm is only listed without the flag" 0 "$(crash_status app)"
+expect_crash_status "an unreadable report named for uniterm fails the run" 3 "$(crash_status garbled-app --fail-on-app-crash)"
+expect_crash_status "an unreadable report named for a helper does not fail the run" 0 "$(crash_status garbled-helper --fail-on-app-crash)"
+expect_crash_status "a .crash report named for uniterm fails the run" 3 "$(crash_status old-format --fail-on-app-crash)"
+
+vm_run="$(awk '/report-crash-reports.py/ { found = 1 } found { print } /--fail-on-app-crash/ && found { exit }' "$root/scripts/run-ui-tests-in-vm.sh")"
+if [[ "$vm_run" != *"--fail-on-app-crash"* ]]; then
+  echo "FAIL: the VM run does not fail when uniterm crashed" >&2
+  exit 1
+fi
+echo "PASS: the VM run fails when uniterm crashed"
+vm_script="$(cat "$root/scripts/run-ui-tests-in-vm.sh")"
+if [[ "$vm_script" != *'"$app_crash" -eq 3'* || "$vm_script" != *"could not read the crash reports"* ]]; then
+  echo "FAIL: the VM run does not tell an unreadable crash report apart from a crash of uniterm" >&2
+  exit 1
+fi
+echo "PASS: the VM run names an unreadable crash report apart from a crash of uniterm"
+ci_run="$(awk '/report-crash-reports.py/ { found = 1 } found { print } /--products/ && found { exit }' "$root/.github/workflows/ci.yml")"
+if [[ "$ci_run" != *"--fail-on-app-crash"* ]]; then
+  echo "FAIL: the CI shard does not fail when uniterm crashed" >&2
+  exit 1
+fi
+echo "PASS: the CI shard fails when uniterm crashed"
+
 # The swift test watchdog samples with macOS's `sample`, so it is proved only on macOS. The changes
 # job runs these checks on Linux, and half 0 of the package jobs runs them again on macOS.
 if [[ "$(uname -s)" != Darwin ]]; then
@@ -2332,6 +2405,30 @@ no_git_root="$(cd "$no_git" && pwd)"
 expect_cache "a copy with no git uses its own root" "$no_git_root/.cache/ghostty" \
   env -u GHOSTTY_CACHE_DIR GIT_CEILING_DIRECTORIES="$scratch" bash "$no_git/scripts/build-ghostty.sh" path
 echo "PASS: every worktree of a clone shares the main checkout's Ghostty cache"
+
+# A change to the zig build options must not reuse an artifact built with the old ones.
+options_copy="$scratch/ghostty-cache/options"
+mkdir -p "$options_copy/scripts"
+sed 's/-Dsentry=false/-Dsentry=true/' "$root/scripts/build-ghostty.sh" >"$options_copy/scripts/build-ghostty.sh"
+cp "$root/ghostty.pin" "$options_copy/"
+if cmp -s "$root/scripts/build-ghostty.sh" "$options_copy/scripts/build-ghostty.sh"; then
+  echo "FAIL: the build options fixture changed nothing, so build-ghostty.sh no longer passes -Dsentry=false" >&2
+  exit 1
+fi
+options_base="$(PATH="$fake_xcode:$PATH" GHOSTTY_CACHE_DIR="$scratch/elsewhere" bash "$no_git/scripts/build-ghostty.sh" path)"
+options_changed="$(PATH="$fake_xcode:$PATH" GHOSTTY_CACHE_DIR="$scratch/elsewhere" bash "$options_copy/scripts/build-ghostty.sh" path)"
+if [[ -z "$options_base" || "$options_base" == "$options_changed" ]]; then
+  echo "FAIL: a change to the zig build options kept the artifact path $options_base" >&2
+  exit 1
+fi
+echo "PASS: a change to the zig build options changes the Ghostty artifact key"
+
+# The CI cache for the built library must also change with the build script that holds the options.
+if ! grep -q "hashFiles('ghostty.pin', 'scripts/build-ghostty.sh'" "$root/.github/actions/macos-setup/action.yml"; then
+  echo "FAIL: the setup action's Ghostty cache key does not cover scripts/build-ghostty.sh" >&2
+  exit 1
+fi
+echo "PASS: the CI Ghostty cache key covers the build script"
 
 # The cleanup script ends test processes that launchd adopted. Each fixture starts in a subshell that
 # exits at once, so launchd becomes its parent, as it does when a test process dies with no teardown.

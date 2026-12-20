@@ -21,7 +21,7 @@
 #   tmp/                   scratch space for builds in progress
 #   lock/                  held while a build runs, so concurrent builds serialize
 #
-# The key is the Ghostty commit, the Zig version, and the Xcode and SDK versions.
+# The key is the Ghostty commit, the Zig version, the Xcode and SDK versions, and the zig build options.
 
 set -euo pipefail
 
@@ -119,7 +119,25 @@ ensure_zig() {
     die "$ZIG reports version $version, but ghostty.pin requires $ZIG_VERSION."
 }
 
+# The options passed to zig build. They change what the library contains, so the cache key and the
+# manifest cover them, and an edit here rebuilds on every machine that has an older artifact.
+set_build_options() {
+  BUILD_OPTIONS=(
+    -Doptimize=ReleaseFast
+    -Demit-xcframework=true
+    -Dxcframework-target=native
+    -Demit-macos-app=false
+    -Dversion-string="${GHOSTTY_TAG#v}"
+    # Ghostty's crash reporter takes a fault before macOS does and leaves no macOS crash report.
+    # With it off, a crash of uniterm lands in ~/Library/Logs/DiagnosticReports like any other.
+    -Dsentry=false
+  )
+}
+
 compute_key() {
+  set_build_options
+  local options_digest
+  options_digest="$(printf '%s\n' "${BUILD_OPTIONS[@]}" | shasum -a 256 | awk '{ print substr($1, 1, 8) }')"
   local patch_digest=""
   if [ -d "$ROOT/ThirdParty/ghostty-patches" ]; then
     local patches=()
@@ -138,7 +156,7 @@ compute_key() {
       )"
     fi
   fi
-  KEY="${GHOSTTY_COMMIT:0:12}-zig${ZIG_VERSION}-xcode${XCODE_BUILD}-sdk${SDK_VERSION}${patch_digest}"
+  KEY="${GHOSTTY_COMMIT:0:12}-zig${ZIG_VERSION}-xcode${XCODE_BUILD}-sdk${SDK_VERSION}-opts${options_digest}${patch_digest}"
   ARTIFACT="$CACHE/artifacts/$KEY"
 }
 
@@ -157,6 +175,7 @@ check_manifest() {
     "XCODE_VERSION=$XCODE_VERSION"
     "XCODE_BUILD=$XCODE_BUILD"
     "SDK_VERSION=$SDK_VERSION"
+    "BUILD_OPTIONS=${BUILD_OPTIONS[*]}"
   )
   local pair name want got
   for pair in "${expected_pairs[@]}"; do
@@ -319,11 +338,7 @@ build() {
       "$ZIG" build \
       --cache-dir "$WORK/zig-cache" \
       --prefix "$WORK/prefix" \
-      -Doptimize=ReleaseFast \
-      -Demit-xcframework=true \
-      -Dxcframework-target=native \
-      -Demit-macos-app=false \
-      -Dversion-string="${GHOSTTY_TAG#v}"
+      "${BUILD_OPTIONS[@]}"
   )
 
   local built="$WORK/src/macos/GhosttyKit.xcframework"
@@ -343,6 +358,7 @@ ZIG_VERSION=$ZIG_VERSION
 XCODE_VERSION=$XCODE_VERSION
 XCODE_BUILD=$XCODE_BUILD
 SDK_VERSION=$SDK_VERSION
+BUILD_OPTIONS=${BUILD_OPTIONS[*]}
 BUILT_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 EOF
 

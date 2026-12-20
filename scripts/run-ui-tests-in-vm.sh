@@ -72,6 +72,10 @@ trap shut_down EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+# Reports the guest copied out are newer than this file.
+run_marker="$share/run-start"
+: >"$run_marker"
+
 # Tracked files and new files that git does not ignore. A deleted file is still listed, so skip it.
 git -C "$root" ls-files -coz --exclude-standard | while IFS= read -r -d '' path; do
   if [[ -e "$root/$path" || -L "$root/$path" ]]; then
@@ -129,6 +133,19 @@ echo "Results: $results"
 if [[ -d "$results/crash-reports" ]]; then
   echo "Crash reports from the VM, newer than the run's start:" >&2
   ls "$results/crash-reports" >&2
+
+  # A crash of uniterm itself fails the run, whatever its tests said. A helper's crash is only listed.
+  app_crash=0
+  python3 -I "$root/scripts/report-crash-reports.py" "$run_marker" "$results/crash-summary" \
+    --products "$root/.build/DerivedData-test/Build/Products" \
+    --reports-dir "$results/crash-reports" --fail-on-app-crash >&2 || app_crash=$?
+  if [[ "$app_crash" -eq 3 ]]; then
+    echo "error: the run in the VM left a crash report for uniterm itself, so the run fails." >&2
+    [[ "$status" -ne 0 ]] || status=1
+  elif [[ "$app_crash" -ne 0 ]]; then
+    echo "error: could not read the crash reports (exit $app_crash), so the run fails." >&2
+    [[ "$status" -ne 0 ]] || status=1
+  fi
 fi
 
 exit "$status"
