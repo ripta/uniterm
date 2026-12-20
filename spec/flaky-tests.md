@@ -73,6 +73,38 @@ fixed ones.
 
 ## Potential
 
+### Package tests past the 120 s limit, with every dispatch thread blocked under PDFKit and Vision
+
+- Seen: 2026-12-19, CI run 50575840236 attempt 1, `package (1)`, on draft PR #283. That branch was main plus a CI workflow
+  change and one UI test, so it changed nothing a package test runs.
+  `WindowKitTests.WindowScriptingTests.testACallerRefusedAfterTheDirectoryCheckOpensNoPaneAndNoTab` ran for 122 s and was
+  aborted.
+- Evidence: the sample says "Dispatch Thread Soft Limit: 64 reached in 1051 of 1051 samples -- too many dispatch threads
+  blocked in synchronous operations". The blocked threads are these:
+  - 64 on Vision's `VNRecognizeDocumentsRequestRevision1` queue, each in `-[VNRequest performInContext:error:]`, waiting
+    on a semaphore.
+  - 64 on `PDFKit.PDFDocument.formFillingQueue`. 53 of them wait for a slot in Vision's
+    `VNControlledCapacityTasksQueue`, and 11 wait on another queue.
+  - 6 on VectorKit's tile decode queues, waiting on a semaphore.
+- Evidence: the main thread was freeing a map. It waited in VectorKit's `TaskContext::flushTileDecodeQueues`, under
+  `md::World`'s release, for a tile decode queue.
+- Evidence: the thread counts, one line per 5 s. The process held 4 to 8 threads for most of the run. Blocked threads then
+  went from 3 at 03:50:55 to 30 at 03:51:06, 70 at 03:51:42, and 135 at 03:51:58. They never fell again. The climb runs
+  through `TextAsideLoadTests`, `TextViewerCaptureTests`, `TextViewerRemoteTests`, and `TextViewerTabsTests`.
+- Mechanism: PDFKit looks for form fields in each PDF a test opens, and asks Vision to recognize the page. That work
+  blocked and held every dispatch thread. The named test opens no PDF. It was the next one to need a thread.
+- Inferred: the Vision jobs wait on work that needs a dispatch thread itself, so they can never finish. The sample does
+  not show what would signal their semaphores.
+- Not known: why this run stalled when others pass. The counts stayed low through `PDFPageReferenceTests` at 03:46, which
+  opens PDFs too.
+- Not the entry on blocked animations below. No thread here is in `-[NSAnimation _runBlocking]`.
+- The app may have the same fault. See `spec/bugs/20261219-many-open-pdfs-can-use-up-the-dispatch-threads.md`.
+- Not fixed in the session that logged it. That Mac has no Xcode, so it could not build or run the package tests.
+- At the next sighting, read the same two sections in the `package` job's log. A climb through the same classes confirms
+  this entry.
+- N: not counted. This is the first CI sighting.
+- Status: unresolved. What holds the threads is known. What stops the Vision jobs from ending is not.
+
 ### `TerminalFrameCaptureTests`, a child that drew before its terminal had its size
 
 - Seen: 2026-12-19, in local loops on the new CI machine, an Apple M6 with macOS 26.6.2 in a Tart VM. With the class run
