@@ -611,7 +611,19 @@ fixed ones.
   ESRCH after the `unreached` fits the lead, and the fix is then a design call in `ProcessInspection.signal` on what a
   task-less process that still has a start time reports. A matching start read means the member still lived, which
   points at the token read or at a permission refusal.
-- Status: cause unknown, tracing in place.
+- Seen again, another way: 2026-12-20, once, in CI run 50562661146, job `package (0)` attempt 1, on PR #282.
+  `SessionLeaderSignalTests.swift:203` found the leader still alive 10 s after the kills. No member read `unreached`.
+  The test took 12.8 s, so it had spent 2.8 s before that 10 s wait.
+- Likely cause of the second sighting, from the code and not reproduced: the test listed the session's members as soon
+  as the session reported its leader. That report follows the fork, and the leader makes its own session only later. A
+  list made before that is empty, so the test signalled nobody and then waited for a leader that still ran. The
+  process group entry above has the same race, proven by the group it read.
+- Fix for the second sighting: "Wait for the leader's child before listing its session". A child of the leader shows
+  that `login` runs. The test now also fails when the leader is not in its own session, and the last failure's message
+  lists each kill's result. A leader that outlives the kills with results listed would refute this cause.
+- N: not counted yet. The CI attempts that ran the test before the fix have not been listed.
+- Status: the second sighting is fixed if its likely cause holds. The first one's cause is unknown, with its tracing in
+  place.
 
 ### `InspectorConnectionTests.testAFailedCleanupNamesItsCause`, a time limit that started after the clock moved
 
