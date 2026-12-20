@@ -222,7 +222,7 @@ final class BrowserDialogTests: XCTestCase {
   }
 
   /// Catches a dialog from a tab the user is not looking at taking over the pane. It waits for its
-  /// tab to be selected.
+  /// tab to be selected, and goes away with it when the user opens a new tab.
   func testABackgroundTabsDialogWaitsUntilItsTabIsSelected() async throws {
     let harness = try await make()
     defer { harness.stop() }
@@ -237,6 +237,14 @@ final class BrowserDialogTests: XCTestCase {
     await harness.host.until("the dialog is held") { !harness.applet.dialogs.isEmpty }
 
     XCTAssertNil(shown(harness))
+
+    harness.applet.selectTab(at: 0)
+
+    XCTAssertNotNil(shown(harness))
+
+    harness.applet.openTab()
+
+    XCTAssertNil(shown(harness), "the new tab shows the other tab's dialog")
 
     harness.applet.selectTab(at: 0)
 

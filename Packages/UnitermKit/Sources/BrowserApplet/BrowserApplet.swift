@@ -794,6 +794,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     splice(inserting: [opened], at: position, selecting: position)
 
     showSelectedTab(replacingEdit: true)
+    syncDialog(restoringFocus: false)
     refresh(.inserted(position..<position + 1))
     content.focusAddress()
 
