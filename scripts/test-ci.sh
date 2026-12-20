@@ -1806,6 +1806,35 @@ expect_runner "a passing run fails when the log cannot be read" 1 "$status" "cou
 status="$(UNITERM_UI_PRODUCTS="" run_runner true)"
 expect_runner "a run with no products folder named fails" 1 "$status" "UNITERM_UI_PRODUCTS does not name"
 
+# An unanswered or declined Touch ID prompt is not a missing permission, so the runner must not send
+# the user to the Accessibility settings for one.
+cat >"$scratch/runner-says" <<'FAKE'
+#!/usr/bin/env bash
+echo "$1"
+exit 1
+FAKE
+chmod +x "$scratch/runner-says"
+
+expect_start_failure() {
+  local name="$1" output="$2" expected="$3" unexpected="$4" status
+  status="$(UNITERM_UI_PRODUCTS="$reach_products" run_runner "$scratch/runner-says" "$output")"
+  if [[ "$status" != 1 ]] || ! grep -qF -- "$expected" "$scratch/runner-stderr" ||
+    grep -qF -- "$unexpected" "$scratch/runner-stderr"; then
+    echo "FAIL: $name: expected exit 1 and \"$expected\" without \"$unexpected\"; got exit $status" >&2
+    cat "$scratch/runner-stderr" >&2
+    exit 1
+  fi
+  echo "PASS: $name"
+}
+
+expect_start_failure "an unanswered Touch ID prompt is named as one" \
+  "Timed out while enabling automation mode." "Touch ID prompt was not answered" "Accessibility"
+expect_start_failure "a declined Touch ID prompt is named as one" \
+  "Failed to initialize for UI testing: Authentication canceled. Canceled by user." \
+  "Touch ID prompt was declined" "Accessibility"
+expect_start_failure "a run that is not authorized still names the Accessibility permission" \
+  "Not authorized for performing UI testing actions." "Grant Accessibility permission" "Touch ID"
+
 # SIGTERM reaches the runner while its test command still runs. Two fifos hold the fake command until
 # the signal has landed, so the test needs no sleep.
 mkfifo "$scratch/runner-ready" "$scratch/runner-release"
