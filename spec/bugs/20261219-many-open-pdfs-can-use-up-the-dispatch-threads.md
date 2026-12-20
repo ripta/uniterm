@@ -1,39 +1,42 @@
-# Opening Many PDFs at Once Can Use Up the Process's Dispatch Threads
+# Opening Many PDFs Uses Up the Process's Dispatch Threads
 
-**Status:** open
-**Validation:** not confirmed in the app; seen once in the package tests on CI. The Mac that filed it has no Xcode
+**Status:** fixed 2026-12-19
+**Fixed:** 2026-12-19
+**Validation:** confirmed in PDFKit and in the package tests; not seen in the app
 
 ## Observed
 
-The package test process stopped making progress after its text viewer tests opened many PDFs in about a minute. PDFKit's
-form-field search held 64 dispatch threads, and the Vision jobs it started held 64 more. That is the process's limit. The
-main thread then waited forever for a thread it needed.
+With 64 or more PDFs open, every piece of background work in the process that needs a dispatch thread stops for good.
+The main thread then hangs when it waits for such work. The package tests hung this way on CI, in a test that opens no
+PDF.
 
-The app loads PDFs through the same view. A user or a script that opens many PDF tabs in a short time may freeze
-uniterm the same way. Nobody has seen that.
+The app shows PDFs through the same view, so that many open PDF tabs would have done the same to uniterm.
 
 ## Cause
 
-- `PDFLoading.document(from:)` builds each `PDFDocument`, and `DropThroughPDFView` in `TextViewerView.swift` shows it.
-- PDFKit then runs its own search for form fields on `PDFKit.PDFDocument.formFillingQueue`, one queue per document. Each
-  calls Vision synchronously, and blocks a dispatch thread while it waits.
-- The viewer is read-only and locks every field that takes input, so it has no use for that search.
-- What starts the search is not checked: making the document, showing it in a view, or reading its annotations.
-
-The evidence is in `spec/flaky-tests.md`, under "Package tests past the 120 s limit, with every dispatch thread blocked
-under PDFKit and Vision".
+`PDFView` sends each page that shows to Vision for text recognition, from `-[PDFView visiblePagesChanged:]`. Each request
+blocks a dispatch thread in PDFKit and another in Vision, and neither is let go. Enough of them leave dispatch no thread to
+give out.
 
 ## Repro
 
-None yet. To try: open 64 or more PDFs as tabs in a text viewer pane within a few seconds, then sample uniterm.
+A program opens N windows, each with a `PDFView` on a one-page scanned PDF. It then asks the global queue for an answer.
 
-- Expected: every PDF shows, and the app keeps answering.
-- Feared: the sample shows "Dispatch Thread Soft Limit", with threads on `PDFKit.PDFDocument.formFillingQueue`.
+| Documents | Threads after 15 s | Queue answered |
+|---|---|---|
+| 16 | 46 | yes |
+| 40 | 86 | yes |
+| 64 | 133 | never |
+| 100 | 170 | never |
+| 100, page analysis off | 4 | yes |
+
+Measured on macOS 27. The CI run was on macOS 26.7.3.
 
 ## Fix
 
-Find what starts the search first. Then one of these, which is a design call:
+"Keep PDFKit from using up the app's dispatch threads". The text viewer's PDF view turns page analysis off.
 
-- Stop PDFKit from searching at all, if a public setting or an override does it. This is the complete fix.
-- Bound how many PDFs load at once, so the searches can never hold every thread. Closed and hidden tabs may still hold
-  searches that have not ended.
+- PDFKit has no public setting for it. The view checks that the private key `documentAnalysisEnabled` exists before it sets
+  it. A macOS release without the key leaves PDFKit's default, and `PDFPageAnalysisTests` then fails.
+- The analysis is what could make text in a scanned PDF selectable. In the repro it never produced text with the default
+  setting, so nothing was seen to be lost.
