@@ -29,6 +29,10 @@ BUILD_WIDE = ("Makefile", "scripts/", ".github/", "ghostty.pin", "ThirdParty/", 
 
 FAILED = ("failure", "timed_out")
 
+# A pull request's code decides what its job logs hold, so a log can carry terminal control sequences.
+# Everything from a log or from GitHub that the report prints passes through plain() first.
+CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+
 FAILED_TEST = re.compile(r"Test Case '-\[(\S+) (\S+)\]' failed|error: -\[(\S+) (\S+)\]")
 TIMED_TEST = re.compile(r"Test Case '-\[(\S+) \S+\]' (?:passed|failed) \((\d+\.\d+) seconds\)")
 
@@ -78,7 +82,7 @@ class GitHub:
 
         out = self.call(path)
         if out.returncode != 0:
-            sys.exit(f"Could not read {path} from GitHub: {out.stderr.decode()[:200]}")
+            sys.exit(f"Could not read {path} from GitHub: {plain(out.stderr.decode(errors='replace')[:200])}")
 
         value = json.loads(out.stdout)
         if file:
@@ -93,7 +97,12 @@ class GitHub:
             if out.returncode != 0:
                 return None
             open(file, "wb").write(out.stdout)
-        return open(file, errors="replace").read()
+        return plain(open(file, errors="replace").read())
+
+
+def plain(text):
+    """The text with each control character, an escape among them, replaced by a question mark."""
+    return CONTROL.sub("?", str(text).replace("\r\n", "\n"))
 
 
 def moment(text):
@@ -243,7 +252,7 @@ def main():
 
     print(f"Window: {args.since} to {args.until}")
     print(f"Pull request runs that ran the test jobs: {len(runs)}")
-    print(f"  ended: {dict(collections.Counter(run['conclusion'] for run in runs))}")
+    print(f"  ended: {dict(collections.Counter(plain(run['conclusion']) for run in runs))}")
     print(f"  first try failed: {len(failed_first)} of {len(runs)} ({len(failed_first) / len(runs):.0%})")
     print(f"  failed, then passed on a rerun of the same commit: {len(rerun_green)} ({len(rerun_green) / len(runs):.0%})")
     print(f"  attempts of the runs that ended green: {sorted(collections.Counter(run['run_attempt'] for run in green).items())}")

@@ -2659,8 +2659,10 @@ if [[ "$status" == 0 ]] || ! grep -qF "matches 2 commits on main" "$counter/out"
 fi
 echo "PASS: the clean-run counter keeps each flaky entry's streak by the rule"
 
-# The first-try report reads a failed job's log through gh. One failed run holds one failed job whose
-# log carries an escape sequence, so the run proves the report reads it and names its failing test.
+# The first-try report reads a failed job's log through gh. Two failed runs on two branches each hold
+# one failed job. Its log carries escape sequences, so the runs prove the report reads it and names a
+# colored failing test under its own name. A name with an escape sequence in it, and a run
+# conclusion with one, must reach the output with no control character.
 report="$scratch/report"
 mkdir -p "$report"
 report_gh="$report/gh"
@@ -2673,7 +2675,7 @@ path="${2#repos/example/repo/}"
 case "$path" in
   actions/runs\?*page=1) file=runs.json ;;
   actions/runs\?*) file=empty-runs.json ;;
-  actions/runs/*/attempts/*/jobs\?*) file=jobs.json ;;
+  actions/runs/*/attempts/*/jobs\?*) run="${path#actions/runs/}"; file="jobs-${run%%/*}.json" ;;
   actions/jobs/*/logs) file=log.txt; is_log=1 ;;
   commits/*/pulls) file=pulls.json ;;
   *) exit 2 ;;
@@ -2686,11 +2688,13 @@ chmod +x "$report_gh"
 
 printf '{"workflow_runs":[]}' >"$report/empty-runs.json"
 printf '[]' >"$report/pulls.json"
-printf '{"workflow_runs":[{"id":1,"name":"ci","run_attempt":1,"conclusion":"failure","created_at":"2026-12-10T00:00:00Z","head_branch":"topic","head_sha":"abc"}]}' \
+printf '{"workflow_runs":[{"id":1,"name":"ci","run_attempt":1,"conclusion":"failure","created_at":"2026-12-10T00:00:00Z","head_branch":"topic","head_sha":"abc"},{"id":2,"name":"ci","run_attempt":1,"conclusion":"failure\\u001b[2J","created_at":"2026-12-11T00:00:00Z","head_branch":"other","head_sha":"def"}]}' \
   >"$report/runs.json"
 printf '{"jobs":[{"id":11,"name":"app (0)","conclusion":"failure","started_at":"2026-12-10T00:00:00Z","completed_at":"2026-12-10T00:12:00Z","labels":["macos-26"]}]}' \
-  >"$report/jobs.json"
+  >"$report/jobs-1.json"
+sed 's/"id":11/"id":21/' "$report/jobs-1.json" >"$report/jobs-2.json"
 printf "\033[36;1m2026-12-10T00:05:00.0Z Test Case '-[FooModule.FooTests testA]' failed (1.000 seconds).\033[0m\n" >"$report/log.txt"
+printf "2026-12-10T00:05:01.0Z Test Case '-[FooModule.BarTests ev\033[2Jil]' failed (1.000 seconds).\n" >>"$report/log.txt"
 
 expect_report() {
   local name="$1"
@@ -2703,13 +2707,19 @@ expect_report() {
   }
 
   local expected
-  for expected in "Failed jobs: 1, of which 0 have a log GitHub no longer serves" "Distinct failing tests: 1"; do
+  for expected in "Failed jobs: 2, of which 0 have a log GitHub no longer serves" "Distinct failing tests: 2" \
+    "FooTests/testA" "BarTests/ev"; do
     if ! grep -qF -- "$expected" "$report/out"; then
       echo "FAIL: report: $name: expected \"$expected\"" >&2
       cat "$report/out" >&2
       exit 1
     fi
   done
+  if LC_ALL=C grep -q $'[\001-\010\013-\037\177]' "$report/out"; then
+    echo "FAIL: report: $name: the output holds a control character" >&2
+    cat -v "$report/out" >&2
+    exit 1
+  fi
   echo "PASS: report: $name"
 }
 
