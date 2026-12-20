@@ -461,6 +461,7 @@ final class BrowserDebuggerTests: XCTestCase {
     try await evaluate(true)
 
     XCTAssertEqual(owned.programInput?.source, driver.budget)
+    XCTAssertEqual(owned.activations.outstanding, 0, "the answered call still counts as on its way")
   }
 
   func testMatchedRulesAndAProfileAnswerUnderHandles() async throws {

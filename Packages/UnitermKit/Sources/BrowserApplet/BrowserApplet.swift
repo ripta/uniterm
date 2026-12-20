@@ -1,5 +1,6 @@
 import AppKit
 import AppletKit
+import BrowserInspector
 import BrowserModel
 import DirectoryResolution
 import Preferences
@@ -1221,6 +1222,53 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
 
   func tabIsViewed(_ tab: BrowserTab) -> Bool {
     !closed && started && tab === self.tab
+  }
+
+  func tabHostWindow(_ tab: BrowserTab) -> NSWindow? {
+    content.window
+  }
+
+  func tabPrivateGate(_ tab: BrowserTab) -> PrivateCapabilityGate? {
+    closed ? nil : privateGate
+  }
+
+  func tab(_ tab: BrowserTab, chargeFullscreenFor source: ProgramBudgetSource?)
+    throws(AppletCommandError)
+  {
+    guard let host else { throw AppletCommandError(.refused, "uniterm is closing this pane") }
+
+    _ = try host.applet(self, take: .opening, for: source) { true }
+  }
+
+  func tab(_ tab: BrowserTab, secondsUntilFullscreenTurnFor source: ProgramBudgetSource?)
+    -> TimeInterval?
+  {
+    guard let host else { return .infinity }
+
+    return host.applet(self, secondsUntilTurn: .opening, for: source)
+  }
+
+  func tab(_ tab: BrowserTab, noteFullscreenRefusalFor source: ProgramBudgetSource?) {
+    host?.applet(self, noteRefusal: .opening, for: source)
+  }
+
+  /// A page that left fullscreen while its tab is the selected one. WebKit puts the web view back
+  /// where it was, unless the pane showed another view meanwhile or a dialog pulled it out, so the
+  /// pane shows it again when it is missing. The keyboard goes back to the page unless a dialog's
+  /// card or the address bar holds it.
+  func tabDidLeaveFullscreen(_ tab: BrowserTab) {
+    guard !closed, started, tab === self.tab, let view = tab.current else { return }
+
+    if !view.isDescendant(of: content) {
+      showSelectedTab(replacingEdit: false)
+      syncDialog(restoringFocus: false)
+    }
+
+    guard view.fullscreenState == .notInFullscreen, content.dialogView.shown == nil,
+      !content.isEditingAddress
+    else { return }
+
+    content.window?.makeFirstResponder(view)
   }
 
   /// A web view that stopped answering holds input that was not sent. Only the tab the user is

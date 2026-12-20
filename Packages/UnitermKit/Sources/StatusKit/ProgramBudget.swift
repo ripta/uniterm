@@ -155,6 +155,18 @@ public final class ProgramBudgets {
     return bucket.canSpend(at: clock())
   }
 
+  /// How long until the source may take a turn of the kind, or nil when it may now. It reads the
+  /// budget and changes nothing, so a caller can ask as often as it likes.
+  public func secondsUntilTurn(_ kind: ProgramBudgetKind, for key: String) -> TimeInterval? {
+    prune()
+
+    guard let bucket = entries[key]?.buckets[kind] else { return nil }
+
+    let wait = bucket.eligibleAt - clock()
+
+    return wait > 1e-9 ? wait : nil
+  }
+
   /// Takes one turn. The caller checked `canSpend` first, in the same turn of the main actor.
   public func spend(_ kind: ProgramBudgetKind, for key: String) {
     prune()

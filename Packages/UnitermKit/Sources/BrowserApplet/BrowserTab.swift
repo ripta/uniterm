@@ -18,11 +18,16 @@ import WebKit
 final class ProgramInput {
   let source: ProgramBudgetSource?
 
+  /// When the call gave the page its activation. Activation lasts a few seconds, so a page that asks
+  /// for fullscreen long after is answering nothing of this program's.
+  let markedAt: Date
+
   /// True once a window this input opened spent its turn.
   var paid = false
 
-  init(source: ProgramBudgetSource?) {
+  init(source: ProgramBudgetSource?, at markedAt: Date = Date()) {
     self.source = source
+    self.markedAt = markedAt
   }
 }
 
@@ -109,6 +114,29 @@ protocol BrowserTabDelegate: AnyObject {
 
   /// Whether a page dialog of the tab waits for the user. A page that waits on one is not hung.
   func tabHoldsDialog(_ tab: BrowserTab) -> Bool
+
+  /// The window that holds the pane, or nil when the pane is not in one.
+  func tabHostWindow(_ tab: BrowserTab) -> NSWindow?
+
+  /// Spends one Opening turn of a program for a page that entered fullscreen. Throws when the host's
+  /// gate refuses.
+  func tab(_ tab: BrowserTab, chargeFullscreenFor source: ProgramBudgetSource?)
+    throws(AppletCommandError)
+
+  /// How long until the program may take an Opening turn, or nil when it may now.
+  func tab(_ tab: BrowserTab, secondsUntilFullscreenTurnFor source: ProgramBudgetSource?)
+    -> TimeInterval?
+
+  /// A page's request for fullscreen was refused for want of a turn. The host tells the user once
+  /// for the stretch and spends nothing.
+  func tab(_ tab: BrowserTab, noteFullscreenRefusalFor source: ProgramBudgetSource?)
+
+  /// The page left fullscreen. The applet puts the selected tab's web view back in the pane when it
+  /// is not there, and returns the keyboard to it.
+  func tabDidLeaveFullscreen(_ tab: BrowserTab)
+
+  /// The gate of the private calls, or nil when the pane is closing.
+  func tabPrivateGate(_ tab: BrowserTab) -> PrivateCapabilityGate?
 
   /// Whether the user is looking at the tab: it is selected in a pane that is attached.
   func tabIsViewed(_ tab: BrowserTab) -> Bool
@@ -204,7 +232,31 @@ final class BrowserTab: NSObject {
   /// The bound on a reload or navigation the content process never answers.
   private let hangRecovery: HangRecovery
 
-  private let hangPolicy: HangPolicy
+  let hangPolicy: HangPolicy
+
+  /// Charges a program's fullscreen entries and switches the preference that bounds them.
+  let fullscreen: PageFullscreen
+
+  /// The wait for a fullscreen page that does not leave when asked. A closed page's wait moves to
+  /// the app's watches, and the tab gets a new one.
+  var fullscreenBound: FullscreenBound
+
+  /// Hears that a page's request for fullscreen failed, and that the page handled an input.
+  let fullscreenErrors = FullscreenErrorTracker()
+
+  /// Counts the activation on its way to the page.
+  let activations = ActivationLedger()
+
+  /// WebKit's fullscreen window while the page is fullscreen, and the pane's window as it was
+  /// then. The web view stands in the first and not the second, so the pane's own window is read
+  /// from the host and never from the view.
+  weak var fullscreenWindow: NSWindow?
+
+  /// How the tab reads a web view's fullscreen state, and how it asks WebKit's window to leave. A
+  /// package test replaces both, since no test puts a page fullscreen.
+  var fullscreenStateOf: (WKWebView) -> WKWebView.FullscreenState = { $0.fullscreenState }
+  var cancelFullscreenWindow: (NSWindow) -> Void = { $0.cancelOperation(nil) }
+  weak var paneWindowAtEntry: NSWindow?
 
   weak var delegate: (any BrowserTabDelegate)?
 
@@ -427,6 +479,8 @@ final class BrowserTab: NSObject {
     self.hsts = hsts
     self.hangRecovery = HangRecovery(policy: hang)
     self.hangPolicy = hang
+    self.fullscreen = PageFullscreen(clock: clock, schedule: hang.schedule)
+    self.fullscreenBound = FullscreenBound(policy: hang)
     self.clock = clock
     self.loadState = .idle(history: restoredState)
     self.isPopup = false
@@ -435,6 +489,7 @@ final class BrowserTab: NSObject {
     super.init()
 
     hangRecovery.owner = self
+    connectFullscreen()
   }
 
   /// A tab built from the configuration WebKit passed for a new window. WebKit ties the new page
@@ -459,6 +514,8 @@ final class BrowserTab: NSObject {
     self.hsts = hsts
     self.hangRecovery = HangRecovery(policy: hang)
     self.hangPolicy = hang
+    self.fullscreen = PageFullscreen(clock: clock, schedule: hang.schedule)
+    self.fullscreenBound = FullscreenBound(policy: hang)
     self.clock = clock
     self.loadState = .loading(error: nil, history: nil)
     self.isPopup = true
@@ -469,6 +526,7 @@ final class BrowserTab: NSObject {
     super.init()
 
     hangRecovery.owner = self
+    connectFullscreen()
 
     _ = webView
   }
@@ -483,9 +541,21 @@ final class BrowserTab: NSObject {
     // process ended has no configuration from WebKit, so it takes the browser's store like any tab.
     if fromScratch { configuration.websiteDataStore = dataStore }
 
+    // Every web view has preferences of its own. A pop-up's configuration carries its opener's
+    // object, so turning fullscreen off in one would turn it off in the other, and developer
+    // extras that an inspector watch left on would stay on in the pop-up.
+    let preferences = WKPreferences()
+
+    configuration.preferences = preferences
+
     // WKWebView on macOS lets a script open a window with no user gesture unless this is false.
     // The browser blocks it, as every other browser does, so a page cannot open tabs on its own.
-    configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
+    preferences.javaScriptCanOpenWindowsAutomatically = false
+
+    // Element fullscreen is off in WebKit until a view asks for it. The bound on a program's use
+    // of it is the budget, which switches this off while the page's latest input is a program's
+    // and that program has no turn. A new web view starts with it on.
+    preferences.isElementFullscreenEnabled = true
 
     // Each web view gets its own controller. A controller takes one handler of a name in a world,
     // so a pop-up that shared its opener's would raise an exception, and would report into the
@@ -496,6 +566,7 @@ final class BrowserTab: NSObject {
     blocking.attach(to: controller)
     scripts.attach(to: controller)
     unsent.install(in: controller, scripts: scripts)
+    fullscreenErrors.install(in: controller, scripts: scripts)
 
     if reportsFrames { installFrameReporter(in: controller) }
     unsent.onChange = { [weak self] in
@@ -512,7 +583,10 @@ final class BrowserTab: NSObject {
     view.setAccessibilityIdentifier("browser-web")
     view.onMouseUp = { [weak self] in self?.noteMouseUp() }
     view.onUserInput = { [weak self] in self?.noteUserInput() }
+    view.onActivatingInput = { [weak self] in self?.activations.inputBegan() }
     view.onMenuChoice = { [weak self] in self?.noteUserWindowRequest() }
+    view.onRemovedWhileFullscreen = { [weak self] in self?.fullscreenBound.requestToLeave() }
+    view.onLeftWindow = { [weak self] in self?.viewLeftItsWindow() }
     view.onDownloadLinkChoice = { [weak self] lookup in self?.downloadLinkedFile(from: lookup) }
     view.onDownloadImageChoice = { [weak self] lookup in self?.downloadImage(from: lookup) }
     view.onHistoryButton = { [weak self] button in
@@ -662,9 +736,15 @@ final class BrowserTab: NSObject {
   ) throws {
     noteScripted()
 
+    let call = ActivationCall(in: activations)
+
     try DirectWebKit.evaluate(
-      expression, in: world.contentWorld, activation: activation(for: source), on: webView,
-      gate: gate, completion: completion)
+      expression, in: world.contentWorld, activation: activation(of: call, for: source),
+      on: webView, gate: gate,
+      completion: { result in
+        call.answered()
+        completion(result)
+      })
   }
 
   private func applyDirectSettings(to view: WKWebView) {
@@ -893,9 +973,17 @@ final class BrowserTab: NSObject {
     case .publicCall(let source):
       markProgramActivation(for: source)
 
+      let call = ActivationCall(in: activations)
+
+      call.began()
+
       webView.callAsyncJavaScript(
         body, arguments: arguments.mapValues { $0.foundationValue }, in: frame,
-        in: world.contentWorld, completionHandler: { result in completion(result) })
+        in: world.contentWorld,
+        completionHandler: { result in
+          call.answered()
+          completion(result)
+        })
 
       return
     }
@@ -968,20 +1056,29 @@ final class BrowserTab: NSObject {
   /// The user's own mouse or key input reached the web view, so a window the page opens next is
   /// the user's and not a program's.
   func noteUserInput() {
+    activations.reset()
+
+    guard programInput != nil else { return }
+
     programInput = nil
+    fullscreen.inputChanged()
   }
 
   /// Records that a call of a program is giving the page a user's activation. Every call that does
   /// so goes through this one function, and it requires the command's budget source. A source of
   /// nil is a command that named none, which the host's gate refuses to charge.
   func markProgramActivation(for source: ProgramBudgetSource?) {
-    programInput = ProgramInput(source: source)
+    programInput = ProgramInput(source: source, at: clock())
+    fullscreen.inputChanged()
   }
 
-  /// The activation an inspector call gives the page for a program. The call runs the mark when it
-  /// is sent.
-  func activation(for source: ProgramBudgetSource?) -> PageActivation {
-    .forProgram(mark: { [weak self] in self?.markProgramActivation(for: source) })
+  /// The activation `call` gives the page for a program. The mark runs when the call is sent, and the
+  /// caller tells `call` how it came out.
+  func activation(of call: ActivationCall, for source: ProgramBudgetSource?) -> PageActivation {
+    .forProgram(mark: { [weak self] in
+      self?.markProgramActivation(for: source)
+      call.began()
+    })
   }
 
   /// Hands the events of one input command of a program to the web view, as the user's own would
@@ -1191,6 +1288,8 @@ final class BrowserTab: NSObject {
   func close() {
     isClosed = true
 
+    let leftover = current.flatMap { fullscreenLeftover(of: $0) }
+
     endHandOff()
 
     hangRecovery.cancel()
@@ -1204,16 +1303,31 @@ final class BrowserTab: NSObject {
 
     unsent.onChange = nil
     unsent.remove()
+    fullscreenErrors.remove()
+    fullscreenErrors.onReport = nil
+    fullscreenErrors.onActivation = nil
+    activations.forget()
     frames.reset()
     frames.onAppeared = nil
 
-    guard isMaterialized else { return }
+    guard isMaterialized else {
+      fullscreen.reset()
+      fullscreenBound.cancel()
+      return
+    }
 
     let view = webView
     let pid = hangPolicy.process.identifier(of: view)
 
     view.stopLoading()
     detach(view)
+    fullscreen.reset()
+
+    if let leftover {
+      handOffFullscreen(leftover)
+    } else {
+      fullscreenBound.cancel()
+    }
 
     if let pid { ClosedProcessWatch.watch(pid: pid, policy: hangPolicy) }
   }
@@ -1221,6 +1335,7 @@ final class BrowserTab: NSObject {
   /// Takes every reference between the web view and this tab away, and the web view off the screen.
   private func detach(_ view: WKWebView) {
     LiveContentViews.remove(view)
+    ClosedViews.add(view)
     stopResourceObservation()
     cutConsole()
     cutNetwork()
@@ -1236,7 +1351,15 @@ final class BrowserTab: NSObject {
     (view as? BrowserWebView)?.onMenuChoice = nil
     (view as? BrowserWebView)?.onDownloadLinkChoice = nil
     (view as? BrowserWebView)?.onDownloadImageChoice = nil
-    view.removeFromSuperview()
+    (view as? BrowserWebView)?.onRemovedWhileFullscreen = nil
+    (view as? BrowserWebView)?.onLeftWindow = nil
+    (view as? BrowserWebView)?.onActivatingInput = nil
+
+    if let browser = view as? BrowserWebView {
+      browser.letGo()
+    } else {
+      view.removeFromSuperview()
+    }
   }
 
   // MARK: Recovery
@@ -1252,11 +1375,14 @@ final class BrowserTab: NSObject {
     hangRecovery.cancel()
 
     let state = restoredState ?? currentInteraction()
+    let leftover = current.flatMap { fullscreenLeftover(of: $0) }
 
     gate.cancelPending()
     blocking.reset()
     unsent.clear()
     unsent.remove()
+    fullscreenErrors.remove()
+    activations.forget()
     frames.reset()
 
     let old = current
@@ -1264,6 +1390,14 @@ final class BrowserTab: NSObject {
     observations = []
 
     if let old { detach(old) }
+
+    fullscreen.reset()
+
+    if let leftover {
+      handOffFullscreen(leftover)
+    } else {
+      fullscreenBound.cancel()
+    }
 
     current = nil
     pageTitle = nil
@@ -1340,6 +1474,16 @@ final class BrowserTab: NSObject {
     }
   }
 
+  /// The user chose to replace a fullscreen page that does not leave, and its process is ended. The
+  /// tab loads the page again when the user is looking at it, and otherwise when it is next shown.
+  func replaceFullscreenPage() {
+    let viewed = delegate?.tabIsViewed(self) == true
+
+    lose(recovering: viewed)
+
+    if viewed { _ = reload() }
+  }
+
   /// Ends the content process of the hung view before the tab builds another. A new view for the
   /// same site could otherwise land in the process that still spins. A tab that shares the process
   /// hears it end, and recovers as it does from any content process that stops.
@@ -1395,6 +1539,9 @@ final class BrowserTab: NSObject {
       },
       webView.observe(\.hasOnlySecureContent) { [weak self] _, _ in
         MainActor.assumeIsolated { self?.stateChanged() }
+      },
+      webView.observe(\.fullscreenState) { [weak self] _, _ in
+        MainActor.assumeIsolated { self?.fullscreenStateChanged() }
       },
     ]
   }
@@ -1628,8 +1775,23 @@ extension BrowserTab: WKNavigationDelegate {
     // first submission, and a redirect it follows, are not these types.
     let intent = gate.takeIntent(isMainFrame: isMainFrame)
 
+    let staysInDocument = isMainFrame && Self.staysInDocument(navigationAction, from: webView.url)
+    let replacesDocument =
+      isMainFrame && navigationAction.targetFrame != nil && !staysInDocument
+
+    // A frame, a window, or a step within the document leaves the page where it is, with whatever
+    // activation it holds, so only a load that replaces the page may turn fullscreen on for itself.
+    let decide: @MainActor @Sendable (WKNavigationActionPolicy) -> Void = { [weak self] policy in
+      guard policy == .allow, replacesDocument, let self else {
+        decisionHandler(policy)
+        return
+      }
+
+      fullscreen.loadStarting { decisionHandler(.allow) }
+    }
+
     if isMainFrame, ResendGate.repeatsPost(navigationAction) {
-      resendOrRefuse(url, navigationAction, intent: intent, decisionHandler)
+      resendOrRefuse(url, navigationAction, intent: intent, decide)
       return
     }
 
@@ -1637,16 +1799,14 @@ extension BrowserTab: WKNavigationDelegate {
       gate.lastMainFrameMethod = navigationAction.request.httpMethod ?? "GET"
     }
 
-    let staysInDocument = isMainFrame && Self.staysInDocument(navigationAction, from: webView.url)
-
     guard isMainFrame, Self.isWebAddress(url), !staysInDocument else {
       if isMainFrame, !staysInDocument { blocking.noteNavigation() }
 
-      decisionHandler(.allow)
+      decide(.allow)
       return
     }
 
-    allowAfterRulesAreReady(url, decisionHandler)
+    allowAfterRulesAreReady(url, decide)
   }
 
   /// Whether a main-frame navigation only moves within the document on screen, such as a link to a
@@ -1983,6 +2143,7 @@ extension BrowserTab: WKNavigationDelegate {
   /// navigation that builds none would leave the old offer over the pane.
   func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
     hangRecovery.sawLife()
+    fullscreen.loadNamed(navigation)
 
     userNavigation.started()
     endHandOff()
@@ -2009,6 +2170,7 @@ extension BrowserTab: WKNavigationDelegate {
     _ webView: WKWebView, didReceiveServerRedirectForProvisionalNavigation navigation: WKNavigation!
   ) {
     hangRecovery.sawLife()
+    fullscreen.loadRedirected(navigation)
     record(.serverRedirect, BrowserEventFields.address(pendingMainURL?.absoluteString ?? ""))
   }
 
@@ -2017,6 +2179,7 @@ extension BrowserTab: WKNavigationDelegate {
 
     gate.intent = nil
     navigationGeneration += 1
+    fullscreen.documentChanged()
     blocking.didCommit(on: webView.configuration.userContentController)
     committed()
     stateChanged()
@@ -2025,6 +2188,7 @@ extension BrowserTab: WKNavigationDelegate {
 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     hangRecovery.sawLife()
+    fullscreen.loadEnded(navigation)
     historyChanged()
     record(.navigationFinished, BrowserEventFields.address(webView.url?.absoluteString ?? ""))
   }
@@ -2043,6 +2207,7 @@ extension BrowserTab: WKNavigationDelegate {
     withError error: any Error
   ) {
     hangRecovery.sawLife()
+    fullscreen.loadEnded(navigation)
 
     userNavigation.end()
 
@@ -2056,6 +2221,7 @@ extension BrowserTab: WKNavigationDelegate {
     _ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error
   ) {
     hangRecovery.sawLife()
+    fullscreen.loadEnded(navigation)
 
     userNavigation.end()
 

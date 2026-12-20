@@ -21,6 +21,7 @@ import XCTest
 /// - `/account` reads `Signed in as T` or `Not signed in` from the cookie the request carried.
 /// - `/slow/NAME` sends a 2 MB attachment named NAME. It sends a quarter at once, then a quarter
 ///   more each time the test calls `release(NAME)`, so the percent a test reads is fixed.
+/// - `/stall` sends its headers and no body for two minutes, so the page that asked goes on running.
 /// - `/report?...` answers with no content, for a page to log what it saw.
 struct BrowserFixtureServer {
   let root: String
@@ -160,6 +161,15 @@ struct BrowserFixtureServer {
 
       if ($path =~ m{^/slow/([A-Za-z0-9._-]+)$}) { return slow($client, $1); }
 
+      if ($path eq '/stall') {
+        $client->autoflush(1);
+        print $client "HTTP/1.1 200 OK\r\n$html\r\nContent-Length: 100\r\n"
+          . "Cache-Control: no-store\r\nConnection: close\r\n\r\n";
+        wait_for("$root/release-stall");
+        close $client;
+        return;
+      }
+
       if ($path eq '/report') { return respond($client, '204 No Content', [], ''); }
 
       my $name = substr($path, 1);
@@ -242,6 +252,12 @@ struct BrowserFixtureServer {
   @MainActor
   func waitForRequest(_ prefix: String, count: Int = 1, timeout: TimeInterval = 20) -> Bool {
     pollUntil(timeout: timeout) { requests(prefix).count >= count }
+  }
+
+  /// Waits until a page sent `target` with a beacon, which is a post.
+  @MainActor
+  func waitForPost(_ target: String, timeout: TimeInterval = 20) -> Bool {
+    waitForRequest("POST " + target, timeout: timeout)
   }
 
   /// Lets the slow download named `name` send its next quarter, and waits until the server takes

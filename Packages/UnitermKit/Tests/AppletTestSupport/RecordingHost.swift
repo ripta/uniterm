@@ -239,6 +239,22 @@ public final class RecordingHost: AppletHost {
     }
   }
 
+  public func applet(
+    _ applet: any Applet, secondsUntilTurn kind: ProgramBudgetKind, for source: ProgramBudgetSource?
+  ) -> TimeInterval? {
+    guard let source else { return .infinity }
+
+    return budgets.secondsUntilTurn(kind, for: source.key)
+  }
+
+  public func applet(
+    _ applet: any Applet, noteRefusal kind: ProgramBudgetKind, for source: ProgramBudgetSource?
+  ) {
+    guard let source, budgets.noteRefusal(kind, for: source.key) else { return }
+
+    refusedSources.append(source)
+  }
+
   public func issueCloseStamp() -> UInt64 {
     lastStamp += 1
     return lastStamp

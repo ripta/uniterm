@@ -73,6 +73,19 @@ final class EventHost: AppletHost {
   }
 
   func applet(
+    _ applet: any Applet, secondsUntilTurn kind: ProgramBudgetKind, for source: ProgramBudgetSource?
+  ) -> TimeInterval? {
+    recording.applet(applet, secondsUntilTurn: kind, for: source)
+  }
+
+  func applet(
+    _ applet: any Applet, noteRefusal kind: ProgramBudgetKind, for source: ProgramBudgetSource?
+  ) {
+    recording.applet(applet, noteRefusal: kind, for: source)
+    events.continuation.yield()
+  }
+
+  func applet(
     _ applet: any Applet, sessionStarted tab: AppletTabID, pid: pid_t, started: Int,
     generation: UInt64
   ) {

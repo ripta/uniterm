@@ -81,6 +81,11 @@ final class BrowserView: NSView, NSTextFieldDelegate {
   }
 
   private var page: NSView?
+
+  /// Holds the page's web view and whatever WebKit puts beside it, below the toolbar. Each page gets
+  /// one of its own. Only the pane's view tree keeps it, so taking it out of the pane ends it. See
+  /// `show(page:)`.
+  private weak var pageSlot: PageSlot?
   private var palette = ThemePalette.latte
   private(set) var addressIsInvalid = false
 
@@ -255,24 +260,70 @@ final class BrowserView: NSView, NSTextFieldDelegate {
     return constraint
   }
 
-  /// Puts `webView` below the toolbar.
+  /// Puts `webView` below the toolbar. A view the pane already shows stays where it is, and so
+  /// does one WebKit holds in its own fullscreen window, since a tab closed in the background
+  /// reaches this for the selected tab's view. Taking another view off screen ends its page's
+  /// fullscreen in the same turn.
+  ///
+  /// The web view fills a slot of its own by its autoresizing mask, and the slot holds no
+  /// constraint. WebKit saves every constraint the web view's superview holds when a page enters
+  /// fullscreen, and activates them again when the exit finishes. A constraint does not keep the
+  /// views it names alive, and the exit can finish after a closed tab's web view is gone. Activating
+  /// one then messaged the freed web view, and the app crashed. With nothing saved, WebKit has
+  /// nothing to activate.
+  ///
+  /// The slot goes with its page. WebKit puts the web view back beside the placeholder it left in the
+  /// slot, so an exit that finishes late cannot put an old page under the one the pane shows now. The
+  /// placeholder also says when the exit has ended. See `BrowserWebView.removeFromPane()`.
   func show(page webView: NSView) {
-    page?.removeFromSuperview()
+    if page === webView {
+      if let pageSlot, webView.superview === pageSlot { return }
+
+      if let held = webView as? WKWebView, held.fullscreenState != .notInFullscreen,
+        held.window != nil
+      {
+        return
+      }
+    }
+
+    // A page the pane takes back is not leaving it. WebKit put the view nowhere, as when a page dialog
+    // ends a fullscreen, and nobody asked the page to leave.
+    if let old = page, old !== webView {
+      if let browser = old as? BrowserWebView {
+        browser.removeFromPane()
+      } else {
+        old.removeFromSuperview()
+      }
+    }
+
+    pageSlot?.removeFromSuperview()
+
+    let slot = PageSlot(frame: webView.frame)
+
     page = webView
+    pageSlot = slot
+    (webView as? BrowserWebView)?.slot = slot
 
-    webView.translatesAutoresizingMaskIntoConstraints = false
-    addSubview(webView)
+    slot.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(slot)
 
+    webView.translatesAutoresizingMaskIntoConstraints = true
+    webView.autoresizingMask = [.width, .height]
+    webView.frame = slot.bounds
+    slot.addSubview(webView)
+
+    // The slot's least height names the toolbar, since a constraint on the slot's height alone would
+    // be the slot's own.
     NSLayoutConstraint.activate([
-      webView.topAnchor.constraint(equalTo: toolbar.bottomAnchor),
-      webView.leadingAnchor.constraint(equalTo: leadingAnchor),
-      webView.trailingAnchor.constraint(equalTo: trailingAnchor),
-      webView.heightAnchor.constraint(greaterThanOrEqualToConstant: 0),
-      Self.yielding(webView.bottomAnchor.constraint(equalTo: bottomAnchor)),
+      slot.topAnchor.constraint(equalTo: toolbar.bottomAnchor),
+      slot.leadingAnchor.constraint(equalTo: leadingAnchor),
+      slot.trailingAnchor.constraint(equalTo: trailingAnchor),
+      slot.bottomAnchor.constraint(greaterThanOrEqualTo: toolbar.bottomAnchor),
+      Self.yielding(slot.bottomAnchor.constraint(equalTo: bottomAnchor)),
     ])
 
     errorPage.removeFromSuperview()
-    addSubview(errorPage, positioned: .above, relativeTo: webView)
+    addSubview(errorPage, positioned: .above, relativeTo: slot)
 
     NSLayoutConstraint.activate([
       errorPage.topAnchor.constraint(equalTo: toolbar.bottomAnchor),

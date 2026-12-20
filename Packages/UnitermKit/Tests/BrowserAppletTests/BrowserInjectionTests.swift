@@ -49,15 +49,16 @@ final class BrowserInjectionTests: XCTestCase {
 
   private func owned(_ tab: BrowserTab) -> [String] {
     [
-      MediaCaptureScript.source, UnsentInputScript.source, FrameReporter.source,
+      MediaCaptureScript.source, FullscreenErrorTracker.touchSource, UnsentInputScript.source,
+      FullscreenErrorTracker.source, FrameReporter.source,
       ScriptWrapper.definition(named: tab.scripts.copierName),
     ]
   }
 
   /// Catches a list that drops uniterm's own scripts when an injection is removed, or one that puts a
-  /// controller's script ahead of the frame reporter. The media-capture, unsent-input, and frame
-  /// reporting scripts come first in that order, then the injections in the order added, and removal
-  /// of every injection leaves the first three.
+  /// controller's script ahead of the frame reporter. The media-capture, fullscreen-touch,
+  /// unsent-input, fullscreen error, and frame reporting scripts come first in that order, then the
+  /// injections in the order added, and removal of every injection leaves the first five.
   func testRemovingInjectionsLeavesUnitermsOwnScriptsAndTheReporterRunsAheadOfEveryInjection()
     async throws
   {
@@ -84,8 +85,8 @@ final class BrowserInjectionTests: XCTestCase {
   }
 
   /// Catches the owner's old fault, where the unsent-input tracker's removal wiped every script of
-  /// the web view. Removing the tracker's scripts leaves media capture, frame reporting, and the
-  /// controller's injections in place.
+  /// the web view. Removing the tracker's scripts leaves media capture, the fullscreen error
+  /// reporter, frame reporting, and the controller's injections in place.
   func testRemovingTheUnsentInputTrackersScriptsLeavesTheOthersInPlace() async throws {
     let harness = try await make()
     defer { harness.stop() }
@@ -100,7 +101,8 @@ final class BrowserInjectionTests: XCTestCase {
     XCTAssertEqual(
       tab.scripts.installedSources,
       [
-        MediaCaptureScript.source, FrameReporter.source,
+        MediaCaptureScript.source, FullscreenErrorTracker.touchSource,
+        FullscreenErrorTracker.source, FrameReporter.source,
         ScriptWrapper.definition(named: tab.scripts.copierName), "window.kept = 1",
       ])
   }

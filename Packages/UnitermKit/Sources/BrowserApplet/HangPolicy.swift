@@ -21,6 +21,11 @@ public struct HangPolicy: Sendable {
   /// Reads a content process's id and ends it. A test supplies one that signals nothing real.
   var process = WebContentProcess.live
 
+  /// What the bound on a fullscreen page reads from the app: Esc, which app is in front, and the
+  /// panel it asks on. It shares this policy's wait and its schedule, since a fullscreen page that
+  /// does not leave is a hung one. A test supplies one that shows no panel.
+  var environment = FullscreenEnvironment.live
+
   public init(bound: Duration = .seconds(10), schedule: @escaping Schedule = HangPolicy.sleeping) {
     self.bound = bound
     self.schedule = schedule

@@ -108,6 +108,20 @@ final class PaneStatusHost: AppletHost {
     return try set.takeTurn(kind, for: source, move: move)
   }
 
+  func applet(
+    _ applet: any Applet, secondsUntilTurn kind: ProgramBudgetKind, for source: ProgramBudgetSource?
+  ) -> TimeInterval? {
+    guard let set = window?.windowSet else { return .infinity }
+
+    return set.secondsUntilTurn(kind, for: source)
+  }
+
+  func applet(
+    _ applet: any Applet, noteRefusal kind: ProgramBudgetKind, for source: ProgramBudgetSource?
+  ) {
+    window?.windowSet?.noteRefusal(kind, for: source)
+  }
+
   func issueCloseStamp() -> UInt64 {
     window?.issueCloseStamp() ?? 0
   }

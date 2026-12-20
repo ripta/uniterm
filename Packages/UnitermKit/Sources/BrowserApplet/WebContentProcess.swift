@@ -87,33 +87,39 @@ struct WebContentProcess: Sendable {
   /// signalled.
   @discardableResult
   func kill(_ identity: ContentProcessIdentity) -> Bool {
+    end(identity) == .ended
+  }
+
+  /// Like `kill`, and says which way a process that was not signalled came out. A process that was
+  /// already gone has left the screen too. One the system would not let uniterm signal has not.
+  func end(_ identity: ContentProcessIdentity) -> ProcessEnd {
     let pid = identity.pid
 
-    guard pid > 1 else { return false }
+    guard pid > 1 else { return .notEnded }
 
     guard let path = pathOf(pid), path.contains(Self.pathMarker) else {
       Self.log.error("not ending process \(pid): it is not a WebKit content process")
-      return false
+      return .notEnded
     }
 
     switch signal(identity, SIGKILL) {
     case .byToken:
-      return true
+      return .ended
 
     case .byPid:
       Self.log.notice("ended process \(pid) by its id: the system gave no audit token")
-      return true
+      return .ended
 
     case .gone:
-      return false
+      return .alreadyGone
 
     case .unreached:
       Self.log.error("could not end process \(pid): the signal did not reach it")
-      return false
+      return .notEnded
 
     case .refused:
       Self.log.error("not ending process \(pid): the id is never signalled")
-      return false
+      return .notEnded
     }
   }
 
@@ -256,7 +262,9 @@ struct ContentProcessIdentity: Equatable, Sendable {
 /// A tab that closes while its page spins never arms the hang bound, since the bound belongs to a
 /// user's reload, so the close would leave the spinning process behind. The close releases the
 /// view at once and keeps only the process id. Holding a closed, detached view until its process
-/// answered a script call crashed WebKit on macOS 26.7 when that process died.
+/// answered a script call crashed WebKit on macOS 26.7 when that process died. A fullscreen page's
+/// view stays in WebKit's own window until WebKit has finished its exit, and nothing here holds it.
+/// See `BrowserWebView.removeFromPane()`.
 ///
 /// The watch samples the process at the close, and again when the policy's bound runs out. It ends
 /// the process only when the same process is still there, used at least `busyShare` of a core over
@@ -269,13 +277,20 @@ enum ClosedProcessWatch {
   /// endless loop uses a whole core, and half leaves room for a loaded machine.
   static let busyShare = 0.5
 
+  /// How many closed tabs' processes wait for their second sample.
+  private(set) static var pending = 0
+
   /// Starts the watch. The caller reads `pid` before the view is released.
   static func watch(pid: pid_t, policy: HangPolicy) {
     let process = policy.process
 
     guard let first = process.sample(pid), let identity = process.identify(pid) else { return }
 
+    pending += 1
+
     _ = policy.schedule(policy.bound) {
+      pending -= 1
+
       expired(identity: identity, first: first, process: process)
     }
   }
@@ -283,17 +298,25 @@ enum ClosedProcessWatch {
   private static func expired(
     identity: ContentProcessIdentity, first: ProcessSample, process: WebContentProcess
   ) {
+    _ = endsIfSpinning(identity: identity, first: first, process: process)
+  }
+
+  /// Ends the process when it spun since `first` and no live tab uses it. Returns whether it
+  /// signalled.
+  static func endsIfSpinning(
+    identity: ContentProcessIdentity, first: ProcessSample, process: WebContentProcess
+  ) -> Bool {
     guard let last = process.sample(identity.pid), last.started == first.started,
       last.takenNanoseconds > first.takenNanoseconds,
       last.processorNanoseconds >= first.processorNanoseconds
-    else { return }
+    else { return false }
 
     let elapsed = Double(last.takenNanoseconds - first.takenNanoseconds)
     let used = Double(last.processorNanoseconds - first.processorNanoseconds)
 
-    guard used >= busyShare * elapsed else { return }
+    guard used >= busyShare * elapsed else { return false }
 
-    process.killUnused(identity)
+    return process.killUnused(identity)
   }
 }
 
@@ -317,10 +340,33 @@ enum LiveContentViews {
   }
 }
 
+/// The web views that tabs let go of and that still exist. It holds none of them, so a test can see
+/// that nobody else does.
+@MainActor
+enum ClosedViews {
+  private static let views = NSHashTable<WKWebView>.weakObjects()
+
+  static var count: Int { views.allObjects.count }
+
+  static func add(_ view: WKWebView) {
+    views.add(view)
+  }
+}
+
 /// The content process id of a web view, for the debug build's test hook.
 public enum BrowserContentProcess {
   @MainActor
   public static func identifier(of view: WKWebView) -> pid_t? {
     PrivateWebKit.contentProcessIdentifier(of: view)
   }
+
+  /// How many web views a tab let go of still exist. WebKit's own window keeps a fullscreen one until
+  /// its exit ends, and nothing else should.
+  @MainActor
+  public static var closedViewsAlive: Int { ClosedViews.count }
+
+  /// How many pages of closed tabs the app still watches, for a test that waits until nothing more
+  /// happens to them.
+  @MainActor
+  public static var closedPagesWatched: Int { FullscreenWatches.count + ClosedProcessWatch.pending }
 }

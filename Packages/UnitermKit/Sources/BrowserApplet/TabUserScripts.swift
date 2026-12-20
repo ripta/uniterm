@@ -31,9 +31,10 @@ struct ControllerInjection: Equatable {
 ///
 /// WebKit removes a user script only together with every other one. So nothing else adds or
 /// removes one. Every change goes through here, which rebuilds the list in a fixed order: uniterm's
-/// media-capture, unsent-input, frame-reporting, and result-copier scripts first, then the controller's
-/// injections in the order they were added. The frame reporter therefore runs ahead of every
-/// injection, and removing the injections leaves the rest in place.
+/// media-capture, fullscreen-touch, unsent-input, fullscreen-error, frame-reporting, and
+/// result-copier scripts first, then the controller's injections in the order they were added. The
+/// frame reporter therefore runs ahead of every injection, and removing the injections leaves the
+/// rest in place.
 ///
 /// Message handlers are not scripts. Each of their owners adds and removes its own.
 @MainActor
@@ -51,6 +52,7 @@ final class TabUserScripts {
 
   private var wantsUnsentInput = false
   private var wantsFrameReporter = false
+  private var wantsFullscreenError = false
   private var serial = 0
 
   /// Points the owner at a web view's controller and installs the list. The media-capture script
@@ -69,6 +71,13 @@ final class TabUserScripts {
     guard wantsUnsentInput != wanted else { return }
 
     wantsUnsentInput = wanted
+    rebuild()
+  }
+
+  func setFullscreenError(_ wanted: Bool) {
+    guard wantsFullscreenError != wanted else { return }
+
+    wantsFullscreenError = wanted
     rebuild()
   }
 
@@ -128,12 +137,23 @@ final class TabUserScripts {
       WKUserScript(
         source: MediaCaptureScript.source, injectionTime: .atDocumentStart,
         forMainFrameOnly: false))
+    controller.addUserScript(
+      WKUserScript(
+        source: FullscreenErrorTracker.touchSource, injectionTime: .atDocumentStart,
+        forMainFrameOnly: false, in: .page))
 
     if wantsUnsentInput {
       controller.addUserScript(
         WKUserScript(
           source: UnsentInputScript.source, injectionTime: .atDocumentStart,
           forMainFrameOnly: false, in: UnsentInputTracker.world))
+    }
+
+    if wantsFullscreenError {
+      controller.addUserScript(
+        WKUserScript(
+          source: FullscreenErrorTracker.source, injectionTime: .atDocumentStart,
+          forMainFrameOnly: false, in: FullscreenErrorTracker.world))
     }
 
     if wantsFrameReporter {
