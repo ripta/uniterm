@@ -587,11 +587,16 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
     let port: String
     let output: String
     let status: String
+    let errors: String
+  }
+
+  private struct ControllerDidNotStart: Error, CustomStringConvertible {
+    let description: String
   }
 
   /// What every controller script starts with: its powers, a browser pane beside the terminal, and
   /// the helpers. It exits with 3 when this build's browser has no console or debugger capability,
-  /// and the test skips.
+  /// and the test skips. Otherwise it says "capable" before the test's own body runs.
   private static func prelude(port: String) -> String {
     """
     (declare-permissions {:name "Synthetic Fullscreen Controller"}
@@ -620,6 +625,7 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
     (def browser (placed :pane-id))
     (def caps (browser/capabilities browser))
     (unless (and (get caps :browser/console) (get caps :browser/debugger)) (os/exit 3))
+    (say "capable")
 
     (defn open-tab [path]
       (get (uniterm/send-command browser :browser 0 :open {:url (string "http://127.0.0.1:\(port)" path)}) :tab-id))
@@ -692,7 +698,31 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
     runInTerminal(shell, in: app)
     answerFirstReview(in: app, pressing: "pending-requests-allow-session")
 
-    return Controller(app: app, window: window, port: port, output: status + ".out", status: status)
+    let controller = Controller(
+      app: app, window: window, port: port, output: status + ".out", status: status,
+      errors: errors)
+
+    try requireCapable(controller)
+
+    return controller
+  }
+
+  /// Waits for the prelude's capability check, so a build without the capabilities skips at once
+  /// with that reason, and a script that never got that far stops the test with its own error.
+  ///
+  /// A skip thrown later, from inside an assertion, is caught by the assertion and recorded as a
+  /// failure that names neither the missing capability nor the script's error.
+  private func requireCapable(_ controller: Controller) throws {
+    guard !waitSaid("capable", in: controller) else { return }
+
+    if ended(controller) == "exit=3\n" {
+      throw XCTSkip(
+        "this build's browser has no console or debugger capability. The compatibility record "
+          + "grants them only on a macOS build whose smoke run passed")
+    }
+
+    throw ControllerDidNotStart(
+      description: "the script never passed its capability check. \(ran(controller))")
   }
 
   /// What the script has printed so far.
@@ -700,16 +730,31 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
     (try? String(contentsOfFile: controller.output, encoding: .utf8)) ?? ""
   }
 
-  private func waitSaid(_ marker: String, in controller: Controller, timeout: TimeInterval = 90)
-    throws -> Bool
-  {
-    let found = pollUntil(timeout: timeout) { said(controller).contains(marker) }
+  /// The status line the shell wrote once the script ended, or nil while it runs.
+  private func ended(_ controller: Controller) -> String? {
+    try? String(contentsOfFile: controller.status, encoding: .utf8)
+  }
 
-    if !found, (try? String(contentsOfFile: controller.status, encoding: .utf8)) == "exit=3\n" {
-      throw XCTSkip("this build's browser has no console or debugger capability")
+  /// What the script printed, and once it has ended, its exit status and its error output. A
+  /// failure message carries it, so a script that stopped early names its own cause.
+  private func ran(_ controller: Controller) -> String {
+    guard let status = ended(controller) else { return "It printed: \(said(controller))" }
+
+    let errors = (try? String(contentsOfFile: controller.errors, encoding: .utf8)) ?? ""
+
+    return "It printed: \(said(controller)) It ended with \(status) Its errors: \(errors)"
+  }
+
+  /// Waits until the script prints `marker`. It stops early once the script has ended, since the
+  /// shell writes the status only after the script's output is complete.
+  private func waitSaid(_ marker: String, in controller: Controller, timeout: TimeInterval = 90)
+    -> Bool
+  {
+    _ = pollUntil(timeout: timeout) {
+      said(controller).contains(marker) || ended(controller) != nil
     }
 
-    return found
+    return said(controller).contains(marker)
   }
 
   private func userClicks(_ controller: Controller) {
@@ -767,15 +812,15 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
     }
 
     XCTAssertTrue(
-      try waitSaid("program-entered", in: controller),
-      "the program's click did not enter. \(said(controller))")
+      waitSaid("program-entered", in: controller),
+      "the program's click did not enter. \(ran(controller))")
     XCTAssertTrue(waitForEntry(), "the page is not fullscreen. \(describe())")
     XCTAssertEqual(entries(), 1)
 
     controller.app.typeKey(.escape, modifierFlags: [])
 
-    XCTAssertTrue(try waitSaid("left", in: controller), "Esc did not end it. \(said(controller))")
-    XCTAssertTrue(try waitSaid("elapsed", in: controller), "the script never counted its turns")
+    XCTAssertTrue(waitSaid("left", in: controller), "Esc did not end it. \(ran(controller))")
+    XCTAssertTrue(waitSaid("elapsed", in: controller), "the script never counted its turns")
 
     let counted = said(controller).split(separator: "\n").first { $0.hasPrefix("opens ") }
     let fields = (counted ?? "").split(separator: " ")
@@ -792,7 +837,7 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
         "the program's entry spent no turn: it opened \(opened) tabs after \(elapsed) s")
     }
 
-    XCTAssertTrue(try waitSaid("clicked-without-turn", in: controller))
+    XCTAssertTrue(waitSaid("clicked-without-turn", in: controller))
     XCTAssertFalse(
       pollUntil(timeout: 4) { holds("webkit-window: true") },
       "a program with no turn left got fullscreen")
@@ -810,7 +855,7 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
     XCTAssertTrue(
       pollUntil(timeout: 15) { server.requests("GET /report?change=out").count == 2 },
       "Esc did not end the user's entry")
-    XCTAssertTrue(try waitSaid("navigated", in: controller))
+    XCTAssertTrue(waitSaid("navigated", in: controller))
 
     userClicks(controller)
 
@@ -821,7 +866,7 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
 
     controller.app.typeKey(.escape, modifierFlags: [])
 
-    XCTAssertTrue(try waitSaid("done", in: controller))
+    XCTAssertTrue(waitSaid("done", in: controller))
   }
 
   /// Catches a program with no turn whose page waits out the refusal. Its page handles the input, starts
@@ -864,8 +909,8 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
     }
 
     XCTAssertTrue(
-      try waitSaid("done", in: controller, timeout: 200),
-      "the script stopped. \(said(controller)) \(describe())")
+      waitSaid("done", in: controller, timeout: 200),
+      "the script stopped. \(ran(controller)) \(describe())")
 
     for what in ["frame", "load", "typed", "script"] {
       XCTAssertEqual(
@@ -907,13 +952,13 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
       """
     }
 
-    XCTAssertTrue(try waitSaid("entered", in: controller), "no entry. \(said(controller))")
+    XCTAssertTrue(waitSaid("entered", in: controller), "no entry. \(ran(controller))")
     XCTAssertTrue(waitForEntry())
     XCTAssertTrue(
-      try waitSaid("switched", in: controller), "the switch left the page up. \(describe())")
+      waitSaid("switched", in: controller), "the switch left the page up. \(describe())")
     XCTAssertTrue(waitFor("webkit-window: false"), "WebKit's window stayed up. \(describe())")
     XCTAssertFalse(describe().contains { $0.hasPrefix("view: state=2") })
-    XCTAssertTrue(try waitSaid("again", in: controller))
+    XCTAssertTrue(waitSaid("again", in: controller))
     XCTAssertTrue(
       pollUntil(timeout: 20) { entries() == 2 }, "the tab could not enter again. \(describe())")
     XCTAssertTrue(waitForEntry())
@@ -950,7 +995,7 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
       """
     }
 
-    XCTAssertTrue(try waitSaid("switched", in: controller), "no switch. \(said(controller))")
+    XCTAssertTrue(waitSaid("switched", in: controller), "no switch. \(ran(controller))")
     XCTAssertTrue(
       pollUntil(timeout: 40) { holds("panel: true") }, "the panel never showed. \(describe())")
     XCTAssertEqual(fullscreenDo("panel-click replace"), "done")
@@ -958,7 +1003,7 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
     XCTAssertTrue(waitFor("webkit-window: false"))
 
     XCTAssertTrue(
-      try waitSaid("clicked-again", in: controller), "the script never went on. \(said(controller))"
+      waitSaid("clicked-again", in: controller), "the script never went on. \(ran(controller))"
     )
     XCTAssertTrue(
       pollUntil(timeout: 30) { entries() >= 2 },
@@ -1180,7 +1225,7 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
       """
     }
 
-    XCTAssertTrue(try waitSaid("ending", in: controller), "no entry. \(said(controller))")
+    XCTAssertTrue(waitSaid("ending", in: controller), "no entry. \(ran(controller))")
 
     checkNothingIsLeft(controller.app, "run end")
     XCTAssertNotNil(
@@ -1212,7 +1257,7 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
       """
     }
 
-    XCTAssertTrue(try waitSaid("paused", in: controller), "no pause. \(said(controller))")
+    XCTAssertTrue(waitSaid("paused", in: controller), "no pause. \(ran(controller))")
     XCTAssertEqual(fullscreenDo("key escape"), "done")
     XCTAssertTrue(
       pollUntil(timeout: 40) { holds("panel: true") },
