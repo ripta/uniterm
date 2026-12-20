@@ -961,7 +961,7 @@ derived_data_paths() {
   echo "$output" | grep -o -- '-derivedDataPath [^ ]*' | sort -u
 }
 
-test_build_paths="$(derived_data_paths test-app)"
+test_build_paths="$(derived_data_paths test-app-here)"
 for target in build test-helper-sandbox; do
   if [[ -z "$test_build_paths" ]] || [[ "$(derived_data_paths "$target")" == "$test_build_paths" ]]; then
     echo "FAIL: make test-app builds into the same folder as make $target: $test_build_paths" >&2
@@ -971,7 +971,7 @@ done
 echo "PASS: the UI tests build apart from the app the helper sandbox probes"
 
 # test-app-shard uses TEST_DERIVED_DATA like test-app.
-shard_build_paths="$(derived_data_paths "test-app-shard SHARD=0 SHARDS=1")"
+shard_build_paths="$(derived_data_paths "test-app-shard-here SHARD=0 SHARDS=1")"
 if [[ -z "$shard_build_paths" ]] || [[ "$shard_build_paths" != "$test_build_paths" ]]; then
   echo "FAIL: make test-app-shard builds into a different folder than make test-app" >&2
   echo "  test-app: $test_build_paths" >&2
@@ -989,7 +989,7 @@ echo "PASS: test-app-shard builds into the same folder as test-app"
 # The stop has no override. A UI run through make clears the record's folder variable in the
 # recipe's own text, so a value set in the environment or on the command line never reaches the
 # runner. Only these fixtures, which call the runner directly, use a scratch record.
-for target in test-app "test-app-select UI_TESTS=TabsUITests" "test-app-shard SHARD=0 SHARDS=1"; do
+for target in test-app-here "test-app-select-here UI_TESTS=TabsUITests" "test-app-shard-here SHARD=0 SHARDS=1"; do
   # shellcheck disable=SC2086 # the target string carries its own arguments
   recipe="$(UNITERM_UI_RECORD_DIR=/bypass make -C "$root" -n $target UNITERM_UI_RECORD_DIR=/bypass)"
   runner_lines="$(printf '%s\n' "$recipe" |
@@ -1036,13 +1036,58 @@ expect_filters "a dollar" 'Foo$ ^Foo\.bar$' $'Foo$\n^Foo\\.bar$'
 expect_filters "a quote and a backtick" "it's \`echo\`" $'it\'s\n`echo`'
 echo "PASS: test-package-select passes each name to swift as typed"
 
-ui_selection="$(make -C "$root" -n -o ghostty test-app-select UI_TESTS="A|B it's \"q\" \$x \`echo\`")"
-if [[ "$ui_selection" != *"'A|B it'\\''s \"q\" \$x \`echo\`'"* ]]; then
-  echo "FAIL: test-app-select does not quote its names as typed:" >&2
-  echo "$ui_selection" >&2
-  exit 1
-fi
+for target in test-app-select test-app-select-here; do
+  ui_selection="$(make -C "$root" -n -o ghostty "$target" UI_TESTS="A|B it's \"q\" \$x \`echo\`")"
+  if [[ "$ui_selection" != *"'A|B it'\\''s \"q\" \$x \`echo\`'"* ]]; then
+    echo "FAIL: $target does not quote its names as typed:" >&2
+    echo "$ui_selection" >&2
+    exit 1
+  fi
+done
 echo "PASS: test-app-select passes its names as typed"
+
+# Where a UI run goes. Stand-ins record the handover, so these start no VM and no test. A wrong answer
+# here would take over a user's screen, or leave CI waiting on a question.
+handover="$scratch/handover"
+mkdir -p "$handover/scripts" "$handover/bin"
+cp "$root/scripts/ui-test-runner.sh" "$handover/scripts/"
+for name in scripts/run-ui-tests-in-vm.sh scripts/ui-test-setup.sh bin/make bin/sysctl; do
+  printf '#!/usr/bin/env bash\n' >"$handover/$name"
+  chmod +x "$handover/$name"
+done
+echo 'printf "vm:%s\n" "$@"' >>"$handover/scripts/run-ui-tests-in-vm.sh"
+echo 'echo "setup ran"' >>"$handover/scripts/ui-test-setup.sh"
+echo 'shift 2; printf "host:%s\n" "$@"' >>"$handover/bin/make"
+echo 'echo "${FAKE_IN_VM:-0}"' >>"$handover/bin/sysctl"
+
+expect_handover() {
+  local name="$1" saved="$2" expected_status="$3" expected="$4" status=0
+  shift 4
+  rm -f "$handover/choice"
+  if [[ -n "$saved" ]]; then
+    printf '%s\n' "$saved" >"$handover/choice"
+  fi
+
+  env -u CI -u UI_TEST_RUNNER PATH="$handover/bin:$PATH" UNITERM_UI_RUNNER_FILE="$handover/choice" "$@" \
+    bash "$handover/scripts/ui-test-runner.sh" test-app-select "UI_TESTS=A|B it's" >"$handover/out" 2>&1 </dev/null ||
+    status=$?
+  if [[ "$status" != "$expected_status" ]] || ! grep -qF -- "$expected" "$handover/out"; then
+    echo "FAIL: UI test handover: $name: expected exit $expected_status and '$expected', got exit $status and:" >&2
+    cat "$handover/out" >&2
+    exit 1
+  fi
+}
+
+expect_handover "a saved vm runs in the VM" vm 0 "vm:test-app-select-here"
+expect_handover "the names reach the VM as typed" vm 0 "vm:UI_TESTS=A|B it's"
+expect_handover "a saved host runs here" host 0 "host:test-app-select-here"
+expect_handover "the override beats a saved host" host 0 "vm:test-app-select-here" UI_TEST_RUNNER=vm
+expect_handover "the override beats a saved vm" vm 0 "host:test-app-select-here" UI_TEST_RUNNER=host
+expect_handover "no choice and no terminal stops" "" 2 "Ask the user to choose"
+expect_handover "CI never asks" "" 0 "host:test-app-select-here" CI=true
+expect_handover "a VM guest never asks" "" 0 "host:test-app-select-here" FAKE_IN_VM=1
+expect_handover "an unknown choice stops" laptop 2 "must be vm or host"
+echo "PASS: a UI run goes where the machine's choice says, and stops when there is none"
 
 status=0
 run_watch 30 failing || status=$?

@@ -40,9 +40,11 @@ Commands:
 
 - `make build` builds the pinned libghostty, then `uniterm.app`, into `.build/DerivedData`.
 - `make run` builds, then runs the app in the foreground, so its logs and any crash show in the terminal.
-- `make test` runs the CI gating checks, package tests, and app UI tests. UI tests need a logged-in desktop session
-  and Accessibility permission for the terminal. The UI tests build into `.build/DerivedData-test`, so their test
-  signing never reaches the app that `make build` leaves. `make test-ci` runs just the CI gating checks, without Xcode or Zig.
+- `make ui-test-setup` chooses where this machine runs the UI tests. See "Where UI tests run" below.
+- `make test` runs the CI gating checks, package tests, and app UI tests. UI tests that run directly on the machine need
+  a logged-in desktop session and Accessibility permission for the terminal. The UI tests build into
+  `.build/DerivedData-test`, so their test signing never reaches the app that `make build` leaves. `make test-ci` runs
+  just the CI gating checks, without Xcode or Zig.
 - `make test-app-select UI_TESTS='...'` and `make test-package-select PACKAGE_TESTS='...'` run only the named tests.
   See "Testing while iterating" below.
 - `make fuzz` runs the table readers' fuzzer under the address sanitizer, in its own build folder. It tries
@@ -95,6 +97,27 @@ stands in for a full one.
 
 Pick the classes from what the diff touches, plus any new test. Run the full `make test-app` and `make test-package`
 before calling the work done. Run them earlier when a change touches shared UI test helpers or app-wide code.
+
+### Where UI tests run
+
+Each machine saves one choice, `vm` or `host`, in `~/.local/state/uniterm/ui-test-runner`. The first UI run on a machine
+with no choice asks for one. Without a terminal to ask in, it stops and says how to choose.
+
+- `vm` runs the tests in a Tart VM named `uniterm-ui`, so the machine's screen, mouse, and keyboard stay free. Each run
+  starts the VM, sends it the checkout with its uncommitted changes, and shuts it down. Every run reuses the one VM. A
+  VM that cannot start fails the run, and the tests never fall back to the screen. The machine needs no Xcode or newer
+  bash for this.
+- `host` runs them directly on the machine, which needs the prerequisites above.
+
+`make ui-test-setup` changes the choice. `UI_TEST_RUNNER=vm` or `UI_TEST_RUNNER=host` names it without being asked, and
+on a test target it overrides the choice for that run. CI, and a run already inside a VM, always run directly.
+
+Setup for `vm` installs Tart with Homebrew when it is missing. It then clones a `uniterm-ci` VM from any account on the
+machine, which takes almost no disk space. When there is none it builds a VM from a plain macOS image, a 27 GB download,
+and an Xcode archive you download from Apple with your Apple ID. It asks before that download.
+
+The result bundle and any crash reports from a VM run land in `.build/ui-test-vm`, which the next run replaces. macOS
+runs two macOS VMs at most, so a run fails to start while two others are running.
 
 ### Hand checks
 
