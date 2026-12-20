@@ -28,6 +28,9 @@ final class PaneTabReportTests: XCTestCase {
 
   override func tearDown() async throws {
     fixture?.cleanUp()
+    fixture = nil
+    browser = nil
+    wake = nil
   }
 
   private var controller: MainWindowController { fixture.controller }

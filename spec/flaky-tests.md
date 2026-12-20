@@ -90,10 +90,36 @@ fixed ones.
 - Fix: "Start each terminal on its pane's grid". A session takes its size when it is made, so the child never sees another
   grid. `testAChildThatDrawsBeforeItsViewIsPlacedDrawsTheWholeScreen` places the view only once the child has drawn. It
   failed before the fix with 452608 red pixels, and passes now. The fix replaces "Make the frame capture fixture's child
-  wait for its size", which held the child back in the fixture alone. It has not run on the M6.
+  wait for its size", which held the child back in the fixture alone.
+- Checked on the M6: 2026-12-19, with the class run alone in 5 rounds. Before the fix, 23 of 35 test runs failed. With it,
+  all 40 passed, the new test included, and none took longer than 1.2 s. The class also passed in 3 of 3 full CI-style
+  runs there later that day.
 - The app had the same fault. See `spec/bugs/20261219-a-fast-program-draws-before-its-pane-is-sized.md`.
 - N: none. No CI attempt has failed this way.
-- Status: fixed. Stays under Potential until it passes on the M6.
+- Status: fixed, and confirmed on the M6. Stays under Potential, since an entry with no CI failure has no N.
+
+### `WindowSetTests.testAnAppearanceChangeReachesEveryOpenWindow`, two appearance controllers undoing each other
+
+- Seen: 2026-12-19, in local runs on the M6. The window tests from M on ran after about 30 minutes of UI tests in the same
+  VM. The test took 91.6 s once, and passed the 120 s limit twice. It never hung in a freshly started VM.
+- Evidence: a sample of the hung process had 1,838 of 1,885 main-thread samples in an appearance controller's write of
+  the app's appearance.
+- Cause: each controller wrote its own setting back whenever the app's effective appearance changed. Two live
+  controllers with different settings undid each other for as long as both lived. Reproduced on an M3 Max with two
+  controllers and no windows. They passed 4,000 writes, and nothing else on the main actor got a turn.
+- The second controller came from an earlier test. XCTest keeps every test instance until the process ends, and 27 test
+  classes never cleared their fixture. When this test started, 394 controllers and 236 main windows were still alive.
+  Each appearance change redrew all of those windows, which is why the test slowed down as more tests ran before it.
+- Fix: "Stop two appearance controllers from undoing each other". Only a settings change writes the app's appearance now.
+  `testTwoControllersWithDifferentSettingsDoNotUndoEachOther` failed before the fix with 11 changes where 1 was due.
+- Also fixed: "Release each window test's fixture when the test ends". The test went from 2.9 s to 0.4 s after the other
+  window tests on the M3 Max.
+- Checked on the M6: 2026-12-19, in 3 full CI-style runs across two VMs, with the window tests from M on after the UI
+  tests. That is the order that hung. All 3 runs passed, and this test took 0.24 to 0.31 s. The runs used a Makefile
+  patch, not merged, that runs the window tests as a target of their own.
+- Not explained: why it hung only after the UI tests.
+- N: none. No CI attempt is known to have failed this way.
+- Status: fixed, and confirmed on the M6. Stays under Potential, since an entry with no CI failure has no N.
 
 ### `ExecDriverChannelTests.testEndingTheCommandsDropsTheInvocationsThatWaitBehindAStalledReader`, a dropped stderr line
 

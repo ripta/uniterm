@@ -65,7 +65,10 @@ The user chose the first option. A session now starts on its pane's grid.
 `testAWindowStartsEachPaneAtItsLaidOutSize` cover the sizes the applets pass.
 
 The wait for `stty size` in the frame capture fixture is gone. The clickable prompt fixture keeps its `redraw=0` mark,
-since `testAResizeLeavesTheClickablePromptOnScreen` resizes on purpose. The fix has not run on the M6.
+since `testAResizeLeavesTheClickablePromptOnScreen` resizes on purpose.
+
+On the M6, `TerminalFrameCaptureTests` passed 5 of 5 rounds with the fix, all 40 test runs. Before the fix, 23 of 35 test
+runs failed there.
 
 ## Found by
 

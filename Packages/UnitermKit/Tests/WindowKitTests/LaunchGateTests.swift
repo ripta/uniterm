@@ -200,6 +200,11 @@ private final class GateFixture {
 
     for store in stores { store.release() }
 
+    // The gate and the file opens hold the windows, and the windows hold both through the registry.
+    // Without this, each test's windows outlive it.
+    registry.launchGate = nil
+    probe.fileOpens = nil
+
     testDefaults.discard()
     try? FileManager.default.removeItem(at: directory)
   }

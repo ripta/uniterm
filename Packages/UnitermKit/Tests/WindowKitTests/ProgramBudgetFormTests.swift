@@ -36,6 +36,9 @@ final class ProgramBudgetFormTests: XCTestCase {
     host.stop()
     fixture.cleanUp()
     try? FileManager.default.removeItem(at: directory)
+
+    fixture = nil
+    host = nil
   }
 
   private func find(_ identifier: String, in view: NSView) -> NSView? {

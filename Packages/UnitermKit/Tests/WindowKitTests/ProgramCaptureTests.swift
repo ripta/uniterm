@@ -137,6 +137,10 @@ final class ProgramCaptureTests: XCTestCase {
 
   override func tearDown() async throws {
     fixture.cleanUp()
+    fixture = nil
+    controller = nil
+    pane = nil
+    applet = nil
   }
 
   private var service: ScreenshotService { controller.commands.screenshots }

@@ -42,6 +42,10 @@ final class QuestionsWireWindowTests: XCTestCase {
     host.stop()
     fixture.cleanUp()
     try? FileManager.default.removeItem(at: directory)
+
+    fixture = nil
+    host = nil
+    peer = nil
   }
 
   private func read() async throws -> ScriptAppMessage {

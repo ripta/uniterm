@@ -32,6 +32,9 @@ final class ScreenshotCommandTests: XCTestCase {
   override func tearDown() async throws {
     pasteboard.releaseGlobally()
     fixture.cleanUp()
+
+    fixture = nil
+    service = nil
   }
 
   /// Opens a capturing pane beside the first and focuses it.

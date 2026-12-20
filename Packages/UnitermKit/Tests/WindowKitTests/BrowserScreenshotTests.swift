@@ -33,6 +33,9 @@ final class BrowserScreenshotTests: XCTestCase {
   override func tearDown() async throws {
     pasteboard.releaseGlobally()
     fixture.cleanUp()
+
+    fixture = nil
+    service = nil
   }
 
   private func addBrowser() throws -> (BrowserApplet, NodeID) {

@@ -73,6 +73,10 @@ final class LaunchOpenApprovalTests: XCTestCase {
 
   override func tearDown() async throws {
     fixture.cleanUp()
+    fixture = nil
+    spy = nil
+    watches = nil
+    coordinator = nil
   }
 
   private var requests: PermissionRequests { fixture.windows.permissionRequests }

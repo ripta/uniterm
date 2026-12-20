@@ -29,6 +29,10 @@ final class PaletteMainThreadReadTests: XCTestCase {
 
   override func tearDown() async throws {
     fixture?.cleanUp()
+    fixture = nil
+    browser = nil
+    stepped = nil
+    wake = nil
   }
 
   private func makeBrowser(_ count: Int) throws -> BrowserApplet {

@@ -48,6 +48,9 @@ final class ScreenshotSaveTests: XCTestCase {
     try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
     try? FileManager.default.removeItem(at: folder)
     fixture.cleanUp()
+
+    fixture = nil
+    service = nil
   }
 
   private func addCapturing(

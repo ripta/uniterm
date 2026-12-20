@@ -58,6 +58,9 @@ final class ExecDriverTrustTests: XCTestCase {
     fixture.cleanUp()
     host.stop()
     try? FileManager.default.removeItem(at: folder)
+
+    host = nil
+    fixture = nil
   }
 
   private func waitUntil(

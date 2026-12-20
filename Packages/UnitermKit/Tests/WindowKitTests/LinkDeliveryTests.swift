@@ -30,6 +30,7 @@ final class LinkDeliveryTests: XCTestCase {
 
   override func tearDown() async throws {
     fixture.cleanUp()
+    fixture = nil
   }
 
   private let web = URL(string: "https://example.com/page")!
