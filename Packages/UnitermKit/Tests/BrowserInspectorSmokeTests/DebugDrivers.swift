@@ -126,10 +126,8 @@ extension WebKitSmokeTests {
         ((try? await page.view.evaluateJavaScript("window.count")) as? NSNumber)?.intValue ?? -1
       }
 
-      func runs(since baseline: Int? = nil) async -> Bool {
-        var before = baseline ?? -1
-
-        if baseline == nil { before = await counts() }
+      func runs() async -> Bool {
+        let before = await counts()
 
         let end = Date().addingTimeInterval(3)
 
@@ -166,15 +164,30 @@ extension WebKitSmokeTests {
         "emulated activation off gives \(plain.value ?? "?"), on gives \(gesture.value ?? "?")")
 
       // The breakpoint stays, and it sits before `count++`, so the resumed tick counts once and the
-      // next tick pauses again. A count read after the resume can already hold that one step, and
-      // then nothing moves past it. The count read while paused is the one the resume must pass.
-      let pausedCount = await counts()
+      // next tick pauses again. WebKit refuses `evaluateJavaScript` on a page paused in the
+      // debugger, so a read through the page cannot tell a page that ran from one that paused
+      // again. The counter is read in the paused frame instead, once before the resume and once
+      // at the pause that the resumed page reaches.
+      func pausedCounter() async throws -> Int {
+        let value = try await control.evaluate(
+          frame: 0, expression: "count", gesture: false)
+
+        return value.value.flatMap { Int($0) } ?? -1
+      }
+
+      let pausedCount = try await pausedCounter()
+      let pausesBefore = log.pauses.count
 
       try control.resume()
 
-      let resumedRuns = await runs(since: pausedCount)
+      let pausedAgain = await SmokePage.until {
+        log.pauses.count > pausesBefore && control.isPaused
+      }
+      let resumedCount = pausedAgain ? try await pausedCounter() : -1
 
-      check(resumedRuns, "a resume runs the page again")
+      check(
+        pausedAgain && resumedCount > pausedCount,
+        "a resume runs the page again: the counter went from \(pausedCount) to \(resumedCount)")
 
       try control.removeBreakpoint(number)
 
