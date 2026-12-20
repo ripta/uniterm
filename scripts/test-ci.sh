@@ -644,19 +644,19 @@ for list in missing.json owned-a-string.json cut-off.json empty.json no-entries.
     "::warning title=UI run's reaches are unknown::"
 done
 
-# The workflow's own step ships with the failure off, and turning it on is one word on its run line.
+# The workflow's own step ships with the failure on, and turning it off is one word on its run line.
 check_step="$(awk '
   /- name: Check the processes this shard reached/ { found = 1; next }
   found && /^        run: / { sub(/^        run: /, ""); print; exit }
 ' "$root/.github/workflows/ci.yml")"
-if [[ "$check_step" != *"--on-outside warn"* ]]; then
-  echo "FAIL: the shard's reach check in ci.yml does not ship with --on-outside warn: \"$check_step\"" >&2
+if [[ "$check_step" != *"--on-outside fail"* ]]; then
+  echo "FAIL: the shard's reach check in ci.yml does not ship with --on-outside fail: \"$check_step\"" >&2
   exit 1
 fi
-echo "PASS: the shard's reach check in ci.yml ships with the failure off"
+echo "PASS: the shard's reach check in ci.yml ships with the failure on"
 
 expect_check_step() {
-  local name="$1" step="$2" list="$3" want="$4" actual=0
+  local name="$1" step="$2" list="$3" want="$4" expected="$5" actual=0
   local dir="$scratch/check-step-$RANDOM"
   mkdir -p "$dir/scripts" "$dir/.build/DerivedData-test"
   cp "$root/scripts/ui-run-reaches.py" "$dir/scripts/"
@@ -665,18 +665,53 @@ expect_check_step() {
   fi
   printf '%s\n' "$step" >"$dir/step.sh"
   (cd "$dir" && env -u GITHUB_ACTIONS bash step.sh >"$dir/out" 2>&1) || actual=$?
-  if [[ "$actual" != "$want" ]] || ! grep -qF "com.google.Chrome, pid 4023" "$dir/out"; then
-    echo "FAIL: $name: expected exit $want with the Chrome entry, got exit $actual" >&2
+  if [[ "$actual" != "$want" ]] || ! grep -qF -- "$expected" "$dir/out"; then
+    echo "FAIL: $name: expected exit $want with \"$expected\", got exit $actual" >&2
     cat "$dir/out" >&2
     exit 1
   fi
   echo "PASS: $name"
 }
 
-expect_check_step "the shipped step reads the shard's list and passes on a reach outside the build" \
-  "$check_step" "$reach/outside.json" 0
-expect_check_step "the step with the failure turned on fails on the same list" \
-  "${check_step/--on-outside warn/--on-outside fail}" "$reach/outside.json" 1
+expect_check_step "the shipped step fails the shard on a reach outside the build" \
+  "$check_step" "$reach/outside.json" 1 "com.google.Chrome, pid 4023"
+expect_check_step "the shipped step passes on a list of only the build's own" \
+  "$check_step" "$reach/own.json" 0 "opened no session outside the build"
+expect_check_step "the shipped step fails on a missing list" \
+  "$check_step" "" 1 "the shard's list of reached processes is unknown"
+expect_check_step "turning the failure off is one word, and the same list then passes" \
+  "${check_step/--on-outside fail/--on-outside warn}" "$reach/outside.json" 0 "com.google.Chrome, pid 4023"
+
+# A shard whose tests pass and whose check fails has not kept a log, and the gesture records in it
+# name the cause of a reach. The collection step must run for that failure too, and the upload must
+# carry the list.
+step_field() {
+  awk -v name="$1" -v field="$2" '
+    $0 ~ "- name: " name { found = 1; next }
+    found && /^      - / { exit }
+    found && $0 ~ "^        " field ":" { sub("^        " field ": ", ""); print; exit }
+  ' "$root/.github/workflows/ci.yml"
+}
+
+if ! grep -qF -- "id: reaches" <(awk '/- name: Check the processes this shard reached/ { found = 1; next } found && /^      - / { exit } found' "$root/.github/workflows/ci.yml"); then
+  echo "FAIL: the shard's reach check in ci.yml has no id for later steps to read" >&2
+  exit 1
+fi
+echo "PASS: the shard's reach check has an id"
+
+collect_if="$(step_field "Collect the kept log if the shard did not keep one" if)"
+if [[ "$collect_if" != *"steps.reaches.outcome == 'failure'"* || "$collect_if" != "always()"* ]]; then
+  echo "FAIL: the collection step does not run when the reach check fails: \"$collect_if\"" >&2
+  exit 1
+fi
+echo "PASS: the collection step runs when the reach check fails"
+
+if ! awk '/- name: Keep the UI test results/ { found = 1; next } found && /^      - / { exit } found' \
+  "$root/.github/workflows/ci.yml" | grep -qF ".build/DerivedData-test/ui-run-reaches.json"; then
+  echo "FAIL: the step that keeps the UI test results does not upload ui-run-reaches.json" >&2
+  exit 1
+fi
+echo "PASS: the step that keeps the UI test results uploads the list"
 
 # The crash report summary decides which crashes are the build's own by the same rule. A report
 # redacts a path under a home folder to /Users/USER/*/<executable>, but keeps the main image's UUID.
@@ -1343,7 +1378,7 @@ expect_split_error "invalid format fails" 1 "A" "invalid line format"
 # calls, so the test proves what the workflow's own script does, not GitHub's scheduling of it.
 followup_script() {
   awk '
-    /- name: Collect kept log if test step did not complete/ { found = 1; next }
+    /- name: Collect the kept log if the shard did not keep one/ { found = 1; next }
     found && /^        run: \|$/ { body = 1; next }
     body && /^$/ { print; next }
     body && /^          / { sub(/^          /, ""); print; next }
