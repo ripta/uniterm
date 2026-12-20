@@ -160,3 +160,4 @@
 | [20261217-a-timed-out-ui-step-keeps-running-its-tests](20261217-a-timed-out-ui-step-keeps-running-its-tests.md) | A UI test step stopped by its timeout keeps running its tests | open |
 | [20261219-a-fast-program-draws-before-its-pane-is-sized](20261219-a-fast-program-draws-before-its-pane-is-sized.md) | A program that draws at once can draw on a grid its pane does not have | fixed |
 | [20261219-many-open-pdfs-can-use-up-the-dispatch-threads](20261219-many-open-pdfs-can-use-up-the-dispatch-threads.md) | Opening many PDFs uses up the process's dispatch threads | fixed |
+| [20261220-a-uniterm-crash-leaves-no-macos-crash-report](20261220-a-uniterm-crash-leaves-no-macos-crash-report.md) | A crash of uniterm ends with an ordinary exit status and leaves no macOS crash report | open |
