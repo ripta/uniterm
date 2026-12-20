@@ -73,6 +73,60 @@ fixed ones.
 
 ## Potential
 
+### `LauncherUITests.testAShortPaneKeepsTheFilterBoxAndScrollsToTheLastEntry`, a reach into Finder
+
+- Seen: 2026-12-19, in a full `make test-app` run in the UI test VM. The test passed, and the run's list named the VM's
+  Finder, reached during it. On CI that reach fails the shard. No CI shard read so far has listed it.
+- Evidence: the reach came as the test asked whether the last entry was hittable, just after the arrow keys.
+- Cause: XCUI asks the system what sits at the entry's place on screen. The list was still scrolling, so that place lay
+  outside its visible part. Inferred: it lay below uniterm's window, over Finder's desktop. No frame was logged.
+- Reproduced: the test alone reached Finder in 2 of 6 runs in the VM.
+- Fix: "Ask whether a launcher entry can be clicked only once it shows". The test compares the entry's frame with the
+  list's first. With the fix, 18 of 18 runs reached nothing.
+- N: none. No CI attempt has failed this way.
+- Status: fixed. Stays under Potential, since an entry with no CI failure has no N.
+
+### `BrowserProgramSaveTests.testSaveTabsShowsTheUsersPanelAndWritesWhatTheUsersSaveWrites`, a save before the title
+
+- Seen: 2026-12-19, once, in a full `make test-package` run in the UI test VM. Line 169 failed: ("130 bytes") is not equal
+  to ("145 bytes").
+- Cause: the test waited for the page to finish loading, not for its title. The title can arrive later. The program's save
+  then wrote a tab with no title, and the user's save after it wrote `, "title": "ok"`. That text is exactly 15 bytes.
+- Fix: "Wait for the page title before comparing two tab saves". The test now waits for the title too.
+- N: none. No CI attempt has failed this way.
+- Status: fixed. Stays under Potential, since an entry with no CI failure has no N.
+
+### Package tests past the 120 s limit, with every dispatch thread blocked under PDFKit and Vision
+
+- Seen: 2026-12-19, CI run 50575840236 attempt 1, `package (1)`, on draft PR #283. That branch was main plus a CI workflow
+  change and one UI test, so it changed nothing a package test runs.
+  `WindowKitTests.WindowScriptingTests.testACallerRefusedAfterTheDirectoryCheckOpensNoPaneAndNoTab` ran for 122 s and was
+  aborted.
+- Evidence: the sample says "Dispatch Thread Soft Limit: 64 reached in 1051 of 1051 samples -- too many dispatch threads
+  blocked in synchronous operations". The blocked threads are these:
+  - 64 on Vision's `VNRecognizeDocumentsRequestRevision1` queue, each in `-[VNRequest performInContext:error:]`, waiting
+    on a semaphore.
+  - 64 on `PDFKit.PDFDocument.formFillingQueue`. 53 of them wait for a slot in Vision's
+    `VNControlledCapacityTasksQueue`, and 11 wait on another queue.
+  - 6 on VectorKit's tile decode queues, waiting on a semaphore.
+- Evidence: the main thread was freeing a map. It waited in VectorKit's `TaskContext::flushTileDecodeQueues`, under
+  `md::World`'s release, for a tile decode queue.
+- Evidence: the thread counts, one line per 5 s. The process held 4 to 8 threads for most of the run. Blocked threads then
+  went from 3 at 03:50:55 to 30 at 03:51:06, 70 at 03:51:42, and 135 at 03:51:58. They never fell again. The climb runs
+  through `TextAsideLoadTests`, `TextViewerCaptureTests`, `TextViewerRemoteTests`, and `TextViewerTabsTests`.
+- Cause, reproduced outside the tests: `PDFView` sends each page that shows to Vision for text recognition. The work blocks
+  its dispatch threads and never lets them go. The named test opens no PDF. It was the next one to need a thread.
+- Evidence: a small program on macOS 27 opened PDFs in windows and then asked the global queue for an answer within 15 s.
+  With 40 documents the answer came, with 86 threads held. With 64 or more it never came. Opening one every 0.5 s hung
+  too. With PDFKit's page analysis off, 100 documents left 4 threads, and the answer came at once.
+- Not known: why the Vision jobs never end, and why this run stalled when others pass.
+- Not the entry on blocked animations below. No thread here is in `-[NSAnimation _runBlocking]`.
+- Fix: "Keep PDFKit from using up the app's dispatch threads". The text viewer turns PDFKit's page analysis off.
+  `PDFPageAnalysisTests` failed before the fix and passes with it.
+- The app had the same fault. See `spec/bugs/20261219-many-open-pdfs-can-use-up-the-dispatch-threads.md`.
+- N: not counted. This is the first CI sighting.
+- Status: fixed. Stays under Potential until CI has enough clean runs.
+
 ### `TerminalFrameCaptureTests`, a child that drew before its terminal had its size
 
 - Seen: 2026-12-19, in local loops on the new CI machine, an Apple M6 with macOS 26.6.2 in a Tart VM. With the class run

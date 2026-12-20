@@ -44,6 +44,29 @@ final class DropThroughPDFView: PDFView {
   /// Called for a find action sent down the responder chain.
   var onFindAction: ((BuiltInFindAction) -> Void)?
 
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    stopPageAnalysis()
+  }
+
+  required init?(coder: NSCoder) {
+    super.init(coder: coder)
+    stopPageAnalysis()
+  }
+
+  /// Stops PDFKit from sending each page that shows to Vision for text recognition.
+  ///
+  /// That work can block its dispatch threads and never let them go. With 64 documents open it holds
+  /// every thread the process may have, and nothing else in the app that needs one runs again.
+  ///
+  /// PDFKit has no public setting for this, so the key is checked first. On a system without it, the
+  /// view keeps PDFKit's default.
+  private func stopPageAnalysis() {
+    guard responds(to: NSSelectorFromString("setDocumentAnalysisEnabled:")) else { return }
+
+    setValue(false, forKey: "documentAnalysisEnabled")
+  }
+
   @objc func performFindPanelAction(_ sender: Any?) {
     guard let action = BuiltInFindAction(sender: sender) else { return }
 

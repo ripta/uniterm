@@ -159,3 +159,4 @@
 | [20261216-repl-stuck-in-c-tests-interrupt-on-a-blocked-thread](20261216-repl-stuck-in-c-tests-interrupt-on-a-blocked-thread.md) | Two REPL stuck-in-C tests send the first interrupt on a blocked thread, not a started read | open, not confirmed |
 | [20261217-a-timed-out-ui-step-keeps-running-its-tests](20261217-a-timed-out-ui-step-keeps-running-its-tests.md) | A UI test step stopped by its timeout keeps running its tests | open |
 | [20261219-a-fast-program-draws-before-its-pane-is-sized](20261219-a-fast-program-draws-before-its-pane-is-sized.md) | A program that draws at once can draw on a grid its pane does not have | fixed |
+| [20261219-many-open-pdfs-can-use-up-the-dispatch-threads](20261219-many-open-pdfs-can-use-up-the-dispatch-threads.md) | Opening many PDFs uses up the process's dispatch threads | fixed |

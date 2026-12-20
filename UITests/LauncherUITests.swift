@@ -193,13 +193,14 @@ final class LauncherUITests: UnitermUITestCase {
     attach(window, named: "launcher-quarter-height")
 
     let last = pane.buttons["launcher-canvas"]
+    let list = pane.scrollViews.firstMatch
 
-    XCTAssertFalse(last.isHittable, "the pane is tall enough to show every entry")
+    XCTAssertFalse(
+      entryIsInReach(last, in: list), "the pane is tall enough to show every entry")
 
     // Which way a wheel moves the list follows the machine's scroll direction setting, and CI
     // runners differ in it. The list starts at the top, so a wheel that goes up moves nothing.
     // The wheel then goes the other way. A list that scrolls neither way still fails.
-    let list = pane.scrollViews.firstMatch
     var wheels = ["before: \(scrollReport(list, last: last))"]
 
     // The wheel goes through the shared call, which settles the pointer on the list first. The
@@ -207,7 +208,7 @@ final class LauncherUITests: UnitermUITestCase {
     sendWheel(
       deltaY: -1000, at: list, in: window, context: scrollReport(list, last: last))
 
-    if !waitUntilHittable(last, timeout: 2) {
+    if !pollUntil(timeout: 2, { entryIsInReach(last, in: list) }) {
       wheels.append("after -1000: \(scrollReport(list, last: last))")
       attach(window, named: "launcher-quarter-height-first-wheel")
 
@@ -215,7 +216,7 @@ final class LauncherUITests: UnitermUITestCase {
         deltaY: 1000, at: list, in: window, context: scrollReport(list, last: last))
     }
 
-    let scrolled = waitUntilHittable(last)
+    let scrolled = pollUntil(timeout: 5) { entryIsInReach(last, in: list) }
 
     if !scrolled {
       wheels.append("after +1000: \(scrollReport(list, last: last))")
@@ -235,9 +236,25 @@ final class LauncherUITests: UnitermUITestCase {
 
     XCTAssertTrue(
       waitFor(last, timeout: 5) { $0 == "selected" }, "the arrow keys did not reach the last entry")
-    XCTAssertTrue(waitUntilHittable(last), "the last entry is out of sight. \(focusReport(app))")
+    XCTAssertTrue(
+      pollUntil(timeout: 5) { entryIsInReach(last, in: list) },
+      "the last entry is out of sight. \(focusReport(app))")
     Thread.sleep(forTimeInterval: 0.5)
     attach(window, named: "launcher-quarter-height-last")
+  }
+
+  /// Whether a person could click `entry`: its middle lies in the list's visible part, and nothing
+  /// covers it there.
+  ///
+  /// `isHittable` asks the system what sits at the entry's place on screen. A scrolled-out entry's
+  /// place can lie below uniterm's window, and XCUI then opens an automation session into the app
+  /// under it. So the frames are compared first.
+  private func entryIsInReach(_ entry: XCUIElement, in list: XCUIElement) -> Bool {
+    guard entry.exists, list.exists else { return false }
+
+    let frame = entry.frame
+
+    return list.frame.contains(CGPoint(x: frame.midX, y: frame.midY)) && entry.isHittable
   }
 
   /// Where the list stands, for a wheel that seemed to move nothing. The scroller's value says

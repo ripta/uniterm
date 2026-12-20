@@ -139,7 +139,12 @@ final class BrowserProgramSaveTests: XCTestCase {
     let (_, opened) = try driver.open("/")
 
     driver.powers = []
-    await harness.host.until("the page loads") { opened.record.url != nil && !opened.isLoading }
+
+    // The title can arrive after the load ends. Both saves record it, so a save before it arrives
+    // would write a different file.
+    await harness.host.until("the page loads and its title arrives") {
+      opened.record.url != nil && opened.record.title != nil && !opened.isLoading
+    }
 
     let handle = try save(driver)
     let request = try XCTUnwrap(panel.requests.first)
