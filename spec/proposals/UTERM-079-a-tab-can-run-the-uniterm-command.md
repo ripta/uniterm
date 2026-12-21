@@ -316,6 +316,11 @@ None.
   `<pid>.sock` path the instance would have used. An instance whose home folder is unknown has no folder to name a path
   in, and no command can find an address there either, so it sets no `UNITERM_SOCKET`. The folder-failure case with a
   known home is unchanged.
+- 2026-12-21 (run best guess): M2's installer note gives no line for a folder whose path holds a double quote, a
+  backslash, a dollar sign, a backtick, a colon, an exclamation mark, or a line break. It asks the user to add the folder
+  instead. A pasted line could not keep such a name literal. A colon would split `PATH`, and an exclamation mark
+  triggers history expansion when pasted. The user did not choose the character list. A different list changes only
+  which folders get the note.
 
 ## References
 

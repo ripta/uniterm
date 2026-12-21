@@ -187,3 +187,27 @@ about 0.010 s.
 - SourceKit's `Sendable` warning on the installer did not reproduce in a package build. It is editor noise on an
   unchanged line.
 - `adr-impact`: no conflicts. ADR-17's same-words principle holds through the shared title.
+
+## Row review
+
+The holistic review of M1-M2 found one proposal finding and four notes. It found no correctness, security, or
+plan-conformance finding. `adr-impact` found no conflicts. It called placing the title constant in `ScriptWire`
+consistent with ADR-13, since a plain string is not a wire message. It raised one borderline candidate: an instance's
+identity is never inherited from a parent instance. The proposal's Decision Log already declined that candidate on
+2026-12-15, so it is not recorded again.
+
+Fixes, committed as "Log the installer's line guard and fill in the docs":
+
+- M2's choice to give no line for a folder with a character a pasted line cannot keep literal gets its own Decision Log
+  entry, marked as a run best guess.
+- The docs section adds that an installed `uniterm` earlier on `PATH` wins, that a link to another build is refused
+  with this app's own command named, and that a tab of a uniterm whose scripting failed answers not reachable.
+- `scripts/check-pane-command-folder.sh` fails an empty folder with its intended message under bash 3.2 too.
+- Two comments read plainly: the one on `startScripting`, and the header of `ScriptStartupTests`, which no longer names
+  a sibling class.
+
+Checks for the fixes: `make fmt-check`, `make lint`, and `make check` pass. `CommandLineToolDocsTests` and
+`ScriptStartupTests` in the VM ran 7 tests, 0 failures. `make test-helper-sandbox` in the VM passes with the edited
+script. The script run by hand on an empty folder prints its message and exits 1 under `/bin/bash` 3.2 and Homebrew
+bash. The reach check did not run again: the fixes change docs, comments, a proposal, and a test script's error path.
+The script's empty-folder layout is left in the session scratchpad.

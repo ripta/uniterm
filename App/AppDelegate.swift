@@ -324,9 +324,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
   }
 
-  /// Starts the host over the listener that script helpers connect to, which began before the
-  /// terminal engine did. A failure to listen leaves the app running without scripting, and says
-  /// so.
+  /// Starts the script host on the listener that `scripting` began before the terminal engine was
+  /// built. A failure to listen leaves the app running without scripting, and says so.
   private func startScripting(
     windows: WindowSet, scripting: ScriptStartup, command: BundleHelperIdentity
   ) {

@@ -9,8 +9,7 @@ import XCTest
 /// The address every pane of an instance names, decided as the listener starts. It proves who names
 /// which address: the owner of the well-known address, an instance that is not the owner, and an
 /// instance whose scripting failed, including one whose folder could not be made. It cannot prove
-/// that the app starts the listener before its engine, which `ChildEnvironmentTests` covers from
-/// the engine's side, since the engine takes the address as it is built.
+/// that the app starts the listener before it builds its engine, since it never builds one.
 final class ScriptStartupTests: XCTestCase {
   private var directory: URL!
   private var listeners: [ScriptListener] = []

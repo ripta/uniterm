@@ -33,6 +33,11 @@ for entry in "$folder"/*; do
   names+=("${entry##*/}")
 done
 
+# An empty array expands as unbound under set -u on bash 3.2, so an empty folder is handled first.
+if [[ ${#names[@]} -eq 0 ]]; then
+  fail "the pane command folder holds '', not 'ghostty uniterm'"
+fi
+
 listed="$(printf '%s\n' "${names[@]}" | sort | tr '\n' ' ')"
 
 [[ "$listed" == "ghostty uniterm " ]] \

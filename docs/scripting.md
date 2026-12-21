@@ -8,6 +8,13 @@ alias is. The [Janet functions](#the-functions) it calls are in the `uniterm` mo
 
 A tab in a uniterm window already has the `uniterm` command. It runs against the uniterm that owns the tab.
 
+A tab's `PATH` ends with the folder that holds that command. An installed `uniterm` earlier on `PATH` wins over the
+tab's own. When that installed command is a link to another build, the app refuses it. The refusal names this app's own
+command, which you can run instead.
+
+A tab of a uniterm whose scripting failed to start has no listener to reach. The command there answers that no uniterm
+is reachable.
+
 A shell outside uniterm needs the command installed. Choose Install Command Line Tool in the app menu, and pick a
 folder. uniterm links its own command there. When the folder is not one of the usual folders on `PATH`, uniterm names
 the line to add to your shell's startup file. For `~/.local/bin`, add this line to `~/.zshrc` or `~/.bash_profile`:
