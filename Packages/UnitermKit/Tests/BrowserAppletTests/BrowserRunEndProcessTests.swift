@@ -30,8 +30,6 @@ final class BrowserRunEndProcessTests: XCTestCase {
     }
   }
 
-  private struct Unmet: Error {}
-
   private func make(hang: HangPolicy) async throws -> BrowserHarness {
     try await BrowserHarness.make(
       services: .testing(hang: hang), hosting: .focusedWindow, handler: Self.pages)
@@ -117,19 +115,6 @@ final class BrowserRunEndProcessTests: XCTestCase {
     return popup
   }
 
-  /// Records the opener's content process, and checks that the pop-up runs in it.
-  private func sharedProcess(of opener: BrowserTab, and popup: BrowserTab) throws -> ProcessRecord {
-    let content = try XCTUnwrap(WebContent.record(of: opener.webView), "no content process")
-
-    guard WebContent.processID(of: popup.webView) == content.pid else {
-      WebContent.end(content)
-      XCTFail("the pop-up does not share its opener's process, so nothing here is tested")
-      throw Unmet()
-    }
-
-    return content
-  }
-
   /// Raises a dialog in the page from outside any run, and returns once the pane holds it.
   private func raise(
     _ source: String, in tab: BrowserTab, _ harness: BrowserHarness
@@ -154,10 +139,6 @@ final class BrowserRunEndProcessTests: XCTestCase {
     XCTAssertTrue(card.shown?.tab === tab, "the card shows another tab's dialog")
 
     card.accept()
-  }
-
-  private func waitUntilGone(_ pid: pid_t, in harness: BrowserHarness, _ what: String) async {
-    await harness.eventually(what, seconds: 15) { !WebContent.isRunning(pid) }
   }
 
   /// Fails for a tab that still carries the run's end, by the marker, by either list, or by what

@@ -83,16 +83,7 @@ final class BrowserPageWaitTests: XCTestCase {
 
   /// Loads the opener and opens a pop-up from it, which opens selected, with the keyboard in it.
   private func openerAndPopUp(_ harness: BrowserHarness) async throws -> (BrowserTab, BrowserTab) {
-    await harness.load("/opener", expecting: "Opener")
-
-    let opener = harness.tab
-
-    await harness.run("window.open('/popup')")
-    await harness.host.until("the pop-up loads") {
-      harness.applet.tabCount == 2 && harness.applet.title == "Popup" && !harness.tab.isLoading
-    }
-
-    let popup = harness.tab
+    let (opener, popup) = await openPopUp(in: harness)
     let window = try XCTUnwrap(harness.window)
 
     window.contentView?.layoutSubtreeIfNeeded()
@@ -1020,15 +1011,6 @@ final class BrowserPageWaitTests: XCTestCase {
     addTeardownBlock { @MainActor in window.close() }
 
     return window
-  }
-
-  /// Makes `tab`'s page read as filling `window`, as WebKit's fullscreen window would hold it.
-  private func fillTheScreen(with tab: BrowserTab, in window: NSWindow?) {
-    tab.fullscreenStateOf = { _ in .inFullscreen }
-    tab.fullscreenStateChanged()
-    tab.fullscreenWindow = window
-
-    addTeardownBlock { @MainActor in tab.fullscreenStateOf = { $0.fullscreenState } }
   }
 
   /// What a script returned once it went on.

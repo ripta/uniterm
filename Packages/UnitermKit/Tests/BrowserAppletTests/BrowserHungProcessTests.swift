@@ -412,10 +412,6 @@ final class BrowserHungProcessTests: XCTestCase {
     view.evaluateJavaScript("while (true) {}", completionHandler: nil)
   }
 
-  private func waitUntilGone(_ pid: pid_t, in harness: BrowserHarness, _ what: String) async {
-    await harness.eventually(what, seconds: 15) { !WebContent.isRunning(pid) }
-  }
-
   /// A live sample compares a process's processor time with real time, so a test that reads an
   /// idle page live lets a third of a second pass between two readings.
   private func letTimePass(in harness: BrowserHarness) async {
@@ -516,10 +512,6 @@ final class BrowserHungProcessTests: XCTestCase {
     await harness.load("/a", expecting: "A")
 
     let opener = harness.tab
-    let content = try XCTUnwrap(WebContent.record(of: opener.webView))
-    let pid = content.pid
-
-    defer { WebContent.end(content) }
 
     await harness.run("window.open('/popup')")
     await harness.host.until("the pop-up opens") {
@@ -527,10 +519,10 @@ final class BrowserHungProcessTests: XCTestCase {
     }
 
     let popup = harness.tab
+    let content = try sharedProcess(of: opener, and: popup)
+    let pid = content.pid
 
-    guard WebContent.processID(of: popup.webView) == pid else {
-      return XCTFail("the pop-up does not share its opener's process, so nothing here is tested")
-    }
+    defer { WebContent.end(content) }
 
     let alert = Task { @MainActor in
       _ = try? await opener.webView.evaluateJavaScript("alert('x'); 1")

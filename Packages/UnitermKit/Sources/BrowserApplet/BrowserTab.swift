@@ -1030,8 +1030,12 @@ final class BrowserTab: NSObject {
   ///
   /// A tab with a dialog of its own has its process ended first, even when another tab uses it.
   /// Otherwise the page would resume on the dismissed answer. A tab with no dialog has no answer to
-  /// resume on, and dropping its view ends its document. So its process ends only when no other
-  /// live view uses it, which spares a pop-up's opener that waits in its own dialog.
+  /// resume on. So its process ends only when no other live view uses it, which spares a pop-up's
+  /// opener that waits in its own dialog.
+  ///
+  /// Dropping the view does not stop code that is still running in a spared process. A pop-up that
+  /// is busy, or waits inside its opener's dialog, keeps running there. Only a kill would stop it,
+  /// and the kill would end the opener's page.
   func rebuildAfterRun() {
     guard !isClosed else { return }
 

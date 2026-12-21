@@ -195,3 +195,12 @@ The decision is "What happens to a blocked page in fullscreen?".
 - Left open: a second, identical notice while the banner is still up is not announced again. The status bar still records it.
 - The freeze check flagged hunks in UTERM-003, 017, 042, 058, 072 and 075. All have origin `other`, and none is this run's.
 - Hearing the notice with VoiceOver is left to the user.
+
+## Row review
+
+- `adr-impact`: no conflict, no uncovered decision.
+- Review: no cross-milestone defect. Every milestone reads the waiting-dialog rule the same way.
+- Fixed: the user's ruling on M3's known limit is in the Decision Log, with the decision's premise sentence and "Leaves undone" amended to match. The bug file says the limit is accepted.
+- Fixed: stale comments in `PageWaits`, `BrowserApplet` and `BrowserTab.rebuildAfterRun`, and the run-end file's header.
+- Fixed: test helpers that each milestone had copied now live in `PopUpFixtures.swift`. No assertion changed.
+- Checks: `make lint`, `make check`, and `BrowserAppletTests` (1076 tests, 21 skipped, no failures).

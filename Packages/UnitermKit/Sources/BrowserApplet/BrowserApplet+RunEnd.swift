@@ -12,9 +12,7 @@ import OSLog
 /// shows a post result is spared, with a marker and a "Rebuild Tab" action. A rebuild never resends
 /// a form and never asks. A dialog on the page is the one thing it waits for.
 ///
-/// A rebuild ends the old page's content process only when no other tab uses it, unless the page
-/// waits in a dialog of its own. A pop-up shares its opener's process, so the opener keeps its page
-/// and its dialog when the run's pop-up is rebuilt.
+/// `BrowserTab.rebuildAfterRun` says when a rebuild ends the old page's content process.
 extension BrowserApplet {
   /// The tabs the run owned, and the pop-ups its scripted pages opened.
   private func tabs(endedBy caller: AppletCaller?) -> [BrowserTab] {

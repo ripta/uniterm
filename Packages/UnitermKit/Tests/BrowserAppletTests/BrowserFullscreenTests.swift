@@ -748,16 +748,12 @@ final class BrowserFullscreenTests: XCTestCase {
     let harness = try await BrowserHarness.make(
       services: .testing(hang: policy), hosting: .window, handler: Self.handler())
 
-    await harness.load("/opener", expecting: "Opener")
-
-    let opener = harness.tab
-
-    await harness.run("window.open('/popup')")
-    await harness.host.until("the pop-up loads") {
-      harness.applet.tabCount == 2 && harness.applet.title == "Popup" && !harness.tab.isLoading
+    addTeardownBlock { @MainActor in
+      webkit?.close()
+      harness.stop()
     }
 
-    let popup = harness.tab
+    let (opener, popup) = await openPopUp(in: harness)
     let answers = Answers()
     let dialog = PageDialog(kind: .confirm, message: "Keep going?", source: "", tab: opener) {
       answers.all.append($0)
@@ -767,16 +763,7 @@ final class BrowserFullscreenTests: XCTestCase {
     XCTAssertTrue(
       PageWaits.tab(keeping: popup) === opener, "the pop-up does not wait on the opener")
 
-    popup.fullscreenStateOf = { _ in .inFullscreen }
-    popup.fullscreenStateChanged()
-    popup.fullscreenWindow = webkit
-
-    addTeardownBlock { @MainActor in
-      popup.fullscreenStateOf = { $0.fullscreenState }
-      webkit?.close()
-      harness.stop()
-    }
-
+    fillTheScreen(with: popup, in: webkit)
     popup.fullscreenBound.requestToLeave()
 
     return (harness, opener, popup, answers)

@@ -12,7 +12,8 @@ import WebKit
 ///
 /// The live dialog lists are held weakly, and which tabs wait is read from their pending dialogs at
 /// each call. Nothing here keeps a copy of dialog state, so nothing can go stale. Each list
-/// announces a change as a dialog starts or ends, and every browser pane then checks its page again.
+/// announces a change as a dialog starts or ends. Every browser pane then checks its page again, and
+/// so does every closed page still in fullscreen.
 @MainActor
 enum PageWaits {
   private static let lists = NSHashTable<PageDialogs>.weakObjects()
@@ -31,7 +32,8 @@ enum PageWaits {
     lists.allObjects.flatMap { $0.pending.compactMap(\.tab) }
   }
 
-  /// Tells every browser pane that a dialog started or ended.
+  /// Tells every browser pane, and every closed page still in fullscreen, that a dialog started or
+  /// ended.
   static func changed() {
     for case let listener as any PageWaitListener in listeners.allObjects {
       listener.pageWaitsChanged()

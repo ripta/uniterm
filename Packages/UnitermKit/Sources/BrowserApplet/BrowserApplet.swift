@@ -1476,6 +1476,9 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
 
   /// A dialog in some pane started or ended, so the page this pane shows may have left reach or come
   /// back into it.
+  ///
+  /// A tab of this pane that fills the screen has the dialogs it waits on dismissed, since it can
+  /// neither answer nor leave while they wait.
   func pageWaitsChanged() {
     guard !closed else { return }
 

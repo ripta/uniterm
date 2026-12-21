@@ -179,7 +179,7 @@ run end, or a hang bound on a reload of the pop-up, can kill the process under a
 The opener's page dies, its dialog is dismissed, and input it held but had not sent is lost. The run-end path is traced
 in code. The hang-bound path is not probed.
 
-Chosen, amended 2026-12-15; see Decision Log:
+Chosen:
 
 - A rebuild at run end, of a tab with no dialog of its own, drops the old view and ends its content process only when
   no other live view uses that process. That is the check `killUnused` already makes against `LiveContentViews`. A
@@ -190,13 +190,15 @@ Chosen, amended 2026-12-15; see Decision Log:
   "Which pages leave the tree?". It does not replace the view, so it ends no process.
 
 The kill on a rebuild exists so that a page waiting in its own dialog never resumes on the answer. A tab with no
-dialog has no answer to resume on. Dropping its view ends its document without the kill. Deferring the rebuild instead
-would not help: the rebuild would still end the shared process after the opener's dialog is answered, so the opener's
-page would die right after the user answered it.
+dialog has no answer to resume on. Dropping its view ends its document without the kill, unless code in it is still
+running, as "Leaves undone" says. Deferring the rebuild instead would not help: the rebuild would still end the
+shared process after the opener's dialog is answered, so the opener's page would die right after the user answered it.
 
 Leaves undone: when a scripted tab waits in its own dialog at run end, answering it still ends the process another tab
 shares, as today. That tab reloads, and input it held is lost. A process that spins and is shared with another tab
-is still ended by the hang bound, as today, since it serves no waiting dialog.
+is still ended by the hang bound, as today, since it serves no waiting dialog. A run pop-up that is busy, or waits
+inside its opener's dialog, when the run ends keeps running its code in the spared opener's process. Only a kill would
+stop it, and the kill would end the opener's page. The user accepted this limit. Amended 2026-12-20; see Decision Log.
 
 **Decided by:** user, 2026-12-15
 
@@ -761,6 +763,12 @@ Depends on UTERM-078 M2, which lets pages enter fullscreen.
 - 2026-12-20 (work-queue, override pending): In M4's fix round, a second pending override on the same decision. The
   dismissal happens only while the page's fullscreen window is on screen, which narrows "While a page in the dialog's
   process is fullscreen". Once that window is gone the card is reachable and nothing covers the screen.
+- 2026-12-20: The user kept "Do run end and the hang bound use the same rule?" as built, and accepted its known limit.
+  The run asked how run end should treat a run pop-up's process that a spared opener shares, when the pop-up keeps
+  running. The user answered "Ok, so don't kill the process, right?". The decision said "Dropping its view ends its
+  document without the kill." M3's probes showed that is wrong: the code of a run pop-up that is busy, or waits inside
+  its opener's dialog, keeps running in the spared process after its view is dropped. That sentence now names the
+  exception, and "Leaves undone" names the limit. The decision's direction is unchanged.
 
 ## References
 

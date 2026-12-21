@@ -140,4 +140,5 @@ page. What stays undone is in UTERM-080's "As built" blocks. The parts a user ca
 
 - VoiceOver was not tried. Hearing the pane's banner, and the cursor's place in the dialog and pop-up cases, are hand
   checks.
-- How a run's end treats a process that another tab shares is open with the user. See UTERM-080 M3.
+- A run pop-up that is busy, or waits inside its opener's dialog, when the run ends keeps running its code in the
+  spared opener's process. The user accepted this limit. See UTERM-080 M3's "As built".
