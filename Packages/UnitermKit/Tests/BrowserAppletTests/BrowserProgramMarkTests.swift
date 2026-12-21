@@ -109,11 +109,17 @@ final class BrowserProgramMarkTests: XCTestCase {
   /// open, and the seventh is refused for want of an Opening turn and opens no tab.
   func testAGestureScriptsWindowSpendsAnOpeningTurn() async throws {
     let harness = try await make()
+    var now: TimeInterval = 1_000
+
+    // Opening the page spends one of the program's opening turns. The clock is pinned before that
+    // open and moved on by one refill after it, so the six windows find a full bucket on a machine
+    // of any uptime.
+    harness.host.recording.budgets.clock = { now }
+
     let driver = controller(harness)
     let (tab, _) = try await opened(driver, "/blank")
-    let clock = 1_000.0
 
-    harness.host.recording.budgets.clock = { clock }
+    now += ProgramBudgetKind.opening.size.refill
 
     for number in 1...6 {
       try await finish(driver, "run-gesture-script", "window.open('/popup'); return 1", on: tab)
