@@ -1000,4 +1000,213 @@ final class BrowserPageWaitTests: XCTestCase {
 
     XCTAssertTrue(text.hasPrefix("%PDF-"))
   }
+
+  // MARK: A page in fullscreen
+
+  private static let dismissedOpener =
+    "uniterm dismissed the dialog in the tab \u{201C}Opener\u{201D}. A page in fullscreen shares that "
+    + "tab's process and cannot answer while the dialog waits."
+
+  /// A window that stands in for WebKit's fullscreen window. It is on screen, so the page reads as
+  /// filling it, and it closes with the test.
+  private func screenWindow() -> NSWindow {
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 10, height: 10), styleMask: .borderless,
+      backing: .buffered, defer: false)
+
+    window.isReleasedWhenClosed = false
+    window.orderFrontRegardless()
+
+    addTeardownBlock { @MainActor in window.close() }
+
+    return window
+  }
+
+  /// Makes `tab`'s page read as filling `window`, as WebKit's fullscreen window would hold it.
+  private func fillTheScreen(with tab: BrowserTab, in window: NSWindow?) {
+    tab.fullscreenStateOf = { _ in .inFullscreen }
+    tab.fullscreenStateChanged()
+    tab.fullscreenWindow = window
+
+    addTeardownBlock { @MainActor in tab.fullscreenStateOf = { $0.fullscreenState } }
+  }
+
+  /// What a script returned once it went on.
+  private final class Resumed {
+    var value: String?
+  }
+
+  /// Lets every task the main actor holds run, so a dismissal put off by one turn has had its turn.
+  private func settle() async {
+    for _ in 0..<3 { await Task { @MainActor in }.value }
+  }
+
+  /// Catches a real alert in an opener whose pop-up fills the screen, which leaves the screen taken,
+  /// the card out of reach, and every snapshot of the app waiting on the pop-up. On every macOS build
+  /// probed, no exit could finish while the alert waited. The alert is dismissed, so the opener's
+  /// script goes on with the answer a closed card gives. The pane's banner and the status bar name
+  /// the tab, and the pop-up is not asked to leave. Whether VoiceOver reads the banner is left to a
+  /// person.
+  func testAnAlertThatStartsWhileAPopUpOfItsProcessFillsTheScreenIsDismissedAndNamed() async throws
+  {
+    let harness = try await make()
+    defer { harness.stop() }
+
+    let (opener, popup) = try await openerAndPopUp(harness)
+    var asked = 0
+
+    popup.cancelFullscreenWindow = { _ in asked += 1 }
+    fillTheScreen(with: popup, in: screenWindow())
+
+    let resumed = Resumed()
+
+    Task { @MainActor in
+      resumed.value =
+        (try? await opener.webView.evaluateJavaScript("alert('x'); 'resumed'")) as? String
+    }
+
+    await harness.eventually("the opener's script goes on") { resumed.value != nil }
+
+    XCTAssertEqual(resumed.value, "resumed")
+    XCTAssertEqual(
+      opener.contentProcessID, popup.contentProcessID, "the pop-up has its own process")
+    XCTAssertNil(harness.applet.dialogs.first(for: opener))
+    XCTAssertEqual(harness.host.recording.banners.last??.text, Self.dismissedOpener)
+    XCTAssertTrue(
+      harness.host.recording.posts.contains {
+        $0.level == .warning && $0.text == Self.dismissedOpener
+      },
+      "the status bar keeps no record. \(harness.host.recording.posts)")
+    XCTAssertEqual(asked, 0, "the pop-up was asked to leave, which waits on the process")
+    XCTAssertTrue(popup.isUp)
+  }
+
+  /// Catches a dialog left waiting because the page that fills the screen is in another pane. The
+  /// dialog's own pane dismisses it and shows the banner. The shared process is made up, since WebKit
+  /// made no such pair on demand in a probe.
+  func testADialogWhosePageFillsTheScreenFromAnotherPaneIsDismissedThere() async throws {
+    let fake = FakeProcesses()
+    let first = try await make(fake)
+    let second = try await make(fake)
+    defer {
+      first.stop()
+      second.stop()
+    }
+
+    await first.load("/opener", expecting: "Opener")
+    await second.load("/popup", expecting: "Popup")
+
+    fillTheScreen(with: second.tab, in: screenWindow())
+
+    let dialog = ask(in: first.tab, first)
+
+    await first.eventually("the dialog is dismissed") { dialog.isAnswered }
+
+    XCTAssertNil(first.applet.dialogs.first(for: first.tab))
+    XCTAssertEqual(first.host.recording.banners.last??.text, Self.dismissedOpener)
+    XCTAssertTrue(second.host.recording.banners.isEmpty, "the banner went to the page's pane")
+  }
+
+  /// Catches a dialog dismissed when nothing holds the screen for it: the page's fullscreen window
+  /// is gone, as after a tab switch on macOS 26, or the page that fills the screen runs in another
+  /// process. The user can reach the card in both, so the dialog waits for them.
+  func testADialogWaitsWhenNoPageOfItsProcessHoldsTheScreen() async throws {
+    let fake = FakeProcesses()
+    let harness = try await make(fake)
+    defer { harness.stop() }
+
+    let (opener, popup) = try await openerAndPopUp(harness)
+
+    fillTheScreen(with: popup, in: nil)
+
+    let first = ask(in: opener, harness)
+
+    await settle()
+
+    XCTAssertFalse(first.isAnswered, "a dialog nothing covers was dismissed")
+
+    harness.applet.dialogs.settle(first, .accepted)
+    fake.set(200, for: popup.webView)
+    popup.fullscreenWindow = screenWindow()
+
+    let second = ask(in: opener, harness)
+
+    await settle()
+
+    XCTAssertFalse(second.isAnswered, "a dialog of another process was dismissed")
+    XCTAssertTrue(harness.host.recording.banners.isEmpty)
+  }
+
+  /// Catches a closed tab's page, still in WebKit's fullscreen window, that holds the screen for its
+  /// opener's dialog. No tab holds the page, so it is known by its process. The dialog is dismissed,
+  /// and the bound on the page never offers to end that process, which would end the opener's page.
+  /// A page known by a process that started at another time is a later process that reused the id,
+  /// and serves no dialog.
+  func testAClosedPageInFullscreenHasTheDialogOfItsProcessDismissed() async throws {
+    let fake = FakeProcesses()
+    let harness = try await make(fake)
+    defer { harness.stop() }
+
+    await harness.load("/opener", expecting: "Opener")
+
+    let timer = ManualHangTimer()
+    let process = WebContentProcess(
+      pathOf: { _ in nil }, sample: { _ in nil },
+      identify: { ContentProcessIdentity(pid: $0, startedMicroseconds: 1) },
+      readIdentifier: { _ in nil })
+    let closed = { (started: Int) in
+      ClosedFullscreenSubject(
+        title: "Popup", holdsUnsentInput: false,
+        identity: ContentProcessIdentity(pid: 100, startedMicroseconds: started), spinSample: nil,
+        process: process, screenWindow: self.screenWindow(), paneWindow: harness.window)
+    }
+    let subject = closed(1)
+    let reused = closed(2)
+    let bound = FullscreenBound(policy: timer.policy)
+
+    FullscreenWatches.adopt(bound, for: subject, policy: timer.policy)
+    addTeardownBlock { @MainActor in bound.pageLeft() }
+
+    let dialog = ask(in: harness.tab, harness)
+
+    XCTAssertTrue(subject.waitsOnAnotherTabsDialog)
+    XCTAssertFalse(reused.waitsOnAnotherTabsDialog, "a reused process id was taken for the page's")
+
+    await harness.eventually("the dialog is dismissed") { dialog.isAnswered }
+
+    XCTAssertEqual(harness.host.recording.banners.last??.text, Self.dismissedOpener)
+  }
+
+  /// Catches an opener whose run ended while its dialog waited, and whose dialog a fullscreen page of
+  /// its process meets, that is dismissed so its scripted page resumes on the answer, or rebuilt with
+  /// a notice that hides what the rebuild did. The rebuild is the one the user's own answer gives. It
+  /// ends the tab's process, and the fullscreen page that shares it, so the notice says both. The
+  /// shared process is made up, and no process is signalled.
+  func testAnOpenerDueARebuildIsRebuiltAndTheNoticeSaysThePageEnded() async throws {
+    let fake = FakeProcesses()
+    let harness = try await make(fake)
+    defer { harness.stop() }
+
+    let (opener, popup) = try await openerAndPopUp(harness)
+
+    fillTheScreen(with: popup, in: screenWindow())
+    harness.applet.rebuildWaiting.insert(opener.id)
+
+    let dialog = ask(in: opener, harness)
+
+    await harness.eventually("the opener is rebuilt") {
+      !harness.applet.rebuildWaiting.contains(opener.id)
+    }
+
+    let rebuilt =
+      "uniterm rebuilt the tab \u{201C}Opener\u{201D}, whose run had ended while its dialog waited. "
+      + "A page in fullscreen shared that tab's process, and that page ended too."
+
+    XCTAssertTrue(dialog.isAnswered)
+    XCTAssertNil(harness.applet.dialogs.first(for: opener))
+    XCTAssertEqual(harness.host.recording.banners.last??.text, rebuilt)
+    XCTAssertTrue(
+      harness.host.recording.posts.contains { $0.level == .warning && $0.text == rebuilt },
+      "the status bar keeps no record. \(harness.host.recording.posts)")
+  }
 }

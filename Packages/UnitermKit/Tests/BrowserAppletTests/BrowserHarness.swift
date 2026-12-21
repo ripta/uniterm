@@ -45,6 +45,11 @@ final class EventHost: AppletHost {
 
   func appletDidExit(_ applet: any Applet) { recording.appletDidExit(applet) }
 
+  func applet(_ applet: any Applet, loadFailure notice: LoadFailureNotice?) {
+    recording.applet(applet, loadFailure: notice)
+    events.continuation.yield()
+  }
+
   func appletDidChange(_ applet: any Applet) {
     recording.appletDidChange(applet)
     events.continuation.yield()

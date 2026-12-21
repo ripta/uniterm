@@ -135,6 +135,10 @@ protocol BrowserTabDelegate: AnyObject {
   /// is not there, and returns the keyboard to it.
   func tabDidLeaveFullscreen(_ tab: BrowserTab)
 
+  /// A page in fullscreen, in any pane, cannot answer or leave while its content process serves
+  /// `tab`'s dialogs. The applet dismisses them and tells the user, naming `tab`.
+  func tabDismissDialogsForAFullscreenPage(_ tab: BrowserTab)
+
   /// The gate of the private calls, or nil when the pane is closing.
   func tabPrivateGate(_ tab: BrowserTab) -> PrivateCapabilityGate?
 

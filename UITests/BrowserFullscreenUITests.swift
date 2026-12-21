@@ -225,6 +225,25 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
     \(gpu)
     """
 
+  /// Opens a pop-up that can fill the screen and shares this page's process. Once the server serves
+  /// `/go.txt`, which the test writes when it is ready, it asks with `alert()` from the background.
+  /// It says so before it asks and after its script goes on.
+  private static let waiter = """
+    <!doctype html><title>Waiter</title>
+    <p><a href="/popup.html" target="_blank">Open the pop-up</a></p>
+    <script>
+    function poll() {
+      fetch('/go.txt').then(function (answer) {
+        if (!answer.ok) { setTimeout(poll, 200); return; }
+        navigator.sendBeacon('/report?asking');
+        alert('The synthetic opener asks.');
+        navigator.sendBeacon('/report?answered');
+      });
+    }
+    poll();
+    </script>
+    """
+
   // MARK: Helpers
 
   private func web(in window: XCUIElement) -> XCUIElement {
@@ -527,6 +546,83 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
     XCTAssertNotNil(
       pollValue(timeout: 10) { paneView() },
       "the page is not back in its pane, out of fullscreen, after the answer. \(describe())")
+  }
+
+  // MARK: A page whose process serves another tab's dialog
+
+  /// Catches a pop-up in fullscreen whose opener asks with `alert()`. The pop-up shares the opener's
+  /// process, so it stops answering, and every snapshot of the app waits on it. On every macOS build
+  /// probed, the pop-up could not leave while the alert waited, so the alert is dismissed. The
+  /// opener's script goes on, the pane's banner names the opener's tab, and the pop-up answers again
+  /// and leaves on Esc. Whether VoiceOver reads the banner is left to a person.
+  ///
+  /// It also catches a dismissal that ends the opener's page, as Replace Page would, by the one
+  /// request for that page.
+  ///
+  /// Between the alert and the dismissal the test asks the app only through the hook, which never
+  /// asks accessibility. Before the fix the wait for the opener's script fails first, and the query
+  /// for the banner then hangs.
+  func testAPopUpInFullscreenWhoseOpenerAsksHasTheAlertDismissedAndNamed() throws {
+    try server.write(page: "waiter.html", Self.waiter)
+    try server.write(page: "popup.html", Self.page(title: "Popup"))
+
+    let (app, window) = try launch("/waiter.html")
+    let link = web(in: window).links["Open the pop-up"]
+
+    XCTAssertTrue(link.appears(timeout: 15), "the opener shows no link")
+
+    link.click()
+
+    XCTAssertTrue(server.waitForRequest("GET /popup.html"), "the link opened no pop-up")
+
+    let button = web(in: window).buttons["Enter fullscreen"]
+
+    XCTAssertTrue(button.appears(timeout: 15), "the pop-up shows no button")
+    XCTAssertTrue(waitUntilHittable(button, timeout: 10))
+
+    button.click()
+
+    XCTAssertTrue(server.waitForRequest("GET /report?change=in"), "the pop-up never entered")
+    XCTAssertTrue(waitForEntry(), "the pop-up is not fullscreen. \(describe())")
+
+    try server.write(page: "go.txt", "go\n")
+
+    XCTAssertTrue(
+      server.waitForRequest("POST /report?asking", timeout: 20),
+      "the opener never asked. The server saw \(server.requests)")
+    XCTAssertTrue(
+      server.waitForRequest("POST /report?answered", timeout: 20),
+      "the opener's alert still holds the process. \(describe())")
+    XCTAssertTrue(holds("webkit-window: true"), "the pop-up left fullscreen. \(describe())")
+    XCTAssertEqual(
+      server.requests("GET /waiter.html").count, 1, "the opener's page was loaded again")
+
+    let text =
+      "uniterm dismissed the dialog in the tab \u{201C}Waiter\u{201D}. A page in fullscreen shares "
+      + "that tab's process and cannot answer while the dialog waits."
+
+    XCTAssertTrue(holds("banner: " + text), "the pane shows no banner. \(describe())")
+
+    // A query of the page in WebKit's window. Before the fix it waits on the pop-up's process.
+    XCTAssertTrue(
+      web(in: app).buttons["Enter fullscreen"].appears(timeout: 10),
+      "a query of the pop-up did not answer")
+
+    app.typeKey(.escape, modifierFlags: [])
+
+    XCTAssertTrue(
+      server.waitForRequest("GET /report?change=out"),
+      "the pop-up did not leave on Esc. \(describe())")
+    XCTAssertNotNil(
+      pollValue(timeout: 10) { paneView() }, "the pop-up is not back in its pane. \(describe())")
+
+    let banner = window.descendants(matching: .any).matching(
+      NSPredicate(
+        format: "identifier BEGINSWITH 'pane-load-failure-' AND label == 'Dialog dismissed'")
+    ).firstMatch
+
+    XCTAssertTrue(banner.appears(timeout: 10), "the banner has no name. \(describe())")
+    XCTAssertEqual(banner.value as? String, text)
   }
 
   // MARK: A page that does not leave

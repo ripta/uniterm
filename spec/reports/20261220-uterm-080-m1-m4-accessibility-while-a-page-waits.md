@@ -14,7 +14,7 @@ capture, PDF output, run end, and the hang bound treat a process that serves a w
 | UTERM-080 M1 | DONE |
 | UTERM-080 M2 | DONE |
 | UTERM-080 M3 | DONE, a ruling awaited |
-| UTERM-080 M4 | QUEUED |
+| UTERM-080 M4 | DONE |
 
 The row's dependency, UTERM-078 M2, is DONE. The row starts from "Finish the UTERM-078 M1-M2 row".
 
@@ -150,3 +150,48 @@ In the VM on macOS 26.6.2, with a spared opener that shares the run pop-up's pro
 
 So dropping a view does not stop its page's code while the page is busy, or while it waits inside the opener's dialog.
 WebKit cannot end one page of a shared process, so only a kill stops the code, and a kill takes the opener's page too.
+
+This is a known limit, recorded 2026-12-20 by the work-queue run. It needs a program that hangs or misbehaves on purpose. The opener stays frozen or the code finishes, and the user can rebuild or close the tab. A marker for this case was considered and not built.
+
+## M4: A blocked page in fullscreen returns to its pane
+
+### What the probe found
+
+On macOS 26.6.2, 26.7.4 and 27.3, three runs per case, a fullscreen pop-up whose opener waits in `alert()` cannot leave fullscreen, and `cancelOperation` does not help. So M4 ships the user's fallback only. It sends no `cancelOperation` and never switches on the macOS version.
+
+### What changed
+
+- While a page of its process holds the screen with WebKit's window up, a dialog is dismissed one turn after it starts. A notice on the load-failure strip names the tab, and VoiceOver hears it through `NSApp` from any Space.
+- The 10 s fullscreen bound never offers Replace Page or End Page for a page that waits on another tab's dialog. A closed page in WebKit's window is matched to its process by id plus start time.
+- An opener due a rebuild after a run is rebuilt, by M3's rule. That ends the fullscreen page too, and its notice says so.
+
+### Checks
+
+- `make lint`, `make check` and `fmt-select`: pass.
+- `BrowserAppletTests`, `WindowKitTests` and `AppletKitTests` in `uniterm-ui`: 2977 tests, 22 skipped, no failures.
+- `BrowserFullscreenUITests`, `BrowserPageUITests` and `BrowserRemoteUITests` in `uniterm-ui`: 53 of 53 passed.
+- The new UI test also passed in `uniterm-ui-267` (26.7.4) and `uniterm-ui-27` (27.3).
+- No uniterm crash report. One expected `ListConverterHelper` abort that a test causes on purpose.
+- The step-2 bound tests and three of the four dialog tests failed on the unfixed code. The rebuild-notice test was written after the code, so it pins the notice.
+
+### Best guesses
+
+- The bound restarts its wait while WebKit's window is gone, and dismisses the dialog while the window is up.
+- The dismissal is deferred one turn.
+- A closed page in WebKit's window is covered.
+- The notice's wording is a best guess.
+
+### Pending overrides on the user's decision, for the user
+
+The decision is "What happens to a blocked page in fullscreen?".
+
+- An opener due a rebuild after a run is rebuilt, which ends the fullscreen page. The decision says nothing dies. M3's rule wins here, and the path into this case was not probed.
+- The dismissal happens only while WebKit's window is up. After a tab switch takes it away, the dialog waits for the user, who can reach its card then.
+
+### Reviews
+
+- `adr-impact`: no conflict. It named one candidate for an ADR: uniterm dismissing a dialog the user never saw. It is left to the user.
+- The review had 7 findings and 2 notes. All were fixed, or recorded as pending overrides.
+- Left open: a second, identical notice while the banner is still up is not announced again. The status bar still records it.
+- The freeze check flagged hunks in UTERM-003, 017, 042, 058, 072 and 075. All have origin `other`, and none is this run's.
+- Hearing the notice with VoiceOver is left to the user.

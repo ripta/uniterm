@@ -2381,16 +2381,16 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     onSessionEnded?(scriptWindowID, pane, tab, pid, started)
   }
 
-  /// Shows or clears the banner for a file the user chose that did not load. A notice from an
-  /// applet that no longer holds the pane is ignored, so a closed applet cannot draw on its
-  /// successor.
+  /// Shows or clears the pane's banner: a file the user chose that did not load, a refused drop, or
+  /// a page dialog uniterm dismissed. A notice from an applet that no longer holds the pane is
+  /// ignored, so a closed applet cannot draw on its successor.
   func applet(_ applet: any Applet, in pane: NodeID, loadFailure notice: LoadFailureNotice?) {
     guard paneArea.applet(for: pane) === applet else { return }
 
     paneArea.paneView(for: pane)?.loadFailure = notice
   }
 
-  /// The banner a pane shows for a file that did not load. Tests read it.
+  /// The banner a pane shows, or nil when none shows. Tests read it.
   func loadFailure(of pane: NodeID) -> LoadFailureNotice? {
     paneArea.paneView(for: pane)?.loadFailure
   }

@@ -1259,6 +1259,13 @@ from the page's own script.
   Esc, the page was taken off screen by a tab switch, or a refused entry was ended, a panel asks whether to replace the
   page. Replace Page ends the page's process and loads it again in its tab. Keep Waiting leaves it, and your next Esc asks
   again. A page that was closed with its tab gets End Page, which loads nothing.
+- A page in fullscreen stops answering while another tab whose page shares its process waits in a dialog, and it cannot
+  leave until the dialog ends. While the page's fullscreen window is on screen, uniterm dismisses such a dialog at once,
+  as a closed card would, so a program sees the same answer. Once that window is gone, as after a tab switch, the dialog
+  waits for you, since you can reach its card. A tab whose run ended while its dialog waited is rebuilt instead, as your
+  own answer would rebuild it. That ends its process, and the page in fullscreen that shares it ends too. The pane's
+  banner and the status bar name the tab, and say when it was rebuilt. The panel never offers to replace a page that
+  waits on another tab's dialog, since that would end the other tab's page as well.
 - The mark stays until the user presses a mouse button or a key in the page. Esc does not clear it, since Esc gives the
   page no activation. Scrolling does not clear it. A tab whose page was rebuilt starts with no mark.
 

@@ -24,8 +24,9 @@
   /// fullscreen window is on screen, whether the panel that asks about a page that does not leave is,
   /// and each web view's fullscreen state, window, and place. A `seen-view` line follows for each web
   /// view the hook has seen in a window and that is still alive, also one that is in no window now,
-  /// such as a tab's page after a switch. The hook writes `describe-fullscreen.done`. It reads the
-  /// app's own windows and never asks accessibility, so a page that never answers cannot hold it.
+  /// such as a tab's page after a switch. A `banner` line gives the text of the pane banner on show, or
+  /// `none`. The hook writes `describe-fullscreen.done`. It reads the app's own windows and never asks
+  /// accessibility, so a page that never answers cannot hold it.
   ///
   /// A file named `describe-web-views` asks for the state of every web view in the active window.
   /// The hook writes `describe-web-views.done`, one line per view, so a failed test can attach what
@@ -229,6 +230,21 @@
       return view.subviews.contains { holdsShownView(named: identifier, in: $0) }
     }
 
+    /// The text of the first label on screen whose identifier starts with `prefix`.
+    private static func shownText(prefixed prefix: String, in view: NSView?) -> String? {
+      guard let view, !view.isHiddenOrHasHiddenAncestor else { return nil }
+
+      if let field = view as? NSTextField, field.accessibilityIdentifier().hasPrefix(prefix) {
+        return field.stringValue
+      }
+
+      for child in view.subviews {
+        if let found = shownText(prefixed: prefix, in: child) { return found }
+      }
+
+      return nil
+    }
+
     private static func button(named identifier: String, in view: NSView) -> NSButton? {
       if let button = view as? NSButton, button.accessibilityIdentifier() == identifier {
         return button
@@ -267,6 +283,7 @@
         "display-asleep: \(CGDisplayIsAsleep(CGMainDisplayID()) != 0)",
         Self.describeSession(),
         "webkit-gpu-processes: \(Self.webKitGPUProcessCount())",
+        "banner: \(visible.lazy.compactMap { Self.shownText(prefixed: "pane-load-failure-text-", in: $0.contentView) }.first ?? "none")",
       ]
 
       for pid in fullscreenProcesses.sorted() {

@@ -318,6 +318,18 @@ extension BrowserTab: FullscreenSubject {
 
   var waitsInItsOwnDialog: Bool { delegate?.tabHoldsDialog(self) == true }
 
+  var waitsOnAnotherTabsDialog: Bool {
+    PageWaits.tabs(keeping: self).contains { $0 !== self }
+  }
+
+  /// Each tab whose dialog keeps this page from answering is told through its own pane, which may
+  /// not be this tab's.
+  func dismissTheDialogsItWaitsOn() {
+    for waiting in PageWaits.tabs(keeping: self) where waiting !== self {
+      waiting.delegate?.tabDismissDialogsForAFullscreenPage(waiting)
+    }
+  }
+
   /// WebKit's fullscreen window. The state can change before WebKit moves the view there, so a window
   /// the tab has not noted yet is read from the view.
   private var screenWindow: NSWindow? {

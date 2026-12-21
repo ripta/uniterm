@@ -59,6 +59,15 @@ protocol FullscreenSubject: AnyObject {
   /// and it is not stuck. A debugger's pause does not count.
   var waitsInItsOwnDialog: Bool { get }
 
+  /// Whether the page's content process serves a dialog that another tab waits in. The page cannot
+  /// leave before that dialog ends either. Ending its process would end the other tab's page and
+  /// lose its question, so the user is never offered that.
+  var waitsOnAnotherTabsDialog: Bool { get }
+
+  /// Dismisses each dialog of another tab that the page's process serves, and tells the user which
+  /// tab's dialog it was. The dismissal frees the process, so the page can then leave.
+  func dismissTheDialogsItWaitsOn()
+
   /// Whether the page holds input that was not sent.
   var holdsUnsentInput: Bool { get }
 
@@ -81,12 +90,39 @@ protocol FullscreenSubject: AnyObject {
 }
 
 extension FullscreenSubject {
+  /// Whether the page fills a screen, on any Space, while its process serves another tab's dialog.
+  /// The page can then neither answer nor leave the fullscreen until the dialog ends, and a snapshot
+  /// of the app waits on it.
+  var holdsTheScreenForAnotherTabsDialog: Bool {
+    isUp && place != .gone && waitsOnAnotherTabsDialog
+  }
+
+  /// A dialog started or ended somewhere. While the page holds the screen for another tab's dialog,
+  /// that dialog is dismissed. No exit could free the screen first: on every macOS build probed, an
+  /// exit waits until the dialog ends.
+  ///
+  /// The dismissal waits one turn, and checks again then. A dialog announces its start from inside
+  /// the dialog list's change, and a dismissal there would change the list under that change.
+  func dismissOtherTabsDialogsIfItHoldsTheScreen() {
+    guard holdsTheScreenForAnotherTabsDialog else { return }
+
+    Task { @MainActor [weak self] in
+      guard let self, holdsTheScreenForAnotherTabsDialog else { return }
+
+      dismissTheDialogsItWaitsOn()
+    }
+  }
+
   /// Whether WebKit's fullscreen window covers the screen the user sees. The panel then takes the
   /// keyboard, since the keyboard may be in a window nobody can see. Otherwise the panel shows without
   /// taking it, and its words do not claim the screen is covered.
   var coversScreen: Bool { place == .activeSpace }
 
   var waitsInItsOwnDialog: Bool { false }
+
+  var waitsOnAnotherTabsDialog: Bool { false }
+
+  func dismissTheDialogsItWaitsOn() {}
 
   func endsOnItsOwn() -> Bool { false }
 }
@@ -186,6 +222,11 @@ struct FullscreenEnvironment: Sendable {
 /// A page that waits for the user to answer its own dialog is not stuck. While WebKit's window is gone
 /// too, the wait starts over instead of asking, so the page is asked about only if it stays after the
 /// answer.
+///
+/// A page whose process serves another tab's dialog is never asked about, since Replace Page would end
+/// that tab's page too. While WebKit's window is gone, the wait starts over, as for the page's own
+/// dialog. While it is up, the other tab's dialog is dismissed, which lets the exit finish, and the
+/// wait starts over.
 ///
 /// "Keep Waiting" closes the panel and starts no wait. The user's next Esc starts a new one.
 @MainActor
@@ -315,7 +356,15 @@ final class FullscreenBound {
       return
     }
 
-    if subject.place == .gone, subject.waitsInItsOwnDialog {
+    let othersDialog = subject.waitsOnAnotherTabsDialog
+
+    if subject.place == .gone, subject.waitsInItsOwnDialog || othersDialog {
+      startWait()
+      return
+    }
+
+    if othersDialog {
+      subject.dismissTheDialogsItWaitsOn()
       startWait()
       return
     }
@@ -531,6 +580,25 @@ final class ClosedFullscreenSubject: FullscreenSubject {
 
   func replacePage() {}
 
+  /// A closed page has no tab of its own, so any tab whose dialog waits in its process is another's.
+  /// A page whose process this macOS does not report is treated as serving none, since a closed page
+  /// has no opener chain to fall back on.
+  var waitsOnAnotherTabsDialog: Bool { !tabsWaitingInItsProcess.isEmpty }
+
+  func dismissTheDialogsItWaitsOn() {
+    for tab in tabsWaitingInItsProcess {
+      tab.delegate?.tabDismissDialogsForAFullscreenPage(tab)
+    }
+  }
+
+  /// The tabs whose dialogs wait in the page's process. The process is matched by its id and its
+  /// start time, so a later process that reuses the id is not taken for it.
+  private var tabsWaitingInItsProcess: [BrowserTab] {
+    guard let identity, process.identify(identity.pid) == identity else { return [] }
+
+    return PageWaits.tabs(waitingIn: identity.pid)
+  }
+
   func endsOnItsOwn() -> Bool {
     guard let identity, let spinSample else { return false }
 
@@ -567,6 +635,12 @@ enum FullscreenWatches {
   }
 
   static var count: Int { held.count }
+
+  /// A dialog started or ended. A closed page still in fullscreen holds the screen for another tab's
+  /// dialog as a live one would.
+  static func pageWaitsChanged() {
+    for entry in held.values { entry.subject.dismissOtherTabsDialogsIfItHoldsTheScreen() }
+  }
 
   private static func check(
     _ bound: FullscreenBound, subject: any FullscreenSubject, policy: HangPolicy

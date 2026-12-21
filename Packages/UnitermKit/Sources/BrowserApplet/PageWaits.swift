@@ -36,6 +36,8 @@ enum PageWaits {
     for case let listener as any PageWaitListener in listeners.allObjects {
       listener.pageWaitsChanged()
     }
+
+    FullscreenWatches.pageWaitsChanged()
   }
 
   /// The tab whose dialog keeps `tab`'s page from answering, or nil when the page answers. A tab
@@ -46,22 +48,50 @@ enum PageWaits {
   /// opener chain, whichever way and however many hops apart. A chain that a closed tab broke counts
   /// as two chains, since `opener` is weak.
   static func tab(keeping tab: BrowserTab) -> BrowserTab? {
+    tabs(keeping: tab).first
+  }
+
+  /// Every tab whose dialog keeps `tab`'s page from answering, by the rule of `tab(keeping:)`. A tab
+  /// with a dialog of its own answers with itself alone.
+  static func tabs(keeping tab: BrowserTab) -> [BrowserTab] {
     let waiting = waitingTabs
 
-    guard !waiting.isEmpty else { return nil }
+    guard !waiting.isEmpty else { return [] }
 
-    if waiting.contains(where: { $0 === tab }) { return tab }
+    if waiting.contains(where: { $0 === tab }) { return [tab] }
 
-    guard tab.isMaterialized else { return nil }
+    guard tab.isMaterialized else { return [] }
 
     let process = tab.contentProcessID
     let root = tab.openerRoot
+    var found: [BrowserTab] = []
 
-    return waiting.first { other in
-      if let process, let otherProcess = other.contentProcessID { return process == otherProcess }
+    for other in waiting where !found.contains(where: { $0 === other }) {
+      let shares: Bool
 
-      return other.openerRoot === root
+      if let process, let otherProcess = other.contentProcessID {
+        shares = process == otherProcess
+      } else {
+        shares = other.openerRoot === root
+      }
+
+      if shares { found.append(other) }
     }
+
+    return found
+  }
+
+  /// Every tab with a dialog that waits in the content process `pid`. A page that no tab holds any
+  /// more, such as a closed tab's page in WebKit's fullscreen window, is known by its process alone.
+  static func tabs(waitingIn pid: pid_t) -> [BrowserTab] {
+    var found: [BrowserTab] = []
+
+    for tab in waitingTabs
+    where tab.contentProcessID == pid && !found.contains(where: { $0 === tab }) {
+      found.append(tab)
+    }
+
+    return found
   }
 }
 

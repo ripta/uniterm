@@ -1480,6 +1480,38 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     guard !closed else { return }
 
     syncDialog(restoringFocus: false)
+
+    for tab in tabs { tab.dismissOtherTabsDialogsIfItHoldsTheScreen() }
+  }
+
+  /// Dismisses `waiting`'s dialogs, since a page in fullscreen shares their process and can neither
+  /// answer nor leave while they wait. The pane's banner and the status bar name the tab, so the
+  /// user learns of a question they never saw.
+  ///
+  /// The dismissal is the answer a closed card gives, so a program sees it as any other. A tab that
+  /// waits to be rebuilt after a run is rebuilt instead, as the user's own answer would rebuild it,
+  /// so the scripted page never resumes on the answer. That rebuild ends the tab's process, and the
+  /// fullscreen page that shares it ends with it, so the notice says so.
+  func tabDismissDialogsForAFullscreenPage(_ waiting: BrowserTab) {
+    guard !closed, dialogs.first(for: waiting) != nil else { return }
+
+    let name = Self.title(of: waiting)
+    let notice: LoadFailureNotice
+
+    if rebuildWaiting.contains(waiting.id) {
+      rebuild(waiting)
+      notice = LoadFailureNotice(rebuilding: name)
+    } else {
+      dialogs.dismissAll(for: waiting)
+      notice = LoadFailureNotice(dismissingDialogIn: name)
+    }
+
+    syncDialog(restoringFocus: false)
+    refresh(.none)
+
+    host?.applet(self, loadFailure: notice)
+    alerts.deliver(
+      AppletNotice(.warning, notice.text), origin: waiting.loadOrigin, from: self, to: host)
   }
 
   /// The tab whose page `view` is, or nil when it is no tab's page or the pane is closed.
