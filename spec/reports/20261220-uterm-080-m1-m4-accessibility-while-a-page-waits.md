@@ -13,7 +13,7 @@ capture, PDF output, run end, and the hang bound treat a process that serves a w
 |---|---|
 | UTERM-080 M1 | DONE |
 | UTERM-080 M2 | DONE |
-| UTERM-080 M3 | QUEUED |
+| UTERM-080 M3 | DONE, a ruling awaited |
 | UTERM-080 M4 | QUEUED |
 
 The row's dependency, UTERM-078 M2, is DONE. The row starts from "Finish the UTERM-078 M1-M2 row".
@@ -107,3 +107,46 @@ old code, so they pin the fix.
 - Find is refused too, since it shares PDF output's reservation. Neither the decision nor M2 names it.
 - The browser works out the user's version of the refusal at the moment it refuses, and the failure carries both. Asking
   again when the notice posts could describe a dialog already answered.
+
+## M3: Run end and the hang bound spare a process that serves a waiting dialog
+
+Status: DONE, as the user's decision reads. Commit: "Spare a process another tab's dialog waits on at run end". A question
+on the decision's premise waits on the user.
+
+### What it does
+
+- A run-end rebuild of a tab with no dialog of its own reads its process identity, and ends that process only when no other
+  live view uses it. It decides before the view is replaced, so a fullscreen page's handoff keeps the order it was tested
+  with. A tab with its own dialog keeps today's kill.
+- The hang bound does not replace a tab whose process serves another tab's waiting dialog.
+- A tab that loses its process leaves the run's spared and waiting marks, so no tab stays marked on a view that recovered.
+
+### Checks
+
+| Check | Result |
+|---|---|
+| `make lint`, `make check` | pass |
+| `BrowserAppletTests`, in the VM | 1067 tests, 21 skipped, 0 failures |
+| `BrowserRemoteUITests`, `BrowserFullscreenUITests` | 35 tests, 0 failures |
+
+Seven of the new tests failed on the unfixed code, from a clone. Three pin behavior both trees share, and one unit test
+could not compile there. The timer probe of bullet 5 passed: a dropped pop-up's timer never ran after the answer.
+
+### Reviews
+
+- `adr-impact`: no conflict.
+- Review: one comment fixed. One finding on the decision's premise, "Dropping its view ends its document without the kill",
+  was probed and confirmed. It is in the next section.
+
+### The premise, probed
+
+In the VM on macOS 26.6.2, with a spared opener that shares the run pop-up's process:
+
+| Probe | This change | Before it |
+|---|---|---|
+| Pop-up in `while (true) {}` at run end | No kill. The opener stays frozen: it did not answer within 5 s | The kill ends the opener's page |
+| Pop-up looping on synchronous requests | The run's requests go on after the run: 16,297, then 18,348 and 20,305 at 2 s and 4 s | The count stops at the run's end |
+| Pop-up runs `opener.confirm('x'); fetch('/after')` | After the user answers, `/after` arrives once | The kill means `/after` never arrives |
+
+So dropping a view does not stop its page's code while the page is busy, or while it waits inside the opener's dialog.
+WebKit cannot end one page of a shared process, so only a kill stops the code, and a kill takes the opener's page too.

@@ -1308,11 +1308,18 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
   /// sees the stopped message only for the selected tab of an attached pane. Any other tab goes
   /// back to the not-yet-loaded state and loads when it is next selected or attached. Nothing loads
   /// here.
+  ///
+  /// A lost process ends every document a run scripted, as a rebuild does. So the tab no longer
+  /// counts as spared or as waiting to be rebuilt. A tab that stayed marked would rebuild its new
+  /// page when a later dialog there is answered, or show the marker again once a later run
+  /// scripts it.
   func tab(_ lost: BrowserTab, didLoseContentWithFocus hadFocus: Bool, recovering: Bool) {
     guard !closed else { return }
 
     let hadFocus = hadFocus || (lost === tab && content.standInHoldsKeyboard)
 
+    sparedTabs.remove(lost.id)
+    rebuildWaiting.remove(lost.id)
     dialogs.dismissAll(for: lost)
     lost.isAskingToOpenApp = false
 

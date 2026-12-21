@@ -7,35 +7,6 @@ import XCTest
 
 @testable import BrowserApplet
 
-/// Records every signal a test sends through `WebContentProcess`, with what the guarded call
-/// reported. `record` sends none.
-private final class SignalLog: Sendable {
-  private struct Sent {
-    var identity: ContentProcessIdentity
-    var result: ProcessInspection.SignalResult
-  }
-
-  private let sent = Mutex<[Sent]>([])
-
-  var identities: [ContentProcessIdentity] { sent.withLock { $0.map(\.identity) } }
-  var pids: [pid_t] { identities.map(\.pid) }
-  var results: [ProcessInspection.SignalResult] { sent.withLock { $0.map(\.result) } }
-
-  /// Records the signal and sends none, as if the token reached the process.
-  func record(_ identity: ContentProcessIdentity, _: Int32) -> ProcessInspection.SignalResult {
-    add(identity, .byToken)
-  }
-
-  @discardableResult
-  func add(_ identity: ContentProcessIdentity, _ result: ProcessInspection.SignalResult)
-    -> ProcessInspection.SignalResult
-  {
-    sent.withLock { $0.append(Sent(identity: identity, result: result)) }
-
-    return result
-  }
-}
-
 /// An identity for a made-up id, read the way the product reads a real one.
 func madeUp(_ pid: pid_t, started: Int = 7) -> ContentProcessIdentity {
   ContentProcessIdentity(pid: pid, startedMicroseconds: started)
@@ -142,6 +113,37 @@ final class WebContentProcessTests: XCTestCase {
   @MainActor
   func testAViewWithNoProcessHasNoIdentifier() {
     XCTAssertNil(WebContentProcess.live.identifier(of: WKWebView()))
+  }
+
+  /// Catches a rebuild that counts its own view as another user of its process, so the process
+  /// of a tab nobody shares outlives the rebuild. It also catches one that leaves out more than
+  /// the view it is told, so a process another tab still uses is ended. Two live views read the
+  /// same made-up id.
+  @MainActor
+  func testAnUnusedProcessCheckLeavesOutOnlyTheViewItIsTold() {
+    let log = SignalLog()
+    let own = WKWebView()
+    let other = WKWebView()
+    let ids = [ObjectIdentifier(own): pid_t(4242), ObjectIdentifier(other): pid_t(4242)]
+    let process = WebContentProcess(
+      pathOf: { _ in contentPath }, identify: { madeUp($0) }, signal: log.record,
+      readIdentifier: { ids[ObjectIdentifier($0)] })
+
+    LiveContentViews.add(own)
+    LiveContentViews.add(other)
+
+    defer {
+      LiveContentViews.remove(own)
+      LiveContentViews.remove(other)
+    }
+
+    XCTAssertFalse(process.killUnused(madeUp(4242), besides: own), "another live view uses it")
+
+    LiveContentViews.remove(other)
+
+    XCTAssertFalse(process.killUnused(madeUp(4242)), "a view counts unless it is left out")
+    XCTAssertTrue(process.killUnused(madeUp(4242), besides: own))
+    XCTAssertEqual(log.pids, [4242])
   }
 }
 
@@ -410,34 +412,6 @@ final class BrowserHungProcessTests: XCTestCase {
     view.evaluateJavaScript("while (true) {}", completionHandler: nil)
   }
 
-  private func policy(
-    _ timer: ManualHangTimer, log: SignalLog? = nil,
-    sample: @escaping WebContentProcess.Sample = WebContentProcess.usage
-  ) -> HangPolicy {
-    var policy = timer.policy
-
-    policy.process = WebContentProcess(
-      sample: sample,
-      signal: { identity, number in
-        // Only a process the test recorded is signalled. The product's identity goes to the
-        // sender as read, so a start time that is off reaches no process.
-        let known = learnedContent.withLock { $0.contains { $0.pid == identity.pid } }
-        let result =
-          known
-          ? ProcessSender.send(
-            number,
-            ProcessRecord(pid: identity.pid, startedMicroseconds: identity.startedMicroseconds),
-            expecting: .token)
-          : .refused
-
-        log?.add(identity, result)
-
-        return result
-      })
-
-    return policy
-  }
-
   private func waitUntilGone(_ pid: pid_t, in harness: BrowserHarness, _ what: String) async {
     await harness.eventually(what, seconds: 15) { !WebContent.isRunning(pid) }
   }
@@ -459,7 +433,7 @@ final class BrowserHungProcessTests: XCTestCase {
   func testTheBoundEndsTheHungProcessAndTheNewViewRunsInAnother() async throws {
     let timer = ManualHangTimer()
     let log = SignalLog()
-    let harness = try await make(hang: policy(timer, log: log))
+    let harness = try await make(hang: gatedPolicy(timer, log: log))
     defer { harness.stop() }
 
     await harness.load("/a", expecting: "A")
@@ -494,7 +468,7 @@ final class BrowserHungProcessTests: XCTestCase {
   /// reloads by itself.
   func testATabSharingTheHungProcessRecoversAsFromAnyStoppedProcess() async throws {
     let timer = ManualHangTimer()
-    let harness = try await make(hang: policy(timer))
+    let harness = try await make(hang: gatedPolicy(timer))
     defer { harness.stop() }
 
     await harness.load("/a", expecting: "A")
@@ -529,6 +503,70 @@ final class BrowserHungProcessTests: XCTestCase {
     XCTAssertEqual(opener.generation, 1)
   }
 
+  /// Catches a bound that reads a pop-up as hung while its opener waits in a real alert in the
+  /// same process, and kills the process under the opener. The pop-up's reload gets no answer,
+  /// since the process waits for the user. The bound runs out with no signal, the pop-up keeps its
+  /// view, and both pages answer once the alert is.
+  func testReloadingAPopUpWhoseOpenerWaitsRunsOutTheBoundWithoutAKill() async throws {
+    let timer = ManualHangTimer()
+    let log = SignalLog()
+    let harness = try await make(hang: gatedPolicy(timer, log: log))
+    defer { harness.stop() }
+
+    await harness.load("/a", expecting: "A")
+
+    let opener = harness.tab
+    let content = try XCTUnwrap(WebContent.record(of: opener.webView))
+    let pid = content.pid
+
+    defer { WebContent.end(content) }
+
+    await harness.run("window.open('/popup')")
+    await harness.host.until("the pop-up opens") {
+      harness.applet.tabCount == 2 && harness.applet.title == "POPUP" && !harness.tab.isLoading
+    }
+
+    let popup = harness.tab
+
+    guard WebContent.processID(of: popup.webView) == pid else {
+      return XCTFail("the pop-up does not share its opener's process, so nothing here is tested")
+    }
+
+    let alert = Task { @MainActor in
+      _ = try? await opener.webView.evaluateJavaScript("alert('x'); 1")
+    }
+
+    await harness.eventually("the opener's alert is held") {
+      harness.applet.dialogs.first(for: opener) != nil
+    }
+
+    harness.applet.reload()
+
+    XCTAssertFalse(timer.armed.isEmpty, "the reload armed no bound")
+
+    timer.fire()
+
+    XCTAssertTrue(log.pids.isEmpty, "the bound signalled \(log.pids)")
+    XCTAssertTrue(WebContent.isRunning(pid))
+    XCTAssertEqual(popup.generation, 0, "the bound replaced the pop-up's view")
+    XCTAssertEqual(opener.generation, 0)
+
+    let dialog = try XCTUnwrap(harness.applet.dialogs.first(for: opener))
+
+    harness.applet.dialogs.settle(dialog, .accepted)
+    _ = await alert.value
+
+    await harness.eventually("the pop-up's reload finishes") {
+      popup.pageTitle == "POPUP" && !popup.isLoading
+    }
+
+    let value = try await opener.webView.evaluateJavaScript("1 + 1") as? Int
+
+    XCTAssertEqual(value, 2, "the opener's page stopped answering")
+    XCTAssertTrue(log.pids.isEmpty)
+    XCTAssertEqual(popup.generation, 0)
+  }
+
   /// Catches a spinning process left behind by a tab the user closes. The close arms no hang bound,
   /// since only a reload does. Its watch reads the process as busy when the bound runs out, and
   /// the process ends. The bound fires right after the close, since the busy sample needs no time
@@ -536,7 +574,7 @@ final class BrowserHungProcessTests: XCTestCase {
   func testClosingASpinningTabEndsItsProcessWhenTheBoundRunsOut() async throws {
     let timer = ManualHangTimer()
     let log = SignalLog()
-    let harness = try await make(hang: policy(timer, log: log, sample: BusySamples().next))
+    let harness = try await make(hang: gatedPolicy(timer, log: log, sample: BusySamples().next))
     defer { harness.stop() }
 
     await harness.load("/a", expecting: "A")
@@ -576,7 +614,7 @@ final class BrowserHungProcessTests: XCTestCase {
   /// read busy, so that side stays live. The test cannot show that a real spinning page reads busy,
   /// since that depends on how much of a core the machine gives it.
   func testTheLiveSampleIsInNanosecondsAndReadsAnIdlePageAsIdle() async throws {
-    let harness = try await make(hang: policy(ManualHangTimer()))
+    let harness = try await make(hang: gatedPolicy(ManualHangTimer()))
     defer { harness.stop() }
 
     await harness.load("/a", expecting: "A")
@@ -630,7 +668,7 @@ final class BrowserHungProcessTests: XCTestCase {
     let timer = ManualHangTimer()
     let log = SignalLog()
     let samples = LiveSamples()
-    let harness = try await make(hang: policy(timer, log: log, sample: samples.next))
+    let harness = try await make(hang: gatedPolicy(timer, log: log, sample: samples.next))
     defer { harness.stop() }
 
     await harness.load("/a", expecting: "A")
@@ -680,7 +718,7 @@ final class BrowserHungProcessTests: XCTestCase {
   /// holds no web view, so closing it starts no work.
   func testClosingATabWhoseProcessAlreadyEndedStartsNoWatch() async throws {
     let timer = ManualHangTimer()
-    let harness = try await make(hang: policy(timer))
+    let harness = try await make(hang: gatedPolicy(timer))
     defer { harness.stop() }
 
     await harness.load("/a", expecting: "A")
@@ -706,7 +744,7 @@ final class BrowserHungProcessTests: XCTestCase {
   func testClosingATabThatSharesItsProcessWithALiveBusyTabSignalsNothing() async throws {
     let timer = ManualHangTimer()
     let log = SignalLog()
-    let harness = try await make(hang: policy(timer, log: log, sample: BusySamples().next))
+    let harness = try await make(hang: gatedPolicy(timer, log: log, sample: BusySamples().next))
     defer { harness.stop() }
 
     await harness.load("/a", expecting: "A")
@@ -742,7 +780,7 @@ final class BrowserHungProcessTests: XCTestCase {
   func testTheLastLiveTabClosingEndsAProcessAnEarlierCloseLeftAlone() async throws {
     let timer = ManualHangTimer()
     let log = SignalLog()
-    let harness = try await make(hang: policy(timer, log: log, sample: BusySamples().next))
+    let harness = try await make(hang: gatedPolicy(timer, log: log, sample: BusySamples().next))
     defer { harness.stop() }
 
     await harness.load("/a", expecting: "A")
@@ -785,7 +823,7 @@ final class BrowserHungProcessTests: XCTestCase {
   func testATabReopenedInsideTheWindowGetsItsOwnProcessAndSurvivesTheKill() async throws {
     let timer = ManualHangTimer()
     let log = SignalLog()
-    let harness = try await make(hang: policy(timer, log: log, sample: BusySamples().next))
+    let harness = try await make(hang: gatedPolicy(timer, log: log, sample: BusySamples().next))
     defer { harness.stop() }
 
     await harness.load("/a", expecting: "A")

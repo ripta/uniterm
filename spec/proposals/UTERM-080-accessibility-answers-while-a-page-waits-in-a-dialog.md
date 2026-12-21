@@ -448,7 +448,7 @@ None.
 
 ### M3: Run end and the hang bound spare a process that serves a waiting dialog
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - A run ends while its pop-up is scripted and its opener waits in `alert()`. The pop-up is rebuilt, and the opener's
   page and dialog survive, both before and after the dialog is answered. Today the shared process is killed.
@@ -463,6 +463,49 @@ None.
   answered. The test has the timer mark the opener's title, and the mark never appears.
 - A reload of a pop-up whose opener waits in `alert()` runs out the hang bound without the shared process being
   killed.
+
+**As built:**
+
+- Every test that rests on a shared process opens the pop-up with `window.open` from a real opener, reads both
+  content process ids through WebKit, and fails before it acts when they differ. A kill reaches only a process the test
+  recorded.
+- The tests were written first and run on the unfixed code, from a clone, in the `uniterm-ui` VM. Seven failed for
+  the bug: the opener waiting in `alert()`, both tabs scripted, the spared pop-up's mark, the dropped pop-up's timer,
+  both hang-bound cases on a rebuilt pop-up, and the reload of a pop-up. In each, the run end or the bound killed the
+  shared process or replaced the pop-up, or the spared pop-up kept its mark. The timer test failed on the kill, which
+  ended the opener's page, so only the fixed tree shows the timer's order. Three tests pass on both trees, since they
+  pin what the rebuild must keep: a process only one rebuilt tab uses ends, a tab alone on its process ends it after its own dialog,
+  and two rebuilt tabs on one process signal it once. A unit test of the check that leaves the rebuilt tab's own view
+  out could not compile on the old code.
+- The rebuild decides on the kill before it replaces the view, not after, so a process nobody else uses ends ahead of
+  the fullscreen handoff as before. See the Decision Log entry of 2026-12-20 on the order.
+- A tab that loses its process no longer counts as spared or as waiting to be rebuilt. That is what keeps a spared
+  pop-up from staying marked after its opener's answer ends their process. See the Decision Log entry of 2026-12-20.
+- A rebuild's own load restores the page's history and arms no hang bound. So the bound on a rebuilt pop-up arms only
+  when the user reloads or navigates it, and the tests reload it. In the VM the rebuilt pop-up's new view had no
+  process id at the rebuild and loaded in a new process.
+- A timer the run set in the pop-up did not run after the opener's answer: the dropped view was released, both
+  timers fell due while the alert held the process, and the opener's own control timer ran after the answer while the
+  mark never appeared. Two runs in the VM show this. It is WebKit's order of a page close and a due timer, which no
+  test can force.
+- The hang bound's case with no process id is pinned with made-up ids, as in M1. The real test fires its bound while
+  the new view has no id yet too, but that gap rests on when WebKit launches the process.
+- Two probes tested the decision's premise that dropping a view ends its document without the kill. They ran in the
+  `uniterm-ui` VM on macOS 26.6.2 (25G83), once each on the fixed and the unfixed tree. Each used a spared opener with
+  typed input and the run's pop-up on the opener's process. They assert nothing the product guarantees, so they were
+  not kept as tests.
+  - A pop-up spinning in `while (true) {}` when the run ended: on the fixed tree, no signal went out. The process
+    still ran, and the opener did not answer `1 + 1` within 5 seconds. Its page stayed frozen in place. The dropped
+    view was released on the app's side. On the unfixed tree, the run end killed the process, and the opener lost its
+    page.
+  - A pop-up looping on synchronous requests to the fixture server: on the fixed tree, the requests went on after the
+    run ended, 16,297 at the run end, 18,348 two seconds later, and 20,305 four seconds later. The opener did not answer
+    within 5 seconds. On the unfixed tree, the count stopped at 16,418 at the run end and stayed there.
+  - The pop-up called `opener.confirm('x')` and then `fetch('/after')`, and the pane held the dialog as the
+    opener's. The run end spared the opener and dropped the pop-up with no signal. When the user answered, `/after`
+    reached the server once. On the unfixed tree, the run end killed the process, and `/after` never arrived.
+- No docs changed. The scripting reference says a run's end rebuilds a scripted tab, and says nothing of its process.
+- Every run was in the `uniterm-ui` VM, on macOS 26.6.2 (25G83). None of it covers the user's Mac.
 
 ### M4: A blocked page in fullscreen returns to its pane
 
@@ -586,6 +629,16 @@ Depends on UTERM-078 M2, which lets pages enter fullscreen.
   before WebKit is asked, and it waits on the same process, so a find on a pop-up whose opener waits would otherwise run
   until the dialog ends. Neither the decision "Do capture and PDF output use the same rule?" nor M2 names find, and
   neither is changed.
+- 2026-12-20 (work-queue, best guess): In M3, the rebuild reads its view's process and decides on the kill before it
+  replaces the view. The plan read the process first, then replaced the view, then asked whether any live view used
+  it. Replacing the view starts the fullscreen handoff, which reads the page's fullscreen state and may close WebKit's
+  window while the page is still entering. Today's rebuild kills before that, and the fullscreen UI tests pass in that
+  order. Deciding first keeps that order for a process nobody else uses. A shared process is not killed either way. The
+  check leaves the rebuilt tab's own view out by name, since that view is still registered as live.
+- 2026-12-20 (work-queue, best guess): In M3, a tab that loses its content process leaves both the spared list and
+  the list of tabs waiting to be rebuilt, whatever ended the process. A lost process ends every document the run
+  touched, as a rebuild does. Without this, a spared pop-up stays marked after its opener's answer ends their shared
+  process, against the check that neither tab stays marked on a view that already recovered.
 
 ## References
 

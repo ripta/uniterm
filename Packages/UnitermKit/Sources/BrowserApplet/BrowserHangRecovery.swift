@@ -10,6 +10,11 @@ protocol HangRecoveryOwner: AnyObject {
   var watchedView: WKWebView? { get }
 
   var holdsDialog: Bool { get }
+
+  /// Whether the owner's content process serves a page that waits in a dialog, its own or another
+  /// tab's. That process answers nothing until the user answers the dialog.
+  var servesWaitingDialog: Bool { get }
+
   var hasUnsentInput: Bool { get }
   var canAsk: Bool { get }
 
@@ -24,8 +29,10 @@ protocol HangRecoveryOwner: AnyObject {
 ///
 /// A load the user asked for starts a bound. A sign of life from the content process ends it. When
 /// it runs out, the owner replaces its web view, and a typed address then loads in the new one. A
-/// page that waits on a dialog is not hung. A page that holds input that was not sent may only be
-/// busy, so the user decides.
+/// page that waits on a dialog is not hung, and neither is one whose process serves another tab's
+/// waiting dialog, such as a pop-up whose opener waits in an alert. Replacing it would end the
+/// process under that tab. A page that holds input that was not sent may only be busy, so the user
+/// decides.
 @MainActor
 final class HangRecovery {
   /// What the tab does when the bound runs out.
@@ -78,9 +85,9 @@ final class HangRecovery {
     cancel()
   }
 
-  /// The bound ran out. A page that waits on a dialog is not hung. A page that holds input that was
-  /// not sent may only be busy, so the user decides whether to replace it. Anything else is
-  /// replaced.
+  /// The bound ran out. A page that waits on a dialog, or shares its process with one that does, is
+  /// not hung. A page that holds input that was not sent may only be busy, so the user decides
+  /// whether to replace it. Anything else is replaced.
   private func expired() {
     guard let owner, cancelBound != nil, !owner.isClosed else { return }
 
@@ -89,7 +96,7 @@ final class HangRecovery {
     cancelBound = nil
     self.replay = nil
 
-    guard !owner.holdsDialog else { return }
+    guard !owner.holdsDialog, !owner.servesWaitingDialog else { return }
 
     guard owner.hasUnsentInput else {
       owner.replaceHung(replay)
