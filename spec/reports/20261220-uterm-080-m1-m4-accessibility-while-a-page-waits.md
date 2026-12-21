@@ -204,3 +204,7 @@ The decision is "What happens to a blocked page in fullscreen?".
 - Fixed: stale comments in `PageWaits`, `BrowserApplet` and `BrowserTab.rebuildAfterRun`, and the run-end file's header.
 - Fixed: test helpers that each milestone had copied now live in `PopUpFixtures.swift`. No assertion changed.
 - Checks: `make lint`, `make check`, and `BrowserAppletTests` (1076 tests, 21 skipped, no failures).
+
+## Row finished
+
+The row moved from `queue.md` to `history.md`. The proposal stays `accepted` until the user answers the two pending overrides on "What happens to a blocked page in fullscreen?". `proposals.py check` refuses an implemented proposal with an unanswered override, and freezing it first would make the answer a correction of fact.
