@@ -1285,6 +1285,34 @@ final class WindowScriptingTests: XCTestCase {
       [AppletCaller(grant: "connection \(fixture.caller.connection)")])
   }
 
+  /// Catches an open-tab that tells the applet its caller owns the pane's group when it does not,
+  /// and one that never tells it for a pane the caller's own group holds. A caller that owns no
+  /// group around a pane, such as a connection that names a user's pane, is never the group owner.
+  func testOpenTabTellsTheAppletWhetherTheCallerOwnsThePanesGroup() async throws {
+    let fixture = makeFixture()
+    fixture.make = {
+      let applet = FakeApplet()
+      applet.canOpenTab = true
+      return applet
+    }
+
+    let (_, pane) = try fixture.openWindow()
+    let users = try XCTUnwrap(fixture.made.first)
+
+    let opened = try record(
+      try await fixture.openPane(
+        kind: "terminal", beside: pane, axis: nil, directory: nil, access: .remoteControlled))
+    let own = try XCTUnwrap(fixture.pane(of: opened["pane-id"]))
+    let owned = try XCTUnwrap(fixture.made.last)
+
+    _ = try await fixture.openTab(pane: pane, directory: nil)
+    _ = try await fixture.openTab(
+      pane: ScriptPaneReference(window: pane.window, pane: own.rawValue), directory: nil)
+
+    XCTAssertEqual(users.openedTabByGroupOwner, [false])
+    XCTAssertEqual(owned.openedTabByGroupOwner, [true])
+  }
+
   /// Catches a tab opened in the wrong place or with the wrong directory, and a reference that does
   /// not name the new tab. The reference's tab number must resolve to the tab the applet made.
   func testOpenTabStartsInTheNamedDirectoryAndReturnsTheNewTab() async throws {

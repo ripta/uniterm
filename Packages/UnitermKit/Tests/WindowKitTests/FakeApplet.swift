@@ -255,6 +255,9 @@ class FakeApplet: Applet {
 
   /// The caller each `openTab(startingIn:for:)` was given, in order. Nil is the user's own open.
   var openedTabCallers: [AppletCaller?] = []
+
+  /// What the host said about each open: whether the caller owns the group the pane belongs to.
+  var openedTabByGroupOwner: [Bool] = []
   var openedTabs = 0
   var tabsClosed = 0
 
@@ -699,12 +702,14 @@ extension AppletHost {
 extension FakeApplet: TabOpening {
   var newTabHint: DirectoryHint? { newTabHintValue }
 
-  func openTab(startingIn directory: ResolvedDirectory?, for caller: AppletCaller?) -> AppletTabID?
-  {
+  func openTab(
+    startingIn directory: ResolvedDirectory?, for caller: AppletCaller?, byGroupOwner: Bool
+  ) -> AppletTabID? {
     guard canOpenTab, !refusesOpenedTab else { return nil }
 
     openedTabDirectories.append(directory?.path)
     openedTabCallers.append(caller)
+    openedTabByGroupOwner.append(byGroupOwner)
     openTab()
 
     return tabID(tabCount - 1)

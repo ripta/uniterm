@@ -21,17 +21,17 @@ final class BrowserRestoreTests: XCTestCase {
   /// Catches a newer description restored as if it were version 1, which would drop its fields on
   /// the next write.
   func testANewerVersionIsRefusedForTheHostToKeep() throws {
-    XCTAssertThrowsError(try restore(version: 2, payload: valid())) { error in
-      XCTAssertEqual(error as? AppletRestoreError, .newerVersion(found: 2, supported: 1))
+    XCTAssertThrowsError(try restore(version: 3, payload: valid())) { error in
+      XCTAssertEqual(error as? AppletRestoreError, .newerVersion(found: 3, supported: 2))
     }
   }
 
   /// Catches a newer description that this build cannot read being reported as damage, which the
   /// host would treat as a broken pane and not as another build's state to keep byte for byte.
   func testANewerVersionWithAnUnreadablePayloadIsStillNewer() throws {
-    XCTAssertThrowsError(try restore(version: 2, payload: .string("a shape from a later build"))) {
+    XCTAssertThrowsError(try restore(version: 3, payload: .string("a shape from a later build"))) {
       error in
-      XCTAssertEqual(error as? AppletRestoreError, .newerVersion(found: 2, supported: 1))
+      XCTAssertEqual(error as? AppletRestoreError, .newerVersion(found: 3, supported: 2))
     }
   }
 

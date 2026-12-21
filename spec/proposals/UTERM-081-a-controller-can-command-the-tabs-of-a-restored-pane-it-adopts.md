@@ -74,10 +74,13 @@ Decision: each terminal and browser tab carries a mark that says the controller 
 hand-over gives the new owner exactly the marked tabs of each member. (autonomous, addition)
 
 - The mark is set when the tab opens, and only for the owner of the pane's group. That covers the first tab of a pane
-  the controller made, a terminal tab it opens with `open-tab`, and a browser tab it opens with `open`. The host tells
-  the applet that the caller is the group's owner through the applet contract. The applet never infers it. A tab the
-  user opens is never marked. Neither is a tab a driver or any other program opens, a pop-up a page's script opens, or a
-  tab Reopen Closed Tab brings back. Amended 2026-12-15; see Decision Log.
+  the controller made, a terminal tab it opens with `open-tab`, and a browser tab it opens with `open`. The first tab
+  carries it whether the pane starts enabled or disconnected. The host computes whether the caller owns the pane's group
+  and passes it as one explicit fact: a `byGroupOwner` argument to `TabOpening.openTab` for the terminal, and an
+  `ownsPaneGroup` field on the command caller and the validated command for the browser. The applet never infers it. A
+  tab the user opens is never marked. Neither is a tab a driver or any other program opens, a pop-up a page's script
+  opens, or a tab Reopen Closed Tab brings back. A closed-tab entry carries no mark. Amended 2026-12-21; see Decision
+  Log.
 - The mark records who opened the tab, not who owns it. A change of control never clears it. The mark grants nothing
   by itself. Only the user's Allow on the request, or the user's Give Group, gives the marked tabs to a run. ADR-14 P11
   and P12 hold: the mark does not persist ownership, and a restored pane gives no run any reach without the user's act.
@@ -200,7 +203,7 @@ None.
 
 ### M1: Mark the tabs a group's controller opens
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 The terminal and the browser mark each tab the group's controller opens, live and in saved state. Nobody's reach
 changes yet.
@@ -214,6 +217,18 @@ changes yet.
   marks and no error.
 - A pane with a marked tab writes terminal version 3 or browser version 2. A pane with none writes today's version and
   bytes. The build before this one keeps a newer pane as its exact bytes and writes it back unchanged.
+
+**As built:**
+
+- The mark is a per-tab field, `openedByGroupOwner`, in the terminal and browser tab records. It is true only for a
+  tab opened by the owner of the pane's group, and a false value is left out of the encoding.
+- The host sets the owner fact, as "Which terminal and browser tabs a hand-over gives" now says. See the Decision Log
+  entry of 2026-12-21 for the divergence from the proposal's wording.
+- Tab-set files never hold the mark, since they write and read only a URL and a title.
+- Each payload has a base version and a mark version, as "How the mark is saved, and version skew" says. The mark is
+  decoded whatever the version field says. A test pins that a payload one version above the build's own is kept byte
+  for byte, which is how the build before this one sees a marked pane.
+- Nobody's reach changes. Nothing else beyond the checks.
 
 ### M2: Hand marked tabs to the group's owner, and say so
 
@@ -306,6 +321,13 @@ The hand-over and its consent text ship together, so no run gains a tab the user
   owners while controlled is a mechanism inside two applets. The user accepted the proposal. It said "The workaround is `open-tab`, which the controller
   owns." The browser refuses a program's `open-tab`.
 - 2026-12-17: Scheduled as UTERM-081 M1-M2 in queue.md.
+- 2026-12-21 (run best guess): Amended "Which terminal and browser tabs a hand-over gives". It said "The host tells the
+  applet that the caller is the group's owner through the applet contract." No contract value carried the fact:
+  `AppletCaller` is compared by grant to find an owner, so a field on it would break that comparison. The fact is one
+  argument on `TabOpening.openTab` for the terminal, and one field on `CommandCaller` and `ValidatedAppletCommand`
+  for the browser, set only by the host. The host also marks the first tab of a pane that starts disconnected, through
+  a new `markFirstTabOpenedByGroupOwner` on `TabOwning`, since `adoptFirstTab` waits for control there. If the fact
+  belongs on another value, such as the pane's authority, only the host's wiring moves.
 
 ## References
 

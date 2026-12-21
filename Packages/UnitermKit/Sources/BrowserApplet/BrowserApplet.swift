@@ -507,7 +507,9 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     payloadBuilds += 1
 
     return AppletDescription(
-      type: BrowserDescription.typeID, version: BrowserDescription.currentVersion,
+      type: BrowserDescription.typeID,
+      version: BrowserDescription.version(
+        hasMarkedTab: tabs.contains(where: { $0.record.openedByGroupOwner })),
       payload: .object([
         "tabs": .array(tabs.map(\.encodedRecord)),
         "selected": .number(Double(selectedIndex)),
@@ -785,9 +787,9 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
   /// Opens a blank tab as `openTab()` does. The directory is not used. The caller is not recorded,
   /// since a program opens a browser tab through the browser's own command, which names the owner.
   @discardableResult
-  public func openTab(startingIn directory: ResolvedDirectory?, for caller: AppletCaller?)
-    -> AppletTabID?
-  {
+  public func openTab(
+    startingIn directory: ResolvedDirectory?, for caller: AppletCaller?, byGroupOwner: Bool
+  ) -> AppletTabID? {
     guard !closed else { return nil }
 
     let opened = BrowserTab(
@@ -1020,7 +1022,8 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
 
     closedTabs.insert(
       BrowserDescription.ClosedTab(
-        stamp: host.issueCloseStamp(), index: index, title: Self.title(of: tab), tab: tab.record,
+        stamp: host.issueCloseStamp(), index: index, title: Self.title(of: tab),
+        tab: tab.record.forClosedEntry,
         interactionState: tab.liveInteractionData),
       at: 0)
 
@@ -1118,7 +1121,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     }
 
     let reopened = BrowserTab(
-      id: .make(), record: entry.tab, dataStore: dataStore, hsts: services.hsts,
+      id: .make(), record: entry.tab.forClosedEntry, dataStore: dataStore, hsts: services.hsts,
       blocking: services.makeTabBlocking(),
       clock: services.clock,
       restoredState: entry.interactionState, hang: services.hang)

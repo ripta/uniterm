@@ -113,6 +113,45 @@ final class BrowserWindowTests: XCTestCase {
       powers: { held }, standing: stands, budget: .testing, stillAllowed: {})
   }
 
+  /// Catches a browser open that marks a tab for a connection that does not own the pane's group,
+  /// and a first tab of a controller's pane that carries no mark. The window computes the fact from
+  /// the group, and the browser reads it from the command.
+  func testOnlyTheGroupOwnersOpenAndFirstTabCarryTheMark() async throws {
+    let fixture = makeFixture()
+    let (controller, first) = try fixture.openWindow()
+    let (pane, applet) = try await openBrowser(fixture, controller, first)
+    let other = ScriptCaller(connection: 2, window: fixture.caller.window!, pane: pane)
+
+    XCTAssertEqual(applet.tabs.map(\.record.openedByGroupOwner), [true])
+
+    _ = try await command(fixture, controller, pane, "open", url("/a"))
+    _ = try await command(fixture, controller, pane, "open", url("/b"), as: other)
+
+    XCTAssertEqual(applet.tabs.map(\.record.openedByGroupOwner), [true, true, false])
+  }
+
+  /// Catches a browser pane one version above the build's own that is restored, and so rewritten
+  /// without the fields it does not know, instead of kept byte for byte. The build before the mark
+  /// knew version 1 only, so its view of a version 2 pane is this build's view of version 3. This
+  /// cannot prove the older build itself.
+  func testABrowserPaneOneVersionAboveTheBuildIsKeptByteForByte() throws {
+    let newer = AppletDescription(
+      type: BrowserDescription.typeID, version: BrowserDescription.currentVersion + 1,
+      payload: .object([
+        "tabs": .array([.object(["openedByGroupOwner": .bool(true), "future": .number(7)])]),
+        "selected": .number(0),
+      ]))
+
+    let restorers = AppletRestorers([
+      BrowserApplet.restoration(dataStore: .nonPersistent(), services: Self.services)
+    ])
+
+    let result = PaneRestoration.applet(for: newer, prepared: nil, restorers: restorers)
+
+    XCTAssertTrue(result.isPlaceholder)
+    XCTAssertEqual(result.applet.describe(), newer)
+  }
+
   private func failure(
     _ body: () async throws -> ScriptValue
   ) async -> ScriptCallError? {

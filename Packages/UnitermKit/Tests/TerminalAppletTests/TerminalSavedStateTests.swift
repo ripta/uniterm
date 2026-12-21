@@ -439,7 +439,7 @@ final class TerminalSavedStateTests: XCTestCase {
   /// left nil. A fixture with every field set must encode exactly the keys the types declare.
   func testEveryStoredFieldOfTheDescriptionIsWritten() throws {
     let tab = TerminalDescription.Tab(
-      workingDirectory: "/a", startDirectory: "/b", scrollback: "id")
+      workingDirectory: "/a", startDirectory: "/b", scrollback: "id", openedByGroupOwner: true)
 
     let full = TerminalDescription(mode: .program, command: "vim", tabs: [tab], selectedTab: 0)
 
@@ -469,7 +469,9 @@ final class TerminalSavedStateTests: XCTestCase {
       case .array(let records) = saved["tabs"], case .object(let record) = records[0]
     else { return XCTFail("the saved description has no tab record") }
 
-    XCTAssertEqual(Set(record.keys), Set(first.keys), "a record writes a different set of keys")
+    XCTAssertEqual(
+      Set(record.keys), Set(first.keys).subtracting(["openedByGroupOwner"]),
+      "a record writes a different set of keys")
   }
 
   // MARK: The saved description alone

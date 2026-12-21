@@ -85,12 +85,19 @@ public struct CommandCaller: Sendable, Equatable {
   /// program's. Such a command never reaches the gate.
   public let budget: ProgramBudgetSource?
 
+  /// True when the host found that this caller owns the group the target pane belongs to. Only the
+  /// host sets it, and a caller built without it never owns a group. A command that opens a tab
+  /// reads it through `ValidatedAppletCommand.ownsPaneGroup`.
+  public let ownsPaneGroup: Bool
+
   /// With no `standing`, every power the caller holds stands.
   public init(
     identity: AppletCaller?, permissions: Set<AppletCommandPermission> = [],
     standing: Set<AppletCommandPermission>? = nil, kind: AppletCallerKind = .script,
-    inputFolder: AppletInputFolder? = nil, budget: ProgramBudgetSource? = nil
+    inputFolder: AppletInputFolder? = nil, budget: ProgramBudgetSource? = nil,
+    ownsPaneGroup: Bool = false
   ) {
+    self.ownsPaneGroup = ownsPaneGroup
     self.budget = budget
     self.inputFolder = inputFolder
     self.kind = kind

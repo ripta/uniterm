@@ -1287,9 +1287,15 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// Records the program as the owner of a new pane's first tab. An applet whose owners end with any
   /// change of control is adopted only once its pane is controlled. A viewer's owners survive the
   /// change, so its first tab is the program's from creation, enabled or disconnected.
+  ///
+  /// The first tab carries the group owner's mark whatever the control, since the mark records who
+  /// opened the tab and grants nothing.
   func adoptFirstTab(of applet: any Applet, for owner: GroupOwner, controlled: Bool) {
-    guard let owning = applet as? any TabOwning, controlled || owning.ownersSurviveControlChange
-    else { return }
+    guard let owning = applet as? any TabOwning else { return }
+
+    owning.markFirstTabOpenedByGroupOwner()
+
+    guard controlled || owning.ownersSurviveControlChange else { return }
 
     owning.adoptFirstTab(for: AppletCaller(grant: owner.description))
   }
