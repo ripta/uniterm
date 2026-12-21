@@ -18,7 +18,8 @@ commits.
 | UTERM-079 M1 | DONE |
 | UTERM-079 M2 | DONE |
 
-No row is held or blocked. `proposals.py next` skipped no row. The run is serial, with no row branch or worktree. No
+No row is held or blocked. `proposals.py next` skipped no row. The row is finished: UTERM-079 is implemented, and
+its row moved to `history.md`. The run is serial, with no row branch or worktree. No
 pins.
 
 `make ci-waiting-evidence`, run once at plan time: the waiting row UTERM-060 M5 is still WAITING, and so is the

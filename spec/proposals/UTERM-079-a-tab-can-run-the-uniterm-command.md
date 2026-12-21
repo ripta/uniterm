@@ -1,8 +1,8 @@
 # UTERM-079: A Tab Can Run the uniterm Command
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-12-10
-**Updated:** 2026-12-17
+**Updated:** 2026-12-21
 
 ## Dependencies
 
