@@ -421,8 +421,11 @@ final class DataAsideLoadTests: XCTestCase {
 
     let swap = applet.replaceSource(withDropped: new)
 
-    let waiting = await eventually { applet.aside != nil }
-    XCTAssertTrue(waiting)
+    // The aside shows before the new table's lease exists, since the lease is made only once the
+    // source resolves off the main actor. A warning before the lease ends no load, so the warning
+    // waits for the read, which starts after the lease is made.
+    let reading = await eventually { rig.script.reads(of: "b.csv") == 1 }
+    XCTAssertTrue(reading)
 
     rig.budget.setPressureLevel(.warning)
     await gate.release()
