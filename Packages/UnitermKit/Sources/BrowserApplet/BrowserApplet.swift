@@ -1133,6 +1133,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     splice(inserting: [reopened], at: position, selecting: position)
 
     showSelectedTab(replacingEdit: true)
+    syncDialog(restoringFocus: false)
 
     loadIfNeverLoaded()
 
