@@ -583,3 +583,75 @@ takes a column, and whether the selection clipboard is a private pasteboard.
 A program-mode `ssh` gets `TERM=xterm-256color`, but `mosh`, `autossh`, and wrapper scripts keep `xterm-ghostty`.
 Hosts without its terminfo then break. Options: a user-editable list of program names, or sending the terminfo entry to
 the remote host.
+
+## Claude Code: AskUserQuestion as a Questions form
+
+Claude Code's `AskUserQuestion` tool asks one to four multiple-choice questions in its own terminal UI. The idea is a
+Claude Code hook that shows those questions as a tab in uniterm's Questions pane instead. The user need not focus the
+Claude pane to answer. This builds on UTERM-022, which provides the pane, the form spec, and `uniterm ask form`.
+
+It is blocked on the form spec. Each option carries a `label` and a `description`, and the description is how
+Claude explains a choice. A form choice is a bare string (`QuestionForm/FormSpec.swift:95`,
+`QuestionForm/FormSpecReader.swift:301`), so the description has no faithful place. Folding it into the label, or
+listing the descriptions in a paragraph above the question, shows the question worse than the terminal does. The idea
+needs a per-choice detail in the form spec first, as a proposal that changes UTERM-022's form contract. The same
+change serves the elicitation idea below.
+
+The Claude Code side works today. A `PreToolUse` hook with the matcher `AskUserQuestion` receives the tool's input:
+a `questions` array, each with `question`, `header`, `options` of `label` and `description`, and `multiSelect`.
+The hook answers by returning `permissionDecision: "allow"` with an `updatedInput` that echoes the questions and adds
+`answers`. That field maps each question's text to the chosen label, and joins multi-select labels with commas. Allow
+alone is not enough for this tool. See https://code.claude.com/docs/en/hooks, "AskUserQuestion" and "Allow with
+updatedInput". The hook is a child of Claude Code, which runs in a uniterm pane, so it inherits that pane's
+`UNITERM_SOCKET` (`TerminalSurface/GhosttyTerminalEngine.swift:348`) and can run `uniterm ask form`
+(`ScriptRuntime/ScriptAskCommand.swift:15`). A terminal session asks without a permission prompt
+(`ScriptHost/ScriptQuestions.swift:484`).
+
+The pane header names the asking terminal pane, which is the fact the user needs. The hook sets the form's `title`,
+such as "Claude Code asks", to say which program it is (`QuestionsApplet/FormPanelView.swift:123`). The `questions`
+budget does not get in the way: a submitted form makes the next ask free (`docs/scripting.md:710`), so only cancels
+spend turns. The fallback is clean. Outside uniterm, `uniterm ask` exits 78 or 69, the hook prints nothing, and Claude
+Code shows its own dialog. One form per requester at a time means a second question from a parallel subagent gets exit
+75 and also falls back to the terminal.
+
+Still open: where the hook lives, such as a script shipped in the app bundle, a `uniterm` subcommand, or a documented
+recipe. Also open: what a Cancel in the form does. It could deny the tool call, or fall through to the terminal dialog.
+The first build step after the form change is to capture one real hook input, to confirm the mapping.
+
+## Claude Code: MCP elicitation as a Questions form
+
+An MCP server can ask the user for input during a tool call, with an elicitation request. Claude Code shows it as a
+dialog in the terminal. The idea is to show it as a Questions pane form instead. It would share the AskUserQuestion
+hook's script and form mapper, and it builds on UTERM-022 and `uniterm ask form`.
+
+Claude Code has a hook for it. The `Elicitation` event matches on the MCP server's name. Its input carries
+`mcp_server_name`, `message`, and optional `mode` (`form` or `url`), `url`, `elicitation_id`, and
+`requested_schema`. A hook that exits 0 with `hookSpecificOutput` holding `action` of `accept`, `decline`, or `cancel`
+answers the server, and no dialog appears. The `content` keys are the schema's property names. A hook that exits 0
+with no output leaves the request to the dialog. See https://code.claude.com/docs/en/hooks, "Elicitation".
+
+Form mode is blocked on the form spec, for two reasons. Both come from the MCP spec's "Requested Schema", checked in the
+2025-11-25 and 2026-07-28 revisions (https://modelcontextprotocol.io/specification/2026-07-28/client/elicitation).
+
+- Titled enums give each option a `const` value and a `title` label: `oneOf` for single select, and `anyOf` under
+  `items` for multi select. A form choice is one string that is both the label and the answer, so it cannot show the
+  title and return the value.
+- String properties may carry a `format` of `email`, `uri`, `date`, or `date-time`. The form spec has no such
+  types, so a date would be typed as text against a pattern, with no picker.
+
+The rest maps directly. A string maps to `string` with `minLength` and `maxLength`, a number or integer to `number` or
+`integer` with `minimum` and `maximum` (`QuestionForm/FormSpec.swift:123`), a boolean to `boolean`, an untitled `enum`
+to `choice`, and an array of an untitled enum to `multi` with `minItems` and `maxItems`. `title`, `description`,
+`default`, and `required` carry over. A schema past the form limits, such as more than 64 choices
+(`QuestionForm/FormLimits.swift:32`), would go to the dialog.
+
+URL mode is a separate mode, added in the 2025-11-25 revision. It sends the user to the server's own page for something
+that must not pass through the MCP client: a third-party OAuth sign-in on the server's behalf, entering an API key, or a
+payment. The spec says a client "MUST open the URL ... in a secure manner that does not enable the client or LLM to
+inspect the content or user inputs", and names WKWebView as the wrong choice ("Security Considerations"). uniterm's
+browser tab is a WKWebView that scripts and drivers can read, so opening the URL there breaks that rule. A form can
+still carry the client's other duties: show the full URL with its domain highlighted, ask for consent, then open the URL
+in the user's default browser and answer `accept`. The spec also asks for a warning on Punycode hosts.
+
+Still open: whether the URL-mode consent form is worth building over Claude Code's own dialog, and whether a uniterm
+browser tab that no script or driver can reach would meet the spec's rule.
