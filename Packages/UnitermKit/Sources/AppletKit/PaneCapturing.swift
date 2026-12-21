@@ -141,8 +141,9 @@ public enum CaptureReason: String, Sendable, CaseIterable {
   /// The user cancelled the pending capture.
   case cancelled = "cancelled"
 
-  /// The page waits for the answer to one of its own dialogs. WebKit's snapshot of a page in that
-  /// state does not finish until the dialog is answered.
+  /// The page's content process waits for the answer to a dialog, the page's own or another tab's
+  /// that shares the process. WebKit's snapshot of a page in that state does not finish until the
+  /// dialog is answered. The failure's `block` says which.
   case pageBlocked = "page-blocked"
 
   /// The map's tiles failed to load, so the image would show a map with its base missing.
@@ -181,8 +182,30 @@ extension CaptureReason {
 public struct CaptureFailure: Error, Sendable, Equatable {
   public let reason: CaptureReason
 
+  /// What keeps the page from answering, as the caller may be told it, for `pageBlocked` alone.
+  /// Every other reason has none.
+  public let block: PageBlock?
+
+  /// What keeps the page from answering, as the user may be told it. It differs from `block` only
+  /// for a program's capture, when the waiting tab is one the program may not name. The notice the
+  /// user reads of a program's failure names what the user may read, and the program's own reply
+  /// names what the program may.
+  public let userBlock: PageBlock?
+
+  /// A failure for `reason`. A page that is blocked with nothing more said waits on its own dialog.
   public init(_ reason: CaptureReason) {
     self.reason = reason
+    self.block = reason == .pageBlocked ? .ownDialog : nil
+    self.userBlock = block
+  }
+
+  /// A page that cannot answer, which the caller's message names as `block` says and the user's as
+  /// `user` says. The applet decides both at once, so the two never describe different moments. A
+  /// failure with no `user` tells the user what it tells the caller.
+  public init(pageBlocked block: PageBlock, user: PageBlock? = nil) {
+    self.reason = .pageBlocked
+    self.block = block
+    self.userBlock = user ?? block
   }
 
   /// What the user reads after the pane's name, ending in a full stop.
@@ -197,11 +220,28 @@ public struct CaptureFailure: Error, Sendable, Equatable {
     case .unsupportedContent: return "the pane's content cannot be captured that way."
     case .timedOut: return "it did not finish in time."
     case .cancelled: return "it was cancelled."
-    case .pageBlocked: return "the page is waiting for an answer to its dialog."
+    case .pageBlocked: return Self.message(for: block ?? .ownDialog)
     case .tilesUnavailable: return "the map could not load its tiles."
     case .outsideTabScope: return "the image would show a tab the caller does not own."
     case .unknownTab: return "the pane has no such tab."
     case .outsideReadScope: return "the image would show a file the caller may not read."
+    }
+  }
+
+  /// What the user reads of the failure after the pane's name. It is `message` for every failure
+  /// but a blocked page that the caller may hear less of than the user.
+  public var userMessage: String {
+    guard reason == .pageBlocked, let userBlock else { return message }
+
+    return Self.message(for: userBlock)
+  }
+
+  /// A page under its own dialog keeps the words it always had. A page that waits on another tab's
+  /// dialog is sent to that tab, since nothing on the page itself can be answered.
+  private static func message(for block: PageBlock) -> String {
+    switch block {
+    case .ownDialog: return "the page is waiting for an answer to its dialog."
+    case .tab, .otherPane: return block.reason + ". Answer it there."
     }
   }
 }

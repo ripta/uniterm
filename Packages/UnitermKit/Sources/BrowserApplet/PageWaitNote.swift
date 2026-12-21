@@ -1,4 +1,5 @@
 import AppKit
+import AppletKit
 
 /// Stands in for a page that cannot answer while no dialog card covers it, as when a pop-up's opener
 /// waits in an alert in another tab. See `PageWaits`.

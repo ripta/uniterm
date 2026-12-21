@@ -1,4 +1,5 @@
 import AppKit
+import AppletKit
 import WebKit
 
 /// Which pages cannot answer because their content process waits on a page dialog.
@@ -60,28 +61,6 @@ enum PageWaits {
       if let process, let otherProcess = other.contentProcessID { return process == otherProcess }
 
       return other.openerRoot === root
-    }
-  }
-}
-
-/// What keeps a page from answering, as much of it as the caller may be told. See
-/// `BrowserApplet.pageBlock(of:for:)`.
-enum PageBlock: Equatable {
-  /// The page waits in a dialog of its own.
-  case ownDialog
-
-  /// The page shares its process with a tab whose dialog waits, named by its title.
-  case tab(String)
-
-  /// The page shares its process with a tab in another pane, which this caller may not name.
-  case otherPane
-
-  /// Says what keeps the page from answering, as the start of a sentence.
-  var reason: String {
-    switch self {
-    case .ownDialog: return "the page waits on its own dialog"
-    case .tab(let title): return "the page waits on a dialog in the tab \u{201C}\(title)\u{201D}"
-    case .otherPane: return "the page waits on a dialog in a tab in another pane"
     }
   }
 }

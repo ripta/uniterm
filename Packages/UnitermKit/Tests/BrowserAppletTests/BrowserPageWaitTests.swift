@@ -799,4 +799,205 @@ final class BrowserPageWaitTests: XCTestCase {
     XCTAssertTrue(PageWaits.tab(keeping: opener) === last, "two hops up")
     XCTAssertNil(PageWaits.tab(keeping: other))
   }
+
+  // MARK: Capture, PDF, and find
+
+  /// A capture of each target, in order, each answered before the call returns or nil. A capture
+  /// that asks WebKit of a page whose process waits finishes only after the dialog ends.
+  private func captureAtOnce(
+    _ harness: BrowserHarness, _ targets: [CaptureTarget], as caller: AppletCaller? = nil
+  ) -> [CaptureResult?] {
+    let answered = Answered(count: targets.count)
+
+    for (index, target) in targets.enumerated() {
+      harness.applet.capture(
+        CaptureRequest(target: target, caller: CaptureCaller(identity: caller), scale: 2)
+      ) { answered.results[index] = $0 }
+    }
+
+    return answered.results
+  }
+
+  @MainActor
+  private final class Answered {
+    var results: [CaptureResult?]
+
+    init(count: Int) {
+      results = Array(repeating: nil, count: count)
+    }
+  }
+
+  private func captured(_ harness: BrowserHarness, _ target: CaptureTarget) async -> CaptureResult {
+    await withCheckedContinuation { continuation in
+      harness.applet.capture(CaptureRequest(target: target, scale: 2)) {
+        continuation.resume(returning: $0)
+      }
+    }
+  }
+
+  private func failure(_ result: CaptureResult?) -> CaptureFailure? {
+    guard case .failure(let failure)? = result else { return nil }
+
+    return failure
+  }
+
+  /// Catches a capture, a PDF, or a find of a pop-up whose opener waits in a real alert that asks
+  /// WebKit and waits on the opener's process, which runs to the host's time bound. Each is refused
+  /// before the call returns. A capture fails with `pageBlocked`, and a PDF and a find with
+  /// `failed`, the code a page under its own dialog gets. Each refusal names the opener's tab and
+  /// says to answer it there, not on the page itself. The pop-up captures and writes a PDF both
+  /// before the alert and after its answer.
+  func testACaptureAPdfAndAFindOfAPopUpWhoseOpenerWaitsAreRefusedAtOnceNamingTheOpener()
+    async throws
+  {
+    let harness = try await make()
+    defer { harness.stop() }
+
+    let (opener, popup) = try await openerAndPopUp(harness)
+    let driver = ControllerDriver(harness)
+
+    driver.powers = [.browserNavigation, .paneCapture]
+    harness.applet.tabOwners = [popup.id: driver.grant]
+
+    let reference = popup.id.replyText
+
+    try await assertPopUpOutputs(harness, driver, on: reference, "before the alert")
+
+    let alert = Task { @MainActor in
+      _ = try? await opener.webView.evaluateJavaScript("alert('x'); 1")
+    }
+
+    await harness.eventually("the opener's alert is held") {
+      harness.applet.dialogs.first(for: opener) != nil
+    }
+
+    XCTAssertTrue(PageWaits.tab(keeping: popup) === opener, "the pop-up has its own process")
+
+    let named = "the page waits on a dialog in the tab \u{201C}Opener\u{201D}. Answer it there."
+    let targets: [CaptureTarget] = [.tab, .pane, .fullPage]
+    let users = captureAtOnce(harness, targets)
+    let program = captureAtOnce(harness, [.tab], as: driver.grant)[0]
+
+    for (target, result) in zip(targets, users) {
+      XCTAssertNotNil(result, "the \(target) capture waited on the opener's process")
+      XCTAssertEqual(failure(result)?.reason, .pageBlocked, "\(target)")
+      XCTAssertEqual(failure(result)?.message, named, "\(target)")
+    }
+
+    XCTAssertNotNil(program, "the program's capture waited on the opener's process")
+    XCTAssertEqual(failure(program)?.reason, .pageBlocked)
+    XCTAssertEqual(failure(program)?.message, named, "a tab of its own pane is named")
+
+    for (name, arguments) in [("pdf", [String: JSONValue]()), ("find", ["text": .string("x")])] {
+      let error = driver.error(driver.send(name, arguments, on: reference))
+
+      XCTAssertEqual(error?.code, .failed, name)
+      XCTAssertTrue(
+        error?.message.contains("\u{201C}Opener\u{201D}") == true, error?.message ?? name)
+      XCTAssertTrue(error?.message.contains("Answer it there") == true, error?.message ?? name)
+      XCTAssertFalse(error?.message.contains("of its own") == true, error?.message ?? name)
+    }
+
+    XCTAssertEqual(harness.applet.results.count(on: popup.id), 0, "a refused call held a handle")
+
+    let dialog = try XCTUnwrap(harness.applet.dialogs.first(for: opener))
+
+    harness.applet.dialogs.settle(dialog, .accepted)
+    _ = await alert.value
+
+    try await assertPopUpOutputs(harness, driver, on: reference, "after the answer")
+  }
+
+  /// The pop-up's tab and pane captures come back as images, and its PDF reads back as one.
+  private func assertPopUpOutputs(
+    _ harness: BrowserHarness, _ driver: ControllerDriver, on reference: String, _ when: String
+  ) async throws {
+    for target in [CaptureTarget.tab, .pane] {
+      let result = await captured(harness, target)
+
+      XCTAssertNil(failure(result), "the \(target) capture failed \(when)")
+    }
+
+    let fields = try driver.fields(driver.send("pdf", on: reference))
+
+    guard case .string(let handle)? = fields["handle"] else {
+      return XCTFail("the PDF answered no handle \(when): \(fields)")
+    }
+
+    let outcome = try await driver.outcome(of: handle, on: reference)
+
+    guard case .text(let text) = outcome else {
+      return XCTFail("the PDF failed \(when): \(outcome)")
+    }
+
+    XCTAssertTrue(text.hasPrefix("%PDF-"), "the PDF \(when) is no PDF")
+
+    _ = driver.send("discard-result", ["handle": .string(handle)], on: reference)
+  }
+
+  /// Catches a capture or a PDF refusal that tells a program the title of a tab in another pane,
+  /// which may be one the user opened, and a refusal that still holds once the pages run in two
+  /// processes. A program hears only that the waiting tab is in another pane. The user's own
+  /// capture names it. When the other pane's page has a process of its own, the program's page
+  /// captures and writes a PDF.
+  func testACaptureAndAPdfOfAPageWaitingOnAnotherPaneNameItOnlyToTheUser() async throws {
+    let fake = FakeProcesses()
+    let first = try await make(fake)
+    let second = try await make(fake)
+    defer {
+      first.stop()
+      second.stop()
+    }
+
+    let driver = ControllerDriver(first)
+
+    driver.powers = [.browserNavigation, .paneCapture]
+
+    let (reference, owned) = try driver.open("/popup")
+
+    await first.host.until("the controller's tab loads") {
+      owned.pageTitle == "Popup" && !owned.isLoading
+    }
+
+    await second.load("/secret", expecting: "SECRET")
+    ask(in: second.tab, second)
+
+    let program = captureAtOnce(first, [.tab], as: driver.grant)[0]
+    let user = captureAtOnce(first, [.tab])[0]
+
+    XCTAssertEqual(failure(program)?.reason, .pageBlocked)
+    XCTAssertEqual(
+      failure(program)?.message,
+      "the page waits on a dialog in a tab in another pane. Answer it there.")
+    XCTAssertEqual(
+      failure(user)?.message,
+      "the page waits on a dialog in the tab \u{201C}SECRET\u{201D}. Answer it there.")
+    XCTAssertEqual(
+      failure(program)?.userMessage, failure(user)?.message,
+      "the notice the user reads of the program's failure does not name the tab")
+
+    let error = driver.error(driver.send("pdf", on: reference))
+
+    XCTAssertEqual(error?.code, .failed)
+    XCTAssertTrue(error?.message.contains("another pane") == true, error?.message ?? "")
+    XCTAssertFalse(error?.message.contains("SECRET") == true, error?.message ?? "")
+
+    fake.set(200, for: second.tab.webView)
+
+    let separate = await captured(first, .tab)
+
+    XCTAssertNil(failure(separate), "a page in its own process was refused")
+
+    let fields = try driver.fields(driver.send("pdf", on: reference))
+
+    guard case .string(let handle)? = fields["handle"] else {
+      return XCTFail("the PDF answered no handle: \(fields)")
+    }
+
+    guard case .text(let text) = try await driver.outcome(of: handle, on: reference) else {
+      return XCTFail("the PDF of a page in its own process failed")
+    }
+
+    XCTAssertTrue(text.hasPrefix("%PDF-"))
+  }
 }

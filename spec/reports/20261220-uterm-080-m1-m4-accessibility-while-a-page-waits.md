@@ -12,7 +12,7 @@ capture, PDF output, run end, and the hang bound treat a process that serves a w
 | Milestone | Run status |
 |---|---|
 | UTERM-080 M1 | DONE |
-| UTERM-080 M2 | QUEUED |
+| UTERM-080 M2 | DONE |
 | UTERM-080 M3 | QUEUED |
 | UTERM-080 M4 | QUEUED |
 
@@ -73,3 +73,37 @@ VoiceOver: its cursor resting on page content when the dialog opens, and moving 
 `UITests/BrowserRemoteUITests.swift` also carries the capability test's change from the WebKit record work. It expects each
 private capability on only where the record passes it on the running build. It rides in this commit, since the two changes
 share the file.
+
+## M2: Capture and PDF refuse a page whose process waits
+
+Status: DONE. Commit: "Refuse a capture or a PDF of a page whose process waits", which carries the proposal and this report.
+
+### What it does
+
+- A capture, a PDF, and a find of a page whose content process serves a waiting dialog are refused at once. Before, the
+  capture ran until the host's time bound. They use M1's rule and its helper, so the two milestones cannot disagree.
+- The refusal names the waiting tab under M1's naming rule. A program hears the title only when that tab is in its own pane.
+  The notice the user reads names the tab either way, since only the user reads it.
+- No wire changed: the reason `page-blocked`, its code `failed`, and the reason tables are as they were.
+
+### Checks, on the final tree
+
+| Check | Result |
+|---|---|
+| `make lint`, `make check` | pass |
+| `BrowserAppletTests`, `AppletKitTests`, `WindowKitTests`, `ExecDriverTests`, in the VM | 3058 tests, 22 skipped, 0 failures |
+
+The scope was the plan's, and nothing widened it. The changed files reach no UI test class. The two browser tests failed on
+the unfixed code, and so did the three tests of the user's notice. Tests that use the new fields could not compile on the
+old code, so they pin the fix.
+
+### Reviews
+
+- Review: no findings. Its one suggestion, that the user's notice could name the tab, is built.
+- `adr-impact`: no conflict. ADR-14 P1 and P8 hold: a program hears the title of another pane's tab only with a grant.
+
+### Best guesses
+
+- Find is refused too, since it shares PDF output's reservation. Neither the decision nor M2 names it.
+- The browser works out the user's version of the refusal at the moment it refuses, and the failure carries both. Asking
+  again when the notice posts could describe a dialog already answered.

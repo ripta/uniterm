@@ -289,6 +289,9 @@ extension MainWindowController {
   /// and grant, so a program that retries a failing capture does not raise a notice per attempt.
   /// Later failures reach only the program's replies.
   ///
+  /// The notice says what the user may read, which can name more than the program's own reply, such
+  /// as the tab a page waits on in another pane.
+  ///
   /// The notice goes out under the program's own status source, the one its own posts use, so the
   /// bar labels it with the program and its per-source budget counts it. The host's own lines are
   /// never budgeted, so a controller failing captures in many panes would otherwise raise many.
@@ -301,7 +304,7 @@ extension MainWindowController {
     else { return }
 
     let text =
-      "No screenshot of \u{201C}\(name)\u{201D} for \(controllerName(requester)): \(failure.message)"
+      "No screenshot of \u{201C}\(name)\u{201D} for \(controllerName(requester)): \(failure.userMessage)"
 
     switch source {
     case .script(let request):

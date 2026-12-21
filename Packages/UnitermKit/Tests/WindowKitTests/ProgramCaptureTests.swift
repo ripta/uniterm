@@ -23,7 +23,7 @@ final class ProgramCapturingApplet: FakeApplet, PaneCapturing, UserFileSourcing 
   }
 
   var mode = Mode.immediate
-  var failure: CaptureReason?
+  var failure: CaptureFailure?
   var clamped = false
 
   /// The density of the image it makes, when it is not the request's.
@@ -61,7 +61,7 @@ final class ProgramCapturingApplet: FakeApplet, PaneCapturing, UserFileSourcing 
     }
 
     if let failure {
-      completion(.failure(CaptureFailure(failure)))
+      completion(.failure(failure))
       return
     }
 
@@ -860,12 +860,66 @@ final class ProgramCaptureTests: XCTestCase {
     XCTAssertFalse(service.isPending(window: ObjectIdentifier(controller), pane: paneID))
   }
 
+  /// Catches a page-blocked failure that loses the waiting tab on its way to a caller. The applet
+  /// names the tab whose dialog waits. The program's error carries its words whole after the
+  /// reason's name, and the user's notice of the program's failure and the user's own screenshot
+  /// line carry them after the pane's name.
+  func testAPageBlockedFailureCarriesTheWaitingTabToEveryCaller() async throws {
+    let words = "the page waits on a dialog in the tab \u{201C}Opener\u{201D}. Answer it there."
+
+    applet.failure = CaptureFailure(pageBlocked: .tab("Opener"))
+    applet.title = "Pop-up"
+
+    let error = await failure { try await self.capture() }
+
+    XCTAssertEqual(error?.kind, .failed)
+    XCTAssertEqual(error?.text, "page-blocked: " + words)
+
+    let notices = texts().filter { $0.contains("No screenshot") }
+
+    XCTAssertEqual(notices.count, 1)
+    XCTAssertTrue(notices.first?.hasSuffix(": " + words) == true, "\(notices)")
+
+    controller.takeScreenshot(of: paneID, target: .tab, action: .copy)
+
+    let line = await waitUntil {
+      self.texts().contains { $0.hasPrefix("No screenshot of") && !$0.contains(" for ") }
+    }
+
+    XCTAssertTrue(line, "the user's screenshot posted no failure: \(texts())")
+    XCTAssertTrue(
+      texts().contains { $0.hasPrefix("No screenshot of") && $0.hasSuffix("\u{201D}: " + words) },
+      "\(texts())")
+  }
+
+  /// Catches a notice that tells the user only what a program may hear. The applet may name the
+  /// waiting tab to the user while the program hears only that it is in another pane. The program's
+  /// error keeps its own words, and the user's notice names the tab.
+  func testAPageBlockedNoticeNamesTheTabTheProgramMayNotHearOf() async throws {
+    applet.failure = CaptureFailure(pageBlocked: .otherPane, user: .tab("Opener"))
+    applet.title = "Pop-up"
+
+    let error = await failure { try await self.capture() }
+
+    XCTAssertEqual(
+      error?.text,
+      "page-blocked: the page waits on a dialog in a tab in another pane. Answer it there.")
+
+    let notices = texts().filter { $0.contains("No screenshot") }
+
+    XCTAssertEqual(notices.count, 1)
+    XCTAssertTrue(
+      notices.first?.hasSuffix(
+        ": the page waits on a dialog in the tab \u{201C}Opener\u{201D}. Answer it there.") == true,
+      "\(notices)")
+  }
+
   /// Catches a capture-failure notice posted as the host. The host's own lines are never budgeted, so
   /// a controller that fails captures in many panes would raise one for each. The notice is posted
   /// under the program's own status source, which the bar labels with the program and the per-source
   /// budget counts.
   func testTheFailureNoticeIsPostedUnderTheProgramsOwnSource() async throws {
-    applet.failure = .renderFailed
+    applet.failure = CaptureFailure(.renderFailed)
     applet.title = "Logs"
 
     _ = await failure { try await self.capture() }
@@ -887,7 +941,7 @@ final class ProgramCaptureTests: XCTestCase {
   /// failure tells the user, naming the pane and the program. The next two reach only their replies,
   /// and each reply carries the reason. Once the grant ends, a later failure may tell the user again.
   func testARetryingControllerPostsOneNoticePerPanePerRun() async throws {
-    applet.failure = .renderFailed
+    applet.failure = CaptureFailure(.renderFailed)
     applet.title = "Logs"
 
     for _ in 0..<3 {
@@ -1025,12 +1079,12 @@ final class ProgramCaptureTests: XCTestCase {
   /// and a grant, so a failure in a second pane tells the user too, and a second failure in either
   /// stays quiet.
   func testTheNoticeAllowanceIsPerPane() async throws {
-    applet.failure = .renderFailed
+    applet.failure = CaptureFailure(.renderFailed)
 
     let otherPane = try await fixture.openOwned(beside: pane)
     let other = try XCTUnwrap(fixture.made.last as? ProgramCapturingApplet)
 
-    other.failure = .renderFailed
+    other.failure = CaptureFailure(.renderFailed)
 
     let target = fixture.windows.target(
       window: pane.window, pane: otherPane, tab: other.publishedTabs.selected)

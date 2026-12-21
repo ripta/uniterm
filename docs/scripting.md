@@ -1036,6 +1036,10 @@ beside its terminal. The app does not bundle it. Run it with
   file's pins and shows the file's extent. A map with no file captures whole. It shows the pins the pane holds, the user's and any program's, since both edit the same unsaved document.
 - A failure raises a struct of `:kind` and `:message`. A failure of the capture itself begins its message with the
   reason, such as `outside-tab-scope:`, which is a published name that programs may switch on.
+- A browser page whose content process waits on a dialog fails at once with `page-blocked`. That is a page under its
+  own dialog, or a page that shares its process with another tab's waiting dialog, such as a pop-up whose opener waits
+  in `alert()`. The message names the waiting tab when it is in the same pane, and says only that it is in another pane
+  otherwise. The notice the user reads of the failure names the tab either way.
 - `read-capture` returns chunks of at most 48 KiB. A chunk may be shorter, so the next offset is the offset plus the
   length of `:data`. An empty chunk ends the image. A read does not free the handle. A tab holds 16 handles, so
   `discard-capture` the ones already read. A pane close, the program's end, and its revocation free the rest.
@@ -1145,8 +1149,10 @@ run ends, or the grant is revoked. There is no helper. Use `send-command`.
   `await-result` stays for `run-script` handles.
 - A PDF or find handle counts toward the tab's 16 handles and the per-result and per-run byte caps. A result over a cap
   reads as an error. Pane close, the program's end, and its revocation free the handle.
-- A page that waits on a dialog of its own refuses both calls with `failed`, since WebKit answers only after the
-  dialog is answered. A page process that ends fails a handle still waiting on it.
+- A page whose content process waits on a dialog refuses both calls with `failed`, since WebKit answers only after the
+  dialog is answered. That is a page under its own dialog, or a page that shares its process with another tab's waiting
+  dialog, such as a pop-up whose opener waits in `alert()`. The message names the waiting tab when it is in the same
+  pane, and says only that it is in another pane otherwise. A page process that ends fails a handle still waiting on it.
 - `find` selects the match in the page and scrolls it into view, so it changes what the tab shows. A tab that is not
   selected is searched too. Repeated finds reveal any text the page holds, which the permission's sheet says.
 - `set-page-settings` names at least one of `user-agent` (printable ASCII, up to 512 bytes, empty to restore the

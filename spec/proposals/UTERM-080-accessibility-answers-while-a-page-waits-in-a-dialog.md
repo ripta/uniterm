@@ -415,7 +415,7 @@ None.
 
 ### M2: Capture and PDF refuse a page whose process waits
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - A capture of a selected pop-up whose opener waits in `alert()` fails at once with `pageBlocked`. Today it runs to
   the host's time bound.
@@ -424,6 +424,27 @@ None.
   caller that may read it, and otherwise says the tab is in another pane. It does not send the caller to a dialog on
   the page itself. Amended 2026-12-20; see Decision Log.
 - A capture and a PDF of a page whose opener is not waiting still succeed.
+
+**As built:**
+
+- The two package tests were written first and run on the unfixed code in the `uniterm-ui` VM, and both failed for the
+  bug: a capture of a pop-up whose opener waited in a real `alert()` did not answer before the call returned, and a PDF
+  and a find were taken with a handle. The AppletKit and WindowKit tests use the failure's new field for the name, so
+  they could not run on the unfixed code.
+- A capture, a PDF, and a find read the same rule and the same naming helper as M1's input refusal, so a refusal names
+  the waiting tab only to the user, or to a program when the tab is in the same pane.
+- The capture failure carries what keeps the page from answering, and every caller shows its words as they are: the
+  user's screenshot line, a program's error and its notice to the user, a Janet capture error, and the driver's
+  capture reply. A page under its own dialog keeps the words it had. The reason `page-blocked`, its code `failed`, and
+  the reason tables did not change.
+- Find shares the PDF's check, so it is refused the same way. See the Decision Log entry of 2026-12-20.
+- The failure carries two versions of what keeps the page from answering, decided at once: what the caller may be
+  told, and what the user may be told. A program's error and the driver's reply carry the first, so a tab in another
+  pane reads there only as being in another pane. The notice the user reads of a program's failure carries the second,
+  and names the tab.
+- The cross-pane case, and a page that captures again once that other tab runs in a process of its own, are pinned
+  with made-up process ids, as in M1. The pop-up case runs a real alert in a real opener.
+- Every run was in the `uniterm-ui` VM. None of it covers the user's Mac.
 
 ### M3: Run end and the hang bound spare a process that serves a waiting dialog
 
@@ -561,6 +582,10 @@ Depends on UTERM-078 M2, which lets pages enter fullscreen.
   the tab is in the same pane, which it can list. A tab in another pane may be one the user opened, which ADR-14 keeps
   from a program, so the program hears only that the tab is in another pane. M2's check said each refusal names the
   tab whose dialog waits. It now names it only to a caller that may read it, since M2 reuses the same rule.
+- 2026-12-20 (work-queue, best guess): In M2, find is refused by the same rule as a PDF. Find shares the PDF's check
+  before WebKit is asked, and it waits on the same process, so a find on a pop-up whose opener waits would otherwise run
+  until the dialog ends. Neither the decision "Do capture and PDF output use the same rule?" nor M2 names find, and
+  neither is changed.
 
 ## References
 
