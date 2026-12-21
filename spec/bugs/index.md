@@ -164,3 +164,4 @@
 | [20261220-the-raw-inspector-is-off-on-macos-27-3](20261220-the-raw-inspector-is-off-on-macos-27-3.md) | The raw inspector is off on macOS 27.3, since its WebKit dropped two commands the raw table admits | open |
 | [20261220-a-console-watch-goes-silent-after-a-tab-switch](20261220-a-console-watch-goes-silent-after-a-tab-switch.md) | A program's console watch stops reporting after it selects another tab, and sends no event that says so | open |
 | [20261220-the-users-first-scroll-on-a-new-pop-up-is-lost](20261220-the-users-first-scroll-on-a-new-pop-up-is-lost.md) | The user's first scroll on a newly opened pop-up may not reach the page (not confirmed) | open |
+| [20261221-long-tab-titles-can-push-consent-text-out-of-view](20261221-long-tab-titles-can-push-consent-text-out-of-view.md) | Long tab titles can push the adopt request's buttons or the Give Group menu out of view | open |
