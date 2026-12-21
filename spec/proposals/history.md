@@ -112,3 +112,4 @@
 | UTERM-080 M1-M4 | UTERM-078 M2 | M4 returns a blocked fullscreen page to its pane, so it needs the fullscreen that UTERM-078 M2 adds |
 | UTERM-077 M1 | None | |
 | UTERM-079 M1-M2 | None | |
+| UTERM-081 M1-M2 | None | |

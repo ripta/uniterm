@@ -12,7 +12,7 @@ specs commits.
 | UTERM-081 M1 | DONE |
 | UTERM-081 M2 | DONE |
 
-No row is held or blocked. `proposals.py next` skipped no row. The run is serial, with no row branch or worktree. No
+No row is held or blocked. `proposals.py next` skipped no row. The row is finished: UTERM-081 is implemented, and its row moved to `history.md`. The run is serial, with no row branch or worktree. No
 pins.
 
 `make ci-waiting-evidence`, run once after plan approval: the remapped shortcut test check is WAITING with no new
@@ -193,3 +193,30 @@ Test cost: `BrowserEventHubTests` runs 24 tests in about 0.3 s, `AdoptGroupTests
 - Note, applied: the skew paragraph now covers a new helper on an older app.
 - `adr-impact`: no conflicts. ADR-03, 07, 11, 13, and 14 consistent, with ADR-13 C1 covering the added reply key at
   version 0. No uncovered decision.
+
+## Row review
+
+The row review over the run's commits found nothing to fix. It traced:
+
+- whether any path gives an owner a tab the user opened, or misses a marked tab after Enable
+- the saved version against the hand-back
+- the browser numbering order
+- the docs, the amendments, and the As built blocks against the code
+
+Three notes, none acted on:
+
+- The first-tab mark moves the saved-state revision through the tab's record setter. This was traced, not tested.
+- Titles are not length-bounded. The filed bug covers it.
+- No UI test drives the hand-back. The package tests prove it.
+
+`adr-impact` on the combined row: no conflicts, with ADR-02, 03, 06, 11, 13, and 14 consistent.
+
+The row is finished. UTERM-081 is implemented, and its row moved to `history.md`. The proposal index still lists
+UTERM-081 as accepted. Another session had an uncommitted edit to `spec/proposals/index.md` for its draft UTERM-084,
+made at 15:49 local, while this row finished. A shared file is committed whole or not at all, so the index line waits
+for that session to commit its edit.
+
+A commit from that session, "Capture Claude Code's questions and elicitations as Questions forms", landed between this
+run's M1 commit and its bug commit. The first M2 commit also took that session's untracked UTERM-084 file and its
+index edit, because its paths came from `git status`. The run amended its own unpushed commit to leave both out, and
+they are back in the working tree as that session left them.

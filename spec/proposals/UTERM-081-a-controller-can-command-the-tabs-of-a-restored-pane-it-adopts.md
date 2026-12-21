@@ -1,8 +1,8 @@
 # UTERM-081: A Controller Can Command the Tabs of a Restored Pane It Adopts
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-12-11
-**Updated:** 2026-12-17
+**Updated:** 2026-12-21
 
 ## Dependencies
 
