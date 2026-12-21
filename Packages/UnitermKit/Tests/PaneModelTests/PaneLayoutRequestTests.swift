@@ -247,6 +247,45 @@ final class PaneLayoutRequestTests: XCTestCase {
     XCTAssertEqual(tree.highWaterMark, 1)
   }
 
+  /// Catches a layout that is refused although the window shows every pane at its minimum. Three
+  /// panes with the weights 0.7, 0.2, and 0.1 need 300 in a row with no dividers. In exactly 300
+  /// every pane shows 100, so the plan is placed and nothing is clipped.
+  func testAnUnevenLayoutFitsAWindowThatHoldsTheTreesMinimum() throws {
+    var tree = PaneTree(metrics: flat)
+    let size = CGSize(width: 300, height: 600)
+
+    let plan = PaneLayoutPlan.split(
+      axis: .row,
+      children: [
+        .init(plan: .existing(id(1)), weight: 0.7), .init(plan: .new(slot: 0), weight: 0.2),
+        .init(plan: .new(slot: 1), weight: 0.1),
+      ])
+
+    let outcome = try tree.layOut(plan, anchoredAt: id(1), for: owner, slots: 2, in: size)
+    let frames = tree.layout(in: size).frames
+
+    for pane in [id(1)] + outcome.created {
+      XCTAssertEqual(frames[pane]?.width ?? 0, 100, accuracy: 1e-9)
+    }
+  }
+
+  /// Catches a new window's tree that is refused although its panes fit at their minimum. Three
+  /// panes at 0.7, 0.2, and 0.1 need 610 wide with 5 dividers. A window of exactly that shows each
+  /// at 200.
+  func testAnOpeningTreeWithUnevenWeightsFitsAtItsMinimum() throws {
+    let plan = PaneLayoutPlan.split(
+      axis: .row,
+      children: [
+        .init(plan: .new(slot: 0), weight: 0.7), .init(plan: .new(slot: 1), weight: 0.2),
+        .init(plan: .new(slot: 2), weight: 0.1),
+      ])
+    let tree = try PaneTree(opening: plan, for: owner)
+
+    XCTAssertEqual(tree.minimumSize.width, 610)
+    XCTAssertTrue(tree.fits(in: tree.minimumSize))
+    XCTAssertFalse(tree.fits(in: CGSize(width: 609, height: 600)))
+  }
+
   /// Catches a new window's tree that reports room it lacks. The tree is built with no size, and the
   /// window asks `fits(in:)` against the pane area it opens with. Three panes in a row need three
   /// minimum widths and two dividers, and no less.

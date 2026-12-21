@@ -123,10 +123,8 @@ final class PlaceholderPaneReviewUITests: UnitermUITestCase {
     settleForScreenshot()
     keepForReview(window, check: Self.check, name: "light-narrow")
 
-    // At the minimum width a reopen is refused when the panes' weights are uneven, as the planted
-    // ones are. The window gets its room back first.
-    resize(window, toWidth: 1200)
-
+    // The window is still at its minimum width, and the panes' planted weights are uneven. The
+    // reopen must work there, since the window shows every pane at its minimum.
     middle.buttons["placeholder-close"].click()
     XCTAssertTrue(waitUntilGone(middle, timeout: 15), "Close Pane left the placeholder open")
     XCTAssertTrue(left.exists, "Close Pane on one placeholder closed the other too")

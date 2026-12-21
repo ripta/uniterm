@@ -124,7 +124,9 @@ public struct PaneTree: Sendable, Equatable {
   /// When the pane's parent runs along the same axis, the new divider's room comes from the two
   /// halves alone. Every other sibling keeps its length.
   ///
-  /// The split is refused when either pane would end up below the minimum size. Nothing changes
+  /// The split is refused when either half would end up below the minimum size. The halves are
+  /// judged on the frame the pane shows now, which is clamped, so a pane that the layout holds at
+  /// its minimum cannot be split along an axis where its halves would not fit. Nothing changes
   /// then, and no ID is used.
   ///
   /// A split inside a group puts the new pane in the group's content, but not among its members.
@@ -225,26 +227,32 @@ public struct PaneTree: Sendable, Equatable {
     let current = layout(in: size)
     let gap = metrics.dividerThickness
 
+    guard let shown = current.frames[target] else { throw PaneTreeError.unknownPane(target) }
+
+    let minimum = metrics.minimumPaneSize
+    let half = (shown.length(along: axis) - gap) / 2
+
+    guard half >= minimum.length(along: axis) - Self.tolerance,
+      shown.length(along: axis.crossed) >= minimum.length(along: axis.crossed) - Self.tolerance
+    else { throw PaneTreeError.belowMinimumSize(target) }
+
+    var resize: Resize?
+
     guard
       var inserted = base.splitting(
-        target, axis: axis, newPane: newPane, layout: current, gap: gap, allocator: &allocator)
+        target, axis: axis, newPane: newPane, layout: current, gap: gap, resize: &resize,
+        allocator: &allocator)
     else { throw PaneTreeError.unknownPane(target) }
 
     // The member joins before normalizing, since a group with no member dissolves.
     if let group { inserted = inserted.addingMember(newPane, to: group) }
 
-    let candidate = inserted.normalizedRoot()
-    let ideal = layout(in: size, clamped: false, of: candidate)
-    let minimum = metrics.minimumPaneSize
+    let candidate = reweighting(inserted.normalizedRoot(), resize: resize, frames: current.frames)
 
-    for id in [target, newPane] {
-      guard let frame = ideal.frames[id], frame.width >= minimum.width - Self.tolerance,
-        frame.height >= minimum.height - Self.tolerance
-      else { throw PaneTreeError.belowMinimumSize(id) }
-    }
-
-    // The new divider shifts every sibling, not only the two new panes. The tree must still fit,
-    // or the layout would hold the others at their minimum and squeeze these two below theirs.
+    // The halves fit the target's shown frame, but the new divider also costs every sibling. The
+    // tree must still fit, or the layout would hold the others at their minimum and squeeze these
+    // two below theirs. A window smaller than the tree's minimum, such as one that
+    // `open(restoring:)` opened, shows overflowing frames, and this check refuses there too.
     let needed = candidate.minimumSize(metrics)
 
     guard needed.width <= size.width + Self.tolerance, needed.height <= size.height + Self.tolerance
@@ -265,7 +273,8 @@ public struct PaneTree: Sendable, Equatable {
 
   /// Removes a pane. Its space and the divider that goes away go to the siblings on either side,
   /// half to each. A pane with one neighbor gives all of it to that neighbor. Every other sibling
-  /// keeps its length at `size`. A split left with one child collapses. The pane's ID is retired.
+  /// keeps the length it shows at `size`, a pane held at its minimum included. A split left with
+  /// one child collapses. The pane's ID is retired.
   ///
   /// A pane leaves every group it was a member of. A group left with no member is removed, and its
   /// ID is retired too.
@@ -277,15 +286,17 @@ public struct PaneTree: Sendable, Equatable {
     guard panes.count > 1 else { return .lastPane }
 
     var focus: NodeID?
+    var resize: Resize?
+    let current = layout(in: size)
 
     guard
       let removed = root.removing(
-        target, focus: &focus, layout: layout(in: size), gap: metrics.dividerThickness)
+        target, focus: &focus, layout: current, gap: metrics.dividerThickness, resize: &resize)
     else {
       preconditionFailure("a tree with two panes keeps one after a close")
     }
 
-    root = removed.normalizedRoot()
+    root = reweighting(removed.normalizedRoot(), resize: resize, frames: current.frames)
 
     guard let focus else { preconditionFailure("a removed pane always names the pane after it") }
 
@@ -306,27 +317,26 @@ public struct PaneTree: Sendable, Equatable {
   /// The pane goes beside the placement's neighbor on its side. When the neighbor now sits in a
   /// split of another axis, or is the root, the neighbor is wrapped in a new split along the
   /// placement's axis. When the neighbor is gone, the pane goes to the edge of the whole tree on
-  /// the placement's side. The pane takes the placement's weight, and its siblings share the rest.
-  /// When that leaves a pane below the minimum, an equal share is tried. When that fails too, the
-  /// insert is refused. Nothing changes then, and no ID is used.
+  /// the placement's side. The pane takes the placement's weight, and its siblings keep their
+  /// proportions in the rest. Every recorded weight is kept, even one the window shows clamped.
+  /// The insert is refused only when the tree's minimum size no longer fits `size`. Nothing
+  /// changes then, and no ID is used.
   @discardableResult
   public mutating func insert(at placement: PanePlacement, in size: CGSize) throws -> NodeID {
     let recorded = placement.weight > 0 && placement.weight < 1
-    let weights: [Double?] = recorded ? [placement.weight, nil] : [nil]
+    var allocator = self.allocator
+    let id = allocator.next()
 
-    for weight in weights {
-      var allocator = self.allocator
-      let id = allocator.next()
-      let candidate = root.inserting(id, at: placement, weight: weight, allocator: &allocator)
+    let candidate = root.inserting(
+      id, at: placement, weight: recorded ? placement.weight : nil, allocator: &allocator)
 
-      guard fits(candidate, in: size) else { continue }
-
-      root = candidate
-      self.allocator = allocator
-      return id
+    guard fits(candidate, in: size) else {
+      throw PaneTreeError.belowMinimumSize(placement.neighbor)
     }
 
-    throw PaneTreeError.belowMinimumSize(placement.neighbor)
+    root = candidate
+    self.allocator = allocator
+    return id
   }
 
   /// True when `insert(at:in:)` would succeed. It changes nothing and uses no ID.
@@ -335,33 +345,32 @@ public struct PaneTree: Sendable, Equatable {
     return (try? copy.insert(at: placement, in: size)) != nil
   }
 
-  /// True when every pane keeps its minimum at `size`, and the whole tree fits. A tree built with no
-  /// size to check, such as a new window's, asks this once it knows the room it has.
+  /// True when the whole tree fits `size`, which is when every pane can keep its minimum. A tree
+  /// built with no size to check, such as a new window's, asks this once it knows the room it has.
   public func fits(in size: CGSize) -> Bool {
     fits(root, in: size)
   }
 
-  /// True when every pane of `candidate` keeps its minimum at `size`, and the whole tree fits.
+  /// True when `candidate` fits `size`. The layout the window shows pins each pane below its
+  /// minimum at that minimum and shares the rest by weight, so every pane keeps its minimum
+  /// exactly when the tree's minimum size fits. The weights need no judging.
   private func fits(_ candidate: Node, in size: CGSize) -> Bool {
-    let ideal = layout(in: size, clamped: false, of: candidate)
-    let minimum = metrics.minimumPaneSize
-
-    for id in candidate.paneIDs {
-      guard let frame = ideal.frames[id], frame.width >= minimum.width - Self.tolerance,
-        frame.height >= minimum.height - Self.tolerance
-      else { return false }
-    }
-
     let needed = candidate.minimumSize(metrics)
     return needed.width <= size.width + Self.tolerance
       && needed.height <= size.height + Self.tolerance
   }
 
+  /// `candidate` with the weights of every split an operation changed set from the lengths the
+  /// operation means. See `Node.reweighted(counts:resize:frames:)`.
+  private func reweighting(_ candidate: Node, resize: Resize?, frames: [NodeID: CGRect]) -> Node {
+    candidate.reweighted(counts: root.splitChildCounts, resize: resize, frames: frames)
+  }
+
   // MARK: Divider
 
   /// Moves a divider by `delta` points. Space moves between the two adjacent children, and no
-  /// other child changes. The move stops where either child would drop below its minimum.
-  /// Returns the distance the divider moved.
+  /// other child changes the length it shows. The move stops where either child would drop below
+  /// its minimum. Returns the distance the divider moved. A move of zero changes no weight.
   @discardableResult
   public mutating func moveDivider(
     between leading: NodeID, and trailing: NodeID, by delta: CGFloat, in size: CGSize
@@ -386,15 +395,15 @@ public struct PaneTree: Sendable, Equatable {
 
     let moved = min(max(leadingLength + delta, lower), upper)
 
-    let leadingWeight = split.children.first { $0.node.id == leading }?.weight ?? 0
-    let trailingWeight = split.children.first { $0.node.id == trailing }?.weight ?? 0
-    let pair = leadingWeight + trailingWeight
-    let newLeading = pair * Double(moved / total)
+    let shift = moved - leadingLength
 
-    root = root.settingWeights(
-      split: split.id, leading: (leading, newLeading), trailing: (trailing, pair - newLeading))
+    guard abs(shift) > Self.tolerance else { return 0 }
 
-    return moved - leadingLength
+    let resize = Resize(split: split.id, lengths: [leading: moved, trailing: total - moved])
+
+    root = reweighting(root, resize: resize, frames: current.frames)
+
+    return shift
   }
 
   // MARK: Focus order
@@ -850,16 +859,21 @@ extension Node {
   }
 
   /// This node with the pane `target` gone, or nil when nothing is left of it.
-  func removing(_ target: NodeID, focus: inout NodeID?, layout: PaneLayout, gap: CGFloat) -> Node? {
+  func removing(
+    _ target: NodeID, focus: inout NodeID?, layout: PaneLayout, gap: CGFloat,
+    resize: inout Resize?
+  ) -> Node? {
     switch self {
     case .pane(let pane):
       return pane.id == target ? nil : self
 
     case .split(let split):
-      return split.removing(target, focus: &focus, layout: layout, gap: gap)
+      return split.removing(target, focus: &focus, layout: layout, gap: gap, resize: &resize)
 
     case .group(var group):
-      guard let content = group.content.removing(target, focus: &focus, layout: layout, gap: gap)
+      guard
+        let content = group.content.removing(
+          target, focus: &focus, layout: layout, gap: gap, resize: &resize)
       else { return nil }
 
       group.content = content
@@ -989,7 +1003,7 @@ extension Node {
   /// Splits the pane `target` under this node. Returns nil when the pane is not here.
   func splitting(
     _ target: NodeID, axis: Axis, newPane: NodeID, layout: PaneLayout, gap: CGFloat,
-    allocator: inout NodeIDAllocator
+    resize: inout Resize?, allocator: inout NodeIDAllocator
   ) -> Node? {
     switch self {
     case .pane(let pane):
@@ -1006,7 +1020,8 @@ extension Node {
     case .group(var group):
       guard
         let replaced = group.content.splitting(
-          target, axis: axis, newPane: newPane, layout: layout, gap: gap, allocator: &allocator)
+          target, axis: axis, newPane: newPane, layout: layout, gap: gap, resize: &resize,
+          allocator: &allocator)
       else { return nil }
 
       group.content = replaced
@@ -1020,11 +1035,16 @@ extension Node {
       let child = split.children[index]
 
       if case .pane = child.node, split.axis == axis {
-        split.insertingSibling(
-          Pane(id: newPane), after: index, available: split.available(in: layout, gap: gap),
-          gap: gap)
+        split.insertingSibling(Pane(id: newPane), after: index)
+
+        if let shown = layout.frames[child.node.id] {
+          let half = (shown.length(along: axis) - gap) / 2
+
+          resize = Resize(split: split.id, lengths: [child.node.id: half, newPane: half])
+        }
       } else if let replaced = child.node.splitting(
-        target, axis: axis, newPane: newPane, layout: layout, gap: gap, allocator: &allocator)
+        target, axis: axis, newPane: newPane, layout: layout, gap: gap, resize: &resize,
+        allocator: &allocator)
       {
         split.children[index].node = replaced
       } else {
@@ -1055,34 +1075,96 @@ extension Node {
     return nil
   }
 
-  func settingWeights(
-    split target: NodeID, leading: (NodeID, Double), trailing: (NodeID, Double)
-  ) -> Node {
-    if case .group(var group) = self {
-      group.content = group.content.settingWeights(
-        split: target, leading: leading, trailing: trailing)
-      return .group(group)
-    }
+  /// The number of children of every split under this node, by the split's ID. A later tree is
+  /// compared with it to find the splits an operation changed.
+  var splitChildCounts: [NodeID: Int] {
+    var counts: [NodeID: Int] = [:]
 
-    guard case .split(var split) = self else { return self }
+    collectSplitChildCounts(into: &counts)
 
-    if split.id == target {
-      for index in split.children.indices {
-        switch split.children[index].node.id {
-        case leading.0: split.children[index].weight = leading.1
-        case trailing.0: split.children[index].weight = trailing.1
-        default: break
-        }
-      }
-    } else {
-      for index in split.children.indices {
-        split.children[index].node = split.children[index].node.settingWeights(
-          split: target, leading: leading, trailing: trailing)
-      }
-    }
-
-    return .split(split)
+    return counts
   }
+
+  private func collectSplitChildCounts(into counts: inout [NodeID: Int]) {
+    switch self {
+    case .pane:
+      break
+
+    case .split(let split):
+      counts[split.id] = split.children.count
+
+      for child in split.children { child.node.collectSplitChildCounts(into: &counts) }
+
+    case .group(let group):
+      group.content.collectSplitChildCounts(into: &counts)
+    }
+  }
+
+  /// This node with the weights of every changed split set from the lengths its children are meant
+  /// to show. Run it after normalizing, so a split that took in the children of a collapsed one is
+  /// seen as the split it now is.
+  ///
+  /// A split is changed when it is `resize.split`, or when it was in the tree `counts` describes and
+  /// holds a different number of children now. A child's meant length is the length it showed
+  /// before the operation, from `frames`, unless `resize` names a length for it. The weights are
+  /// those lengths over their sum. The sum, not the length the children share, keeps the weights
+  /// summing to 1 when the layout overflows. The layout then gives back every length, since a
+  /// child at its minimum has a weight that pins it there. Every other split keeps its weights.
+  func reweighted(counts: [NodeID: Int], resize: Resize?, frames: [NodeID: CGRect]) -> Node {
+    switch self {
+    case .pane:
+      return self
+
+    case .group(var group):
+      group.content = group.content.reweighted(counts: counts, resize: resize, frames: frames)
+      return .group(group)
+
+    case .split(var split):
+      for index in split.children.indices {
+        split.children[index].node = split.children[index].node.reweighted(
+          counts: counts, resize: resize, frames: frames)
+      }
+
+      let named = resize?.split == split.id
+      let changed = named || counts[split.id].map { $0 != split.children.count } == true
+
+      guard changed else { return .split(split) }
+
+      var lengths: [Double] = []
+
+      for child in split.children {
+        let meant: CGFloat?
+
+        if named, let length = resize?.lengths[child.node.id] {
+          meant = length
+        } else {
+          meant = frames[child.node.id]?.length(along: split.axis)
+        }
+
+        guard let meant else { return .split(split) }
+
+        lengths.append(Double(meant))
+      }
+
+      let total = lengths.reduce(0, +)
+
+      guard total > 0 else { return .split(split) }
+
+      for index in split.children.indices {
+        split.children[index].weight = lengths[index] / total
+      }
+
+      return .split(split)
+    }
+  }
+}
+
+/// The lengths an operation means for some children of one split. A child it names shows that
+/// length along the split's axis afterward. Every other child of the split keeps the length it
+/// showed before.
+struct Resize {
+  let split: NodeID
+  let lengths: [NodeID: CGFloat]
 }
 
 extension PaneLayoutPlan {
@@ -1124,34 +1206,11 @@ extension Split {
     children.insert(Child(node: .pane(Pane(id: pane)), weight: share), at: index)
   }
 
-  /// The length along the axis that the children share before the split changes, which is the
-  /// split's laid-out length less one divider per gap. Nil when the layout has no frame for it.
-  func available(in layout: PaneLayout, gap: CGFloat) -> CGFloat? {
-    guard let frame = layout.frames[id] else { return nil }
-
-    return max(0, frame.length(along: axis) - gap * CGFloat(children.count - 1))
-  }
-
-  /// Puts a new pane after the child at `index` and halves that child's length between the two.
-  /// The new divider takes `gap` from the shared length, so the weights are rewritten to keep the
-  /// length of every other child. They still sum to 1.
-  ///
-  /// With no known length, or too little of it to carry the new divider, the child's weight is
-  /// halved and the others stay.
-  mutating func insertingSibling(
-    _ pane: Pane, after index: Int, available: CGFloat?, gap: CGFloat
-  ) {
-    let weight = children[index].weight
-    var half = weight / 2
-
-    if let available, available - gap > 0, Double(available) * weight - Double(gap) > 0 {
-      let before = Double(available)
-      let after = before - Double(gap)
-
-      for position in children.indices { children[position].weight *= before / after }
-
-      half = (weight * before - Double(gap)) / 2 / after
-    }
+  /// Puts a new pane after the child at `index` and halves that child's weight between the two.
+  /// The weights are a placeholder. The caller sets them from the lengths the halves are meant to
+  /// show.
+  mutating func insertingSibling(_ pane: Pane, after index: Int) {
+    let half = children[index].weight / 2
 
     children[index].weight = half
     children.insert(Child(node: .pane(pane), weight: half), at: index + 1)
@@ -1160,10 +1219,13 @@ extension Split {
   /// Removes the pane from this split or a node below it. A child that is the pane, or a group
   /// around the pane alone, goes as a whole. The result may need normalizing.
   ///
-  /// The removed child's length and its divider go to its neighbors, and every other child keeps its
-  /// length. The weights are rewritten for the split's new available length. Without a frame for
-  /// the split, the removed weight goes to the neighbors and the other weights stay.
-  func removing(_ target: NodeID, focus: inout NodeID?, layout: PaneLayout, gap: CGFloat) -> Node {
+  /// The removed child's length and its divider go to its neighbors, half to each, and every other
+  /// child keeps its length. `resize` names the neighbors' new lengths. The weights are a
+  /// placeholder, since the caller sets them from those lengths.
+  func removing(
+    _ target: NodeID, focus: inout NodeID?, layout: PaneLayout, gap: CGFloat,
+    resize: inout Resize?
+  ) -> Node {
     var split = self
 
     if let index = split.children.firstIndex(where: { $0.node.isSolely(target) }) {
@@ -1171,30 +1233,34 @@ extension Split {
       let previous = index > 0 ? index - 1 : nil
       let next = index + 1 < split.children.count ? index + 1 : nil
 
-      var scale = 1.0
-      var freed = weight
+      if let removed = layout.frames[split.children[index].node.id] {
+        let freed = removed.length(along: split.axis) + gap
+        let parts: CGFloat = previous != nil && next != nil ? 2 : 1
+        var lengths: [NodeID: CGFloat] = [:]
 
-      if let available = split.available(in: layout, gap: gap), available > 0 {
-        scale = Double(available / (available + gap))
-        freed = weight + Double(gap / available)
+        for neighbor in [previous, next].compactMap({ $0 }) {
+          let id = split.children[neighbor].node.id
+
+          if let frame = layout.frames[id] {
+            lengths[id] = frame.length(along: split.axis) + freed / parts
+          }
+        }
+
+        resize = Resize(split: split.id, lengths: lengths)
       }
-
-      for position in split.children.indices { split.children[position].weight *= scale }
-
-      let share = freed * scale
 
       switch (previous, next) {
       case (let previous?, let next?):
-        split.children[previous].weight += share / 2
-        split.children[next].weight += share / 2
+        split.children[previous].weight += weight / 2
+        split.children[next].weight += weight / 2
         focus = split.children[previous].node.paneIDs.last
 
       case (let previous?, nil):
-        split.children[previous].weight += share
+        split.children[previous].weight += weight
         focus = split.children[previous].node.paneIDs.last
 
       case (nil, let next?):
-        split.children[next].weight += share
+        split.children[next].weight += weight
         focus = split.children[next].node.paneIDs.first
 
       case (nil, nil):
@@ -1207,7 +1273,7 @@ extension Split {
 
     for index in split.children.indices where split.children[index].node.contains(target) {
       if let remaining = split.children[index].node.removing(
-        target, focus: &focus, layout: layout, gap: gap)
+        target, focus: &focus, layout: layout, gap: gap, resize: &resize)
       {
         split.children[index].node = remaining
       }
