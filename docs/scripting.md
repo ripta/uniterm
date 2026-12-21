@@ -1212,6 +1212,14 @@ from the page's own script.
 - A click moves keyboard focus to the tab, as the user's click does. A scroll, a key press, or typed text sent to a tab
   that does not hold the keyboard takes it first. When the focus move fails, the call answers with `failed` and sends
   nothing.
+- A page whose content process waits on a dialog never takes the keyboard. That is a page under its own dialog, or a
+  page that shares its process with another tab's waiting dialog, such as a pop-up whose opener waits in `alert()`.
+  A `click` or a `scroll` on such a page goes to it as the user's does and leaves the keyboard where it is. WebKit
+  holds either while the page waits and delivers it once the dialog ends, a click with the user activation it gives.
+  A scroll is still dropped when it arrives before the page's first committed frame, as above. A
+  `press-key` or `type-text` answers with `failed` and sends nothing, as the user's keys reach no page then. The
+  refusal says the page waits on its own dialog, or names the waiting tab when it is in the same pane. A tab in another
+  pane is named only as being in another pane.
 - `press-key` takes one character or a name: `enter`, `tab`, `escape`, `backspace`, `delete`, `space`, `left`, `right`,
   `up`, `down`, `home`, `end`, `page-up`, or `page-down`. `:modifiers` holds `:shift`, `:alt`, and `:control`.
 - `type-text` types one key press per character, at most 512 characters. A newline is the enter key and a tab is the tab

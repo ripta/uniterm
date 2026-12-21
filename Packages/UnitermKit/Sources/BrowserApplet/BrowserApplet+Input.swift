@@ -29,7 +29,7 @@ extension BrowserApplet {
     let events = TrustedInput.clickEvents(
       at: target.view.convert(point, to: nil), count: count, windowNumber: target.windowNumber)
 
-    try focus(target, for: command)
+    try focus(target, for: command, input: .pointer)
     deliver(events, to: target, for: command)
 
     return .immediate(.object(["events": .number(Double(events.count))]))
@@ -56,7 +56,7 @@ extension BrowserApplet {
       throw AppletCommandError(.failed, "the scroll could not be built")
     }
 
-    try focus(target, for: command)
+    try focus(target, for: command, input: .pointer)
     deliver(events, to: target, for: command)
 
     return .immediate(.object(["events": .number(Double(events.count))]))
@@ -92,7 +92,7 @@ extension BrowserApplet {
 
     let events = TrustedInput.events(for: stroke, windowNumber: target.windowNumber)
 
-    try focus(target, for: command)
+    try focus(target, for: command, input: .keys)
     deliver(events, to: target, for: command)
 
     return .immediate(.object(["events": .number(Double(events.count))]))
@@ -119,13 +119,19 @@ extension BrowserApplet {
 
     let events = strokes.flatMap { TrustedInput.events(for: $0, windowNumber: target.windowNumber) }
 
-    try focus(target, for: command)
+    try focus(target, for: command, input: .keys)
     deliver(events, to: target, for: command)
 
     return .immediate(.object(["events": .number(Double(events.count))]))
   }
 
   // MARK: Target
+
+  /// Whether a command sends pointer input or keys.
+  enum InputKind {
+    case pointer
+    case keys
+  }
 
   @MainActor
   struct InputTarget {
@@ -184,9 +190,26 @@ extension BrowserApplet {
   /// which refuses it when the program's keyboard budget is spent and takes a turn once the move
   /// has happened. A move AppKit refuses, as when another view will not resign, is an error and
   /// takes none.
-  private func focus(_ target: InputTarget, for command: ValidatedAppletCommand)
-    throws(AppletCommandError)
-  {
+  ///
+  /// A page whose process serves a waiting dialog never takes the keyboard. A click or a scroll goes
+  /// to it as the user's does, which also leaves the keyboard on what stands in for the page, and
+  /// WebKit treats both alike. A key press or typed text is refused before anything is sent, since
+  /// the user's keys land on the stand-in and reach no page. The refusal says what the page waits
+  /// on, as much as the program may be told.
+  private func focus(
+    _ target: InputTarget, for command: ValidatedAppletCommand, input: InputKind
+  ) throws(AppletCommandError) {
+    if let block = pageBlock(of: target.tab, for: command.caller) {
+      guard input == .pointer else {
+        throw AppletCommandError(
+          .failed,
+          block.reason + ", so nothing was sent. Answer "
+            + (block == .ownDialog ? "the" : "that") + " dialog first")
+      }
+
+      return
+    }
+
     if holdsKeyboard(target.view, in: target.window) { return }
 
     let moved = try host?.applet(self, take: .keyboard, for: command.budget) {

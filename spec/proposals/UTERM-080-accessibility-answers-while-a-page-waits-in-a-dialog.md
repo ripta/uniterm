@@ -216,7 +216,11 @@ announcement themselves, from their four mutators: `hold`, `settle`, `dismissAll
 `syncDialog` call site can miss it, and `close()`, which dismisses without `syncDialog`, is covered. Each browser pane
 then checks its page against the rule. It posts a layout-changed notification that names the element now in the page's
 place, so VoiceOver's cursor moves off blocked content. It moves focus out of a page that is now blocked. When the page
-returns to the tree, a pane whose keyboard sat on the page's stand-in gives it back to the page.
+returns to the tree, a pane whose keyboard sat on the page's stand-in gives it back to the page. Amended 2026-12-20;
+see Decision Log.
+
+A page can also return to the tree with no dialog starting or ending, when a load moves it to another process. So any
+change the selected tab reports, such as a load that finishes, runs the same check in its pane.
 
 Announcing only within the dialog's own pane covers every traced case, since a pop-up always opens in its opener's
 pane. But it leaves the settled rule's cross-pane case with focus in a page the rule takes out. No announcement leaves
@@ -242,6 +246,13 @@ waits, and a test can find it. Focus on `BrowserView` itself would read only as 
 and a stray Return would reload the page.
 
 The user's 2026-12-15 gate answer made the placeholder focusable in "Which pages leave the tree?".
+
+A program's input meets the same page as the user's does. A program's `click` or `scroll` goes to the page and leaves
+the keyboard where it is, as the user's click and wheel do. WebKit holds either while the process waits and delivers it
+when the dialog ends, a click with user activation. A program's key press or typed text is refused and sends nothing,
+since the user's keys land on the placeholder and reach no page. A refusal names the waiting tab only to a caller that
+may read it: the user, or a program when the tab is in the same pane. Otherwise it says the tab is in another pane.
+Amended 2026-12-20; see Decision Log.
 
 **Decided by:** proposal-reviewer (autonomous), 2026-12-15
 
@@ -309,7 +320,7 @@ None.
 
 ### M1: The card answers while the page waits
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - A UI test waits for the card and then queries `browser-dialog-controller` while the page waits in `confirm()`. It hangs today.
 - A UI test selects a pop-up whose background opener waits in `alert()`. A query for the address bar and for the
@@ -347,6 +358,61 @@ None.
 - For each wait the host answers, a probe shows whether a snapshot stalls while it waits: `alert()`, `confirm()`,
   `prompt()`, and the open-app question held in `decidePolicyFor`. Each wait that stalls takes its page out by the rule.
 
+**As built:**
+
+- The two regression tests were written first and run on the unfixed code in the `uniterm-ui` VM. Both hung past their
+  time allowance: the controller-note query over a page waiting in `confirm()`, and the address bar and note queries in a
+  selected pop-up whose background opener waits in `alert()`. The reproductions were rebuilt from the steps under
+  "Facts checked on 2026-12-15", since the spike branches are not in this clone.
+- Probe of each wait the host answers, on the unfixed code in the same VM: a page waiting in its own `alert()`,
+  `confirm()`, or `prompt()` stalled every query until the allowance ended. A query of the page answered while the
+  question about opening another app held WebKit's policy decision, so that wait leaves the page in the tree and the rule
+  does not count it. A query of a page's text answered while the page was paused in the debugger.
+- The rule's registry holds the live dialog lists weakly, and every list announces from its four mutators, after any
+  answer reaches the page. A change to the selected tab also runs the check, for a load that moves the page to another
+  process. See the Decision Log entry of 2026-12-20.
+- Every list of children an assistive client can ask the pane for goes through one filter: children, navigation order,
+  and the indexed reads. The hit test over the page area finds the card's element or the note. AppKit's visible
+  children read empty for the pane in a package test, so they have no override.
+- The note is a static-text element named `browser-page-waits`, which says "This page waits on a dialog in the tab
+  “…”. Select that tab to answer it." It draws nothing and has no focus ring, takes no click, and takes the keyboard only
+  while the page is out with no card. A key typed on it reaches nothing.
+- A refused web view leaves AppKit's first responder on the window, not on the note. So every focus path in the applet
+  asks the pane for the stand-in instead of naming the web view, and the refusal is the backstop for a path the applet
+  does not own. A card that hides over a page that answers hands the keyboard to the page first, so it moves once.
+- What WebKit does with a click on a page whose process waits, probed in the VM: the user's click on a waiting
+  pop-up left the keyboard on the note, and WebKit held it and delivered it once the opener's alert ended, with user
+  activation at the press. A program's click on the same kind of page arrived after the answer too, with
+  activation at the press.
+- A program's scroll on a waiting page reached the page after the answer in one run and not in the next. Traced in the
+  VM: the scroll reached the web view every time, and the page lost it in 5 of 6 tries on a waiting page and in 3 of 3
+  on a page that answered. The test scrolled a pop-up that had not yet committed its first frame, and WebKit drops a
+  wheel then, waiting or not. With the test waiting for two rendering updates first, the page got the wheel in 12 of 12
+  tries, waiting or not. The user's wheel on a waiting pop-up, after a click on it, arrived after the answer in 9 of 9
+  tries across two UI runs. The tests assert both.
+- Not explained: in the VM, the user's wheel on a freshly opened pop-up was lost in 6 of 6 tries before any click
+  reached the pop-up, whether the page waited or not. In the run that watched for it, the page saw no pointer move either. Every wheel after a
+  click arrived. It does not depend on the dialog, so M1 records it and goes on. So a program's click and scroll go to the page without moving the keyboard, and
+  its key press and typed text are refused. See the Decision Log entries of 2026-12-20. The user's wheel was not probed.
+  It goes into WebKit by the same view call as the program's.
+- A package test cannot send the user's click: a click through the harness's window, which is never on screen, did not
+  reach even a page that answers. The user's side is the UI test's to show.
+- A refusal names the waiting tab only to a caller that may read it, through one helper that M2's refusals will reuse.
+  A program hears a tab of another pane only as being in another pane. A title is cut as a read's reply cuts it.
+- The cross-pane case and a load that moves a page to another process are pinned with made-up process ids in package
+  tests. WebKit made no shared process across panes in the 2026-12-15 probe, so the cross-pane announcement is pinned by
+  the fix, not by a reproduced bug.
+- A cross-site frame's pop-up opened by a `target=_blank` link ran in a process of its own on the VM, since WebKit
+  implies `noopener` there, and a query answered with no change. The UI check opens the pop-up with `window.open` from
+  the frame's click instead, which keeps it in the frame's group.
+- Found on the way, fixed in its own hunk: a reopened tab showed another tab's dialog card, as a new tab did before
+  "Show the right dialog card when a new tab opens". It now checks the card as a new tab does.
+- Left to the user: VoiceOver's cursor resting on page content when the page's own dialog opens, and on a pop-up's
+  content when its opener calls `alert()`. The package tests show the layout change names the card or the note, and the
+  UI tests show queries answer. Neither proves what VoiceOver does with them.
+- Every run was in the `uniterm-ui` VM, whose macOS build this milestone did not read again. UTERM-078 M1 recorded it as
+  macOS 26.6.2 (25G83). None of it covers the user's Mac.
+
 ### M2: Capture and PDF refuse a page whose process waits
 
 **Status:** NOT STARTED
@@ -354,8 +420,9 @@ None.
 - A capture of a selected pop-up whose opener waits in `alert()` fails at once with `pageBlocked`. Today it runs to
   the host's time bound.
 - A PDF of the same page fails at once, with the same error code a page under its own dialog gets.
-- Each refusal's message names the tab whose dialog waits and says to answer it there. It does not send the caller to
-  a dialog on the page itself.
+- Each refusal's message names the tab whose dialog waits and says to answer it there. It names the tab only to a
+  caller that may read it, and otherwise says the tab is in another pane. It does not send the caller to a dialog on
+  the page itself. Amended 2026-12-20; see Decision Log.
 - A capture and a PDF of a page whose opener is not waiting still succeed.
 
 ### M3: Run end and the hang bound spare a process that serves a waiting dialog
@@ -479,6 +546,21 @@ Depends on UTERM-078 M2, which lets pages enter fullscreen.
 - 2026-12-15: The user accepted the proposal. No decision earns an ADR: ADR-07 already states the principle, and each
   rule here stays inside the browser applet.
 - 2026-12-17: Scheduled as UTERM-080 M1-M4 in queue.md.
+- 2026-12-20 (work-queue, best guess): In M1, amended "How does a page that becomes blocked hear it?". It said each pane checks its page when a
+  dialog starts or ends, and nothing else fired. A load can move a page to another process with no dialog starting or
+  ending, which takes it out of reach of the waiting dialog, and M1 asks for its focus back. So any change the selected
+  tab reports also runs the check.
+- 2026-12-20 (work-queue, best guess): In M1, amended "Where does focus go when the selected page is out of the tree and
+  no card shows?". It said no path could hand the blocked web view the keyboard, and said nothing of a program's input,
+  which M1 first refused whole. A probe in the VM showed WebKit holds the user's click on a waiting page and delivers
+  it with activation after the dialog ends, and a program's click arrives the same way. The user's wheel and a program's
+  scroll were held and delivered after the answer too, once the page had committed its first frame. ADR-15 asks for one
+  behavior whoever acts, so a program's click and scroll now go to the page without moving the keyboard, and only its
+  keys are refused.
+- 2026-12-20 (work-queue, best guess): In M1, a refusal names the waiting tab only to the user, or to a program when
+  the tab is in the same pane, which it can list. A tab in another pane may be one the user opened, which ADR-14 keeps
+  from a program, so the program hears only that the tab is in another pane. M2's check said each refusal names the
+  tab whose dialog waits. It now names it only to a caller that may read it, since M2 reuses the same rule.
 
 ## References
 

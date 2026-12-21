@@ -202,6 +202,27 @@ final class BrowserWebView: WKWebView {
   /// The pane's slot for this page. See `BrowserView.show(page:)`.
   weak var slot: PageSlot?
 
+  /// Whether the pane that shows the view reads its page as unable to answer, at this call. Such a
+  /// page never takes the keyboard, whichever path asks: a focus call, a click, or a Tab. See
+  /// `PageWaits`.
+  private var waitsOnDialog: Bool {
+    guard let slot, superview === slot, let pane = slot.superview as? BrowserView else {
+      return false
+    }
+
+    return pane.pageWaitsOn(self) != nil
+  }
+
+  override var acceptsFirstResponder: Bool {
+    !waitsOnDialog && super.acceptsFirstResponder
+  }
+
+  override func becomeFirstResponder() -> Bool {
+    guard !waitsOnDialog else { return false }
+
+    return super.becomeFirstResponder()
+  }
+
   /// Whether WebKit's fullscreen window holds the view.
   private var isInFullscreenWindow: Bool { window != nil && !(superview is PageSlot) }
 

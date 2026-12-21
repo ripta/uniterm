@@ -244,7 +244,7 @@ extension BrowserApplet: AppletCommandHandling {
   }
 
   /// The longest title a reply carries, in characters. A page chose the title.
-  private static let replyTitleLimit = 512
+  static let replyTitleLimit = 512
 
   // MARK: Events
 

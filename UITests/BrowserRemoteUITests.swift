@@ -165,6 +165,32 @@ final class BrowserRemoteUITests: UnitermUITestCase {
     </script>
     """
 
+  /// The private capabilities the shipped compatibility record passes on the macOS build this test
+  /// runs on, or nil when the record has no entry for it. A capability the record fails on a build
+  /// stays off there, so the test expects it off.
+  private static func capabilitiesTheRecordPasses() -> Set<String>? {
+    let description = ProcessInfo.processInfo.operatingSystemVersionString
+
+    guard let range = description.range(of: "(Build "),
+      let end = description[range.upperBound...].firstIndex(of: ")")
+    else { return nil }
+
+    let build = String(description[range.upperBound..<end])
+    let record = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+      .deletingLastPathComponent()
+      .appendingPathComponent(
+        "Packages/UnitermKit/Sources/BrowserInspector/Resources/webkit-compatibility.json")
+
+    guard let data = try? Data(contentsOf: record),
+      let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+      let entries = root["entries"] as? [[String: Any]],
+      let entry = entries.first(where: { $0["macOSBuild"] as? String == build }),
+      let capabilities = entry["capabilities"] as? [String: [String: Any]]
+    else { return nil }
+
+    return Set(capabilities.filter { $0.value["result"] as? String == "pass" }.map(\.key))
+  }
+
   /// Catches private capabilities that stay off in the running app, a console watch that delivers
   /// nothing, and a run-script that needs browser input or opens a pop-up when only browser
   /// script is granted. The package tests run these paths in test hosts. Only the real app shows
@@ -272,10 +298,17 @@ final class BrowserRemoteUITests: UnitermUITestCase {
 
     let lines = printed.split(separator: "\n").map(String.init)
 
+    let passing = try XCTUnwrap(
+      Self.capabilitiesTheRecordPasses(), "the shipped record has no entry for this macOS build")
+
     for name in [
       "console", "network-read", "network-control", "debugger", "raw-inspector", "gesture-script",
     ] {
-      XCTAssertTrue(lines.contains("cap browser/\(name) yes"), "\(name) is off in \(lines)")
+      let expected = passing.contains("browser/\(name)") ? "yes" : "no"
+
+      XCTAssertTrue(
+        lines.contains("cap browser/\(name) \(expected)"),
+        "\(name) should be \(expected) on this build, as the record says, in \(lines)")
     }
 
     XCTAssertTrue(lines.contains { $0.hasPrefix("log uniterm-ui-log ") }, "no page log in \(lines)")
@@ -395,7 +428,9 @@ final class BrowserRemoteUITests: UnitermUITestCase {
   }
 
   /// Catches a pause card that never covers the paused page, one without Resume and Stop, and a
-  /// Resume that leaves the card up. The screenshots show the card in each appearance.
+  /// Resume that leaves the card up. The screenshots show the card in each appearance. It also
+  /// catches a paused page taken out of the accessibility tree: a page paused in the debugger still
+  /// answers, so its text stays in reach.
   func testAPausedPageShowsACardAndResumeClearsIt() throws {
     try checkThePauseCard(appearance: "light")
   }
@@ -421,6 +456,9 @@ final class BrowserRemoteUITests: UnitermUITestCase {
     XCTAssertTrue(
       window.descendants(matching: .any)["browser-paused-controller"].exists,
       "the card does not say a controller paused the page")
+    XCTAssertTrue(
+      window.webViews.firstMatch.staticTexts.firstMatch.exists,
+      "the paused page's text is out of reach")
 
     keepForReview(window, check: "browser-pause-card", name: "\(appearance)-paused")
 
@@ -556,9 +594,8 @@ final class BrowserRemoteUITests: UnitermUITestCase {
 
   private static let confirmMessage = "Delete the synthetic draft?"
 
-  /// The page asks only once the server serves `/go.txt`, which the test writes when it has made
-  /// its last accessibility query. It paints first, so the card sits over a page and not over a
-  /// blank tab.
+  /// The page asks only once the server serves `/go.txt`, which the test writes when it is ready.
+  /// It paints first, so the card sits over a page and not over a blank tab.
   private static let confirmPage = """
     <!doctype html><title>Confirm</title><p>Confirm fixture</p>
     <script>
@@ -602,10 +639,12 @@ final class BrowserRemoteUITests: UnitermUITestCase {
   /// carries its controller note. Catches a dialog in such a tab that never reaches its controller,
   /// or reaches it already answered, which the script reads from its `dialog-opened` event.
   ///
-  /// The test cannot read the card. While a page waits in a dialog of its own, an accessibility
-  /// snapshot of the app never returns, so one query costs XCTest's whole 65 second wait. The test
-  /// makes its last query before the page asks, and the capture is the window's rectangle of a
-  /// screen capture, which needs no query. The package tests assert the note's text.
+  /// It also catches a page under its own dialog that stays in the accessibility tree. Its content
+  /// process answers nothing while it waits, so an accessibility snapshot of the app never returned,
+  /// and one query cost XCTest's whole 65 second wait. The test reads the card's controller note and
+  /// the element with keyboard focus while the page waits. The controller hears of the dialog only
+  /// after the app holds it, so no query reaches the page while it still runs. The capture is the
+  /// window's rectangle of a screen capture.
   func testADialogInAControllersTabShowsTheControllerNoteLight() throws {
     try checkTheControllerNote(appearance: "light")
   }
@@ -674,6 +713,19 @@ final class BrowserRemoteUITests: UnitermUITestCase {
         + "\(text(of: run.status)) \(text(of: run.errors))")
     XCTAssertEqual(
       text(of: run.output), "dialog confirm answered=false \(Self.confirmMessage)\n")
+
+    let note = window.descendants(matching: .any)["browser-dialog-controller"]
+
+    XCTAssertTrue(note.appears(timeout: 10), "the card's controller note cannot be read")
+    XCTAssertEqual(
+      note.value as? String, "A controller drives this tab. It can answer this dialog for you.")
+
+    let focused = app.descendants(matching: .any)
+      .matching(NSPredicate(format: "hasKeyboardFocus == true")).firstMatch
+
+    XCTAssertNotEqual(
+      focused.exists ? focused.identifier : nil, "browser-web",
+      "the waiting page holds the keyboard")
 
     settleForScreenshot()
 

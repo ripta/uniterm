@@ -52,6 +52,23 @@ final class BrowserView: NSView, NSTextFieldDelegate {
   /// Covers the page while a controller has it paused, and explains a debugger that stopped.
   let pauseView = BrowserPauseView()
 
+  /// Stands in for a page that cannot answer while no card covers it. See `PageWaitNote`.
+  let waitNote = PageWaitNote()
+
+  /// What keeps `page` from answering, as the user may be told it, or nil while it answers. The
+  /// applet answers at each call, from what it knows of every pane's dialogs, so this view holds
+  /// no browsing state and nothing that can go stale. See `PageWaits`.
+  var pageWaitsOn: (NSView) -> PageBlock? = { _ in nil }
+
+  /// Posts a layout change that names the element now in the page's place. A test records it.
+  var postLayoutChange: (NSView) -> Void = { element in
+    NSAccessibility.post(
+      element: element, notification: .layoutChanged, userInfo: [.uiElements: [element]])
+  }
+
+  /// What the last layout change named, so a check that changes nothing posts nothing.
+  private var announcedStandIn: StandIn = .page
+
   /// The user chose Load over HTTP on the error page.
   var onLoadOverHTTP: () -> Void = {}
 
@@ -157,10 +174,15 @@ final class BrowserView: NSView, NSTextFieldDelegate {
     dialogView.translatesAutoresizingMaskIntoConstraints = false
     pauseView.translatesAutoresizingMaskIntoConstraints = false
 
+    waitNote.translatesAutoresizingMaskIntoConstraints = false
+    waitNote.block = { [weak self] in self?.pageBlock }
+    waitNote.standsIn = { [weak self] in self?.standIn == .note }
+
     errorPage.translatesAutoresizingMaskIntoConstraints = false
     errorPage.onLoadOverHTTP = { [weak self] in self?.onLoadOverHTTP() }
     errorPage.onReload = { [weak self] in self?.onReload() }
 
+    addSubview(waitNote)
     addSubview(tabBar)
     addSubview(toolbar)
 
@@ -186,6 +208,11 @@ final class BrowserView: NSView, NSTextFieldDelegate {
       controls.leadingAnchor.constraint(
         equalTo: toolbar.leadingAnchor, constant: Self.horizontalPadding),
       controlsEdge,
+      waitNote.topAnchor.constraint(equalTo: toolbar.bottomAnchor),
+      waitNote.leadingAnchor.constraint(equalTo: leadingAnchor),
+      waitNote.trailingAnchor.constraint(equalTo: trailingAnchor),
+      waitNote.heightAnchor.constraint(greaterThanOrEqualToConstant: 0),
+      Self.yielding(waitNote.bottomAnchor.constraint(equalTo: bottomAnchor)),
     ])
 
     setAccessibilityIdentifier("browser")
@@ -443,6 +470,191 @@ final class BrowserView: NSView, NSTextFieldDelegate {
     return window?.firstResponder === editor
   }
 
+  // MARK: A page that cannot answer
+
+  /// What stands in the page's place for the keyboard and for accessibility.
+  enum StandIn: Equatable {
+    case page
+    case card
+    case note
+  }
+
+  /// What keeps the page on show from answering, or nil while it answers.
+  var pageBlock: PageBlock? { page.flatMap(pageWaitsOn) }
+
+  /// What stands in the page's place now: the dialog card while it shows, the note while the page
+  /// cannot answer and no card covers it, and otherwise the page itself. The card shows only over a
+  /// page that waits in its own dialog, so the page is out of reach whenever this is not `.page`.
+  var standIn: StandIn {
+    if !dialogView.isHidden { return .card }
+
+    return pageBlock == nil ? .page : .note
+  }
+
+  /// Whether the pane shows `view` as its page, in its slot.
+  func shows(page view: NSView?) -> Bool {
+    guard let view, let pageSlot else { return false }
+
+    return page === view && view.superview === pageSlot
+  }
+
+  /// Whether the keyboard is in the card or on the note.
+  var standInHoldsKeyboard: Bool {
+    guard let responder = window?.firstResponder as? NSView else { return false }
+
+    return responder === waitNote || responder.isDescendant(of: dialogView)
+  }
+
+  /// Whether the keyboard is in the page.
+  var pageHoldsKeyboard: Bool {
+    guard let page, let responder = window?.firstResponder as? NSView else { return false }
+
+    return responder.isDescendant(of: page)
+  }
+
+  /// Gives the keyboard to whatever stands in the page's place. The card takes it at its own field
+  /// or button, and a card or a page that holds it already keeps it where it is.
+  ///
+  /// `passingCard` gives it to the page as if no card showed, for a card about to hide over a page
+  /// that answers. The keyboard then leaves the card before the card hides, so AppKit never hands it
+  /// to whichever key view follows the card.
+  func focusPage(passingCard: Bool = false) {
+    guard let window else { return }
+
+    let target: StandIn =
+      passingCard && standIn == .card ? (pageBlock == nil ? .page : .card) : standIn
+
+    switch target {
+    case .card:
+      if standInHoldsKeyboard { return }
+
+      window.makeFirstResponder(dialogView.preferredResponder)
+
+    case .note:
+      if window.firstResponder === waitNote { return }
+
+      window.makeFirstResponder(waitNote)
+
+    case .page:
+      guard let page, !pageHoldsKeyboard else { return }
+
+      window.makeFirstResponder(page)
+    }
+  }
+
+  /// Posts a layout change when what stands in the page's place changed since the last one, so
+  /// VoiceOver's cursor leaves a page that cannot answer, and comes back when it can.
+  func announceStandIn() {
+    let now = standIn
+
+    guard now != announcedStandIn else { return }
+
+    announcedStandIn = now
+
+    switch now {
+    case .card: postLayoutChange(dialogView)
+    case .note: postLayoutChange(waitNote)
+    case .page: if let page { postLayoutChange(page) }
+    }
+  }
+
+  /// Whether `view` is the page or holds part of it.
+  private func holdsPage(_ view: NSView) -> Bool {
+    if let page, view === page || view.isDescendant(of: page) { return true }
+
+    guard let pageSlot else { return false }
+
+    return view === pageSlot || view.isDescendant(of: pageSlot)
+  }
+
+  /// The children an assistive client may reach. While the page cannot answer, the page is left out
+  /// and the note joins when no card covers the page. Otherwise the note is left out. Every list of
+  /// children goes through here, so no path reaches a page that would never answer.
+  private func reachable<Child>(_ children: [Child]) -> [Child] {
+    let now = standIn
+    let pageIsOut = now != .page
+
+    var kept = children.filter { child in
+      guard let view = child as? NSView else { return true }
+
+      if view === waitNote { return now == .note }
+
+      return !(pageIsOut && holdsPage(view))
+    }
+
+    if now == .note, !kept.contains(where: { ($0 as? NSView) === waitNote }),
+      let note = waitNote as? Child
+    {
+      kept.append(note)
+    }
+
+    return kept
+  }
+
+  override func accessibilityChildren() -> [Any]? {
+    super.accessibilityChildren().map(reachable)
+  }
+
+  override func accessibilityChildrenInNavigationOrder() -> [any NSAccessibilityElementProtocol]? {
+    super.accessibilityChildrenInNavigationOrder().map(reachable)
+  }
+
+  /// The children, read on the main actor from an override AppKit declares without isolation but
+  /// calls on the main thread.
+  private nonisolated var childrenOnMain: [Any] {
+    MainActor.assumeIsolated { MainActorValue(value: accessibilityChildren() ?? []) }.value
+  }
+
+  override func accessibilityArrayAttributeCount(_ attribute: NSAccessibility.Attribute) -> Int {
+    guard attribute == .children else { return super.accessibilityArrayAttributeCount(attribute) }
+
+    return childrenOnMain.count
+  }
+
+  override func accessibilityArrayAttributeValues(
+    _ attribute: NSAccessibility.Attribute, index: Int, maxCount: Int
+  ) -> [Any] {
+    guard attribute == .children else {
+      return super.accessibilityArrayAttributeValues(attribute, index: index, maxCount: maxCount)
+    }
+
+    let children = childrenOnMain
+    let start = max(0, index)
+    let end = min(children.count, start + max(0, maxCount))
+
+    guard start < end else { return [] }
+
+    return Array(children[start..<end])
+  }
+
+  override func accessibilityIndex(ofChild child: Any) -> Int {
+    childrenOnMain.firstIndex { ($0 as AnyObject) === (child as AnyObject) } ?? NSNotFound
+  }
+
+  /// A point over the page area, while the page cannot answer, finds what covers it or the note,
+  /// never the page.
+  override func accessibilityHitTest(_ point: NSPoint) -> Any? {
+    let covering = MainActor.assumeIsolated { MainActorValue(value: hitOverPage(point)) }.value
+
+    return covering ?? super.accessibilityHitTest(point)
+  }
+
+  /// What a hit test at `point`, in screen coordinates, finds over a page that cannot answer, or
+  /// nil when the page answers or the point is not over it.
+  private func hitOverPage(_ point: NSPoint) -> Any? {
+    guard standIn != .page, let window, let pageSlot else { return nil }
+
+    let local = convert(window.convertPoint(fromScreen: point), from: nil)
+
+    guard pageSlot.frame.contains(local) else { return nil }
+
+    for cover in [pauseView, dialogView, errorPage] as [NSView] where !cover.isHidden {
+      if cover.frame.contains(local) { return cover.accessibilityHitTest(point) ?? cover }
+    }
+
+    return waitNote
+  }
+
   // MARK: Actions
 
   @objc private func back() { onBack() }
@@ -462,7 +674,7 @@ final class BrowserView: NSView, NSTextFieldDelegate {
     case #selector(NSResponder.cancelOperation(_:)):
       addressField.stringValue = shownAddress
       markAddress(invalid: false)
-      window?.makeFirstResponder(page)
+      focusPage()
       return true
 
     default:
@@ -488,4 +700,10 @@ final class BrowserView: NSView, NSTextFieldDelegate {
 
     return button
   }
+}
+
+/// Carries an accessibility answer out of `MainActor.assumeIsolated`. It is read and used on the
+/// main thread, where AppKit calls the overrides that read it.
+private struct MainActorValue<Value>: @unchecked Sendable {
+  let value: Value
 }

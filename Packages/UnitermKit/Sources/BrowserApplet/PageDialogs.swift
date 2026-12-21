@@ -73,6 +73,10 @@ final class PageDialog {
 
 /// The dialogs a pane's pages have raised and the user has not answered, oldest first.
 ///
+/// Each list joins `PageWaits` when it is made. Every change that starts or ends a dialog announces
+/// itself there, after the change and after any answer it gives, so every browser pane hears it,
+/// whichever path made the change.
+///
 /// A dialog waits while its tab is not the selected one. The list is bounded, so a page that
 /// raises dialogs in many frames cannot grow it without end. A dialog over the bound is dismissed
 /// at once. The bound guards memory only. A page that keeps
@@ -86,6 +90,10 @@ final class PageDialogs {
 
   var isEmpty: Bool { pending.isEmpty }
 
+  init() {
+    PageWaits.add(self)
+  }
+
   /// Holds `dialog`. False when the bound is full, and the dialog is already dismissed.
   @discardableResult
   func hold(_ dialog: PageDialog) -> Bool {
@@ -95,6 +103,8 @@ final class PageDialogs {
     }
 
     pending.append(dialog)
+    PageWaits.changed()
+
     return true
   }
 
@@ -105,6 +115,7 @@ final class PageDialogs {
   func settle(_ dialog: PageDialog, _ answer: PageDialog.Answer) {
     pending.removeAll { $0 === dialog }
     dialog.answer(answer)
+    PageWaits.changed()
   }
 
   /// Dismisses every dialog of `tab`, as a close of the tab does.
@@ -114,6 +125,8 @@ final class PageDialogs {
     pending.removeAll { $0.tab === tab }
 
     for dialog in mine { dialog.answer(.dismissed) }
+
+    if !mine.isEmpty { PageWaits.changed() }
   }
 
   /// Dismisses every dialog, as a close of the pane does.
@@ -123,6 +136,8 @@ final class PageDialogs {
     pending = []
 
     for dialog in all { dialog.answer(.dismissed) }
+
+    if !all.isEmpty { PageWaits.changed() }
   }
 }
 
