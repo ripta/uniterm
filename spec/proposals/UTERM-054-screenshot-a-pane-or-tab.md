@@ -1447,3 +1447,5 @@ Lands before UTERM-019 M1 ships, and does not wait for M1 to M5 here.
 - ADR-14: a controller controls what it opened
 - ADR-15: a program's operation is the user's
 - `spec/ideas.md`, "Screenshot of a pane or tab"
+- [UTERM-081](UTERM-081-a-controller-can-command-the-tabs-of-a-restored-pane-it-adopts.md), which hands the terminal and browser tabs a group's controller opened back to the group's
+  owner after each change of control

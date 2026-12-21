@@ -120,7 +120,9 @@ write `:owner :me`, `:order :nearest`, or `:order :last`.
 
 A tab result is `{:window-id :pane-id :tab-id :applet :title :owner :selected}`. It names the tab and the pane that
 holds it. A tab result is a tab in the program's tab scope. For a terminal, that is the tabs the program owns and the
-tab it runs in.
+tab it runs in. In a terminal or browser pane that belongs to a group the program owns, the tabs the program's group
+opened join its scope while the pane is remote-controlled. See
+[Adopting a Restored Group](#adopting-a-restored-group).
 
 A pane result is `{:window-id :pane-id :applet :title :owner :control}`. A pane is listed once, however many tabs it
 holds. It is a pane the program may address at pane level: its own pane and the members of the groups it owns, while
@@ -341,6 +343,29 @@ again can ask to take that group back, so its next layout places the restored pa
 - A call from a program with no pane of its own, from a pane that is disconnected, or from a program that already owns
   a group at its pane is refused. A second call while one waits, and a layout while one waits, are refused as busy.
 - Place the adopted panes with a later `request-layout` that names every one by `:pane-id`. It may open new panes too.
+- **Tabs.** A terminal or browser tab carries a mark when the owner of the pane's group opened it: the first tab of a
+  pane the program made, a terminal tab it opened with `open-tab`, and a browser tab it opened with `open`. A tab the
+  user opened carries none, nor does a tab a driver or another program opened, a pop-up a page opened, or a tab brought
+  back with Reopen Closed Tab. The mark is saved with the tab and records who opened it. It grants nothing. A file saved
+  before the mark existed has no marks.
+- Allow, and Give Group on the pane's control badge, hand the marked tabs to the program that gets the group. The tabs
+  follow the group, so they go to whoever the user gives it to. A viewer hands over every tab it holds, as under
+  [Viewer Tabs](#viewer-tabs). The request row names the tabs it gives under each pane, and the Give Group item names
+  them in its subtitle. A terminal or browser with no marked tab says the program gets no tab there and can open its own,
+  with `open-tab` in a terminal and with `open` in a browser.
+- While a terminal or browser pane is remote-controlled, a marked tab belongs to the group's owner. Every change of the
+  pane's control, such as the user's Disconnect and Enable or a driver's attach and detach, ends the owners and the run
+  state of the tabs, and the app then gives the marked tabs back. While the pane is disconnected its marked tabs have no
+  owner, so the program cannot command them. A tab the user opened never becomes the program's. Revoke, and the end of the
+  run, leave every marked tab with no owner until the user gives the group again.
+- A browser tab's events keep their numbers across a change of control. The change takes a number of its own, one past
+  the newest event, and no event sits at it. A `next-events` cursor below that number is refused as `ended`, with text
+  that names the change of control and its number, also when the cursor was caught up. A cursor equal to the number
+  reads every event kept after the change. A call with no cursor adds `"changed"` to its reply, the number of the tab's
+  latest change, when it has one. A waiter fails with the same text. So does a command that names an injection, a
+  result, a save, an interception rule, a breakpoint, or a raw-events session the change ended. It keeps the kind it had
+  and says which change ended the handle. The app remembers the last 256 ended handles, and an older one reads as
+  unknown. Nothing that happened while the pane was disconnected is counted or kept.
 
 ## Exec Drivers
 
@@ -358,6 +383,10 @@ first `layout`.
   disconnects the pane.
 - A layout body names an open pane by `{"pane-id": "..."}`. The driver's own pane is the one its hello named, and a layout
   that does not place it is refused by name.
+- Attaching a driver to a pane and detaching it change the pane's control, as the user's Disconnect and Enable do, and
+  each takes a change-of-control number in a browser's events. A controller that owns the pane's group keeps the
+  terminal and browser tabs it opened there across both, and the driver keeps its own pane. See
+  [Adopting a Restored Group](#adopting-a-restored-group).
 
 ### Driver packages
 
@@ -940,7 +969,9 @@ run holds, and shows it in a tab the program owns. The data viewer takes no `ope
 - `open` spends an `opening` turn of the program's budget, so a program past it is refused with `rate-limited`.
 - A program reaches only the tabs it owns. A viewer's tabs belong to the program that made the pane. A tab the user
   opens belongs to the user. Giving a group to a controller hands the controller every tab the members hold then.
-  Reclaiming a group for a controller does the same. Enabling or running a pane hands over nothing. A tab the user adds
+  Reclaiming a group for a controller does the same. Enabling or running a pane hands over nothing. A terminal or
+  browser member hands over only the tabs the group's controller opened. See
+  [Adopting a Restored Group](#adopting-a-restored-group). A tab the user adds
   later stays the user's. Reopening a closed tab makes it the user's.
 - `send` and every viewer command name a tab. A command that names none is refused with `bad-argument`, and one that
   names a tab the viewer does not hold is refused with `not-found`.
@@ -1112,13 +1143,20 @@ the set only once its command works.
 | `next-events` | `browser-read`, or any permission that shows an event kind     | `(browser/events pane tab)` and the waits   |
 | `list-frames` | `browser-read` or `browser-script`                             | `send-command` only                         |
 
-- `next-events` takes a cursor and a timeout. With no cursor it answers at once with the newest position. With one it
-  answers when an event is waiting, and otherwise after the timeout. Besides it, only `next-raw-events` and `wait-save`
-  wait.
+- `next-events` takes a cursor and a timeout. With no cursor it answers at once with the newest position, and with
+  `"changed"`, the number of the tab's latest change of control, when it has one. With one it answers when an event is
+  waiting, and otherwise after the timeout. Besides it, only `next-raw-events` and `wait-save` wait.
+- A change of the pane's control, such as the user's Disconnect and Enable, ends a controller's run state. The change takes
+  a number in the events' numbering, and a cursor below it, and a waiter at the change, are refused as `ended`. The text
+  names the change of control and its number, also when the cursor was caught up and nothing was dropped. A cursor equal
+  to the number reads the events kept after the change. The helpers raise `:ended` for it, with `:change`, the number,
+  read with a call that has no cursor. A failure of the raw wire carries no extra field, so a program that talks to the
+  socket reads the number the same way, with a `next-events` call that has no cursor. Make a new reader after it.
 - `(browser/events pane tab &named :cursor)` makes a reader. Make it before the action whose events matter, or pass the
   cursor `open` answered with to see the load. `wait-for` waits for one kind, and `each-event` calls a handler for each
   event. Each takes a deadline in milliseconds, and raises `:timeout`, `:hidden-kind` when the program cannot see the
-  kind, `:dialog` when a dialog opens with no `:on-dialog` handler, and `:dropped` when events were lost.
+  kind, `:dialog` when a dialog opens with no `:on-dialog` handler, `:dropped` when events were lost, and `:ended` when
+  a change of control ended the reader.
 - A tab keeps 256 events. A full buffer drops its oldest, and the next read says how many were dropped. A reply carries at
   most 64 events.
 - `list-frames` answers with the frames of the page now shown, each with its ID, origin, and parent.

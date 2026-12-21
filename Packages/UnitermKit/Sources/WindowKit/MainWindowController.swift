@@ -1300,14 +1300,31 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     owning.adoptFirstTab(for: AppletCaller(grant: owner.description))
   }
 
-  /// Gives every tab of each member pane to the owner of the group it just joined. Only an applet
-  /// that records owners for groups takes it. Enable and Run never come here.
+  /// Gives the tabs of each member pane to the owner of the group it just joined. A viewer gives
+  /// every tab it holds. A terminal or browser gives the tabs marked as opened by the group's
+  /// owner, and only while the pane is remote-controlled. A member that is disconnected gets its
+  /// marked tabs when the user enables it, through `handBackMarkedTabs(of:to:)`. Enable and Run
+  /// hand a viewer nothing.
   func handOverTabs(ofMembers members: [NodeID], to owner: GroupOwner) {
     let grant = AppletCaller(grant: owner.description)
 
     for member in members {
       (paneArea.applet(for: member) as? any ViewerTabOwning)?.handOverTabs(to: grant)
+
+      handBackMarkedTabs(of: member, to: owner)
     }
+  }
+
+  /// Gives a pane's marked tabs to the owner of its group, when the pane is remote-controlled. A
+  /// change of control clears the owners of a terminal or a browser, so this runs after every
+  /// change that leaves the pane controlled. While the pane is disconnected its marked tabs have
+  /// no owner, so nothing here reaches it.
+  func handBackMarkedTabs(of pane: NodeID, to owner: GroupOwner?) {
+    guard let owner, control(of: pane).access == .remoteControlled,
+      let applet = paneArea.applet(for: pane) as? any GroupMarkedTabOwning
+    else { return }
+
+    applet.handMarkedTabs(to: AppletCaller(grant: owner.description))
   }
 
   /// The panes of the groups `owner` owns in this window, as members, oldest first.

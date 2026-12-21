@@ -281,6 +281,7 @@ extension MainWindowController {
 
     applet.controlDidChange(control)
     paneControls = table
+    handBackMarkedTabs(of: pane, to: owner(of: pane))
     dispatcher.revalidatePending()
 
     refreshControlMarks()
@@ -438,6 +439,7 @@ extension MainWindowController {
   /// is not in the tree, so those paths hand the applet its first control directly.
   func pushControl(_ control: PaneControl, to pane: NodeID) {
     paneArea.applet(for: pane)?.controlDidChange(control)
+    handBackMarkedTabs(of: pane, to: owner(of: pane))
     dispatcher.revalidatePending()
 
     // A driver's capture of the pane it drives counts whatever the pane's mode is.
@@ -547,10 +549,14 @@ extension MainWindowController {
         adoptionRequests.requests.filter { $0.window == scriptWindowID && $0.group == group.id }
           .map(\.connection))
 
-      mark.adoptions = adoptionCandidates().filter {
+      let candidates = adoptionCandidates().filter {
         $0.connection.map { !waiting.contains($0) } ?? true
-      }.map {
-        PaneControlMark.Adoption(owner: $0, name: controllerName($0))
+      }
+      let tabs =
+        candidates.isEmpty ? "" : AdoptionRequestText.tabSummary(adoptionMembers(of: group))
+
+      mark.adoptions = candidates.map {
+        PaneControlMark.Adoption(owner: $0, name: controllerName($0), tabSummary: tabs)
       }
     }
 

@@ -839,6 +839,110 @@ final class BrowserRunEndTests: XCTestCase {
     XCTAssertEqual(harness.applet.workerRemovals, [.removed(1)])
     XCTAssertEqual(timers.cancelled, 1)
   }
+
+  // MARK: Handles a change of control ended
+
+  /// Catches a command that names a handle a change of control ended and is told only that none is
+  /// held. The refusal keeps its kind and names the change and its number, for an injection and for
+  /// a result. A handle that never existed gets the plain refusal, with no change named.
+  func testACommandNamingAHandleTheChangeEndedIsToldWhichChange() async throws {
+    let harness = try await make()
+    defer { harness.stop() }
+
+    let driver = ControllerDriver(harness)
+    let (reference, tab) = try await opened(driver, "/a", titled: "A")
+    let injection = try driver.fields(
+      driver.send(
+        "inject-script",
+        ["source": .string("window.inj = 1"), "at": .string("start"), "frames": .string("main")],
+        on: reference))
+    let result = try driver.run("return 1", on: reference, world: "page")
+
+    _ = try await driver.outcome(of: result, on: reference)
+
+    guard case .string(let injectionID)? = injection["injection"] else {
+      return XCTFail("no injection ID in \(injection)")
+    }
+
+    harness.applet.controlDidChange(
+      PaneControl(access: .remoteControlled, driver: .none, generation: 99))
+    harness.applet.setOwner(driver.grant, for: tab.id)
+
+    let change = try XCTUnwrap(harness.applet.eventHub.change(of: tab.id))
+
+    let removed = try XCTUnwrap(
+      driver.error(
+        driver.send("remove-injection", ["injection": .string(injectionID)], on: reference)))
+    let read = try XCTUnwrap(
+      driver.error(
+        driver.send(
+          "read-result", ["handle": .string(result), "offset": .number(0)], on: reference)))
+    let unknown = try XCTUnwrap(
+      driver.error(driver.send("remove-injection", ["injection": .string("i999")], on: reference)))
+
+    for error in [removed, read] {
+      XCTAssertEqual(error.code, .notFound)
+      XCTAssertTrue(error.message.contains("change of control \(change)"), error.message)
+    }
+
+    XCTAssertEqual(unknown.code, .notFound)
+    XCTAssertFalse(unknown.message.contains("change of control"), unknown.message)
+  }
+
+  /// Catches a record of ended handles that grows without bound, or keeps the oldest. It holds its
+  /// most recent entries, a handle recorded again counts as recent, and a closed tab's go.
+  func testTheRecordOfEndedHandlesIsBounded() {
+    let record = EndedHandles()
+    let tab = AppletTabID(epoch: 1, serial: 1)
+    let other = AppletTabID(epoch: 1, serial: 2)
+
+    func key(_ id: Int, _ on: AppletTabID? = nil) -> EndedHandles.Key {
+      EndedHandles.Key(kind: .result, tab: on ?? tab, id: "h\(id)")
+    }
+
+    for id in 0..<(EndedHandles.limit + 40) { record.record(key(id), change: UInt64(id)) }
+
+    XCTAssertEqual(record.count, EndedHandles.limit)
+    XCTAssertNil(record.change(of: key(0)), "the oldest entry was kept")
+    XCTAssertNil(record.change(of: key(39)))
+    XCTAssertEqual(record.change(of: key(40)), 40)
+    XCTAssertEqual(record.change(of: key(EndedHandles.limit + 39)), UInt64(EndedHandles.limit + 39))
+
+    record.record(key(40), change: 900)
+
+    for id in 0..<39 { record.record(key(1000 + id), change: 1) }
+
+    XCTAssertEqual(record.change(of: key(40)), 900, "a handle recorded again left first")
+    XCTAssertEqual(record.count, EndedHandles.limit)
+
+    record.record(key(5, other), change: 2)
+    record.forget(tabs: [other])
+
+    XCTAssertNil(record.change(of: key(5, other)))
+  }
+
+  /// Catches a spared tab that keeps the run-ended marker after the host gives it back to a live
+  /// owner. Its run is the same controller's again, so the marker no longer says the run ended.
+  func testASparedTabThatGoesBackToALiveOwnerLosesTheMarker() async throws {
+    let harness = try await make(hosting: .focusedWindow)
+    defer { harness.stop() }
+
+    let driver = ControllerDriver(harness)
+    let (reference, tab) = try await opened(driver, "/input", titled: "Input")
+
+    try await script(driver, "window.alive = 1; return 1", on: reference)
+    await type("typed", into: tab, in: harness)
+
+    harness.applet.controlDidChange(
+      PaneControl(access: .remoteControlled, driver: .none, generation: 99))
+
+    XCTAssertNotNil(marked(harness, tab), "the change did not spare the tab")
+
+    harness.applet.setOwner(driver.grant, for: tab.id)
+    harness.applet.refresh(.changed(tab.id))
+
+    XCTAssertNil(marked(harness, tab))
+  }
 }
 
 extension WKWebView {

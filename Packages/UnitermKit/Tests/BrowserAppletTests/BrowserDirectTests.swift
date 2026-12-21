@@ -482,6 +482,10 @@ final class BrowserDirectTests: XCTestCase {
 
     let reference = owned.id.replyText
 
+    // The change of control took a number, and a cursor below it is refused, so a controller that
+    // takes the tab reads from there.
+    let start = Int(harness.applet.eventHub.change(of: owned.id) ?? 0)
+
     _ = next.send(
       "navigate", ["url": .string(harness.server.url("/loads").absoluteString)], on: reference)
 
@@ -490,9 +494,9 @@ final class BrowserDirectTests: XCTestCase {
         && harness.server.requests.contains { $0.path == "/d.json" }
     }
 
-    _ = try await next.waitFor("navigation-finished", on: reference, after: 0)
+    _ = try await next.waitFor("navigation-finished", on: reference, after: start)
 
-    let batch = try next.events(on: reference, after: 0)
+    let batch = try next.events(on: reference, after: start)
 
     XCTAssertTrue(
       paths(batch.events).isEmpty, "no load is reported once the run that watched it ended")

@@ -10,7 +10,7 @@ specs commits.
 | Milestone | Run status |
 |---|---|
 | UTERM-081 M1 | DONE |
-| UTERM-081 M2 | QUEUED |
+| UTERM-081 M2 | DONE |
 
 No row is held or blocked. `proposals.py next` skipped no row. The run is serial, with no row branch or worktree. No
 pins.
@@ -106,3 +106,90 @@ Test cost: `TerminalGroupMarkTests` runs 8 tests in 0.02 s, and `BrowserGroupMar
 `proposals.py freeze` reports hunks with origin `other` in UTERM-003, UTERM-017, UTERM-042, UTERM-058, UTERM-072,
 and UTERM-075. `proposals.py check` reports pending overrides on UTERM-048, 049, 052, 053, and 080, and says UTERM-080
 and UTERM-082 have every milestone finished. They are left for the user.
+
+## M2: Hand marked tabs to the group's owner, and say so
+
+Status: DONE. Commit: "Hand a group's marked tabs to its owner, and say so", which carries the proposals and this report.
+
+### What it does
+
+- A new applet protocol for the terminal and browser takes the hand-back of marked tabs. After every change of
+  control, the host gives a member's marked tabs to its group's owner while the pane is remote-controlled. It hooks
+  `pushControl`, which carries Disconnect, Revoke, run end, and driver attach and detach, and Enable. `handOverTabs`
+  covers members already remote-controlled. Revoke and run end release the group first, so nobody gets the tabs.
+- A spared browser tab handed back to a live owner drops the run-ended marker.
+- Browser event numbers keep rising per tab within a launch, and survive a deleted log. Each change of control takes
+  its own number, one past the newest. A cursor below it is refused with `ended` and text naming the change and its
+  number. A cursor equal to it reads on. Waiters fail with the same reason. Nothing is buffered while the pane is not
+  remote-controlled.
+- A bounded record of 256 ended handles gives the change-of-control reason to commands naming an ended injection,
+  result, save, interception rule, breakpoint, or raw-events session. Each keeps its kind.
+- A `next-events` read with no cursor carries `changed`, the tab's newest change number. The Janet helpers raise
+  `:ended` with `:change` after one such read.
+- The adopt request row lists the tabs the act gives under each pane, viewers' included, or says the controller gets
+  no tab and can open its own with `open-tab` or `open`. The Give Group item carries the same text as its subtitle. A
+  tab title cannot close its quotes.
+- `docs/scripting.md` and the `CallerOwning` doc comment state the new owner rule. UTERM-054 and UTERM-062 carry a
+  reference to UTERM-081.
+
+### Regression test
+
+`AdoptGroupTests.testAllowGivesARealBrowserMemberItsMarkedTabAndNotTheUsers` failed on M1's tree with
+"XCTAssertEqual failed: ("nil") is not equal to ("Optional(connection 5)")". It passes now.
+
+### Checks, on the final tree
+
+| Check | Result |
+|---|---|
+| `make fmt-check`, `make lint`, `make check` | pass |
+| 20 planned package classes, in the VM | 400 tests, 0 failures after two fixes |
+| Full `make test-package`, in the VM | 7789 tests, 45 skipped, 0 failures, in 1124 s of test time |
+| `RestoredGroupAdoptionUITests`, `ControllerConsentUITests`, `BrowserRemoteUITests`, `PaneControlUITests`, in the VM | 30 tests, 0 failures |
+| Review fixes: `AdoptionRequestTextTests`, `LayoutRequestTests`, `AdoptGroupTests`, `BrowserProgramSaveTests`, `BrowserRunEndTests`, `BrowserRawTests`, `BrowserEventHubTests`, in the VM | 160 tests, 0 failures |
+| Review fixes: `ControllerConsentUITests`, in the VM | 14 tests, 0 failures |
+
+The UI runs opened no session outside the build, in 32 endpoint requests and then in the rerun, and left no
+crash-reports folder. The host has no `ExcUserFault_xctest` report from the run. Reports newer than the run named
+`page_write_faults`, `page_write_transaction`, `grafeo_wal_crash_recovery`, and `open_after_crash`. None is uniterm's
+or `testmanagerd`'s, and none names `XCTAutomationSupport`. They were not opened.
+
+### Scope
+
+The plan's list ran as approved, with the full package suite for the access-boundary reach. Nothing widened. No
+shared UI test helper changed.
+
+Test cost: `BrowserEventHubTests` runs 24 tests in about 0.3 s, `AdoptGroupTests` 37 in about 4 s, and
+`BrowserRunEndTests` about 21 s with real web views.
+
+### Best guesses and deviations
+
+- The change number reaches a program through `changed` in a no-cursor `next-events` reply, the plan's fallback. An
+  older reader refuses a failure frame with an extra field: `ScriptAppMessage.decodeKnown` refuses trailing bytes and
+  the session is lost. The M2 bullet and the skew paragraph are amended, with a Decision Log entry marked as a run best
+  guess. If wrong, the number moves onto the failure frame at the cost of older sessions.
+- The ended-handle list is narrower than the proposal's. No command names a worker. The debugger's and network
+  watch's refusals are state-based and name no handle, so they keep their text. Interception rules and breakpoints
+  joined the list. The proposal is amended, with a Decision Log entry. If wrong, the state refusals need a design call.
+- The hand-back uses the owner the window knows, only while the pane is remote-controlled.
+- The consent sentence gains "and the tabs named under them". No test pinned the old sentence.
+- UTERM-054 does hold "A program's tab scope in a terminal pane", so UTERM-081's Impacts line was right. UTERM-054 and
+  UTERM-062 get a References link only, which their freeze allows without a Decision Log entry.
+- `BrowserDirectTests.testARevokedControlDropsTheScaleAndTheWatchToo` read a new controller's events from cursor 0
+  after a change. That cursor is now refused by design, so the test reads from the change's number.
+- No UI test drives a hand-back to a restored terminal or browser. The package tests prove it. The As built block says
+  so.
+
+### Review
+
+- Comment, CONFIRMED: a new property landed between `endSaves(of:)` and its doc comment. Fixed.
+- Security, PLAUSIBLE then confirmed by a failing test: a tab title holding a curly quote could close its quotes and
+  misstate what Allow gives, in the row and the subtitle. Fixed. The quote characters in a title are written as text.
+- Trace, not confirmed: a reused handle name could cite an old change. Every handle comes from a serial that is never
+  reset. No change.
+- Trace, confirmed gap: many long tab titles may push the row's buttons or the menu out of view. WindowKit has no
+  length cap for consent text, and a cap is a design call. Filed as
+  `spec/bugs/20261221-long-tab-titles-can-push-consent-text-out-of-view.md`, committed as "File a bug for long tab
+  titles in the adopt request".
+- Note, applied: the skew paragraph now covers a new helper on an older app.
+- `adr-impact`: no conflicts. ADR-03, 07, 11, 13, and 14 consistent, with ADR-13 C1 covering the added reply key at
+  version 0. No uncovered decision.

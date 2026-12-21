@@ -248,4 +248,51 @@ final class TerminalGroupMarkTests: XCTestCase {
     XCTAssertTrue(result.isPlaceholder)
     XCTAssertEqual(result.applet.describe(), newer)
   }
+
+  // MARK: Hand-back
+
+  /// Catches a hand-back that gives an unmarked tab to the group's owner, or one that a change of
+  /// control undoes for good. A marked tab is the owner's after the call, the user's tab is nobody's,
+  /// and a new generation of control clears the owner until the host hands the tab back again.
+  func testHandMarkedTabsGivesOnlyMarkedTabsAndAChangeClearsThemUntilGivenAgain() {
+    let applet = makeApplet()
+
+    applet.openTab(startingIn: .testing("/tmp"), for: grant, byGroupOwner: true)
+    applet.openTab()
+
+    let marked = applet.tabs[1].id
+    let user = applet.tabs[2].id
+    let first = applet.tabs[0].id
+
+    XCTAssertEqual(marks(applet), [false, true, false])
+
+    applet.handMarkedTabs(to: grant)
+
+    XCTAssertEqual(applet.tabOwner(of: marked), grant)
+    XCTAssertNil(applet.tabOwner(of: user))
+    XCTAssertNil(applet.tabOwner(of: first))
+
+    applet.controlDidChange(PaneControl(access: .remoteControlled, driver: .none, generation: 7))
+
+    XCTAssertNil(applet.tabOwner(of: marked))
+
+    applet.handMarkedTabs(to: grant)
+
+    XCTAssertEqual(applet.tabOwner(of: marked), grant)
+    XCTAssertNil(applet.tabOwner(of: user))
+  }
+
+  /// Catches consent text that names the wrong tabs or the wrong command. A terminal names its
+  /// marked tabs in tab order and opens its own with open-tab.
+  func testAMarkedTerminalNamesItsMarkedTabsAndItsOpenCommand() {
+    let applet = makeApplet()
+
+    XCTAssertEqual(applet.markedTabTitles, [])
+    XCTAssertEqual(applet.tabOpenCommand, "open-tab")
+
+    applet.openTab(startingIn: .testing("/tmp"), for: grant, byGroupOwner: true)
+    applet.openTab()
+
+    XCTAssertEqual(applet.markedTabTitles, [applet.tabs[1].title])
+  }
 }

@@ -111,6 +111,9 @@ extension BrowserApplet {
     return .immediate(.object([:]))
   }
 
+  /// The handles of the program saves this pane holds now.
+  var heldSaveHandles: [String] { saveHandles.entries(of: self, caller: nil).map(\.handle) }
+
   /// Ends the pane's saves for one caller, or for every caller when `caller` is nil.
   func endSaves(of caller: AppletCaller?) {
     for entry in saveHandles.entries(of: self, caller: caller) { end(entry) }
@@ -127,7 +130,12 @@ extension BrowserApplet {
       let entry = saveHandles.entry(handle), let caller = command.caller, entry.caller == caller,
       entry.applet === self
     else {
-      throw AppletCommandError(.notFound, "no save of this pane's tabs has that handle")
+      var named = ""
+
+      if case .string(let handle)? = command.arguments["handle"] { named = handle }
+
+      throw endedRefusal(
+        .save, named, on: nil, "no save of this pane's tabs has that handle", ended: "that save")
     }
 
     return entry

@@ -716,6 +716,51 @@ extension FakeApplet: TabOpening {
   }
 }
 
+/// A member that follows the terminal's and the browser's owner rule. Every new control generation
+/// clears its owners, and a tab marked as opened by the group's owner has an owner again only when
+/// the host hands it back. A test marks tabs through `mark`, or the host does through the first tab.
+@MainActor
+final class MarkedTabsApplet: FakeApplet, GroupMarkedTabOwning {
+  private(set) var marked: Set<AppletTabID> = []
+  private var generation: UInt64?
+
+  /// The grants the host handed the marked tabs to, oldest first.
+  private(set) var handBacks: [AppletCaller] = []
+
+  var tabOpenCommand = "open-tab"
+
+  /// The title every marked tab reports to the consent text.
+  var markedTitle = "Marked"
+
+  var markedTabTitles: [String] { tabIDs.filter { marked.contains($0) }.map { _ in markedTitle } }
+
+  func mark(_ index: Int) { marked.insert(tabID(index)) }
+
+  func markFirstTabOpenedByGroupOwner() { mark(0) }
+
+  func adoptFirstTab(for caller: AppletCaller) {
+    tabOwners[tabID(0)] = caller
+    mark(0)
+  }
+
+  func tabOwner(of tab: AppletTabID) -> AppletCaller? { tabOwners[tab] }
+
+  func handMarkedTabs(to caller: AppletCaller) {
+    handBacks.append(caller)
+
+    for id in marked { tabOwners[id] = caller }
+  }
+
+  override func controlDidChange(_ control: PaneControl) {
+    super.controlDidChange(control)
+
+    if control.generation != generation {
+      generation = control.generation
+      tabOwners = [:]
+    }
+  }
+}
+
 /// An applet that owns its input and could also take a source, as a REPL that shows a transcript
 /// would. It proves the refusal is the declared property and not a missing capability.
 @MainActor

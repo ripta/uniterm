@@ -265,6 +265,15 @@ struct BrowserEventLog {
   private var droppedBase: UInt64 = 1
   private static let droppedWindow = 4096
 
+  /// An empty buffer whose next event takes the number after `base`. A tab that kept its numbers
+  /// across a change of control starts its next buffer here. `droppedBase` follows, since the first
+  /// event dropped from this buffer has the sequence `base + 1`, and the dropped kinds are indexed
+  /// from it.
+  init(startingAfter base: UInt64 = 0) {
+    newest = base
+    droppedBase = base + 1
+  }
+
   /// The sequence of the oldest event kept, or one past the newest when none is kept.
   var oldest: UInt64 { events.first?.sequence ?? newest + 1 }
 

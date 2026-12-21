@@ -153,7 +153,28 @@ final class BrowserRawHub {
   /// Why each tab's last session ended, so a script that reads after the end is told.
   private var lastEnd: [AppletTabID: String] = [:]
 
+  /// The change of control that ended each tab's last session, when one did.
+  private var lastChange: [AppletTabID: UInt64] = [:]
+
+  /// The numbers of the change of control that is ending sessions right now. It is set for the
+  /// duration of that end only, so a session that ends for another reason carries no number.
+  private var changing: [AppletTabID: UInt64] = [:]
+
+  func noteChangeOfControl(_ numbers: [AppletTabID: UInt64]) { changing = numbers }
+
+  func endChangeOfControl() { changing = [:] }
+
+  /// The words for an ended session, which name the change of control that ended it when one did.
+  private func endedText(_ reason: String, change: UInt64?) -> String {
+    guard let change else { return "bridge-ended: the raw session ended (\(reason))" }
+
+    return "bridge-ended: the raw session ended (\(reason)) with the change of control \(change)"
+  }
+
   func lastEnded(_ tab: AppletTabID) -> String? { lastEnd[tab] }
+
+  /// The change of control that ended the tab's last session, when one did.
+  func lastChangeOfControl(_ tab: AppletTabID) -> UInt64? { lastChange[tab] }
 
   init(limits: RawEventLimits, scheduler: @escaping BrowserWaitScheduler) {
     self.limits = limits
@@ -179,6 +200,7 @@ final class BrowserRawHub {
 
     nextGeneration += 1
     lastEnd[tab] = nil
+    lastChange[tab] = nil
     logs[tab] = Log(ring: RawEventRing(limits: limits), owner: owner, generation: nextGeneration)
 
     return nextGeneration
@@ -190,10 +212,11 @@ final class BrowserRawHub {
 
     logs[tab] = nil
     lastEnd[tab] = reason
+    lastChange[tab] = changing[tab]
 
     fail(
       waitersOn: tab,
-      AppletCommandError(.notFound, "bridge-ended: the raw session ended (\(reason))"))
+      AppletCommandError(.notFound, endedText(reason, change: changing[tab])))
   }
 
   /// Follows the applet's owner table. A tab that lost its owner or changed it loses its ring.
@@ -234,7 +257,7 @@ final class BrowserRawHub {
   ) throws(AppletCommandError) -> AppletCommandReply {
     guard let log = logs[tab] else {
       if let why = lastEnd[tab] {
-        throw AppletCommandError(.notFound, "bridge-ended: the raw session ended (\(why))")
+        throw AppletCommandError(.notFound, endedText(why, change: lastChange[tab]))
       }
 
       throw AppletCommandError(
@@ -313,7 +336,11 @@ final class BrowserRawHub {
     guard let waiter = waiters.first(where: { $0.serial == serial }) else { return }
 
     guard let log = logs[waiter.tab] else {
-      finishFailing(waiter, AppletCommandError(.notFound, "bridge-ended: the raw session ended"))
+      let text =
+        lastChange[waiter.tab].map { endedText(lastEnd[waiter.tab] ?? "run-ended", change: $0) }
+        ?? "bridge-ended: the raw session ended"
+
+      finishFailing(waiter, AppletCommandError(.notFound, text))
 
       return
     }

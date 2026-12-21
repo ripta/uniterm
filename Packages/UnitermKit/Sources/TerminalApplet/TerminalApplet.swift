@@ -26,7 +26,9 @@ private final class TerminalContainerView: NSView {
 /// each has its own tty. Program mode runs one program in one tab and opens no others. The tab bar
 /// shows only while there is more than one tab.
 @MainActor
-public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning, QuitSettling {
+public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedTabOwning,
+  QuitSettling
+{
   /// The longest notification text that reaches the status bar.
   static let maximumMessageLength = 200
 
@@ -375,7 +377,8 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
   /// The program that opened each tab, or that a layout opened the pane's first tab for. A tab the
   /// user opened has no entry. A program's capture reaches only the tabs it owns and the tab it
   /// acts for. The entries end with the grant, with any change of the pane's control, and with the
-  /// tab.
+  /// tab. After a change, the host gives the tabs the group's owner opened back to that owner while
+  /// the pane is remote-controlled, through `handMarkedTabs(to:)`.
   var tabOwners: [AppletTabID: AppletCaller] = [:]
 
   /// The generation of the control the owners were recorded under.
@@ -836,6 +839,16 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
   public func markFirstTabOpenedByGroupOwner() {
     tabs.first?.markOpenedByGroupOwner()
   }
+
+  public func handMarkedTabs(to caller: AppletCaller) {
+    for tab in tabs where tab.openedByGroupOwner { tabOwners[tab.id] = caller }
+  }
+
+  public var markedTabTitles: [String] {
+    tabs.filter(\.openedByGroupOwner).map(\.title)
+  }
+
+  public var tabOpenCommand: String { "open-tab" }
 
   public func grantDidEnd(_ caller: AppletCaller) {
     for (id, owner) in tabOwners where owner == caller { tabOwners[id] = nil }
