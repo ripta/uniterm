@@ -16,7 +16,7 @@ commits.
 | Milestone | Run status |
 |---|---|
 | UTERM-079 M1 | DONE |
-| UTERM-079 M2 | QUEUED |
+| UTERM-079 M2 | DONE |
 
 No row is held or blocked. `proposals.py next` skipped no row. The run is serial, with no row branch or worktree. No
 pins.
@@ -74,8 +74,9 @@ Status: DONE. Commit: "Let a tab run its own app's uniterm command", which carri
 
 The UI run opened no session outside the build, in 22 endpoint requests, and left no crash report. The full package
 run left six helper crash reports in `.build/ui-test-vm/crash-reports`: two from DocumentDecoder, three from
-ImageDecoder, and one from ListConverter. The two read in full are `SIGABRT` from `FaultInjection.perform`, the
-helpers' own crash-injection tests. No report names uniterm. The host has no `ExcUserFault_xctest` report newer than
+ImageDecoder, and one from ListConverter. The script's summary shows the image and document reports as `SIGABRT` from
+`FaultInjection.perform`, the helpers' own crash-injection tests. One ImageDecoder report is stamped 06:22, before
+the run, which may be VM clock skew. It was not looked into. No report names uniterm. The host has no `ExcUserFault_xctest` report newer than
 the run.
 
 ### Scope
@@ -116,3 +117,73 @@ Test cost: each new package test took 0.4 s or less. The real-shell tests took 0
 `proposals.py freeze` reports hunks with origin `other` in UTERM-003, UTERM-017, UTERM-042, UTERM-058, UTERM-072,
 and UTERM-075. `proposals.py check` reports pending overrides on UTERM-048, 049, 052, 053, and 080, and says UTERM-080
 and UTERM-082 have every milestone finished. They are left for the user.
+
+## M2: Other shells are told how to install the command
+
+Status: DONE. Commit: "Tell other shells how to reach the uniterm command", which carries the proposals and this
+report.
+
+### What it does
+
+- The installer's usual `PATH` folders drop `~/.local/bin` and `~/bin`. So the note prints for the default folder.
+- The note says to add the folder if it is not on `PATH` already. It gives the exact line for zsh in `~/.zshrc` and
+  bash in `~/.bash_profile`, and for fish in `~/.config/fish/config.fish` when `SHELL` names fish. The app passes
+  `SHELL` to the installer.
+- A folder whose path holds a double quote, a backslash, a dollar sign, a backtick, a line break, a colon, or an
+  exclamation mark gets a note with no exact line, since a pasted line could not keep it literal.
+- The menu title lives once, in `ScriptWire`. WindowKit's menu item, palette entry, and save panel title read it, and
+  so does the helper's refusal text in `ScriptRuntime`.
+- `docs/scripting.md` has a section before Identities on running the command: a tab already has it, other shells
+  install it, a no-integration tab whose startup file sets `PATH` keeps `$PATH`, and what a tmux server's shells reach.
+- The presenter's header says it must run in a uniterm terminal pane.
+- UTERM-003 carries "Superseded in part by UTERM-079" on its address and installer bullets, with a Decision Log entry.
+
+### Checks, on the final tree
+
+| Check | Result |
+|---|---|
+| `make fmt-check`, `make lint`, `make check` | pass |
+| `ScriptCommandInstallerTests`, `CommandLineToolDocsTests`, `ScriptCommandTests`, `CommandMenuTests`, `CommandRegistryTests`, `CommandPaletteTests`, `LaunchGateTests`, `ProgramBudgetDocsTests`, in the VM | 112 tests, 0 failures, before and after the review fixes |
+| `build`, in the VM | succeeds, so `AppDelegate` compiles |
+| Full `make test-package`, in the VM | 7734 tests, 45 skipped, 0 failures, in 978 s of test time and about 16 minutes wall time |
+
+The full run left five helper crash reports in `.build/ui-test-vm/crash-reports`, all `SIGABRT` through
+`FaultInjection.perform`, the helpers' own crash-injection tests. One is the 06:22 ImageDecoder report seen after M1.
+No report names uniterm. The host has no new report. No UI class tests the install command or its title, so no UI
+class ran.
+
+### Scope
+
+The plan's list ran, plus `CommandRegistryTests`, `CommandPaletteTests`, and the VM `build`, which the implementer
+added because they read the title or compile `AppDelegate`. The reach check found a reach: the `PATH` line is shell
+code a user pastes into a startup file, so the character guard is an injection boundary. The package run widened to
+the full suite, as the plan said it would.
+
+Test cost: `CommandLineToolDocsTests` runs 2 tests in about 0.002 s, and `ScriptCommandInstallerTests` 14 tests in
+about 0.010 s.
+
+### Best guesses and deviations
+
+- zsh and bash always get their line. fish gets its line too when `SHELL` names fish. This is the proposal's literal
+  reading.
+- A folder with a character a pasted line cannot keep literal gets no exact line. The colon and the exclamation mark
+  joined that list in review.
+- The title constant moved to `ScriptWire`, the lowest module both WindowKit and `ScriptRuntime` depend on. The
+  Janet isolation check forbids a WindowKit test from importing `ScriptRuntime`, so a test could not pin the refusal
+  text to a WindowKit constant. `CommandTitles.installCommandLineTool` stays as an alias, so the app needs no new
+  import. This departs from the plan's WindowKit placement. If wrong, the constant moves back and the refusal text is
+  pinned by its literal again.
+
+### Review
+
+- The docs said a tmux server's shells reach the uniterm that started it even after it quits. Wrong: an owner's tab
+  names the well-known address and reaches the next owner, and another instance's tab finds nothing once it quits.
+  Fixed.
+- The docs test's `$PATH` check passed on the example line alone, so the no-integration paragraph was unpinned. Fixed.
+- The refusal text was pinned by a literal, so a rename would leave it stale. Fixed by the shared constant.
+- Two title assertions compared a value with itself. Kept, with a doc comment naming the hard-coded title they catch.
+- An awkward `init` doc comment and note wording, and a stray fragment in the As built block. Fixed.
+- A colon or an exclamation mark in a folder name would break a pasted line. Fixed, with tests.
+- SourceKit's `Sendable` warning on the installer did not reproduce in a package build. It is editor noise on an
+  unchanged line.
+- `adr-impact`: no conflicts. ADR-17's same-words principle holds through the shared title.

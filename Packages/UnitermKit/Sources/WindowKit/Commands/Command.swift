@@ -1,6 +1,7 @@
 import AppKit
 import AppletKit
 import PaneModel
+import ScriptWire
 
 /// A command's stable name. It is namespaced by its owner, such as `uniterm.split-right`, and it
 /// is never reused for a different action. A title can change. An ID cannot.
@@ -64,6 +65,12 @@ extension CommandID {
   public static let focusMessageHistory: CommandID = "uniterm.focus-message-history"
   public static let dismissMessage: CommandID = "uniterm.dismiss-message"
   public static let showCommandPalette: CommandID = "uniterm.show-command-palette"
+}
+
+/// Titles that other text must repeat, such as the docs and an error message. The install title is
+/// owned by `ScriptWire`, where the command's refusal text reads it too.
+public enum CommandTitles {
+  public nonisolated static let installCommandLineTool = CommandLineToolTitle.install
 }
 
 /// Who owns a command. uniterm owns the window commands, and an applet type owns its own.

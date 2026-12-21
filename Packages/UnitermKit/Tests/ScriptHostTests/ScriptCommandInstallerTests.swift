@@ -10,7 +10,8 @@ import XCTest
 ///
 /// They prove that the link points into the bundle and is never a copy, that an existing link is
 /// replaced, that a file or a folder is refused and left alone, and that a folder off the usual
-/// path is reported. They cannot prove how the panel passes a place to the installer.
+/// path is reported with the exact line that adds it, for each shell. They cannot prove how the
+/// panel passes a place to the installer, or that the line works in a real shell.
 final class ScriptCommandInstallerTests: XCTestCase {
   private var root: URL!
   private var home: URL!
@@ -45,6 +46,7 @@ final class ScriptCommandInstallerTests: XCTestCase {
 
   /// Catches an install that copies the command, links to the wrong place, or fails when the
   /// folder is missing. The default folder is made, and the link leads to the bundle's command.
+  /// It is under the home, so the note says to add it, with the line.
   func testInstallCreatesTheFolderAndALinkIntoTheBundle() throws {
     let tool = installer()
     let link = tool.defaultDirectory.appendingPathComponent("uniterm")
@@ -55,9 +57,11 @@ final class ScriptCommandInstallerTests: XCTestCase {
 
     XCTAssertEqual(try destination(link), command.path)
     XCTAssertFalse(installed.replaced)
-    XCTAssertTrue(installed.onPath)
+    XCTAssertFalse(installed.onPath)
     XCTAssertTrue(installed.message.contains("Installed"), installed.message)
-    XCTAssertFalse(installed.message.contains("PATH"), installed.message)
+    XCTAssertTrue(installed.message.contains("PATH"), installed.message)
+    XCTAssertTrue(
+      installed.message.contains("export PATH=\"$HOME/.local/bin:$PATH\""), installed.message)
   }
 
   /// Catches an install that fails over an older link, or that leaves a moment with no command. A
@@ -133,7 +137,7 @@ final class ScriptCommandInstallerTests: XCTestCase {
   }
 
   /// Catches a folder off the usual path going unmentioned. The message says so and names the
-  /// folder. The usual folders, and the user's own `.local/bin`, say nothing.
+  /// folder. A usual folder says nothing.
   func testInstallTellsTheUserWhenTheFolderIsNotOnTheUsualPath() throws {
     let tool = installer()
     let odd = root.appendingPathComponent("elsewhere", isDirectory: true)
@@ -143,9 +147,93 @@ final class ScriptCommandInstallerTests: XCTestCase {
     XCTAssertTrue(installed.message.contains("not one of the usual folders"), installed.message)
     XCTAssertTrue(installed.message.contains(odd.path), installed.message)
 
-    let usual = home.appendingPathComponent("bin", isDirectory: true)
+    let usual = ScriptCommandInstaller.Installed(
+      link: URL(fileURLWithPath: "/usr/local/bin/uniterm"), replaced: false, onPath: true,
+      pathLines: [])
 
-    XCTAssertTrue(try tool.install(at: usual.appendingPathComponent("uniterm")).onPath)
+    XCTAssertFalse(usual.message.contains("PATH"), usual.message)
+  }
+
+  /// Catches a home folder that is still treated as usual. The user's `~/bin` gets the note and
+  /// the exact line, the same as `~/.local/bin`, and the note says the line is for a folder that
+  /// may not be on the path yet.
+  func testBothHomeFoldersGetTheNoteWithTheirExactLine() throws {
+    let tool = installer()
+
+    for (folder, line) in [
+      ("bin", "export PATH=\"$HOME/bin:$PATH\""),
+      (".local/bin", "export PATH=\"$HOME/.local/bin:$PATH\""),
+    ] {
+      let dir = home.appendingPathComponent(folder, isDirectory: true)
+      let installed = try tool.install(at: dir.appendingPathComponent("uniterm"))
+
+      XCTAssertFalse(installed.onPath, folder)
+      XCTAssertTrue(installed.message.contains(line), installed.message)
+      XCTAssertTrue(installed.message.contains("If it is not already on your PATH"), folder)
+    }
+  }
+
+  /// Catches the usual list keeping a folder under the home, which a fresh account does not have
+  /// on its path.
+  func testTheUsualFoldersHoldNoHomeFolder() {
+    let folders = installer().usualPathFolders
+
+    XCTAssertFalse(folders.isEmpty)
+    XCTAssertTrue(folders.allSatisfy { !$0.hasPrefix(home.path) }, "\(folders)")
+    XCTAssertTrue(folders.contains("/usr/local/bin"))
+  }
+
+  /// Catches a line that names the wrong file for a shell, or gives a fish user no fish line. zsh
+  /// and bash always get an export in their own files. fish adds `fish_add_path`.
+  func testEachShellGetsItsLineInItsFile() {
+    let folder = "/Users/me/.local/bin"
+    let export = "export PATH=\"$HOME/.local/bin:$PATH\""
+
+    func lines(_ shell: String?) -> [String] {
+      ScriptCommandInstaller.pathLines(folder: folder, home: "/Users/me", shell: shell)
+        .map { "\($0.file) \($0.text)" }
+    }
+
+    let plain = ["~/.zshrc \(export)", "~/.bash_profile \(export)"]
+    let fish = "~/.config/fish/config.fish fish_add_path \"$HOME/.local/bin\""
+
+    XCTAssertEqual(lines(nil), plain)
+    XCTAssertEqual(lines("/bin/zsh"), plain)
+    XCTAssertEqual(lines("/bin/bash"), plain)
+    XCTAssertEqual(lines("/opt/homebrew/bin/fish"), plain + [fish])
+    XCTAssertEqual(lines("/usr/bin/fishy"), plain)
+  }
+
+  /// Catches the shell reaching the note through the installer, and a folder outside the home
+  /// being written as it is.
+  func testTheNoteForFishAndForAFolderOutsideTheHome() throws {
+    let tool = ScriptCommandInstaller(command: command, home: home, shell: "/usr/local/bin/fish")
+    let odd = root.appendingPathComponent("elsewhere", isDirectory: true)
+    let installed = try tool.install(at: odd.appendingPathComponent("uniterm"))
+    let folder = odd.standardizedFileURL.path
+
+    XCTAssertTrue(
+      installed.message.contains("fish_add_path \"\(folder)\""), installed.message)
+    XCTAssertTrue(
+      installed.message.contains("export PATH=\"\(folder):$PATH\""), installed.message)
+  }
+
+  /// Catches a folder name that breaks out of double quotes getting a line that runs it as shell
+  /// code. Such a folder gets a note that asks the user to add it, and no line.
+  func testAFolderThatDoubleQuotesDoNotKeepLiteralGetsNoLine() throws {
+    for name in ["a\"b", "a\\b", "a$b", "a`b", "a\nb", "a:b", "a!b"] {
+      let folder = home.appendingPathComponent(name, isDirectory: true).path
+
+      XCTAssertEqual(
+        ScriptCommandInstaller.pathLines(folder: folder, home: home.path, shell: "fish"), [], name)
+    }
+
+    let odd = home.appendingPathComponent("a$b", isDirectory: true)
+    let installed = try installer().install(at: odd.appendingPathComponent("uniterm"))
+
+    XCTAssertFalse(installed.onPath)
+    XCTAssertFalse(installed.message.contains("export"), installed.message)
+    XCTAssertTrue(installed.message.contains("add it in your shell's startup file"))
   }
 
   /// Catches the installer and the app disagreeing about where the bundle's command is.

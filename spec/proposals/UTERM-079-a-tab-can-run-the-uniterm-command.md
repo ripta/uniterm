@@ -222,7 +222,7 @@ None.
 
 ### M2: Other shells are told how to install the command
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - Installing into `~/.local/bin` or `~/bin` prints the `PATH` note, and the note names the exact line to add.
   `ScriptCommandInstallerTests` pins both folders.
@@ -235,6 +235,32 @@ None.
   Log entry there.
 - The presenter's header says it must run in a uniterm terminal pane.
 - A package test reads the menu title from the code and finds it in the docs section.
+
+**As built:**
+
+- The installer's usual list is `/usr/local/bin`, `/opt/homebrew/bin`, `/opt/local/bin`, `/usr/bin`, and `/bin`. The
+  note for any other folder says to add the line if the folder is not already on `PATH`. `ScriptCommandInstaller.pathLines`
+  builds the lines. zsh and bash always get an `export` naming `~/.zshrc` and `~/.bash_profile`, and a `SHELL` whose
+  last component is `fish` adds `fish_add_path` for `~/.config/fish/config.fish`. A folder under the home is written as
+  `$HOME/...`.
+- A folder whose path holds a double quote, a backslash, a dollar sign, a backtick, a colon, an exclamation mark, or a
+  line break gets a note that asks the user to add the folder, and no line. Double quotes would not keep the name
+  literal, a colon would split `PATH`, and an exclamation mark triggers history expansion when pasted. This is a run
+  best guess.
+- The title is `CommandLineToolTitle.install` in `ScriptWire`, the one module that `WindowKit` and `ScriptRuntime` both
+  depend on. `check-janet-isolation.sh` forbids `WindowKitTests` from importing `ScriptRuntime`, so the refusal text in
+  `ScriptCommandLocation` is built from that constant. `CommandTitles.installCommandLineTool` in `WindowKit` is an alias
+  for the save panel. The command, its menu item with an ellipsis, and the panel use it, and `ScriptCommandTests` and
+  `CommandLineToolDocsTests` each pin their side to the one constant.
+- `docs/scripting.md` has "Running the uniterm Command" before Identities. `CommandLineToolDocsTests` cuts it by its
+  heading and checks the title, the installer's zsh line, `UNITERM_SOCKET`, `--socket`, tmux, and the no-integration
+  advice. The tmux text says a server in the first uniterm's tab keeps the well-known address, and one in any other
+  tab loses its uniterm when that one quits.
+- UTERM-003's address bullet and installer bullet carry the supersession marker, with a Decision Log entry there. The
+  presenter's header says it runs in a uniterm terminal pane. The menu-bar example stays.
+- The package scope ran in the VM: `ScriptCommandInstallerTests`, `ProgramBudgetDocsTests`, `CommandLineToolDocsTests`,
+  `ScriptCommandTests`, `CommandMenuTests`, `LaunchGateTests`, `CommandRegistryTests`, and `CommandPaletteTests`, 112
+  tests. The app builds in the VM. No UI class tests the install command or its title, so none ran.
 
 ## Decision Log
 

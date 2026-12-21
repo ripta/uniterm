@@ -1171,12 +1171,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// `~/.local/bin`, which is made first so the panel has somewhere to start.
   private func installCommandLineTool() {
     let installer = ScriptCommandInstaller(
-      command: ScriptCommandInstaller.command(in: Bundle.main.bundleURL))
+      command: ScriptCommandInstaller.command(in: Bundle.main.bundleURL),
+      shell: ProcessInfo.processInfo.environment["SHELL"])
 
     installer.prepareDefaultDirectory()
 
     let panel = NSSavePanel()
-    panel.title = "Install Command Line Tool"
+    panel.title = CommandTitles.installCommandLineTool
     panel.message = "uniterm links its command here, so a shell can run uniterm by name."
     panel.prompt = "Install"
     panel.directoryURL = installer.defaultDirectory

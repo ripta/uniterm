@@ -106,6 +106,14 @@ final class ScriptCommandTests: XCTestCase {
     XCTAssertNotNil(ScriptCommandLocation.refusal(forResolved: nil))
   }
 
+  /// Catches the refusal naming a menu item other than the one the app shows. The text is built
+  /// from the title `ScriptWire` owns, which the app's menu reads too. A test in the window module
+  /// pins the menu to that title.
+  func testTheRefusalNamesTheInstallMenuItem() {
+    XCTAssertTrue(ScriptCommandLocation.message.contains(CommandLineToolTitle.install))
+    XCTAssertEqual(CommandLineToolTitle.install, "Install Command Line Tool")
+  }
+
   /// Catches the check being skipped by the shipped command. This process is neither a bundle's
   /// helper nor a link to one, so a command that insists must refuse it with its own status.
   func testACommandThatInsistsRefusesToRunFromOutsideABundle() {

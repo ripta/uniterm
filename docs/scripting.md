@@ -4,6 +4,26 @@ A program that scripts uniterm names every place it acts on. It never leans on t
 uniterm never fills a target in for it. This page covers how a program names a place, how it finds one, and what an
 alias is. The [Janet functions](#the-functions) it calls are in the `uniterm` module.
 
+## Running the uniterm Command
+
+A tab in a uniterm window already has the `uniterm` command. It runs against the uniterm that owns the tab.
+
+A shell outside uniterm needs the command installed. Choose Install Command Line Tool in the app menu, and pick a
+folder. uniterm links its own command there. When the folder is not one of the usual folders on `PATH`, uniterm names
+the line to add to your shell's startup file. For `~/.local/bin`, add this line to `~/.zshrc` or `~/.bash_profile`:
+
+```sh
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+A tab whose shell has no integration, such as macOS's `/bin/bash` 3.2, starts with the command on its `PATH`. A
+startup file that sets `PATH` outright drops it. Keep `$PATH` in the assignment, or install the command.
+
+A process started in a tab keeps that tab's `UNITERM_SOCKET`. A tmux server is one. A server started in the tab of the
+first uniterm to run names the well-known address. It keeps working across a restart, and reaches the next uniterm that
+owns that address. A server started in the tab of any other uniterm names that uniterm's own socket. Its shells find no
+uniterm once that one quits. Pass `--socket PATH` to reach another uniterm.
+
 ## Identities
 
 A window, a pane, and a tab each have an identity. An identity is a string such as `"p:3f9a..."`. The first letter says
