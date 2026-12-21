@@ -249,6 +249,12 @@
         "main-window-fullscreen: \(windows.activeController?.window?.styleMask.contains(.fullScreen) == true)",
         "closed-pages-watched: \(BrowserContentProcess.closedPagesWatched)",
         "closed-views: \(BrowserContentProcess.closedViewsAlive)",
+        "screens: \(NSScreen.screens.count)",
+        "screens-have-separate-spaces: \(NSScreen.screensHaveSeparateSpaces)",
+        "main-window-on-screen: \(windows.activeController?.window?.screen != nil)",
+        "main-window-on-active-space: \(windows.activeController?.window?.isOnActiveSpace == true)",
+        "display-asleep: \(CGDisplayIsAsleep(CGMainDisplayID()) != 0)",
+        Self.describeSession(),
       ]
 
       for pid in fullscreenProcesses.sorted() {
@@ -291,6 +297,17 @@
 
       try? Data((outcome(text.trimmingCharacters(in: .whitespacesAndNewlines)) + "\n").utf8).write(
         to: directory.appendingPathComponent(request + ".done"), options: .atomic)
+    }
+
+    /// Whether the login session holds the console and whether its screen is locked. A page cannot
+    /// fill a screen the session does not hold, so a failed entry reads these first.
+    private static func describeSession() -> String {
+      let session = CGSessionCopyCurrentDictionary() as? [String: Any] ?? [:]
+      let onConsole = session[kCGSessionOnConsoleKey] as? Bool
+      let locked = session["CGSSessionScreenIsLocked"] as? Bool
+
+      return "session: on-console=\(onConsole.map(String.init) ?? "unknown") "
+        + "screen-locked=\(locked.map(String.init) ?? "no key")"
     }
 
     private func describeWebViews() -> String {

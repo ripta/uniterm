@@ -25,6 +25,22 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
     addTeardownBlock { server.stop() }
   }
 
+  /// Turns on WebKit's fullscreen log channel, in the app and its content processes. The kept log
+  /// collects it, so an entry WebKit refuses or ends says why.
+  private static let webKitFullscreenLogging = [
+    "-WebCoreLogging", "Fullscreen=debug", "-WebKit2Logging", "Fullscreen=debug",
+  ]
+
+  /// The hook's folder, and a throwaway persistent store named by a fixed UUID. WebKit writes a
+  /// page's log only for a session that allows it, and a store kept in memory never does, so the
+  /// fullscreen channel above stays silent without this store.
+  private var launchEnvironment: [String: String] {
+    [
+      "UNITERM_TEST_BROWSER_DIR": scratch + "-browser-hook",
+      "UNITERM_BROWSER_STORE": "8E1F4C2A-6B3D-4A57-9C0E-2F7D5B1A3E64",
+    ]
+  }
+
   // MARK: Pages
 
   private static let script = """
@@ -39,9 +55,16 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
     document.addEventListener('keydown', function (e) { log('key=' + e.key); });
     document.getElementById('enter').addEventListener('click', function () {
       document.documentElement.requestFullscreen().then(function () {}, function (e) {
-        log('error=' + encodeURIComponent(e.message));
+        log('error=' + encodeURIComponent(e.message) + '&name=' + e.name + state());
       });
     });
+    document.addEventListener('fullscreenerror', function () { log('fullscreenerror' + state()); });
+    function state() {
+      var activation = navigator.userActivation;
+      return '&enabled=' + document.fullscreenEnabled + '&visibility=' + document.visibilityState
+        + '&focus=' + document.hasFocus()
+        + '&activation=' + (activation ? activation.isActive + '/' + activation.hasBeenActive : 'none');
+    }
     """
 
   private static func page(title: String, after: String = "") -> String {
@@ -196,7 +219,7 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
   }
 
   private func launch(_ path: String) throws -> (app: XCUIApplication, window: XCUIElement) {
-    let app = launchApp(environment: ["UNITERM_TEST_BROWSER_DIR": scratch + "-browser-hook"])
+    let app = launchApp(environment: launchEnvironment, arguments: Self.webKitFullscreenLogging)
     let window = mainWindow(in: app)
 
     _ = waitForTerminal(in: app)
@@ -659,7 +682,7 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
 
     try write("PROMPT='%% '\nRPROMPT=''\n", to: scratch + "-shell/.zshrc")
 
-    let app = launchApp(environment: ["UNITERM_TEST_BROWSER_DIR": scratch + "-browser-hook"])
+    let app = launchApp(environment: launchEnvironment, arguments: Self.webKitFullscreenLogging)
     let window = mainWindow(in: app)
 
     _ = waitForTerminal(in: app)

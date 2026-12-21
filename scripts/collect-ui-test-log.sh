@@ -37,6 +37,11 @@ predicate+=" OR (process == 'uniterm' AND subsystem == 'dev.uniterm.app' AND cat
 predicate+=" OR (process == 'uniterm' AND subsystem == 'dev.uniterm.app' AND category == 'appearance')"
 predicate+=" OR (process == 'uniterm' AND eventMessage CONTAINS 'QUARANTINED DUE TO HIGH LOGGING VOLUME')"
 
+# WebKit's fullscreen channel, from the app and its content processes, says why WebKit refused or
+# ended a page's fullscreen. Only the fullscreen UI tests turn the channel on, through launch
+# arguments, so other runs write none of it.
+predicate+=" OR (subsystem == 'com.apple.WebKit' AND category ==[c] 'Fullscreen')"
+
 # Decide whether to compress the output.
 if [[ "$output_path" == *.gz ]]; then
   compress=true
