@@ -120,7 +120,7 @@ final class ScriptCommandTests: XCTestCase {
   /// Catches a failure to reach the app exiting like a refusal by the app. A caller that retries on
   /// 69 must see the foreign socket as unreachable, and only an answer from the app as 77.
   func testOnlyAnAnswerFromTheAppExitsAsARefusal() {
-    let address = ScriptHelperMain.Address(path: "/tmp/ut.sock", isWellKnown: false)
+    let address = ScriptHelperMain.Address(path: "/tmp/ut.sock", source: .flag)
 
     func status(_ error: any Error) -> Int32 {
       ScriptHelperMain.connectionFailure(error, address: address)
@@ -184,6 +184,11 @@ final class ScriptCommandTests: XCTestCase {
     XCTAssertThrowsError(try Address.resolve(socket: nil, environment: [:], home: root.path)) {
       XCTAssertTrue("\($0)".contains("no uniterm is reachable"), "\($0)")
     }
+
+    XCTAssertEqual(
+      try Address.resolve(socket: nil, environment: variable, home: nil).source, .variable)
+    XCTAssertEqual(
+      try Address.resolve(socket: "/f", environment: variable, home: nil).source, .flag)
 
     let directory = ScriptAddressDirectory.make(under: root)
 

@@ -44,10 +44,12 @@ final class ChildEnvironmentTests: XCTestCase {
     try? FileManager.default.removeItem(at: sandbox)
   }
 
-  private func makeEngine(base: [String: String]) throws -> GhosttyTerminalEngine {
+  private func makeEngine(
+    base: [String: String], scriptAddress: String? = nil
+  ) throws -> GhosttyTerminalEngine {
     try TestTerminal.makeEngine(
       configDirectory: sandbox.appending(path: "config"), home: sandbox.appending(path: "home"),
-      base: BaseEnvironment(base), pasteboard: pasteboard)
+      base: BaseEnvironment(base), scriptAddress: scriptAddress, pasteboard: pasteboard)
   }
 
   private func dump(
@@ -92,6 +94,50 @@ final class ChildEnvironmentTests: XCTestCase {
     XCTAssertNotNil(child["PATH"], "the shell saw no environment")
   }
 
+  /// Catches a pane that sees no `UNITERM_SOCKET`, one that sees a parent uniterm's instead of its
+  /// own. The base holds a parent's address, as a uniterm started from a uniterm pane would. The
+  /// engine's scrub removes it, and the engine's own address replaces it, unless the launch names
+  /// another.
+  func testAPaneSeesItsOwnAddressAndNeverAnInheritedOne() async throws {
+    let inherited = ["PATH": "/usr/bin:/bin", "UNITERM_SOCKET": "/parent/uniterm.sock"]
+
+    engine = try makeEngine(base: inherited, scriptAddress: "/own/uniterm.sock")
+
+    let own = try await dump()
+    XCTAssertEqual(own["UNITERM_SOCKET"], "/own/uniterm.sock")
+
+    let launched = try await dump(adding: ["UNITERM_SOCKET": "/launch/uniterm.sock"])
+    XCTAssertEqual(launched["UNITERM_SOCKET"], "/launch/uniterm.sock")
+  }
+
+  /// Catches a nested start whose panes keep a parent's address when the app has none of its own.
+  func testAPaneOfAnAppWithNoAddressSeesNoInheritedOne() async throws {
+    engine = try makeEngine(
+      base: ["PATH": "/usr/bin:/bin", "UNITERM_SOCKET": "/parent/uniterm.sock"],
+      scriptAddress: nil)
+
+    let child = try await dump()
+    XCTAssertNil(child["UNITERM_SOCKET"], "the parent's address reached a pane")
+  }
+
+  /// Catches a nested launch whose panes find the parent's `uniterm` first. The base holds the
+  /// parent's pane command folder in `PATH` and in `GHOSTTY_BIN_DIR`. A pane sees neither the
+  /// parent's folder nor the parent's variable, and sees its own folder last.
+  func testANestedStartDropsTheParentsPaneCommandFolderFromPath() async throws {
+    let parent = "/nonexistent/parent.app/Contents/Resources/ghostty-bin"
+
+    engine = try makeEngine(
+      base: [
+        "PATH": "\(parent):/usr/bin:/bin:\(parent)", "GHOSTTY_BIN_DIR": parent,
+        "HOME": sandbox.appending(path: "home").path,
+      ])
+
+    let child = try await dump()
+
+    XCTAssertEqual(child["PATH"], "/usr/bin:/bin:\(TestTerminal.helper.path)")
+    XCTAssertEqual(child["GHOSTTY_BIN_DIR"], TestTerminal.helper.path)
+  }
+
   /// Catches an engine that takes `PATH` from the process instead of its base, and one whose
   /// `GHOSTTY_BIN_DIR` or `PATH` stops reaching a shell or wins over a launch's own value.
   func testPathComesFromTheBaseAndALaunchsValuesWin() async throws {
@@ -101,7 +147,7 @@ final class ChildEnvironmentTests: XCTestCase {
     engine = try makeEngine(base: base)
 
     let plain = try await dump()
-    XCTAssertEqual(plain["PATH"], basePath)
+    XCTAssertEqual(plain["PATH"], "\(basePath):\(TestTerminal.helper.path)")
     XCTAssertEqual(plain["GHOSTTY_BIN_DIR"], TestTerminal.helper.path)
 
     let launched = try await dump(adding: [

@@ -309,7 +309,7 @@ final class GhosttyStartProbes: XCTestCase {
       start: start, base: start.environment,
       configStore: TerminalConfigStore(
         directory: directory.appending(path: "config-\(engines.count)")),
-      helperDirectory: helper, palette: .latte, pasteboard: pasteboard)
+      paneCommandDirectory: helper, scriptAddress: nil, palette: .latte, pasteboard: pasteboard)
     engine.childBase = nil
     engines.append(engine)
 
@@ -325,7 +325,7 @@ final class GhosttyStartProbes: XCTestCase {
       start: start, base: start.environment,
       configStore: TerminalConfigStore(
         directory: directory.appending(path: "config-\(engines.count)")),
-      helperDirectory: helper, palette: .latte, pasteboard: pasteboard)
+      paneCommandDirectory: helper, scriptAddress: nil, palette: .latte, pasteboard: pasteboard)
     engines.append(engine)
 
     return engine

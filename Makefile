@@ -196,9 +196,13 @@ test-webkit-smoke: ghostty ## Run the WebKit smoke tests against real web views 
 
 # A helper's sandbox cannot be proved from a package build. This runs the probe and the samples
 # against each helper inside the built app, and it fails when a helper is missing, so a lost copy
-# phase cannot pass quietly. Run it outside an agent sandbox, where the helpers can start.
+# phase cannot pass quietly. It also checks that the pane command folder holds only the ghostty stub
+# and the uniterm link, and that the app's signature verifies with the link in place.
+#
+# Run it outside an agent sandbox, where the helpers can start.
 .PHONY: test-helper-sandbox
-test-helper-sandbox: build ## Run each helper's sandbox probe and samples, the list converter's included, and the command's hardened runtime check, against the built app
+test-helper-sandbox: build ## Run each helper's sandbox probe and samples, the list converter's included, the command's hardened runtime check, and the pane command folder's check, against the built app
+	scripts/check-pane-command-folder.sh "$(abspath $(DERIVED_DATA))/Build/Products/$(CONFIGURATION)/uniterm.app"
 	test -x "$(abspath $(DERIVED_DATA))/Build/Products/$(CONFIGURATION)/uniterm.app/Contents/Helpers/ImageDecoder"
 	test -x "$(abspath $(DERIVED_DATA))/Build/Products/$(CONFIGURATION)/uniterm.app/Contents/Helpers/DocumentDecoder"
 	test -x "$(abspath $(DERIVED_DATA))/Build/Products/$(CONFIGURATION)/uniterm.app/Contents/Helpers/ListConverter"

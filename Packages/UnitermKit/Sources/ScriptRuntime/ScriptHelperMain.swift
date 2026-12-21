@@ -368,8 +368,17 @@ public enum ScriptHelperMain {
   struct Address: Equatable {
     let path: String
 
+    /// Which input named the path. The error for an unreachable address says where it came from.
+    let source: Source
+
+    enum Source: Equatable {
+      case flag
+      case variable
+      case wellKnown
+    }
+
     /// True for the well-known address, which the command checks before it connects.
-    let isWellKnown: Bool
+    var isWellKnown: Bool { source == .wellKnown }
 
     struct NotFound: Error, CustomStringConvertible {
       let text: String
@@ -384,10 +393,10 @@ public enum ScriptHelperMain {
       socket flag: String?, environment: [String: String],
       home: String? = ScriptAddress.homeDirectory()
     ) throws -> Address {
-      if let flag, !flag.isEmpty { return Address(path: flag, isWellKnown: false) }
+      if let flag, !flag.isEmpty { return Address(path: flag, source: .flag) }
 
       if let variable = environment[ScriptHelperMain.addressVariable], !variable.isEmpty {
-        return Address(path: variable, isWellKnown: false)
+        return Address(path: variable, source: .variable)
       }
 
       guard let home else {
@@ -399,10 +408,10 @@ public enum ScriptHelperMain {
       // A missing file, another user's file, or a link says there is no app. The command never
       // connects to any of them.
       guard ScriptAddress.isOwnSocket(path: path) else {
-        throw NotFound(text: unreachableText(Address(path: path, isWellKnown: true)))
+        throw NotFound(text: unreachableText(Address(path: path, source: .wellKnown)))
       }
 
-      return Address(path: path, isWellKnown: true)
+      return Address(path: path, source: .wellKnown)
     }
 
     /// True for the errors that mean no process listens at the address.
@@ -410,8 +419,21 @@ public enum ScriptHelperMain {
       code == ENOENT || code == ECONNREFUSED || code == ENOTDIR
     }
 
+    /// An address from `UNITERM_SOCKET` is the one the pane's own uniterm set, so the text says
+    /// that uniterm may have quit or run without scripting. It never suggests clearing the
+    /// variable, which would send the command to a different uniterm without saying so.
     static func unreachableText(_ address: Address) -> String {
-      "no uniterm is reachable at \(address.path). Start uniterm and run the script again."
+      switch address.source {
+      case .variable:
+        return
+          "no uniterm is reachable at \(address.path), the address in "
+          + "\(ScriptHelperMain.addressVariable). "
+          + "The uniterm that set it may have quit or be running without scripting. "
+          + "Use --socket PATH to reach another uniterm."
+
+      case .flag, .wellKnown:
+        return "no uniterm is reachable at \(address.path). Start uniterm and run the script again."
+      }
     }
   }
 

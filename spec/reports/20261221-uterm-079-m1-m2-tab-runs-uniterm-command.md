@@ -1,0 +1,118 @@
+# UTERM-079 M1-M2: A Tab Can Run the uniterm Command
+
+<!-- session: 366c567a-2d80-4524-8274-ebe2bf4d4c7e -->
+
+Work-queue run started 2026-12-21, row 1 of 1. This report carries the run state.
+
+A uniterm tab finds its own app's `uniterm` command through the pane command folder, and its `UNITERM_SOCKET` names
+its own app. Shells outside uniterm get an installer note that names the `PATH` line, and the docs name the install
+step.
+
+## Run state
+
+The run starts from "8< --- snip ---", on `develop`. The specs live in this repo, so the code commits are the specs
+commits.
+
+| Milestone | Run status |
+|---|---|
+| UTERM-079 M1 | DONE |
+| UTERM-079 M2 | QUEUED |
+
+No row is held or blocked. `proposals.py next` skipped no row. The run is serial, with no row branch or worktree. No
+pins.
+
+`make ci-waiting-evidence`, run once at plan time: the waiting row UTERM-060 M5 is still WAITING, and so is the
+first-try measurement check, at 4 of 50. The flaky-test Count lines are all WAITING. GitHub would not serve 48 app job
+logs, listed by the command. None bears on this row.
+
+This Mac has no Xcode, so builds and package tests run in the Tart VM `uniterm-ui` through
+`scripts/run-ui-tests-in-vm.sh`, and UI classes run through `make test-app-select`.
+
+## Best guesses from the plan
+
+- The `uniterm` link in the pane command folder is made by the app's build phase, not committed to
+  `Support/ghostty-bin`. A committed link would dangle in the source tree, where package tests point their panes. If
+  wrong, the link moves into the source folder and the build phase's `rsync` copies it.
+- The listener binds and claims its address before the terminal engine is built, and the engine takes the address at
+  construction. This is the first of the two options M1 names. If wrong, the engine learns the address later, with a
+  test that it does so before the first pane.
+- The install command's menu title becomes a named constant, the second route the proposal's risk names. If wrong, the
+  docs test reads the title through the command list instead.
+- The installer learns the user's shell through an input the app fills from `SHELL`, so its note can give the fish
+  line. If wrong, the installer reads the environment itself.
+
+## M1: A tab runs its own app's command against its own app
+
+Status: DONE. Commit: "Let a tab run its own app's uniterm command", which carries the proposal and this report.
+
+### What it does
+
+- The app's copy build phase makes the link `ghostty-bin/uniterm` to `../../Helpers/uniterm`, and lists it among the
+  phase's outputs. The bundle folder keeps its name. Swift names and doc comments call it the pane command folder.
+- A pane's launch environment appends that folder to `PATH` and sets `UNITERM_SOCKET` to its own instance's address.
+  A launch's own values still win.
+- A uniterm started from a tab drops every `PATH` entry equal to the `GHOSTTY_BIN_DIR` it inherited, read before the
+  scrub.
+- A new start step in `ScriptHost` binds the listener and claims the well-known address before the terminal engine is
+  built. The engine takes the pane address as a required argument. The address is the well-known path for the owner,
+  and `<pid>.sock` otherwise, including when scripting fails or the folder cannot be made.
+- The helper records where its address came from. An unreachable address from `UNITERM_SOCKET` names the variable,
+  says the instance may have quit or run without scripting, and names `--socket`.
+- `make test-helper-sandbox` runs `scripts/check-pane-command-folder.sh`. It checks the folder's contents, the link's
+  target, and `codesign --verify --strict` on the app.
+
+### Checks, on the final tree
+
+| Check | Result |
+|---|---|
+| `make fmt-check`, `make lint`, `make check` | pass |
+| Planned package classes plus `ScriptStartupTests`, `TerminalEngineStartTests`, in the VM | 165 tests, 0 failures |
+| `make test-helper-sandbox`, in the VM | pass, with the new bundle check |
+| `PaneCommandUITests`, `ScriptRunUITests`, `TerminalUITests`, in the VM | 22 tests, 0 failures |
+| Review fixes: `ScriptRunCommandTests`, `CommandIdentityRunTests`, `ScriptCommandTests`, `ScriptFileSendTests`, in the VM | 27 tests, 0 failures |
+| Full `make test-package`, in the VM | 7726 tests, 45 skipped, 0 failures, in 910 s of test time and about 16 minutes wall time. The log store pass ran 4 tests, 0 failures |
+
+The UI run opened no session outside the build, in 22 endpoint requests, and left no crash report. The full package
+run left six helper crash reports in `.build/ui-test-vm/crash-reports`: two from DocumentDecoder, three from
+ImageDecoder, and one from ListConverter. The two read in full are `SIGABRT` from `FaultInjection.perform`, the
+helpers' own crash-injection tests. No report names uniterm. The host has no `ExcUserFault_xctest` report newer than
+the run.
+
+### Scope
+
+The plan's list ran as approved. The reach check found a reach: the change decides which app a pane's command reaches,
+and when the listener that checks the command's identity binds. So the package run widened to the full suite, as the
+plan said it would. The UI classes stayed as planned, per the project's Test Scope rule.
+
+Test cost: each new package test took 0.4 s or less. The real-shell tests took 0.05 to 0.23 s. The two
+`PaneCommandUITests` took 2.3 s and 7.8 s.
+
+### Best guesses and deviations
+
+- The listener-first option worked, so no later hand-off was needed. The engine's required argument stands in for a
+  separate ordering test, since the order is a data dependency. The reviewer agreed.
+- An instance with no home folder has no path to name, so it sets no `UNITERM_SOCKET`. The helper cannot find the
+  well-known address without a home either, so nothing falls back to it. The M1 bullet is amended to say so, with a
+  Decision Log entry marked as a run best guess.
+- An empty `PATH` gains only the folder, with no empty entry a shell would read as the current directory.
+- The REPL's unreachable text is unchanged. The app always passes the REPL its socket by flag.
+- The package tests build a pane command folder of their own with a stand-in command, since they have no built app.
+- A first draft of one environment test replaced the engine while a session was alive, and `xctest` died with
+  signal 11. The test was split into two, one engine each. The crash looks like freeing a Ghostty app with a live
+  surface. It was not investigated further.
+
+### Review
+
+- Amendment: the failed-folder bullet did not cover an unknown home. Fixed by the amendment above.
+- Style: one string literal ran to about 108 columns. Fixed.
+- Trace: the test of a link to another build found on `PATH` would pass on the base commit. An existing test owns the
+  refusal through `--socket`. Kept, with a doc comment that names what the link and variable route adds.
+- Note, not acted on: the test that a pane with no address sees no inherited one also passes on the old scrub. It
+  guards the bullet.
+- `adr-impact`: no conflicts. ADR-01, 04, 07, 10, 13, and 14 consistent. No uncovered decision.
+
+### Edits this run did not make
+
+`proposals.py freeze` reports hunks with origin `other` in UTERM-003, UTERM-017, UTERM-042, UTERM-058, UTERM-072,
+and UTERM-075. `proposals.py check` reports pending overrides on UTERM-048, 049, 052, 053, and 080, and says UTERM-080
+and UTERM-082 have every milestone finished. They are left for the user.

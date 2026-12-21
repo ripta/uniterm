@@ -172,7 +172,7 @@ None.
 
 ### M1: A tab runs its own app's command against its own app
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - A fresh zsh tab on a stock `PATH` runs `uniterm` with no install, including when `.zshrc` sets `PATH` outright.
 - A `/bin/bash` tab and a tab that launches a program directly both resolve `uniterm` from the pane command folder.
@@ -192,11 +192,33 @@ None.
   pane launches.
 - With scripting failed, a bare command in a tab names that instance's `<pid>.sock`. That holds when the script folder
   itself could not be made too: the pane still names the `<pid>.sock` path the instance would have used, and never
-  falls back to the well-known address.
+  falls back to the well-known address. An instance with no home folder has no path to name and sets none. Amended
+  2026-12-21; see Decision Log.
 - A `~/.local/bin/uniterm` linked to another build, run in a tab, gets the code-identity refusal that names this app's
   own command.
 - A uniterm started with `PATH` holding the parent's pane folder and `GHOSTTY_BIN_DIR` set resolves `uniterm` to its
   own bundle.
+
+**As built:**
+
+- The `uniterm` link is made by the copy build phase, with `ln -sfn` after its `rsync`, and listed among the phase's
+  outputs. It is not committed to `Support/ghostty-bin`, where it would dangle in the source tree that the package
+  tests point their panes at. The package tests build a pane command folder of their own with a stand-in command, so
+  they prove the shell's lookup. The UI tests and `test-helper-sandbox` prove the link in the built bundle.
+- The listener starts before the engine through a small start step in `ScriptHost`, and the engine takes its pane
+  address as a required argument. The first of the two options this milestone names was workable, so the fallback of a
+  later hand-off was not needed. A test of the address reaching the engine before the first pane is the engine's own
+  signature plus a child that sees the address on its first launch.
+- When the home folder is unknown and the script folder cannot be made, no `UNITERM_SOCKET` is set. No command can
+  find an address then either.
+- A `PATH` that is empty gains only the pane command folder, so no empty entry reads as the current directory.
+- The REPL's own copy of the unreachable text is unchanged. Its socket always comes from the `--socket` flag that the app
+  passes, so the variable's text cannot apply there.
+- The bundle check is `scripts/check-pane-command-folder.sh`, which `make test-helper-sandbox` runs against the built
+  app. It also runs `codesign --verify --strict` on the whole app.
+- A bash 3.2 tab reports no prompt, so its test types the command at once and waits for the command's output.
+- The package check scope ran in the VM, and the UI classes `PaneCommandUITests`, `ScriptRunUITests`, and
+  `TerminalUITests` ran in the VM. Neither run left a crash report.
 
 ### M2: Other shells are told how to install the command
 
@@ -264,6 +286,10 @@ None.
   Declined: it shapes only the pane environment, one component.
 - 2026-12-15: Accepted after the review gate.
 - 2026-12-17: Scheduled as UTERM-079 M1-M2 in queue.md.
+- 2026-12-21 (run best guess): Amended the M1 check on a failed script folder. It said the pane still names the
+  `<pid>.sock` path the instance would have used. An instance whose home folder is unknown has no folder to name a path
+  in, and no command can find an address there either, so it sets no `UNITERM_SOCKET`. The folder-failure case with a
+  known home is unchanged.
 
 ## References
 

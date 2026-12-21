@@ -34,11 +34,30 @@ public enum InheritedEnvironment {
   /// - `GHOSTTY_`: a uniterm started from Ghostty, or from a uniterm shell, inherits Ghostty's
   ///   state. `GHOSTTY_RESOURCES_DIR` would win over uniterm's own bundle. libghostty's start
   ///   reads none of these, and it gives each child its own `GHOSTTY_RESOURCES_DIR`.
-  /// - `UNITERM_`: debug-only knobs that uniterm reads from its own process. See `debugVariables`.
+  /// - `UNITERM_`: debug knobs that uniterm reads from its own process, see `debugVariables`, and
+  ///   `UNITERM_SOCKET`. Each pane's launch sets `UNITERM_SOCKET` to its own app's address. A
+  ///   uniterm started from a pane must not inherit its parent's, since its own panes name its own
+  ///   address, and a program it runs must never reach the parent by accident.
   public static let prefixes = ["GHOSTTY_", "UNITERM_"]
 
   public static func isScrubbed(_ name: String) -> Bool {
     names.contains(name) || prefixes.contains { name.hasPrefix($0) }
+  }
+
+  /// The `PATH` a pane starts from: the base's, without the entries equal to the pane command
+  /// folder the base's `GHOSTTY_BIN_DIR` names. A uniterm started from a uniterm pane inherits its
+  /// parent's folder, which would put the parent's `uniterm` ahead of its own. Pass the base before
+  /// `filter`, which removes `GHOSTTY_BIN_DIR`. Nil when the base has no `PATH`, or nothing is
+  /// left of it.
+  static func path(of base: BaseEnvironment) -> String? {
+    guard let path = base["PATH"] else { return nil }
+
+    guard let inherited = base["GHOSTTY_BIN_DIR"], !inherited.isEmpty else { return path }
+
+    let entries = path.split(separator: ":", omittingEmptySubsequences: false)
+      .filter { $0 != inherited }
+
+    return entries.isEmpty ? nil : entries.joined(separator: ":")
   }
 
   /// `base` without any scrubbed variable.
