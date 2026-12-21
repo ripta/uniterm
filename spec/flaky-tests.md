@@ -73,6 +73,27 @@ fixed ones.
 
 ## Potential
 
+### `DataViewerUITests.testTheTabKeysAddSelectCloseAndReopenTabs`, keys into the system's open panel past the time allowance
+
+- Seen: 2026-12-21, once, in CI `app (0)` attempt 1 of #288, run 50743356333. #288 does not touch the data viewer. The
+  test was not first in its shard. It exceeded XCTest's 1-minute allowance at 60.4 s with no failed assert.
+- Evidence: the kept log `ui-test-kept-log-shard-0.txt.gz`. While the system's open panel held the keyboard, its first
+  responder was `NSRemoteView`, and the keys typed into it left no input record. Events 26149, 26150, 26156, 26448,
+  and 26450 were each confirmed implicitly by the 5 s confirmation timeout. Finder was frontmost at the test's start,
+  and uniterm after its launch. The choice of a file in the panel took 56 s. In 7 earlier CI runs the test took 27 to
+  41 s.
+- Cause: the test launched with `realOpenPanel`, though it is about the tab keys. The panel runs in another process, so
+  each key sent into it waits out testmanagerd's confirmation, and the test's time varied with how many did.
+  `testTheFileRowNamesTheFileAndItsOpenButtonAddsATab` did the same, at 32 to 48 s in the same runs.
+- Fix: "Answer the open panel by file in data viewer tests not about it". Both tests now take the app's answered
+  panel, which still checks that the panel hangs from the window. In the VM they took 3.0 s and 2.4 s.
+  `testLauncherOpensAnEmptyViewerAndItsOpenButtonLoadsAFile` and `OpenPanelUITests` still drive the system's panel.
+- N: 1 failure in about 93 CI attempts that ran every app shard from 2026-12-09 to 2026-12-21, counted from job records
+  rather than logs.
+- Count: `DataViewerUITests.testTheTabKeysAddSelectCloseAndReopenTabs` since "Answer the open panel by file in data
+  viewer tests not about it", N 93.
+- Status: fixed. Seen too rarely to reach its count soon, so it stays under Potential.
+
 ### `DataAsideLoadTests.testAStopWithNoRowsNeverShowsTheNewTable`, a warning before the new table's lease
 
 - Seen: 2026-12-21, once, in CI `package (1)` attempt 1 of #288, run 50734257993. #288 does not touch the data viewer.

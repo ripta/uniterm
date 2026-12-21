@@ -114,7 +114,7 @@ final class DataViewerUITests: UnitermUITestCase {
     try Data("sku\n1\n".utf8).write(to: three)
     try plantTabs([one, two], selected: 0, filters: [1: "x"])
 
-    let app = launchApp(realOpenPanel: true)
+    let app = launchApp()
     let window = mainWindow(in: app)
     let name = shownFile(in: window)
 
@@ -269,7 +269,7 @@ final class DataViewerUITests: UnitermUITestCase {
 
     try plantViewer(path: first.path)
 
-    let app = launchApp(realOpenPanel: true)
+    let app = launchApp()
     let window = mainWindow(in: app)
     let name = window.staticTexts["data-viewer-file-name"]
 
