@@ -21,7 +21,9 @@ extension InspectorConnection {
   /// Sends one debugger operation and waits for WebKit's reply to the command it makes. Debugger
   /// commands are never admitted through `send`. Each one is built by the bridge from its own
   /// arguments, and `method` only names the command for the reply's schema check.
-  func debugOperation(method: String, operation: [String: Any]) async throws -> InspectorReply {
+  func debugOperation(
+    method: String, operation: [String: Any], activation: PageActivation
+  ) async throws -> InspectorReply {
     let session = try admittedSession()
 
     guard DebugProtocol.methods.contains(method) else {
@@ -30,7 +32,7 @@ extension InspectorConnection {
 
     session.controlUsed = true
 
-    return try await transmit(session, method: method, operation: operation)
+    return try await transmit(session, method: method, operation: operation, activation: activation)
   }
 
   /// Asks the frontend to put the debugger back. The report arrives as a `recovered` notice. This
@@ -90,7 +92,8 @@ extension InspectorConnection {
     do {
       _ = try await transmit(
         session, method: DebugProtocol.startTracking,
-        operation: ["op": "prof-start", "transfer": transfer.id, "durationMs": durationMs])
+        operation: ["op": "prof-start", "transfer": transfer.id, "durationMs": durationMs],
+        activation: .none)
     } catch InspectorError.controlRefused(let why) {
       throw Self.bodyError(why, size: nil)
     } catch {

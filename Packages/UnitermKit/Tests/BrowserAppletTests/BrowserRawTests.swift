@@ -291,6 +291,34 @@ final class BrowserRawTests: XCTestCase {
     XCTAssertNil(driver.error(granted))
   }
 
+  /// Catches a raw call that gives the page activation and leaves the tab unmarked, and one that
+  /// only holds browser input and marks it. The mark follows the message's own emulateUserGesture
+  /// parameter, not the controller's permission.
+  func testAnEmulatedGestureMarksTheTabForItsProgramAndAPlainCallDoesNot() async throws {
+    let harness = try await make()
+    let driver = controller(harness, powers: powers.union([.browserInput]))
+    let (tab, owned) = try await opened(driver)
+
+    try await started(driver, tab)
+
+    _ = try await raw(
+      driver, tab, "Runtime.evaluate", #"{"expression":"1","returnByValue":true}"#)
+
+    XCTAssertNil(owned.programInput, "a call with no gesture marked the tab")
+
+    _ = try await raw(
+      driver, tab, "Runtime.evaluate",
+      #"{"expression":"1","returnByValue":true,"emulateUserGesture":false}"#)
+
+    XCTAssertNil(owned.programInput, "a call that turned the gesture off marked the tab")
+
+    _ = try await raw(
+      driver, tab, "Runtime.evaluate",
+      #"{"expression":"1","returnByValue":true,"emulateUserGesture":true}"#)
+
+    XCTAssertEqual(owned.programInput?.source, driver.budget)
+  }
+
   /// Catches page code that a controller without browser script runs through raw. The call is
   /// refused as permission-missing and names browser script, a read still works, and a controller
   /// that holds both runs it.

@@ -282,11 +282,21 @@ final class BrowserWebView: WKWebView {
 
   /// Tells the tab that the user's own input arrived. An event a program's command delivered is
   /// marked as synthesized, and is not the user's.
+  ///
+  /// Esc gives a page no activation, so it never clears what the tab holds of a program. If it did,
+  /// a program could click inside a fullscreen it paid for, and the page could take the screen back
+  /// after each Esc for free.
   private func noteIfUsers(_ event: NSEvent) {
+    if event.type == .keyDown, event.keyCode == Self.escapeKeyCode { return }
+
     if !SynthesizedEvents.contains(event) { onUserInput?() }
   }
 
+  private static let escapeKeyCode: UInt16 = 53
+
   override func otherMouseDown(with event: NSEvent) {
+    noteIfUsers(event)
+
     guard Self.historyButton(forButtonNumber: event.buttonNumber) == nil else { return }
 
     super.otherMouseDown(with: event)

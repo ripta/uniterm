@@ -637,7 +637,7 @@ nothing is never refused.
 | ----------- | -------------------------------------------------------------------------------------------------------------- |
 | `keyboard`  | The browser's `click`, `scroll`, `press-key`, and `type-text`, when they move the keyboard to the tab. The browser's `navigate`, when the load moves the keyboard to a page that did not hold it |
 | `selection` | The browser's `select`, when it shows another tab. `zoom-pane` and `unzoom-pane`, when they change which panes the window shows |
-| `opening`   | A tab the page opens in answer to the browser's `click`, `scroll`, `press-key`, or `type-text`. The browser's `open`, `open-pane`, `open-tab`, `open-file`, `request-layout`, `open-window`, and `place-window`, when it moves the window. An exec driver's layout. `uniterm open`, under a terminal session's allowance to open files. A Launch Services open from an app the user allowed for its session |
+| `opening`   | A tab the page opens in answer to the browser's `click`, `scroll`, `press-key`, or `type-text`, or in answer to a call that gives the page user activation: `run-gesture-script`, `evaluate-on-frame` with `:gesture`, `send-raw` with `emulateUserGesture`, and `run-script` where it also needs `browser-input`. The browser's `open`, `open-pane`, `open-tab`, `open-file`, `request-layout`, `open-window`, and `place-window`, when it moves the window. An exec driver's layout. `uniterm open`, under a terminal session's allowance to open files. A Launch Services open from an app the user allowed for its session |
 | `questions` | `open-form`, the `ask-*` functions, `uniterm ask`, and the browser's `save-tabs`, once its panel shows             |
 
 - Input or `navigate` to a tab that already holds the keyboard spends nothing. So does `select` of the tab already
@@ -1101,7 +1101,8 @@ the set only once its command works.
 - `run-script` runs JavaScript as the body of an async function and answers with a handle. The source is at most 16 KiB.
   Named `arguments` bind as variables. `frame` names a frame from `list-frames`. `world` is `isolated`, the default, or
   `page`. A script can read and change anything the page shows, signed in as the user. The page sees no user
-  activation from it. Where uniterm cannot guarantee that, `run-script` also needs `browser-input`.
+  activation from it. Where uniterm cannot guarantee that, `run-script` also needs `browser-input`. The script then
+  gives the page the activation, and a tab the page opens in answer spends an `opening` turn, as for input.
   A page-world run keeps its outcome in a closure on the page's `window` until uniterm reads it. The page can see that
   the closure exists by its random name. It cannot read the outcome or replace it, and an isolated-world run is out of
   the page's reach. A page that patched a JavaScript builtin before the run started can still watch the script as it
@@ -1182,8 +1183,11 @@ run ends, or the grant is revoked. There is no helper. Use `send-command`.
 ### Input
 
 The page sees real input, as if the user made it. Pop-ups, clipboard writes, fullscreen, and sound, which pages allow
-only after a user's act, are open to it. Input is the only way to give a page user activation. A script that
-`run-script` runs carries none, so a page's `window.open` from it is blocked as it is from the page's own script.
+only after a user's act, are open to it. Input is one way to give a page user activation. `run-gesture-script`,
+`evaluate-on-frame` with `:gesture`, and `send-raw` with `emulateUserGesture` give it too, and each needs
+`browser-input` as well. So does `run-script` on a build where uniterm cannot run a script without activation. A
+script that `run-script` runs on any other build carries none, so a page's `window.open` from it is blocked as it is
+from the page's own script.
 
 | Command     | Needs           | Helper                                              | Answers       |
 | ----------- | --------------- | --------------------------------------------------- | ------------- |
@@ -1220,6 +1224,11 @@ only after a user's act, are open to it. Input is the only way to give a page us
   click on a link that opens a new tab, and a page handler that calls `window.open`. One input command spends one turn,
   however many tabs the page opens for it. The input has already run by then, so a program past its budget gets no
   `:rate-limited` answer. The tab does not open, and the user sees the limit line.
+- A call that gives the page activation without input does the same. `run-gesture-script`, `evaluate-on-frame` with
+  `:gesture`, `send-raw` with `emulateUserGesture`, and `run-script` where it needs `browser-input` each mark the tab
+  for the program when the script or command is sent, so a tab the page opens afterward spends one `opening` turn.
+- The mark stays until the user presses a mouse button or a key in the page. Esc does not clear it, since Esc gives the
+  page no activation. Scrolling does not clear it. A tab whose page was rebuilt starts with no mark.
 
 ### Saving Tabs
 
@@ -1431,9 +1440,9 @@ whose capability is missing is refused with `unsupported`, and the message names
   as `permission-missing`. The tab counts as scripted, so the run's end rebuilds it and cuts what the code started. The
   result is read with `await-debug-result` after a `debugger` event with `state` `result` names it. It is JSON of a `kind` and a `value`: a string up to 4096 characters, a number, a boolean, `undefined`, or `null`, a
   `string-too-long` with its `size`, an `object` whose `value` names its type, or an `error`. No object of the page's
-  ever leaves it. `:gesture true` makes the page see user activation and needs `browser-input` as well. Without it no
-  activation was measured on this build. An expression that never returns leaves the page unable to resume, and the
-  debugger ends with `cleanup-failed`.
+  ever leaves it. `:gesture true` makes the page see user activation and needs `browser-input` as well. A tab the page
+  opens in answer spends an `opening` turn. Without it no activation was measured on this build. An expression that
+  never returns leaves the page unable to resume, and the debugger ends with `cleanup-failed`.
 - `get-matched-styles` answers with a handle for the CSS rules that match the first element a selector finds, at most
   32 rules with 24 properties each, with their selector, origin, address, and `!important`. A reply the size of a whole
   page is cut in the frontend, and WebKit has relayed it through the app before the cut.
@@ -1463,11 +1472,11 @@ whose capability is missing is refused with `unsupported`, and the message names
   writes, `no-reset` for inspector state uniterm cannot take back, `user-visible`, `navigation-or-capture` (which
   includes the canvas and layer image reads), `unmeasured`, and `unknown`. A call that creates objects uses the object
   group `uniterm-raw` whatever it sends, and ending raw releases the group. `includeCommandLineAPI` and `saveResult`
-  are refused. `emulateUserGesture` needs `browser-input` as well. A `contextId` or object id, including one in the
-  `arguments` of `callFunctionOn`, must name a page-world context of the tab's main origin, so uniterm's own content
-  worlds are out of reach, and a format the frontend does not know is refused. An object id or style sheet id must be
-  one a raw reply or event handed out, or the call is refused as `not-issued`, so ids that the frontend or the typed
-  debugger hold are out of reach. A `frameId` must be a frame of the main origin, and `Page.getResourceTree` and
+  are refused. `emulateUserGesture` needs `browser-input` as well, and a tab the page opens in answer spends an
+  `opening` turn. A `contextId` or object id, including one in the `arguments` of `callFunctionOn`, must name a
+  page-world context of the tab's main origin, so uniterm's own content worlds are out of reach, and a format the
+  frontend does not know is refused. An object id or style sheet id must be one a raw reply or event handed out, or
+  the call is refused as `not-issued`, so ids that the frontend or the typed debugger hold are out of reach. A `frameId` must be a frame of the main origin, and `Page.getResourceTree` and
   `CSS.getAllStyleSheets` leave other origins' frames and sheets out of their replies. Storage commands
   need the main frame's origin, and `IndexedDB.requestData` takes at most 100 results a page. `:worker` names a live
   dedicated worker the bridge tracks, for the `Runtime` commands only. `DOM.getDocument` answers from the document the
@@ -1492,7 +1501,8 @@ whose capability is missing is refused with `unsupported`, and the message names
 - `run-gesture-script` runs the source in the main frame as the user's own click would start it, so the page sees user
   activation. The source is the body of a synchronous function. It does not await a promise. Its answer is read with
   `await-result`, as run-script's is. It needs `browser-input` as well as `browser-script`, since it grants what input
-  grants. A caller that holds only one of them is refused with `permission-missing`.
+  grants. A caller that holds only one of them is refused with `permission-missing`. A tab the page opens in answer
+  spends an `opening` turn of the program's budget, and does not open when none is left.
 - `set-device-scale` sets the device scale a tab reports, from 0.5 to 4. A scale of 0 clears it. It reaches the one tab.
   A pop-up the page opens keeps the native scale. It survives navigation and a rebuild of the tab's view.
 - `set-timezone` is refused in this build. The process-pool route failed its smoke test, since a pop-up inherits its

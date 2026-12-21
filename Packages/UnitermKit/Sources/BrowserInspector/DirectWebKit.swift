@@ -213,17 +213,24 @@ public enum DirectWebKit {
   }
 
   /// Evaluates `source`, which must be an expression, in `frame` of `view`, or in the main frame
-  /// when `frame` is nil. With `gesture` the page sees a user's activation, and without it the page
-  /// sees none. The result is the expression's value, so a promise is not awaited. The completion
-  /// runs on the main actor, once.
+  /// when `frame` is nil. With a program's `activation` the page sees a user's activation, and with
+  /// none the page sees none. The activation's mark runs just before the script is sent. The result
+  /// is the expression's value, so a promise is not awaited. The completion runs on the main actor,
+  /// once.
   public static func evaluate(
     _ source: String, in world: WKContentWorld, frame: WKFrameInfo? = nil,
-    withUserGesture gesture: Bool, on view: WKWebView, gate: PrivateCapabilityGate,
+    activation: PageActivation, on view: WKWebView, gate: PrivateCapabilityGate,
     completion: @escaping @MainActor (Result<Any?, any Error>) -> Void
   ) throws {
     try gate.run(.userGestureScript) {
+      // The check runs first so a refused call marks nothing.
+      try PrivateWebKit.check(.evaluateWithUserGesture, on: view)
+
+      activation.noteSent()
+
       try PrivateWebKit.evaluate(
-        source, in: world, frame: frame, withUserGesture: gesture, on: view, completion: completion)
+        source, in: world, frame: frame, withUserGesture: activation.isForProgram, on: view,
+        completion: completion)
     }
   }
 

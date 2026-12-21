@@ -86,7 +86,7 @@ extension InspectorConnection {
   /// The table and the parameter rules run here first, and the frontend runs them again. A call
   /// that fails, fails alone: the session, and every other call, goes on.
   func rawSend(
-    method: String, paramsJSON: String, worker: String?, gesture: Bool, script: Bool,
+    method: String, paramsJSON: String, worker: String?, activation: PageActivation, script: Bool,
     reserve: (@MainActor (Int) -> Bool)? = nil
   ) async throws -> Data {
     let session: Session
@@ -99,7 +99,7 @@ extension InspectorConnection {
 
     do {
       try InspectorRawAdmission.check(
-        method: method, params: params, worker: worker != nil, gesture: gesture,
+        method: method, params: params, worker: worker != nil, gesture: activation.isForProgram,
         script: script)
     } catch { throw RawError.refused(error.name) }
 
@@ -119,7 +119,7 @@ extension InspectorConnection {
 
     var operation: [String: Any] = [
       "op": "raw-send", "method": method, "params": params, "transfer": transfer,
-      "gesture": gesture, "script": script,
+      "gesture": activation.isForProgram, "script": script,
     ]
 
     if let worker { operation["worker"] = worker }
@@ -127,7 +127,8 @@ extension InspectorConnection {
     let reply: InspectorReply
 
     do {
-      reply = try await transmit(session, method: method, operation: operation, raw: true)
+      reply = try await transmit(
+        session, method: method, operation: operation, raw: true, activation: activation)
     } catch { throw Self.rawError(error) }
 
     guard let size = reply.transferSize, let id = reply.transfer else {

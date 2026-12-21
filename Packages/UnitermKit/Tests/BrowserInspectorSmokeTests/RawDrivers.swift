@@ -89,7 +89,7 @@ extension WebKitSmokeTests {
       {
         guard
           let data = try? await control.send(
-            method: method, paramsJSON: params, worker: worker, gesture: false, script: true),
+            method: method, paramsJSON: params, worker: worker, activation: .none, script: true),
           let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         else { return nil }
 
@@ -185,7 +185,7 @@ extension WebKitSmokeTests {
         _ = try await control.send(
           method: "Runtime.evaluate",
           paramsJSON: "{\"expression\":\"secret\",\"contextId\":\(userId)}",
-          worker: nil, gesture: false, script: true)
+          worker: nil, activation: .none, script: true)
       } catch let error as RawError { refused = error.name } catch { refused = "\(error)" }
 
       check(refused == "context-refused", "a named world's context was reachable: \(refused)")
@@ -219,7 +219,7 @@ extension WebKitSmokeTests {
           let data = try await control.send(
             method: "Runtime.evaluate",
             paramsJSON: "{\"expression\":\"\(expression)\",\"returnByValue\":true}", worker: nil,
-            gesture: false, script: true)
+            activation: .none, script: true)
 
           outcome = "\(data.count) bytes kept"
         } catch let error as RawError {

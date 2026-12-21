@@ -100,10 +100,11 @@ final class RawProtocolTests: XCTestCase {
 
   private func call(
     _ rig: Rig, _ method: String, _ params: String = "{}", worker: String? = nil,
-    gesture: Bool = false, script: Bool = true
+    activation: PageActivation = .none, script: Bool = true
   ) async throws -> [String: Any] {
     let data = try await rig.control.send(
-      method: method, paramsJSON: params, worker: worker, gesture: gesture, script: script)
+      method: method, paramsJSON: params, worker: worker, activation: activation,
+      script: script)
 
     return try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
   }
@@ -387,11 +388,14 @@ final class RawProtocolTests: XCTestCase {
       XCTAssertEqual(direct["error"] as? String, "raw:\(reason)", name)
     }
 
+    var marks = 0
+
     let granted = try await call(
       rig, "Runtime.evaluate", "{\"expression\":\"1\",\"emulateUserGesture\":true}",
-      gesture: true)
+      activation: .forProgram(mark: { marks += 1 }))
 
     XCTAssertNotNil(granted["result"])
+    XCTAssertEqual(marks, 1, "the refused calls marked, or the sent call did not")
 
     let stats = try await stats(rig)
 
@@ -702,7 +706,7 @@ final class RawProtocolTests: XCTestCase {
         Task { @MainActor in
           do {
             _ = try await rig.control.send(
-              method: "Runtime.awaitPromise", paramsJSON: params, worker: nil, gesture: false,
+              method: "Runtime.awaitPromise", paramsJSON: params, worker: nil, activation: .none,
               script: true)
 
             return "answered"
@@ -862,7 +866,7 @@ final class RawProtocolTests: XCTestCase {
     let megabyte = try await rig.control.send(
       method: "Runtime.evaluate",
       paramsJSON: "{\"expression\":\"'x'.repeat(1048576)\",\"returnByValue\":true}", worker: nil,
-      gesture: false, script: true)
+      activation: .none, script: true)
 
     XCTAssertGreaterThan(megabyte.count, 1_048_576)
     XCTAssertLessThan(megabyte.count, 1_048_576 + 512)
@@ -876,7 +880,7 @@ final class RawProtocolTests: XCTestCase {
       _ = try await rig.control.send(
         method: "Runtime.evaluate",
         paramsJSON: "{\"expression\":\"'x'.repeat(8388609)\",\"returnByValue\":true}",
-        worker: nil, gesture: false, script: true)
+        worker: nil, activation: .none, script: true)
 
       XCTFail("a result past 8 MiB was kept")
     } catch RawError.tooLarge(let size) {
@@ -901,7 +905,7 @@ final class RawProtocolTests: XCTestCase {
       _ = try await rig.control.send(
         method: "Runtime.evaluate",
         paramsJSON: "{\"expression\":\"'x'.repeat(200000)\",\"returnByValue\":true}", worker: nil,
-        gesture: false, script: true)
+        activation: .none, script: true)
 
       XCTFail("a reply past the parse limit was read")
     } catch RawError.tooLarge(let size) {
@@ -951,7 +955,7 @@ final class RawProtocolTests: XCTestCase {
         Task { @MainActor in
           do {
             _ = try await rig.control.send(
-              method: "Runtime.awaitPromise", paramsJSON: params, worker: nil, gesture: false,
+              method: "Runtime.awaitPromise", paramsJSON: params, worker: nil, activation: .none,
               script: true)
 
             return "answered"
@@ -1017,7 +1021,7 @@ final class RawProtocolTests: XCTestCase {
   private func refusalOnWorker(_ rig: Rig, _ method: String, _ worker: String) async -> String? {
     do {
       _ = try await rig.control.send(
-        method: method, paramsJSON: "{\"expression\":\"1\"}", worker: worker, gesture: false,
+        method: method, paramsJSON: "{\"expression\":\"1\"}", worker: worker, activation: .none,
         script: true)
 
       return nil

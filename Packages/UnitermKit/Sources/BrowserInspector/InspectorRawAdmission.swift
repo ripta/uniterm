@@ -412,8 +412,9 @@ public enum InspectorRawAdmission {
 
   /// Checks one call against the table and the parameter rules that need no frontend state. The
   /// bridge checks the same rules again, and adds the ones that read the frontend's contexts and
-  /// frames. `gesture` says whether the caller also holds browser input, and `script` whether it
-  /// holds browser script, which a command that runs page code or changes the page needs.
+  /// frames. `gesture` says whether the call may give the page activation, which needs a caller
+  /// that holds browser input and a program to charge it to, and `script` whether it holds browser
+  /// script, which a command that runs page code or changes the page needs.
   public static func check(
     method: String, params: [String: Any], worker: Bool, gesture: Bool, script: Bool
   ) throws(RawFailure) {

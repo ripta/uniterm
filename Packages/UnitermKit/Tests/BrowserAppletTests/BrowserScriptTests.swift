@@ -161,7 +161,7 @@ class BrowserScriptTests: XCTestCase {
         source: "window.ran = true; return 1", resultLimit: 1000, world: .isolated,
         copierName: tab.scripts.copierName),
       arguments: ["__uniterm_token": .string(old.token)], in: old.info, world: .isolated,
-      gate: nil
+      route: .publicCall(activationFor: nil)
     ) { result = $0 }
 
     await harness.eventually("the call returns") { result != nil }
@@ -303,7 +303,7 @@ class BrowserScriptTests: XCTestCase {
         source: "window.ran = true", resultLimit: 100, world: .page,
         copierName: tab.scripts.copierName),
       arguments: ["__uniterm_origin": .string("http://evil.example")], in: child.info,
-      world: .page, gate: nil
+      world: .page, route: .publicCall(activationFor: nil)
     ) { result = $0 }
 
     await harness.eventually("the call returns") { result != nil }

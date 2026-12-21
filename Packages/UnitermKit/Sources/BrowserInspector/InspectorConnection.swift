@@ -834,16 +834,26 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
     else { throw InspectorError.malformed("the parameters are not a JSON object") }
 
     return try await transmit(
-      session, method: method, operation: ["op": "send", "method": method, "params": params])
+      session, method: method, operation: ["op": "send", "method": method, "params": params],
+      activation: .none)
   }
 
   /// Sends one operation to the bridge and waits for the reply of the protocol command it makes.
   /// `method` names that command, and the reply is checked against its schema.
+  ///
+  /// An operation that asks for a user gesture must come with a program's `activation`, so the page
+  /// is never given activation that the host cannot charge. The activation's mark runs just before
+  /// the operation goes to the bridge.
   func transmit(
-    _ session: Session, method: String, operation: [String: Any], raw: Bool = false
+    _ session: Session, method: String, operation: [String: Any], raw: Bool = false,
+    activation: PageActivation
   ) async throws -> InspectorReply {
     guard session.pending.count < InspectorLimits.maxPending else {
       throw InspectorError.tooManyPending
+    }
+
+    if (operation["gesture"] as? Bool) == true, !activation.isForProgram {
+      throw InspectorError.malformed("a gesture with no program to charge it to")
     }
 
     let requestId = session.nextRequest
@@ -877,6 +887,8 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
             var command = operation
 
             command["requestId"] = requestId
+
+            activation.noteSent()
 
             let answer = try await session.client.deliver(command)
 

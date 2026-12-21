@@ -79,13 +79,14 @@ extension BrowserApplet {
       source: source, resultLimit: results.limits.bytesPerResult, world: world,
       copierName: owned.scripts.copierName)
     let sent = arguments
-    let gate = withoutActivation ? privateGate : nil
+    let route: ScriptRoute =
+      withoutActivation ? .privateCall(privateGate) : .publicCall(activationFor: command.budget)
 
     beginRun(of: caller, on: owned) { [weak self, weak owned] in
       guard let self, let owned, results.holds(handle) else { return }
 
       owned.runScript(
-        body: body, arguments: sent, in: target, world: world, gate: gate,
+        body: body, arguments: sent, in: target, world: world, route: route,
         isWanted: { [weak self] in self?.results.holds(handle) == true }
       ) {
         [weak self] outcome in
@@ -118,6 +119,7 @@ extension BrowserApplet {
     }
 
     let gate = privateGate
+    let budget = command.budget
 
     try Self.refusing { try gate.run(.userGestureScript) {} }
 
@@ -135,7 +137,7 @@ extension BrowserApplet {
       guard let self, let owned, results.holds(handle) else { return }
 
       do {
-        try owned.runGestureScript(expression: expression, world: world, gate: gate) {
+        try owned.runGestureScript(expression: expression, world: world, gate: gate, for: budget) {
           [weak self] outcome in
           self?.scriptReturned(handle: handle, tab: owned.id, kind: kind, outcome)
         }

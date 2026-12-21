@@ -321,7 +321,7 @@ None.
 
 ### M1: A tab knows when a program acted last
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - The As built block records, before anything else is built, whether a uniterm panel shows over a busy fullscreen page and
   takes a click and a key there, also after the web view was taken off screen. It also records whether ending the process
@@ -334,6 +334,76 @@ None.
 - The user's click or key press clears the mark, Esc does not, and a rebuilt web view starts with none
 - `docs/scripting.md` names the script paths in the `opening` row, and no longer says input is the only way to give a page
   user activation
+
+**As built:**
+
+- The probe ran first, before anything else was built. It was a standalone AppKit program in the `uniterm-ui` VM, on
+  macOS 26.6.2 (build 25G83) with Xcode 26.6 (17F113), on a 1024 by 768 display. It was deleted afterwards and is in no
+  commit. The user's Mac and the 2026-12-15 probes ran newer builds, so none of this covers them.
+- Method: a `WKWebView` with `isElementFullscreenEnabled` on. The public `evaluateJavaScript` called
+  `requestFullscreen()`, and the page was in fullscreen within 0.8 s. A `setTimeout` script then held the page's main
+  thread for 90 s, and `fullscreenState` read in fullscreen from then until the process ended. The panel was an
+  `NSPanel` with the title bar and utility styles, floating level, `canJoinAllSpaces` and `fullScreenAuxiliary`,
+  `hidesOnDeactivate` off, shown with `makeKeyAndOrderFront` and `NSApp.activate()` 1.5 s after the page went busy. A
+  button and a text field sat in it. The click was a `CGEvent` mouse move, down, and up posted to the HID tap at the
+  button, and the keys were two key presses posted the same way, with the field first responder. The process was ended
+  by SIGKILL to the id `_webProcessIdentifier` gave. WebKit's window was read from `CGWindowListCopyWindowInfo` and
+  `NSApp.windows`. One run per case.
+- These are readings on one build, macOS 26.6.2 (25G83), with one run per case, synthetic events, no other app in
+  front, and uniterm's window not in native full screen. None of it is a measurement of the user's Mac.
+- Reading. Selected tab, busy page in fullscreen: the panel was the frontmost on-screen window of the process at
+  layer 3, above `WebCoreFullScreenWindow` at layer 0. The button's action fired on the click. The text field took
+  both keys, and the panel was the key window. After the process was ended, the state read not in fullscreen within
+  3 s, and WebKit's window was off the on-screen list.
+- Reading. Web view taken off screen with `removeFromSuperview` alone, page busy: WebKit's fullscreen window stayed on
+  screen with the panel above it. The click and both keys worked. After the process was ended, the window was off the
+  on-screen list within 3 s.
+- Reading. Web view taken off screen with `removeFromSuperview` and `closeAllMediaPresentations` in the same turn,
+  page busy: WebKit's fullscreen window was already off the on-screen list when the panel showed, 1.5 s later and 3 s
+  after the removal, so the run cannot say that ending the process closed it. `fullscreenState` still read in
+  fullscreen, and the close's completion handler ran only when the process ended. The panel took the click and both
+  keys. After the process was ended, the state read not in fullscreen.
+- So on that build the panel showed over a busy fullscreen page and took a click and a key, selected or off screen,
+  and M2 builds the panel, not the fallback. In the two cases where WebKit's window was still up, ending the process
+  was followed by the window leaving, so the decision on what ends a fullscreen stands and nothing reopens with the
+  user.
+- Inferred, not measured. The page's busy state is inferred from the 90 s loop and the unchanged state, with no second
+  request to the page. VoiceOver was not tried. The same-turn close freeing the screen of a busy page is one build's
+  reading, since the 2026-12-15 probes said a busy page leaves the window up. M2's hand check covers the user's Mac.
+- The mark is set by one function on the tab that requires the command's budget source. A click, a scroll, a key
+  press, and typed text mark through it, as before. `run-gesture-script` marks as it sends, and so does a
+  `run-script` that uniterm runs through WebKit's public call. The script route is now a type with a private and a
+  public case, and the public one names its source, so a script call that gives activation and names none does not
+  compile. A test that runs a script through the public call with no program says so with a nil source.
+- What the types enforce and what is checked at runtime. The compiler requires every inspector entry point that can
+  send a command, `transmit`, `debugOperation`, and the debugger's `send`, to state its activation, with no default, so
+  a caller that forgets it does not compile. It also requires the route and the private evaluate to state theirs. It
+  cannot tell whether the activation matches the command's contents. That is checked at runtime. An operation that
+  asks for a gesture with no program named is refused before it is sent, and raw admission refuses
+  `emulateUserGesture` for a caller that does not hold browser input.
+- The inspector's `gesture` flag is replaced by a type that is either none or for a program with its mark. The mark runs
+  when the operation goes to the bridge, after the debugger's ordering wait, so a queued evaluation marks when it is
+  sent. `evaluate-on-frame` with `gesture` and the raw `emulateUserGesture` use it. Raw reads the message's own
+  `emulateUserGesture` value and not the flag that says the controller holds browser input, and it marks for a worker
+  target too. An operation that asks for a gesture with no program named is refused before it is sent.
+- The user's mouse buttons clear the mark, the middle one included, since it now notes the input before the history
+  button check. Esc does not clear it. A scroll does not. A rebuilt web view starts with none.
+- `docs/scripting.md` names the script paths in the `opening` row, the Input section, and the three commands, and says
+  how the mark ends.
+- The private evaluate that `run-gesture-script` uses takes the same type, so every call that gives the page activation
+  names a program or none. It checks the private call first and then marks, so a refused call marks nothing.
+- The adapter digest changed with the inspector sources, so the WebKit smoke run was repeated in the VM and its record is
+  in the tree. The record keeps entries only for the current adapter, so it now covers build 25G83 and no longer
+  25G342. The private capabilities are off on 25G342 until a smoke run there. Each capability's result on 25G83 matches
+  the old 25G342 entry: debugger, console, network, raw, gesture script, device scale, resource loads, and profiler
+  pass, and heap snapshot, network throttle, and timezone fail as before.
+- The smoke check "a resume runs the page again" failed on 25G83, and on the base commit too. The cause was the check.
+  WebKit refuses `evaluateJavaScript` on a page paused in the debugger with "Cannot execute JavaScript in this
+  document", and the check mapped that to a count of -1. The first read was -1, so the baseline was -1. The resumed
+  page ran one tick and paused again at the breakpoint before the first poll, so every later read failed the same way.
+  The page did run: the counter read in the paused frame went from 2 to 3, and a second pause arrived. The check now
+  reads the counter in the paused frame before the resume and at the next pause. It is not a retry, a longer wait, or a
+  weaker assertion.
 
 ### M2: Fullscreen works, and neither a program nor a busy page can keep the screen
 
