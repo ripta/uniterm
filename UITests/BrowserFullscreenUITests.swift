@@ -123,10 +123,10 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
       }, 300);
       """)
 
-  /// Closes its own window at the moment its address names, which only a window a page opened may do:
-  /// as it enters, while WebKit's window is still on its way in, once it is in, 8 s later, at two
-  /// points of the way out, and as soon as it is out. With `busy` it keeps its process busy right after. Its report
-  /// that it entered is not waited for, since waiting would move the close.
+  /// Closes its own window at the moment its address names, which only a window a page opened may
+  /// do: as it enters, while WebKit's window is still on its way in, once it is in, 8 s later, at
+  /// two points of the way out, and as soon as it is out. With `busy` it keeps its process busy
+  /// right after. Its report that it entered is not waited for, since waiting would move the close.
   private static let closer = """
     <!doctype html><title>Closer</title>
     <body style="margin:0"><button id=enter style="display:block;width:100vw;height:100vh">Enter fullscreen</button>
@@ -1028,8 +1028,8 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
     XCTAssertTrue(waitSaid("done", in: controller))
   }
 
-  /// Catches a program with no turn whose page waits out the refusal. Its page handles the input, starts
-  /// something that loads, and asks for fullscreen a little later. Nothing that loads may turn
+  /// Catches a program with no turn whose page waits out the refusal. Its page handles the input,
+  /// starts something that loads, and asks for fullscreen a little later. Nothing that loads may turn
   /// fullscreen on while the page still holds the program's activation, so every request fails. The
   /// page says that it asked and was refused, so a page that never asked does not pass. It is given
   /// every kind of input a program has that reaches it without the debugger.

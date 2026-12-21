@@ -76,17 +76,21 @@
       answer(Self.fullscreenDoRequest) { doFullscreen($0) }
     }
 
-    /// Does one thing a fullscreen test needs while a busy page makes every accessibility query
-    /// hang, and answers `done` or what it could not find. The request's text is one command:
-    /// `key escape` goes to the key window as the user's key press would, and `pane-key escape` to the
-    /// window the fullscreen page came from. `panel-key escape`,
-    /// `panel-key tab`, and `panel-key space` go to the question's panel, and `panel-click replace`
-    /// and `panel-click keep` press its buttons. `click IDENTIFIER` presses the button with that
-    /// accessibility identifier in any window on screen, such as a page dialog's `browser-dialog-ok`.
-    /// `menu w` presses Command and that key in the window the fullscreen page came from, which WebKit's
-    /// window covers, and `close-window` presses that window's close button. `hide` and `unhide` do that to the app.
-    /// `kill` ends the content process of the page in fullscreen.
-    /// Each goes through the app's own event path, not around it.
+    /// Does one thing a fullscreen test needs while a busy page makes every accessibility query hang.
+    /// The request's text is one command, and the answer is `done` or what the hook could not find.
+    /// Each command goes through the app's own event path, not around it.
+    ///
+    /// - `key escape` goes to the key window, as the user's key press would.
+    /// - `pane-key escape` goes to the window the fullscreen page came from.
+    /// - `panel-key escape`, `panel-key tab`, and `panel-key space` go to the question's panel.
+    /// - `panel-click replace` and `panel-click keep` press the panel's buttons.
+    /// - `click IDENTIFIER` presses the button with that accessibility identifier in any window on
+    ///   screen, such as a page dialog's `browser-dialog-ok`.
+    /// - `menu w` presses Command-W in the window the fullscreen page came from, which WebKit's
+    ///   window covers. `menu t` presses Command-T there.
+    /// - `close-window` presses the close button of the window the fullscreen page came from.
+    /// - `hide` hides the app, and `unhide` shows it again.
+    /// - `kill` ends the content process of the page in fullscreen.
     private func doFullscreen(_ command: String) -> String {
       let words = command.split(separator: " ").map(String.init)
 

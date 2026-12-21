@@ -448,8 +448,8 @@ final class DebuggerTests: XCTestCase {
     await control.stop()
   }
 
-  /// Catches a refusal named as an ended bridge or as a timeout. The caller counts a refused call as one
-  /// the page will not run, and the other two as calls it may still run.
+  /// Catches a refusal named as an ended bridge or as a timeout. The caller counts a refused call
+  /// as one the page will not run, and the other two as calls it may still run.
   func testEachFailureOfACallNamesWhetherThePageMayStillRunIt() {
     let cases: [(any Error, DebugError)] = [
       (InspectorError.timedOut, .timedOut), (CancellationError(), .ended),

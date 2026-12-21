@@ -11,8 +11,8 @@
 #     sentry and breakpad. These are the libraries that end up linked or bundled. Sentry and
 #     breakpad are skipped on purpose: the build passes -Dsentry=false, so it neither fetches nor
 #     links them, and a kept cache may still hold them from an older build. The skip list in this
-#     script and the option in BUILD_OPTIONS in scripts/build-ghostty.sh change together. A package that carries no license file is
-#     named in Licenses/README.txt.
+#     script and the option in BUILD_OPTIONS in scripts/build-ghostty.sh change together. A package
+#     that carries no license file is named in Licenses/README.txt.
 #   - Every Swift package that Packages/UnitermKit/Package.resolved pins, from its resolved checkout
 #     under .build/SourcePackages or .build/swiftpm. The checkout must be at the pinned revision.
 #   - The web assets the Markdown viewer bundles, markdown-it and DOMPurify, and the five packages

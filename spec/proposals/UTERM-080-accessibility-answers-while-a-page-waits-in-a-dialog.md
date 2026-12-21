@@ -10,8 +10,10 @@
 
 ## Impacts
 
-- UTERM-078 — "What happens to a blocked page in fullscreen?" and M4 rely on its "What ends a fullscreen when uniterm or
-  the user asks, and the page does not answer?" and its 10 s bound.
+- UTERM-078 — "What happens to a blocked page in fullscreen?" relies on its "What ends a fullscreen when uniterm or the
+  user asks, and the page does not answer?" and its 10 s bound. M4 changes that decision: the bound never offers Replace
+  Page or End Page for a page whose process serves another tab's dialog. UTERM-078 marks the decision as superseded in
+  part.
 - UTERM-078 — "Which pages leave the tree?". A page in fullscreen moves out of `BrowserView`, so the rule cannot take it
   out of the tree. See the risk "A blocked page in fullscreen".
 
@@ -769,6 +771,9 @@ Depends on UTERM-078 M2, which lets pages enter fullscreen.
   document without the kill." M3's probes showed that is wrong: the code of a run pop-up that is busy, or waits inside
   its opener's dialog, keeps running in the spared process after its view is dropped. That sentence now names the
   exception, and "Leaves undone" names the limit. The decision's direction is unchanged.
+- 2026-12-20 (work-queue): Correction of fact in Impacts, found in the final review. The first bullet said M4 relies
+  on UTERM-078's "What ends a fullscreen when uniterm or the user asks, and the page does not answer?". M4 changes that
+  decision, so the bullet says so, and UTERM-078 carries a superseded-in-part marker on it.
 
 ## References
 

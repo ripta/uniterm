@@ -1258,7 +1258,8 @@ from the page's own script.
 - Esc ends a page's fullscreen. A program's Esc does not. If the page has not left in 10 seconds, whether you pressed
   Esc, the page was taken off screen by a tab switch, or a refused entry was ended, a panel asks whether to replace the
   page. Replace Page ends the page's process and loads it again in its tab. Keep Waiting leaves it, and your next Esc asks
-  again. A page that was closed with its tab gets End Page, which loads nothing.
+  again. A page that was closed with its tab gets End Page, which loads nothing. A page that waits for you in its own
+  dialog is asked about only if it stays after you answer.
 - A page in fullscreen stops answering while another tab whose page shares its process waits in a dialog, and it cannot
   leave until the dialog ends. While the page's fullscreen window is on screen, uniterm dismisses such a dialog at once,
   as a closed card would, so a program sees the same answer. Once that window is gone, as after a tab switch, the dialog
