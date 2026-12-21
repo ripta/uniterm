@@ -26,9 +26,9 @@ read_stalls=(
 # The first main push whose failed shards upload the kept log. Nothing earlier can hold evidence.
 since="2026-11-26T04:23:45Z"
 
-# The end of the window that spec/reports/20261212-ci-first-try-second-measurement.md measured.
+# The end of the window that spec/reports/20261220-ci-first-try-third-measurement.md measured.
 # Enough later pull request runs make another measurement worth comparing with it.
-remeasure_since="${CI_WAITING_EVIDENCE_REMEASURE_SINCE:-2026-12-12T01:19:18Z}"
+remeasure_since="${CI_WAITING_EVIDENCE_REMEASURE_SINCE:-2026-12-21T05:44:40Z}"
 remeasure_runs="${CI_WAITING_EVIDENCE_REMEASURE_RUNS:-50}"
 
 scratch="$(mktemp -d)"
@@ -194,7 +194,7 @@ remeasured="$(wc -l <"$scratch/remeasure" | tr -d ' ')"
 echo "Pull request runs that ran the tests since $remeasure_since, toward the next first-try measurement:"
 if [[ "$remeasured" -ge "$remeasure_runs" ]]; then
   echo "  FIRED: $remeasured of $remeasure_runs. Run make ci-first-try-report SINCE=$remeasure_since and compare it with"
-  echo "  spec/reports/20261212-ci-first-try-second-measurement.md."
+  echo "  spec/reports/20261220-ci-first-try-third-measurement.md."
 else
   echo "  WAITING: $remeasured of $remeasure_runs."
 fi
