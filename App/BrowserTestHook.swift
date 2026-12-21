@@ -22,9 +22,10 @@
   ///
   /// A file named `describe-fullscreen` asks for what a fullscreen test reads: whether WebKit's
   /// fullscreen window is on screen, whether the panel that asks about a page that does not leave is,
-  /// and each web view's fullscreen state, window, and place. The hook writes
-  /// `describe-fullscreen.done`. It reads the app's own windows and never asks accessibility, so a
-  /// page that never answers cannot hold it.
+  /// and each web view's fullscreen state, window, and place. A `seen-view` line follows for each web
+  /// view the hook has seen in a window and that is still alive, also one that is in no window now,
+  /// such as a tab's page after a switch. The hook writes `describe-fullscreen.done`. It reads the
+  /// app's own windows and never asks accessibility, so a page that never answers cannot hold it.
   ///
   /// A file named `describe-web-views` asks for the state of every web view in the active window.
   /// The hook writes `describe-web-views.done`, one line per view, so a failed test can attach what
@@ -38,6 +39,10 @@
     /// The content processes whose page a description found in fullscreen, so a later one can say
     /// whether each still runs once its page is closed.
     private var fullscreenProcesses: Set<pid_t> = []
+
+    /// Every web view the hook has seen in a window. It holds them weakly, so it keeps no closed
+    /// view alive, and a description can still read the state of a page that left every window.
+    private let seenViews = NSHashTable<WKWebView>.weakObjects()
 
     private static let killRequest = "kill-web-content"
     private static let describeRequest = "describe-web-views"
@@ -58,6 +63,12 @@
     }
 
     private func poll() {
+      for window in NSApp.windows {
+        guard let content = window.contentView else { continue }
+
+        for view in Self.webViews(in: content) { seenViews.add(view) }
+      }
+
       answer(Self.killRequest) { _ in killShownPage() }
       answer(Self.describeRequest) { _ in describeWebViews() }
       answer(Self.fullscreenRequest) { _ in describeFullscreen() }
@@ -282,6 +293,14 @@
               + "frame=\(Int(frame.minX)),\(Int(frame.minY)),\(Int(frame.width)),\(Int(frame.height))"
           )
         }
+      }
+
+      for view in seenViews.allObjects {
+        let kind = view.window.map { String(describing: type(of: $0)) } ?? "none"
+
+        lines.append(
+          "seen-view: state=\(view.fullscreenState.rawValue) window=\(kind) "
+            + "path=\(view.url?.path ?? "none")")
       }
 
       return lines.joined(separator: "\n")

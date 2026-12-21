@@ -990,6 +990,10 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
   /// Catches a tab switch that leaves a fullscreen page up, and a tab that cannot enter again
   /// afterwards. A program selects another tab while the page is fullscreen, and the page leaves.
   /// Selecting the tab again and clicking enters once more.
+  ///
+  /// The page's report to the fixture server says it left, since the server hears it whether or not
+  /// the tab is selected. The program waits 15 s before it selects the tab again, so the page must
+  /// leave while its tab is not selected.
   func testASwitchAwayFromAFullscreenPageEndsItAndTheTabCanEnterAgain() throws {
     let controller = try startController(pages: pagesForControl) { _ in
       """
@@ -1004,8 +1008,8 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
       (say "entered")
       (os/sleep 2)
       (select-tab b)
-      (unless (wait-text reader "change=out" 60) (os/exit 5))
       (say "switched")
+      (os/sleep 15)
       (select-tab a)
       (os/sleep 3)
       (browser/click a 100 100)
@@ -1017,20 +1021,33 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
 
     XCTAssertTrue(waitSaid("entered", in: controller), "no entry. \(ran(controller))")
     XCTAssertTrue(waitForEntry())
+    XCTAssertTrue(waitSaid("switched", in: controller), "no switch. \(ran(controller))")
     XCTAssertTrue(
-      waitSaid("switched", in: controller), "the switch left the page up. \(describe())")
+      pollUntil(timeout: 10) { server.requests("GET /report?change=out").count == 1 },
+      "the switch left the page up. \(describe())")
     XCTAssertTrue(waitFor("webkit-window: false"), "WebKit's window stayed up. \(describe())")
-    XCTAssertFalse(describe().contains { $0.hasPrefix("view: state=2") })
+
+    let after = describe()
+
+    XCTAssertFalse(after.contains { $0.hasPrefix("view: state=2") }, "\(after)")
+    XCTAssertTrue(
+      after.contains("seen-view: state=0 window=none path=/fullscreen.html"),
+      "the page left, and WebKit still holds it in fullscreen. \(after)")
     XCTAssertTrue(waitSaid("again", in: controller))
     XCTAssertTrue(
       pollUntil(timeout: 20) { entries() == 2 }, "the tab could not enter again. \(describe())")
     XCTAssertTrue(waitForEntry())
   }
 
-  /// Catches a busy page that keeps the screen after a program selects another tab. The panel shows
-  /// after the bound, Replace Page ends the page, and the tab loads again and can enter once more.
-  /// In the VM WebKit's window has left by then, which the panel says by taking no keyboard.
-  func testASwitchAwayFromABusyFullscreenPageShowsThePanelAndTheTabEntersAgain() throws {
+  /// Catches a busy page that keeps the screen after a program selects another tab, and one that
+  /// WebKit still holds in fullscreen with no question to the user. The tab can enter again after.
+  ///
+  /// The panel shows after the bound exactly when WebKit still holds the page in fullscreen, and
+  /// Replace Page then ends the page. In the VM WebKit's window leaves at the switch on every build.
+  /// macOS 26 holds the page in fullscreen until the busy page answers, so it asks. macOS 27 ends the
+  /// fullscreen at the switch, so it has nothing to ask about. The test reads the page's state and
+  /// holds each case to its rule.
+  func testASwitchAwayFromABusyFullscreenPageFreesTheScreenAndTheTabEntersAgain() throws {
     var pages = pagesForControl
 
     pages["busy.html"] = Self.busy
@@ -1059,11 +1076,28 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
     }
 
     XCTAssertTrue(waitSaid("switched", in: controller), "no switch. \(ran(controller))")
-    XCTAssertTrue(
-      pollUntil(timeout: 40) { holds("panel: true") }, "the panel never showed. \(describe())")
-    XCTAssertEqual(fullscreenDo("panel-click replace"), "done")
-    XCTAssertTrue(waitFor("panel: false"))
-    XCTAssertTrue(waitFor("webkit-window: false"))
+
+    let asked = pollUntil(timeout: 15) { holds("panel: true") }
+    let now = describe()
+    let page = now.filter { $0.hasPrefix("seen-view: ") && $0.hasSuffix(" path=/busy.html") }
+
+    XCTAssertEqual(page.count, 1, "the hook does not see the busy page. \(now)")
+
+    let stillUp = page.contains { !$0.hasPrefix("seen-view: state=0 ") }
+
+    XCTAssertEqual(
+      asked, stillUp,
+      asked
+        ? "the panel asked about a page that left. \(now)"
+        : "WebKit holds the busy page in fullscreen, and the panel never showed. \(now)")
+
+    if asked {
+      XCTAssertEqual(fullscreenDo("panel-click replace"), "done")
+      XCTAssertTrue(waitFor("panel: false"))
+      XCTAssertTrue(waitFor("webkit-window: false"))
+    } else {
+      XCTAssertTrue(holds("webkit-window: false"), "the busy page kept the screen. \(now)")
+    }
 
     XCTAssertTrue(
       waitSaid("clicked-again", in: controller), "the script never went on. \(ran(controller))"
