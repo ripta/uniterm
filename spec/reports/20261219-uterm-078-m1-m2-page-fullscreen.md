@@ -218,3 +218,18 @@ Xcode.
 ## Status
 
 Both milestones are DONE, UTERM-078 is implemented, and its row is in `history.md`. Nothing is pushed.
+
+## Final review
+
+- Reviewed the whole run, including an ADR review. The range adds or edits no ADR, and nothing violates one.
+- Four findings, all fixed in "Record that the fullscreen bound now spares another tab's dialog" and "Name what the image zoom lease holds when its budget check fails":
+  - UTERM-078's bound decision is marked superseded in part by UTERM-080, and its Impacts line about `cancelOperation` is corrected.
+  - `docs/scripting.md` says when a page waiting in its own dialog is asked about.
+  - The flaky `ImageZoomTests` entry gained tracing that names the extra 8192 bytes at its next failure.
+  - Long comments were rewrapped.
+- Checks: `make lint`, `make check`, `ImageZoomTests` (29 tests, no failures).
+- Left for the user: freeze hunks in UTERM-003, 017, 042, 058, 072 and 075, all with origin `other`. They predate this run.
+
+## Run state
+
+The run is done. Every milestone of both rows is DONE. UTERM-080 stays `accepted` until the user answers its two pending overrides.
