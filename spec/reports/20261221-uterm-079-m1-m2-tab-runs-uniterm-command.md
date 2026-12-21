@@ -212,3 +212,29 @@ Checks for the fixes: `make fmt-check`, `make lint`, and `make check` pass. `Com
 script. The script run by hand on an empty folder prints its message and exits 1 under `/bin/bash` 3.2 and Homebrew
 bash. The reach check did not run again: the fixes change docs, comments, a proposal, and a test script's error path.
 The script's empty-folder layout is left in the session scratchpad.
+
+## Final review
+
+The final review over the run's range found nothing. `proposals.py check` reports nothing on UTERM-079 or UTERM-003,
+and `freeze` with every run commit reports no hunk from this run. The range adds or edits no ADR. `adr-impact` found
+no conflict: ADR-03, 07, 10, 13, and 14 are consistent, and the shared title follows ADR-17's same-words principle.
+
+## Commits
+
+1. "Let a tab run its own app's uniterm command"
+2. "Tell other shells how to reach the uniterm command"
+3. "Log the installer's line guard and fill in the docs"
+4. "Finish the UTERM-079 M1-M2 row"
+5. "Close the UTERM-079 M1-M2 run report"
+
+The first two commits were reworded after they were made, before anything was pushed. Their bodies opened with the
+behavior before the change, which the commit style forbids. Their trees, authors, and dates are unchanged.
+
+## Left for the user
+
+- The freeze hunks with origin `other` in UTERM-003, UTERM-017, UTERM-042, UTERM-058, UTERM-072, and UTERM-075.
+- The pending overrides `proposals.py check` reports on UTERM-048, 049, 052, 053, and 080.
+- UTERM-080 and UTERM-082 have every milestone finished but are not marked implemented.
+- The best guesses most worth a look: the title constant in `ScriptWire` instead of WindowKit, and the list of folder
+  characters that withhold the installer's `PATH` line.
+- No UI class ran for M2 or the row fixes, since none tests the install command, its title, or the docs.
