@@ -26,17 +26,36 @@ public struct TerminalDescription: Codable, Equatable, Sendable {
     /// description made at any other time has none. Version 2 added it.
     public var scrollback: String?
 
-    public init(workingDirectory: String?, startDirectory: String? = nil, scrollback: String? = nil)
-    {
+    /// True when the owner of the pane's group opened the tab. It records who opened the tab and
+    /// grants nothing. A description written before this field existed reads as false, and a
+    /// false value is left out of the coding. Version 3 added it.
+    public var openedByGroupOwner: Bool
+
+    public init(
+      workingDirectory: String?, startDirectory: String? = nil, scrollback: String? = nil,
+      openedByGroupOwner: Bool = false
+    ) {
       self.workingDirectory = workingDirectory
       self.startDirectory = startDirectory
       self.scrollback = scrollback
+      self.openedByGroupOwner = openedByGroupOwner
     }
 
     private enum CodingKeys: String, CodingKey {
       case workingDirectory
       case startDirectory
       case scrollback
+      case openedByGroupOwner
+    }
+
+    public init(from decoder: any Decoder) throws {
+      let container = try decoder.container(keyedBy: CodingKeys.self)
+
+      workingDirectory = try container.decodeIfPresent(String.self, forKey: .workingDirectory)
+      startDirectory = try container.decodeIfPresent(String.self, forKey: .startDirectory)
+      scrollback = try container.decodeIfPresent(String.self, forKey: .scrollback)
+      openedByGroupOwner =
+        try container.decodeIfPresent(Bool.self, forKey: .openedByGroupOwner) ?? false
     }
 
     /// Writes the same keys the synthesized coding would, and counts the call. A test reads the
@@ -48,6 +67,8 @@ public struct TerminalDescription: Codable, Equatable, Sendable {
       try container.encodeIfPresent(workingDirectory, forKey: .workingDirectory)
       try container.encodeIfPresent(startDirectory, forKey: .startDirectory)
       try container.encodeIfPresent(scrollback, forKey: .scrollback)
+
+      if openedByGroupOwner { try container.encode(true, forKey: .openedByGroupOwner) }
     }
   }
 
@@ -75,15 +96,35 @@ public struct TerminalDescription: Codable, Equatable, Sendable {
 
   public static let typeID = "terminal"
 
-  /// The version of the payload this build reads and writes. Version 2 added each tab's scrollback
-  /// ID. Version 1 reads as tabs with none.
-  public static let currentVersion = 2
+  /// The version of a payload with no marked tab. Version 2 added each tab's scrollback ID. Version
+  /// 1 reads as tabs with none.
+  public static let baseVersion = 2
+
+  /// The version of a payload with a tab the pane's group owner opened. It adds that tab's mark,
+  /// which an older build would read and drop on its next save, so it keeps the exact bytes of such
+  /// a pane instead.
+  public static let markVersion = 3
+
+  /// The newest version this build reads.
+  public static let currentVersion = markVersion
+
+  /// The version a payload with these tabs is written at. A pane with no marked tab writes the
+  /// base version, so an older build reads it as it always did.
+  public static func version(writing tabs: [Tab]) -> Int {
+    version(hasMarkedTab: tabs.contains { $0.openedByGroupOwner })
+  }
+
+  /// The version for a pane that knows only whether some open tab is marked, as the applet does.
+  public static func version(hasMarkedTab: Bool) -> Int {
+    hasMarkedTab ? markVersion : baseVersion
+  }
 
   /// The description, with the closed tabs in its undo-only part when there are any. The payload
   /// is the same either way.
   public func appletDescription(closedTabs: [ClosedTab] = []) throws -> AppletDescription {
     AppletDescription(
-      type: Self.typeID, version: Self.currentVersion, payload: try JSONValue(encoding: self),
+      type: Self.typeID, version: Self.version(writing: tabs),
+      payload: try JSONValue(encoding: self),
       undoState: closedTabs.isEmpty ? nil : AppletUndoState(UndoState(closedTabs: closedTabs)))
   }
 

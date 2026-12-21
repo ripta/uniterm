@@ -43,10 +43,40 @@ final class BrowserDescriptionTests: XCTestCase {
   /// Catches a newer version read as if this build understood it, which would drop its fields on
   /// the next write. The caller keeps the original bytes on this error.
   func testANewerVersionIsRefused() {
-    XCTAssertThrowsError(try BrowserDescription().validated(version: 2)) { error in
+    XCTAssertThrowsError(try BrowserDescription().validated(version: 3)) { error in
       XCTAssertEqual(
-        error as? BrowserDescription.Failure, .newerVersion(found: 2, supported: 1))
+        error as? BrowserDescription.Failure, .newerVersion(found: 3, supported: 2))
     }
+  }
+
+  /// Catches a marked tab written at the base version, which an older build would read and drop on
+  /// its next save, and an unmarked pane that moves off today's version.
+  func testOnlyAPaneWithAMarkedTabWritesVersionTwo() {
+    XCTAssertEqual(BrowserDescription.version(writing: [.init(), .init(url: "https://a/")]), 1)
+    XCTAssertEqual(
+      BrowserDescription.version(writing: [.init(), .init(openedByGroupOwner: true)]), 2)
+    XCTAssertNoThrow(try BrowserDescription().validated(version: 1))
+    XCTAssertNoThrow(try BrowserDescription().validated(version: 2))
+  }
+
+  /// Catches a false mark written as a key, which would change the bytes of every pane with none,
+  /// and a true one that does not round-trip. A tab from before the mark reads as unmarked.
+  func testAFalseMarkIsLeftOutAndATrueOneRoundTrips() throws {
+    XCTAssertEqual(
+      try encode(BrowserDescription(tabs: [.init(url: "https://a/")], selected: 0)),
+      #"{"selected":0,"tabs":[{"url":"https:\/\/a\/"}]}"#)
+
+    let marked = BrowserDescription(tabs: [.init(openedByGroupOwner: true)], selected: 0)
+
+    XCTAssertEqual(
+      try encode(marked), #"{"selected":0,"tabs":[{"openedByGroupOwner":true}]}"#)
+    XCTAssertEqual(
+      try JSONDecoder().decode(BrowserDescription.self, from: Data(try encode(marked).utf8)),
+      marked)
+    XCTAssertFalse(
+      try JSONDecoder().decode(
+        BrowserDescription.self, from: Data(#"{"selected":0,"tabs":[{"url":"https://a/"}]}"#.utf8)
+      ).tabs[0].openedByGroupOwner)
   }
 
   func testAVersionBelowOneIsDamage() {

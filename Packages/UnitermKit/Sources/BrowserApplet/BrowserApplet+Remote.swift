@@ -333,6 +333,8 @@ extension BrowserApplet: AppletCommandHandling {
 
       setOwner(caller, for: id)
 
+      if command.ownsPaneGroup { opened.markOpenedByGroupOwner() }
+
       // The buffer starts here, so a reader that starts from this cursor sees the load below.
       let start = eventHub.log(for: id)?.newest ?? 0
 
@@ -497,7 +499,14 @@ extension BrowserApplet: AppletCommandHandling {
     guard !closed else { return }
 
     setOwner(caller, for: tab.id)
+    tab.markOpenedByGroupOwner()
     refresh(.changed(tab.id))
+  }
+
+  public func markFirstTabOpenedByGroupOwner() {
+    guard !closed else { return }
+
+    tab.markOpenedByGroupOwner()
   }
 
   public func tabOwner(of tab: AppletTabID) -> AppletCaller? {

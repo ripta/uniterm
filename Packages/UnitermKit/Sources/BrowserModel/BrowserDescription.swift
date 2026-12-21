@@ -11,9 +11,27 @@ import Foundation
 public struct BrowserDescription: Codable, Equatable, Sendable {
   public static let typeID = "browser"
 
-  /// The version of the payload this build reads and writes. A change an older build cannot
-  /// round-trip bumps it.
-  public static let currentVersion = 1
+  /// The version of a payload with no marked tab.
+  public static let baseVersion = 1
+
+  /// The version of a payload with a tab the pane's group owner opened. It adds that tab's mark,
+  /// which an older build would read and drop on its next save, so it keeps the exact bytes of such
+  /// a pane instead.
+  public static let markVersion = 2
+
+  /// The newest version this build reads. A change an older build cannot round-trip bumps it.
+  public static let currentVersion = markVersion
+
+  /// The version a payload with these tabs is written at. A pane with no marked tab writes the
+  /// base version, so an older build reads it as it always did.
+  public static func version(writing tabs: [Tab]) -> Int {
+    version(hasMarkedTab: tabs.contains { $0.openedByGroupOwner })
+  }
+
+  /// The version for a pane that knows only whether some open tab is marked, as the applet does.
+  public static func version(hasMarkedTab: Bool) -> Int {
+    hasMarkedTab ? markVersion : baseVersion
+  }
 
   /// The longest title kept. A page chooses its title, and the layout file holds it.
   public static let maximumTitleCharacters = 512
@@ -27,9 +45,44 @@ public struct BrowserDescription: Codable, Equatable, Sendable {
 
     public var title: String?
 
-    public init(url: String? = nil, title: String? = nil) {
+    /// True when the owner of the pane's group opened the tab. It records who opened the tab and
+    /// grants nothing. A description written before this field existed reads as false, and a
+    /// false value is left out of the coding. A tab-set file never holds it. Version 2 added it.
+    public var openedByGroupOwner: Bool
+
+    public init(url: String? = nil, title: String? = nil, openedByGroupOwner: Bool = false) {
       self.url = url
       self.title = title
+      self.openedByGroupOwner = openedByGroupOwner
+    }
+
+    private enum CodingKeys: String, CodingKey {
+      case url
+      case title
+      case openedByGroupOwner
+    }
+
+    public init(from decoder: any Decoder) throws {
+      let container = try decoder.container(keyedBy: CodingKeys.self)
+
+      url = try container.decodeIfPresent(String.self, forKey: .url)
+      title = try container.decodeIfPresent(String.self, forKey: .title)
+      openedByGroupOwner =
+        try container.decodeIfPresent(Bool.self, forKey: .openedByGroupOwner) ?? false
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+      var container = encoder.container(keyedBy: CodingKeys.self)
+
+      try container.encodeIfPresent(url, forKey: .url)
+      try container.encodeIfPresent(title, forKey: .title)
+
+      if openedByGroupOwner { try container.encode(true, forKey: .openedByGroupOwner) }
+    }
+
+    /// The tab as a closed-tab entry keeps it. The mark never comes back with Reopen Closed Tab.
+    public var forClosedEntry: Tab {
+      Tab(url: url, title: title)
     }
   }
 
@@ -100,8 +153,8 @@ public struct BrowserDescription: Codable, Equatable, Sendable {
     case corrupt(String)
   }
 
-  /// Checks the version and the shape of a payload this build decoded. Only version 1 exists. A
-  /// later version is refused so its bytes survive a round trip. A version below 1 never existed.
+  /// Checks the version and the shape of a payload this build decoded. A later version is refused
+  /// so its bytes survive a round trip. A version below 1 never existed.
   public func validated(version: Int) throws(Failure) -> BrowserDescription {
     guard version <= Self.currentVersion else {
       throw .newerVersion(found: version, supported: Self.currentVersion)

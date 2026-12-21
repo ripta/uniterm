@@ -344,11 +344,14 @@ final class BrowserSavedStateTests: XCTestCase {
     XCTAssertEqual(
       Mirror(reflecting: BrowserDescription()).children.compactMap(\.label), ["tabs", "selected"])
     XCTAssertEqual(
-      Mirror(reflecting: BrowserDescription.Tab()).children.compactMap(\.label), ["url", "title"])
+      Mirror(reflecting: BrowserDescription.Tab()).children.compactMap(\.label),
+      ["url", "title", "openedByGroupOwner"])
 
     let records: [BrowserDescription.Tab] = [
       .init(), .init(url: "https://example.test/a"), .init(title: "T"),
       .init(url: "https://example.test/b", title: "B"),
+      .init(url: "https://example.test/c", title: "C", openedByGroupOwner: true),
+      .init(openedByGroupOwner: true),
     ]
 
     for record in records {
@@ -368,7 +371,7 @@ final class BrowserSavedStateTests: XCTestCase {
 
     let applet = try BrowserApplet(
       restoring: AppletDescription(
-        type: BrowserDescription.typeID, version: BrowserDescription.currentVersion,
+        type: BrowserDescription.typeID, version: BrowserDescription.baseVersion,
         payload: try JSONValue(encoding: source)),
       dataStore: .nonPersistent(), services: .testing())
     defer { applet.close() }
@@ -381,7 +384,7 @@ final class BrowserSavedStateTests: XCTestCase {
 
     XCTAssertEqual(saved.payload, try JSONValue(encoding: source))
     XCTAssertEqual(saved.type, BrowserDescription.typeID)
-    XCTAssertEqual(saved.version, BrowserDescription.currentVersion)
+    XCTAssertEqual(saved.version, BrowserDescription.baseVersion)
     XCTAssertNil(saved.undoState)
     XCTAssertEqual(applet.payloadBuilds, payloadBuilds + 1)
     XCTAssertEqual(applet.undoPartBuilds, undoBuilds, "the save built an undo part")
