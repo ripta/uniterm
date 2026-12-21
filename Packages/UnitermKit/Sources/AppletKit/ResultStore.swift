@@ -137,6 +137,12 @@ public final class ResultStore {
   /// Handles in use, pending or done.
   public var count: Int { slots.count }
 
+  /// Every handle in use with the tab that holds it. An applet reads it right before a change of
+  /// control frees them, so it can say later which handles that change ended.
+  public var heldHandles: [(handle: String, tab: AppletTabID)] {
+    slots.map { ($0.key, $0.value.tab) }
+  }
+
   /// The handles a tab holds, in this store and every store that shares its budget.
   public func count(on tab: AppletTabID) -> Int {
     budget.count(on: tab)

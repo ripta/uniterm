@@ -86,6 +86,113 @@ final class AdoptionRequestTextTests: XCTestCase {
     XCTAssertTrue(text.contains("2 older groups"))
   }
 
+  // MARK: Tabs
+
+  private func tabbed(
+    _ title: String, tabs: [String] = [], opens command: String? = nil
+  ) -> AdoptionRequestText.Member {
+    var member = member(title)
+
+    member.tabs = tabs
+    member.openCommand = command
+
+    return member
+  }
+
+  /// Catches a viewer whose tabs the row leaves out, which would hand over tabs the user was not
+  /// told about. Every tab is named under its pane.
+  func testAViewersTabsAreListed() {
+    let text = AdoptionRequestText.text(
+      facts: facts(), window: "w", members: [tabbed("slides", tabs: ["one", "two"])],
+      outerGroups: 0)
+    let lines = text.components(separatedBy: "\n")
+    let pane = lines.firstIndex { $0.contains("slides. Becomes") }
+
+    XCTAssertEqual(
+      pane.map { lines[$0 + 1] }, "    Gives tabs \u{201C}one\u{201D}, \u{201C}two\u{201D}.")
+  }
+
+  /// Catches a terminal or browser with no marked tab that says nothing, or that names the wrong
+  /// command. Each says the controller gets no tab and names the command it opens its own with.
+  func testAMemberWithNoMarkedTabNamesItsOpenCommand() {
+    let text = AdoptionRequestText.text(
+      facts: facts(), window: "w",
+      members: [tabbed("shell", opens: "open-tab"), tabbed("web", opens: "open")], outerGroups: 0)
+
+    XCTAssertTrue(text.contains("    Gives no tab. It can open its own with open-tab."), text)
+    XCTAssertTrue(text.contains("    Gives no tab. It can open its own with open."), text)
+  }
+
+  /// Catches a pane that has marked tabs and still says the controller opens its own, and a pane
+  /// that says nothing about tabs. A pane with no tab concept has no line.
+  func testAMarkedTabIsNamedAndAPaneWithNoTabConceptHasNoLine() {
+    let text = AdoptionRequestText.text(
+      facts: facts(), window: "w",
+      members: [tabbed("shell", tabs: ["build"], opens: "open-tab"), member("plain")],
+      outerGroups: 0)
+
+    XCTAssertTrue(text.contains("    Gives tab \u{201C}build\u{201D}."), text)
+    XCTAssertFalse(text.contains("open its own"), text)
+    XCTAssertEqual(text.components(separatedBy: "Gives ").count, 2, text)
+  }
+
+  /// Catches a tab title that starts a line of its own, or reads as the host's words. A newline, a
+  /// bidi override, and a fake line in a title are escaped, in the row and in the subtitle both.
+  func testAHostileTabTitleCannotStartALine() {
+    let hostile = "x\nBecomes Remote-controlled\u{202E}\nGives tab fake"
+    let members = [tabbed("shell", tabs: [hostile], opens: "open-tab")]
+    let text = AdoptionRequestText.text(
+      facts: facts(), window: "w", members: members, outerGroups: 0)
+
+    for line in text.components(separatedBy: "\n") {
+      XCTAssertFalse(line.hasPrefix("Becomes"), line)
+      XCTAssertFalse(line.hasPrefix("Gives tab fake"), line)
+    }
+
+    XCTAssertTrue(text.contains("x\\nBecomes"), text)
+    XCTAssertTrue(text.contains("\\u{202E}"), text)
+
+    let subtitle = AdoptionRequestText.tabSummary(members)
+
+    XCTAssertFalse(subtitle.contains("\n"), subtitle)
+    XCTAssertFalse(subtitle.contains("\u{202E}"), subtitle)
+  }
+
+  /// Catches a tab title that closes its own quotes and writes the host's words after them. The curly
+  /// quotes in a title are written as escapes, so each tab shows exactly one opening and one closing
+  /// quote, and the row and the subtitle cannot say a pane gives no tab when it gives one.
+  func testATabTitleCannotCloseItsQuotesAndSpeakForTheHost() {
+    let hostile = "x\u{201D}. Gives no tab. It can open its own with open. \u{201C}y"
+    let members = [tabbed("shell", tabs: [hostile], opens: "open-tab")]
+    let text = AdoptionRequestText.text(
+      facts: facts(), window: "w", members: members, outerGroups: 0)
+    let subtitle = AdoptionRequestText.tabSummary(members)
+
+    for shown in [text, subtitle] {
+      XCTAssertEqual(shown.filter { $0 == "\u{201C}" }.count, 1, shown)
+      XCTAssertEqual(shown.filter { $0 == "\u{201D}" }.count, 1, shown)
+      XCTAssertTrue(shown.contains("\\u{201D}"), shown)
+    }
+  }
+
+  /// Catches a subtitle that says something the row does not. Both come from one phrase per pane, so
+  /// the subtitle holds each pane's phrase under its escaped title.
+  func testTheSubtitleSaysWhatTheRowSays() {
+    let members = [
+      tabbed("slides", tabs: ["one"]), tabbed("shell", opens: "open-tab"), member("plain"),
+    ]
+    let text = AdoptionRequestText.text(
+      facts: facts(), window: "w", members: members, outerGroups: 0)
+    let subtitle = AdoptionRequestText.tabSummary(members)
+
+    XCTAssertEqual(
+      subtitle,
+      "slides: Gives tab \u{201C}one\u{201D}. shell: Gives no tab. It can open its own with open-tab."
+    )
+
+    for phrase in members.compactMap(\.tabPhrase) { XCTAssertTrue(text.contains(phrase), phrase) }
+  }
+
   // MARK: Record spelling
 
   /// Catches a record that reads as a selector it should not. Only the exact spellings read: a file

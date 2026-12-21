@@ -235,4 +235,47 @@ final class BrowserGroupMarkTests: XCTestCase {
     XCTAssertEqual(early.savedDescription().version, 1)
     early.close()
   }
+
+  // MARK: Hand-back
+
+  /// Catches a hand-back that gives an unmarked tab to the group's owner, or one that a change of
+  /// control undoes for good. A marked tab is the owner's after the call, the user's tab is nobody's,
+  /// and a new generation of control clears the owner until the host hands the tab back again.
+  func testHandMarkedTabsGivesOnlyMarkedTabsAndAChangeClearsThemUntilGivenAgain() async throws {
+    let harness = try await make()
+    defer { harness.stop() }
+
+    let marked = try open(harness, ownsGroup: true)
+    let other = try open(harness, ownsGroup: false)
+
+    XCTAssertEqual(marks(harness.applet), [false, true, false])
+
+    harness.applet.controlDidChange(
+      PaneControl(access: .remoteControlled, driver: .none, generation: 7))
+
+    XCTAssertNil(harness.applet.tabOwner(of: marked.id))
+    XCTAssertNil(harness.applet.tabOwner(of: other.id))
+
+    harness.applet.handMarkedTabs(to: grant)
+
+    XCTAssertEqual(harness.applet.tabOwner(of: marked.id), grant)
+    XCTAssertNil(harness.applet.tabOwner(of: other.id))
+    XCTAssertNil(harness.applet.tabOwner(of: harness.applet.tabs[0].id))
+  }
+
+  /// Catches consent text that names the wrong tabs or the wrong command. A browser opens its own
+  /// tabs with open, and names its marked tabs in tab order.
+  func testAMarkedBrowserNamesItsMarkedTabsAndItsOpenCommand() async throws {
+    let harness = try await make()
+    defer { harness.stop() }
+
+    XCTAssertEqual(harness.applet.markedTabTitles, [])
+    XCTAssertEqual(harness.applet.tabOpenCommand, "open")
+
+    let marked = try open(harness, ownsGroup: true)
+
+    _ = try open(harness, ownsGroup: false)
+
+    XCTAssertEqual(harness.applet.markedTabTitles, [BrowserApplet.title(of: marked)])
+  }
 }

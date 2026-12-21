@@ -280,23 +280,36 @@ extension MainWindowController {
 
   // MARK: What the user reads
 
+  /// What Allow and Give Group give under each member of the group now: the pane, its mode, and the
+  /// tabs. The request row and the Give Group subtitle both read it.
+  func adoptionMembers(of group: PaneModel.Group) -> [AdoptionRequestText.Member] {
+    group.members.sorted().compactMap { pane -> AdoptionRequestText.Member? in
+      guard let applet = paneArea.applet(for: pane) else { return nil }
+
+      let kind =
+        appletTypes.first { $0.typeID == applet.typeID }?.displayName ?? applet.typeID
+      let passes = (applet as? any ControllerKeyPassing)?.bodyPassesControllerKeys == true
+      var member = AdoptionRequestText.Member(
+        kind: kind, title: applet.title, mode: "Remote-controlled", passesKeys: passes)
+
+      if applet is any ViewerTabOwning {
+        member.tabs = applet.publishedTabs.all.map(\.title)
+      } else if let marked = applet as? any GroupMarkedTabOwning {
+        member.tabs = marked.markedTabTitles
+        member.openCommand = marked.tabOpenCommand
+      }
+
+      return member
+    }
+  }
+
   /// The text of a waiting request, built from the tree as it is now. Nil once the group is gone.
   func adoptionText(for request: AdoptionRequests.Request) -> String? {
     guard let group = paneArea.tree.groups.first(where: { $0.id == request.group }) else {
       return nil
     }
 
-    let members = group.members.sorted().compactMap { pane -> AdoptionRequestText.Member? in
-      guard let applet = paneArea.applet(for: pane) else { return nil }
-
-      let kind =
-        appletTypes.first { $0.typeID == applet.typeID }?.displayName ?? applet.typeID
-      let passes = (applet as? any ControllerKeyPassing)?.bodyPassesControllerKeys == true
-
-      return AdoptionRequestText.Member(
-        kind: kind, title: applet.title, mode: "Remote-controlled", passesKeys: passes)
-    }
-
+    let members = adoptionMembers(of: group)
     let outer = matchingGroups(on: request.source, for: request.facts.identity).matched.count - 1
 
     return AdoptionRequestText.text(

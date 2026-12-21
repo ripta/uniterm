@@ -90,6 +90,9 @@ struct PaneControlMark: Equatable {
   struct Adoption: Equatable {
     let owner: GroupOwner
     let name: String
+
+    /// The tabs Give Group hands over, pane by pane, for the item's subtitle. Empty says nothing.
+    var tabSummary = ""
   }
 
   /// One line about a restored group's adoption, which the badge shows with no action.
@@ -1264,6 +1267,8 @@ final class PaneFrameView: NSView {
       let item = NSMenuItem(
         title: "Give Group to \(adoption.name)", action: #selector(runControlAction(_:)),
         keyEquivalent: "")
+      if !adoption.tabSummary.isEmpty { item.subtitle = adoption.tabSummary }
+
       item.setAccessibilityIdentifier("pane-control-adopt-\(index)")
       item.target = self
       item.representedObject = PaneControlAction.adopt(adoption.owner)

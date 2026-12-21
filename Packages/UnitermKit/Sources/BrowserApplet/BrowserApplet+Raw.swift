@@ -159,7 +159,11 @@ extension BrowserApplet {
 
   private func rawControl(_ tab: BrowserTab) throws(AppletCommandError) -> RawControl {
     guard let control = tab.runningRaw else {
-      let why = rawHub.lastEnded(tab.id).map { " (the last session ended: \($0))" } ?? ""
+      let change = rawHub.lastChangeOfControl(tab.id).map { " with the change of control \($0)" }
+      let why =
+        rawHub.lastEnded(tab.id).map {
+          " (the last session ended: \($0)\(change ?? ""))"
+        } ?? ""
 
       throw AppletCommandError(
         .notFound,

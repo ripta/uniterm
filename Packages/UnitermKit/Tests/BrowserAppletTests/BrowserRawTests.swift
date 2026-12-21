@@ -722,4 +722,49 @@ final class BrowserRawTests: XCTestCase {
 
     XCTAssertEqual(hub.bytes(ownedBy: owner), 0)
   }
+
+  /// Catches a raw session that a change of control ended and a controller is told nothing about.
+  /// The read after the end names the change and its number, and a waiting read fails with it. An
+  /// end for another reason names no change.
+  func testASessionEndedByAChangeOfControlNamesTheChange() {
+    let hub = BrowserRawHub(limits: RawEventLimits(), scheduler: { _, _ in {} })
+    let tab = AppletTabID(epoch: 1, serial: 1)
+    let owner = AppletCaller(grant: "g")
+
+    hub.begin(tab: tab, owner: owner)
+
+    var outcome: Result<AppletReply, AppletCommandError>?
+
+    guard
+      case .pending(let waiting)? = try? hub.read(
+        tab: tab, cursor: 0, generation: nil, timeout: 5000)
+    else { return XCTFail("the read did not wait") }
+
+    waiting.attach { outcome = $0 }
+    hub.noteChangeOfControl([tab: 7])
+    hub.end(tab: tab, reason: "run-ended")
+    hub.endChangeOfControl()
+
+    guard case .failure(let failed)? = outcome else {
+      return XCTFail("\(String(describing: outcome))")
+    }
+
+    XCTAssertTrue(failed.message.contains("change of control 7"), failed.message)
+    XCTAssertEqual(hub.lastChangeOfControl(tab), 7)
+
+    XCTAssertThrowsError(try hub.read(tab: tab, cursor: 0, generation: nil, timeout: 0)) { error in
+      XCTAssertTrue(
+        (error as? AppletCommandError)?.message.contains("change of control 7") == true, "\(error)")
+    }
+
+    hub.begin(tab: tab, owner: owner)
+    hub.end(tab: tab, reason: "stopped")
+
+    XCTAssertNil(hub.lastChangeOfControl(tab), "an end for another reason kept the old number")
+
+    XCTAssertThrowsError(try hub.read(tab: tab, cursor: 0, generation: nil, timeout: 0)) { error in
+      XCTAssertFalse(
+        (error as? AppletCommandError)?.message.contains("change of control") == true, "\(error)")
+    }
+  }
 }

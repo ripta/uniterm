@@ -227,6 +227,9 @@ extension BrowserTab {
     return reference
   }
 
+  /// The references of the rules the controller holds now.
+  var controlRuleReferences: [String] { Array(networkControl.rules.keys) }
+
   func removeControlRule(_ reference: String) -> Bool {
     guard let number = networkControl.rules.removeValue(forKey: reference) else { return false }
 

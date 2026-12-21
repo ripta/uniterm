@@ -450,4 +450,215 @@ final class BrowserEventHubTests: XCTestCase {
       harness.applet.eventHub.log(for: first)?.dropped(after: 0, kinds: [.navigationFinished]) ?? 0,
       0)
   }
+
+  // MARK: Change of control
+
+  /// Reads the tab's events through the real dispatcher. With no cursor it answers at once.
+  @discardableResult
+  private func read(
+    _ harness: BrowserHarness, cursor: Double?, timeout: Double = 0
+  ) -> Outcome {
+    let outcome = Outcome()
+    var arguments: [String: JSONValue] = ["timeout-ms": .number(timeout)]
+
+    if let cursor { arguments["cursor"] = .number(cursor) }
+
+    let caller = grant
+
+    dispatcher.submit(
+      AppletCommandSubmission(
+        appletType: BrowserApplet.descriptionTypeID, schemaVersion: AppletSchemaVersion(0, 0),
+        name: "next-events", arguments: .object(arguments)),
+      to: harness.applet, authority: { nil },
+      caller: { CommandCaller(identity: caller, permissions: [.browserRead]) },
+      tab: harness.applet.tab.id, reply: { outcome.replies.append($0) })
+
+    step()
+
+    return outcome
+  }
+
+  /// A change of control as the host makes it. The browser clears every owner, and the host gives
+  /// the marked tab back only while the pane is remote-controlled.
+  private func changeControl(_ harness: BrowserHarness, generation: UInt64, enabled: Bool = true) {
+    harness.applet.controlDidChange(
+      PaneControl(
+        access: enabled ? .remoteControlled : .disconnected, driver: .none, generation: generation))
+
+    if enabled { harness.applet.handMarkedTabs(to: grant) }
+  }
+
+  private func fields(_ outcome: Outcome) throws -> [String: JSONValue] {
+    guard case .success(.object(let fields))? = outcome.replies.first else {
+      throw XCTSkip("no reply: \(outcome.replies)")
+    }
+
+    return fields
+  }
+
+  private func record(_ harness: BrowserHarness, _ count: Int) {
+    harness.applet.eventHub.note(grant, standing: [.browserRead])
+
+    for index in 0..<count {
+      harness.applet.eventHub.record(
+        .navigationFinished, BrowserEventFields.address("https://a/\(index)"),
+        on: harness.applet.tab.id)
+    }
+  }
+
+  /// Catches a cursor from before a change that the buffer accepts, because it was caught up and
+  /// nothing was dropped. The refusal is the ended kind and names the change's number, and a call
+  /// with no cursor reads that number.
+  func testACaughtUpCursorFromBeforeTheChangeIsRefusedWithTheNumber() async throws {
+    let harness = try await make()
+    defer { harness.stop() }
+
+    record(harness, 3)
+    changeControl(harness, generation: 5)
+
+    let stale = read(harness, cursor: 3)
+
+    assertEnded(stale, harness, code: .ended)
+
+    guard case .failure(let error)? = stale.replies.first else { return XCTFail("no failure") }
+
+    XCTAssertTrue(error.message.contains("change of control 4"), error.message)
+
+    let fresh = try fields(read(harness, cursor: nil))
+
+    XCTAssertEqual(fresh["changed"], .number(4))
+    XCTAssertEqual(fresh["cursor"], .number(4))
+  }
+
+  /// Catches a cursor taken at the change that is refused, which would make a quiet page
+  /// unreadable. It reads on, reports nothing dropped, and sees the events recorded after.
+  func testACursorEqualToTheChangeReadsOnAndSeesLaterEvents() async throws {
+    let harness = try await make()
+    defer { harness.stop() }
+
+    record(harness, 3)
+    changeControl(harness, generation: 5)
+
+    let quiet = try fields(read(harness, cursor: 4))
+
+    XCTAssertEqual(quiet["events"], .array([]))
+    XCTAssertEqual(quiet["dropped"], .number(0))
+
+    record(harness, 1)
+
+    let later = try fields(read(harness, cursor: 4))
+
+    guard case .array(let events)? = later["events"] else { return XCTFail("no events") }
+
+    XCTAssertEqual(events.count, 1)
+    XCTAssertEqual(later["cursor"], .number(5))
+  }
+
+  /// Catches a reply that reports a change number nobody has made, and a changed key that an older
+  /// reader would see on every reply. A tab with no change sends none, and a read with a cursor
+  /// never does.
+  func testTheChangedKeyIsSentOnlyWithNoCursorAndOnlyWhenThereIsOne() async throws {
+    let harness = try await make()
+    defer { harness.stop() }
+
+    XCTAssertNil(try fields(read(harness, cursor: nil))["changed"])
+
+    changeControl(harness, generation: 5)
+
+    XCTAssertNotNil(try fields(read(harness, cursor: nil))["changed"])
+    XCTAssertNil(try fields(read(harness, cursor: 1))["changed"])
+  }
+
+  /// Catches two changes that share a number. A driver's attach and detach with no event between
+  /// them each take a number of their own, and a cursor from between them is refused.
+  func testEachChangeOfControlTakesItsOwnNumber() async throws {
+    let harness = try await make()
+    defer { harness.stop() }
+
+    record(harness, 2)
+    changeControl(harness, generation: 5)
+
+    let between = try fields(read(harness, cursor: nil))
+
+    changeControl(harness, generation: 6)
+
+    let after = try fields(read(harness, cursor: nil))
+
+    XCTAssertEqual(between["changed"], .number(3))
+    XCTAssertEqual(after["changed"], .number(4))
+
+    assertEnded(read(harness, cursor: 3), harness, code: .ended)
+  }
+
+  /// Catches a number that restarts, or is lost, while the tab has no buffer. Disconnect ends the
+  /// buffer and Enable makes a new one. The numbers keep rising across both, and the new buffer
+  /// holds nothing from while the pane was disconnected.
+  func testTheNumbersSurviveDisconnectThenEnableWithNoBufferBetween() async throws {
+    let harness = try await make()
+    defer { harness.stop() }
+
+    record(harness, 3)
+    changeControl(harness, generation: 5, enabled: false)
+
+    XCTAssertFalse(harness.applet.eventHub.hasLog(for: harness.applet.tab.id))
+
+    harness.applet.eventHub.record(
+      .navigationFinished, BrowserEventFields.address("https://paused/"),
+      on: harness.applet.tab.id)
+
+    XCTAssertFalse(
+      harness.applet.eventHub.hasLog(for: harness.applet.tab.id), "an event was buffered")
+
+    changeControl(harness, generation: 6)
+
+    let fresh = try fields(read(harness, cursor: nil))
+
+    XCTAssertEqual(fresh["changed"], .number(5))
+    XCTAssertEqual(fresh["cursor"], .number(5))
+
+    let held = try fields(read(harness, cursor: 5))
+
+    XCTAssertEqual(held["events"], .array([]), "an event from the pause reached the controller")
+    XCTAssertEqual(held["dropped"], .number(0))
+  }
+
+  /// Catches a waiter that outlives the change or fails with no reason. It fails once with the
+  /// ended kind and the change's number.
+  func testAWaiterFailsAtTheChangeWithItsNumber() async throws {
+    let harness = try await make()
+    defer { harness.stop() }
+
+    record(harness, 3)
+
+    let waiting = wait(harness, cursor: 3)
+
+    XCTAssertEqual(harness.applet.eventHub.waitCount, 1)
+
+    changeControl(harness, generation: 5)
+
+    assertEnded(waiting, harness, code: .ended)
+
+    guard case .failure(let error)? = waiting.replies.first else { return XCTFail("no failure") }
+
+    XCTAssertTrue(error.message.contains("change of control 4"), error.message)
+  }
+
+  /// Catches a closed tab whose numbers stay in the hub for good.
+  func testClosingATabForgetsItsNumbers() async throws {
+    let harness = try await make()
+    defer { harness.stop() }
+
+    harness.applet.openTab()
+
+    let second = harness.applet.tab.id
+
+    harness.applet.tabOwners[second] = grant
+    changeControl(harness, generation: 5)
+
+    XCTAssertNotNil(harness.applet.eventHub.change(of: second))
+
+    _ = await harness.applet.closeTab(at: 1)
+
+    XCTAssertNil(harness.applet.eventHub.change(of: second))
+  }
 }

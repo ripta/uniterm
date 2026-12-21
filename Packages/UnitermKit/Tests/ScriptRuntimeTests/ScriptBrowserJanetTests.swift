@@ -455,6 +455,86 @@ final class ScriptBrowserJanetTests: XCTestCase {
     XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.text)
   }
 
+  /// A host whose next-events calls with a cursor fail as ended, and whose calls with no cursor
+  /// answer `followUp`, or fail as ended themselves when it is nil.
+  private func changedHost(followUp: ScriptValue?) -> Host {
+    Host { call in
+      guard case .sendCommand(_, _, _, let command, let arguments) = call else {
+        return .value(.null)
+      }
+
+      if command == "capabilities" { return .value(self.available) }
+
+      guard arguments.contains("cursor") else {
+        guard let followUp else { return .failure(.ended, "the pane closed") }
+
+        return .value(followUp)
+      }
+
+      return .failure(.ended, "the pane's control changed (change of control 4)")
+    }
+  }
+
+  /// Catches a stale cursor that reaches the script as a bare failure. The helper reads the change's
+  /// number with a call that has no cursor, and raises :ended with it as :change, as it raises
+  /// :dropped with its count. The wait, the reader, and each-event all raise it.
+  func testAnEndedWaitRaisesEndedWithTheChangeNumber() {
+    let followUp = ScriptValue.record([
+      "events": .array([]), "cursor": .integer(4), "dropped": .integer(0),
+      "kinds": .array([.string("navigation-finished")]), "changed": .integer(4),
+    ])
+    let host = changedHost(followUp: followUp)
+    let outcome = run(
+      """
+      (def [ok failure] (protect (browser/events "pane-7" "tab-3" :cursor 2)))
+      (assert (not ok))
+      (assert (= (failure :kind) :ended))
+      (assert (= (failure :change) 4))
+      (assert (string/find "change of control 4" (failure :message)))
+      (def reader @{:tab "tab-3" :cursor 2 :kinds ["navigation-finished"] :queue @[]})
+      (def [ok2 waited] (protect (browser/wait-for reader "navigation-finished" 5000)))
+      (assert (not ok2))
+      (assert (= (waited :kind) :ended))
+      (assert (= (waited :change) 4))
+      (def [ok3 each] (protect (browser/each-event reader (fn [e] nil) :deadline 5000)))
+      (assert (not ok3))
+      (assert (= (each :change) 4))
+      """, host: host)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.text)
+  }
+
+  /// Catches a failed follow-up read that hides the end. The helper still raises :ended, with no
+  /// :change, and a failure of another kind is raised as it came.
+  func testAnEndedWaitWhoseFollowUpFailsRaisesEndedWithNoChange() {
+    let outcome = run(
+      """
+      (def [ok failure] (protect (browser/events "pane-7" "tab-3" :cursor 2)))
+      (assert (not ok))
+      (assert (= (failure :kind) :ended))
+      (assert (nil? (failure :change)))
+      """, host: changedHost(followUp: nil))
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.text)
+
+    let other = Host { call in
+      guard case .sendCommand(_, _, _, let command, _) = call else { return .value(.null) }
+
+      if command == "capabilities" { return .value(self.available) }
+
+      return .failure(.refused, "not allowed")
+    }
+    let refused = run(
+      """
+      (def [ok failure] (protect (browser/events "pane-7" "tab-3")))
+      (assert (not ok))
+      (assert (= (failure :kind) :refused))
+      (assert (nil? (failure :change)))
+      """, host: other)
+
+    XCTAssertEqual(refused.status, UNITERM_SCRIPT_OK, refused.text)
+  }
+
   /// Catches an each-event that repeats or loses events, or never stops. It calls the handler in
   /// order, stops on the :stop-on kind, on :stop, and at its deadline, and a handler that waits on
   /// the same reader sees the events after its own, each once.

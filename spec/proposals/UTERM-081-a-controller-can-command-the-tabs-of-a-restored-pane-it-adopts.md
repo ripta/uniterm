@@ -138,9 +138,9 @@ While it is not, the tab has no owner. (autonomous, addition)
   within a launch. The change takes its own number, one past the newest event, with no event at it. A `next-events`
   cursor below that number is refused with a reason that names the change of control and gives the change's number,
   whether or not anything was dropped. A cursor equal to it reads the events recorded after the change. A waiter fails
-  with the same reason. So does a command that names a handle the change ended: an injection, a worker, a
-  direct-control session, a result, a save, or a raw-events session. Nothing that happened while the pane was not
-  remote-controlled is counted or reported. Amended 2026-12-15; see Decision Log.
+  with the same reason. So does a command that names a handle the change ended: an injection, a result, a save, a
+  direct-control rule or breakpoint, or a raw-events session. A worker is no handle a command names. Nothing that
+  happened while the pane was not remote-controlled is counted or reported. Amended 2026-12-21; see Decision Log.
 
 This changes UTERM-054's shipped behavior for group members, in three ways. A live controller keeps its own marked tabs
 across the user's Disconnect and Enable. A driver's attach keeps the pane remote-controlled, so the controller keeps
@@ -165,10 +165,14 @@ Decision: the mark is a new field in the terminal and browser payloads. A pane w
 terminal's version 3 or the browser's version 2, per ADR-06 P6, since an older build would read the field and drop it
 on its next save. A pane with no marked tab writes today's version and bytes, as the image viewer writes its base
 version for one tab. An older build keeps a newer pane as its exact bytes, per ADR-06 P7, and writes it back unchanged.
-A file saved before the mark reads as having no marks. (autonomous) Amended 2026-12-15; see Decision Log.
+A file saved before the mark reads as having no marks. (autonomous) Amended 2026-12-21; see Decision Log.
 
 Skew: the saved file is the only contract between builds that changes. Applet payloads are internal, so "External
-Versions" in the project's instructions does not apply. The script wire and command schemas do not change. An old
+Versions" in the project's instructions does not apply. The script wire does not change. The change-of-control number
+does not ride on the failure frame, since an older reader refuses a failure frame with an extra field and loses its
+session. The `next-events` reply with no cursor gains one optional key, `changed`, sent only when the tab has a change.
+Replies are maps, so an older reader ignores it. A new Janet helper on an older app gets no `changed` key, and raises
+`:ended` with no `:change`. An old
 controller on a new app finds more owned tabs with `find-tabs`. A new controller on an old app gets not-found for a
 restored tab, and can still open its own.
 
@@ -232,7 +236,7 @@ changes yet.
 
 ### M2: Hand marked tabs to the group's owner, and say so
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 The hand-over and its consent text ship together, so no run gains a tab the user was not told about.
 
@@ -250,10 +254,12 @@ The hand-over and its consent text ship together, so no run gains a tab the user
   change and gives its number, also when the cursor was caught up and nothing was dropped. A cursor equal to the
   change's number reads every event kept after the change, also on a page that stays quiet for a while.
 - A waiter that fails at the change gets the change-of-control reason. So does a command that names an injection,
-  worker, direct-control session, result, save, or raw-events session the change ended. The record of ended handles
-  has a size limit. The reasons use existing error kinds, so no command schema changes.
-- A program reads the change's number from the refusal without parsing its message text, and the Janet reader passes
-  it on.
+  result, save, direct-control rule or breakpoint, or raw-events session the change ended. The record of ended handles
+  has a size limit. The reasons use existing error kinds, so no command schema changes. Amended 2026-12-21; see
+  Decision Log.
+- A program reads the change's number without parsing message text. A `next-events` call with no cursor answers it as
+  `changed`, and the Janet reader makes that call after an `ended` failure and raises `:ended` with `:change`.
+  Amended 2026-12-21; see Decision Log.
 - Each change of control takes its own number, so a driver's attach then detach with no event between gives two
   numbers. The tab keeps its newest number while it has no log, across Disconnect then Enable.
 - After a change, overflowing the buffer reports the right dropped count, with no trap.
@@ -267,6 +273,33 @@ The hand-over and its consent text ship together, so no run gains a tab the user
 - Revoke and the run's end leave every marked tab with no owner.
 - `docs/scripting.md` and the `CallerOwning` doc comment state the new owner rule for marked tabs in group members.
   UTERM-054 and UTERM-062 carry a reference to this proposal.
+
+**As built:**
+
+- The terminal and the browser take a new applet contract, `GroupMarkedTabOwning`, which names the marked tabs, gives
+  them to a grant, and names the command a controller opens its own tab with. The window gives the marked tabs back
+  right after every change of control that leaves a pane remote-controlled, and in Enable. It does so after the pane's
+  mode is recorded. Give Group and Allow give them to members already remote-controlled. Revoke and a run's end
+  release the group before the change, so nobody gets them. A spared browser tab that goes back to a live owner loses
+  its run-ended marker.
+- The browser numbers each change of control in the tab's event numbering. The number reaches a program as the
+  `changed` key of a `next-events` reply with no cursor, as the Decision Log entry of 2026-12-21 says. A new buffer
+  starts after the tab's newest number, so an overflow after a change counts its drops right. The hub keeps a tab's
+  numbers until the tab closes.
+- A record of the last 256 ended handles gives a command that names one the change's number in its refusal. It covers
+  an injection, a result, a save, an interception rule, a breakpoint, and the raw-events session. A worker is no handle
+  a command names, and the debugger's and network watch's refusals name no handle, so those keep their text. See the
+  Decision Log entry of 2026-12-21.
+- The consent row names the tabs the act gives under each pane, and the Give Group item's subtitle says the same through
+  one phrase per pane.
+- Terminal tests for the hand-back sit in the mark tests, which already build the applet, not in the control tests.
+  One existing test, which read a new controller's events from cursor 0 after a change, now reads from the change's
+  number, since the cursor below it is refused by design.
+- `docs/scripting.md` states the owner rule, the numbering, the refusals, `changed`, and `:change`. UTERM-054 and
+  UTERM-062 each got a References entry and nothing else.
+- UI classes `RestoredGroupAdoptionUITests`, `ControllerConsentUITests`, `BrowserRemoteUITests`, and
+  `PaneControlUITests` ran in the VM: 30 tests, 0 failures. No UI test drives a hand-back to a restored terminal or
+  browser, so the hand-back on screen is proved by the package tests only.
 
 ## Decision Log
 
@@ -328,6 +361,26 @@ The hand-over and its consent text ship together, so no run gains a tab the user
   for the browser, set only by the host. The host also marks the first tab of a pane that starts disconnected, through
   a new `markFirstTabOpenedByGroupOwner` on `TabOwning`, since `adoptFirstTab` waits for control there. If the fact
   belongs on another value, such as the pane's authority, only the host's wiring moves.
+- 2026-12-21 (run best guess): The change-of-control number reaches a program as an optional `changed` key in the
+  `next-events` reply with no cursor, and not as a field of the script wire's failure frame. Amended "How the mark is
+  saved, and version skew" and M2's bullet "A program reads the change's number from the refusal without parsing its
+  message text". The skew paragraph said "The script wire and command schemas do not change", and the bullet said the
+  number comes "from the refusal". An older reader refuses a failure frame with an extra field and loses its session, so
+  the number cannot ride on the failure. A refusal names the change and its number in its text for a person. The Janet
+  reader makes one call with no cursor after an `ended` failure and raises `:ended` with `:change`, as it raises
+  `:dropped` with its count today. A raw program makes the same call. If the follow-up read fails, the helper raises
+  `:ended` with no `:change`.
+- 2026-12-21 (run best guess): Narrowed the handles a change of control names, in "How the owners survive the change of
+  control" and M2. The text listed "an injection, a worker, a direct-control session, a result, a save, or a raw-events
+  session". No command names a worker, so none gets a reason. The direct-control handles a command names are an
+  interception rule and a breakpoint, and each gets one. The debugger's and the network watch's refusals name no handle.
+  They keep their state-based text, and a controller learns of the change from its `next-events` cursor, which is
+  refused. The record of ended handles holds 256 entries and keeps a handle's tab beside its name, since an injection's
+  ID repeats across tabs.
+- 2026-12-21 (run best guess): UTERM-054 and UTERM-062 are implemented, so each got a References entry for this
+  proposal and no other edit. The frozen-proposal rule allows a new reference and no Decision Log entry for one.
+  UTERM-054 holds the section "A program's tab scope in a terminal pane", so this proposal's Impacts line names the
+  right proposal.
 
 ## References
 

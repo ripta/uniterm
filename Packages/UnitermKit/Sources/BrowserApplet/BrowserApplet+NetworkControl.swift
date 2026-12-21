@@ -67,7 +67,8 @@ extension BrowserApplet {
     }
 
     guard owned.removeControlRule(reference) else {
-      throw AppletCommandError(.notFound, "that rule is not held on this tab")
+      throw endedRefusal(
+        .rule, reference, on: owned.id, "that rule is not held on this tab", ended: "that rule")
     }
 
     return .immediate(.object(["removed": .bool(true)]))
