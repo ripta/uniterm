@@ -220,3 +220,12 @@ A commit from that session, "Capture Claude Code's questions and elicitations as
 run's M1 commit and its bug commit. The first M2 commit also took that session's untracked UTERM-084 file and its
 index edit, because its paths came from `git status`. The run amended its own unpushed commit to leave both out, and
 they are back in the working tree as that session left them.
+
+## Final review
+
+The final review over the run's commits found nothing. The range adds or edits no ADR, and the proposal's ADR
+Deviations section still holds. The finish commit, the amendments, and the filed bug follow the project's formats.
+The final `adr-impact` check found no conflict, with ADR-03, 06, 13, 14, 15, 16, and 17 consistent. ADR-18 is
+proposed and was only advisory; it does not clash.
+
+No ADR candidate came up in the run. No pinned guesses. No stash.
