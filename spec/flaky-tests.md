@@ -73,6 +73,23 @@ fixed ones.
 
 ## Potential
 
+### `DataAsideLoadTests.testAStopWithNoRowsNeverShowsTheNewTable`, a warning before the new table's lease
+
+- Seen: 2026-12-21, once, in CI `package (1)` attempt 1 of #288, run 50734257993. #288 does not touch the data viewer.
+- Evidence: `DataAsideLoadTests.swift:431` to `436`. The title read "b.csv", the tab changed twice, the description
+  saved b.csv, and no memory warning was sent.
+- Cause: the test sent the warning once the aside showed. The new table's lease is made only after its source resolves
+  off the main actor, and a warning under the event fallback ends only the loads whose lease it predates. A warning in
+  that gap ended nothing, so b.csv loaded and took the screen. A probe that sent the warning before the read started
+  failed the same way on every run in the VM.
+- Fix: "Wait for the new table's read before the warning that stops it". The test waits for the read, which starts
+  after the lease is made.
+- N: 1 failure in about 261 CI attempts that ran both package shards from 2026-11-29 to 2026-12-21, counted from job
+  records rather than logs.
+- Count: `DataAsideLoadTests.testAStopWithNoRowsNeverShowsTheNewTable` since "Wait for the new table's read before the
+  warning that stops it", N 261.
+- Status: fixed. Seen too rarely to reach its count soon, so it stays under Potential.
+
 ### `LauncherUITests.testAShortPaneKeepsTheFilterBoxAndScrollsToTheLastEntry`, a reach into Finder
 
 - Seen: 2026-12-19, in a full `make test-app` run in the UI test VM. The test passed, and the run's list named the VM's
