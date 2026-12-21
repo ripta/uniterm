@@ -1,6 +1,6 @@
 # UTERM-077: Reopen a Closed Pane When the Window Fits It
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-12-10
 **Updated:** 2026-12-20
 

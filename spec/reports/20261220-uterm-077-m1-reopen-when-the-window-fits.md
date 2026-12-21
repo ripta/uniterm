@@ -86,3 +86,14 @@ for 14 tests, and `PlaceholderPaneReviewUITests` 36.5 s for 3.
   are left for the user.
 - The first-try measurement check fired. "Record the third first-try CI measurement" holds the report and moves the
   check's start.
+
+## Row review
+
+- Review of the row's range: no finding. It traced the WindowKit callers of the changed checks, and none relied on the
+  old refusals or on weights that match lengths. Two notes, neither blocking: a same-axis split with no frame for its
+  target would keep placeholder weights, which no real tree produces, and a drag or a close now rewrites a pinned
+  pane's weight to its shown share, which the fourth decision intends.
+- `adr-impact` on the range read the reweighting helper the milestone pass could not see. It found the helper keyed by
+  node ID, consistent with ADR-02, and the reopen consistent with ADR-05 P5.
+- The row finish marks UTERM-077 `implemented`, moves its row to `history.md`, and marks the bug
+  `20261205-reopen-refused-in-a-window-that-fits-the-pane.md` fixed.

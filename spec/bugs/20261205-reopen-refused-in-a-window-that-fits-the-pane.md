@@ -1,6 +1,6 @@
 # Reopen Closed Pane is refused in a window that has room for the pane
 
-**Status:** proposed, see [UTERM-077](../proposals/UTERM-077-reopen-a-closed-pane-when-the-window-fits-it.md)
+**Status:** fixed 2026-12-20, by [UTERM-077](../proposals/UTERM-077-reopen-a-closed-pane-when-the-window-fits-it.md)
 **Estimate:** small to medium; one non-trivial decision: keep the stored weights and accept the clamped layout, or rewrite every split's weights from the clamped frames (see "Sweep critique" and "Sweep triage 2026-12-10"). Triage judged the weights call trivial, and the 2026-12-07 sweep's critic disputed it. The 2026-12-10 sweep agrees with the critic. Needs design.
 **Observed:** 2026-12-05, in `PlaceholderPaneReviewUITests`, while adding a reopen step to it
 
