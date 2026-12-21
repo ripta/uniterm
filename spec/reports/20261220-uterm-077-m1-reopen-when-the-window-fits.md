@@ -97,3 +97,12 @@ for 14 tests, and `PlaceholderPaneReviewUITests` 36.5 s for 3.
   node ID, consistent with ADR-02, and the reopen consistent with ADR-05 P5.
 - The row finish marks UTERM-077 `implemented`, moves its row to `history.md`, and marks the bug
   `20261205-reopen-refused-in-a-window-that-fits-the-pane.md` fixed.
+
+## Final review
+
+- Review of the run's range, with the ADR review: no finding. The range adds or edits no ADR. It checked the
+  measurement report's figures against each other and the script edit, which moves only the check's start and the report
+  it names.
+- Review note, dismissed: the fixed bug file keeps its old Estimate line. Other fixed bug files keep theirs as history.
+- `adr-impact`: consistent with ADR-02, ADR-05, ADR-06, and ADR-13. No uncovered decision.
+- The run made no ADR candidate, left no stash, and armed no timer.
