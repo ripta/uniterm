@@ -255,6 +255,7 @@
         "main-window-on-active-space: \(windows.activeController?.window?.isOnActiveSpace == true)",
         "display-asleep: \(CGDisplayIsAsleep(CGMainDisplayID()) != 0)",
         Self.describeSession(),
+        "webkit-gpu-processes: \(Self.webKitGPUProcessCount())",
       ]
 
       for pid in fullscreenProcesses.sorted() {
@@ -308,6 +309,27 @@
 
       return "session: on-console=\(onConsole.map(String.init) ?? "unknown") "
         + "screen-locked=\(locked.map(String.init) ?? "no key")"
+    }
+
+    /// How many WebKit GPU processes run on the machine. WebKit's fullscreen window controller
+    /// refuses an entry, with no log, while no GPU process exists.
+    private static func webKitGPUProcessCount() -> Int {
+      let capacity = proc_listallpids(nil, 0)
+
+      guard capacity > 0 else { return -1 }
+
+      var pids = [pid_t](repeating: 0, count: Int(capacity) * 2)
+      let count = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size))
+
+      guard count > 0 else { return -1 }
+
+      var path = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+
+      return pids.prefix(Int(count)).filter { pid in
+        guard proc_pidpath(pid, &path, UInt32(path.count)) > 0 else { return false }
+
+        return String(cString: path).hasSuffix("/com.apple.WebKit.GPU")
+      }.count
     }
 
     private func describeWebViews() -> String {
