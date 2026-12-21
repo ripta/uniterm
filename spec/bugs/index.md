@@ -163,3 +163,4 @@
 | [20261220-a-uniterm-crash-leaves-no-macos-crash-report](20261220-a-uniterm-crash-leaves-no-macos-crash-report.md) | A crash of uniterm ends with an ordinary exit status and leaves no macOS crash report | fixed |
 | [20261220-the-raw-inspector-is-off-on-macos-27-3](20261220-the-raw-inspector-is-off-on-macos-27-3.md) | The raw inspector is off on macOS 27.3, since its WebKit dropped two commands the raw table admits | open |
 | [20261220-a-console-watch-goes-silent-after-a-tab-switch](20261220-a-console-watch-goes-silent-after-a-tab-switch.md) | A program's console watch stops reporting after it selects another tab, and sends no event that says so | open |
+| [20261220-the-users-first-scroll-on-a-new-pop-up-is-lost](20261220-the-users-first-scroll-on-a-new-pop-up-is-lost.md) | The user's first scroll on a newly opened pop-up may not reach the page (not confirmed) | open |
