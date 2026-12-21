@@ -43,6 +43,17 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
 
   // MARK: Pages
 
+  /// Starts a WebKit GPU process with a WebGL context. WebKit's fullscreen window controller refuses
+  /// an entry, with no log, while no GPU process runs, and nothing else on these pages needs one.
+  /// So every page carries this, and `launch` skips a test on a machine where none starts.
+  private static let gpu = """
+    <canvas id=gpu width=1 height=1 style="position:absolute;left:0;top:0;width:1px;height:1px"></canvas>
+    <script>
+    window.gpuContext = document.getElementById('gpu').getContext('webgl');
+    if (window.gpuContext) { window.gpuContext.clear(window.gpuContext.COLOR_BUFFER_BIT); }
+    </script>
+    """
+
   private static let script = """
     <script>
     function log(message) { console.log('ui ' + message); fetch('/report?' + message); }
@@ -71,6 +82,7 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
     """
     <!doctype html><title>\(title)</title>
     <body style="margin:0"><button id=enter style="display:block;width:100vw;height:100vh">Enter fullscreen</button>
+    \(gpu)
     </body>
     \(script)
     document.addEventListener('fullscreenchange', function () {
@@ -87,6 +99,7 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
   private static let proceed = """
     <!doctype html><title>Proceed</title>
     <body style="margin:0"><button id=go style="display:block;width:100vw;height:100vh">Continue</button>
+    \(gpu)
     <script>
     document.getElementById('go').addEventListener('click', function () {
       console.log('ui go'); fetch('/report?go');
@@ -116,7 +129,8 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
   /// that it entered is not waited for, since waiting would move the close.
   private static let closer = """
     <!doctype html><title>Closer</title>
-    <body style="margin:0"><button id=enter style="display:block;width:100vw;height:100vh">Enter fullscreen</button></body>
+    <body style="margin:0"><button id=enter style="display:block;width:100vw;height:100vh">Enter fullscreen</button>
+    \(gpu)</body>
     <script>
     var words = location.search.slice(1).split('-'), when = words[0];
     function log(message) { navigator.sendBeacon('/report?' + message); }
@@ -151,6 +165,7 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
   private static let closerOpener = """
     <!doctype html><title>Opening</title>
     <body style="margin:0"><a id=go target="_blank" style="display:block;width:100vw;height:100vh">Open</a>
+    \(gpu)
     <script>document.getElementById('go').href = '/closer.html' + location.search;</script></body>
     """
 
@@ -168,7 +183,8 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
   private static let later = """
     <!doctype html><title>Later</title>
     <body style="margin:0"><input id=f style="display:block;width:100vw;height:40vh">
-    <button id=enter style="display:block;width:100vw;height:60vh">Enter fullscreen</button></body>
+    <button id=enter style="display:block;width:100vw;height:60vh">Enter fullscreen</button>
+    \(gpu)</body>
     <script>
     function log(message) { fetch('/report?' + message, { keepalive: true }); }
     var what = location.search.slice(1), clicks = 0, keys = 0;
@@ -206,6 +222,7 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
   private static let opener = """
     <!doctype html><title>Opener</title>
     <p><a href="/fullscreen.html" target="_blank">Open the fullscreen page</a></p>
+    \(gpu)
     """
 
   // MARK: Helpers
@@ -240,7 +257,30 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
 
     XCTAssertTrue(server.waitForRequest("GET \(path)"), "the page was never requested")
 
+    try requireGPUProcess()
+
     return (app, window)
+  }
+
+  /// Skips the test when no WebKit GPU process runs 10 s after the page was requested. Every page
+  /// starts one, so a machine that still has none cannot give a page the screen, and every entry the
+  /// test makes would fail for that one reason.
+  ///
+  /// It throws from the test's own frame. A skip thrown inside an assertion is recorded as a failure.
+  private func requireGPUProcess() throws {
+    let prefix = "webkit-gpu-processes: "
+
+    let running = pollUntil(timeout: 10) {
+      describe().contains { line in
+        line.hasPrefix(prefix) && (Int(line.dropFirst(prefix.count)) ?? 0) > 0
+      }
+    }
+
+    guard !running else { return }
+
+    throw XCTSkip(
+      "WebKit runs no GPU process on this machine, even for a page with a WebGL context, and its "
+        + "fullscreen window controller refuses every entry without one")
   }
 
   /// What the hook reports now, one line each.
