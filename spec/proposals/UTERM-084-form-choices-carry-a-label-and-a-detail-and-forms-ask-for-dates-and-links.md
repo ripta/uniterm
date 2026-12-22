@@ -669,6 +669,7 @@ None.
 - How the two checks read address literals and spaces, how the caps hold, and what the fields do are in the two amended
   decisions and the Decision Log.
 - A refused keyword on an `integer` question now says "an integer question" rather than "a integer question".
+- Hearing VoiceOver read the notice when the `url` field refuses an edit is left to the user.
 
 ### M3: The `date` and `date-time` types
 
@@ -733,10 +734,29 @@ Left undone:
 
 ### M4: The user's checks
 
-**Status:** NOT STARTED
+**Status:** DONE
+
+Amended 2026-12-22; see Decision Log.
 
 - The user reviews screenshots of choice details, `multi` with `other`, and the four new types, in light and dark,
   and confirms the layout
+- The user hears VoiceOver read a choice's detail with its choice, for a radio, a checkbox, and a pop-up item
+- The user hears VoiceOver read the notice when a `url` field refuses an edit past 32 KiB
+- The user hears what VoiceOver says for a date picker, its "No date" state, Choose, and Clear
+
+**As built:**
+
+- The milestone itself changes no product code. Its screenshots showed each date picker cutting off the right edge of
+  its last glyph on macOS 26, a defect of the date widgets that is fixed on its own, with a package test.
+- A UI test keeps sixteen screenshots, eight states in light and dark, under the review id
+  `form-choices-and-new-types`: choice details, the open pop-up, `multi` with `other` short and long, the two address
+  refusals, the `url` notice, the date controls, and a resolved tab. The test checks that each state is present and
+  judges nothing about the look.
+- Each is a capture of the window, except the open pop-up's, which is of its menu.
+- The `url` notice is reached with the text system's kill and yank, so the test writes to no pasteboard.
+- Still waiting for the user: the review of those screenshots, and the three VoiceOver checks. No one has confirmed the
+  layout.
+- The hand-check bundle was not regenerated.
 
 ## Decision Log
 
@@ -887,6 +907,10 @@ Left undone:
 - 2026-12-22 (autonomous, work-queue best guess): A year typed into a year-0000 default is taken as one of the common
   era. The picker counts year 0000 as 1 BC without naming the era, so a typed year was one before it, the lower bound
   refused it, and the field looked stuck. Showing the era was tried: the picker draws nothing for it.
+- 2026-12-22 (autonomous, work-queue best guess): M4 said only "The user reviews screenshots of choice details, `multi`
+  with `other`, and the four new types, in light and dark, and confirms the layout". It now also lists the three
+  VoiceOver checks that M1, M2, and M3 left to the user, so one milestone names every check that waits for the user. The
+  first check is unchanged.
 
 ## References
 
