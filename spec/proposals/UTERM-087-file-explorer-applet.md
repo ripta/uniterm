@@ -484,7 +484,22 @@ Decision: the explorer meets these requirements, which follow from accepted ADRs
 
 ## Design Decisions (Open)
 
-None. Every question is settled above.
+### What the user sees of a copy's progress
+
+"What the ADRs require of the explorer" says a copy under way shows in the pane with what it is working on. Nothing yet
+says how much of it is done. The copy already adds up the size of what it will copy, for the check on free space, so the
+total is known before the first byte. The browser's downloads show a fraction from the same kind of count
+(`BrowserApplet/BrowserDownloads.swift:72`).
+
+1. (Recommended) Progress in three places. The status line names the operation, counts items and bytes done of the
+   total, and holds the stop. The staging entry's row shows a bar where its Size would be. The explorer also publishes
+   the progress on the staging entry through `Progress`, the documented way an app tells Finder about a file operation,
+   so Finder draws its bar on the greyed entry. Publishing to Finder is an addition. Not yet checked: that Finder draws
+   the bar for a file uniterm publishes, which M1 would probe.
+2. Progress in the pane only: the status line and the row's bar. Finder shows the entry greyed, by its date, with no
+   bar.
+3. No amount. The status line names the item being copied, with a spinner and the stop. This is the least the ADR asks.
+   A long copy gives no sign of how long is left, or of whether it has stalled.
 
 ## Risks
 
@@ -858,6 +873,9 @@ A drop moves files within one volume. Copies come in M10.
 - 2026-12-22: Pending override answered by the user, on "Programs get no command that changes files". The earlier text
   said a program opens a folder in the explorer through its existing file open. The user chose the corrected text, which
   names `open-pane`. Programs still change no files.
+
+- 2026-12-22 (new-proposal): How a copy shows its progress is a new open question. The draft said only that the pane
+  shows what it is working on.
 
 ## References
 
