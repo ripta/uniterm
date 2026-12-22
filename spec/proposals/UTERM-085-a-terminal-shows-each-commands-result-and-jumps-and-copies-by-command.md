@@ -832,6 +832,7 @@ Checks that only a person can judge.
   no command iterator and no call that reports where commands are, so the patch is still needed.
 - 2026-12-21: No decision earns an ADR. The token rule and the marks file shape one applet, and ADR-06 already covers
   stored payloads.
+- 2026-12-21: Scheduled as UTERM-085 M1-M6 in queue.md.
 
 ## References
 

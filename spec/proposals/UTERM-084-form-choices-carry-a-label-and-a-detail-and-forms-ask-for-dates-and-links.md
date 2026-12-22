@@ -554,6 +554,7 @@ None.
 - 2026-12-21: Review gate: kept all. No decision was contested, and no override is pending.
 - 2026-12-21: Accepted by the user after the review. No decision earns an ADR: the version-0 rule for the form spec is
   already the project's rule for every external version.
+- 2026-12-21: Scheduled as UTERM-084 M1-M4 in queue.md.
 
 ## References
 
