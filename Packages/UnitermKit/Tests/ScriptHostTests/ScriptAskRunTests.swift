@@ -140,10 +140,19 @@ final class ScriptAskRunTests: XCTestCase {
         kind: String, arguments: [String], answers: [String: FormAnswer], out: String, json: String
       )] = [
         ("text", ["Branch?"], ["answer": .text("main")], "main\n", "\"main\"\n"),
-        ("choose", ["Which?", "a", "b"], ["answer": .text("b")], "b\n", "\"b\"\n"),
+        ("choose", ["Which?", "a", "b"], ["answer": .choice(.value("b"))], "b\n", "\"b\"\n"),
         (
-          "choose", ["--multiple", "Which?", "a", "b"], ["answer": .list(["a", "b"])], "a\nb\n",
-          "[\"a\",\"b\"]\n"
+          "choose", ["--other", "Which?", "a", "b"], ["answer": .choice(.other("teal"))], "teal\n",
+          "\"teal\"\n"
+        ),
+        (
+          "choose", ["--multiple", "Which?", "a", "b"],
+          ["answer": .choices([.value("a"), .value("b")])], "a\nb\n", "[\"a\",\"b\"]\n"
+        ),
+        (
+          "choose", ["--multiple", "--other", "Which?", "a", "b"],
+          ["answer": .choices([.value("a"), .other("teal")])], "a\nteal\n",
+          "[\"a\",\"teal\"]\n"
         ),
         ("number", ["N?"], ["answer": .number("2.5")], "2.5\n", "2.5\n"),
         ("number", ["--integer", "N?"], ["answer": .number("7")], "7\n", "7\n"),
@@ -295,7 +304,7 @@ final class ScriptAskRunTests: XCTestCase {
     let spec = """
       {"title": "Deploy settings", "items": [
         {"block": "notice", "level": "warning", "text": "Production."},
-        {"id": "region", "text": "Region?", "type": "choice", "choices": ["us", "eu"]},
+        {"id": "region", "text": "Region?", "type": "choice", "choices": [{"value": "us"}, {"value": "eu"}]},
         {"id": "count", "text": "Count?", "type": "integer", "default": 3}],
        "actions": [{"id": "deploy", "label": "Deploy", "role": "primary"},
                    {"id": "cancel", "role": "cancel"}]}
@@ -304,7 +313,7 @@ final class ScriptAskRunTests: XCTestCase {
     let asking = try start(kind: "form", [], form: spec)
 
     try await answer(
-      submitted(["region": .text("eu"), "count": .number("4")], action: "deploy"))
+      submitted(["region": .choice(.value("eu")), "count": .number("4")], action: "deploy"))
 
     let result = try await finish(asking)
 

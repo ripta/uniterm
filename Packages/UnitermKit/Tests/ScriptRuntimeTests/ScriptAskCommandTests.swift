@@ -47,6 +47,11 @@ final class ScriptAskCommandTests: XCTestCase {
     XCTAssertTrue(choose.multiple)
     XCTAssertEqual(choose.choices, ["a", "b"])
 
+    let both = try invocation(["choose", "--multiple", "--other", "Which?", "a"])
+
+    XCTAssertTrue(both.multiple && both.other)
+    XCTAssertTrue(ScriptAskCommand.usageText.contains("[--multiple] [--other]"))
+
     let number = try invocation(["number", "--integer", "--min", "-1", "--max", "2.5", "N?"])
 
     XCTAssertEqual([number.minimum, number.maximum], ["-1", "2.5"])
@@ -62,7 +67,7 @@ final class ScriptAskCommandTests: XCTestCase {
 
     let bad: [[String]] = [
       [], ["nope"], ["confirm"], ["confirm", "a", "b"], ["confirm", "--multiple", "x"],
-      ["text", "--default"], ["choose", "Which?"], ["choose", "--multiple", "--other", "x", "a"],
+      ["text", "--default"], ["choose", "Which?"],
       ["number", "--min", "abc", "N?"], ["number", "--min", "1; drop", "N?"],
       ["file", "--directory", "--save", "x"], ["form", "extra"], ["form", "--json"],
       ["text", "--socket"],
@@ -115,7 +120,7 @@ final class ScriptAskCommandTests: XCTestCase {
       try question(["choose", "--other", "Region?", "us-east", "eu-west"]),
       [
         "id": "answer", "text": "Region?", "type": "choice", "required": true,
-        "choices": ["us-east", "eu-west"], "other": true,
+        "choices": [["value": "us-east"], ["value": "eu-west"]], "other": true,
       ] as NSDictionary)
 
     XCTAssertEqual(

@@ -2,7 +2,7 @@
 
 **Status:** accepted
 **Created:** 2026-12-21
-**Updated:** 2026-12-21
+**Updated:** 2026-12-22
 
 ## Dependencies
 
@@ -184,6 +184,12 @@ Decision: the free text travels apart from the values, as `{"other": "text"}`.
 - The result budget counts the `{"other": …}` record at the Other cap of 256 bytes, with its key.
 - The shorthands `uniterm ask choose` and Janet `ask-choose` unwrap the record, so they print the plain text they
   print today, with and without `--json`. A `--multiple --other` answer prints the free text as one of its lines.
+  One input changed: a typed answer equal to a choice is refused, so the user picks that choice.
+- The `multi` widget puts the free text after the values, also when the default lists it first. A checked Other with no
+  text sends nothing and counts toward no cap. While the checked choices fill `maxItems`, its field takes no input until
+  one is unchecked.
+
+Amended 2026-12-22; see Decision Log.
 
 Rationale: the answer's shape alone tells a free text from a value, so a program needs no membership check to read it.
 A plain answer would have to refuse a free text equal to a value. Values sit behind labels the user sees, so the user
@@ -212,7 +218,9 @@ that (`QuestionsApplet/FieldWidget.swift:372`). The count is not part of the con
 
 Decision: each pop-up item shows its detail as a native subtitle, `NSMenuItem.subtitle`. The selected choice's detail
 also shows under the closed pop-up, and changes with the selection. That line is empty while the placeholder or Other is
-selected. Radios and checkboxes show each detail under its choice.
+selected, and keeps its place, so the fields below do not move. A question with no detail on any choice has no line.
+Radios and checkboxes show each detail under its choice. One with a detail takes "label, detail" as its accessibility
+title. The Other checkbox of a `multi` sits below the scroll box. Amended 2026-12-22; see Decision Log.
 
 The pop-up rests on two facts not yet checked: that a subtitle renders inside an `NSPopUpButton`'s menu, and that
 VoiceOver reads it. M1 probes both before the widget work. If either fails, a `choice` past the radio limit shows its
@@ -404,7 +412,7 @@ None.
 
 ### M1: Choices are objects, and `multi` takes `other`
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - A real AskUserQuestion `PreToolUse` hook input and a real `Elicitation` hook input are captured, and the As built
   block records them, before the form work starts
@@ -446,6 +454,150 @@ None.
   choice objects
 - `QuestionFormTests`, `QuestionsAppletTests`, `ScriptRuntimeTests`, and `ScriptHostTests` pass, and the UI classes
   `QuestionsUITests` and `QuestionsWireUITests` pass
+
+**As built:**
+
+- Both hook inputs came from Claude Code 2.1.355 in print mode, with a scratch settings file, a scratch MCP server, and
+  an empty working directory. The session ID, transcript path, working directory, prompt ID, and tool use ID are
+  removed below. Print mode offers AskUserQuestion only when the run has a permission prompt tool. The model and MCP
+  server names are the scratch run's own. The hooks' outputs were not run.
+- The longest AskUserQuestion option description of the twelve captured is 132 bytes, under the 500-byte detail cap.
+  By question, in bytes: 132, 118, 119, 111; 77, 100, 97, 67; 88, 96, 84, 88. Labels run from 8 to 22 bytes.
+
+  The `PreToolUse` input:
+
+  ```json
+  {
+   "permission_mode": "default",
+   "effort": {"level":"medium"},
+   "model": "claude-sonnet-5-6",
+   "context_window": {"context_window_size":1000000},
+   "hook_event_name": "PreToolUse",
+   "tool_name": "AskUserQuestion",
+   "tool_input": {
+    "questions": [
+     {
+      "question": "Where should your web service's cache live?",
+      "header": "Cache store",
+      "options": [
+       {
+        "label": "In-process memory",
+        "description": "Fastest and no extra infrastructure, but each instance has its own copy, so instances can disagree and the cache empties on restart."
+       },
+       {
+        "label": "Shared (Redis etc.)",
+        "description": "All instances see the same data and it survives app restarts, but adds a network hop and a service to run and monitor."
+       },
+       {
+        "label": "HTTP/CDN caching",
+        "description": "Offloads requests before they reach your app, but only suits cacheable, mostly public responses, and purging is harder."
+       },
+       {
+        "label": "Two-tier",
+        "description": "Local memory in front of a shared store gives high speed and sharing, at the cost of more complex invalidation."
+       }
+      ],
+      "multiSelect": false
+     },
+     {
+      "question": "What do you want to cache in your web service? Select all that apply.",
+      "header": "Cache targets",
+      "options": [
+       {
+        "label": "Database query results",
+        "description": "Cuts database load, but you must track which writes make which entries stale."
+       },
+       {
+        "label": "Rendered responses",
+        "description": "Saves the most work per hit, but personalized content risks leaking between users if keys are wrong."
+       },
+       {
+        "label": "External API calls",
+        "description": "Reduces latency, cost and rate-limit pressure, but you can't know when the upstream data changes."
+       },
+       {
+        "label": "Expensive computations",
+        "description": "Saves CPU, but only pays off if the same inputs recur often enough."
+       }
+      ],
+      "multiSelect": true
+     },
+     {
+      "question": "How stale can cached data in your web service be?",
+      "header": "Freshness",
+      "options": [
+       {
+        "label": "Expire by TTL",
+        "description": "Simplest to build and reason about, but data can be out of date until the timer expires."
+       },
+       {
+        "label": "Invalidate on write",
+        "description": "Much fresher, but every write path must clear the right keys, and missed ones cause subtle bugs."
+       },
+       {
+        "label": "Stale-while-revalidate",
+        "description": "Responses stay fast while refreshing in the background, but some users get old data."
+       },
+       {
+        "label": "Must be current",
+        "description": "Requires write-through or version checks, adding complexity and reducing the speed gain."
+       }
+      ],
+      "multiSelect": false
+     }
+    ]
+   }
+  }
+  ```
+
+  The `Elicitation` input:
+
+  ```json
+  {
+   "hook_event_name": "Elicitation",
+   "mcp_server_name": "cap",
+   "message": "Please fill in your profile.",
+   "mode": "form",
+   "requested_schema": {
+    "type": "object",
+    "properties": {
+     "color": {
+      "type": "string",
+      "title": "Color",
+      "description": "Pick one",
+      "oneOf": [{"const":"#ff0000","title":"Red"},{"const":"#00ff00","title":"Green"}],
+      "default": "#ff0000"
+     },
+     "toppings": {
+      "type": "array",
+      "title": "Toppings",
+      "description": "Pick several",
+      "minItems": 1,
+      "maxItems": 2,
+      "items": {"anyOf":[{"const":"ch","title":"Cheese"},{"const":"ol","title":"Olives"}]}
+     },
+     "email": {"type":"string","title":"Email","format":"email"},
+     "homepage": {"type":"string","title":"Homepage","format":"uri"},
+     "birthday": {"type":"string","title":"Birthday","format":"date"},
+     "meeting": {"type":"string","title":"Meeting time","format":"date-time"}
+    },
+    "required": ["color"]
+   }
+  }
+  ```
+
+- The probe ran before the widget work, in the UI test VM. A native subtitle renders under each item's title in an
+  `NSPopUpButton` menu, and the closed pop-up shows the title alone. The accessibility tree exposes it: each menu
+  item's title reads "title, subtitle", and the pop-up's value includes the subtitle. So the pop-up stays, and the
+  scroll box of radios was not built.
+- Hearing VoiceOver read a detail is left to the user, for the pop-up, the radios, and the checkboxes. The run proves
+  rendering and accessibility exposure only.
+- How a detail reaches accessibility, where the Other checkbox of a `multi` sits, what an empty checked Other counts
+  for, and where the free text goes in an answer are in the two amended decisions and the Decision Log.
+- Found and fixed along the way: a `choice` or `multi` question with no `choices` key trapped the reader. It is now
+  refused, naming `choices`. The byte fuzzer could not reach it, so the fuzz tests now also drop whole keys.
+- `ask choose --other` now refuses a free text equal to a choice. "How an answer marks the free text" is amended for
+  that.
 
 ### M2: The `email` and `url` types
 
@@ -555,6 +707,23 @@ None.
 - 2026-12-21: Accepted by the user after the review. No decision earns an ADR: the version-0 rule for the form spec is
   already the project's rule for every external version.
 - 2026-12-21: Scheduled as UTERM-084 M1-M4 in queue.md.
+- 2026-12-22 (autonomous, work-queue best guess): "How an answer marks the free text" said the shorthands "print the
+  plain text they print today, with and without `--json`". It now also says that a typed answer equal to a choice is
+  refused. Before, `ask choose --other` took such text and printed it, since a choice was both its value and its label.
+  The decision's own rule refuses a free text equal to a label, and a shorthand's choice is its own label. The same
+  pick still prints the same answer, so "Version skew" holds.
+- 2026-12-22 (autonomous, work-queue best guess): A radio or checkbox with a detail takes "label, detail" as its
+  accessibility title, the form a pop-up item with a subtitle exposes. The form sets each control's accessibility help to
+  the question's text and to its error, so a detail cannot ride there. "Where a choice's detail shows" said only that
+  radios and checkboxes show each detail under its choice.
+- 2026-12-22 (autonomous, work-queue best guess): The Other checkbox of a `multi` sits below the scroll box, so it stays
+  in view however long the list is. Added to "Where a choice's detail shows".
+- 2026-12-22 (autonomous, work-queue best guess): A checked Other with no text sends nothing and counts toward no cap.
+  Counting it would block a real choice for an entry the program never gets. While the checked choices fill
+  `maxItems`, the Other field takes no input, so typing cannot pass the cap. Added to "How an answer marks the free text".
+- 2026-12-22 (autonomous, work-queue best guess): The `multi` widget puts the free text after the values, also when the
+  default lists it first. The widget lays the choices out in the spec's order with Other last, and answers in that order.
+  Added to "How an answer marks the free text".
 
 ## References
 

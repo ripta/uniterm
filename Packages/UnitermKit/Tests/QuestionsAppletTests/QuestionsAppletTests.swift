@@ -382,6 +382,35 @@ final class QuestionsAppletTests: XCTestCase {
     XCTAssertNil(find("form-button-ok", in: applet.view))
   }
 
+  /// Catches a resolved tab that shows the values the program gets back. The user saw labels, and
+  /// a free text reads as typed.
+  func testAResolvedTabShowsTheChosenLabels() throws {
+    let (applet, _) = makeApplet()
+    let spec = try FormSpecReader.decode(
+      Data(
+        """
+        {"items": [
+          {"id": "one", "text": "One?", "type": "choice", "default": "v1",
+           "choices": [{"value": "v1", "label": "Europe"}, {"value": "v2"}]},
+          {"id": "many", "text": "Many?", "type": "multi", "other": true,
+           "default": ["v1", "v2", {"other": "Mars"}],
+           "choices": [{"value": "v1", "label": "Asia"}, {"value": "v2", "label": "Africa"}]}]}
+        """.utf8))
+
+    _ = applet.open(spec, for: requester("a")) { _ in }
+
+    try press(applet, "ok")
+
+    func texts(_ view: NSView) -> [String] {
+      ((view as? NSTextField).map { [$0.stringValue] } ?? []) + view.subviews.flatMap(texts)
+    }
+
+    let answers = texts(try XCTUnwrap(find("questions-answers", in: applet.view)))
+
+    XCTAssertTrue(answers.contains("Europe"), "\(answers)")
+    XCTAssertTrue(answers.contains("Asia, Africa, Mars"), "\(answers)")
+  }
+
   func testCancelResolvesAsCancelledWithNoAnswers() throws {
     let (applet, _) = makeApplet()
     var outcomes: [FormOutcome] = []
@@ -512,9 +541,9 @@ final class QuestionsAppletTests: XCTestCase {
           {"id": "config", "text": "Config?", "type": "file"},
           {"id": "accent", "text": "Accent?", "type": "color"},
           {"id": "flag", "text": "Flag?", "type": "boolean", "default": false},
-          {"id": "pick", "text": "Pick?", "type": "choice", "choices": ["a", "b"]},
+          {"id": "pick", "text": "Pick?", "type": "choice", "choices": [{"value": "a"}, {"value": "b"}]},
           {"id": "many", "text": "Many?", "type": "choice",
-           "choices": ["a", "b", "c", "d", "e", "f"]}]}
+           "choices": [{"value": "a"}, {"value": "b"}, {"value": "c"}, {"value": "d"}, {"value": "e"}, {"value": "f"}]}]}
         """.utf8))
 
     for identifier in [
@@ -556,7 +585,7 @@ final class QuestionsAppletTests: XCTestCase {
           {"id": "name", "text": "Name?", "type": "string"},
           {"id": "bio", "text": "Bio?", "type": "text", "multiline": true},
           {"id": "count", "text": "Count?", "type": "integer"},
-          {"id": "pick", "text": "Pick?", "type": "choice", "choices": ["a", "b"],
+          {"id": "pick", "text": "Pick?", "type": "choice", "choices": [{"value": "a"}, {"value": "b"}],
            "default": "b"},
           {"id": "ratio", "text": "Ratio?", "type": "number"}]}
         """.utf8))

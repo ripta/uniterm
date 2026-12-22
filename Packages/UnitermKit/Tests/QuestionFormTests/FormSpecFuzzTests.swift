@@ -25,7 +25,11 @@ final class FormSpecFuzzTests: XCTestCase {
     {"title": "T", "items": [
       {"block": "notice", "level": "warning", "text": "n"},
       {"block": "table", "rows": {"a": "b"}},
-      {"id": "r", "text": "t", "type": "choice", "choices": ["a", "b"], "other": true},
+      {"id": "r", "text": "t", "type": "choice", "choices": [{"value": "a"}, {"value": "b"}], "other": true},
+      {"id": "o", "text": "t", "type": "choice", "choices": [{"value": "a", "label": "A", "detail": "d"}],
+       "other": true, "default": {"other": "x"}},
+      {"id": "m", "text": "t", "type": "multi", "choices": [{"value": "a", "label": "A"}, {"value": "b"}],
+       "other": true, "default": ["b", {"other": "x"}], "validate": {"minItems": 1, "maxItems": 3}},
       {"id": "n", "text": "t", "type": "number", "default": 1.5,
        "validate": {"minimum": -1, "multipleOf": 0.1}},
       {"id": "s", "text": "t", "type": "string",
@@ -51,6 +55,37 @@ final class FormSpecFuzzTests: XCTestCase {
 
       XCTAssertFalse(spec.buttons.isEmpty, "seed \(seed), iteration \(iteration)")
       XCTAssertLessThanOrEqual(spec.questions.count, FormLimits.maxItems)
+    }
+  }
+
+  /// Catches a reader that assumes a key its type needs is there. Byte mutation cannot reach
+  /// that: dropping a whole key and its value takes a cut at both ends, and a renamed key is
+  /// refused as unknown. So each question type is read with its required keys alone, and each item
+  /// of the seed with one key removed at a time.
+  func testSpecsMissingAKeyReadWithoutTrapping() throws {
+    let types = [
+      "boolean", "choice", "multi", "string", "text", "integer", "number", "color", "file",
+    ]
+
+    for type in types {
+      let spec = #"{"items": [{"id": "q", "text": "t", "type": "\#(type)"}]}"#
+
+      _ = try? FormSpecReader.decode(Data(spec.utf8))
+    }
+
+    let seeded = try XCTUnwrap(
+      JSONSerialization.jsonObject(with: Data(Self.seedSpec.utf8)) as? [String: Any])
+    let items = try XCTUnwrap(seeded["items"] as? [[String: Any]])
+
+    for item in items {
+      for key in item.keys {
+        var cut = item
+        var spec = seeded
+
+        cut[key] = nil
+        spec["items"] = [cut]
+        _ = try? FormSpecReader.decode(try JSONSerialization.data(withJSONObject: spec))
+      }
     }
   }
 

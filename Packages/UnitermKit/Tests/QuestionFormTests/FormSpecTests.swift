@@ -24,6 +24,11 @@ func refusal(_ json: String, file: StaticString = #filePath, line: UInt = #line)
   }
 }
 
+/// A `multi` answer that names these values.
+func picked(_ values: String...) -> FormAnswer { .choices(values.map(FormPick.value)) }
+
+private func long(_ count: Int) -> String { String(repeating: "x", count: count) }
+
 func oneQuestion(_ body: String) -> String {
   #"{"items": [{"id": "q", "text": "Q?", \#(body)}]}"#
 }
@@ -38,7 +43,7 @@ final class FormSpecTests: XCTestCase {
       {"title": "Deploy settings", "items": [
         {"block": "notice", "level": "warning", "text": "This deploys to production."},
         {"id": "region", "text": "Which region?", "type": "choice",
-         "choices": ["us-east", "eu-west"], "other": true, "required": true},
+         "choices": [{"value": "us-east"}, {"value": "eu-west"}], "other": true, "required": true},
         {"id": "replicas", "text": "How many replicas?", "type": "integer",
          "default": 3, "validate": {"minimum": 1, "maximum": 20}},
         {"id": "notes", "text": "Anything else?", "type": "text", "multiline": true,
@@ -68,8 +73,11 @@ final class FormSpecTests: XCTestCase {
   func testEveryAnswerTypeReads() throws {
     let bodies: [(String, String)] = [
       (#""type": "boolean", "default": true"#, "boolean"),
-      (#""type": "choice", "choices": ["a", "b"], "other": true, "default": "a""#, "choice"),
-      (#""type": "multi", "choices": ["a", "b"], "default": ["b"]"#, "multi"),
+      (
+        #""type": "choice", "choices": [{"value": "a"}, {"value": "b"}], "other": true, "default": "a""#,
+        "choice"
+      ),
+      (#""type": "multi", "choices": [{"value": "a"}, {"value": "b"}], "default": ["b"]"#, "multi"),
       (#""type": "string", "default": "x", "placeholder": "p""#, "string"),
       (#""type": "text", "multiline": true"#, "text"),
       (#""type": "integer", "default": -4"#, "integer"),
@@ -160,16 +168,15 @@ final class FormSpecTests: XCTestCase {
       (#""type": "string", "validate": {"minimum": 2}"#, "items[0].validate.minimum"),
       (#""type": "string", "validate": {"minItems": 2}"#, "items[0].validate.minItems"),
       (#""type": "boolean", "validate": {}"#, "items[0].validate"),
-      (#""type": "choice", "choices": ["a"], "validate": {}"#, "items[0].validate"),
+      (#""type": "choice", "choices": [{"value": "a"}], "validate": {}"#, "items[0].validate"),
       (#""type": "color", "validate": {"pattern": "a"}"#, "items[0].validate"),
       (
-        #""type": "multi", "choices": ["a"], "validate": {"maxLength": 1}"#,
+        #""type": "multi", "choices": [{"value": "a"}], "validate": {"maxLength": 1}"#,
         "items[0].validate.maxLength"
       ),
       (#""type": "file", "validate": {"minItems": 1}"#, "items[0].validate.minItems"),
       (#""type": "integer", "multiline": true"#, "items[0].multiline"),
       (#""type": "boolean", "placeholder": "p""#, "items[0].placeholder"),
-      (#""type": "multi", "choices": ["a"], "other": true"#, "items[0].other"),
       (#""type": "file", "default": "x""#, "items[0].default"),
     ]
 
@@ -193,10 +200,16 @@ final class FormSpecTests: XCTestCase {
       (oneQuestion(#""type": "slider""#), "items[0].type"),
       (oneQuestion(#""type": "boolean", "required": "yes""#), "items[0].required"),
       (oneQuestion(#""type": "choice", "choices": []"#), "items[0].choices"),
-      (oneQuestion(#""type": "choice", "choices": ["a", "a"]"#), "items[0].choices"),
-      (oneQuestion(#""type": "choice", "choices": ["a"], "default": "b""#), "items[0].default"),
       (
-        oneQuestion(#""type": "multi", "choices": ["a"], "default": ["a", "a"]"#),
+        oneQuestion(#""type": "choice", "choices": [{"value": "a"}, {"value": "a"}]"#),
+        "items[0].choices[1].value"
+      ),
+      (
+        oneQuestion(#""type": "choice", "choices": [{"value": "a"}], "default": "b""#),
+        "items[0].default"
+      ),
+      (
+        oneQuestion(#""type": "multi", "choices": [{"value": "a"}], "default": ["a", "a"]"#),
         "items[0].default"
       ),
       (oneQuestion(#""type": "integer", "default": 1.5"#), "items[0].default"),
@@ -283,12 +296,12 @@ final class FormSpecTests: XCTestCase {
 
   /// Catches a cap that is missing or off, one cap at a time. Each case is just over its limit.
   func testEachCapRefuses() {
-    func long(_ count: Int) -> String { String(repeating: "x", count: count) }
 
     let items = #""items": [{"block": "paragraph", "text": "p"}]"#
     let tooManyItems = (0...FormLimits.maxItems).map { _ in #"{"block": "paragraph", "text": "p"}"#
     }
-    let tooManyChoices = (0...FormLimits.maxChoices).map { "\"c\($0)\"" }.joined(separator: ",")
+    let tooManyChoices = (0...FormLimits.maxChoices).map { #"{"value": "c\#($0)"}"# }.joined(
+      separator: ",")
     let tooManyButtons = (0...FormLimits.maxButtons).map { #"{"id": "b\#($0)"}"# }.joined(
       separator: ",")
     let tooManyRows = (0...FormLimits.maxTableRows).map { "\"k\($0)\": \"v\"" }.joined(
@@ -321,10 +334,6 @@ final class FormSpecTests: XCTestCase {
         "actions[0].label"
       ),
       (oneQuestion(#""type": "choice", "choices": [\#(tooManyChoices)]"#), "items[0].choices"),
-      (
-        oneQuestion(#""type": "choice", "choices": ["\#(long(FormLimits.maxChoiceBytes + 1))"]"#),
-        "items[0].choices[0]"
-      ),
       (
         oneQuestion(
           #""type": "string", "default": "\#(long(FormLimits.maxStringAnswerBytes + 1))""#),
@@ -362,6 +371,234 @@ final class FormSpecTests: XCTestCase {
     for (json, field) in cases {
       XCTAssertEqual(refusal(json)?.field, field, String(json.prefix(120)))
     }
+  }
+
+  /// A label defaults to the value, so the smallest choice is a value alone.
+  func testChoiceObjectsRead() throws {
+    let spec = try decodeSpec(
+      oneQuestion(
+        #""type": "multi", "other": true, "choices": [{"value": "Red"}, {"value": "g", "label": "Green", "detail": "Calm."}], "default": [{"other": "Teal"}, "g"]"#
+      ))
+
+    XCTAssertEqual(
+      spec.questions[0].type,
+      .multi(
+        choices: [
+          FormChoice(value: "Red"), FormChoice(value: "g", label: "Green", detail: "Calm."),
+        ],
+        allowsOther: true, defaultValue: [.other("Teal"), .value("g")]))
+    XCTAssertEqual(FormChoice(value: "Red").label, "Red")
+
+    let typed = try decodeSpec(
+      oneQuestion(
+        #""type": "choice", "other": true, "choices": [{"value": "a"}], "default": {"other": "b"}"#)
+    )
+
+    XCTAssertEqual(
+      typed.questions[0].type,
+      .choice(choices: [FormChoice(value: "a")], allowsOther: true, defaultValue: .other("b")))
+  }
+
+  /// Catches a choice read some other way than the spec says, such as a bare string taken for a
+  /// value, and a refusal that does not say which field to fix.
+  func testEveryBrokenChoiceRefusesNamingTheField() throws {
+    let over = long(FormLimits.maxChoiceBytes + 1)
+    let longDetail = long(FormLimits.maxChoiceDetailBytes + 1)
+    let cases: [(String, String)] = [
+      (#""a""#, "items[0].choices[0]"),
+      (#"{"label": "A"}"#, "items[0].choices[0].value"),
+      (#"{"value": "a"}, {"value": "a", "label": "B"}"#, "items[0].choices[1].value"),
+      (#"{"value": "a", "label": "X"}, {"value": "b", "label": "X"}"#, "items[0].choices[1].label"),
+      (#"{"value": "a", "label": "b"}, {"value": "b"}"#, "items[0].choices[1].label"),
+      (#"{"value": "a", "hint": "h"}"#, "items[0].choices[0].hint"),
+      (#"{"value": "\#(over)"}"#, "items[0].choices[0].value"),
+      (#"{"value": "a", "label": "\#(over)"}"#, "items[0].choices[0].label"),
+      (#"{"value": "a", "detail": "\#(longDetail)"}"#, "items[0].choices[0].detail"),
+      (#"{"value": ""}"#, "items[0].choices[0].value"),
+      (#"{"value": "a", "label": ""}"#, "items[0].choices[0].label"),
+      (#"{"value": "a", "detail": ""}"#, "items[0].choices[0].detail"),
+      (#"{"value": 1}"#, "items[0].choices[0].value"),
+    ]
+
+    for type in ["choice", "multi"] {
+      for (choices, field) in cases {
+        let json = oneQuestion(#""type": "\#(type)", "choices": [\#(choices)]"#)
+
+        XCTAssertEqual(refusal(json)?.field, field, String(json.prefix(120)))
+      }
+    }
+
+    let string = try XCTUnwrap(refusal(oneQuestion(#""type": "choice", "choices": ["a"]"#)))
+
+    XCTAssertTrue(string.reason.contains("choices are objects"), string.reason)
+
+    let full = long(FormLimits.maxChoiceBytes)
+    let detail = long(FormLimits.maxChoiceDetailBytes)
+
+    XCTAssertNoThrow(
+      try decodeSpec(
+        oneQuestion(
+          #""type": "choice", "choices": [{"value": "\#(full)", "label": "\#(full)", "detail": "\#(detail)"}]"#
+        )))
+  }
+
+  /// Catches a default that loads as something the user could not have answered, such as a typo
+  /// taken for free text.
+  func testADefaultTakesTheAnswersShape() {
+    let choices = #""choices": [{"value": "a", "label": "Alpha"}, {"value": "b"}]"#
+    let over = long(FormLimits.maxOtherBytes + 1)
+    let cases: [(String, String, String)] = [
+      ("choice", #""default": "c""#, "items[0].default"),
+      ("choice", #""default": "Alpha""#, "items[0].default"),
+      ("choice", #""default": {"other": "x"}"#, "items[0].default"),
+      ("choice", #""other": true, "default": "c""#, "items[0].default"),
+      ("choice", #""other": true, "default": {"other": ""}"#, "items[0].default.other"),
+      ("choice", #""other": true, "default": {"other": "\#(over)"}"#, "items[0].default.other"),
+      ("choice", #""other": true, "default": {"other": "x", "y": 1}"#, "items[0].default.y"),
+      ("choice", #""other": true, "default": {}"#, "items[0].default.other"),
+      ("choice", #""other": true, "default": {"other": "Alpha"}"#, "items[0].default"),
+      ("choice", #""other": true, "default": {"other": "b"}"#, "items[0].default"),
+      ("multi", #""default": ["a", "c"]"#, "items[0].default[1]"),
+      ("multi", #""default": [{"other": "x"}]"#, "items[0].default[0]"),
+      ("multi", #""other": true, "default": ["c"]"#, "items[0].default[0]"),
+      ("multi", #""other": true, "default": [{"other": "x"}, {"other": "y"}]"#, "items[0].default"),
+      ("multi", #""other": true, "default": [{"other": "Alpha"}]"#, "items[0].default"),
+    ]
+
+    for (type, rest, field) in cases {
+      let json = oneQuestion(#""type": "\#(type)", \#(choices), \#(rest)"#)
+
+      XCTAssertEqual(refusal(json)?.field, field, String(json.prefix(160)))
+    }
+  }
+
+  /// Catches a `choice` or `multi` with no `choices` key that traps the reader instead of being
+  /// refused. The key is optional to the key check, so the type's own reader must ask for it.
+  func testAChoiceOrMultiWithoutChoicesRefusesNamingTheField() {
+    for type in ["choice", "multi"] {
+      for rest in ["", #", "other": true"#, #", "default": "a""#] {
+        let error = refusal(oneQuestion(#""type": "\#(type)"\#(rest)"#))
+
+        XCTAssertEqual(error?.field, "items[0].choices", "\(type) \(rest)")
+        XCTAssertEqual(error?.reason, "is missing", "\(type) \(rest)")
+      }
+    }
+  }
+
+  /// Catches a free-text default written the old way, as a plain string, refused without saying
+  /// what to write instead. The hint shows only where it would work.
+  func testAPlainDefaultThatNamesNoValueSaysHowToWriteAFreeText() {
+    let choices = #""choices": [{"value": "a", "label": "Alpha"}]"#
+    let plain = #"is "teal", which is no choice's value"#
+    let hint = plain + #". Write a free text as {"other": "teal"}"#
+
+    func reason(_ rest: String) -> String? {
+      refusal(oneQuestion(rest + ", " + choices))?.reason
+    }
+
+    XCTAssertEqual(reason(#""type": "choice", "other": true, "default": "teal""#), hint)
+    XCTAssertEqual(reason(#""type": "multi", "other": true, "default": ["teal"]"#), hint)
+    XCTAssertEqual(reason(#""type": "choice", "default": "teal""#), plain)
+    XCTAssertEqual(reason(#""type": "multi", "default": ["teal"]"#), plain)
+    XCTAssertEqual(
+      reason(#""type": "choice", "other": true, "default": "Alpha""#),
+      #"is "Alpha", which is no choice's value"#)
+  }
+
+  /// Catches a `multi` that takes one entry too few once `other` is set, at the one size where
+  /// the free text passes the cap on choices.
+  func testAMultiWithOtherTakesOneEntryPastItsChoices() throws {
+    func body(_ count: Int, _ rest: String) -> String {
+      let choices = (0..<count).map { #"{"value": "c\#($0)"}"# }.joined(separator: ",")
+
+      return oneQuestion(#""type": "multi", "choices": [\#(choices)]\#(rest)"#)
+    }
+
+    let few = try decodeSpec(body(3, #", "other": true"#)).questions[0]
+
+    XCTAssertEqual(few.answerEntryLimit, 4)
+
+    let all = (0..<FormLimits.maxChoices).map { #""c\#($0)""# } + [#"{"other": "x"}"#]
+    let past = FormLimits.maxChoices + 1
+    let full = try decodeSpec(
+      body(
+        FormLimits.maxChoices,
+        #", "other": true, "default": [\#(all.joined(separator: ","))], "validate": {"minItems": \#(past), "maxItems": \#(past)}"#
+      )
+    ).questions[0]
+
+    XCTAssertEqual(full.answerEntryLimit, past)
+
+    for rest in ["minItems", "maxItems"] {
+      let validate = #", "validate": {"\#(rest)": \#(past)}"#
+
+      XCTAssertNotNil(refusal(body(FormLimits.maxChoices, validate)), rest)
+      XCTAssertNotNil(refusal(body(3, #", "other": true\#(validate)"#)), rest)
+    }
+
+    XCTAssertEqual(
+      refusal(
+        body(3, #", "other": true, "default": [\#(all.joined(separator: ","))]"#))?.field,
+      "items[0].default")
+  }
+
+  /// Catches a budget that counts a free text as a short value. Its record, at the cap and with
+  /// its key, is the largest entry, and every other entry is a value.
+  func testTheBudgetCountsTheFreeTextsRecordAtItsCap() throws {
+    let record = ScriptValue.record([
+      "other": .string(String(repeating: "x", count: FormLimits.maxOtherBytes))
+    ])
+    let choices = #""choices": [{"value": "a", "label": "\#(long(200))"}, {"value": "bb"}]"#
+
+    func worst(_ body: String) throws -> ScriptValue {
+      FormSpecReader.worstCase(try decodeSpec(oneQuestion(body + ", " + choices)).questions[0])
+    }
+
+    XCTAssertEqual(try worst(#""type": "choice""#), .string("xx"), "a label was counted")
+    XCTAssertEqual(try worst(#""type": "choice", "other": true"#), record)
+    XCTAssertEqual(
+      try worst(#""type": "multi", "other": true"#),
+      .array([record, .string("xx"), .string("x")]))
+    XCTAssertEqual(
+      try worst(#""type": "multi", "other": true, "validate": {"maxItems": 1}"#), .array([record]))
+
+    // Text questions fill the reply until one more will not fit, and a last one is cut to leave
+    // just room for a multi without other. The same multi with other then does not fit.
+    func form(full: Int, last: Int, other: Bool) -> String {
+      var items = (0..<full).map { #"{"id": "q\#($0)", "text": "t", "type": "text"}"# }
+
+      items.append(
+        #"{"id": "m", "text": "t", "type": "multi", "other": \#(other), "choices": [{"value": "a"}]}"#
+      )
+      items.append(
+        #"{"id": "l", "text": "t", "type": "text", "validate": {"maxLength": \#(last)}}"#)
+
+      return #"{"items": [\#(items.joined(separator: ","))]}"#
+    }
+
+    // The largest size that reads, found by halving, since each try decodes a near-full reply.
+    func largest(below limit: Int, _ reads: (Int) -> Bool) -> Int {
+      var low = 0
+      var high = limit
+
+      while high - low > 1 {
+        let middle = (low + high) / 2
+
+        if reads(middle) { low = middle } else { high = middle }
+      }
+
+      return low
+    }
+
+    let full = largest(below: FormLimits.maxItems - 1) {
+      (try? decodeSpec(form(full: $0, last: 0, other: false))) != nil
+    }
+    let last = largest(below: FormLimits.maxTextAnswerBytes + 1) {
+      (try? decodeSpec(form(full: full, last: $0, other: false))) != nil
+    }
+
+    XCTAssertLessThan(last, FormLimits.maxTextAnswerBytes)
+    XCTAssertEqual(refusal(form(full: full, last: last, other: true))?.field, "items[\(full + 1)]")
   }
 
   func testTheSpecIsCappedInBytesAndDepthAndStrictness() {
@@ -459,20 +696,20 @@ final class FormSpecTests: XCTestCase {
         {"id": "s", "text": "t", "type": "string"},
         {"id": "t", "text": "t", "type": "text", "validate": {"maxLength": 10}},
         {"id": "c", "text": "t", "type": "color"},
-        {"id": "m", "text": "t", "type": "multi", "choices": ["a", "b", "c"],
+        {"id": "m", "text": "t", "type": "multi", "choices": [{"value": "a"}, {"value": "b"}, {"value": "c"}],
          "validate": {"maxItems": 2}},
         {"id": "f", "text": "t", "type": "file", "multiple": true, "validate": {"maxItems": 2}},
         {"id": "p", "text": "t", "type": "file"},
         {"id": "i", "text": "t", "type": "integer"},
-        {"id": "o", "text": "t", "type": "choice", "choices": ["a"], "other": true}]}
+        {"id": "o", "text": "t", "type": "choice", "choices": [{"value": "a"}], "other": true}]}
       """)
 
     let long = String(repeating: "é", count: 5000)
     let result = FormOutcome.submitted(
       submission: -5, action: String(repeating: "x", count: 100),
       answers: [
-        "s": .text(long), "t": .text(long), "c": .text("#12345"), "o": .text(long),
-        "m": .list(["a", "b", "c"]), "f": .list([long, "/b", "/c"]), "p": .list([long, "/b"]),
+        "s": .text(long), "t": .text(long), "c": .text("#12345"), "o": .choice(.other(long)),
+        "m": picked("a", "b", "c"), "f": .list([long, "/b", "/c"]), "p": .list([long, "/b"]),
         "i": .number("1.5"),
       ]
     ).scriptValue(form: 1, spec: spec)!
@@ -491,7 +728,9 @@ final class FormSpecTests: XCTestCase {
     XCTAssertEqual(size(top["action"]), FormLimits.maxIDBytes)
     XCTAssertEqual(size(answers["s"]), FormLimits.maxStringAnswerBytes)
     XCTAssertEqual(size(answers["t"]), 40)
-    XCTAssertEqual(size(answers["o"]), FormLimits.maxOtherBytes)
+    guard case .record(let typed)? = answers["o"] else { return XCTFail("no free text") }
+
+    XCTAssertEqual(size(typed["other"]), FormLimits.maxOtherBytes)
     XCTAssertEqual(answers["c"], .null)
     XCTAssertEqual(answers["i"], .null)
     XCTAssertEqual(answers["m"], .array([.string("a"), .string("b")]))

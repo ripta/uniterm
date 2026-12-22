@@ -2038,9 +2038,10 @@ static Janet cfun_discard_capture(int32_t argc, Janet *argv) {
  *
  * The converter writes the struct as the spec's JSON, and checks the spelling Janet scripts use
  * for it. Keys are keywords, and so are the ids and the closed words, `:type`, `:block`, `:level`,
- * `:role`, and `:mode`. Text, choices, and string defaults are strings. A string where a keyword
- * belongs, or a keyword where a string belongs, is refused before anything is sent. The one place
- * keys are strings is a table block's `:rows`, whose keys are text the user reads.
+ * `:role`, and `:mode`. Text, string defaults, and a choice's value, label, and detail are strings.
+ * A string where a keyword belongs, or a keyword where a string belongs, is refused before anything
+ * is sent. The one place keys are strings is a table block's `:rows`, whose keys are text the user
+ * reads.
  *
  * The app reads the JSON strictly and checks every field, so the converter checks only spelling.
  */
@@ -2722,10 +2723,15 @@ static const JanetReg uniterm_cfuns[] = {
     {"ask", cfun_ask,
      "(uniterm/ask form)\n\nShows a form to the user, waits for the answer, and returns the result "
      "as a struct. The form is a struct such as {:title \"Deploy\" :items [{:id :region :text "
-     "\"Which region?\" :type :choice :choices [\"us-east\" \"eu-west\"]}] :actions [{:id :deploy "
+     "\"Which region?\" :type :choice :choices [{:value \"us-east\" :label \"US East\"} {:value "
+     "\"eu-west\"}]}] :actions [{:id :deploy "
      ":label \"Deploy\" :role :primary} {:id :cancel :role :cancel}]}. Keys, ids, and the words "
-     ":type, :block, :level, :role, and :mode are keywords. Text, choices, and string defaults are "
-     "strings, and so are the keys of a table block's :rows. A submitted form returns {:form "
+     ":type, :block, :level, :role, and :mode are keywords. Text and string defaults are "
+     "strings, and so are the keys of a table block's :rows. Each choice is a struct of :value, "
+     "which the answer names, an optional :label that the user sees, and an optional :detail shown "
+     "under the label. With :other true the user may type an answer of their own, which comes back "
+     "as {:other \"text\"}, in place of the value of a :choice or as one entry of a :multi. A "
+     "default has the answer's shape. A submitted form returns {:form "
      "handle :submission 1 :action :deploy :answers {:region \"us-east\"}}. A cancel button "
      "returns {:form handle :outcome :cancelled :action :cancel}, and closing the form returns "
      "{:form handle :outcome :dismissed}. The form's handle is discarded however the call ends. "
@@ -2779,16 +2785,19 @@ static const char helper_source[] =
     "\n"
     "(defn ask-choose\n"
     "  \"(uniterm/ask-choose prompt choices &named multiple other)\\n\\nAsks for one of the "
-    "choices, or with :multiple some of them, as an array. With :other the user may type a choice "
-    "of their own, which only one choice allows. Returns nil when the user cancelled or closed the "
-    "form. A failure raises as ask does, "
+    "choices, which are strings, or with :multiple some of them, as an array. With :other the "
+    "user may type an answer of their own, which is returned as a plain string, among the others "
+    "with :multiple. A typed answer that equals a choice is refused. Returns nil when the user "
+    "cancelled or closed the form. A failure raises as ask does, "
     "including :rate-limited when the script is out of question turns.\""
     "\n"
     "  [prompt choices &named multiple other]\n"
-    "  (when (and multiple other)\n"
-    "    (error {:kind :bad-argument :message \"a multiple choice cannot take :other\"}))\n"
-    "  (question prompt (if multiple :multi :choice)\n"
-    "           {:choices choices :other (when other true)}))\n"
+    "  (def answer\n"
+    "    (question prompt (if multiple :multi :choice)\n"
+    "             {:choices (map (fn [choice] {:value choice}) choices)\n"
+    "              :other (when other true)}))\n"
+    "  (defn plain [entry] (if (dictionary? entry) (entry :other) entry))\n"
+    "  (if (indexed? answer) (map plain answer) (plain answer)))\n"
     "\n"
     "(defn ask-number\n"
     "  \"(uniterm/ask-number prompt &named integer min max)\\n\\nAsks for a number, a whole one "

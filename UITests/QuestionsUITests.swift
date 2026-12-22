@@ -136,7 +136,7 @@ final class QuestionsUITests: UnitermUITestCase {
     {"title": "Deploy settings", "items": [
       {"block": "notice", "level": "warning", "text": "This deploys to production."},
       {"id": "region", "text": "Which region?", "detail": "Pick where the build goes.",
-       "type": "choice", "choices": ["us-east", "eu-west"], "other": true, "required": true},
+       "type": "choice", "choices": [{"value": "us-east"}, {"value": "eu-west"}], "other": true, "required": true},
       {"id": "replicas", "text": "How many replicas?", "type": "integer", "default": 3,
        "validate": {"minimum": 1, "maximum": 20}},
       {"id": "notes", "text": "Anything else?", "type": "text", "multiline": true,
@@ -324,9 +324,9 @@ final class QuestionsUITests: UnitermUITestCase {
       {"items": [
         {"id": "flag", "text": "Flag?", "type": "boolean", "default": false},
         {"id": "maybe", "text": "Maybe?", "type": "boolean"},
-        {"id": "region", "text": "Region?", "type": "choice", "choices": ["us", "eu"]},
+        {"id": "region", "text": "Region?", "type": "choice", "choices": [{"value": "us"}, {"value": "eu"}]},
         {"id": "size", "text": "Size?", "type": "choice",
-         "choices": ["a", "b", "c", "d", "e", "f"]}]}
+         "choices": [{"value": "a"}, {"value": "b"}, {"value": "c"}, {"value": "d"}, {"value": "e"}, {"value": "f"}]}]}
       """)
 
     XCTAssertEqual(opening(of: choices), "reused")
@@ -351,7 +351,7 @@ final class QuestionsUITests: UnitermUITestCase {
     let rest = try ask(
       """
       {"items": [
-        {"id": "tags", "text": "Tags?", "type": "multi", "choices": ["x", "y", "z"]},
+        {"id": "tags", "text": "Tags?", "type": "multi", "choices": [{"value": "x"}, {"value": "y"}, {"value": "z"}]},
         {"id": "accent", "text": "Accent?", "type": "color", "default": "#336699"},
         {"id": "config", "text": "Config?", "type": "file"}]}
       """)
@@ -372,6 +372,66 @@ final class QuestionsUITests: UnitermUITestCase {
     XCTAssertEqual(last["tags"] as? [String], ["x", "z"])
     XCTAssertEqual(last["accent"] as? String, "#336699ff")
     XCTAssertTrue(last["config"] is NSNull, "an unchosen file answered something")
+  }
+
+  /// Catches a choice that shows its value, a detail that never reaches the screen or the
+  /// accessibility tree, a pop-up that cannot be picked from, and a free text that does not come
+  /// back beside the checked choices. The line under the closed pop-up follows the selection.
+  func testChoicesShowLabelsAndDetailsAndAMultiTakesAFreeText() throws {
+    let app = launchQuestions()
+
+    let request = try ask(
+      """
+      {"items": [
+        {"id": "where", "text": "Where?", "type": "choice", "choices": [
+          {"value": "eu", "label": "Europe", "detail": "Closest to the team."},
+          {"value": "us", "label": "America"}]},
+        {"id": "size", "text": "Size?", "type": "choice", "choices": [
+          {"value": "s1", "label": "Small", "detail": "One core."},
+          {"value": "s2", "label": "Medium", "detail": "Two cores."},
+          {"value": "s3", "label": "Large"}, {"value": "s4", "label": "Huge"},
+          {"value": "s5", "label": "Giant"}, {"value": "s6", "label": "Vast"}]},
+        {"id": "tags", "text": "Tags?", "type": "multi", "other": true, "choices": [
+          {"value": "a", "label": "Alpha", "detail": "The first one."},
+          {"value": "b", "label": "Bravo"}]}]}
+      """)
+
+    let europe = element("question-where-choice-0", in: app)
+
+    XCTAssertTrue(europe.appears(timeout: 10))
+    XCTAssertEqual(europe.title, "Europe, Closest to the team.")
+    europe.click()
+
+    element("question-size", in: app).click()
+
+    // A menu item with a subtitle names both in its title.
+    let medium = app.menuItems["Medium, Two cores."]
+
+    XCTAssertTrue(medium.appears(timeout: 5), "the pop-up shows no subtitle")
+
+    medium.click()
+
+    let line = element("question-size-choice-detail", in: app)
+
+    XCTAssertTrue(line.appears(timeout: 5), "the selected detail is not under the pop-up")
+    XCTAssertEqual(line.value as? String, "Two cores.")
+
+    element("question-tags-choice-0", in: app).click()
+    element("question-tags-choice-other", in: app).click()
+    app.typeText("Zulu")
+    attachWindow(named: "questions-choice-details", in: app)
+    element("form-button-ok", in: app).click()
+
+    let result = answers(outcome(of: request))
+
+    XCTAssertEqual(result["where"] as? String, "eu")
+    XCTAssertEqual(result["size"] as? String, "s2")
+
+    let tags = try XCTUnwrap(result["tags"] as? [Any])
+
+    XCTAssertEqual(tags.count, 2)
+    XCTAssertEqual(tags.first as? String, "a")
+    XCTAssertEqual(tags.last as? [String: String], ["other": "Zulu"])
   }
 
   /// Catches a content block that does not draw. Each block has its own identifier.
@@ -497,7 +557,7 @@ final class QuestionsUITests: UnitermUITestCase {
     let request = try ask(
       """
       {"items": [{"id": "size", "text": "Size?", "type": "choice",
-                  "choices": ["a", "b", "c", "d", "e", "f"]}]}
+                  "choices": [{"value": "a"}, {"value": "b"}, {"value": "c"}, {"value": "d"}, {"value": "e"}, {"value": "f"}]}]}
       """)
 
     let popup = element("question-size", in: app)

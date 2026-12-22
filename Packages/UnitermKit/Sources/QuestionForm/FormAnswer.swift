@@ -7,12 +7,18 @@ public enum FormAnswer: Equatable, Sendable {
   case unanswered
   case boolean(Bool)
 
-  /// A `string`, `text`, `choice`, `color`, or single `file` answer.
+  /// A `string`, `text`, `color`, or single `file` answer.
   case text(String)
 
-  /// A `multi` or multiple `file` answer.
+  /// A multiple `file` answer.
   case list([String])
   case number(String)
+
+  /// A `choice` answer.
+  case choice(FormPick)
+
+  /// A `multi` answer.
+  case choices([FormPick])
 }
 
 /// The messages of the fields that failed, keyed by question `id`, as
@@ -108,12 +114,13 @@ enum FormAnswerValue {
     case (.color, .text(let text)):
       return FormChecker.normalizedColor(text).map { .string($0) } ?? .null
 
-    case (.multi, .list(let entries)):
-      let kept = entries.prefix(question.answerEntryLimit).map {
-        clipped($0, limit: FormLimits.maxChoiceBytes)
-      }
+    case (.choice, .choice(let pick)):
+      return self.pick(pick) ?? .null
 
-      return kept.isEmpty ? .null : .array(kept.map { .string($0) })
+    case (.multi, .choices(let picks)):
+      let kept = picks.compactMap(pick).prefix(question.answerEntryLimit)
+
+      return kept.isEmpty ? .null : .array(Array(kept))
 
     case (.file(_, let multiple, _), .list(let entries)):
       return paths(entries, multiple: multiple, question)
@@ -121,13 +128,28 @@ enum FormAnswerValue {
     case (.file(_, let multiple, _), .text(let path)):
       return paths([path], multiple: multiple, question)
 
-    case (.string, .text(let text)), (.text, .text(let text)), (.choice, .text(let text)):
+    case (.string, .text(let text)), (.text, .text(let text)):
       let kept = clipped(text, limit: question.answerByteLimit)
 
       return kept.isEmpty ? .null : .string(kept)
 
     default:
       return .null
+    }
+  }
+
+  /// A value as a string, and a free text as `{"other": "text"}`. Nil when either is empty.
+  private static func pick(_ pick: FormPick) -> ScriptValue? {
+    switch pick {
+    case .value(let value):
+      let kept = clipped(value, limit: FormLimits.maxChoiceBytes)
+
+      return kept.isEmpty ? nil : .string(kept)
+
+    case .other(let text):
+      let kept = clipped(text, limit: FormLimits.maxOtherBytes)
+
+      return kept.isEmpty ? nil : .record(["other": .string(kept)])
     }
   }
 
