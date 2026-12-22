@@ -861,6 +861,20 @@ A drop moves files within one volume. Copies come in M10.
 - The user starts a large copy and looks at the destination folder in Finder, and confirms the staging entry is greyed
   out while it runs and the finished entry is not
 - The user renames and trashes entries, and confirms the keys
+- The user confirms in Finder that the greyed staging entry carries a progress bar while the copy runs, and that the bar
+  and the grey both go when it finishes
+- The user confirms the status line during a copy: the item count, the bytes done of the total, the bar, and Stop
+- The user confirms the bar and the percentage on the staging row, in the pane that started the copy and in a second
+  pane that lists the same folder
+- The user switches to another tab during a copy, and confirms the mark on the tab that started it and that the status
+  line still shows the copy
+- The user focuses another pane during a copy, and confirms the explorer's status line still shows it
+- The user drops a second batch onto the same volume, and confirms it shows as waiting, starts in its turn, and has its
+  own Stop in the list of copies
+- The user drops a batch too large for the room that is left, and confirms it is refused at the drop with a notice that
+  says how much is needed and how much is free
+- The user stops a copy part way, and confirms nothing is left under the final name or the staging name
+- The user closes the pane and quits during a copy, and confirms the wait, Cancel, and the stop
 
 ## Decision Log
 
