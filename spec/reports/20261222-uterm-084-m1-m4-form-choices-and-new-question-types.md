@@ -219,8 +219,8 @@ Each has a Decision Log entry marked as a run best guess. No line the user decid
 
 - A misapplied keyword on an `integer` question said "a integer question". Fixed in the milestone's commit, since it
   shares the helper that words the new types' message.
-- A `string` question's field lets text replacement rewrite what the user types. In a probe, `a@omw ` became
-  `a@On my way! `. It is older than M2. Open. Filed as
+- A `string` question's field lets text replacement rewrite what the user types. In a probe, a typed `a@omw` and a space
+  became `a@On my way!`. It is older than M2. Open. Filed as
   `spec/bugs/20261222-a-string-question-lets-text-replacement-rewrite-what-is-typed.md`, committed as "File that a
   string question lets text replacement rewrite what is typed". Which `string` questions should keep their text as
   typed is a design call.
