@@ -85,7 +85,7 @@
 | [UTERM-081](UTERM-081-a-controller-can-command-the-tabs-of-a-restored-pane-it-adopts.md) | A controller that adopts a restored terminal or browser pane can command the tabs the user gives it | implemented |
 | [UTERM-082](UTERM-082-a-local-ui-run-cannot-crash-the-users-apps.md) | A local UI test run cannot crash apps the user left open, even after the test daemon restarts | implemented |
 | [UTERM-083](UTERM-083-dont-save-and-a-map-write-under-way.md) | Which answer wins when a map's close question meets a write already under way, and what quit and the inspector say then | implemented |
-| [UTERM-084](UTERM-084-form-choices-carry-a-label-and-a-detail-and-forms-ask-for-dates-and-links.md) | Form choices carry a label and a detail, `multi` takes `other`, and forms ask for email, URL, date, and date-time | accepted |
+| [UTERM-084](UTERM-084-form-choices-carry-a-label-and-a-detail-and-forms-ask-for-dates-and-links.md) | Form choices carry a label and a detail, `multi` takes `other`, and forms ask for email, URL, date, and date-time | implemented |
 | [UTERM-085](UTERM-085-a-terminal-shows-each-commands-result-and-jumps-and-copies-by-command.md) | Each terminal command shows its exit code and duration, with commands to jump between prompts and copy a command or its output, on a Ghostty patch that reports where commands are | accepted |
 | [UTERM-086](UTERM-086-a-program-can-see-every-pane-of-every-window.md) | A program holding a new read-only power lists every pane of every window with the Pane Inspector's state, and a `uniterm` verb prints the listing | draft |
 | [UTERM-087](UTERM-087-file-explorer-applet.md) | A File Explorer applet lists one folder per tab, opens files, takes drags out and drops in, and renames and trashes entries | draft |

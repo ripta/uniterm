@@ -13,12 +13,13 @@ live in this repo, so the code commits are the specs commits.
 | Milestone | Run status |
 |---|---|
 | UTERM-083 M1 | DONE |
-| UTERM-084 M1 | QUEUED |
-| UTERM-084 M2 | QUEUED |
-| UTERM-084 M3 | QUEUED |
-| UTERM-084 M4 | QUEUED |
+| UTERM-084 M1 | DONE |
+| UTERM-084 M2 | DONE |
+| UTERM-084 M3 | DONE |
+| UTERM-084 M4 | DONE, the user's checks await |
 
-The UTERM-083 M1 row is finished: UTERM-083 is implemented, and its row moved to `history.md`. No row is held or
+Both rows are finished: UTERM-083 and UTERM-084 are implemented, and their rows moved to `history.md`. The second
+row's report is `20261222-uterm-084-m1-m4-form-choices-and-new-question-types.md`. No row is held or
 blocked, and `proposals.py next` skipped none. The run is serial, with no row branch or worktree. No
 pins.
 
@@ -228,5 +229,6 @@ which proves nothing about a flake. The fixes touch no image viewer code.
   commit, since the fix is the same forwarding in the same file. Its tests are `testAMapTabCloseOverUnsavedPinsAsks`
   and the UI test `testClosingAnEditedMapTabAsks`.
 - A program that keeps editing a map holds a close or a quit at its question. Open. Filed as
-  `spec/bugs/20261222-a-program-that-keeps-editing-a-map-holds-a-close-or-a-quit-at-its-question.md`, committed as "File that a program that keeps
+  `spec/bugs/20261222-a-program-that-keeps-editing-a-map-holds-a-close-or-a-quit-at-its-question.md`, committed as
+  "File that a program that keeps
   editing a map holds a close at its question". It lays out four options for the bound.
