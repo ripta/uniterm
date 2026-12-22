@@ -164,11 +164,31 @@ it is complete. That holds for a folder as for a file.
 - The check uses the figure the volume reports, which a quota or another writer can make wrong. A copy that then runs
   out of room stops and removes its staging entry.
 - A stop or a failure removes the staging entry. Nothing partial is ever left under the final name.
-- Giving the entry its final name is the step that "How an entry gets its final name on a volume with no exclusive
-  rename" decides. On a volume that cannot do it safely, the refusal comes before the copy starts.
+- On a volume that cannot give the entry its final name safely, the copy is refused before it starts. See "A volume with
+  no exclusive rename takes no new names".
 
 Rationale: a copy that fills in place and ends part way leaves a folder that looks complete. A second drop of it is
 refused, because the name is taken. A user who trusts the half copy and erases the source loses files.
+
+**Decided by:** user, 2026-12-22
+
+### A volume with no exclusive rename takes no new names
+
+Decision: on a volume that cannot make a name only when it is free, the explorer refuses every step that puts an entry
+under a new name. That covers a move within the volume, a rename on it, and a copy or a delivered file promise onto it.
+
+- The refusal comes before the step starts, with a notice that says why.
+- The explorer learns it from the volume, through `VOL_CAP_INT_RENAME_EXCL` among its capabilities in `sys/attr.h`. M1
+  checks that the capability agrees with what the call does.
+- Entries on such a volume can still be listed, opened, dragged out, copied off, and moved to the Trash.
+- ExFAT is such a volume: a probe got "Operation not supported" from `renamex_np` with `RENAME_EXCL`. So nothing can be
+  put on a typical USB stick, or renamed there, with the explorer. FAT32 and network shares are not yet probed.
+
+Rationale: a plain rename replaces whatever holds the name, so a look followed by a rename can overwrite a file that
+another program made in between. Reserving the name with an empty entry first narrows that window and does not close it.
+A program that saves by renaming its own file over the name replaces the reservation, and the explorer's rename would
+then replace that file. Refusing is the only choice with no window, which "The safety of the user's files comes first"
+asks for.
 
 **Decided by:** user, 2026-12-22
 
@@ -389,34 +409,6 @@ A folder can be unreadable, gone, or on a mount that has stopped answering.
 2. The pane moves to the nearest folder that still exists and posts a notice. The user is never stuck, and the listing
    changes folder without being asked.
 
-### How an entry gets its final name on a volume with no exclusive rename
-
-The no-overwrite rule needs one system call that makes the new name only when it is free. `renamex_np` with
-`RENAME_EXCL` does that on APFS. A probe on ExFAT returned "Operation not supported" for it, so a USB stick has no such
-call. A plain rename works on every volume that can be written. It replaces whatever holds the name. Network shares have
-not been probed.
-
-A volume says whether it has the call, through `VOL_CAP_INT_RENAME_EXCL` among its capabilities in `sys/attr.h`. So the
-explorer can know before a drop starts, and refuse then, as "The safety of the user's files comes first" asks. M1 checks
-that the capability agrees with the call.
-
-The question covers every step that puts an entry under its final name: a move, a rename, a finished copy, and a
-delivered file promise.
-
-1. (Recommended) Refuse every such step on such a volume, before it starts, with a notice that says why: a move within
-   it, a rename on it, and a copy or a promise onto it. Nothing can be overwritten. A USB stick's files could then be
-   opened, trashed, and copied off, and nothing could be put on it or renamed. It is the only option with no window in
-   which a file can be lost, which is why the safety rule picks it.
-2. Reserve the name first. The explorer makes an empty entry of that name with an exclusive create, which fails when the
-   name is taken, and then renames the moved or copied entry over its own reservation. This stops a program that creates
-   the name. It does not stop one that saves by renaming its own file over the name, as most apps do. That file would
-   replace the reservation, and the explorer's rename would then replace that file. So a window stays, narrower than
-   option 3's. Not yet checked: that an exclusive create holds on ExFAT and on a network share, and that a rename over
-   the reservation works for a folder.
-3. A look and then a plain rename. This is the plain behavior, and it works everywhere. A file that another program
-   makes between the look and the rename is overwritten. "The safety of the user's files comes first" rules it out as
-   written.
-
 ### What the listing does with a staging entry a crash left behind
 
 "A copy arrives whole or not at all" removes a staging entry at a stop or a failure. A crash, a power loss, or a pulled
@@ -444,11 +436,13 @@ drive leaves one behind. Hidden files are listed, so the entry shows.
   listing does there. The likelihood is the higher rating for that reason. Mitigation: M1 probes each folder in a
   built app before the listing work starts, and records what the pane must show for a refusal.
 - **Two writers race for one name** — likelihood: low, impact: high. A check for the name followed by a move could
-  overwrite a file that appeared in between. Mitigation: on a volume that has it, the move and the copy refuse an
-  existing name in the same system call that makes the new entry, as the browser's downloads already do
-  (`BrowserApplet/DownloadFiles.swift:156`). A test races two moves at one name. ExFAT has no such call, and "How an
-  entry gets its final name on a volume with no exclusive rename" decides what happens there. Until it is settled, the
-  rule is unmet on those volumes.
+  overwrite a file that appeared in between. Mitigation: the move and the copy refuse an existing name in the same
+  system call that makes the new entry, as the browser's downloads already do (`BrowserApplet/DownloadFiles.swift:156`).
+  A test races two moves at one name. A volume with no such call takes no new names, per "A volume with no exclusive
+  rename takes no new names".
+- **The explorer cannot put files on a USB stick** — likelihood: high, impact: medium. ExFAT has no exclusive rename,
+  and FAT32 and network shares are not yet probed. Accepted by the user with "A volume with no exclusive rename takes no
+  new names". The notice says why, the refusal comes before anything changes, and Finder still does the job.
 - **A copy or move stops part way** — likelihood: medium, impact: high. A full disk, a pulled drive, a stop, or a crash
   can end it, and a half-copied folder that looks whole can cost the user files. Mitigation: "A copy arrives whole or
   not at all" leaves nothing under the final name, and refuses a copy up front when the destination lacks room. A notice
@@ -490,8 +484,6 @@ Two facts the design rests on are checked before any applet code.
   than the folder
 - A probe on APFS, on ExFAT, and on a network share records whether an exclusive rename works, and whether the volume's
   `VOL_CAP_INT_RENAME_EXCL` capability agrees with what the call does
-- The same probe records whether an exclusive create refuses a taken name, and whether a rename over an empty
-  reservation works for a file and for a folder
 - A probe records the free space a network share reports, beside what the share can in fact hold
 
 ### M2: The applet shell
@@ -626,8 +618,7 @@ A drop moves files within one volume. Copies come in M10.
 - Files dropped on the listing move into the shown folder, and files dropped on a folder's row move into that folder
 - A row dropped on another explorer pane's listing is taken as a drop
 - A row dropped back on its own listing does nothing and posts no notice
-- A move within a volume that has no exclusive rename does what "How an entry gets its final name on a volume with no
-  exclusive rename" settles
+- A move within a volume that has no exclusive rename is refused before it starts, with a notice that says why
 - A file whose name is taken at the destination is refused, nothing is overwritten, and a notice names each refused file
 - Two moves that race for one name leave one winner and one refusal, and a test pins it
 - The cursor shows what "What the cursor shows while a drag hovers" settles
@@ -649,8 +640,8 @@ A drop moves files within one volume. Copies come in M10.
   is free. A test pins it with an injected figure
 - A copy that runs out of room part way, though the check passed, stops and removes its staging entry
 - A test ends a copy at a full disk, at a stop, and at a crash, and in each nothing is left under the final name
-- A copy onto a volume that has no exclusive rename does what "How an entry gets its final name on a volume with no
-  exclusive rename" settles, and the refusal comes before the copy starts
+- A copy or a promise onto a volume that has no exclusive rename is refused before the copy starts, with a notice that
+  says why
 - A dropped file promise is handled as "Whether a drop takes a file promise" settles
 - While a copy or move runs, the pane shows what it is working on, and reports that it is running something
 - A close of a tab, the pane, or the window, and a quit, wait while a copy or move runs, with Cancel and a stop
@@ -672,8 +663,7 @@ A drop moves files within one volume. Copies come in M10.
 
 - Rename edits the picked entry's name in its row, and the row keeps its place in the sort order after the change
 - A rename to a taken name, an empty name, or a name with a slash is refused in the row, with the reason
-- A rename on a volume that has no exclusive rename does what "How an entry gets its final name on a volume with no
-  exclusive rename" settles
+- A rename on a volume that has no exclusive rename is refused before it starts, with a notice that says why
 - Cmd-Delete while a name is being edited deletes text and never trashes the entry
 - A rename that changes only letter case, such as `Report.txt` to `report.txt`, works on a case-insensitive volume
 - Move to Trash moves every picked entry to the system Trash, and the entries can be put back from the Trash in Finder
@@ -763,6 +753,11 @@ A drop moves files within one volume. Copies come in M10.
   without closing it. The volume reports the capability, so the refusal can come before a drop starts.
 - 2026-12-22: M9 is split into M9, for drops that move, and M10, for copies and the waiting close. Later milestones
   moved up by one. Entries above name milestones by their new numbers, and "M9" in them covers M9 and M10.
+
+- 2026-12-22: The user chose that a volume with no exclusive rename takes no new names from the explorer, which settles
+  "How an entry gets its final name on a volume with no exclusive rename". The user accepted that nothing can then be
+  put on an ExFAT volume. M1's probe of a name reservation is dropped with the option that needed it.
+- 2026-12-22: The user accepted the ADR-05 P4 deviation. A call parked in the kernel is outside uniterm's control.
 
 ## References
 
