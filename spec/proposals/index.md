@@ -85,6 +85,7 @@
 | [UTERM-081](UTERM-081-a-controller-can-command-the-tabs-of-a-restored-pane-it-adopts.md) | A controller that adopts a restored terminal or browser pane can command the tabs the user gives it | accepted |
 | [UTERM-082](UTERM-082-a-local-ui-run-cannot-crash-the-users-apps.md) | A local UI test run cannot crash apps the user left open, even after the test daemon restarts | accepted |
 | [UTERM-083](UTERM-083-dont-save-and-a-map-write-under-way.md) | Which answer wins when a map's close question meets a write already under way, and what quit and the inspector say then | draft |
+| [UTERM-084](UTERM-084-form-choices-carry-a-label-and-a-detail-and-forms-ask-for-dates-and-links.md) | Form choices carry a label and a detail, `multi` takes `other`, and forms ask for email, URL, date, and date-time | draft |
 
 ## Dependency Graph
 
@@ -156,6 +157,7 @@ UTERM-072 ← UTERM-005, UTERM-067
 UTERM-073 ← UTERM-015, UTERM-067
 UTERM-074 ← UTERM-023, UTERM-046
 UTERM-076 ← UTERM-003, UTERM-004, UTERM-021, UTERM-024, UTERM-032, UTERM-043, UTERM-063, UTERM-075
+UTERM-084 ← UTERM-022
 ```
 
 ## Not Yet Filed
