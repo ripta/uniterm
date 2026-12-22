@@ -73,6 +73,22 @@ fixed ones.
 
 ## Potential
 
+### `BrowserPageWaitTests.testAProgramsClickAndScrollOnAWaitingPageArriveAfterTheAnswerAndItsKeysAreRefused`, a held click's mouseup with activation
+
+- Seen: 2026-12-22, once, in a full local `make test-package` run in the VM. It was the local check of a land-branch
+  batch that does not touch the browser. The test was not first. It took 3.2 s.
+- Evidence: `BrowserPageWaitTests.swift:488`. The page saw `[mousedown, 1, 1, 200], [wheel, 1, 1, 200],
+  [mouseup, 1, 1, 200], [click, 1, 1, 200]`, so the mouseup and the click came with activation, where the test
+  expects none. The click and the scroll still arrived after the answer, trusted. Alone in the VM it passed 3 of 3,
+  at 1.9 to 2.2 s each.
+- Cause: unknown. Whether the held mouseup sees activation depends on WebKit's activation window. The test does not
+  record when the page received each event, or how long the alert held them.
+- Tracing: "Trace when a held click reaches a waiting page". Each logged event now carries its event time and the
+  page's time, and the failure names the page time before the alert and at its answer. The next sighting shows how
+  long WebKit held the click and how far apart the mousedown and mouseup arrived, set against a passing run's.
+- N: none. The only sighting is local.
+- Status: tracing landed. Waiting for the next sighting.
+
 ### `DataViewerUITests.testTheTabKeysAddSelectCloseAndReopenTabs`, keys into the system's open panel past the time allowance
 
 - Seen: 2026-12-21, once, in CI `app (0)` attempt 1 of #288, run 50743356333. #288 does not touch the data viewer. The
