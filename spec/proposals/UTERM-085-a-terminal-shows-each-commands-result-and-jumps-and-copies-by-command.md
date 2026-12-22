@@ -1,6 +1,6 @@
 # UTERM-085: A Terminal Shows Each Command's Result, and Jumps and Copies by Command
 
-**Status:** designing
+**Status:** accepted
 **Created:** 2026-12-21
 **Updated:** 2026-12-21
 
@@ -560,9 +560,8 @@ None.
   taking them would take forged ones too. (autonomous)
 - **A multiplexer gets none of this.** A shell inside tmux, or another multiplexer, runs on the alternate screen, and
   the multiplexer does not pass its shell's marks on. So a tab whose shells all run under a multiplexer gets no stripe,
-  jump, or copy. The project's instructions say the user works in one. Likelihood: high, since the evidence does not
-  show whether the user's shells in uniterm run under it, impact: high. No mitigation within this proposal. Not
-  accepted: the user decides at the review gate.
+  jump, or copy. Likelihood: high, impact: high. No mitigation within this proposal. Accepted by the user on
+  2026-12-21: the feature serves tabs whose shell runs directly, and a multiplexer's tabs behave as they do today.
 - **A stripe goes stale.** The stripes redraw only when something tells uniterm to ask again. Likelihood: medium,
   impact: low. Mitigation: the patch's own check runs at the end of each batch of output, each resize, and each scroll
   of the view, and M1 and M2 check a stripe after each kind of change.
@@ -825,11 +824,14 @@ Checks that only a person can judge.
   applied, since the growth check stopped adding cases to the token rule. Checks for blank rows across a reflow, prompt
   marks, the alternate screen, remapped keys, and an unreadable marks file went to M1, M3, and M5. (autonomous)
 - 2026-12-21: ADR candidate (cuts across the system): a command the user invokes and cannot run says why, on every path,
-  for every applet. Undecided: it rests on the addition of a reason to the command registry, which the user has not
-  kept.
-- 2026-12-21: The user kept the rule that drops marks from a program's output. Replayed marks now carry a nonce of their
-  own that never switches the token filter on. The restore decision said the marks "carry the new session's token only
-  when the tab's shell is one whose patched integration sends it".
+  for every applet. Declined on 2026-12-21: a command's reason is optional, so the claim does not hold for every
+  command.
+- 2026-12-21: Review gate: kept all. The user kept the restore, the reason on unavailable commands, and the terminal's
+  context menu with the jump target's mark, and the patch's upstream shape, and accepted the multiplexer risk.
+- 2026-12-21: Accepted by the user. Upstream Ghostty was checked first: its main branch, 757 commits past the pin, has
+  no command iterator and no call that reports where commands are, so the patch is still needed.
+- 2026-12-21: No decision earns an ADR. The token rule and the marks file shape one applet, and ADR-06 already covers
+  stored payloads.
 
 ## References
 
