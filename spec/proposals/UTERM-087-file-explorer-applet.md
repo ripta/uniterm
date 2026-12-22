@@ -564,15 +564,15 @@ None. Every question is settled above.
   lists what finished and what did not. Nothing is retried on the next launch, per ADR-03.
 - **Finder stops reading the date as an unfinished copy** — likelihood: low, impact: low. The behavior is undocumented.
   Mitigation: no safety rests on it. The staging entry would then show in Finder as an ordinary file under its staging
-  name. M13 has the user look at a running copy in Finder.
+  name. M16 has the user look at a running copy in Finder.
 - **The tab mark changes a tab bar every applet shares** — likelihood: low, impact: medium. Mitigation: the mark draws
-  only when an applet reports progress for a tab, no other applet reports any, and M10 runs the other applets' tab
+  only when an applet reports progress for a tab, no other applet reports any, and M11 runs the other applets' tab
   classes.
 - **The free space a volume reports is wrong** — likelihood: low, impact: low. A quota or another writer can make it so.
   Mitigation: a copy that runs out of room removes its staging entry, so the destination is as it was.
 - **Widening the contract breaks the waiting close for saves** — likelihood: low, impact: high. A save cut short loses
   the user's edits. Mitigation: the waiting close keeps one implementation, the tests for a save under way keep passing,
-  and M10 adds a test with a save and a copy in one pane.
+  and M12 adds a test with a save and a copy in one pane.
 - **A stalled mount hangs a listing** — likelihood: low, impact: medium. Mitigation: file work runs on the explorer's
   own queues, and the pane shows a waiting view with a way out.
 - **A very large or very busy folder floods the pane** — likelihood: medium, impact: low. Mitigation: the listing
@@ -586,7 +586,7 @@ None. Every question is settled above.
   every entry, and Move to Trash can be put back.
 - **A UI test cannot drive a file drag between panes** — likelihood: medium, impact: low. No UI test drags a file today,
   and no test may drive Finder. Mitigation: package tests drive the drop handler with a pasteboard fixture, a UI test
-  drags between two test-owned panes where XCTest allows it, and M13 has the user drag to and from another app.
+  drags between two test-owned panes where XCTest allows it, and M16 has the user drag to and from another app.
 
 ## Milestones
 
@@ -749,7 +749,7 @@ A drop moves files within one volume. Copies come in M10.
   folders, so a link into the folder is caught
 - No drop handling or move runs on the main thread
 
-### M10: Copies, and the close that waits
+### M10: Copies
 
 **Status:** NOT STARTED
 
@@ -773,7 +773,13 @@ A drop moves files within one volume. Copies come in M10.
 - A test ends a copy at a full disk, at a stop, and at a crash, and in each nothing is left under the final name
 - A copy or a promise onto a volume that has no exclusive rename is refused before the copy starts, with a notice that
   says why
-- A dropped file promise is handled as "A drop takes a file promise" says
+- A notice says what a finished copy copied, and to where, and what a stopped one did and did not finish
+- No copy runs on the main thread
+
+### M11: Copy progress, and copies that wait
+
+**Status:** NOT STARTED
+
 - While a copy or move runs, the pane shows what it is working on, and reports that it is running something
 - The status line counts items and bytes done of the total, and the staging row shows a bar and a percentage
 - The copy publishes its progress on the staging entry, and withdraws it when the copy ends, stops, or fails
@@ -787,6 +793,11 @@ A drop moves files within one volume. Copies come in M10.
 - With several copies, the status line counts them, and its list gives each a stop that ends only that copy
 - The tab bar draws the mark only for a tab whose applet reports progress, and the UI classes for the other applets'
   tabs still pass
+
+### M12: The close that waits
+
+**Status:** NOT STARTED
+
 - A close of a tab, the pane, or the window, and a quit, wait while a copy or move runs, with Cancel and a stop
 - The explorer lists and stops its copies and moves through the same contract members and the same host code as a save
   under way. Where those name saves only, they are widened in place. No second waiting close exists beside the first
@@ -796,11 +807,18 @@ A drop moves files within one volume. Copies come in M10.
 - A quit that stops a copy does not wait for the staging entry's removal, and an entry left behind is handled as "A
   staging entry left behind is marked, with an offer to remove it" says
 - The staging entry of a copy still running, in this pane or another, is never treated as left behind
-- A notice says what a finished copy copied, and to where, and what a stopped one did and did not finish
 - UTERM-083 carries a "Superseded in part by UTERM-087" marker on "The applet contract for saves under way"
-- No copy runs on the main thread
 
-### M11: Rename and Move to Trash
+### M13: File promises
+
+**Status:** NOT STARTED
+
+- A dropped file promise is handled as "A drop takes a file promise" says
+- The other app writes a promised file into a staging folder, and the explorer places it by the same rules as any copy
+- A promised item shows as pending until it arrives, and a notice reports a promise that has not arrived by the timeout
+- A promise onto a volume that has no exclusive rename is refused before the other app is asked to write
+
+### M14: Rename and Move to Trash
 
 **Status:** NOT STARTED
 
@@ -820,7 +838,7 @@ A drop moves files within one volume. Copies come in M10.
 - An entry that cannot be renamed or trashed posts a notice that says why
 - No rename or Trash call runs on the main thread
 
-### M12: Screenshot, inspector, and docs
+### M15: Screenshot, inspector, and docs
 
 **Status:** NOT STARTED
 
@@ -834,7 +852,7 @@ A drop moves files within one volume. Copies come in M10.
   a note that Finder does not document the date
 - The "File explorer applet" section leaves `spec/ideas.md`
 
-### M13: The user's check
+### M16: The user's check
 
 **Status:** NOT STARTED
 
@@ -865,11 +883,11 @@ A drop moves files within one volume. Copies come in M10.
   rename, so the no-overwrite rule had no mechanism there. That is the open question on such volumes, and the race
   risk now says so. It found that a folder copy that ends part way leaves a folder that looks whole, which is the open
   question on an interrupted copy. It found that a program could read a folder outside its read scope from a
-  screenshot, which "What the ADRs require of the explorer" now forbids, with checks on M2, M5, and M12. The close
+  screenshot, which "What the ADRs require of the explorer" now forbids, with checks on M2, M5, and M15. The close
   question gained the option that waits, as UTERM-083 does. M5's `list-panes` check contradicted M7's and is
   corrected. A check on M8 needed M9, and one on M3 needed M4, and both moved. UTERM-083 joined the dependencies.
   Dropping on a tab left M8, since no decision covers it. The implementation findings are checks on M2, M3, M9, and
-  M11.
+  M14.
 - 2026-12-22 (new-proposal, override pending): on "Entries drag out, and files drop in", the critique recommends that
   a drop move only when the drag's source allows a move. The omission is confirmed. The harm, a file moved out of
   another app's own storage, was not tested against an app.
@@ -880,9 +898,9 @@ A drop moves files within one volume. Copies come in M10.
   question on volumes with no exclusive rename covered moves and renames and left out a finished copy, so it now
   covers every step that names an entry. The close question's first option did not say that it widens UTERM-083's
   contract and brings an ADR-05 P2 deviation, and now does. Its implementation findings are checks on M2, M5, M6, M7,
-  M9, and M12.
+  M9, and M15.
 - 2026-12-22: The closing re-check held all three changes and converged, after three passes. Its implementation
-  findings are checks on M9 and M11.
+  findings are checks on M9 and M14.
 
 - 2026-12-22: The user set the safety of the user's files as the first rule of every file operation. An unsafe step is
   refused, not done a less safe way, and the refusal comes before anything changes where that can be known.
@@ -943,6 +961,9 @@ A drop moves files within one volume. Copies come in M10.
 - 2026-12-22 (addition): The user chose that progress follows the copy: the staging row in every listing, the pane's
   status line on every tab, a list with a stop for each copy, and a mark on the tab. The mark changes the shared tab
   bar.
+
+- 2026-12-22: M10 is split into M10 for copies, M11 for progress and waiting copies, M12 for the close that waits, and
+  M13 for file promises. Later milestones moved up by three, and entries above name them by their new numbers.
 
 ## References
 
