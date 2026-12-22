@@ -4,12 +4,10 @@
   /// Holds each map write until a file exists, so a UI test quits while a save is under way. A UI
   /// test sets `UNITERM_TEST_HOLD_MAP_WRITE` to the path of that file. A write that reaches the
   /// hold writes `<release file>.held`, which the test waits for before it goes on. The hold never
-  /// lasts for a set time.
+  /// lasts for a set time. A held write that has returned writes `<release file>.written`.
   enum MapWriteHoldTestHook {
     static func hold(environment: [String: String]) -> (@Sendable () async -> Void)? {
-      guard let path = environment["UNITERM_TEST_HOLD_MAP_WRITE"], path.hasPrefix("/") else {
-        return nil
-      }
+      guard let path = releasePath(environment) else { return nil }
 
       return {
         await withCheckedContinuation { continuation in
@@ -20,6 +18,20 @@
           }
         }
       }
+    }
+
+    static func written(environment: [String: String]) -> (@Sendable () -> Void)? {
+      guard let path = releasePath(environment) else { return nil }
+
+      return { FileManager.default.createFile(atPath: path + ".written", contents: Data()) }
+    }
+
+    private static func releasePath(_ environment: [String: String]) -> String? {
+      guard let path = environment["UNITERM_TEST_HOLD_MAP_WRITE"], path.hasPrefix("/") else {
+        return nil
+      }
+
+      return path
     }
   }
 #endif

@@ -90,6 +90,26 @@ final class PaneStatusHost: AppletHost {
   }
 
   func applet(
+    _ applet: any Applet, askUnsaved question: AppletUnsavedQuestion, lifetime: LinkLifetime
+  ) async -> AppletUnsavedAnswer {
+    guard let window else { return .cancel }
+
+    return await window.applet(applet, askUnsaved: question, lifetime: lifetime)
+  }
+
+  func applet(_ applet: any Applet, awaitSaves wait: AppletSaveWait, lifetime: LinkLifetime) async
+    -> AppletSaveWaitAnswer
+  {
+    guard let window else { return .cancel }
+
+    return await window.applet(applet, awaitSaves: wait, lifetime: lifetime)
+  }
+
+  func applet(_ applet: any Applet, savePrompting: Bool) {
+    window?.applet(applet, savePrompting: savePrompting)
+  }
+
+  func applet(
     _ applet: any Applet, askPermission request: AppletPermissionRequest, lifetime: LinkLifetime?
   ) async -> AppletPermissionAnswer {
     guard let window else { return .deny }

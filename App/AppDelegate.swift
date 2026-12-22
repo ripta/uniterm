@@ -682,6 +682,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     #if DEBUG
       MapViewerApplet.holdWrites = MapWriteHoldTestHook.hold(environment: debugEnvironment)
+      MapViewerApplet.noteHeldWrite = MapWriteHoldTestHook.written(environment: debugEnvironment)
     #endif
 
     let restorationList: [AppletRestoration] = [

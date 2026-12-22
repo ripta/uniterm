@@ -34,9 +34,9 @@ public struct UnsavedParty {
 /// Settles the saves and the unsaved work a close or a quit would lose. It waits for the saves under
 /// way, then asks about what is still unsaved, until nothing is left that the user did not let go.
 ///
-/// The user lets work go by name: with Don't Save, or by stopping its save. A save no wait named is
-/// never stopped. An edit made after the user let a tab go is asked about again, as is one on a tab
-/// no question named.
+/// The user lets work go by name: with Don't Save, or by stopping its save. A named file whose save
+/// has not begun is then never started. A save no wait named is never stopped. An edit made after
+/// the user let a tab go is asked about again, as is one on a tab no question named.
 @MainActor
 public final class UnsavedSettlement {
   private struct Entry: Hashable {
@@ -69,12 +69,15 @@ public final class UnsavedSettlement {
     var saved = true
     var done = false
 
-    /// The parties whose save has returned. What they still hold unsaved is not being saved.
-    var finished: Set<ObjectIdentifier> = []
+    /// The listed files whose save has started.
+    var begun: Set<File> = []
+
+    /// The listed files whose save has returned. One still unsaved is not being saved.
+    var finished: Set<File> = []
 
     private var waiters: [CheckedContinuation<Void, Never>] = []
 
-    /// Returns after the next party's save returns, or at once when all have.
+    /// Returns after the next file's save returns, or at once when all have.
     @MainActor func next() async {
       guard !done else { return }
 
@@ -98,6 +101,9 @@ public final class UnsavedSettlement {
 
   /// Asks about the entries. The second argument names the files whose saves the user stopped.
   private let ask: ([AppletUnsavedWork], [String]) async -> AppletUnsavedAnswer
+
+  /// The task a Save answer's saves last ran in, which a test waits out.
+  private(set) var saveTask: Task<Void, Never>?
 
   private var letGo: Set<Entry> = []
   private var stopped: [String] = []
@@ -160,10 +166,12 @@ public final class UnsavedSettlement {
   }
 
   /// Shows one wait over the files `files` gives, and acts on the user's choice. A stop reaches the
-  /// saves of the named files and no other. False when the user cancelled.
+  /// named files and no other. False when the user cancelled.
+  ///
+  /// `waiting` gives the entries a Save answer has not started to save.
   private func wait(
-    for files: @escaping () -> [Listed], isOver: @escaping @MainActor () -> Bool,
-    untilOver: @escaping @MainActor () async -> Void
+    for files: @escaping () -> [Listed], waiting: @escaping () -> [Listed] = { [] },
+    isOver: @escaping @MainActor () -> Bool, untilOver: @escaping @MainActor () async -> Void
   ) async -> Bool {
     let shown = files()
     let named = Set(shown.map { File($0.party, $0.work) })
@@ -193,7 +201,7 @@ public final class UnsavedSettlement {
       replacesShownWait = true
 
       // What the user read about the stop is no longer true, so they are asked again.
-      if waitDetail() == detail { stopSaves(of: named) }
+      if waitDetail() == detail { stopSaves(of: named, waiting: waiting()) }
 
       return true
 
@@ -202,16 +210,25 @@ public final class UnsavedSettlement {
     }
   }
 
-  private func stopSaves(of named: Set<File>) {
+  /// Stops the named files: a save under way is stopped, and one that has not begun is never
+  /// started. Both are let go, and named where the lost edits are.
+  private func stopSaves(of named: Set<File>, waiting: [Listed]) {
     for party in parties() {
       let running = party.saving().filter { named.contains(File(party, $0)) }
+      let runningTabs = Set(running.map(\.tab))
+      let unbegun = waiting.filter {
+        $0.party.id == party.id && named.contains(File($0.party, $0.work))
+          && !runningTabs.contains($0.work.tab)
+      }.map(\.work)
+      let dropped = running + unbegun
 
-      guard !running.isEmpty else { continue }
+      guard !dropped.isEmpty else { continue }
 
-      letGo.formUnion(running.map { Entry(party, $0) })
-      stopped += running.map(\.label)
+      letGo.formUnion(dropped.map { Entry(party, $0) })
+      stopped += dropped.map(\.label)
       stops += 1
-      party.stopSaves(Set(running.map(\.tab)))
+
+      if !running.isEmpty { party.stopSaves(runningTabs) }
     }
   }
 
@@ -227,19 +244,29 @@ public final class UnsavedSettlement {
   /// Saves what a question listed, with the same wait and the same two choices while it runs. False
   /// when the close should not go on: the user cancelled, or a save failed.
   ///
-  /// A cancel leaves the save already running alone, and starts no save that has not begun.
+  /// Each entry is saved on its own, so a choice made at the wait reaches the ones not yet begun. A
+  /// cancel leaves the save already running alone, and starts no save that has not begun.
   private func save(_ holding: [(UnsavedParty, [AppletUnsavedWork])]) async -> Bool {
     let progress = Progress()
+    let listed: [Listed] = holding.flatMap { party, works in works.map { (party, $0) } }
     let stopsBefore = stops
 
     // A save that needs no time has ended when this returns, so it shows no wait.
     let task = Task.immediate { [self] in
-      for (party, listed) in holding {
+      for (party, work) in listed {
         if Task.isCancelled { break }
 
-        let saved = await party.save(listed)
+        // A stop at an earlier wait let this one go before it began.
+        if letGo.contains(Entry(party, work)) { continue }
 
-        progress.finished.insert(party.id)
+        let file = File(party, work)
+        let stopsAtStart = stops
+
+        progress.begun.insert(file)
+
+        let saved = await party.save([work])
+
+        progress.finished.insert(file)
         progress.advance()
 
         if saved { continue }
@@ -247,23 +274,21 @@ public final class UnsavedSettlement {
         progress.saved = false
 
         // A stopped entry does not keep the later ones from being saved. A failed one does.
-        if stops == stopsBefore { break }
+        if stops == stopsAtStart { break }
       }
 
       progress.done = true
       progress.advance()
     }
 
-    // The files still being saved: the listed ones whose save has not returned, and any other save
+    saveTask = task
+
+    // The files still to be saved: the listed ones whose save has not returned, and any other save
     // under way. A file the user let go or one whose save failed is not among them.
     let files = { [self] () -> [Listed] in
-      var files: [Listed] = holding.flatMap { party, listed -> [Listed] in
-        guard !progress.finished.contains(party.id) else { return [] }
-
-        let unsaved = Set(party.unsaved().map(\.tab))
-
-        return listed.filter { unsaved.contains($0.tab) && !letGo.contains(Entry(party, $0)) }
-          .map { (party, $0) }
+      var files = listed.filter { party, work in
+        !progress.finished.contains(File(party, work)) && !letGo.contains(Entry(party, work))
+          && party.unsaved().contains { $0.tab == work.tab }
       }
 
       let pending = Set(files.map { File($0.party, $0.work) })
@@ -273,6 +298,10 @@ public final class UnsavedSettlement {
       return files
     }
 
+    let waiting = { () -> [Listed] in
+      listed.filter { !progress.begun.contains(File($0.party, $0.work)) }
+    }
+
     while !progress.done {
       guard !files().isEmpty else {
         await progress.next()
@@ -280,7 +309,8 @@ public final class UnsavedSettlement {
       }
 
       let going = await wait(
-        for: files, isOver: { progress.done }, untilOver: { await progress.next() })
+        for: files, waiting: waiting, isOver: { progress.done },
+        untilOver: { await progress.next() })
 
       guard going else {
         task.cancel()

@@ -71,6 +71,22 @@ final class EventHost: AppletHost {
   func issueCloseStamp() -> UInt64 { recording.issueCloseStamp() }
 
   func applet(
+    _ applet: any Applet, askUnsaved question: AppletUnsavedQuestion, lifetime: LinkLifetime
+  ) async -> AppletUnsavedAnswer {
+    await recording.applet(applet, askUnsaved: question, lifetime: lifetime)
+  }
+
+  func applet(_ applet: any Applet, awaitSaves wait: AppletSaveWait, lifetime: LinkLifetime) async
+    -> AppletSaveWaitAnswer
+  {
+    await recording.applet(applet, awaitSaves: wait, lifetime: lifetime)
+  }
+
+  func applet(_ applet: any Applet, savePrompting: Bool) {
+    recording.applet(applet, savePrompting: savePrompting)
+  }
+
+  func applet(
     _ applet: any Applet, take kind: ProgramBudgetKind, for source: ProgramBudgetSource?,
     move: () -> Bool
   ) throws(AppletCommandError) -> Bool {

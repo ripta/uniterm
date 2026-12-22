@@ -33,6 +33,20 @@ public struct CloseConfirmation: Sendable, Equatable {
 public typealias CloseConfirmer =
   @MainActor (_ request: CloseConfirmation, _ window: NSWindow?) async -> Bool
 
+/// How the sheet of a wait for saves ended.
+public enum SaveWaitResponse: Sendable, Equatable {
+  case stop
+  case cancel
+
+  /// The lifetime took the sheet down, with no choice from the user.
+  case ended
+}
+
+/// Shows the wait for saves under way, and says how its sheet ended. Tests replace it.
+public typealias SaveWaitConfirmer =
+  @MainActor (_ request: CloseConfirmation, _ window: NSWindow?, _ lifetime: LinkLifetime) async ->
+  SaveWaitResponse
+
 public enum CloseDialog {
   /// The most labels the dialog lists before it counts the rest.
   static let visibleLabels = 8
@@ -65,12 +79,16 @@ public enum CloseDialog {
     await ask(request, window, lifetime: lifetime)
   }
 
-  /// Shows the wait for saves under way, and returns true when the user chose to stop them. It is
-  /// always a sheet, since a modal alert would hold the main thread while the save needs it. A
-  /// window that is not on screen is brought forward first.
+  /// Shows the wait for saves under way. It is always a sheet, since a modal alert would hold the
+  /// main thread while the save needs it. A window that is not on screen is brought forward first.
+  ///
+  /// The sheet can end by the user's button or by its lifetime before the caller resumes, so the
+  /// two answer with different codes, and a click is never read as the lifetime's end.
   @MainActor
-  public static let presentSaveWait: HandoffConfirmer = { request, window, lifetime in
-    guard let window, lifetime?.hasEnded != true else { return false }
+  public static let presentSaveWait: SaveWaitConfirmer = { request, window, lifetime in
+    if lifetime.hasEnded { return .ended }
+
+    guard let window else { return .cancel }
 
     if !window.isVisible || window.isMiniaturized {
       WindowSet.bringForward(window)
@@ -78,15 +96,19 @@ public enum CloseDialog {
     }
 
     let alert = alert(for: request, identifier: "save-wait")
-    let handler = lifetime?.onEnd { [weak window] in
-      window?.endSheet(alert.window, returnCode: .alertFirstButtonReturn)
+    let handler = lifetime.onEnd { [weak window] in
+      window?.endSheet(alert.window, returnCode: .abort)
     }
 
     let response = await alert.beginSheetModal(for: window)
 
-    lifetime?.removeHandler(handler)
+    lifetime.removeHandler(handler)
 
-    return response == .alertSecondButtonReturn
+    switch response {
+    case .alertSecondButtonReturn: return .stop
+    case .abort: return .ended
+    default: return .cancel
+    }
   }
 
   /// The alert a question shows. Cancel comes first and takes Return.

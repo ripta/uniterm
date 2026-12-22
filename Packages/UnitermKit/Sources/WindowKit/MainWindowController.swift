@@ -354,7 +354,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   private(set) var pendingGuard: Task<Void, Never>?
 
   /// Shows the wait for saves under way. Tests replace it.
-  var saveWaitConfirmer: HandoffConfirmer = CloseDialog.presentSaveWait
+  var saveWaitConfirmer: SaveWaitConfirmer = CloseDialog.presentSaveWait
 
   /// How long a save may run before the wait shows. Tests set it to zero, so none sleeps.
   var saveWaitDelay = Duration.milliseconds(300)

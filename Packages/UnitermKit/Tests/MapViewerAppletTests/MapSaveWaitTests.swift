@@ -529,27 +529,53 @@ final class MapSaveWaitTests: XCTestCase {
     XCTAssertEqual(rig.applet.unsavedWork.map(\.label), ["a.geojson", "c.geojson"])
   }
 
-  /// Catches a cancelled close that goes on to save the entries its Save had not reached, which
-  /// for an untitled tab opens a save panel.
-  func testCancelAfterASaveStartsNoLaterSave() async throws {
+  /// Catches a cancelled Save that goes on to the entries it had not reached, which for an
+  /// untitled tab opens a save panel.
+  func testACancelledSaveStartsNoLaterSave() async throws {
+    let rig = try await rig(["a.geojson", "b.geojson"])
+    let listed = rig.applet.unsavedWork
+    let held = try hold(rig, tab: rig.applet.tabs[0], at: .write)
+    let saving = Task { await rig.applet.saveUnsavedWork(listed) }
+    await held.step.entered()
+
+    saving.cancel()
+    await held.step.open()
+    let saved = await saving.value
+
+    XCTAssertFalse(saved)
+    XCTAssertNotEqual(try Data(contentsOf: rig.files[0]), rig.originals[0])
+    XCTAssertEqual(try Data(contentsOf: rig.files[1]), rig.originals[1])
+    XCTAssertTrue(rig.applet.tabs[1].isDirty)
+  }
+
+  /// Catches a Stop Saving after a Save answer that stops only the running write, so a file the
+  /// sheet named is written all the same, or whose pins are not kept for Reopen.
+  func testStopAfterASaveAnswerStartsNoSaveTheSheetNamed() async throws {
     let rig = try await rig(["a.geojson", "b.geojson", "c.geojson"])
     let first = rig.applet.tabs[0]
     let second = rig.applet.tabs[1]
+    let pins = second.document
     let held = try hold(rig, tab: first, at: .write)
     rig.host.unsavedAnswer = .save
-    rig.host.saveWaitAnswers = [.cancel]
+    rig.host.saveWaitAnswers = [.stop]
 
     let result = await rig.applet.closeTabs(ids: [first.id, second.id])
 
-    XCTAssertEqual(result, .declined)
+    XCTAssertEqual(result, .closed)
+    XCTAssertEqual(rig.host.saveWaits.map(\.labels), [["a.geojson", "b.geojson"]])
+    XCTAssertEqual(rig.host.unsavedQuestions.count, 1)
 
     await held.step.open()
-    await first.untilSaveEnds()
-    await second.untilSaveEnds()
-
-    XCTAssertNotEqual(try Data(contentsOf: rig.files[0]), rig.originals[0])
     XCTAssertEqual(try Data(contentsOf: rig.files[1]), rig.originals[1])
-    XCTAssertTrue(second.isDirty)
+
+    let stamp = try XCTUnwrap(rig.applet.closedTabStamps.last)
+    _ = rig.applet.reopenTab(stamp: stamp, startingIn: nil, select: true)
+    let reopened = rig.applet.selected
+    await reopened.untilSettled()
+
+    XCTAssertEqual(reopened.record.path, rig.files[1].path)
+    XCTAssertEqual(reopened.document, pins)
+    XCTAssertTrue(reopened.isDirty)
   }
 
   /// Catches a save the host is not told about, so the inspector names no file while it runs, or
@@ -627,7 +653,7 @@ final class MapSaveWaitTests: XCTestCase {
 
     let began = expectation(forNotification: NSWindow.willBeginSheetNotification, object: window)
     let asking = Task { await MapTab.runConflictAlert("a.geojson", window) }
-    await fulfillment(of: [began])
+    await fulfillment(of: [began], timeout: 10)
 
     asking.cancel()
     let choice = await asking.value
@@ -650,7 +676,7 @@ final class MapSaveWaitTests: XCTestCase {
       suggestedName: "Pins.geojson", folder: NSTemporaryDirectory(), message: "Save",
       contentTypes: [.json])
     let asking = Task { await MapTab.runSavePanel(request, window) }
-    await fulfillment(of: [began])
+    await fulfillment(of: [began], timeout: 10)
 
     asking.cancel()
     let chosen = await asking.value

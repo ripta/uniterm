@@ -139,6 +139,9 @@ public protocol AppletHost: AnyObject {
   /// The question ends as a cancel when the lifetime does, and it waits its turn behind the
   /// window's other questions that carry a lifetime. A host that cannot ask answers cancel, so a
   /// close it cannot ask about never loses work.
+  ///
+  /// The protocol has no default for it, nor for the two calls below, so a host that forwards to
+  /// another cannot drop one by omission.
   func applet(
     _ applet: any Applet, askUnsaved question: AppletUnsavedQuestion, lifetime: LinkLifetime
   ) async -> AppletUnsavedAnswer
@@ -261,23 +264,6 @@ extension AppletHost {
 
   /// A host with no tab actions offers no menu.
   public func applet(_ applet: any Applet, menuForTab tab: AppletTabID) -> NSMenu? { nil }
-
-  /// A host that has no way to ask cancels, so work is never lost by omission.
-  public func applet(
-    _ applet: any Applet, askUnsaved question: AppletUnsavedQuestion, lifetime: LinkLifetime
-  ) async -> AppletUnsavedAnswer { .cancel }
-
-  /// A host that has no way to show a wait waits for the saves in silence, and stops none.
-  public func applet(_ applet: any Applet, awaitSaves wait: AppletSaveWait, lifetime: LinkLifetime)
-    async -> AppletSaveWaitAnswer
-  {
-    await wait.untilOver()
-
-    return lifetime.hasEnded ? .cancel : .ended
-  }
-
-  /// A host that shows no wait has nothing to take down.
-  public func applet(_ applet: any Applet, savePrompting: Bool) {}
 
   /// A host that has no way to ask denies, so a permission is never granted by omission.
   public func applet(

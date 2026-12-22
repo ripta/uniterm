@@ -770,6 +770,13 @@ private final class BareHost: AppletHost {
   { false }
   func issueCloseStamp() -> UInt64 { 0 }
   func applet(
+    _ applet: any Applet, askUnsaved question: AppletUnsavedQuestion, lifetime: LinkLifetime
+  ) async -> AppletUnsavedAnswer { .cancel }
+  func applet(_ applet: any Applet, awaitSaves wait: AppletSaveWait, lifetime: LinkLifetime) async
+    -> AppletSaveWaitAnswer
+  { .cancel }
+  func applet(_ applet: any Applet, savePrompting: Bool) {}
+  func applet(
     _ applet: any Applet, take kind: ProgramBudgetKind, for source: ProgramBudgetSource?,
     move: () -> Bool
   ) throws(AppletCommandError) -> Bool { move() }

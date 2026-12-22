@@ -26,7 +26,9 @@ None.
   under way".
 - ADR-05 P4: a replace already under way when the user picks Close and Stop Saving keeps running after the pane closes.
   No carve-out covers it. It cannot be bounded, since uniterm cannot end a call parked in the kernel, as on a mount
-  that does not answer. The late-outcome notice reports it when it lands.
+  that does not answer. The late-outcome notice reports it when it lands. While it runs, the replace is not listed as a
+  save under way, so no wait and no inspector field names it, and one that never returns is never reported. A write
+  parked before its check is also left to return, and can then only remove its staging file.
 
 ## Summary
 
@@ -77,7 +79,9 @@ makes by name.
 - While it waits, a sheet on the window says it is waiting for the save of the named file. It offers Cancel, which
   cancels the close and leaves the save running, and Close and Stop Saving. A save that ends within a fraction of a
   second shows no sheet. The sheet brings a hidden or minimized window forward. When the saves under way change, or
-  what a stop would cost does, the sheet is shown again. Stop Saving stops only the saves the sheet named.
+  what a stop would cost does, the sheet is shown again. Stop Saving reaches only the files the sheet named. It stops
+  a save under way, and never starts one that has not begun, as after a Save answer. Either counts as stopped, with the
+  same outcome for its edits.
 - Once the save ends, the close goes on as today. It asks only about what is still unsaved: edits made after the save
   began, or the pins of a save that failed. A failed save leaves the pane open with its failure shown.
 - Close and Stop Saving stops the write before it replaces the file, closes the pane, and keeps the pins in the closed
@@ -126,9 +130,10 @@ Decision: quit waits for every save under way, the way a close does, then asks.
 - Before it asks about unsaved work, quit waits for each map save under way. The active window says the quit waits for
   the save of the named files. It offers Cancel, which cancels the quit and leaves the saves running, and Quit and Stop
   Saving.
-- Quit and Stop Saving stops each write the wait named before its replace and lets those tabs go. The quit then asks only about tabs
-  that had no save stopped, so it never asks again about a file the user just chose to stop. Its text says the stopped
-  files' edits are lost, since a quit keeps no Reopen record and the layout never holds pins.
+- Quit and Stop Saving stops each write the wait named before its replace, starts no save the wait named that has not
+  begun, and lets those tabs go. The quit then asks only about tabs that had no save stopped, so it never asks again
+  about a file the user just chose to stop. Its text says the stopped files' edits are lost, since a quit keeps no
+  Reopen record and the layout never holds pins.
 - The stop returns at once and never waits on a write's thread. A write whose replace had begun when the stop came
   may land or may be cut off as the app ends. See Risks.
 - The save that the quit question's own Save answer starts gets the same wait, with the same two choices. A Save on a
@@ -316,8 +321,18 @@ No one-way door: every change is in the one app binary. No layout, stored, or wi
 - A window close and a close of the last pane keep nothing to reopen, so their wait says the edits are lost. See
   Decision Log.
 - Cancel at the wait for a Save answer leaves the save already running alone and starts no other. See Decision Log.
-- Stop Saving reaches only the saves the sheet named. A save that started while the sheet was up brings the sheet back
-  with its name.
+- Stop Saving reaches only the files the sheet named. A save that started while the sheet was up brings the sheet back
+  with its name. After a Save answer each listed entry is saved on its own, so a named entry whose save has not begun
+  is never started, and counts as stopped.
+- The host each applet holds forwards the wait, a save's own questions, and the question about unsaved work to its
+  window. These three host members have no default, so a forwarding host that drops one does not compile. Before, a map
+  tab close waited in silence, Clear File Pins did too, and no wait stepped down for a save's question.
+- The same gap left a map tab close with unsaved pins doing nothing, since map tabs were added. Package tests through a
+  map pane's own host, and `MapViewerUITests`, now cover it.
+- The wait's sheet tells the user's button from its own end, so a Cancel that the end of the save overtakes still
+  cancels the close.
+- `MapViewerUITests` drives a held write in the app: a quit, a tab close, and Clear File Pins each show the wait, and
+  stopping leaves the file as it was. Opening another file has no test through a real pane's host.
 - A pane that becomes the last one during its wait is shown the wait again, with the lost-edits text, before a stop
   counts.
 - Residual: a Save As whose write passed its last check before the tab moved to another file writes the new file, and
@@ -405,6 +420,13 @@ No one-way door: every change is in the one app binary. No layout, stored, or wi
   cannot see would hold a close or a quit with no sign why. (autonomous)
 - 2026-12-22: Listed ADR-05 P4 under ADR Deviations, as a run best guess after review. The close decision already
   stated the reading in its prose. No code changed. (autonomous)
+- 2026-12-22: Amended the close and quit decisions, as a run best guess after the row review. The close decision said
+  "Stop Saving stops only the saves the sheet named", and the quit decision said "stops each write the wait named".
+  After a Save answer the wait also names files whose save has not begun, and those were written after Stop Saving.
+  Stop Saving now starts none of them and treats each as stopped. (autonomous)
+- 2026-12-22: Widened the ADR-05 P4 entry under ADR Deviations, as a run best guess after the row review. It did not
+  say that the replace is not listed as a save under way, that one which never returns is never reported, or that a
+  write parked before its check is also left to return. No code changed for it. (autonomous)
 
 ## References
 

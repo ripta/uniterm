@@ -131,15 +131,23 @@ public final class MapViewerApplet: Applet, SourceReplacing, TabAdding, ViewerTa
     /// A UI test sets this to hold each map write until it lets it go. A pane takes it as it is
     /// built.
     public static var holdWrites: (@Sendable () async -> Void)?
+
+    /// Runs after a held write has returned, so a UI test knows what the write left behind.
+    public static var noteHeldWrite: (@Sendable () -> Void)?
   #endif
 
   private static func fileWriter() -> MapFileWriter {
     #if DEBUG
       if let hold = holdWrites {
+        let note = noteHeldWrite
+
         return { bytes, url, mayReplace in
           await hold()
 
-          return await FileReplacement.write(bytes, to: url, replacingIf: mayReplace)
+          let result = await FileReplacement.write(bytes, to: url, replacingIf: mayReplace)
+
+          note?()
+          return result
         }
       }
     #endif

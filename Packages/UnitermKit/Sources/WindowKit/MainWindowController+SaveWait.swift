@@ -9,8 +9,9 @@ extension MainWindowController {
     await awaitSaves(wait, lifetime: lifetime)
   }
 
-  /// A wait on this window steps down while a save asks here, and comes back after. Stepping down
-  /// ends the wait's sheet first, so the window never holds the two at once.
+  /// Steps the waits on this window down while a save asks here, and brings them back after.
+  ///
+  /// Stepping down ends a wait's sheet first, so the window never holds the two at once.
   public func applet(_ applet: any Applet, savePrompting: Bool) {
     if savePrompting {
       savePrompts += 1
@@ -22,9 +23,13 @@ extension MainWindowController {
     }
   }
 
-  /// Shows the wait on this window while its saves run. A save that ends within the grace shows
-  /// nothing, so a quick one never flashes a sheet. A window that is already asking shows the wait
-  /// once it is done. A wait that goes stale comes down before the user can choose under it.
+  /// Shows the wait on this window while its saves run.
+  ///
+  /// A save that ends within the grace shows nothing, so a quick one never flashes a sheet. A window
+  /// that is already asking shows the wait once it is done.
+  ///
+  /// A wait that goes stale comes down before the user can choose under it. A button the user
+  /// clicked counts even when the sheet's end overtakes it.
   func awaitSaves(_ wait: AppletSaveWait, lifetime: LinkLifetime) async -> AppletSaveWaitAnswer {
     if saveWaitDelay > .zero, !wait.replacesShownWait, !wait.isOver() {
       let signal = OneShotSignal()
@@ -69,19 +74,20 @@ extension MainWindowController {
       saveWaitSheets.append((sheet, wait))
       seen = true
 
-      let stop = await saveWaitConfirmer(
+      let response = await saveWaitConfirmer(
         CloseConfirmation(
           title: wait.title, detail: wait.detail, labels: wait.labels,
           confirmTitle: wait.stopTitle, cancelTitle: "Cancel"), window, sheet)
-
-      let steppedDown = sheet.hasEnded
 
       saveWaitSheets.removeAll { $0.sheet === sheet }
       lifetime.removeHandler(handler)
       watcher.cancel()
 
-      if stop { return .stop }
-      if !steppedDown { return .cancel }
+      switch response {
+      case .stop: return .stop
+      case .cancel: return .cancel
+      case .ended: continue
+      }
     }
   }
 
