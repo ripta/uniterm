@@ -11,6 +11,8 @@ import OSLog
 /// history, with no page code and no back-forward cache. A tab that holds unsent input or that
 /// shows a post result is spared, with a marker and a "Rebuild Tab" action. A rebuild never resends
 /// a form and never asks. A dialog on the page is the one thing it waits for.
+///
+/// `BrowserTab.rebuildAfterRun` says when a rebuild ends the old page's content process.
 extension BrowserApplet {
   /// The tabs the run owned, and the pop-ups its scripted pages opened.
   private func tabs(endedBy caller: AppletCaller?) -> [BrowserTab] {
@@ -106,7 +108,8 @@ extension BrowserApplet {
 
   /// Rebuilds a tab now. A rebuild answers no question but an open dialog, which it waits for, so a
   /// download, an external-app, or a resend question open at run end is answered no by the rebuild
-  /// itself, as recovery from a lost content process answers it.
+  /// itself, as recovery from a lost content process answers it. Which processes the rebuild ends
+  /// is in `BrowserTab.rebuildAfterRun`.
   func rebuild(_ tab: BrowserTab) {
     sparedTabs.remove(tab.id)
     rebuildWaiting.remove(tab.id)

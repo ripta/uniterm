@@ -12,8 +12,9 @@
 ## Impacts
 
 - UTERM-080 — M2, and "What ends a fullscreen when uniterm or the user asks, and the page does not answer?". UTERM-080
-  M4 depends on M2. When another tab's dialog blocks a fullscreen page's content process, it sends `cancelOperation`
-  under this proposal's 10 s bound, or dismisses that dialog if a probe shows the exit waits.
+  M4 depends on M2. When another tab's dialog blocks a fullscreen page's content process, it dismisses that dialog while
+  WebKit's window is up, since a probe showed that the exit waits for the dialog. M4 also changes that decision: the
+  10 s bound never offers Replace Page or End Page for a page whose process serves another tab's dialog.
 
 ## ADR Deviations
 
@@ -285,8 +286,9 @@ Decision: uniterm asks the page to leave, waits 10 s, then asks the user about t
 - uniterm's panels already show over its own full-screen windows. None has been tried over WebKit's. M1's first check
   tries it. If the panel does not show there, uniterm ends the page's process when the 10 s run out, with no question.
 
-A tab switch away from a busy page leaves WebKit's window over the screen until the bound runs out. The panel then shows
-over it. "Replace Page" on a tab that is no longer selected ends its page, and the tab loads again when the user selects
+A tab switch away from a busy page takes WebKit's window off the screen at once. On macOS 26 the page still reads
+fullscreen until it answers, so the panel shows after 10 s. On macOS 27 the fullscreen ends at the switch, and nothing is
+asked. "Replace Page" on a tab that is no longer selected ends its page, and the tab loads again when the user selects
 it, as a lost background tab does.
 
 The panel takes the keyboard only on the Space the page covers. A closed page is watched only while WebKit's window is
@@ -295,6 +297,7 @@ shows in a window of its own, and closing the page takes that window away. If it
 user, and only their own "Keep Waiting" lets the page go on. The watch holds no web view, and it is the only way back.
 
 Amended 2026-12-20; see Decision Log.
+Superseded in part by UTERM-080; see Decision Log.
 
 Rationale: bringing uniterm's window forward leaves the page over it, as a probe showed. Ending the process at 10 s with
 no question would discard work, so it is only the fallback. Ending the process freed the screen in a probe where the web
@@ -467,8 +470,8 @@ None.
   by mouse, by keyboard, and with VoiceOver
 - "Keep Waiting" ends nothing. "Replace Page" gives the screen back and loads the page again in the pane. The panel goes
   away when the page leaves fullscreen on its own
-- A program that fills the screen with a busy page and then selects another tab cannot keep the screen. The panel shows
-  after 10 s, and "Replace Page" closes WebKit's window
+- A program that fills the screen with a busy page and then selects another tab cannot keep the screen. The screen comes back
+  at the switch, and a page still held in fullscreen is asked about after 10 s
 - The panel asks whether or not the page holds unsent input. When macOS does not let uniterm end the process, the user is
   told, and nothing claims success
 - After "Keep Waiting", the user's next Esc starts a new 10 s, also when the tab is no longer selected. Selecting the tab
@@ -711,6 +714,22 @@ None.
   Space. The decision also said nothing of ADR-05 P4. It says now how the watch on a closed page meets it. Starting the
   10 s over for a page in its dialog, and moving the keyboard as the user changes Spaces, are guesses. If wrong, the cost
   is a question that comes later, or a panel that needs a click first.
+- 2026-12-20: Correction of fact, found when the tests ran on macOS 26.7.4 and 27.3. The decision "What ends a fullscreen
+  when uniterm or the user asks, and the page does not answer?" said "A tab switch away from a busy page leaves WebKit's
+  window over the screen until the bound runs out. The panel then shows over it. "Replace Page" on a tab that is no longer
+  selected ends its page, and the tab loads again when the user selects". M2's check said "- A program that fills the
+  screen with a busy page and then selects another tab cannot keep the screen. The panel shows after 10 s, and "Replace
+  Page" closes WebKit's window". On both builds WebKit's window leaves at the switch. On 26.7.4 the busy page still reads
+  fullscreen, so the panel shows after 10 s. On 27.3 the fullscreen ends at the switch, so nothing is asked.
+- 2026-12-20: Superseded in part by UTERM-080. The decision "What ends a fullscreen when uniterm or the user asks, and
+  the page does not answer?" stands, except that the 10 s bound never offers Replace Page or End Page for a page whose
+  process serves another tab's dialog. While WebKit's window is up, the bound dismisses that tab's dialog and waits
+  again. While the window is gone, it only waits again. UTERM-080 M4 made the change, since either button would end the
+  other tab's page too. Its As built block has the probe behind it.
+- 2026-12-20: Correction of fact. Impacts said "M4 depends on M2. When another tab's dialog blocks a fullscreen page's
+  content process, it sends `cancelOperation` under this proposal's 10 s bound, or dismisses that dialog if a probe
+  shows the exit waits." UTERM-080 M4 sends no `cancelOperation`. Its probe found that the exit waits for the dialog
+  on every build, so M4 dismisses the dialog instead, and it changes the 10 s bound as the entry above says.
 
 ## References
 

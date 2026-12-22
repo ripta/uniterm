@@ -113,6 +113,7 @@ final class FakeFullscreenSubject: FullscreenSubject {
   var isUp = true
   var place = FullscreenPlace.activeSpace
   var waitsInItsOwnDialog = false
+  var waitsOnAnotherTabsDialog = false
   var holdsUnsentInput = false
   var reloadsOnReplace = true
   var endResult = ProcessEnd.ended
@@ -122,6 +123,7 @@ final class FakeFullscreenSubject: FullscreenSubject {
 
   private(set) var ended = 0
   private(set) var replaced = 0
+  private(set) var dismissed = 0
 
   func escapeTarget(of window: NSWindow?) -> EscapeTarget? {
     if window === pageWindow { return .page }
@@ -136,6 +138,11 @@ final class FakeFullscreenSubject: FullscreenSubject {
   }
 
   func replacePage() { replaced += 1 }
+
+  func dismissTheDialogsItWaitsOn() {
+    dismissed += 1
+    waitsOnAnotherTabsDialog = false
+  }
 
   func endsOnItsOwn() -> Bool { spinEnds.isEmpty ? false : spinEnds.removeFirst() }
 }
@@ -232,6 +239,43 @@ final class FullscreenBoundTests: XCTestCase {
     timer.fire()
 
     XCTAssertEqual(bound.phase, .asking)
+  }
+
+  /// Catches a page whose process serves another tab's dialog that is asked about after WebKit's
+  /// window left, where Replace Page would end the other tab's page. The wait starts over, and the
+  /// other tab's dialog is left for the user to answer.
+  func testAPageThatWaitsOnAnotherTabsDialogIsNotAskedAboutOnceItsWindowIsGone() {
+    subject.waitsOnAnotherTabsDialog = true
+    subject.place = .gone
+
+    bound.requestToLeave()
+    timer.fire()
+    timer.fire()
+
+    XCTAssertTrue(app.panels.isEmpty, "the panel offered to end the other tab's page")
+    XCTAssertEqual(bound.phase, .waiting)
+    XCTAssertEqual(subject.dismissed, 0, "a dialog nothing covers was dismissed for the user")
+    XCTAssertEqual(subject.ended, 0)
+  }
+
+  /// Catches a page whose process serves another tab's dialog that is asked about while WebKit's
+  /// window is still up. The other tab's dialog is dismissed once, which frees the exit, and the wait
+  /// starts over. A page that still has not left after that is asked about as any other.
+  func testAPageThatWaitsOnAnotherTabsDialogHasItDismissedWhileItsWindowIsUp() {
+    subject.waitsOnAnotherTabsDialog = true
+
+    bound.requestToLeave()
+    timer.fire()
+
+    XCTAssertTrue(app.panels.isEmpty, "the panel offered to end the other tab's page")
+    XCTAssertEqual(subject.dismissed, 1)
+    XCTAssertEqual(bound.phase, .waiting)
+
+    timer.fire()
+
+    XCTAssertEqual(subject.dismissed, 1, "the dialog was dismissed twice")
+    XCTAssertEqual(app.shown.count, 1, "nothing asks about a page that stays after the dismissal")
+    XCTAssertEqual(subject.ended, 0)
   }
 
   /// Catches a panel that keeps the keyboard when the user swipes away from the page, where they type

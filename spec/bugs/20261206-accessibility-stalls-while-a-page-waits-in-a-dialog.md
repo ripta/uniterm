@@ -1,6 +1,6 @@
 # Accessibility queries stall while a browser page waits in its own dialog
 
-**Status:** proposed (UTERM-080)
+**Status:** fixed 2026-12-20
 **Estimate:** medium; two non-trivial decisions: whether the debugger pause view is covered too, and whether the page
 leaves the tree while a card shows or while its process is blocked. Both wait on a UI test that confirms the cause.
 Triage judged the fix trivial, and the 2026-12-07 sweep's critic disputed it (see "Sweep critique").
@@ -125,3 +125,20 @@ card. The test and its candidates are on the local branch `agent/discovery/uterm
   does not stall the snapshot the way a dialog does.
 
 The results are in UTERM-080 under "Facts checked on 2026-12-15".
+
+## Fixed, 2026-12-20
+
+UTERM-080 fixed it in four milestones. A page under its own dialog card leaves the accessibility tree, and so does a page
+whose content process serves another tab's waiting dialog, such as a pop-up whose opener waits in `alert()`. The card,
+or a note that names the waiting tab, answers in its place and takes the keyboard. A query for the card answers while
+the page waits, and the two UI tests that hung on it pass. Capture and PDF output refuse such a page instead of waiting
+on it. A run's end and the hang bound no longer kill a process that another tab's dialog waits in.
+
+A pop-up in fullscreen whose opener asks with `alert()` cannot leave fullscreen on any macOS build probed, so uniterm
+dismisses the opener's dialog and the pane's banner names the tab. The fullscreen bound never offers to replace such a
+page. What stays undone is in UTERM-080's "As built" blocks. The parts a user can meet:
+
+- VoiceOver was not tried. Hearing the pane's banner, and the cursor's place in the dialog and pop-up cases, are hand
+  checks.
+- A run pop-up that is busy, or waits inside its opener's dialog, when the run ends keeps running its code in the
+  spared opener's process. The user accepted this limit. See UTERM-080 M3's "As built".

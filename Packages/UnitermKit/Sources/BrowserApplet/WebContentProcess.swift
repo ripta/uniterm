@@ -31,22 +31,29 @@ struct WebContentProcess: Sendable {
   typealias Sample = @Sendable (pid_t) -> ProcessSample?
   typealias Identify = @Sendable (pid_t) -> ContentProcessIdentity?
   typealias Signal = @Sendable (ContentProcessIdentity, Int32) -> ProcessInspection.SignalResult
+  typealias ReadIdentifier = @MainActor @Sendable (WKWebView) -> pid_t?
 
   var pathOf: PathOf
   var sample: Sample
   var identify: Identify
   var signal: Signal
 
+  /// Reads the id of a view's content process. A test supplies one that names made-up processes, or
+  /// none, as on a macOS that does not report it.
+  var readIdentifier: ReadIdentifier
+
   init(
     pathOf: @escaping PathOf = WebContentProcess.executablePath,
     sample: @escaping Sample = WebContentProcess.usage,
     identify: @escaping Identify = WebContentProcess.startIdentity,
-    signal: @escaping Signal = WebContentProcess.guardedSignal
+    signal: @escaping Signal = WebContentProcess.guardedSignal,
+    readIdentifier: @escaping ReadIdentifier = WebContentProcess.privateIdentifier
   ) {
     self.pathOf = pathOf
     self.sample = sample
     self.identify = identify
     self.signal = signal
+    self.readIdentifier = readIdentifier
   }
 
   static let live = WebContentProcess()
@@ -60,6 +67,8 @@ struct WebContentProcess: Sendable {
     }
   }
 
+  static let privateIdentifier: ReadIdentifier = { PrivateWebKit.contentProcessIdentifier(of: $0) }
+
   static let guardedSignal: Signal = { identity, number in
     ProcessInspection.signal(
       number, pid: identity.pid, startedMicroseconds: identity.startedMicroseconds)
@@ -72,7 +81,7 @@ struct WebContentProcess: Sendable {
   /// The content process of `view`, or nil when it has none yet or this macOS does not report it.
   @MainActor
   func identifier(of view: WKWebView) -> pid_t? {
-    PrivateWebKit.contentProcessIdentifier(of: view)
+    readIdentifier(view)
   }
 
   /// The content process of `view` with the time it started, or nil when it has none or the
@@ -123,18 +132,20 @@ struct WebContentProcess: Sendable {
     }
   }
 
-  /// Ends the content process a closed tab left, when no live web view in the app uses it. A busy
-  /// page is not a hung one, and a tab that shares the process may be busy. Returns whether it
-  /// signalled.
+  /// Ends a content process that no live web view in the app uses. A busy page is not a hung one,
+  /// and a tab that shares the process may be busy. Returns whether it signalled.
   ///
   /// Live views are compared by id alone, and no token is read for them. A live view on the id
   /// means a tab uses that process, whichever process it is now.
+  ///
+  /// `besides` is a view the caller is about to drop, which is still registered and does not count
+  /// as a user.
   @MainActor
   @discardableResult
-  func killUnused(_ identity: ContentProcessIdentity) -> Bool {
+  func killUnused(_ identity: ContentProcessIdentity, besides dropping: WKWebView? = nil) -> Bool {
     let pid = identity.pid
 
-    guard !LiveContentViews.contains(where: { identifier(of: $0) == pid }) else {
+    guard !LiveContentViews.contains(where: { $0 !== dropping && identifier(of: $0) == pid }) else {
       Self.log.notice("not ending process \(pid): a live tab shares it")
       return false
     }

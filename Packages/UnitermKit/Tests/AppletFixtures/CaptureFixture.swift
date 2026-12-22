@@ -23,8 +23,8 @@ import AppletKit
 
     public var mode = Mode.immediate
 
-    /// The reason every capture fails with, when set.
-    public var failure: CaptureReason?
+    /// The failure every capture fails with, when set.
+    public var failure: CaptureFailure?
     public var clamped = false
 
     /// The density of the image it makes, when it is not the request's. A capture reports the
@@ -85,7 +85,7 @@ import AppletKit
       }
 
       if let failure {
-        completion(.failure(CaptureFailure(failure)))
+        completion(.failure(failure))
         return
       }
 

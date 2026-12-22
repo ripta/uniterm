@@ -110,7 +110,7 @@
 | [20261206-page-fullscreen-is-promised-and-never-enabled](20261206-page-fullscreen-is-promised-and-never-enabled.md) | The docs and the review text say a page may enter fullscreen, and no browser tab allows it | fixed |
 | [20261206-suspended-driver-strip-cuts-its-sentence](20261206-suspended-driver-strip-cuts-its-sentence.md) | A suspended driver's strip cuts the sentence about page code in a narrow pane | fixed |
 | [20261206-examples-say-uniterm-run-and-a-tab-has-no-such-command](20261206-examples-say-uniterm-run-and-a-tab-has-no-such-command.md) | The examples say to run `uniterm run` from a tab, and a tab's `PATH` does not hold the command | proposed |
-| [20261206-accessibility-stalls-while-a-page-waits-in-a-dialog](20261206-accessibility-stalls-while-a-page-waits-in-a-dialog.md) | Accessibility queries stall while a browser page waits in its own dialog | proposed |
+| [20261206-accessibility-stalls-while-a-page-waits-in-a-dialog](20261206-accessibility-stalls-while-a-page-waits-in-a-dialog.md) | Accessibility queries stall while a browser page waits in its own dialog | fixed |
 | [20261206-repl-shows-os-log-errors-before-its-prompt](20261206-repl-shows-os-log-errors-before-its-prompt.md) | A REPL pane shows macOS log errors before its first prompt | fixed |
 | [20261206-adopted-restored-members-give-the-controller-no-tab](20261206-adopted-restored-members-give-the-controller-no-tab.md) | A restored terminal or browser pane that a controller adopts gives it no tab to command | proposed |
 | [20261206-ev-sleep-returns-at-once-in-scripts](20261206-ev-sleep-returns-at-once-in-scripts.md) | `ev/sleep` in a script returns at once and drops the rest of its function | fixed |
@@ -161,3 +161,6 @@
 | [20261219-a-fast-program-draws-before-its-pane-is-sized](20261219-a-fast-program-draws-before-its-pane-is-sized.md) | A program that draws at once can draw on a grid its pane does not have | fixed |
 | [20261219-many-open-pdfs-can-use-up-the-dispatch-threads](20261219-many-open-pdfs-can-use-up-the-dispatch-threads.md) | Opening many PDFs uses up the process's dispatch threads | fixed |
 | [20261220-a-uniterm-crash-leaves-no-macos-crash-report](20261220-a-uniterm-crash-leaves-no-macos-crash-report.md) | A crash of uniterm ends with an ordinary exit status and leaves no macOS crash report | fixed |
+| [20261220-the-raw-inspector-is-off-on-macos-27-3](20261220-the-raw-inspector-is-off-on-macos-27-3.md) | The raw inspector is off on macOS 27.3, since its WebKit dropped two commands the raw table admits | open |
+| [20261220-a-console-watch-goes-silent-after-a-tab-switch](20261220-a-console-watch-goes-silent-after-a-tab-switch.md) | A program's console watch stops reporting after it selects another tab, and sends no event that says so | open |
+| [20261220-the-users-first-scroll-on-a-new-pop-up-is-lost](20261220-the-users-first-scroll-on-a-new-pop-up-is-lost.md) | The user's first scroll on a newly opened pop-up may not reach the page (not confirmed) | open |

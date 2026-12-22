@@ -724,6 +724,113 @@ final class BrowserFullscreenTests: XCTestCase {
     tab.fullscreenStateOf = { $0.fullscreenState }
   }
 
+  // MARK: A page whose process serves another tab's dialog
+
+  /// The answers a dialog got, in order.
+  private final class Answers {
+    var all: [PageDialog.Answer] = []
+  }
+
+  /// Opens a pop-up from the opener, which shares the opener's content process, and holds a dialog
+  /// for the opener as its page would raise one. Then the pop-up reads as fullscreen, and the user's
+  /// Esc asks it to leave. The bound's panel is in the test's hands.
+  ///
+  /// The dialog is held before the pop-up reads as fullscreen, so only the bound acts on it here.
+  private func popUpOverAWaitingOpener(
+    timer: ManualHangTimer, app: FakeFullscreenEnvironment, webkit: NSWindow?
+  ) async throws -> (
+    harness: BrowserHarness, opener: BrowserTab, popup: BrowserTab, answers: Answers
+  ) {
+    var policy = timer.policy
+
+    policy.environment = app.environment
+
+    let harness = try await BrowserHarness.make(
+      services: .testing(hang: policy), hosting: .window, handler: Self.handler())
+
+    addTeardownBlock { @MainActor in
+      webkit?.close()
+      harness.stop()
+    }
+
+    let (opener, popup) = await openPopUp(in: harness)
+    let answers = Answers()
+    let dialog = PageDialog(kind: .confirm, message: "Keep going?", source: "", tab: opener) {
+      answers.all.append($0)
+    }
+
+    XCTAssertTrue(harness.applet.tab(opener, present: dialog))
+    XCTAssertTrue(
+      PageWaits.tab(keeping: popup) === opener, "the pop-up does not wait on the opener")
+
+    fillTheScreen(with: popup, in: webkit)
+    popup.fullscreenBound.requestToLeave()
+
+    return (harness, opener, popup, answers)
+  }
+
+  /// Catches the panel offered for a pop-up whose opener waits in a dialog, after WebKit's window
+  /// left, as a tab switch to the opener does on macOS 26. The pop-up cannot leave while its process
+  /// serves the opener's dialog, and Replace Page would end the opener's page with its question. The
+  /// wait starts over instead, and the dialog waits for the user. Once the dialog is answered, a page
+  /// that still has not left is asked about.
+  func testAPopUpWhoseOpenerWaitsIsNotAskedAboutWhileWebKitsWindowIsGone() async throws {
+    let timer = ManualHangTimer()
+    let app = FakeFullscreenEnvironment()
+    let (harness, opener, popup, answers) = try await popUpOverAWaitingOpener(
+      timer: timer, app: app, webkit: nil)
+
+    XCTAssertEqual(popup.place, .gone)
+
+    timer.fire()
+    timer.fire()
+
+    XCTAssertTrue(
+      app.panels.isEmpty, "the bound offered to end the process the opener's dialog waits in")
+    XCTAssertEqual(popup.fullscreenBound.phase, .waiting)
+    XCTAssertTrue(answers.all.isEmpty, "the opener's dialog was answered for the user")
+
+    let dialog = try XCTUnwrap(harness.applet.dialogs.first(for: opener))
+
+    harness.applet.dialogs.settle(dialog, .accepted)
+    timer.fire()
+
+    XCTAssertEqual(app.shown.count, 1, "nothing asks about a page that stays after the answer")
+  }
+
+  /// Catches the panel offered for a pop-up whose opener waits in a dialog while WebKit's window is
+  /// up. Neither Esc nor the cancel sent when the dialog starts ends the fullscreen while the process
+  /// waits on the opener's dialog, and Replace Page would end the opener's page.
+  /// When the wait runs out, the opener's dialog is dismissed, the pane says so and names the tab,
+  /// and the wait starts over for the exit that the answer frees.
+  func testAPopUpWhoseOpenerWaitsHasTheOpenersDialogDismissedWhileWebKitsWindowIsUp() async throws {
+    let timer = ManualHangTimer()
+    let app = FakeFullscreenEnvironment()
+    let webkit = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 10, height: 10), styleMask: .borderless,
+      backing: .buffered, defer: false)
+
+    webkit.isReleasedWhenClosed = false
+    webkit.orderFrontRegardless()
+
+    let (harness, opener, popup, answers) = try await popUpOverAWaitingOpener(
+      timer: timer, app: app, webkit: webkit)
+
+    XCTAssertNotEqual(popup.place, .gone)
+
+    timer.fire()
+
+    XCTAssertTrue(
+      app.panels.isEmpty, "the bound offered to end the process the opener's dialog waits in")
+    XCTAssertEqual(answers.all, [.dismissed], "the opener's dialog still holds the process")
+    XCTAssertNil(harness.applet.dialogs.first(for: opener))
+    XCTAssertEqual(popup.fullscreenBound.phase, .waiting)
+    XCTAssertEqual(
+      harness.host.recording.banners.last??.text,
+      "uniterm dismissed the dialog in the tab \u{201C}Opener\u{201D}. A page in fullscreen shares that "
+        + "tab's process and cannot answer while the dialog waits.")
+  }
+
   private static let looksUp = "typeof document.documentElement.requestFullscreen"
 
   /// Catches a page that loses its fullscreen function for good because nothing of the page touched

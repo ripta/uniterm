@@ -19,9 +19,13 @@ import AppletKit
 /// target is refused with `noContent` instead of an image of nothing. A tab whose first load failed
 /// shows the error page, which is a capture of its own, so it is not refused.
 ///
-/// A page that waits on one of its own dialogs is refused with `pageBlocked`. The page's process is
-/// stopped in the dialog, and `takeSnapshot` and `createPDF` do not complete until the dialog is
-/// answered. Waiting would run the host's time bound out, and a late image would never be used.
+/// A page whose content process serves a waiting dialog is refused with `pageBlocked`, by the rule
+/// in `PageWaits`. That is a page under its own dialog, or one that shares its process with another
+/// tab's, such as a pop-up whose opener waits in `alert()`. The process is stopped in the dialog, and
+/// `takeSnapshot` and `createPDF` do not complete until the dialog is answered. Waiting would run
+/// the host's time bound out, and a late image would never be used. The refusal names the waiting
+/// tab as much as the caller may be told, and carries the user's version too, for the notice the
+/// user reads of a program's failure.
 ///
 /// A program's capture shows only tabs it opened. A tab capture shows the selected tab, and a pane
 /// capture also shows every title in the tab bar, so each of them must be the caller's own. The
@@ -58,8 +62,10 @@ extension BrowserApplet: PaneCapturing, TabScoping {
       return
     }
 
-    guard dialogs.first(for: tab) == nil else {
-      completion(.failure(CaptureFailure(.pageBlocked)))
+    if let block = pageBlock(of: tab, for: request.caller.identity) {
+      let user = request.caller.identity == nil ? nil : pageBlock(of: tab, for: nil)
+
+      completion(.failure(CaptureFailure(pageBlocked: block, user: user)))
       return
     }
 

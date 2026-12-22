@@ -166,6 +166,10 @@ final class BrowserPageUITests: UnitermUITestCase {
       ).firstMatch.exists, "the question does not name the address")
     XCTAssertTrue(sheet.buttons["Open in Maps"].exists, "the question offers no Open")
 
+    // The tab holds WebKit's policy decision for the link while the question waits. The page's
+    // process goes on running, so a query of the page answers, and the page stays in reach.
+    XCTAssertTrue(link.exists, "the page does not answer while the question waits")
+
     let cancel = sheet.buttons["Cancel"]
 
     XCTAssertTrue(cancel.exists, "the question offers no Cancel")
@@ -560,6 +564,321 @@ final class BrowserPageUITests: UnitermUITestCase {
     XCTAssertTrue(
       pollUntil(timeout: 20) { noDownloadSegment(in: window) },
       "the segment stayed after the long download finished")
+  }
+
+  // MARK: A page that waits in a dialog
+
+  /// Asks with `call` once the server serves `/go.txt`, which the test writes when it is ready. Each
+  /// key it hears and the answer go to `/report`, so the test sees a key reach the page without
+  /// asking the app.
+  private static func asking(_ call: String) -> String {
+    """
+    <!doctype html><title>Asking</title><p>Asking fixture</p>
+    <script>
+    document.addEventListener('keydown', function (e) { fetch('/report?key=' + e.key); });
+    function poll() {
+      fetch('/go.txt').then(function (answer) {
+        if (!answer.ok) { setTimeout(poll, 200); return; }
+        var said = \(call);
+        fetch('/report?answered=' + encodeURIComponent(String(said)));
+      });
+    }
+    poll();
+    </script>
+    """
+  }
+
+  /// Opens a pop-up from a link the user clicks. Once the server serves `/go.txt`, it says so and
+  /// calls `alert()` from the background, where its tab waits for the user.
+  private static let waiter = """
+    <!doctype html><title>Waiter</title>
+    <p><a href="/popup.html" target="_blank">Open the pop-up</a></p>
+    <script>
+    function poll() {
+      fetch('/go.txt').then(function (answer) {
+        if (!answer.ok) { setTimeout(poll, 200); return; }
+        navigator.sendBeacon('/report?asking');
+        alert('The synthetic opener asks.');
+      });
+    }
+    poll();
+    </script>
+    """
+
+  private static let popup = """
+    <!doctype html><title>Popup</title><body style="height:4000px"><p>Popup fixture</p>
+    <script>
+    document.addEventListener('keydown', function (e) { fetch('/report?key=' + e.key); });
+    document.addEventListener('mousedown', function () {
+      fetch('/report?down=' + navigator.userActivation.isActive);
+    });
+    addEventListener('wheel', function () { fetch('/report?wheel'); }, { passive: true });
+    </script>
+    """
+
+  /// Holds a frame of another site, which opens the pop-up and later calls `alert()` itself. The
+  /// frame's address names this page's port, which only the page knows.
+  private static let framer = """
+    <!doctype html><title>Framer</title><p>Framer fixture</p>
+    <iframe id=frame style="width:100%;height:200px"></iframe>
+    <script>
+    document.getElementById('frame').src = 'http://localhost:' + location.port + '/frame.html';
+    </script>
+    """
+
+  /// Opens the pop-up with `window.open` from the user's click, which keeps the pop-up in the
+  /// frame's browsing context group. A link with `target=_blank` implies `noopener` in WebKit, and
+  /// its pop-up from another site's frame ran in a process of its own in a probe, which left
+  /// nothing for the rule to decide.
+  private static let frame = """
+    <!doctype html><title>Frame</title>
+    <p><a id=open href="#">Open the pop-up from the frame</a></p>
+    <script>
+    document.getElementById('open').addEventListener('click', function (e) {
+      e.preventDefault();
+      window.open('/popup.html');
+    });
+    function poll() {
+      fetch('/go.txt').then(function (answer) {
+        if (!answer.ok) { setTimeout(poll, 200); return; }
+        navigator.sendBeacon('/report?asking');
+        alert('The synthetic frame asks.');
+      });
+    }
+    poll();
+    </script>
+    """
+
+  private var hook: String { scratch + "-browser-hook" }
+
+  /// The identifier of the element in the app with keyboard focus, or nil when none has it. The read
+  /// is an accessibility query, so it answers only while every page it reaches answers.
+  private func focusedIdentifier(in app: XCUIApplication) -> String? {
+    let focused = app.descendants(matching: .any)
+      .matching(NSPredicate(format: "hasKeyboardFocus == true")).firstMatch
+
+    return focused.exists ? focused.identifier : nil
+  }
+
+  /// The class of the view that holds the keyboard in the key window, read through the debug hook,
+  /// which never asks accessibility.
+  private func firstResponder() -> String {
+    try? FileManager.default.removeItem(atPath: hook + "/describe-fullscreen.done")
+    FileManager.default.createFile(atPath: hook + "/describe-fullscreen", contents: Data())
+
+    let lines = (waitForFile(hook + "/describe-fullscreen.done", timeout: 10) ?? "")
+      .split(separator: "\n").map(String.init)
+
+    return lines.first { $0.hasPrefix("first-responder: ") }
+      .map { String($0.dropFirst("first-responder: ".count)) } ?? "none"
+  }
+
+  /// Whether the hook sees the dialog card on screen. It never asks accessibility either.
+  private func cardShows() -> Bool {
+    try? FileManager.default.removeItem(atPath: hook + "/describe-fullscreen.done")
+    FileManager.default.createFile(atPath: hook + "/describe-fullscreen", contents: Data())
+
+    return (waitForFile(hook + "/describe-fullscreen.done", timeout: 10) ?? "")
+      .contains("card: true")
+  }
+
+  private static let waitingText =
+    "This page waits on a dialog in the tab \u{201C}%@\u{201D}. Select that tab to answer it."
+
+  /// Catches a page that waits in an alert of its own, which leaves every accessibility query of the
+  /// app waiting on the page, a card that does not take the keyboard when the pane is focused, and a
+  /// keyboard that does not go back to the page after OK. The hook says when the card shows, so no
+  /// query reaches the page while it still runs.
+  func testAPageWaitingInAnAlertLeavesItsCardToAnswerQueries() throws {
+    try checkOwnDialog(call: "alert('Synthetic alert')", focusedOnCard: "browser-dialog-ok")
+  }
+
+  /// Catches the same regressions as `testAPageWaitingInAnAlertLeavesItsCardToAnswerQueries`, for a
+  /// confirmation.
+  func testAPageWaitingInAConfirmationLeavesItsCardToAnswerQueries() throws {
+    try checkOwnDialog(
+      call: "confirm('Synthetic confirmation')", focusedOnCard: "browser-dialog-ok")
+  }
+
+  /// Catches the same regressions as `testAPageWaitingInAnAlertLeavesItsCardToAnswerQueries`, for a
+  /// prompt, whose card takes the keyboard in its field.
+  func testAPageWaitingInAPromptLeavesItsCardToAnswerQueries() throws {
+    try checkOwnDialog(
+      call: "prompt('Synthetic prompt', 'draft')", focusedOnCard: "browser-dialog-field")
+  }
+
+  private func checkOwnDialog(call: String, focusedOnCard card: String) throws {
+    executionTimeAllowance = 120
+
+    try server.write(page: "asking.html", Self.asking(call))
+
+    let (app, window, _) = try launchWithPage(
+      "/asking.html", environment: ["UNITERM_TEST_BROWSER_DIR": hook])
+
+    XCTAssertTrue(
+      web(in: window).staticTexts["Asking fixture"].appears(timeout: 15), "the page never showed")
+
+    try server.write(page: "go.txt", "go\n")
+
+    XCTAssertTrue(pollUntil(timeout: 20) { cardShows() }, "the card never showed")
+    XCTAssertTrue(
+      window.descendants(matching: .any)["browser-dialog"].appears(timeout: 10),
+      "the card cannot be read while the page waits")
+    XCTAssertEqual(focusedIdentifier(in: app), card, "the card does not hold the keyboard")
+
+    app.typeKey("]", modifierFlags: .command)
+
+    XCTAssertTrue(
+      pollUntil(timeout: 10) { focusedIdentifier(in: app) != card },
+      "Focus Next Pane left the keyboard on the card. \(focusReport(app))")
+
+    app.typeKey("]", modifierFlags: .command)
+
+    XCTAssertTrue(
+      pollUntil(timeout: 10) { focusedIdentifier(in: app) == card },
+      "focusing the pane did not put the keyboard on the card. \(focusReport(app))")
+
+    window.descendants(matching: .any)["browser-dialog-ok"].click()
+
+    XCTAssertTrue(
+      server.waitForRequest("GET /report?answered=", timeout: 15),
+      "the answer never reached the page. The server saw \(server.requests)")
+
+    app.typeText("k")
+
+    XCTAssertTrue(
+      server.waitForRequest("GET /report?key=k", timeout: 15),
+      "the keyboard did not go back to the page. \(focusReport(app))")
+  }
+
+  /// Catches a pop-up whose opener waits in an alert in a background tab. The pop-up shows no card,
+  /// and it shares its opener's content process, so before the fix every accessibility query of the
+  /// app waited on it and never returned. It also catches a keyboard left in the pop-up, a note that
+  /// does not name the opener's tab, and a keyboard that does not return to the pop-up once the
+  /// opener's tab closes, which dismisses its alert, with the pop-up still selected. The user's click
+  /// on the waiting page leaves the keyboard on the note, and WebKit holds it and delivers it with
+  /// activation once the alert ends. A wheel on the waiting page is held and delivered the same way.
+  /// The wheel follows the click: in the VM, a wheel on a pop-up that no click has reached was lost
+  /// whether or not the page waited, for a reason not found.
+  ///
+  /// The test asks the app nothing between the alert and the moment the hook sees the keyboard on
+  /// the note. A query in between could reach the pop-up's page while its process still runs, and
+  /// wait on it. Before the fix the keyboard never moves, so that wait fails first.
+  func testAPopUpWhoseOpenerWaitsInAnAlertAnswersQueriesAndGetsTheKeyboardBack() throws {
+    executionTimeAllowance = 120
+
+    try server.write(page: "waiter.html", Self.waiter)
+    try server.write(page: "popup.html", Self.popup)
+
+    let (app, window, _) = try launchWithPage(
+      "/waiter.html", environment: ["UNITERM_TEST_BROWSER_DIR": hook])
+    let link = web(in: window).links["Open the pop-up"]
+
+    XCTAssertTrue(link.appears(timeout: 15), "the opener shows no link")
+    link.click()
+
+    XCTAssertTrue(
+      web(in: window).staticTexts["Popup fixture"].appears(timeout: 15), "the pop-up never showed")
+
+    app.typeText("a")
+
+    XCTAssertTrue(
+      server.waitForRequest("GET /report?key=a", timeout: 15),
+      "the keyboard is not in the pop-up. \(focusReport(app))")
+
+    try server.write(page: "go.txt", "go\n")
+
+    XCTAssertTrue(
+      server.waitForRequest("POST /report?asking", timeout: 20),
+      "the opener never asked. The server saw \(server.requests)")
+
+    XCTAssertTrue(
+      pollUntil(timeout: 10) { firstResponder() == "PageWaitNote" },
+      "the keyboard never left the pop-up. It is on \(firstResponder())")
+
+    let note = window.descendants(matching: .any)["browser-page-waits"]
+
+    XCTAssertTrue(addressField(in: window).appears(timeout: 10), "the address bar cannot be read")
+    XCTAssertTrue(note.appears(timeout: 10), "the pop-up shows no note while its opener waits")
+    XCTAssertEqual(note.value as? String, String(format: Self.waitingText, "Waiter"))
+    XCTAssertEqual(
+      focusedIdentifier(in: app), "browser-page-waits", "the keyboard did not leave the pop-up")
+
+    // The user's click on the waiting page goes to WebKit, which holds it while the process waits
+    // and delivers it, with activation, once the opener's alert ends.
+    window.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.7)).click()
+
+    XCTAssertEqual(
+      focusedIdentifier(in: app), "browser-page-waits", "the click put the keyboard in the page")
+
+    sendWheel(deltaY: -60, at: note, in: window)
+
+    let opener = window.descendants(matching: .any)["tab-close-0"]
+
+    XCTAssertTrue(opener.appears(timeout: 10), "the opener's tab has no close button")
+    opener.click()
+
+    XCTAssertTrue(note.disappears(timeout: 10), "the note stayed after the opener's alert ended")
+    XCTAssertTrue(
+      web(in: window).staticTexts["Popup fixture"].appears(timeout: 10),
+      "the pop-up's page is not back in reach")
+
+    app.typeText("b")
+
+    XCTAssertTrue(
+      server.waitForRequest("GET /report?key=b", timeout: 15),
+      "the keyboard did not go back to the pop-up. \(focusReport(app))")
+    XCTAssertTrue(
+      server.waitForRequest("GET /report?down=true", timeout: 15),
+      "the click on the waiting page never reached it with activation after the answer. The server "
+        + "saw \(server.requests)")
+    XCTAssertTrue(
+      server.waitForRequest("GET /report?wheel", timeout: 15),
+      "the wheel on the waiting page never reached it after the answer. The server saw "
+        + "\(server.requests)")
+  }
+
+  /// Catches a pop-up whose opener's cross-site frame waits in an alert. The frame shares the
+  /// opener's content process, so the pop-up leaves the accessibility tree by the process rule. If
+  /// WebKit puts the frame in a process of its own, the rule misses the pop-up, and the queries hang.
+  func testAPopUpOfAFrameThatWaitsInAnAlertAnswersQueries() throws {
+    executionTimeAllowance = 120
+
+    try server.write(page: "framer.html", Self.framer)
+    try server.write(page: "frame.html", Self.frame)
+    try server.write(page: "popup.html", Self.popup)
+
+    let (app, window, _) = try launchWithPage(
+      "/framer.html", environment: ["UNITERM_TEST_BROWSER_DIR": hook])
+    let link = web(in: window).links["Open the pop-up from the frame"]
+
+    XCTAssertTrue(link.appears(timeout: 15), "the frame shows no link")
+    link.click()
+
+    XCTAssertTrue(
+      web(in: window).staticTexts["Popup fixture"].appears(timeout: 15), "the pop-up never showed")
+
+    app.typeText("a")
+
+    XCTAssertTrue(
+      server.waitForRequest("GET /report?key=a", timeout: 15),
+      "the keyboard is not in the pop-up. \(focusReport(app))")
+
+    try server.write(page: "go.txt", "go\n")
+
+    XCTAssertTrue(
+      server.waitForRequest("POST /report?asking", timeout: 20),
+      "the frame never asked. The server saw \(server.requests)")
+
+    XCTAssertTrue(
+      pollUntil(timeout: 10) { firstResponder() == "PageWaitNote" },
+      "the keyboard never left the pop-up. It is on \(firstResponder())")
+
+    let note = window.descendants(matching: .any)["browser-page-waits"]
+
+    XCTAssertTrue(addressField(in: window).appears(timeout: 10), "the address bar cannot be read")
+    XCTAssertTrue(note.appears(timeout: 10), "the pop-up shows no note while the frame waits")
+    XCTAssertEqual(note.value as? String, String(format: Self.waitingText, "Framer"))
   }
 
   // MARK: Pages that could not connect securely

@@ -126,6 +126,49 @@ final class LoadFailureBannerTests: XCTestCase {
     XCTAssertTrue(view.loadFailureStrip.isHidden)
   }
 
+  /// Catches a dismissed page dialog that the pane never tells the user of, a banner that names
+  /// another tab or reads as a file that did not open, a Choose Another that offers a file for a
+  /// dialog, and one that VoiceOver is not asked to read as it appears. The announcement goes out on
+  /// the app, which VoiceOver reaches from any Space, and not on the strip, whose window may sit on
+  /// another Space while a page fills the screen. What VoiceOver does with it is left to a person.
+  func testADismissedDialogRaisesANamedBannerThatIsAnnounced() throws {
+    let (fixture, applet, pane) = try rig()
+    defer { fixture.cleanUp() }
+
+    let view = try XCTUnwrap(fixture.controller.paneArea.paneView(for: pane))
+    var announced: [(Any, String)] = []
+
+    view.postAnnouncement = { announced.append(($0, $1)) }
+
+    fixture.controller.applet(
+      applet, in: pane, loadFailure: LoadFailureNotice(dismissingDialogIn: "Opener"))
+
+    let text =
+      "uniterm dismissed the dialog in the tab \u{201C}Opener\u{201D}. A page in fullscreen shares that "
+      + "tab's process and cannot answer while the dialog waits."
+
+    XCTAssertFalse(view.loadFailureStrip.isHidden)
+    XCTAssertEqual(view.loadFailureStrip.accessibilityLabel(), "Dialog dismissed")
+    XCTAssertEqual(view.loadFailureStrip.accessibilityValue() as? String, text)
+    XCTAssertEqual(view.loadFailureLabel.stringValue, text)
+    XCTAssertTrue(view.loadFailureKept.isHidden)
+    XCTAssertTrue(view.loadFailureChoose.isHidden, "a dismissed dialog offers another file")
+    XCTAssertEqual(announced.count, 1)
+    XCTAssertTrue(
+      (announced.first?.0 as AnyObject?) === NSApp, "the announcement went out on \(announced)")
+    XCTAssertEqual(announced.first?.1, text)
+
+    applet.raiseRefusedDropBanner("Drop one file at a time.")
+
+    XCTAssertFalse(view.loadFailureChoose.isHidden, "a refused drop lost Choose Another")
+
+    fixture.controller.applet(
+      applet, in: pane, loadFailure: LoadFailureNotice(rebuilding: "Opener"))
+
+    XCTAssertEqual(view.loadFailureStrip.accessibilityLabel(), "Tab rebuilt")
+    XCTAssertTrue(view.loadFailureChoose.isHidden, "a rebuilt tab offers another file")
+  }
+
   /// Catches a banner with no way off the pane, or a dismiss that stays up.
   func testDismissClearsTheBanner() async throws {
     let (fixture, applet, pane) = try rig()

@@ -218,6 +218,48 @@ final class ExecDriverCaptureTests: XCTestCase {
     XCTAssertFalse(anchor.attachment.capturePower)
   }
 
+  /// Catches a page-blocked failure that loses the waiting tab on the driver's wire. The reason stays
+  /// page-blocked under the code failed, and the message is the applet's, naming the tab.
+  func testAPageBlockedCaptureNamesTheWaitingTabOnTheWire() async throws {
+    let anchor = try startAnchor("declare", [request("pane")]) {
+      $0.failure = CaptureFailure(pageBlocked: .tab("Opener"))
+    }
+
+    try await answer(anchor, .allowOnce)
+    await waitUntil("the driver hears the failure", detail: "\(anchor.log)") {
+      anchor.log.contains("error reason: page-blocked")
+    }
+
+    XCTAssertTrue(anchor.log.contains { $0.hasPrefix("got error failed") }, "\(anchor.log)")
+
+    let message = try XCTUnwrap(anchor.log.first { $0.hasPrefix("error message:") })
+
+    XCTAssertTrue(message.contains("Opener"), message)
+    XCTAssertTrue(message.hasSuffix("Answer it there."), message)
+  }
+
+  /// Catches a driver's notice that tells the user only what the driver may hear, or a driver frame
+  /// that names a tab the driver may not. The frame says the tab is in another pane, and the user's
+  /// notice of the driver's failure names it.
+  func testAPageBlockedNoticeNamesTheTabOnlyToTheUser() async throws {
+    let anchor = try startAnchor("declare", [request("pane")]) {
+      $0.failure = CaptureFailure(pageBlocked: .otherPane, user: .tab("Opener"))
+    }
+
+    try await answer(anchor, .allowOnce)
+    await waitUntil("the driver hears the failure", detail: "\(anchor.log)") {
+      anchor.log.contains("error reason: page-blocked")
+        && anchor.log.contains { $0.hasPrefix("No screenshot of") }
+    }
+
+    let message = try XCTUnwrap(anchor.log.first { $0.hasPrefix("error message:") })
+    let notice = try XCTUnwrap(anchor.log.first { $0.hasPrefix("No screenshot of") })
+
+    XCTAssertTrue(message.contains("another pane"), message)
+    XCTAssertFalse(message.contains("Opener"), message)
+    XCTAssertTrue(notice.contains("\u{201C}Opener\u{201D}. Answer it there."), notice)
+  }
+
   /// Catches a malformed capture that reaches the panel or the applet. Each is refused by name,
   /// and none asks. A pane capture that names a tab, a content capture that names none, a
   /// full-page capture of a pane that is no browser, and a tab the pane does not have.

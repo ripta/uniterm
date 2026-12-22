@@ -425,9 +425,9 @@ final class PaneFrameView: NSView {
   /// The exec strip's height for one line. It grows when its text wraps in a narrow pane.
   static let execStripHeight: CGFloat = 28
 
-  /// The host's banner across the pane's top, for a file the user chose that did not load, or a
-  /// drop the pane refused. It sits above the applet, which it pushes down. It is never saved with
-  /// the pane.
+  /// The host's banner across the pane's top, for a file the user chose that did not load, a drop
+  /// the pane refused, or a page dialog uniterm dismissed. It sits above the applet, which it pushes
+  /// down. It is never saved with the pane.
   let loadFailureStrip = NSView()
   private let loadFailureIcon = NSImageView()
   let loadFailureLabel = NSTextField(labelWithString: "")
@@ -465,6 +465,21 @@ final class PaneFrameView: NSView {
 
   /// Runs when the user presses Choose Another.
   var onChooseAnother: (() -> Void)?
+
+  /// Asks VoiceOver to read a banner as it appears, ahead of what it was reading. A test reads what
+  /// would be said, and by which element.
+  var postAnnouncement: (Any, String) -> Void = { element, text in
+    NSAccessibility.post(
+      element: element, notification: .announcementRequested,
+      userInfo: [
+        .announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue,
+      ])
+  }
+
+  /// The element a banner's announcement is posted on. The pane's window can sit on another Space,
+  /// as while a page fills the screen, and an element there may not reach VoiceOver. The app itself
+  /// is reachable from any Space. The strip stays the place to read the banner afterwards.
+  static var announcementElement: Any { NSApp as Any }
 
   /// The host's pending-capture pill, a sibling above the applet view. A capture draws the applet's
   /// own views, so the pill is never in the image. Its Cancel never takes the keyboard focus.
@@ -682,7 +697,8 @@ final class PaneFrameView: NSView {
 
   /// How the banner lays out at a strip `width`. A wide banner keeps Choose Another at its trailing
   /// end beside the text. A narrow one gives the text the width and puts the button on a row
-  /// under it, since a column beside the text would leave a few words to a line.
+  /// under it, since a column beside the text would leave a few words to a line. A banner that
+  /// offers no other file gives the text the button's room too.
   private struct LoadFailureMetrics {
     var stacked: Bool
     var textWidth: CGFloat
@@ -701,8 +717,10 @@ final class PaneFrameView: NSView {
 
   private func loadFailureMetrics(width: CGFloat) -> LoadFailureMetrics {
     let dismiss = Self.loadFailureDismissSize
-    let sideText = width - Self.loadFailureTextX - dismiss - Self.loadFailureChooseWidth - 24
-    let stacked = sideText < Self.loadFailureSideTextMinimum
+    let offersAnotherFile = loadFailure?.offersAnotherFile ?? true
+    let button = offersAnotherFile ? Self.loadFailureChooseWidth + 10 : 0
+    let sideText = width - Self.loadFailureTextX - dismiss - button - 14
+    let stacked = offersAnotherFile && sideText < Self.loadFailureSideTextMinimum
     let textWidth = max(0, stacked ? width - Self.loadFailureTextX - dismiss - 14 : sideText)
     let chooseWidth =
       stacked
@@ -880,7 +898,11 @@ final class PaneFrameView: NSView {
     switch notice.cause {
     case .failed: loadFailureStrip.setAccessibilityLabel("File did not open")
     case .refused: loadFailureStrip.setAccessibilityLabel("Drop refused")
+    case .dialogDismissed: loadFailureStrip.setAccessibilityLabel("Dialog dismissed")
+    case .tabRebuilt: loadFailureStrip.setAccessibilityLabel("Tab rebuilt")
     }
+
+    loadFailureChoose.isHidden = !notice.offersAnotherFile
 
     loadFailureLabel.stringValue = notice.text
     loadFailureLabel.toolTip = notice.text
@@ -894,12 +916,9 @@ final class PaneFrameView: NSView {
     layoutCapturePill()
 
     if announce {
-      NSAccessibility.post(
-        element: loadFailureStrip, notification: .announcementRequested,
-        userInfo: [
-          .announcement: [notice.text, notice.keptLine].compactMap { $0 }.joined(separator: " "),
-          .priority: NSAccessibilityPriorityLevel.high.rawValue,
-        ])
+      postAnnouncement(
+        Self.announcementElement,
+        [notice.text, notice.keptLine].compactMap { $0 }.joined(separator: " "))
     }
   }
 

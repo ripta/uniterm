@@ -2,7 +2,7 @@
 
 **Status:** accepted
 **Created:** 2026-12-10
-**Updated:** 2026-12-17
+**Updated:** 2026-12-20
 
 ## Dependencies
 
@@ -10,8 +10,10 @@
 
 ## Impacts
 
-- UTERM-078 — "What happens to a blocked page in fullscreen?" and M4 rely on its "What ends a fullscreen when uniterm or
-  the user asks, and the page does not answer?" and its 10 s bound.
+- UTERM-078 — "What happens to a blocked page in fullscreen?" relies on its "What ends a fullscreen when uniterm or the
+  user asks, and the page does not answer?" and its 10 s bound. M4 changes that decision: the bound never offers Replace
+  Page or End Page for a page whose process serves another tab's dialog. UTERM-078 marks the decision as superseded in
+  part.
 - UTERM-078 — "Which pages leave the tree?". A page in fullscreen moves out of `BrowserView`, so the rule cannot take it
   out of the tree. See the risk "A blocked page in fullscreen".
 
@@ -179,7 +181,7 @@ run end, or a hang bound on a reload of the pop-up, can kill the process under a
 The opener's page dies, its dialog is dismissed, and input it held but had not sent is lost. The run-end path is traced
 in code. The hang-bound path is not probed.
 
-Chosen, amended 2026-12-15; see Decision Log:
+Chosen:
 
 - A rebuild at run end, of a tab with no dialog of its own, drops the old view and ends its content process only when
   no other live view uses that process. That is the check `killUnused` already makes against `LiveContentViews`. A
@@ -190,13 +192,15 @@ Chosen, amended 2026-12-15; see Decision Log:
   "Which pages leave the tree?". It does not replace the view, so it ends no process.
 
 The kill on a rebuild exists so that a page waiting in its own dialog never resumes on the answer. A tab with no
-dialog has no answer to resume on. Dropping its view ends its document without the kill. Deferring the rebuild instead
-would not help: the rebuild would still end the shared process after the opener's dialog is answered, so the opener's
-page would die right after the user answered it.
+dialog has no answer to resume on. Dropping its view ends its document without the kill, unless code in it is still
+running, as "Leaves undone" says. Deferring the rebuild instead would not help: the rebuild would still end the
+shared process after the opener's dialog is answered, so the opener's page would die right after the user answered it.
 
 Leaves undone: when a scripted tab waits in its own dialog at run end, answering it still ends the process another tab
 shares, as today. That tab reloads, and input it held is lost. A process that spins and is shared with another tab
-is still ended by the hang bound, as today, since it serves no waiting dialog.
+is still ended by the hang bound, as today, since it serves no waiting dialog. A run pop-up that is busy, or waits
+inside its opener's dialog, when the run ends keeps running its code in the spared opener's process. Only a kill would
+stop it, and the kill would end the opener's page. The user accepted this limit. Amended 2026-12-20; see Decision Log.
 
 **Decided by:** user, 2026-12-15
 
@@ -216,7 +220,11 @@ announcement themselves, from their four mutators: `hold`, `settle`, `dismissAll
 `syncDialog` call site can miss it, and `close()`, which dismisses without `syncDialog`, is covered. Each browser pane
 then checks its page against the rule. It posts a layout-changed notification that names the element now in the page's
 place, so VoiceOver's cursor moves off blocked content. It moves focus out of a page that is now blocked. When the page
-returns to the tree, a pane whose keyboard sat on the page's stand-in gives it back to the page.
+returns to the tree, a pane whose keyboard sat on the page's stand-in gives it back to the page. Amended 2026-12-20;
+see Decision Log.
+
+A page can also return to the tree with no dialog starting or ending, when a load moves it to another process. So any
+change the selected tab reports, such as a load that finishes, runs the same check in its pane.
 
 Announcing only within the dialog's own pane covers every traced case, since a pop-up always opens in its opener's
 pane. But it leaves the settled rule's cross-pane case with focus in a page the rule takes out. No announcement leaves
@@ -242,6 +250,13 @@ waits, and a test can find it. Focus on `BrowserView` itself would read only as 
 and a stray Return would reload the page.
 
 The user's 2026-12-15 gate answer made the placeholder focusable in "Which pages leave the tree?".
+
+A program's input meets the same page as the user's does. A program's `click` or `scroll` goes to the page and leaves
+the keyboard where it is, as the user's click and wheel do. WebKit holds either while the process waits and delivers it
+when the dialog ends, a click with user activation. A program's key press or typed text is refused and sends nothing,
+since the user's keys land on the placeholder and reach no page. A refusal names the waiting tab only to a caller that
+may read it: the user, or a program when the tab is in the same pane. Otherwise it says the tab is in another pane.
+Amended 2026-12-20; see Decision Log.
 
 **Decided by:** proposal-reviewer (autonomous), 2026-12-15
 
@@ -282,6 +297,14 @@ Leaves undone: until the probe runs, which of the two mechanisms ships is open. 
 question with Cancel without showing it.
 
 **Decided by:** user, 2026-12-15
+**Pending override:** when the opener's run ended while its dialog waited, rebuild the opener instead of dismissing
+its dialog. M3's rule for a tab with its own dialog after a run, which the user kept on 2026-12-15, ends that tab's
+process on the rebuild, so the fullscreen page that shares it ends too, against this decision's "nothing dies". The
+notice then says the tab was rebuilt and the fullscreen page ended. Recommended by work-queue.
+**Pending override:** dismiss the other tab's dialog only while the page's fullscreen window is on screen. A pop-up
+that still reads as fullscreen after a tab switch took that window away leaves the dialog for the user, since its card
+is reachable then and nothing covers the screen. This narrows "While a page in the dialog's process is fullscreen".
+Recommended by work-queue.
 
 ## Design Decisions (Open)
 
@@ -309,7 +332,7 @@ None.
 
 ### M1: The card answers while the page waits
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - A UI test waits for the card and then queries `browser-dialog-controller` while the page waits in `confirm()`. It hangs today.
 - A UI test selects a pop-up whose background opener waits in `alert()`. A query for the address bar and for the
@@ -347,20 +370,97 @@ None.
 - For each wait the host answers, a probe shows whether a snapshot stalls while it waits: `alert()`, `confirm()`,
   `prompt()`, and the open-app question held in `decidePolicyFor`. Each wait that stalls takes its page out by the rule.
 
+**As built:**
+
+- The two regression tests were written first and run on the unfixed code in the `uniterm-ui` VM. Both hung past their
+  time allowance: the controller-note query over a page waiting in `confirm()`, and the address bar and note queries in a
+  selected pop-up whose background opener waits in `alert()`. The reproductions were rebuilt from the steps under
+  "Facts checked on 2026-12-15", since the spike branches are not in this clone.
+- Probe of each wait the host answers, on the unfixed code in the same VM: a page waiting in its own `alert()`,
+  `confirm()`, or `prompt()` stalled every query until the allowance ended. A query of the page answered while the
+  question about opening another app held WebKit's policy decision, so that wait leaves the page in the tree and the rule
+  does not count it. A query of a page's text answered while the page was paused in the debugger.
+- The rule's registry holds the live dialog lists weakly, and every list announces from its four mutators, after any
+  answer reaches the page. A change to the selected tab also runs the check, for a load that moves the page to another
+  process. See the Decision Log entry of 2026-12-20.
+- Every list of children an assistive client can ask the pane for goes through one filter: children, navigation order,
+  and the indexed reads. The hit test over the page area finds the card's element or the note. AppKit's visible
+  children read empty for the pane in a package test, so they have no override.
+- The note is a static-text element named `browser-page-waits`, which says "This page waits on a dialog in the tab
+  “…”. Select that tab to answer it." It draws nothing and has no focus ring, takes no click, and takes the keyboard only
+  while the page is out with no card. A key typed on it reaches nothing.
+- A refused web view leaves AppKit's first responder on the window, not on the note. So every focus path in the applet
+  asks the pane for the stand-in instead of naming the web view, and the refusal is the backstop for a path the applet
+  does not own. A card that hides over a page that answers hands the keyboard to the page first, so it moves once.
+- What WebKit does with a click on a page whose process waits, probed in the VM: the user's click on a waiting
+  pop-up left the keyboard on the note, and WebKit held it and delivered it once the opener's alert ended, with user
+  activation at the press. A program's click on the same kind of page arrived after the answer too, with
+  activation at the press.
+- A program's scroll on a waiting page reached the page after the answer in one run and not in the next. Traced in the
+  VM: the scroll reached the web view every time, and the page lost it in 5 of 6 tries on a waiting page and in 3 of 3
+  on a page that answered. The test scrolled a pop-up that had not yet committed its first frame, and WebKit drops a
+  wheel then, waiting or not. With the test waiting for two rendering updates first, the page got the wheel in 12 of 12
+  tries, waiting or not. The user's wheel on a waiting pop-up, after a click on it, arrived after the answer in 9 of 9
+  tries across two UI runs. The tests assert both.
+- Not explained: in the VM, the user's wheel on a freshly opened pop-up was lost in 6 of 6 tries before any click
+  reached the pop-up, whether the page waited or not. In the run that watched for it, the page saw no pointer move either. Every wheel after a
+  click arrived. It does not depend on the dialog, so M1 records it and goes on. So a program's click and scroll go to the page without moving the keyboard, and
+  its key press and typed text are refused. See the Decision Log entries of 2026-12-20. The user's wheel was not probed.
+  It goes into WebKit by the same view call as the program's.
+- A package test cannot send the user's click: a click through the harness's window, which is never on screen, did not
+  reach even a page that answers. The user's side is the UI test's to show.
+- A refusal names the waiting tab only to a caller that may read it, through one helper that M2's refusals will reuse.
+  A program hears a tab of another pane only as being in another pane. A title is cut as a read's reply cuts it.
+- The cross-pane case and a load that moves a page to another process are pinned with made-up process ids in package
+  tests. WebKit made no shared process across panes in the 2026-12-15 probe, so the cross-pane announcement is pinned by
+  the fix, not by a reproduced bug.
+- A cross-site frame's pop-up opened by a `target=_blank` link ran in a process of its own on the VM, since WebKit
+  implies `noopener` there, and a query answered with no change. The UI check opens the pop-up with `window.open` from
+  the frame's click instead, which keeps it in the frame's group.
+- Found on the way, fixed in its own hunk: a reopened tab showed another tab's dialog card, as a new tab did before
+  "Show the right dialog card when a new tab opens". It now checks the card as a new tab does.
+- Left to the user: VoiceOver's cursor resting on page content when the page's own dialog opens, and on a pop-up's
+  content when its opener calls `alert()`. The package tests show the layout change names the card or the note, and the
+  UI tests show queries answer. Neither proves what VoiceOver does with them.
+- Every run was in the `uniterm-ui` VM, whose macOS build this milestone did not read again. UTERM-078 M1 recorded it as
+  macOS 26.6.2 (25G83). None of it covers the user's Mac.
+
 ### M2: Capture and PDF refuse a page whose process waits
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - A capture of a selected pop-up whose opener waits in `alert()` fails at once with `pageBlocked`. Today it runs to
   the host's time bound.
 - A PDF of the same page fails at once, with the same error code a page under its own dialog gets.
-- Each refusal's message names the tab whose dialog waits and says to answer it there. It does not send the caller to
-  a dialog on the page itself.
+- Each refusal's message names the tab whose dialog waits and says to answer it there. It names the tab only to a
+  caller that may read it, and otherwise says the tab is in another pane. It does not send the caller to a dialog on
+  the page itself. Amended 2026-12-20; see Decision Log.
 - A capture and a PDF of a page whose opener is not waiting still succeed.
+
+**As built:**
+
+- The two package tests were written first and run on the unfixed code in the `uniterm-ui` VM, and both failed for the
+  bug: a capture of a pop-up whose opener waited in a real `alert()` did not answer before the call returned, and a PDF
+  and a find were taken with a handle. The AppletKit and WindowKit tests use the failure's new field for the name, so
+  they could not run on the unfixed code.
+- A capture, a PDF, and a find read the same rule and the same naming helper as M1's input refusal, so a refusal names
+  the waiting tab only to the user, or to a program when the tab is in the same pane.
+- The capture failure carries what keeps the page from answering, and every caller shows its words as they are: the
+  user's screenshot line, a program's error and its notice to the user, a Janet capture error, and the driver's
+  capture reply. A page under its own dialog keeps the words it had. The reason `page-blocked`, its code `failed`, and
+  the reason tables did not change.
+- Find shares the PDF's check, so it is refused the same way. See the Decision Log entry of 2026-12-20.
+- The failure carries two versions of what keeps the page from answering, decided at once: what the caller may be
+  told, and what the user may be told. A program's error and the driver's reply carry the first, so a tab in another
+  pane reads there only as being in another pane. The notice the user reads of a program's failure carries the second,
+  and names the tab.
+- The cross-pane case, and a page that captures again once that other tab runs in a process of its own, are pinned
+  with made-up process ids, as in M1. The pop-up case runs a real alert in a real opener.
+- Every run was in the `uniterm-ui` VM. None of it covers the user's Mac.
 
 ### M3: Run end and the hang bound spare a process that serves a waiting dialog
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - A run ends while its pop-up is scripted and its opener waits in `alert()`. The pop-up is rebuilt, and the opener's
   page and dialog survive, both before and after the dialog is answered. Today the shared process is killed.
@@ -376,9 +476,53 @@ None.
 - A reload of a pop-up whose opener waits in `alert()` runs out the hang bound without the shared process being
   killed.
 
+**As built:**
+
+- Every test that rests on a shared process opens the pop-up with `window.open` from a real opener, reads both
+  content process ids through WebKit, and fails before it acts when they differ. A kill reaches only a process the test
+  recorded.
+- The tests were written first and run on the unfixed code, from a clone, in the `uniterm-ui` VM. Seven failed for
+  the bug: the opener waiting in `alert()`, both tabs scripted, the spared pop-up's mark, the dropped pop-up's timer,
+  both hang-bound cases on a rebuilt pop-up, and the reload of a pop-up. In each, the run end or the bound killed the
+  shared process or replaced the pop-up, or the spared pop-up kept its mark. The timer test failed on the kill, which
+  ended the opener's page, so only the fixed tree shows the timer's order. Three tests pass on both trees, since they
+  pin what the rebuild must keep: a process only one rebuilt tab uses ends, a tab alone on its process ends it after its own dialog,
+  and two rebuilt tabs on one process signal it once. A unit test of the check that leaves the rebuilt tab's own view
+  out could not compile on the old code.
+- The rebuild decides on the kill before it replaces the view, not after, so a process nobody else uses ends ahead of
+  the fullscreen handoff as before. See the Decision Log entry of 2026-12-20 on the order.
+- A tab that loses its process no longer counts as spared or as waiting to be rebuilt. That is what keeps a spared
+  pop-up from staying marked after its opener's answer ends their process. See the Decision Log entry of 2026-12-20.
+- A rebuild's own load restores the page's history and arms no hang bound. So the bound on a rebuilt pop-up arms only
+  when the user reloads or navigates it, and the tests reload it. In the VM the rebuilt pop-up's new view had no
+  process id at the rebuild and loaded in a new process.
+- A timer the run set in the pop-up did not run after the opener's answer: the dropped view was released, both
+  timers fell due while the alert held the process, and the opener's own control timer ran after the answer while the
+  mark never appeared. Two runs in the VM show this. It is WebKit's order of a page close and a due timer, which no
+  test can force.
+- The hang bound's case with no process id is pinned with made-up ids, as in M1. The real test fires its bound while
+  the new view has no id yet too, but that gap rests on when WebKit launches the process.
+- Two probes tested the decision's premise that dropping a view ends its document without the kill. They ran in the
+  `uniterm-ui` VM on macOS 26.6.2 (25G83), once each on the fixed and the unfixed tree. Each used a spared opener with
+  typed input and the run's pop-up on the opener's process. They assert nothing the product guarantees, so they were
+  not kept as tests.
+  - A pop-up spinning in `while (true) {}` when the run ended: on the fixed tree, no signal went out. The process
+    still ran, and the opener did not answer `1 + 1` within 5 seconds. Its page stayed frozen in place. The dropped
+    view was released on the app's side. On the unfixed tree, the run end killed the process, and the opener lost its
+    page.
+  - A pop-up looping on synchronous requests to the fixture server: on the fixed tree, the requests went on after the
+    run ended, 16,297 at the run end, 18,348 two seconds later, and 20,305 four seconds later. The opener did not answer
+    within 5 seconds. On the unfixed tree, the count stopped at 16,418 at the run end and stayed there.
+  - The pop-up called `opener.confirm('x')` and then `fetch('/after')`, and the pane held the dialog as the
+    opener's. The run end spared the opener and dropped the pop-up with no signal. When the user answered, `/after`
+    reached the server once. On the unfixed tree, the run end killed the process, and `/after` never arrived.
+- No docs changed. The scripting reference says a run's end rebuilds a scripted tab, and says nothing of its process.
+- Every run was in the `uniterm-ui` VM, on macOS 26.6.2 (25G83). None of it covers the user's Mac.
+- Known limit: a run pop-up that is busy, or waits inside its opener's dialog, when the run ends keeps running its code in the spared opener's process. Only a kill would stop it, and the kill would end the opener's page. It needs a program that hangs or misbehaves on purpose.
+
 ### M4: A blocked page in fullscreen returns to its pane
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 Depends on UTERM-078 M2, which lets pages enter fullscreen.
 
@@ -388,8 +532,87 @@ Depends on UTERM-078 M2, which lets pages enter fullscreen.
 - A pop-up in fullscreen whose opener calls `alert()` leaves fullscreen, or the opener's dialog is dismissed with a
   notice that names the tab, by the probe's result. A query answers either way.
 - The dismissal's notice uses a named pane surface, and VoiceOver announces it.
-- The `cancelOperation` M4 sends falls under UTERM-078's 10 s bound, and an exit that waits never reaches its Replace
-  Page panel, which would end the opener's page.
+- M4 sends no `cancelOperation`, since the probe found that the exit waits on every build. An exit the user's Esc asks
+  for falls under UTERM-078's 10 s bound, and a page that waits on another tab's dialog never reaches its Replace Page
+  panel, which would end the opener's page. Amended 2026-12-20; see Decision Log.
+
+**As built:**
+
+- The probe ran first, as a standalone AppKit program built with `swiftc` in each VM and deleted afterwards. It is in
+  no commit. Three runs per case on each of `uniterm-ui` (macOS 26.6.2, 25G83), `uniterm-ui-267` (26.7.4, 25G429), and
+  `uniterm-ui-27` (27.3, 26C62), all with Xcode 26.6 (17F113).
+- Method: a host window holds an opener `WKWebView` with element fullscreen on. `window.open` makes a pop-up from the
+  configuration WebKit hands over. The opener's view leaves the window, as a background tab's does, and the pop-up's
+  takes its place. Every run read the same content process id for both views. The pop-up entered fullscreen through the
+  public `evaluateJavaScript`, and the opener then called `alert()`, whose completion was held until 12 s. In every
+  run an `evaluateJavaScript("1")` on the pop-up did not answer within 1 s while the alert waited. Readings at 0.1,
+  0.7, 2, 5, and 10 s, and at 12.1, 13, and 15 s after the answer. Cases: A sends nothing; B sends `cancelOperation`
+  to the pop-up's window when the alert arrives; C sends it 0.5 s later; D asks for fullscreen and raises the alert at
+  once, and sends it to whichever window holds the pop-up then.
+- macOS 26.6.2 (25G83):
+
+  | Case | Through 10 s | After the answer |
+  |---|---|---|
+  | A | 3 of 3 in fullscreen, WebKit's window on screen | still in fullscreen at 15 s |
+  | B | 3 of 3 in fullscreen, WebKit's window on screen | out by 13 s, back in the host window |
+  | C | 3 of 3 in fullscreen, WebKit's window on screen | out by 13 s, back in the host window |
+  | D | 3 of 3 still entering, WebKit's window not shown; the cancel reached the host window | entered by 13 s |
+
+- macOS 26.7.4 (25G429):
+
+  | Case | Through 10 s | After the answer |
+  |---|---|---|
+  | A | 3 of 3 in fullscreen, WebKit's window on screen | still in fullscreen at 15 s |
+  | B | 3 of 3 in fullscreen, WebKit's window on screen | out by 13 s, back in the host window |
+  | C | 3 of 3 in fullscreen, WebKit's window on screen | out by 13 s, back in the host window |
+  | D | 3 of 3 still entering, WebKit's window not shown; the cancel reached the host window | entered by 13 s |
+
+- macOS 27.3 (26C62):
+
+  | Case | Through 10 s | After the answer |
+  |---|---|---|
+  | A | 3 of 3 in fullscreen, WebKit's window on screen | still in fullscreen at 15 s |
+  | B | 3 of 3 in fullscreen, WebKit's window on screen | out by 13 s, back in the host window |
+  | C | 3 of 3 in fullscreen, WebKit's window on screen | out by 13 s, back in the host window |
+  | D | 3 of 3 still entering, WebKit's window not shown; 2 cancels reached WebKit's window, 1 the host window | 2 out by 15 s, 1 entered |
+
+- So on every build `cancelOperation` waits for the alert and takes effect only after the answer. M4 builds the
+  fallback the decision names: a dialog that starts while a page of its process holds the screen in another tab is
+  dismissed, and the pane's banner names the tab. No build exited, so no build gets `cancelOperation`, and nothing
+  switches on the macOS version. See the Decision Log entry of 2026-12-20 on the probe.
+- The 10 s bound never offers to replace a page that waits on another tab's dialog. While WebKit's window is gone it
+  waits again, as for the page's own dialog. While the window is up it dismisses the other tab's dialog and waits
+  again. Before this change the bound offered Replace Page in both, which a package test on the unfixed code showed.
+  The lookahead found the window-gone case on macOS 26 after a tab switch to the opener. A page a closed tab left in
+  WebKit's window follows the same rule, by its process id. See the Decision Log entries of 2026-12-20.
+- The banner is the pane's load-failure strip with a new cause, labelled "Dialog dismissed" for accessibility, with
+  no Choose Another button. An opener due a rebuild after a run gets its own cause, labelled "Tab rebuilt", whose text
+  says the tab was rebuilt and the fullscreen page ended. See the pending overrides on "What happens to a blocked page
+  in fullscreen?". The status bar keeps the same warning as the record. Both name the tab to the user only.
+- The announcement is posted on the app, not on the strip. The strip's window can sit on another Space while the page
+  holds the screen, and a query for the strip found nothing then. A package test checks the post's element is the app.
+  Whether VoiceOver hears it is not shown by any test. That check stays with the user.
+- A dialog that waits while no page of its process holds the screen is left for the user: a pop-up whose WebKit window
+  is gone, and a page in fullscreen that runs in another process.
+- `docs/scripting.md` says that uniterm dismisses such a dialog, and that the panel never offers to replace such a
+  page.
+- Every test was written first and run on the unfixed code in the `uniterm-ui` VM. Both bound tests on a real pop-up
+  failed there because the panel offered Replace Page. Three dismissal tests failed because the opener's dialog was
+  never dismissed: a real alert, a page in another pane, and a page a closed tab left in WebKit's window. A test that a
+  dialog nothing covers is left waiting passes on both trees, since it pins the rule. The new UI test failed at the wait
+  for the opener's script, with the pop-up still in fullscreen. The unit tests of the bound and of the banner could not
+  compile on the old code.
+- The UI test reads the banner's text through the debug hook while the pop-up holds the screen, and its accessibility
+  name and value once the pop-up leaves on Esc. In its first run a query for the banner's label while the pop-up held
+  the screen found nothing. Why is not known: the main window may be on another Space then, or the label may not be
+  exposed under the strip. The query after the exit passes.
+- The case the lookahead found after a tab switch on macOS 26 is pinned by a package test with WebKit's window gone.
+  No UI test drives it, since the debug hook cannot select a tab under a fullscreen page.
+- After the review's fix round, the package suites for the browser, the window, and the applet kit passed in
+  `uniterm-ui`: 2977 tests, 22 skipped. So did the three browser UI classes there: 53 tests. The new rebuild-branch
+  test was written after the code it covers, so it pins the notice and did not fail first.
+- All three VMs ran the new UI test and passed. On `uniterm-ui-27` the run's list of reached processes named pid 1398
+  with no bundle ID, which the same log names as uniterm itself.
 
 ## Decision Log
 
@@ -479,6 +702,78 @@ Depends on UTERM-078 M2, which lets pages enter fullscreen.
 - 2026-12-15: The user accepted the proposal. No decision earns an ADR: ADR-07 already states the principle, and each
   rule here stays inside the browser applet.
 - 2026-12-17: Scheduled as UTERM-080 M1-M4 in queue.md.
+- 2026-12-20 (work-queue, best guess): In M1, amended "How does a page that becomes blocked hear it?". It said each pane checks its page when a
+  dialog starts or ends, and nothing else fired. A load can move a page to another process with no dialog starting or
+  ending, which takes it out of reach of the waiting dialog, and M1 asks for its focus back. So any change the selected
+  tab reports also runs the check.
+- 2026-12-20 (work-queue, best guess): In M1, amended "Where does focus go when the selected page is out of the tree and
+  no card shows?". It said no path could hand the blocked web view the keyboard, and said nothing of a program's input,
+  which M1 first refused whole. A probe in the VM showed WebKit holds the user's click on a waiting page and delivers
+  it with activation after the dialog ends, and a program's click arrives the same way. The user's wheel and a program's
+  scroll were held and delivered after the answer too, once the page had committed its first frame. ADR-15 asks for one
+  behavior whoever acts, so a program's click and scroll now go to the page without moving the keyboard, and only its
+  keys are refused.
+- 2026-12-20 (work-queue, best guess): In M1, a refusal names the waiting tab only to the user, or to a program when
+  the tab is in the same pane, which it can list. A tab in another pane may be one the user opened, which ADR-14 keeps
+  from a program, so the program hears only that the tab is in another pane. M2's check said each refusal names the
+  tab whose dialog waits. It now names it only to a caller that may read it, since M2 reuses the same rule.
+- 2026-12-20 (work-queue, best guess): In M2, find is refused by the same rule as a PDF. Find shares the PDF's check
+  before WebKit is asked, and it waits on the same process, so a find on a pop-up whose opener waits would otherwise run
+  until the dialog ends. Neither the decision "Do capture and PDF output use the same rule?" nor M2 names find, and
+  neither is changed.
+- 2026-12-20 (work-queue, best guess): In M3, the rebuild reads its view's process and decides on the kill before it
+  replaces the view. The plan read the process first, then replaced the view, then asked whether any live view used
+  it. Replacing the view starts the fullscreen handoff, which reads the page's fullscreen state and may close WebKit's
+  window while the page is still entering. Today's rebuild kills before that, and the fullscreen UI tests pass in that
+  order. Deciding first keeps that order for a process nobody else uses. A shared process is not killed either way. The
+  check leaves the rebuilt tab's own view out by name, since that view is still registered as live.
+- 2026-12-20 (work-queue, best guess): In M3, a tab that loses its content process leaves both the spared list and
+  the list of tabs waiting to be rebuilt, whatever ended the process. A lost process ends every document the run
+  touched, as a rebuild does. Without this, a spared pop-up stays marked after its opener's answer ends their shared
+  process, against the check that neither tab stays marked on a view that already recovered.
+- 2026-12-20 (work-queue, best guess): In M4, the probe found that `cancelOperation` waits for the opener's alert on
+  macOS 26.6.2, 26.7.4, and 27.3, so M4 builds the fallback of "What happens to a blocked page in fullscreen?" alone and
+  sends no `cancelOperation`. The run's plan said to send it on every build only if the builds differed. M4's fourth
+  check said "The `cancelOperation` M4 sends falls under UTERM-078's 10 s bound, and an exit that waits never reaches
+  its Replace Page panel". No send is left for it to bound, so the check now names the exit the user's Esc asks for.
+  The decision itself is unchanged.
+- 2026-12-20 (work-queue, best guess): In M4, the 10 s bound never asks about a page whose process serves another tab's
+  dialog. While WebKit's window is gone it waits again, as for the page's own dialog, since the user can reach the card
+  and nothing covers the screen. While the window is up it dismisses that dialog with the same notice, which frees the
+  exit, and waits again. This is the backstop for a dialog that the dismissal at its start did not catch, and it closes
+  the case the lookahead found on macOS 26, where a tab switch to the opener left the pop-up reading as fullscreen and
+  the bound offered Replace Page. A page a closed tab left in WebKit's window is known by its process id and follows the
+  same rule, since its End Page would end the opener's page too.
+- 2026-12-20 (work-queue, best guess): In M4, the dismissal waits one main-actor turn after the dialog starts, and
+  checks the rule again then. A dialog announces its start from inside the dialog list's change, and a dismissal there
+  would change the list under the change that announced it.
+- 2026-12-20 (work-queue, best guess): In M4, a dialog is dismissed at its start only while a page of its process holds
+  a screen: in fullscreen, with WebKit's window up, on any Space. A pop-up whose window a tab switch took away leaves
+  the dialog for the user, who can reach its card.
+- 2026-12-20 (work-queue, best guess): In M4, an opener that waits to be rebuilt after a run is rebuilt instead of
+  dismissed, as the user's own answer would rebuild it, so its scripted page never resumes on the answer. That rebuild
+  follows M3's rule for a tab with its own dialog, which ends a shared process, and so ends the fullscreen page with it.
+- 2026-12-20 (work-queue, best guess): In M4, the notice is the pane's load-failure strip with a new cause, labelled
+  "Dialog dismissed", with no Choose Another button, beside the status bar's warning. It is the only pane surface that
+  announces to VoiceOver. It names the tab to the user only, so no program reads a title through it.
+- 2026-12-20 (work-queue, override pending): In M4's fix round, "What happens to a blocked page in fullscreen?" gets a
+  pending override. An opener whose run ended while its dialog waited is rebuilt, by M3's rule that the user kept, and
+  not dismissed. The rebuild ends the shared process, so the fullscreen page ends too, against the decision's "nothing
+  dies". The notice for that branch now says the tab was rebuilt and the fullscreen page ended. The review found the
+  notice had said only that a dialog was dismissed. How a session reaches this branch is not probed: the tab joins the
+  rebuild list only at run end, while its dialog already waits, so a page of its process must reach a screen later.
+- 2026-12-20 (work-queue, override pending): In M4's fix round, a second pending override on the same decision. The
+  dismissal happens only while the page's fullscreen window is on screen, which narrows "While a page in the dialog's
+  process is fullscreen". Once that window is gone the card is reachable and nothing covers the screen.
+- 2026-12-20: The user kept "Do run end and the hang bound use the same rule?" as built, and accepted its known limit.
+  The run asked how run end should treat a run pop-up's process that a spared opener shares, when the pop-up keeps
+  running. The user answered "Ok, so don't kill the process, right?". The decision said "Dropping its view ends its
+  document without the kill." M3's probes showed that is wrong: the code of a run pop-up that is busy, or waits inside
+  its opener's dialog, keeps running in the spared process after its view is dropped. That sentence now names the
+  exception, and "Leaves undone" names the limit. The decision's direction is unchanged.
+- 2026-12-20 (work-queue): Correction of fact in Impacts, found in the final review. The first bullet said M4 relies
+  on UTERM-078's "What ends a fullscreen when uniterm or the user asks, and the page does not answer?". M4 changes that
+  decision, so the bullet says so, and UTERM-078 carries a superseded-in-part marker on it.
 
 ## References
 

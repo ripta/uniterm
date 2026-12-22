@@ -107,9 +107,10 @@ extension BrowserApplet {
 
   // MARK: Handles
 
-  /// Checks that the page can answer, and reserves the handle its answer is read under. A page that
-  /// waits on one of its own dialogs never completes either call until the dialog is answered, so
-  /// it is refused here, as a capture refuses it.
+  /// Checks that the page can answer, and reserves the handle its answer is read under. A page whose
+  /// content process serves a waiting dialog never completes either call until the dialog is
+  /// answered, so it is refused here by the rule a capture uses, naming the waiting tab as much as
+  /// the caller may be told.
   private func reserveOutput(for command: ValidatedAppletCommand, on tab: BrowserTab)
     throws(AppletCommandError) -> (AppletCaller, String)
   {
@@ -117,11 +118,8 @@ extension BrowserApplet {
       throw AppletCommandError(.permissionMissing, "the \(command.name) command needs a grant")
     }
 
-    guard dialogs.first(for: tab) == nil else {
-      throw AppletCommandError(
-        .failed,
-        "the page waits on a dialog of its own, and WebKit does not answer until the dialog is "
-          + "answered. Answer it, and retry")
+    if let block = pageBlock(of: tab, for: caller) {
+      throw AppletCommandError(.failed, Self.outputRefusal(block))
     }
 
     guard tab.webView.url != nil else {
@@ -134,6 +132,20 @@ extension BrowserApplet {
     pendingOutputs[handle] = (tab.id, command.name)
 
     return (caller, handle)
+  }
+
+  /// Why a PDF or a find was refused on a page that waits, and where its dialog is answered.
+  private static func outputRefusal(_ block: PageBlock) -> String {
+    switch block {
+    case .ownDialog:
+      return
+        "the page waits on a dialog of its own, and WebKit does not answer until the dialog is "
+        + "answered. Answer it, and retry"
+
+    case .tab, .otherPane:
+      return block.reason + ", and WebKit does not answer until that dialog is answered. Answer "
+        + "it there, and retry"
+    }
   }
 
   private func finishOutput(

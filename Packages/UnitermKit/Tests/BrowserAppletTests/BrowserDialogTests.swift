@@ -257,6 +257,40 @@ final class BrowserDialogTests: XCTestCase {
     XCTAssertEqual(value as? Bool, true)
   }
 
+  /// Catches a reopened tab that shows another tab's dialog card. The card belongs to the tab that
+  /// asked, and it comes back when that tab is selected again.
+  func testAReopenedTabDoesNotShowAnotherTabsDialog() async throws {
+    let harness = try await make()
+    defer { harness.stop() }
+
+    harness.applet.openTab()
+    await harness.load("/", expecting: "Dialogs")
+
+    let closed = await harness.applet.closeCurrentTab()
+
+    XCTAssertEqual(closed, .closed)
+
+    let stamp = try XCTUnwrap(harness.applet.closedTabStamps.first)
+    let result = start("confirm('sure?')", harness)
+
+    await waitForDialog(harness)
+
+    XCTAssertEqual(
+      harness.applet.reopenTab(stamp: stamp, startingIn: nil, select: true),
+      .reopened(title: "Dialogs"))
+    XCTAssertNil(shown(harness), "the reopened tab shows the other tab's dialog")
+
+    harness.applet.selectTab(at: 0)
+
+    XCTAssertNotNil(shown(harness))
+
+    harness.applet.content.dialogView.accept()
+
+    let value = await result.value.value
+
+    XCTAssertEqual(value as? Bool, true)
+  }
+
   // MARK: Bounds
 
   /// Catches a page that holds the pane hostage with a loop of alerts, and a browser that decides

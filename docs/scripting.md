@@ -1036,6 +1036,10 @@ beside its terminal. The app does not bundle it. Run it with
   file's pins and shows the file's extent. A map with no file captures whole. It shows the pins the pane holds, the user's and any program's, since both edit the same unsaved document.
 - A failure raises a struct of `:kind` and `:message`. A failure of the capture itself begins its message with the
   reason, such as `outside-tab-scope:`, which is a published name that programs may switch on.
+- A browser page whose content process waits on a dialog fails at once with `page-blocked`. That is a page under its
+  own dialog, or a page that shares its process with another tab's waiting dialog, such as a pop-up whose opener waits
+  in `alert()`. The message names the waiting tab when it is in the same pane, and says only that it is in another pane
+  otherwise. The notice the user reads of the failure names the tab either way.
 - `read-capture` returns chunks of at most 48 KiB. A chunk may be shorter, so the next offset is the offset plus the
   length of `:data`. An empty chunk ends the image. A read does not free the handle. A tab holds 16 handles, so
   `discard-capture` the ones already read. A pane close, the program's end, and its revocation free the rest.
@@ -1145,8 +1149,10 @@ run ends, or the grant is revoked. There is no helper. Use `send-command`.
   `await-result` stays for `run-script` handles.
 - A PDF or find handle counts toward the tab's 16 handles and the per-result and per-run byte caps. A result over a cap
   reads as an error. Pane close, the program's end, and its revocation free the handle.
-- A page that waits on a dialog of its own refuses both calls with `failed`, since WebKit answers only after the
-  dialog is answered. A page process that ends fails a handle still waiting on it.
+- A page whose content process waits on a dialog refuses both calls with `failed`, since WebKit answers only after the
+  dialog is answered. That is a page under its own dialog, or a page that shares its process with another tab's waiting
+  dialog, such as a pop-up whose opener waits in `alert()`. The message names the waiting tab when it is in the same
+  pane, and says only that it is in another pane otherwise. A page process that ends fails a handle still waiting on it.
 - `find` selects the match in the page and scrolls it into view, so it changes what the tab shows. A tab that is not
   selected is searched too. Repeated finds reveal any text the page holds, which the permission's sheet says.
 - `set-page-settings` names at least one of `user-agent` (printable ASCII, up to 512 bytes, empty to restore the
@@ -1212,6 +1218,14 @@ from the page's own script.
 - A click moves keyboard focus to the tab, as the user's click does. A scroll, a key press, or typed text sent to a tab
   that does not hold the keyboard takes it first. When the focus move fails, the call answers with `failed` and sends
   nothing.
+- A page whose content process waits on a dialog never takes the keyboard. That is a page under its own dialog, or a
+  page that shares its process with another tab's waiting dialog, such as a pop-up whose opener waits in `alert()`.
+  A `click` or a `scroll` on such a page goes to it as the user's does and leaves the keyboard where it is. WebKit
+  holds either while the page waits and delivers it once the dialog ends, a click with the user activation it gives.
+  A scroll is still dropped when it arrives before the page's first committed frame, as above. A
+  `press-key` or `type-text` answers with `failed` and sends nothing, as the user's keys reach no page then. The
+  refusal says the page waits on its own dialog, or names the waiting tab when it is in the same pane. A tab in another
+  pane is named only as being in another pane.
 - `press-key` takes one character or a name: `enter`, `tab`, `escape`, `backspace`, `delete`, `space`, `left`, `right`,
   `up`, `down`, `home`, `end`, `page-up`, or `page-down`. `:modifiers` holds `:shift`, `:alt`, and `:control`.
 - `type-text` types one key press per character, at most 512 characters. A newline is the enter key and a tab is the tab
@@ -1244,7 +1258,15 @@ from the page's own script.
 - Esc ends a page's fullscreen. A program's Esc does not. If the page has not left in 10 seconds, whether you pressed
   Esc, the page was taken off screen by a tab switch, or a refused entry was ended, a panel asks whether to replace the
   page. Replace Page ends the page's process and loads it again in its tab. Keep Waiting leaves it, and your next Esc asks
-  again. A page that was closed with its tab gets End Page, which loads nothing.
+  again. A page that was closed with its tab gets End Page, which loads nothing. A page that waits for you in its own
+  dialog is asked about only if it stays after you answer.
+- A page in fullscreen stops answering while another tab whose page shares its process waits in a dialog, and it cannot
+  leave until the dialog ends. While the page's fullscreen window is on screen, uniterm dismisses such a dialog at once,
+  as a closed card would, so a program sees the same answer. Once that window is gone, as after a tab switch, the dialog
+  waits for you, since you can reach its card. A tab whose run ended while its dialog waited is rebuilt instead, as your
+  own answer would rebuild it. That ends its process, and the page in fullscreen that shares it ends too. The pane's
+  banner and the status bar name the tab, and say when it was rebuilt. The panel never offers to replace a page that
+  waits on another tab's dialog, since that would end the other tab's page as well.
 - The mark stays until the user presses a mouse button or a key in the page. Esc does not clear it, since Esc gives the
   page no activation. Scrolling does not clear it. A tab whose page was rebuilt starts with no mark.
 

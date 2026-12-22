@@ -123,10 +123,10 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
       }, 300);
       """)
 
-  /// Closes its own window at the moment its address names, which only a window a page opened may do:
-  /// as it enters, while WebKit's window is still on its way in, once it is in, 8 s later, at two
-  /// points of the way out, and as soon as it is out. With `busy` it keeps its process busy right after. Its report
-  /// that it entered is not waited for, since waiting would move the close.
+  /// Closes its own window at the moment its address names, which only a window a page opened may
+  /// do: as it enters, while WebKit's window is still on its way in, once it is in, 8 s later, at
+  /// two points of the way out, and as soon as it is out. With `busy` it keeps its process busy
+  /// right after. Its report that it entered is not waited for, since waiting would move the close.
   private static let closer = """
     <!doctype html><title>Closer</title>
     <body style="margin:0"><button id=enter style="display:block;width:100vw;height:100vh">Enter fullscreen</button>
@@ -223,6 +223,26 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
     <!doctype html><title>Opener</title>
     <p><a href="/fullscreen.html" target="_blank">Open the fullscreen page</a></p>
     \(gpu)
+    """
+
+  /// Opens a pop-up that can fill the screen and shares this page's process. Once the server serves
+  /// `/go.txt`, which the test writes when it is ready, it asks with `alert()` from the background.
+  /// It says so before it asks and after its script goes on.
+  private static let waiter = """
+    <!doctype html><title>Waiter</title>
+    <p><a href="/popup.html" target="_blank">Open the pop-up</a></p>
+    \(gpu)
+    <script>
+    function poll() {
+      fetch('/go.txt').then(function (answer) {
+        if (!answer.ok) { setTimeout(poll, 200); return; }
+        navigator.sendBeacon('/report?asking');
+        alert('The synthetic opener asks.');
+        navigator.sendBeacon('/report?answered');
+      });
+    }
+    poll();
+    </script>
     """
 
   // MARK: Helpers
@@ -527,6 +547,83 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
     XCTAssertNotNil(
       pollValue(timeout: 10) { paneView() },
       "the page is not back in its pane, out of fullscreen, after the answer. \(describe())")
+  }
+
+  // MARK: A page whose process serves another tab's dialog
+
+  /// Catches a pop-up in fullscreen whose opener asks with `alert()`. The pop-up shares the opener's
+  /// process, so it stops answering, and every snapshot of the app waits on it. On every macOS build
+  /// probed, the pop-up could not leave while the alert waited, so the alert is dismissed. The
+  /// opener's script goes on, the pane's banner names the opener's tab, and the pop-up answers again
+  /// and leaves on Esc. Whether VoiceOver reads the banner is left to a person.
+  ///
+  /// It also catches a dismissal that ends the opener's page, as Replace Page would, by the one
+  /// request for that page.
+  ///
+  /// Between the alert and the dismissal the test asks the app only through the hook, which never
+  /// asks accessibility. Before the fix the wait for the opener's script fails first, and the query
+  /// for the banner then hangs.
+  func testAPopUpInFullscreenWhoseOpenerAsksHasTheAlertDismissedAndNamed() throws {
+    try server.write(page: "waiter.html", Self.waiter)
+    try server.write(page: "popup.html", Self.page(title: "Popup"))
+
+    let (app, window) = try launch("/waiter.html")
+    let link = web(in: window).links["Open the pop-up"]
+
+    XCTAssertTrue(link.appears(timeout: 15), "the opener shows no link")
+
+    link.click()
+
+    XCTAssertTrue(server.waitForRequest("GET /popup.html"), "the link opened no pop-up")
+
+    let button = web(in: window).buttons["Enter fullscreen"]
+
+    XCTAssertTrue(button.appears(timeout: 15), "the pop-up shows no button")
+    XCTAssertTrue(waitUntilHittable(button, timeout: 10))
+
+    button.click()
+
+    XCTAssertTrue(server.waitForRequest("GET /report?change=in"), "the pop-up never entered")
+    XCTAssertTrue(waitForEntry(), "the pop-up is not fullscreen. \(describe())")
+
+    try server.write(page: "go.txt", "go\n")
+
+    XCTAssertTrue(
+      server.waitForRequest("POST /report?asking", timeout: 20),
+      "the opener never asked. The server saw \(server.requests)")
+    XCTAssertTrue(
+      server.waitForRequest("POST /report?answered", timeout: 20),
+      "the opener's alert still holds the process. \(describe())")
+    XCTAssertTrue(holds("webkit-window: true"), "the pop-up left fullscreen. \(describe())")
+    XCTAssertEqual(
+      server.requests("GET /waiter.html").count, 1, "the opener's page was loaded again")
+
+    let text =
+      "uniterm dismissed the dialog in the tab \u{201C}Waiter\u{201D}. A page in fullscreen shares "
+      + "that tab's process and cannot answer while the dialog waits."
+
+    XCTAssertTrue(holds("banner: " + text), "the pane shows no banner. \(describe())")
+
+    // A query of the page in WebKit's window. Before the fix it waits on the pop-up's process.
+    XCTAssertTrue(
+      web(in: app).buttons["Enter fullscreen"].appears(timeout: 10),
+      "a query of the pop-up did not answer")
+
+    app.typeKey(.escape, modifierFlags: [])
+
+    XCTAssertTrue(
+      server.waitForRequest("GET /report?change=out"),
+      "the pop-up did not leave on Esc. \(describe())")
+    XCTAssertNotNil(
+      pollValue(timeout: 10) { paneView() }, "the pop-up is not back in its pane. \(describe())")
+
+    let banner = window.descendants(matching: .any).matching(
+      NSPredicate(
+        format: "identifier BEGINSWITH 'pane-load-failure-' AND label == 'Dialog dismissed'")
+    ).firstMatch
+
+    XCTAssertTrue(banner.appears(timeout: 10), "the banner has no name. \(describe())")
+    XCTAssertEqual(banner.value as? String, text)
   }
 
   // MARK: A page that does not leave
@@ -932,8 +1029,8 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
     XCTAssertTrue(waitSaid("done", in: controller))
   }
 
-  /// Catches a program with no turn whose page waits out the refusal. Its page handles the input, starts
-  /// something that loads, and asks for fullscreen a little later. Nothing that loads may turn
+  /// Catches a program with no turn whose page waits out the refusal. Its page handles the input,
+  /// starts something that loads, and asks for fullscreen a little later. Nothing that loads may turn
   /// fullscreen on while the page still holds the program's activation, so every request fails. The
   /// page says that it asked and was refused, so a page that never asked does not pass. It is given
   /// every kind of input a program has that reaches it without the debugger.
@@ -990,6 +1087,10 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
   /// Catches a tab switch that leaves a fullscreen page up, and a tab that cannot enter again
   /// afterwards. A program selects another tab while the page is fullscreen, and the page leaves.
   /// Selecting the tab again and clicking enters once more.
+  ///
+  /// The page's report to the fixture server says it left, since the server hears it whether or not
+  /// the tab is selected. The program waits 15 s before it selects the tab again, so the page must
+  /// leave while its tab is not selected.
   func testASwitchAwayFromAFullscreenPageEndsItAndTheTabCanEnterAgain() throws {
     let controller = try startController(pages: pagesForControl) { _ in
       """
@@ -1004,8 +1105,8 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
       (say "entered")
       (os/sleep 2)
       (select-tab b)
-      (unless (wait-text reader "change=out" 60) (os/exit 5))
       (say "switched")
+      (os/sleep 15)
       (select-tab a)
       (os/sleep 3)
       (browser/click a 100 100)
@@ -1017,20 +1118,33 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
 
     XCTAssertTrue(waitSaid("entered", in: controller), "no entry. \(ran(controller))")
     XCTAssertTrue(waitForEntry())
+    XCTAssertTrue(waitSaid("switched", in: controller), "no switch. \(ran(controller))")
     XCTAssertTrue(
-      waitSaid("switched", in: controller), "the switch left the page up. \(describe())")
+      pollUntil(timeout: 10) { server.requests("GET /report?change=out").count == 1 },
+      "the switch left the page up. \(describe())")
     XCTAssertTrue(waitFor("webkit-window: false"), "WebKit's window stayed up. \(describe())")
-    XCTAssertFalse(describe().contains { $0.hasPrefix("view: state=2") })
+
+    let after = describe()
+
+    XCTAssertFalse(after.contains { $0.hasPrefix("view: state=2") }, "\(after)")
+    XCTAssertTrue(
+      after.contains("seen-view: state=0 window=none path=/fullscreen.html"),
+      "the page left, and WebKit still holds it in fullscreen. \(after)")
     XCTAssertTrue(waitSaid("again", in: controller))
     XCTAssertTrue(
       pollUntil(timeout: 20) { entries() == 2 }, "the tab could not enter again. \(describe())")
     XCTAssertTrue(waitForEntry())
   }
 
-  /// Catches a busy page that keeps the screen after a program selects another tab. The panel shows
-  /// after the bound, Replace Page ends the page, and the tab loads again and can enter once more.
-  /// In the VM WebKit's window has left by then, which the panel says by taking no keyboard.
-  func testASwitchAwayFromABusyFullscreenPageShowsThePanelAndTheTabEntersAgain() throws {
+  /// Catches a busy page that keeps the screen after a program selects another tab, and one that
+  /// WebKit still holds in fullscreen with no question to the user. The tab can enter again after.
+  ///
+  /// The panel shows after the bound exactly when WebKit still holds the page in fullscreen, and
+  /// Replace Page then ends the page. In the VM WebKit's window leaves at the switch on every build.
+  /// macOS 26 holds the page in fullscreen until the busy page answers, so it asks. macOS 27 ends the
+  /// fullscreen at the switch, so it has nothing to ask about. The test reads the page's state and
+  /// holds each case to its rule.
+  func testASwitchAwayFromABusyFullscreenPageFreesTheScreenAndTheTabEntersAgain() throws {
     var pages = pagesForControl
 
     pages["busy.html"] = Self.busy
@@ -1059,11 +1173,28 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
     }
 
     XCTAssertTrue(waitSaid("switched", in: controller), "no switch. \(ran(controller))")
-    XCTAssertTrue(
-      pollUntil(timeout: 40) { holds("panel: true") }, "the panel never showed. \(describe())")
-    XCTAssertEqual(fullscreenDo("panel-click replace"), "done")
-    XCTAssertTrue(waitFor("panel: false"))
-    XCTAssertTrue(waitFor("webkit-window: false"))
+
+    let asked = pollUntil(timeout: 15) { holds("panel: true") }
+    let now = describe()
+    let page = now.filter { $0.hasPrefix("seen-view: ") && $0.hasSuffix(" path=/busy.html") }
+
+    XCTAssertEqual(page.count, 1, "the hook does not see the busy page. \(now)")
+
+    let stillUp = page.contains { !$0.hasPrefix("seen-view: state=0 ") }
+
+    XCTAssertEqual(
+      asked, stillUp,
+      asked
+        ? "the panel asked about a page that left. \(now)"
+        : "WebKit holds the busy page in fullscreen, and the panel never showed. \(now)")
+
+    if asked {
+      XCTAssertEqual(fullscreenDo("panel-click replace"), "done")
+      XCTAssertTrue(waitFor("panel: false"))
+      XCTAssertTrue(waitFor("webkit-window: false"))
+    } else {
+      XCTAssertTrue(holds("webkit-window: false"), "the busy page kept the screen. \(now)")
+    }
 
     XCTAssertTrue(
       waitSaid("clicked-again", in: controller), "the script never went on. \(ran(controller))"

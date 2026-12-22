@@ -135,6 +135,10 @@ protocol BrowserTabDelegate: AnyObject {
   /// is not there, and returns the keyboard to it.
   func tabDidLeaveFullscreen(_ tab: BrowserTab)
 
+  /// A page in fullscreen, in any pane, cannot answer or leave while its content process serves
+  /// `tab`'s dialogs. The applet dismisses them and tells the user, naming `tab`.
+  func tabDismissDialogsForAFullscreenPage(_ tab: BrowserTab)
+
   /// The gate of the private calls, or nil when the pane is closing.
   func tabPrivateGate(_ tab: BrowserTab) -> PrivateCapabilityGate?
 
@@ -1019,14 +1023,23 @@ final class BrowserTab: NSObject {
   private(set) var privateRunsInFlight = 0
 
   /// Drops the web view and builds a new one at the page's history, as recovery from a lost content
-  /// process does, with no content-process-terminated event, since nothing was lost. The old
-  /// view's process ends first and the old view leaves the window before any open dialog hears its
-  /// answer, so no page code resumes. The tab loads the current entry anew when the user is looking
-  /// at it, and otherwise when it is next shown.
+  /// process does, with no content-process-terminated event, since nothing was lost. The old view
+  /// leaves the window before any open dialog hears its answer, so no page code resumes. The tab
+  /// loads the current entry anew when the user is looking at it, and otherwise when it is next
+  /// shown.
+  ///
+  /// A tab with a dialog of its own has its process ended first, even when another tab uses it.
+  /// Otherwise the page would resume on the dismissed answer. A tab with no dialog has no answer to
+  /// resume on. So its process ends only when no other live view uses it, which spares a pop-up's
+  /// opener that waits in its own dialog.
+  ///
+  /// Dropping the view does not stop code that is still running in a spared process. A pop-up that
+  /// is busy, or waits inside its opener's dialog, keeps running there. Only a kill would stop it,
+  /// and the kill would end the opener's page.
   func rebuildAfterRun() {
     guard !isClosed else { return }
 
-    endHungProcess()
+    endProcessForRebuild()
     scripts.removeInjections()
     clearScripted()
 
@@ -1491,6 +1504,19 @@ final class BrowserTab: NSObject {
     guard let view = current, let identity = hangPolicy.process.identity(of: view) else { return }
 
     hangPolicy.process.kill(identity)
+  }
+
+  /// Ends the process of the view a rebuild drops, by the rule in `rebuildAfterRun`. It runs before
+  /// the view is replaced, so a process nobody else uses still ends before a fullscreen page is
+  /// handed off, in the order that handoff was built for.
+  private func endProcessForRebuild() {
+    guard let view = current, let identity = hangPolicy.process.identity(of: view) else { return }
+
+    if delegate?.tabHoldsDialog(self) == true {
+      hangPolicy.process.kill(identity)
+    } else {
+      hangPolicy.process.killUnused(identity, besides: view)
+    }
   }
 
   /// Replaces the web view, then tells the applet. `hadFocus` is read before the old view leaves.
@@ -2375,6 +2401,8 @@ extension BrowserTab: HangRecoveryOwner {
   var watchedView: WKWebView? { current }
 
   var holdsDialog: Bool { delegate?.tabHoldsDialog(self) == true || isPausedByDebugger }
+
+  var servesWaitingDialog: Bool { PageWaits.tab(keeping: self) != nil }
 
   var canAsk: Bool { delegate != nil }
 

@@ -22,9 +22,11 @@
   ///
   /// A file named `describe-fullscreen` asks for what a fullscreen test reads: whether WebKit's
   /// fullscreen window is on screen, whether the panel that asks about a page that does not leave is,
-  /// and each web view's fullscreen state, window, and place. The hook writes
-  /// `describe-fullscreen.done`. It reads the app's own windows and never asks accessibility, so a
-  /// page that never answers cannot hold it.
+  /// and each web view's fullscreen state, window, and place. A `seen-view` line follows for each web
+  /// view the hook has seen in a window and that is still alive, also one that is in no window now,
+  /// such as a tab's page after a switch. A `banner` line gives the text of the pane banner on show, or
+  /// `none`. The hook writes `describe-fullscreen.done`. It reads the app's own windows and never asks
+  /// accessibility, so a page that never answers cannot hold it.
   ///
   /// A file named `describe-web-views` asks for the state of every web view in the active window.
   /// The hook writes `describe-web-views.done`, one line per view, so a failed test can attach what
@@ -38,6 +40,10 @@
     /// The content processes whose page a description found in fullscreen, so a later one can say
     /// whether each still runs once its page is closed.
     private var fullscreenProcesses: Set<pid_t> = []
+
+    /// Every web view the hook has seen in a window. It holds them weakly, so it keeps no closed
+    /// view alive, and a description can still read the state of a page that left every window.
+    private let seenViews = NSHashTable<WKWebView>.weakObjects()
 
     private static let killRequest = "kill-web-content"
     private static let describeRequest = "describe-web-views"
@@ -58,23 +64,33 @@
     }
 
     private func poll() {
+      for window in NSApp.windows {
+        guard let content = window.contentView else { continue }
+
+        for view in Self.webViews(in: content) { seenViews.add(view) }
+      }
+
       answer(Self.killRequest) { _ in killShownPage() }
       answer(Self.describeRequest) { _ in describeWebViews() }
       answer(Self.fullscreenRequest) { _ in describeFullscreen() }
       answer(Self.fullscreenDoRequest) { doFullscreen($0) }
     }
 
-    /// Does one thing a fullscreen test needs while a busy page makes every accessibility query
-    /// hang, and answers `done` or what it could not find. The request's text is one command:
-    /// `key escape` goes to the key window as the user's key press would, and `pane-key escape` to the
-    /// window the fullscreen page came from. `panel-key escape`,
-    /// `panel-key tab`, and `panel-key space` go to the question's panel, and `panel-click replace`
-    /// and `panel-click keep` press its buttons. `click IDENTIFIER` presses the button with that
-    /// accessibility identifier in any window on screen, such as a page dialog's `browser-dialog-ok`.
-    /// `menu w` presses Command and that key in the window the fullscreen page came from, which WebKit's
-    /// window covers, and `close-window` presses that window's close button. `hide` and `unhide` do that to the app.
-    /// `kill` ends the content process of the page in fullscreen.
-    /// Each goes through the app's own event path, not around it.
+    /// Does one thing a fullscreen test needs while a busy page makes every accessibility query hang.
+    /// The request's text is one command, and the answer is `done` or what the hook could not find.
+    /// Each command goes through the app's own event path, not around it.
+    ///
+    /// - `key escape` goes to the key window, as the user's key press would.
+    /// - `pane-key escape` goes to the window the fullscreen page came from.
+    /// - `panel-key escape`, `panel-key tab`, and `panel-key space` go to the question's panel.
+    /// - `panel-click replace` and `panel-click keep` press the panel's buttons.
+    /// - `click IDENTIFIER` presses the button with that accessibility identifier in any window on
+    ///   screen, such as a page dialog's `browser-dialog-ok`.
+    /// - `menu w` presses Command-W in the window the fullscreen page came from, which WebKit's
+    ///   window covers. `menu t` presses Command-T there.
+    /// - `close-window` presses the close button of the window the fullscreen page came from.
+    /// - `hide` hides the app, and `unhide` shows it again.
+    /// - `kill` ends the content process of the page in fullscreen.
     private func doFullscreen(_ command: String) -> String {
       let words = command.split(separator: " ").map(String.init)
 
@@ -218,6 +234,21 @@
       return view.subviews.contains { holdsShownView(named: identifier, in: $0) }
     }
 
+    /// The text of the first label on screen whose identifier starts with `prefix`.
+    private static func shownText(prefixed prefix: String, in view: NSView?) -> String? {
+      guard let view, !view.isHiddenOrHasHiddenAncestor else { return nil }
+
+      if let field = view as? NSTextField, field.accessibilityIdentifier().hasPrefix(prefix) {
+        return field.stringValue
+      }
+
+      for child in view.subviews {
+        if let found = shownText(prefixed: prefix, in: child) { return found }
+      }
+
+      return nil
+    }
+
     private static func button(named identifier: String, in view: NSView) -> NSButton? {
       if let button = view as? NSButton, button.accessibilityIdentifier() == identifier {
         return button
@@ -256,6 +287,7 @@
         "display-asleep: \(CGDisplayIsAsleep(CGMainDisplayID()) != 0)",
         Self.describeSession(),
         "webkit-gpu-processes: \(Self.webKitGPUProcessCount())",
+        "banner: \(visible.lazy.compactMap { Self.shownText(prefixed: "pane-load-failure-text-", in: $0.contentView) }.first ?? "none")",
       ]
 
       for pid in fullscreenProcesses.sorted() {
@@ -282,6 +314,14 @@
               + "frame=\(Int(frame.minX)),\(Int(frame.minY)),\(Int(frame.width)),\(Int(frame.height))"
           )
         }
+      }
+
+      for view in seenViews.allObjects {
+        let kind = view.window.map { String(describing: type(of: $0)) } ?? "none"
+
+        lines.append(
+          "seen-view: state=\(view.fullscreenState.rawValue) window=\(kind) "
+            + "path=\(view.url?.path ?? "none")")
       }
 
       return lines.joined(separator: "\n")

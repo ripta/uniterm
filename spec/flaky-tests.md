@@ -1160,8 +1160,14 @@ fixed ones.
   held 4328192 bytes, and the backdrop and the fit frames came to 4320000. The gap is 8192 bytes.
 - Evidence: the waits before it passed, so the animation played at fit again. The test passed in the full run before it and
   in the two after it. The branch's change did not touch the image viewer.
-- Cause: unknown. The message names neither the frames held nor the bytes each was charged, so it cannot say what the 8192
-  bytes are.
+- Cause: unknown. The message then named neither the frames held nor the bytes each was charged, so it could not say what
+  the 8192 bytes were. A lead, not confirmed: the neighbor `n.png` is a 64 by 32 PNG in the same folder, and its fit
+  decode is 64 × 32 × 4 = 8192 bytes. The animated pane may have prefetched it as the next image, which charges the lease.
+- Tracing: the assertion's message now ends with `leaseCharges`. It names the lease's `held` total, the backdrop and
+  each frame with the bytes it was charged, the cache's `previous` and `prefetched` images with theirs, and the
+  `gap` the lease holds beyond them. At the next failure, `prefetched=n.png:8192` with `gap=0` confirms the
+  prefetch lead. A frame of 8192 bytes, or a second backdrop, names another charge. A `gap` of 8192 means bytes the
+  pane charged and no longer tracks, a leak in the giveBack path.
 - N: none. No CI attempt has failed this way.
 - Status: open. Seen once, locally.
 

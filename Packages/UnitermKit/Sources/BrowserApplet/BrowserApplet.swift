@@ -22,7 +22,7 @@ import WebKit
 @MainActor
 public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwning,
   BrowserTabDelegate,
-  BrowserDownloadsDelegate
+  BrowserDownloadsDelegate, PageWaitListener
 {
   /// The type of the description this applet writes and restores.
   public nonisolated static let descriptionTypeID = BrowserDescription.typeID
@@ -377,6 +377,13 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     content.pauseView.onResume = { [weak self] in self?.tab.resumeFromPane() }
     content.pauseView.onStop = { [weak self] in self?.tab.stopFromPane() }
     content.pauseView.onReload = { [weak self] in self?.tab.recoverFromStoppedDebugger() }
+    content.pageWaitsOn = { [weak self] view in
+      guard let self, let shown = tab(showing: view) else { return nil }
+
+      return pageBlock(of: shown, for: nil)
+    }
+
+    PageWaits.listen(self)
   }
 
   /// Puts the selected tab's page, buttons, warning, and address on screen. The web view reports
@@ -476,7 +483,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     if tab.hasLoadedNothing {
       content.focusAddress()
     } else {
-      content.window?.makeFirstResponder(tab.webView)
+      content.focusPage()
     }
   }
 
@@ -598,7 +605,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
 
     target.load(url, assumed: assumed, byUser: true)
 
-    if target === tab { content.window?.makeFirstResponder(target.webView) }
+    if target === tab { content.focusPage() }
   }
 
   /// Load over HTTP, offered by the error page. It resolves what the user typed again with the
@@ -841,7 +848,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
 
     if started { opened.load(url) }
 
-    if hadFocus { content.window?.makeFirstResponder(opened.webView) }
+    if hadFocus { content.focusPage() }
 
     return true
   }
@@ -1133,6 +1140,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     splice(inserting: [reopened], at: position, selecting: position)
 
     showSelectedTab(replacingEdit: true)
+    syncDialog(restoringFocus: false)
 
     loadIfNeverLoaded()
 
@@ -1165,6 +1173,9 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
       content.show(error: changed.errorPage)
       syncPause()
       content.show(address: Self.address(of: changed))
+
+      // A load can move the page to another process, out of reach of a dialog its old one serves.
+      syncDialog(restoringFocus: false)
     }
 
     refresh(.changed(changed.id))
@@ -1269,7 +1280,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
       !content.isEditingAddress
     else { return }
 
-    content.window?.makeFirstResponder(view)
+    content.focusPage()
   }
 
   /// A web view that stopped answering holds input that was not sent. Only the tab the user is
@@ -1297,9 +1308,18 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
   /// sees the stopped message only for the selected tab of an attached pane. Any other tab goes
   /// back to the not-yet-loaded state and loads when it is next selected or attached. Nothing loads
   /// here.
+  ///
+  /// A lost process ends every document a run scripted, as a rebuild does. So the tab no longer
+  /// counts as spared or as waiting to be rebuilt. A tab that stayed marked would rebuild its new
+  /// page when a later dialog there is answered, or show the marker again once a later run
+  /// scripts it.
   func tab(_ lost: BrowserTab, didLoseContentWithFocus hadFocus: Bool, recovering: Bool) {
     guard !closed else { return }
 
+    let hadFocus = hadFocus || (lost === tab && content.standInHoldsKeyboard)
+
+    sparedTabs.remove(lost.id)
+    rebuildWaiting.remove(lost.id)
     dialogs.dismissAll(for: lost)
     lost.isAskingToOpenApp = false
 
@@ -1310,7 +1330,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     if lost === tab {
       showSelectedTab(replacingEdit: false)
 
-      if hadFocus { content.window?.makeFirstResponder(tab.webView) }
+      if hadFocus { content.focusPage() }
     }
 
     syncDialog(restoringFocus: false)
@@ -1408,33 +1428,117 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
   /// Shows the selected tab's oldest waiting dialog, or hides the one on show when it is not that
   /// tab's. A pane the user is not typing in keeps the keyboard where it is, so a page cannot take
   /// the focus.
+  ///
+  /// It also puts the page in reach or out of it, by `PageWaits`, at each call. A keyboard in a page
+  /// that can no longer answer moves to the note, and a keyboard on the card or the note goes back
+  /// to the page once it answers again. A repeated call finds the keyboard already in place, so
+  /// only the first moves it.
   func syncDialog(restoringFocus: Bool) {
     let wanted = closed ? nil : dialogs.first(for: tab)
     let view = content.dialogView
+    let hadFocus = hasFocus
+    let standInHadFocus = content.standInHoldsKeyboard
+    let pageHadFocus = content.pageHoldsKeyboard
 
     if view.shown === wanted {
       if let wanted { view.show(controllerDrives: drivenByController(wanted)) }
+    } else if let wanted {
+      view.show(wanted, controllerDrives: drivenByController(wanted))
 
-      if wanted == nil, restoringFocus, !closed { focus() }
+      if hadFocus { content.window?.makeFirstResponder(view.preferredResponder) }
+    } else {
+      if standInHadFocus, !closed, content.shows(page: tab.current), !tab.hasLoadedNothing {
+        content.focusPage(passingCard: true)
+      }
 
-      return
-    }
-
-    let driven = wanted.map { drivenByController($0) } ?? false
-
-    guard let wanted else {
       view.hide()
-
-      if restoringFocus, !closed { focus() }
-
-      return
     }
 
-    let hadFocus = hasFocus
+    guard !closed else { return }
 
-    view.show(wanted, controllerDrives: driven)
+    if content.shows(page: tab.current) {
+      switch content.standIn {
+      case .card:
+        break
 
-    if hadFocus { content.window?.makeFirstResponder(view.preferredResponder) }
+      case .note:
+        if pageHadFocus || standInHadFocus || restoringFocus { content.focusPage() }
+
+      case .page:
+        if standInHadFocus || restoringFocus { focus() }
+      }
+    } else if restoringFocus {
+      focus()
+    }
+
+    content.announceStandIn()
+  }
+
+  /// A dialog in some pane started or ended, so the page this pane shows may have left reach or come
+  /// back into it.
+  ///
+  /// A tab of this pane that fills the screen has the dialogs it waits on dismissed, since it can
+  /// neither answer nor leave while they wait.
+  func pageWaitsChanged() {
+    guard !closed else { return }
+
+    syncDialog(restoringFocus: false)
+
+    for tab in tabs { tab.dismissOtherTabsDialogsIfItHoldsTheScreen() }
+  }
+
+  /// Dismisses `waiting`'s dialogs, since a page in fullscreen shares their process and can neither
+  /// answer nor leave while they wait. The pane's banner and the status bar name the tab, so the
+  /// user learns of a question they never saw.
+  ///
+  /// The dismissal is the answer a closed card gives, so a program sees it as any other. A tab that
+  /// waits to be rebuilt after a run is rebuilt instead, as the user's own answer would rebuild it,
+  /// so the scripted page never resumes on the answer. That rebuild ends the tab's process, and the
+  /// fullscreen page that shares it ends with it, so the notice says so.
+  func tabDismissDialogsForAFullscreenPage(_ waiting: BrowserTab) {
+    guard !closed, dialogs.first(for: waiting) != nil else { return }
+
+    let name = Self.title(of: waiting)
+    let notice: LoadFailureNotice
+
+    if rebuildWaiting.contains(waiting.id) {
+      rebuild(waiting)
+      notice = LoadFailureNotice(rebuilding: name)
+    } else {
+      dialogs.dismissAll(for: waiting)
+      notice = LoadFailureNotice(dismissingDialogIn: name)
+    }
+
+    syncDialog(restoringFocus: false)
+    refresh(.none)
+
+    host?.applet(self, loadFailure: notice)
+    alerts.deliver(
+      AppletNotice(.warning, notice.text), origin: waiting.loadOrigin, from: self, to: host)
+  }
+
+  /// The tab whose page `view` is, or nil when it is no tab's page or the pane is closed.
+  func tab(showing view: NSView) -> BrowserTab? {
+    guard !closed else { return nil }
+
+    return tab.current === view ? tab : tabs.first { $0.current === view }
+  }
+
+  /// What keeps `tab`'s page from answering, as `caller` may be told it, or nil while it answers.
+  /// See `PageWaits`.
+  ///
+  /// The user, whose caller is nil, hears the title of the tab whose dialog waits, wherever it is.
+  /// A program hears it only for a tab of this pane, which it can list already. A tab in another
+  /// pane may be one the user opened and the program may not read, so the program hears only that
+  /// it is in another pane. A title is cut as a read's reply cuts it.
+  func pageBlock(of tab: BrowserTab, for caller: AppletCaller?) -> PageBlock? {
+    guard let waiting = PageWaits.tab(keeping: tab) else { return nil }
+
+    if waiting === tab { return .ownDialog }
+
+    guard caller == nil || tabs.contains(where: { $0 === waiting }) else { return .otherPane }
+
+    return .tab(String(Self.title(of: waiting).prefix(Self.replyTitleLimit)))
   }
 
   func tab(
@@ -1516,7 +1620,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
       syncDialog(restoringFocus: false)
       refresh(.inserted(position..<position + 1))
 
-      if hadFocus { content.window?.makeFirstResponder(popup.webView) }
+      if hadFocus { content.focusPage() }
     } else {
       refresh(.inserted(position..<position + 1))
       post(.info, "A page opened a new tab in the background.", from: opener)

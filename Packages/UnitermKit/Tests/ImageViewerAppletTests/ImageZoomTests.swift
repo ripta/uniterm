@@ -131,6 +131,23 @@ final class ImageZoomTests: XCTestCase {
     }
   }
 
+  /// Every charge the pane's lease should hold, each with the bytes it was charged: the backdrop,
+  /// each frame as index, bytes, and zoom level, and the cache's previous and prefetched images.
+  /// The gap is what the lease holds beyond them, so a failed check of the lease names its cause.
+  private func leaseCharges(_ applet: ImageTab) -> String {
+    let held = applet.bitmapBudget.held(by: applet.lease)
+    let backdrop = applet.shot.map { "\($0.name):\($0.bytes)" } ?? "none"
+    let previous = applet.cache.previous.map { "\($0.name):\($0.value.bytes)" } ?? "none"
+    let prefetched = applet.cache.prefetched.map { "\($0.name):\($0.value.bytes)" } ?? "none"
+
+    let charged =
+      (applet.shot?.bytes ?? 0) + applet.frames.values.reduce(0) { $0 + $1.bytes }
+      + (applet.cache.previous?.value.bytes ?? 0) + (applet.cache.prefetched?.value.bytes ?? 0)
+
+    return "held=\(held) backdrop=\(backdrop) frames=\(frameSummary(applet)) "
+      + "previous=\(previous) prefetched=\(prefetched) gap=\(held - charged)"
+  }
+
   private func request(_ applet: ImageTab, id: UInt32, frame: Int, side: Int)
     -> DecodeRequest
   {
@@ -387,7 +404,7 @@ final class ImageZoomTests: XCTestCase {
 
     XCTAssertEqual(
       animated.bitmapBudget.held(by: animated.lease), backdrop + fitFrames,
-      "the zoomed frames' bytes went back to the budget")
+      "the zoomed frames' bytes went back to the budget: \(leaseCharges(animated))")
 
     XCTAssertTrue(calm.client.isRunning)
     XCTAssertEqual(calm.client.processID, process)
