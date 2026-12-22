@@ -120,6 +120,25 @@ first prompt. That text is a natural first thing to read, since it is already
 plain text. Still open: whether it reads the same as live scrollback, or as its
 own region the caller can tell apart.
 
+## Scripting: read a terminal's commands and their results
+
+**Status:** open
+**Captured:** 2026-12-21
+**Extends:** UTERM-085
+
+Let a script, a controller, or an exec driver read what UTERM-085 shows the user: each command in a terminal tab, its
+exit code, how long it ran, its text, and its output. An automation could then wait for a command to finish, branch on
+its exit code, or collect one command's output without parsing the whole scrollback.
+
+UTERM-085 keeps this out of its scope, and changes no wire. It adds the command positions to the terminal surface
+protocol, which is what such an API would read. This overlaps "Scripting: read a terminal pane or tab's scrollback"
+above, which reads history as text with no command structure.
+
+A proposal would settle three things. ADR-16 asks that a program name what it reads by an identity, so each command
+needs one that is not a row number. ADR-14 governs which controllers may read a tab, and command output can hold
+secrets. The wire stays at version 0 under UTERM-063. Still open: whether a program is told when a command finishes, or
+only asks.
+
 ## Scripting: ask a pane or tab what it shows
 
 Let a program ask a pane or tab for its applet's state. Examples are the file a
