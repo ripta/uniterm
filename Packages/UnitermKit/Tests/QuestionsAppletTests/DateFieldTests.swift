@@ -800,4 +800,22 @@ final class DateFieldTests: XCTestCase {
 
     XCTAssertTrue(ancient.contains("BC"), ancient)
   }
+
+  /// Catches a year before the common one whose time drops its seconds, since naming the era takes a
+  /// format of its own.
+  func testAnswerWordsKeepTheSecondsOfATimeThatNamesItsEra() throws {
+    let exact = try words("0000-07-15T10:00:07Z", "date-time")
+
+    XCTAssertTrue(exact.contains("BC"), exact)
+    XCTAssertTrue(exact.contains("10:00:07"), exact)
+
+    let fraction = try words("0000-07-15T10:00:00.5Z", "date-time")
+
+    XCTAssertTrue(fraction.contains("10:00:00"), fraction)
+
+    let minute = try words("0000-07-15T10:00:00Z", "date-time")
+
+    XCTAssertTrue(minute.contains("10:00"), minute)
+    XCTAssertFalse(minute.contains("10:00:00"), minute)
+  }
 }

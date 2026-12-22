@@ -134,12 +134,13 @@ final class FormValidationTests: XCTestCase {
     let email = try question("email", "")
     let link = try question("url", "")
     let space = "Remove the space before or after the address."
+    let urlSpace = "Remove the space before or after the URL."
     let cases: [(FormQuestion, String, String)] = [
       (link, "example.com", "Include a scheme, such as https://."),
       (link, "https://a b", "Enter a URL, such as https://example.com/."),
       (link, "https://\u{E9}", "Use only ASCII. Write any other character as a % code."),
-      (link, " https://example.com", space),
-      (link, "https://example.com\n", space),
+      (link, " https://example.com", urlSpace),
+      (link, "https://example.com\n", urlSpace),
       (link, url(ofBytes: FormLimits.maxURLAnswerBytes + 1), "Keep this under 4096 bytes."),
       (email, "nobody", "Enter an email address, such as name@example.com."),
       (email, "jos\u{E9}@example.com", "Use only ASCII characters in an email address."),
@@ -207,8 +208,8 @@ final class FormValidationTests: XCTestCase {
   /// is changed on its way.
   func testADateAnswerReadsOrIsRefused() throws {
     for (type, good, message) in [
-      ("date", "2026-12-21", "Pick a date from year 0000 to 9999."),
-      ("date-time", "2026-12-21T15:11:00-08:00", "Pick a date and time from year 0000 to 9999."),
+      ("date", "2026-12-21", "Choose a date from year 0000 to 9999."),
+      ("date-time", "2026-12-21T15:11:00-08:00", "Choose a date and time from year 0000 to 9999."),
     ] {
       let optional = try question(type, "")
       let required = try question(type, "", extra: #", "required": true"#)
@@ -319,7 +320,7 @@ final class FormValidationTests: XCTestCase {
 
       XCTAssertEqual(
         message(question, typed("Europe")),
-        "\u{201C}Europe\u{201D} is one of the choices. Pick it instead.", type)
+        "\u{201C}Europe\u{201D} is one of the choices. Choose it instead.", type)
       XCTAssertNil(message(question, typed("eu")), type)
       XCTAssertNil(message(question, typed("Asia Pacific")), type)
       XCTAssertNil(message(question, typed("Africa")), type)

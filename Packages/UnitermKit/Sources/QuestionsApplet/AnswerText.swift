@@ -83,8 +83,15 @@ enum AnswerText {
 
     // A medium date names no era, so a year before the common one would read as year 1.
     if day.year == 0 {
-      formatter.setLocalizedDateFormatFromTemplate(
-        timeStyle == .none ? "GyMMMd" : "GyMMMdjmm")
+      let time: String
+
+      switch timeStyle {
+      case .none: time = ""
+      case .short: time = "jmm"
+      default: time = "jmmss"
+      }
+
+      formatter.setLocalizedDateFormatFromTemplate("GyMMMd" + time)
     }
 
     // The same day the picker showed for this answer.

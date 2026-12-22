@@ -165,21 +165,7 @@ final class ChoiceField: FieldWidget {
     otherEntry.onReturn = { [weak self] in self?.onReturn() }
     otherEntry.onEscape = { [weak self] in self?.onEscape() }
 
-    clearButton.isBordered = false
-    clearButton.controlSize = .small
-    clearButton.target = self
-    clearButton.action = #selector(cleared(_:))
-    clearButton.setAccessibilityIdentifier("question-\(question.id)-clear")
-    clearButton.setAccessibilityLabel("Clear \(question.text)")
-
-    styler.add { [clearButton] palette in
-      clearButton.attributedTitle = NSAttributedString(
-        string: "Clear",
-        attributes: [
-          .foregroundColor: palette[.blue].nsColor,
-          .font: NSFont.preferredFont(forTextStyle: .caption1),
-        ])
-    }
+    configureClear(clearButton, action: #selector(cleared(_:)))
 
     if usesRadios { buildRadios() } else { buildPopup() }
 

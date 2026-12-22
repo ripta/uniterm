@@ -180,7 +180,8 @@ Decision: the free text travels apart from the values, as `{"other": "text"}`.
 - A `default` takes the answer's shape. When `other` is set, a `choice` default may be `{"other": "text"}`, and a
   `multi` default may hold one such entry. A plain default that names no value is refused with an error that names the
   field.
-- The checker refuses a free text equal to a choice's label, with an error that names that choice.
+- The checker refuses a free text equal to a choice's label, with an error that names that choice. A button that does
+  not validate submits unchecked, so it sends such a text as typed, in its `{"other": …}` record.
 - The result budget counts the `{"other": …}` record at the Other cap of 256 bytes, with its key.
 - The shorthands `uniterm ask choose` and Janet `ask-choose` unwrap the record, so they print the plain text they
   print today, with and without `--json`. A `--multiple --other` answer prints the free text as one of its lines.
@@ -911,6 +912,10 @@ Amended 2026-12-22; see Decision Log.
   with `other`, and the four new types, in light and dark, and confirms the layout". It now also lists the three
   VoiceOver checks that M1, M2, and M3 left to the user, so one milestone names every check that waits for the user. The
   first check is unchanged.
+- 2026-12-22 (autonomous, work-queue best guess): "How an answer marks the free text" said only that the checker refuses
+  a free text equal to a choice's label. It now also says that a button that does not validate sends such a text as typed,
+  as an `{"other": …}` record. UTERM-022's "Buttons" has that button submit unchecked, and the record still tells the
+  program that the user typed it and picked no choice.
 
 ## References
 

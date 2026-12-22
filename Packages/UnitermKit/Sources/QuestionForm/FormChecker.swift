@@ -165,9 +165,12 @@ public enum FormChecker {
     }
 
     let message: String
+    let noun: String
 
     switch question.type {
     case .email:
+      noun = "address"
+
       switch MailboxGrammar.failure(in: text) {
       case nil: return nil
       case .tooLong:
@@ -179,6 +182,8 @@ public enum FormChecker {
       }
 
     case .url:
+      noun = "URL"
+
       switch URIGrammar.failure(in: text) {
       case nil: return nil
       case .noScheme: message = "Include a scheme, such as https://."
@@ -192,7 +197,7 @@ public enum FormChecker {
 
     // A stray space from a paste is hard to see, so it is named before what else it breaks.
     if text.first?.isWhitespace == true || text.last?.isWhitespace == true {
-      return "Remove the space before or after the address."
+      return "Remove the space before or after the \(noun)."
     }
 
     return message
@@ -206,12 +211,12 @@ public enum FormChecker {
     case .date:
       if fits, case .success = RFC3339.date(text) { return nil }
 
-      return "Pick a date from year 0000 to 9999."
+      return "Choose a date from year 0000 to 9999."
 
     case .dateTime:
       if fits, case .success = RFC3339.dateTime(text) { return nil }
 
-      return "Pick a date and time from year 0000 to 9999."
+      return "Choose a date and time from year 0000 to 9999."
 
     default:
       return nil
@@ -243,7 +248,7 @@ public enum FormChecker {
     }
 
     if let choice = choices.first(where: { $0.label == text }) {
-      return .invalid("\u{201C}\(choice.label)\u{201D} is one of the choices. Pick it instead.")
+      return .invalid("\u{201C}\(choice.label)\u{201D} is one of the choices. Choose it instead.")
     }
 
     return .valid
