@@ -10,6 +10,17 @@ final class FormDatePicker: NSDatePicker {
   /// Whether the last key or click was a typed digit, which tells a typed value from a stepped one.
   private(set) var isTypingDigits = false
 
+  /// macOS 26 measures this picker without the trailing inset it lays the stepper out with, so the
+  /// text field comes up that much short and cuts the last glyph. The measured size already holds
+  /// the text in the user's font and locale, so only the inset is added back.
+  override var intrinsicContentSize: NSSize {
+    var size = super.intrinsicContentSize
+
+    size.width += alignmentRectInsets.right
+
+    return size
+  }
+
   override func mouseDown(with event: NSEvent) {
     isTypingDigits = false
 

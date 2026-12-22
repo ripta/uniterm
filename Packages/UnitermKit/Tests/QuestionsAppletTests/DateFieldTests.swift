@@ -584,6 +584,67 @@ final class DateFieldTests: XCTestCase {
     }
   }
 
+  // MARK: Width
+
+  /// The rightmost column of text the picker draws, in pixels. The stepper at the trailing end is
+  /// left out, and the field's border is too light to count.
+  private func lastInkColumn(_ picker: NSDatePicker) throws -> Int {
+    let scale = 4
+    let image = try XCTUnwrap(
+      NSBitmapImageRep(
+        bitmapDataPlanes: nil, pixelsWide: Int(picker.bounds.width) * scale,
+        pixelsHigh: Int(picker.bounds.height) * scale, bitsPerSample: 8, samplesPerPixel: 4,
+        hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0,
+        bitsPerPixel: 0))
+
+    image.size = picker.bounds.size
+    picker.cacheDisplay(in: picker.bounds, to: image)
+
+    let stepper = try XCTUnwrap(
+      picker.cell?.accessibilityChildren()?.first as? NSAccessibilityElementProtocol)
+    let text = Int(picker.bounds.width - stepper.accessibilityFrame().width) * scale
+    let columns = (0..<text).reversed()
+    let last = columns.first { x in
+      (0..<image.pixelsHigh).contains { y in
+        guard let color = image.colorAt(x: x, y: y) else { return false }
+
+        return color.alphaComponent > 0.5 && color.brightnessComponent < 0.3
+      }
+    }
+
+    return try XCTUnwrap(last, "the picker drew no text")
+  }
+
+  /// Catches a picker laid out too narrow for its text, which cuts the last glyph at the edge of
+  /// the field. The picker's own measured size cannot show it, since that size is what was too
+  /// small. So the text the form draws is compared with what the same picker draws with room to
+  /// spare. The values are about the longest each locale writes.
+  func testAPickerIsWideEnoughForItsWholeText() throws {
+    for locale in ["en_US", "de_DE", "ko_KR", "bg_BG"] {
+      for (type, value) in [("date", "9999-12-31"), ("date-time", "9999-12-30T20:59:00Z")] {
+        let spec = try question(#""type": "\#(type)", "default": "\#(value)""#)
+        let panel = FormPanelView(
+          spec: spec, requester: QuestionsRequester(key: "a", name: "Script"), palette: .latte,
+          clock: .fixed(locale: locale))
+        let window = window(panel)
+
+        defer { window.close() }
+
+        window.appearance = NSAppearance(named: .aqua)
+        panel.frame = NSRect(x: 0, y: 0, width: 600, height: 400)
+        window.contentView?.layoutSubtreeIfNeeded()
+
+        let picker = try XCTUnwrap(find(NSDatePicker.self, "question-q", in: panel))
+        let laidOut = try lastInkColumn(picker)
+
+        picker.widthAnchor.constraint(equalToConstant: picker.frame.width + 40).isActive = true
+        window.contentView?.layoutSubtreeIfNeeded()
+
+        XCTAssertEqual(laidOut, try lastInkColumn(picker), "\(locale) \(type) is cut off")
+      }
+    }
+  }
+
   // MARK: Keys and presses
 
   private func panel(_ body: String) throws -> (FormPanelView, NSWindow, () -> [FormOutcome]) {
