@@ -59,7 +59,10 @@ final class BrowserPageWaitTests: XCTestCase {
         <script>
         window.log = [];
         function note(e) {
-          window.log.push([e.type, e.isTrusted, navigator.userActivation.isActive, e.clientX || 0]);
+          window.log.push([
+            e.type, e.isTrusted, navigator.userActivation.isActive, e.clientX || 0,
+            Math.round(e.timeStamp), Math.round(performance.now())
+          ]);
         }
         for (const t of ['mousedown', 'mouseup', 'click', 'wheel', 'keydown']) {
           addEventListener(t, note, { capture: true, passive: true });
@@ -430,6 +433,8 @@ final class BrowserPageWaitTests: XCTestCase {
 
     XCTAssertEqual(ready as? Bool, true, "the pop-up ran two rendering updates")
 
+    let heldFrom = try? await popup.webView.evaluateJavaScript("Math.round(performance.now())")
+
     let alert = Task { @MainActor in
       _ = try? await opener.webView.evaluateJavaScript("alert('x'); 1")
     }
@@ -465,6 +470,8 @@ final class BrowserPageWaitTests: XCTestCase {
       try XCTUnwrap(harness.applet.dialogs.first(for: opener)), .accepted)
     _ = await alert.value
 
+    let answeredAt = try? await popup.webView.evaluateJavaScript("Math.round(performance.now())")
+
     // WebKit holds the click and the scroll and sends them once the process answers. Each read is
     // a round trip, so the page shows them within a few of them. The bound only ends the reads, and
     // the assertions below say what was missing.
@@ -488,7 +495,10 @@ final class BrowserPageWaitTests: XCTestCase {
     XCTAssertEqual(
       rows(rowsSeen, pointer, near: 200),
       ["mousedown trusted=1 active=1", "mouseup trusted=1 active=0", "click trusted=1 active=0"],
-      "the program's click did not arrive as WebKit delivers a held click. The page saw \(rowsSeen)"
+      "the program's click did not arrive as WebKit delivers a held click. The page saw \(rowsSeen), "
+        + "each as type, trusted, active, x, event time, and page time. The alert began after page time "
+        + "\(heldFrom.map { "\($0)" } ?? "unknown"), and its answer came at page time "
+        + "\(answeredAt.map { "\($0)" } ?? "unknown")"
     )
     XCTAssertEqual(
       rows(rowsSeen, ["wheel"], near: 200).map { $0.hasPrefix("wheel trusted=1 ") }, [true],
