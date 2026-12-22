@@ -170,7 +170,7 @@ the user.
 ## Row review
 
 The review ran over the run's three commits. Its fixes are in "Wire the save wait into each pane's host, and stop
-every save a sheet names", which carries the proposal and this report.
+every named save", which carries the proposal and this report.
 
 - CONFIRMED by trace, and then in the app: the app never showed the wait for a map tab close, Clear File Pins, or
   opening another file. Each applet's host in the app forwarded the confirm question and not the three members the wait
@@ -231,4 +231,36 @@ which proves nothing about a flake. The fixes touch no image viewer code.
 - A program that keeps editing a map holds a close or a quit at its question. Open. Filed as
   `spec/bugs/20261222-a-program-that-keeps-editing-a-map-holds-a-close-or-a-quit-at-its-question.md`, committed as
   "File that a program that keeps
-  editing a map holds a close at its question". It lays out four options for the bound.
+  editing a map can hold a close open". It lays out four options for the bound.
+
+## Final review
+
+The final review ran over the run's sixteen commits, with every specs commit, and was also the run's ADR review. Its
+fixes are in "Record the final review's corrections", which carries this report.
+
+- No correctness or security defect in the code it read. The range adds or edits no ADR. The two rows do not collide:
+  the members that lost their defaults are the host's, so no applet's conformance changed, and a Questions pane with an
+  unanswered form closes and quits as before.
+- Style: ten commit bodies opened by telling what the code did before, which the commit style forbids. None was pushed,
+  so each was reworded. Two subjects over 72 characters were shortened. Every tree, author, and date is unchanged, and
+  the branch moved only by a compare-and-swap of its old tip.
+- Proposal, a correction of fact in UTERM-083, which is frozen: Impacts said every applet takes the defaults for the
+  new members. The map viewer overrides them. Corrected, with a Decision Log entry that quotes the old text.
+- Proposal, the same file: an amendment marker led to an entry that did not name its decision or quote it. A
+  correction entry now does.
+- Note, fixed: UTERM-084's last As built block said one UI test keeps the screenshots. Two do.
+- Note, fixed: the flaky-test entry for the file replacement test said the tree touched no file-replacement code. The
+  change under test did not, and an earlier commit of the day did, without causing the failure.
+- Note, not acted on: three seams that exist for tests ship in release builds. All are internal.
+- `adr-impact`, PLAUSIBLE against ADR-14 P15, not confirmed as a conflict: a program that keeps editing a map brings
+  an unsaved question back after each answer. Cancel still ends it. The same loop is in the two discard questions, which
+  the bug file did not name. The bug file is wider now, and UTERM-083's References link it. No deviation was added to
+  the frozen proposal, since nobody chose this departure. Keeping the behavior needs a carve-out in ADR-14, and the
+  fix the bug file leans to may clash with ADR-15, which is proposed. The ruling is the user's.
+- `adr-impact`: the two ADR-05 deviations describe the final code. The P4 entry was written and widened by the run,
+  and the user has not seen it. ADR-13, ADR-07, ADR-08, ADR-06, and ADR-14 C1 consistent. No decision earns an ADR.
+
+The fixes changed only spec files and commit messages, so no test ran again. `proposals.py freeze` reports nothing
+on UTERM-083, UTERM-084, UTERM-022, UTERM-016, or UTERM-048.
+
+No ADR candidate came up in the run. No pinned guesses. No stash. No row is held or blocked.

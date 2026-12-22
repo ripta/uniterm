@@ -11,7 +11,7 @@ None.
 ## Impacts
 
 - AppletKit's applet contract gains members for saves under way, and its save call takes the entries a question
-  listed. Every applet takes the defaults for the new members.
+  listed. Every applet but the map viewer takes the defaults for the new members.
 - AtomicFile's file replacement gains a stop check and a backstop check between closing the staging file and the
   replace.
 - UTERM-016 — "Save" and the map's unsaved state. This proposal changes what counts as unsaved while a write runs.
@@ -427,9 +427,19 @@ No one-way door: every change is in the one app binary. No layout, stored, or wi
 - 2026-12-22: Widened the ADR-05 P4 entry under ADR Deviations, as a run best guess after the row review. It did not
   say that the replace is not listed as a save under way, that one which never returns is never reported, or that a
   write parked before its check is also left to return. No code changed for it. (autonomous)
+- 2026-12-22: Correction of fact. Impacts said its save call takes the entries a question "listed. Every applet takes
+  the defaults for the new members." The map viewer overrides them, since it is the applet whose saves the members
+  report. Every other applet takes the defaults.
+- 2026-12-22: Correction of fact. The entry above that begins "A write refused because its tab left its file" amended
+  the decision "Clear File Pins and opening another file while a save runs" and did not name it or quote it. Before,
+  that decision said "A write that fails the check does not replace the file." It now adds that the map warns the file
+  was not saved.
 
 ## References
 
 - `spec/bugs/20261212-dont-save-does-not-stop-a-map-write-already-under-way.md`
 - `spec/bugs/20261212-a-tab-save-that-ends-after-its-window-closed-says-nothing.md`: how a late write's outcome reaches
   the user once its window has closed
+- [A program that keeps editing a map holds a close or a quit at its unsaved
+  question](../bugs/20261222-a-program-that-keeps-editing-a-map-holds-a-close-or-a-quit-at-its-question.md): an edit a
+  program makes while an unsaved question is up brings the question back, with no bound

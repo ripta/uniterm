@@ -467,3 +467,8 @@ which carries the proposals and this report.
 The sixteen screenshots were taken again from this run, so they show the final code. The package run left four helper
 crash reports in the VM, from the tests' fault injection. No UI run left a crash report or reached a process outside
 the build. The scope is the row's list again, since the fixes sit in the same paths.
+
+## Final review
+
+The final review of the whole run is in `20261222-uterm-083-m1-close-waits-for-a-map-save.md`. For this row it corrected
+one As built line, which said one UI test keeps the screenshots where two do.
