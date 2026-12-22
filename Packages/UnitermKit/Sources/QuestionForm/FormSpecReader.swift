@@ -161,7 +161,7 @@ public enum FormSpecReader {
   private static let questionKeys: [String: Set<String>] = [
     "boolean": ["default"],
     "choice": ["default", "choices", "other"],
-    "multi": ["default", "choices", "validate"],
+    "multi": ["default", "choices", "other", "validate"],
     "string": ["default", "placeholder", "validate"],
     "text": ["default", "placeholder", "validate", "multiline"],
     "integer": ["default", "placeholder", "validate"],
@@ -233,22 +233,25 @@ public enum FormSpecReader {
 
     case "choice":
       let choices = try choices(fields["choices"], fields.path("choices"))
+      let allowsOther = try fields["other"].map { try bool($0, fields.path("other")) } ?? false
 
       return .choice(
-        choices: choices,
-        allowsOther: try fields["other"].map { try bool($0, fields.path("other")) } ?? false,
+        choices: choices, allowsOther: allowsOther,
         defaultValue: try fields["default"].map {
-          try text($0, path, FormLimits.maxOtherBytes)
+          try pick($0, path, choices: choices, allowsOther: allowsOther)
         })
 
     case "multi":
       let choices = try choices(fields["choices"], fields.path("choices"))
+      let allowsOther = try fields["other"].map { try bool($0, fields.path("other")) } ?? false
+      let entryCap = multiEntryCap(choices: choices.count, allowsOther: allowsOther)
 
       return .multi(
-        choices: choices,
+        choices: choices, allowsOther: allowsOther,
         defaultValue: try fields["default"].map {
-          try array($0, path, max: FormLimits.maxChoices).enumerated().map {
-            try text($0.element, "\(path)[\($0.offset)]", FormLimits.maxChoiceBytes)
+          try array($0, path, max: entryCap).enumerated().map {
+            try pick(
+              $0.element, "\(path)[\($0.offset)]", choices: choices, allowsOther: allowsOther)
           }
         })
 
@@ -298,22 +301,87 @@ public enum FormSpecReader {
     }
   }
 
-  private static func choices(_ json: StrictJSON?, _ path: String) throws -> [String] {
-    let entries = try array(json!, path, max: FormLimits.maxChoices)
+  /// The most entries a `multi` answer and its `default` may name. The free text is one more than
+  /// the choices, which passes the cap on choices only when a question holds as many as it may.
+  private static func multiEntryCap(choices: Int, allowsOther: Bool) -> Int {
+    allowsOther && choices == FormLimits.maxChoices
+      ? FormLimits.maxChoices + 1 : FormLimits.maxChoices
+  }
+
+  private static func choices(_ json: StrictJSON?, _ path: String) throws -> [FormChoice] {
+    guard let json else { throw FormSpecError(field: path, reason: "is missing") }
+
+    let entries = try array(json, path, max: FormLimits.maxChoices)
 
     guard !entries.isEmpty else {
       throw FormSpecError(field: path, reason: "needs at least one choice")
     }
 
-    let choices = try entries.enumerated().map {
-      try text($0.element, "\(path)[\($0.offset)]", FormLimits.maxChoiceBytes)
+    var values = Set<String>()
+    var labels = Set<String>()
+
+    return try entries.enumerated().map { offset, entry in
+      let at = "\(path)[\(offset)]"
+
+      // A string is never read as a value, a label, or both.
+      guard case .object = entry else {
+        throw FormSpecError(
+          field: at,
+          reason: "must be an object such as {\"value\": \"Red\"}, since choices are objects")
+      }
+
+      let fields = try Fields(entry, path: at, required: ["value"], optional: ["label", "detail"])
+      let value = try text(fields["value"]!, fields.path("value"), FormLimits.maxChoiceBytes)
+      let label = try fields["label"].map {
+        try text($0, fields.path("label"), FormLimits.maxChoiceBytes)
+      }
+      let detail = try fields["detail"].map {
+        try text($0, fields.path("detail"), FormLimits.maxChoiceDetailBytes)
+      }
+      let choice = FormChoice(value: value, label: label, detail: detail)
+
+      guard values.insert(value).inserted else {
+        throw FormSpecError(field: fields.path("value"), reason: "repeats the value \"\(value)\"")
+      }
+
+      guard labels.insert(choice.label).inserted else {
+        throw FormSpecError(
+          field: fields.path("label"), reason: "repeats the label \"\(choice.label)\"")
+      }
+
+      return choice
+    }
+  }
+
+  /// A default in the answer's shape: the value of a choice, or `{"other": "text"}` when the
+  /// question takes one.
+  private static func pick(
+    _ json: StrictJSON, _ path: String, choices: [FormChoice], allowsOther: Bool
+  ) throws -> FormPick {
+    if case .object = json {
+      guard allowsOther else {
+        throw FormSpecError(field: path, reason: "holds a free text, and other is not set")
+      }
+
+      let fields = try Fields(json, path: path, required: ["other"])
+
+      return .other(try text(fields["other"]!, fields.path("other"), FormLimits.maxOtherBytes))
     }
 
-    if let repeated = Dictionary(grouping: choices, by: { $0 }).first(where: { $1.count > 1 }) {
-      throw FormSpecError(field: path, reason: "repeats the choice \"\(repeated.key)\"")
+    let value = try text(json, path, FormLimits.maxChoiceBytes)
+
+    guard choices.contains(where: { $0.value == value }) else {
+      var reason = "is \"\(value)\", which is no choice's value"
+
+      // A label is refused as a free text too, so the hint would only lead to a second refusal.
+      if allowsOther, !choices.contains(where: { $0.label == value }) {
+        reason += ". Write a free text as {\"other\": \"\(value)\"}"
+      }
+
+      throw FormSpecError(field: path, reason: reason)
     }
 
-    return choices
+    return .value(value)
   }
 
   private static func checkDefault(_ question: FormQuestion, path: String) throws {
@@ -321,8 +389,8 @@ public enum FormSpecReader {
 
     switch question.type {
     case .boolean(let value?): answer = .boolean(value)
-    case .choice(_, _, let value?): answer = .text(value)
-    case .multi(_, let value?): answer = .list(value)
+    case .choice(_, _, let pick?): answer = .choice(pick)
+    case .multi(_, _, let picks?): answer = .choices(picks)
     case .string(let value?), .text(_, let value?), .color(let value?): answer = .text(value)
     case .integer(let value?), .number(let value?): answer = .number(value.literal)
     default: return
@@ -415,7 +483,13 @@ public enum FormSpecReader {
       return step
     }
 
-    let entryCap = kind == "file" ? FormLimits.maxFilePaths : FormLimits.maxChoices
+    var entryCap = FormLimits.maxChoices
+
+    if case .file = type { entryCap = FormLimits.maxFilePaths }
+
+    if case .multi(let choices, let allowsOther, _) = type {
+      entryCap = multiEntryCap(choices: choices.count, allowsOther: allowsOther)
+    }
 
     result.minItems = try fields["minItems"].map {
       try count($0, fields.path("minItems"), max: entryCap)
@@ -530,13 +604,26 @@ public enum FormSpecReader {
     case .integer, .number:
       return .number(-1.5)
 
-    case .string, .text, .color, .choice:
+    case .string, .text, .color:
       return filler(question.answerByteLimit)
 
-    case .multi(let choices, _):
-      let sizes = choices.map { $0.utf8.count }.sorted(by: >).prefix(question.answerEntryLimit)
+    // A label never reaches the script, so only values and the free text's record count.
+    case .choice(let choices, let allowsOther, _):
+      let value = filler(choices.map { $0.value.utf8.count }.max() ?? 0)
 
-      return .array(sizes.map(filler))
+      guard allowsOther else { return value }
+
+      // The record is larger than any value, since both are capped alike and it has a key.
+      return .record(["other": filler(FormLimits.maxOtherBytes)])
+
+    case .multi(let choices, let allowsOther, _):
+      var entries = choices.map { $0.value.utf8.count }.sorted(by: >).map(filler)
+
+      if allowsOther {
+        entries.insert(.record(["other": filler(FormLimits.maxOtherBytes)]), at: 0)
+      }
+
+      return .array(Array(entries.prefix(question.answerEntryLimit)))
 
     case .file:
       return question.answerEntryLimit > 1

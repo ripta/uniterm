@@ -31,10 +31,14 @@ public enum FormLimits {
   /// The most choices one `choice` or `multi` question may offer.
   public static let maxChoices = 64
 
-  /// The longest choice, in bytes.
+  /// The longest `value` or `label` of a choice, in bytes.
   public static let maxChoiceBytes = 256
 
-  /// The longest free-text entry of a `choice` question with `other`, in bytes.
+  /// The longest `detail` of a choice, in bytes. It is a line under the label, as long as a
+  /// question's text may be.
+  public static let maxChoiceDetailBytes = 500
+
+  /// The longest free-text entry of a question with `other`, in bytes.
   public static let maxOtherBytes = 256
 
   /// The longest answer of a `string` question, in bytes.

@@ -141,8 +141,11 @@ final class ScriptAskJanetTests: XCTestCase {
         {:title "Deploy"
          :items [{:block :notice :level :warning :text "Production."}
                  {:block :table :rows {"Region" "us-east" "Count" "3"}}
-                 {:id :region :text "Which?" :type :choice :choices ["a" "b"] :other true
+                 {:id :region :text "Which?" :type :choice
+                  :choices [{:value "a" :label "A" :detail "First"} {:value "b"}] :other true
                   :required true :default "a"}
+                 {:id :tags :text "Tags?" :type :multi :choices [{:value "x"}] :other true
+                  :default ["x" {:other "y"}]}
                  {:id :n :text "How many?" :type :integer :default 3 :validate {:minimum 1}}
                  {:id :f :text "File" :type :file :mode :save :types ["public.json"]}]
          :actions [{:id :deploy :label "Deploy" :role :primary}
@@ -161,10 +164,13 @@ final class ScriptAskJanetTests: XCTestCase {
       ["block": "table", "rows": ["Region": "us-east", "Count": "3"]] as NSDictionary)
     XCTAssertEqual(items[2]["id"] as? String, "region")
     XCTAssertEqual(items[2]["type"] as? String, "choice")
-    XCTAssertEqual(items[2]["choices"] as? [String], ["a", "b"])
+    XCTAssertEqual(
+      items[2]["choices"] as? [NSDictionary],
+      [["value": "a", "label": "A", "detail": "First"], ["value": "b"]] as [NSDictionary])
     XCTAssertEqual(items[2]["other"] as? Bool, true)
-    XCTAssertEqual(items[3]["default"] as? Int, 3)
-    XCTAssertEqual(items[4]["mode"] as? String, "save")
+    XCTAssertEqual(items[3]["default"] as? NSArray, ["x", ["other": "y"]] as NSArray)
+    XCTAssertEqual(items[4]["default"] as? Int, 3)
+    XCTAssertEqual(items[5]["mode"] as? String, "save")
     XCTAssertEqual(
       spec["actions"] as? [NSDictionary],
       [
@@ -203,12 +209,12 @@ final class ScriptAskJanetTests: XCTestCase {
     }
   }
 
-  /// Catches a keyword accepted as text. Text, choices, and string defaults stay strings, so a
-  /// keyword in any of them refuses the spec. A table's pair keys stay strings too.
+  /// Catches a keyword accepted as text. Text, choices' values, and string defaults stay strings,
+  /// so a keyword in any of them refuses the spec. A table's pair keys stay strings too.
   func testAKeywordWhereTextBelongsRefusesTheSpec() {
     let refused = [
       "{:items [{:id :a :text :hello :type :string}]}",
-      "{:items [{:id :a :text \"x\" :type :choice :choices [:a :b]}]}",
+      "{:items [{:id :a :text \"x\" :type :choice :choices [{:value :a}]}]}",
       "{:items [{:id :a :text \"x\" :type :string :default :d}]}",
       "{:items [{:block :table :rows {:Region \"x\"}}]}",
       "{:items [{:block :table :rows {\"Region\" :x}}]}",
@@ -468,7 +474,9 @@ final class ScriptAskJanetTests: XCTestCase {
       (try object(try XCTUnwrap(choose.specs.first))["items"] as? [NSDictionary])?.first)
 
     XCTAssertEqual(multi["type"] as? String, "multi")
-    XCTAssertEqual(multi["choices"] as? [String], ["a", "b", "c"])
+    XCTAssertEqual(
+      multi["choices"] as? [NSDictionary],
+      [["value": "a"], ["value": "b"], ["value": "c"]] as [NSDictionary])
     XCTAssertNil(multi["other"])
 
     let number = answering(.integer(7))
@@ -501,6 +509,41 @@ final class ScriptAskJanetTests: XCTestCase {
     XCTAssertEqual(fileQuestion["types"] as? [String], ["public.json"])
   }
 
+  /// Catches a shorthand that hands a script a struct where it printed a string, which would
+  /// change what a script written for plain answers reads.
+  func testAChooseHelperReturnsATypedAnswerAsAPlainString() throws {
+    func answering(_ value: ScriptValue) -> Host {
+      host(
+        waiting: .value(
+          .record([
+            "form": .integer(5), "submission": .integer(1), "action": .string("ok"),
+            "answers": .record(["answer": value]),
+          ])))
+    }
+
+    let typed = ScriptValue.record(["other": .string("teal")])
+    let one = answering(typed)
+
+    assertRuns(#"(assert (= (uniterm/ask-choose "Which?" ["a"] :other true) "teal"))"#, host: one)
+
+    let several = answering(.array([.string("a"), typed]))
+
+    assertRuns(
+      #"(assert (deep= (uniterm/ask-choose "Which?" ["a"] :multiple true :other true) @["a" "teal"]))"#,
+      host: several)
+
+    let form = try XCTUnwrap(
+      (try object(try XCTUnwrap(several.specs.first))["items"] as? [NSDictionary])?.first)
+
+    XCTAssertEqual(form["type"] as? String, "multi")
+    XCTAssertEqual(form["other"] as? Bool, true)
+
+    assertRuns(
+      #"(assert (nil? (uniterm/ask-choose "Which?" ["a"] :multiple true)))"#,
+      host: host(
+        waiting: .value(.record(["form": .integer(5), "outcome": .string("dismissed")]))))
+  }
+
   /// Catches a confirm that says Yes for a No, or loses a close. Yes is true, the cancel button is
   /// false, and closing the form is nil, which the command's exit codes 0, 1, and 3 mirror.
   func testAConfirmReturnsTrueFalseOrNil() {
@@ -530,15 +573,14 @@ final class ScriptAskJanetTests: XCTestCase {
           .record(["form": .integer(5), "outcome": .string("cancelled"), "action": .string("c")]))))
   }
 
-  /// Catches a helper that leaves the handle behind or hides a bad argument. A keyword prompt refuses
-  /// before any call, and a multiple choice with an entry of the user's own is refused.
+  /// Catches a helper that leaves the handle behind or hides a bad argument. A keyword prompt or
+  /// choice refuses before any call.
   func testHelpersRefuseBadArgumentsBeforeAnyCall() {
     let host = host()
 
     assertRuns(
       """
       (each f [(fn [] (uniterm/ask-text :prompt))
-               (fn [] (uniterm/ask-choose "x" ["a"] :multiple true :other true))
                (fn [] (uniterm/ask-choose "x" [:a]))]
         (def [ok failure] (protect (f)))
         (assert (not ok))

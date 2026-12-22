@@ -57,11 +57,16 @@ final class FormSession {
     case .boolean(let value):
       return value.map(FormAnswer.boolean) ?? .unanswered
 
-    case .choice(_, _, let value):
-      return value.map(FormAnswer.text) ?? .unanswered
+    case .choice(_, _, let pick):
+      return pick.map(FormAnswer.choice) ?? .unanswered
 
-    case .multi(_, let value):
-      return value.map(FormAnswer.list) ?? .unanswered
+    // The free text is last in an answer, wherever the default names it.
+    case .multi(_, _, let picks):
+      guard let picks else { return .unanswered }
+
+      let typed = picks.filter { if case .other = $0 { return true } else { return false } }
+
+      return .choices(picks.filter { !typed.contains($0) } + typed)
 
     case .string(let value), .text(_, let value), .color(let value):
       return value.map(FormAnswer.text) ?? .unanswered

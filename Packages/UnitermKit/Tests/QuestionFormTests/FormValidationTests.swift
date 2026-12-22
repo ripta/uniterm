@@ -60,11 +60,13 @@ final class FormValidationTests: XCTestCase {
         type: "integer", validate: #""multipleOf": 5"#, extra: "",
         good: [.number("10"), .number("0")], bad: [.number("12")]),
       Case(
-        type: "multi", validate: #""minItems": 2"#, extra: #", "choices": ["a", "b", "c"]"#,
-        good: [.list(["a", "b"])], bad: [.list(["a"])]),
+        type: "multi", validate: #""minItems": 2"#,
+        extra: #", "choices": [{"value": "a"}, {"value": "b"}, {"value": "c"}]"#,
+        good: [picked("a", "b")], bad: [picked("a")]),
       Case(
-        type: "multi", validate: #""maxItems": 1"#, extra: #", "choices": ["a", "b", "c"]"#,
-        good: [.list(["a"])], bad: [.list(["a", "b"])]),
+        type: "multi", validate: #""maxItems": 1"#,
+        extra: #", "choices": [{"value": "a"}, {"value": "b"}, {"value": "c"}]"#,
+        good: [picked("a")], bad: [picked("a", "b")]),
       Case(
         type: "file", validate: #""minItems": 2, "maxItems": 3"#, extra: #", "multiple": true"#,
         good: [.list(["/a", "/b"])], bad: [.list(["/a"]), .list(["/a", "/b", "/c", "/d"])]),
@@ -141,10 +143,12 @@ final class FormValidationTests: XCTestCase {
 
     XCTAssertEqual(message(text, .text("")), FormChecker.required)
 
-    let multi = try decodeSpec(oneQuestion(#""type": "multi", "choices": ["a"], "required": true"#))
-      .questions[0]
+    let multi = try decodeSpec(
+      oneQuestion(#""type": "multi", "choices": [{"value": "a"}], "required": true"#)
+    )
+    .questions[0]
 
-    XCTAssertEqual(message(multi, .list([])), FormChecker.required)
+    XCTAssertEqual(message(multi, picked()), FormChecker.required)
 
     let optionalLength = try question("string", #""minLength": 3"#)
 
@@ -153,16 +157,23 @@ final class FormValidationTests: XCTestCase {
   }
 
   func testChoiceColorFileAndHardCaps() throws {
-    let choice = try decodeSpec(oneQuestion(#""type": "choice", "choices": ["a", "b"]"#)).questions[
+    let choice = try decodeSpec(
+      oneQuestion(#""type": "choice", "choices": [{"value": "a"}, {"value": "b"}]"#)
+    ).questions[
       0]
-    let other = try decodeSpec(oneQuestion(#""type": "choice", "choices": ["a"], "other": true"#))
-      .questions[0]
+    let other = try decodeSpec(
+      oneQuestion(#""type": "choice", "choices": [{"value": "a"}], "other": true"#)
+    )
+    .questions[0]
 
-    XCTAssertNil(message(choice, .text("a")))
-    XCTAssertNotNil(message(choice, .text("c")))
-    XCTAssertNil(message(other, .text("anything")))
+    XCTAssertNil(message(choice, .choice(.value("a"))))
+    XCTAssertNotNil(message(choice, .choice(.value("c"))))
     XCTAssertNotNil(
-      message(other, .text(String(repeating: "x", count: FormLimits.maxOtherBytes + 1))))
+      message(choice, .choice(.other("anything"))), "a choice without other took text")
+    XCTAssertNil(message(other, .choice(.other("anything"))))
+    XCTAssertNotNil(
+      message(
+        other, .choice(.other(String(repeating: "x", count: FormLimits.maxOtherBytes + 1)))))
 
     let color = try question("color", "")
 
@@ -171,10 +182,12 @@ final class FormValidationTests: XCTestCase {
     XCTAssertNotNil(message(color, .text("#abc")))
     XCTAssertEqual(FormChecker.normalizedColor("#AABBCC"), "#aabbccff")
 
-    let multi = try decodeSpec(oneQuestion(#""type": "multi", "choices": ["a", "b"]"#)).questions[0]
+    let multi = try decodeSpec(
+      oneQuestion(#""type": "multi", "choices": [{"value": "a"}, {"value": "b"}]"#)
+    ).questions[0]
 
-    XCTAssertNotNil(message(multi, .list(["a", "a"])))
-    XCTAssertNotNil(message(multi, .list(["z"])))
+    XCTAssertNotNil(message(multi, picked("a", "a")))
+    XCTAssertNotNil(message(multi, picked("z")))
 
     let file = try question("file", "", extra: #", "mode": "directory""#)
 
@@ -192,6 +205,71 @@ final class FormValidationTests: XCTestCase {
 
     XCTAssertEqual(limited.answerByteLimit, 40)
     XCTAssertNotNil(message(limited, .text(String(repeating: "😀", count: 11))))
+  }
+
+  /// Catches a free text that a program could read as a choice. The label is what the user saw, so
+  /// text equal to one is refused by name. A value behind another label is nothing the user knows
+  /// to avoid, so it passes.
+  func testAFreeTextEqualToALabelIsRefusedAndNamesTheChoice() throws {
+    let choices =
+      #""choices": [{"value": "eu", "label": "Europe"}, {"value": "Asia Pacific", "label": "APAC"}], "other": true"#
+
+    for type in ["choice", "multi"] {
+      let question = try decodeSpec(oneQuestion(#""type": "\#(type)", \#(choices)"#)).questions[0]
+      func typed(_ text: String) -> FormAnswer {
+        type == "choice" ? .choice(.other(text)) : .choices([.other(text)])
+      }
+
+      XCTAssertEqual(
+        message(question, typed("Europe")),
+        "\u{201C}Europe\u{201D} is one of the choices. Pick it instead.", type)
+      XCTAssertNil(message(question, typed("eu")), type)
+      XCTAssertNil(message(question, typed("Asia Pacific")), type)
+      XCTAssertNil(message(question, typed("Africa")), type)
+    }
+  }
+
+  /// Catches a free text that is not counted as an entry, and a second one that slips in.
+  func testTheFreeTextCountsAsOneEntryAndComesAtMostOnce() throws {
+    let extra = #", "choices": [{"value": "a"}, {"value": "b"}], "other": true"#
+    let atLeast = try question("multi", #""minItems": 2"#, extra: extra)
+    let atMost = try question("multi", #""maxItems": 1"#, extra: extra)
+
+    XCTAssertNil(message(atLeast, .choices([.value("a"), .other("x")])))
+    XCTAssertNotNil(message(atLeast, .choices([.other("x")])))
+    XCTAssertNil(message(atMost, .choices([.other("x")])))
+    XCTAssertNotNil(message(atMost, .choices([.value("a"), .other("x")])))
+
+    // An empty free text is no entry, as when Other is checked and nothing is typed.
+    XCTAssertNotNil(message(atLeast, .choices([.value("a"), .other("")])))
+    XCTAssertNil(message(atMost, .choices([.value("a"), .other("")])))
+
+    let open = try question("multi", "", extra: extra)
+
+    XCTAssertNil(message(open, .choices([.value("a"), .value("b"), .other("x")])))
+    XCTAssertNotNil(message(open, .choices([.other("x"), .other("y")])))
+    XCTAssertNotNil(message(open, .choices([.value("x")])), "a free text passed as a value")
+  }
+
+  /// Catches an answer that names a label, and a free text a program cannot tell from a value.
+  func testAnswersNameValuesAndCarryAFreeTextApart() throws {
+    let choices = #""choices": [{"value": "v1", "label": "One"}, {"value": "v2", "label": "Two"}]"#
+    let spec = try decodeSpec(
+      #"{"items": [{"id": "c", "text": "t", "type": "choice", \#(choices)}, {"id": "o", "text": "t", "type": "choice", "other": true, \#(choices)}, {"id": "m", "text": "t", "type": "multi", \#(choices)}, {"id": "n", "text": "t", "type": "multi", "other": true, \#(choices)}, {"id": "e", "text": "t", "type": "choice", "other": true, \#(choices)}]}"#
+    )
+
+    XCTAssertEqual(
+      FormAnswerValue.answers(
+        spec: spec,
+        answers: [
+          "c": .choice(.value("v2")), "o": .choice(.other("mine")), "m": picked("v1", "v2"),
+          "n": .choices([.value("v1"), .other("mine")]), "e": .choice(.other("")),
+        ]),
+      .record([
+        "c": .string("v2"), "o": .record(["other": .string("mine")]),
+        "m": .array([.string("v1"), .string("v2")]),
+        "n": .array([.string("v1"), .record(["other": .string("mine")])]), "e": .null,
+      ]))
   }
 
   /// Catches an error that is not keyed by question id, which is the shape a later script-side
@@ -214,13 +292,13 @@ final class FormValidationTests: XCTestCase {
 
   func testAnswerValues() throws {
     let spec = try decodeSpec(
-      #"{"items": [{"id": "i", "text": "t", "type": "integer"}, {"id": "n", "text": "t", "type": "number"}, {"id": "m", "text": "t", "type": "multi", "choices": ["a", "b"]}, {"id": "c", "text": "t", "type": "color"}, {"id": "f", "text": "t", "type": "file", "multiple": true}, {"id": "b", "text": "t", "type": "boolean"}]}"#
+      #"{"items": [{"id": "i", "text": "t", "type": "integer"}, {"id": "n", "text": "t", "type": "number"}, {"id": "m", "text": "t", "type": "multi", "choices": [{"value": "a"}, {"value": "b"}]}, {"id": "c", "text": "t", "type": "color"}, {"id": "f", "text": "t", "type": "file", "multiple": true}, {"id": "b", "text": "t", "type": "boolean"}]}"#
     )
 
     let value = FormAnswerValue.answers(
       spec: spec,
       answers: [
-        "i": .number("12"), "n": .number("0.5"), "m": .list(["b", "a"]), "c": .text("#AABBCC"),
+        "i": .number("12"), "n": .number("0.5"), "m": picked("b", "a"), "c": .text("#AABBCC"),
         "f": .list(["/a"]), "b": .boolean(false),
       ])
 
@@ -232,7 +310,7 @@ final class FormValidationTests: XCTestCase {
       ]))
 
     let unchecked = FormAnswerValue.answers(
-      spec: spec, answers: ["i": .number("abc"), "m": .list([])])
+      spec: spec, answers: ["i": .number("abc"), "m": picked()])
 
     XCTAssertEqual(
       unchecked, .record(["i": .null, "n": .null, "m": .null, "c": .null, "f": .null, "b": .null]))

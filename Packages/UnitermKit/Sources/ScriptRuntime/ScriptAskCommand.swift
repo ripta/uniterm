@@ -16,7 +16,7 @@ enum ScriptAskCommand {
     usage: uniterm ask form [--socket PATH] < form.json
            uniterm ask confirm [--json] [--socket PATH] [--] prompt
            uniterm ask text [--default TEXT] [--pattern REGEX] [--json] [--socket PATH] [--] prompt
-           uniterm ask choose [--multiple | --other] [--json] [--socket PATH] [--] prompt choice...
+           uniterm ask choose [--multiple] [--other] [--json] [--socket PATH] [--] prompt choice...
            uniterm ask number [--integer] [--min N] [--max N] [--json] [--socket PATH] [--] prompt
            uniterm ask color [--json] [--socket PATH] [--] prompt
            uniterm ask file [--directory | --save] [--type UTI]... [--json] [--socket PATH] [--]
@@ -28,6 +28,10 @@ enum ScriptAskCommand {
     form reads a full form as JSON on standard input and prints the result as JSON. Each other
     command asks one question and prints only its answer. A list of answers is one to a line, and
     --json prints the answer as JSON instead.
+
+    choose offers each word as a choice. --multiple takes several. --other adds a field for an
+    answer of the user's own, printed as any other answer is. A typed answer that equals a choice
+    is refused, so the user picks that choice instead.
 
     Exit status:
        0  the user answered. For confirm, the answer is Yes.
@@ -194,12 +198,6 @@ enum ScriptAskCommand {
       guard let prompt = positional.first else { return .usage("a prompt is needed") }
 
       guard positional.count > 1 else { return .usage("at least one choice is needed") }
-
-      guard !(invocation.multiple && invocation.other) else {
-        return .usage(
-          "--multiple and --other cannot go together, since only one choice takes an "
-            + "answer of the user's own")
-      }
 
       invocation.prompt = prompt
       invocation.choices = Array(positional.dropFirst())
@@ -371,7 +369,9 @@ enum ScriptAskCommand {
         if invocation.json { lines = ["true"] }
 
       default:
-        let answer = answers[ScriptAskSpec.answerID] ?? .null
+        var answer = answers[ScriptAskSpec.answerID] ?? .null
+
+        if invocation.kind == .choose { answer = ScriptAskOutput.plain(answer) }
 
         lines = invocation.json ? [ScriptAskOutput.json(answer)] : ScriptAskOutput.lines(of: answer)
       }

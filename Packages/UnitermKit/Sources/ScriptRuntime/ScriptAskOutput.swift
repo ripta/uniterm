@@ -73,6 +73,16 @@ enum ScriptAskOutput {
     }
   }
 
+  /// A `choose` answer with each free text as a plain string, so its output is the same whether the
+  /// user picked or typed.
+  static func plain(_ value: ScriptValue) -> ScriptValue {
+    switch value {
+    case .record(let fields): return fields["other"] ?? value
+    case .array(let items): return .array(items.map(plain))
+    default: return value
+    }
+  }
+
   /// What a shorthand prints for its value: a string as it is, a list one entry to a line, and a
   /// number as a number. An unanswered question prints nothing.
   static func lines(of value: ScriptValue) -> [String] {

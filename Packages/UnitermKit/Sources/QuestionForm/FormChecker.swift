@@ -31,17 +31,39 @@ public enum FormChecker {
     case (.boolean, .boolean):
       return .valid
 
-    case (.choice(let choices, let allowsOther, _), .text(let text)):
-      if choices.contains(text) { return .valid }
+    case (.choice(let choices, let allowsOther, _), .choice(let pick)):
+      switch pick {
+      case .value(let value):
+        return choices.contains { $0.value == value }
+          ? .valid : .invalid("Choose one of the listed choices.")
 
-      guard allowsOther else { return .invalid("Choose one of the listed choices.") }
+      case .other(let text):
+        guard allowsOther else { return .invalid("Choose one of the listed choices.") }
 
-      return text.utf8.count <= FormLimits.maxOtherBytes
-        ? .valid : .invalid("Keep this under \(FormLimits.maxOtherBytes) bytes.")
+        return other(text, choices)
+      }
 
-    case (.multi(let choices, _), .list(let entries)):
-      guard Set(entries).count == entries.count, entries.allSatisfy(choices.contains) else {
-        return .invalid("Choose from the listed choices, each once.")
+    case (.multi(let choices, let allowsOther, _), .choices(let picks)):
+      let entries = picks.filter { !isEmpty($0) }
+      let values = Set(choices.map(\.value))
+      var typed: [String] = []
+      var named: [String] = []
+
+      for entry in entries {
+        switch entry {
+        case .value(let value): named.append(value)
+        case .other(let text): typed.append(text)
+        }
+      }
+
+      guard Set(named).count == named.count, named.allSatisfy(values.contains),
+        typed.count <= (allowsOther ? 1 : 0)
+      else { return .invalid("Choose from the listed choices, each once.") }
+
+      if let text = typed.first {
+        let verdict = other(text, choices)
+
+        guard verdict == .valid else { return verdict }
       }
 
       return count(entries.count, question.validation)
@@ -132,7 +154,29 @@ public enum FormChecker {
     case .boolean, .number: return true
     case .text(let text): return !text.isEmpty
     case .list(let entries): return !entries.isEmpty
+    case .choice(let pick): return !isEmpty(pick)
+    case .choices(let picks): return picks.contains { !isEmpty($0) }
     }
+  }
+
+  private static func isEmpty(_ pick: FormPick) -> Bool {
+    switch pick {
+    case .value(let text), .other(let text): return text.isEmpty
+    }
+  }
+
+  /// A free text may not read as a choice the user can see, or the script could not tell which of
+  /// the two the user meant. A value behind another label is nothing the user knows to avoid.
+  private static func other(_ text: String, _ choices: [FormChoice]) -> Verdict {
+    guard text.utf8.count <= FormLimits.maxOtherBytes else {
+      return .invalid("Keep this under \(FormLimits.maxOtherBytes) bytes.")
+    }
+
+    if let choice = choices.first(where: { $0.label == text }) {
+      return .invalid("\u{201C}\(choice.label)\u{201D} is one of the choices. Pick it instead.")
+    }
+
+    return .valid
   }
 
   private static func isPath(_ path: String) -> Bool {

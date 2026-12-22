@@ -89,11 +89,39 @@ public enum FormFileMode: String, Sendable, CaseIterable {
   case save
 }
 
+/// One choice of a `choice` or `multi` question.
+///
+/// An answer and a default name the `value`, and the user sees the `label`. No two choices of one
+/// question share a value, and no two share a label.
+public struct FormChoice: Equatable, Sendable {
+  public let value: String
+  public let label: String
+
+  /// A line under the label.
+  public let detail: String?
+
+  public init(value: String, label: String? = nil, detail: String? = nil) {
+    self.value = value
+    self.label = label ?? value
+    self.detail = detail
+  }
+}
+
+/// What the user picked from a question's choices. A free text travels apart from the values, so
+/// its shape alone tells the two apart.
+public enum FormPick: Hashable, Sendable {
+  /// The `value` of one of the choices.
+  case value(String)
+
+  /// The free text of a question with `other`.
+  case other(String)
+}
+
 /// What a question collects. Each case carries what only its type has.
 public enum FormQuestionType: Equatable, Sendable {
   case boolean(defaultValue: Bool?)
-  case choice(choices: [String], allowsOther: Bool, defaultValue: String?)
-  case multi(choices: [String], defaultValue: [String]?)
+  case choice(choices: [FormChoice], allowsOther: Bool, defaultValue: FormPick?)
+  case multi(choices: [FormChoice], allowsOther: Bool, defaultValue: [FormPick]?)
   case string(defaultValue: String?)
   case text(multiline: Bool, defaultValue: String?)
   case integer(defaultValue: ExactDecimal?)
@@ -168,8 +196,9 @@ public struct FormQuestion: Equatable, Sendable {
     case .text:
       return Self.limit(FormLimits.maxTextAnswerBytes, characters: validation.maxLength)
     case .choice(let choices, let allowsOther, _):
-      return allowsOther
-        ? FormLimits.maxOtherBytes : choices.map { $0.utf8.count }.max() ?? 0
+      let longest = choices.map { $0.value.utf8.count }.max() ?? 0
+
+      return allowsOther ? max(longest, FormLimits.maxOtherBytes) : longest
     case .color: return 9
     case .file: return FormLimits.maxPathBytes
     case .boolean, .multi, .integer, .number: return 0
@@ -179,7 +208,11 @@ public struct FormQuestion: Equatable, Sendable {
   /// The most entries a `multi` or `file` answer may hold.
   public var answerEntryLimit: Int {
     switch type {
-    case .multi(let choices, _): return min(validation.maxItems ?? choices.count, choices.count)
+    case .multi(let choices, let allowsOther, _):
+      // The free text is one entry past the choices.
+      let most = choices.count + (allowsOther ? 1 : 0)
+
+      return min(validation.maxItems ?? most, most)
     case .file(_, let multiple, _):
       return multiple
         ? min(validation.maxItems ?? FormLimits.maxFilePaths, FormLimits.maxFilePaths) : 1
