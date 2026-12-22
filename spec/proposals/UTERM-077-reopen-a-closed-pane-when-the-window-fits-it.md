@@ -1,8 +1,8 @@
 # UTERM-077: Reopen a Closed Pane When the Window Fits It
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-12-10
-**Updated:** 2026-12-17
+**Updated:** 2026-12-20
 
 ## Dependencies
 
@@ -179,7 +179,7 @@ None.
 
 ### M1: Room checks and weights follow the shown layout
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - Closing the middle of a 0.4, 0.3, 0.3 row and reopening it at 610 by 400 succeeds, and every pane is 200 points wide.
 - The 0.3333, 0.3333, 0.3334 row succeeds too.
@@ -207,6 +207,18 @@ None.
 - A drag against a minimum, or in a window smaller than the tree's minimum, that moves nothing changes no weight.
 - Every rewritten split's weights sum to 1, the overflowing case included.
 - `PlaceholderPaneReviewUITests` reopens without widening its window first.
+
+**As built:**
+
+- The bug's regression tests were written first and run on the unfixed code in the `uniterm-ui` VM. They failed for
+  the reasons the Motivation gives: the 0.4, 0.3, 0.3 reopen at 610 by 400 threw `belowMinimumSize`, the 0.05 reopen
+  came back at 0.5 and 0.5 and showed 500 and 500, and the probe's column split at 400 by 600 threw
+  `belowMinimumSize`. The drag and close checks showed the drift the fourth decision describes, and a blocked or zero
+  drag rewrote the pinned pane's weight.
+- The helper treats a split as changed when it is the dragged one, or when it holds a different number of children than
+  before the operation. A collapsed split whose lone child takes its place in the parent leaves that parent's weights
+  alone, since no length there changed.
+- `PlaceholderPaneReviewUITests` now reopens at the window's minimum. It and `PaneTreeUITests` pass in the VM.
 
 ## Decision Log
 

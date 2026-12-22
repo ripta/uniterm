@@ -206,16 +206,96 @@ final class PanePlacementTests: XCTestCase {
     XCTAssertEqual(tree.highWaterMark, 1)
   }
 
-  /// Catches a recorded weight that is applied even when it squeezes the pane. A recorded weight
-  /// of 0.05 would leave the new pane 50 wide in 1000, below 100. An equal share fits, so each
-  /// pane gets 0.5.
-  func testAWeightThatDoesNotFitFallsBackToAnEqualShare() throws {
+  /// Catches a recorded weight that is replaced by an equal share when it shows clamped. A recorded
+  /// weight of 0.05 gives the new pane 50 of 1000, below 100. The layout holds it at 100 and gives
+  /// pane 1 the other 900, where it sat when it closed. The weights stay 0.95 and 0.05.
+  func testARecordedWeightBelowTheMinimumIsKeptAndShownClamped() throws {
     var tree = PaneTree(metrics: flat)
     let placement = PanePlacement(neighbor: id(1), axis: .row, side: .after, weight: 0.05)
 
-    try tree.insert(at: placement, in: wide)
+    let reopened = try tree.insert(at: placement, in: wide)
 
-    XCTAssertEqual(try rootSplit(tree).children.map(\.weight), [0.5, 0.5])
+    XCTAssertEqual(try rootSplit(tree).children.map(\.weight), [0.95, 0.05])
+
+    let frames = tree.layout(in: wide).frames
+    XCTAssertEqual(frames[id(1)]?.width ?? 0, 900, accuracy: 1e-9)
+    XCTAssertEqual(frames[reopened]?.width ?? 0, 100, accuracy: 1e-9)
+  }
+
+  /// A row of three panes with a 200 minimum and a 5 divider, restored with the weights given. The
+  /// middle pane is 2, and the window that holds exactly three minimums is 610 by 400.
+  private func rowOfThree(_ weights: [Double], grouped: Bool = false) -> PaneTree {
+    let metrics = PaneMetrics(
+      minimumPaneSize: CGSize(width: 200, height: 100), dividerThickness: 5)
+
+    let children = zip([1, 2, 4], weights).map {
+      Child(node: .pane(Pane(id: id(UInt64($0)))), weight: $1)
+    }
+
+    var root = Node.split(Split(id: id(3), axis: .row, children: children))
+
+    if grouped {
+      root = .group(
+        Group(
+          id: id(5), owner: GroupOwner(connection: 1), source: nil, members: [id(1)],
+          content: root))
+    }
+
+    return PaneTree(restoring: root, highWaterMark: 5, metrics: metrics)
+  }
+
+  /// Catches a reopen that is refused in a window that shows every pane at its minimum. Closing the
+  /// middle pane of three at 0.4, 0.3, 0.3 leaves two panes in 610 points. Reopening it gives three
+  /// panes and two dividers, which need 610. Every pane must show 200, however the weights fall.
+  func testReopeningAtTheTreesMinimumShowsEveryPaneAtItsMinimum() throws {
+    let window = CGSize(width: 610, height: 400)
+
+    for weights in [[0.4, 0.3, 0.3], [0.3333, 0.3333, 0.3334], [1.0 / 3, 1.0 / 3, 1.0 / 3]] {
+      var tree = rowOfThree(weights)
+      let placement = try XCTUnwrap(tree.placement(of: id(2)))
+
+      _ = try tree.close(id(2), in: window)
+
+      XCTAssertTrue(tree.canInsert(at: placement, in: window), "\(weights)")
+
+      let reopened = try tree.insert(at: placement, in: window)
+      let frames = tree.layout(in: window).frames
+
+      for pane in [id(1), reopened, id(4)] {
+        XCTAssertEqual(frames[pane]?.width ?? 0, 200, accuracy: 1e-9, "\(weights)")
+      }
+    }
+  }
+
+  /// Catches a reopen that is refused inside a group at the tree's minimum. The group wraps the
+  /// row of three, so the tree's minimum is the row's, and the reopened pane goes into its content.
+  func testReopeningInsideAGroupAtTheTreesMinimumSucceeds() throws {
+    let window = CGSize(width: 610, height: 400)
+    var tree = rowOfThree([0.4, 0.3, 0.3], grouped: true)
+    let placement = try XCTUnwrap(tree.placement(of: id(2)))
+    _ = try tree.close(id(2), in: window)
+
+    let reopened = try tree.insert(at: placement, in: window)
+    let frames = tree.layout(in: window).frames
+
+    XCTAssertEqual(frames[reopened]?.width ?? 0, 200, accuracy: 1e-9)
+    XCTAssertEqual(frames[id(1)]?.width ?? 0, 200, accuracy: 1e-9)
+    XCTAssertEqual(frames[id(4)]?.width ?? 0, 200, accuracy: 1e-9)
+  }
+
+  /// Catches a reopen that is allowed when the tree's own minimum does not fit. Three panes need
+  /// 610, and 609 is one short, so the insert is refused whatever the weights.
+  func testReopeningBelowTheTreesMinimumIsStillRefused() throws {
+    let window = CGSize(width: 609, height: 400)
+    var tree = rowOfThree([0.4, 0.3, 0.3])
+    let placement = try XCTUnwrap(tree.placement(of: id(2)))
+
+    _ = try tree.close(id(2), in: CGSize(width: 610, height: 400))
+
+    let before = tree
+
+    XCTAssertThrowsError(try tree.insert(at: placement, in: window))
+    XCTAssertEqual(tree, before)
   }
 
   /// Catches an ID that comes back. A closed pane's ID is retired the moment the pane leaves the

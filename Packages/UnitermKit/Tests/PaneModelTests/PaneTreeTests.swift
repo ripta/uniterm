@@ -409,19 +409,17 @@ final class PaneTreeTests: XCTestCase {
     XCTAssertTrue(tree.isRetired(id(7)))
   }
 
-  /// Catches a merge bound that is too tight for a split with three children, and a merge that
-  /// moves panes by some other amount than the divider arithmetic says.
+  /// Catches a merge that moves panes when dividers take room.
   ///
   /// Dividers are 10 thick. At 1000 wide, row 3 holds pane 1 and column 5 at 0.5 each. Column 5
   /// holds pane 2 and row 7 at 0.5 each, and row 7 holds panes 4, 6, and 8 at 0.5, 0.25, 0.25.
   /// Row 3 has one divider, so its panes share 990 and column 5 is 495 wide. Splits keep their
   /// neighbors' lengths, so row 7 is built as pane 4 at 242.5 beside panes 6 and 8 at 116.25
-  /// each, which share 495 - 20 = 475. Closing pane 2 merges row 7 into row 3 at weight 0.5. Row 3
-  /// then has four children and three dividers, so its panes share 1000 - 30 = 970. Pane 4 is
-  /// 0.5 * 970 * 242.5 / 475 = 247.605... wide, and panes 6 and 8 are 0.5 * 970 * 116.25 / 475 =
-  /// 118.697... Pane 1 is 485 wide. A pane can shift by up to (m - 1) * d, here 20, so a bound of
-  /// one divider is wrong.
-  func testMergeShiftsPanesByTheDividerArithmetic() throws {
+  /// each, which share 495 - 20 = 475. Closing pane 2 merges row 7 into row 3. Row 3 then has four
+  /// children and three dividers. Its weights come from the lengths the panes showed, so pane 1
+  /// stays 495 wide, pane 4 stays 242.5, and panes 6 and 8 stay 116.25. Merging by the weights
+  /// alone would shift them by up to 20 points.
+  func testMergeShiftsNoPaneEvenWhenDividersTakeRoom() throws {
     let size = CGSize(width: 1000, height: 1200)
     var tree = PaneTree(metrics: spaced)
     try tree.split(id(1), axis: .row, in: size)
@@ -437,10 +435,10 @@ final class PaneTreeTests: XCTestCase {
     _ = try tree.close(id(2), in: size)
 
     let after = tree.layout(in: size).frames
-    XCTAssertEqual(after[id(1)]?.width ?? 0, 485, accuracy: 1e-9)
-    XCTAssertEqual(after[id(4)]?.width ?? 0, 485 * 242.5 / 475, accuracy: 1e-9)
-    XCTAssertEqual(after[id(6)]?.width ?? 0, 485 * 116.25 / 475, accuracy: 1e-9)
-    XCTAssertEqual(after[id(8)]?.width ?? 0, 485 * 116.25 / 475, accuracy: 1e-9)
+    XCTAssertEqual(after[id(1)]?.width ?? 0, 495, accuracy: 1e-9)
+    XCTAssertEqual(after[id(4)]?.width ?? 0, 242.5, accuracy: 1e-9)
+    XCTAssertEqual(after[id(6)]?.width ?? 0, 116.25, accuracy: 1e-9)
+    XCTAssertEqual(after[id(8)]?.width ?? 0, 116.25, accuracy: 1e-9)
   }
 
   /// Catches a split that fits its own two panes and squeezes the rest out of the window.
@@ -586,6 +584,268 @@ final class PaneTreeTests: XCTestCase {
       XCTAssertEqual($0 as? PaneTreeError, .notAdjacent(id(1), id(4)))
     }
     XCTAssertThrowsError(try tree.moveDivider(between: id(2), and: id(1), by: 10, in: wide))
+  }
+
+  // MARK: Shown layout
+
+  private func pane(_ value: UInt64) -> Node { .pane(Pane(id: id(value))) }
+
+  private func split(_ value: UInt64, _ axis: Axis, _ children: [(Node, Double)]) -> Node {
+    .split(
+      Split(id: id(value), axis: axis, children: children.map { Child(node: $0, weight: $1) }))
+  }
+
+  private func restored(_ root: Node, _ metrics: PaneMetrics) -> PaneTree {
+    let highest = root.allIDs.map(\.rawValue).max() ?? 0
+
+    return PaneTree(restoring: root, highWaterMark: highest, metrics: metrics)
+  }
+
+  private func widths(_ tree: PaneTree, _ panes: [UInt64], in size: CGSize) -> [CGFloat] {
+    let layout = tree.layout(in: size)
+    return panes.map { layout.frames[id($0)]?.width ?? -1 }
+  }
+
+  private func assertWidths(
+    _ actual: [CGFloat], _ expected: [CGFloat], file: StaticString = #filePath, line: UInt = #line
+  ) {
+    XCTAssertEqual(actual.count, expected.count, file: file, line: line)
+
+    for (got, want) in zip(actual, expected) {
+      XCTAssertEqual(got, want, accuracy: 1e-9, file: file, line: line)
+    }
+  }
+
+  private func assertWeightsSumToOne(
+    _ tree: PaneTree, file: StaticString = #filePath, line: UInt = #line
+  ) {
+    func check(_ node: Node) {
+      switch node {
+      case .pane:
+        break
+
+      case .group(let group):
+        check(group.content)
+
+      case .split(let split):
+        XCTAssertEqual(
+          split.children.reduce(0) { $0 + $1.weight }, 1, accuracy: 1e-9, file: file, line: line)
+
+        for child in split.children { check(child.node) }
+      }
+    }
+
+    check(tree.root)
+  }
+
+  /// The row at 0.45, 0.05, 0.5 in 1000 points with a 100 minimum shows 426.3, 100, and 473.7. The
+  /// middle pane is held at its minimum. Dividers take no room.
+  private func pinnedRow() -> PaneTree {
+    restored(split(4, .row, [(pane(1), 0.45), (pane(2), 0.05), (pane(3), 0.5)]), flat)
+  }
+
+  private let freeShare = 900.0 * 0.45 / 0.95
+  private let otherShare = 900.0 * 0.5 / 0.95
+
+  /// Catches a drag that follows the weights instead of the lengths. The first pane shows 426.3, and
+  /// 100 points left of that is 326.3. The pinned middle pane takes the 100 and shows 200, and the
+  /// last pane keeps its 473.7. The call reports the 100 the divider moved, not the 116.3 that the
+  /// weight arithmetic would move it.
+  func testDraggingBesideAPinnedPaneMovesTheDividerWhereItReports() throws {
+    var tree = pinnedRow()
+
+    assertWidths(widths(tree, [1, 2, 3], in: wide), [freeShare, 100, otherShare])
+
+    let moved = try tree.moveDivider(between: id(1), and: id(2), by: -100, in: wide)
+
+    XCTAssertEqual(moved, -100, accuracy: 1e-9)
+    assertWidths(widths(tree, [1, 2, 3], in: wide), [freeShare - 100, 200, otherShare])
+    assertWeightsSumToOne(tree)
+  }
+
+  /// Catches a close that follows the weights. The first pane's 426.3 goes to its one neighbor, so
+  /// the pinned pane shows 526.3 and the last pane keeps its 473.7.
+  func testClosingBesideAPinnedPaneGivesTheNeighborTheShownLength() throws {
+    var tree = pinnedRow()
+
+    _ = try tree.close(id(1), in: wide)
+
+    assertWidths(widths(tree, [2, 3], in: wide), [100 + freeShare, otherShare])
+    assertWeightsSumToOne(tree)
+  }
+
+  /// Catches a drag that rewrites weights when it moves nothing. Pane 2 is held at its minimum, so
+  /// the divider on its left cannot move it further left. The weights stay as they were.
+  func testADragAgainstTheMinimumChangesNoWeight() throws {
+    var tree = pinnedRow()
+    let before = tree
+
+    let moved = try tree.moveDivider(between: id(2), and: id(3), by: -50, in: wide)
+
+    XCTAssertEqual(moved, 0)
+    XCTAssertEqual(tree, before)
+  }
+
+  /// Catches a drag of zero that rewrites the pinned pane's weight to its shown share.
+  func testADragOfZeroChangesNoWeight() throws {
+    var tree = pinnedRow()
+    let before = tree
+
+    XCTAssertEqual(try tree.moveDivider(between: id(1), and: id(2), by: 0, in: wide), 0)
+    XCTAssertEqual(tree, before)
+  }
+
+  /// Catches a drag in a window smaller than the tree's minimum that rewrites weights. Three
+  /// panes need 300 and the window has 250, so every pane shows its minimum and none can move.
+  func testADragInAWindowSmallerThanTheTreesMinimumChangesNoWeight() throws {
+    var tree = restored(split(4, .row, [(pane(1), 0.5), (pane(2), 0.25), (pane(3), 0.25)]), flat)
+    let before = tree
+
+    let moved = try tree.moveDivider(
+      between: id(1), and: id(2), by: 50, in: CGSize(width: 250, height: 600))
+
+    XCTAssertEqual(moved, 0)
+    XCTAssertEqual(tree, before)
+  }
+
+  /// Catches a close in an overflowing window that divides by the room instead of the lengths. Three
+  /// panes at 100 each in 250 points. Closing the first gives the second its 100 too, so they show
+  /// 200 and 100, which are weights 2/3 and 1/3. Dividing by the 250 available gives 0.8 and 0.4.
+  func testAWindowSmallerThanTheTreesMinimumGivesWeightsThatSumToOne() throws {
+    let small = CGSize(width: 250, height: 600)
+    var tree = restored(split(4, .row, [(pane(1), 0.5), (pane(2), 0.25), (pane(3), 0.25)]), flat)
+
+    _ = try tree.close(id(1), in: small)
+
+    XCTAssertEqual(children(tree).map(\.weight)[0], 2.0 / 3, accuracy: 1e-9)
+    XCTAssertEqual(children(tree).map(\.weight)[1], 1.0 / 3, accuracy: 1e-9)
+    assertWeightsSumToOne(tree)
+  }
+
+  /// Catches a merge that scales weights by the collapsed split's weight and leaves it there. Row
+  /// 8 holds pane 1 at 0.01, pane 2 at 0.59, and column 7 at 0.4. Pane 1 is held at 100, so pane 2
+  /// shows 900 * 0.59 / 0.99 = 536.4 and the column 363.6. The column holds pane 3 above row 6,
+  /// whose panes 4 and 5 show 263.6 and 100. Closing pane 3 merges row 6 into row 8. No pane
+  /// moves.
+  func testAMergeLeavesEveryPaneWhereItWas() throws {
+    let size = CGSize(width: 1000, height: 600)
+
+    let inner = split(6, .row, [(pane(4), 0.9), (pane(5), 0.1)])
+    let column = split(7, .column, [(pane(3), 0.5), (inner, 0.5)])
+
+    var tree = restored(split(8, .row, [(pane(1), 0.01), (pane(2), 0.59), (column, 0.4)]), flat)
+
+    let second = 900.0 * 0.59 / 0.99
+    let before = widths(tree, [1, 2, 4, 5], in: size)
+
+    assertWidths(before, [100, second, 900.0 * 0.4 / 0.99 - 100, 100])
+
+    _ = try tree.close(id(3), in: size)
+
+    XCTAssertEqual(children(tree).map { $0.node.id }, [id(1), id(2), id(4), id(5)])
+    assertWidths(widths(tree, [1, 2, 4, 5], in: size), before)
+    assertWeightsSumToOne(tree)
+  }
+
+  /// Catches a close that rewrites a split it did not change. Row 7 holds pane 1 at 0.9 and column
+  /// 6 at 0.1. The column holds pane 2 above row 5, so it needs 200 and pane 1 shows 800. Closing
+  /// pane 3 lowers the column's need to 100, and pane 1 grows to 900. Row 7 keeps its weights.
+  func testAnAncestorSplitKeepsItsWeights() throws {
+    let size = CGSize(width: 1000, height: 600)
+    let lower = split(5, .row, [(pane(3), 0.5), (pane(4), 0.5)])
+    let column = split(6, .column, [(pane(2), 0.5), (lower, 0.5)])
+    var tree = restored(split(7, .row, [(pane(1), 0.9), (column, 0.1)]), flat)
+
+    assertWidths(widths(tree, [1], in: size), [800])
+
+    _ = try tree.close(id(3), in: size)
+
+    XCTAssertEqual(children(tree).map(\.weight), [0.9, 0.1])
+    assertWidths(widths(tree, [1], in: size), [900])
+  }
+
+  /// Catches a close that rewrites the parent of a collapsed split. Column 5 holds pane 1 at 0.05,
+  /// which is held at its 50 minimum, and row 4 at 0.95. Row 4 holds panes 2 and 3. Closing pane
+  /// 2 collapses the row, and pane 3 takes its place in the column. No length there changed, so the
+  /// column keeps its weights, and a rewrite from shown lengths would turn 0.05 into 50 / 600.
+  /// Pane 3 grows from 500 to 1000 wide, since its sibling's room goes to it, and keeps its height.
+  func testACollapseThatReplacesAChildLeavesTheParentsWeights() throws {
+    let size = CGSize(width: 1000, height: 600)
+    let row = split(4, .row, [(pane(2), 0.5), (pane(3), 0.5)])
+    var tree = restored(split(5, .column, [(pane(1), 0.05), (row, 0.95)]), flat)
+
+    let before = frames(tree, [id(1), id(3)], in: size)
+
+    XCTAssertEqual(before[0].height, 50, accuracy: 1e-9)
+    XCTAssertEqual(before[1].height, 550, accuracy: 1e-9)
+
+    _ = try tree.close(id(2), in: size)
+
+    XCTAssertEqual(children(tree).map { $0.node.id }, [id(1), id(3)])
+    XCTAssertEqual(children(tree).map(\.weight), [0.05, 0.95])
+    assertFrames(
+      frames(tree, [id(1), id(3)], in: size),
+      [before[0], CGRect(x: 0, y: 50, width: 1000, height: 550)])
+  }
+
+  /// Catches a column split that is refused although the window shows room for it. At 400 by 600
+  /// with a 100 by 50 minimum, a row of 0.9 and 0.1 shows its second pane 100 wide, which is 40
+  /// unclamped. Splitting it across the row gives two 300 high panes. Splitting it along the row
+  /// would give two 50 wide, so that stays refused and changes nothing.
+  func testSplitAcrossAPinnedPaneSucceedsAndAlongItIsRefused() throws {
+    let size = CGSize(width: 400, height: 600)
+    var tree = restored(split(3, .row, [(pane(1), 0.9), (pane(2), 0.1)]), flat)
+
+    assertWidths(widths(tree, [1, 2], in: size), [300, 100])
+
+    let before = tree
+
+    XCTAssertFalse(tree.canSplit(id(2), axis: .row, in: size))
+    XCTAssertThrowsError(try tree.split(id(2), axis: .row, in: size)) {
+      XCTAssertEqual($0 as? PaneTreeError, .belowMinimumSize(id(2)))
+    }
+    XCTAssertEqual(tree, before)
+
+    let created = try tree.split(id(2), axis: .column, in: size)
+    let frames = tree.layout(in: size).frames
+
+    XCTAssertEqual(frames[id(2)], CGRect(x: 300, y: 0, width: 100, height: 300))
+    XCTAssertEqual(frames[created], CGRect(x: 300, y: 300, width: 100, height: 300))
+    XCTAssertEqual(frames[id(1)], CGRect(x: 0, y: 0, width: 300, height: 600))
+  }
+
+  /// Catches a split that moves a pinned sibling when dividers take room. Dividers are 10 thick, so
+  /// the weights 0.7, 0.05, and 0.25 in 520 points show pane 1 at 400 * 0.7 / 0.95 = 294.7, pane 2
+  /// pinned at 100, and pane 3 at 105.3. Splitting pane 1 gives it and the new pane (294.7 - 10) / 2
+  /// each. Panes 2 and 3 keep their frames.
+  func testSplitBesideAPinnedSiblingWithADividerKeepsEveryOtherFrame() throws {
+    let size = CGSize(width: 520, height: 300)
+    var tree = restored(split(4, .row, [(pane(1), 0.7), (pane(2), 0.05), (pane(3), 0.25)]), spaced)
+
+    let beforeFrames = frames(tree, [id(2), id(3)], in: size)
+    let first = 400.0 * 0.7 / 0.95
+
+    let created = try tree.split(id(1), axis: .row, in: size)
+
+    assertFrames(frames(tree, [id(2), id(3)], in: size), beforeFrames)
+    assertWidths(widths(tree, [1], in: size), [(first - 10) / 2])
+    assertWidths(widths(tree, [created.rawValue], in: size), [(first - 10) / 2])
+    assertWeightsSumToOne(tree)
+  }
+
+  /// Catches a split check that stops refusing in a window smaller than the tree's minimum. Three
+  /// panes need 300 and the window has 250. Pane 1 shows 600 high, which holds two panes, but the
+  /// new pane would push the tree's minimum past what the window can hold, so the split is refused.
+  func testAColumnSplitInAWindowSmallerThanTheTreesMinimumIsRefused() throws {
+    let small = CGSize(width: 250, height: 600)
+    var tree = restored(split(4, .row, [(pane(1), 0.5), (pane(2), 0.25), (pane(3), 0.25)]), flat)
+    let before = tree
+
+    XCTAssertThrowsError(try tree.split(id(1), axis: .column, in: small)) {
+      XCTAssertEqual($0 as? PaneTreeError, .belowMinimumSize(id(1)))
+    }
+    XCTAssertEqual(tree, before)
+    XCTAssertEqual(tree.highWaterMark, before.highWaterMark)
   }
 
   // MARK: IDs

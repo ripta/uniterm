@@ -253,7 +253,8 @@ extension Split {
   ///
   /// Dividers take room that weights do not count, so a pane can still move a little. A merged
   /// child with weight c inside a split of m children and weight w shifts by c * (m - 1) * (1 - w)
-  /// times the divider thickness. That is under (m - 1) thicknesses.
+  /// times the divider thickness. That is under (m - 1) thicknesses. A close sets the merged
+  /// split's weights from the lengths its children showed, so no pane moves there.
   func normalized(parentAxis: Axis?) -> Normalized {
     var flat: [Child] = []
 

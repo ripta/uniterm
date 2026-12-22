@@ -78,7 +78,7 @@
 | [UTERM-074](UTERM-074-the-terminal-engine-leaves-the-apps-environment-alone.md) | The terminal engine passes each child its environment and leaves the app's own alone | implemented |
 | [UTERM-075](UTERM-075-bound-how-often-a-controller-takes-your-keyboard-or-screen.md) | Bound how often a controller takes the user's keyboard or screen, with a refilling budget per kind of command | implemented |
 | [UTERM-076](UTERM-076-a-controllers-menu-bar-icon-and-menu.md) | A controller's icon in the macOS menu bar, with a menu whose rows invoke its commands | implemented |
-| [UTERM-077](UTERM-077-reopen-a-closed-pane-when-the-window-fits-it.md) | Cmd-Shift-T reopens a closed pane whenever the window has room for it, even with uneven sibling weights | accepted |
+| [UTERM-077](UTERM-077-reopen-a-closed-pane-when-the-window-fits-it.md) | Cmd-Shift-T reopens a closed pane whenever the window has room for it, even with uneven sibling weights | implemented |
 | [UTERM-078](UTERM-078-a-page-may-enter-fullscreen-under-a-bound.md) | A browser page may enter fullscreen on the user's own click, and a controller-driven entry is bounded by UTERM-075's budget | implemented |
 | [UTERM-079](UTERM-079-a-tab-can-run-the-uniterm-command.md) | A tab can run `uniterm run` as the examples say, with the install step named and `PATH` settled | accepted |
 | [UTERM-080](UTERM-080-accessibility-answers-while-a-page-waits-in-a-dialog.md) | Accessibility queries return while a browser page waits in its own dialog, with the card answering alone | accepted |
