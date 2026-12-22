@@ -1,8 +1,8 @@
 # UTERM-026: Presenter View and Screen Control
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-15
-**Updated:** 2026-11-27
+**Updated:** 2026-12-22
 
 ## Dependencies
 
@@ -637,7 +637,7 @@ Amended 2026-12-02; see Decision Log.
 
 ### M5: Hands-on checks
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 Checks that only a person with the right hardware or a real window can judge. The package fixtures and the focused app
 tests cannot show them.
@@ -660,6 +660,9 @@ tests cannot show them.
   the slide
 - The user pops a rendered Markdown viewer out through the menu and sees its page, scroll position, and keyboard focus
   intact
+
+**As built:**
+
 - On 2026-12-07 user28 ran the hand checks `uterm-026-m5-desk-monitor-primary` and `uterm-026-m5-laptop-and-projector`
   and `uterm-026-m5-mirrored-displays` and `uterm-026-m5-shared-spaces-fill` on "Record the user's review of the
   reworked menus, strip, and history labels", in the Debug build on macOS 26.7.3, and they passed.
@@ -674,6 +677,10 @@ tests cannot show them.
   is `PaneTreeUITests/testAControllerZoomThatLandsUnderASheetGivesTheZoomedPaneTheKeyboard`. The Markdown pop-out
   check, here and in M4, is `WindowsUITests/testPopOutPaneKeepsARenderedMarkdownPageItsScrollAndItsKeyboard`. Each
   test's limit is in M1's and M4's As built. A person at the keyboard could not see what either test leaves unproved.
+- The check with "Displays have separate Spaces" on has no run under its own name. The 2026-12-07 pass of
+  `uterm-026-m5-laptop-and-projector` covers it. In that run, user28 confirmed that the window went full screen on the
+  other display with no title bar. The notes window opened on the laptop only after the animation ended. The terminal
+  held no line about shared Spaces, which the presenter prints when the setting is off.
 
 ## Decision Log
 
@@ -996,6 +1003,8 @@ tests cannot show them.
   the sheet check and most of the Markdown pop-out check that M5 holds as hand checks. The M4 and M5 bullets are
   unchanged. M5's As built retires the two hand checks, since the project sends a check a test can make to a test.
   See `spec/bugs/20261210-proposal-text-stale-after-later-changes.md`.
+- 2026-12-22: M5 is DONE, and the proposal is implemented. Every M5 check has passed or is retired. The user approved
+  closing it on the 2026-12-07 results, with the laptop and projector run standing for the separate Spaces check.
 
 ## References
 
