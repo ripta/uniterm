@@ -428,6 +428,22 @@ A folder can be unreadable, gone, or on a mount that has stopped answering.
 2. The pane moves to the nearest folder that still exists and posts a notice. The user is never stuck, and the listing
    changes folder without being asked.
 
+### What a staging entry is called
+
+The browser's downloads stage under a hidden name with a fresh identifier, `.uniterm-download-<UUID>.part`, and
+recognize a leftover by that exact form (`BrowserApplet/DownloadFiles.swift:92`). Finder hides a name that starts with a
+dot. So a staging entry named that way would not show in Finder, and the date from "A staging entry carries the date
+Finder reads as an unfinished copy" would reach nobody there. A name may also hold at most 255 bytes, so a suffix on a
+long name needs the name cut to fit.
+
+1. (Recommended) A visible name that carries the final name, a fixed marker, and a short fresh identifier, such as
+   `Report.pdf.uniterm-copy-3F2A9C1E`. Finder shows it, greyed out. The person can tell which copy it is. The changed
+   extension keeps an app from opening it as the real type. The explorer recognizes its own entries by the exact form,
+   as the downloads do. A long final name is cut in the staging name only. This breaks the downloads' hidden-name
+   convention, for the reason above.
+2. A hidden name in the downloads' form, `.uniterm-copy-<UUID>.part`. It follows the convention and needs no cutting.
+   Finder does not show it unless hidden files are on, and the name does not say which copy it is.
+
 ### What the listing does with a staging entry a crash left behind
 
 "A copy arrives whole or not at all" removes a staging entry at a stop or a failure. A crash, a power loss, or a pulled
@@ -793,6 +809,9 @@ A drop moves files within one volume. Copies come in M10.
 
 - 2026-12-22 (addition): The user chose that a staging entry carries Finder's date for an unfinished copy, 24 January
   1984, beside the staging rule, and that uniterm documents its reliance on that undocumented date.
+
+- 2026-12-22 (new-proposal): The staging entry's name is a new open question. The downloads' hidden name would keep the
+  entry out of Finder, where the user wants it seen.
 
 ## References
 
