@@ -563,10 +563,13 @@ An explorer pane exists, opens from the launcher, and comes back after a relaunc
 - A row dropped back on its own listing does nothing and posts no notice
 - While a copy or move runs, the pane shows what it is working on
 - A stop returns at once, even when the copy is stuck on a mount that does not answer
+- A quit that stops a copy does not wait for the staging entry's removal, and an entry left behind is marked
+  unfinished at the next listing
 - The staging entry of a copy still running, in this pane or another, is not marked unfinished or offered for removal
 - A move within a volume that has no exclusive rename, and a copy or a promise onto one, does what "How an entry gets
-  its final name on a volume with no exclusive rename" settles. With the reservation, a failed rename leaves no empty
-  entry, and the As built block records what a crash between the two steps leaves
+  its final name on a volume with no exclusive rename" settles. With the reservation, a failed rename removes only the
+  explorer's own entry, and only while it is still empty, and the As built block records what a crash between the two
+  steps leaves
 - A copy that ends part way leaves what "What an interrupted copy leaves behind" settles, and a test ends one at a
   full disk, at a stop, and at a crash
 - A drop from another volume copies, and a test pins it with an injected volume check
@@ -591,6 +594,7 @@ An explorer pane exists, opens from the launcher, and comes back after a relaunc
 - A rename on a volume that has no exclusive rename does what "How an entry gets its final name on a volume with no
   exclusive rename" settles
 - Cmd-Delete while a name is being edited deletes text and never trashes the entry
+- A rename that changes only letter case, such as `Report.txt` to `report.txt`, works on a case-insensitive volume
 - Move to Trash moves every picked entry to the system Trash, and the entries can be put back from the Trash in Finder
 - Rename and Move to Trash sit in the menu, the palette, and a row's menu, under the same titles
 - Each is unavailable with no row picked, and Rename is unavailable with several picked
@@ -657,6 +661,8 @@ An explorer pane exists, opens from the launcher, and comes back after a relaunc
   covers every step that names an entry. The close question's first option did not say that it widens UTERM-083's
   contract and brings an ADR-05 P2 deviation, and now does. Its implementation findings are checks on M2, M5, M6, M7,
   M9, and M11.
+- 2026-12-22: The closing re-check held all three changes and converged, after three passes. Its implementation
+  findings are checks on M9 and M10.
 
 ## References
 
