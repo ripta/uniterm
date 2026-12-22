@@ -85,6 +85,9 @@ public enum FormOutcome: Equatable, Sendable {
 /// A string is cut at a character boundary at its byte limit. A list keeps its first entries up
 /// to the entry limit. A color that does not read, and a number that does not read or does not
 /// fit the type, become `null`. So no answer is ever cut later by the reply encoder.
+///
+/// An `email` or `url` answer is never cut, since a cut one could name another address. One that
+/// fails its grammar or its cap is `null`. One that fails only its length keys goes as typed.
 enum FormAnswerValue {
   static func answers(spec: FormSpec, answers: [String: FormAnswer]) -> ScriptValue {
     var fields: [String: ScriptValue] = [:]
@@ -113,6 +116,11 @@ enum FormAnswerValue {
 
     case (.color, .text(let text)):
       return FormChecker.normalizedColor(text).map { .string($0) } ?? .null
+
+    case (.email, .text(let text)), (.url, .text(let text)):
+      guard !text.isEmpty, FormChecker.formatFailure(text, question) == nil else { return .null }
+
+      return .string(text)
 
     case (.choice, .choice(let pick)):
       return self.pick(pick) ?? .null

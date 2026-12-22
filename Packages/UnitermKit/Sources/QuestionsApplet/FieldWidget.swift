@@ -6,7 +6,8 @@ import Theme
 ///
 /// A widget reports each change as a `FormAnswer` and never checks it. The form's session checks.
 /// Each widget enforces the caps the spec reader computed for its question, so the user cannot
-/// enter an answer the script's reply could not carry.
+/// enter an answer the script's reply could not carry. A `url` field is the exception. It holds up
+/// to `FormLimits.maxURLFieldBytes`, and an answer past its cap is refused rather than cut.
 @MainActor
 class FieldWidget: NSObject {
   let question: FormQuestion
@@ -71,7 +72,7 @@ class FieldWidget: NSObject {
     case .multi:
       return MultiField(question: question, styler: styler)
 
-    case .string, .integer, .number:
+    case .string, .email, .url, .integer, .number:
       return TextLineField(question: question, styler: styler)
 
     case .text(let multiline, _):
@@ -90,16 +91,38 @@ class FieldWidget: NSObject {
 
 // MARK: One line of text
 
-/// A one-line field for `string`, a single-line `text`, `integer`, and `number`. A number stays
-/// the text the user typed, so the check compares it as a decimal.
+/// A one-line field for `string`, a single-line `text`, `email`, `url`, `integer`, and
+/// `number`. A number stays the text the user typed, so the check compares it as a decimal.
+///
+/// Text past a field's byte limit is cut to it. A `url` field instead refuses the whole edit and
+/// says so, since a cut URL can read as another one. It holds more than an answer may, so the check
+/// refuses an over-long URL where the user can see all of it. An `email` or `url` field also keeps
+/// its text as typed, through `AsTypedTextField`.
 @MainActor
 final class TextLineField: FieldWidget, NSTextFieldDelegate {
   /// The longest number the field takes, in bytes. A literal has at most 20 digits and an exponent.
   private static let numberBytes = 48
 
-  private let field = NSTextField()
+  /// What the field says when it refuses an edit.
+  static let editRefused =
+    "This field holds at most \(FormLimits.maxURLFieldBytes) bytes. The last edit was not made."
+
+  /// Asks VoiceOver to read a refusal. A test reads what would be said.
+  var postAnnouncement: (String) -> Void = { text in
+    NSAccessibility.post(
+      element: NSApp as Any, notification: .announcementRequested,
+      userInfo: [
+        .announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue,
+      ])
+  }
+
+  private let field: NSTextField
   private let byteLimit: Int
   private let isNumber: Bool
+
+  /// The line under a field that refuses edits. It takes no room until the first refusal. After
+  /// that it keeps its place when it has nothing to say, so typing never moves the fields below.
+  private var notice: NSTextField?
 
   override init(question: FormQuestion, styler: FormStyler) {
     switch question.type {
@@ -107,9 +130,18 @@ final class TextLineField: FieldWidget, NSTextFieldDelegate {
       isNumber = true
       byteLimit = Self.numberBytes
 
+    case .url:
+      isNumber = false
+      byteLimit = FormLimits.maxURLFieldBytes
+
     default:
       isNumber = false
       byteLimit = question.answerByteLimit
+    }
+
+    switch question.type {
+    case .email, .url: field = AsTypedTextField()
+    default: field = NSTextField()
     }
 
     super.init(question: question, styler: styler)
@@ -130,12 +162,45 @@ final class TextLineField: FieldWidget, NSTextFieldDelegate {
 
     root.addArrangedSubview(field)
     stretch(field)
+
+    if case .url = question.type { refuseEditsPastTheLimit() }
   }
 
   override var focusTarget: NSView? { field }
 
   override func lock() {
     field.isEnabled = false
+  }
+
+  /// A formatter sees an edit before the field takes it, so a refused one leaves the text, the
+  /// cursor, and the undo history as they were. It does not see an input method's composition,
+  /// which the field's editor holds to the same limit.
+  private func refuseEditsPastTheLimit() {
+    let formatter = ByteLimitFormatter(byteLimit: byteLimit)
+
+    formatter.onRefuse = { [weak self] in self?.showRefusal() }
+    field.formatter = formatter
+
+    let editor = (field as? AsTypedTextField)?.editor
+
+    editor?.byteLimit = byteLimit
+    editor?.onRefuse = { [weak self] in self?.showRefusal() }
+
+    let notice = styler.wrappingLabel(Self.editRefused, style: .callout, color: .red)
+
+    notice.isHidden = true
+    notice.setAccessibilityIdentifier("question-\(question.id)-notice")
+
+    root.addArrangedSubview(notice)
+    stretch(notice)
+    self.notice = notice
+  }
+
+  private func showRefusal() {
+    notice?.isHidden = false
+    notice?.alphaValue = 1
+    notice?.setAccessibilityHidden(false)
+    postAnnouncement(Self.editRefused)
   }
 
   /// What the field holds as an answer: nothing when it is empty.
@@ -154,7 +219,10 @@ final class TextLineField: FieldWidget, NSTextFieldDelegate {
   func controlTextDidChange(_ notification: Notification) {
     let text = field.stringValue
 
-    if text.utf8.count > byteLimit {
+    notice?.alphaValue = 0
+    notice?.setAccessibilityHidden(true)
+
+    if field.formatter == nil, text.utf8.count > byteLimit {
       let cut = clipped(text, toBytes: byteLimit)
 
       if let editor = notification.userInfo?["NSFieldEditor"] as? NSTextView {

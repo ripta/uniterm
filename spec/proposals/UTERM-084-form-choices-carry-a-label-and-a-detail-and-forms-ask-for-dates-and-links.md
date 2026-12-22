@@ -279,6 +279,11 @@ fragment is allowed.
   `https://example.com/doc#s2`, which an MCP server accepts. Leaves undone: IRIs with raw non-ASCII text, which JSON
   Schema puts under `iri`.
 - `url` takes no `schemes` key.
+- An address literal tagged `IPv6` must hold an IPv6 address. Any other tag follows RFC 5321's rule for a general
+  address literal. A quoted local part's quotes count toward its 64 octets.
+- Neither check trims. A space before or after is refused, with a message of its own that stands in for the grammar's.
+
+Amended 2026-12-22; see Decision Log.
 
 Rationale: uniterm then accepts what the MCP server checks against, which shrinks the risk that the two disagree. The
 HTML rule disagrees with RFC 5321 both ways: it accepts consecutive dots in a local part, and refuses quoted local parts.
@@ -343,14 +348,26 @@ Decision: `email` and `url` take `minLength` and `maxLength`, and no `pattern`.
 
 - A `pattern` on either type is refused with an error that names the field and points to a `string` question with a
   `pattern`. No type with a grammar of its own takes one today.
-- `email` caps its answer at 1024 bytes, as `string` does. Its grammar check holds RFC 5321's length limits: a local
-  part of at most 64 octets, and an address of at most 254. A pasted address of 255 bytes or more is refused, not cut
-  to another valid address. Its `maxLength` takes `string`'s limit of 1024, so a schema's common `maxLength` of 320
-  reads. A `minLength` above 254, which no address could meet, is refused.
+- `email` caps its answer at 1024 bytes. A `maxLength` lowers neither this cap nor `url`'s, unlike `string`'s, so no
+  field cuts an answer to one. Its grammar check holds RFC 5321's length limits: a local part of at most 64 octets, and
+  an address of at most 254. A pasted address of 255 bytes or more is refused, not cut to another valid address. Its
+  `maxLength` takes `string`'s limit of 1024, so a schema's common `maxLength` of 320 reads. A `minLength` above 254,
+  which no address could meet, is refused.
+- `url`'s length keys read up to 4096, its cap.
+- A `default` that fails its type's grammar or cap is refused when the spec is read. An empty one is allowed, and
+  counts as unanswered.
+- Both fields keep their text as typed. Text replacement, spelling correction, smart quotes and dashes, link and data
+  detection, completion, prediction, and smart paste are off in them. Other fields keep the user's settings.
 - `url` caps its answer at 4096 bytes, the most the reply encoder carries in one string. Its widget holds input past
-  that cap, so a longer paste stays whole and the checker refuses it as too long.
+  that cap, up to the 32 KiB of the spec cap, so a longer paste stays whole and the checker refuses it as too long. An
+  edit that would take the field past 32 KiB is refused whole, and a notice says so. An input method's composition that
+  ends past it is taken back whole. An edit that shortens a field already past the limit is taken. VoiceOver reads the
+  notice at high priority. The notice clears on the next edit the field takes, and keeps its place, so the fields below
+  do not move as the user types.
 - A button that does not validate sends `null` for an `email` or `url` answer that fails its grammar or its cap,
-  as it sends `null` for a `color` that does not read.
+  as it sends `null` for a `color` that does not read. One that fails only `minLength` or `maxLength` is sent as typed.
+
+Amended 2026-12-22; see Decision Log.
 
 Rationale: an address or URL cut at a cap can still pass its grammar check, so the program would get a different
 address or a URL with a broken query, and nothing would say so. Refusing over-long input, and sending `null` for it
@@ -601,7 +618,7 @@ None.
 
 ### M2: The `email` and `url` types
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - The reader accepts `email` and `url` questions, with `default`, `placeholder`, `minLength`, and `maxLength`, and
   refuses the rest. A refused `pattern` names the field and points to a `string` question with a `pattern`
@@ -611,9 +628,28 @@ None.
   cases that includes a quoted local part, an address literal, an address past 254 bytes, a URL with a fragment, and a
   URL past 4096 bytes
 - A URL with no scheme is refused with an error that says to include one, such as `https://`
-- A URL pasted past 4096 bytes stays whole in its field, and the checker refuses it as too long
+- A URL pasted past 4096 bytes, and within the field's 32 KiB, stays whole in its field, and the checker refuses it
+  as too long. Amended 2026-12-22; see Decision Log
 - A button that does not validate sends `null` for an `email` or `url` answer that fails its grammar or its cap
 - `QuestionsUITests` answers each type and reads back its answer
+
+**As built:**
+
+- Both checks are hand-written passes over the bytes, with no regular expression and no `URL(string:)`. The `url`
+  check is RFC 3986's grammar and nothing more, so `https://`, `x:`, `example.com:8080/path`, and
+  `http://256.256.256.256/` pass. The test tables list them as accepted.
+- No DNS label length is checked. The only length limits are RFC 5321's 64 and 254.
+- The result budget counts an `email` answer at 1024 bytes, though none past 254 is ever sent.
+- The `url` field refuses an edit before taking it, so the text, the cursor, and undo stay as they were. An input
+  method's composition is taken whole until it ends, so its marked text can pass 32 KiB while it is open. One that ends
+  past the limit is then taken back. A change that is not an edit, such as one through accessibility, was not tried.
+  The check still refuses anything past 4096 bytes.
+- The system rewrote text typed into these fields before they had an editor of their own: `--` became a dash, and the
+  stock `omw` replacement fired inside an address. A test pins both. Spelling correction and the other settings are
+  pinned only as settings, since no test made them fire.
+- How the two checks read address literals and spaces, how the caps hold, and what the fields do are in the two amended
+  decisions and the Decision Log.
+- A refused keyword on an `integer` question now says "an integer question" rather than "a integer question".
 
 ### M3: The `date` and `date-time` types
 
@@ -724,6 +760,37 @@ None.
 - 2026-12-22 (autonomous, work-queue best guess): The `multi` widget puts the free text after the values, also when the
   default lists it first. The widget lays the choices out in the spec's order with Other last, and answers in that order.
   Added to "How an answer marks the free text".
+- 2026-12-22 (autonomous, work-queue best guess): "What the `email` and `url` checks accept" now says that an address
+  literal tagged `IPv6` must hold an IPv6 address. It said only that `email` accepts `Mailbox`, whose general address
+  literal would take `[IPv6:zzz]`. Other tags still follow that rule. It also now says that a quoted local part's quotes
+  count toward its 64 octets, and that neither check trims a surrounding space.
+- 2026-12-22 (autonomous, work-queue best guess): "Which validation keys `email` and `url` take" said `email` caps its
+  answer at 1024 bytes "as `string` does". A `string`'s `maxLength` lowers its cap, and an `email`'s does not, nor a
+  `url`'s. A field cut at a lowered cap could turn a paste into another valid address, which the decision forbids.
+- 2026-12-22 (autonomous, work-queue best guess): The `url` field holds up to the 32 KiB spec cap, and refuses an edit
+  past it whole, with a notice. The decision and M2's check said only that it holds input past 4096 bytes. A field with
+  no bound at all would take any paste, and one that cut at its bound could make another URL.
+- 2026-12-22 (autonomous, work-queue best guess): A refused edit is announced to VoiceOver at high priority, and its notice clears on the next
+  edit the field takes. The decision said only that a notice says so. The refusal changes nothing on screen but the
+  notice, so a VoiceOver user would otherwise not learn of it. The notice takes no room before the first refusal and
+  keeps its place after it, by the rule the line under a pop-up follows.
+- 2026-12-22 (autonomous, work-queue best guess): An `email` or `url` answer that fails only `minLength` or `maxLength`, past a button that does
+  not validate, is sent as typed. The decision named only a failed grammar or cap as `null`. A length key is the
+  script's own rule, and the text is still a whole address.
+- 2026-12-22 (autonomous, work-queue best guess): An `email` or `url` `default` that fails its grammar or cap is refused when the spec is read,
+  and an empty one is allowed. The decision did not speak of defaults. Every other typed default is checked so, and a
+  `string` takes an empty one.
+- 2026-12-22 (autonomous, work-queue best guess): `url`'s `minLength` and `maxLength` read up to 4096, its cap. The decision gave a limit only
+  for `email`'s keys.
+- 2026-12-22 (autonomous, work-queue best guess): An edit that shortens a `url` field already past 32 KiB is taken. The decision refused "an
+  edit that would take the field past" the limit. Refusing a shortening one would leave such a field stuck.
+- 2026-12-22 (autonomous, work-queue best guess): A leading or trailing space gets its own message, ahead of the grammar's. The decision did not
+  speak of messages. A stray space from a paste is hard to see, and the grammar's message would not name it.
+- 2026-12-22 (autonomous, work-queue best guess): The `email` and `url` fields turn off the system's text substitutions, through a field editor of
+  their own. The decision did not speak of them. A replacement with no space in it turns one address into another
+  with nothing to refuse it. `string` and `text` fields are unchanged.
+- 2026-12-22 (autonomous, work-queue best guess): An input method's composition that ends past 32 KiB is taken back whole. A field's formatter
+  is not asked about marked text, and refusing only the commit would leave the marked text in the field.
 
 ## References
 

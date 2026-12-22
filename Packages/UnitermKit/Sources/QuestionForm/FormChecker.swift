@@ -76,6 +76,9 @@ public enum FormChecker {
     case (.text, .text(let text)):
       return string(text, question)
 
+    case (.email, .text(let text)), (.url, .text(let text)):
+      return address(text, question)
+
     case (.integer, .number(let literal)):
       return number(literal, question, whole: true)
 
@@ -148,6 +151,48 @@ public enum FormChecker {
     return digits.count == 7 ? lowered + "ff" : lowered
   }
 
+  /// Why the text is no answer to an `email` or `url` question, whatever its length keys say, or
+  /// nil when it is one. It passes the answer cap before the grammar reads it. A text this refuses
+  /// never reaches a script.
+  static func formatFailure(_ text: String, _ question: FormQuestion) -> String? {
+    guard text.utf8.count <= question.answerByteLimit else {
+      return "Keep this under \(question.answerByteLimit) bytes."
+    }
+
+    let message: String
+
+    switch question.type {
+    case .email:
+      switch MailboxGrammar.failure(in: text) {
+      case nil: return nil
+      case .tooLong:
+        message = "An email address can be at most \(FormLimits.maxEmailAddressBytes) bytes."
+      case .localPartTooLong:
+        message = "The part before @ can be at most \(FormLimits.maxEmailLocalPartBytes) bytes."
+      case .notASCII: message = "Use only ASCII characters in an email address."
+      case .malformed: message = "Enter an email address, such as name@example.com."
+      }
+
+    case .url:
+      switch URIGrammar.failure(in: text) {
+      case nil: return nil
+      case .noScheme: message = "Include a scheme, such as https://."
+      case .notASCII: message = "Use only ASCII. Write any other character as a % code."
+      case .malformed: message = "Enter a URL, such as https://example.com/."
+      }
+
+    default:
+      return nil
+    }
+
+    // A stray space from a paste is hard to see, so it is named before what else it breaks.
+    if text.first?.isWhitespace == true || text.last?.isWhitespace == true {
+      return "Remove the space before or after the address."
+    }
+
+    return message
+  }
+
   private static func isAnswered(_ answer: FormAnswer) -> Bool {
     switch answer {
     case .unanswered: return false
@@ -212,6 +257,12 @@ public enum FormChecker {
     }
 
     return question.validation.pattern == nil ? .valid : .needsPattern(text)
+  }
+
+  private static func address(_ text: String, _ question: FormQuestion) -> Verdict {
+    if let message = formatFailure(text, question) { return .invalid(message) }
+
+    return string(text, question)
   }
 
   private static func number(_ literal: String, _ question: FormQuestion, whole: Bool) -> Verdict {

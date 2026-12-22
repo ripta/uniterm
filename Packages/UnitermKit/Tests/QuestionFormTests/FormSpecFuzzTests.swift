@@ -34,7 +34,11 @@ final class FormSpecFuzzTests: XCTestCase {
        "validate": {"minimum": -1, "multipleOf": 0.1}},
       {"id": "s", "text": "t", "type": "string",
        "validate": {"minLength": 1, "pattern": "^(?:[a-z]+|\\\\d{2,3})\\\\b$"}},
-      {"id": "f", "text": "t", "type": "file", "multiple": true, "validate": {"maxItems": 3}}],
+      {"id": "f", "text": "t", "type": "file", "multiple": true, "validate": {"maxItems": 3}},
+      {"id": "e", "text": "t", "type": "email", "default": "\\"a b\\"@[IPv6:1:2::192.0.2.1]",
+       "validate": {"minLength": 1, "maxLength": 320}},
+      {"id": "u", "text": "t", "type": "url", "default": "http://a:b@[v1.x]:80/%20?q#f",
+       "validate": {"minLength": 1, "maxLength": 4096}}],
      "actions": [{"id": "ok", "role": "primary"}, {"id": "c", "role": "cancel"}]}
     """
 
@@ -64,7 +68,8 @@ final class FormSpecFuzzTests: XCTestCase {
   /// of the seed with one key removed at a time.
   func testSpecsMissingAKeyReadWithoutTrapping() throws {
     let types = [
-      "boolean", "choice", "multi", "string", "text", "integer", "number", "color", "file",
+      "boolean", "choice", "multi", "string", "text", "email", "url", "integer", "number",
+      "color", "file",
     ]
 
     for type in types {
@@ -105,6 +110,30 @@ final class FormSpecFuzzTests: XCTestCase {
       else { continue }
 
       _ = program.search("abc DEF 12\n", limit: 0.05)
+    }
+  }
+
+  /// Catches a grammar that traps on a mutated address or URL, such as by an index past the end.
+  /// The seeds hold every part each grammar reads, and the inputs that would make a backtracking
+  /// matcher slow, the mailbox ones short enough to be scanned.
+  func testMutatedAddressesAndURLsReadWithoutTrapping() {
+    var random = SplitMix64(seed: seed &+ 2)
+    let seeds =
+      [
+        #""a \"b"@example.com"#, "first.last@[IPv6:1:2::ffff:192.0.2.1]", "a@[tag:content]",
+        "a@[192.168.0.1]", longestAddress,
+        "https://user:pw@[2001:db8::1]:8080/a%20b?q=/?#frag", "http://[v1.fe80:a]/", "urn:a:b",
+      ] + adversarialMailboxes + adversarialURLs
+
+    for iteration in 0..<iterations {
+      var bytes = [UInt8](seeds[iteration % seeds.count].utf8)
+
+      for _ in 0..<Int(1 + random.next() % 4) { mutate(&bytes, using: &random) }
+
+      let text = String(decoding: bytes, as: UTF8.self)
+
+      _ = MailboxGrammar.failure(in: text)
+      _ = URIGrammar.failure(in: text)
     }
   }
 

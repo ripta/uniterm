@@ -129,8 +129,82 @@ final class FormValidationTests: XCTestCase {
     XCTAssertNotNil(message(exact, .text(text + "x")))
   }
 
+  /// Catches a message that does not say what to do, above all for a URL typed with no scheme.
+  func testARefusedAddressOrURLSaysWhatToDo() throws {
+    let email = try question("email", "")
+    let link = try question("url", "")
+    let space = "Remove the space before or after the address."
+    let cases: [(FormQuestion, String, String)] = [
+      (link, "example.com", "Include a scheme, such as https://."),
+      (link, "https://a b", "Enter a URL, such as https://example.com/."),
+      (link, "https://\u{E9}", "Use only ASCII. Write any other character as a % code."),
+      (link, " https://example.com", space),
+      (link, "https://example.com\n", space),
+      (link, url(ofBytes: FormLimits.maxURLAnswerBytes + 1), "Keep this under 4096 bytes."),
+      (email, "nobody", "Enter an email address, such as name@example.com."),
+      (email, "jos\u{E9}@example.com", "Use only ASCII characters in an email address."),
+      (email, "a@b.co ", space),
+      (email, longestAddress + "d", "An email address can be at most 254 bytes."),
+      (
+        email, String(repeating: "l", count: 65) + "@b",
+        "The part before @ can be at most 64 bytes."
+      ),
+      (email, String(repeating: "x", count: 1025), "Keep this under 1024 bytes."),
+    ]
+
+    for (question, text, expected) in cases {
+      XCTAssertEqual(message(question, .text(text)), expected, String(text.prefix(40)))
+    }
+
+    XCTAssertNil(message(email, .text("a@b.co")))
+    XCTAssertNil(message(link, .text("https://example.com/doc#s2")))
+    XCTAssertNil(message(link, .text(url(ofBytes: FormLimits.maxURLAnswerBytes))))
+  }
+
+  /// Catches a length key that counts wrongly at its edge, and an address that waits for a
+  /// pattern check it has none of.
+  func testAnEmailOrURLCountsItsLengthKeys() throws {
+    for (type, text) in [("email", "ab@cd.ef"), ("url", "https:ab")] {
+      let exact = try question(type, #""minLength": 8, "maxLength": 8"#)
+      let short = try question(type, #""minLength": 9"#)
+      let long = try question(type, #""maxLength": 7"#)
+
+      XCTAssertEqual(FormChecker.verdict(exact, .text(text)), .valid, type)
+      XCTAssertEqual(message(short, .text(text)), "Use at least 9 characters.", type)
+      XCTAssertEqual(message(long, .text(text)), "Use at most 7 characters.", type)
+    }
+  }
+
+  /// A button that does not validate submits whatever the fields hold. Catches a cut or malformed
+  /// address that reaches the script, and a whole one that is dropped for its length keys.
+  func testPastAButtonThatDoesNotValidateAnUnreadableAddressIsNull() throws {
+    func value(_ type: String, _ text: String, _ rest: String = "") throws -> ScriptValue {
+      FormAnswerValue.value(
+        try decodeSpec(oneQuestion(#""type": "\#(type)"\#(rest)"#)).questions[0], .text(text))
+    }
+
+    let longURL = url(ofBytes: FormLimits.maxURLAnswerBytes + 1)
+
+    XCTAssertEqual(try value("email", "nobody"), .null)
+    XCTAssertEqual(try value("email", longestAddress + "d"), .null)
+    XCTAssertEqual(try value("email", String(repeating: "x", count: 2000)), .null)
+    XCTAssertEqual(try value("email", ""), .null)
+    XCTAssertEqual(try value("url", "example.com"), .null)
+    XCTAssertEqual(try value("url", longURL), .null)
+    XCTAssertEqual(try value("url", ""), .null)
+
+    XCTAssertEqual(try value("email", longestAddress), .string(longestAddress))
+    XCTAssertEqual(
+      try value("url", url(ofBytes: FormLimits.maxURLAnswerBytes)),
+      .string(url(ofBytes: FormLimits.maxURLAnswerBytes)))
+    XCTAssertEqual(
+      try value("email", "a@b.co", #", "validate": {"maxLength": 2}"#), .string("a@b.co"))
+    XCTAssertEqual(
+      try value("url", "x:y", #", "validate": {"minLength": 9}"#), .string("x:y"))
+  }
+
   func testRequiredAndOptionalAnswers() throws {
-    for type in ["boolean", "string", "integer", "color"] {
+    for type in ["boolean", "string", "email", "url", "integer", "color"] {
       let optional = try decodeSpec(oneQuestion(#""type": "\#(type)""#)).questions[0]
       let required = try decodeSpec(oneQuestion(#""type": "\#(type)", "required": true"#))
         .questions[0]

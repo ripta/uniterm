@@ -80,6 +80,14 @@ final class FormSpecTests: XCTestCase {
       (#""type": "multi", "choices": [{"value": "a"}, {"value": "b"}], "default": ["b"]"#, "multi"),
       (#""type": "string", "default": "x", "placeholder": "p""#, "string"),
       (#""type": "text", "multiline": true"#, "text"),
+      (
+        #""type": "email", "default": "a@b.co", "placeholder": "p", "validate": {"minLength": 1, "maxLength": 9}"#,
+        "email"
+      ),
+      (
+        #""type": "url", "default": "x:y", "placeholder": "p", "validate": {"minLength": 1, "maxLength": 9}"#,
+        "url"
+      ),
       (#""type": "integer", "default": -4"#, "integer"),
       (#""type": "number", "default": 2.5"#, "number"),
       (##""type": "color", "default": "#1A2b3c""##, "color"),
@@ -178,6 +186,14 @@ final class FormSpecTests: XCTestCase {
       (#""type": "integer", "multiline": true"#, "items[0].multiline"),
       (#""type": "boolean", "placeholder": "p""#, "items[0].placeholder"),
       (#""type": "file", "default": "x""#, "items[0].default"),
+      (#""type": "email", "validate": {"pattern": "a"}"#, "items[0].validate.pattern"),
+      (#""type": "url", "validate": {"pattern": "a"}"#, "items[0].validate.pattern"),
+      (#""type": "email", "validate": {"minimum": 1}"#, "items[0].validate.minimum"),
+      (#""type": "url", "validate": {"minItems": 1}"#, "items[0].validate.minItems"),
+      (#""type": "email", "multiline": true"#, "items[0].multiline"),
+      (#""type": "url", "choices": [{"value": "a"}]"#, "items[0].choices"),
+      (#""type": "url", "other": true"#, "items[0].other"),
+      (#""type": "email", "mode": "open""#, "items[0].mode"),
     ]
 
     for (body, field) in cases {
@@ -186,7 +202,98 @@ final class FormSpecTests: XCTestCase {
 
     XCTAssertTrue(
       refusal(oneQuestion(#""type": "integer", "validate": {"minLength": 2}"#))!.reason
-        .contains("does not apply to a integer question"))
+        .contains("does not apply to an integer question"))
+
+    for (type, words) in [("email", "an email question"), ("url", "a url question")] {
+      XCTAssertEqual(
+        refusal(oneQuestion(#""type": "\#(type)", "validate": {"pattern": "a"}"#))?.reason,
+        "does not apply to \(words). Use a string question with a pattern")
+    }
+  }
+
+  /// Catches a length limit that refuses a schema's common `maxLength` of 320 for an address, one
+  /// that takes a minimum no address could meet, and a default the form could never submit.
+  func testAnEmailOrURLTakesLengthsAndDefaultsToItsOwnLimits() throws {
+    func body(_ type: String, _ rest: String) -> String {
+      oneQuestion(#""type": "\#(type)", \#(rest)"#)
+    }
+
+    let reads = [
+      body("email", #""validate": {"maxLength": \#(FormLimits.maxEmailAnswerBytes)}"#),
+      body("email", #""validate": {"maxLength": 320}"#),
+      body("email", #""validate": {"minLength": \#(FormLimits.maxEmailAddressBytes)}"#),
+      body("url", #""validate": {"maxLength": \#(FormLimits.maxURLAnswerBytes)}"#),
+      body("url", #""validate": {"minLength": \#(FormLimits.maxURLAnswerBytes)}"#),
+      body("email", #""default": """#),
+      body("url", #""default": """#),
+      body("url", #""default": "\#(url(ofBytes: FormLimits.maxURLAnswerBytes))""#),
+    ]
+
+    for spec in reads { XCTAssertNoThrow(try decodeSpec(spec), String(spec.prefix(100))) }
+
+    let refused: [(String, String)] = [
+      (
+        body("email", #""validate": {"maxLength": \#(FormLimits.maxEmailAnswerBytes + 1)}"#),
+        "items[0].validate.maxLength"
+      ),
+      (
+        body("email", #""validate": {"minLength": \#(FormLimits.maxEmailAddressBytes + 1)}"#),
+        "items[0].validate.minLength"
+      ),
+      (
+        body("url", #""validate": {"maxLength": \#(FormLimits.maxURLAnswerBytes + 1)}"#),
+        "items[0].validate.maxLength"
+      ),
+      (body("email", #""default": "nobody""#), "items[0].default"),
+      (body("url", #""default": "example.com""#), "items[0].default"),
+      (body("email", #""default": "\#(longestAddress)d""#), "items[0].default"),
+      (
+        body("email", #""default": "\#(long(FormLimits.maxEmailAnswerBytes + 1))""#),
+        "items[0].default"
+      ),
+      (
+        body("url", #""default": "\#(url(ofBytes: FormLimits.maxURLAnswerBytes + 1))""#),
+        "items[0].default"
+      ),
+      (body("url", #""default": "x:y", "validate": {"maxLength": 2}"#), "items[0].default"),
+      (body("email", #""required": true, "default": """#), "items[0].default"),
+    ]
+
+    for (spec, field) in refused {
+      XCTAssertEqual(refusal(spec)?.field, field, String(spec.prefix(100)))
+    }
+  }
+
+  /// Catches a `maxLength` that lowers an `email` or `url` cap, which would let a field cut a
+  /// paste into another valid value, and a budget that counts less than the cap.
+  func testAnEmailOrURLAnswerCapIsFlatAndTheBudgetCountsIt() throws {
+    let caps = [("email", 1024), ("url", 4096)]
+
+    for (type, cap) in caps {
+      for rest in ["", #", "validate": {"maxLength": 10}"#] {
+        let question = try decodeSpec(oneQuestion(#""type": "\#(type)"\#(rest)"#)).questions[0]
+
+        XCTAssertEqual(question.answerByteLimit, cap, type)
+        XCTAssertEqual(FormSpecReader.worstCase(question), .string(long(cap)), type)
+      }
+    }
+
+    func reads(_ count: Int, _ type: String) -> Bool {
+      let items = (0..<count).map { #"{"id": "q\#($0)", "text": "t", "type": "\#(type)"}"# }
+
+      return (try? decodeSpec(#"{"items": [\#(items.joined(separator: ","))]}"#)) != nil
+    }
+
+    func most(_ type: String) -> Int {
+      var count = 0
+
+      while count < FormLimits.maxItems, reads(count + 1, type) { count += 1 }
+
+      return count
+    }
+
+    XCTAssertEqual(most("url"), most("text"))
+    XCTAssertEqual(most("email"), most("string"))
   }
 
   func testBadValuesRefuseNamingTheField() {

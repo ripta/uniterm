@@ -124,6 +124,12 @@ public enum FormQuestionType: Equatable, Sendable {
   case multi(choices: [FormChoice], allowsOther: Bool, defaultValue: [FormPick]?)
   case string(defaultValue: String?)
   case text(multiline: Bool, defaultValue: String?)
+
+  /// An address that RFC 5321's `Mailbox` rule accepts.
+  case email(defaultValue: String?)
+
+  /// A URL that RFC 3986's `URI` rule accepts.
+  case url(defaultValue: String?)
   case integer(defaultValue: ExactDecimal?)
   case number(defaultValue: ExactDecimal?)
 
@@ -138,6 +144,8 @@ public enum FormQuestionType: Equatable, Sendable {
     case .multi: return "multi"
     case .string: return "string"
     case .text: return "text"
+    case .email: return "email"
+    case .url: return "url"
     case .integer: return "integer"
     case .number: return "number"
     case .color: return "color"
@@ -186,15 +194,21 @@ public struct FormQuestion: Equatable, Sendable {
     self.validation = validation
   }
 
-  /// The longest answer a widget may hold, in UTF-8 bytes, for a question whose answer is one
-  /// string. A hard cap, so an answer is never cut on its way to the script. A `maxLength` below
-  /// the type's cap lowers it, at four bytes a character.
+  /// The longest answer a script may get, in UTF-8 bytes, for a question whose answer is one
+  /// string. A hard cap, so an answer is never cut on its way to the script. A widget holds no
+  /// more than this, except a `url` field.
+  ///
+  /// A `maxLength` below the cap of a `string` or `text` question lowers it, at four bytes a
+  /// character. It never lowers an `email` or `url` cap, since a cut could turn a paste into
+  /// another valid address.
   public var answerByteLimit: Int {
     switch type {
     case .string:
       return Self.limit(FormLimits.maxStringAnswerBytes, characters: validation.maxLength)
     case .text:
       return Self.limit(FormLimits.maxTextAnswerBytes, characters: validation.maxLength)
+    case .email: return FormLimits.maxEmailAnswerBytes
+    case .url: return FormLimits.maxURLAnswerBytes
     case .choice(let choices, let allowsOther, _):
       let longest = choices.map { $0.value.utf8.count }.max() ?? 0
 

@@ -93,6 +93,281 @@ final class FieldWidgetTests: XCTestCase {
     XCTAssertEqual(last(), .text(String(repeating: "x", count: 12)))
   }
 
+  func testEmailAndURLReturnStrings() throws {
+    for (type, text) in [
+      ("email", "user@example.com"), ("url", "https://example.com/doc#s2"),
+    ] {
+      let (widget, spec) = try widget(#""type": "\#(type)""#)
+      let last = record(widget)
+
+      edit(try XCTUnwrap(find(NSTextField.self, "question-q", in: widget.root)), to: text)
+
+      XCTAssertEqual(received(spec, last()), .string(text), type)
+    }
+
+    // The URL field takes a formatter after its default is in it.
+    for (type, text) in [("email", "a@b.co"), ("url", "https://example.com/")] {
+      let (widget, _) = try widget(#""type": "\#(type)", "default": "\#(text)""#)
+      let field = try XCTUnwrap(find(NSTextField.self, "question-q", in: widget.root))
+
+      XCTAssertEqual(field.stringValue, text, type)
+    }
+  }
+
+  /// Catches an email field cut at its `maxLength`, which could leave another valid address, and
+  /// one that holds more than the result budget counted.
+  func testAnEmailFieldIsCutOnlyAtItsAnswerCap() throws {
+    let (widget, spec) = try widget(#""type": "email", "validate": {"maxLength": 5}"#)
+    let last = record(widget)
+    let field = try XCTUnwrap(find(NSTextField.self, "question-q", in: widget.root))
+    let address = "someone.long@example.com.uk.ab"
+
+    edit(field, to: address)
+
+    XCTAssertEqual(field.stringValue, address)
+
+    edit(field, to: "a@" + String(repeating: "b", count: 2000))
+
+    XCTAssertEqual(field.stringValue.utf8.count, FormLimits.maxEmailAnswerBytes)
+    XCTAssertEqual(received(spec, last()), .null)
+  }
+
+  /// Catches a URL field that cuts a long paste into another URL.
+  func testAURLFieldKeepsAPasteItsAnswerCannotHold() throws {
+    let (widget, spec) = try widget(#""type": "url""#)
+    let last = record(widget)
+    let field = try XCTUnwrap(find(NSTextField.self, "question-q", in: widget.root))
+    let long = "https://example.com/" + String(repeating: "a", count: 5000)
+
+    edit(field, to: long)
+
+    XCTAssertEqual(field.stringValue, long)
+    XCTAssertEqual(last(), .text(long))
+    XCTAssertEqual(received(spec, last()), .null)
+    XCTAssertEqual(
+      FormChecker.verdict(spec.questions[0], try XCTUnwrap(last())),
+      .invalid("Keep this under 4096 bytes."))
+  }
+
+  /// Types into the field through its field editor, as a paste does, so AppKit asks the field
+  /// whether to take each edit. Catches an edit past the field's limit that is cut or half taken,
+  /// a refusal that says nothing, and a notice that stays after the next edit.
+  func testAURLFieldRefusesAnEditPastItsLimitWholeAndSaysSo() throws {
+    let (widget, _) = try widget(#""type": "url""#)
+    let last = record(widget)
+    let field = try XCTUnwrap(find(NSTextField.self, "question-q", in: widget.root))
+    let notice = try XCTUnwrap(find(NSTextField.self, "question-q-notice", in: widget.root))
+    var announced: [String] = []
+
+    (widget as? TextLineField)?.postAnnouncement = { announced.append($0) }
+
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 400, height: 200), styleMask: [.titled],
+      backing: .buffered, defer: true)
+
+    window.isReleasedWhenClosed = false
+    window.contentView?.addSubview(widget.root)
+
+    defer { window.close() }
+
+    XCTAssertTrue(window.makeFirstResponder(field))
+
+    let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+    let kept = "https://example.com/"
+
+    editor.insertText(kept, replacementRange: editor.selectedRange())
+
+    XCTAssertEqual(field.stringValue, kept)
+    XCTAssertTrue(notice.isHidden, "the notice takes room before any refusal")
+    XCTAssertEqual(announced, [])
+
+    let rest = String(repeating: "a", count: FormLimits.maxURLFieldBytes - kept.utf8.count)
+
+    editor.insertText(rest + "a", replacementRange: editor.selectedRange())
+
+    XCTAssertEqual(field.stringValue, kept)
+    XCTAssertEqual(editor.selectedRange(), NSRange(location: kept.utf16.count, length: 0))
+    XCTAssertEqual(last(), .text(kept))
+    XCTAssertTrue(says(notice))
+    XCTAssertEqual(announced, [TextLineField.editRefused])
+
+    // The last byte the field takes.
+    editor.insertText(rest, replacementRange: editor.selectedRange())
+
+    XCTAssertEqual(field.stringValue, kept + rest)
+    XCTAssertFalse(says(notice), "the notice outlived the next edit")
+    XCTAssertFalse(notice.isHidden, "the fields below the notice move as it comes and goes")
+  }
+
+  /// A window that holds the widget, so its field takes a real field editor.
+  private func host(_ widget: FieldWidget) -> NSWindow {
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 400, height: 200), styleMask: [.titled],
+      backing: .buffered, defer: true)
+
+    window.isReleasedWhenClosed = false
+    window.contentView?.addSubview(widget.root)
+
+    return window
+  }
+
+  private func says(_ notice: NSTextField) -> Bool {
+    !notice.isHidden && notice.alphaValue == 1
+  }
+
+  /// Types each character into the field's editor, as the keyboard does.
+  private func type(_ text: String, into field: NSTextField) throws -> NSTextView {
+    let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+
+    for character in text {
+      editor.insertText(String(character), replacementRange: editor.selectedRange())
+    }
+
+    return editor
+  }
+
+  private func substitutions(_ editor: NSTextView) -> [Bool] {
+    [
+      editor.isAutomaticTextReplacementEnabled, editor.isAutomaticSpellingCorrectionEnabled,
+      editor.isAutomaticQuoteSubstitutionEnabled, editor.isAutomaticDashSubstitutionEnabled,
+      editor.isAutomaticLinkDetectionEnabled, editor.isAutomaticDataDetectionEnabled,
+      editor.isAutomaticTextCompletionEnabled, editor.smartInsertDeleteEnabled,
+    ]
+  }
+
+  /// A window whose shared field editor has every substitution on, as for a user who turned them
+  /// all on. Fields of one window share that editor.
+  private func hostWithSubstitutions(_ widgets: [FieldWidget]) throws -> NSWindow {
+    let window = host(widgets[0])
+
+    for widget in widgets.dropFirst() { window.contentView?.addSubview(widget.root) }
+
+    let shared = try XCTUnwrap(window.fieldEditor(true, for: nil) as? NSTextView)
+
+    shared.isAutomaticTextReplacementEnabled = true
+    shared.isAutomaticSpellingCorrectionEnabled = true
+    shared.isAutomaticQuoteSubstitutionEnabled = true
+    shared.isAutomaticDashSubstitutionEnabled = true
+    shared.isAutomaticLinkDetectionEnabled = true
+    shared.isAutomaticDataDetectionEnabled = true
+    shared.isAutomaticTextCompletionEnabled = true
+    shared.smartInsertDeleteEnabled = true
+
+    return window
+  }
+
+  /// Catches an address or URL field that the system rewrites as the user types, which would send
+  /// another address than the one typed. A dash substitution always fires on `--`. A text
+  /// replacement fires where the machine has one for `omw`, as a stock account does. A string
+  /// field of the same window keeps the user's settings.
+  func testAnEmailOrURLFieldKeepsItsTextAsTyped() throws {
+    for (type, text) in [
+      ("email", "a--b@omw "), ("url", "x:a--b?omw "),
+    ] {
+      let (address, _) = try widget(#""type": "\#(type)""#)
+      let (prose, _) = try widget(#""type": "string""#)
+      let window = try hostWithSubstitutions([address, prose])
+      let field = try XCTUnwrap(find(NSTextField.self, "question-q", in: address.root))
+      let other = try XCTUnwrap(find(NSTextField.self, "question-q", in: prose.root))
+
+      defer { window.close() }
+
+      XCTAssertEqual(field.isBezeled, other.isBezeled)
+      XCTAssertEqual(field.isEditable, other.isEditable)
+      XCTAssertEqual(field.isSelectable, other.isSelectable)
+      XCTAssertTrue(window.makeFirstResponder(field))
+
+      let editor = try self.type(text, into: field)
+
+      // Runs the checking the editor would run on its own after a pause in typing.
+      editor.checkTextInDocument(nil)
+
+      XCTAssertEqual(field.stringValue, text, type)
+      XCTAssertEqual(substitutions(editor), Array(repeating: false, count: 8), type)
+      XCTAssertEqual(editor.enabledTextCheckingTypes, 0, type)
+
+      XCTAssertTrue(window.makeFirstResponder(other))
+
+      XCTAssertEqual(field.stringValue, text, "editing's end rewrote the \(type) field")
+
+      let shared = try XCTUnwrap(other.currentEditor() as? NSTextView)
+
+      XCTAssertEqual(substitutions(shared), Array(repeating: true, count: 8), type)
+    }
+  }
+
+  /// Composes text as an input method does: marked first, then committed over the mark.
+  private func compose(_ marked: String, committing text: String?, in editor: NSTextView) {
+    editor.setMarkedText(
+      marked, selectedRange: NSRange(location: marked.utf16.count, length: 0),
+      replacementRange: editor.selectedRange())
+
+    if let text {
+      editor.insertText(text, replacementRange: editor.markedRange())
+    } else {
+      editor.unmarkText()
+    }
+  }
+
+  /// Catches a composition that ends past the limit and leaves part of itself in the field, while
+  /// the notice says the edit was not made.
+  func testAURLFieldRefusesAWholeCompositionThatEndsPastItsLimit() throws {
+    let (widget, _) = try widget(#""type": "url""#)
+    let last = record(widget)
+    let window = host(widget)
+    let field = try XCTUnwrap(find(NSTextField.self, "question-q", in: widget.root))
+    let notice = try XCTUnwrap(find(NSTextField.self, "question-q-notice", in: widget.root))
+    var announced: [String] = []
+
+    defer { window.close() }
+
+    (widget as? TextLineField)?.postAnnouncement = { announced.append($0) }
+
+    XCTAssertTrue(window.makeFirstResponder(field))
+
+    let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+    let kept = "x:" + String(repeating: "a", count: FormLimits.maxURLFieldBytes - 4)
+
+    editor.insertText(kept, replacementRange: editor.selectedRange())
+
+    // A commit within the limit is taken.
+    compose("k", committing: "b", in: editor)
+
+    XCTAssertEqual(field.stringValue, kept + "b")
+    XCTAssertEqual(announced, [])
+
+    editor.insertText("", replacementRange: NSRange(location: kept.utf16.count, length: 1))
+
+    // Marked text reaches the limit, and the character it commits passes it.
+    compose("ka", committing: "\u{6F22}", in: editor)
+
+    XCTAssertFalse(editor.hasMarkedText())
+    XCTAssertEqual(field.stringValue, kept)
+    XCTAssertEqual(last(), .text(kept))
+    XCTAssertTrue(says(notice))
+    XCTAssertEqual(announced, [TextLineField.editRefused])
+
+    // Marked text past the limit, committed as it stands.
+    compose("kana", committing: nil, in: editor)
+
+    XCTAssertFalse(editor.hasMarkedText())
+    XCTAssertEqual(field.stringValue, kept)
+    XCTAssertEqual(last(), .text(kept))
+    XCTAssertEqual(announced.count, 2)
+
+    // A composition over a selection gives the selected text back.
+    editor.setSelectedRange(NSRange(location: 0, length: 2))
+    compose("ka", committing: "\u{6F22}\u{6F22}\u{6F22}", in: editor)
+
+    XCTAssertEqual(field.stringValue, kept)
+    XCTAssertEqual(announced.count, 3)
+
+    // Undo after a refusal works from text that is still there.
+    editor.undoManager?.undo()
+
+    XCTAssertLessThanOrEqual(field.stringValue.utf8.count, FormLimits.maxURLFieldBytes)
+  }
+
   func testIntegerAndNumberReturnNumbers() throws {
     let (integer, integerSpec) = try widget(#""type": "integer""#)
     let integerLast = record(integer)

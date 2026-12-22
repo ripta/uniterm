@@ -164,6 +164,8 @@ public enum FormSpecReader {
     "multi": ["default", "choices", "other", "validate"],
     "string": ["default", "placeholder", "validate"],
     "text": ["default", "placeholder", "validate", "multiline"],
+    "email": ["default", "placeholder", "validate"],
+    "url": ["default", "placeholder", "validate"],
     "integer": ["default", "placeholder", "validate"],
     "number": ["default", "placeholder", "validate"],
     "color": ["default"],
@@ -188,7 +190,7 @@ public enum FormSpecReader {
     var hints: [String: String] = [:]
 
     for key in allQuestionKeys where !typeKeys.contains(key) {
-      hints[key] = "does not apply to a \(kind) question"
+      hints[key] = misapplied(kind)
     }
 
     let fields = try Fields(
@@ -222,6 +224,12 @@ public enum FormSpecReader {
     try checkDefault(question, path: fields.path("default"))
 
     return question
+  }
+
+  private static func misapplied(_ kind: String) -> String {
+    let article = kind == "email" || kind == "integer" ? "an" : "a"
+
+    return "does not apply to \(article) \(kind) question"
   }
 
   private static func questionType(_ kind: String, fields: Fields) throws -> FormQuestionType {
@@ -266,6 +274,18 @@ public enum FormSpecReader {
         multiline: try fields["multiline"].map { try bool($0, fields.path("multiline")) } ?? false,
         defaultValue: try fields["default"].map {
           try text($0, path, FormLimits.maxTextAnswerBytes, allowEmpty: true)
+        })
+
+    case "email":
+      return .email(
+        defaultValue: try fields["default"].map {
+          try text($0, path, FormLimits.maxEmailAnswerBytes, allowEmpty: true)
+        })
+
+    case "url":
+      return .url(
+        defaultValue: try fields["default"].map {
+          try text($0, path, FormLimits.maxURLAnswerBytes, allowEmpty: true)
         })
 
     case "integer":
@@ -391,7 +411,9 @@ public enum FormSpecReader {
     case .boolean(let value?): answer = .boolean(value)
     case .choice(_, _, let pick?): answer = .choice(pick)
     case .multi(_, _, let picks?): answer = .choices(picks)
-    case .string(let value?), .text(_, let value?), .color(let value?): answer = .text(value)
+    case .string(let value?), .text(_, let value?), .email(let value?), .url(let value?),
+      .color(let value?):
+      answer = .text(value)
     case .integer(let value?), .number(let value?): answer = .number(value.literal)
     default: return
     }
@@ -408,6 +430,8 @@ public enum FormSpecReader {
   private static let validationKeys: [String: Set<String>] = [
     "string": ["minLength", "maxLength", "pattern"],
     "text": ["minLength", "maxLength", "pattern"],
+    "email": ["minLength", "maxLength"],
+    "url": ["minLength", "maxLength"],
     "integer": ["minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf"],
     "number": ["minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf"],
     "multi": ["minItems", "maxItems"],
@@ -426,17 +450,27 @@ public enum FormSpecReader {
     var hints: [String: String] = [:]
 
     for key in allValidationKeys where !allowed.contains(key) {
-      hints[key] = "does not apply to a \(kind) question"
+      hints[key] = misapplied(kind)
+    }
+
+    // These types check a grammar of their own, so a pattern goes on a `string` question.
+    if kind == "email" || kind == "url" {
+      hints["pattern"] = misapplied(kind) + ". Use a string question with a pattern"
     }
 
     let fields = try Fields(json, path: path, required: [], optional: allowed, hints: hints)
 
     var result = FormValidation()
     let characterLimit =
-      kind == "string" ? FormLimits.maxStringAnswerBytes : FormLimits.maxTextAnswerBytes
+      kind == "string" || kind == "email"
+      ? FormLimits.maxStringAnswerBytes : FormLimits.maxTextAnswerBytes
+
+    // No address could meet a higher minimum. A `maxLength` above an address's length still
+    // reads, since schemas often name one.
+    let minimumLimit = kind == "email" ? FormLimits.maxEmailAddressBytes : characterLimit
 
     result.minLength = try fields["minLength"].map {
-      try count($0, fields.path("minLength"), max: characterLimit)
+      try count($0, fields.path("minLength"), max: minimumLimit)
     }
 
     result.maxLength = try fields["maxLength"].map {
@@ -604,7 +638,7 @@ public enum FormSpecReader {
     case .integer, .number:
       return .number(-1.5)
 
-    case .string, .text, .color:
+    case .string, .text, .email, .url, .color:
       return filler(question.answerByteLimit)
 
     // A label never reaches the script, so only values and the free text's record count.
