@@ -12,7 +12,7 @@ Work-queue run started 2026-12-22, row 2 of 2. The run state is in
 | UTERM-084 M1 | DONE |
 | UTERM-084 M2 | DONE |
 | UTERM-084 M3 | DONE |
-| UTERM-084 M4 | QUEUED |
+| UTERM-084 M4 | DONE, the user's checks await |
 
 The row has no dependency. It starts from "Finish the UTERM-083 M1 row". A fix for a flaky image zoom test, found in
 the first row's review, is built beside M1 and lands as its own commit inside this row's range.
@@ -326,6 +326,93 @@ no milestone of this row touches. It is not fixed.
 ### Left to the user
 
 Hearing what VoiceOver says for the date picker.
+
+## M4: The user's checks
+
+Status: DONE, with the user's checks still waiting. Commits, in order: "Give a date picker room for its last
+character", then "Keep screenshots of the new form questions for review", which carries the proposal and this report.
+
+### What it does
+
+M4 changes no product code. Two tests in `QuestionsUITests` keep sixteen screenshots, eight states in light and in
+dark, under the review name `form-choices-and-new-types`. Each test asserts only that a state is present before it
+captures it. The time zone and locale are fixed at launch, and the long URL is built with the text system's kill and
+yank, so no pasteboard is written.
+
+M4's check list now also names the three VoiceOver checks that M1, M2, and M3 left to the user, so one milestone lists
+every check that waits. The first check is unchanged.
+
+### The screenshots
+
+They are in `.build/reviews/form-choices-and-new-types/` under the repo root, which git ignores. Each name has a
+`light-` and a `dark-` file.
+
+| Name | What it shows |
+|---|---|
+| `choice-details.png` | Three radios, two with details. Below them a closed pop-up with its detail line. |
+| `popup-open.png` | The open pop-up menu, with a subtitle under each item. |
+| `multi-other.png` | Three checkboxes with details, and Other ticked with text. |
+| `multi-long.png` | A scroll box of ten choices with details, and Other below it. |
+| `address-errors.png` | An `email` and a `url` field, each with its refusal. |
+| `url-notice.png` | A `url` field at its 32 KiB limit, with the notice. |
+| `dates.png` | A set `date` and `date-time`, and one of each at "No date". |
+| `resolved.png` | A resolved tab with labels, the free text, and both dates in the user's format. |
+
+This Mac has no `xcresulttool`, so the hand-check collector cannot run here. The files were taken from the result
+bundle's own objects. The hand-check bundle was not regenerated.
+
+The implementer and the reviewer each opened all sixteen, and the coordinator opened four. Each shows the state its
+name says, in the right appearance.
+
+### Checks, on the final tree
+
+| Check | Result |
+|---|---|
+| `make fmt-check`, `make lint`, `make check` | pass |
+| `DateFieldTests`, `FieldWidgetTests`, `FormSessionTests`, `QuestionsAppletTests`, `QuestionsTabReportTests`, in the VM | 124 tests, 0 failures |
+| `QuestionsUITests`, `FormLayoutUITests`, in the VM | 0 failures. The log reports 31 tests, then 32 |
+
+The first UI run of the new tests failed both, on an assertion of the tests' own: a submitted form's result carries
+`action`, not `outcome`. The assertion was fixed, and the run then passed. No VM run left a crash report or reached a
+process outside the build.
+
+### Scope
+
+The plan's list was `QuestionsUITests`. It widened when the picker fix changed the date widget: the package classes
+for the questions applet and `FormLayoutUITests` joined it. The fix is local to one widget's reported width, so the
+full package suite did not run again. No shared UI test helper changed.
+
+### Review
+
+- The M4 diff is clean. No wait in the new tests is a fixed delay, no test drives another app, and none writes a
+  pasteboard.
+- CONFIRMED on screen, a defect from M3: both date pickers cut their last character at the field's right edge. See
+  Bugs found.
+- Note, fixed: M2's As built block did not say that hearing its notice is left to the user.
+- `adr-impact`: no ADR governs UI tests, screenshots, or checks left to a person.
+
+### Bugs found
+
+- A date picker cut its last character. On macOS 26 the picker measures its width without the inset it draws its
+  stepper with, so the field came up 3 points short. Fixed in "Give a date picker room for its last character". Its
+  test failed first in four locales, for example "295 != 297" for an `en_US` date. A test of the reported size would
+  pass on the broken code, so the test compares the last drawn column of text with the same picker given spare room.
+  macOS 27 does not clip. The retaken screenshots show both characters whole.
+
+### Left to the user
+
+- Review the sixteen screenshots and confirm the layout.
+- Hear VoiceOver read a choice's detail, for a radio, a checkbox, and a pop-up item.
+- Hear VoiceOver read the notice when a `url` field refuses an edit past 32 KiB.
+- Hear what VoiceOver says for a date picker, its "No date" state, Choose, and Clear.
+
+Three things to look at in the screenshots:
+
+- `url-notice.png`: OK is disabled, and the only message names the field's 32768-byte limit. A `url` answer is
+  capped at 4096 bytes, and nothing says so while the field has the keyboard.
+- `dates.png`: the space after the last character is tighter than the space before the first.
+- `light-address-errors.png`: a faint round halo sits near the disabled OK button. It may be a button transition caught
+  part-way, which was not confirmed.
 
 ## A flaky test fixed beside M1
 
