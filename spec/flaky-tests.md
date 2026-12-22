@@ -390,7 +390,13 @@ fixed ones.
   server, and the trace's last step shows where it stopped. A served page with title `loaded` and loading still true
   points at WebKit. `harness.host.until` now builds its message only when the wait runs out, so the state is read at
   that moment. Read it in the failure line of the test.
-- Status: open. Seen once in CI.
+- Seen again: 2026-12-20, once, in a full `make test-package` run in the UI test VM.
+  `testADocumentExceptionLiftsBlocksOnItsOwnPagesOnly` timed out waiting until the page finishes loading. The new trace
+  names the step. The relay read the CONNECT, and its own connection to the fixture server then stayed at `waiting` with
+  POSIX error 48, "Address already in use". `served` was empty, so the request never reached the server. The test passed in
+  the full run before it and in the two after it. Why a connection to a loopback server reports that error is unknown.
+  Whether the CI sightings stopped at the same step is unknown too, since they carried no trace.
+- Status: open. Seen once in CI, and once locally.
 
 ### `CanvasUITests.testTokenColorsFollowTheAppearance`, a dark launch drawn light
 
@@ -1147,6 +1153,17 @@ fixed ones.
 - Tracing: at the next sighting, an unresponsive end among the events confirms the pong lead. A running helper with no
   `.image` event means the decode was slow. A refusal or other end names its own cause.
 - Status: unresolved.
+
+### `ImageZoomTests.testZoomingAnAnimationPastTheBitmapBudgetIsRefusedAndRevertsToFit`, 8 KB over the budget it expects
+
+- Seen: 2026-12-20, once, in a full `make test-package` run in the UI test VM. `ImageZoomTests.swift:388` failed: the lease
+  held 4328192 bytes, and the backdrop and the fit frames came to 4320000. The gap is 8192 bytes.
+- Evidence: the waits before it passed, so the animation played at fit again. The test passed in the full run before it and
+  in the two after it. The branch's change did not touch the image viewer.
+- Cause: unknown. The message names neither the frames held nor the bytes each was charged, so it cannot say what the 8192
+  bytes are.
+- N: none. No CI attempt has failed this way.
+- Status: open. Seen once, locally.
 
 ### `ImageZoomTests`, a wait for sharp zoomed frames that never held
 

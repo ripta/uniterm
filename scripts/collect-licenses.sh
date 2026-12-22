@@ -7,8 +7,11 @@
 # The notices come from seven places:
 #   - Ghostty's own LICENSE, its bundled font notices, and its vendored nerd-fonts notice. They are
 #     read from the pinned source tarball in the Ghostty cache.
-#   - Every Zig package that the pinned Ghostty build fetched, from the kept package cache. These
-#     are the libraries that end up linked or bundled. A package that carries no license file is
+#   - Every Zig package that the pinned Ghostty build fetched, from the kept package cache, except
+#     sentry and breakpad. These are the libraries that end up linked or bundled. Sentry and
+#     breakpad are skipped on purpose: the build passes -Dsentry=false, so it neither fetches nor
+#     links them, and a kept cache may still hold them from an older build. The skip list in this
+#     script and the option in BUILD_OPTIONS in scripts/build-ghostty.sh change together. A package that carries no license file is
 #     named in Licenses/README.txt.
 #   - Every Swift package that Packages/UnitermKit/Package.resolved pins, from its resolved checkout
 #     under .build/SourcePackages or .build/swiftpm. The checkout must be at the pinned revision.
@@ -250,10 +253,16 @@ for name in sorted(os.listdir(fonts)):
     if name.endswith(".txt"):
         copy(os.path.join(fonts, name), os.path.join(out, "Ghostty", "fonts", name))
 
+# Lazy packages that the build never fetches or links, because scripts/build-ghostty.sh passes
+# -Dsentry=false. A kept package cache may still hold them from an earlier build, and shipping their
+# notices would name libraries the app no longer contains.
+UNLINKED = {"sentry", "breakpad"}
+
 names = {}
 with open(os.path.join(source, "build.zig.zon.json")) as handle:
     for key, value in json.load(handle).items():
-        names[key] = value["name"]
+        if value["name"] not in UNLINKED:
+            names[key] = value["name"]
 
 # Zig 0.16 and later keep each package as a .tar.gz of one top folder named for the package hash.
 # Older Zig kept that folder unpacked. The archives are unpacked here, so both read the same way.

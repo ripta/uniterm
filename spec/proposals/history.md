@@ -107,3 +107,4 @@
 | UTERM-082 M1-M5 | None | M6 has its own row, since it needs CI shard runs of the landed work |
 | UTERM-082 M6 | UTERM-082 M5 | Split from M2-M4: needs CI shard runs of the landed M2-M4, and the run never pushes |
 | UTERM-082 M7 | UTERM-082 M6 | Needs the user's approval to push a throwaway branch whose test names an app outside the build |
+| UTERM-078 M1-M2 | None | |

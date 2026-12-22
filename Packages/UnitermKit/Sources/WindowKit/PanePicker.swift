@@ -41,12 +41,21 @@ extension MainWindowController {
 /// event monitors run inside `sendEvent`, in the order they were added, so a monitor an applet added
 /// earlier would act on a pick click before a monitor added when pick mode began. Filtering here
 /// puts the pick mode first for every applet at once, so no applet can forget to yield.
+///
+/// A program's key goes no further than this. uniterm hands one to a web view and never posts it to the
+/// application, but WebKit does: it sends back each key the page left unhandled. The application would
+/// offer it to the window's keys and the app menu, where a plain "d" is Start Dictation. It is dropped
+/// ahead of the filter, since a program's Esc must not end the user's pick mode.
 @MainActor
 public enum PickEventGate {
   static var filter: ((NSEvent) -> NSEvent?)?
 
   /// The event to dispatch, or nil to drop it.
   public static func apply(_ event: NSEvent) -> NSEvent? {
+    if event.type == .keyDown || event.type == .keyUp, SynthesizedEvents.contains(event) {
+      return nil
+    }
+
     guard let filter else { return event }
 
     return filter(event)

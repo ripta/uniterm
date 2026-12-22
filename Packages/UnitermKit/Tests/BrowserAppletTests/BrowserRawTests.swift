@@ -317,6 +317,25 @@ final class BrowserRawTests: XCTestCase {
       #"{"expression":"1","returnByValue":true,"emulateUserGesture":true}"#)
 
     XCTAssertEqual(owned.programInput?.source, driver.budget)
+    XCTAssertEqual(owned.activations.outstanding, 0, "the answered call still counts as on its way")
+  }
+
+  /// Catches a gesture call that failed and still counts as on its way, so every later load waits for
+  /// it and goes without fullscreen. The inspector refuses the context after the call was sent.
+  func testAGestureCallThatTheInspectorRefusesIsAnswered() async throws {
+    let harness = try await make()
+    let driver = controller(harness, powers: powers.union([.browserInput]))
+    let (tab, owned) = try await opened(driver)
+
+    try await started(driver, tab)
+
+    let answer = try? await raw(
+      driver, tab, "Runtime.evaluate",
+      #"{"expression":"1","contextId":987654,"emulateUserGesture":true}"#)
+
+    XCTAssertNil(answer, "the call did not fail")
+    XCTAssertEqual(owned.programInput?.source, driver.budget, "the call was never sent")
+    XCTAssertEqual(owned.activations.outstanding, 0, "the failed call still counts as on its way")
   }
 
   /// Catches page code that a controller without browser script runs through raw. The call is

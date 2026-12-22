@@ -101,6 +101,10 @@ public enum DebugError: Error, Equatable, Sendable, CustomStringConvertible {
   case noDocument
   case invalid(String)
   case refused(String)
+
+  /// No answer came in time. The page may still run the call.
+  case timedOut
+
   case ended
 
   public var name: String {
@@ -120,6 +124,7 @@ public enum DebugError: Error, Equatable, Sendable, CustomStringConvertible {
     case .noDocument: return "no-document"
     case .invalid: return "invalid"
     case .refused: return "refused"
+    case .timedOut: return "timed-out"
     case .ended: return "bridge-ended"
     }
   }
@@ -873,11 +878,15 @@ public final class DebugControl {
       return .refused("the inspector refused the call")
     }
 
-    if case InspectorError.timedOut = error {
-      return .refused("the inspector did not answer in time")
-    }
+    switch error {
+    case InspectorError.timedOut: return .timedOut
+    case InspectorError.tooManyPending: return .busy
 
-    return .ended
+    case InspectorError.methodRefused, InspectorError.targetRefused, InspectorError.commandTooLarge:
+      return .refused("the inspector refused the call")
+
+    default: return .ended
+    }
   }
 }
 

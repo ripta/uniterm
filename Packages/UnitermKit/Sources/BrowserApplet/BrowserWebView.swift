@@ -177,6 +177,109 @@ final class BrowserWebView: WKWebView {
   /// a program's command delivered.
   var onUserInput: (() -> Void)?
 
+  /// Called as an input that gives the page activation goes to WebKit, whoever sent it.
+  var onActivatingInput: (() -> Void)?
+
+  private weak var lastKey: NSEvent?
+
+  /// Called after the view was taken off screen while its page was fullscreen.
+  var onRemovedWhileFullscreen: (() -> Void)?
+
+  /// Set once the tab let go of the view for good, so a pane that still shows it never asks it to
+  /// leave fullscreen a second time.
+  private(set) var isReleased = false
+
+  /// Called when the view has no window. WebKit takes the view out of its window when a page dialog
+  /// ends a fullscreen, and leaves it with no superview, so the pane has to ask for it back.
+  var onLeftWindow: (() -> Void)?
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+
+    if window == nil { onLeftWindow?() }
+  }
+
+  /// The pane's slot for this page. See `BrowserView.show(page:)`.
+  weak var slot: PageSlot?
+
+  /// Whether WebKit's fullscreen window holds the view.
+  private var isInFullscreenWindow: Bool { window != nil && !(superview is PageSlot) }
+
+  /// Takes the page out of its pane. Returns whether the page was fullscreen.
+  ///
+  /// A fullscreen page's view is in WebKit's own window, and it stays there. WebKit's exit goes on
+  /// after this call, and it crashes when the view is gone before it ends: it reads the page, and it
+  /// answers the page's request, with no check that they still exist. So the view stays until the
+  /// exit has ended, and for a closed page WebKit's window is all that keeps it until then. uniterm
+  /// keeps the empty slot, whose placeholder says when the exit has ended. See `FullscreenExits`.
+  ///
+  /// The slot leaves the pane at once, so the exit has nowhere in the pane to put the view back.
+  @discardableResult
+  func removeFromPane() -> Bool {
+    let wasFullscreen = !isReleased && fullscreenState != .notInFullscreen
+
+    if isInFullscreenWindow, let slot { FullscreenExits.follow(slot, of: self) }
+
+    slot?.removeFromSuperview()
+
+    if !isInFullscreenWindow { removeFromSuperview() }
+
+    guard wasFullscreen else { return false }
+
+    leaveFullscreen(forGood: false)
+    onRemovedWhileFullscreen?()
+
+    return true
+  }
+
+  /// The tab lets go of the view for good. A fullscreen page leaves WebKit's window first.
+  func letGo() {
+    let wasFullscreen = fullscreenState != .notInFullscreen
+
+    isReleased = true
+    removeFromPane()
+
+    if wasFullscreen { leaveFullscreen(forGood: true) }
+  }
+
+  /// Closes WebKit's fullscreen window with no animation. A page that is in fullscreen has no part in
+  /// it, so a busy one cannot hold it up. The completion handler stays empty: a page that does not
+  /// answer would keep whatever it captures.
+  ///
+  /// A page on its way in is closed once it is in. WebKit and the page still owe each other answers
+  /// until then. A view that goes while WebKit's window moves crashes WebKit as it drops its answer,
+  /// and a close before the window shows makes WebKit build a second window when the page answers,
+  /// which keeps the view for as long as the page's process runs.
+  private func leaveFullscreen(forGood: Bool) {
+    guard isInFullscreenWindow, let screen = window, fullscreenState == .enteringFullscreen else {
+      closeFullscreenWindow(forGood: forGood)
+      return
+    }
+
+    FullscreenEntry.whenFinished(in: screen) { [weak self] in
+      self?.closeFullscreenWindow(forGood: forGood)
+    }
+  }
+
+  /// The public call does nothing for a page that has begun to leave. For a page that is gone
+  /// `forGood`, closing the window's controller ends that exit too. It would leave a live view unable
+  /// to enter again.
+  private func closeFullscreenWindow(forGood: Bool) {
+    if forGood, isInFullscreenWindow, fullscreenState == .exitingFullscreen,
+      let controller = window?.windowController
+    {
+      controller.close()
+      return
+    }
+
+    closeAllMediaPresentations(completionHandler: {})
+  }
+
+  /// Ends the fullscreen of a page nobody is looking at, as when a tab that is not selected enters.
+  func leaveFullscreenUnseen() {
+    leaveFullscreen(forGood: false)
+  }
+
   /// The mouse buttons numbered 4 and 5 have button numbers 3 and 4, counting from 0.
   static func historyButton(forButtonNumber number: Int) -> HistoryButton? {
     switch number {
@@ -264,18 +367,26 @@ final class BrowserWebView: WKWebView {
 
   override func mouseDown(with event: NSEvent) {
     noteIfUsers(event)
+    onActivatingInput?()
 
     super.mouseDown(with: event)
   }
 
   override func rightMouseDown(with event: NSEvent) {
     noteIfUsers(event)
+    onActivatingInput?()
 
     super.rightMouseDown(with: event)
   }
 
   override func keyDown(with event: NSEvent) {
     noteIfUsers(event)
+
+    // WebKit hands a key the page left unhandled to the view again, as the same event.
+    if event.keyCode != Self.escapeKeyCode, event !== lastKey {
+      lastKey = event
+      onActivatingInput?()
+    }
 
     super.keyDown(with: event)
   }
@@ -299,6 +410,8 @@ final class BrowserWebView: WKWebView {
 
     guard Self.historyButton(forButtonNumber: event.buttonNumber) == nil else { return }
 
+    onActivatingInput?()
+
     super.otherMouseDown(with: event)
   }
 
@@ -309,5 +422,85 @@ final class BrowserWebView: WKWebView {
     }
 
     onHistoryButton?(button)
+  }
+}
+
+/// The slot a pane gives one page. See `BrowserView.show(page:)`.
+final class PageSlot: NSView {
+  /// Called as a view is taken out of the slot.
+  var onRemoval: (() -> Void)?
+
+  override func willRemoveSubview(_ subview: NSView) {
+    super.willRemoveSubview(subview)
+
+    onRemoval?()
+  }
+}
+
+/// The exits from fullscreen that WebKit has not ended yet, of pages that are out of their pane.
+///
+/// WebKit leaves a placeholder in the page's slot for as long as the page is fullscreen, and takes it
+/// out as the last step of the exit. Nothing else tells uniterm that the exit has ended. The slot is
+/// kept here until then, with the placeholder alone in it, and the web view is not kept at all.
+@MainActor
+enum FullscreenExits {
+  private static var leaving: [ObjectIdentifier: PageSlot] = [:]
+
+  /// Takes the view out of WebKit's window once the exit of its page has ended, unless a pane shows
+  /// it again by then. WebKit's closed window can outlive the exit and would keep the view. WebKit
+  /// still reads the page right after it takes the placeholder out, so the view goes in a later turn.
+  static func follow(_ slot: PageSlot, of view: NSView) {
+    guard !slot.subviews.isEmpty else { return }
+
+    let key = ObjectIdentifier(slot)
+
+    leaving[key] = slot
+
+    slot.onRemoval = { [weak view] in
+      guard let emptied = leaving.removeValue(forKey: key) else { return }
+
+      // AppKit is still taking the placeholder out of the slot, so the slot lasts until the task.
+      Task { @MainActor [weak view] in
+        emptied.onRemoval = nil
+
+        guard let view, !(view.superview is PageSlot) else { return }
+
+        view.removeFromSuperview()
+      }
+    }
+  }
+}
+
+/// Waits for a window to finish its way into full screen.
+@MainActor
+enum FullscreenEntry {
+  /// How long a page may take to let its window show. A page that answers does so at once, and one
+  /// that is busy for longer has no window on screen to wait for. The limit passes well before the
+  /// app ends the process of a closed page that spins, so that page's view is gone by then. A policy
+  /// value with no setting.
+  static let limit = Duration.seconds(5)
+
+  private static var waits: [UUID: (token: any NSObjectProtocol, cancel: HangPolicy.Cancel)] = [:]
+
+  /// Runs `act` once, when `window` is in full screen or the limit has passed. AppKit drives the
+  /// entry and tells the window's delegate and this observer in no promised order, so `act` runs in
+  /// a later turn, when both know.
+  static func whenFinished(in window: NSWindow, _ act: @escaping @MainActor @Sendable () -> Void) {
+    let id = UUID()
+
+    let finish: @MainActor @Sendable () -> Void = {
+      guard let wait = waits.removeValue(forKey: id) else { return }
+
+      NotificationCenter.default.removeObserver(wait.token)
+      wait.cancel()
+
+      Task { @MainActor in act() }
+    }
+
+    let token = NotificationCenter.default.addObserver(
+      forName: NSWindow.didEnterFullScreenNotification, object: window, queue: .main
+    ) { _ in MainActor.assumeIsolated { finish() } }
+
+    waits[id] = (token, HangPolicy.sleeping(limit, finish))
   }
 }

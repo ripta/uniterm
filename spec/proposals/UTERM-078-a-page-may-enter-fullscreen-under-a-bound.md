@@ -1,8 +1,8 @@
 # UTERM-078: A Page May Enter Fullscreen Under a Bound
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-12-10
-**Updated:** 2026-12-17
+**Updated:** 2026-12-20
 
 ## Dependencies
 
@@ -46,8 +46,10 @@ Reading the code on 2026-12-10 turned up more than the preference.
   `isElementFullscreenEnabled`, the KVO-observable `fullscreenState`, and `closeAllMediaPresentationsWithCompletionHandler:`.
   Turning the preference off on a live page does refuse the next request. See the design review's facts below.
 - The host's `applet(_:take:for:move:)` gate charges a turn when `move` returns true, and refuses when none is left. A
-  charge with `move` returning true needs no new host method. `place-window` differs: it pays first with `payTurn`, and
-  refunds the turn when the full-screen transition fails. Neither call is on the `Applet` protocol.
+  charge with `move` returning true needs no new host method. The preference switch and the limit line do need two: a
+  silent read of how long until a turn, and a note of a refusal that spends nothing. Amended 2026-12-20; see Decision
+  Log. `place-window` differs: it pays first with `payTurn`, and refunds the turn when the full-screen transition
+  fails. Neither call is on the `Applet` protocol.
 - The fix needs the command's budget source carried from a click and from `run-gesture-script` into the tab, with a bound
   on how long it stays valid.
 
@@ -116,9 +118,15 @@ Six more runs of a standalone `WKWebView` probe, on macOS 26.7.3.
 
 - Turning `isElementFullscreenEnabled` off on a live page refuses the next request before anything shows, with
   "Fullscreen API is disabled". It held for a click sent in the same turn, for a gesture script, and for a page that
-  asked 1 s after its click when the preference went off 0.3 s after it. `document.fullscreenEnabled` still reads true.
-  Turning it back on works at once. WebKit does not call uniterm when it refuses, but the page's document fires
-  `fullscreenerror`, and a listener in a client world hears it.
+  asked 1 s after its click when the preference went off 0.3 s after it. `document.fullscreenEnabled` still reads
+  true. Turning it back on works at once. On macOS 26.6.2 (25G83), probed 2026-12-20, that holds for a page that
+  touched `Element` and `Document` before the preference went off, such as one with a script of its own, or one where
+  uniterm's own script touches them at document start. For a page that had not, `requestFullscreen` and
+  `document.fullscreenEnabled` read undefined once the preference went off, and stayed so after it came back, with no
+  `fullscreenerror`. WebKit builds a prototype's members when it is first touched and leaves out what the preference
+  hides then. A document or frame made while the preference was off never has them. Amended 2026-12-20; see Decision
+  Log. WebKit does not call uniterm when it refuses, but the page's document fires `fullscreenerror`, and a listener
+  in a client world hears it.
 - A pop-up's web view holds the same `WKPreferences` object as its opener's. Turning fullscreen off in one turned it off
   in the other.
 - The user's Esc reaches the web view's `keyDown` while the page is fullscreen, also while its process is busy.
@@ -177,6 +185,14 @@ refused before anything shows.
   its input already paid for.
 - While the page's latest input is a program's and that program has no Opening turn left, the tab's element fullscreen
   preference is off. uniterm changes the preference only while the page is out of fullscreen. It comes back on at the user's next input, or when the program has a turn again.
+- A script of uniterm's own runs in the page's world in every frame at document start, while the preference is on, and
+  touches `Element` and `Document`, so the page keeps its fullscreen functions through the stretch.
+- A load that replaces the tab's document turns the preference on for itself, so the new document has the functions.
+  uniterm waits first until the page has handled all the activation the program sent, uses up what is left, and reads
+  that the page holds none. When it cannot read that within 1 s, the load runs with the preference off. A frame's load, a
+  new window, and a step within the document never turn it on.
+- The end of that load puts the preference back, also when the server sent the load elsewhere, and so do 10 s of a load
+  that does not end. The program's next input, and the user's, put it back at once.
 - An entry the gate refuses anyway, because the last turn went elsewhere in between, is ended.
 - A refused request posts UTERM-075's limit line. A `fullscreenerror` listener in a client world reports it.
 - Each tab's web view has its own preferences, so a pop-up and its opener never switch each other.
@@ -188,6 +204,8 @@ command opens at once. It does not fit here: a double click or typed text gives 
 one can take the screen back after an Esc. `place-window` already pays Opening to go full screen. Allowing
 only the user's own input would make a program's click do less than the user's, against UTERM-019. Recording a deviation
 keeps the loop.
+
+Amended 2026-12-20; see Decision Log.
 
 **Decided by:** proposal-reviewer (autonomous), 2026-12-15
 
@@ -229,17 +247,23 @@ Rationale: the effect is the same, and the mark on the tab already covers it. To
 
 ### What does uniterm do when it takes a fullscreen page's view off screen, or WebKit leaves it out?
 
-Decision: both of these.
+Decision: all of these.
 
-- A removal of the web view from the pane ends its fullscreen in the same turn, with `closeAllMediaPresentations`. This
-  covers a tab switch, a tab close, a rebuild, and a lost process. Showing the view that already shows removes nothing,
-  so closing a background tab leaves the selected tab's fullscreen alone.
+- A page taken out of the pane leaves fullscreen in the same turn, with `closeAllMediaPresentations`. This covers a tab
+  switch, a tab close, a rebuild, and a lost process. Showing the view that already shows removes nothing, so closing a
+  background tab leaves the selected tab's fullscreen alone.
+- uniterm does not pull the web view out of WebKit's window, and holds no closed one. The view stays where WebKit put it
+  until WebKit has ended the exit, and goes then. A page still on its way in is closed once it is in, or after 5 s.
+- The pane lays the web view out with no constraint that WebKit could save and activate later.
 - The tab watches `fullscreenState`. When it reads not in fullscreen and the selected tab's web view is not in the pane,
   the pane shows it again. This covers a page dialog.
 
-Rationale: watching alone leaves WebKit's empty window over the screen after a tab switch. Ending on removal alone leaves
+Rationale: WebKit's exit goes on after the call, and crashes the app when the web view is gone before it ends. Watching
+alone leaves WebKit's empty window over the screen after a tab switch. Ending on removal alone leaves
 an empty pane under a dialog card. Holding the tab switch until the page has left was weighed for a page that is still
 entering. It would let a busy page hold up the user's tab switch, and the probe saw the same-turn call settle there.
+
+Amended 2026-12-20; see Decision Log.
 
 **Decided by:** proposal-reviewer (autonomous), 2026-12-15
 
@@ -251,15 +275,26 @@ Decision: uniterm asks the page to leave, waits 10 s, then asks the user about t
   stays WebKit's.
 - One bound of 10 s covers every request to leave: the user's Esc, a late refusal, and a view taken off screen. Only the
   page leaving fullscreen ends it.
+- An Esc in WebKit's window is the page's. One in the pane's window, which other panes share, is the page's only while
+  the page covers the screen the user sees, or after "Keep Waiting".
 - When it runs out, a small panel over the fullscreen page says that the page is not answering, and offers "Replace Page"
   and "Keep Waiting". "Replace Page" ends the page's process, as Reload on a hung tab does, and that frees the screen.
   "Keep Waiting" closes the panel, and the user's next Esc starts a new 10 s.
+- A page that waits in its own dialog, with WebKit's window gone, is not asked about. The 10 s start over instead. A
+  debugger's pause does not count as a dialog.
 - uniterm's panels already show over its own full-screen windows. None has been tried over WebKit's. M1's first check
   tries it. If the panel does not show there, uniterm ends the page's process when the 10 s run out, with no question.
 
 A tab switch away from a busy page leaves WebKit's window over the screen until the bound runs out. The panel then shows
 over it. "Replace Page" on a tab that is no longer selected ends its page, and the tab loads again when the user selects
 it, as a lost background tab does.
+
+The panel takes the keyboard only on the Space the page covers. A closed page is watched only while WebKit's window is
+up, on any Space. The watch looks every 500 ms, and ends once that window is gone. That meets ADR-05 P4. What stays alive
+shows in a window of its own, and closing the page takes that window away. If it ever does not, the 10 s bound asks the
+user, and only their own "Keep Waiting" lets the page go on. The watch holds no web view, and it is the only way back.
+
+Amended 2026-12-20; see Decision Log.
 
 Rationale: bringing uniterm's window forward leaves the page over it, as a probe showed. Ending the process at 10 s with
 no question would discard work, so it is only the fallback. Ending the process freed the screen in a probe where the web
@@ -305,8 +340,8 @@ None.
   Mitigation: the 10 s bound, whose panel and fallback both end the page's process, which frees the screen.
 - **A web view sticks at entering** — likelihood: low, impact: medium. Ending a fullscreen while the page is still
   entering left the state at entering for good in one probe, with no removal. Three runs that also removed the view
-  settled. A stuck view would hide the next entry from the charge. Mitigation: uniterm makes that call only with a
-  removal, and M2 checks a later entry.
+  settled. A stuck view would hide the next entry from the charge. Mitigation: uniterm makes that call for an entering
+  page only once it is in, or after 5 s, and M2 checks a later entry.
 - **A program uses the user's own click** — likelihood: low, impact: low. A program with browser script can add a listener
   that asks for fullscreen on the user's next click in that page. The entry counts as the user's and costs nothing.
   Accepted: each one needs a real click or key press, so it cannot loop, and Esc ends it.
@@ -407,7 +442,7 @@ None.
 
 ### M2: Fullscreen works, and neither a program nor a busy page can keep the screen
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - The user's click on a page's fullscreen button fills the screen, and Esc brings the page back into its pane with its
   layout and keyboard focus. This holds in a pop-up, and with uniterm's window in native full screen
@@ -448,6 +483,101 @@ None.
 - A fullscreen page paused in a program's debugger gives the screen back too
 - The panel does not show over another app the user has moved to
 - The bug file is closed
+
+**As built:**
+
+- Probes ran in the `uniterm-ui` VM on macOS 26.6.2 (25G83) with Xcode 26.6, as standalone AppKit programs that were
+  deleted afterwards. Each case ran once with synthetic input. None of it measures the user's Mac, a newer build.
+  - A page whose first look at `Element` and `Document` came after the preference went off lost its fullscreen functions
+    for good. A page that looked before, or that uniterm's own page-world script looked for at document start, kept
+    them. The cause is the prototype, and not the macOS build.
+  - A document made while the preference was off has no functions. Turning the preference on at the navigation action
+    gave them to a same-site load and a cross-site load. Turning it on at the response was too late for a cross-site
+    one.
+  - With the preference on, a page whose click had given it activation entered fullscreen 1 s into a load that
+    stalled. So a load may turn it on only once that activation is gone.
+  - The video call `webkitEnterFullscreen` threw with the preference off and showed nothing with it on, so whether a
+    video can fill the screen past the bound is not known.
+- The panel is built, as M1's result chose, so the bullet that begins "With the fallback only" does not apply.
+- What turns fullscreen on for a load. WebKit takes a page's activation away when a script of its public evaluate ends,
+  so an empty script uses up what the page holds. The private evaluate then reads that nothing is left. On a macOS build
+  with no compatibility record for that private call, a load never turns the preference on.
+- The first build let a program with no turn in. In a UI test its page lingered over the first press of a double click,
+  added a frame at the second, asked 600 ms later, and got fullscreen. The same test passes now for a double click,
+  typed text, and a gesture script. The raw inspector's gesture and `evaluate-on-frame` are counted the same way, which
+  package tests check, and no UI test drives them.
+- The limit line counts one report for each failure, and none from the user's next input on. A test that failed once had
+  found the product at fault: the user's own failed request, within 0.5 s of the click, was called the program's.
+- Why closing a fullscreen page crashed the app. WebKit's exit goes on after the close, and it uses the closed page with
+  no check that it is there. Eleven crash dumps were read, all from runs with no closed view held. Nine came from runs
+  with zombies on, and two from earlier runs without them. They show three forms:
+  - The freed object was the closed web view, in five dumps, four of them with zombies on. The log of those four reads
+    `-[BrowserApplet.BrowserWebView nsli_layoutEngine]: message sent to deallocated instance`, under
+    `+[NSLayoutConstraint _addOrRemoveConstraints:activate:]`. WebKit saves the constraints of the web view's superview
+    on entry and activates them as the exit ends, and a constraint does not keep the views it names.
+  - WebKit read through a null pointer, at address 0x449, in four dumps, one step earlier in the same exit. By its
+    source, that is the closed page. The dumps do not name it.
+  - WebKit dropped its answer to the page's request as its fullscreen controller went, in two dumps, one of them with
+    zombies on, and touched an object that was already deleted. It takes a close while WebKit's window is on its way in.
+- The fix. Laying the page out with no constraint of the pane's removes the first. It does not touch the other two,
+  which need the page to outlast the exit. So the web view is no longer pulled out of WebKit's window, and it goes when
+  WebKit has ended the exit. WebKit takes its placeholder out of the page's slot as the last step, which is the sign.
+  uniterm keeps the empty slot until then, and no reference to the view.
+- How long a closed view lives in WebKit's window, measured with zombies on: 10 to 90 ms for a page in fullscreen or on
+  its way out, about 0.6 s for one whose process had died, and 0.6 to 1.1 s for one still on its way in. A page that is
+  on its way in and too busy to answer is closed after 5 s. That is before the app ends a spinning process, at 10 s.
+- Proof by the mechanism: with zombies on, 28 closings sent no message to a freed object, and all 28 views were freed.
+  With the old layout and no closed view held, 8 of 21 runs of one closing each crashed under zombies. With the new
+  layout alone, 1 of 18 did.
+- Counts with no debugger and no zombies, in three tests that close eight pages between them: 30 of 30 passed with
+  the fix, and 3 of 15 without it. With the new layout alone, 12 of 15 passed. Five of the twelve failures without it were
+  a closed page that WebKit had put back over its opener.
+- The closing tests now wait until the app watches no closed page, no closed view is left, and, for a page with a process
+  of its own, that process has ended. Only then do they check the app. They cover a page that closes itself on its way
+  in, in fullscreen, twice on its way out, and just after, each also in a busy form where that differs. They also cover a
+  closed tab, pane, and window over a busy page, a run's end, a lost process, and a hidden app.
+- End Page cannot be shown with WebKit's window still up. Closing a page now takes that window away in under 0.1 s,
+  however busy the page is, so nothing is left to ask about. The package tests cover the question and its answers.
+- A page dialog in fullscreen leaves the state at entering for as long as the page waits, with the web view in no
+  window. The pane takes the view back as soon as it has none. Taking it back first counted as a request to leave, so the
+  panel offered to replace a healthy page after 10 s. It starts no wait now. A tab switch under the card still does, since
+  the page has to leave, and that wait asks nothing until the dialog is answered. The test looks 14 s into each.
+- The user can swipe back to uniterm's Space while a page fills another. An Esc typed there asks the page nothing, and
+  closing its tab from there takes the page's window away and ends the watch. UI tests swipe with the system's own
+  shortcut to check both. No state was found in which the watch goes on after WebKit's window is gone.
+- A new tab opened over a page's dialog kept the old tab's card. That was an older bug, found by the dialog test, and
+  it is fixed.
+- The native full screen test never left the normal window at first, since uniterm has no Control-Command-F. It now
+  clicks the window's own button and reads the window's style mask before the page enters, and passes there.
+- A program's activation that was sent before the user's input is told apart from what is sent after it, so a late answer
+  to an old call or key never stands for a newer one. A call that the inspector refused counts as answered. One that
+  timed out, or whose session ended, does not, since the page may still run it. The debugger named a timeout as a refusal
+  at first, so its refusals did not count. A timeout has the name `timed-out` now, and scripts see it.
+- What stays undone:
+  - While a program is out of turns, a frame that loads has no fullscreen functions, and neither has a page loaded from
+    one that was busy, or that never reported an input, such as a press on a disabled control. The user's click there
+    does nothing until the page loads again. A press the page never reported, the user's included, keeps counting
+    against the tab's later loads of that kind until its web view is built again.
+  - A page that is closed on its way in, and answers only after the 5 s, keeps its web view until its process ends.
+  - A page closed in the few milliseconds between its request and WebKit's first report of it is not seen as fullscreen,
+    and is let go at once, as before.
+  - A content process that dies in the time a closed view is still in WebKit's window was not tried on macOS 26.7, where
+    CI once crashed on a closed view that was held.
+- A program's key could reach the app menu, against UTERM-019. WebKit sends a key the page leaves unhandled back through
+  the application, and a typed "d" and "e" ran Start Dictation and Emoji & Symbols. The Dictation dialog then covered
+  four later tests of another class. The application now drops a program's key, ahead of pick mode, which a program's
+  Esc would have ended. A user's own key ran neither item. The test is in `BrowserRemoteUITests`, apart from fullscreen.
+- XCUITest hangs on a busy page in fullscreen, so those tests send keys and press buttons through the debug hook.
+- Left to the user: VoiceOver on the panel, the hand check on real hardware, with uniterm's window in native full screen
+  and without, and whether a newer macOS build behaves as the VM's did.
+- Checks in the VM, on the tree after the row's review: the full `test-package` run had 7649 tests, 45 skipped and 0
+  failures. The UI classes `BrowserFullscreenUITests` and `BrowserRemoteUITests` passed 35 tests with 0 failures, and
+  the run reached no process outside the build. `BrowserUITests` and `BrowserPageUITests` passed before that review.
+  `make lint` and `make check` pass.
+- The WebKit smoke run was repeated, since the debugger's errors changed, and its 14 results match the old entry. A first
+  run recorded the profiler as failed. WebKit's content process had crashed in its own JavaScript compiler while the
+  page was profiled, so the run was made again.
+- The bug `20261206-page-fullscreen-is-promised-and-never-enabled` is closed.
 
 ## Decision Log
 
@@ -533,6 +663,54 @@ None.
 - 2026-12-15: Impacts names UTERM-080, whose M4 depends on M2 and works inside the bound on leaving fullscreen. No
   decision changed.
 - 2026-12-17: Scheduled as UTERM-078 M1-M2 in queue.md.
+- 2026-12-20 (work-queue best guess): The host gains two methods, a silent read of how long until a program has an
+  Opening turn and a note of a refusal that spends nothing. The Motivation said "A charge with `move` returning true
+  needs no new host method." That holds for the charge only. The preference switch must read the budget without
+  posting, and a refusal reported after a turn came back must post the limit line without spending. `take` with a
+  `move` that returns false would post nothing then, and one that returns true would spend. The Motivation bullet is
+  amended.
+- 2026-12-20 (work-queue best guess): Correction of fact. "Turning it back on works at once" and the entry above it
+  were wrong about the cause. A probe of 2026-12-20 on macOS 26.6.2 (25G83) showed that the functions are lost only
+  for a page that had not touched `Element` and `Document` before the preference went off, and that a page with a
+  script of its own, or one touched by uniterm's script at document start, keeps them and enters at once when the
+  preference is back. It is the prototype and not the macOS build.
+- 2026-12-20 (work-queue best guess): A failed request counts as the budget's refusal when its report falls inside a
+  stretch in which the preference was off for a program, within the 5 s life of that program's activation, and in the
+  document the program's input went to. The event names no reason, and a page without activation fails first for that
+  reason, so the window is the tab's only way to tell. Nothing at or after the user's next input counts, with no slack,
+  since a request that fails there answers the user. WebKit fires two events for one failure, and the tab hears one.
+- 2026-12-20 (work-queue best guess): The decision "How does a controller-caused entry meet P15?" is amended, after two
+  reviews and the probes of the same day. The old text said only that the preference is off while the program has no
+  turn, and that it comes back at the user's next input or when the program has a turn. A page that had touched nothing,
+  and a document made while the preference was off, then had no fullscreen functions, so the user's click did nothing
+  after a refusal. The amendment adds a page-world script that touches the prototypes, and the preference on for a load
+  that replaces the document. A first build turned it on for every load, frames included, and used the activation up
+  with one refused request per frame, sent right behind the input. Later presses of the same command gave activation
+  again after it, and a program with no turn got fullscreen in a UI test. So the check now runs at the load, after the
+  page has handled the input, and the load goes without the functions when the page cannot show that it holds nothing.
+  If wrong, the cost is a page with no fullscreen until it is loaded again, not a fullscreen past the bound.
+- 2026-12-20 (work-queue best guess): The decision "What does uniterm do when it takes a fullscreen page's view off
+  screen, or WebKit leaves it out?" is amended. The old text said "A removal of the web view from the pane ends its
+  fullscreen in the same turn". The view is in WebKit's window then, and pulling it out and letting it go crashed the app
+  in WebKit, three ways. UTERM-005's entry of 2026-11-08, the user's choice, says no closed view is held, and it stands:
+  uniterm drops its reference at the close, and nothing of uniterm's keeps the view. What changes is that the view is no
+  longer torn out of WebKit's own window, so it lives there until WebKit's exit ends. "As built" has the times. The
+  5 s limit and the choice to leave the view in place are guesses. If wrong, the crash that the user's choice avoids,
+  which CI saw on macOS 26.7.2 and the VM's 26.6.2 never showed, could need a process that dies in that time.
+- 2026-12-20 (work-queue best guess): A web view WebKit pulled out of its window, as a page dialog does, is put back in
+  the pane when the tab is selected, without waiting for the fullscreen state to read not in fullscreen. The state
+  stayed at entering through the dialog in the VM, so waiting for it left the card over an empty pane.
+- 2026-12-20 (work-queue best guess): The decision "How does a controller-caused entry meet P15?" says now that a load the
+  server redirects keeps the preference until that load ends. WebKit asks about a redirect as about a new load, and the
+  tab forgot which load held the preference, so only the 10 s limit gave it back. Taking back the page on a dialog is
+  also no request to leave, so it starts no 10 s wait.
+- 2026-12-20 (work-queue best guess): "What ends a fullscreen when uniterm or the user asks, and the page does not
+  answer?" is amended after the row's review. Before, any Esc in the pane's window counted, so one typed in a terminal
+  pane beside a page on another Space asked about a healthy page. Any page that had not left was asked about, also one
+  that waited in its own dialog after a tab switch. The panel took the keyboard whenever WebKit's window was up, on any
+  Space. The decision also said nothing of ADR-05 P4. It says now how the watch on a closed page meets it. Starting the
+  10 s over for a page in its dialog, and moving the keyboard as the user changes Spaces, are guesses. If wrong, the cost
+  is a question that comes later, or a panel that needs a click first.
 
 ## References
 

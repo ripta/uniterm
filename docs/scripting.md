@@ -637,13 +637,15 @@ nothing is never refused.
 | ----------- | -------------------------------------------------------------------------------------------------------------- |
 | `keyboard`  | The browser's `click`, `scroll`, `press-key`, and `type-text`, when they move the keyboard to the tab. The browser's `navigate`, when the load moves the keyboard to a page that did not hold it |
 | `selection` | The browser's `select`, when it shows another tab. `zoom-pane` and `unzoom-pane`, when they change which panes the window shows |
-| `opening`   | A tab the page opens in answer to the browser's `click`, `scroll`, `press-key`, or `type-text`, or in answer to a call that gives the page user activation: `run-gesture-script`, `evaluate-on-frame` with `:gesture`, `send-raw` with `emulateUserGesture`, and `run-script` where it also needs `browser-input`. The browser's `open`, `open-pane`, `open-tab`, `open-file`, `request-layout`, `open-window`, and `place-window`, when it moves the window. An exec driver's layout. `uniterm open`, under a terminal session's allowance to open files. A Launch Services open from an app the user allowed for its session |
+| `opening`   | A tab the page opens in answer to the browser's `click`, `scroll`, `press-key`, or `type-text`, or in answer to a call that gives the page user activation: `run-gesture-script`, `evaluate-on-frame` with `:gesture`, `send-raw` with `emulateUserGesture`, and `run-script` where it also needs `browser-input`. A page that such an input or call puts into fullscreen, for each entry. The browser's `open`, `open-pane`, `open-tab`, `open-file`, `request-layout`, `open-window`, and `place-window`, when it moves the window. An exec driver's layout. `uniterm open`, under a terminal session's allowance to open files. A Launch Services open from an app the user allowed for its session |
 | `questions` | `open-form`, the `ask-*` functions, `uniterm ask`, and the browser's `save-tabs`, once its panel shows             |
 
 - Input or `navigate` to a tab that already holds the keyboard spends nothing. So does `select` of the tab already
   shown, a `zoom-pane` of a pane already zoomed, and a `place-window` that finds the window where it belongs.
 - A browser `open` spends one `opening` turn and no `keyboard` turn, although it moves the keyboard to the address
   field.
+- A page that a program's input put into fullscreen spends one `opening` turn each time it enters, unlike tabs, which
+  an input command pays for once. A double click that enters twice spends two. See "Input".
 - A command spends a turn only once its move has happened. A command refused before any effect, such as for a bad
   argument, a tab the program does not own, a tab that is not selected, or a focus move AppKit refuses, spends nothing.
   A layout is checked before it is staged, and spends in the turn that publishes it, so a layout refused while it waits
@@ -1227,6 +1229,22 @@ from the page's own script.
 - A call that gives the page activation without input does the same. `run-gesture-script`, `evaluate-on-frame` with
   `:gesture`, `send-raw` with `emulateUserGesture`, and `run-script` where it needs `browser-input` each mark the tab
   for the program when the script or command is sent, so a tab the page opens afterward spends one `opening` turn.
+- A page enters fullscreen for a click of yours, and for a program's input. Each entry that answers a program's input
+  spends one `opening` turn of the program's budget, and spends it again for every later entry, whatever else the
+  input paid for. While the page's latest input is a program's and the program has no `opening` turn, the tab turns
+  fullscreen off, so the page cannot enter, nothing shows, and the limit line posts once for the stretch. A page that
+  asks and is refused for that reason spends nothing. The tab turns fullscreen on again at your next click or key press
+  in the page, or when the program has a turn. It changes only while the page is out of fullscreen, so an entry paid
+  with the last turn stays until you or the page ends it. The page keeps its fullscreen functions through the stretch.
+  A load that replaces the page turns fullscreen on for itself, so the new page has the functions too. It does so only
+  once the old page is seen to hold no user activation, and it uses up what the page holds. A page that is too busy to
+  answer within a second, or one that never reported an input, loads its next page with no fullscreen functions.
+  So does a load the system's version does not let uniterm check. A frame that loads during the stretch has none
+  either. A reload after the stretch brings them back.
+- Esc ends a page's fullscreen. A program's Esc does not. If the page has not left in 10 seconds, whether you pressed
+  Esc, the page was taken off screen by a tab switch, or a refused entry was ended, a panel asks whether to replace the
+  page. Replace Page ends the page's process and loads it again in its tab. Keep Waiting leaves it, and your next Esc asks
+  again. A page that was closed with its tab gets End Page, which loads nothing.
 - The mark stays until the user presses a mouse button or a key in the page. Esc does not clear it, since Esc gives the
   page no activation. Scrolling does not clear it. A tab whose page was rebuilt starts with no mark.
 
@@ -1442,7 +1460,8 @@ whose capability is missing is refused with `unsupported`, and the message names
   `string-too-long` with its `size`, an `object` whose `value` names its type, or an `error`. No object of the page's
   ever leaves it. `:gesture true` makes the page see user activation and needs `browser-input` as well. A tab the page
   opens in answer spends an `opening` turn. Without it no activation was measured on this build. An expression that
-  never returns leaves the page unable to resume, and the debugger ends with `cleanup-failed`.
+  never returns leaves the page unable to resume, and the debugger ends with `cleanup-failed`. A call with no answer
+  in time fails its handle with the kind `timed-out`, and the page may still run it.
 - `get-matched-styles` answers with a handle for the CSS rules that match the first element a selector finds, at most
   32 rules with 24 properties each, with their selector, origin, address, and `!important`. A reply the size of a whole
   page is cut in the frontend, and WebKit has relayed it through the app before the cut.

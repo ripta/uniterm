@@ -45,6 +45,12 @@ private final class SessionRecordingHost: AppletHost {
     _ applet: any Applet, take kind: ProgramBudgetKind, for source: ProgramBudgetSource?,
     move: () -> Bool
   ) throws(AppletCommandError) -> Bool { move() }
+  func applet(
+    _ applet: any Applet, secondsUntilTurn kind: ProgramBudgetKind, for source: ProgramBudgetSource?
+  ) -> TimeInterval? { nil }
+  func applet(
+    _ applet: any Applet, noteRefusal kind: ProgramBudgetKind, for source: ProgramBudgetSource?
+  ) {}
 
   func applet(
     _ applet: any Applet, sessionStarted tab: AppletTabID, pid: pid_t, started: Int,

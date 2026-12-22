@@ -161,6 +161,19 @@ public protocol AppletHost: AnyObject {
     move: () -> Bool
   ) throws(AppletCommandError) -> Bool
 
+  /// How long until a source may take a turn of the kind: nil when it may now, and the seconds
+  /// until one comes back otherwise. A source of nil is not a program's command and never has one,
+  /// so it reads as an infinite wait. The call reads the budget, and posts and spends nothing.
+  func applet(
+    _ applet: any Applet, secondsUntilTurn kind: ProgramBudgetKind, for source: ProgramBudgetSource?
+  ) -> TimeInterval?
+
+  /// Tells the user, once for the stretch, that a program ran out of turns of the kind, for a
+  /// refusal the applet itself carried out without asking the gate. It spends nothing, and it
+  /// posts nothing when the source has no entry or its line was already posted.
+  func applet(
+    _ applet: any Applet, noteRefusal kind: ProgramBudgetKind, for source: ProgramBudgetSource?)
+
   /// The next close stamp of the window. Stamps only grow, and pane closes draw from the same
   /// counter, so the window can order a closed tab against a closed pane. An applet asks for one
   /// when it records a close, after any question has been answered.

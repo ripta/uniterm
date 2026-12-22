@@ -50,6 +50,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   #if DEBUG
     private var questionsTestHook: QuestionsTestHook?
     private var browserTestHook: BrowserTestHook?
+    private var menuActionLog: MenuActionLog?
   #endif
 
   /// Holds the commands and entry points that arrive before the launch finishes.
@@ -934,6 +935,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
       browserTestHook = hook
       hook.start()
+
+      let log = MenuActionLog(directory: URL(fileURLWithPath: path))
+
+      menuActionLog = log
+      log.start()
     #endif
   }
 

@@ -1,6 +1,6 @@
 # The docs and the review text say a page may enter fullscreen, and no browser tab allows it
 
-**Status:** proposed (UTERM-078)
+**Status:** fixed 2026-12-20
 **Estimate:** medium; one non-trivial decision: how a page fullscreen that a controller causes meets UTERM-075's budget and ADR-14 P15 (see "Sweep critique"). Triage judged the direction trivial, and the 2026-12-07 sweep's critic disputed it. A WebKit check on how fullscreen moves the web view comes first.
 **Observed:** 2026-12-06, traced in code while writing a hand check for trusted input
 
@@ -75,3 +75,24 @@ Still reproduces: no source sets `isElementFullscreenEnabled` or reads `fullscre
 - Still unchecked: whether WebKit moves the web view into its own window, and which public call leaves fullscreen.
 
 The design questions are in UTERM-078.
+
+## Fixed, 2026-12-20
+
+Every browser tab and pop-up now has element fullscreen on, under the bound UTERM-078 settled. The user's own click enters
+fullscreen, and Esc brings the page back into its pane. A program's input spends one Opening turn for each entry, and a
+program with no turn gets no fullscreen. A page that does not leave when asked gets a panel after 10 seconds.
+
+The charge needed two host methods after all, one that reads the wait for a turn and one that notes a refusal without
+spending. The user's click works after a program was refused, in the same document and in one loaded after. A script of
+uniterm's own touches the page's prototypes at document start, and a load that replaces the page turns the preference on
+for itself once the old page holds no activation. `BrowserFullscreenUITests` proves a program's click through a
+controller, a program with no turn whose page asks late, the user's click and Esc, a pop-up, native full screen, a page
+dialog, a tab switch of an idle and a busy page, a paused page, the panel over a busy page, and a page that goes away in
+fullscreen by every way a tab, a pane, a window, a run, or a process ends. The package tests prove the charge, the
+preference switch, the report of a refusal, and the bound.
+
+What stays undone is in UTERM-078, M2's "As built". The parts a user can meet:
+
+- While a program is out of turns, a frame that loads has no fullscreen function. Neither has a page loaded from one that
+  was too busy to answer. Loading it again brings the function back.
+- Real hardware, native full screen, VoiceOver on the panel, and the user's newer macOS build are hand checks.

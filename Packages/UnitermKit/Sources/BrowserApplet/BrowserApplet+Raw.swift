@@ -112,7 +112,9 @@ extension BrowserApplet {
     let tab = owned.id
 
     let asksForGesture = fields["emulateUserGesture"] == .bool(true)
-    let activation = asksForGesture && holdsInput ? owned.activation(for: command.budget) : .none
+    let call = ActivationCall(in: owned.activations)
+    let activation =
+      asksForGesture && holdsInput ? owned.activation(of: call, for: command.budget) : .none
 
     Task { @MainActor [weak self] in
       do {
@@ -123,8 +125,10 @@ extension BrowserApplet {
             self?.results.growReservation(of: handle, to: 2 * size) ?? false
           })
 
+        call.answered()
         self?.finishRawResult(handle, on: tab, bytes: bytes)
       } catch {
+        call.failed(error)
         self?.failRawResult(handle, on: tab, error: error)
       }
     }

@@ -178,6 +178,8 @@ final class BrowserDebuggerTests: XCTestCase {
 
     XCTAssertEqual(pause["breakpoint"], .string(reference))
     XCTAssertEqual(pause["reason"], .string("Breakpoint"))
+    XCTAssertFalse(
+      owned.waitsInItsOwnDialog, "a paused fullscreen page would never be asked about")
 
     guard case .array(let frames)? = pause["frames"], case .object(let top)? = frames.first else {
       return XCTFail("no frames in \(pause)")
@@ -461,6 +463,7 @@ final class BrowserDebuggerTests: XCTestCase {
     try await evaluate(true)
 
     XCTAssertEqual(owned.programInput?.source, driver.budget)
+    XCTAssertEqual(owned.activations.outstanding, 0, "the answered call still counts as on its way")
   }
 
   func testMatchedRulesAndAProfileAnswerUnderHandles() async throws {

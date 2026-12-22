@@ -1,4 +1,5 @@
 import AppKit
+import AppletKit
 import PaneModel
 import XCTest
 
@@ -405,6 +406,48 @@ final class PanePickerTests: XCTestCase {
       let after = try mouse(.leftMouseDown, in: rig.main)
 
       XCTAssertTrue(PickEventGate.apply(after) === after, "the gate kept filtering after the pick")
+    }
+  }
+
+  /// Catches a program's key that ends the user's pick mode. WebKit sends a key a page left unhandled
+  /// back through the application, so a program's Esc arrives here. It leaves pick mode on, and the
+  /// user's own Esc still ends it. Outside pick mode a program's key is dropped as well, since the
+  /// application would offer it to the menu.
+  func testAProgramsKeyGoesNoFurtherAndLeavesPickModeAlone() throws {
+    let rig = makeRig()
+    var environment = PanePicker.Environment.inert
+
+    environment.isAppActive = { true }
+    environment.install = { PickEventGate.filter = $0 }
+    environment.remove = { PickEventGate.filter = nil }
+
+    let picker = PanePicker(environment: environment)
+
+    addTeardownBlock { @MainActor in PickEventGate.filter = nil }
+
+    func programs(_ type: NSEvent.EventType, code: UInt16) throws -> NSEvent {
+      let event = try key(type, code: code)
+
+      SynthesizedEvents.mark(event)
+
+      return event
+    }
+
+    try withExtendedLifetime((picker, rig)) {
+      picker.start()
+
+      XCTAssertNil(PickEventGate.apply(try programs(.keyDown, code: 53)))
+      XCTAssertNil(PickEventGate.apply(try programs(.keyUp, code: 53)))
+      XCTAssertTrue(picker.isArmed, "a program's Esc ended the user's pick mode")
+
+      XCTAssertNil(PickEventGate.apply(try key(.keyDown, code: 53)))
+      XCTAssertFalse(picker.isArmed, "the user's Esc did not end pick mode")
+      XCTAssertNil(PickEventGate.apply(try key(.keyUp, code: 53)))
+
+      let typed = try key(.keyDown, code: 2)
+
+      XCTAssertTrue(PickEventGate.apply(typed) === typed, "the user's key was dropped")
+      XCTAssertNil(PickEventGate.apply(try programs(.keyDown, code: 2)), "a program's key went on")
     }
   }
 

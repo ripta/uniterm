@@ -121,7 +121,7 @@ final class BrowserRunEndTests: XCTestCase {
     let state = await harness.run("[typeof window.listener, typeof window.inj]")
 
     XCTAssertEqual(state as? [String], ["undefined", "undefined"])
-    XCTAssertEqual(tab.scripts.installedSources.count, 4, "uniterm's own scripts only")
+    XCTAssertEqual(tab.scripts.installedSources.count, 6, "uniterm's own scripts only")
     XCTAssertNil(marked(harness, tab))
   }
 

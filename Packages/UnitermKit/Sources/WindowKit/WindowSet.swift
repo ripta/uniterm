@@ -1024,6 +1024,24 @@ public final class WindowSet {
     }
   }
 
+  /// How long until a source may take a turn of the kind, or nil when it may now. A nil source is
+  /// no program's command and never may. It spends and posts nothing.
+  public func secondsUntilTurn(
+    _ kind: ProgramBudgetKind, for source: ProgramBudgetSource?
+  ) -> TimeInterval? {
+    guard let source else { return .infinity }
+
+    return programBudgets.secondsUntilTurn(kind, for: source.key)
+  }
+
+  /// Tells the user that a program ran out of turns of the kind, once for the stretch, for a
+  /// refusal made outside the gate. It spends nothing.
+  public func noteRefusal(_ kind: ProgramBudgetKind, for source: ProgramBudgetSource?) {
+    guard let source, programBudgets.noteRefusal(kind, for: source.key) else { return }
+
+    postLimitLine(for: source, kind: kind)
+  }
+
   /// Refuses a program that has no turn of the kind, and spends nothing. A command that stages work
   /// before it takes effect asks first, so a program past its budget builds nothing.
   public func refuseIfSpent(

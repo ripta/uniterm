@@ -85,6 +85,41 @@ final class ProgramBudgetWindowTests: XCTestCase {
     XCTAssertEqual(history(first).count, 2, "a new stretch posts a new line")
   }
 
+  /// Catches a note that spends a turn, one that posts on every call, one that posts for a source
+  /// with nothing spent, and a query that posts. A refusal the applet carried out itself, such as a
+  /// page that was kept from fullscreen, tells the user once for the stretch, and costs nothing.
+  func testANotedRefusalPostsOncePerStretchAndSpendsNothing() throws {
+    let controller = try windows.open()
+    let program = source("session:1:1:2", window: controller.scriptWindowID)
+
+    windows.noteRefusal(.opening, for: program)
+
+    XCTAssertEqual(history(controller), [], "a source with every turn has nothing to be refused of")
+
+    try spendAll(program, kind: .opening)
+
+    XCTAssertEqual(windows.secondsUntilTurn(.opening, for: program), 10)
+    XCTAssertEqual(history(controller), [], "asking how long to wait posts nothing")
+
+    windows.noteRefusal(.opening, for: program)
+    windows.noteRefusal(.opening, for: program)
+
+    XCTAssertEqual(history(controller), [program.limitLine(for: .opening)])
+
+    clock.now += 10
+
+    XCTAssertNil(windows.secondsUntilTurn(.opening, for: program))
+
+    windows.noteRefusal(.opening, for: program)
+
+    XCTAssertTrue(
+      try windows.takeTurn(.opening, for: program) { true },
+      "the turn that came back was never spent by the note")
+    XCTAssertEqual(windows.secondsUntilTurn(.opening, for: program), 10)
+
+    XCTAssertEqual(windows.secondsUntilTurn(.opening, for: nil), .infinity)
+  }
+
   /// Catches the app's fold of repeated refusal lines hiding a second program. Two programs refused
   /// within the fold's interval each get a line that names them.
   func testASecondProgramsFirstRefusalIsNeverHidden() throws {

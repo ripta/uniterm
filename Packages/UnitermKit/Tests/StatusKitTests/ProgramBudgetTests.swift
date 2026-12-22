@@ -49,6 +49,34 @@ final class ProgramBudgetTests: XCTestCase {
     XCTAssertEqual(take(.keyboard), .refused(first: false))
   }
 
+  /// Catches a query that spends, posts, or reads the wrong time. It answers nil while a turn is
+  /// there, then the seconds until the next one comes back, and changes nothing by being asked.
+  func testTheWaitForATurnIsReadWithoutSpendingOne() {
+    XCTAssertNil(budgets.secondsUntilTurn(.opening, for: "a"), "a source with no entry has turns")
+
+    for _ in 0..<5 { _ = take(.opening) }
+
+    XCTAssertNil(budgets.secondsUntilTurn(.opening, for: "a"), "one turn is left")
+    XCTAssertNil(budgets.secondsUntilTurn(.opening, for: "a"), "asking twice spends nothing")
+
+    _ = take(.opening)
+
+    let wait = budgets.secondsUntilTurn(.opening, for: "a")
+
+    XCTAssertEqual(try XCTUnwrap(wait), 10, accuracy: 0.001)
+    XCTAssertEqual(take(.opening), .refused(first: true), "the query did not post for the stretch")
+
+    now += 4
+
+    XCTAssertEqual(try XCTUnwrap(budgets.secondsUntilTurn(.opening, for: "a")), 6, accuracy: 0.001)
+    XCTAssertNil(budgets.secondsUntilTurn(.keyboard, for: "a"), "kinds are apart")
+    XCTAssertNil(budgets.secondsUntilTurn(.opening, for: "b"), "sources are apart")
+
+    now += 6
+
+    XCTAssertNil(budgets.secondsUntilTurn(.opening, for: "a"))
+  }
+
   /// Catches a budget that never refills in full. After a minute with no spending, the whole burst
   /// is back.
   func testAWaitRestoresTheWholeBurst() {

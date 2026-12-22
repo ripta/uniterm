@@ -273,7 +273,7 @@ jobs:
           echo "Frontmost app: $(lsappinfo info -only name "$(lsappinfo front)")"
           lsappinfo visibleProcessList
           scripts/report-crash-reports.py "$RUNNER_TEMP/ui-shard-start" .build/crash-reports \
-            --products .build/DerivedData-test/Build/Products
+            --products .build/DerivedData-test/Build/Products --fail-on-app-crash
 
       - name: Keep the crash reports
         if: always() && steps.test.outcome != 'skipped'
@@ -350,7 +350,7 @@ jobs:
         with:
           path: .cache/ghostty
           # The macOS setup action's Ghostty cache key. make test-ci checks that the two agree.
-          key: ghostty-${{ runner.arch }}-${{ hashFiles('ghostty.pin', 'ThirdParty/ghostty-patches/*.patch') }}
+          key: ghostty-${{ runner.arch }}-${{ hashFiles('ghostty.pin', 'scripts/build-ghostty.sh', 'ThirdParty/ghostty-patches/*.patch') }}
           lookup-only: true
 
       - name: Report the earlier proof

@@ -117,6 +117,9 @@ session. Runs crashed Finder, WezTerm, and Chrome this way. See
   newer than the run's start that are not uniterm's, such as `testmanagerd`, Finder, or another app.
 - Read each such report before acting on it. It counts against the run only when its process is `testmanagerd`, or
   when `XCTAutomationSupport` is among its loaded images. The crashes this section is about all held that library.
+- A crash of uniterm itself is different. uniterm is built without libghostty's own crash reporter, so macOS writes
+  its usual report for it. A run in the VM and a CI shard fail when such a report names uniterm, even when every test
+  passed. A run directly on the machine does not fail for it, so read the folder as above.
 - A crash of another app never stops the UI runs. Name each report in the session's report, with its process and its
   crashed thread, say whether it counts, and go on.
 - A session that cannot read that folder says so after the first UI run. It does not go on as if the folder were
