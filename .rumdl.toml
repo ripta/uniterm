@@ -1,0 +1,14 @@
+# Markdown lint settings. Prose wraps at 120. Code and code comments wrap at 100, which the formatters enforce.
+[global]
+flavor = "gfm"
+line-length = 120
+
+[MD003]
+style = "atx"
+
+[MD004]
+style = "dash"
+
+[MD013]
+line-length = 120
+code-blocks = false
