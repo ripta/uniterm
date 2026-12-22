@@ -1,22 +1,30 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Splits UI test classes into shards by test count. Each shard takes a contiguous range of the
-# name-sorted classes, balanced by test count. A class whose test midpoint lands exactly on a cut
-# goes to the lower-numbered shard.
+# Splits UI test classes into shards by expected time. Each shard takes a contiguous range of the
+# name-sorted classes, balanced by each class's weight. A class whose weight midpoint lands exactly
+# on a cut goes to the lower-numbered shard.
 #
-# Usage: shard-ui-tests.sh <shard> <total-shards> <class-list-file> <count-file>
+# A class's weight is its recorded seconds from the times file, rounded up. A class the file does not
+# name weighs its test count times the recorded seconds per test of the classes it does name, so a
+# new class still counts for its tests. With no times file, or one that names no listed class, every
+# class weighs its test count. Test counts alone let one slow class crowd a shard past CI's step
+# limit, as BrowserFullscreenUITests did.
+#
+# Usage: shard-ui-tests.sh <shard> <total-shards> <class-list-file> <count-file> [<times-file>]
 #   <shard>: 0-based shard index
 #   <total-shards>: total number of shards
 #   <class-list-file>: file with one line per class, format: "ClassName TestCount"
 #   <count-file>: file to write the shard's test count to
+#   <times-file>: optional file with one line per class, format: "ClassName Seconds". Lines that
+#     start with # are comments
 #
 # Writes the shard's classes to stdout, one per line.
 # Writes the shard's test count to <count-file>.
 # Exits nonzero when the split is invalid or the shard is out of range.
 
-if [[ $# -ne 4 ]]; then
-  echo "Usage: $0 <shard> <total-shards> <class-list-file> <count-file>" >&2
+if [[ $# -ne 4 && $# -ne 5 ]]; then
+  echo "Usage: $0 <shard> <total-shards> <class-list-file> <count-file> [<times-file>]" >&2
   exit 1
 fi
 
@@ -24,6 +32,7 @@ shard="$1"
 total_shards="$2"
 list_file="$3"
 count_file="$4"
+times_file="${5:-}"
 
 # Validate arguments.
 if [[ -z "$shard" ]] || [[ -z "$total_shards" ]]; then
@@ -46,14 +55,36 @@ if [[ ! -f "$list_file" ]]; then
   exit 1
 fi
 
+if [[ -n "$times_file" && ! -f "$times_file" ]]; then
+  echo "Error: times file not found: $times_file" >&2
+  exit 1
+fi
+
 # Run the split in awk. Sort by class name under LC_ALL=C, pipe directly into awk. The split
 # computes the whole partition and fails unless every class lands in exactly one shard and the
 # listing holds at least one test.
-LC_ALL=C sort -k1,1 "$list_file" | LC_ALL=C awk -v shard="$shard" -v total_shards="$total_shards" -v count_file="$count_file" '
+LC_ALL=C sort -k1,1 "$list_file" | LC_ALL=C awk -v shard="$shard" -v total_shards="$total_shards" -v count_file="$count_file" \
+  -v times_file="$times_file" '
 BEGIN {
   if (total_shards < 1) {
     print "Error: total_shards must be at least 1" >"/dev/stderr"
     exit 1
+  }
+
+  if (times_file != "") {
+    line_number = 0
+    while ((getline line < times_file) > 0) {
+      line_number++
+      if (line ~ /^[[:space:]]*(#|$)/) continue
+      field_count = split(line, field, /[[:space:]]+/)
+      if (field_count != 2 || field[2] !~ /^[0-9]+(\.[0-9]+)?$/) {
+        print "Error: invalid times line " line_number ", expected \"ClassName Seconds\": " line >"/dev/stderr"
+        failed = 1
+        exit 1
+      }
+      recorded[field[1]] = field[2]
+    }
+    close(times_file)
   }
 }
 
@@ -73,6 +104,8 @@ BEGIN {
 }
 
 END {
+  if (failed) exit 1
+
   if (num_classes == 0) {
     print "Error: no classes in listing" >"/dev/stderr"
     exit 1
@@ -82,24 +115,48 @@ END {
     exit 1
   }
 
+  # Each class weighs whole seconds, so the split below stays in integer arithmetic.
+  recorded_seconds = 0
+  recorded_tests = 0
+  for (i = 1; i <= num_classes; i++) {
+    if (class_name[i] in recorded) {
+      recorded_seconds += recorded[class_name[i]]
+      recorded_tests += test_count[i]
+    }
+  }
+
+  total_weight = 0
+  for (i = 1; i <= num_classes; i++) {
+    if (class_name[i] in recorded) {
+      weight[i] = int(recorded[class_name[i]])
+      if (weight[i] < recorded[class_name[i]]) weight[i]++
+    } else if (recorded_tests > 0) {
+      weight[i] = int(test_count[i] * recorded_seconds / recorded_tests + 0.5)
+    } else {
+      weight[i] = test_count[i]
+    }
+    if (weight[i] < 1) weight[i] = 1
+    total_weight += weight[i]
+  }
+
   # Compute the partition using integer arithmetic. Each class goes to the shard whose range holds
-  # the midpoint of its tests in the running count. A midpoint that lands exactly on a cut goes to
+  # the midpoint of its weight in the running total. A midpoint that lands exactly on a cut goes to
   # the lower-numbered shard.
   #
-  # Let m2 = 2 * running + count. That is twice the midpoint.
+  # Let m2 = 2 * running + weight. That is twice the midpoint.
   # The shard is ceil(m2 * SHARDS / (2 * total)), clamped to at least 1, then converted to 0-based.
   # In integer arithmetic: floor((m2 * SHARDS + 2 * total - 1) / (2 * total)), then subtract 1.
-  running_count = 0
+  running_weight = 0
 
   for (i = 1; i <= num_classes; i++) {
-    m2 = 2 * running_count + test_count[i]
-    target_shard_1based = int((m2 * total_shards + 2 * total_tests - 1) / (2 * total_tests))
+    m2 = 2 * running_weight + weight[i]
+    target_shard_1based = int((m2 * total_shards + 2 * total_weight - 1) / (2 * total_weight))
     if (target_shard_1based < 1) target_shard_1based = 1
     target_shard = target_shard_1based - 1
     if (target_shard >= total_shards) target_shard = total_shards - 1
 
     class_shard[i] = target_shard
-    running_count += test_count[i]
+    running_weight += weight[i]
     shard_test_counts[target_shard] += test_count[i]
   }
 

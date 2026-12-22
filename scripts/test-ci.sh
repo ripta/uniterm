@@ -1312,9 +1312,12 @@ expect_watch_status "a run longer than the limit, of short tests, passes" 0 "$st
 expect_watch_text "a run longer than the limit keeps every test" watch-out "-[Suite testThird]' passed"
 echo "PASS: the limit applies to each test, not to the run"
 
-# The UI test split divides classes by test count into contiguous ranges of the name-sorted list.
-# A class whose test midpoint lands exactly on a cut has one defined owner. This checks every shard
-# and verifies the union covers all classes exactly once.
+# The UI test split divides classes by weight into contiguous ranges of the name-sorted list. A
+# class whose weight midpoint lands exactly on a cut has one defined owner. This checks every shard
+# and verifies the union covers all classes exactly once. With split_times set, the split reads it
+# as the times file. Without it, every class weighs its test count.
+split_times=""
+
 expect_split() {
   local name="$1" total_shards="$2" fixture="$3"
   shift 3
@@ -1322,14 +1325,19 @@ expect_split() {
 
   local list="$scratch/split-list.txt"
   local count_file="$scratch/split-count.txt"
+  local times=()
   printf '%s\n' "$fixture" >"$list"
+  if [[ -n "$split_times" ]]; then
+    printf '%s\n' "$split_times" >"$scratch/split-times.txt"
+    times=("$scratch/split-times.txt")
+  fi
 
   local all_classes="$(echo "$fixture" | awk '{print $1}' | LC_ALL=C sort)"
   local union=""
 
   for ((shard=0; shard<total_shards; shard++)); do
     local stdout
-    stdout="$("$root/scripts/shard-ui-tests.sh" "$shard" "$total_shards" "$list" "$count_file")" || {
+    stdout="$("$root/scripts/shard-ui-tests.sh" "$shard" "$total_shards" "$list" "$count_file" "${times[@]}")" || {
       echo "FAIL: $name: shard $shard failed" >&2
       exit 1
     }
@@ -1357,9 +1365,14 @@ expect_split_error() {
   local name="$1" total_shards="$2" fixture="$3" error_text="$4"
   local list="$scratch/split-list.txt"
   local count_file="$scratch/split-count.txt"
+  local times=()
   printf '%s\n' "$fixture" >"$list"
+  if [[ -n "$split_times" ]]; then
+    printf '%s\n' "$split_times" >"$scratch/split-times.txt"
+    times=("$scratch/split-times.txt")
+  fi
   local output
-  if output="$("$root/scripts/shard-ui-tests.sh" 0 "$total_shards" "$list" "$count_file" 2>&1)"; then
+  if output="$("$root/scripts/shard-ui-tests.sh" 0 "$total_shards" "$list" "$count_file" "${times[@]}" 2>&1)"; then
     echo "FAIL: $name: shard-ui-tests.sh passed when it should have failed" >&2
     exit 1
   fi
@@ -1444,6 +1457,54 @@ expect_split_error "zero tests fails" 1 "A 0" "test count must be a positive int
 
 # Invalid format fails.
 expect_split_error "invalid format fails" 1 "A" "invalid line format"
+
+# Recorded times move the cut. By count, A and B would share shard 0. A's 30 s is half the 60 s
+# total, so A's midpoint at 15 stays in shard 0 and B's at 35 crosses into shard 1.
+split_times="# a comment line
+A 30
+B 10
+C 10
+D 10"
+expect_split "recorded times move the cut" 2 "A 1
+B 1
+C 1
+D 1" "A" "B C D"
+
+# A class with no recorded time weighs its tests at the recorded seconds per test. A and B record
+# 60 s over 2 tests, so C's 3 tests weigh 90 s, and A and B fit in shard 0 together. Weighing C by
+# its count of 3 instead would push B into shard 1.
+split_times="A 50
+B 10"
+expect_split "an unrecorded class weighs its tests at the recorded rate" 2 "A 1
+B 1
+C 3" "A B" "C"
+
+# Seconds round up, so a class that took under a second still weighs one.
+split_times="A 0.2
+B 0.2
+C 0.2"
+expect_split "fractional seconds round up" 3 "A 1
+B 1
+C 1" "A" "B" "C"
+
+split_times="A fast"
+expect_split_error "an invalid times line fails" 1 "A 1" "invalid times line 1"
+split_times=""
+
+if "$root/scripts/shard-ui-tests.sh" 0 1 "$scratch/split-list.txt" "$scratch/split-count.txt" \
+  "$scratch/no-such-times.txt" >/dev/null 2>&1; then
+  echo "FAIL: a missing times file passed" >&2
+  exit 1
+fi
+echo "PASS: a missing times file fails"
+
+# The committed times file parses and names classes, so the shards CI runs are weighed by time.
+if ! "$root/scripts/shard-ui-tests.sh" 0 1 "$scratch/split-list.txt" "$scratch/split-count.txt" \
+  "$root/scripts/ui-test-class-times.txt" >/dev/null; then
+  echo "FAIL: scripts/ui-test-class-times.txt does not parse" >&2
+  exit 1
+fi
+echo "PASS: the committed times file parses"
 
 # The follow-up step exists for a test step that its timeout stopped before it collected the kept
 # log. A shard whose tests failed already collected one, and collecting again would replace it with
