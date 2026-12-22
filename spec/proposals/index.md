@@ -88,6 +88,7 @@
 | [UTERM-084](UTERM-084-form-choices-carry-a-label-and-a-detail-and-forms-ask-for-dates-and-links.md) | Form choices carry a label and a detail, `multi` takes `other`, and forms ask for email, URL, date, and date-time | accepted |
 | [UTERM-085](UTERM-085-a-terminal-shows-each-commands-result-and-jumps-and-copies-by-command.md) | Each terminal command shows its exit code and duration, with commands to jump between prompts and copy a command or its output, on a Ghostty patch that reports where commands are | accepted |
 | [UTERM-086](UTERM-086-a-program-can-see-every-pane-of-every-window.md) | A program holding a new read-only power lists every pane of every window with the Pane Inspector's state, and a `uniterm` verb prints the listing | draft |
+| [UTERM-087](UTERM-087-file-explorer-applet.md) | A File Explorer applet lists one folder per tab, opens files, takes drags out and drops in, and renames and trashes entries | draft |
 
 ## Dependency Graph
 
@@ -162,6 +163,7 @@ UTERM-076 ← UTERM-003, UTERM-004, UTERM-021, UTERM-024, UTERM-032, UTERM-043, 
 UTERM-084 ← UTERM-022
 UTERM-085 ← UTERM-001, UTERM-002, UTERM-013
 UTERM-086 ← UTERM-003, UTERM-004, UTERM-021, UTERM-048, UTERM-063, UTERM-064, UTERM-069
+UTERM-087 ← UTERM-001, UTERM-013, UTERM-015, UTERM-018, UTERM-050, UTERM-054, UTERM-062
 ```
 
 ## Not Yet Filed
