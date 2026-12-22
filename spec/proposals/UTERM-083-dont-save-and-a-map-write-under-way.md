@@ -334,6 +334,7 @@ No one-way door: every change is in the one app binary. No layout, stored, or wi
   for without the user's choice, does not hold for the browser's Save Tabs As, whose write still finishes after its pane
   closes.
 - 2026-12-21: Accepted by the user after the review.
+- 2026-12-21: Scheduled as UTERM-083 M1 in queue.md.
 
 ## References
 
