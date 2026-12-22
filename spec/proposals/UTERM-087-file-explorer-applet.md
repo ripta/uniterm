@@ -981,6 +981,8 @@ A drop moves files within one volume. Copies come in M10.
 
 - 2026-12-22: The user accepted the proposal, with every question settled.
 
+- 2026-12-22: Scheduled as M1-M2, M3-M6, M7-M8, M9, M10-M12, M13-M15, and M16 in queue.md.
+
 ## References
 
 - ADR-03: restored state never runs a program
