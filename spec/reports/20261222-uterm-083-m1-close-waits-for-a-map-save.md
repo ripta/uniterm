@@ -1,0 +1,158 @@
+# UTERM-083 M1: A Close Waits for a Map Save Under Way
+
+<!-- session-report owner: bc01193b-4667-4098-aa84-ca2d58b24d72 -->
+
+Work-queue run started 2026-12-22, row 1 of 2.
+
+## Run state
+
+The run's base commit is "Follow the shared applet rules in the file explorer idea", on `develop`. `develop` was
+rebased onto `upstream/main` after planning and before this base was recorded, and no file's content changed. The specs
+live in this repo, so the code commits are the specs commits.
+
+| Milestone | Run status |
+|---|---|
+| UTERM-083 M1 | DONE |
+| UTERM-084 M1 | QUEUED |
+| UTERM-084 M2 | QUEUED |
+| UTERM-084 M3 | QUEUED |
+| UTERM-084 M4 | QUEUED |
+
+No row is held or blocked, and `proposals.py next` skipped none. The run is serial, with no row branch or worktree. No
+pins.
+
+This Mac has no Xcode, so builds and package tests run in the Tart VM `uniterm-ui`, and UI classes run through
+`make test-app-select`.
+
+`make ci-waiting-evidence`, run once after plan approval: the remapped shortcut test check is WAITING with no new
+failure, and the first-try measurement is at 13 of 50. Every flaky-test Count line is WAITING. GitHub would not serve
+71 app job logs, which the command lists. None of these checks belongs to a row in this run.
+
+## Best guesses from the plan
+
+- A window close or last-pane close keeps no Reopen record, so its wait says the edits are lost. Pane and tab waits say
+  the edits stay for Reopen until uniterm quits. If wrong, the window wait takes the Reopen wording and a window close
+  must keep its records.
+- The lost-edits text at a quit shows in the wait, and in the later question when there is one.
+- The wait steps down while the save asks its own question, and never runs as a modal alert, which could keep the save
+  from ending the wait.
+- Save As from the menu counts as a save under way.
+- A write that lands late on a tab still open records its bytes as saved.
+- A stopped write that later fails says nothing. A replace the backstop refuses with no stop posts a warning.
+
+## M1: A close answer is honored for a map write under way
+
+Status: DONE. Commit: "Make a close, a quit, and a discard wait for a map save under way", which carries the proposals,
+the closed bug file, and this report.
+
+### What it does
+
+- The applet contract lists the saves under way, waits for them, and stops the ones the user's sheet named. The save
+  call takes the entries a question listed. Every applet but the map takes the defaults.
+- A file replacement asks one last time, between closing its staging file and the replace, whether it may go on. The
+  map answers from one lock-guarded state that holds the stop, the backstop, and whether the replace began, so a stop
+  and a landing are never both reported.
+- A pane, tab, or window close, a quit, Clear File Pins, and opening another file each wait for the map's save, with
+  Cancel and Stop Saving, then ask only about what is still unsaved. The wait shows after 300 ms, steps aside while the
+  save asks its own question, and is shown again when the set of saves changes.
+- A stopped save ends at once for its tab, though its thread may stay parked. A write that lands after a stop says the
+  file was saved after all, and a tab whose file holds exactly its pins shows as saved.
+- The pane inspector names the saves under way.
+
+### Regression test
+
+`testDontSaveAtACloseLeavesAFileWhoseWriteIsUnderWay` held a write open, closed the tab with Don't Save, and released
+the write. On the unfixed code it failed with "XCTAssertEqual failed: ("234 bytes") is not equal to ("138 bytes") - the
+declined pins reached the file". The new flow asks nothing while a save runs, so
+`testStopAtATabCloseLeavesTheFileAndReopenBringsThePinsBack` replaced it. The new UI test never ran on the old code,
+since it needs the new hold hook.
+
+### Checks, on the final tree
+
+| Check | Result |
+|---|---|
+| `make fmt-check`, `make lint`, `make check` | pass |
+| Full `test-package`, in the VM | 7832 tests, 45 skipped, 0 failures |
+| `MapViewerUITests`, `PaneInspectorUITests`, `WindowsUITests`, `PaneTreeUITests`, `TabsUITests`, `LayoutUITests`, in the VM | 94 tests, 0 failures |
+| Widened: `BrowserUITests`, `CanvasUITests`, `DataViewerUITests`, `ReplUITests`, in the VM | 66 tests, 1 failure the work did not cause |
+
+The final package run left 5 crash reports in the VM: `ImageDecoderHelper` (2), `DocumentDecoderHelper` (2), and
+`ListConverterHelper` (1). The first package run left 11 of the same three kinds. Each crashed thread is an `abort()`
+from the tests' own fault injection, with `xctest` as the parent and no `XCTAutomationSupport` loaded. None is
+uniterm's, and none counts. No UI run left a crash report or reached a process outside the build.
+
+### Scope
+
+The plan's list ran as approved. The reach check found a reach into persisted data: the user's map files, and the
+shared file replacement that screenshot saves, canvas exports, and browser tab saves also use. The full package suite
+already covered it. The UI list widened by the four classes that save through that path. No shared UI test helper
+changed. The project's Test Scope rule decides the UI classes, so no full UI run was taken.
+
+The project has no `test-cost` target, and no per-file cost was measured.
+
+### Failure the work did not cause
+
+`BrowserUITests.testADescriptionFromANewerVersionIsNotRestoredAsABrowser` fails at `UITests/BrowserUITests.swift:116`
+with "XCTAssertFalse failed". It failed in the four-class run and again alone. The test plants a browser description at
+version 2 as the newer one, and "Mark the tabs a group's controller opens" raised the current version to 2, so the
+build now restores it. The test file and the browser code have no diff in this milestone. It was not run on a clean
+checkout, so the cause comes from reading the code. The test is fixed in its own commit, below.
+
+### Best guesses and deviations
+
+- The wait sheet shows only after 300 ms, so a save that ends at once shows nothing. The sleep is injected. If wrong,
+  the delay changes in one place.
+- Each unsaved entry carries an edit count, so a later edit is asked about again.
+- Cancel at the wait after a Save answer leaves the running save alone and starts no save for an entry that has not
+  begun. The reviewer's note prompted it, and it replaced the implementer's first guess. If wrong, the loop saves the
+  remaining entries after Cancel.
+- Stop Saving stops only the saves the sheet named. The contract's stop takes those tabs. The contract and quit
+  decisions are amended to say so.
+- A pane that becomes the last one during its wait gets the wait again with the lost-edits text before a stop counts.
+- Quit settles saves again after the running-programs question.
+- A tab that moves after a Save As write passed its last check keeps its old file. The new file is written.
+- A test-only accessor for a save's work stays. A stopped save ends at once by design, and no contract member says
+  when its write and the code after it have finished.
+
+Each amendment has a Decision Log entry marked as a run best guess. No line the user decided changed.
+
+### Review
+
+- CONFIRMED, data loss: Stop Saving stopped saves the wait never named and let their tabs go without a question.
+  Fixed, with a test that failed first.
+- CONFIRMED: the wait after a Save answer listed files already stopped or failed. Fixed, with a test that failed first.
+- Plan gap: no test ran Stop Saving at the wait after a Save answer. Fixed with three tests.
+- CONFIRMED: two tests passed with the code they pin deleted. Fixed. Each now waits on a signal, and fails with its
+  gate removed.
+- Plan gap: the inspector report, the end of a stopped save's own question, and the delay had no test, and the delay
+  was a real sleep. Fixed. Each test was shown to fail with its code removed.
+- Proposal: one amended check lacked its marker. Fixed.
+- Comment: three doc comments went stale. Fixed.
+- Note, traced and confirmed: a pane that becomes the last one during its wait was told its edits stay for Reopen.
+  Fixed, with a test that failed first.
+- Note, traced and confirmed, outside the milestone: an edit a driver makes during the running-program question at a
+  window close is dropped. See Bugs found.
+- `adr-impact`, PLAUSIBLE against ADR-05 P4: a replace under way at Close and Stop Saving outlives the pane, with no
+  bound on a mount that does not answer. Not confirmed as a conflict, since P4 may cover only work an applet chooses to
+  keep. The proposal now lists it under ADR Deviations, with no code change. ADR-07, 08, 02, 11, and 14 consistent. The
+  code stays inside the listed P2 deviation.
+- `adr-impact`, uncovered decisions: the not-saved warning, matching disk content counting as saved for any change,
+  and the wait bringing a hidden window forward. None earns an ADR, since each is local to one component. Each has a
+  Decision Log entry.
+- `adr-impact`, notes not acted on: each parked write holds a dispatch thread, and an applet that omits the edit count
+  is never asked again about a later edit. Only the map reports unsaved work today.
+
+### Bugs found
+
+- A window close drops an edit a driver makes while the running-program question is up. Open, see below.
+- A browser UI test's newer-version fixture went stale. Open, see below.
+
+### Left to the user
+
+Nobody has looked at the wait sheet. The UI test attaches a screenshot named `quit-waits-for-a-save`.
+
+### Edits this run did not make
+
+`proposals.py freeze` reports hunks with origin `other` in UTERM-003, UTERM-017, UTERM-042, UTERM-058, UTERM-072,
+and UTERM-075. `proposals.py check` reports pending overrides on UTERM-048, 049, 052, 053, and 080. They are left for
+the user.

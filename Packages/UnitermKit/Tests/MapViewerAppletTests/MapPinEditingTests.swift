@@ -48,8 +48,8 @@ final class MapPinEditingTests: XCTestCase {
 
     XCTAssertEqual(applet.filePinsShown.count, 3)
     XCTAssertTrue(applet.isDirty)
-    XCTAssertEqual(
-      applet.unsavedWork, [AppletUnsavedWork(label: "places.geojson", tab: applet.selected.id)])
+    XCTAssertEqual(applet.unsavedWork.map(\.label), ["places.geojson"])
+    XCTAssertEqual(applet.unsavedWork.map(\.tab), [applet.selected.id])
     XCTAssertEqual(applet.title, "places.geojson \u{2014} Edited")
 
     let changesBeforeSave = host.changes
@@ -137,7 +137,7 @@ final class MapPinEditingTests: XCTestCase {
 
     XCTAssertEqual(applet.unsavedWork.first?.label, "Untitled")
 
-    let saved = await applet.saveUnsavedWork()
+    let saved = await applet.saveUnsavedWork(applet.unsavedWork)
 
     XCTAssertTrue(saved)
     XCTAssertEqual(asked.first?.0, "Pins.geojson")
@@ -162,7 +162,7 @@ final class MapPinEditingTests: XCTestCase {
     applet.addPin(at: GeoCoordinate(latitude: 1, longitude: 1))
     await settle(applet)
 
-    applet.writeFile = { [applet] bytes, url in
+    applet.writeFile = { [applet] bytes, url, _ in
       await MainActor.run {
         applet.addPin(at: GeoCoordinate(latitude: 2, longitude: 2))
       }
@@ -315,7 +315,7 @@ final class MapPinEditingTests: XCTestCase {
     applet.addPin(at: GeoCoordinate(latitude: 1, longitude: 1))
     await settle(applet)
 
-    let saved = await applet.saveUnsavedWork()
+    let saved = await applet.saveUnsavedWork(applet.unsavedWork)
 
     XCTAssertFalse(saved)
     XCTAssertTrue(applet.isDirty)
@@ -1043,7 +1043,7 @@ final class PinEditSafetyTests: XCTestCase {
     let (started, startedSignal) = AsyncStream.makeStream(of: Void.self)
     let (release, releaseSignal) = AsyncStream.makeStream(of: Void.self)
 
-    applet.writeFile = { _, _ in
+    applet.writeFile = { _, _, _ in
       startedSignal.yield()
 
       for await _ in release { break }
@@ -1081,7 +1081,7 @@ final class PinEditSafetyTests: XCTestCase {
     let (started, startedSignal) = AsyncStream.makeStream(of: Void.self)
     let (release, releaseSignal) = AsyncStream.makeStream(of: Void.self)
 
-    applet.writeFile = { _, _ in
+    applet.writeFile = { _, _, _ in
       startedSignal.yield()
 
       for await _ in release { break }
@@ -1122,7 +1122,7 @@ final class PinEditSafetyTests: XCTestCase {
     let (release, releaseSignal) = AsyncStream.makeStream(of: Void.self)
 
     applet.chooseSaveLocation = { _, _ in target }
-    applet.writeFile = { _, _ in
+    applet.writeFile = { _, _, _ in
       startedSignal.yield()
 
       for await _ in release { break }

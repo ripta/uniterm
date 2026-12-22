@@ -193,6 +193,10 @@ extension PaneInspection {
         "unsaved", "Unsaved work",
         snapshot.unsavedWork.isEmpty
           ? "none" : snapshot.unsavedWork.map(\.label).joined(separator: ", ")),
+      text(
+        "saving", "Saves under way",
+        snapshot.savesUnderWay.isEmpty
+          ? "none" : snapshot.savesUnderWay.map(\.label).joined(separator: ", ")),
       text("directory", "Current directory", snapshot.currentDirectory ?? "none"),
       InspectorField(
         id: "closed-stamps", label: "Closed tab stamps",

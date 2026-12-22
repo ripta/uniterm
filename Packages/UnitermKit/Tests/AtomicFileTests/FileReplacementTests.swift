@@ -70,6 +70,22 @@ final class FileReplacementTests: XCTestCase {
     XCTAssertEqual(try leftovers(), [])
   }
 
+  /// Catches a declined replace that changes the file, leaves its staged file behind, or reports
+  /// success. The bytes are already written beside the file when the replace is declined.
+  func testADeclinedReplaceLeavesTheFileAndNoStagedFile() async throws {
+    let url = folder.appendingPathComponent("declined.geojson")
+    try Data("old".utf8).write(to: url)
+
+    let result = await FileReplacement.write(Data("new".utf8), to: url) { false }
+
+    guard case .failure(let error) = result, error is FileReplacement.Declined else {
+      return XCTFail("the declined replace did not say so: \(result)")
+    }
+
+    XCTAssertEqual(try Data(contentsOf: url), Data("old".utf8))
+    XCTAssertEqual(try leftovers(), [])
+  }
+
   /// Catches two saves to one new path that share a temporary name, or one that fails because the
   /// other created the file first. Neither found a file there, and each must report its own
   /// result. Every attempt succeeds, the file holds one of the writes whole, and no temporary file

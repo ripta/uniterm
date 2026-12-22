@@ -65,12 +65,33 @@ public enum CloseDialog {
     await ask(request, window, lifetime: lifetime)
   }
 
+  /// Shows the wait for saves under way, and returns true when the user chose to stop them. It is
+  /// always a sheet, since a modal alert would hold the main thread while the save needs it. A
+  /// window that is not on screen is brought forward first.
   @MainActor
-  private static func ask(
-    _ request: CloseConfirmation, _ window: NSWindow?, lifetime: LinkLifetime?
-  ) async -> Bool {
-    if lifetime?.hasEnded == true { return false }
+  public static let presentSaveWait: HandoffConfirmer = { request, window, lifetime in
+    guard let window, lifetime?.hasEnded != true else { return false }
 
+    if !window.isVisible || window.isMiniaturized {
+      WindowSet.bringForward(window)
+      NSApp.activate()
+    }
+
+    let alert = alert(for: request, identifier: "save-wait")
+    let handler = lifetime?.onEnd { [weak window] in
+      window?.endSheet(alert.window, returnCode: .alertFirstButtonReturn)
+    }
+
+    let response = await alert.beginSheetModal(for: window)
+
+    lifetime?.removeHandler(handler)
+
+    return response == .alertSecondButtonReturn
+  }
+
+  /// The alert a question shows. Cancel comes first and takes Return.
+  @MainActor
+  private static func alert(for request: CloseConfirmation, identifier: String) -> NSAlert {
     let alert = NSAlert()
     alert.alertStyle = .warning
     alert.messageText = request.title
@@ -83,7 +104,18 @@ public enum CloseDialog {
     alert.addButton(withTitle: request.confirmTitle)
     alert.buttons[0].keyEquivalent = "\r"
     alert.buttons[1].keyEquivalent = ""
-    alert.window.setAccessibilityIdentifier("close-confirmation")
+    alert.window.setAccessibilityIdentifier(identifier)
+
+    return alert
+  }
+
+  @MainActor
+  private static func ask(
+    _ request: CloseConfirmation, _ window: NSWindow?, lifetime: LinkLifetime?
+  ) async -> Bool {
+    if lifetime?.hasEnded == true { return false }
+
+    let alert = alert(for: request, identifier: "close-confirmation")
 
     let response: NSApplication.ModalResponse
 
@@ -130,6 +162,19 @@ public struct UnsavedQuestion: Sendable, Equatable {
     self.detail = detail
     self.labels = labels
     self.discardTitle = discardTitle
+  }
+}
+
+extension UnsavedQuestion {
+  /// What a question adds once a stopped save's edits have nowhere to be kept. Empty when the user
+  /// stopped none.
+  static func lostEdits(of stopped: [String]) -> String {
+    switch stopped.count {
+    case 0: return ""
+    case 1: return " The edits to \u{201C}\(stopped[0])\u{201D}, whose save you stopped, are lost."
+    default:
+      return " The edits to the \(stopped.count) files whose saves you stopped are lost."
+    }
   }
 }
 

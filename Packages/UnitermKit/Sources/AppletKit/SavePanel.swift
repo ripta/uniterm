@@ -91,16 +91,24 @@ public typealias SavePanelPresenter =
 /// The system's save panel.
 public enum SystemSavePanel {
   /// Shows the panel and waits for the user. A window that is missing or not on screen gets an
-  /// app-modal panel instead of a sheet.
+  /// app-modal panel instead of a sheet. A cancelled task dismisses its sheet and gets nil.
   @MainActor
   public static func pick(_ request: SavePanelRequest, over window: NSWindow?) async
     -> SavePanelChoice?
   {
-    if let window, window.isVisible {
-      return await withCheckedContinuation { continuation in
-        let session = begin(request, over: window) { continuation.resume(returning: $0) }
+    guard !Task.isCancelled else { return nil }
 
-        if session == nil { continuation.resume(returning: nil) }
+    if let window, window.isVisible {
+      let shown = ShownPanel()
+
+      return await withTaskCancellationHandler {
+        await withCheckedContinuation { continuation in
+          shown.session = begin(request, over: window) { continuation.resume(returning: $0) }
+
+          if shown.session == nil { continuation.resume(returning: nil) }
+        }
+      } onCancel: {
+        Task { @MainActor in shown.session?.dismiss() }
       }
     }
 
@@ -140,6 +148,11 @@ public enum SystemSavePanel {
 
       window.endSheet(panel, returnCode: .cancel)
     }
+  }
+
+  @MainActor
+  private final class ShownPanel {
+    var session: SavePanelSession?
   }
 
   @MainActor

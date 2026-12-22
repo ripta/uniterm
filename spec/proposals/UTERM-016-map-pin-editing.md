@@ -296,3 +296,5 @@ Replaced by: UTERM-040
 
 - UTERM-008: Map Viewer Applet
 - RFC 7946: The GeoJSON Format
+- [UTERM-083](UTERM-083-dont-save-and-a-map-write-under-way.md): a close, a quit, Clear File Pins, and opening another file wait for a map save
+  under way before they ask

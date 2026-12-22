@@ -206,10 +206,10 @@ extension MapViewerApplet {
       return .questionPending
     }
 
-    let holding = tabs.filter { live.contains($0.id) && $0.hasUnsavedWork }
+    let holds = tabs.contains { live.contains($0.id) && ($0.hasUnsavedWork || $0.isSaving) }
 
-    if !holding.isEmpty {
-      guard await settleUnsaved(of: holding) else { return .declined }
+    if holds {
+      guard await settleUnsaved(of: live) else { return .declined }
     }
 
     // The question and the saves took turns of the main actor, and a tab may have closed meanwhile.
@@ -228,10 +228,11 @@ extension MapViewerApplet {
     return .closed
   }
 
-  /// Asks about the tabs that hold unsaved pins, and saves them when the user says so. False when
-  /// the close should not go on. A tab that gained edits while the user was asked is asked about
-  /// again, so a close never drops pins the question did not name.
-  private func settleUnsaved(of holding: [MapTab]) async -> Bool {
+  /// Waits for the saves of the closing tabs, then asks about their unsaved pins, and saves them
+  /// when the user says so. False when the close should not go on. A tab that gained edits while
+  /// the user was asked is asked about again, so a close never drops pins the question did not
+  /// name. The saves of the pane's other tabs go on.
+  private func settleUnsaved(of closing: Set<AppletTabID>) async -> Bool {
     guard let host else { return false }
 
     let lifetime = LinkLifetime()
@@ -242,29 +243,37 @@ extension MapViewerApplet {
       if closeQuestion === lifetime { closeQuestion = nil }
     }
 
-    let question = AppletUnsavedQuestion(
-      title: holding.count == 1
-        ? "Do you want to save the changes to \u{201C}\(holding[0].displayName)\u{201D}?"
-        : "Do you want to save the changes to \(holding.count) maps?",
-      detail: "Your changes will be lost if you do not save them.",
-      labels: holding.map(\.displayName))
+    let acted = { [self] in tabs.filter { closing.contains($0.id) } }
 
-    switch await host.applet(self, askUnsaved: question, lifetime: lifetime) {
-    case .cancel:
-      return false
+    let party = UnsavedParty(
+      id: ObjectIdentifier(self), unsaved: { acted().compactMap(\.unsavedWork) },
+      saving: { acted().compactMap(\.saveUnderWay) },
+      untilSavesEnd: { for tab in acted() { await tab.untilSaveEnds() } },
+      stopSaves: { ids in for tab in acted() where ids.contains(tab.id) { tab.stopSaves() } },
+      save: { [self] in await saveUnsavedWork($0) })
 
-    case .discard:
-      return !closed
+    let settlement = UnsavedSettlement(
+      parties: { [party] },
+      waitDetail: {
+        "Close and Stop Saving stops each write before it replaces its file. The edits then stay "
+          + "only for Reopen, until uniterm quits."
+      },
+      stopTitle: "Close and Stop Saving", lifetime: lifetime,
+      awaitSaves: { [self] wait, lifetime in
+        await host.applet(self, awaitSaves: wait, lifetime: lifetime)
+      },
+      ask: { [self] listed, _ in
+        let question = AppletUnsavedQuestion(
+          title: listed.count == 1
+            ? "Do you want to save the changes to \u{201C}\(listed[0].label)\u{201D}?"
+            : "Do you want to save the changes to \(listed.count) maps?",
+          detail: "Your changes will be lost if you do not save them.",
+          labels: listed.map(\.label))
 
-    case .save:
-      for tab in holding {
-        guard !closed, tabByID[tab.id] === tab else { continue }
+        return await host.applet(self, askUnsaved: question, lifetime: lifetime)
+      })
 
-        guard await saveForClose(tab) else { return false }
-      }
-
-      return !closed && holding.allSatisfy { !($0.hasUnsavedWork && tabByID[$0.id] === $0) }
-    }
+    return await settlement.run() && !closed
   }
 
   /// Keeps a closed tab for reopening. The stamp is taken now, so it orders the close against every

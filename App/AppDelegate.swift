@@ -680,6 +680,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // writes on once this instance holds the layout lock, so a second instance writes none.
     let canvasSidecars = CanvasSidecars(directory: try? layoutDirectory())
 
+    #if DEBUG
+      MapViewerApplet.holdWrites = MapWriteHoldTestHook.hold(environment: debugEnvironment)
+    #endif
+
     let restorationList: [AppletRestoration] = [
       TerminalApplet.restoration(
         engine: engine, directories: directories, scrollbackStore: scrollbackStore),
@@ -999,9 +1003,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// Whether a quit already waits for the layout read.
   var isHoldingQuit: Bool { layoutPersistence?.isHoldingQuit == true }
 
-  /// `WindowSet.shouldQuit` decides whether to ask, and what about. It answers at once when
-  /// nothing is unsaved and nothing runs. The answer may come later, so AppKit waits for it. A
-  /// second Cmd-Q while the question is open does not stack another one.
+  /// `WindowSet.shouldQuit` decides whether to wait and ask, and what about. It answers at once when
+  /// no save is under way, nothing is unsaved, and nothing runs. The answer may come later, so
+  /// AppKit waits for it. A second Cmd-Q while the wait or a question is open does not stack another
+  /// one.
   ///
   /// A confirmed quit then waits, within a short bound, for WebKit to write the browser's cookies.
   /// WebKit writes them on its own schedule, so a login made just before Cmd-Q is otherwise lost.
