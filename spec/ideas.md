@@ -698,12 +698,25 @@ tooltip, so the short form loses nothing. The column is as wide as the date form
 full timestamp on every row would need about half as much width again, which a narrow pane cannot spare.
 
 The pane holds several folders as tabs. Each tab is one folder, with its own Back history and its own picked row,
-and its title is the folder's name. The tab bar is the one every applet shares: a strip above the content with
+and its title is the folder's name. When two tabs' folders share a name, each title shows more of its path, such as
+`uniterm/spec`, until the titles differ. The tab bar is the one every applet shares: a strip above the content with
 equal-width tabs and a close button on each, hidden while only one tab is open (`AppletKit/AppletTabBar.swift:221`).
 
+The listing shows every entry, hidden files included, sorted by name. There is no other sort order and no filter.
+
 The user drags entries out of the listing and drops files into it. A row dragged out carries its file, so it can go
-to another pane, which opens it, or to another app. Files dropped on the listing go into the folder it shows. That
-makes the explorer write to the file system, not only read it.
+to another pane, which opens it, or to another app. Files dropped on the listing go into the folder it shows, and
+files dropped on a folder's row go into that folder. A drop moves the files. Holding Option copies them instead, as
+in Finder. When the folder already holds an entry with the same name, the drop is refused for that file and nothing
+is overwritten.
+
+The user can also rename an entry and move it to the Trash. So the explorer writes to the file system, not only
+reads it.
+
+Where other applets already have a rule, the explorer follows it. A pane opened from another pane starts in that
+pane's directory, as a new terminal pane does. It claims `public.folder` below the terminal's rank, so a folder still
+opens in a terminal by default and Open With offers the explorer. Programs reach it as they reach any applet, through
+the commands and control modes it declares, with paths under the path-reading power.
 
 No applet does this. The shipped applet types are the terminal, the viewers, the browser, the REPL, Questions, and the
 canvas (`AppletCatalog/BuiltInApplets.swift:16`). The image viewer lists a folder only to step through its images
@@ -731,12 +744,11 @@ needs nothing new there. No applet starts a file drag today, so the drag source 
 itself keeps it from the host's open-as-a-batch path (`AppletKit/Applet.swift:200`), which is what the listing does
 with a drop. The copy or move behind a drop runs off the main thread, like the listing.
 
-Still open: whether a drop into the listing moves or copies, and what it does when a name is taken; whether a drop on
-a folder's row goes into that folder; whether the explorer changes files in other ways, with rename and trash; hidden
-files, sorting, filtering, and live refresh; which folder it starts in when opened from another pane; how the user
-opens a folder in a new tab; what two tabs show as titles when their folders share a name; whether it claims
-`public.folder` at a lower rank, so Open With can reach it; and whether programs can drive it or read its listing,
-which would fall under the path-reading power.
+Still open: whether a drop from another volume moves or copies, since Finder copies there; whether folders sort
+before files; live refresh when the folder changes on disk; how rename and Trash are invoked; which commands and
+control modes it declares for programs; and what New Tab does. Applets have two rules for New Tab. The terminal opens
+a tab at once in the selected tab's directory (`AppletKit/TabOpening.swift:22`). A viewer asks for a file first
+(`AppletKit/SourceAdds.swift:82`).
 
 ## CLI: list and query panes and tabs
 
