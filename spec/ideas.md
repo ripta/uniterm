@@ -609,12 +609,9 @@ Claude Code's `AskUserQuestion` tool asks one to four multiple-choice questions 
 Claude Code hook that shows those questions as a tab in uniterm's Questions pane instead. The user need not focus the
 Claude pane to answer. This builds on UTERM-022, which provides the pane, the form spec, and `uniterm ask form`.
 
-It is blocked on the form spec. Each option carries a `label` and a `description`, and the description is how
-Claude explains a choice. A form choice is a bare string (`QuestionForm/FormSpec.swift:95`,
-`QuestionForm/FormSpecReader.swift:301`), so the description has no faithful place. Folding it into the label, or
-listing the descriptions in a paragraph above the question, shows the question worse than the terminal does. The idea
-needs a per-choice detail in the form spec first, as a proposal that changes UTERM-022's form contract. The same
-change serves the elicitation idea below.
+The form spec can show it. Each option carries a `label` and a `description`, and the description is how Claude
+explains a choice. Under UTERM-084, a form choice is an object with a `value`, a `label`, and a `detail`, and `multi`
+takes `other` as `choice` does.
 
 The Claude Code side works today. A `PreToolUse` hook with the matcher `AskUserQuestion` receives the tool's input:
 a `questions` array, each with `question`, `header`, `options` of `label` and `description`, and `multiSelect`.
@@ -635,7 +632,8 @@ Code shows its own dialog. One form per requester at a time means a second quest
 
 Still open: where the hook lives, such as a script shipped in the app bundle, a `uniterm` subcommand, or a documented
 recipe. Also open: what a Cancel in the form does. It could deny the tool call, or fall through to the terminal dialog.
-The first build step after the form change is to capture one real hook input, to confirm the mapping.
+UTERM-084's first As built block holds a captured hook input, which confirms the mapping of the input. The hook's
+output has not been run.
 
 ## Claude Code: MCP elicitation as a Questions form
 
@@ -649,14 +647,14 @@ Claude Code has a hook for it. The `Elicitation` event matches on the MCP server
 answers the server, and no dialog appears. The `content` keys are the schema's property names. A hook that exits 0
 with no output leaves the request to the dialog. See https://code.claude.com/docs/en/hooks, "Elicitation".
 
-Form mode is blocked on the form spec, for two reasons. Both come from the MCP spec's "Requested Schema", checked in the
-2025-11-25 and 2026-07-28 revisions (https://modelcontextprotocol.io/specification/2026-07-28/client/elicitation).
+The form spec can show form mode. UTERM-084 added what two parts of the MCP spec's "Requested Schema" need, checked in
+the 2025-11-25 and 2026-07-28 revisions (https://modelcontextprotocol.io/specification/2026-07-28/client/elicitation).
+Its first As built block holds a captured hook input.
 
 - Titled enums give each option a `const` value and a `title` label: `oneOf` for single select, and `anyOf` under
-  `items` for multi select. A form choice is one string that is both the label and the answer, so it cannot show the
-  title and return the value.
-- String properties may carry a `format` of `email`, `uri`, `date`, or `date-time`. The form spec has no such
-  types, so a date would be typed as text against a pattern, with no picker.
+  `items` for multi select. A form choice object takes them as its `value` and `label`.
+- String properties may carry a `format` of `email`, `uri`, `date`, or `date-time`. The form spec has the `email`,
+  `url`, `date`, and `date-time` types for them.
 
 The rest maps directly. A string maps to `string` with `minLength` and `maxLength`, a number or integer to `number` or
 `integer` with `minimum` and `maximum` (`QuestionForm/FormSpec.swift:123`), a boolean to `boolean`, an untitled `enum`

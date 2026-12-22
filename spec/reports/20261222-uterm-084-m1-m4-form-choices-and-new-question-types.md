@@ -426,3 +426,42 @@ assertion, the old fixture failed with "("5768192") is not equal to ("5760000")"
 `ImageZoomTests` ran 29 of 29 in the VM, and `make fmt-check`, `make lint`, and `make check` pass. Neither sighting
 was reproduced by timing alone. The entry in `spec/flaky-tests.md` records the sighting, the cause, and the change. It
 has no N and no Count line, since both sightings were local.
+
+## Row review
+
+The review ran over the row's eight commits. Its fixes are in "Keep a resolved tab's seconds, and say Choose and URL in new messages",
+which carries the proposals and this report.
+
+- CONFIRMED: a year-0000 `date-time` lost its seconds on the resolved tab, since the template used for an era has no
+  seconds field. Fixed, with a test that failed first, reading "Jul 15, 1 BC at 10:00 AM".
+- Proposal: UTERM-022's new Decision Log entry left out the four new types. A second entry now names them, their caps,
+  and UTERM-084. The freeze reports nothing on UTERM-022.
+- Proposal: no entry recorded that a free text equal to a label, past a button that does not validate, is sent as an
+  `{"other": ...}` record. Recorded, as a run best guess. It follows UTERM-022's rule that such a button submits
+  unchecked.
+- Note, fixed: choice questions kept their own copy of the Clear link styling. They use the shared helper now.
+- Note, fixed: the fuzz seed had no `boolean`, `text`, `integer`, or `color` question and missed six keys.
+- Note, fixed: the two Claude Code ideas in `spec/ideas.md` still said the form spec blocks them. Only the statements
+  this row made false changed, and neither idea's status.
+- Note, not a finding: M4 is DONE with the user's checks unheld, as the approved plan says. Once the proposal is
+  implemented it is frozen, so a check that fails needs a fix outside it.
+- `adr-impact`: no conflict across the four milestones, and no version should have moved. ADR-13, ADR-14, ADR-08,
+  ADR-07, and ADR-04 consistent. No decision earns an ADR. Three ADVISORY notes against ADR-17, which is proposed: the
+  new messages said Pick beside a Choose button, and a `url` question's space message said address. Both fixed. The
+  third stays for the user: the empty state reads "No date" on a `date-time` question too.
+- `adr-impact`, on the applet-attribute rule: text substitution is state the system hands a text field without a
+  word. The run turned it off for `email` and `url` fields as a best guess, and filed the `string` case. Both go to
+  the user as explicit decisions in the final report.
+
+### Checks, on the final tree
+
+| Check | Result |
+|---|---|
+| `make fmt-check`, `make lint`, `make check` | pass |
+| Full `test-package`, in the VM | 7925 tests, 45 skipped, 0 failures |
+| `fuzz`, in the VM | 36 tests, 0 failures |
+| `QuestionsUITests`, `QuestionsWireUITests`, `FormLayoutUITests`, in the VM | 37 tests, 0 failures |
+
+The sixteen screenshots were taken again from this run, so they show the final code. The package run left four helper
+crash reports in the VM, from the tests' fault injection. No UI run left a crash report or reached a process outside
+the build. The scope is the row's list again, since the fixes sit in the same paths.

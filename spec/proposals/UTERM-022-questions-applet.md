@@ -1105,6 +1105,11 @@ user's own runs below confirm what those covered.
   the additive rule of the Risks entry "The form spec becomes a published contract". The same holds for the JSON result
   shape in the Risks entry "`uniterm ask`'s output and exit codes become a published contract", and for the output
   clause of the 2026-11-23 entry above. The exit codes keep their rule.
+- 2026-12-22: Superseded in part by UTERM-084. The type table of "Questions and answer types" gains four types: `email`
+  and `url`, which answer text that passes their own grammar, and `date` and `date-time`, which answer from native
+  pickers. An `email` answer is capped at 1024 bytes, though no address past 254 passes, and a `url` answer at 4096. A
+  `date` answer is 10 bytes. A `date-time` default is capped at 64 bytes, and its answer at 69. UTERM-084 holds these
+  types and their rules.
 
 ## References
 

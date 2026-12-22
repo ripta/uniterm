@@ -40,7 +40,14 @@ final class FormSpecFuzzTests: XCTestCase {
       {"id": "u", "text": "t", "type": "url", "default": "http://a:b@[v1.x]:80/%20?q#f",
        "validate": {"minLength": 1, "maxLength": 4096}},
       {"id": "d", "text": "t", "type": "date", "default": "2026-12-21"},
-      {"id": "w", "text": "t", "type": "date-time", "default": "2026-12-21T15:11:07.25-08:00"}],
+      {"id": "w", "text": "t", "type": "date-time", "default": "2026-12-21T15:11:07.25-08:00"},
+      {"id": "b", "text": "t", "detail": "d", "type": "boolean", "required": true, "default": true},
+      {"id": "x", "text": "t", "type": "text", "multiline": true, "placeholder": "p", "default": "a\\nb",
+       "validate": {"maxLength": 100}},
+      {"id": "i", "text": "t", "type": "integer", "placeholder": "p", "default": 3,
+       "validate": {"minimum": 0, "exclusiveMaximum": 10}},
+      {"id": "k", "text": "t", "type": "color", "default": "#1a2B3c"},
+      {"id": "p", "text": "t", "type": "file", "mode": "directory", "types": ["public.folder"]}],
      "actions": [{"id": "ok", "role": "primary"}, {"id": "c", "role": "cancel"}]}
     """
 
