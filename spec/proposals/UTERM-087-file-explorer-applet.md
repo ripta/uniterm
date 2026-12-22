@@ -1,6 +1,6 @@
 # UTERM-087: A File Explorer Applet Lists a Folder in Tabs, and Moves, Renames, and Trashes Files
 
-**Status:** draft
+**Status:** accepted
 **Created:** 2026-12-22
 **Updated:** 2026-12-22
 
@@ -19,9 +19,9 @@
 
 - UTERM-015 — its catalog rule that no two applets claim one type at one rank. "Several applets may offer one type below
   its owner" relaxes it to one owner per type. UTERM-015 is implemented, so its text stays as the record of what
-  shipped, with a "Superseded in part by UTERM-087" marker once this proposal is accepted.
+  shipped. It gets a "Superseded in part by UTERM-087" marker when M7 changes the rule.
 - UTERM-083 — its applet contract for saves under way. "A close or quit waits while a copy or move runs" widens it to
-  copies and moves. It is implemented too, and gets the same marker.
+  copies and moves. It is implemented too, and gets the same marker when M12 widens the contract.
 
 ## ADR Deviations
 
@@ -978,6 +978,8 @@ A drop moves files within one volume. Copies come in M10.
 
 - 2026-12-22: M10 is split into M10 for copies, M11 for progress and waiting copies, M12 for the close that waits, and
   M13 for file promises. Later milestones moved up by three, and entries above name them by their new numbers.
+
+- 2026-12-22: The user accepted the proposal, with every question settled.
 
 ## References
 
