@@ -702,23 +702,24 @@ and its title is the folder's name. When two tabs' folders share a name, each ti
 `uniterm/spec`, until the titles differ. The tab bar is the one every applet shares: a strip above the content with
 equal-width tabs and a close button on each, hidden while only one tab is open (`AppletKit/AppletTabBar.swift:221`).
 
-The listing shows every entry, hidden files included, sorted by name. There is no other sort order and no filter.
+The listing shows every entry, hidden files included. Folders come first, then files, each sorted by name. There is
+no other sort order and no filter. The listing refreshes by itself when the folder changes on disk.
 
-The user drags entries out of the listing and drops files into it. A row dragged out carries its file, so it can go
-to another pane, which opens it, or to another app. Files dropped on the listing go into the folder it shows, and
-files dropped on a folder's row go into that folder. A drop moves the files. Holding Option copies them instead, as
-in Finder. When the folder already holds an entry with the same name, the drop is refused for that file and nothing
-is overwritten.
+The user drags entries out of the listing and drops files into it. A row dragged out carries its file, so it can go to
+another pane, which opens it, or to another app. Files dropped on the listing go into the folder it shows, and files
+dropped on a folder's row go into that folder. A drop moves the files. Holding Option copies them instead, as in
+Finder. A drop from another volume copies, since a move across volumes cannot be done in one step. When the folder
+already holds an entry with the same name, the drop is refused for that file and nothing is overwritten.
 
 The user can also rename an entry and move it to the Trash. So the explorer writes to the file system, not only
 reads it.
 
 Where other applets already have a rule, the explorer follows it. A pane opened from another pane starts in that
 pane's directory, as a new terminal pane does. It claims `public.folder` below the terminal's rank, so a folder still
-opens in a terminal by default and Open With offers the explorer. Its tabs start in a directory, so New Tab follows the terminal's rule: it opens a
-tab at once in the selected tab's folder (`AppletKit/TabOpening.swift:22`). Rename and Move to Trash are applet
-commands, so they sit in the menu and the palette like any applet's. Programs reach it as they reach any applet,
-through the commands and control modes it declares, with paths under the path-reading power.
+opens in a terminal by default and Open With offers the explorer. Its tabs start in a directory, so New Tab follows
+the terminal's rule: it opens a tab at once in the selected tab's folder (`AppletKit/TabOpening.swift:22`). Rename and
+Move to Trash are applet commands, so they sit in the menu and the palette like any applet's. Programs reach it as
+they reach any applet, through the commands and control modes it declares, with paths under the path-reading power.
 
 No applet does this. The shipped applet types are the terminal, the viewers, the browser, the REPL, Questions, and the
 canvas (`AppletCatalog/BuiltInApplets.swift:16`). The image viewer lists a folder only to step through its images
@@ -746,8 +747,14 @@ needs nothing new there. No applet starts a file drag today, so the drag source 
 itself keeps it from the host's open-as-a-batch path (`AppletKit/Applet.swift:200`), which is what the listing does
 with a drop. The copy or move behind a drop runs off the main thread, like the listing.
 
-Still open: whether a drop from another volume moves or copies, since Finder copies there; whether folders sort
-before files; and live refresh when the folder changes on disk.
+The refresh has a mechanism to build on. The text and map viewers already watch a file and its folder through a
+dispatch source on a descriptor, on a queue of the watcher's own (`FileWatching/FileWatcher.swift:230`). That
+watcher delivers only when its one file changes, so the explorer needs a form that reports any change in the folder.
+A dispatch source on a folder fires when an entry is added, removed, or renamed. It does not fire when a file already
+in the folder is written, so that file's Modified and Size would go stale.
+
+Still open: how the listing learns that a file in it was written. FSEvents reports that, and the dispatch source does
+not.
 
 ## CLI: list and query panes and tabs
 
