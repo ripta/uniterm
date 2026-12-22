@@ -172,6 +172,25 @@ refused, because the name is taken. A user who trusts the half copy and erases t
 
 **Decided by:** user, 2026-12-22
 
+### A staging entry carries the date Finder reads as an unfinished copy
+
+Decision: while a copy runs, its staging entry carries a creation date of 24 January 1984. Finder draws an entry with
+that date greyed out and will not open it. So a person who looks at the same folder in Finder sees that the entry is not
+finished.
+
+- The staging rule stays as it is. The date is a second signal, for Finder. Nothing in the explorer's own safety rests
+  on it.
+- The explorer puts the entry's real dates back before it gives the entry its final name. A finished entry never carries
+  the date.
+- An entry left behind by a crash keeps the date, so Finder goes on showing it as unfinished.
+- Finder does not document this. Its own copies set the date, and it is known from observation. This proposal and
+  `docs/glossary.md` record that the explorer relies on it, and what it does.
+
+Rationale: hidden files do not show in Finder by default, and a staging entry that does show looks like any other file
+there. Finder already has a sign for a copy under way, and using it costs one metadata write.
+
+**Decided by:** user, 2026-12-22
+
 ### A volume with no exclusive rename takes no new names
 
 Decision: on a volume that cannot make a name only when it is free, the explorer refuses every step that puts an entry
@@ -447,6 +466,9 @@ drive leaves one behind. Hidden files are listed, so the entry shows.
   can end it, and a half-copied folder that looks whole can cost the user files. Mitigation: "A copy arrives whole or
   not at all" leaves nothing under the final name, and refuses a copy up front when the destination lacks room. A notice
   lists what finished and what did not. Nothing is retried on the next launch, per ADR-03.
+- **Finder stops reading the date as an unfinished copy** — likelihood: low, impact: low. The behavior is undocumented.
+  Mitigation: no safety rests on it. The staging entry would then show in Finder as an ordinary file under its staging
+  name. M13 has the user look at a running copy in Finder.
 - **The free space a volume reports is wrong** — likelihood: low, impact: low. A quota or another writer can make it so.
   Mitigation: a copy that runs out of room removes its staging entry, so the destination is as it was.
 - **Widening the contract breaks the waiting close for saves** — likelihood: low, impact: high. A save cut short loses
@@ -485,6 +507,8 @@ Two facts the design rests on are checked before any applet code.
 - A probe on APFS, on ExFAT, and on a network share records whether an exclusive rename works, and whether the volume's
   `VOL_CAP_INT_RENAME_EXCL` capability agrees with what the call does
 - A probe records the free space a network share reports, beside what the share can in fact hold
+- A probe sets a creation date of 24 January 1984 on a file and on a folder, on APFS and on a network share, and records
+  whether it reads back, and whether the modification date must be set too for Finder to grey the entry
 
 ### M2: The applet shell
 
@@ -638,6 +662,10 @@ A drop moves files within one volume. Copies come in M10.
 - Before a copy writes anything, it adds up the size of what it will copy and compares that with the free space the
   destination volume reports. With too little room the copy is refused, and a notice says how much it needs and how much
   is free. A test pins it with an injected figure
+- A staging entry carries a creation date of 24 January 1984 while its copy runs, and the finished entry carries the
+  source's dates. A test reads both
+- A test ends a copy just before the entry takes its final name, and the entry left behind is still under its staging
+  name
 - A copy that runs out of room part way, though the check passed, stops and removes its staging entry
 - A test ends a copy at a full disk, at a stop, and at a crash, and in each nothing is left under the final name
 - A copy or a promise onto a volume that has no exclusive rename is refused before the copy starts, with a notice that
@@ -685,6 +713,8 @@ A drop moves files within one volume. Copies come in M10.
 - The Pane Inspector shows the explorer's tabs and their folders, and publishes no folder listing
 - `README.md` and `docs/glossary.md` name the File Explorer among the applets, and `docs/scripting.md` lists it among
   the applets with tabs and says what a folder open does when the explorer is the choice
+- `docs/glossary.md` says what a staging entry is, and that it carries the date Finder reads as an unfinished copy, with
+  a note that Finder does not document the date
 - The "File explorer applet" section leaves `spec/ideas.md`
 
 ### M13: The user's check
@@ -693,6 +723,8 @@ A drop moves files within one volume. Copies come in M10.
 
 - The user browses, opens files, and uses tabs in a built app, and confirms the layout and the icons
 - The user drags entries to another app and from another app, with and without Option, and across volumes
+- The user starts a large copy and looks at the destination folder in Finder, and confirms the staging entry is greyed
+  out while it runs and the finished entry is not
 - The user renames and trashes entries, and confirms the keys
 
 ## Decision Log
@@ -758,6 +790,9 @@ A drop moves files within one volume. Copies come in M10.
   "How an entry gets its final name on a volume with no exclusive rename". The user accepted that nothing can then be
   put on an ExFAT volume. M1's probe of a name reservation is dropped with the option that needed it.
 - 2026-12-22: The user accepted the ADR-05 P4 deviation. A call parked in the kernel is outside uniterm's control.
+
+- 2026-12-22 (addition): The user chose that a staging entry carries Finder's date for an unfinished copy, 24 January
+  1984, beside the staging rule, and that uniterm documents its reliance on that undocumented date.
 
 ## References
 
