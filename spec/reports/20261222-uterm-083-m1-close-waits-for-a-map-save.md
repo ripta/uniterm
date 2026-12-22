@@ -18,7 +18,8 @@ live in this repo, so the code commits are the specs commits.
 | UTERM-084 M3 | QUEUED |
 | UTERM-084 M4 | QUEUED |
 
-No row is held or blocked, and `proposals.py next` skipped none. The run is serial, with no row branch or worktree. No
+The UTERM-083 M1 row is finished: UTERM-083 is implemented, and its row moved to `history.md`. No row is held or
+blocked, and `proposals.py next` skipped none. The run is serial, with no row branch or worktree. No
 pins.
 
 This Mac has no Xcode, so builds and package tests run in the Tart VM `uniterm-ui`, and UI classes run through
@@ -226,4 +227,6 @@ which proves nothing about a flake. The fixes touch no image viewer code.
   the unfixed code confirmed it. No UI test closed one of several tabs with unsaved pins. Fixed in the row review's
   commit, since the fix is the same forwarding in the same file. Its tests are `testAMapTabCloseOverUnsavedPinsAsks`
   and the UI test `testClosingAnEditedMapTabAsks`.
-- A program that keeps editing a map holds a close or a quit at its question. Open. See the bug file named below.
+- A program that keeps editing a map holds a close or a quit at its question. Open. Filed as
+  `spec/bugs/20261222-a-program-that-keeps-editing-a-map-holds-a-close-or-a-quit-at-its-question.md`, committed as "File that a program that keeps
+  editing a map holds a close at its question". It lays out four options for the bound.
