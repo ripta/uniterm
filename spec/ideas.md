@@ -706,3 +706,85 @@ files, with rename, move, and trash, or only browses and opens; hidden files, so
 which folder it starts in when opened from another pane; whether it claims `public.folder` at a lower rank, so Open
 With can reach it; and whether programs can drive it or read its listing, which would fall under the path-reading
 power.
+
+## CLI: list and query panes and tabs
+
+**Status:** open
+**Captured:** 2026-12-22
+**Extends:** "Automations scriptable from Bash"
+
+Give the `uniterm` command a verb that lists or queries panes and tabs, so a shell script can ask how many panes a
+window has, how many tabs a pane has, and what each pane and tab reports. The output is structured, such as JSON, so
+a pipeline can read it. "Automations scriptable from Bash" above covers the general wish for direct CLI operations,
+and its two refinements ask how a Bash caller gets its authority and how replies are encoded. None of them names a
+query verb, the counts, or the fields it answers with.
+
+The command has `run`, `lint`, `open`, `ask`, and `controller`, and nothing that reads a pane
+(`ScriptRuntime/ScriptHelperMain.swift:82`). The only route from a shell today is a Janet file that calls
+`list-panes` and prints the reply, run with `uniterm run`. Janet has `list-windows`, `list-panes`, `find-panes`,
+and `find-tabs`, all under the pane-control permission (`ScriptWire/ScriptCallTable.swift:101`). A pane record
+holds `:window-id`, `:pane-id`, `:applet`, `:control`, `:owner`, `:title`, `:focused`, `:tabs`, and
+`:held-directory` when the applet reports a directory. A tab record holds `:window-id`, `:pane-id`, `:tab-id`,
+`:title`, `:owner`, and `:selected` (`WindowKit/ListPanesProjection.swift:58`).
+
+The plumbing is buildable. The verb is another branch beside `open` and `ask` in `ScriptHelperMain.swift`, it
+finds the socket as they do, and it can send the wire calls that exist. Rendering the reply as JSON is the client's
+work. The limit is authority, not code. A pane the user makes starts disconnected, and `list-panes` refuses a caller
+whose own pane is disconnected and who owns no group (`WindowKit/WindowScripting.swift:2119`). After Enable Remote
+Control it lists only the caller's own pane and the members of groups its connection owns
+(`WindowKit/MainWindowController+Control.swift:89`). A shell command's fresh connection owns no group, so the verb
+would answer with one pane at most, and never a window's true count. A shell outside uniterm has no window at all
+until it opens a pane. The useful form therefore waits on "Scripting: see every pane of a window" below.
+
+Still open: the verb's name and whether one verb or several cover windows, panes, and tabs; whether it takes the
+`find-panes` query keys as flags; the output format and exit statuses; and how a place's identity is printed so a
+later command can name it.
+
+## Scripting: see every pane of a window
+
+**Status:** open
+**Captured:** 2026-12-22
+**Extends:** `list-panes` at `WindowKit/WindowScripting.swift:528`, and "Scripting: ask a pane or tab what it shows"
+
+Let the user's own script see a whole window: every pane in it, each pane's tabs, and the state the Pane Inspector
+shows. Three things are missing today.
+
+- The listing is scoped to the caller. `list-panes` returns the caller's own pane and the members of groups it
+  owns, while they are remote-controlled. Its length is not the window's pane count.
+- No call reaches the window the user is in. A program names its own window or the one it opened
+  (`WindowKit/WindowScripting.swift:2080`), and nothing answers for the focused window or for all windows.
+- The script record is a fixed subset of what the inspector reads. The inspector also shows the driver kind, the
+  control generation, the group owner, the group's saved controller, a pending adoption request, the saved control
+  intent, and whether the pane is running something (`WindowKit/PaneInspection.swift:138`). It shows a row for
+  each controller, with its standing, owner, name, program, package ID, and version digest. It shows the markers
+  beside the badge, and the saved description with its type, version, payload, undo-only part, and verbatim bytes.
+  It shows each applet's own sections for the pane and for each tab, and each tab's ID. None of these reaches a
+  script.
+
+"Scripting: ask a pane or tab what it shows" above covers the applet's own state, such as a viewer's file path, the
+data viewer's sheet, and the browser's address. It does not cover the panes a caller cannot address, another
+window, or the window-side fields in the list above. UTERM-048 shows all of it to the user and to no program.
+
+The data is already gathered. One snapshot type holds every field the panel shows, and several are marked for the
+inspector only (`WindowKit/PaneSnapshot.swift:39`). The work is a new call or a wider projection, a power the user
+approves, the wire change in place at version 0, and `docs/scripting.md`. Four settled decisions stand in the way,
+and each needs the user:
+
+1. UTERM-004 "Trust follows the pane tree" says a program addresses its own source pane and the panes of groups it
+   owns, and is not trusted with unrelated siblings. ADR-14 P2 limits a run's windows to its source window and the
+   ones it opened. P3 lets the user widen a run's targets. Seeing other panes needs a read-only grant the user
+   makes, and reading another window likely needs an amendment to ADR-14.
+2. UTERM-048 "One snapshot, and scripts see a fixed subset" says a field the snapshot gains does not reach scripts
+   without its own decision. Passing every field would silently widen what an approved controller reads. A separate
+   declared power is not silent, so each field needs its decision and no reversal.
+3. UTERM-064 gives one error for a place that is not open and a place that is not the caller's, so a program cannot
+   probe what the user has open (`docs/scripting.md:78`). A listing of every pane tells the caller exactly that.
+   The rule would need an exception for a caller that holds the grant.
+4. UTERM-064 and ADR-16 P3 say a command never takes its target from the user's focus. A listing that marks which
+   window is key fits, as `list-panes` already reports `:focused`. An alias for the focused window as a target
+   would break the rule.
+
+Still open: whether the grant covers one window or all; whether a disconnected pane is listed; which inspector
+fields a program may read, since controller rows name other programs and a description's payload can hold a user's
+file contents; how the read scope withholds fields for files outside it, as it does for titles and directories
+today; and whether the answer is a snapshot only, or a program can also wait for a change.
