@@ -63,6 +63,17 @@ public enum FormLimits {
   /// The most a `url` field holds, in bytes. An edit past it is refused whole.
   public static let maxURLFieldBytes = maxSpecBytes
 
+  /// The length of a `date` answer, as `YYYY-MM-DD`.
+  public static let dateAnswerBytes = 10
+
+  /// The longest `default` of a `date-time` question, in bytes. The longest form common writers
+  /// print is 35, so it leaves room for a long fraction.
+  public static let maxDateTimeDefaultBytes = 64
+
+  /// The longest answer of a `date-time` question, in bytes. An untouched default keeps its
+  /// fraction, and a `Z` in it is written as a longer offset.
+  public static let maxDateTimeAnswerBytes = maxDateTimeDefaultBytes + RFC3339.offsetBytes - 1
+
   /// The longest file path, in bytes. It matches the system's path limit.
   public static let maxPathBytes = 1024
 

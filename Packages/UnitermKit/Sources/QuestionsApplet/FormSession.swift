@@ -30,11 +30,12 @@ final class FormSession {
   /// Called when any state, error, or answer changes.
   var onChange: () -> Void = {}
 
-  init(spec: FormSpec, limit: TimeInterval = FormLimits.patternTimeLimit) {
+  /// `timeZone` is the zone a `date-time` default is answered in.
+  init(spec: FormSpec, timeZone: TimeZone, limit: TimeInterval = FormLimits.patternTimeLimit) {
     self.spec = spec
 
     for question in spec.questions {
-      answers[question.id] = Self.initialAnswer(question)
+      answers[question.id] = Self.initialAnswer(question, timeZone: timeZone)
       states[question.id] = .checking
     }
 
@@ -52,6 +53,21 @@ final class FormSession {
   }
 
   /// What a question holds before the user touches it: its default, or nothing.
+  ///
+  /// A `date-time` default is its own instant in the zone's offset.
+  ///
+  /// A zone whose clock shows that instant outside years 0000 to 9999 leaves the question
+  /// unanswered, though the reader's range allows no such default.
+  static func initialAnswer(_ question: FormQuestion, timeZone: TimeZone) -> FormAnswer {
+    guard case .dateTime(let value) = question.type else { return initialAnswer(question) }
+
+    let answer = value.flatMap { LocalTime.answer(for: $0, in: timeZone) }
+
+    return answer.map(FormAnswer.text) ?? .unanswered
+  }
+
+  /// The same, for a type whose default reads the same in every time zone. A `date-time` has no
+  /// answer without one.
   static func initialAnswer(_ question: FormQuestion) -> FormAnswer {
     switch question.type {
     case .boolean(let value):
@@ -75,7 +91,10 @@ final class FormSession {
     case .integer(let value), .number(let value):
       return value.map { FormAnswer.number($0.literal) } ?? .unanswered
 
-    case .file:
+    case .date(let value):
+      return value.map { FormAnswer.text($0.text) } ?? .unanswered
+
+    case .dateTime, .file:
       return .unanswered
     }
   }

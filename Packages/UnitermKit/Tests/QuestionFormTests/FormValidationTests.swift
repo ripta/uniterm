@@ -203,6 +203,29 @@ final class FormValidationTests: XCTestCase {
       try value("url", "x:y", #", "validate": {"minLength": 9}"#), .string("x:y"))
   }
 
+  /// Catches a date answer that reaches a script without reading as one, and a readable one that
+  /// is changed on its way.
+  func testADateAnswerReadsOrIsRefused() throws {
+    for (type, good, message) in [
+      ("date", "2026-12-21", "Pick a date from year 0000 to 9999."),
+      ("date-time", "2026-12-21T15:11:00-08:00", "Pick a date and time from year 0000 to 9999."),
+    ] {
+      let optional = try question(type, "")
+      let required = try question(type, "", extra: #", "required": true"#)
+
+      XCTAssertNil(self.message(optional, .text(good)), type)
+      XCTAssertNil(self.message(optional, .unanswered), type)
+      XCTAssertEqual(self.message(required, .unanswered), FormChecker.required, type)
+      XCTAssertEqual(FormAnswerValue.value(optional, .text(good)), .string(good), type)
+      XCTAssertEqual(FormAnswerValue.value(optional, .unanswered), .null, type)
+
+      for bad in ["10000-01-01", "-001-01-01T00:00:00Z", "soon"] {
+        XCTAssertEqual(self.message(optional, .text(bad)), message, bad)
+        XCTAssertEqual(FormAnswerValue.value(optional, .text(bad)), .null, bad)
+      }
+    }
+  }
+
   func testRequiredAndOptionalAnswers() throws {
     for type in ["boolean", "string", "email", "url", "integer", "color"] {
       let optional = try decodeSpec(oneQuestion(#""type": "\#(type)""#)).questions[0]

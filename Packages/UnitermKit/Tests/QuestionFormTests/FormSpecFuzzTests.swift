@@ -38,7 +38,9 @@ final class FormSpecFuzzTests: XCTestCase {
       {"id": "e", "text": "t", "type": "email", "default": "\\"a b\\"@[IPv6:1:2::192.0.2.1]",
        "validate": {"minLength": 1, "maxLength": 320}},
       {"id": "u", "text": "t", "type": "url", "default": "http://a:b@[v1.x]:80/%20?q#f",
-       "validate": {"minLength": 1, "maxLength": 4096}}],
+       "validate": {"minLength": 1, "maxLength": 4096}},
+      {"id": "d", "text": "t", "type": "date", "default": "2026-12-21"},
+      {"id": "w", "text": "t", "type": "date-time", "default": "2026-12-21T15:11:07.25-08:00"}],
      "actions": [{"id": "ok", "role": "primary"}, {"id": "c", "role": "cancel"}]}
     """
 
@@ -69,7 +71,7 @@ final class FormSpecFuzzTests: XCTestCase {
   func testSpecsMissingAKeyReadWithoutTrapping() throws {
     let types = [
       "boolean", "choice", "multi", "string", "text", "email", "url", "integer", "number",
-      "color", "file",
+      "color", "file", "date", "date-time",
     ]
 
     for type in types {
@@ -134,6 +136,39 @@ final class FormSpecFuzzTests: XCTestCase {
 
       _ = MailboxGrammar.failure(in: text)
       _ = URIGrammar.failure(in: text)
+    }
+  }
+
+  /// Catches a date reader that traps on a mutated date or time, and an answer written from a
+  /// parsed instant that does not read back as the same instant with the same fraction.
+  func testMutatedDatesReadWithoutTrapping() throws {
+    var random = SplitMix64(seed: seed &+ 3)
+    let zones = try ["UTC", "America/Los_Angeles", "Asia/Kathmandu"].map {
+      try XCTUnwrap(TimeZone(identifier: $0))
+    }
+    let seeds = [
+      "2026-12-21", "0000-01-02T00:00:00Z", "9999-12-30T23:59:59.999999999+23:59",
+      "1500-03-01T12:00:00-07:52", "2016-12-31T23:59:60Z",
+    ]
+
+    for iteration in 0..<iterations {
+      var bytes = [UInt8](seeds[iteration % seeds.count].utf8)
+
+      for _ in 0..<Int(1 + random.next() % 3) { mutate(&bytes, using: &random) }
+
+      let text = String(decoding: bytes, as: UTF8.self)
+
+      _ = RFC3339.date(text)
+
+      guard case .success(let (instant, _)) = RFC3339.dateTime(text),
+        FormInstant.defaultRange.contains(instant.seconds)
+      else { continue }
+
+      for zone in zones {
+        let answer = try XCTUnwrap(LocalTime.answer(for: instant, in: zone), text)
+
+        XCTAssertEqual(try RFC3339.dateTime(answer).get().instant, instant, "\(text) \(answer)")
+      }
     }
   }
 

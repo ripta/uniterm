@@ -14,7 +14,8 @@ final class FieldWidgetTests: XCTestCase {
   private func widget(_ body: String) throws -> (FieldWidget, FormSpec) {
     let spec = try FormSpecReader.decode(
       Data(#"{"items": [{"id": "q", "text": "Q?", \#(body)}]}"#.utf8))
-    let widget = FieldWidget.make(spec.questions[0], styler: FormStyler(palette: .latte))
+    let widget = FieldWidget.make(
+      spec.questions[0], styler: FormStyler(palette: .latte), clock: .fixed())
 
     return (widget, spec)
   }
@@ -605,7 +606,9 @@ final class FieldWidgetTests: XCTestCase {
 
         XCTAssertEqual(field.stringValue, "Mine", "\(type) \(count)")
         XCTAssertTrue(field.isEnabled, "\(type) \(count)")
-        XCTAssertEqual(FormSession(spec: spec).answer(for: "q"), answer, "\(type) \(count)")
+        XCTAssertEqual(
+          FormSession(spec: spec, timeZone: FormClock.fixed().timeZone).answer(for: "q"), answer,
+          "\(type) \(count)")
       }
     }
   }

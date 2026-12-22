@@ -130,6 +130,12 @@ public enum FormQuestionType: Equatable, Sendable {
 
   /// A URL that RFC 3986's `URI` rule accepts.
   case url(defaultValue: String?)
+
+  /// A day of the calendar.
+  case date(defaultValue: CivilDate?)
+
+  /// A day and a time of day.
+  case dateTime(defaultValue: FormInstant?)
   case integer(defaultValue: ExactDecimal?)
   case number(defaultValue: ExactDecimal?)
 
@@ -146,6 +152,8 @@ public enum FormQuestionType: Equatable, Sendable {
     case .text: return "text"
     case .email: return "email"
     case .url: return "url"
+    case .date: return "date"
+    case .dateTime: return "date-time"
     case .integer: return "integer"
     case .number: return "number"
     case .color: return "color"
@@ -209,6 +217,8 @@ public struct FormQuestion: Equatable, Sendable {
       return Self.limit(FormLimits.maxTextAnswerBytes, characters: validation.maxLength)
     case .email: return FormLimits.maxEmailAnswerBytes
     case .url: return FormLimits.maxURLAnswerBytes
+    case .date: return FormLimits.dateAnswerBytes
+    case .dateTime: return FormLimits.maxDateTimeAnswerBytes
     case .choice(let choices, let allowsOther, _):
       let longest = choices.map { $0.value.utf8.count }.max() ?? 0
 

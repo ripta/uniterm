@@ -79,6 +79,11 @@ public enum FormChecker {
     case (.email, .text(let text)), (.url, .text(let text)):
       return address(text, question)
 
+    case (.date, .text(let text)), (.dateTime, .text(let text)):
+      if let message = dateFailure(text, question) { return .invalid(message) }
+
+      return .valid
+
     case (.integer, .number(let literal)):
       return number(literal, question, whole: true)
 
@@ -191,6 +196,26 @@ public enum FormChecker {
     }
 
     return message
+  }
+
+  /// Why the text is no answer to a `date` or `date-time` question, or nil when it is one.
+  static func dateFailure(_ text: String, _ question: FormQuestion) -> String? {
+    let fits = text.utf8.count <= question.answerByteLimit
+
+    switch question.type {
+    case .date:
+      if fits, case .success = RFC3339.date(text) { return nil }
+
+      return "Pick a date from year 0000 to 9999."
+
+    case .dateTime:
+      if fits, case .success = RFC3339.dateTime(text) { return nil }
+
+      return "Pick a date and time from year 0000 to 9999."
+
+    default:
+      return nil
+    }
   }
 
   private static func isAnswered(_ answer: FormAnswer) -> Bool {

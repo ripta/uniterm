@@ -55,13 +55,35 @@ class FieldWidget: NSObject {
   /// Releases anything outside the view tree, such as an event monitor.
   func tearDown() {}
 
+  /// Takes what a control still holds uncommitted, before a button reads the answers.
+  func commitPendingEdit() {}
+
+  /// The small "Clear" link beside a control whose answer can be taken back.
+  func configureClear(_ button: NSButton, action: Selector) {
+    button.isBordered = false
+    button.controlSize = .small
+    button.target = self
+    button.action = action
+    button.setAccessibilityIdentifier("question-\(question.id)-clear")
+    button.setAccessibilityLabel("Clear \(question.text)")
+
+    styler.add { [button] palette in
+      button.attributedTitle = NSAttributedString(
+        string: "Clear",
+        attributes: [
+          .foregroundColor: palette[.blue].nsColor,
+          .font: NSFont.preferredFont(forTextStyle: .caption1),
+        ])
+    }
+  }
+
   /// Makes `view` as wide as the widget, so a field stretches to the form's width.
   func stretch(_ view: NSView) {
     view.translatesAutoresizingMaskIntoConstraints = false
     view.trailingAnchor.constraint(equalTo: root.trailingAnchor).isActive = true
   }
 
-  static func make(_ question: FormQuestion, styler: FormStyler) -> FieldWidget {
+  static func make(_ question: FormQuestion, styler: FormStyler, clock: FormClock) -> FieldWidget {
     switch question.type {
     case .boolean:
       return BooleanField(question: question, styler: styler)
@@ -79,6 +101,9 @@ class FieldWidget: NSObject {
       return multiline
         ? TextAreaField(question: question, styler: styler)
         : TextLineField(question: question, styler: styler)
+
+    case .date, .dateTime:
+      return DateField(question: question, styler: styler, clock: clock)
 
     case .color:
       return ColorField(question: question, styler: styler)

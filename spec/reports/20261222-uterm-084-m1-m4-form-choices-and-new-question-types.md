@@ -11,7 +11,7 @@ Work-queue run started 2026-12-22, row 2 of 2. The run state is in
 |---|---|
 | UTERM-084 M1 | DONE |
 | UTERM-084 M2 | DONE |
-| UTERM-084 M3 | QUEUED |
+| UTERM-084 M3 | DONE |
 | UTERM-084 M4 | QUEUED |
 
 The row has no dependency. It starts from "Finish the UTERM-083 M1 row". A fix for a flaky image zoom test, found in
@@ -228,6 +228,104 @@ Each has a Decision Log entry marked as a run best guess. No line the user decid
 ### Left to the user
 
 Hearing VoiceOver read the 32 KiB notice. No screenshot of the notice was taken.
+
+## M3: The `date` and `date-time` types
+
+Status: DONE. Commit: "Ask for a date or a date and time in a form", which carries the proposal and this report.
+
+### What it does
+
+- `date` and `date-time` are question types, each with a native picker. A `date` answers `YYYY-MM-DD`. A
+  `date-time` answers RFC 3339 with the user's local offset.
+- An answer is built with integer arithmetic on the proleptic Gregorian calendar and padded by hand. No calendar,
+  locale, or date formatter touches it.
+- An untouched `date-time` default answers its own instant with every digit of its seconds and fraction, moved to the
+  local offset. An edit answers to the minute, with seconds `00`.
+- A question with no answer shows "No date" and a Choose control. Choose answers at once with today, or the current
+  minute. Clear returns an optional question to no answer.
+- The time zone, calendar, locale, and clock are read once when the form opens, at one place in the applet, and passed
+  down. Tests set all four.
+- A resolved tab shows the date in the user's own format.
+
+### The probes
+
+- `NSDatePicker` gets Return and Escape in its own key handling and passes them to the form.
+- A typed digit that could take a second one is not committed when a button is clicked. A press now asks the picker to
+  commit first. Without that, a test answered the old month.
+- The calendar overlay stays off. Escape closed it without cancelling the form, but Return neither submitted nor closed
+  it, and the next click on OK did not submit.
+- The system's `gregorian` and `iso8601` calendars both show Julian dates before 1582-10-15, in the picker and in a
+  date formatter. The picker draws no era, so year 0000 draws as year 1.
+- Tab and Shift-Tab went round the picker's parts and never left it. They now go to the form's Tab order.
+
+### Checks, on the final tree
+
+| Check | Result |
+|---|---|
+| `make fmt-check`, `make lint`, `make check` | pass |
+| Full `test-package`, in the VM | 7923 tests, 45 skipped, 0 failures |
+| `fuzz`, in the VM | 36 tests, 0 failures |
+| `QuestionsUITests`, `QuestionsWireUITests`, in the VM | 34 tests, 0 failures |
+
+The package run left five helper crash reports in the VM, from the tests' fault injection, one of them the old
+`ImageDecoderHelper` report stamped 08:03:59. No UI run left a crash report or reached a process outside the build.
+
+### Scope
+
+The plan's list ran as approved. The changed files sit in `QuestionForm`, `QuestionsApplet`, their tests, and
+`UITests/QuestionsUITests.swift`, the same reach as M1's, which the full package suite and the fuzz run answer. No
+separate reach check ran. No shared UI test helper changed. `DateFieldTests` runs 26 tests in 0.34 s, `CivilTimeTests`
+8 in 0.95 s, and the two new UI tests take 4.1 s and 2.1 s.
+
+### Best guesses and deviations
+
+Rulings made before the build:
+
+- The year range of a `date-time` default does not depend on the user's zone. A default outside
+  `0000-01-02T00:00:00Z` to `9999-12-30T23:59:59Z` is refused for everyone, so a spec reads the same for every user.
+  This replaces the plan's guess of a refusal by local time. If wrong, the reader takes a zone and refuses by it.
+- A `date-time` default is capped at 64 bytes. A zero offset is written `+00:00`. A space in place of `T` and an empty
+  default are refused. Neither type takes `placeholder`.
+- Before 1582 the picker and the resolved tab show the day the answer names.
+
+Made during the build and the review:
+
+- A calendar is asked how it reads two days of the year 1500. One that has the Gregorian months and is Julian there
+  gets its shown day converted, so shown and answered agree. No list of calendars is kept. A test walks all 27
+  identifiers, and each is compared or named as lunar, lunisolar, or having its own months.
+- A `date` picker runs in UTC, since a date names a day with no zone. The form's zone only finds today.
+- A year typed into a year-0000 default becomes a year of the common era. Year 1 cannot be typed there, and stepping
+  reaches it. The mouse stepper path has no test.
+- A local time the clock skips becomes the time after the gap when typed or stepped up onto, and the time before it
+  when stepped down onto.
+- The lookahead plan's reader zone, its Return and Escape overrides, and its pickable-range helpers were dropped, since
+  the rulings and the probes made them unneeded.
+
+Each has a Decision Log entry marked as a run best guess. No line the user decided changed.
+
+Left undone, named in the As built block: the second of two equal local times at a clock change cannot be picked, and
+a default on 1582-10-05 to 10-14 shows ten days later while it still answers as written.
+
+### Review
+
+- CONFIRMED: a Buddhist, Japanese, or Republic of China calendar showed a different month and day than the script
+  got, for any date before 1582-10-15. Each showed `02-20` for `03-01`. Fixed, with tests that failed first.
+- Comment: one doc comment packed several ideas. Fixed.
+- Note, fixed: a date the zone skipped showed as the next day. Under Pacific/Apia, `2011-12-30` showed and answered
+  `2011-12-31`. Fixed by the UTC date picker, with a test that failed first.
+- Note, fixed: a year typed into a year-0000 default did nothing. The test read no answer at all before the fix.
+- The reviewer checked all 3,652,425 days from 0000 to 9999 against an independent computation.
+- `adr-impact`: no conflict. ADR-13, ADR-14 P15, ADR-08, and ADR-07 consistent, and the clock flows explicitly, per
+  the applet-attribute rule. Four gaps in the decision text now have Decision Log entries.
+
+### Bugs found
+
+None outside the milestone. The UI build warns about an unused result at `App/QuestionsTestHook.swift:129`, in a file
+no milestone of this row touches. It is not fixed.
+
+### Left to the user
+
+Hearing what VoiceOver says for the date picker.
 
 ## A flaky test fixed beside M1
 

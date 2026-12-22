@@ -28,8 +28,61 @@ final class QuestionsAppletTests: XCTestCase {
     let host = RecordingHost()
 
     applet.host = host
+    setClock(.fixed(), on: applet)
 
     return (applet, host)
+  }
+
+  private func setClock(_ clock: FormClock, on applet: QuestionsApplet) {
+    applet.timeZone = { clock.timeZone }
+    applet.calendar = { clock.calendar }
+    applet.locale = { clock.locale }
+    applet.now = clock.now
+  }
+
+  /// Catches a form that reads the machine's clock, or reads the zone again after it opened, which
+  /// would move what a field already shows.
+  func testAFormTakesTheAppletsClockOnceWhenItOpens() throws {
+    let (applet, _) = makeApplet()
+    final class Machine {
+      var zone = "Asia/Tokyo"
+      var reads = 0
+    }
+
+    let machine = Machine()
+    var outcome: FormOutcome?
+
+    applet.timeZone = {
+      machine.reads += 1
+
+      return TimeZone(identifier: machine.zone)!
+    }
+
+    let spec = try FormSpecReader.decode(
+      Data(
+        """
+        {"items": [
+          {"id": "at", "text": "When?", "type": "date-time",
+           "default": "2026-12-21T12:00:00Z"},
+          {"id": "now", "text": "Now?", "type": "date-time"}]}
+        """.utf8))
+
+    _ = applet.open(spec, for: requester("a")) { outcome = $0 }
+    machine.zone = "America/Los_Angeles"
+
+    let choose = try XCTUnwrap(find("question-now-set", in: applet.view) as? NSButton)
+
+    choose.performClick(nil)
+    try press(applet, "ok")
+
+    XCTAssertEqual(machine.reads, 1)
+    XCTAssertEqual(
+      outcome,
+      .submitted(
+        submission: 1, action: "ok",
+        answers: [
+          "at": .text("2026-12-21T21:00:00+09:00"), "now": .text("2026-12-22T12:00:00+09:00"),
+        ]))
   }
 
   private func find(_ identifier: String, in view: NSView) -> NSView? {

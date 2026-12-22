@@ -91,6 +91,13 @@ public final class QuestionsApplet: Applet {
 
   private var lastShown: Shown?
 
+  // The time and the user's way of writing it, which a form's date questions read once, when it
+  // opens. A test sets each.
+  var timeZone: @MainActor () -> TimeZone = { .current }
+  var calendar: @MainActor () -> Calendar = { .current }
+  var locale: @MainActor () -> Locale = { .current }
+  var now: @MainActor () -> Date = { Date() }
+
   /// The most tabs, and so the most open forms, a pane holds unless its host says otherwise.
   public static let defaultCap = QuestionsBook.defaultCap
 
@@ -235,7 +242,9 @@ public final class QuestionsApplet: Applet {
   private func makePanel(_ spec: FormSpec, requester: QuestionsRequester, tab: AppletTabID)
     -> FormPanelView
   {
-    let panel = FormPanelView(spec: spec, requester: requester, palette: palette)
+    let clock = FormClock(
+      timeZone: timeZone(), calendar: calendar(), locale: locale(), now: now)
+    let panel = FormPanelView(spec: spec, requester: requester, palette: palette, clock: clock)
 
     panel.onFinish = { [weak self] outcome in self?.finish(tab: tab, with: outcome) }
 

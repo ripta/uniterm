@@ -305,6 +305,25 @@ with seconds written as `00`. An untouched `default` answers its own instant exa
 written, moved to the user's local offset. A `default` that names a leap second is refused with an error that names the
 field.
 
+- The time zone, calendar, and locale are the ones set when the form opens. An offset with seconds, as before standard
+  time zones, is written rounded to the minute, and UTC is written `+00:00`.
+- A `date` names a day in no time zone. Its picker runs in UTC, and the form's zone only finds today for Choose.
+- A `default` outside 0000-01-02T00:00:00Z to 9999-12-30T23:59:59Z is refused, whatever the user's time zone, so a spec
+  reads the same for every user.
+- Every system calendar with the Gregorian months is Julian before 1582-10-15, the Buddhist, Japanese, and Republic of
+  China calendars included. A user of one gets, for a date before then, the month and day the picker shows, in the year
+  that calendar's year stands for. A user of a calendar with months of its own gets the Gregorian date of the day shown.
+- A time the clock skips at a daylight-saving change cannot be answered. Typed or stepped up onto, it becomes the time
+  as much later as the clock skipped, so 02:30 becomes 03:30. Stepped down onto, it becomes the earlier one, 01:30.
+- A resolved tab shows a medium date, with a short time for a `date-time`, or a medium time when its seconds or fraction
+  are not zero. The time is at the answer's own offset, and no offset is printed.
+- Exception: a `default` on 1582-10-05 to 1582-10-14 shows ten days later, since the system's calendar has no such
+  label. Untouched, it still answers as written.
+- Exception: a `default` in year 0000 shows as year 1 in the picker, which names no era. Untouched, it answers as
+  written. Typing a year there gives that year of the common era.
+
+Amended 2026-12-22; see Decision Log.
+
 Rationale: RFC 3339 requires seconds in every time, and a default made from "now" almost always carries nonzero seconds,
 often with a fraction, as JavaScript's `toISOString()` always writes milliseconds. Refusing such a default would refuse
 ordinary specs. Rounding it would change the program's own value, against M3's rule that a default keeps its instant. A
@@ -653,7 +672,7 @@ None.
 
 ### M3: The `date` and `date-time` types
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - A `date` question shows a native date picker and answers `YYYY-MM-DD`
 - A `date-time` question shows a native date and time picker and answers RFC 3339 with the user's local offset
@@ -674,6 +693,43 @@ None.
 - A resolved tab shows a date in the user's own format
 - Return and Escape keep UTERM-022's rules while a picker is open
 - `QuestionsUITests` answers each type and reads back its answer
+
+**As built:**
+
+Three probes ran in the VM before the widget work, and a fourth and fifth in the running app.
+
+- `NSDatePicker` gets Return and Escape in its own `keyDown`, and passes both on to the form. No override is needed.
+- A typed digit that could take a second one is not committed when Return arrives. The picker commits it while it
+  handles that Return, before it passes the key on. A button press leaves it uncommitted, and only giving up the
+  keyboard commits it, so a press asks the picker to give the keyboard up and take it back.
+- No system calendar is proleptic. `gregorian` and `iso8601` both show Julian dates before 1582-10-15, in the picker and
+  in `DateFormatter`. `DateFormatter.gregorianStartDate` changes a formatter's text and not what the picker draws. The
+  picker also names no era, so year 0000 draws as year 1.
+- In the app, Tab and Shift-Tab go round the picker's parts and never leave it. The picker now hands both to the
+  form's Tab order, and the arrow keys move between its parts.
+- The calendar overlay is left off. Escape closed it without reaching the form. Return did not submit the form, but it
+  did not close the overlay either, and the next click on OK did not submit.
+
+For a user of a calendar with the Gregorian months, a date before 1582-10-15 has the month and day the picker shows, per
+"How precise a date-time answer is". A user of a calendar with months of its own gets the Gregorian date of the day they
+see. A test walks every calendar identifier Foundation offers. On macOS 27 the Ethiopic Amete Alem calendar reads as
+Gregorian, and is held to the same month and day.
+
+A `date` picker runs in UTC. A `date-time` picker runs in the form's zone.
+
+A year-0000 default takes the picker's lower bound off, and the picker's delegate holds it, for the Gregorian and ISO
+8601 calendars. A typed year is then one of the common era. The picker draws nothing for the era element. Year 1 cannot
+be typed there, since 1 BC is year 0000 itself; stepping the year up reaches it. A step down from year 0000 does
+nothing, and an edit of the month or the day stays in year 0000.
+
+Left undone:
+
+- The second of two equal local times at a daylight-saving change cannot be picked. An untouched default keeps it.
+- A default on 1582-10-05 to 1582-10-14 shows ten days later, since the system's calendar has no such label. It still
+  answers as written.
+- A default in year 0000 shows as year 1 in the picker, with no era. The resolved tab names it.
+- What VoiceOver says for the picker was not heard. The accessibility labels of "No date", Choose, and Clear are
+  pinned by tests.
 
 ### M4: The user's checks
 
@@ -791,6 +847,46 @@ None.
   with nothing to refuse it. `string` and `text` fields are unchanged.
 - 2026-12-22 (autonomous, work-queue best guess): An input method's composition that ends past 32 KiB is taken back whole. A field's formatter
   is not asked about marked text, and refusing only the commit would leave the marked text in the field.
+- 2026-12-22 (autonomous, work-queue best guess): "How precise a date-time answer is" said an untouched default is
+  "moved to the user's local offset". It now also says that the zone is fixed when the form opens, that an offset with
+  seconds is rounded to the minute, since RFC 3339 cannot write one, and that UTC is written `+00:00`, so every answer
+  has one shape.
+- 2026-12-22 (autonomous, work-queue best guess): A `date-time` default whose instant is outside
+  0000-01-02T00:00:00Z to 9999-12-30T23:59:59Z is refused. Refusing by local year would make a spec read for one user
+  and not another. The range gives up two days at the ends. The decision named no range. A space in place of the `T`
+  and an empty default are refused too, the default is capped at 64 bytes, and neither date type takes `placeholder`.
+- 2026-12-22 (autonomous, work-queue best guess): Every system calendar with the Gregorian months is Julian before
+  1582-10-15, and no calendar identifier or formatter setting makes the picker proleptic. So the picker converts through
+  the calendar it draws with: the answer before then has the month and day shown. The other choice, the proleptic date of
+  the day shown, would answer another day than the user saw. A 29 February that only the Julian calendar has moves to
+  1 March in the picker. The applet asks the calendar how it reads two days of 1500, so no list of identifiers can fall
+  behind. Added to "How precise a date-time answer is".
+- 2026-12-22 (autonomous, work-queue best guess): Tab and Shift-Tab leave the date picker for the form's next and
+  previous stop, and the arrow keys move between its parts. The system's picker keeps Tab for itself and goes round its
+  parts forever, which would end the form's Tab order at the first date question. The picker names no selected part, so
+  Tab cannot walk the parts and then leave.
+- 2026-12-22 (autonomous, work-queue best guess): The date picker's calendar overlay is left off. A probe in the app
+  showed Return leaving the overlay open, with the next click on OK not submitting.
+- 2026-12-22 (autonomous, work-queue best guess): Choose answers at once, today for a `date` and the current minute for
+  a `date-time`, since the picker has no empty state.
+- 2026-12-22 (autonomous, work-queue best guess): A `date` picker runs in UTC, and the form's zone only finds today for
+  Choose. In the form's zone, a day the zone skipped, as Samoa skipped 2011-12-30, showed as the next day while the
+  untouched answer named the day itself. Added to "How precise a date-time answer is".
+- 2026-12-22 (autonomous, work-queue best guess): A resolved tab shows a medium date and a short time, or a medium time
+  when seconds or a fraction are not zero, at the answer's own offset with no offset printed. The decision did not say
+  how the tab shows one. Added to "How precise a date-time answer is".
+- 2026-12-22 (autonomous, work-queue best guess): The calendar and locale are fixed when the form opens, as the time
+  zone is, so a change of settings does not move an open form's picker under its answer. Added to "How precise a
+  date-time answer is".
+- 2026-12-22 (autonomous, work-queue best guess): A local time the clock skips at a daylight-saving change becomes one of
+  the times beside it, as the system's picker gives it: the later one when typed or stepped up onto, the earlier one when
+  stepped down onto. uniterm adds no rule of its own. Added to "How precise a date-time answer is".
+- 2026-12-22 (autonomous, work-queue best guess): The two places where the picker differs from the answer, a default on
+  1582-10-05 to 1582-10-14 and a default in year 0000, are now exceptions in "How precise a date-time answer is", which
+  otherwise contradicted them.
+- 2026-12-22 (autonomous, work-queue best guess): A year typed into a year-0000 default is taken as one of the common
+  era. The picker counts year 0000 as 1 BC without naming the era, so a typed year was one before it, the lower bound
+  refused it, and the field looked stuck. Showing the era was tried: the picker draws nothing for it.
 
 ## References
 
