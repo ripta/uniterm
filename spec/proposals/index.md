@@ -84,7 +84,7 @@
 | [UTERM-080](UTERM-080-accessibility-answers-while-a-page-waits-in-a-dialog.md) | Accessibility queries return while a browser page waits in its own dialog, with the card answering alone | implemented |
 | [UTERM-081](UTERM-081-a-controller-can-command-the-tabs-of-a-restored-pane-it-adopts.md) | A controller that adopts a restored terminal or browser pane can command the tabs the user gives it | implemented |
 | [UTERM-082](UTERM-082-a-local-ui-run-cannot-crash-the-users-apps.md) | A local UI test run cannot crash apps the user left open, even after the test daemon restarts | implemented |
-| [UTERM-083](UTERM-083-dont-save-and-a-map-write-under-way.md) | Which answer wins when a map's close question meets a write already under way, and what quit and the inspector say then | draft |
+| [UTERM-083](UTERM-083-dont-save-and-a-map-write-under-way.md) | Which answer wins when a map's close question meets a write already under way, and what quit and the inspector say then | accepted |
 | [UTERM-084](UTERM-084-form-choices-carry-a-label-and-a-detail-and-forms-ask-for-dates-and-links.md) | Form choices carry a label and a detail, `multi` takes `other`, and forms ask for email, URL, date, and date-time | accepted |
 | [UTERM-085](UTERM-085-a-terminal-shows-each-commands-result-and-jumps-and-copies-by-command.md) | Each terminal command shows its exit code and duration, with commands to jump between prompts and copy a command or its output, on a Ghostty patch that reports where commands are | draft |
 
