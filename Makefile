@@ -326,7 +326,7 @@ test-app-shard-here: ghostty
 	@echo "Enumerating test classes under screen lock..."
 	@UNITERM_UI_RECORD_DIR= $(ui_products) scripts/run-ui-tests.sh scripts/list-ui-test-classes.sh $(XCODEBUILD_TEST) >$(TEST_DERIVED_DATA)/class-list.txt
 	@echo "Splitting into $(SHARDS) shards..."
-	@scripts/shard-ui-tests.sh $(SHARD) $(SHARDS) $(TEST_DERIVED_DATA)/class-list.txt $(TEST_DERIVED_DATA)/shard-$(SHARD)-count.txt >$(TEST_DERIVED_DATA)/shard-$(SHARD).txt
+	@scripts/shard-ui-tests.sh $(SHARD) $(SHARDS) $(TEST_DERIVED_DATA)/class-list.txt $(TEST_DERIVED_DATA)/shard-$(SHARD)-count.txt scripts/ui-test-class-times.txt >$(TEST_DERIVED_DATA)/shard-$(SHARD).txt
 	@if [[ ! -s $(TEST_DERIVED_DATA)/shard-$(SHARD).txt ]]; then \
 		echo "Error: shard $(SHARD) is empty" >&2; exit 1; \
 	fi
@@ -337,6 +337,12 @@ test-app-shard-here: ghostty
 	echo "Selected $$test_count tests"; \
 	UNITERM_UI_RECORD_DIR= UNITERM_UI_KEPT_LOG="$(TEST_DERIVED_DATA)/ui-test-kept-log-shard-$(SHARD).txt.gz" $(ui_products) \
 		scripts/run-ui-test-selection.sh "$(TEST_DERIVED_DATA)" "$$shard_classes" "$$test_count" "$(UI_TEST_TARGET)" $(XCODEBUILD_TEST) $(UI_TEST_FLAGS)
+
+.PHONY: ui-test-times
+ui-test-times: ## Refresh scripts/ui-test-class-times.txt, the class times the UI shards balance by, from a CI run whose app shards all passed, e.g. make ui-test-times RUN=50953732520
+	$(if $(strip $(RUN)),,$(error RUN is empty. Name a CI run whose app shards all passed))
+	scripts/ui-test-class-times.py $(RUN) >scripts/ui-test-class-times.txt.new
+	mv scripts/ui-test-class-times.txt.new scripts/ui-test-class-times.txt
 
 .PHONY: ghostty-offline-check
 ghostty-offline-check: ## Rebuild the pinned Ghostty with the network off, from the kept caches
