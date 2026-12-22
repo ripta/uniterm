@@ -1,6 +1,6 @@
 # UTERM-083: Don't Save and a Map Write Under Way
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-12-16
 **Updated:** 2026-12-22
 
