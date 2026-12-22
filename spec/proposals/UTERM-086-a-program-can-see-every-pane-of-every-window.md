@@ -244,7 +244,7 @@ cannot address through remote control.
 - List them, with their control mode. Disconnection bars control, and the listing gives none. If the power can be
   remembered, this needs the read carve-out to cover P12 too.
 - Leave them out. Leaves undone: the pane count is again not the window's true count, which is the first thing this
-  proposal is for.
+  proposal is for. This narrows "The listing covers every open window", which says every pane in each window.
 - List them with their identity, applet type, and control mode only, and no title, directory, description, or
   section.
 
@@ -258,7 +258,7 @@ kind and the size of what it keeps.
 - List a stand-in window, marked as a stand-in, with no content. The listing then matches the windows the user
   sees, as "The listing covers every open window" says. UTERM-071's check changes for a holder of the power.
 - Leave stand-in windows out, as UTERM-071 says. Leaves undone: a user with one stand-in window sees two windows,
-  and the listing reports one.
+  and the listing reports one. This narrows "The listing covers every open window".
 - For a stand-in pane inside a readable window: its type and an empty description, as today, or also the kind and
   size the inspector shows. The kept bytes never reach a program under either.
 
@@ -416,7 +416,9 @@ UTERM-064 gives one error for a place that is not open and a place outside the c
 - Disconnected panes and restored windows appear, or do not, as "Whether disconnected panes and restored windows
   are listed" settles
 - Reading a restored or inert pane starts nothing and sends no lifecycle event
-- A grant revoked while a reply is being built delivers no reply
+- A grant revoked while a reply is being built delivers no reply, and one revoked between two parts of a read
+  delivers no later part
+- Under one-use consent, one answer covers every part of one listing, as it covers a capture and its reads
 - The time the listing holds the main thread in one turn stays within the bound "The shape of the call" settles,
   measured against a session of many windows and a pane with thousands of tabs. The number is recorded in the As
   built block
@@ -432,6 +434,9 @@ UTERM-064 gives one error for a place that is not open and a place outside the c
   today
 - A description's payload, its verbatim bytes, and an applet's sections are capped, and encoded off the main thread
 - Every listed tab carries its sections, not only the selected tab
+- Each tab's markers have their own answer under "How each field is gated", apart from the pane's markers
+- A description the wire cannot carry, such as one nested too deep or with a key the wire refuses, does not fail the
+  listing. Its pane says the payload was withheld, and every other pane is still listed
 - Text a program may have set is cleaned and bounded on the way out, as `list-panes` does for titles
 - `docs/scripting.md` names every field and its gate
 
@@ -474,6 +479,11 @@ UTERM-064 gives one error for a place that is not open and a place outside the c
   holder in a disconnected pane, stand-in windows and panes, and what the key-window mark means. It added options to
   four others, the UTERM-071 dependency, a second UTERM-004 impact, two risks, and checks to M2, M3, and M4. M2 no
   longer ships a title or a directory before its field has an answer. It changed no decision of the user's.
+  (new-proposal)
+- 2026-12-22: The critique's re-check confirmed each change and found no defect in the design. It added four checks:
+  one answer under one-use consent covers every part of a listing, a revoked grant delivers no later part, each
+  tab's markers get their own answer, and a description the wire cannot carry does not fail the listing. Two
+  candidates that leave panes or windows out now say they narrow the user's decision. Converged in two passes.
   (new-proposal)
 - 2026-12-22: ADR candidate (cuts across the system): a read the user grants reaches places a run did not open, and
   gives no control. Undecided. It is the amendment "How the listing squares with ADR-14 P2" asks about.
