@@ -13,6 +13,7 @@
 - UTERM-050, for a current directory that never checks the file system on the main thread
 - UTERM-054, for a pane's screenshot
 - UTERM-062, for the shared tab store and the closed-tab record the viewers use
+- UTERM-083, for the close that waits on work under way. It is changing the applet contract while this is drafted
 
 ## Impacts
 
@@ -40,10 +41,10 @@ lists a folder only to step through its images (`ImageViewerModel/FolderScan.swi
 how a file reaches an applet, not how the user finds one.
 
 The parts around an explorer exist. An applet asks its host to open a file, and the host walks to the nearest pane
-that opens it (`AppletKit/Applet.swift:206`). An applet reports its directory through the contract, so a pane opened
-beside it starts there (`AppletKit/Applet.swift:434`). The viewers and the browser already take a dropped file. What
-is missing is the pane that lists a folder, and every operation that changes a user's files: no code in the app moves,
-copies, renames, or trashes a file the user chose.
+that opens it (the host's `open` call in `AppletKit/Applet.swift`). An applet reports its directory through the
+contract, so a pane opened beside it starts there (`currentDirectory` in `AppletKit/Applet.swift`). The viewers and
+the browser already take a dropped file. What is missing is the pane that lists a folder, and every operation that
+changes a user's files: no code in the app moves, copies, renames, or trashes a file the user chose.
 
 ## Design Decisions (Settled)
 
@@ -114,6 +115,9 @@ a copy followed by a delete, so a failure between the two could lose or duplicat
 no drop can destroy a file.
 
 **Decided by:** user, 2026-12-22
+**Pending override:** a drop moves only when the drag's source allows a move, and copies otherwise. AppKit tells the
+destination which operations the source allows, and a source that offers only a copy has not agreed to give up its
+file. Recommended by new-proposal (design-critic).
 
 ### Entries can be renamed and moved to the Trash
 
@@ -163,6 +167,10 @@ implies. Designing that power is a separate piece of work. What stays unanswered
 writes, and how a program names the entry it acts on.
 
 **Decided by:** user, 2026-12-22
+**Pending override:** correct how a program opens a folder in the explorer. It does so with `open-pane`, naming the
+explorer's kind and a directory. The file open it already has routes a folder by type, so the folder goes to a
+terminal, and reaches the explorer only when the user saved the explorer as the choice for folders
+(`WindowKit/RoutedOpener+Program.swift:36`). Recommended by new-proposal (design-critic).
 
 ### What the ADRs require of the explorer
 
@@ -170,7 +178,7 @@ Decision: the explorer meets these requirements, which follow from accepted ADRs
 
 - ADR-08: no file-system call runs on the main thread. That covers listing, stat, icon lookup, watch setup, drop
   handling, copy, move, rename, and Trash. `currentDirectory` returns a held string. Each state that waits shows that
-  it waits.
+  it waits, and a copy or move under way shows in the pane with what it is working on.
 - ADR-07: file work runs on queues of the explorer's own, so a call that hangs on a stalled mount cannot starve
   another applet. A very large folder is listed in batches with bounded memory.
 - ADR-03: restoring a pane lists and watches its folders. It opens no file, and it never resumes a copy or move that a
@@ -180,6 +188,11 @@ Decision: the explorer meets these requirements, which follow from accepted ADRs
   which then keeps its exact bytes, as UTERM-062 reads the rule for the viewers.
 - ADR-02: a tab's identity is never reused within a launch, and nothing addresses a tab by its position.
 - ADR-04: the explorer binds only keys uniterm does not reserve.
+- ADR-14 P15: the explorer counts each tab's folder as a user's file. A program whose read scope does not hold the
+  folder sees neither the tab's title nor the held directory, and a capture of the pane is refused with
+  `outside-read-scope`, as `docs/scripting.md` "Captures" promises for a pane that shows a file. Without this, a
+  program with pane control and the capture power could open the explorer on any folder and read its entries from a
+  screenshot.
 - ADR-05: closing the pane ends its folder watches.
 - ADR-17: "New Tab", "Back", "Rename", and "Move to Trash" read the same in the menu, the palette, and a row's menu.
 
@@ -195,14 +208,16 @@ The image viewer already claims `public.folder` at the alternate rank
 and a test expects no reports (`FileRouting/CatalogAudit.swift:6`). So the explorer's claim fails that test as the
 catalog stands.
 
+Open With lists the winner first, then every other claimant (`FileRouting/FileRouter.swift:151`).
+
 1. (Recommended) Allow several alternates for a type that has an owner. The owner still wins by default, and Open With
-   lists every claimant. This narrows UTERM-015's rule to "one owner per type". A type with alternates and no owner
-   stays a fault, since only a tiebreak could pick one. Not yet checked: the order in which the chooser lists two
-   alternates. M7's first check settles it.
+   lists every claimant. This narrows UTERM-015's rule to "one owner per type", which adds a change to a shared rule
+   to this proposal's scope. A type with alternates and no owner stays a fault, since only a tiebreak could pick one.
 2. Add a third rank below alternate. The explorer takes it. The rule stays as written, at the cost of a rank whose
-   only meaning is "after the image viewer".
+   only meaning is "after the image viewer". The router treats every rank below owner alike, so it needs a change too.
 3. The image viewer drops its folder claim. The rule stays as written. A folder could no longer be opened as a
-   slideshow through Open With, which UTERM-006 shipped.
+   slideshow through Open With, which UTERM-006 shipped, and a user's saved choice of the image viewer for folders
+   would stop working.
 
 ### Whether a folder sent to an explorer pane opens as a tab
 
@@ -215,16 +230,23 @@ pane of its type (`AppletCatalog/BuiltInApplets.swift:33`). The terminal opens e
 2. A new pane for each folder, as the terminal does. It needs no new adoption of the viewers' protocols, and it splits
    the window for every folder.
 
+The answer also decides a program's open. Under option 1, a program's open that names no pane is refused, as it is for
+the viewers. Under option 2, it makes a new pane.
+
 ### What a close or quit does while a copy or move runs
 
 Copying a large folder has no time limit. ADR-05 P4 says work an applet keeps alive after close must be bounded in
 time and visible to the user.
 
-1. (Recommended) The close asks first, as it does for any pane that is running something
-   (`AppletKit/Applet.swift:384`). When the user confirms, the work stops after the file in hand. Files already moved
-   stay moved. A partly copied file is removed. A notice says what was done and what was not.
-2. The close waits for the work to finish, with the pane showing its progress. Nothing is left half done. A long copy
-   holds the pane, the window, or the quit open.
+The question covers closing one tab of several, the pane, the window, and a quit.
+
+1. (Recommended) The close waits, as UTERM-083 settles for a save under way. The pane says what it is copying or
+   moving, and offers Cancel, which cancels the close and leaves the work running, and a stop. The stop ends the work
+   at once and removes the item it was part way through. Items already moved or copied stay. A notice says what was
+   done and what was not. The stop is an addition: a control that ends a copy.
+2. The close asks first, as it does for any pane that is running something (`isRunningSomething` in
+   `AppletKit/Applet.swift`). When the user confirms, the work ends at once, as the stop in option 1 does. There is no
+   waiting state, so the user cannot let the work finish and then close.
 3. The work runs on after the close. Nothing is interrupted. It cannot meet ADR-05 P4, so it needs a listed deviation,
    and the user loses sight of work that changes their files.
 
@@ -233,30 +255,34 @@ time and visible to the user.
 The app's watcher is a dispatch source on a descriptor (`FileWatching/FileWatcher.swift:230`). On a folder, that fires
 when an entry is added, removed, or renamed. It does not fire when a file already in the folder is written, so that
 row's Modified and Size would go stale. The watcher also delivers only for its one file today, so the explorer needs a
-form that reports any change in the folder. Both claims about the dispatch source come from reading, and M1 probes
-them.
+form that reports any change in the folder. A probe on APFS and on ExFAT confirmed both: the kernel event behind the
+dispatch source fired for an added entry and not for a write to a listed file. FSEvents has not been probed.
 
-1. (Recommended) An FSEvents stream on the shown folder, which reports writes to its files. It is an API the app does
-   not use yet. This recommendation depends on M1's probe showing that the dispatch source misses writes and that
-   FSEvents reports them.
-2. The dispatch source, plus a fresh stat of every entry on each folder event and each time the pane gains focus. No
+1. (Recommended) An FSEvents stream on the shown folder, filtered to its direct children, plus a fresh stat of every
+   entry each time the pane gains focus. FSEvents reports writes, and it is an API the app does not use yet. The stat
+   on focus covers a volume where FSEvents stays silent, which may include another machine's change on a network
+   share. This recommendation depends on M1's probe showing that FSEvents reports a write.
+2. The FSEvents stream alone. A change FSEvents does not report stays stale until the folder is opened again.
+3. The dispatch source, plus a fresh stat of every entry on each folder event and each time the pane gains focus. No
    new API. A file written while the pane has focus stays stale until the next event.
-3. The dispatch source alone. Modified and Size go stale for files written in place. It leaves "The listing refreshes
+4. The dispatch source alone. Modified and Size go stale for files written in place. It leaves "The listing refreshes
    when the folder changes" unmet for writes.
 
 ### Whether one row or several can be picked
 
 1. (Recommended) Several rows, with Shift and Cmd clicks as in any macOS list. A drag, Move to Trash, and an open act
-   on all of them. Rename is available with exactly one row picked.
+   on all of them. Opening several files goes through the host's batch open, which asks before a large batch. Opening
+   several folders opens each in a tab of its own. Rename is available with exactly one row picked.
 2. One row. Each drag and each Move to Trash handles one entry, so clearing ten files takes ten steps.
 
 ### Whether move, rename, and Trash can be undone
 
 A drop moves files by default, so a slip of the hand moves a user's files.
 
-1. (Recommended) Undo reverses the explorer's last move, rename, or Move to Trash, with the standard Undo command.
-   This adds scope: an undo record per tab, and what Undo does when the files have changed since. It guards the
-   operations that change the user's files.
+1. (Recommended) Undo reverses the explorer's last move, copy, rename, or Move to Trash, with the standard Undo
+   command. Undoing a copy moves the new copy to the Trash. The window already sends Undo to a focused view that keeps
+   its own undo manager (`WindowKit/MainWindow.swift:47`). This adds scope: an undo record per tab, and what Undo does
+   when the files have changed since. It guards the operations that change the user's files.
 2. No undo. A moved file is moved back by hand, a rename is typed again, and a trashed entry is put back from the
    Trash in Finder. Nothing is lost, and each slip costs the user a manual fix.
 
@@ -266,8 +292,9 @@ AppKit asks for the answer, move or copy, at once while a drag hovers. Knowing t
 needs a file-system call, which may not run on the main thread.
 
 1. (Recommended) The listing learns its own folder's volume when it lists, off the main thread. The explorer asks for
-   the dragged files' volume off the main thread when the drag enters, and shows the plain cursor until the answer
-   arrives. The drop itself always decides from a fresh check off the main thread.
+   the dragged files' volume off the main thread when the drag enters, and accepts the drag with the plain cursor
+   until the answer arrives, so a quick drop is never refused. The drop itself always decides from a fresh check off
+   the main thread.
 2. The cursor always shows a move, and the drop decides. A drag from another volume shows a move and then copies, so
    the cursor misleads.
 
@@ -275,8 +302,10 @@ needs a file-system call, which may not run on the main thread.
 
 Apps such as Mail and Photos offer a promise in place of a file. The file arrives later, when the other app writes it.
 
-1. (Recommended) Take promises. The dropped item shows as pending until the other app delivers it, and a notice
-   reports a promise that never arrives. Without it, a drag from Mail does nothing.
+1. (Recommended) Take promises. The other app writes the file into a staging folder, and the explorer then places it,
+   so the other app cannot overwrite a taken name. The dropped item shows as pending until it arrives, and a notice
+   reports a promise that never does. Without this, a drag from Mail does nothing. This adds scope: a pending state
+   and a timeout.
 2. Take only files that already exist. A drag from Mail or Photos is refused with a notice that says why.
 
 ### Which keys open, go back, rename, and trash
@@ -285,12 +314,14 @@ uniterm reserves Cmd-[ and Cmd-] for pane focus, so the browser's Back has no ke
 (`BrowserApplet/BrowserCommands.swift:26`). Each key below must be checked against the reserved set before it is
 bound, and M4 and M10 do that.
 
-1. (Recommended) Return and a double-click open the picked entry, as in uniterm's other lists. Cmd-Delete moves it to
-   the Trash. Rename has no key and sits in the menu, the palette, and the row's menu. Back has no key, as in the
-   browser. Cmd-Up goes to the enclosing folder.
+uniterm's own lists do not agree on Return. The map's pin list edits a pin on Return and on a double-click, and
+removes one on Delete (`MapViewerApplet/PinListView.swift:62`).
+
+1. (Recommended) Return and a double-click open the picked entry, which is what Return does in most lists outside
+   Finder. Cmd-Delete moves it to the Trash. Rename has no key and sits in the menu, the palette, and the row's menu.
+   Back has no key, as in the browser. Cmd-Up goes to the enclosing folder.
 2. Finder's keys. Return renames, Cmd-Down and a double-click open, Cmd-Delete trashes, and Cmd-Up goes to the
-   enclosing folder. A Finder user finds them at once. Return then means something different here than in uniterm's
-   other lists.
+   enclosing folder. A Finder user finds them at once. A user who presses Return to open a file starts a rename.
 
 ### What the pane shows for a folder it cannot list
 
@@ -301,6 +332,36 @@ A folder can be unreadable, gone, or on a mount that has stopped answering.
    folder by itself. A shown folder that vanishes switches to the same message.
 2. The pane moves to the nearest folder that still exists and posts a notice. The user is never stuck, and the listing
    changes folder without being asked.
+
+### What a move or a rename does on a volume with no exclusive rename
+
+The no-overwrite rule needs one system call that makes the new name only when it is free. `renamex_np` with
+`RENAME_EXCL` does that on APFS. A probe on ExFAT returned "Operation not supported" for it, so a USB stick has no
+such call. The app's own fallback is a look and then a plain rename, which its comment calls safe only under a folder
+lock (`AtomicFile/KeptCopies.swift:104`). The explorer holds no lock over a user's folder. Network shares have not
+been probed.
+
+1. (Recommended) Reserve the name first. The explorer makes an empty entry of that name with an exclusive create,
+   which fails when the name is taken, and then renames the moved entry over its own reservation. Not yet checked:
+   that an exclusive create holds on ExFAT and on a network share, and that a rename over the reservation works for a
+   folder. M1 probes each, and this recommendation depends on those probes.
+2. A look and then a plain rename. It works everywhere. A file that another program makes between the look and the
+   rename is overwritten, which breaks "nothing is overwritten" in that window.
+3. Refuse a move within such a volume and a rename on it, with a notice that says why. Nothing can be overwritten. A
+   USB stick's files could then be copied and trashed, never moved or renamed.
+
+### What an interrupted copy leaves behind
+
+A copy can end part way, at a full disk, a pulled drive, a stop, or a crash. "Entries drag out, and files drop in"
+refuses a taken name, so what is left under the final name decides what the next drop does.
+
+1. (Recommended) Each dropped item arrives whole or not at all, a folder included. The copy fills a staging entry in
+   the destination folder and gives it its name only when it is complete. A stop or a failure removes the staging
+   entry. A crash leaves one behind, so the listing marks a staging entry as an unfinished copy and offers to remove
+   it. Hidden files are listed, so a staging entry is visible while a copy runs.
+2. Each file arrives whole or not at all, and a folder fills in place under its final name. A copy of a folder that
+   ends part way leaves a folder that looks complete. A second drop of it is refused, because the name is taken. A
+   user who trusts the half copy and erases the source loses files.
 
 ### Whether entering a linked folder follows the link
 
@@ -318,13 +379,19 @@ A folder can be unreadable, gone, or on a mount that has stopped answering.
   medium, impact: medium. The app is not sandboxed and carries no usage strings, and nothing has checked what a
   listing does there. The likelihood is the higher rating for that reason. Mitigation: M1 probes each folder in a
   built app before the listing work starts, and records what the pane must show for a refusal.
-- **Two drops race for one name** — likelihood: low, impact: high. A check for the name followed by a move could
-  overwrite a file that appeared in between. Mitigation: the move and the copy refuse an existing name in the same
-  system call that makes the new entry, as the browser's downloads already do
-  (`BrowserApplet/DownloadFiles.swift:156`). A test races two moves at one name.
-- **A copy or move stops part way** — likelihood: medium, impact: medium. A full disk, a pulled drive, or a close can
-  end it. Mitigation: each file is moved or copied whole or not at all, a partly copied file is removed, and a notice
-  lists what finished and what did not. Nothing is retried on the next launch, per ADR-03.
+- **Two writers race for one name** — likelihood: low, impact: high. A check for the name followed by a move could
+  overwrite a file that appeared in between. Mitigation: on a volume that has it, the move and the copy refuse an
+  existing name in the same system call that makes the new entry, as the browser's downloads already do
+  (`BrowserApplet/DownloadFiles.swift:156`). A test races two moves at one name. ExFAT has no such call, and "What a
+  move or a rename does on a volume with no exclusive rename" decides what happens there. Until it is settled, the
+  rule is unmet on those volumes.
+- **A copy or move stops part way** — likelihood: medium, impact: high. A full disk, a pulled drive, a stop, or a
+  crash can end it, and a half-copied folder that looks whole can cost the user files. Mitigation: "What an
+  interrupted copy leaves behind" decides what is left, and its recommended option leaves nothing under the final
+  name. A notice lists what finished and what did not. Nothing is retried on the next launch, per ADR-03.
+- **The applet contract for a close that waits is still changing** — likelihood: medium, impact: low. UTERM-083 is
+  being built while this is drafted, and the close question leans on it. Mitigation: UTERM-083 is a dependency, and M9
+  is built on the contract as UTERM-083 leaves it.
 - **A stalled mount hangs a listing** — likelihood: low, impact: medium. Mitigation: file work runs on the explorer's
   own queues, and the pane shows a waiting view with a way out.
 - **A very large or very busy folder floods the pane** — likelihood: medium, impact: low. Mitigation: the listing
@@ -351,9 +418,12 @@ Two facts the design rests on are checked before any applet code.
 
 - A built app lists Desktop, Documents, and Downloads, and the As built block records for each whether macOS prompts,
   refuses, or allows, and what a refusal returns
-- A probe writes to a file inside a watched folder, and the As built block records whether a dispatch source on the
-  folder fires and whether an FSEvents stream reports it
-- The probe also records what each reports for an added, a removed, and a renamed entry
+- A probe writes to a file inside a watched folder, on a local volume and on a network share, and the As built block
+  records whether an FSEvents stream reports it
+- The probe also records what the stream reports for an added, a removed, and a renamed entry, and for a change deeper
+  than the folder
+- A probe on ExFAT and on a network share records whether an exclusive rename works, whether an exclusive create
+  refuses a taken name, and whether a rename over an empty reservation works for a file and for a folder
 
 ### M2: The applet shell
 
@@ -362,6 +432,9 @@ Two facts the design rests on are checked before any applet code.
 An explorer pane exists, opens from the launcher, and comes back after a relaunch. It shows no listing yet.
 
 - A File Explorer entry in the launcher opens an explorer pane, and `open-pane` and a layout request can name its kind
+- The type declares remote-control support, so a program's `open-pane` makes an explorer pane in the directory it
+  names and returns the pane's identity
+- A program whose read scope does not hold the pane's folder sees neither its title nor its directory in `list-panes`
 - The catalog lists the type, and the catalog's pinned tables in `AppletCatalogTests` include it
 - The pane starts in the directory of the pane it was opened from, resolved off the main thread, and in the home
   folder when there is none
@@ -381,15 +454,16 @@ An explorer pane exists, opens from the launcher, and comes back after a relaunc
 - Each row shows an icon, the name, the modified time, and the size, and a folder shows no size
 - A folder's icon is filled and a file's icon is an outline
 - A package is listed as a file
+- Names sort by the comparison the image viewer's listing uses, so `file2` comes before `file10`
 - An entry changed today shows `HH:MM:SS`, an earlier one shows `YYYY-MM-DD`, and a test pins an entry on each side of
   midnight with an injected clock
+- A row that shows a time switches to a date when midnight passes in an open pane
 - Each Modified cell's tooltip shows the full `YYYY-MM-DD HH:MM:SS`
 - A name too long for its column ends in an ellipsis
 - The status line counts the entries and names the folder
 - No listing, stat, or icon call runs on the main thread, and a test with a listing that never returns shows the pane
   still answering
 - A folder of 50,000 entries lists in batches, and the pane scrolls while it loads
-- A folder that cannot be listed shows what "What the pane shows for a folder it cannot list" settles
 - VoiceOver reads each row's name, kind, modified time, and size
 
 ### M4: Moving through folders and opening files
@@ -403,6 +477,8 @@ An explorer pane exists, opens from the launcher, and comes back after a relaunc
 - The keys settled in "Which keys open, go back, rename, and trash" open an entry and move between folders, and each
   is checked against uniterm's reserved keys
 - The arrow keys move the picked row, and typing a name's first letters picks the matching row
+- A folder that cannot be listed shows what "What the pane shows for a folder it cannot list" settles, with its ways
+  out
 - Entering a linked folder does what "Whether entering a linked folder follows the link" settles
 - Back is in the menu and the palette under the title the browser uses, and it is unavailable with no history
 - `currentDirectory` follows the shown folder
@@ -421,7 +497,8 @@ An explorer pane exists, opens from the launcher, and comes back after a relaunc
 - Cmd-Shift-T reopens a closed tab in its folder
 - The saved description holds every tab's folder and the selected tab, and a relaunch restores them
 - A tab's identity is never reused within a launch
-- `list-panes` reports the explorer's tabs and its held directory as it does a terminal's
+- `list-panes` reports each tab and the held directory to a program whose read scope holds the tab's folder, and
+  withholds the title and the directory otherwise
 
 ### M6: The listing refreshes
 
@@ -432,6 +509,7 @@ An explorer pane exists, opens from the launcher, and comes back after a relaunc
 - A write to a listed file updates its Modified and Size, by the mechanism "How the listing learns that a file in it
   was written" settles
 - The picked row stays picked across a refresh, and the scroll position holds
+- A change deeper than the shown folder causes no refresh
 - A burst of 1,000 changes produces a bounded number of refreshes, and a test pins the count with a hand-advanced
   clock
 - Only the folders that tabs show are watched, and closing a tab or the pane ends its watch
@@ -442,16 +520,13 @@ An explorer pane exists, opens from the launcher, and comes back after a relaunc
 
 **Status:** NOT STARTED
 
-- The order in which Open With lists two alternates for a folder is recorded in the As built block, before the catalog
-  changes
 - The explorer claims `public.folder` by the rule "How two applets both offer folders in Open With" settles, and the
   catalog audit reports nothing
 - A folder dropped on the Dock icon or opened from Finder still opens in a terminal
 - Open With on a folder offers the explorer, and a saved choice of the explorer sends folders to it
 - A folder sent to an explorer pane opens as "Whether a folder sent to an explorer pane opens as a tab" settles
-- A program's folder open into the explorer behaves as the user's does, and the program gets the identity of the tab
-  it made
-- A program that may not read a folder's path sees neither the tab's title nor its directory in `list-panes`
+- A program's file open of a folder reaches the explorer only when the user saved the explorer as the choice for
+  folders. It then behaves as the user's open does, and the program gets the identity of what it made
 - UTERM-015 carries a "Superseded in part by UTERM-087" marker when its catalog rule changes
 
 ### M8: Dragging entries out
@@ -459,7 +534,7 @@ An explorer pane exists, opens from the launcher, and comes back after a relaunc
 **Status:** NOT STARTED
 
 - A row dragged onto a viewer pane opens its file there
-- A row dragged onto another explorer pane or tab is taken as a drop, by the rules of M9
+- A row dropped on a pane that takes no files does nothing
 - A row dragged to another app arrives as its file
 - Every picked row travels in one drag, when "Whether one row or several can be picked" allows several
 - Starting a drag runs no file-system call on the main thread
@@ -470,17 +545,24 @@ An explorer pane exists, opens from the launcher, and comes back after a relaunc
 
 - Files dropped on the listing move into the shown folder, and files dropped on a folder's row move into that folder
 - Holding Option copies
+- A row dropped on another explorer pane's listing is taken as a drop
+- A row dropped back on its own listing does nothing and posts no notice
+- While a copy or move runs, the pane shows what it is working on
+- A move within a volume that has no exclusive rename does what "What a move or a rename does on a volume with no
+  exclusive rename" settles
+- A copy that ends part way leaves what "What an interrupted copy leaves behind" settles, and a test ends one at a
+  full disk, at a stop, and at a crash
 - A drop from another volume copies, and a test pins it with an injected volume check
 - A file whose name is taken at the destination is refused, nothing is overwritten, and a notice names each refused
   file
 - Two moves that race for one name leave one winner and one refusal, and a test pins it
-- A move or copy never leaves a partly written entry behind, and a test stops a copy part way
 - The cursor shows what "What the cursor shows while a drag hovers" settles
 - A dropped file promise is handled as "Whether a drop takes a file promise" settles
 - The pane reports that it is running something while a copy or move runs, and a close or quit then does what "What a
   close or quit does while a copy or move runs" settles
 - A notice says what a finished drop moved or copied, and to where
-- A drop of a folder onto itself or into its own contents is refused with a notice
+- A drop of a folder onto itself or into its own contents is refused with a notice, and the check compares resolved
+  folders, so a link into the folder is caught
 - No drop handling, copy, or move runs on the main thread
 
 ### M10: Rename and Move to Trash
@@ -489,6 +571,9 @@ An explorer pane exists, opens from the launcher, and comes back after a relaunc
 
 - Rename edits the picked entry's name in its row, and the row keeps its place in the sort order after the change
 - A rename to a taken name, an empty name, or a name with a slash is refused in the row, with the reason
+- A rename on a volume that has no exclusive rename does what "What a move or a rename does on a volume with no
+  exclusive rename" settles
+- Cmd-Delete while a name is being edited deletes text and never trashes the entry
 - Move to Trash moves every picked entry to the system Trash, and the entries can be put back from the Trash in Finder
 - Rename and Move to Trash sit in the menu, the palette, and a row's menu, under the same titles
 - Each is unavailable with no row picked, and Rename is unavailable with several picked
@@ -503,6 +588,8 @@ An explorer pane exists, opens from the launcher, and comes back after a relaunc
 **Status:** NOT STARTED
 
 - The screenshot commands capture an explorer pane and a tab
+- A program's capture of an explorer pane is refused with `outside-read-scope` when its read scope does not hold the
+  pane's folder
 - The Pane Inspector shows the explorer's tabs and their folders, and publishes no folder listing
 - `README.md` and `docs/glossary.md` name the File Explorer among the applets, and `docs/scripting.md` lists it among
   the applets with tabs and says what a folder open does when the explorer is the choice
@@ -533,6 +620,21 @@ An explorer pane exists, opens from the launcher, and comes back after a relaunc
 - 2026-12-22: The code scan found that the image viewer already claims folders at the alternate rank, which the
   catalog audit forbids a second applet to do. That is the open question "How two applets both offer folders in Open
   With".
+- 2026-12-22: The critique's full pass found the draft sound with caveats. A probe showed that ExFAT has no exclusive
+  rename, so the no-overwrite rule had no mechanism there. That is the open question on such volumes, and the race
+  risk now says so. It found that a folder copy that ends part way leaves a folder that looks whole, which is the open
+  question on an interrupted copy. It found that a program could read a folder outside its read scope from a
+  screenshot, which "What the ADRs require of the explorer" now forbids, with checks on M2, M5, and M11. The close
+  question gained the option that waits, as UTERM-083 does. M5's `list-panes` check contradicted M7's and is
+  corrected. A check on M8 needed M9, and one on M3 needed M4, and both moved. UTERM-083 joined the dependencies.
+  Dropping on a tab left M8, since no decision covers it. The implementation findings are checks on M2, M3, M9, and
+  M10.
+- 2026-12-22 (new-proposal, override pending): on "Entries drag out, and files drop in", the critique recommends that
+  a drop move only when the drag's source allows a move. The omission is confirmed. The harm, a file moved out of
+  another app's own storage, was not tested against an app.
+- 2026-12-22 (new-proposal, override pending): on "Programs get no command that changes files", the draft's claim that
+  a program's existing open puts a folder in the explorer was wrong. That open routes a folder to a terminal. The
+  pending override corrects the path to `open-pane`, and leaves the decision that programs change no files as it is.
 
 ## References
 
