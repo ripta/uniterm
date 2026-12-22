@@ -46,7 +46,7 @@
     @MainActor private static var quitsNoted = 0
     @MainActor private static var quitsDropped = 0
 
-    private static func waitForFile(at path: String) {
+    static func waitForFile(at path: String) {
       let folder = (path as NSString).deletingLastPathComponent
       let descriptor = open(folder, O_EVTONLY)
 

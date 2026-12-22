@@ -415,7 +415,7 @@ final class MapEditModelTests: XCTestCase {
 
     let snapshot = try XCTUnwrap(applet.document)
 
-    applet.writeFile = { [applet] bytes, url in
+    applet.writeFile = { [applet] bytes, url, _ in
       await MainActor.run { applet.addPin(at: GeoCoordinate(latitude: 6, longitude: 6)) }
 
       return await FileReplacement.write(bytes, to: url)
@@ -462,7 +462,7 @@ final class MapEditModelTests: XCTestCase {
     XCTAssertTrue(
       host.posts.contains { $0.text.contains("Go Back to the Last Readable Map") })
 
-    let saved = await reopened.saveUnsavedWork()
+    let saved = await reopened.saveUnsavedWork(reopened.unsavedWork)
 
     XCTAssertFalse(saved, "the close was not cancelled")
     XCTAssertEqual(try Data(contentsOf: file), original)

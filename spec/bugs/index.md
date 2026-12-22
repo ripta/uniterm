@@ -152,7 +152,7 @@
 | [20261212-a-drivers-wait-save-fails-as-refused-when-its-run-ends](20261212-a-drivers-wait-save-fails-as-refused-when-its-run-ends.md) | A driver's wait-save fails as refused when its run ends | fixed |
 | [20261212-the-webkit-record-of-a-deep-profile-differs-between-runs](20261212-the-webkit-record-of-a-deep-profile-differs-between-runs.md) | The WebKit record of a deep profile differs between runs of the same code | by-design |
 | [20261212-a-map-save-as-that-ends-after-its-pane-closed-watches-a-stopped-tab](20261212-a-map-save-as-that-ends-after-its-pane-closed-watches-a-stopped-tab.md) | A map Save As that ends after its pane closed watches a stopped tab | fixed |
-| [20261212-dont-save-does-not-stop-a-map-write-already-under-way](20261212-dont-save-does-not-stop-a-map-write-already-under-way.md) | Don't Save does not stop a map write already under way | proposed |
+| [20261212-dont-save-does-not-stop-a-map-write-already-under-way](20261212-dont-save-does-not-stop-a-map-write-already-under-way.md) | Don't Save does not stop a map write already under way | fixed |
 | [20261212-a-drivers-save-from-its-own-pane-may-outlive-its-run](20261212-a-drivers-save-from-its-own-pane-may-outlive-its-run.md) | A driver's save from its own pane may outlive its run | not-reproducible |
 | [20261212-the-async-continue-after-failure-check-misreads-strings-and-async-calls](20261212-the-async-continue-after-failure-check-misreads-strings-and-async-calls.md) | The async continue-after-failure check misreads strings and `async` calls | fixed |
 | [20261215-pause-page-group-check-looks-one-hop](20261215-pause-page-group-check-looks-one-hop.md) | A controller may pause a page whose pop-up chain still shares its page group | fixed |

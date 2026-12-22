@@ -159,6 +159,36 @@ public final class RecordingHost: AppletHost {
     return unsavedAnswer
   }
 
+  /// The waits for saves the applet asked for, in order.
+  public var saveWaits: [AppletSaveWait] = []
+
+  /// What the user picks at each wait, in order. A wait with no answer left lasts until its saves
+  /// end.
+  public var saveWaitAnswers: [AppletSaveWaitAnswer] = []
+
+  /// Signals each wait as it is shown.
+  public let savesAwaited = AsyncStream.makeStream(of: Void.self)
+
+  /// The calls around a save's own questions, in order.
+  public var savePrompts: [Bool] = []
+
+  public func applet(_ applet: any Applet, awaitSaves wait: AppletSaveWait, lifetime: LinkLifetime)
+    async -> AppletSaveWaitAnswer
+  {
+    saveWaits.append(wait)
+    savesAwaited.continuation.yield()
+
+    if !saveWaitAnswers.isEmpty { return saveWaitAnswers.removeFirst() }
+
+    while !wait.isOver() { await wait.untilOver() }
+
+    return lifetime.hasEnded ? .cancel : .ended
+  }
+
+  public func applet(_ applet: any Applet, savePrompting: Bool) {
+    savePrompts.append(savePrompting)
+  }
+
   public func applet(
     _ applet: any Applet, confirm request: AppletConfirmation, lifetime: LinkLifetime?
   ) async -> Bool {

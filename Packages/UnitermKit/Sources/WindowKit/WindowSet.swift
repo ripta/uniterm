@@ -272,31 +272,44 @@ public final class WindowSet {
     controllers.flatMap { $0.runningTabLabels }
   }
 
-  /// Asks before a quit that would lose unsaved work or end something running. Unsaved work comes
-  /// first, and Save saves each pane in window order. Returns true when the app may quit.
+  /// Asks before a quit that would lose unsaved work or end something running. It waits for every
+  /// save under way first. Unsaved work comes next, and Save saves each pane in window order.
+  /// Returns true when the app may quit.
   public func shouldQuit() async -> Bool {
-    let unsaved = controllers.flatMap(\.unsavedLabels)
+    let settlement = UnsavedSettlement(
+      parties: { [self] in
+        controllers.flatMap { $0.paneArea.applets.map { UnsavedParty($0) } }
+      },
+      waitDetail: {
+        "Quit and Stop Saving stops each write before it replaces its file. The edits to a stopped "
+          + "file are lost."
+      },
+      stopTitle: "Quit and Stop Saving", lifetime: LinkLifetime(),
+      awaitSaves: { [self] wait, lifetime in
+        guard let asking = activeController else { return .cancel }
 
-    if !unsaved.isEmpty {
-      let question = UnsavedQuestion(
-        title: "Save changes before quitting?",
-        detail: "Your changes are lost if you don\u{2019}t save them.", labels: unsaved)
+        // A save started or ended in any window changes what this window's wait has to say.
+        let observer = paneChanges.add { [weak asking] in asking?.signalSaveWaits() }
 
-      switch await unsavedConfirmer(question, activeController?.window) {
-      case .cancel:
-        return false
+        defer { withExtendedLifetime(observer) {} }
 
-      case .discard:
-        break
+        return await asking.awaitSaves(wait, lifetime: lifetime)
+      },
+      ask: { [self] listed, stopped in
+        let question = UnsavedQuestion(
+          title: "Save changes before quitting?",
+          detail: "Your changes are lost if you don\u{2019}t save them."
+            + UnsavedQuestion.lostEdits(of: stopped),
+          labels: listed.map(\.label))
 
-      case .save:
-        for controller in controllers {
-          for applet in controller.paneArea.applets where !applet.unsavedWork.isEmpty {
-            guard await applet.saveUnsavedWork() else { return false }
-          }
+        switch await unsavedConfirmer(question, activeController?.window) {
+        case .save: return .save
+        case .discard: return .discard
+        case .cancel: return .cancel
         }
-      }
-    }
+      })
+
+    guard await settlement.run() else { return false }
 
     let labels = runningTabLabels
 
@@ -307,7 +320,10 @@ public final class WindowSet {
       detail: "Quitting ends everything that is running in every window.", labels: labels,
       confirmTitle: "Quit", cancelTitle: "Cancel")
 
-    return await confirmer(request, activeController?.window)
+    guard await confirmer(request, activeController?.window) else { return false }
+
+    // Another window stayed usable while the question was up, so a save or an edit may have come.
+    return await settlement.run()
   }
 
   /// The identifier of the nth window ever opened. The first keeps the plain name. A number is

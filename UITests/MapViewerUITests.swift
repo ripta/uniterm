@@ -456,6 +456,67 @@ final class MapViewerUITests: UnitermUITestCase {
     XCTAssertTrue(waitFor(map(in: window), timeout: 10) { $0.hasSuffix("pins=4 edited") })
   }
 
+  /// Catches a quit that drops pins a save is still writing, or asks about them as if the save
+  /// were not running, and a Quit and Stop Saving that lets the write reach the file. The write is
+  /// held open. Cmd-Q waits for it, Cancel keeps the app, and a second Cmd-Q stops the save and
+  /// quits with the file as it was.
+  func testQuitWaitsForAHeldSaveAndCanStopIt() throws {
+    let file = try makeGeoJSON()
+    try plantMap(
+      payload:
+        #"{"startDirectory":"\#(file.deletingLastPathComponent().path)","path":"\#(file.path)"}"#)
+
+    let release = file.deletingLastPathComponent().appendingPathComponent("release-write")
+    let held = release.path + ".held"
+    addTeardownBlock {
+      try? FileManager.default.removeItem(at: release)
+      try? FileManager.default.removeItem(atPath: held)
+    }
+
+    let original = try Data(contentsOf: file)
+    var environment = quitSavesOnly
+    environment["UNITERM_TEST_HOLD_MAP_WRITE"] = release.path
+
+    let app = launchApp(environment: environment, arguments: closeWindowsOnQuit)
+    let window = mainWindow(in: app)
+
+    XCTAssertTrue(
+      waitFor(map(in: window), timeout: 20) { $0.hasSuffix("pins=3") }, "the pins did not load")
+
+    window.descendants(matching: .any)["map-viewer-map"].rightClick()
+    let addPin = app.menuItems["Add Pin Here"]
+    XCTAssertTrue(addPin.appears(timeout: 5), "no Add Pin Here in the context menu")
+    addPin.click()
+    XCTAssertTrue(waitFor(map(in: window), timeout: 10) { $0.hasSuffix("pins=4 edited") })
+
+    app.typeKey("s", modifierFlags: .command)
+    XCTAssertTrue(
+      pollUntil(timeout: 10) { FileManager.default.fileExists(atPath: held) },
+      "the save never reached its write")
+
+    app.typeKey("q", modifierFlags: .command)
+
+    let waiting = app.staticTexts["Waiting for \u{201C}\(file.lastPathComponent)\u{201D} to save"]
+    XCTAssertTrue(waiting.appears(timeout: 10), "quit did not wait for the save")
+
+    window.sheets.firstMatch.buttons["Cancel"].click()
+    XCTAssertTrue(waitForNoSheet(in: window, timeout: 5))
+    XCTAssertEqual(app.state, .runningForeground, "Cancel did not keep the app running")
+
+    app.typeKey("q", modifierFlags: .command)
+    XCTAssertTrue(waiting.appears(timeout: 10), "the second quit did not wait")
+
+    let capture = XCTAttachment(screenshot: window.screenshot())
+    capture.name = "quit-waits-for-a-save"
+    capture.lifetime = .keepAlways
+    add(capture)
+
+    window.sheets.firstMatch.buttons["Quit and Stop Saving"].click()
+
+    XCTAssertTrue(app.wait(for: .notRunning, timeout: 30), "Quit and Stop Saving did not quit")
+    XCTAssertEqual(try Data(contentsOf: file), original, "the stopped save reached the file")
+  }
+
   // MARK: Pins from a program
 
   private static var driverScript: String {

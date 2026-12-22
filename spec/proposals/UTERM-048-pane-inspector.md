@@ -972,3 +972,4 @@ None.
 - ADR-05: applets own what their content means, so each publishes its own inspection section
 - ADR-08: refreshes stay bounded on the main thread
 - ADR-14: P8 and P10 bound what `list-panes` may expose
+- [UTERM-083](UTERM-083-dont-save-and-a-map-write-under-way.md): the Pane section gains a field for saves under way
