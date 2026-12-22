@@ -87,7 +87,8 @@ public enum FormOutcome: Equatable, Sendable {
 /// fit the type, become `null`. So no answer is ever cut later by the reply encoder.
 ///
 /// An `email` or `url` answer is never cut, since a cut one could name another address. One that
-/// fails its grammar or its cap is `null`. One that fails only its length keys goes as typed.
+/// fails its grammar or its cap is `null`. One that fails only its length keys goes as typed. A
+/// `date` or `date-time` answer is never cut either, and one that does not read is `null`.
 enum FormAnswerValue {
   static func answers(spec: FormSpec, answers: [String: FormAnswer]) -> ScriptValue {
     var fields: [String: ScriptValue] = [:]
@@ -121,6 +122,9 @@ enum FormAnswerValue {
       guard !text.isEmpty, FormChecker.formatFailure(text, question) == nil else { return .null }
 
       return .string(text)
+
+    case (.date, .text(let text)), (.dateTime, .text(let text)):
+      return FormChecker.dateFailure(text, question) == nil ? .string(text) : .null
 
     case (.choice, .choice(let pick)):
       return self.pick(pick) ?? .null

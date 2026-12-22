@@ -17,16 +17,16 @@ final class QuestionsUITests: UnitermUITestCase {
 
   // MARK: Helpers
 
-  private func launchQuestions(arguments: [String] = [], settings: [String: String] = [:])
-    -> XCUIApplication
-  {
+  private func launchQuestions(
+    environment: [String: String] = [:], arguments: [String] = [], settings: [String: String] = [:]
+  ) -> XCUIApplication {
     let folder = requests
 
     addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
 
     let app = launchApp(
-      environment: ["UNITERM_TEST_QUESTIONS_DIR": folder.path], arguments: arguments,
-      settings: settings)
+      environment: environment.merging(["UNITERM_TEST_QUESTIONS_DIR": folder.path]) { $1 },
+      arguments: arguments, settings: settings)
 
     XCTAssertTrue(mainWindow(in: app).appears(timeout: 10))
     _ = waitForTerminal(in: app)
@@ -399,6 +399,111 @@ final class QuestionsUITests: UnitermUITestCase {
 
     XCTAssertEqual(typed["email"] as? String, "ada@example.com")
     XCTAssertEqual(typed["homepage"] as? String, "https://example.com/doc#s2")
+  }
+
+  /// The app in a fixed time zone and locale, so what a date question answers and shows does not
+  /// depend on the machine the test runs on.
+  private func launchDatedQuestions() -> XCUIApplication {
+    launchQuestions(
+      environment: ["TZ": "America/Los_Angeles"],
+      arguments: ["-AppleLocale", "en_US", "-AppleLanguages", "(en)"])
+  }
+
+  /// Catches a date picker that takes no keys, keeps the Tab key to itself, or answers anything
+  /// but what it shows. It also catches a default that loses its own digits, a Choose or Clear
+  /// control that cannot be reached, and a resolved tab that shows the answer's raw text.
+  func testDateAndDateTimeAnswerWhatTheirPickersShow() throws {
+    let app = launchDatedQuestions()
+
+    let request = try ask(
+      """
+      {"items": [
+        {"id": "day", "text": "Day?", "type": "date", "default": "2026-06-15", "required": true},
+        {"id": "exact", "text": "Exact?", "type": "date-time",
+         "default": "2026-12-21T23:11:07.25Z"},
+        {"id": "edited", "text": "Edited?", "type": "date-time",
+         "default": "2026-07-04T19:30:45Z"},
+        {"id": "chosen", "text": "Chosen?", "type": "date"},
+        {"id": "cleared", "text": "Cleared?", "type": "date"}]}
+      """)
+
+    XCTAssertTrue(element("question-day", in: app).appears(timeout: 10))
+    XCTAssertTrue(waitForFocus(on: "question-day", in: app), "the form never took the keyboard")
+
+    // The month is selected first, and the right arrow moves to the day.
+    app.typeKey(.upArrow, modifierFlags: [])
+    app.typeKey(.rightArrow, modifierFlags: [])
+    app.typeKey(.upArrow, modifierFlags: [])
+    app.typeKey(.tab, modifierFlags: [])
+
+    XCTAssertTrue(waitForFocus(on: "question-exact", in: app), "Tab never left the picker")
+
+    app.typeKey(.tab, modifierFlags: .shift)
+
+    XCTAssertTrue(waitForFocus(on: "question-day", in: app), "Shift-Tab never left the picker")
+    XCTAssertTrue(element("question-exact-clear", in: app).exists)
+    XCTAssertEqual(element("question-chosen-state", in: app).label, "No date for Chosen?")
+
+    element("question-edited", in: app).click()
+    app.typeKey(.upArrow, modifierFlags: [])
+
+    element("question-chosen-set", in: app).click()
+
+    XCTAssertTrue(waitForFocus(on: "question-chosen", in: app), "Choose kept the keyboard")
+
+    element("question-cleared-set", in: app).click()
+    element("question-cleared-clear", in: app).click()
+
+    XCTAssertTrue(element("question-cleared-state", in: app).appears(timeout: 5))
+
+    element("form-button-ok", in: app).click()
+
+    let given = answers(outcome(of: request))
+
+    XCTAssertEqual(given["day"] as? String, "2026-07-16")
+    XCTAssertEqual(given["exact"] as? String, "2026-12-21T15:11:07.25-08:00")
+
+    let edited = try XCTUnwrap(given["edited"] as? String)
+
+    XCTAssertTrue(edited.hasSuffix(":00-07:00"), edited)
+    XCTAssertNotEqual(edited, "2026-07-04T12:30:00-07:00", "the arrow key changed nothing")
+
+    let chosen = try XCTUnwrap(given["chosen"] as? String)
+
+    XCTAssertNotNil(chosen.wholeMatch(of: /\d{4}-\d{2}-\d{2}/), chosen)
+    XCTAssertTrue(given["cleared"] is NSNull, "a cleared date answered something")
+
+    let shown = mainWindow(in: app).staticTexts.matching(
+      NSPredicate(format: "value == %@", "Jul 16, 2026"))
+
+    XCTAssertTrue(shown.firstMatch.appears(timeout: 5), "the tab did not show the date as written")
+  }
+
+  /// Catches Return and Escape that the picker keeps, and a digit typed just before Return that
+  /// never reaches the answer.
+  func testReturnAndEscapeInADatePickerPressTheFormsButtons() throws {
+    let app = launchDatedQuestions()
+    let spec = """
+      {"items": [{"id": "day", "text": "Day?", "type": "date", "default": "2026-06-15"}]}
+      """
+
+    let submitted = try ask(spec)
+
+    XCTAssertTrue(waitForFocus(on: "question-day", in: app), "the form never took the keyboard")
+
+    // A month could still take a second digit after a 1.
+    app.typeText("1")
+    app.typeKey(.return, modifierFlags: [])
+
+    XCTAssertEqual(answers(outcome(of: submitted))["day"] as? String, "2026-01-15")
+
+    let cancelled = try ask(spec)
+
+    XCTAssertTrue(waitForFocus(on: "question-day", in: app), "the form never took the keyboard")
+
+    app.typeKey(.escape, modifierFlags: [])
+
+    XCTAssertEqual(outcome(of: cancelled)?["outcome"] as? String, "cancelled")
   }
 
   /// Catches a choice that shows its value, a detail that never reaches the screen or the

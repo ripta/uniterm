@@ -88,6 +88,8 @@ final class FormSpecTests: XCTestCase {
         #""type": "url", "default": "x:y", "placeholder": "p", "validate": {"minLength": 1, "maxLength": 9}"#,
         "url"
       ),
+      (#""type": "date", "default": "2026-12-21""#, "date"),
+      (#""type": "date-time", "default": "2026-12-21T15:11:00-08:00""#, "date-time"),
       (#""type": "integer", "default": -4"#, "integer"),
       (#""type": "number", "default": 2.5"#, "number"),
       (##""type": "color", "default": "#1A2b3c""##, "color"),
@@ -194,6 +196,12 @@ final class FormSpecTests: XCTestCase {
       (#""type": "url", "choices": [{"value": "a"}]"#, "items[0].choices"),
       (#""type": "url", "other": true"#, "items[0].other"),
       (#""type": "email", "mode": "open""#, "items[0].mode"),
+      (#""type": "date", "placeholder": "p""#, "items[0].placeholder"),
+      (#""type": "date-time", "placeholder": "p""#, "items[0].placeholder"),
+      (#""type": "date", "validate": {"minimum": 1}"#, "items[0].validate"),
+      (#""type": "date-time", "validate": {}"#, "items[0].validate"),
+      (#""type": "date", "minimum": "2026-01-01""#, "items[0].minimum"),
+      (#""type": "date-time", "maximum": "2026-01-01""#, "items[0].maximum"),
     ]
 
     for (body, field) in cases {
@@ -294,6 +302,68 @@ final class FormSpecTests: XCTestCase {
 
     XCTAssertEqual(most("url"), most("text"))
     XCTAssertEqual(most("email"), most("string"))
+  }
+
+  func testEveryMalformedDateDefaultRefusesNamingTheFieldAndSaysWhy() {
+    let shape = "must be a date such as 2026-12-21"
+    let timeShape = "must be a date and time with an offset, such as 2026-12-21T15:11:00-08:00"
+    let range = "is outside 0000-01-02T00:00:00Z to 9999-12-30T23:59:59Z"
+
+    for (type, value, reason) in [
+      ("date", #""""#, "must not be empty"),
+      ("date", #""tomorrow""#, shape),
+      ("date", #""2026-12-2""#, shape),
+      ("date", #""2026-12-211""#, "is 11 bytes, over the limit of 10"),
+      ("date", #""2026-02-30""#, "is not a day of the calendar"),
+      ("date", "20261221", "must be a string"),
+      ("date-time", #""""#, "must not be empty"),
+      ("date-time", #""2026-12-21""#, timeShape),
+      ("date-time", #""2026-12-21T15:11:00""#, timeShape),
+      ("date-time", #""2026-12-21 15:11:00Z""#, timeShape),
+      ("date-time", #""2026-02-30T15:11:00Z""#, "is not a day of the calendar"),
+      ("date-time", #""2016-12-31T23:59:60Z""#, "names a leap second"),
+      ("date-time", #""0000-01-01T23:59:59Z""#, range),
+      ("date-time", #""9999-12-31T00:00:00Z""#, range),
+      ("date-time", #""0000-01-02T00:00:00+00:01""#, range),
+    ] {
+      let error = refusal(oneQuestion(#""type": "\#(type)", "default": \#(value)"#))
+
+      XCTAssertEqual(error?.field, "items[0].default", value)
+      XCTAssertEqual(error?.reason, reason, value)
+    }
+
+    for value in ["0000-01-02T00:00:00Z", "9999-12-30T23:59:59.999Z"] {
+      XCTAssertNoThrow(
+        try decodeSpec(oneQuestion(#""type": "date-time", "default": "\#(value)""#)), value)
+    }
+  }
+
+  /// Catches a `date-time` answer longer than the budget counted, which the longest default gives
+  /// once its `Z` is written as an offset.
+  func testADateTimeDefaultIsCappedAndTheBudgetCountsItsLongestAnswer() throws {
+    func spec(_ digits: Int) -> String {
+      oneQuestion(
+        #""type": "date-time", "default": "2026-12-21T15:11:00.\#(String(repeating: "7", count: digits))Z""#
+      )
+    }
+
+    XCTAssertEqual(refusal(spec(44))?.reason, "is 65 bytes, over the limit of 64")
+
+    let question = try decodeSpec(spec(43)).questions[0]
+
+    XCTAssertEqual(question.answerByteLimit, 69)
+    XCTAssertEqual(FormSpecReader.worstCase(question), .string(long(69)))
+
+    guard case .dateTime(let value?) = question.type else { return XCTFail("\(question.type)") }
+
+    let zone = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
+
+    XCTAssertEqual(LocalTime.answer(for: value, in: zone)?.utf8.count, 69)
+
+    let date = try decodeSpec(oneQuestion(#""type": "date""#)).questions[0]
+
+    XCTAssertEqual(date.answerByteLimit, 10)
+    XCTAssertEqual(FormSpecReader.worstCase(date), .string(long(10)))
   }
 
   func testBadValuesRefuseNamingTheField() {

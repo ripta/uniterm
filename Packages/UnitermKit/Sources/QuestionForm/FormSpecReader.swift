@@ -166,6 +166,8 @@ public enum FormSpecReader {
     "text": ["default", "placeholder", "validate", "multiline"],
     "email": ["default", "placeholder", "validate"],
     "url": ["default", "placeholder", "validate"],
+    "date": ["default"],
+    "date-time": ["default"],
     "integer": ["default", "placeholder", "validate"],
     "number": ["default", "placeholder", "validate"],
     "color": ["default"],
@@ -288,6 +290,12 @@ public enum FormSpecReader {
           try text($0, path, FormLimits.maxURLAnswerBytes, allowEmpty: true)
         })
 
+    case "date":
+      return .date(defaultValue: try fields["default"].map { try date($0, path) })
+
+    case "date-time":
+      return .dateTime(defaultValue: try fields["default"].map { try instant($0, path) })
+
     case "integer":
       return .integer(defaultValue: try fields["default"].map { try decimal($0, path) })
 
@@ -318,6 +326,42 @@ public enum FormSpecReader {
           ?? .open,
         multiple: try fields["multiple"].map { try bool($0, fields.path("multiple")) } ?? false,
         types: types ?? [])
+    }
+  }
+
+  private static func date(_ json: StrictJSON, _ path: String) throws -> CivilDate {
+    let value = try text(json, path, FormLimits.dateAnswerBytes)
+
+    switch RFC3339.date(value) {
+    case .success(let date): return date
+    case .failure(.notADay):
+      throw FormSpecError(field: path, reason: "is not a day of the calendar")
+    case .failure:
+      throw FormSpecError(field: path, reason: "must be a date such as 2026-12-21")
+    }
+  }
+
+  private static func instant(_ json: StrictJSON, _ path: String) throws -> FormInstant {
+    let value = try text(json, path, FormLimits.maxDateTimeDefaultBytes)
+
+    switch RFC3339.dateTime(value) {
+    case .success((let instant, _)):
+      guard FormInstant.defaultRange.contains(instant.seconds) else {
+        throw FormSpecError(
+          field: path,
+          reason: "is outside 0000-01-02T00:00:00Z to 9999-12-30T23:59:59Z")
+      }
+
+      return instant
+
+    case .failure(.notADay):
+      throw FormSpecError(field: path, reason: "is not a day of the calendar")
+    case .failure(.leapSecond):
+      throw FormSpecError(field: path, reason: "names a leap second")
+    case .failure:
+      throw FormSpecError(
+        field: path,
+        reason: "must be a date and time with an offset, such as 2026-12-21T15:11:00-08:00")
     }
   }
 
@@ -414,6 +458,7 @@ public enum FormSpecReader {
     case .string(let value?), .text(_, let value?), .email(let value?), .url(let value?),
       .color(let value?):
       answer = .text(value)
+    case .date(let value?): answer = .text(value.text)
     case .integer(let value?), .number(let value?): answer = .number(value.literal)
     default: return
     }
@@ -638,7 +683,7 @@ public enum FormSpecReader {
     case .integer, .number:
       return .number(-1.5)
 
-    case .string, .text, .email, .url, .color:
+    case .string, .text, .email, .url, .date, .dateTime, .color:
       return filler(question.answerByteLimit)
 
     // A label never reaches the script, so only values and the free text's record count.

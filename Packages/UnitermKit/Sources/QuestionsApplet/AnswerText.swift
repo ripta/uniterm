@@ -5,7 +5,11 @@ import QuestionForm
 /// read back, so it holds nothing the script chose except the question's text and the labels of
 /// the choices the user picked.
 enum AnswerText {
-  static func describe(_ answer: FormAnswer, for question: FormQuestion) -> String {
+  /// A date or a date and time reads in the user's own `calendar` and `locale`, at the offset its
+  /// answer carries.
+  static func describe(
+    _ answer: FormAnswer, for question: FormQuestion, calendar: Calendar, locale: Locale
+  ) -> String {
     switch answer {
     case .unanswered:
       return "No answer"
@@ -14,7 +18,9 @@ enum AnswerText {
       return value ? "Yes" : "No"
 
     case .text(let text):
-      return text.isEmpty ? "No answer" : text
+      guard !text.isEmpty else { return "No answer" }
+
+      return date(text, for: question, calendar: calendar, locale: locale) ?? text
 
     case .list(let entries):
       return entries.isEmpty ? "No answer" : entries.joined(separator: ", ")
@@ -28,6 +34,64 @@ enum AnswerText {
     case .number(let literal):
       return literal
     }
+  }
+
+  /// The words for a `date` or `date-time` answer, or nil for any other text.
+  private static func date(
+    _ text: String, for question: FormQuestion, calendar: Calendar, locale: Locale
+  ) -> String? {
+    let day: CivilDate
+    var secondOfDay = 43_200
+    var offset = 0
+    var timeStyle = DateFormatter.Style.none
+
+    switch question.type {
+    case .date:
+      guard case .success(let value) = RFC3339.date(text) else { return nil }
+
+      day = value
+
+    case .dateTime:
+      guard case .success(let (instant, written)) = RFC3339.dateTime(text) else { return nil }
+
+      let local = instant.seconds + Int64(written)
+
+      secondOfDay = Int((local % 86_400 + 86_400) % 86_400)
+
+      guard let value = CivilDate(daysSinceEpoch: (local - Int64(secondOfDay)) / 86_400) else {
+        return nil
+      }
+
+      day = value
+      offset = written
+
+      let isWholeMinute = secondOfDay % 60 == 0 && instant.fraction.allSatisfy { $0 == "0" }
+
+      timeStyle = isWholeMinute ? .short : .medium
+
+    default:
+      return nil
+    }
+
+    let formatter = DateFormatter()
+
+    formatter.calendar = calendar
+    formatter.locale = locale
+    formatter.timeZone = TimeZone(secondsFromGMT: offset)
+    formatter.dateStyle = .medium
+    formatter.timeStyle = timeStyle
+
+    // A medium date names no era, so a year before the common one would read as year 1.
+    if day.year == 0 {
+      formatter.setLocalizedDateFormatFromTemplate(
+        timeStyle == .none ? "GyMMMd" : "GyMMMdjmm")
+    }
+
+    // The same day the picker showed for this answer.
+    let shown = PickerDays(calendar).day(showing: day)
+    let instant = shown * 86_400 + Int64(secondOfDay - offset)
+
+    return formatter.string(from: Date(timeIntervalSince1970: Double(instant)))
   }
 
   /// The labels the user saw, and the free text as typed.
