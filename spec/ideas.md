@@ -674,3 +674,35 @@ in the user's default browser and answer `accept`. The spec also asks for a warn
 
 Still open: whether the URL-mode consent form is worth building over Claude Code's own dialog, and whether a uniterm
 browser tab that no script or driver can reach would meet the spec's rule.
+
+## File explorer applet
+
+A pane that lists a folder, lets the user move through the file system, and opens what they pick. Finding a file
+today means leaving for Finder, typing in a terminal, or using File > Open. Finder is too complicated for this, with
+its several views. The explorer starts simple.
+
+No applet does this. The shipped applet types are the terminal, the viewers, the browser, the REPL, Questions, and the
+canvas (`AppletCatalog/BuiltInApplets.swift:16`). The image viewer lists a folder only to step through its images
+(`ImageViewerModel/FolderScan.swift:38`). UTERM-015, UTERM-018, File > Open, and Open With cover how a file reaches
+an applet, not browsing for one. The "Scriptable sidebar" idea above is a window component that scripts program, not a
+pane.
+
+The parts around it exist. An applet asks its host to open a file, and the host walks to the nearest pane that opens
+it, or makes a new pane (`AppletKit/Applet.swift:195`, `WindowKit/RoutedOpener+Walk.swift:59`). So picking a file
+needs no new routing. Entering a folder has to stay inside the explorer, because a routed folder opens a terminal
+(`TerminalApplet/TerminalOpenDeclaration.swift:11`). The explorer's folder is its `currentDirectory` in the applet
+contract (`AppletKit/Applet.swift:389`), so a new terminal opened beside it starts there, with no hidden hand-off.
+The build needs a new applet target, its declaration in `BuiltInApplets`, a saved description so a restored pane
+returns to its folder, and launcher and palette entries.
+
+Nothing found blocks it. The app is not sandboxed (`ENABLE_APP_SANDBOX = NO` in the Xcode project), so listing a
+folder needs no entitlement. Not checked: whether macOS asks before the app lists Desktop, Documents, or Downloads.
+`App/Info.plist` carries no usage strings, and a probe in a built app would settle it. Listing and stat calls must
+run off the main thread, since a path on a stalled mount may never answer. UTERM-050 fixed the same hazard for
+`currentDirectory`.
+
+Still open: what "simple" leaves out, such as one list against a tree or columns. Also open: whether it changes
+files, with rename, move, and trash, or only browses and opens; hidden files, sorting, filtering, and live refresh;
+which folder it starts in when opened from another pane; whether it claims `public.folder` at a lower rank, so Open
+With can reach it; and whether programs can drive it or read its listing, which would fall under the path-reading
+power.
