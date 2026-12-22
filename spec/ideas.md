@@ -715,8 +715,10 @@ reads it.
 
 Where other applets already have a rule, the explorer follows it. A pane opened from another pane starts in that
 pane's directory, as a new terminal pane does. It claims `public.folder` below the terminal's rank, so a folder still
-opens in a terminal by default and Open With offers the explorer. Programs reach it as they reach any applet, through
-the commands and control modes it declares, with paths under the path-reading power.
+opens in a terminal by default and Open With offers the explorer. Its tabs start in a directory, so New Tab follows the terminal's rule: it opens a
+tab at once in the selected tab's folder (`AppletKit/TabOpening.swift:22`). Rename and Move to Trash are applet
+commands, so they sit in the menu and the palette like any applet's. Programs reach it as they reach any applet,
+through the commands and control modes it declares, with paths under the path-reading power.
 
 No applet does this. The shipped applet types are the terminal, the viewers, the browser, the REPL, Questions, and the
 canvas (`AppletCatalog/BuiltInApplets.swift:16`). The image viewer lists a folder only to step through its images
@@ -745,10 +747,7 @@ itself keeps it from the host's open-as-a-batch path (`AppletKit/Applet.swift:20
 with a drop. The copy or move behind a drop runs off the main thread, like the listing.
 
 Still open: whether a drop from another volume moves or copies, since Finder copies there; whether folders sort
-before files; live refresh when the folder changes on disk; how rename and Trash are invoked; which commands and
-control modes it declares for programs; and what New Tab does. Applets have two rules for New Tab. The terminal opens
-a tab at once in the selected tab's directory (`AppletKit/TabOpening.swift:22`). A viewer asks for a file first
-(`AppletKit/SourceAdds.swift:82`).
+before files; and live refresh when the folder changes on disk.
 
 ## CLI: list and query panes and tabs
 
