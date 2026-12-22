@@ -474,6 +474,43 @@ Rationale: a long copy with no amount gives no sign of how long is left, or of w
 
 **Decided by:** user, 2026-12-22
 
+### Copies onto one volume run one at a time
+
+Decision: copies onto one volume run in the order they were dropped, one at a time. Copies onto different volumes run at
+once.
+
+- A copy that waits shows as waiting, on its staging row and in the pane.
+- A waiting copy's space check runs at the drop. It counts the room that the copies ahead of it still need, so the copy
+  is refused then when the volume cannot hold them all.
+- The order holds across tabs and panes, since the volume is what they share.
+- Stopping a copy that waits removes it from the line, and the ones behind it move up.
+
+Rationale: two copies that start together can each pass a plain space check and then fill the volume between them. That
+refusal would come part way, which "The safety of the user's files comes first" asks to avoid. Running them together
+with the same counting would keep the refusal up front, and the copies would then compete for one disk, so none would
+finish early.
+
+**Decided by:** user, 2026-12-22
+
+### Progress follows the copy across tabs and panes
+
+Decision: a running or waiting copy shows wherever the user can see its pane or its folder.
+
+- The staging row's bar shows in every listing of that folder, in any tab or pane.
+- The pane's status line shows the copies that pane started, whichever tab is selected. The status line belongs to the
+  pane, so it shows whether or not the pane has focus.
+- One copy shows in full. Several show as the running one, a count of those waiting, and combined bytes. A button opens
+  a list of the pane's copies, where each has its own stop.
+- A tab that started a running or waiting copy carries a small progress mark, so it shows when another tab is selected.
+- The notice at the end reaches the user wherever they are.
+- The tab mark adds scope: it is a change to the tab bar the applets share (`AppletKit/AppletTabBar.swift`). Other
+  applets do not use it in this proposal.
+
+Rationale: a copy outlives a switch of tab, and a close waits on it. Work that changes the user's files should not go
+out of sight while it runs.
+
+**Decided by:** user, 2026-12-22
+
 ### What the ADRs require of the explorer
 
 Decision: the explorer meets these requirements, which follow from accepted ADRs and are not choices of this proposal.
@@ -502,35 +539,7 @@ Decision: the explorer meets these requirements, which follow from accepted ADRs
 
 ## Design Decisions (Open)
 
-### How copies that overlap in time run
-
-A user can drop a second batch while the first still copies, into the same tab, another tab, or another pane. Each copy
-checks free space before it starts. Two copies that start together can each pass that check and then fill the volume
-between them, which breaks the refusal up front that "The safety of the user's files comes first" asks for.
-
-1. (Recommended) Copies onto one volume run one at a time, in the order they were dropped. A later one shows as waiting.
-   Its space check counts the room that the copies ahead of it still need, so it is refused at the drop when the volume
-   cannot hold them all. Copies onto different volumes run at once.
-2. Every copy runs at once, and each space check counts the room that running copies still need. The refusal still comes
-   up front. Copies onto one disk compete for it, so each runs slower and none finishes early.
-3. Every copy runs at once, each with its own plain check. This is the plain behavior. Two copies can pass and then run
-   out of room part way. Nothing is lost, since each removes its staging entry, and the refusal comes late.
-
-### Where progress shows when the user looks elsewhere
-
-The status line belongs to the explorer pane, not to the window. It shows whenever the pane is visible, focused or not.
-A pane holds several tabs, each with its own listing, and a copy outlives a switch of tab. No tab in the shared tab bar
-shows activity today (`AppletKit/AppletTabBar.swift`).
-
-1. (Recommended) Progress follows the copy, in four places. The staging row's bar shows in every listing of that folder,
-   in any tab or pane. The pane's status line shows the copies that pane started, whichever tab is selected: one copy in
-   full, several as a count and combined bytes, with a list that gives each its own stop. A tab that started a running
-   copy carries a small mark, so it shows when another tab is selected. The notice at the end reaches the user wherever
-   they are. The tab mark is an addition to the tab bar the applets share.
-2. The same without the tab mark. No addition to the shared tab bar. With another tab selected, the status line is the
-   only sign in the pane.
-3. The status line shows only the selected tab's copy. A copy started in another tab is out of sight until the user
-   switches back, though a close still waits on it.
+None. Every question is settled above.
 
 ## Risks
 
@@ -556,6 +565,9 @@ shows activity today (`AppletKit/AppletTabBar.swift`).
 - **Finder stops reading the date as an unfinished copy** — likelihood: low, impact: low. The behavior is undocumented.
   Mitigation: no safety rests on it. The staging entry would then show in Finder as an ordinary file under its staging
   name. M13 has the user look at a running copy in Finder.
+- **The tab mark changes a tab bar every applet shares** — likelihood: low, impact: medium. Mitigation: the mark draws
+  only when an applet reports progress for a tab, no other applet reports any, and M10 runs the other applets' tab
+  classes.
 - **The free space a volume reports is wrong** — likelihood: low, impact: low. A quota or another writer can make it so.
   Mitigation: a copy that runs out of room removes its staging entry, so the destination is as it was.
 - **Widening the contract breaks the waiting close for saves** — likelihood: low, impact: high. A save cut short loses
@@ -765,6 +777,16 @@ A drop moves files within one volume. Copies come in M10.
 - While a copy or move runs, the pane shows what it is working on, and reports that it is running something
 - The status line counts items and bytes done of the total, and the staging row shows a bar and a percentage
 - The copy publishes its progress on the staging entry, and withdraws it when the copy ends, stops, or fails
+- A second copy onto the same volume waits for the first, shows as waiting, and starts when the first ends. Two copies
+  onto different volumes run at once
+- A second copy is refused at the drop when the volume cannot hold it and what the copies ahead still need, and a test
+  pins it with injected figures
+- Stopping a waiting copy removes it, and the next one starts in its turn
+- The staging row's bar shows in a second pane that lists the same folder
+- With another tab selected, the status line still shows the pane's copy, and the tab that started it carries the mark
+- With several copies, the status line counts them, and its list gives each a stop that ends only that copy
+- The tab bar draws the mark only for a tab whose applet reports progress, and the UI classes for the other applets'
+  tabs still pass
 - A close of a tab, the pane, or the window, and a quit, wait while a copy or move runs, with Cancel and a stop
 - The explorer lists and stops its copies and moves through the same contract members and the same host code as a save
   under way. Where those name saves only, they are widened in place. No second waiting close exists beside the first
@@ -915,6 +937,12 @@ A drop moves files within one volume. Copies come in M10.
   publishes its progress to Finder.
 - 2026-12-22 (new-proposal): Two questions follow from it and are open: how copies that overlap in time run, and where
   progress shows when the user looks at another tab or pane.
+
+- 2026-12-22: The user chose that copies onto one volume run one at a time, with a space check at the drop that counts
+  the copies ahead.
+- 2026-12-22 (addition): The user chose that progress follows the copy: the staging row in every listing, the pane's
+  status line on every tab, a list with a stop for each copy, and a mark on the tab. The mark changes the shared tab
+  bar.
 
 ## References
 
