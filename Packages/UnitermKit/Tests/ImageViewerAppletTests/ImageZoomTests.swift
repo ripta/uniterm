@@ -371,9 +371,15 @@ final class ImageZoomTests: XCTestCase {
   /// Catches a zoom that the bitmap budget cannot hold. Fit frames fit in the budget and a window
   /// of 1200 pixel frames does not, so the zoom is refused with the warning and the pane goes back
   /// to fit with the budget back at the fit frames.
+  ///
+  /// The second pane's image has a folder of its own. Beside the GIF it would be the next image,
+  /// which the animated pane prefetches and charges to its lease only when a gap between frame
+  /// decodes lets it.
   func testZoomingAnAnimationPastTheBitmapBudgetIsRefusedAndRevertsToFit() async throws {
     let shared = ImageHelperBudget(limit: 8 << 30, floor: 1 << 30)
-    let neighbor = try ImageFixtures.write(ImageFixtures.png(), named: "n.png", in: folder)
+    let apart = folder.appendingPathComponent("apart", isDirectory: true)
+    try FileManager.default.createDirectory(at: apart, withIntermediateDirectories: false)
+    let neighbor = try ImageFixtures.write(ImageFixtures.png(), named: "n.png", in: apart)
     let (calm, calmHost) = try await open(neighbor, helperBudget: shared)
     let process = calm.client.processID
 
@@ -402,6 +408,7 @@ final class ImageZoomTests: XCTestCase {
     let backdrop = try XCTUnwrap(animated.shot).bytes
     let fitFrames = animated.frames.values.reduce(0) { $0 + $1.bytes }
 
+    XCTAssertEqual(animated.listing.count, 1, "the pane has no neighbor to prefetch")
     XCTAssertEqual(
       animated.bitmapBudget.held(by: animated.lease), backdrop + fitFrames,
       "the zoomed frames' bytes went back to the budget: \(leaseCharges(animated))")
