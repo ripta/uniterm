@@ -677,9 +677,29 @@ browser tab that no script or driver can reach would meet the spec's rule.
 
 ## File explorer applet
 
+**Status:** open
+**Captured:** 2026-12-22
+
 A pane that lists a folder, lets the user move through the file system, and opens what they pick. Finding a file
 today means leaving for Finder, typing in a terminal, or using File > Open. Finder is too complicated for this, with
-its several views. The explorer starts simple.
+its several views. The explorer has one view, a list.
+
+The pane shows one folder at a time. A bar at the top holds a Back button and the path as breadcrumbs, with the
+current folder last and in bold. Under it sits a header row with three columns: Name, Modified, and Size. Each row
+below is one entry of the folder, with an icon, its name, its modified time, and its size. A folder's icon is filled,
+as in Finder, and a file's icon is an outline. A folder shows no size. A name too long for its column ends in an
+ellipsis. The picked row is highlighted across its whole width. Opening a folder replaces the listing with that
+folder's entries, and Back returns to the folder before it. A status line at the bottom counts the entries, such as
+"6 items in spec".
+
+The Modified column shows a short form. An entry changed today shows its time as `HH:MM:SS`. An entry changed on an
+earlier day shows its date as `YYYY-MM-DD`. Hovering over the cell shows the full `YYYY-MM-DD HH:MM:SS` in a
+tooltip, so the short form loses nothing. The column is as wide as the date form, which is the wider of the two. A
+full timestamp on every row would need about half as much width again, which a narrow pane cannot spare.
+
+The pane holds several folders as tabs. Each tab is one folder, with its own Back history and its own picked row,
+and its title is the folder's name. The tab bar is the one every applet shares: a strip above the content with
+equal-width tabs and a close button on each, hidden while only one tab is open (`AppletKit/AppletTabBar.swift:221`).
 
 No applet does this. The shipped applet types are the terminal, the viewers, the browser, the REPL, Questions, and the
 canvas (`AppletCatalog/BuiltInApplets.swift:16`). The image viewer lists a folder only to step through its images
@@ -690,10 +710,10 @@ pane.
 The parts around it exist. An applet asks its host to open a file, and the host walks to the nearest pane that opens
 it, or makes a new pane (`AppletKit/Applet.swift:195`, `WindowKit/RoutedOpener+Walk.swift:59`). So picking a file
 needs no new routing. Entering a folder has to stay inside the explorer, because a routed folder opens a terminal
-(`TerminalApplet/TerminalOpenDeclaration.swift:11`). The explorer's folder is its `currentDirectory` in the applet
-contract (`AppletKit/Applet.swift:389`), so a new terminal opened beside it starts there, with no hidden hand-off.
-The build needs a new applet target, its declaration in `BuiltInApplets`, a saved description so a restored pane
-returns to its folder, and launcher and palette entries.
+(`TerminalApplet/TerminalOpenDeclaration.swift:11`). The selected tab's folder is the applet's `currentDirectory`
+in the applet contract (`AppletKit/Applet.swift:389`), so a new terminal opened beside it starts there, with no
+hidden hand-off. The build needs a new applet target, its declaration in `BuiltInApplets`, a saved description so a
+restored pane returns to its tabs and their folders, and launcher and palette entries.
 
 Nothing found blocks it. The app is not sandboxed (`ENABLE_APP_SANDBOX = NO` in the Xcode project), so listing a
 folder needs no entitlement. Not checked: whether macOS asks before the app lists Desktop, Documents, or Downloads.
@@ -701,11 +721,11 @@ folder needs no entitlement. Not checked: whether macOS asks before the app list
 run off the main thread, since a path on a stalled mount may never answer. UTERM-050 fixed the same hazard for
 `currentDirectory`.
 
-Still open: what "simple" leaves out, such as one list against a tree or columns. Also open: whether it changes
-files, with rename, move, and trash, or only browses and opens; hidden files, sorting, filtering, and live refresh;
-which folder it starts in when opened from another pane; whether it claims `public.folder` at a lower rank, so Open
-With can reach it; and whether programs can drive it or read its listing, which would fall under the path-reading
-power.
+Still open: whether it changes files, with rename, move, and trash, or only browses and opens; hidden files, sorting,
+filtering, and live refresh; which folder it starts in when opened from another pane; how the user opens a folder in
+a new tab; what two tabs show as titles when their folders share a name; whether it claims `public.folder` at a
+lower rank, so Open With can reach it; and whether programs can drive it or read its listing, which would fall under
+the path-reading power.
 
 ## CLI: list and query panes and tabs
 
