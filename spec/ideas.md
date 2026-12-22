@@ -701,6 +701,10 @@ The pane holds several folders as tabs. Each tab is one folder, with its own Bac
 and its title is the folder's name. The tab bar is the one every applet shares: a strip above the content with
 equal-width tabs and a close button on each, hidden while only one tab is open (`AppletKit/AppletTabBar.swift:221`).
 
+The user drags entries out of the listing and drops files into it. A row dragged out carries its file, so it can go
+to another pane, which opens it, or to another app. Files dropped on the listing go into the folder it shows. That
+makes the explorer write to the file system, not only read it.
+
 No applet does this. The shipped applet types are the terminal, the viewers, the browser, the REPL, Questions, and the
 canvas (`AppletCatalog/BuiltInApplets.swift:16`). The image viewer lists a folder only to step through its images
 (`ImageViewerModel/FolderScan.swift:38`). UTERM-015, UTERM-018, File > Open, and Open With cover how a file reaches
@@ -721,11 +725,18 @@ folder needs no entitlement. Not checked: whether macOS asks before the app list
 run off the main thread, since a path on a stalled mount may never answer. UTERM-050 fixed the same hazard for
 `currentDirectory`.
 
-Still open: whether it changes files, with rename, move, and trash, or only browses and opens; hidden files, sorting,
-filtering, and live refresh; which folder it starts in when opened from another pane; how the user opens a folder in
-a new tab; what two tabs show as titles when their folders share a name; whether it claims `public.folder` at a
-lower rank, so Open With can reach it; and whether programs can drive it or read its listing, which would fall under
-the path-reading power.
+Dragging is half built. The viewers and the browser already take a dropped file and open it
+(`TextViewerApplet/TextViewerView.swift:228`, `BrowserApplet/BrowserView.swift:222`), so a row dragged onto one
+needs nothing new there. No applet starts a file drag today, so the drag source is new. A pane that takes a drop
+itself keeps it from the host's open-as-a-batch path (`AppletKit/Applet.swift:200`), which is what the listing does
+with a drop. The copy or move behind a drop runs off the main thread, like the listing.
+
+Still open: whether a drop into the listing moves or copies, and what it does when a name is taken; whether a drop on
+a folder's row goes into that folder; whether the explorer changes files in other ways, with rename and trash; hidden
+files, sorting, filtering, and live refresh; which folder it starts in when opened from another pane; how the user
+opens a folder in a new tab; what two tabs show as titles when their folders share a name; whether it claims
+`public.folder` at a lower rank, so Open With can reach it; and whether programs can drive it or read its listing,
+which would fall under the path-reading power.
 
 ## CLI: list and query panes and tabs
 
