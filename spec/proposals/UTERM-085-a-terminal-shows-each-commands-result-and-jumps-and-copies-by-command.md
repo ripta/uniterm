@@ -361,7 +361,8 @@ The selected tab's status bar shows the exit code of its last failed command
   output in uniterm today
 - A prompt the shell draws again, as after a resize, does not count as a new command
 - A command that trim, `clear`, or a reset removed is never returned, at its old place or at the top of the screen
-- A command's identity is never used again in its tab, so one taken before a `clear` or a reset reads as gone
+- When the settled answers give a command an identity, it is never used again in its tab, so one taken before a `clear`
+  or a reset reads as gone
 - Whatever the patch stores per command is measured at the scrollback limit, and the number is recorded in the As built
   block
 - The query's cost on the main thread is measured against a full scrollback, and the number is recorded in the As built
@@ -441,8 +442,8 @@ Checks that only a person can judge.
   through the range function, so that function follows a feature Ghostty ships. That gesture may already work in
   uniterm, which the copy question now says. (new-proposal)
 - 2026-12-21: The critique's last pass found that an option added in the pass before, leaving Copy Output to that
-  gesture, dropped a feature the user decided on. The option is removed. No critic pass checked the removal.
-  (new-proposal)
+  gesture, dropped a feature the user decided on. The option is removed. A closing re-check of the removal
+  found no defect, and the critique converged. (new-proposal)
 - 2026-12-21: UTERM-012 is narrowed to folding and the split of stdout from stderr, and stays deferred. The user chose
   this over leaving it as written and over superseding it.
 
