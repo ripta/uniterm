@@ -456,6 +456,24 @@ would make the breadcrumbs jump to a place the user did not walk through.
 
 **Decided by:** user, 2026-12-22
 
+### A copy shows how much is done, in the pane and in Finder
+
+Decision: a running copy shows its amount done in three places.
+
+- The pane's status line names the operation, counts items and bytes done of the total, and holds the stop. The items
+  are those of one drop, so "item 2 of 3" is the second of three dropped together.
+- The staging entry's row shows a bar and a percentage where its Modified and Size would be.
+- The explorer publishes the progress on the staging entry through `Progress`, the documented way an app tells Finder
+  about a file operation. Finder then draws its bar on the greyed entry.
+- The total is known before the first byte, since the copy adds up sizes for the check on free space.
+- Publishing to Finder adds scope to the first request. Not yet checked: that Finder draws the bar for a file uniterm
+  publishes. M1 probes it.
+
+Rationale: a long copy with no amount gives no sign of how long is left, or of whether it has stalled. Finder's bar fits
+"A staging entry carries the date Finder reads as an unfinished copy", and unlike that date it is documented.
+
+**Decided by:** user, 2026-12-22
+
 ### What the ADRs require of the explorer
 
 Decision: the explorer meets these requirements, which follow from accepted ADRs and are not choices of this proposal.
@@ -484,22 +502,35 @@ Decision: the explorer meets these requirements, which follow from accepted ADRs
 
 ## Design Decisions (Open)
 
-### What the user sees of a copy's progress
+### How copies that overlap in time run
 
-"What the ADRs require of the explorer" says a copy under way shows in the pane with what it is working on. Nothing yet
-says how much of it is done. The copy already adds up the size of what it will copy, for the check on free space, so the
-total is known before the first byte. The browser's downloads show a fraction from the same kind of count
-(`BrowserApplet/BrowserDownloads.swift:72`).
+A user can drop a second batch while the first still copies, into the same tab, another tab, or another pane. Each copy
+checks free space before it starts. Two copies that start together can each pass that check and then fill the volume
+between them, which breaks the refusal up front that "The safety of the user's files comes first" asks for.
 
-1. (Recommended) Progress in three places. The status line names the operation, counts items and bytes done of the
-   total, and holds the stop. The staging entry's row shows a bar where its Size would be. The explorer also publishes
-   the progress on the staging entry through `Progress`, the documented way an app tells Finder about a file operation,
-   so Finder draws its bar on the greyed entry. Publishing to Finder is an addition. Not yet checked: that Finder draws
-   the bar for a file uniterm publishes, which M1 would probe.
-2. Progress in the pane only: the status line and the row's bar. Finder shows the entry greyed, by its date, with no
-   bar.
-3. No amount. The status line names the item being copied, with a spinner and the stop. This is the least the ADR asks.
-   A long copy gives no sign of how long is left, or of whether it has stalled.
+1. (Recommended) Copies onto one volume run one at a time, in the order they were dropped. A later one shows as waiting.
+   Its space check counts the room that the copies ahead of it still need, so it is refused at the drop when the volume
+   cannot hold them all. Copies onto different volumes run at once.
+2. Every copy runs at once, and each space check counts the room that running copies still need. The refusal still comes
+   up front. Copies onto one disk compete for it, so each runs slower and none finishes early.
+3. Every copy runs at once, each with its own plain check. This is the plain behavior. Two copies can pass and then run
+   out of room part way. Nothing is lost, since each removes its staging entry, and the refusal comes late.
+
+### Where progress shows when the user looks elsewhere
+
+The status line belongs to the explorer pane, not to the window. It shows whenever the pane is visible, focused or not.
+A pane holds several tabs, each with its own listing, and a copy outlives a switch of tab. No tab in the shared tab bar
+shows activity today (`AppletKit/AppletTabBar.swift`).
+
+1. (Recommended) Progress follows the copy, in four places. The staging row's bar shows in every listing of that folder,
+   in any tab or pane. The pane's status line shows the copies that pane started, whichever tab is selected: one copy in
+   full, several as a count and combined bytes, with a list that gives each its own stop. A tab that started a running
+   copy carries a small mark, so it shows when another tab is selected. The notice at the end reaches the user wherever
+   they are. The tab mark is an addition to the tab bar the applets share.
+2. The same without the tab mark. No addition to the shared tab bar. With another tab selected, the status line is the
+   only sign in the pane.
+3. The status line shows only the selected tab's copy. A copy started in another tab is out of sight until the user
+   switches back, though a close still waits on it.
 
 ## Risks
 
@@ -562,6 +593,7 @@ Two facts the design rests on are checked before any applet code.
 - A probe on APFS, on ExFAT, and on a network share records whether an exclusive rename works, and whether the volume's
   `VOL_CAP_INT_RENAME_EXCL` capability agrees with what the call does
 - A probe records the free space a network share reports, beside what the share can in fact hold
+- A probe publishes a `Progress` for a file in a folder, and the As built block records whether Finder draws a bar on it
 - A probe sets a creation date of 24 January 1984 on a file and on a folder, on APFS and on a network share, and records
   whether it reads back, and whether the modification date must be set too for Finder to grey the entry
 
@@ -731,6 +763,8 @@ A drop moves files within one volume. Copies come in M10.
   says why
 - A dropped file promise is handled as "A drop takes a file promise" says
 - While a copy or move runs, the pane shows what it is working on, and reports that it is running something
+- The status line counts items and bytes done of the total, and the staging row shows a bar and a percentage
+- The copy publishes its progress on the staging entry, and withdraws it when the copy ends, stops, or fails
 - A close of a tab, the pane, or the window, and a quit, wait while a copy or move runs, with Cancel and a stop
 - The explorer lists and stops its copies and moves through the same contract members and the same host code as a save
   under way. Where those name saves only, they are widened in place. No second waiting close exists beside the first
@@ -876,6 +910,11 @@ A drop moves files within one volume. Copies come in M10.
 
 - 2026-12-22 (new-proposal): How a copy shows its progress is a new open question. The draft said only that the pane
   shows what it is working on.
+
+- 2026-12-22 (addition): The user chose that a copy shows its amount in the status line and on the staging row, and
+  publishes its progress to Finder.
+- 2026-12-22 (new-proposal): Two questions follow from it and are open: how copies that overlap in time run, and where
+  progress shows when the user looks at another tab or pane.
 
 ## References
 
