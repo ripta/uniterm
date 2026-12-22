@@ -96,7 +96,7 @@ The project has no `test-cost` target, and no per-file cost was measured.
 with "XCTAssertFalse failed". It failed in the four-class run and again alone. The test plants a browser description at
 version 2 as the newer one, and "Mark the tabs a group's controller opens" raised the current version to 2, so the
 build now restores it. The test file and the browser code have no diff in this milestone. It was not run on a clean
-checkout, so the cause comes from reading the code. The test is fixed in its own commit, below.
+checkout, so the cause comes from reading the code. The test is fixed in its own commit. See Bugs found.
 
 ### Best guesses and deviations
 
@@ -144,8 +144,16 @@ Each amendment has a Decision Log entry marked as a run best guess. No line the 
 
 ### Bugs found
 
-- A window close drops an edit a driver makes while the running-program question is up. Open, see below.
-- A browser UI test's newer-version fixture went stale. Open, see below.
+- A window close dropped an edit made while the running-program question was up. The window closed on the
+  confirmation without settling unsaved work again, as quit already did. Fixed in "Ask about an edit made while a
+  window's running-program question is up". Its two tests failed first, one with "the window closed without asking".
+  Checks: 47 WindowKit classes in the VM, 880 tests, 0 failures, and `WindowsUITests`, `MapViewerUITests`, and
+  `PaneTreeUITests`, 46 tests, 0 failures. Only package tests with a fake applet cover it. No test runs a real driver
+  against a real map during that question. No applet can both run and hold unsaved work, so the pane close is
+  unchanged.
+- A browser UI test's newer-version fixture went stale when the current version rose to 2. Fixed in "Plant a browser
+  description version that stays newer in the UI test". `BrowserUITests` then ran 18 tests with 0 failures. The
+  package tests already used the current version plus one, and no other stale fixture turned up.
 
 ### Left to the user
 

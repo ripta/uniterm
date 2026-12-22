@@ -1758,8 +1758,9 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     + "file are lost, since a closed window keeps nothing to reopen."
 
   /// Waits for every pane's saves and asks about their unsaved work before the window closes, then
-  /// about what is running.
-  private func askAboutUnsavedThenCloseWindow() {
+  /// about what is running. The window stays usable while that last question is up, so the work is
+  /// settled once more after it.
+  private func askThenCloseWindow() {
     guard pendingGuard == nil else { return }
 
     let settlement = settlement(
@@ -1768,22 +1769,31 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
       waitDetail: { Self.windowWaitDetail },
       stoppedEditsAreLost: { true })
 
+    // With nothing to settle first, the question names what runs at the moment of the close. A pane
+    // whose applet exits right after is still asked about.
+    let runningAtClose = hasWorkToSettle ? nil : runningTabLabels
+
     pendingGuard = Task { @MainActor [weak self] in
-      let mayClose = await settlement.run()
+      var mayClose = await settlement.run()
 
       guard let self else { return }
 
+      let labels = runningAtClose ?? runningTabLabels
+
+      if mayClose, !labels.isEmpty {
+        let request = CloseConfirmation(
+          title: "Close this window?",
+          detail: "Closing the window ends everything that is running in it.", labels: labels,
+          confirmTitle: "Close Window", cancelTitle: "Cancel")
+
+        mayClose = await confirmer(request, window)
+
+        if mayClose { mayClose = await settlement.run() }
+      }
+
       pendingGuard = nil
 
-      guard mayClose else { return }
-
-      let labels = runningTabLabels
-
-      if labels.isEmpty {
-        window?.close()
-      } else {
-        askToCloseWindow(labels: labels)
-      }
+      if mayClose { window?.close() }
     }
   }
 
@@ -1870,30 +1880,12 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   private func closeLastPane() {
     guard pendingGuard == nil else { return }
 
-    guard !hasWorkToSettle else {
-      askAboutUnsavedThenCloseWindow()
-      return
-    }
-
-    let labels = runningTabLabels
-
-    guard !labels.isEmpty else {
+    guard hasWorkToSettle || !runningTabLabels.isEmpty else {
       window?.close()
       return
     }
 
-    askToCloseWindow(labels: labels)
-  }
-
-  private func askToCloseWindow(labels: [String]) {
-    let request = CloseConfirmation(
-      title: "Close this window?",
-      detail: "Closing the window ends everything that is running in it.", labels: labels,
-      confirmTitle: "Close Window", cancelTitle: "Cancel")
-
-    ask(request) { [weak self] in
-      self?.window?.close()
-    }
+    askThenCloseWindow()
   }
 
   /// Shows a question and runs `onConfirm` when the user agrees. Declining does nothing. A second
@@ -2248,18 +2240,11 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
 
   /// The red button and Cmd-Q on the last window end here. When a save is under way in the window,
   /// the sheet waits for it. When a pane holds unsaved work, or something is running, the sheet asks.
-  /// The close waits for each answer.
+  /// The close waits for each answer, and looks at the unsaved work again after the last one.
   public func windowShouldClose(_ sender: NSWindow) -> Bool {
-    guard !hasWorkToSettle else {
-      askAboutUnsavedThenCloseWindow()
-      return false
-    }
+    guard hasWorkToSettle || !runningTabLabels.isEmpty else { return true }
 
-    let labels = runningTabLabels
-
-    guard !labels.isEmpty else { return true }
-
-    askToCloseWindow(labels: labels)
+    askThenCloseWindow()
     return false
   }
 
