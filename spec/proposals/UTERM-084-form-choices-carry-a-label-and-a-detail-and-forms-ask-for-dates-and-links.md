@@ -749,7 +749,7 @@ Amended 2026-12-22; see Decision Log.
 
 - The milestone itself changes no product code. Its screenshots showed each date picker cutting off the right edge of
   its last glyph on macOS 26, a defect of the date widgets that is fixed on its own, with a package test.
-- A UI test keeps sixteen screenshots, eight states in light and dark, under the review id
+- Two UI tests keep sixteen screenshots, eight states in light and dark, under the review id
   `form-choices-and-new-types`: choice details, the open pop-up, `multi` with `other` short and long, the two address
   refusals, the `url` notice, the date controls, and a resolved tab. The test checks that each state is present and
   judges nothing about the look.

@@ -1200,8 +1200,9 @@ fixed ones.
 - Seen: 2026-12-22, once, in a full `make test-package` run in the UI test VM on macOS 26.6.2 (25G83).
   `FileReplacementTests` failed at round 6 with Cocoa error 260, no such file, on `race-6.png`. It ran in a full local
   run, not in a shard job.
-- Evidence: three reruns of the class alone passed, which proves nothing about a race. The tree's change touched no
-  file-replacement code. The error carried `NSFileOriginalItemLocationKey` and `NSFileNewItemLocationKey`, which only
+- Evidence: three reruns of the class alone passed, which proves nothing about a race. The change under test touched
+  no file-replacement code. An earlier commit of the same day did, and it did not cause this: the lines from the
+  existence check through the replace are unchanged. The error carried `NSFileOriginalItemLocationKey` and `NSFileNewItemLocationKey`, which only
   `replaceItemAt` sets.
 - Cause: known, in the product. Overlapping `replaceItemAt` calls on one destination leave the path absent for a
   moment on that macOS, and a further call that reads it then fails. A scratch program that races the same calls in the
