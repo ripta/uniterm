@@ -704,6 +704,7 @@ Out of scope, for later proposals:
 - Applet segments follow pane focus. They keep the last focused pane's content while the keyboard is in Settings or a
   sheet.
 - The terminal applet fills two segments: its working directory and the exit code of a failed command.
+  Superseded in part by UTERM-085; see Decision Log.
 - Clicking the bar, or a menu item with Cmd-Shift-M, opens the history. It lists up to the 500 messages the model keeps,
   newest first, with level, source, and text. Opening it clears the unseen-error indicator. The panel floats over the
   pane area. See the 2026-11-01 Decision Log entries on M4.
@@ -1358,6 +1359,9 @@ Added 2026-11-01 by amendment. It can run before or after the user records M9.
   next launch reads the file, deletes it, and shows the text above the tab's first prompt. Control characters are
   dropped first, so the text cannot act as an escape sequence. A reopened tab shows its earlier output the same way,
   from memory. Applets now hear a `willQuit` event before the last layout save.
+- 2026-12-21: Superseded in part by UTERM-085. The terminal's exit code segment showed a failed code from any shell's
+  marks. UTERM-085 takes marks only from the tab's own shell, so a remote shell reached from such a tab no longer shows
+  its failed exit codes there.
 
 ## References
 
