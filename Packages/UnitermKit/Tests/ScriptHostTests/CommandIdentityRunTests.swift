@@ -73,4 +73,36 @@ final class CommandIdentityRunTests: XCTestCase {
     XCTAssertTrue(run.standardError.contains("another build"), run.standardError)
     XCTAssertFalse(run.standardError.contains("Relaunch"), run.standardError)
   }
+
+  /// The refusal itself is owned by `testACommandFromAnotherInstallIsToldWhichCommandThisAppRuns`.
+  /// This adds the route a pane takes: the other build's command is reached through a link, as an
+  /// install in `~/.local/bin` would be, and the address comes from `UNITERM_SOCKET` with no
+  /// flag. It catches a link that the app judges by its own path, and a variable address that
+  /// skips the identity check.
+  func testALinkToAnotherBuildFoundOnPathIsToldWhichCommandThisAppRuns() async throws {
+    let own = try ControllerFixtures.temporaryFolder().appendingPathComponent("uniterm")
+
+    try FileManager.default.copyItem(at: try HardenedHelper.url(debuggable: true), to: own)
+
+    let identity = BundleHelperIdentity(helperURL: own)
+
+    XCTAssertNotNil(identity.keptCodeDirectoryHash(), "the app could not read its own command")
+
+    let listener = try ScriptListener.start(directory: directory, commandIdentity: identity)
+
+    defer { listener.stop() }
+
+    let installed = try ControllerFixtures.temporaryFolder().appendingPathComponent("uniterm")
+
+    try FileManager.default.createSymbolicLink(
+      at: installed, withDestinationURL: try HardenedHelper.url())
+
+    let run = try await ScriptFixtures.run(
+      socket: nil, script: ScriptFixtures.script("post-status"),
+      environment: ["UNITERM_SOCKET": listener.path], executable: installed)
+
+    XCTAssertNotEqual(run.status, 0, run.standardError)
+    XCTAssertTrue(run.standardError.contains(own.path), run.standardError)
+    XCTAssertTrue(run.standardError.contains("another build"), run.standardError)
+  }
 }

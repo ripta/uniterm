@@ -21,6 +21,33 @@ final class InheritedEnvironmentTests: XCTestCase {
     XCTAssertEqual(Set(InheritedEnvironment.filter(base).strings.keys), Set(kept))
   }
 
+  /// Catches a nested launch whose `PATH` keeps the parent's pane command folder, which would put
+  /// the parent's `uniterm` ahead of its own. Every entry equal to the inherited
+  /// `GHOSTTY_BIN_DIR` goes, wherever it sits. Another folder that merely resembles it stays.
+  func testThePathLosesEveryEntryEqualToTheInheritedPaneCommandFolder() {
+    let parent = "/Applications/uniterm.app/Contents/Resources/ghostty-bin"
+
+    let base = BaseEnvironment([
+      "PATH": "\(parent):/usr/bin:\(parent):/bin:\(parent)/x:/opt/\(parent)",
+      "GHOSTTY_BIN_DIR": parent,
+    ])
+
+    XCTAssertEqual(
+      InheritedEnvironment.path(of: base), "/usr/bin:/bin:\(parent)/x:/opt/\(parent)")
+  }
+
+  /// Catches a `PATH` that changes when there is nothing to drop: no `GHOSTTY_BIN_DIR`, an empty
+  /// one, or no `PATH`. A `PATH` with nothing left reads as none, so the engine's default applies.
+  func testThePathStaysWhenThereIsNoInheritedPaneCommandFolderToDrop() {
+    XCTAssertEqual(InheritedEnvironment.path(of: BaseEnvironment(["PATH": "/a::/b"])), "/a::/b")
+    XCTAssertEqual(
+      InheritedEnvironment.path(of: BaseEnvironment(["PATH": "/a::/b", "GHOSTTY_BIN_DIR": ""])),
+      "/a::/b")
+    XCTAssertNil(InheritedEnvironment.path(of: BaseEnvironment(["GHOSTTY_BIN_DIR": "/x"])))
+    XCTAssertNil(
+      InheritedEnvironment.path(of: BaseEnvironment(["PATH": "/x", "GHOSTTY_BIN_DIR": "/x"])))
+  }
+
   /// Catches a prefix match that is looser than the listed prefixes. A name that only contains
   /// the prefix, or differs by case, stays.
   func testPrefixesMatchOnlyAtTheStart() {

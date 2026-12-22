@@ -24,8 +24,9 @@ enum StandardCommands {
         menu: MenuPlacement(.app, section: 0, title: "Settings\u{2026}")
       ) { _ in app.showSettings() },
       Command(
-        .installCommandLineTool, "Install Command Line Tool", scope: .app,
-        menu: MenuPlacement(.app, section: 0, title: "Install Command Line Tool\u{2026}")
+        .installCommandLineTool, CommandTitles.installCommandLineTool, scope: .app,
+        menu: MenuPlacement(
+          .app, section: 0, title: CommandTitles.installCommandLineTool + "\u{2026}")
       ) { _ in app.installCommandLineTool() },
       Command(
         .suspendAllControllers, "Suspend All Controllers", scope: .app,

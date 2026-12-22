@@ -324,96 +324,98 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
   }
 
-  /// Starts the listener that script helpers connect to. A failure leaves the app running without
-  /// scripting, and says so.
-  private func startScripting(windows: WindowSet) {
-    do {
-      // The command's identity is read at once, and the listener checks the command against it
-      // before it admits a call. The same value serves the controller settings, so one read of the
-      // command's file is what both keep.
-      let command = BundleHelperIdentity.current()
+  /// Starts the script host on the listener that `scripting` began before the terminal engine was
+  /// built. A failure to listen leaves the app running without scripting, and says so.
+  private func startScripting(
+    windows: WindowSet, scripting: ScriptStartup, command: BundleHelperIdentity
+  ) {
+    // The verified copies of driver packages live beside the controllers' snapshots, so a
+    // failed listener leaves a pane able to run a package.
+    let controllerSettings = makeControllerSettings(helper: command)
 
-      // The verified copies of driver packages live beside the controllers' snapshots, so a
-      // failed listener leaves a pane able to run a package.
-      let controllerSettings = makeControllerSettings(helper: command)
+    windows.driverRunsRoot = controllerSettings?.runsRoot
 
-      windows.driverRunsRoot = controllerSettings?.runsRoot
+    let listener: ScriptListener
 
-      let listener = try ScriptListener.start(
-        directory: try scriptDirectory(), commandIdentity: command)
+    switch scripting.listener {
+    case .success(let value):
+      listener = value
 
-      let host = ScriptHost(
-        listener: listener,
-        issueProducer: { [weak windows] request in
-          windows?.requestProducer(for: request) ?? .noWindow
-        },
-        windows: WindowScripting(windows: windows, directories: directories),
-        sentContent: makeSentContent(),
-        onRefusal: { [weak self] refusal in
-          self?.logger.error("a script connection was refused: \(refusal.text, privacy: .public)")
-          self?.windowSet?.post(.refusal, level: .warning, text: refusal.text)
-        },
-        endStatusSource: { [weak windows] window, key in
-          windows?.endScriptSource(window: window, key: key)
-        },
-        endBudgetSource: { [weak windows] key in
-          windows?.programBudgets.end(source: key)
-        },
-        controllers: controllerSettings, clipboard: clipboard,
-        permissionRequests: windows.permissionRequests, settings: settings,
-        pageIndexer: { descriptor in
-          switch await PDFPageIndexer.index(descriptor: descriptor) {
-          case .success(let index):
-            return .success(
-              ScriptHost.PageIndexResult(
-                pageCount: index.pageCount,
-                titles: index.titles.map { .init(page: $0.page, title: $0.title) }))
-
-          case .failure(.declined(let text)), .failure(.helper(let text)):
-            return .failure(ScriptHost.PageIndexFailure(text: text))
-
-          case .failure(.cancelled):
-            return .failure(ScriptHost.PageIndexFailure(text: "The PDF read was cancelled."))
-          }
-        })
-
-      host.installMenuBar(presenter: StatusItemMenuBar(route: menuBarTintRoute))
-      host.onMenuBarIconHidden = { [weak windows] controller in
-        windows?.post(
-          .hiddenMenuBarIcon, level: .warning,
-          text: "macOS hid the menu bar icon of \(controller). Make room in the menu bar, or "
-            + "revoke the controller from Controllers & Permissions.")
-      }
-
-      host.start()
-      scriptHost = host
-
-      windows.wireControllers(to: host)
-
-      host.onPendingRequestsActiveChanged = { [weak self] _ in self?.refreshPendingSlot() }
-      pendingObserver = windows.permissionRequests.changes.add { [weak self] in
-        self?.refreshPendingSlot()
-      }
-
-      windows.wireSessionReporting(
-        onStarted: { [weak host] windowID, pane, _, pid, started, generation in
-          host?.recordSessionRoot(
-            ProcessIdentity(pid: pid, started: started), sessionGeneration: generation,
-            window: windowID, pane: pane)
-        },
-        onEnded: { [weak host] windowID, pane, _, pid, started in
-          host?.removeSessionRoot(
-            ProcessIdentity(pid: pid, started: started), window: windowID, pane: pane)
-        },
-        onWindowClosed: { [weak host] windowID in host?.windowClosed(windowID) },
-        onPaneMoved: { [weak host] source, pane, destination in
-          host?.paneMoved(from: source, pane: pane, to: destination)
-        }
-      )
-    } catch {
+    case .failure(let error):
       logger.error("scripting did not start: \(String(describing: error), privacy: .public)")
       windows.post(level: .warning, text: "Scripts cannot connect to uniterm: \(error)")
+
+      return
     }
+
+    let host = ScriptHost(
+      listener: listener,
+      issueProducer: { [weak windows] request in
+        windows?.requestProducer(for: request) ?? .noWindow
+      },
+      windows: WindowScripting(windows: windows, directories: directories),
+      sentContent: makeSentContent(),
+      onRefusal: { [weak self] refusal in
+        self?.logger.error("a script connection was refused: \(refusal.text, privacy: .public)")
+        self?.windowSet?.post(.refusal, level: .warning, text: refusal.text)
+      },
+      endStatusSource: { [weak windows] window, key in
+        windows?.endScriptSource(window: window, key: key)
+      },
+      endBudgetSource: { [weak windows] key in
+        windows?.programBudgets.end(source: key)
+      },
+      controllers: controllerSettings, clipboard: clipboard,
+      permissionRequests: windows.permissionRequests, settings: settings,
+      pageIndexer: { descriptor in
+        switch await PDFPageIndexer.index(descriptor: descriptor) {
+        case .success(let index):
+          return .success(
+            ScriptHost.PageIndexResult(
+              pageCount: index.pageCount,
+              titles: index.titles.map { .init(page: $0.page, title: $0.title) }))
+
+        case .failure(.declined(let text)), .failure(.helper(let text)):
+          return .failure(ScriptHost.PageIndexFailure(text: text))
+
+        case .failure(.cancelled):
+          return .failure(ScriptHost.PageIndexFailure(text: "The PDF read was cancelled."))
+        }
+      })
+
+    host.installMenuBar(presenter: StatusItemMenuBar(route: menuBarTintRoute))
+    host.onMenuBarIconHidden = { [weak windows] controller in
+      windows?.post(
+        .hiddenMenuBarIcon, level: .warning,
+        text: "macOS hid the menu bar icon of \(controller). Make room in the menu bar, or "
+          + "revoke the controller from Controllers & Permissions.")
+    }
+
+    host.start()
+    scriptHost = host
+
+    windows.wireControllers(to: host)
+
+    host.onPendingRequestsActiveChanged = { [weak self] _ in self?.refreshPendingSlot() }
+    pendingObserver = windows.permissionRequests.changes.add { [weak self] in
+      self?.refreshPendingSlot()
+    }
+
+    windows.wireSessionReporting(
+      onStarted: { [weak host] windowID, pane, _, pid, started, generation in
+        host?.recordSessionRoot(
+          ProcessIdentity(pid: pid, started: started), sessionGeneration: generation,
+          window: windowID, pane: pane)
+      },
+      onEnded: { [weak host] windowID, pane, _, pid, started in
+        host?.removeSessionRoot(
+          ProcessIdentity(pid: pid, started: started), window: windowID, pane: pane)
+      },
+      onWindowClosed: { [weak host] windowID in host?.windowClosed(windowID) },
+      onPaneMoved: { [weak host] source, pane, destination in
+        host?.paneMoved(from: source, pane: pane, to: destination)
+      }
+    )
   }
 
   /// How a tinted menu bar icon is drawn. A debug build lets a UI test pick the route, so one test
@@ -542,7 +544,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     return resources.appending(path: "ghostty", directoryHint: .isDirectory)
   }
 
-  private static func ghosttyHelperDirectory() -> URL {
+  /// The pane command folder: the bundle's `ghostty-bin`, which holds the `ghostty` helper and the
+  /// link to the `uniterm` command. The folder keeps its name, since a shell that outlives an app
+  /// update still holds the old `GHOSTTY_BIN_DIR`.
+  private static func paneCommandDirectory() -> URL {
     let resources = Bundle.main.resourceURL ?? Bundle.main.bundleURL
     return resources.appending(path: "ghostty-bin", directoryHint: .isDirectory)
   }
@@ -557,15 +562,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let childGuard = ChildGuardClient.bundled()
     self.childGuard = childGuard
 
+    // The command's identity is read at once, and the listener checks the command against it
+    // before it admits a call. The same value serves the controller settings, so one read of the
+    // command's file is what both keep.
+    let command = BundleHelperIdentity.current()
+
+    // The listener binds before the engine is built, so every pane's `UNITERM_SOCKET` is decided
+    // before any pane can launch.
+    let scripting = ScriptStartup.begin(
+      directory: { try scriptDirectory() }, commandIdentity: command)
+
     let engine: GhosttyTerminalEngine
     do {
       engine = try GhosttyTerminalEngine(
         start: terminalStart, base: terminalStart.environment,
         configStore: TerminalConfigStore(directory: try terminalConfigDirectory()),
-        helperDirectory: Self.ghosttyHelperDirectory(), palette: appearance.palette,
-        registrar: childGuard)
+        paneCommandDirectory: Self.paneCommandDirectory(), scriptAddress: scripting.paneAddress,
+        palette: appearance.palette, registrar: childGuard)
     } catch {
       logger.error("the terminal engine did not start: \(String(describing: error))")
+
+      if case .success(let listener) = scripting.listener { listener.stop() }
 
       failLaunch("uniterm could not start its terminal engine", detail: error)
       return
@@ -789,7 +806,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     // Scripting starts before any window, so a REPL that a window restores finds the listener.
-    startScripting(windows: windows)
+    startScripting(windows: windows, scripting: scripting, command: command)
 
     let sourceFactories: [String: AppletSourceFactory] = [
       TerminalDescription.typeID: { _, startDirectory in
@@ -1153,12 +1170,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// `~/.local/bin`, which is made first so the panel has somewhere to start.
   private func installCommandLineTool() {
     let installer = ScriptCommandInstaller(
-      command: ScriptCommandInstaller.command(in: Bundle.main.bundleURL))
+      command: ScriptCommandInstaller.command(in: Bundle.main.bundleURL),
+      shell: ProcessInfo.processInfo.environment["SHELL"])
 
     installer.prepareDefaultDirectory()
 
     let panel = NSSavePanel()
-    panel.title = "Install Command Line Tool"
+    panel.title = CommandTitles.installCommandLineTool
     panel.message = "uniterm links its command here, so a shell can run uniterm by name."
     panel.prompt = "Install"
     panel.directoryURL = installer.defaultDirectory

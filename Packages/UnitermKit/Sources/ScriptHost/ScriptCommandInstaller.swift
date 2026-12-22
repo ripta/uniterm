@@ -51,6 +51,10 @@ public struct ScriptCommandInstaller: Sendable {
     /// False when the folder is not one of the usual places on a shell's `PATH`.
     public let onPath: Bool
 
+    /// The lines that put the folder on `PATH`, empty when the folder is on the usual path or its
+    /// name cannot be written safely inside double quotes.
+    let pathLines: [PathLine]
+
     /// What to tell the user.
     public var message: String {
       var text = replaced ? "Updated the uniterm command at \(link.path)." : ""
@@ -58,31 +62,54 @@ public struct ScriptCommandInstaller: Sendable {
       if text.isEmpty { text = "Installed the uniterm command at \(link.path)." }
 
       if !onPath {
-        text +=
-          " \(link.deletingLastPathComponent().path) is not one of the usual folders on PATH. "
-          + "Add it to your shell's PATH to run uniterm by name."
+        let folder = link.deletingLastPathComponent().path
+
+        text += " \(folder) is not one of the usual folders on PATH."
+
+        if pathLines.isEmpty {
+          text +=
+            " If it is not already on your PATH, add it in your shell's startup file to run "
+            + "uniterm by name."
+        } else {
+          text +=
+            " If it is not already on your PATH, add the line for your shell to the file "
+            + "named before it. Then uniterm runs by name.\n"
+
+          for line in pathLines { text += "\n\(line.file): \(line.text)" }
+        }
       }
 
       return text
     }
   }
 
+  /// One line to add to a shell's startup file, and the file it goes in.
+  struct PathLine: Equatable, Sendable {
+    let file: String
+    let text: String
+  }
+
   /// The command inside the bundle that a link points to.
   public let command: URL
   private let home: URL
+  private let shell: String?
   private let isReadOnly: @Sendable (String) -> Bool
 
   /// Runs after the installer has looked at the place and before it changes it. Only a test sets
   /// it, to put something in the place at that moment.
   var beforeCommit: @Sendable () -> Void = {}
 
-  /// `isReadOnly` says whether a path is on a read-only volume. A test replaces it.
+  /// `isReadOnly` says whether a path is on a read-only volume. A test replaces it. `shell` is the
+  /// user's login shell, as the `SHELL` variable gives it, and decides whether the note also
+  /// gives a line for fish.
   public init(
     command: URL, home: URL = FileManager.default.homeDirectoryForCurrentUser,
+    shell: String? = nil,
     isReadOnly: @escaping @Sendable (String) -> Bool = ScriptCommandInstaller.onReadOnlyVolume
   ) {
     self.command = command
     self.home = home
+    self.shell = shell
     self.isReadOnly = isReadOnly
   }
 
@@ -108,16 +135,43 @@ public struct ScriptCommandInstaller: Sendable {
     home.appendingPathComponent(".local/bin", isDirectory: true)
   }
 
-  /// The folders that an interactive shell on macOS usually has on `PATH`, or that a user who made
-  /// one almost always has added. An app started from Finder or the Dock gets launchd's minimal
-  /// `PATH`. The user's shell builds its own from its startup files, which the app never reads. A
-  /// folder outside the list may still be on the path, and the user is told only that it might not
-  /// be.
+  /// The folders that a stock interactive shell on macOS has on `PATH`, or that a package manager's
+  /// installer adds. No folder under the home is listed, since a fresh account's startup files do
+  /// not add one. An app started from Finder or the Dock gets launchd's minimal `PATH`. The user's
+  /// shell builds its own from its startup files, which the app never reads. A folder outside the
+  /// list may still be on the path, and the user is told only that it might not be.
   var usualPathFolders: [String] {
-    [
-      "/usr/local/bin", "/opt/homebrew/bin", "/opt/local/bin", "/usr/bin", "/bin",
-      home.appendingPathComponent(".local/bin").path, home.appendingPathComponent("bin").path,
+    ["/usr/local/bin", "/opt/homebrew/bin", "/opt/local/bin", "/usr/bin", "/bin"]
+  }
+
+  /// The lines that add `folder` to `PATH`, each with its startup file. zsh and bash get an
+  /// `export`, and a fish user also gets `fish_add_path`. A folder under `home` is written as
+  /// `$HOME/...`, so the line holds for the user's account on any machine. A folder whose name
+  /// holds a character that double quotes do not keep literal gets no line. A colon would split
+  /// `PATH`, and an exclamation mark triggers history expansion when the line is pasted into a
+  /// shell.
+  static func pathLines(folder: String, home: String, shell: String?) -> [PathLine] {
+    guard !folder.contains(where: { "\"\\$`\n\r:!".contains($0) }) else { return [] }
+
+    var written = folder
+
+    if folder == home {
+      written = "$HOME"
+    } else if folder.hasPrefix(home + "/") {
+      written = "$HOME" + folder.dropFirst(home.count)
+    }
+
+    var lines = [
+      PathLine(file: "~/.zshrc", text: "export PATH=\"\(written):$PATH\""),
+      PathLine(file: "~/.bash_profile", text: "export PATH=\"\(written):$PATH\""),
     ]
+
+    if shell.map({ ($0 as NSString).lastPathComponent == "fish" }) == true {
+      lines.append(
+        PathLine(file: "~/.config/fish/config.fish", text: "fish_add_path \"\(written)\""))
+    }
+
+    return lines
   }
 
   /// Makes the folder the panel opens in, so the panel can start there.
@@ -203,7 +257,11 @@ public struct ScriptCommandInstaller: Sendable {
 
     let folder = directory.standardizedFileURL.path
 
-    return Installed(link: link, replaced: replaced, onPath: usualPathFolders.contains(folder))
+    let onPath = usualPathFolders.contains(folder)
+    let homePath = home.standardizedFileURL.path
+    let lines = onPath ? [] : Self.pathLines(folder: folder, home: homePath, shell: shell)
+
+    return Installed(link: link, replaced: replaced, onPath: onPath, pathLines: lines)
   }
 
   private func refuseUnlessSymlink(_ info: stat, at link: URL) throws {

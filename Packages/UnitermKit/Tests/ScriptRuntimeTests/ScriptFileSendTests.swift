@@ -232,7 +232,7 @@ final class ScriptFileSendTests: XCTestCase {
     ).write()
     let status = ControllerCommands.runJanet(
       package: package.path, allowed: [], denied: 0, arguments: [],
-      address: ScriptHelperMain.Address(path: app.path, isWellKnown: false), environment: [:])
+      address: ScriptHelperMain.Address(path: app.path, source: .flag), environment: [:])
 
     XCTAssertEqual(status, ScriptHelperMain.Exit.unavailable)
   }

@@ -226,6 +226,7 @@ Decision: the CLI runs the script's VM in its own process, and connects to the a
   `UNITERM_SOCKET` names another, and the flag wins. A second instance, such as one a UI test starts, never takes it
   over, and it does not take it over after the owner quits either. Once the owner quits, `uniterm run` reports that no
   app is reachable until a new instance starts with the address free. Amended 2026-11-09; see Decision Log.
+  Superseded in part by UTERM-079; see Decision Log.
 - Skew: the `uniterm` command on `PATH` is a symlink into the app bundle, never a copy, so it is always the bundle's
   helper and the version handshake in "Where scripts run" covers it. A command that is not the bundle's own is refused
   with a message that says to reinstall the command. M3 builds the way to install the symlink.
@@ -522,7 +523,7 @@ Amended 2026-11-09; see Decision Log.
   install is refused with a message to move uniterm to the Applications folder. Tests cover both races and both
   locations. The success text says when the folder is not in a fixed list of usual `PATH` folders:
   `/usr/local/bin`, `/opt/homebrew/bin`, `/opt/local/bin`, `/usr/bin`, `/bin`, `~/.local/bin`, and `~/bin`. The app's
-  environment is scrubbed, so it cannot read the real `PATH`.
+  environment is scrubbed, so it cannot read the real `PATH`. Superseded in part by UTERM-079; see Decision Log.
 - A connection's writer queue holds at most 64 messages and 1 MiB. A message past either bound closes the
   connection and reports `peerNotReading` to the status bar and the log. A test with a raw peer that sends 200,000
   calls and never reads sees the disconnect. A second test fills each bound alone.
@@ -1015,6 +1016,12 @@ Amended 2026-11-09; see Decision Log.
   module's forms inside the importing form's fiber, so the host's loop serves the wait. Replaces "A module that waits
   while it loads fails its import" in the entry of 2026-12-07, which held only for packages. See
   `bugs/20261207-ev-wait-in-an-imported-file-returns-at-once.md`.
+- 2026-12-21: Superseded in part by UTERM-079. The installer's list of usual `PATH` folders dropped `~/.local/bin` and
+  `~/bin`, since a fresh account's startup files add neither. Installing into either folder, or any folder off the
+  list, now prints a note that says to add the line if the folder is not already on `PATH`, and gives the exact line
+  for zsh and bash, and for fish when `SHELL` names fish. `uniterm run` still connects to the well-known address when
+  nothing else names one, but each pane's `UNITERM_SOCKET` now names its own instance's address, so a tab's command
+  reaches the app that owns the tab.
 
 ## References
 

@@ -3,7 +3,7 @@
 # that window to the audience display and shows tagged speaker notes on the primary display.
 #
 # Usage: uniterm run presenter.janet <deck.md | talk.pdf | folder/>
-# Turn on remote control for this terminal first.
+# Run it in a uniterm terminal pane. Turn on remote control for this terminal first.
 #
 # The input kind follows its name. A file whose name ends in .pdf shows one slide per page, titled
 # by the page's outline entry when the PDF has one. A folder shows one slide per image, in natural

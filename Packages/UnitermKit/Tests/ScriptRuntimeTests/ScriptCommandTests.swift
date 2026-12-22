@@ -106,6 +106,14 @@ final class ScriptCommandTests: XCTestCase {
     XCTAssertNotNil(ScriptCommandLocation.refusal(forResolved: nil))
   }
 
+  /// Catches the refusal naming a menu item other than the one the app shows. The text is built
+  /// from the title `ScriptWire` owns, which the app's menu reads too. A test in the window module
+  /// pins the menu to that title.
+  func testTheRefusalNamesTheInstallMenuItem() {
+    XCTAssertTrue(ScriptCommandLocation.message.contains(CommandLineToolTitle.install))
+    XCTAssertEqual(CommandLineToolTitle.install, "Install Command Line Tool")
+  }
+
   /// Catches the check being skipped by the shipped command. This process is neither a bundle's
   /// helper nor a link to one, so a command that insists must refuse it with its own status.
   func testACommandThatInsistsRefusesToRunFromOutsideABundle() {
@@ -120,7 +128,7 @@ final class ScriptCommandTests: XCTestCase {
   /// Catches a failure to reach the app exiting like a refusal by the app. A caller that retries on
   /// 69 must see the foreign socket as unreachable, and only an answer from the app as 77.
   func testOnlyAnAnswerFromTheAppExitsAsARefusal() {
-    let address = ScriptHelperMain.Address(path: "/tmp/ut.sock", isWellKnown: false)
+    let address = ScriptHelperMain.Address(path: "/tmp/ut.sock", source: .flag)
 
     func status(_ error: any Error) -> Int32 {
       ScriptHelperMain.connectionFailure(error, address: address)
@@ -184,6 +192,11 @@ final class ScriptCommandTests: XCTestCase {
     XCTAssertThrowsError(try Address.resolve(socket: nil, environment: [:], home: root.path)) {
       XCTAssertTrue("\($0)".contains("no uniterm is reachable"), "\($0)")
     }
+
+    XCTAssertEqual(
+      try Address.resolve(socket: nil, environment: variable, home: nil).source, .variable)
+    XCTAssertEqual(
+      try Address.resolve(socket: "/f", environment: variable, home: nil).source, .flag)
 
     let directory = ScriptAddressDirectory.make(under: root)
 

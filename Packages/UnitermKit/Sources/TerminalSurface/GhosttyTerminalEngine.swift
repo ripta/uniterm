@@ -141,7 +141,8 @@ public final class GhosttyTerminalEngine: TerminalEngine {
   private var palette: ThemePalette
   private let sessions = NSHashTable<GhosttySurfaceView>.weakObjects()
   private var notificationTokens: [any NSObjectProtocol] = []
-  private let helperDirectory: URL
+  private let paneCommandDirectory: URL
+  private let scriptAddress: String?
   private let registrar: (any ChildRegistrar)?
 
   /// True once this instance has written the replay launchers. A later uniterm build may change
@@ -168,8 +169,11 @@ public final class GhosttyTerminalEngine: TerminalEngine {
   ///   - base: The environment every child starts from. The app gives the environment of `start`.
   ///     The engine filters it by `InheritedEnvironment` once, and takes `PATH` from it.
   ///   - shell: The shell every tab runs. Nil picks by `ShellPick`'s rule from the filtered base.
-  ///   - helperDirectory: The directory that holds uniterm's `ghostty` helper. Ghostty's shell
-  ///     integration finds it through `GHOSTTY_BIN_DIR`. See `launchEnvironment`.
+  ///   - paneCommandDirectory: The pane command folder, which holds uniterm's `ghostty` helper and
+  ///     the `uniterm` command's link. Ghostty's shell integration finds it through
+  ///     `GHOSTTY_BIN_DIR`. See `launchEnvironment`.
+  ///   - scriptAddress: The address every pane's `UNITERM_SOCKET` names, decided before the first
+  ///     pane can launch. Nil sets none. See `launchEnvironment`.
   /// `pasteboard` is the clipboard every session copies to, pastes from, and answers programs
   /// with. The app uses the system's.
   ///
@@ -177,8 +181,9 @@ public final class GhosttyTerminalEngine: TerminalEngine {
   /// the sessions unguarded.
   public init(
     start: TerminalEngineStart, base: BaseEnvironment, shell: String? = nil,
-    configStore: TerminalConfigStore, helperDirectory: URL, palette: ThemePalette,
-    pasteboard: NSPasteboard = .general, registrar: (any ChildRegistrar)? = nil
+    configStore: TerminalConfigStore, paneCommandDirectory: URL, scriptAddress: String?,
+    palette: ThemePalette, pasteboard: NSPasteboard = .general,
+    registrar: (any ChildRegistrar)? = nil
   ) throws {
     guard start.code == 0 else {
       throw TerminalEngineError.initFailed(code: start.code)
@@ -187,13 +192,14 @@ public final class GhosttyTerminalEngine: TerminalEngine {
     let filtered = InheritedEnvironment.filter(base)
 
     self.childBase = filtered
-    self.basePath = filtered["PATH"]
+    self.basePath = InheritedEnvironment.path(of: base)
     self.shell = shell ?? ShellPick.forThisProcess(environment: filtered)
     self.pasteboard = pasteboard
     self.registrar = registrar
     self.store = configStore
     self.palette = palette
-    self.helperDirectory = helperDirectory
+    self.paneCommandDirectory = paneCommandDirectory
+    self.scriptAddress = scriptAddress
 
     store.removeStaleFiles()
     let config = try makeConfig(for: palette)
@@ -249,7 +255,8 @@ public final class GhosttyTerminalEngine: TerminalEngine {
 
     var launch = launch
     launch.environment = Self.launchEnvironment(
-      launch.environment, helperDirectory: helperDirectory, inheritedPath: basePath)
+      launch.environment, paneCommandDirectory: paneCommandDirectory, inheritedPath: basePath,
+      scriptAddress: scriptAddress)
 
     let replay = launch.program == nil ? launch.replay.flatMap(prepareReplay) : nil
 
@@ -317,15 +324,29 @@ public final class GhosttyTerminalEngine: TerminalEngine {
   /// directory to `PATH`, assuming the host is Ghostty itself. uniterm sets both instead, so every
   /// shell sees values uniterm chose. A launch's own value still wins.
   ///
-  /// `GHOSTTY_BIN_DIR` names uniterm's helper, which stands in for `ghostty +ssh`. `PATH` is the
-  /// base's, without uniterm's own executable directory.
+  /// `GHOSTTY_BIN_DIR` names the pane command folder, whose `ghostty` stands in for
+  /// `ghostty +ssh` and whose `uniterm` is the app's command. `PATH` is the base's with that
+  /// folder appended, so a program a pane launches directly finds the command, and a shell with no
+  /// integration does too. It never includes uniterm's own executable directory. An installed
+  /// `uniterm` earlier on the base's `PATH` still wins.
+  ///
+  /// `UNITERM_SOCKET` names the address of the app that owns the pane, so a command run there talks
+  /// to that app. It is left out when the app has no address to name.
   static func launchEnvironment(
-    _ environment: [String: String], helperDirectory: URL, inheritedPath: String?
+    _ environment: [String: String], paneCommandDirectory: URL, inheritedPath: String?,
+    scriptAddress: String?
   ) -> [String: String] {
-    let chosen = [
-      "GHOSTTY_BIN_DIR": helperDirectory.path,
-      "PATH": inheritedPath ?? defaultPath,
+    let base = inheritedPath ?? defaultPath
+    let path = base.isEmpty ? paneCommandDirectory.path : "\(base):\(paneCommandDirectory.path)"
+
+    var chosen = [
+      "GHOSTTY_BIN_DIR": paneCommandDirectory.path,
+      "PATH": path,
     ]
+
+    if let scriptAddress {
+      chosen["UNITERM_SOCKET"] = scriptAddress
+    }
 
     return chosen.merging(environment) { $1 }
   }

@@ -32,7 +32,8 @@ final class TerminalEngineStartTests: XCTestCase {
       try GhosttyTerminalEngine(
         start: failed, base: BaseEnvironment([:]),
         configStore: TerminalConfigStore(directory: config),
-        helperDirectory: TestTerminal.helper, palette: .latte, pasteboard: pasteboard)
+        paneCommandDirectory: TestTerminal.helper, scriptAddress: nil, palette: .latte,
+        pasteboard: pasteboard)
     ) { error in
       guard case TerminalEngineError.initFailed(let code) = error else {
         return XCTFail("threw \(error), not initFailed")

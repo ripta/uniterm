@@ -66,6 +66,32 @@ final class ScriptRunCommandTests: XCTestCase {
     XCTAssertTrue(run.standardError.contains("no uniterm is reachable"), run.standardError)
   }
 
+  /// Catches an address taken from the pane's variable that gets the generic text. A pane's
+  /// variable names its own uniterm, so the text must name the variable, say that uniterm may have
+  /// quit or run without scripting, and point at `--socket`. It must not offer clearing the
+  /// variable, which would send the command to another uniterm unannounced.
+  func testAnUnreachableAddressFromTheVariableNamesTheVariable() async throws {
+    let missing = directory.appendingPathComponent("gone.sock").path
+    let run = try await ScriptFixtures.run(
+      socket: nil, script: ScriptFixtures.script("post-status"),
+      environment: ["UNITERM_SOCKET": missing])
+
+    XCTAssertEqual(run.status, 69, run.standardError)
+    XCTAssertTrue(run.standardError.contains(missing), run.standardError)
+    XCTAssertTrue(run.standardError.contains("UNITERM_SOCKET"), run.standardError)
+    XCTAssertTrue(run.standardError.contains("may have quit"), run.standardError)
+    XCTAssertTrue(run.standardError.contains("without scripting"), run.standardError)
+    XCTAssertTrue(run.standardError.contains("--socket"), run.standardError)
+    XCTAssertFalse(run.standardError.contains("unset"), run.standardError)
+    XCTAssertFalse(run.standardError.contains("Start uniterm"), run.standardError)
+
+    let flagged = try await ScriptFixtures.run(
+      socket: missing, script: ScriptFixtures.script("post-status"),
+      environment: ["UNITERM_SOCKET": missing])
+
+    XCTAssertFalse(flagged.standardError.contains("UNITERM_SOCKET"), flagged.standardError)
+  }
+
   /// Catches an address that comes from the wrong place. The flag wins over the variable, and the
   /// variable stands in for the flag. A wrong winner shows as a script that ran against the other
   /// address, or one that did not run.

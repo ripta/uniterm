@@ -1,8 +1,8 @@
 # UTERM-079: A Tab Can Run the uniterm Command
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-12-10
-**Updated:** 2026-12-17
+**Updated:** 2026-12-21
 
 ## Dependencies
 
@@ -172,7 +172,7 @@ None.
 
 ### M1: A tab runs its own app's command against its own app
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - A fresh zsh tab on a stock `PATH` runs `uniterm` with no install, including when `.zshrc` sets `PATH` outright.
 - A `/bin/bash` tab and a tab that launches a program directly both resolve `uniterm` from the pane command folder.
@@ -192,15 +192,37 @@ None.
   pane launches.
 - With scripting failed, a bare command in a tab names that instance's `<pid>.sock`. That holds when the script folder
   itself could not be made too: the pane still names the `<pid>.sock` path the instance would have used, and never
-  falls back to the well-known address.
+  falls back to the well-known address. An instance with no home folder has no path to name and sets none. Amended
+  2026-12-21; see Decision Log.
 - A `~/.local/bin/uniterm` linked to another build, run in a tab, gets the code-identity refusal that names this app's
   own command.
 - A uniterm started with `PATH` holding the parent's pane folder and `GHOSTTY_BIN_DIR` set resolves `uniterm` to its
   own bundle.
 
+**As built:**
+
+- The `uniterm` link is made by the copy build phase, with `ln -sfn` after its `rsync`, and listed among the phase's
+  outputs. It is not committed to `Support/ghostty-bin`, where it would dangle in the source tree that the package
+  tests point their panes at. The package tests build a pane command folder of their own with a stand-in command, so
+  they prove the shell's lookup. The UI tests and `test-helper-sandbox` prove the link in the built bundle.
+- The listener starts before the engine through a small start step in `ScriptHost`, and the engine takes its pane
+  address as a required argument. The first of the two options this milestone names was workable, so the fallback of a
+  later hand-off was not needed. A test of the address reaching the engine before the first pane is the engine's own
+  signature plus a child that sees the address on its first launch.
+- When the home folder is unknown and the script folder cannot be made, no `UNITERM_SOCKET` is set. No command can
+  find an address then either.
+- A `PATH` that is empty gains only the pane command folder, so no empty entry reads as the current directory.
+- The REPL's own copy of the unreachable text is unchanged. Its socket always comes from the `--socket` flag that the app
+  passes, so the variable's text cannot apply there.
+- The bundle check is `scripts/check-pane-command-folder.sh`, which `make test-helper-sandbox` runs against the built
+  app. It also runs `codesign --verify --strict` on the whole app.
+- A bash 3.2 tab reports no prompt, so its test types the command at once and waits for the command's output.
+- The package check scope ran in the VM, and the UI classes `PaneCommandUITests`, `ScriptRunUITests`, and
+  `TerminalUITests` ran in the VM. Neither run left a crash report.
+
 ### M2: Other shells are told how to install the command
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - Installing into `~/.local/bin` or `~/bin` prints the `PATH` note, and the note names the exact line to add.
   `ScriptCommandInstallerTests` pins both folders.
@@ -213,6 +235,32 @@ None.
   Log entry there.
 - The presenter's header says it must run in a uniterm terminal pane.
 - A package test reads the menu title from the code and finds it in the docs section.
+
+**As built:**
+
+- The installer's usual list is `/usr/local/bin`, `/opt/homebrew/bin`, `/opt/local/bin`, `/usr/bin`, and `/bin`. The
+  note for any other folder says to add the line if the folder is not already on `PATH`. `ScriptCommandInstaller.pathLines`
+  builds the lines. zsh and bash always get an `export` naming `~/.zshrc` and `~/.bash_profile`, and a `SHELL` whose
+  last component is `fish` adds `fish_add_path` for `~/.config/fish/config.fish`. A folder under the home is written as
+  `$HOME/...`.
+- A folder whose path holds a double quote, a backslash, a dollar sign, a backtick, a colon, an exclamation mark, or a
+  line break gets a note that asks the user to add the folder, and no line. Double quotes would not keep the name
+  literal, a colon would split `PATH`, and an exclamation mark triggers history expansion when pasted. This is a run
+  best guess.
+- The title is `CommandLineToolTitle.install` in `ScriptWire`, the one module that `WindowKit` and `ScriptRuntime` both
+  depend on. `check-janet-isolation.sh` forbids `WindowKitTests` from importing `ScriptRuntime`, so the refusal text in
+  `ScriptCommandLocation` is built from that constant. `CommandTitles.installCommandLineTool` in `WindowKit` is an alias
+  for the save panel. The command, its menu item with an ellipsis, and the panel use it, and `ScriptCommandTests` and
+  `CommandLineToolDocsTests` each pin their side to the one constant.
+- `docs/scripting.md` has "Running the uniterm Command" before Identities. `CommandLineToolDocsTests` cuts it by its
+  heading and checks the title, the installer's zsh line, `UNITERM_SOCKET`, `--socket`, tmux, and the no-integration
+  advice. The tmux text says a server in the first uniterm's tab keeps the well-known address, and one in any other
+  tab loses its uniterm when that one quits.
+- UTERM-003's address bullet and installer bullet carry the supersession marker, with a Decision Log entry there. The
+  presenter's header says it runs in a uniterm terminal pane. The menu-bar example stays.
+- The package scope ran in the VM: `ScriptCommandInstallerTests`, `ProgramBudgetDocsTests`, `CommandLineToolDocsTests`,
+  `ScriptCommandTests`, `CommandMenuTests`, `LaunchGateTests`, `CommandRegistryTests`, and `CommandPaletteTests`, 112
+  tests. The app builds in the VM. No UI class tests the install command or its title, so none ran.
 
 ## Decision Log
 
@@ -264,6 +312,15 @@ None.
   Declined: it shapes only the pane environment, one component.
 - 2026-12-15: Accepted after the review gate.
 - 2026-12-17: Scheduled as UTERM-079 M1-M2 in queue.md.
+- 2026-12-21 (run best guess): Amended the M1 check on a failed script folder. It said the pane still names the
+  `<pid>.sock` path the instance would have used. An instance whose home folder is unknown has no folder to name a path
+  in, and no command can find an address there either, so it sets no `UNITERM_SOCKET`. The folder-failure case with a
+  known home is unchanged.
+- 2026-12-21 (run best guess): M2's installer note gives no line for a folder whose path holds a double quote, a
+  backslash, a dollar sign, a backtick, a colon, an exclamation mark, or a line break. It asks the user to add the folder
+  instead. A pasted line could not keep such a name literal. A colon would split `PATH`, and an exclamation mark
+  triggers history expansion when pasted. The user did not choose the character list. A different list changes only
+  which folders get the note.
 
 ## References
 

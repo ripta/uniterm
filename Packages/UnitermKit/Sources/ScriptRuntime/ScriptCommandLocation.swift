@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import ScriptWire
 
 /// Whether this process is the command that ships inside a uniterm bundle.
 ///
@@ -10,7 +11,7 @@ import Foundation
 enum ScriptCommandLocation {
   static let message =
     "This uniterm command is not the one inside the uniterm app. Reinstall the command from "
-    + "uniterm's menu, Install Command Line Tool."
+    + "uniterm's menu, \(CommandLineToolTitle.install)."
 
   /// The path of the running executable with every link followed, or nil when the system will not
   /// say.

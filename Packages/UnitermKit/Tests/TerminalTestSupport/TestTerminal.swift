@@ -48,17 +48,38 @@ public enum TestTerminal {
     return base
   }
 
+  /// A pane command folder for a test: a copy of uniterm's `ghostty` helper, and a `uniterm` that
+  /// stands in for the command. The stand-in prints `PC:42:` and the `UNITERM_SOCKET` it was run
+  /// with, or `unset`. A real command would need a built app.
+  public static func makePaneCommandFolder(in directory: URL) throws -> URL {
+    let folder = directory.appending(path: "pane-command", directoryHint: .isDirectory)
+
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    try FileManager.default.copyItem(
+      at: helper.appending(path: "ghostty"), to: folder.appending(path: "ghostty"))
+
+    let command = folder.appending(path: "uniterm")
+
+    try Data("#!/bin/sh\necho \"PC:$((6*7)):${UNITERM_SOCKET-unset}\"\n".utf8).write(to: command)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: command.path)
+
+    return folder
+  }
+
   /// An engine with this process's start, `shellBase(home:)` unless `base` is given, and `shell`.
   /// A nil `shell` leaves the pick to the engine, as the app does. Its generated config lives in
   /// `configDirectory`.
   public static func makeEngine(
     configDirectory: URL, home: URL, base: BaseEnvironment? = nil, shell: String? = "/bin/zsh",
+    paneCommandDirectory: URL = TestTerminal.helper, scriptAddress: String? = nil,
     palette: ThemePalette = .latte, pasteboard: NSPasteboard,
     registrar: (any ChildRegistrar)? = nil
   ) throws -> GhosttyTerminalEngine {
     try GhosttyTerminalEngine(
       start: start(), base: base ?? shellBase(home: home), shell: shell,
-      configStore: TerminalConfigStore(directory: configDirectory), helperDirectory: helper,
+      configStore: TerminalConfigStore(directory: configDirectory),
+      paneCommandDirectory: paneCommandDirectory,
+      scriptAddress: scriptAddress,
       palette: palette, pasteboard: pasteboard, registrar: registrar)
   }
 }

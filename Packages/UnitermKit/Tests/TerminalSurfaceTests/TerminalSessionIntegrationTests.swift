@@ -351,6 +351,79 @@ final class TerminalSessionIntegrationTests: XCTestCase {
     }
   }
 
+  /// An engine whose pane command folder holds a `uniterm` that reports the `UNITERM_SOCKET` it
+  /// ran with, and whose panes name `address`.
+  private func useEngineWithCommand(
+    shell: String = "/bin/zsh", address: String = "/test/uniterm.sock", name: String
+  ) throws {
+    let folder = try TestTerminal.makePaneCommandFolder(in: sandbox.appending(path: name))
+
+    engine = try TestTerminal.makeEngine(
+      configDirectory: sandbox.appending(path: "config-\(name)"),
+      home: sandbox.appending(path: "home"), shell: shell, paneCommandDirectory: folder,
+      scriptAddress: address, pasteboard: pasteboard)
+  }
+
+  /// Catches a tab whose shell cannot find `uniterm`, and one whose `UNITERM_SOCKET` is missing.
+  /// A login zsh finds the command through the pane command folder, and the command sees the
+  /// address its pane was given.
+  func testAZshTabRunsUnitermFromThePaneCommandFolder() async throws {
+    try useEngineWithCommand(name: "zsh-plain")
+
+    let session = try startShell()
+    try await waitUntil("an idle prompt") { !session.isRunningSomething }
+
+    try run("uniterm", in: session)
+    try await waitUntil("the command's output") {
+      self.screen(session).contains("PC:42:/test/uniterm.sock")
+    }
+  }
+
+  /// Catches a pane command folder lost to a startup file that sets `PATH` outright. Only the
+  /// shell integration, which appends the folder again after the startup files, keeps the command
+  /// found. A libghostty bump that changes the integration fails here.
+  func testAZshTabWhoseStartupFileSetsPathOutrightStillRunsUniterm() async throws {
+    try Data("export PATH=/usr/bin:/bin\n".utf8).write(to: sandbox.appending(path: "home/.zshrc"))
+    try useEngineWithCommand(name: "zsh-outright")
+
+    let session = try startShell()
+    try await waitUntil("an idle prompt") { !session.isRunningSomething }
+
+    try run(#"echo "PA:$((6*7)):$PATH""#, in: session)
+    try await waitUntil("the PATH report") { self.screen(session).contains("PA:42:/usr/bin:/bin") }
+
+    try run("uniterm", in: session)
+    try await waitUntil("the command's output") {
+      self.screen(session).contains("PC:42:/test/uniterm.sock")
+    }
+  }
+
+  /// Catches a shell with no integration that loses the command. macOS's bash is version 3.2,
+  /// which Ghostty's integration does not reach, so only the launch's `PATH` carries the folder.
+  func testABashTabRunsUnitermFromThePaneCommandFolder() async throws {
+    try useEngineWithCommand(shell: "/bin/bash", name: "bash")
+
+    // With no integration the shell never reports a prompt, so there is no idle state to wait for.
+    // The terminal holds the typed line until bash reads it.
+    let session = try startShell()
+
+    try run("uniterm", in: session)
+    try await waitUntil("the command's output") {
+      self.screen(session).contains("PC:42:/test/uniterm.sock")
+    }
+  }
+
+  /// Catches a program launched directly, with no shell of uniterm's own around it, that cannot
+  /// find the command. Such a launch gets only the launch's `PATH`.
+  func testAProgramLaunchFindsUnitermInThePaneCommandFolder() async throws {
+    try useEngineWithCommand(name: "program")
+
+    let session = try startProgram(["uniterm"])
+    try await waitUntil("the command's output") {
+      self.screen(session).contains("PC:42:/test/uniterm.sock")
+    }
+  }
+
   /// Catches a resize that never reaches the shell. The shell's own `stty size` reports the grid.
   ///
   /// libghostty applies a resize to the pty 25 ms later, so a command typed right after the resize
