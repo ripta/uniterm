@@ -231,6 +231,7 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
   private static let waiter = """
     <!doctype html><title>Waiter</title>
     <p><a href="/popup.html" target="_blank">Open the pop-up</a></p>
+    \(gpu)
     <script>
     function poll() {
       fetch('/go.txt').then(function (answer) {
