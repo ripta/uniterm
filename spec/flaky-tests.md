@@ -1215,6 +1215,24 @@ fixed ones.
 - N: none. No CI attempt has failed this way.
 - Status: fixed in the test. Seen twice, locally.
 
+### `FileReplacementTests.testTwoSavesToOnePathEachReportTheirOwnResult`, a replace that found the file gone while other replaces ran
+
+- Seen: 2026-12-22, once, in a full `make test-package` run in the UI test VM on macOS 26.6.2 (25G83).
+  `FileReplacementTests` failed at round 6 with Cocoa error 260, no such file, on `race-6.png`. It ran in a full local
+  run, not in a shard job.
+- Evidence: three reruns of the class alone passed, which proves nothing about a race. The tree's change touched no
+  file-replacement code. The error carried `NSFileOriginalItemLocationKey` and `NSFileNewItemLocationKey`, which only
+  `replaceItemAt` sets.
+- Cause: known, in the product. Overlapping `replaceItemAt` calls on one destination leave the path absent for a
+  moment on that macOS, and a further call that reads it then fails. A scratch program that races the same calls in the
+  VM failed 5 rounds in 120,000 with 8 writers, and none with 2 or 3. The test runs 8 writers a round, so it fails
+  about once in 600 runs on an idle VM. `ScreenshotSaveTests.testTwoSavesToOnePathEachReportTheirOwnResult` drives
+  the same code with two saves, which did not fail in the scratch runs.
+- Changed: nothing yet. The fix needs a design call, laid out in
+  `spec/bugs/20261222-three-saves-to-one-path-at-once-can-fail-one-of-them.md`. The test is right, and it stays as it is.
+- N: none. No CI attempt has failed this way.
+- Status: open. Seen once, locally. The cause reproduces outside the test, so it is filed as a bug.
+
 ### `ImageZoomTests`, a wait for sharp zoomed frames that never held
 
 - Seen: 2026-12-07, twice, both in full local `make test-package` runs under `caffeinate`, while other sessions ran
