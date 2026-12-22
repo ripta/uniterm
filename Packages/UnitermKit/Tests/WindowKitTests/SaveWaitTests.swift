@@ -35,6 +35,9 @@ final class SaveWaitTests: XCTestCase {
   /// The window that showed the last wait.
   private weak var waitWindow: NSWindow?
 
+  /// The lifetime of the last wait's sheet, which ends when the sheet is taken down.
+  private var sheetLifetime: LinkLifetime?
+
   private var questions: [UnsavedQuestion] = []
   private var answers: [UnsavedAnswer] = []
   private var duringQuestion: (@MainActor () -> Void)?
@@ -54,26 +57,31 @@ final class SaveWaitTests: XCTestCase {
     return answers.isEmpty ? .cancel : answers.removeFirst()
   }
 
-  private var waitConfirmer: HandoffConfirmer {
+  private var waitConfirmer: SaveWaitConfirmer {
     { [unowned self] request, window, lifetime in
       waitWindow = window
+      sheetLifetime = lifetime
       waits.append(request)
       shown.continuation.yield()
       duringWait?()
       duringWait = nil
       onWait?(request)
 
-      if !choices.isEmpty { return choices.removeFirst() }
+      if !choices.isEmpty { return choices.removeFirst() ? .stop : .cancel }
 
-      await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-        if let lifetime, !lifetime.hasEnded {
-          _ = lifetime.onEnd { continuation.resume() }
-        } else {
-          continuation.resume()
-        }
+      await untilEnded(lifetime)
+
+      return .ended
+    }
+  }
+
+  private func untilEnded(_ lifetime: LinkLifetime) async {
+    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+      if lifetime.hasEnded {
+        continuation.resume()
+      } else {
+        _ = lifetime.onEnd { continuation.resume() }
       }
-
-      return false
     }
   }
 
@@ -109,6 +117,7 @@ final class SaveWaitTests: XCTestCase {
 
   private func prepare(_ controller: MainWindowController) {
     controller.unsavedConfirmer = { [unowned self] question, _ in answer(question) }
+    controller.endingUnsavedConfirmer = { [unowned self] question, _, _ in answer(question) }
     controller.saveWaitConfirmer = waitConfirmer
     controller.saveWaitDelay = .zero
   }
@@ -522,36 +531,39 @@ final class SaveWaitTests: XCTestCase {
     XCTAssertEqual(made[0].stops + made[1].stops, 0)
   }
 
-  /// Catches a wait after a Save answer that counts a file the user stopped, or one whose save
-  /// failed.
-  func testTheWaitAfterASaveNamesNoStoppedOrFailedFile() async throws {
+  /// Catches a wait after a Save answer that counts a file whose save has returned, though an edit
+  /// made meanwhile leaves it unsaved.
+  func testTheWaitAfterASaveNamesNoFinishedFile() async throws {
     let set = makeWindows()
-    for _ in 0..<3 { prepare(try set.open()) }
+    prepare(try set.open())
+    prepare(try set.open())
+    let tab = AppletTabID.make()
+    made[0].unsavedWork = [AppletUnsavedWork(label: "a.geojson", tab: tab, edit: 1)]
+    made[1].holdUnsaved("b.geojson")
 
-    for (applet, label) in zip(made, ["a.geojson", "b.geojson", "c.geojson"]) {
-      applet.holdUnsaved(label)
-    }
+    let first = holdSave(made[0])
+    let second = holdSave(made[1])
+    answers = [.save, .cancel]
 
-    _ = holdSave(made[0])
-    made[1].saveSucceeds = false
-    _ = holdSave(made[2])
-    answers = [.save]
-    choices = [true]
-
+    let shownFirst = expectation(description: "a wait names both files")
+    shownFirst.assertForOverFulfill = false
     let alone = expectation(description: "a wait names only the file still saving")
     alone.assertForOverFulfill = false
-    onWait = { if $0.labels == ["c.geojson"] { alone.fulfill() } }
+    onWait = {
+      if $0.labels == ["a.geojson", "b.geojson"] { shownFirst.fulfill() }
+      if $0.labels == ["b.geojson"] { alone.fulfill() }
+    }
 
     let quitting = Task { await set.shouldQuit() }
+    await fulfillment(of: [shownFirst], timeout: 10)
+    made[0].unsavedWork.append(AppletUnsavedWork(label: "a.geojson", tab: tab, edit: 2))
+    await first.open()
     await fulfillment(of: [alone], timeout: 10)
-    onWait = nil
 
-    // Ends every save, so the quit returns.
-    made[1].saveSucceeds = true
-    for applet in made { applet.onStop?() }
-    _ = await quitting.value
+    await second.open()
+    let quits = await quitting.value
 
-    XCTAssertEqual(waits.last?.labels, ["c.geojson"], "\(waits.map(\.labels))")
+    XCTAssertFalse(quits, "the later edit was not asked about")
   }
 
   /// Catches a wait that becomes false under the user: the pane it waits on turns into the last
@@ -614,20 +626,61 @@ final class SaveWaitTests: XCTestCase {
     XCTAssertTrue(quits)
     XCTAssertEqual(made[0].stops, 1)
     XCTAssertEqual(made[1].stops, 0)
-    XCTAssertEqual(made[1].unsavedWork, [], "the second pane was never saved")
-    XCTAssertEqual(made[0].unsavedWork.map(\.label), ["a.geojson"])
-    XCTAssertTrue(waits.first?.labels.contains("a.geojson") == true, "stopped without its name")
+    XCTAssertEqual(made[1].saves, 0, "a file the sheet named was saved after Stop Saving")
+    XCTAssertEqual(questions.count, 1, "a stopped file was asked about again")
+    XCTAssertEqual(waits.map(\.labels), [["a.geojson", "b.geojson"]])
+
+    let unsaved = (made[0].unsavedWork + made[1].unsavedWork).map(\.label)
+    XCTAssertEqual(unsaved, ["a.geojson", "b.geojson"])
+    XCTAssertTrue(Set(unsaved).isSubset(of: waits.first?.labels ?? []), "let go without its name")
   }
 
-  /// Catches a stop that lets a quit go on past another pane whose Save failed.
+  /// Catches a save that fails after a Stop Saving and does not end the Save there, so the next
+  /// pane asks where to save.
+  func testASaveFailingAfterAStopAsksNoLaterPane() async throws {
+    let set = makeWindows()
+    for _ in 0..<3 { prepare(try set.open()) }
+    for (applet, label) in zip(made, ["a.geojson", "b.geojson", "c.geojson"]) {
+      applet.holdUnsaved(label)
+    }
+    made[1].saveSucceeds = false
+    _ = holdSave(made[0])
+    answers = [.save]
+    choices = [true]
+
+    _ = await set.shouldQuit()
+
+    XCTAssertEqual(made[2].saves, 0)
+  }
+
+  /// Catches a Cancel that the end of the save overtakes, so the close goes on against it.
+  func testACancelTheEndOfTheSaveOvertakesKeepsThePane() async throws {
+    let controller = try twoPanes()
+    let applet = made[1]
+    saving(applet, "places.geojson")
+
+    controller.saveWaitConfirmer = { [unowned self] _, _, lifetime in
+      // The save ends and takes the sheet down, after the user's click and before its answer.
+      finishSave(applet)
+      await untilEnded(lifetime)
+
+      return .cancel
+    }
+
+    controller.dispatch(.close)
+    await controller.pendingGuard?.value
+
+    XCTAssertEqual(controller.paneIDs.count, 2)
+  }
+
+  /// Catches a stop at an earlier wait that lets a quit go on past a later Save that failed.
   func testAFailedSaveAfterAStopStillHoldsTheQuit() async throws {
     let set = makeWindows()
     prepare(try set.open())
     prepare(try set.open())
-    made[0].holdUnsaved("a.geojson")
+    saving(made[0], "a.geojson")
     made[1].holdUnsaved("b.geojson")
     made[1].saveSucceeds = false
-    _ = holdSave(made[0])
     answers = [.save]
     choices = [true]
 
@@ -693,7 +746,8 @@ final class SaveWaitTests: XCTestCase {
   }
 
   /// Catches a map's save that a pane close, a window close, or a quit does not see, at any point
-  /// of the save.
+  /// of the save. While the save asks about a change on disk, the wait holds back, and shows once
+  /// the question is answered.
   func testEveryCloseWaitsForAMapsSaveInEveryPhase() async throws {
     for phase in ["read-back", "conflict", "write"] {
       for close in ["pane", "window", "quit"] {
@@ -717,8 +771,15 @@ final class SaveWaitTests: XCTestCase {
           }
 
         default:
+          break
+        }
+
+        // The write is held in the conflict phase too, so the save still runs once it is answered.
+        let write = phase == "write" ? step : HeldStep()
+
+        if phase != "read-back" {
           tab.writeFile = { bytes, url, mayReplace in
-            await step.wait()
+            await write.wait()
             return await FileReplacement.write(bytes, to: url, replacingIf: mayReplace)
           }
         }
@@ -727,25 +788,41 @@ final class SaveWaitTests: XCTestCase {
         await step.entered()
         waits = []
         choices = [false]
+        onWait = nil
 
-        switch close {
-        case "pane":
-          controller.dispatch(.close)
-          await controller.pendingGuard?.value
+        let closing = Task { [unowned self] in
+          switch close {
+          case "pane":
+            controller.dispatch(.close)
+            await controller.pendingGuard?.value
 
-        case "window":
-          XCTAssertFalse(controller.windowShouldClose(try XCTUnwrap(controller.window)))
-          await controller.pendingGuard?.value
+          case "window":
+            XCTAssertFalse(controller.windowShouldClose(try XCTUnwrap(controller.window)))
+            await controller.pendingGuard?.value
 
-        default:
-          let quits = await set.shouldQuit()
-          XCTAssertFalse(quits)
+          default:
+            let quits = await set.shouldQuit()
+            XCTAssertFalse(quits)
+          }
         }
+
+        if phase == "conflict" {
+          let held = expectation(description: "the wait held back")
+          held.assertForOverFulfill = false
+          controller.onSaveWaitHeld = { held.fulfill() }
+
+          await fulfillment(of: [held], timeout: 10)
+          XCTAssertTrue(waits.isEmpty, "the wait showed over the save's question, \(close)")
+          await step.open()
+        }
+
+        try await closing.value
 
         XCTAssertEqual(waits.map(\.labels), [["places.geojson"]], "\(phase) \(close)")
         XCTAssertEqual(controller.paneIDs.count, 2, "\(phase) \(close)")
 
         await step.open()
+        await write.open()
         let saved = await saving.value
         XCTAssertTrue(saved, "\(phase) \(close)")
         controller.window?.close()
@@ -789,6 +866,170 @@ final class SaveWaitTests: XCTestCase {
 
     XCTAssertFalse(reopened.isDirty)
     XCTAssertFalse(reopened.statusNotices.map(\.text).contains(MapTab.changedOnDiskNotice))
+  }
+
+  // MARK: What a map asks through its own host
+
+  /// A map pane with two tabs, the first holding an unsaved pin.
+  private func twoTabMap() async throws -> (MainWindowController, MapViewerApplet, URL) {
+    let (_, controller) = try mapWindow()
+    let (map, file) = try await mapPane(controller)
+    let other = file.deletingLastPathComponent().appendingPathComponent("other.geojson")
+    try Data(#"{"type":"FeatureCollection","features":[]}"#.utf8).write(to: other)
+
+    map.addTab(opening: other, startDirectory: other.deletingLastPathComponent().path, for: nil)
+    await map.tabs[1].untilSettled()
+
+    return (controller, map, file)
+  }
+
+  /// Holds the tab's next write open.
+  private func holdWrite(_ tab: MapTab) -> HeldStep {
+    let step = HeldStep()
+
+    tab.writeFile = { bytes, url, mayReplace in
+      await step.wait()
+      return await FileReplacement.write(bytes, to: url, replacingIf: mayReplace)
+    }
+    addTeardownBlock { await step.open() }
+
+    return step
+  }
+
+  /// An expectation that the window shows a wait.
+  private func expectWait() -> XCTestExpectation {
+    let shown = expectation(description: "the window showed a wait")
+    shown.assertForOverFulfill = false
+    onWait = { _ in shown.fulfill() }
+
+    return shown
+  }
+
+  /// Catches a map's own tab close whose wait never reaches the window.
+  func testAMapTabCloseOverAHeldSaveShowsTheWait() async throws {
+    let (_, map, _) = try await twoTabMap()
+    let tab = map.tabs[0]
+    let step = holdWrite(tab)
+    let saving = Task { await tab.save() }
+    await step.entered()
+    choices = [false]
+    let shown = expectWait()
+
+    let closing = Task { await map.closeTabs(ids: [tab.id]) }
+    await fulfillment(of: [shown], timeout: 10)
+
+    await step.open()
+    let result = await closing.value
+    _ = await saving.value
+
+    XCTAssertEqual(result, .declined)
+    XCTAssertEqual(waits.map(\.labels), [["places.geojson"]])
+    XCTAssertEqual(waits.first?.confirmTitle, "Close and Stop Saving")
+  }
+
+  /// Catches a map's own tab close whose question never reaches the window, which leaves a tab that
+  /// cannot be closed.
+  func testAMapTabCloseOverUnsavedPinsAsks() async throws {
+    let (_, map, _) = try await twoTabMap()
+    answers = [.discard]
+
+    let result = await map.closeTabs(ids: [map.tabs[0].id])
+
+    XCTAssertEqual(questions.map(\.labels), [["places.geojson"]])
+    XCTAssertEqual(result, .closed)
+  }
+
+  /// Catches a save's own question that goes up while the wait's sheet stays on the window.
+  func testAMapsConflictQuestionTakesTheWaitDown() async throws {
+    let (_, map, file) = try await twoTabMap()
+    let tab = map.tabs[0]
+    let step = HeldStep()
+    addTeardownBlock { await step.open() }
+    tab.readOnDisk = { path in
+      await step.wait()
+      return await MapTab.readSavedFile(at: path)
+    }
+    try Data(#"{"type":"FeatureCollection","features":[],"other":1}"#.utf8).write(to: file)
+
+    var downWhenAsked: Bool?
+    map.resolveConflict = { [unowned self] _, _ in
+      downWhenAsked = sheetLifetime?.hasEnded
+      return .overwrite
+    }
+
+    let saving = Task { await tab.save() }
+    await step.entered()
+    let shown = expectWait()
+
+    let closing = Task { await map.closeTabs(ids: [tab.id]) }
+    await fulfillment(of: [shown], timeout: 10)
+
+    await step.open()
+    _ = await saving.value
+    _ = await closing.value
+
+    XCTAssertEqual(downWhenAsked, true)
+  }
+
+  /// Catches a Clear File Pins whose wait never reaches the window.
+  func testClearingAMapsFilePinsOverAHeldSaveShowsTheWait() async throws {
+    let (_, controller) = try mapWindow()
+    let (map, _) = try await mapPane(controller)
+    let tab = map.tabs[0]
+    let step = holdWrite(tab)
+    let saving = Task { await tab.save() }
+    await step.entered()
+    choices = [false]
+    let shown = expectWait()
+
+    map.clearFile()
+    let asking = tab.asking
+    await fulfillment(of: [shown], timeout: 10)
+
+    await step.open()
+    await asking?.value
+    _ = await saving.value
+
+    XCTAssertEqual(waits.map(\.labels), [["places.geojson"]])
+    XCTAssertEqual(waits.first?.confirmTitle, "Stop Saving")
+  }
+
+  /// Catches a sheet whose Cancel and whose end by its lifetime read the same, so one is taken
+  /// for the other.
+  func testTheWaitSheetTellsACancelFromItsOwnEnd() async throws {
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 500, height: 400), styleMask: [.titled],
+      backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.makeKeyAndOrderFront(nil)
+    defer { window.close() }
+    let request = CloseConfirmation(
+      title: "Waiting", detail: "", confirmTitle: "Stop", cancelTitle: "Cancel")
+
+    for clicks in ["Cancel", "Stop", nil] {
+      let lifetime = LinkLifetime()
+      let began = expectation(forNotification: NSWindow.willBeginSheetNotification, object: window)
+      let asking = Task { await CloseDialog.presentSaveWait(request, window, lifetime) }
+      await fulfillment(of: [began], timeout: 10)
+
+      if let clicks {
+        let sheet = try XCTUnwrap(window.attachedSheet?.contentView)
+        try XCTUnwrap(button(titled: clicks, in: sheet)).performClick(nil)
+      } else {
+        lifetime.end()
+      }
+
+      let response = await asking.value
+      let expected: SaveWaitResponse =
+        clicks == "Cancel" ? .cancel : clicks == "Stop" ? .stop : .ended
+      XCTAssertEqual(response, expected, clicks ?? "lifetime")
+    }
+  }
+
+  private func button(titled title: String, in view: NSView) -> NSButton? {
+    if let button = view as? NSButton, button.title == title { return button }
+
+    return view.subviews.lazy.compactMap { self.button(titled: title, in: $0) }.first
   }
 
   /// Catches an inspector that does not name a save as soon as it starts, or keeps naming it.

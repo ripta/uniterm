@@ -517,6 +517,145 @@ final class MapViewerUITests: UnitermUITestCase {
     XCTAssertEqual(try Data(contentsOf: file), original, "the stopped save reached the file")
   }
 
+  /// Two maps in one pane, the first selected.
+  private func plantTwoMaps(_ files: [URL]) throws {
+    let tabs = files.map {
+      #"{"startDirectory":"\#($0.deletingLastPathComponent().path)","path":"\#($0.path)"}"#
+    }.joined(separator: ",")
+
+    try plantLayout(
+      """
+      {"version":1,"windows":[{"frame":{"x":100,"y":100,"width":900,"height":600},"highWaterMark":1,
+      "tree":{"kind":"pane","id":1,"applet":{"type":"map-viewer","version":2,
+      "payload":{"tabs":[\(tabs)],"selected":0}}}}]}
+      """)
+  }
+
+  private func addPinByRightClick(in app: XCUIApplication, window: XCUIElement) {
+    XCTAssertTrue(
+      waitFor(map(in: window), timeout: 20) { $0.hasSuffix("pins=3") }, "the pins did not load")
+
+    window.descendants(matching: .any)["map-viewer-map"].rightClick()
+    let add = app.menuItems["Add Pin Here"]
+    XCTAssertTrue(add.appears(timeout: 5), "no Add Pin Here in the context menu")
+    add.click()
+
+    XCTAssertTrue(waitFor(map(in: window), timeout: 10) { $0.hasSuffix("pins=4 edited") })
+  }
+
+  /// A launch whose map writes are held, and the file that lets them go.
+  private func holdingWrites(beside file: URL) -> (release: URL, environment: [String: String]) {
+    let release = file.deletingLastPathComponent().appendingPathComponent("release-write")
+    addTeardownBlock {
+      for suffix in ["", ".held", ".written"] {
+        try? FileManager.default.removeItem(atPath: release.path + suffix)
+      }
+    }
+
+    var environment = quitSavesOnly
+    environment["UNITERM_TEST_HOLD_MAP_WRITE"] = release.path
+
+    return (release, environment)
+  }
+
+  /// Lets the held write go, and returns once it has returned.
+  private func releaseWrite(_ release: URL) {
+    XCTAssertTrue(FileManager.default.createFile(atPath: release.path, contents: Data()))
+    XCTAssertTrue(
+      pollUntil(timeout: 10) { FileManager.default.fileExists(atPath: release.path + ".written") },
+      "the held write never returned")
+  }
+
+  private func saveUpToTheHeldWrite(_ release: URL, in app: XCUIApplication) {
+    app.typeKey("s", modifierFlags: .command)
+    XCTAssertTrue(
+      pollUntil(timeout: 10) { FileManager.default.fileExists(atPath: release.path + ".held") },
+      "the save never reached its write")
+  }
+
+  private func waitTitle(_ file: URL, in app: XCUIApplication) -> XCUIElement {
+    app.staticTexts["Waiting for \u{201C}\(file.lastPathComponent)\u{201D} to save"]
+  }
+
+  /// Catches a tab close in the app that drops unsaved pins without asking, or does nothing at all.
+  /// Cmd-W on an edited map tab beside another asks, and Don't Save closes the tab.
+  func testClosingAnEditedMapTabAsks() throws {
+    let files = try ["a.geojson", "b.geojson"].map { try makeGeoJSON(name: $0) }
+    try plantTwoMaps(files)
+
+    let app = launchApp(environment: quitSavesOnly, arguments: closeWindowsOnQuit)
+    let window = mainWindow(in: app)
+    addPinByRightClick(in: app, window: window)
+
+    app.typeKey("w", modifierFlags: .command)
+
+    let question = window.sheets.firstMatch
+    XCTAssertTrue(question.appears(timeout: 10), "closing an edited map tab asked nothing")
+    question.buttons["Don\u{2019}t Save"].click()
+
+    XCTAssertTrue(
+      waitUntilGone(window.descendants(matching: .any)["tab-1"]), "the edited tab stayed open")
+  }
+
+  /// Catches a tab close in the app that waits for a save with nothing to show for it, and a Close
+  /// and Stop Saving that lets the write reach the file. The write is held open.
+  func testATabCloseWaitsForAHeldSaveAndCanStopIt() throws {
+    let files = try ["a.geojson", "b.geojson"].map { try makeGeoJSON(name: $0) }
+    try plantTwoMaps(files)
+    let original = try Data(contentsOf: files[0])
+    let (release, environment) = holdingWrites(beside: files[0])
+
+    let app = launchApp(environment: environment, arguments: closeWindowsOnQuit)
+    let window = mainWindow(in: app)
+    addPinByRightClick(in: app, window: window)
+    saveUpToTheHeldWrite(release, in: app)
+
+    app.typeKey("w", modifierFlags: .command)
+    XCTAssertTrue(
+      waitTitle(files[0], in: app).appears(timeout: 10), "the tab close showed no wait")
+
+    window.sheets.firstMatch.buttons["Close and Stop Saving"].click()
+
+    XCTAssertTrue(
+      waitUntilGone(window.descendants(matching: .any)["tab-1"]), "the tab stayed open")
+    releaseWrite(release)
+    XCTAssertEqual(try Data(contentsOf: files[0]), original, "the stopped save reached the file")
+  }
+
+  /// Catches a Clear File Pins in the app that waits for a save with nothing to show for it, and a
+  /// Stop Saving that lets the write reach the file. The write is held open. Cancel at the discard
+  /// question that follows keeps the unsaved pin.
+  func testClearingFilePinsWaitsForAHeldSaveAndCanStopIt() throws {
+    let file = try makeGeoJSON()
+    try plantMap(
+      payload:
+        #"{"startDirectory":"\#(file.deletingLastPathComponent().path)","path":"\#(file.path)"}"#)
+    let original = try Data(contentsOf: file)
+    let (release, environment) = holdingWrites(beside: file)
+
+    let app = launchApp(environment: environment, arguments: closeWindowsOnQuit)
+    let window = mainWindow(in: app)
+    addPinByRightClick(in: app, window: window)
+    saveUpToTheHeldWrite(release, in: app)
+
+    let fileMenu = app.menuBars.menuBarItems["File"]
+    fileMenu.click()
+    fileMenu.menus.menuItems["Clear File Pins"].click()
+    XCTAssertTrue(waitTitle(file, in: app).appears(timeout: 10), "the clear showed no wait")
+
+    window.sheets.firstMatch.buttons["Stop Saving"].click()
+
+    let discard = app.staticTexts[
+      "Discard your changes to \u{201C}\(file.lastPathComponent)\u{201D}?"]
+    XCTAssertTrue(discard.appears(timeout: 10), "the stopped edits were not asked about")
+    window.sheets.firstMatch.buttons["Cancel"].click()
+    XCTAssertTrue(waitForNoSheet(in: window, timeout: 5))
+
+    releaseWrite(release)
+    XCTAssertEqual(try Data(contentsOf: file), original, "the stopped save reached the file")
+    XCTAssertTrue(waitFor(map(in: window), timeout: 10) { $0.hasSuffix("pins=4 edited") })
+  }
+
   // MARK: Pins from a program
 
   private static var driverScript: String {

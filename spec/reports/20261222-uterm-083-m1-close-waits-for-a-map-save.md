@@ -164,3 +164,66 @@ Nobody has looked at the wait sheet. The UI test attaches a screenshot named `qu
 `proposals.py freeze` reports hunks with origin `other` in UTERM-003, UTERM-017, UTERM-042, UTERM-058, UTERM-072,
 and UTERM-075. `proposals.py check` reports pending overrides on UTERM-048, 049, 052, 053, and 080. They are left for
 the user.
+
+## Row review
+
+The review ran over the run's three commits. Its fixes are in "Wire the save wait into each pane's host, and stop
+every save a sheet names", which carries the proposal and this report.
+
+- CONFIRMED by trace, and then in the app: the app never showed the wait for a map tab close, Clear File Pins, or
+  opening another file. Each applet's host in the app forwarded the confirm question and not the three members the wait
+  needs, so the contract's defaults answered. The wait ran in silence, with no Cancel and no Stop Saving. The package
+  tests used a recording host, or called the window directly, so none went through the app's own host. Fixed. The three
+  members lost their defaults, so a forwarding host that drops one no longer compiles. Four package tests go through a
+  real pane's host, and three UI tests drive the app. Each failed first, the UI ones with "the tab close showed no
+  wait" and "the clear showed no wait". Opening another file has no test through a real pane's host.
+- CONFIRMED: after one Stop Saving, a cancelled save panel no longer ended the Save loop, so the next pane asked.
+  Fixed. After the next item no test can isolate the line, since a stop now starts no later save at all.
+- Design call, taken as a best guess: Stop Saving after a Save answer reached only the running save, and a later file
+  the sheet named was still written. The quit decision says the stop stops each write the wait named. Stop Saving now
+  covers every file its sheet named, begun or not, and the settlement saves one entry at a time. The close and quit
+  decisions are amended. If wrong, a named file that has not begun is saved after the stop. The sheet's "stops each
+  write" wording does not say apart that an unstarted file's edits go the same way.
+- Comment: two doc comments packed several ideas into one block. Fixed.
+- Note, fixed: a Cancel click could lose to the wait's own end, and the close went on. The sheet now answers stop,
+  cancel, or ended, and a clicked Cancel always counts. Two tests cover it, one against the real dialog.
+- Note, fixed: one test's guard depended on task order, and two waits had no timeout. The test is now two
+  deterministic tests, each failing with its guard removed.
+- `adr-impact`, PLAUSIBLE against ADR-05 P4: the listed entry left out that the replace is not shown as a save under
+  way, and that a parked write is left to return. The entry is wider now, with no code change. Whether P4 covers a
+  call an applet cannot interrupt stays unresolved, and the entry is listed as a deviation either way.
+- `adr-impact`, PLAUSIBLE against ADR-14 P15, confirmed by reading and not by a test: a program that edits a map
+  while each question is up keeps a close or a quit asking. Not fixed, since the bound is a design call. Filed as a bug.
+  The run keeps asking again, since that guards the user's own edits.
+- `adr-impact`: the ADR-05 P2 deviation describes the code, and nothing widens it. ADR-07 and ADR-08 consistent.
+
+### Checks, on the final tree
+
+| Check | Result |
+|---|---|
+| `make fmt-check`, `make lint`, `make check` | pass |
+| Full `test-package`, in the VM | 7843 tests, 45 skipped, 1 failure the work did not cause |
+| `MapViewerUITests`, `PaneInspectorUITests`, `WindowsUITests`, `PaneTreeUITests`, `TabsUITests`, `LayoutUITests`, in the VM | 97 tests, 0 failures |
+
+After those runs only one code comment and one proposal bullet were rewrapped. The package run left 4 crash reports in
+the VM: `ImageDecoderHelper` (1), `DocumentDecoderHelper` (2), and `ListConverterHelper` (1), each an `abort()` from
+the tests' fault injection. Their parent process and loaded libraries were not read this time, since the next run
+replaced the files. The UI runs left no crash report and reached no process outside the build.
+
+The scope is the milestone's list again. The fixes' files stay in the same paths, and no shared UI test helper changed.
+
+### Failure the work did not cause
+
+`ImageZoomTests.testZoomingAnAnimationPastTheBitmapBudgetIsRefusedAndRevertsToFit` failed at `ImageZoomTests.swift:405`
+with 4328192 where 4320000 was expected. Its message printed `prefetched=n.png:8192 gap=0`, which the test's entry in
+`spec/flaky-tests.md` names as the sign that confirms its prefetch lead. `ImageZoomTests` alone then passed 29 of 29,
+which proves nothing about a flake. The fixes touch no image viewer code.
+
+### Bugs found
+
+- A close of one map tab with unsaved pins did nothing in the app. The app's host did not forward the unsaved
+  question, so the default answered Cancel. It dates from "Give the map viewer a tab for each file", and a UI run on
+  the unfixed code confirmed it. No UI test closed one of several tabs with unsaved pins. Fixed in the row review's
+  commit, since the fix is the same forwarding in the same file. Its tests are `testAMapTabCloseOverUnsavedPinsAsks`
+  and the UI test `testClosingAnEditedMapTabAsks`.
+- A program that keeps editing a map holds a close or a quit at its question. Open. See the bug file named below.
