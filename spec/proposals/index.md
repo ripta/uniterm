@@ -13,7 +13,7 @@
 | [UTERM-009](UTERM-009-data-viewer-applet.md) | Table viewer for CSV, JSON, and spreadsheets | implemented |
 | [UTERM-010](UTERM-010-canvas-applet.md) | Canvas applet that programs draw on | implemented |
 | [UTERM-011](UTERM-011-widget-bar.md) | Widget bar region with small widgets | deferred |
-| [UTERM-012](UTERM-012-shell-blocks.md) | Collapsible command blocks in the terminal | deferred |
+| [UTERM-012](UTERM-012-shell-blocks.md) | Command blocks in the terminal that fold in place, and a split of stdout from stderr | deferred |
 | [UTERM-013](UTERM-013-shortcut-ownership-and-reopen.md) | Window versus applet shortcuts, and Cmd-Shift-T reopen | implemented |
 | [UTERM-014](UTERM-014-palette-and-reopen-review-fixes.md) | Cmd-K palette, title bar dock, and reopenable exits | implemented |
 | [UTERM-015](UTERM-015-cross-applet-file-opening.md) | Finder, File > Open, and other ways a file reaches an applet, and the path-reading power | implemented |
@@ -86,6 +86,7 @@
 | [UTERM-082](UTERM-082-a-local-ui-run-cannot-crash-the-users-apps.md) | A local UI test run cannot crash apps the user left open, even after the test daemon restarts | implemented |
 | [UTERM-083](UTERM-083-dont-save-and-a-map-write-under-way.md) | Which answer wins when a map's close question meets a write already under way, and what quit and the inspector say then | draft |
 | [UTERM-084](UTERM-084-form-choices-carry-a-label-and-a-detail-and-forms-ask-for-dates-and-links.md) | Form choices carry a label and a detail, `multi` takes `other`, and forms ask for email, URL, date, and date-time | accepted |
+| [UTERM-085](UTERM-085-a-terminal-shows-each-commands-result-and-jumps-and-copies-by-command.md) | Each terminal command shows its exit code and duration, with commands to jump between prompts and copy a command or its output, on a Ghostty patch that reports where commands are | draft |
 
 ## Dependency Graph
 
@@ -101,7 +102,7 @@ UTERM-008 ← UTERM-001
 UTERM-009 ← UTERM-001
 UTERM-010 ← UTERM-001, UTERM-004
 UTERM-011 ← UTERM-001
-UTERM-012 ← UTERM-001
+UTERM-012 ← UTERM-001, UTERM-085
 UTERM-013 ← UTERM-001, UTERM-002
 UTERM-014 ← UTERM-002, UTERM-013
 UTERM-015 ← UTERM-001, UTERM-002, UTERM-003, UTERM-004, UTERM-013
@@ -158,6 +159,7 @@ UTERM-073 ← UTERM-015, UTERM-067
 UTERM-074 ← UTERM-023, UTERM-046
 UTERM-076 ← UTERM-003, UTERM-004, UTERM-021, UTERM-024, UTERM-032, UTERM-043, UTERM-063, UTERM-075
 UTERM-084 ← UTERM-022
+UTERM-085 ← UTERM-001, UTERM-002, UTERM-013
 ```
 
 ## Not Yet Filed
