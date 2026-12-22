@@ -374,6 +374,33 @@ final class QuestionsUITests: UnitermUITestCase {
     XCTAssertTrue(last["config"] is NSNull, "an unchosen file answered something")
   }
 
+  /// Catches an email or URL question whose field takes no keys, leaves the Tab order, or answers
+  /// anything but what was typed.
+  func testEmailAndURLAnswerAsTyped() throws {
+    let app = launchQuestions()
+
+    let request = try ask(
+      """
+      {"items": [
+        {"id": "email", "text": "Email?", "type": "email", "required": true},
+        {"id": "homepage", "text": "Homepage?", "type": "url", "required": true}]}
+      """)
+
+    XCTAssertTrue(element("question-email", in: app).appears(timeout: 10))
+    XCTAssertTrue(waitForFocus(on: "question-email", in: app), "the form never took the keyboard")
+
+    app.typeText("ada@example.com")
+    app.typeKey(.tab, modifierFlags: [])
+    app.typeText("https://example.com/doc#s2")
+
+    element("form-button-ok", in: app).click()
+
+    let typed = answers(outcome(of: request))
+
+    XCTAssertEqual(typed["email"] as? String, "ada@example.com")
+    XCTAssertEqual(typed["homepage"] as? String, "https://example.com/doc#s2")
+  }
+
   /// Catches a choice that shows its value, a detail that never reaches the screen or the
   /// accessibility tree, a pop-up that cannot be picked from, and a free text that does not come
   /// back beside the checked choices. The line under the closed pop-up follows the selection.

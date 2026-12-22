@@ -10,7 +10,7 @@ Work-queue run started 2026-12-22, row 2 of 2. The run state is in
 | Milestone | Run status |
 |---|---|
 | UTERM-084 M1 | DONE |
-| UTERM-084 M2 | QUEUED |
+| UTERM-084 M2 | DONE |
 | UTERM-084 M3 | QUEUED |
 | UTERM-084 M4 | QUEUED |
 
@@ -34,8 +34,8 @@ the first row's review, is built beside M1 and lands as its own commit inside th
 
 ## M1: Choices are objects, and `multi` takes `other`
 
-Status: DONE. Commit: "Give form choices a value, a label, and a detail, and multi a free text", which carries the proposals and
-this report.
+Status: DONE. Commit: "Give form choices a value, a label, and a detail, and multi a free text", which carries the
+proposals and this report.
 
 ### What it does
 
@@ -138,6 +138,96 @@ what the accessibility tree exposes.
 
 `proposals.py freeze` reports hunks with origin `other` in UTERM-003, UTERM-017, UTERM-042, UTERM-058, UTERM-072,
 and UTERM-075. `proposals.py check` reports pending overrides on UTERM-048, 049, 052, 053, and 080.
+
+## M2: The `email` and `url` types
+
+Status: DONE. Commit: "Ask for an email address or a URL in a form", which carries the proposal and this report.
+
+### What it does
+
+- `email` and `url` are question types. Each takes `default`, `placeholder`, `minLength`, and `maxLength`. A
+  `pattern` is refused, with a pointer to a `string` question.
+- `email` is checked against RFC 5321's `Mailbox`, with a local part of at most 64 octets and an address of at most
+  254. `url` is checked against RFC 3986's `URI`. Both checks are hand-written single passes over bytes, with no
+  regular expression.
+- No path cuts an address or a URL into another valid one. The `email` field stops at 1024 bytes, which the check then
+  refuses. The `url` field holds up to 32 KiB and refuses a larger edit whole, with a notice. Past a button that does
+  not validate, an answer that fails its grammar or its cap is sent as `null`.
+- An `email` or `url` field has its own field editor with text replacement, spelling correction, smart quotes, smart
+  dashes, and the other substitutions off, so the text stays as typed.
+
+### Checks, on the final tree
+
+| Check | Result |
+|---|---|
+| `make fmt-check`, `make lint`, `make check` | pass |
+| Full `test-package`, in the VM | 7882 tests, 45 skipped, 0 failures |
+| `fuzz`, in the VM | 35 tests, 0 failures |
+| `QuestionsUITests`, `QuestionsWireUITests`, in the VM | 32 tests, 0 failures |
+
+The package run left five helper crash reports in the VM, each from the tests' fault injection, one of them the
+`ImageDecoderHelper` report stamped 08:03:59 from before the run. No UI run left a crash report or reached a process
+outside the build.
+
+### Scope
+
+The plan's list ran as approved. The changed files sit in the same paths as M1's, whose reach check found a reach into
+a wire format, and the full package suite and the fuzz run already answer a reach. No separate reach check ran for M2.
+No shared UI test helper changed. `AddressGrammarTests` takes under 0.01 s, and the new UI test 3.7 s.
+
+### Best guesses and deviations
+
+The lookahead plan held, with three changes: the 32 KiB limit is a formatter that refuses the edit before the field
+takes it, so undo stays right; no `fieldByteLimit` property was added; and "a integer question" in an older message
+was fixed with the new wording.
+
+Rulings made before the build, each a best guess:
+
+- `maxLength` lowers neither the answer cap nor the widget's cut.
+- An address literal tagged `IPv6` must hold an IPv6 address. Other tags follow RFC 5321's general address literal.
+- No DNS label limit beyond the 64 and 254 limits. `url` is RFC 3986's grammar and nothing more, so `https://`,
+  `x:`, and `http://256.256.256.256/` are accepted.
+- Nothing is trimmed. A space before or after gets its own message.
+- The `email` budget count is 1024.
+
+Made during the build and the review:
+
+- The quotes of a quoted local part count toward its 64 octets.
+- A composition that ends past the 32 KiB limit is taken back whole. Marked text may pass the limit while it is open.
+- The notice takes no room until the first refusal, then keeps its place, so the form moves once.
+- An `email` or `url` field has its own field editor, in place of changing and restoring the window's shared one.
+
+Each has a Decision Log entry marked as a run best guess. No line the user decided changed.
+
+### Review
+
+- CONFIRMED: a non-ASCII address got a message that showed the shape already typed. Fixed, with a row that failed
+  first.
+- Comment: the widget's class doc said every widget enforces the reader's caps. Fixed.
+- PLAUSIBLE, then confirmed by a failing test: text replacement and smart dashes changed a typed address. The test
+  typed `a--b@omw` and read back `a—b@On my way!` on the unfixed code. Fixed. The test pins the dash and replacement
+  substitutions themselves, and spelling correction only as a setting, since nothing made it fire.
+- Note, fixed: an input-method commit at the 32 KiB edge left part of the composition in the field while the notice
+  said the edit was not made.
+- Note, fixed: the long adversarial inputs never reached the address scanner, since each was past 254 bytes.
+- The reviewer compared the grammars with a separate translation of the ABNF over 800,000 generated strings, with no
+  disagreement.
+- `adr-impact`: no conflict. ADR-13, ADR-14 P15, ADR-08, and ADR-07 consistent. Six decisions stated by no decision
+  text now have Decision Log entries.
+
+### Bugs found
+
+- A misapplied keyword on an `integer` question said "a integer question". Fixed in the milestone's commit, since it
+  shares the helper that words the new types' message.
+- A `string` question's field lets text replacement rewrite what the user types. In a probe, `a@omw ` became
+  `a@On my way! `. It is older than M2. Open. Filed as
+  `spec/bugs/20261222-a-string-question-lets-text-replacement-rewrite-what-is-typed.md`, committed as "File that a
+  string question lets text replacement rewrite what is typed". Which `string` questions should keep their text as
+  typed is a design call.
+
+### Left to the user
+
+Hearing VoiceOver read the 32 KiB notice. No screenshot of the notice was taken.
 
 ## A flaky test fixed beside M1
 

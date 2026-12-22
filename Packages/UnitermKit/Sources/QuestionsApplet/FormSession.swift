@@ -68,7 +68,8 @@ final class FormSession {
 
       return .choices(picks.filter { !typed.contains($0) } + typed)
 
-    case .string(let value), .text(_, let value), .color(let value):
+    case .string(let value), .text(_, let value), .email(let value), .url(let value),
+      .color(let value):
       return value.map(FormAnswer.text) ?? .unanswered
 
     case .integer(let value), .number(let value):
