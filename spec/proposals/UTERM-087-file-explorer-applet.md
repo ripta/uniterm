@@ -191,6 +191,24 @@ there. Finder already has a sign for a copy under way, and using it costs one me
 
 **Decided by:** user, 2026-12-22
 
+### A staging entry has a visible name built from the final name
+
+Decision: a staging entry is named with the final name, a fixed marker, and a short fresh identifier, such as
+`Report.pdf.uniterm-copy-3F2A9C1E`.
+
+- The name does not start with a dot, so Finder shows the entry, greyed out by its date.
+- The name says which copy it is. The changed extension keeps an app from opening it as the real type.
+- The identifier keeps two copies of one name apart. The explorer recognizes its own entries by the exact form, and
+  never matches a user's file that only resembles it.
+- A name holds at most 255 bytes. A long final name is cut in the staging name only, and the finished entry gets its
+  full name.
+
+Rationale: the browser's downloads stage under a hidden name, `.uniterm-download-<UUID>.part`
+(`BrowserApplet/DownloadFiles.swift:92`). Finder hides a name that starts with a dot, so that form would keep the entry,
+and its date, out of Finder. The explorer departs from that convention for this reason.
+
+**Decided by:** user, 2026-12-22
+
 ### A volume with no exclusive rename takes no new names
 
 Decision: on a volume that cannot make a name only when it is free, the explorer refuses every step that puts an entry
@@ -428,22 +446,6 @@ A folder can be unreadable, gone, or on a mount that has stopped answering.
 2. The pane moves to the nearest folder that still exists and posts a notice. The user is never stuck, and the listing
    changes folder without being asked.
 
-### What a staging entry is called
-
-The browser's downloads stage under a hidden name with a fresh identifier, `.uniterm-download-<UUID>.part`, and
-recognize a leftover by that exact form (`BrowserApplet/DownloadFiles.swift:92`). Finder hides a name that starts with a
-dot. So a staging entry named that way would not show in Finder, and the date from "A staging entry carries the date
-Finder reads as an unfinished copy" would reach nobody there. A name may also hold at most 255 bytes, so a suffix on a
-long name needs the name cut to fit.
-
-1. (Recommended) A visible name that carries the final name, a fixed marker, and a short fresh identifier, such as
-   `Report.pdf.uniterm-copy-3F2A9C1E`. Finder shows it, greyed out. The person can tell which copy it is. The changed
-   extension keeps an app from opening it as the real type. The explorer recognizes its own entries by the exact form,
-   as the downloads do. A long final name is cut in the staging name only. This breaks the downloads' hidden-name
-   convention, for the reason above.
-2. A hidden name in the downloads' form, `.uniterm-copy-<UUID>.part`. It follows the convention and needs no cutting.
-   Finder does not show it unless hidden files are on, and the name does not say which copy it is.
-
 ### What the listing does with a staging entry a crash left behind
 
 "A copy arrives whole or not at all" removes a staging entry at a stop or a failure. A crash, a power loss, or a pulled
@@ -678,6 +680,9 @@ A drop moves files within one volume. Copies come in M10.
 - Before a copy writes anything, it adds up the size of what it will copy and compares that with the free space the
   destination volume reports. With too little room the copy is refused, and a notice says how much it needs and how much
   is free. A test pins it with an injected figure
+- A staging entry is named with the final name, the marker, and a fresh identifier, and does not start with a dot
+- A copy of an entry whose name is 255 bytes long stages under a cut name and finishes under the full one
+- A user's file whose name only resembles a staging name is never treated as one
 - A staging entry carries a creation date of 24 January 1984 while its copy runs, and the finished entry carries the
   source's dates. A test reads both
 - A test ends a copy just before the entry takes its final name, and the entry left behind is still under its staging
@@ -812,6 +817,9 @@ A drop moves files within one volume. Copies come in M10.
 
 - 2026-12-22 (new-proposal): The staging entry's name is a new open question. The downloads' hidden name would keep the
   entry out of Finder, where the user wants it seen.
+
+- 2026-12-22: The user chose a visible staging name built from the final name, a marker, and a short identifier, in
+  place of the downloads' hidden form.
 
 ## References
 
