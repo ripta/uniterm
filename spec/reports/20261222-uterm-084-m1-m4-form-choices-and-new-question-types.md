@@ -14,7 +14,8 @@ Work-queue run started 2026-12-22, row 2 of 2. The run state is in
 | UTERM-084 M3 | DONE |
 | UTERM-084 M4 | DONE, the user's checks await |
 
-The row has no dependency. It starts from "Finish the UTERM-083 M1 row". A fix for a flaky image zoom test, found in
+The row is finished: UTERM-084 is implemented, and its row moved to `history.md`. The row has no dependency. It starts
+from "Finish the UTERM-083 M1 row". A fix for a flaky image zoom test, found in
 the first row's review, is built beside M1 and lands as its own commit inside this row's range.
 
 ## Best guesses from the plan
@@ -429,7 +430,8 @@ has no N and no Count line, since both sightings were local.
 
 ## Row review
 
-The review ran over the row's eight commits. Its fixes are in "Keep a resolved tab's seconds, and say Choose and URL in new messages",
+The review ran over the row's eight commits. Its fixes are in "Keep a resolved tab's seconds, and say Choose and URL
+in new messages",
 which carries the proposals and this report.
 
 - CONFIRMED: a year-0000 `date-time` lost its seconds on the resolved tab, since the template used for an era has no

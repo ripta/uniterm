@@ -1,6 +1,6 @@
 # UTERM-084: Form Choices Carry a Label and a Detail, and Forms Ask for Email, URL, Date, and Date-Time
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-12-21
 **Updated:** 2026-12-22
 
