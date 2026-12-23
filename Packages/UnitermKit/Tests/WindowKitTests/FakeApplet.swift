@@ -82,13 +82,57 @@ class FakeApplet: Applet {
   var saveSucceeds = true
   var saves = 0
 
-  func saveUnsavedWork() async -> Bool {
+  /// The entries each save was handed, oldest first.
+  var savedEntries: [[AppletUnsavedWork]] = []
+
+  func saveUnsavedWork(_ listed: [AppletUnsavedWork]) async -> Bool {
     saves += 1
+    savedEntries.append(listed)
 
-    if saveSucceeds { unsavedWork = [] }
+    if let saveHold { await saveHold(listed) }
 
-    return saveSucceeds
+    if saveSucceeds, !stopped { unsavedWork.removeAll { listed.contains($0) } }
+
+    return saveSucceeds && !stopped
   }
+
+  /// The saves under way, and what the host did with them.
+  var savesUnderWay: [AppletUnsavedWork] = [] {
+    didSet {
+      if savesUnderWay != oldValue { host?.appletDidChange(self) }
+
+      guard savesUnderWay.isEmpty else { return }
+
+      let waiting = saveWaiters
+
+      saveWaiters = []
+
+      for waiter in waiting { waiter.resume() }
+    }
+  }
+
+  private var saveWaiters: [CheckedContinuation<Void, Never>] = []
+  var stops = 0
+  var stopped = false
+
+  /// Holds a save until a test lets it go.
+  var saveHold: (@MainActor ([AppletUnsavedWork]) async -> Void)?
+
+  func untilSavesEnd() async {
+    guard !savesUnderWay.isEmpty else { return }
+
+    await withCheckedContinuation { saveWaiters.append($0) }
+  }
+
+  func stopSavesUnderWay(of tabs: Set<AppletTabID>) {
+    stops += 1
+    stopped = true
+    savesUnderWay.removeAll { tabs.contains($0.tab) }
+    onStop?()
+  }
+
+  /// Runs at each stop, so a held save can end as a real one does.
+  var onStop: (@MainActor () -> Void)?
 
   /// What a dialog calls the running parts. Without it, a running applet names its title.
   var labels: [String]?

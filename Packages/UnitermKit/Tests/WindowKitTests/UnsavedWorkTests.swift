@@ -126,6 +126,50 @@ final class UnsavedWorkTests: XCTestCase {
     XCTAssertEqual(made[0].saves + made[1].saves, 0)
   }
 
+  /// Runs a window close to its end, through every question it asks.
+  private func finishClosing(_ controller: MainWindowController) async {
+    while let guarding = controller.pendingGuard { await guarding.value }
+  }
+
+  /// Catches a window close that drops an edit a program made while the question about running
+  /// programs was up.
+  func testAnEditMadeWhileTheRunningQuestionIsUpIsAskedAbout() async throws {
+    let controller = try twoPanes()
+    made[1].holdUnsaved(nil)
+    made[0].isRunningSomething = true
+    controller.confirmer = { [unowned self] _, _ in
+      made[1].holdUnsaved("places.geojson")
+      return true
+    }
+    let window = try XCTUnwrap(controller.window)
+
+    answer = .cancel
+    XCTAssertFalse(controller.windowShouldClose(window))
+    await finishClosing(controller)
+
+    XCTAssertEqual(asked.map(\.labels), [["places.geojson"]], "the window closed without asking")
+    XCTAssertFalse(made[1].closed)
+  }
+
+  /// Catches a second look that forgets what the user let go, or misses what came after it.
+  func testOnlyWorkNewSinceDontSaveIsAskedAboutAfterTheRunningQuestion() async throws {
+    let controller = try twoPanes()
+    made[0].isRunningSomething = true
+    controller.confirmer = { [unowned self] _, _ in
+      made[1].unsavedWork += [AppletUnsavedWork(label: "harbor.geojson", tab: .make())]
+      answer = .cancel
+      return true
+    }
+    let window = try XCTUnwrap(controller.window)
+
+    answer = .discard
+    XCTAssertFalse(controller.windowShouldClose(window))
+    await finishClosing(controller)
+
+    XCTAssertEqual(asked.map(\.labels), [["places.geojson"], ["harbor.geojson"]])
+    XCTAssertFalse(made[1].closed)
+  }
+
   /// Catches a quit that loses unsaved work, or quits after a cancelled save. Quit asks once for
   /// every window, Save saves each pane, and a failed save stops the quit.
   func testQuitAsksOnceAndSavesEveryPane() async throws {

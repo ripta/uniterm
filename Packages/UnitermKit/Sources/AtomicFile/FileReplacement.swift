@@ -8,6 +8,11 @@ import Foundation
 /// to one path never share one. The name holds no part of the target's, so a target name at the file
 /// system's limit still saves.
 public enum FileReplacement {
+  /// A write whose caller's check said it may not replace the file. The old file stays as it was.
+  public struct Declined: Error, LocalizedError, Sendable {
+    public var errorDescription: String? { "The file was not replaced." }
+  }
+
   /// Writes beside `url`, then swaps the new file in. A failure removes the temporary file and
   /// leaves the old file as it was.
   ///
@@ -27,6 +32,12 @@ public enum FileReplacement {
   public static func writeSynchronously(
     to url: URL, _ fill: (FileHandle) throws -> Void
   ) -> Result<Void, any Error> {
+    writeSynchronously(to: url, replacingIf: { true }, fill)
+  }
+
+  private static func writeSynchronously(
+    to url: URL, replacingIf mayReplace: () -> Bool, _ fill: (FileHandle) throws -> Void
+  ) -> Result<Void, any Error> {
     let manager = FileManager.default
     let temporary = url.deletingLastPathComponent().appendingPathComponent(
       ".uniterm-\(UUID().uuidString)")
@@ -43,6 +54,8 @@ public enum FileReplacement {
         try? handle.close()
         throw error
       }
+
+      guard mayReplace() else { throw Declined() }
 
       if manager.fileExists(atPath: url.path) {
         _ = try manager.replaceItemAt(url, withItemAt: temporary)
@@ -64,9 +77,24 @@ public enum FileReplacement {
   /// Runs `writeSynchronously` on a dispatch queue, not on Swift's cooperative pool. A write
   /// parked on a network mount that never answers then holds no pool thread.
   public static func write(_ bytes: Data, to url: URL) async -> Result<Void, any Error> {
+    await write(bytes, to: url, replacingIf: { true })
+  }
+
+  /// Writes as `write(_:to:)` does, and asks `mayReplace` once the new file is complete, just
+  /// before it takes the old one's place. A false answer removes the temporary file, leaves the old
+  /// file as it was, and fails with `Declined`.
+  ///
+  /// `mayReplace` runs on the writing thread. A true answer is the last point at which the caller
+  /// can tell the write from one that did not happen.
+  public static func write(
+    _ bytes: Data, to url: URL, replacingIf mayReplace: @escaping @Sendable () -> Bool
+  ) async -> Result<Void, any Error> {
     await withCheckedContinuation { continuation in
       DispatchQueue.global(qos: .userInitiated).async {
-        continuation.resume(returning: writeSynchronously(bytes, to: url))
+        continuation.resume(
+          returning: writeSynchronously(to: url, replacingIf: mayReplace) { handle in
+            try handle.write(contentsOf: bytes)
+          })
       }
     }
   }

@@ -58,9 +58,12 @@ struct PaneSnapshot: Sendable, Equatable {
     /// The markers beside the pane's badge, as the window draws them. For the inspector only.
     static let paneMarkers = Fields(rawValue: 1 << 20)
 
+    /// The saves the applet has running.
+    static let savesUnderWay = Fields(rawValue: 1 << 21)
+
     static let all: Fields = [
       .focus, .control, .groupOwner, .controllers, .title, .segments, .running, .runningLabels,
-      .unsavedWork, .directory, .closedTabStamps, .description, .tabs, .tabOwners,
+      .unsavedWork, .savesUnderWay, .directory, .closedTabStamps, .description, .tabs, .tabOwners,
       .controllerRows, .groupRecord, .adoption, .controlIntent, .paneSections, .tabSections,
       .paneMarkers,
     ]
@@ -80,6 +83,7 @@ struct PaneSnapshot: Sendable, Equatable {
   private var storedIsRunning = false
   private var storedRunningLabels: [String] = []
   private var storedUnsavedWork: [AppletUnsavedWork] = []
+  private var storedSavesUnderWay: [AppletUnsavedWork] = []
   private var storedDirectory: String?
   private var storedClosedTabStamps: [UInt64] = []
   private var storedDescription: AppletDescription?
@@ -111,6 +115,7 @@ struct PaneSnapshot: Sendable, Equatable {
   var isRunningSomething: Bool { require(.running, storedIsRunning) }
   var runningLabels: [String] { require(.runningLabels, storedRunningLabels) }
   var unsavedWork: [AppletUnsavedWork] { require(.unsavedWork, storedUnsavedWork) }
+  var savesUnderWay: [AppletUnsavedWork] { require(.savesUnderWay, storedSavesUnderWay) }
 
   /// Untrusted text. A program may set it. The path is as the applet holds it, and nothing has
   /// checked that it exists.
@@ -199,6 +204,7 @@ struct PaneSnapshot: Sendable, Equatable {
     if fields.contains(.running) { storedIsRunning = applet.isRunningSomething }
     if fields.contains(.runningLabels) { storedRunningLabels = applet.runningLabels }
     if fields.contains(.unsavedWork) { storedUnsavedWork = applet.unsavedWork }
+    if fields.contains(.savesUnderWay) { storedSavesUnderWay = applet.savesUnderWay }
     if fields.contains(.directory) { storedDirectory = applet.currentDirectory }
     if fields.contains(.closedTabStamps) { storedClosedTabStamps = applet.closedTabStamps }
     if fields.contains(.description) { storedDescription = applet.describe() }

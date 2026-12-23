@@ -1,6 +1,8 @@
 # Don't Save does not stop a map write already under way
 
-**Status:** proposed, see [UTERM-083](../proposals/UTERM-083-dont-save-and-a-map-write-under-way.md)
+**Status:** fixed
+**Fixed:** 2026-12-22, by [UTERM-083](../proposals/UTERM-083-dont-save-and-a-map-write-under-way.md) M1. A close waits for
+the save, and stopping it keeps the write from replacing the file. Don't Save is asked only about what is still unsaved.
 **Estimate:** medium; three linked design decisions, carried into UTERM-083 as open questions
 **Observed:** 2026-12-12, by a critic in a bug sweep, while it checked the reach of the fix for a map save that fails
 after its pane closed

@@ -1193,19 +1193,45 @@ fixed ones.
 ### `ImageZoomTests.testZoomingAnAnimationPastTheBitmapBudgetIsRefusedAndRevertsToFit`, 8 KB over the budget it expects
 
 - Seen: 2026-12-20, once, in a full `make test-package` run in the UI test VM. `ImageZoomTests.swift:388` failed: the lease
-  held 4328192 bytes, and the backdrop and the fit frames came to 4320000. The gap is 8192 bytes.
-- Evidence: the waits before it passed, so the animation played at fit again. The test passed in the full run before it and
-  in the two after it. The branch's change did not touch the image viewer.
-- Cause: unknown. The message then named neither the frames held nor the bytes each was charged, so it could not say what
-  the 8192 bytes were. A lead, not confirmed: the neighbor `n.png` is a 64 by 32 PNG in the same folder, and its fit
-  decode is 64 × 32 × 4 = 8192 bytes. The animated pane may have prefetched it as the next image, which charges the lease.
-- Tracing: the assertion's message now ends with `leaseCharges`. It names the lease's `held` total, the backdrop and
-  each frame with the bytes it was charged, the cache's `previous` and `prefetched` images with theirs, and the
-  `gap` the lease holds beyond them. At the next failure, `prefetched=n.png:8192` with `gap=0` confirms the
-  prefetch lead. A frame of 8192 bytes, or a second backdrop, names another charge. A `gap` of 8192 means bytes the
-  pane charged and no longer tracks, a leak in the giveBack path.
+  held 4328192 bytes, and the backdrop and the fit frames came to 4320000. The gap is 8192 bytes. Again on 2026-12-22,
+  once, in a full package run in the VM. `ImageZoomTests.swift:405` failed with the same two totals, and the message
+  ended with `prefetched=n.png:8192` and `gap=0`.
+- Evidence: on 2026-12-20 the waits before it passed, so the animation played at fit again. The test passed in the full
+  run before it and in the two after it. The branch's change did not touch the image viewer. On 2026-12-22 the tree's
+  change did not touch it either, and `ImageZoomTests` alone then passed 29 of 29.
+- Cause: confirmed. The neighbor `n.png` is a 64 by 32 PNG, and its fit decode is 64 × 32 × 4 = 8192 bytes. It sat
+  in the same folder as `loop.gif` for the second pane, so it was the animated pane's next image. The revert to fit
+  starts a prefetch of it, and a prefetch is charged to the pane's lease. The prefetch takes the helper's idle slot
+  only, and a frame request replaces one that waits. So it landed before the assertion only when a gap between frame
+  decodes let it. The product is right to charge it, and the test's expected total left it out. With the animation
+  stopped and the prefetch asked for, the old fixture failed with 5768192 held against 5760000 and the same
+  `prefetched=n.png:8192 gap=0`.
+- Changed: `n.png` sits in a folder of its own, so the animated pane has no neighbor to prefetch, and the test asserts
+  that its listing holds one image. The expected total is unchanged. The test passed with the same prefetch asked for.
+- Tracing: the assertion's message ends with `leaseCharges`. It names the lease's `held` total, the backdrop and each
+  frame with the bytes it was charged, the cache's `previous` and `prefetched` images with theirs, and the `gap` the
+  lease holds beyond them. A frame of 8192 bytes, or a second backdrop, names another charge. A `gap` of 8192 means
+  bytes the pane charged and no longer tracks, a leak in the giveBack path.
 - N: none. No CI attempt has failed this way.
-- Status: open. Seen once, locally.
+- Status: fixed in the test. Seen twice, locally.
+
+### `FileReplacementTests.testTwoSavesToOnePathEachReportTheirOwnResult`, a replace that found the file gone while other replaces ran
+
+- Seen: 2026-12-22, once, in a full `make test-package` run in the UI test VM on macOS 26.6.2 (25G83).
+  `FileReplacementTests` failed at round 6 with Cocoa error 260, no such file, on `race-6.png`. It ran in a full local
+  run, not in a shard job.
+- Evidence: three reruns of the class alone passed, which proves nothing about a race. The tree's change touched no
+  file-replacement code. The error carried `NSFileOriginalItemLocationKey` and `NSFileNewItemLocationKey`, which only
+  `replaceItemAt` sets.
+- Cause: known, in the product. Overlapping `replaceItemAt` calls on one destination leave the path absent for a
+  moment on that macOS, and a further call that reads it then fails. A scratch program that races the same calls in the
+  VM failed 5 rounds in 120,000 with 8 writers, and none with 2 or 3. The test runs 8 writers a round, so it fails
+  about once in 600 runs on an idle VM. `ScreenshotSaveTests.testTwoSavesToOnePathEachReportTheirOwnResult` drives
+  the same code with two saves, which did not fail in the scratch runs.
+- Changed: nothing yet. The fix needs a design call, laid out in
+  `spec/bugs/20261222-three-saves-to-one-path-at-once-can-fail-one-of-them.md`. The test is right, and it stays as it is.
+- N: none. No CI attempt has failed this way.
+- Status: open. Seen once, locally. The cause reproduces outside the test, so it is filed as a bug.
 
 ### `ImageZoomTests`, a wait for sharp zoomed frames that never held
 

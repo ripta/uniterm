@@ -1,8 +1,8 @@
 # UTERM-083: Don't Save and a Map Write Under Way
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-12-16
-**Updated:** 2026-12-21
+**Updated:** 2026-12-22
 
 ## Dependencies
 
@@ -24,6 +24,11 @@ None.
   and Stop Saving. No carve-out covers it. The host relays the user's explicit choice, and the applet stops its own
   writes. A stop that rode on the close or quit event would come too late at quit. See "The applet contract for saves
   under way".
+- ADR-05 P4: a replace already under way when the user picks Close and Stop Saving keeps running after the pane closes.
+  No carve-out covers it. It cannot be bounded, since uniterm cannot end a call parked in the kernel, as on a mount
+  that does not answer. The late-outcome notice reports it when it lands. While it runs, the replace is not listed as a
+  save under way, so no wait and no inspector field names it, and one that never returns is never reported. A write
+  parked before its check is also left to return, and can then only remove its staging file.
 
 ## Summary
 
@@ -71,19 +76,27 @@ makes by name.
 
 - A close of a pane, a tab, or a window that holds a map tab with a save under way first waits for that save. The wait
   covers the whole save: its read-back, any question about a change on disk, and its write.
-- While it waits, the pane says it is waiting for the save of the named file. It offers Cancel, which cancels the close
-  and leaves the save running, and Close and Stop Saving.
+- While it waits, a sheet on the window says it is waiting for the save of the named file. It offers Cancel, which
+  cancels the close and leaves the save running, and Close and Stop Saving. A save that ends within a fraction of a
+  second shows no sheet. The sheet brings a hidden or minimized window forward. When the saves under way change, or
+  what a stop would cost does, the sheet is shown again. Stop Saving reaches only the files the sheet named. It stops
+  a save under way, and never starts one that has not begun, as after a Save answer. Either counts as stopped, with the
+  same outcome for its edits.
 - Once the save ends, the close goes on as today. It asks only about what is still unsaved: edits made after the save
   began, or the pins of a save that failed. A failed save leaves the pane open with its failure shown.
 - Close and Stop Saving stops the write before it replaces the file, closes the pane, and keeps the pins in the closed
-  record, so Reopen brings them back. The file stays as it was.
+  record, so Reopen brings them back. The file stays as it was. A window close, and a close of the last pane, keep
+  nothing to reopen, so their wait says the stopped file's edits are lost.
 - A stop that comes too late, once the replace has begun, lets the write land. The late-outcome route then says the
   file was saved after all. A late success after a close is otherwise silent today, so this widens what the route
   reports for the map.
-- Reopen of a closed tab whose file now holds exactly its unsaved pins shows the tab as saved, not as unsaved and
-  changed on disk.
+- A tab whose file holds exactly its pins shows as saved, not as unsaved and changed on disk. This holds at Reopen of
+  a closed tab, and at any later change to the file.
 - The save that the close question's own Save answer starts gets the same wait, with the same two choices. A Save on a
-  mount that never answers then never leaves a pane that cannot close. Amended 2026-12-21; see Decision Log.
+  mount that never answers then never leaves a pane that cannot close. Cancel at that wait leaves the save already
+  running alone, and starts no save that has not begun.
+
+Amended 2026-12-22; see Decision Log.
 
 The wait runs as the close's async step on the main actor, as the close question does today. The main thread never
 blocks on the write, which ADR-08 requires.
@@ -117,11 +130,12 @@ Decision: quit waits for every save under way, the way a close does, then asks.
 - Before it asks about unsaved work, quit waits for each map save under way. The active window says the quit waits for
   the save of the named files. It offers Cancel, which cancels the quit and leaves the saves running, and Quit and Stop
   Saving.
-- Quit and Stop Saving stops each write before its replace and lets those tabs go. The quit then asks only about tabs
-  that had no save stopped, so it never asks again about a file the user just chose to stop. Its text says the stopped
-  files' edits are lost, since a quit keeps no Reopen record and the layout never holds pins.
+- Quit and Stop Saving stops each write the wait named before its replace, starts no save the wait named that has not
+  begun, and lets those tabs go. The quit then asks only about tabs that had no save stopped, so it never asks again
+  about a file the user just chose to stop. Its text says the stopped files' edits are lost, since a quit keeps no
+  Reopen record and the layout never holds pins.
 - The stop returns at once and never waits on a write's thread. A write whose replace had begun when the stop came
-  may land or may be cut off as the app ends. See Risks. Amended 2026-12-21; see Decision Log.
+  may land or may be cut off as the app ends. See Risks.
 - The save that the quit question's own Save answer starts gets the same wait, with the same two choices. A Save on a
   mount that never answers then never holds the quit.
 - After the saves end, the quit asks only about what is still unsaved, as today. A save the user joined that leaves
@@ -129,6 +143,8 @@ Decision: quit waits for every save under way, the way a close does, then asks.
 - The wait is the quit's async step behind the deferred terminate reply that quit already uses. The main thread does
   not block, which ADR-08 requires. Quit and Stop Saving keeps one stuck write from holding the app, which ADR-07
   requires.
+
+Amended 2026-12-22; see Decision Log.
 
 Rationale: quit and close then read the same way, and the user's earlier Save is honored at both. Asking as today keeps
 a quit that a dead mount can hold until a force quit, which loses the pins. Asking nothing loses the pins of a Save the
@@ -161,19 +177,25 @@ Added by the review's coherence pass: the close, quit, and inspector decisions r
 decision defined. The candidates were: a list and a wait, with the stop riding on the close and quit events; the same
 list and wait plus a stop call; or a flag on each unsaved-work entry, with the existing save call reused to wait.
 
-Decision: the applet contract gains three members, each with a default that reports nothing or does nothing.
+Decision: the applet contract gains three members for saves under way, each with a default that reports nothing or
+does nothing.
 
 - A list of saves under way, one labeled entry for each tab whose save is running, in tab order.
 - An async wait that returns once every save under way has ended.
 - A stop that the host calls when the user picks Close and Stop Saving or Quit and Stop Saving. It relays the user's
-  choice, and the applet stops its own writes before their replace. It stops every save the applet has, and returns at
-  once. It never waits on a write's thread, since a write parked on a mount that does not answer may never return. A
+  choice, and the applet stops its own writes before their replace. It stops the saves of the tabs the host names, those
+  the wait listed, and returns at once. It never waits on a write's thread, since a write parked on a mount that does not answer may never return. A
   write that checks the stop before its replace throws, and FileReplacement removes its staging file.
 - A save the user stopped posts no "could not be saved" notice. A tab whose save was stopped stays unsaved and can be
   saved again, as when a quit is cancelled at a later question.
 - The existing save call takes the unsaved-work entries the question listed, and saves only those. Save at a question
   then saves exactly what that question named, so a tab the user stopped and the quit let go is never saved again by
-  that quit. Amended 2026-12-21; see Decision Log.
+  that quit.
+- The host gains the wait itself, and a way for a save to say it is asking the user. A tab close then shows the same
+  wait as a pane close, and the wait never stacks a sheet on a question.
+- Each unsaved-work entry counts its edits, so an edit made after a list was read is asked about again.
+
+Amended 2026-12-22; see Decision Log.
 
 ADR-05 P2 says the host never stops or signals the applet's work itself. The stop call departs from it, and the
 departure is listed under ADR Deviations.
@@ -198,9 +220,12 @@ Stop Saving, then asks to discard only if edits remain unsaved. Cancel at the di
 leaves the tab unsaved and saveable.
 
 As a backstop, a map write checks just before its replace that the tab still names the path the save started from and
-still shows the same opened file. A write that fails the check does not replace the file. This keeps the read-back
+still shows the same opened file. A write that fails the check does not replace the file, and the map warns that the
+file was not saved, since it now shows another file or read it again. This keeps the read-back
 phase's rule, that a discard means the user gave the edits up, for any path that changes the tab's file without the
 wait.
+
+Amended 2026-12-22; see Decision Log.
 
 Rationale: the code's own comment says these questions mean the user gave the edits up and Save writes nothing. The code
 keeps that only until the write starts, so the failure is current. Stopping the save on Discard would make the result
@@ -243,11 +268,12 @@ No one-way door: every change is in the one app binary. No layout, stored, or wi
 
 ### M1: A close answer is honored for a map write under way
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - A save held in each phase, the read-back, the question about a change on disk, and the write, makes a pane close, a
   tab close, a window close, and a quit wait. Cancel leaves the save running, and the save then completes
-- Close and Stop Saving leaves the file as it was, and Reopen brings back the pins as unsaved
+- Close and Stop Saving leaves the file as it was. After a pane or tab close that keeps a closed record, Reopen brings
+  back the pins as unsaved. Amended 2026-12-22; see Decision Log.
 - A stop that arrives once the replace has begun lets the write land, and the late-outcome route says the file was
   saved
 - Reopen of a closed tab, and undo of a pane close, whose file holds exactly its unsaved pins shows the tab as saved,
@@ -279,10 +305,38 @@ No one-way door: every change is in the one app binary. No layout, stored, or wi
   parameter
 - An edit made after Save began is asked about once the save ends, and Save then writes it. Neither a close nor a quit
   stops without a word
-- The wait's text for Close and Stop Saving says the edits stay only for Reopen until uniterm quits
+- The wait's text for Close and Stop Saving says the edits stay only for Reopen until uniterm quits. At a window close,
+  or a close of the last pane, it says the edits are lost. Amended 2026-12-22; see Decision Log.
 - The wait shows no second sheet on a window that is already asking. Stopping ends a conflict question or a save panel
   that the save is waiting on
 - The pane inspector's field for saves under way names a file as soon as its save starts, and shows none after it ends
+
+**As built:**
+
+- The bug in `spec/bugs/20261212-dont-save-does-not-stop-a-map-write-already-under-way.md` is fixed. On the old code,
+  `testDontSaveAtACloseLeavesAFileWhoseWriteIsUnderWay` held a write open, answered Don't Save, and failed with
+  `("234 bytes") is not equal to ("138 bytes") - the declined pins reached the file`. The new close asks nothing while
+  a save runs, so `testStopAtATabCloseLeavesTheFileAndReopenBringsThePinsBack` replaced it.
+- The wait sheet shows only after 300 ms, so an ordinary save closes without a flash.
+- A window close and a close of the last pane keep nothing to reopen, so their wait says the edits are lost. See
+  Decision Log.
+- Cancel at the wait for a Save answer leaves the save already running alone and starts no other. See Decision Log.
+- Stop Saving reaches only the files the sheet named. A save that started while the sheet was up brings the sheet back
+  with its name. After a Save answer each listed entry is saved on its own, so a named entry whose save has not begun
+  is never started, and counts as stopped.
+- The host each applet holds forwards the wait, a save's own questions, and the question about unsaved work to its
+  window. These three host members have no default, so a forwarding host that drops one does not compile. Before, a map
+  tab close waited in silence, Clear File Pins did too, and no wait stepped down for a save's question.
+- The same gap left a map tab close with unsaved pins doing nothing, since map tabs were added. Package tests through a
+  map pane's own host, and `MapViewerUITests`, now cover it.
+- The wait's sheet tells the user's button from its own end, so a Cancel that the end of the save overtakes still
+  cancels the close.
+- `MapViewerUITests` drives a held write in the app: a quit, a tab close, and Clear File Pins each show the wait, and
+  stopping leaves the file as it was. Opening another file has no test through a real pane's host.
+- A pane that becomes the last one during its wait is shown the wait again, with the lost-edits text, before a stop
+  counts.
+- Residual: a Save As whose write passed its last check before the tab moved to another file writes the new file, and
+  the tab keeps naming what it moved to.
 
 ## Decision Log
 
@@ -335,6 +389,44 @@ No one-way door: every change is in the one app binary. No layout, stored, or wi
   closes.
 - 2026-12-21: Accepted by the user after the review.
 - 2026-12-21: Scheduled as UTERM-083 M1 in queue.md.
+- 2026-12-22: Amended the close decision and two M1 checks, as a run best guess in M1. The decision said Close and Stop
+  Saving "keeps the pins in the closed record, so Reopen brings them back", and the last check but two said the wait's
+  text "says the edits stay only for Reopen until uniterm quits". A window close, and a close of the last pane, clear
+  the closed records, so that text would be false there. Their wait says the edits are lost. The decision also said
+  "the pane says it is waiting". The wait is a sheet on the window, and it holds back for a save that ends at once.
+  (autonomous)
+- 2026-12-22: Amended the contract decision, as a run best guess in M1. It named three members only. A tab close runs
+  inside the applet, so the host also offers it the wait, and a save tells the host when it is asking. Entries count
+  their edits, since a list of tabs alone cannot show an edit made after it was read. (autonomous)
+- 2026-12-22: Amended the second M1 check, as a run best guess in M1. It said "Close and Stop Saving leaves the file as
+  it was, and Reopen brings back the pins as unsaved". A window close and a last-pane close keep nothing to reopen, so
+  Reopen holds only after a pane or tab close that keeps a closed record. (autonomous)
+- 2026-12-22: Amended the contract and quit decisions, as a run best guess after review. The contract said the stop
+  "stops every save the applet has", and the quit decision said "stops each write before its replace". A save started
+  while the sheet was up was then stopped and let go without its name ever being shown. The stop now reaches the tabs
+  the sheet named, and a sheet whose saves or cost changed is shown again. The quit decision's marker replaces its
+  2026-12-21 one. (autonomous)
+- 2026-12-22: Cancel at the wait for a Save answer starts no save that has not begun, as a run best guess after review.
+  The running save goes on, as the decision says. An untitled entry would otherwise open a save panel after the user
+  cancelled the close. (autonomous)
+- 2026-12-22: A write refused because its tab left its file, or read it again, warns that the file was not saved, as a
+  run best guess in M1. No decision covered what the user hears. A silent refusal would let them believe the Save
+  landed. (autonomous)
+- 2026-12-22: A file that holds exactly a tab's pins counts as saved at any change on disk, not only at Reopen and after
+  a late landing, as a run best guess in M1. The close decision said "Reopen of a closed tab whose file now holds
+  exactly its unsaved pins shows the tab as saved". One rule reads the file the same way whenever it is read.
+  (autonomous)
+- 2026-12-22: The wait's sheet brings a hidden or minimized window forward, as a run best guess in M1. A sheet the user
+  cannot see would hold a close or a quit with no sign why. (autonomous)
+- 2026-12-22: Listed ADR-05 P4 under ADR Deviations, as a run best guess after review. The close decision already
+  stated the reading in its prose. No code changed. (autonomous)
+- 2026-12-22: Amended the close and quit decisions, as a run best guess after the row review. The close decision said
+  "Stop Saving stops only the saves the sheet named", and the quit decision said "stops each write the wait named".
+  After a Save answer the wait also names files whose save has not begun, and those were written after Stop Saving.
+  Stop Saving now starts none of them and treats each as stopped. (autonomous)
+- 2026-12-22: Widened the ADR-05 P4 entry under ADR Deviations, as a run best guess after the row review. It did not
+  say that the replace is not listed as a save under way, that one which never returns is never reported, or that a
+  write parked before its check is also left to return. No code changed for it. (autonomous)
 
 ## References
 

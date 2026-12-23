@@ -139,9 +139,23 @@ public protocol AppletHost: AnyObject {
   /// The question ends as a cancel when the lifetime does, and it waits its turn behind the
   /// window's other questions that carry a lifetime. A host that cannot ask answers cancel, so a
   /// close it cannot ask about never loses work.
+  ///
+  /// The protocol has no default for it, nor for the two calls below, so a host that forwards to
+  /// another cannot drop one by omission.
   func applet(
     _ applet: any Applet, askUnsaved question: AppletUnsavedQuestion, lifetime: LinkLifetime
   ) async -> AppletUnsavedAnswer
+
+  /// Shows the wait for saves under way, with Cancel and a button that stops them, and returns once
+  /// the wait is over or the user chose. The host shows nothing while a save of the pane asks a
+  /// question of its own. The wait ends as a cancel when the lifetime does. It does not stop
+  /// anything itself.
+  func applet(_ applet: any Applet, awaitSaves wait: AppletSaveWait, lifetime: LinkLifetime) async
+    -> AppletSaveWaitAnswer
+
+  /// A save is about to show a question or a panel of its own, or that one has ended. The calls
+  /// come in pairs.
+  func applet(_ applet: any Applet, savePrompting: Bool)
 
   /// Asks the user for a permission. Nothing happens until the user answers. A host that cannot
   /// ask answers deny. The question ends as a deny when the lifetime does. Every question that
@@ -251,11 +265,6 @@ extension AppletHost {
   /// A host with no tab actions offers no menu.
   public func applet(_ applet: any Applet, menuForTab tab: AppletTabID) -> NSMenu? { nil }
 
-  /// A host that has no way to ask cancels, so work is never lost by omission.
-  public func applet(
-    _ applet: any Applet, askUnsaved question: AppletUnsavedQuestion, lifetime: LinkLifetime
-  ) async -> AppletUnsavedAnswer { .cancel }
-
   /// A host that has no way to ask denies, so a permission is never granted by omission.
   public func applet(
     _ applet: any Applet, askPermission request: AppletPermissionRequest, lifetime: LinkLifetime?
@@ -334,7 +343,8 @@ public enum TabCloseResult: Sendable, Equatable {
 ///
 /// The host sends the lifecycle events: `start`, `willQuit`, and `close`. It sends each when it
 /// happens and does nothing else on the applet's behalf. It never keeps an applet alive after
-/// closing it, and it never stops or signals the applet's work itself. Hiding a view is not an
+/// closing it, and it never stops or signals the applet's work itself. The one exception is
+/// `stopSavesUnderWay`, which relays a choice the user made by name. Hiding a view is not an
 /// event, so an applet in a hidden window or a hidden pane keeps running. Each applet decides what
 /// an event means for its own content.
 ///
@@ -370,11 +380,33 @@ public protocol Applet: AnyObject {
   /// entry.
   var unsavedWork: [AppletUnsavedWork] { get }
 
-  /// Saves the unsaved work of every tab, in tab order. It may ask the user where, so it can take a
-  /// while. True when the work is saved. False when the user cancelled or the save failed, which the
-  /// applet reports itself, and the close does not go ahead. The work saved before that stays
-  /// saved.
-  func saveUnsavedWork() async -> Bool
+  /// Saves the listed entries, which are entries of `unsavedWork` that a question named, and no
+  /// other tab. It goes in the list's order, and it may ask the user where, so it can take a while.
+  ///
+  /// True when every listed save succeeded, even when a later edit leaves its tab unsaved again.
+  /// False when the user cancelled or a save failed, which the applet reports itself, or when a
+  /// save was stopped. The work saved before that stays saved. A stopped entry does not keep the
+  /// later ones from being saved. A cancelled task saves no further entry.
+  func saveUnsavedWork(_ listed: [AppletUnsavedWork]) async -> Bool
+
+  /// The saves running now, one entry for each tab, in tab order. A tab can be saving and hold no
+  /// unsaved work, as after an undo. A close and a quit wait for them before they ask anything.
+  ///
+  /// The applet tells the host with `appletDidChange` when a save starts or ends.
+  var savesUnderWay: [AppletUnsavedWork] { get }
+
+  /// Returns once no save is under way. It returns at once when none is.
+  func untilSavesEnd() async
+
+  /// Stops every save these tabs have under way before it replaces its file. The host calls it only
+  /// when the user picks Stop Saving at a wait that named those tabs' files. It is no way to end an
+  /// applet's work.
+  ///
+  /// It returns at once and never waits on a writing thread, since a write parked on a mount that
+  /// does not answer may never return. Each save it stops has ended for its tab when this returns.
+  /// A write that had not yet replaced its file then does not. One that had already begun to may
+  /// still land, and the applet says so when it does. A stopped save reports no failure.
+  func stopSavesUnderWay(of tabs: Set<AppletTabID>)
 
   var host: (any AppletHost)? { get set }
 
@@ -606,7 +638,13 @@ extension Applet {
 
   public var unsavedWork: [AppletUnsavedWork] { [] }
 
-  public func saveUnsavedWork() async -> Bool { true }
+  public func saveUnsavedWork(_ listed: [AppletUnsavedWork]) async -> Bool { true }
+
+  public var savesUnderWay: [AppletUnsavedWork] { [] }
+
+  public func untilSavesEnd() async {}
+
+  public func stopSavesUnderWay(of tabs: Set<AppletTabID>) {}
 
   /// An applet with one part running names itself by its title.
   public var runningLabels: [String] {
@@ -623,10 +661,73 @@ public struct AppletUnsavedWork: Sendable, Equatable {
   /// The tab that holds the work.
   public let tab: AppletTabID
 
-  public init(label: String, tab: AppletTabID) {
+  /// Moves with each edit of the tab, so an entry taken before an edit differs from one taken
+  /// after it. A host that let an entry go asks again about the edit.
+  public let edit: Int
+
+  public init(label: String, tab: AppletTabID, edit: Int = 0) {
     self.label = label
     self.tab = tab
+    self.edit = edit
   }
+}
+
+/// A wait for saves under way, which the host shows with Cancel and a button that stops them.
+public struct AppletSaveWait {
+  /// The files being saved.
+  public var labels: [String]
+
+  /// What the two choices do.
+  public var detail: String
+
+  /// The button that stops the saves, such as "Close and Stop Saving".
+  public var stopTitle: String
+
+  /// True once what the wait is for has ended.
+  public var isOver: @MainActor () -> Bool
+
+  /// Returns when `isOver` or `isStale` may have turned true.
+  public var untilOver: @MainActor () async -> Void
+
+  /// True once the wait names other files than the ones being saved, or its `detail` has stopped
+  /// being true. The host takes the wait down, and its asker makes a new one.
+  public var isStale: @MainActor () -> Bool = { false }
+
+  /// True when this takes the place of a wait the user was already shown, so it shows at once.
+  public var replacesShownWait = false
+
+  public init(
+    labels: [String], detail: String, stopTitle: String,
+    isOver: @escaping @MainActor () -> Bool, untilOver: @escaping @MainActor () async -> Void
+  ) {
+    self.labels = labels
+    self.detail = detail
+    self.stopTitle = stopTitle
+    self.isOver = isOver
+    self.untilOver = untilOver
+  }
+
+  /// The title of the wait's dialog.
+  public var title: String {
+    labels.count == 1
+      ? "Waiting for \u{201C}\(labels[0])\u{201D} to save"
+      : "Waiting for \(labels.count) files to save"
+  }
+}
+
+/// How a wait for saves under way ended.
+public enum AppletSaveWaitAnswer: Sendable, Equatable {
+  /// The saves ended, so the close goes on.
+  case ended
+
+  /// The wait went stale before the user chose. `shown` is true when the user had seen it.
+  case changed(shown: Bool)
+
+  /// The user chose to stop the saves. The caller stops them.
+  case stop
+
+  /// The user cancelled, or the wait's lifetime ended. The saves go on.
+  case cancel
 }
 
 /// A question about unsaved work that a close of some tabs would lose. One question lists every tab

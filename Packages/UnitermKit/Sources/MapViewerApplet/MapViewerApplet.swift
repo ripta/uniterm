@@ -10,6 +10,11 @@ import StatusKit
 import Theme
 import UniformTypeIdentifiers
 
+/// Writes a map's bytes to a file. The last argument is asked just before the file is replaced, on
+/// the writing thread.
+typealias MapFileWriter =
+  @Sendable (Data, URL, @escaping @Sendable () -> Bool) async -> Result<Void, any Error>
+
 /// One map file in a tab of a map viewer pane: its pins, its edits and undo history, its region and
 /// style, and its map view.
 ///
@@ -199,9 +204,24 @@ final class MapTab: ViewerTab {
   /// it, so the address a program gets is the one a listing gives.
   private(set) var addressIndex = PinAddressIndex.empty
 
-  /// The save in flight. A second Save waits for it, so it cannot read the file between the
-  /// first one's write and its record of what it wrote, and see its own write as a conflict.
-  private var saving: Task<Bool, Never>?
+  /// The saves under way. A second Save waits for the first, so it cannot read the file between
+  /// the first one's write and its record of what it wrote, and see its own write as a conflict.
+  private var runs: [MapSaveRun] = []
+
+  /// What the save writes read before they replace a file.
+  private let saveGate = MapSaveGate()
+
+  /// Counts the saves the tab started and the ones the user stopped. A wait that spans a save or a
+  /// stop sees the count move.
+  private(set) var savesStarted = 0
+  private(set) var savesStopped = 0
+
+  /// The callers waiting for the tab to have no save under way.
+  private var saveWaiters: [CheckedContinuation<Void, Never>] = []
+
+  /// Counts the user's and the programs' edits, undo and redo included. It does not move when a
+  /// file loads or a reopened tab takes back its pins.
+  private(set) var edits = 0
 
   /// A question about unsaved edits, while it is open.
   private(set) var asking: Task<Void, Never>?
@@ -217,9 +237,9 @@ final class MapTab: ViewerTab {
   /// True while Save As waits for its start folder. A second Save As in that time starts nothing.
   private var waitingForSaveFolder = false
 
-  /// Writes a file's bytes to disk. Tests replace it to land an edit while a write is in flight.
-  var writeFile: @Sendable (Data, URL) async -> Result<Void, any Error> =
-    FileReplacement.write
+  /// Writes a file's bytes to disk, and replaces nothing when the check says so. Tests replace it
+  /// to land an edit while a write is in flight.
+  var writeFile: MapFileWriter = { await FileReplacement.write($0, to: $1, replacingIf: $2) }
 
   /// Reads the file for Save's check and the change check. Tests replace it to hold the read open.
   var readOnDisk: @Sendable (String) async -> (url: URL, bytes: Data?) =
@@ -532,7 +552,19 @@ final class MapTab: ViewerTab {
     guard generation == asideGeneration, !closed else { throw CancellationError() }
   }
 
+  /// A save under way is waited for before the file is read, so a file the save writes is never
+  /// read half done, and the discard question asks only about what the save left unsaved. A save or
+  /// an edit that lands while the load waits starts the load again.
   private func loadAside(_ file: URL, startDirectory: String, generation: Int) async throws {
+    if isSaving {
+      let waited = await waitOutSaves(lifetime: beginQuestion())
+
+      try requireCurrentAside(generation)
+
+      guard waited else { throw CancellationError() }
+    }
+
+    let saves = savesStarted
     let source: ResolvedSource
 
     switch await SourceResolver.resolve(path: file.path, bookmark: nil) {
@@ -558,7 +590,10 @@ final class MapTab: ViewerTab {
 
     try requireCurrentAside(generation)
 
-    if isDirty {
+    var stale = savesStarted != saves
+
+    if !stale, isDirty {
+      let asked = edits
       let confirmed =
         await pane?.confirm(
           discardQuestion(name: displayName, opening: file), lifetime: beginQuestion()) == true
@@ -566,6 +601,14 @@ final class MapTab: ViewerTab {
       try requireCurrentAside(generation)
 
       guard confirmed else { throw CancellationError() }
+
+      stale = savesStarted != saves || edits != asked
+    }
+
+    if stale {
+      try await loadAside(file, startDirectory: startDirectory, generation: generation)
+
+      return
     }
 
     commitAside(
@@ -717,6 +760,11 @@ final class MapTab: ViewerTab {
     // file changed since then asks before it is overwritten.
     if let unsaved = unsavedFromUndo, unsaved.path == path {
       unsavedFromUndo = nil
+
+      // The file holds exactly the pins the tab was closed with, as when a write landed after the
+      // close. They are saved.
+      guard unsaved.document != read.bytes else { return }
+
       savedDocument = unsaved.base ?? read.bytes
       changedOnDisk = savedDocument != read.bytes
       changedOnDiskOrigin = origin
@@ -838,12 +886,11 @@ final class MapTab: ViewerTab {
   /// The layer keeps its default accent. Unsaved edits are asked about first, since the clear
   /// cannot be undone.
   func clearFile() {
-    guard isDirty else {
+    guard isDirty || isSaving else {
       clearFileNow()
       return
     }
 
-    let name = displayName
     let lifetime = beginQuestion()
 
     asking = Task { [weak self] in
@@ -851,14 +898,28 @@ final class MapTab: ViewerTab {
 
       defer { asking = nil }
 
+      guard await mayClear(lifetime: lifetime) else { return }
+
+      clearFileNow()
+    }
+  }
+
+  /// Waits for any save under way, then asks to discard the edits it left. True when the file may
+  /// be cleared.
+  private func mayClear(lifetime: LinkLifetime) async -> Bool {
+    while true {
+      guard await waitOutSaves(lifetime: lifetime) else { return false }
+      guard isDirty else { return true }
+
+      let asked = edits
       let request = AppletConfirmation(
-        title: "Discard your changes to \u{201C}\(name)\u{201D}?",
+        title: "Discard your changes to \u{201C}\(displayName)\u{201D}?",
         detail: "Clearing the file's pins also drops the pins you have not saved.",
         confirmTitle: "Discard and Clear", cancelTitle: "Cancel")
 
-      guard await pane?.confirm(request, lifetime: lifetime) == true, !closed else { return }
+      guard await pane?.confirm(request, lifetime: lifetime) == true, !closed else { return false }
 
-      clearFileNow()
+      if asked == edits, !isSaving { return true }
     }
   }
 
@@ -896,10 +957,13 @@ final class MapTab: ViewerTab {
 
   /// Ends the tab's work and its hold on memory. Its loads, its watcher, its listings, and its undo
   /// history go. A closed tab asks nothing and reports nothing, except that a write already under
-  /// way still says when it fails.
+  /// way still says when it fails, and a stopped one that landed says so.
   func shutDown() {
     closed = true
-    defer { resumeSettleWaiters() }
+    defer {
+      resumeSettleWaiters()
+      resumeSaveWaiters()
+    }
 
     listings.endAll(because: "the tab closed")
     endQuestion()
@@ -1129,7 +1193,12 @@ extension MapTab {
 
   /// What the tab holds that a close would lose, as a close question lists it.
   var unsavedWork: AppletUnsavedWork? {
-    hasUnsavedWork ? AppletUnsavedWork(label: displayName, tab: id) : nil
+    hasUnsavedWork ? AppletUnsavedWork(label: displayName, tab: id, edit: edits) : nil
+  }
+
+  /// The tab's save under way, as a wait lists it.
+  var saveUnderWay: AppletUnsavedWork? {
+    isSaving ? AppletUnsavedWork(label: displayName, tab: id, edit: edits) : nil
   }
 
   /// Why the tab takes no edit now, or nil when it does.
@@ -1346,6 +1415,8 @@ extension MapTab {
     revision += 1
     readOrigin = origin
 
+    if registeringUndo { edits += 1 }
+
     if addsPins { announcesTruncation = true }
 
     scheduleRead()
@@ -1486,6 +1557,7 @@ extension MapTab {
 
   /// Drops the document and its undo stack, as when another file loads.
   private func forgetDocument() {
+    saveGate.fileChanged()
     listings.endAll(because: "the map's file changed, so the listing ended")
     editing?.cancel()
     editing = nil
@@ -1508,44 +1580,169 @@ extension MapTab {
 
   var canSave: Bool { isDirty || (document != nil && record.path == nil) }
 
+  var isSaving: Bool { !runs.isEmpty }
+
+  /// The work of each save under way. A test takes it before a stop, to wait for a write that
+  /// ends after its save did.
+  var saveWork: [Task<Void, Never>] { runs.compactMap(\.work) }
+
   /// Writes the edits to the file. A pane with no file asks where. A file changed on disk since
   /// the map read it asks before it is overwritten. Returns true when the edits are on disk.
   @discardableResult
   func save() async -> Bool {
-    if let saving { return await saving.value }
+    if let running = runningSave { return await running.value() }
 
-    let task = Task { await performSave() }
-    saving = task
-    defer { saving = nil }
-
-    return await task.value
+    return await runSave(isSaveAs: false) { await $0.performSave($1) }
   }
 
-  private func performSave() async -> Bool {
-    guard let path = record.path else { return await saveAs() }
+  /// Writes the pins to a new file the user names, and makes it the pane's file.
+  @discardableResult
+  func saveAs() async -> Bool {
+    await runSave(isSaveAs: true) { await $0.performSaveAs($1) }
+  }
+
+  /// Saves for a close or a quit. A tab that holds pins it was brought back with reads its file
+  /// first, so the pins are the ones it saves. The save is under way from the read on.
+  func saveForClose(origin: StartOrigin) async -> Bool {
+    if let running = runningSave { return await running.value() }
+
+    return await runSave(isSaveAs: false) { tab, run in
+      await tab.loadForSave(origin: origin)
+
+      guard !tab.closed else { return true }
+      guard !run.ticket.isStopped else { return false }
+
+      return await tab.performSave(run)
+    }
+  }
+
+  private var runningSave: MapSaveRun? { runs.first { !$0.isSaveAs } }
+
+  /// Starts a save. It runs up to its first wait before this waits for it, so it counts as under
+  /// way for whoever looks next.
+  private func runSave(
+    isSaveAs: Bool, _ body: @escaping @MainActor (MapTab, MapSaveRun) async -> Bool
+  ) async -> Bool {
+    let run = MapSaveRun(gate: saveGate, isSaveAs: isSaveAs)
+
+    runs.append(run)
+    savesStarted += 1
+    pane?.savesDidChange()
+
+    run.work = Task.immediate { [self] in
+      let saved = await body(self, run)
+
+      finish(run, saved: saved)
+    }
+
+    return await run.value()
+  }
+
+  private func finish(_ run: MapSaveRun, saved: Bool) {
+    guard let index = runs.firstIndex(where: { $0 === run }) else { return }
+
+    runs.remove(at: index)
+    run.end(saved)
+    resumeSaveWaiters()
+    pane?.savesDidChange()
+  }
+
+  /// Stops every save the tab has under way, and ends each at once. None of them replaces the file
+  /// from now on, and one already replacing it may still land.
+  func stopSaves() {
+    guard isSaving else { return }
+
+    let stopping = runs
+
+    runs = []
+    savesStopped += 1
+    waitingForSaveFolder = false
+
+    for run in stopping {
+      run.ticket.stop()
+      run.work?.cancel()
+      run.end(false)
+    }
+
+    resumeSaveWaiters()
+    pane?.savesDidChange()
+  }
+
+  /// Returns once the tab has no save under way, or has closed.
+  func untilSaveEnds() async {
+    guard isSaving, !closed else { return }
+
+    await withCheckedContinuation { saveWaiters.append($0) }
+  }
+
+  private func resumeSaveWaiters() {
+    guard !isSaving || closed else { return }
+
+    let waiting = saveWaiters
+
+    saveWaiters = []
+
+    for waiter in waiting { waiter.resume() }
+  }
+
+  /// Waits for the saves under way, offering to stop them, ahead of a question about discarding the
+  /// edits. False when the user cancelled, or the question moved on.
+  private func waitOutSaves(lifetime: LinkLifetime) async -> Bool {
+    while isSaving {
+      guard !closed, let pane else { return false }
+
+      let answer = await pane.awaitSaves(
+        of: [self],
+        detail: "Stop Saving cancels the write before it replaces the file. Your edits then stay "
+          + "unsaved.",
+        stopTitle: "Stop Saving", lifetime: lifetime)
+
+      switch answer {
+      case .ended, .changed: break
+      case .stop: stopSaves()
+      case .cancel: return false
+      }
+    }
+
+    return !closed && !lifetime.hasEnded
+  }
+
+  private func performSave(_ run: MapSaveRun) async -> Bool {
+    run.ticket.restart()
+
+    guard let path = record.path else { return await performSaveAs(run) }
 
     guard let document else { return true }
 
     let revision = revision
 
     guard await readAccepts(document, revision: revision) else { return false }
+    guard !run.ticket.isStopped else { return false }
 
     let generation = openGeneration
     let (url, onDisk) = await readOnDisk(path)
 
-    // The read lasts as long as the file's mount takes to answer. Opening another file, clearing
-    // the file, and closing the pane each ask the user to discard the edits first. So a change
-    // here means the user gave the edits up, and Save neither asks nor writes.
-    guard generation == openGeneration, path == record.path, !closed else { return false }
+    // A stopped save ends here in silence, as does one whose tab closed. A tab that moved to
+    // another file meanwhile, or read its own again, is not written, and it says so.
+    guard !run.ticket.isStopped, !closed else { return false }
+
+    guard generation == openGeneration, path == record.path else {
+      alert(.warning, Self.notSaved(url.lastPathComponent))
+      return false
+    }
 
     if onDisk != savedDocument {
       guard let pane else { return false }
 
       pane.select(self)
 
-      switch await pane.resolveConflict(displayName, pane.window) {
+      let choice = await prompting { await pane.resolveConflict(self.displayName, pane.window) }
+
+      guard !run.ticket.isStopped else { return false }
+
+      switch choice {
       case .overwrite: break
-      case .saveAs: return await saveAs()
+      case .saveAs: return await performSaveAs(run)
       case .revert:
         revert()
         return false
@@ -1553,12 +1750,10 @@ extension MapTab {
       }
     }
 
-    return await write(document, to: url, recordingFor: path)
+    return await write(document, to: url, recordingFor: path, run: run)
   }
 
-  /// Writes the pins to a new file the user names, and makes it the pane's file.
-  @discardableResult
-  func saveAs() async -> Bool {
+  private func performSaveAs(_ run: MapSaveRun) async -> Bool {
     guard let pane else { return false }
 
     let suggested = record.path == nil ? "Pins.geojson" : displayName
@@ -1568,6 +1763,8 @@ extension MapTab {
     waitingForSaveFolder = true
 
     let start = await pane.directoryResolver.panelStart(for: currentDirectory, wait: pane.panelWait)
+
+    guard !run.ticket.isStopped else { return false }
 
     waitingForSaveFolder = false
 
@@ -1593,22 +1790,27 @@ extension MapTab {
       suggestedName: suggested, folder: folder, message: "Save \u{201C}\(displayName)\u{201D}",
       contentTypes: [UTType("public.geojson") ?? .json])
 
-    guard let url = await pane.chooseSaveLocation(request, pane.window) else { return false }
+    let chosen = await prompting { await pane.chooseSaveLocation(request, pane.window) }
+
+    guard !run.ticket.isStopped, let url = chosen else { return false }
 
     let captured = document
     let revision = revision
     let bytes = captured ?? GeoJSONPatcher.emptyDocument
 
     guard await readAccepts(captured, revision: revision) else { return false }
-    guard await write(bytes, to: url, recordingFor: nil) else { return false }
+    guard !run.ticket.isStopped else { return false }
+    guard await write(bytes, to: url, recordingFor: nil, run: run) else { return false }
 
     // The file is saved. A tab that closed during the write keeps the file it closed with, as its
-    // pane's reopen does, and starts no watch.
-    guard !closed else { return true }
+    // pane's reopen does, and starts no watch. So does one that moved to another file after the
+    // write passed its check.
+    guard !closed, run.ticket.isCurrent else { return true }
 
     record.path = url.path
     record.bookmark = nil
     record.startDirectory = url.deletingLastPathComponent().path
+    saveGate.fileChanged()
 
     // An edit that landed during the write stays in the document, so the map stays unsaved.
     if captured == nil, document == nil { document = bytes }
@@ -1618,6 +1820,22 @@ extension MapTab {
     refresh()
 
     return true
+  }
+
+  /// Runs a question or panel of the save's own, with the host told around it, so a wait for this
+  /// save stays out of its way.
+  private func prompting<Answer>(_ ask: () async -> Answer) async -> Answer {
+    guard let pane, let host = pane.host else { return await ask() }
+
+    host.applet(pane, savePrompting: true)
+
+    defer { host.applet(pane, savePrompting: false) }
+
+    return await ask()
+  }
+
+  private static func notSaved(_ name: String) -> String {
+    "\u{201C}\(name)\u{201D} was not saved, since the map now shows another file or read it again."
   }
 
   /// Whether a read accepts the snapshot `bytes` of revision `revision`. Save writes nothing a read
@@ -1667,32 +1885,54 @@ extension MapTab {
   /// pane takes the new file.
   ///
   /// The route is taken before the write, since the pane, its window, and its host may all be gone
-  /// by the time it fails.
-  private func write(_ bytes: Data, to url: URL, recordingFor path: String?) async -> Bool {
+  /// by the time it ends.
+  private func write(_ bytes: Data, to url: URL, recordingFor path: String?, run: MapSaveRun) async
+    -> Bool
+  {
     let route = pane?.host?.outcomeRoute()
+    let ticket = run.ticket
+    let name = url.lastPathComponent
 
-    switch await writeFile(bytes, url) {
+    switch await writeFile(bytes, url, { ticket.mayReplace() }) {
     case .success:
       if let path, path == record.path { savedDocument = bytes }
 
       changedOnDisk = false
       refresh()
 
+      // The stop came after the write passed its check, so the user must hear the file changed.
+      if ticket.isStopped {
+        report(
+          AppletNotice(
+            .warning,
+            "\u{201C}\(name)\u{201D} was saved after all. Stop Saving came once the file was "
+              + "already being replaced."),
+          through: route)
+      }
+
       return true
 
     case .failure(let error):
-      let notice = AppletNotice(
-        .error,
-        "\u{201C}\(url.lastPathComponent)\u{201D} could not be saved: " + error.localizedDescription
-      )
+      // A stopped save reports no failure, whatever ended its write.
+      guard !ticket.isStopped else { return false }
 
-      if let pane {
-        pane.postWriteFailure(notice, from: self, through: route)
-      } else {
-        route?.deliver(notice)
-      }
+      let notice =
+        error is FileReplacement.Declined
+        ? AppletNotice(.warning, Self.notSaved(name))
+        : AppletNotice(
+          .error, "\u{201C}\(name)\u{201D} could not be saved: " + error.localizedDescription)
+
+      report(notice, through: route)
 
       return false
+    }
+  }
+
+  private func report(_ notice: AppletNotice, through route: (any AppletOutcomeRoute)?) {
+    if let pane {
+      pane.postSaveOutcome(notice, from: self, through: route)
+    } else {
+      route?.deliver(notice)
     }
   }
 
@@ -1766,6 +2006,16 @@ extension MapTab {
 
   private func applyDiskChange(_ onDisk: Data?, at path: String) {
     guard onDisk != savedDocument else { return }
+
+    // A file that holds exactly the tab's pins is saved, as when a write lands after the tab read
+    // the file without it.
+    if let onDisk, onDisk == document {
+      savedDocument = onDisk
+      changedOnDisk = false
+      refresh()
+
+      return
+    }
 
     if isDirty {
       changedOnDisk = true
@@ -1846,12 +2096,23 @@ extension MapTab {
     alert.addButton(withTitle: "Revert")
     alert.window.setAccessibilityIdentifier("map-save-conflict")
 
-    let response: NSApplication.ModalResponse
+    guard !Task.isCancelled else { return .cancel }
 
-    if let window, window.isVisible {
-      response = await alert.beginSheetModal(for: window)
-    } else {
-      response = alert.runModal()
+    // A stopped save cancels its task, and the question it waits on ends with it.
+    let response: NSApplication.ModalResponse = await withTaskCancellationHandler {
+      if let window, window.isVisible {
+        return await alert.beginSheetModal(for: window)
+      }
+
+      return alert.runModal()
+    } onCancel: {
+      Task { @MainActor in
+        if let parent = alert.window.sheetParent {
+          parent.endSheet(alert.window, returnCode: .alertSecondButtonReturn)
+        } else if NSApp.modalWindow === alert.window {
+          NSApp.abortModal()
+        }
+      }
     }
 
     switch response {

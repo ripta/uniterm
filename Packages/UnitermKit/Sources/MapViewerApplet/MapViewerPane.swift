@@ -127,8 +127,36 @@ public final class MapViewerApplet: Applet, SourceReplacing, TabAdding, ViewerTa
   var resolveConflict: @MainActor (String, NSWindow?) async -> SaveConflictChoice =
     MapTab.runConflictAlert
 
+  #if DEBUG
+    /// A UI test sets this to hold each map write until it lets it go. A pane takes it as it is
+    /// built.
+    public static var holdWrites: (@Sendable () async -> Void)?
+
+    /// Runs after a held write has returned, so a UI test knows what the write left behind.
+    public static var noteHeldWrite: (@Sendable () -> Void)?
+  #endif
+
+  private static func fileWriter() -> MapFileWriter {
+    #if DEBUG
+      if let hold = holdWrites {
+        let note = noteHeldWrite
+
+        return { bytes, url, mayReplace in
+          await hold()
+
+          let result = await FileReplacement.write(bytes, to: url, replacingIf: mayReplace)
+
+          note?()
+          return result
+        }
+      }
+    #endif
+
+    return { await FileReplacement.write($0, to: $1, replacingIf: $2) }
+  }
+
   /// The hooks below reach every tab, now and when one is added. Tests replace them.
-  var writeFile: @Sendable (Data, URL) async -> Result<Void, any Error> = FileReplacement.write {
+  var writeFile: MapFileWriter = MapViewerApplet.fileWriter() {
     didSet { for tab in tabs { tab.writeFile = writeFile } }
   }
 
@@ -536,15 +564,16 @@ public final class MapViewerApplet: Applet, SourceReplacing, TabAdding, ViewerTa
     alerts.deliver(named, origin: origin, from: self, to: host)
   }
 
-  /// Delivers the notice that a write failed, even when the pane has closed.
+  /// Delivers the outcome of a write the user started, even when the pane has closed. It says a
+  /// write failed, or that a stopped one landed.
   ///
-  /// This one notice outlives the pane. The write had already started, so the user must learn the
-  /// file was not saved. Every other notice stays dropped for a closed pane. An open pane delivers
+  /// This one notice outlives the pane. The write had already started, so the user must learn what
+  /// became of the file. Every other notice stays dropped for a closed pane. An open pane delivers
   /// it as any other notice. A closed pane has no tabs on show, and the notice names its file.
   ///
   /// A closed pane delivers it through the route the write took when it began. The pane's window
   /// may have closed too, and taken the pane's host with it.
-  func postWriteFailure(
+  func postSaveOutcome(
     _ notice: AppletNotice, from tab: MapTab, through route: (any AppletOutcomeRoute)?
   ) {
     guard closed else {
@@ -635,26 +664,69 @@ public final class MapViewerApplet: Applet, SourceReplacing, TabAdding, ViewerTa
     tabs.compactMap(\.unsavedWork)
   }
 
-  /// Saves every tab with unsaved pins, in tab order. A tab that is saved stays saved when a later
-  /// one fails or is cancelled. Returns true when none is left.
-  public func saveUnsavedWork() async -> Bool {
-    for tab in tabs where tab.hasUnsavedWork {
-      guard !closed, tabByID[tab.id] === tab else { continue }
+  /// Saves the listed tabs that still hold unsaved pins, in the list's order, and no other tab.
+  /// A tab that is saved stays saved when a later one fails or is cancelled.
+  public func saveUnsavedWork(_ listed: [AppletUnsavedWork]) async -> Bool {
+    var allSaved = true
 
-      guard await saveForClose(tab) else { return false }
+    for entry in listed {
+      guard !closed, !Task.isCancelled else { return false }
+      guard let tab = tabByID[entry.tab], tab.hasUnsavedWork else { continue }
+
+      let stops = tab.savesStopped
+
+      guard await saveForClose(tab) else {
+        // A tab the user stopped does not keep the later ones from being saved.
+        guard tab.savesStopped != stops else { return false }
+
+        allSaved = false
+        continue
+      }
     }
 
-    return unsavedWork.isEmpty
+    return allSaved
   }
 
-  /// Saves one tab's pins. A tab that holds pins it was brought back with reads its file first, so
-  /// the pins are the ones it saves.
+  /// Saves one tab's pins for a close or a quit.
   func saveForClose(_ tab: MapTab) async -> Bool {
-    await tab.loadForSave(origin: tab.userStartOrigin ?? startedOrigin)
+    await tab.saveForClose(origin: tab.userStartOrigin ?? startedOrigin)
+  }
 
-    guard !tab.closed else { return true }
+  // MARK: Saves under way
 
-    return await tab.save()
+  public var savesUnderWay: [AppletUnsavedWork] {
+    tabs.compactMap(\.saveUnderWay)
+  }
+
+  public func untilSavesEnd() async {
+    while !closed, let tab = tabs.first(where: \.isSaving) {
+      await tab.untilSaveEnds()
+    }
+  }
+
+  public func stopSavesUnderWay(of ids: Set<AppletTabID>) {
+    for tab in tabs where ids.contains(tab.id) { tab.stopSaves() }
+  }
+
+  /// A save started or ended, which changes no tab's title or segments by itself.
+  func savesDidChange() {
+    guard !closed else { return }
+
+    host?.appletDidChange(self)
+  }
+
+  /// Shows the wait for the saves of these tabs, and no other, through the host.
+  func awaitSaves(
+    of waiting: [MapTab], detail: String, stopTitle: String, lifetime: LinkLifetime
+  ) async -> AppletSaveWaitAnswer {
+    guard let host else { return .cancel }
+
+    let wait = AppletSaveWait(
+      labels: waiting.filter(\.isSaving).map(\.displayName), detail: detail, stopTitle: stopTitle,
+      isOver: { !waiting.contains { $0.isSaving && !$0.closed } },
+      untilOver: { for tab in waiting { await tab.untilSaveEnds() } })
+
+    return await host.applet(self, awaitSaves: wait, lifetime: lifetime)
   }
 }
 
