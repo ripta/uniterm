@@ -36,21 +36,7 @@ final class ColorField: FieldWidget {
     well.setAccessibilityIdentifier("question-\(question.id)")
     well.setAccessibilityLabel(question.text)
 
-    clearButton.isBordered = false
-    clearButton.controlSize = .small
-    clearButton.target = self
-    clearButton.action = #selector(cleared(_:))
-    clearButton.setAccessibilityIdentifier("question-\(question.id)-clear")
-    clearButton.setAccessibilityLabel("Clear \(question.text)")
-
-    styler.add { [clearButton] palette in
-      clearButton.attributedTitle = NSAttributedString(
-        string: "Clear",
-        attributes: [
-          .foregroundColor: palette[.blue].nsColor,
-          .font: NSFont.preferredFont(forTextStyle: .caption1),
-        ])
-    }
+    configureClear(clearButton, action: #selector(cleared(_:)))
 
     let row = NSStackView(views: [well, value, clearButton])
     row.orientation = .horizontal
@@ -208,21 +194,7 @@ final class FileField: FieldWidget {
     chooseButton.setAccessibilityIdentifier("question-\(question.id)")
     chooseButton.setAccessibilityLabel(question.text)
 
-    clearButton.isBordered = false
-    clearButton.controlSize = .small
-    clearButton.target = self
-    clearButton.action = #selector(cleared(_:))
-    clearButton.setAccessibilityIdentifier("question-\(question.id)-clear")
-    clearButton.setAccessibilityLabel("Clear \(question.text)")
-
-    styler.add { [clearButton] palette in
-      clearButton.attributedTitle = NSAttributedString(
-        string: "Clear",
-        attributes: [
-          .foregroundColor: palette[.blue].nsColor,
-          .font: NSFont.preferredFont(forTextStyle: .caption1),
-        ])
-    }
+    configureClear(clearButton, action: #selector(cleared(_:)))
 
     summary.setAccessibilityIdentifier("question-\(question.id)-paths")
 

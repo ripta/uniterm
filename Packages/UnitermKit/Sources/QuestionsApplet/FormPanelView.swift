@@ -13,6 +13,7 @@ final class FormPanelView: NSView {
   let spec: FormSpec
   private(set) var requester: QuestionsRequester
   private let styler: FormStyler
+  private let clock: FormClock
   private let header: RequesterHeaderView
   private let scroll = NSScrollView()
   private let document = FlippedView()
@@ -29,14 +30,15 @@ final class FormPanelView: NSView {
   /// The user pressed a button that finished the form.
   var onFinish: (FormOutcome) -> Void = { _ in }
 
-  init(spec: FormSpec, requester: QuestionsRequester, palette: ThemePalette) {
+  init(spec: FormSpec, requester: QuestionsRequester, palette: ThemePalette, clock: FormClock) {
     self.spec = spec
     self.requester = requester
+    self.clock = clock
 
     let styler = FormStyler(palette: palette)
 
     self.styler = styler
-    session = FormSession(spec: spec)
+    session = FormSession(spec: spec, timeZone: clock.timeZone)
     header = RequesterHeaderView(requester: requester, styler: styler)
 
     super.init(frame: .zero)
@@ -158,7 +160,7 @@ final class FormPanelView: NSView {
   }
 
   private func questionBlock(_ question: FormQuestion, number: Int, of total: Int) -> NSView {
-    let widget = FieldWidget.make(question, styler: styler)
+    let widget = FieldWidget.make(question, styler: styler, clock: clock)
 
     widget.onChange = { [weak self] answer in self?.session.set(answer, for: question.id) }
     widget.onReturn = { [weak self] in self?.pressPrimary() }
@@ -324,6 +326,8 @@ final class FormPanelView: NSView {
   /// sends the keyboard to the first one.
   private func attempt(_ button: FormButton) {
     guard !isResolved else { return }
+
+    for question in spec.questions { widgets[question.id]?.commitPendingEdit() }
 
     switch session.press(button) {
     case .finished(let outcome):
@@ -518,7 +522,9 @@ final class FormPanelView: NSView {
         [
           styler.wrappingLabel(question.text, bold: true, color: .subtext1),
           styler.wrappingLabel(
-            AnswerText.describe(answers[question.id] ?? .unanswered, for: question)),
+            AnswerText.describe(
+              answers[question.id] ?? .unanswered, for: question, calendar: clock.calendar,
+              locale: clock.locale)),
         ]
       }
 

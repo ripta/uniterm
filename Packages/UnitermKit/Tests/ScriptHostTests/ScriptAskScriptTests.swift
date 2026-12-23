@@ -61,14 +61,15 @@ final class ScriptAskScriptTests: XCTestCase {
     try await answer(.submitted(submission: 1, action: "yes", answers: [:]))
     try await answer(.submitted(submission: 1, action: "ok", answers: ["answer": .text("dev")]))
     try await answer(
-      .submitted(submission: 1, action: "ok", answers: ["answer": .list(["a", "c"])]))
+      .submitted(
+        submission: 1, action: "ok", answers: ["answer": .choices([.value("a"), .value("c")])]))
     try await answer(.submitted(submission: 1, action: "ok", answers: ["answer": .number("7")]))
     try await answer(
       .submitted(submission: 1, action: "ok", answers: ["answer": .text("#FF0000")]))
     try await answer(
       .submitted(submission: 1, action: "ok", answers: ["answer": .text("/tmp/out.json")]))
     try await answer(
-      .submitted(submission: 1, action: "go", answers: ["region": .text("eu")]))
+      .submitted(submission: 1, action: "go", answers: ["region": .choice(.value("eu"))]))
     try await answer(.cancelled(action: "cancel"))
 
     let run = try await ScriptFixtures.finish(process)

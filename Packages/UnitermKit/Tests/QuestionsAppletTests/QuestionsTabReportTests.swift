@@ -27,6 +27,13 @@ final class QuestionsTabReportTests: XCTestCase {
     applet = QuestionsApplet(cap: cap)
     host = RecordingHost()
     applet.host = host
+
+    let clock = FormClock.fixed()
+
+    applet.timeZone = { clock.timeZone }
+    applet.calendar = { clock.calendar }
+    applet.locale = { clock.locale }
+    applet.now = clock.now
     replayer = TabReportReplayer(applet.publishedTabs)
     problems = []
 

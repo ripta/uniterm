@@ -17,16 +17,16 @@ final class QuestionsUITests: UnitermUITestCase {
 
   // MARK: Helpers
 
-  private func launchQuestions(arguments: [String] = [], settings: [String: String] = [:])
-    -> XCUIApplication
-  {
+  private func launchQuestions(
+    environment: [String: String] = [:], arguments: [String] = [], settings: [String: String] = [:]
+  ) -> XCUIApplication {
     let folder = requests
 
     addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
 
     let app = launchApp(
-      environment: ["UNITERM_TEST_QUESTIONS_DIR": folder.path], arguments: arguments,
-      settings: settings)
+      environment: environment.merging(["UNITERM_TEST_QUESTIONS_DIR": folder.path]) { $1 },
+      arguments: arguments, settings: settings)
 
     XCTAssertTrue(mainWindow(in: app).appears(timeout: 10))
     _ = waitForTerminal(in: app)
@@ -136,7 +136,7 @@ final class QuestionsUITests: UnitermUITestCase {
     {"title": "Deploy settings", "items": [
       {"block": "notice", "level": "warning", "text": "This deploys to production."},
       {"id": "region", "text": "Which region?", "detail": "Pick where the build goes.",
-       "type": "choice", "choices": ["us-east", "eu-west"], "other": true, "required": true},
+       "type": "choice", "choices": [{"value": "us-east"}, {"value": "eu-west"}], "other": true, "required": true},
       {"id": "replicas", "text": "How many replicas?", "type": "integer", "default": 3,
        "validate": {"minimum": 1, "maximum": 20}},
       {"id": "notes", "text": "Anything else?", "type": "text", "multiline": true,
@@ -270,6 +270,240 @@ final class QuestionsUITests: UnitermUITestCase {
     XCTAssertTrue(waitFor(field, timeout: 5) { $0 == "main" }, "typing never reached the form")
   }
 
+  // MARK: Screenshots for review
+
+  private static let looksCheck = "form-choices-and-new-types"
+
+  /// Catches choice details, a `multi` with `other`, or an email, URL, date, or date-time question
+  /// that no longer reaches its state on screen. It judges nothing about the look. A person reads
+  /// that in the screenshots it keeps under the review id `form-choices-and-new-types`, each named
+  /// for its appearance and one of `choice-details`, `popup-open`, `multi-other`, `multi-long`,
+  /// `address-errors`, `url-notice`, `dates`, and `resolved`.
+  ///
+  /// Each appearance is one launch with its forms asked one after another in one tab.
+  func testChoicesAndNewTypesForReviewInLight() throws {
+    try keepLooks(in: "light")
+  }
+
+  /// As `testChoicesAndNewTypesForReviewInLight`, in dark.
+  func testChoicesAndNewTypesForReviewInDark() throws {
+    try keepLooks(in: "dark")
+  }
+
+  private func keepLooks(in mode: String) throws {
+    let app = launchDatedQuestions(settings: ["appearance": mode])
+
+    try keepChoiceLooks(in: app, mode: mode)
+    try keepAddressLooks(in: app, mode: mode)
+    try keepDateLooks(in: app, mode: mode)
+    try keepResolvedLooks(in: app, mode: mode)
+  }
+
+  private func keep(
+    _ state: String, of shown: XCUIElement? = nil, in app: XCUIApplication, mode: String
+  ) {
+    let name = "\(mode)-\(state)"
+
+    guard waitForForeground(app, activating: true) else {
+      XCTFail("uniterm was not frontmost, so no screenshot was taken: \(name)")
+      return
+    }
+
+    keepForReview(shown ?? mainWindow(in: app), check: Self.looksCheck, name: name)
+  }
+
+  /// Waits for each named element, so no screenshot is taken of a form that is still arriving.
+  private func expect(_ identifiers: [String], in app: XCUIApplication) {
+    for identifier in identifiers {
+      XCTAssertTrue(element(identifier, in: app).appears(timeout: 10), "\(identifier) never showed")
+    }
+  }
+
+  private func cancelForm(_ request: String, in app: XCUIApplication) {
+    element("form-button-cancel", in: app).click()
+
+    XCTAssertEqual(outcome(of: request)?["outcome"] as? String, "cancelled")
+  }
+
+  /// A `choice` or `multi` entry's JSON.
+  private func entry(_ value: String, _ label: String, _ detail: String) -> String {
+    #"{"value": "\#(value)", "label": "\#(label)", "detail": "\#(detail)"}"#
+  }
+
+  private func keepChoiceLooks(in app: XCUIApplication, mode: String) throws {
+    let regions = [
+      entry("us", "US East", "Closest to most of the current users."),
+      entry("eu", "EU West", "Keeps the data inside the European Union."),
+      #"{"value": "ap", "label": "Asia Pacific"}"#,
+    ].joined(separator: ", ")
+    let sizes = [
+      entry("xs", "Tiny", "A shared core, for trying things out."),
+      entry("s", "Small", "One core."),
+      entry("m", "Medium", "Two cores."),
+      entry("l", "Large", "Four cores."),
+      entry("xl", "Very large", "Eight cores, billed by the hour."),
+      entry("xxl", "Huge", "Sixteen cores."),
+    ].joined(separator: ", ")
+
+    let single = try ask(
+      """
+      {"title": "Choices with details", "items": [
+        {"id": "where", "text": "Which region?", "type": "choice", "choices": [\(regions)],
+         "default": "eu"},
+        {"id": "size", "text": "Which size?", "type": "choice", "choices": [\(sizes)],
+         "default": "m"}]}
+      """)
+
+    expect(["question-where-choice-0", "question-size", "question-size-choice-detail"], in: app)
+    XCTAssertEqual(
+      element("question-size-choice-detail", in: app).value as? String, "Two cores.")
+    keep("choice-details", in: app, mode: mode)
+
+    element("question-size", in: app).click()
+
+    let picked = app.menuItems["Medium, Two cores."]
+    let menu = app.menus.containing(.menuItem, identifier: "Medium, Two cores.").firstMatch
+
+    XCTAssertTrue(picked.appears(timeout: 5), "the pop-up never opened")
+    XCTAssertTrue(pollUntil(timeout: 5) { !menu.frame.isEmpty }, "the menu has no frame")
+    keep("popup-open", of: menu, in: app, mode: mode)
+
+    app.typeKey(.escape, modifierFlags: [])
+
+    XCTAssertTrue(picked.disappears(timeout: 5), "Escape left the menu open")
+    cancelForm(single, in: app)
+
+    let tools = [
+      entry("a", "Linter", "Reads every file the change touches."),
+      entry("b", "Formatter", "Rewrites files in place."),
+      entry("c", "Tests", "Runs the package tests."),
+    ].joined(separator: ", ")
+
+    let few = try ask(
+      """
+      {"title": "Several, with your own", "items": [
+        {"id": "tools", "text": "Which steps should run?", "type": "multi", "choices": [\(tools)],
+         "other": true, "default": ["a", {"other": "Zulu"}]}]}
+      """)
+
+    expect(["question-tools-choice-other", "question-tools-other"], in: app)
+    XCTAssertEqual(element("question-tools-other", in: app).value as? String, "Zulu")
+    keep("multi-other", in: app, mode: mode)
+    cancelForm(few, in: app)
+
+    let services = (1...10).map {
+      entry("s\($0)", "Service \($0)", "What service \($0) does, in a line under its name.")
+    }.joined(separator: ", ")
+
+    let many = try ask(
+      """
+      {"title": "A long list", "items": [
+        {"id": "services", "text": "Which services?", "type": "multi", "choices": [\(services)],
+         "other": true}]}
+      """)
+
+    expect(["question-services-choice-0", "question-services-choice-other"], in: app)
+    keep("multi-long", in: app, mode: mode)
+    cancelForm(many, in: app)
+  }
+
+  private func keepAddressLooks(in app: XCUIApplication, mode: String) throws {
+    let refused = try ask(
+      """
+      {"title": "Addresses", "items": [
+        {"id": "email", "text": "Email address?", "type": "email"},
+        {"id": "homepage", "text": "Homepage?", "type": "url"}]}
+      """)
+
+    expect(["question-email", "question-homepage"], in: app)
+    XCTAssertTrue(waitForFocus(on: "question-email", in: app), "the form never took the keyboard")
+
+    app.typeText("ada@")
+    app.typeKey(.tab, modifierFlags: [])
+    app.typeText("example.com/doc")
+    app.typeKey(.tab, modifierFlags: [])
+
+    expect(["question-email-error", "question-homepage-error"], in: app)
+    keep("address-errors", in: app, mode: mode)
+    cancelForm(refused, in: app)
+
+    let start = "https://example.com/"
+    let address = start + String(repeating: "a", count: 4000 - start.utf8.count)
+
+    let long = try ask(
+      """
+      {"title": "A long address", "items": [
+        {"id": "long", "text": "Callback address?", "type": "url", "default": "\(address)"}]}
+      """)
+
+    expect(["question-long"], in: app)
+    XCTAssertTrue(waitForFocus(on: "question-long", in: app), "the form never took the keyboard")
+
+    // The text system's own kill and yank grow the field without touching any pasteboard. Eight
+    // yanks make 32000 bytes, and the ninth would pass the field's 32 KiB, so it is refused.
+    app.typeKey("a", modifierFlags: .control)
+    app.typeKey("k", modifierFlags: .control)
+
+    for _ in 1...9 {
+      app.typeKey("y", modifierFlags: .control)
+    }
+
+    let notice = element("question-long-notice", in: app)
+
+    XCTAssertTrue(notice.appears(timeout: 10), "no edit was refused")
+    XCTAssertEqual((element("question-long", in: app).value as? String)?.utf8.count, 32000)
+    keep("url-notice", in: app, mode: mode)
+    cancelForm(long, in: app)
+  }
+
+  private func keepDateLooks(in app: XCUIApplication, mode: String) throws {
+    let dated = try ask(
+      """
+      {"title": "Dates", "items": [
+        {"id": "start", "text": "Start date?", "type": "date", "default": "2026-06-15"},
+        {"id": "launch", "text": "Launch time?", "type": "date-time",
+         "default": "2026-07-04T19:30:00Z"},
+        {"id": "end", "text": "End date?", "type": "date"},
+        {"id": "review", "text": "Review time?", "type": "date-time"}]}
+      """)
+
+    expect(
+      [
+        "question-start-clear", "question-launch-clear", "question-end-state",
+        "question-end-set", "question-review-state", "question-review-set",
+      ], in: app)
+    keep("dates", in: app, mode: mode)
+    cancelForm(dated, in: app)
+  }
+
+  private func keepResolvedLooks(in app: XCUIApplication, mode: String) throws {
+    let answered = try ask(
+      """
+      {"title": "Answered", "items": [
+        {"id": "plan", "text": "Which plan?", "type": "choice",
+         "choices": [{"value": "p1", "label": "Monthly"}, {"value": "p2", "label": "Yearly"}],
+         "default": "p2"},
+        {"id": "extras", "text": "Which extras?", "type": "multi",
+         "choices": [{"value": "x1", "label": "Backups"}, {"value": "x2", "label": "Alerts"}],
+         "other": true, "default": ["x1", {"other": "Zulu"}]},
+        {"id": "from", "text": "Starting?", "type": "date", "default": "2026-06-15"},
+        {"id": "call", "text": "Call at?", "type": "date-time",
+         "default": "2026-07-04T19:30:00Z"}]}
+      """)
+
+    expect(["question-plan-choice-0", "question-from", "question-call"], in: app)
+    element("form-button-ok", in: app).click()
+
+    XCTAssertEqual(outcome(of: answered)?["action"] as? String, "ok")
+    expect(["questions-outcome"], in: app)
+
+    let shown = mainWindow(in: app).staticTexts.matching(
+      NSPredicate(format: "value == %@", "Jun 15, 2026"))
+
+    XCTAssertTrue(shown.firstMatch.appears(timeout: 5), "the tab did not show the date")
+    keep("resolved", in: app, mode: mode)
+  }
+
   // MARK: Answers
 
   /// Catches an answer type that renders wrong or returns the wrong shape. Three forms in one tab
@@ -324,9 +558,9 @@ final class QuestionsUITests: UnitermUITestCase {
       {"items": [
         {"id": "flag", "text": "Flag?", "type": "boolean", "default": false},
         {"id": "maybe", "text": "Maybe?", "type": "boolean"},
-        {"id": "region", "text": "Region?", "type": "choice", "choices": ["us", "eu"]},
+        {"id": "region", "text": "Region?", "type": "choice", "choices": [{"value": "us"}, {"value": "eu"}]},
         {"id": "size", "text": "Size?", "type": "choice",
-         "choices": ["a", "b", "c", "d", "e", "f"]}]}
+         "choices": [{"value": "a"}, {"value": "b"}, {"value": "c"}, {"value": "d"}, {"value": "e"}, {"value": "f"}]}]}
       """)
 
     XCTAssertEqual(opening(of: choices), "reused")
@@ -351,7 +585,7 @@ final class QuestionsUITests: UnitermUITestCase {
     let rest = try ask(
       """
       {"items": [
-        {"id": "tags", "text": "Tags?", "type": "multi", "choices": ["x", "y", "z"]},
+        {"id": "tags", "text": "Tags?", "type": "multi", "choices": [{"value": "x"}, {"value": "y"}, {"value": "z"}]},
         {"id": "accent", "text": "Accent?", "type": "color", "default": "#336699"},
         {"id": "config", "text": "Config?", "type": "file"}]}
       """)
@@ -372,6 +606,198 @@ final class QuestionsUITests: UnitermUITestCase {
     XCTAssertEqual(last["tags"] as? [String], ["x", "z"])
     XCTAssertEqual(last["accent"] as? String, "#336699ff")
     XCTAssertTrue(last["config"] is NSNull, "an unchosen file answered something")
+  }
+
+  /// Catches an email or URL question whose field takes no keys, leaves the Tab order, or answers
+  /// anything but what was typed.
+  func testEmailAndURLAnswerAsTyped() throws {
+    let app = launchQuestions()
+
+    let request = try ask(
+      """
+      {"items": [
+        {"id": "email", "text": "Email?", "type": "email", "required": true},
+        {"id": "homepage", "text": "Homepage?", "type": "url", "required": true}]}
+      """)
+
+    XCTAssertTrue(element("question-email", in: app).appears(timeout: 10))
+    XCTAssertTrue(waitForFocus(on: "question-email", in: app), "the form never took the keyboard")
+
+    app.typeText("ada@example.com")
+    app.typeKey(.tab, modifierFlags: [])
+    app.typeText("https://example.com/doc#s2")
+
+    element("form-button-ok", in: app).click()
+
+    let typed = answers(outcome(of: request))
+
+    XCTAssertEqual(typed["email"] as? String, "ada@example.com")
+    XCTAssertEqual(typed["homepage"] as? String, "https://example.com/doc#s2")
+  }
+
+  /// The app in a fixed time zone and locale, so what a date question answers and shows does not
+  /// depend on the machine the test runs on.
+  private func launchDatedQuestions(settings: [String: String] = [:]) -> XCUIApplication {
+    launchQuestions(
+      environment: ["TZ": "America/Los_Angeles"],
+      arguments: ["-AppleLocale", "en_US", "-AppleLanguages", "(en)"], settings: settings)
+  }
+
+  /// Catches a date picker that takes no keys, keeps the Tab key to itself, or answers anything
+  /// but what it shows. It also catches a default that loses its own digits, a Choose or Clear
+  /// control that cannot be reached, and a resolved tab that shows the answer's raw text.
+  func testDateAndDateTimeAnswerWhatTheirPickersShow() throws {
+    let app = launchDatedQuestions()
+
+    let request = try ask(
+      """
+      {"items": [
+        {"id": "day", "text": "Day?", "type": "date", "default": "2026-06-15", "required": true},
+        {"id": "exact", "text": "Exact?", "type": "date-time",
+         "default": "2026-12-21T23:11:07.25Z"},
+        {"id": "edited", "text": "Edited?", "type": "date-time",
+         "default": "2026-07-04T19:30:45Z"},
+        {"id": "chosen", "text": "Chosen?", "type": "date"},
+        {"id": "cleared", "text": "Cleared?", "type": "date"}]}
+      """)
+
+    XCTAssertTrue(element("question-day", in: app).appears(timeout: 10))
+    XCTAssertTrue(waitForFocus(on: "question-day", in: app), "the form never took the keyboard")
+
+    // The month is selected first, and the right arrow moves to the day.
+    app.typeKey(.upArrow, modifierFlags: [])
+    app.typeKey(.rightArrow, modifierFlags: [])
+    app.typeKey(.upArrow, modifierFlags: [])
+    app.typeKey(.tab, modifierFlags: [])
+
+    XCTAssertTrue(waitForFocus(on: "question-exact", in: app), "Tab never left the picker")
+
+    app.typeKey(.tab, modifierFlags: .shift)
+
+    XCTAssertTrue(waitForFocus(on: "question-day", in: app), "Shift-Tab never left the picker")
+    XCTAssertTrue(element("question-exact-clear", in: app).exists)
+    XCTAssertEqual(element("question-chosen-state", in: app).label, "No date for Chosen?")
+
+    element("question-edited", in: app).click()
+    app.typeKey(.upArrow, modifierFlags: [])
+
+    element("question-chosen-set", in: app).click()
+
+    XCTAssertTrue(waitForFocus(on: "question-chosen", in: app), "Choose kept the keyboard")
+
+    element("question-cleared-set", in: app).click()
+    element("question-cleared-clear", in: app).click()
+
+    XCTAssertTrue(element("question-cleared-state", in: app).appears(timeout: 5))
+
+    element("form-button-ok", in: app).click()
+
+    let given = answers(outcome(of: request))
+
+    XCTAssertEqual(given["day"] as? String, "2026-07-16")
+    XCTAssertEqual(given["exact"] as? String, "2026-12-21T15:11:07.25-08:00")
+
+    let edited = try XCTUnwrap(given["edited"] as? String)
+
+    XCTAssertTrue(edited.hasSuffix(":00-07:00"), edited)
+    XCTAssertNotEqual(edited, "2026-07-04T12:30:00-07:00", "the arrow key changed nothing")
+
+    let chosen = try XCTUnwrap(given["chosen"] as? String)
+
+    XCTAssertNotNil(chosen.wholeMatch(of: /\d{4}-\d{2}-\d{2}/), chosen)
+    XCTAssertTrue(given["cleared"] is NSNull, "a cleared date answered something")
+
+    let shown = mainWindow(in: app).staticTexts.matching(
+      NSPredicate(format: "value == %@", "Jul 16, 2026"))
+
+    XCTAssertTrue(shown.firstMatch.appears(timeout: 5), "the tab did not show the date as written")
+  }
+
+  /// Catches Return and Escape that the picker keeps, and a digit typed just before Return that
+  /// never reaches the answer.
+  func testReturnAndEscapeInADatePickerPressTheFormsButtons() throws {
+    let app = launchDatedQuestions()
+    let spec = """
+      {"items": [{"id": "day", "text": "Day?", "type": "date", "default": "2026-06-15"}]}
+      """
+
+    let submitted = try ask(spec)
+
+    XCTAssertTrue(waitForFocus(on: "question-day", in: app), "the form never took the keyboard")
+
+    // A month could still take a second digit after a 1.
+    app.typeText("1")
+    app.typeKey(.return, modifierFlags: [])
+
+    XCTAssertEqual(answers(outcome(of: submitted))["day"] as? String, "2026-01-15")
+
+    let cancelled = try ask(spec)
+
+    XCTAssertTrue(waitForFocus(on: "question-day", in: app), "the form never took the keyboard")
+
+    app.typeKey(.escape, modifierFlags: [])
+
+    XCTAssertEqual(outcome(of: cancelled)?["outcome"] as? String, "cancelled")
+  }
+
+  /// Catches a choice that shows its value, a detail that never reaches the screen or the
+  /// accessibility tree, a pop-up that cannot be picked from, and a free text that does not come
+  /// back beside the checked choices. The line under the closed pop-up follows the selection.
+  func testChoicesShowLabelsAndDetailsAndAMultiTakesAFreeText() throws {
+    let app = launchQuestions()
+
+    let request = try ask(
+      """
+      {"items": [
+        {"id": "where", "text": "Where?", "type": "choice", "choices": [
+          {"value": "eu", "label": "Europe", "detail": "Closest to the team."},
+          {"value": "us", "label": "America"}]},
+        {"id": "size", "text": "Size?", "type": "choice", "choices": [
+          {"value": "s1", "label": "Small", "detail": "One core."},
+          {"value": "s2", "label": "Medium", "detail": "Two cores."},
+          {"value": "s3", "label": "Large"}, {"value": "s4", "label": "Huge"},
+          {"value": "s5", "label": "Giant"}, {"value": "s6", "label": "Vast"}]},
+        {"id": "tags", "text": "Tags?", "type": "multi", "other": true, "choices": [
+          {"value": "a", "label": "Alpha", "detail": "The first one."},
+          {"value": "b", "label": "Bravo"}]}]}
+      """)
+
+    let europe = element("question-where-choice-0", in: app)
+
+    XCTAssertTrue(europe.appears(timeout: 10))
+    XCTAssertEqual(europe.title, "Europe, Closest to the team.")
+    europe.click()
+
+    element("question-size", in: app).click()
+
+    // A menu item with a subtitle names both in its title.
+    let medium = app.menuItems["Medium, Two cores."]
+
+    XCTAssertTrue(medium.appears(timeout: 5), "the pop-up shows no subtitle")
+
+    medium.click()
+
+    let line = element("question-size-choice-detail", in: app)
+
+    XCTAssertTrue(line.appears(timeout: 5), "the selected detail is not under the pop-up")
+    XCTAssertEqual(line.value as? String, "Two cores.")
+
+    element("question-tags-choice-0", in: app).click()
+    element("question-tags-choice-other", in: app).click()
+    app.typeText("Zulu")
+    attachWindow(named: "questions-choice-details", in: app)
+    element("form-button-ok", in: app).click()
+
+    let result = answers(outcome(of: request))
+
+    XCTAssertEqual(result["where"] as? String, "eu")
+    XCTAssertEqual(result["size"] as? String, "s2")
+
+    let tags = try XCTUnwrap(result["tags"] as? [Any])
+
+    XCTAssertEqual(tags.count, 2)
+    XCTAssertEqual(tags.first as? String, "a")
+    XCTAssertEqual(tags.last as? [String: String], ["other": "Zulu"])
   }
 
   /// Catches a content block that does not draw. Each block has its own identifier.
@@ -497,7 +923,7 @@ final class QuestionsUITests: UnitermUITestCase {
     let request = try ask(
       """
       {"items": [{"id": "size", "text": "Size?", "type": "choice",
-                  "choices": ["a", "b", "c", "d", "e", "f"]}]}
+                  "choices": [{"value": "a"}, {"value": "b"}, {"value": "c"}, {"value": "d"}, {"value": "e"}, {"value": "f"}]}]}
       """)
 
     let popup = element("question-size", in: app)

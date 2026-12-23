@@ -121,7 +121,9 @@ indirect enum ScriptAskSpec {
   static func choose(
     _ prompt: String, choices: [String], multiple: Bool, other: Bool
   ) -> ScriptAskSpec {
-    var extra: [(String, ScriptAskSpec)] = [("choices", .array(choices.map { .string($0) }))]
+    var extra: [(String, ScriptAskSpec)] = [
+      ("choices", .array(choices.map { .object([("value", .string($0))]) }))
+    ]
 
     if other { extra.append(("other", .bool(true))) }
 

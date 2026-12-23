@@ -8,8 +8,10 @@ import XCTest
 /// the form's views report to. It cannot prove what a view draws, which the UI tests look at.
 @MainActor
 final class FormSessionTests: XCTestCase {
-  private func session(_ json: String) throws -> FormSession {
-    FormSession(spec: try FormSpecReader.decode(Data(json.utf8)))
+  private func session(_ json: String, zone: String = "UTC") throws -> FormSession {
+    FormSession(
+      spec: try FormSpecReader.decode(Data(json.utf8)),
+      timeZone: try XCTUnwrap(TimeZone(identifier: zone)))
   }
 
   private let form = """
@@ -22,6 +24,40 @@ final class FormSessionTests: XCTestCase {
       {"id": "skip", "label": "Skip", "validates": false},
       {"id": "stop", "label": "Stop", "role": "cancel"}]}
     """
+
+  /// Catches a `date-time` default answered in another zone than the one given, and a `date`
+  /// default moved by a zone.
+  func testADateDefaultAnswersInTheGivenZone() throws {
+    let form = """
+      {"items": [
+        {"id": "day", "text": "Day?", "type": "date", "default": "2026-12-21"},
+        {"id": "at", "text": "When?", "type": "date-time",
+         "default": "2026-12-21T23:11:07.5Z"}]}
+      """
+
+    for (zone, at) in [
+      ("America/Los_Angeles", "2026-12-21T15:11:07.5-08:00"),
+      ("Asia/Tokyo", "2026-12-22T08:11:07.5+09:00"),
+    ] {
+      let session = try session(form, zone: zone)
+
+      XCTAssertEqual(session.answer(for: "day"), .text("2026-12-21"), zone)
+      XCTAssertEqual(session.answer(for: "at"), .text(at), zone)
+    }
+  }
+
+  /// The reader's range keeps a default writable in every zone. An instant that reaches a session
+  /// some other way, outside it, leaves the question unanswered instead of answering another year.
+  func testAnInstantNoZoneCanWriteLeavesTheQuestionUnanswered() throws {
+    let question = FormQuestion(
+      id: "at", text: "When?",
+      type: .dateTime(defaultValue: FormInstant(seconds: 253_402_300_799)))
+    let session = FormSession(
+      spec: FormSpec(title: nil, items: [.question(question)], buttons: FormSpec.defaultButtons),
+      timeZone: try XCTUnwrap(TimeZone(identifier: "Pacific/Kiritimati")))
+
+    XCTAssertEqual(session.answer(for: "at"), .unanswered)
+  }
 
   /// Catches an error that shows while the user types, which "Validation" forbids. The field is
   /// invalid from the first keystroke, and its error stays hidden until the user leaves it.

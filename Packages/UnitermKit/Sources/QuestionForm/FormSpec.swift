@@ -89,13 +89,53 @@ public enum FormFileMode: String, Sendable, CaseIterable {
   case save
 }
 
+/// One choice of a `choice` or `multi` question.
+///
+/// An answer and a default name the `value`, and the user sees the `label`. No two choices of one
+/// question share a value, and no two share a label.
+public struct FormChoice: Equatable, Sendable {
+  public let value: String
+  public let label: String
+
+  /// A line under the label.
+  public let detail: String?
+
+  public init(value: String, label: String? = nil, detail: String? = nil) {
+    self.value = value
+    self.label = label ?? value
+    self.detail = detail
+  }
+}
+
+/// What the user picked from a question's choices. A free text travels apart from the values, so
+/// its shape alone tells the two apart.
+public enum FormPick: Hashable, Sendable {
+  /// The `value` of one of the choices.
+  case value(String)
+
+  /// The free text of a question with `other`.
+  case other(String)
+}
+
 /// What a question collects. Each case carries what only its type has.
 public enum FormQuestionType: Equatable, Sendable {
   case boolean(defaultValue: Bool?)
-  case choice(choices: [String], allowsOther: Bool, defaultValue: String?)
-  case multi(choices: [String], defaultValue: [String]?)
+  case choice(choices: [FormChoice], allowsOther: Bool, defaultValue: FormPick?)
+  case multi(choices: [FormChoice], allowsOther: Bool, defaultValue: [FormPick]?)
   case string(defaultValue: String?)
   case text(multiline: Bool, defaultValue: String?)
+
+  /// An address that RFC 5321's `Mailbox` rule accepts.
+  case email(defaultValue: String?)
+
+  /// A URL that RFC 3986's `URI` rule accepts.
+  case url(defaultValue: String?)
+
+  /// A day of the calendar.
+  case date(defaultValue: CivilDate?)
+
+  /// A day and a time of day.
+  case dateTime(defaultValue: FormInstant?)
   case integer(defaultValue: ExactDecimal?)
   case number(defaultValue: ExactDecimal?)
 
@@ -110,6 +150,10 @@ public enum FormQuestionType: Equatable, Sendable {
     case .multi: return "multi"
     case .string: return "string"
     case .text: return "text"
+    case .email: return "email"
+    case .url: return "url"
+    case .date: return "date"
+    case .dateTime: return "date-time"
     case .integer: return "integer"
     case .number: return "number"
     case .color: return "color"
@@ -158,18 +202,27 @@ public struct FormQuestion: Equatable, Sendable {
     self.validation = validation
   }
 
-  /// The longest answer a widget may hold, in UTF-8 bytes, for a question whose answer is one
-  /// string. A hard cap, so an answer is never cut on its way to the script. A `maxLength` below
-  /// the type's cap lowers it, at four bytes a character.
+  /// The longest answer a script may get, in UTF-8 bytes, for a question whose answer is one
+  /// string. A hard cap, so an answer is never cut on its way to the script. A widget holds no
+  /// more than this, except a `url` field.
+  ///
+  /// A `maxLength` below the cap of a `string` or `text` question lowers it, at four bytes a
+  /// character. It never lowers an `email` or `url` cap, since a cut could turn a paste into
+  /// another valid address.
   public var answerByteLimit: Int {
     switch type {
     case .string:
       return Self.limit(FormLimits.maxStringAnswerBytes, characters: validation.maxLength)
     case .text:
       return Self.limit(FormLimits.maxTextAnswerBytes, characters: validation.maxLength)
+    case .email: return FormLimits.maxEmailAnswerBytes
+    case .url: return FormLimits.maxURLAnswerBytes
+    case .date: return FormLimits.dateAnswerBytes
+    case .dateTime: return FormLimits.maxDateTimeAnswerBytes
     case .choice(let choices, let allowsOther, _):
-      return allowsOther
-        ? FormLimits.maxOtherBytes : choices.map { $0.utf8.count }.max() ?? 0
+      let longest = choices.map { $0.value.utf8.count }.max() ?? 0
+
+      return allowsOther ? max(longest, FormLimits.maxOtherBytes) : longest
     case .color: return 9
     case .file: return FormLimits.maxPathBytes
     case .boolean, .multi, .integer, .number: return 0
@@ -179,7 +232,11 @@ public struct FormQuestion: Equatable, Sendable {
   /// The most entries a `multi` or `file` answer may hold.
   public var answerEntryLimit: Int {
     switch type {
-    case .multi(let choices, _): return min(validation.maxItems ?? choices.count, choices.count)
+    case .multi(let choices, let allowsOther, _):
+      // The free text is one entry past the choices.
+      let most = choices.count + (allowsOther ? 1 : 0)
+
+      return min(validation.maxItems ?? most, most)
     case .file(_, let multiple, _):
       return multiple
         ? min(validation.maxItems ?? FormLimits.maxFilePaths, FormLimits.maxFilePaths) : 1

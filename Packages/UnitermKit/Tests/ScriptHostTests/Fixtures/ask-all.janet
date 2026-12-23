@@ -11,7 +11,8 @@
   (uniterm/ask
     {:title "Deploy settings"
      :items [{:block :notice :level :warning :text "Production."}
-             {:id :region :text "Region?" :type :choice :choices ["us" "eu"] :other true}]
+             {:id :region :text "Region?" :type :choice
+              :choices [{:value "us" :label "United States"} {:value "eu"}] :other true}]
      :actions [{:id :go :label "Go" :role :primary}
                {:id :cancel :role :cancel}]}))
 

@@ -6,7 +6,8 @@ import Theme
 ///
 /// A widget reports each change as a `FormAnswer` and never checks it. The form's session checks.
 /// Each widget enforces the caps the spec reader computed for its question, so the user cannot
-/// enter an answer the script's reply could not carry.
+/// enter an answer the script's reply could not carry. A `url` field is the exception. It holds up
+/// to `FormLimits.maxURLFieldBytes`, and an answer past its cap is refused rather than cut.
 @MainActor
 class FieldWidget: NSObject {
   let question: FormQuestion
@@ -54,13 +55,35 @@ class FieldWidget: NSObject {
   /// Releases anything outside the view tree, such as an event monitor.
   func tearDown() {}
 
+  /// Takes what a control still holds uncommitted, before a button reads the answers.
+  func commitPendingEdit() {}
+
+  /// The small "Clear" link beside a control whose answer can be taken back.
+  func configureClear(_ button: NSButton, action: Selector) {
+    button.isBordered = false
+    button.controlSize = .small
+    button.target = self
+    button.action = action
+    button.setAccessibilityIdentifier("question-\(question.id)-clear")
+    button.setAccessibilityLabel("Clear \(question.text)")
+
+    styler.add { [button] palette in
+      button.attributedTitle = NSAttributedString(
+        string: "Clear",
+        attributes: [
+          .foregroundColor: palette[.blue].nsColor,
+          .font: NSFont.preferredFont(forTextStyle: .caption1),
+        ])
+    }
+  }
+
   /// Makes `view` as wide as the widget, so a field stretches to the form's width.
   func stretch(_ view: NSView) {
     view.translatesAutoresizingMaskIntoConstraints = false
     view.trailingAnchor.constraint(equalTo: root.trailingAnchor).isActive = true
   }
 
-  static func make(_ question: FormQuestion, styler: FormStyler) -> FieldWidget {
+  static func make(_ question: FormQuestion, styler: FormStyler, clock: FormClock) -> FieldWidget {
     switch question.type {
     case .boolean:
       return BooleanField(question: question, styler: styler)
@@ -71,13 +94,16 @@ class FieldWidget: NSObject {
     case .multi:
       return MultiField(question: question, styler: styler)
 
-    case .string, .integer, .number:
+    case .string, .email, .url, .integer, .number:
       return TextLineField(question: question, styler: styler)
 
     case .text(let multiline, _):
       return multiline
         ? TextAreaField(question: question, styler: styler)
         : TextLineField(question: question, styler: styler)
+
+    case .date, .dateTime:
+      return DateField(question: question, styler: styler, clock: clock)
 
     case .color:
       return ColorField(question: question, styler: styler)
@@ -90,16 +116,38 @@ class FieldWidget: NSObject {
 
 // MARK: One line of text
 
-/// A one-line field for `string`, a single-line `text`, `integer`, and `number`. A number stays
-/// the text the user typed, so the check compares it as a decimal.
+/// A one-line field for `string`, a single-line `text`, `email`, `url`, `integer`, and
+/// `number`. A number stays the text the user typed, so the check compares it as a decimal.
+///
+/// Text past a field's byte limit is cut to it. A `url` field instead refuses the whole edit and
+/// says so, since a cut URL can read as another one. It holds more than an answer may, so the check
+/// refuses an over-long URL where the user can see all of it. An `email` or `url` field also keeps
+/// its text as typed, through `AsTypedTextField`.
 @MainActor
 final class TextLineField: FieldWidget, NSTextFieldDelegate {
   /// The longest number the field takes, in bytes. A literal has at most 20 digits and an exponent.
   private static let numberBytes = 48
 
-  private let field = NSTextField()
+  /// What the field says when it refuses an edit.
+  static let editRefused =
+    "This field holds at most \(FormLimits.maxURLFieldBytes) bytes. The last edit was not made."
+
+  /// Asks VoiceOver to read a refusal. A test reads what would be said.
+  var postAnnouncement: (String) -> Void = { text in
+    NSAccessibility.post(
+      element: NSApp as Any, notification: .announcementRequested,
+      userInfo: [
+        .announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue,
+      ])
+  }
+
+  private let field: NSTextField
   private let byteLimit: Int
   private let isNumber: Bool
+
+  /// The line under a field that refuses edits. It takes no room until the first refusal. After
+  /// that it keeps its place when it has nothing to say, so typing never moves the fields below.
+  private var notice: NSTextField?
 
   override init(question: FormQuestion, styler: FormStyler) {
     switch question.type {
@@ -107,9 +155,18 @@ final class TextLineField: FieldWidget, NSTextFieldDelegate {
       isNumber = true
       byteLimit = Self.numberBytes
 
+    case .url:
+      isNumber = false
+      byteLimit = FormLimits.maxURLFieldBytes
+
     default:
       isNumber = false
       byteLimit = question.answerByteLimit
+    }
+
+    switch question.type {
+    case .email, .url: field = AsTypedTextField()
+    default: field = NSTextField()
     }
 
     super.init(question: question, styler: styler)
@@ -130,12 +187,45 @@ final class TextLineField: FieldWidget, NSTextFieldDelegate {
 
     root.addArrangedSubview(field)
     stretch(field)
+
+    if case .url = question.type { refuseEditsPastTheLimit() }
   }
 
   override var focusTarget: NSView? { field }
 
   override func lock() {
     field.isEnabled = false
+  }
+
+  /// A formatter sees an edit before the field takes it, so a refused one leaves the text, the
+  /// cursor, and the undo history as they were. It does not see an input method's composition,
+  /// which the field's editor holds to the same limit.
+  private func refuseEditsPastTheLimit() {
+    let formatter = ByteLimitFormatter(byteLimit: byteLimit)
+
+    formatter.onRefuse = { [weak self] in self?.showRefusal() }
+    field.formatter = formatter
+
+    let editor = (field as? AsTypedTextField)?.editor
+
+    editor?.byteLimit = byteLimit
+    editor?.onRefuse = { [weak self] in self?.showRefusal() }
+
+    let notice = styler.wrappingLabel(Self.editRefused, style: .callout, color: .red)
+
+    notice.isHidden = true
+    notice.setAccessibilityIdentifier("question-\(question.id)-notice")
+
+    root.addArrangedSubview(notice)
+    stretch(notice)
+    self.notice = notice
+  }
+
+  private func showRefusal() {
+    notice?.isHidden = false
+    notice?.alphaValue = 1
+    notice?.setAccessibilityHidden(false)
+    postAnnouncement(Self.editRefused)
   }
 
   /// What the field holds as an answer: nothing when it is empty.
@@ -154,7 +244,10 @@ final class TextLineField: FieldWidget, NSTextFieldDelegate {
   func controlTextDidChange(_ notification: Notification) {
     let text = field.stringValue
 
-    if text.utf8.count > byteLimit {
+    notice?.alphaValue = 0
+    notice?.setAccessibilityHidden(true)
+
+    if field.formatter == nil, text.utf8.count > byteLimit {
       let cut = clipped(text, toBytes: byteLimit)
 
       if let editor = notification.userInfo?["NSFieldEditor"] as? NSTextView {
@@ -358,373 +451,5 @@ final class BooleanField: FieldWidget {
   @objc private func toggled(_ sender: Any?) {
     refreshState()
     onChange(answer)
-  }
-}
-
-// MARK: One of several
-
-/// A `choice`. A few choices show as radio buttons, and more show in a pop-up. `other` adds a
-/// free-text entry either way.
-@MainActor
-final class ChoiceField: FieldWidget, NSTextFieldDelegate {
-  /// The most choices that show as radio buttons, `other` included. The thresholds are not part of
-  /// the contract. Only the answer's shape is.
-  static let radioLimit = 5
-
-  private enum Selection: Equatable {
-    case none
-    case choice(Int)
-    case other
-  }
-
-  private let choices: [String]
-  private let allowsOther: Bool
-  private let usesRadios: Bool
-  private var selection = Selection.none
-
-  private var radios: [NSButton] = []
-  private let otherRadio = NSButton(radioButtonWithTitle: "Other", target: nil, action: nil)
-  private let popup = NSPopUpButton(frame: .zero, pullsDown: false)
-  private let otherField = NSTextField()
-  private let clearButton = NSButton(title: "Clear", target: nil, action: nil)
-  private let hasPlaceholderItem: Bool
-
-  override init(question: FormQuestion, styler: FormStyler) {
-    guard case .choice(let choices, let allowsOther, let defaultValue) = question.type else {
-      preconditionFailure("a choice field is built for a choice question")
-    }
-
-    self.choices = choices
-    self.allowsOther = allowsOther
-    usesRadios = choices.count + (allowsOther ? 1 : 0) <= Self.radioLimit
-    hasPlaceholderItem = defaultValue == nil || !question.isRequired
-
-    super.init(question: question, styler: styler)
-
-    if let defaultValue {
-      if let index = choices.firstIndex(of: defaultValue) {
-        selection = .choice(index)
-      } else {
-        selection = .other
-        otherField.stringValue = defaultValue
-      }
-    }
-
-    otherField.placeholderString = "Type your own answer"
-    otherField.delegate = self
-    otherField.usesSingleLineMode = true
-    otherField.setAccessibilityIdentifier("question-\(question.id)-other")
-    otherField.setAccessibilityLabel("\(question.text), other")
-
-    clearButton.isBordered = false
-    clearButton.controlSize = .small
-    clearButton.target = self
-    clearButton.action = #selector(cleared(_:))
-    clearButton.setAccessibilityIdentifier("question-\(question.id)-clear")
-    clearButton.setAccessibilityLabel("Clear \(question.text)")
-
-    styler.add { [clearButton] palette in
-      clearButton.attributedTitle = NSAttributedString(
-        string: "Clear",
-        attributes: [
-          .foregroundColor: palette[.blue].nsColor,
-          .font: NSFont.preferredFont(forTextStyle: .caption1),
-        ])
-    }
-
-    if usesRadios { buildRadios() } else { buildPopup() }
-
-    root.addArrangedSubview(otherRow)
-    root.addArrangedSubview(clearButton)
-
-    render()
-  }
-
-  private lazy var otherRow: NSStackView = {
-    let row: NSStackView
-
-    if usesRadios {
-      row = NSStackView(views: [otherRadio, otherField])
-    } else {
-      row = NSStackView(views: [otherField])
-    }
-
-    row.orientation = .horizontal
-    row.spacing = 8
-    row.isHidden = !allowsOther
-
-    return row
-  }()
-
-  private func buildRadios() {
-    let column = NSStackView()
-    column.orientation = .vertical
-    column.alignment = .leading
-    column.spacing = 4
-
-    for (index, choice) in choices.enumerated() {
-      let radio = NSButton(
-        radioButtonWithTitle: choice, target: self, action: #selector(picked(_:)))
-      radio.tag = index
-      radio.setAccessibilityIdentifier("question-\(question.id)-choice-\(index)")
-
-      radios.append(radio)
-      column.addArrangedSubview(radio)
-    }
-
-    otherRadio.target = self
-    otherRadio.action = #selector(pickedOther(_:))
-    otherRadio.tag = choices.count
-    otherRadio.setAccessibilityIdentifier("question-\(question.id)-choice-other")
-
-    root.addArrangedSubview(column)
-  }
-
-  private func buildPopup() {
-    if hasPlaceholderItem { popup.addItem(withTitle: "Choose\u{2026}") }
-
-    popup.addItems(withTitles: choices)
-
-    if allowsOther {
-      popup.menu?.addItem(.separator())
-      popup.addItem(withTitle: "Other\u{2026}")
-    }
-
-    popup.target = self
-    popup.action = #selector(popupChanged(_:))
-    popup.setAccessibilityIdentifier("question-\(question.id)")
-    popup.setAccessibilityLabel(question.text)
-
-    root.addArrangedSubview(popup)
-  }
-
-  override var focusTarget: NSView? {
-    usesRadios ? (radios.first { $0.state == .on } ?? radios.first ?? otherRadio) : popup
-  }
-
-  /// The radio group is one stop, as in any Mac form: the selected radio, or the first when none
-  /// is.
-  override var keyViews: [NSView] {
-    let group = radios + (allowsOther ? [otherRadio] : [])
-    let lead: NSView =
-      usesRadios ? (group.first { $0.state == .on } ?? group.first ?? popup) : popup
-
-    return [lead] + (allowsOther ? [otherField] : []) + [clearButton]
-  }
-
-  override func lock() {
-    for radio in radios { radio.isEnabled = false }
-
-    otherRadio.isEnabled = false
-    popup.isEnabled = false
-    otherField.isEnabled = false
-    clearButton.isEnabled = false
-  }
-
-  private var answer: FormAnswer {
-    switch selection {
-    case .none:
-      return .unanswered
-
-    case .choice(let index):
-      return .text(choices[index])
-
-    case .other:
-      let text = otherField.stringValue
-
-      return text.isEmpty ? .unanswered : .text(text)
-    }
-  }
-
-  private func render() {
-    if usesRadios {
-      for (index, radio) in radios.enumerated() {
-        radio.state = selection == .choice(index) ? .on : .off
-      }
-
-      otherRadio.state = selection == .other ? .on : .off
-    } else {
-      switch selection {
-      case .none:
-        popup.selectItem(at: 0)
-
-      case .choice(let index):
-        popup.selectItem(at: index + (hasPlaceholderItem ? 1 : 0))
-
-      case .other:
-        popup.selectItem(at: popup.numberOfItems - 1)
-      }
-    }
-
-    otherField.isEnabled = selection == .other
-    otherRow.isHidden = !allowsOther || (!usesRadios && selection != .other)
-    clearButton.isHidden = question.isRequired || selection == .none
-  }
-
-  private func select(_ new: Selection) {
-    selection = new
-
-    render()
-    onChange(answer)
-
-    if usesRadios { onKeyViewsChange() }
-
-    if new == .other { otherField.window?.makeFirstResponder(otherField) }
-  }
-
-  @objc private func picked(_ sender: NSButton) {
-    select(.choice(sender.tag))
-  }
-
-  @objc private func pickedOther(_ sender: Any?) {
-    select(.other)
-  }
-
-  @objc private func cleared(_ sender: Any?) {
-    otherField.stringValue = ""
-
-    select(.none)
-  }
-
-  @objc private func popupChanged(_ sender: Any?) {
-    let index = popup.indexOfSelectedItem
-    let offset = hasPlaceholderItem ? 1 : 0
-
-    if hasPlaceholderItem && index == 0 {
-      select(.none)
-    } else if allowsOther && index == popup.numberOfItems - 1 {
-      select(.other)
-    } else {
-      select(.choice(index - offset))
-    }
-  }
-
-  func controlTextDidChange(_ notification: Notification) {
-    let text = otherField.stringValue
-
-    if text.utf8.count > FormLimits.maxOtherBytes {
-      let cut = clipped(text, toBytes: FormLimits.maxOtherBytes)
-
-      if let editor = notification.userInfo?["NSFieldEditor"] as? NSTextView { editor.string = cut }
-
-      otherField.stringValue = cut
-    }
-
-    onChange(answer)
-  }
-
-  func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
-    switch selector {
-    case #selector(NSResponder.insertNewline(_:)):
-      onReturn()
-      return true
-
-    case #selector(NSResponder.cancelOperation(_:)):
-      onEscape()
-      return true
-
-    default:
-      return false
-    }
-  }
-}
-
-// MARK: Several of several
-
-/// A `multi`: one checkbox for each choice. A long list scrolls inside its own box. Once the
-/// answer holds as many entries as the question takes, the boxes left unchecked stop taking input.
-@MainActor
-final class MultiField: FieldWidget {
-  /// The most choices shown without a scroll box.
-  static let inlineLimit = 8
-
-  private let choices: [String]
-  private var boxes: [NSButton] = []
-  private let limit: Int
-
-  override init(question: FormQuestion, styler: FormStyler) {
-    guard case .multi(let choices, _) = question.type else {
-      preconditionFailure("a multi field is built for a multi question")
-    }
-
-    self.choices = choices
-    limit = question.answerEntryLimit
-
-    super.init(question: question, styler: styler)
-
-    var chosen: Set<String> = []
-
-    if case .list(let entries) = FormSession.initialAnswer(question) { chosen = Set(entries) }
-
-    let column = NSStackView()
-    column.orientation = .vertical
-    column.alignment = .leading
-    column.spacing = 4
-
-    for (index, choice) in choices.enumerated() {
-      let box = NSButton(checkboxWithTitle: choice, target: self, action: #selector(toggled(_:)))
-      box.tag = index
-      box.state = chosen.contains(choice) ? .on : .off
-      box.setAccessibilityIdentifier("question-\(question.id)-choice-\(index)")
-
-      boxes.append(box)
-      column.addArrangedSubview(box)
-    }
-
-    if choices.count > Self.inlineLimit {
-      let scroll = NSScrollView()
-      let document = FlippedView()
-
-      column.translatesAutoresizingMaskIntoConstraints = false
-      document.addSubview(column)
-
-      NSLayoutConstraint.activate([
-        column.topAnchor.constraint(equalTo: document.topAnchor, constant: 6),
-        column.leadingAnchor.constraint(equalTo: document.leadingAnchor, constant: 8),
-        column.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -6),
-        column.trailingAnchor.constraint(lessThanOrEqualTo: document.trailingAnchor),
-      ])
-
-      scroll.documentView = document
-      scroll.hasVerticalScroller = true
-      scroll.borderType = .bezelBorder
-      scroll.translatesAutoresizingMaskIntoConstraints = false
-      scroll.heightAnchor.constraint(equalToConstant: 150).isActive = true
-      document.translatesAutoresizingMaskIntoConstraints = false
-      document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor).isActive = true
-
-      root.addArrangedSubview(scroll)
-      stretch(scroll)
-    } else {
-      root.addArrangedSubview(column)
-    }
-
-    refreshLimit()
-  }
-
-  override var focusTarget: NSView? { boxes.first }
-
-  override var keyViews: [NSView] { boxes }
-
-  override func lock() {
-    for box in boxes { box.isEnabled = false }
-  }
-
-  private var selected: [String] {
-    zip(choices, boxes).filter { $0.1.state == .on }.map(\.0)
-  }
-
-  private func refreshLimit() {
-    let full = selected.count >= limit
-
-    for box in boxes { box.isEnabled = box.state == .on || !full }
-  }
-
-  @objc private func toggled(_ sender: Any?) {
-    refreshLimit()
-
-    let entries = selected
-
-    onChange(entries.isEmpty ? .unanswered : .list(entries))
   }
 }

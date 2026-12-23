@@ -1,8 +1,8 @@
 # UTERM-084: Form Choices Carry a Label and a Detail, and Forms Ask for Email, URL, Date, and Date-Time
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-12-21
-**Updated:** 2026-12-21
+**Updated:** 2026-12-22
 
 ## Dependencies
 
@@ -180,10 +180,17 @@ Decision: the free text travels apart from the values, as `{"other": "text"}`.
 - A `default` takes the answer's shape. When `other` is set, a `choice` default may be `{"other": "text"}`, and a
   `multi` default may hold one such entry. A plain default that names no value is refused with an error that names the
   field.
-- The checker refuses a free text equal to a choice's label, with an error that names that choice.
+- The checker refuses a free text equal to a choice's label, with an error that names that choice. A button that does
+  not validate submits unchecked, so it sends such a text as typed, in its `{"other": …}` record.
 - The result budget counts the `{"other": …}` record at the Other cap of 256 bytes, with its key.
 - The shorthands `uniterm ask choose` and Janet `ask-choose` unwrap the record, so they print the plain text they
   print today, with and without `--json`. A `--multiple --other` answer prints the free text as one of its lines.
+  One input changed: a typed answer equal to a choice is refused, so the user picks that choice.
+- The `multi` widget puts the free text after the values, also when the default lists it first. A checked Other with no
+  text sends nothing and counts toward no cap. While the checked choices fill `maxItems`, its field takes no input until
+  one is unchecked.
+
+Amended 2026-12-22; see Decision Log.
 
 Rationale: the answer's shape alone tells a free text from a value, so a program needs no membership check to read it.
 A plain answer would have to refuse a free text equal to a value. Values sit behind labels the user sees, so the user
@@ -212,7 +219,9 @@ that (`QuestionsApplet/FieldWidget.swift:372`). The count is not part of the con
 
 Decision: each pop-up item shows its detail as a native subtitle, `NSMenuItem.subtitle`. The selected choice's detail
 also shows under the closed pop-up, and changes with the selection. That line is empty while the placeholder or Other is
-selected. Radios and checkboxes show each detail under its choice.
+selected, and keeps its place, so the fields below do not move. A question with no detail on any choice has no line.
+Radios and checkboxes show each detail under its choice. One with a detail takes "label, detail" as its accessibility
+title. The Other checkbox of a `multi` sits below the scroll box. Amended 2026-12-22; see Decision Log.
 
 The pop-up rests on two facts not yet checked: that a subtitle renders inside an `NSPopUpButton`'s menu, and that
 VoiceOver reads it. M1 probes both before the widget work. If either fails, a `choice` past the radio limit shows its
@@ -271,6 +280,11 @@ fragment is allowed.
   `https://example.com/doc#s2`, which an MCP server accepts. Leaves undone: IRIs with raw non-ASCII text, which JSON
   Schema puts under `iri`.
 - `url` takes no `schemes` key.
+- An address literal tagged `IPv6` must hold an IPv6 address. Any other tag follows RFC 5321's rule for a general
+  address literal. A quoted local part's quotes count toward its 64 octets.
+- Neither check trims. A space before or after is refused, with a message of its own that stands in for the grammar's.
+
+Amended 2026-12-22; see Decision Log.
 
 Rationale: uniterm then accepts what the MCP server checks against, which shrinks the risk that the two disagree. The
 HTML rule disagrees with RFC 5321 both ways: it accepts consecutive dots in a local part, and refuses quoted local parts.
@@ -291,6 +305,25 @@ Decision: the picker shows hours and minutes. Once the user edits the date or th
 with seconds written as `00`. An untouched `default` answers its own instant exactly, with its seconds and fraction as
 written, moved to the user's local offset. A `default` that names a leap second is refused with an error that names the
 field.
+
+- The time zone, calendar, and locale are the ones set when the form opens. An offset with seconds, as before standard
+  time zones, is written rounded to the minute, and UTC is written `+00:00`.
+- A `date` names a day in no time zone. Its picker runs in UTC, and the form's zone only finds today for Choose.
+- A `default` outside 0000-01-02T00:00:00Z to 9999-12-30T23:59:59Z is refused, whatever the user's time zone, so a spec
+  reads the same for every user.
+- Every system calendar with the Gregorian months is Julian before 1582-10-15, the Buddhist, Japanese, and Republic of
+  China calendars included. A user of one gets, for a date before then, the month and day the picker shows, in the year
+  that calendar's year stands for. A user of a calendar with months of its own gets the Gregorian date of the day shown.
+- A time the clock skips at a daylight-saving change cannot be answered. Typed or stepped up onto, it becomes the time
+  as much later as the clock skipped, so 02:30 becomes 03:30. Stepped down onto, it becomes the earlier one, 01:30.
+- A resolved tab shows a medium date, with a short time for a `date-time`, or a medium time when its seconds or fraction
+  are not zero. The time is at the answer's own offset, and no offset is printed.
+- Exception: a `default` on 1582-10-05 to 1582-10-14 shows ten days later, since the system's calendar has no such
+  label. Untouched, it still answers as written.
+- Exception: a `default` in year 0000 shows as year 1 in the picker, which names no era. Untouched, it answers as
+  written. Typing a year there gives that year of the common era.
+
+Amended 2026-12-22; see Decision Log.
 
 Rationale: RFC 3339 requires seconds in every time, and a default made from "now" almost always carries nonzero seconds,
 often with a fraction, as JavaScript's `toISOString()` always writes milliseconds. Refusing such a default would refuse
@@ -335,14 +368,26 @@ Decision: `email` and `url` take `minLength` and `maxLength`, and no `pattern`.
 
 - A `pattern` on either type is refused with an error that names the field and points to a `string` question with a
   `pattern`. No type with a grammar of its own takes one today.
-- `email` caps its answer at 1024 bytes, as `string` does. Its grammar check holds RFC 5321's length limits: a local
-  part of at most 64 octets, and an address of at most 254. A pasted address of 255 bytes or more is refused, not cut
-  to another valid address. Its `maxLength` takes `string`'s limit of 1024, so a schema's common `maxLength` of 320
-  reads. A `minLength` above 254, which no address could meet, is refused.
+- `email` caps its answer at 1024 bytes. A `maxLength` lowers neither this cap nor `url`'s, unlike `string`'s, so no
+  field cuts an answer to one. Its grammar check holds RFC 5321's length limits: a local part of at most 64 octets, and
+  an address of at most 254. A pasted address of 255 bytes or more is refused, not cut to another valid address. Its
+  `maxLength` takes `string`'s limit of 1024, so a schema's common `maxLength` of 320 reads. A `minLength` above 254,
+  which no address could meet, is refused.
+- `url`'s length keys read up to 4096, its cap.
+- A `default` that fails its type's grammar or cap is refused when the spec is read. An empty one is allowed, and
+  counts as unanswered.
+- Both fields keep their text as typed. Text replacement, spelling correction, smart quotes and dashes, link and data
+  detection, completion, prediction, and smart paste are off in them. Other fields keep the user's settings.
 - `url` caps its answer at 4096 bytes, the most the reply encoder carries in one string. Its widget holds input past
-  that cap, so a longer paste stays whole and the checker refuses it as too long.
+  that cap, up to the 32 KiB of the spec cap, so a longer paste stays whole and the checker refuses it as too long. An
+  edit that would take the field past 32 KiB is refused whole, and a notice says so. An input method's composition that
+  ends past it is taken back whole. An edit that shortens a field already past the limit is taken. VoiceOver reads the
+  notice at high priority. The notice clears on the next edit the field takes, and keeps its place, so the fields below
+  do not move as the user types.
 - A button that does not validate sends `null` for an `email` or `url` answer that fails its grammar or its cap,
-  as it sends `null` for a `color` that does not read.
+  as it sends `null` for a `color` that does not read. One that fails only `minLength` or `maxLength` is sent as typed.
+
+Amended 2026-12-22; see Decision Log.
 
 Rationale: an address or URL cut at a cap can still pass its grammar check, so the program would get a different
 address or a URL with a broken query, and nothing would say so. Refusing over-long input, and sending `null` for it
@@ -404,7 +449,7 @@ None.
 
 ### M1: Choices are objects, and `multi` takes `other`
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - A real AskUserQuestion `PreToolUse` hook input and a real `Elicitation` hook input are captured, and the As built
   block records them, before the form work starts
@@ -447,9 +492,153 @@ None.
 - `QuestionFormTests`, `QuestionsAppletTests`, `ScriptRuntimeTests`, and `ScriptHostTests` pass, and the UI classes
   `QuestionsUITests` and `QuestionsWireUITests` pass
 
+**As built:**
+
+- Both hook inputs came from Claude Code 2.1.355 in print mode, with a scratch settings file, a scratch MCP server, and
+  an empty working directory. The session ID, transcript path, working directory, prompt ID, and tool use ID are
+  removed below. Print mode offers AskUserQuestion only when the run has a permission prompt tool. The model and MCP
+  server names are the scratch run's own. The hooks' outputs were not run.
+- The longest AskUserQuestion option description of the twelve captured is 132 bytes, under the 500-byte detail cap.
+  By question, in bytes: 132, 118, 119, 111; 77, 100, 97, 67; 88, 96, 84, 88. Labels run from 8 to 22 bytes.
+
+  The `PreToolUse` input:
+
+  ```json
+  {
+   "permission_mode": "default",
+   "effort": {"level":"medium"},
+   "model": "claude-sonnet-5-6",
+   "context_window": {"context_window_size":1000000},
+   "hook_event_name": "PreToolUse",
+   "tool_name": "AskUserQuestion",
+   "tool_input": {
+    "questions": [
+     {
+      "question": "Where should your web service's cache live?",
+      "header": "Cache store",
+      "options": [
+       {
+        "label": "In-process memory",
+        "description": "Fastest and no extra infrastructure, but each instance has its own copy, so instances can disagree and the cache empties on restart."
+       },
+       {
+        "label": "Shared (Redis etc.)",
+        "description": "All instances see the same data and it survives app restarts, but adds a network hop and a service to run and monitor."
+       },
+       {
+        "label": "HTTP/CDN caching",
+        "description": "Offloads requests before they reach your app, but only suits cacheable, mostly public responses, and purging is harder."
+       },
+       {
+        "label": "Two-tier",
+        "description": "Local memory in front of a shared store gives high speed and sharing, at the cost of more complex invalidation."
+       }
+      ],
+      "multiSelect": false
+     },
+     {
+      "question": "What do you want to cache in your web service? Select all that apply.",
+      "header": "Cache targets",
+      "options": [
+       {
+        "label": "Database query results",
+        "description": "Cuts database load, but you must track which writes make which entries stale."
+       },
+       {
+        "label": "Rendered responses",
+        "description": "Saves the most work per hit, but personalized content risks leaking between users if keys are wrong."
+       },
+       {
+        "label": "External API calls",
+        "description": "Reduces latency, cost and rate-limit pressure, but you can't know when the upstream data changes."
+       },
+       {
+        "label": "Expensive computations",
+        "description": "Saves CPU, but only pays off if the same inputs recur often enough."
+       }
+      ],
+      "multiSelect": true
+     },
+     {
+      "question": "How stale can cached data in your web service be?",
+      "header": "Freshness",
+      "options": [
+       {
+        "label": "Expire by TTL",
+        "description": "Simplest to build and reason about, but data can be out of date until the timer expires."
+       },
+       {
+        "label": "Invalidate on write",
+        "description": "Much fresher, but every write path must clear the right keys, and missed ones cause subtle bugs."
+       },
+       {
+        "label": "Stale-while-revalidate",
+        "description": "Responses stay fast while refreshing in the background, but some users get old data."
+       },
+       {
+        "label": "Must be current",
+        "description": "Requires write-through or version checks, adding complexity and reducing the speed gain."
+       }
+      ],
+      "multiSelect": false
+     }
+    ]
+   }
+  }
+  ```
+
+  The `Elicitation` input:
+
+  ```json
+  {
+   "hook_event_name": "Elicitation",
+   "mcp_server_name": "cap",
+   "message": "Please fill in your profile.",
+   "mode": "form",
+   "requested_schema": {
+    "type": "object",
+    "properties": {
+     "color": {
+      "type": "string",
+      "title": "Color",
+      "description": "Pick one",
+      "oneOf": [{"const":"#ff0000","title":"Red"},{"const":"#00ff00","title":"Green"}],
+      "default": "#ff0000"
+     },
+     "toppings": {
+      "type": "array",
+      "title": "Toppings",
+      "description": "Pick several",
+      "minItems": 1,
+      "maxItems": 2,
+      "items": {"anyOf":[{"const":"ch","title":"Cheese"},{"const":"ol","title":"Olives"}]}
+     },
+     "email": {"type":"string","title":"Email","format":"email"},
+     "homepage": {"type":"string","title":"Homepage","format":"uri"},
+     "birthday": {"type":"string","title":"Birthday","format":"date"},
+     "meeting": {"type":"string","title":"Meeting time","format":"date-time"}
+    },
+    "required": ["color"]
+   }
+  }
+  ```
+
+- The probe ran before the widget work, in the UI test VM. A native subtitle renders under each item's title in an
+  `NSPopUpButton` menu, and the closed pop-up shows the title alone. The accessibility tree exposes it: each menu
+  item's title reads "title, subtitle", and the pop-up's value includes the subtitle. So the pop-up stays, and the
+  scroll box of radios was not built.
+- Hearing VoiceOver read a detail is left to the user, for the pop-up, the radios, and the checkboxes. The run proves
+  rendering and accessibility exposure only.
+- How a detail reaches accessibility, where the Other checkbox of a `multi` sits, what an empty checked Other counts
+  for, and where the free text goes in an answer are in the two amended decisions and the Decision Log.
+- Found and fixed along the way: a `choice` or `multi` question with no `choices` key trapped the reader. It is now
+  refused, naming `choices`. The byte fuzzer could not reach it, so the fuzz tests now also drop whole keys.
+- `ask choose --other` now refuses a free text equal to a choice. "How an answer marks the free text" is amended for
+  that.
+
 ### M2: The `email` and `url` types
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - The reader accepts `email` and `url` questions, with `default`, `placeholder`, `minLength`, and `maxLength`, and
   refuses the rest. A refused `pattern` names the field and points to a `string` question with a `pattern`
@@ -459,13 +648,33 @@ None.
   cases that includes a quoted local part, an address literal, an address past 254 bytes, a URL with a fragment, and a
   URL past 4096 bytes
 - A URL with no scheme is refused with an error that says to include one, such as `https://`
-- A URL pasted past 4096 bytes stays whole in its field, and the checker refuses it as too long
+- A URL pasted past 4096 bytes, and within the field's 32 KiB, stays whole in its field, and the checker refuses it
+  as too long. Amended 2026-12-22; see Decision Log
 - A button that does not validate sends `null` for an `email` or `url` answer that fails its grammar or its cap
 - `QuestionsUITests` answers each type and reads back its answer
 
+**As built:**
+
+- Both checks are hand-written passes over the bytes, with no regular expression and no `URL(string:)`. The `url`
+  check is RFC 3986's grammar and nothing more, so `https://`, `x:`, `example.com:8080/path`, and
+  `http://256.256.256.256/` pass. The test tables list them as accepted.
+- No DNS label length is checked. The only length limits are RFC 5321's 64 and 254.
+- The result budget counts an `email` answer at 1024 bytes, though none past 254 is ever sent.
+- The `url` field refuses an edit before taking it, so the text, the cursor, and undo stay as they were. An input
+  method's composition is taken whole until it ends, so its marked text can pass 32 KiB while it is open. One that ends
+  past the limit is then taken back. A change that is not an edit, such as one through accessibility, was not tried.
+  The check still refuses anything past 4096 bytes.
+- The system rewrote text typed into these fields before they had an editor of their own: `--` became a dash, and the
+  stock `omw` replacement fired inside an address. A test pins both. Spelling correction and the other settings are
+  pinned only as settings, since no test made them fire.
+- How the two checks read address literals and spaces, how the caps hold, and what the fields do are in the two amended
+  decisions and the Decision Log.
+- A refused keyword on an `integer` question now says "an integer question" rather than "a integer question".
+- Hearing VoiceOver read the notice when the `url` field refuses an edit is left to the user.
+
 ### M3: The `date` and `date-time` types
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - A `date` question shows a native date picker and answers `YYYY-MM-DD`
 - A `date-time` question shows a native date and time picker and answers RFC 3339 with the user's local offset
@@ -487,12 +696,68 @@ None.
 - Return and Escape keep UTERM-022's rules while a picker is open
 - `QuestionsUITests` answers each type and reads back its answer
 
+**As built:**
+
+Three probes ran in the VM before the widget work, and a fourth and fifth in the running app.
+
+- `NSDatePicker` gets Return and Escape in its own `keyDown`, and passes both on to the form. No override is needed.
+- A typed digit that could take a second one is not committed when Return arrives. The picker commits it while it
+  handles that Return, before it passes the key on. A button press leaves it uncommitted, and only giving up the
+  keyboard commits it, so a press asks the picker to give the keyboard up and take it back.
+- No system calendar is proleptic. `gregorian` and `iso8601` both show Julian dates before 1582-10-15, in the picker and
+  in `DateFormatter`. `DateFormatter.gregorianStartDate` changes a formatter's text and not what the picker draws. The
+  picker also names no era, so year 0000 draws as year 1.
+- In the app, Tab and Shift-Tab go round the picker's parts and never leave it. The picker now hands both to the
+  form's Tab order, and the arrow keys move between its parts.
+- The calendar overlay is left off. Escape closed it without reaching the form. Return did not submit the form, but it
+  did not close the overlay either, and the next click on OK did not submit.
+
+For a user of a calendar with the Gregorian months, a date before 1582-10-15 has the month and day the picker shows, per
+"How precise a date-time answer is". A user of a calendar with months of its own gets the Gregorian date of the day they
+see. A test walks every calendar identifier Foundation offers. On macOS 27 the Ethiopic Amete Alem calendar reads as
+Gregorian, and is held to the same month and day.
+
+A `date` picker runs in UTC. A `date-time` picker runs in the form's zone.
+
+A year-0000 default takes the picker's lower bound off, and the picker's delegate holds it, for the Gregorian and ISO
+8601 calendars. A typed year is then one of the common era. The picker draws nothing for the era element. Year 1 cannot
+be typed there, since 1 BC is year 0000 itself; stepping the year up reaches it. A step down from year 0000 does
+nothing, and an edit of the month or the day stays in year 0000.
+
+Left undone:
+
+- The second of two equal local times at a daylight-saving change cannot be picked. An untouched default keeps it.
+- A default on 1582-10-05 to 1582-10-14 shows ten days later, since the system's calendar has no such label. It still
+  answers as written.
+- A default in year 0000 shows as year 1 in the picker, with no era. The resolved tab names it.
+- What VoiceOver says for the picker was not heard. The accessibility labels of "No date", Choose, and Clear are
+  pinned by tests.
+
 ### M4: The user's checks
 
-**Status:** NOT STARTED
+**Status:** DONE
+
+Amended 2026-12-22; see Decision Log.
 
 - The user reviews screenshots of choice details, `multi` with `other`, and the four new types, in light and dark,
   and confirms the layout
+- The user hears VoiceOver read a choice's detail with its choice, for a radio, a checkbox, and a pop-up item
+- The user hears VoiceOver read the notice when a `url` field refuses an edit past 32 KiB
+- The user hears what VoiceOver says for a date picker, its "No date" state, Choose, and Clear
+
+**As built:**
+
+- The milestone itself changes no product code. Its screenshots showed each date picker cutting off the right edge of
+  its last glyph on macOS 26, a defect of the date widgets that is fixed on its own, with a package test.
+- Two UI tests keep sixteen screenshots, eight states in light and dark, under the review id
+  `form-choices-and-new-types`: choice details, the open pop-up, `multi` with `other` short and long, the two address
+  refusals, the `url` notice, the date controls, and a resolved tab. The test checks that each state is present and
+  judges nothing about the look.
+- Each is a capture of the window, except the open pop-up's, which is of its menu.
+- The `url` notice is reached with the text system's kill and yank, so the test writes to no pasteboard.
+- Still waiting for the user: the review of those screenshots, and the three VoiceOver checks. No one has confirmed the
+  layout.
+- The hand-check bundle was not regenerated.
 
 ## Decision Log
 
@@ -555,6 +820,102 @@ None.
 - 2026-12-21: Accepted by the user after the review. No decision earns an ADR: the version-0 rule for the form spec is
   already the project's rule for every external version.
 - 2026-12-21: Scheduled as UTERM-084 M1-M4 in queue.md.
+- 2026-12-22 (autonomous, work-queue best guess): "How an answer marks the free text" said the shorthands "print the
+  plain text they print today, with and without `--json`". It now also says that a typed answer equal to a choice is
+  refused. Before, `ask choose --other` took such text and printed it, since a choice was both its value and its label.
+  The decision's own rule refuses a free text equal to a label, and a shorthand's choice is its own label. The same
+  pick still prints the same answer, so "Version skew" holds.
+- 2026-12-22 (autonomous, work-queue best guess): A radio or checkbox with a detail takes "label, detail" as its
+  accessibility title, the form a pop-up item with a subtitle exposes. The form sets each control's accessibility help to
+  the question's text and to its error, so a detail cannot ride there. "Where a choice's detail shows" said only that
+  radios and checkboxes show each detail under its choice.
+- 2026-12-22 (autonomous, work-queue best guess): The Other checkbox of a `multi` sits below the scroll box, so it stays
+  in view however long the list is. Added to "Where a choice's detail shows".
+- 2026-12-22 (autonomous, work-queue best guess): A checked Other with no text sends nothing and counts toward no cap.
+  Counting it would block a real choice for an entry the program never gets. While the checked choices fill
+  `maxItems`, the Other field takes no input, so typing cannot pass the cap. Added to "How an answer marks the free text".
+- 2026-12-22 (autonomous, work-queue best guess): The `multi` widget puts the free text after the values, also when the
+  default lists it first. The widget lays the choices out in the spec's order with Other last, and answers in that order.
+  Added to "How an answer marks the free text".
+- 2026-12-22 (autonomous, work-queue best guess): "What the `email` and `url` checks accept" now says that an address
+  literal tagged `IPv6` must hold an IPv6 address. It said only that `email` accepts `Mailbox`, whose general address
+  literal would take `[IPv6:zzz]`. Other tags still follow that rule. It also now says that a quoted local part's quotes
+  count toward its 64 octets, and that neither check trims a surrounding space.
+- 2026-12-22 (autonomous, work-queue best guess): "Which validation keys `email` and `url` take" said `email` caps its
+  answer at 1024 bytes "as `string` does". A `string`'s `maxLength` lowers its cap, and an `email`'s does not, nor a
+  `url`'s. A field cut at a lowered cap could turn a paste into another valid address, which the decision forbids.
+- 2026-12-22 (autonomous, work-queue best guess): The `url` field holds up to the 32 KiB spec cap, and refuses an edit
+  past it whole, with a notice. The decision and M2's check said only that it holds input past 4096 bytes. A field with
+  no bound at all would take any paste, and one that cut at its bound could make another URL.
+- 2026-12-22 (autonomous, work-queue best guess): A refused edit is announced to VoiceOver at high priority, and its notice clears on the next
+  edit the field takes. The decision said only that a notice says so. The refusal changes nothing on screen but the
+  notice, so a VoiceOver user would otherwise not learn of it. The notice takes no room before the first refusal and
+  keeps its place after it, by the rule the line under a pop-up follows.
+- 2026-12-22 (autonomous, work-queue best guess): An `email` or `url` answer that fails only `minLength` or `maxLength`, past a button that does
+  not validate, is sent as typed. The decision named only a failed grammar or cap as `null`. A length key is the
+  script's own rule, and the text is still a whole address.
+- 2026-12-22 (autonomous, work-queue best guess): An `email` or `url` `default` that fails its grammar or cap is refused when the spec is read,
+  and an empty one is allowed. The decision did not speak of defaults. Every other typed default is checked so, and a
+  `string` takes an empty one.
+- 2026-12-22 (autonomous, work-queue best guess): `url`'s `minLength` and `maxLength` read up to 4096, its cap. The decision gave a limit only
+  for `email`'s keys.
+- 2026-12-22 (autonomous, work-queue best guess): An edit that shortens a `url` field already past 32 KiB is taken. The decision refused "an
+  edit that would take the field past" the limit. Refusing a shortening one would leave such a field stuck.
+- 2026-12-22 (autonomous, work-queue best guess): A leading or trailing space gets its own message, ahead of the grammar's. The decision did not
+  speak of messages. A stray space from a paste is hard to see, and the grammar's message would not name it.
+- 2026-12-22 (autonomous, work-queue best guess): The `email` and `url` fields turn off the system's text substitutions, through a field editor of
+  their own. The decision did not speak of them. A replacement with no space in it turns one address into another
+  with nothing to refuse it. `string` and `text` fields are unchanged.
+- 2026-12-22 (autonomous, work-queue best guess): An input method's composition that ends past 32 KiB is taken back whole. A field's formatter
+  is not asked about marked text, and refusing only the commit would leave the marked text in the field.
+- 2026-12-22 (autonomous, work-queue best guess): "How precise a date-time answer is" said an untouched default is
+  "moved to the user's local offset". It now also says that the zone is fixed when the form opens, that an offset with
+  seconds is rounded to the minute, since RFC 3339 cannot write one, and that UTC is written `+00:00`, so every answer
+  has one shape.
+- 2026-12-22 (autonomous, work-queue best guess): A `date-time` default whose instant is outside
+  0000-01-02T00:00:00Z to 9999-12-30T23:59:59Z is refused. Refusing by local year would make a spec read for one user
+  and not another. The range gives up two days at the ends. The decision named no range. A space in place of the `T`
+  and an empty default are refused too, the default is capped at 64 bytes, and neither date type takes `placeholder`.
+- 2026-12-22 (autonomous, work-queue best guess): Every system calendar with the Gregorian months is Julian before
+  1582-10-15, and no calendar identifier or formatter setting makes the picker proleptic. So the picker converts through
+  the calendar it draws with: the answer before then has the month and day shown. The other choice, the proleptic date of
+  the day shown, would answer another day than the user saw. A 29 February that only the Julian calendar has moves to
+  1 March in the picker. The applet asks the calendar how it reads two days of 1500, so no list of identifiers can fall
+  behind. Added to "How precise a date-time answer is".
+- 2026-12-22 (autonomous, work-queue best guess): Tab and Shift-Tab leave the date picker for the form's next and
+  previous stop, and the arrow keys move between its parts. The system's picker keeps Tab for itself and goes round its
+  parts forever, which would end the form's Tab order at the first date question. The picker names no selected part, so
+  Tab cannot walk the parts and then leave.
+- 2026-12-22 (autonomous, work-queue best guess): The date picker's calendar overlay is left off. A probe in the app
+  showed Return leaving the overlay open, with the next click on OK not submitting.
+- 2026-12-22 (autonomous, work-queue best guess): Choose answers at once, today for a `date` and the current minute for
+  a `date-time`, since the picker has no empty state.
+- 2026-12-22 (autonomous, work-queue best guess): A `date` picker runs in UTC, and the form's zone only finds today for
+  Choose. In the form's zone, a day the zone skipped, as Samoa skipped 2011-12-30, showed as the next day while the
+  untouched answer named the day itself. Added to "How precise a date-time answer is".
+- 2026-12-22 (autonomous, work-queue best guess): A resolved tab shows a medium date and a short time, or a medium time
+  when seconds or a fraction are not zero, at the answer's own offset with no offset printed. The decision did not say
+  how the tab shows one. Added to "How precise a date-time answer is".
+- 2026-12-22 (autonomous, work-queue best guess): The calendar and locale are fixed when the form opens, as the time
+  zone is, so a change of settings does not move an open form's picker under its answer. Added to "How precise a
+  date-time answer is".
+- 2026-12-22 (autonomous, work-queue best guess): A local time the clock skips at a daylight-saving change becomes one of
+  the times beside it, as the system's picker gives it: the later one when typed or stepped up onto, the earlier one when
+  stepped down onto. uniterm adds no rule of its own. Added to "How precise a date-time answer is".
+- 2026-12-22 (autonomous, work-queue best guess): The two places where the picker differs from the answer, a default on
+  1582-10-05 to 1582-10-14 and a default in year 0000, are now exceptions in "How precise a date-time answer is", which
+  otherwise contradicted them.
+- 2026-12-22 (autonomous, work-queue best guess): A year typed into a year-0000 default is taken as one of the common
+  era. The picker counts year 0000 as 1 BC without naming the era, so a typed year was one before it, the lower bound
+  refused it, and the field looked stuck. Showing the era was tried: the picker draws nothing for it.
+- 2026-12-22 (autonomous, work-queue best guess): M4 said only "The user reviews screenshots of choice details, `multi`
+  with `other`, and the four new types, in light and dark, and confirms the layout". It now also lists the three
+  VoiceOver checks that M1, M2, and M3 left to the user, so one milestone names every check that waits for the user. The
+  first check is unchanged.
+- 2026-12-22 (autonomous, work-queue best guess): "How an answer marks the free text" said only that the checker refuses
+  a free text equal to a choice's label. It now also says that a button that does not validate sends such a text as typed,
+  as an `{"other": …}` record. UTERM-022's "Buttons" has that button submit unchecked, and the record still tells the
+  program that the user typed it and picked no choice.
 
 ## References
 

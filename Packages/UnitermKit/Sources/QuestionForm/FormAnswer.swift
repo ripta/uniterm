@@ -7,12 +7,18 @@ public enum FormAnswer: Equatable, Sendable {
   case unanswered
   case boolean(Bool)
 
-  /// A `string`, `text`, `choice`, `color`, or single `file` answer.
+  /// A `string`, `text`, `color`, or single `file` answer.
   case text(String)
 
-  /// A `multi` or multiple `file` answer.
+  /// A multiple `file` answer.
   case list([String])
   case number(String)
+
+  /// A `choice` answer.
+  case choice(FormPick)
+
+  /// A `multi` answer.
+  case choices([FormPick])
 }
 
 /// The messages of the fields that failed, keyed by question `id`, as
@@ -79,6 +85,10 @@ public enum FormOutcome: Equatable, Sendable {
 /// A string is cut at a character boundary at its byte limit. A list keeps its first entries up
 /// to the entry limit. A color that does not read, and a number that does not read or does not
 /// fit the type, become `null`. So no answer is ever cut later by the reply encoder.
+///
+/// An `email` or `url` answer is never cut, since a cut one could name another address. One that
+/// fails its grammar or its cap is `null`. One that fails only its length keys goes as typed. A
+/// `date` or `date-time` answer is never cut either, and one that does not read is `null`.
 enum FormAnswerValue {
   static func answers(spec: FormSpec, answers: [String: FormAnswer]) -> ScriptValue {
     var fields: [String: ScriptValue] = [:]
@@ -108,12 +118,21 @@ enum FormAnswerValue {
     case (.color, .text(let text)):
       return FormChecker.normalizedColor(text).map { .string($0) } ?? .null
 
-    case (.multi, .list(let entries)):
-      let kept = entries.prefix(question.answerEntryLimit).map {
-        clipped($0, limit: FormLimits.maxChoiceBytes)
-      }
+    case (.email, .text(let text)), (.url, .text(let text)):
+      guard !text.isEmpty, FormChecker.formatFailure(text, question) == nil else { return .null }
 
-      return kept.isEmpty ? .null : .array(kept.map { .string($0) })
+      return .string(text)
+
+    case (.date, .text(let text)), (.dateTime, .text(let text)):
+      return FormChecker.dateFailure(text, question) == nil ? .string(text) : .null
+
+    case (.choice, .choice(let pick)):
+      return self.pick(pick) ?? .null
+
+    case (.multi, .choices(let picks)):
+      let kept = picks.compactMap(pick).prefix(question.answerEntryLimit)
+
+      return kept.isEmpty ? .null : .array(Array(kept))
 
     case (.file(_, let multiple, _), .list(let entries)):
       return paths(entries, multiple: multiple, question)
@@ -121,13 +140,28 @@ enum FormAnswerValue {
     case (.file(_, let multiple, _), .text(let path)):
       return paths([path], multiple: multiple, question)
 
-    case (.string, .text(let text)), (.text, .text(let text)), (.choice, .text(let text)):
+    case (.string, .text(let text)), (.text, .text(let text)):
       let kept = clipped(text, limit: question.answerByteLimit)
 
       return kept.isEmpty ? .null : .string(kept)
 
     default:
       return .null
+    }
+  }
+
+  /// A value as a string, and a free text as `{"other": "text"}`. Nil when either is empty.
+  private static func pick(_ pick: FormPick) -> ScriptValue? {
+    switch pick {
+    case .value(let value):
+      let kept = clipped(value, limit: FormLimits.maxChoiceBytes)
+
+      return kept.isEmpty ? nil : .string(kept)
+
+    case .other(let text):
+      let kept = clipped(text, limit: FormLimits.maxOtherBytes)
+
+      return kept.isEmpty ? nil : .record(["other": .string(kept)])
     }
   }
 

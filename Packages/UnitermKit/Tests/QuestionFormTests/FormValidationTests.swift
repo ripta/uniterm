@@ -60,11 +60,13 @@ final class FormValidationTests: XCTestCase {
         type: "integer", validate: #""multipleOf": 5"#, extra: "",
         good: [.number("10"), .number("0")], bad: [.number("12")]),
       Case(
-        type: "multi", validate: #""minItems": 2"#, extra: #", "choices": ["a", "b", "c"]"#,
-        good: [.list(["a", "b"])], bad: [.list(["a"])]),
+        type: "multi", validate: #""minItems": 2"#,
+        extra: #", "choices": [{"value": "a"}, {"value": "b"}, {"value": "c"}]"#,
+        good: [picked("a", "b")], bad: [picked("a")]),
       Case(
-        type: "multi", validate: #""maxItems": 1"#, extra: #", "choices": ["a", "b", "c"]"#,
-        good: [.list(["a"])], bad: [.list(["a", "b"])]),
+        type: "multi", validate: #""maxItems": 1"#,
+        extra: #", "choices": [{"value": "a"}, {"value": "b"}, {"value": "c"}]"#,
+        good: [picked("a")], bad: [picked("a", "b")]),
       Case(
         type: "file", validate: #""minItems": 2, "maxItems": 3"#, extra: #", "multiple": true"#,
         good: [.list(["/a", "/b"])], bad: [.list(["/a"]), .list(["/a", "/b", "/c", "/d"])]),
@@ -127,8 +129,106 @@ final class FormValidationTests: XCTestCase {
     XCTAssertNotNil(message(exact, .text(text + "x")))
   }
 
+  /// Catches a message that does not say what to do, above all for a URL typed with no scheme.
+  func testARefusedAddressOrURLSaysWhatToDo() throws {
+    let email = try question("email", "")
+    let link = try question("url", "")
+    let space = "Remove the space before or after the address."
+    let urlSpace = "Remove the space before or after the URL."
+    let cases: [(FormQuestion, String, String)] = [
+      (link, "example.com", "Include a scheme, such as https://."),
+      (link, "https://a b", "Enter a URL, such as https://example.com/."),
+      (link, "https://\u{E9}", "Use only ASCII. Write any other character as a % code."),
+      (link, " https://example.com", urlSpace),
+      (link, "https://example.com\n", urlSpace),
+      (link, url(ofBytes: FormLimits.maxURLAnswerBytes + 1), "Keep this under 4096 bytes."),
+      (email, "nobody", "Enter an email address, such as name@example.com."),
+      (email, "jos\u{E9}@example.com", "Use only ASCII characters in an email address."),
+      (email, "a@b.co ", space),
+      (email, longestAddress + "d", "An email address can be at most 254 bytes."),
+      (
+        email, String(repeating: "l", count: 65) + "@b",
+        "The part before @ can be at most 64 bytes."
+      ),
+      (email, String(repeating: "x", count: 1025), "Keep this under 1024 bytes."),
+    ]
+
+    for (question, text, expected) in cases {
+      XCTAssertEqual(message(question, .text(text)), expected, String(text.prefix(40)))
+    }
+
+    XCTAssertNil(message(email, .text("a@b.co")))
+    XCTAssertNil(message(link, .text("https://example.com/doc#s2")))
+    XCTAssertNil(message(link, .text(url(ofBytes: FormLimits.maxURLAnswerBytes))))
+  }
+
+  /// Catches a length key that counts wrongly at its edge, and an address that waits for a
+  /// pattern check it has none of.
+  func testAnEmailOrURLCountsItsLengthKeys() throws {
+    for (type, text) in [("email", "ab@cd.ef"), ("url", "https:ab")] {
+      let exact = try question(type, #""minLength": 8, "maxLength": 8"#)
+      let short = try question(type, #""minLength": 9"#)
+      let long = try question(type, #""maxLength": 7"#)
+
+      XCTAssertEqual(FormChecker.verdict(exact, .text(text)), .valid, type)
+      XCTAssertEqual(message(short, .text(text)), "Use at least 9 characters.", type)
+      XCTAssertEqual(message(long, .text(text)), "Use at most 7 characters.", type)
+    }
+  }
+
+  /// A button that does not validate submits whatever the fields hold. Catches a cut or malformed
+  /// address that reaches the script, and a whole one that is dropped for its length keys.
+  func testPastAButtonThatDoesNotValidateAnUnreadableAddressIsNull() throws {
+    func value(_ type: String, _ text: String, _ rest: String = "") throws -> ScriptValue {
+      FormAnswerValue.value(
+        try decodeSpec(oneQuestion(#""type": "\#(type)"\#(rest)"#)).questions[0], .text(text))
+    }
+
+    let longURL = url(ofBytes: FormLimits.maxURLAnswerBytes + 1)
+
+    XCTAssertEqual(try value("email", "nobody"), .null)
+    XCTAssertEqual(try value("email", longestAddress + "d"), .null)
+    XCTAssertEqual(try value("email", String(repeating: "x", count: 2000)), .null)
+    XCTAssertEqual(try value("email", ""), .null)
+    XCTAssertEqual(try value("url", "example.com"), .null)
+    XCTAssertEqual(try value("url", longURL), .null)
+    XCTAssertEqual(try value("url", ""), .null)
+
+    XCTAssertEqual(try value("email", longestAddress), .string(longestAddress))
+    XCTAssertEqual(
+      try value("url", url(ofBytes: FormLimits.maxURLAnswerBytes)),
+      .string(url(ofBytes: FormLimits.maxURLAnswerBytes)))
+    XCTAssertEqual(
+      try value("email", "a@b.co", #", "validate": {"maxLength": 2}"#), .string("a@b.co"))
+    XCTAssertEqual(
+      try value("url", "x:y", #", "validate": {"minLength": 9}"#), .string("x:y"))
+  }
+
+  /// Catches a date answer that reaches a script without reading as one, and a readable one that
+  /// is changed on its way.
+  func testADateAnswerReadsOrIsRefused() throws {
+    for (type, good, message) in [
+      ("date", "2026-12-21", "Choose a date from year 0000 to 9999."),
+      ("date-time", "2026-12-21T15:11:00-08:00", "Choose a date and time from year 0000 to 9999."),
+    ] {
+      let optional = try question(type, "")
+      let required = try question(type, "", extra: #", "required": true"#)
+
+      XCTAssertNil(self.message(optional, .text(good)), type)
+      XCTAssertNil(self.message(optional, .unanswered), type)
+      XCTAssertEqual(self.message(required, .unanswered), FormChecker.required, type)
+      XCTAssertEqual(FormAnswerValue.value(optional, .text(good)), .string(good), type)
+      XCTAssertEqual(FormAnswerValue.value(optional, .unanswered), .null, type)
+
+      for bad in ["10000-01-01", "-001-01-01T00:00:00Z", "soon"] {
+        XCTAssertEqual(self.message(optional, .text(bad)), message, bad)
+        XCTAssertEqual(FormAnswerValue.value(optional, .text(bad)), .null, bad)
+      }
+    }
+  }
+
   func testRequiredAndOptionalAnswers() throws {
-    for type in ["boolean", "string", "integer", "color"] {
+    for type in ["boolean", "string", "email", "url", "integer", "color"] {
       let optional = try decodeSpec(oneQuestion(#""type": "\#(type)""#)).questions[0]
       let required = try decodeSpec(oneQuestion(#""type": "\#(type)", "required": true"#))
         .questions[0]
@@ -141,10 +241,12 @@ final class FormValidationTests: XCTestCase {
 
     XCTAssertEqual(message(text, .text("")), FormChecker.required)
 
-    let multi = try decodeSpec(oneQuestion(#""type": "multi", "choices": ["a"], "required": true"#))
-      .questions[0]
+    let multi = try decodeSpec(
+      oneQuestion(#""type": "multi", "choices": [{"value": "a"}], "required": true"#)
+    )
+    .questions[0]
 
-    XCTAssertEqual(message(multi, .list([])), FormChecker.required)
+    XCTAssertEqual(message(multi, picked()), FormChecker.required)
 
     let optionalLength = try question("string", #""minLength": 3"#)
 
@@ -153,16 +255,23 @@ final class FormValidationTests: XCTestCase {
   }
 
   func testChoiceColorFileAndHardCaps() throws {
-    let choice = try decodeSpec(oneQuestion(#""type": "choice", "choices": ["a", "b"]"#)).questions[
+    let choice = try decodeSpec(
+      oneQuestion(#""type": "choice", "choices": [{"value": "a"}, {"value": "b"}]"#)
+    ).questions[
       0]
-    let other = try decodeSpec(oneQuestion(#""type": "choice", "choices": ["a"], "other": true"#))
-      .questions[0]
+    let other = try decodeSpec(
+      oneQuestion(#""type": "choice", "choices": [{"value": "a"}], "other": true"#)
+    )
+    .questions[0]
 
-    XCTAssertNil(message(choice, .text("a")))
-    XCTAssertNotNil(message(choice, .text("c")))
-    XCTAssertNil(message(other, .text("anything")))
+    XCTAssertNil(message(choice, .choice(.value("a"))))
+    XCTAssertNotNil(message(choice, .choice(.value("c"))))
     XCTAssertNotNil(
-      message(other, .text(String(repeating: "x", count: FormLimits.maxOtherBytes + 1))))
+      message(choice, .choice(.other("anything"))), "a choice without other took text")
+    XCTAssertNil(message(other, .choice(.other("anything"))))
+    XCTAssertNotNil(
+      message(
+        other, .choice(.other(String(repeating: "x", count: FormLimits.maxOtherBytes + 1)))))
 
     let color = try question("color", "")
 
@@ -171,10 +280,12 @@ final class FormValidationTests: XCTestCase {
     XCTAssertNotNil(message(color, .text("#abc")))
     XCTAssertEqual(FormChecker.normalizedColor("#AABBCC"), "#aabbccff")
 
-    let multi = try decodeSpec(oneQuestion(#""type": "multi", "choices": ["a", "b"]"#)).questions[0]
+    let multi = try decodeSpec(
+      oneQuestion(#""type": "multi", "choices": [{"value": "a"}, {"value": "b"}]"#)
+    ).questions[0]
 
-    XCTAssertNotNil(message(multi, .list(["a", "a"])))
-    XCTAssertNotNil(message(multi, .list(["z"])))
+    XCTAssertNotNil(message(multi, picked("a", "a")))
+    XCTAssertNotNil(message(multi, picked("z")))
 
     let file = try question("file", "", extra: #", "mode": "directory""#)
 
@@ -192,6 +303,71 @@ final class FormValidationTests: XCTestCase {
 
     XCTAssertEqual(limited.answerByteLimit, 40)
     XCTAssertNotNil(message(limited, .text(String(repeating: "😀", count: 11))))
+  }
+
+  /// Catches a free text that a program could read as a choice. The label is what the user saw, so
+  /// text equal to one is refused by name. A value behind another label is nothing the user knows
+  /// to avoid, so it passes.
+  func testAFreeTextEqualToALabelIsRefusedAndNamesTheChoice() throws {
+    let choices =
+      #""choices": [{"value": "eu", "label": "Europe"}, {"value": "Asia Pacific", "label": "APAC"}], "other": true"#
+
+    for type in ["choice", "multi"] {
+      let question = try decodeSpec(oneQuestion(#""type": "\#(type)", \#(choices)"#)).questions[0]
+      func typed(_ text: String) -> FormAnswer {
+        type == "choice" ? .choice(.other(text)) : .choices([.other(text)])
+      }
+
+      XCTAssertEqual(
+        message(question, typed("Europe")),
+        "\u{201C}Europe\u{201D} is one of the choices. Choose it instead.", type)
+      XCTAssertNil(message(question, typed("eu")), type)
+      XCTAssertNil(message(question, typed("Asia Pacific")), type)
+      XCTAssertNil(message(question, typed("Africa")), type)
+    }
+  }
+
+  /// Catches a free text that is not counted as an entry, and a second one that slips in.
+  func testTheFreeTextCountsAsOneEntryAndComesAtMostOnce() throws {
+    let extra = #", "choices": [{"value": "a"}, {"value": "b"}], "other": true"#
+    let atLeast = try question("multi", #""minItems": 2"#, extra: extra)
+    let atMost = try question("multi", #""maxItems": 1"#, extra: extra)
+
+    XCTAssertNil(message(atLeast, .choices([.value("a"), .other("x")])))
+    XCTAssertNotNil(message(atLeast, .choices([.other("x")])))
+    XCTAssertNil(message(atMost, .choices([.other("x")])))
+    XCTAssertNotNil(message(atMost, .choices([.value("a"), .other("x")])))
+
+    // An empty free text is no entry, as when Other is checked and nothing is typed.
+    XCTAssertNotNil(message(atLeast, .choices([.value("a"), .other("")])))
+    XCTAssertNil(message(atMost, .choices([.value("a"), .other("")])))
+
+    let open = try question("multi", "", extra: extra)
+
+    XCTAssertNil(message(open, .choices([.value("a"), .value("b"), .other("x")])))
+    XCTAssertNotNil(message(open, .choices([.other("x"), .other("y")])))
+    XCTAssertNotNil(message(open, .choices([.value("x")])), "a free text passed as a value")
+  }
+
+  /// Catches an answer that names a label, and a free text a program cannot tell from a value.
+  func testAnswersNameValuesAndCarryAFreeTextApart() throws {
+    let choices = #""choices": [{"value": "v1", "label": "One"}, {"value": "v2", "label": "Two"}]"#
+    let spec = try decodeSpec(
+      #"{"items": [{"id": "c", "text": "t", "type": "choice", \#(choices)}, {"id": "o", "text": "t", "type": "choice", "other": true, \#(choices)}, {"id": "m", "text": "t", "type": "multi", \#(choices)}, {"id": "n", "text": "t", "type": "multi", "other": true, \#(choices)}, {"id": "e", "text": "t", "type": "choice", "other": true, \#(choices)}]}"#
+    )
+
+    XCTAssertEqual(
+      FormAnswerValue.answers(
+        spec: spec,
+        answers: [
+          "c": .choice(.value("v2")), "o": .choice(.other("mine")), "m": picked("v1", "v2"),
+          "n": .choices([.value("v1"), .other("mine")]), "e": .choice(.other("")),
+        ]),
+      .record([
+        "c": .string("v2"), "o": .record(["other": .string("mine")]),
+        "m": .array([.string("v1"), .string("v2")]),
+        "n": .array([.string("v1"), .record(["other": .string("mine")])]), "e": .null,
+      ]))
   }
 
   /// Catches an error that is not keyed by question id, which is the shape a later script-side
@@ -214,13 +390,13 @@ final class FormValidationTests: XCTestCase {
 
   func testAnswerValues() throws {
     let spec = try decodeSpec(
-      #"{"items": [{"id": "i", "text": "t", "type": "integer"}, {"id": "n", "text": "t", "type": "number"}, {"id": "m", "text": "t", "type": "multi", "choices": ["a", "b"]}, {"id": "c", "text": "t", "type": "color"}, {"id": "f", "text": "t", "type": "file", "multiple": true}, {"id": "b", "text": "t", "type": "boolean"}]}"#
+      #"{"items": [{"id": "i", "text": "t", "type": "integer"}, {"id": "n", "text": "t", "type": "number"}, {"id": "m", "text": "t", "type": "multi", "choices": [{"value": "a"}, {"value": "b"}]}, {"id": "c", "text": "t", "type": "color"}, {"id": "f", "text": "t", "type": "file", "multiple": true}, {"id": "b", "text": "t", "type": "boolean"}]}"#
     )
 
     let value = FormAnswerValue.answers(
       spec: spec,
       answers: [
-        "i": .number("12"), "n": .number("0.5"), "m": .list(["b", "a"]), "c": .text("#AABBCC"),
+        "i": .number("12"), "n": .number("0.5"), "m": picked("b", "a"), "c": .text("#AABBCC"),
         "f": .list(["/a"]), "b": .boolean(false),
       ])
 
@@ -232,7 +408,7 @@ final class FormValidationTests: XCTestCase {
       ]))
 
     let unchecked = FormAnswerValue.answers(
-      spec: spec, answers: ["i": .number("abc"), "m": .list([])])
+      spec: spec, answers: ["i": .number("abc"), "m": picked()])
 
     XCTAssertEqual(
       unchecked, .record(["i": .null, "n": .null, "m": .null, "c": .null, "f": .null, "b": .null]))

@@ -31,17 +31,39 @@ public enum FormChecker {
     case (.boolean, .boolean):
       return .valid
 
-    case (.choice(let choices, let allowsOther, _), .text(let text)):
-      if choices.contains(text) { return .valid }
+    case (.choice(let choices, let allowsOther, _), .choice(let pick)):
+      switch pick {
+      case .value(let value):
+        return choices.contains { $0.value == value }
+          ? .valid : .invalid("Choose one of the listed choices.")
 
-      guard allowsOther else { return .invalid("Choose one of the listed choices.") }
+      case .other(let text):
+        guard allowsOther else { return .invalid("Choose one of the listed choices.") }
 
-      return text.utf8.count <= FormLimits.maxOtherBytes
-        ? .valid : .invalid("Keep this under \(FormLimits.maxOtherBytes) bytes.")
+        return other(text, choices)
+      }
 
-    case (.multi(let choices, _), .list(let entries)):
-      guard Set(entries).count == entries.count, entries.allSatisfy(choices.contains) else {
-        return .invalid("Choose from the listed choices, each once.")
+    case (.multi(let choices, let allowsOther, _), .choices(let picks)):
+      let entries = picks.filter { !isEmpty($0) }
+      let values = Set(choices.map(\.value))
+      var typed: [String] = []
+      var named: [String] = []
+
+      for entry in entries {
+        switch entry {
+        case .value(let value): named.append(value)
+        case .other(let text): typed.append(text)
+        }
+      }
+
+      guard Set(named).count == named.count, named.allSatisfy(values.contains),
+        typed.count <= (allowsOther ? 1 : 0)
+      else { return .invalid("Choose from the listed choices, each once.") }
+
+      if let text = typed.first {
+        let verdict = other(text, choices)
+
+        guard verdict == .valid else { return verdict }
       }
 
       return count(entries.count, question.validation)
@@ -53,6 +75,14 @@ public enum FormChecker {
 
     case (.text, .text(let text)):
       return string(text, question)
+
+    case (.email, .text(let text)), (.url, .text(let text)):
+      return address(text, question)
+
+    case (.date, .text(let text)), (.dateTime, .text(let text)):
+      if let message = dateFailure(text, question) { return .invalid(message) }
+
+      return .valid
 
     case (.integer, .number(let literal)):
       return number(literal, question, whole: true)
@@ -126,13 +156,102 @@ public enum FormChecker {
     return digits.count == 7 ? lowered + "ff" : lowered
   }
 
+  /// Why the text is no answer to an `email` or `url` question, whatever its length keys say, or
+  /// nil when it is one. It passes the answer cap before the grammar reads it. A text this refuses
+  /// never reaches a script.
+  static func formatFailure(_ text: String, _ question: FormQuestion) -> String? {
+    guard text.utf8.count <= question.answerByteLimit else {
+      return "Keep this under \(question.answerByteLimit) bytes."
+    }
+
+    let message: String
+    let noun: String
+
+    switch question.type {
+    case .email:
+      noun = "address"
+
+      switch MailboxGrammar.failure(in: text) {
+      case nil: return nil
+      case .tooLong:
+        message = "An email address can be at most \(FormLimits.maxEmailAddressBytes) bytes."
+      case .localPartTooLong:
+        message = "The part before @ can be at most \(FormLimits.maxEmailLocalPartBytes) bytes."
+      case .notASCII: message = "Use only ASCII characters in an email address."
+      case .malformed: message = "Enter an email address, such as name@example.com."
+      }
+
+    case .url:
+      noun = "URL"
+
+      switch URIGrammar.failure(in: text) {
+      case nil: return nil
+      case .noScheme: message = "Include a scheme, such as https://."
+      case .notASCII: message = "Use only ASCII. Write any other character as a % code."
+      case .malformed: message = "Enter a URL, such as https://example.com/."
+      }
+
+    default:
+      return nil
+    }
+
+    // A stray space from a paste is hard to see, so it is named before what else it breaks.
+    if text.first?.isWhitespace == true || text.last?.isWhitespace == true {
+      return "Remove the space before or after the \(noun)."
+    }
+
+    return message
+  }
+
+  /// Why the text is no answer to a `date` or `date-time` question, or nil when it is one.
+  static func dateFailure(_ text: String, _ question: FormQuestion) -> String? {
+    let fits = text.utf8.count <= question.answerByteLimit
+
+    switch question.type {
+    case .date:
+      if fits, case .success = RFC3339.date(text) { return nil }
+
+      return "Choose a date from year 0000 to 9999."
+
+    case .dateTime:
+      if fits, case .success = RFC3339.dateTime(text) { return nil }
+
+      return "Choose a date and time from year 0000 to 9999."
+
+    default:
+      return nil
+    }
+  }
+
   private static func isAnswered(_ answer: FormAnswer) -> Bool {
     switch answer {
     case .unanswered: return false
     case .boolean, .number: return true
     case .text(let text): return !text.isEmpty
     case .list(let entries): return !entries.isEmpty
+    case .choice(let pick): return !isEmpty(pick)
+    case .choices(let picks): return picks.contains { !isEmpty($0) }
     }
+  }
+
+  private static func isEmpty(_ pick: FormPick) -> Bool {
+    switch pick {
+    case .value(let text), .other(let text): return text.isEmpty
+    }
+  }
+
+  /// A free text may not read as a choice the user can see, or the script could not tell which of
+  /// the two the user meant. A value behind another label is nothing the user knows to avoid.
+  private static func other(_ text: String, _ choices: [FormChoice]) -> Verdict {
+    guard text.utf8.count <= FormLimits.maxOtherBytes else {
+      return .invalid("Keep this under \(FormLimits.maxOtherBytes) bytes.")
+    }
+
+    if let choice = choices.first(where: { $0.label == text }) {
+      return .invalid("\u{201C}\(choice.label)\u{201D} is one of the choices. Choose it instead.")
+    }
+
+    return .valid
   }
 
   private static func isPath(_ path: String) -> Bool {
@@ -168,6 +287,12 @@ public enum FormChecker {
     }
 
     return question.validation.pattern == nil ? .valid : .needsPattern(text)
+  }
+
+  private static func address(_ text: String, _ question: FormQuestion) -> Verdict {
+    if let message = formatFailure(text, question) { return .invalid(message) }
+
+    return string(text, question)
   }
 
   private static func number(_ literal: String, _ question: FormQuestion, whole: Bool) -> Verdict {

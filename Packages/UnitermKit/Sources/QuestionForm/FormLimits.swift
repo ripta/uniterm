@@ -7,7 +7,8 @@ import ScriptWire
 /// `ScriptValue.maxRecordFields` fields in a record, and keys a record with short ASCII names. A
 /// form that could not fit those limits would hand a script a cut answer, so the spec reader
 /// refuses it instead. Every cap here that bounds an answer is also what a widget enforces while
-/// the user types.
+/// the user types, except a `url` answer's. Its field holds longer input, up to
+/// `maxURLFieldBytes`, so the check refuses a long paste that a cut would turn into another URL.
 public enum FormLimits {
   /// The most bytes of JSON a spec may hold. It is the wire's cap, so a spec that fits one reads.
   public static let maxSpecBytes = ScriptProtocol.maxFormBytes
@@ -31,10 +32,14 @@ public enum FormLimits {
   /// The most choices one `choice` or `multi` question may offer.
   public static let maxChoices = 64
 
-  /// The longest choice, in bytes.
+  /// The longest `value` or `label` of a choice, in bytes.
   public static let maxChoiceBytes = 256
 
-  /// The longest free-text entry of a `choice` question with `other`, in bytes.
+  /// The longest `detail` of a choice, in bytes. It is a line under the label, as long as a
+  /// question's text may be.
+  public static let maxChoiceDetailBytes = 500
+
+  /// The longest free-text entry of a question with `other`, in bytes.
   public static let maxOtherBytes = 256
 
   /// The longest answer of a `string` question, in bytes.
@@ -42,6 +47,32 @@ public enum FormLimits {
 
   /// The longest answer of a `text` question, in bytes. It is the encoder's string cut.
   public static let maxTextAnswerBytes = ScriptValue.maxStringBytes
+
+  /// The longest answer of an `email` question, in bytes. No address reaches it, so a paste past
+  /// an address's own limit stays long enough to be refused.
+  public static let maxEmailAnswerBytes = maxStringAnswerBytes
+
+  /// The longest address and the longest part before its `@`, in bytes, from RFC 5321 section
+  /// 4.5.3.1.
+  public static let maxEmailAddressBytes = 254
+  public static let maxEmailLocalPartBytes = 64
+
+  /// The longest answer of a `url` question, in bytes. It is the encoder's string cut.
+  public static let maxURLAnswerBytes = ScriptValue.maxStringBytes
+
+  /// The most a `url` field holds, in bytes. An edit past it is refused whole.
+  public static let maxURLFieldBytes = maxSpecBytes
+
+  /// The length of a `date` answer, as `YYYY-MM-DD`.
+  public static let dateAnswerBytes = 10
+
+  /// The longest `default` of a `date-time` question, in bytes. The longest form common writers
+  /// print is 35, so it leaves room for a long fraction.
+  public static let maxDateTimeDefaultBytes = 64
+
+  /// The longest answer of a `date-time` question, in bytes. An untouched default keeps its
+  /// fraction, and a `Z` in it is written as a longer offset.
+  public static let maxDateTimeAnswerBytes = maxDateTimeDefaultBytes + RFC3339.offsetBytes - 1
 
   /// The longest file path, in bytes. It matches the system's path limit.
   public static let maxPathBytes = 1024

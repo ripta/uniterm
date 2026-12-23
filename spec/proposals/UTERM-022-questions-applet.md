@@ -2,7 +2,7 @@
 
 **Status:** implemented
 **Created:** 2026-11-14
-**Updated:** 2026-11-23
+**Updated:** 2026-12-22
 
 ## Dependencies
 
@@ -157,6 +157,8 @@ Decision: each question has an `id`, its `text`, and a `type`. Answers are keyed
 | `color` | `#rrggbbaa` | sRGB |
 | `file` | path, or array of paths | `mode`: `open`, `directory`, or `save`; `multiple`; `types` as UTIs |
 
+Superseded in part by UTERM-084; see Decision Log.
+
 - `required` defaults to false. An optional unanswered question returns `null`.
 - `default` fills the field. `placeholder` is a separate hint and never becomes an answer.
 - `detail` holds a longer paragraph under the question text.
@@ -238,6 +240,7 @@ Decision: the spec is read with the strict JSON reader that `controller.json` us
 refuses the spec.
 
 - The spec has caps on total bytes, the number of items, string lengths, choices per question, and nesting depth.
+  Superseded in part by UTERM-084; see Decision Log.
 - A Janet struct is converted to the same JSON shape and read by the same reader.
 
 Rationale: a script written for a later uniterm must fail loudly on an older one. A field that an older host ignored,
@@ -524,6 +527,7 @@ None.
   Mitigation: strict decoding refuses unknown keys, so a newer spec fails loudly on an older host. New keys are
   additive. A change in a key's meaning needs a new key, never a new reading of an old one.
   Superseded in part by UTERM-056; see Decision Log.
+  Superseded in part by UTERM-084; see Decision Log.
 - **A script spoofs a uniterm prompt or phishes for secrets** — likelihood: medium, impact: medium.
   Mitigation: the header is drawn by uniterm and names the established requester. Forms look clearly different from
   permission prompts. Text carries no links, and there are no password fields.
@@ -538,7 +542,7 @@ None.
 - **`uniterm ask`'s output and exit codes become a published contract** — likelihood: high, impact: medium.
   Mitigation: the exit codes reuse the command's sysexits contract, and each outcome has its own code. A new outcome
   takes a new code, never a new reading of an old one. The JSON result shape follows the spec's rule that new keys are
-  additive.
+  additive. Superseded in part by UTERM-084; see Decision Log.
 - **`pattern`'s meaning becomes permanent through the translator** — likelihood: medium, impact: medium.
   Mitigation: the meaning is ECMA-262's, an external contract, so a translation bug is fixed toward it. Constructs with
   no proven translation refuse the spec, and M1's differential tests against JavaScriptCore pin the known divergences.
@@ -1095,6 +1099,17 @@ user's own runs below confirm what those covered.
 - 2026-11-23: Superseded in part by UTERM-056. Once it lands, the app refuses an older command at its begin instead of
   at the hello. On ScriptWire, an added form spec or result key is a new version, and a connection on an older version
   does not get it. The `uniterm ask` output keeps its additive rule, since that is not a wire.
+- 2026-12-22: Superseded in part by UTERM-084. In "Questions and answer types", `choice` and `multi` entries are
+  objects, `multi` takes `other`, and a free text answers apart from the values. "Spec limits and strict decoding" gains
+  caps for a choice's label, value, and detail. The form spec and its answers are a version-0 contract, which replaces
+  the additive rule of the Risks entry "The form spec becomes a published contract". The same holds for the JSON result
+  shape in the Risks entry "`uniterm ask`'s output and exit codes become a published contract", and for the output
+  clause of the 2026-11-23 entry above. The exit codes keep their rule.
+- 2026-12-22: Superseded in part by UTERM-084. The type table of "Questions and answer types" gains four types: `email`
+  and `url`, which answer text that passes their own grammar, and `date` and `date-time`, which answer from native
+  pickers. An `email` answer is capped at 1024 bytes, though no address past 254 passes, and a `url` answer at 4096. A
+  `date` answer is 10 bytes. A `date-time` default is capped at 64 bytes, and its answer at 69. UTERM-084 holds these
+  types and their rules.
 
 ## References
 
