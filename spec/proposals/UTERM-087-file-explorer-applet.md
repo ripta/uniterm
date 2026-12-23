@@ -17,6 +17,9 @@
 
 ## Impacts
 
+- UTERM-050 — its rule that the app has one directory resolver. The explorer checks its folders through a second, so
+  its paths parked on a dead mount delay no other check. UTERM-050 is implemented, so its text stays as the record of
+  what shipped. "How an applet meets the rule" and its M2 carry a "Superseded in part by UTERM-087" marker.
 - UTERM-015 — its catalog rule that no two applets claim one type at one rank. "Several applets may offer one type below
   its owner" relaxes it to one owner per type. UTERM-015 is implemented, so its text stays as the record of what
   shipped. It gets a "Superseded in part by UTERM-087" marker when M7 changes the rule.
@@ -31,9 +34,10 @@
 - ADR-05 P4, no carve-out: a file-system call already parked in the kernel when the user stops, as on a mount that does
   not answer, returns after the pane closes. uniterm cannot end such a call, so it cannot be bounded. A copy's call can
   then only remove its own staging entry. A rename parked there may still land, whole.
-- ADR-05 P4, no carve-out: a folder check or a real-path resolve already parked in the kernel when the pane closes
-  returns after the close. uniterm cannot end the call, so it is neither bounded nor visible. Its answer is dropped. The
-  terminal's directory check behaves the same way.
+- ADR-05 P4, no carve-out: a folder check or a real-path resolve already parked in the kernel when the pane closes may
+  return after the close, or never. uniterm cannot end the call, so it is neither bounded nor visible. Its answer is
+  dropped. The terminal's check of a directory behaves the same way for a call in the kernel. An explorer request still
+  waiting for a slot is withdrawn at the close and never starts, as is a folder check that Go to Home Folder replaces.
 
 ## Summary
 
@@ -577,11 +581,11 @@ None. Every question is settled above.
   system call that makes the new entry, as the browser's downloads already do (`BrowserApplet/DownloadFiles.swift:156`).
   A test races two moves at one name. A volume with no such call takes no new names, per "A volume with no exclusive
   rename takes no new names".
-- **The explorer cannot put files on a USB stick** — likelihood: high, impact: medium. ExFAT and a Mac's SMB share have
-  no exclusive rename. FAT32 reports none, and whether that refuses it is the Pending override on "A volume with no
-  exclusive rename takes no new names". Accepted by the user with "A volume with no exclusive rename takes no new
-  names". The notice says why, the refusal comes before anything changes, and Finder still does the job. Amended
-  2026-12-23; see Decision Log.
+- **The explorer cannot put files on a USB stick** — likelihood: high, impact: medium. ExFAT has no exclusive rename.
+  The user accepted that nothing can then be put on an ExFAT volume, with "A volume with no exclusive rename takes no
+  new names". M1 read a Mac's SMB share and FAT32 later, and the user's acceptance named neither. Their readings are
+  with the Pending override on that decision. The notice says why, the refusal comes before anything changes, and Finder
+  still does the job. Amended 2026-12-23; see Decision Log.
 - **A copy or move stops part way** — likelihood: medium, impact: high. A full disk, a pulled drive, a stop, or a crash
   can end it, and a half-copied folder that looks whole can cost the user files. Mitigation: "A copy arrives whole or
   not at all" leaves nothing under the final name, and refuses a copy up front when the destination lacks room. A notice
@@ -772,7 +776,12 @@ An explorer pane exists, opens from the launcher, and comes back after a relaunc
   Until the path is known, and after it fails, no read scope holds the folder.
 - The explorer checks folders through a resolver of its own, with its own queue and bound, so its paths parked on a dead
   mount hold back no terminal's check. The app builds it beside the one every other applet shares.
-  `scripts/check-resolved-directory.sh` allows those two, and fails when the second goes to anything but the explorer.
+  `scripts/check-resolved-directory.sh` allows those two. Its text scan of the app delegate fails a third resolver, one
+  built outside the delegate's maker, and a mention of the explorer's resolver other than declaring it, making it, and
+  handing it to File Explorer. The script's header names what a text scan cannot see.
+- A check or a real-path resolve still waiting for a slot is withdrawn when the pane closes, and a waiting check also
+  when Go to Home Folder replaces the folder. Another pane that waits on the same folder keeps its place. The explorer
+  asks through `checkUnlessCancelled`, and the terminal's checks do as before.
 - The `list-panes` check holds for the explorer pane itself. A terminal opened beside it inherits its folder and reports
   it. See `spec/bugs/20261223-a-terminal-opened-beside-a-withheld-pane-tells-a-program-its-folder.md`.
 - The pane publishes the selected tab only. It keeps the other saved tabs and writes them back, until M5 shows them.
@@ -924,14 +933,16 @@ A drop moves files within one volume. Copies come in M10.
   name
 - A copy that runs out of room part way, though the check passed, stops and removes its staging entry
 - A copy treats a failed `fsync` or `close` as a failed copy and removes its staging entry, and a test injects the
-  failure at each. Amended 2026-12-23; see Decision Log
+  failure at each
 - The finished entry carries the source's dates when the source's creation date is later than its modification date, and
-  a test pins it. Amended 2026-12-23; see Decision Log
+  a test pins it
 - A test ends a copy at a full disk, at a stop, and at a crash, and in each nothing is left under the final name
 - A copy or a promise onto a volume that has no exclusive rename is refused before the copy starts, with a notice that
   says why
 - A notice says what a finished copy copied, and to where, and what a stopped one did and did not finish
 - No copy runs on the main thread
+
+Amended 2026-12-23; see Decision Log.
 
 ### M11: Copy progress, and copies that wait
 
@@ -1145,7 +1156,8 @@ A drop moves files within one volume. Copies come in M10.
   M1 also found that a Mac's SMB share has no exclusive rename. The readings are in M1's As built block. The decision's
   text is unchanged, including its sentence that FAT32 and network shares are not yet probed, which M1 has now answered.
 - 2026-12-23 (M1 probes): The risk on USB sticks said FAT32 and network shares were not yet probed. It now states what
-  M1 found.
+  M1 found. It keeps the user's acceptance to ExFAT, which is what the user accepted, and points to the Pending override
+  for the readings of an SMB share and FAT32.
 - 2026-12-23 (M1 probes): The reading of an SMB share under "An FSEvents stream and a check on focus keep the listing
   fresh" is recorded in M1's As built block. The decision's text is unchanged, including its sentence that a network
   share has not been probed, which M1 has now answered.
@@ -1179,6 +1191,13 @@ A drop moves files within one volume. Copies come in M10.
 - 2026-12-23 (run best guess, for the user to rule on): "ADR Deviations" gains an ADR-05 P4 entry for a folder check or
   real-path resolve parked in the kernel when the pane closes. The accepted P4 deviation covers only a call parked when
   the user stops a copy or move.
+- 2026-12-23 (review fix): A pane's check or resolve that still waited for a slot started after the pane closed, and a
+  check also after Go to Home Folder. Both are now withdrawn. The run's P4 entry under "ADR Deviations" said such a
+  call "returns after the close. uniterm cannot end the call, so it is neither bounded nor visible. Its answer is
+  dropped. The terminal's directory check behaves the same way." A hard mount may never answer, and the entry now says
+  so and covers only a call in the kernel.
+- 2026-12-23 (review fix): "Impacts" gains UTERM-050, whose "one resolver" the explorer's second resolver supersedes in
+  part. M10 carried two amendment markers and now carries one, for both of its amended checks.
 
 ## References
 

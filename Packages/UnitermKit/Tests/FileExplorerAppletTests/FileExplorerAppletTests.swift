@@ -392,6 +392,130 @@ final class FileExplorerAppletTests: XCTestCase {
     for pane in panes { await pane.settle() }
   }
 
+  /// Catches a closed pane's folder check that still waits for a slot and starts a kernel call once
+  /// one frees. A call already in the kernel cannot be ended, and a waiting one can.
+  func testAClosedPanesWaitingCheckNeverStarts() async {
+    await assertWaitingCheckNeverStarts { $0.close() }
+  }
+
+  /// Catches the check of a folder the Home press replaced, started once a slot frees.
+  func testAWaitingCheckTheHomeButtonReplacedNeverStarts() async {
+    await assertWaitingCheckNeverStarts { $0.explorer.waitingView.pressStartInHome() }
+  }
+
+  /// Parks one check, queues a pane's behind it, gives that pane up, and frees the slot. A third
+  /// pane's check waits behind the given-up one, so it starts next only when that one is gone.
+  private func assertWaitingCheckNeverStarts(
+    after giveUp: (FileExplorerApplet) -> Void, file: StaticString = #filePath, line: UInt = #line
+  ) async {
+    let gate = DirectoryGate()
+    defer { gate.openAll() }
+
+    let directories = DirectoryResolver(
+      exists: gate.check, home: "/synthetic/home", maximumChecksInFlight: 1)
+    let panes = ["/synthetic/parked", "/synthetic/given-up", "/synthetic/next"].map {
+      FileExplorerApplet(start: .held($0), directories: directories, realPaths: noRealPath)
+    }
+
+    panes[0].start(origin: .user)
+    let isParked = await gate.waitForCheck()
+    XCTAssertTrue(isParked, file: file, line: line)
+
+    panes[1].start(origin: .user)
+    let entered = await gate.waitForCheck(timeout: 0.5)
+    XCTAssertFalse(entered, file: file, line: line)
+
+    giveUp(panes[1])
+    panes[2].start(origin: .user)
+    gate.open()
+
+    let nextStarted = await gate.waitForCheck()
+    XCTAssertTrue(nextStarted, file: file, line: line)
+    XCTAssertEqual(
+      gate.checkedPaths, ["/synthetic/parked", "/synthetic/next"], file: file, line: line)
+
+    gate.openAll()
+    for pane in panes { await pane.settle() }
+  }
+
+  /// Catches a closed pane that takes another pane's wait for the same folder away with its own.
+  func testClosingOnePaneLeavesAnotherWaitingOnTheSameFolder() async {
+    let gate = DirectoryGate()
+    defer { gate.openAll() }
+
+    let directories = DirectoryResolver(
+      exists: gate.check, home: "/synthetic/home", maximumChecksInFlight: 1)
+    let parked = restored("/synthetic/parked", directories: directories, realPaths: noRealPath)
+    let closing = restored("/synthetic/shared", directories: directories, realPaths: noRealPath)
+    let staying = restored("/synthetic/shared", directories: directories, realPaths: noRealPath)
+
+    parked.start(origin: .restore)
+    let isParked = await gate.waitForCheck()
+    XCTAssertTrue(isParked)
+
+    closing.start(origin: .restore)
+    staying.start(origin: .restore)
+    let entered = await gate.waitForCheck(timeout: 0.5)
+    XCTAssertFalse(entered)
+
+    closing.close()
+    gate.openAll()
+    await parked.settle()
+    await staying.settle()
+
+    XCTAssertEqual(staying.folder.state, .shown)
+    XCTAssertEqual(gate.checkedPaths, ["/synthetic/parked", "/synthetic/shared"])
+  }
+
+  /// Catches a closed pane's real-path resolve that still waits for a slot and starts once one
+  /// frees.
+  func testAClosedPanesWaitingResolveNeverStarts() async {
+    let parked = ParkedResolve()
+    defer { parked.release() }
+
+    let realPaths = FolderRealPaths(resolve: parked.resolve, maximumInFlight: 1)
+    let panes = ["/synthetic/parked", "/synthetic/closed", "/synthetic/next"].map {
+      FileExplorerApplet(
+        start: .resolved(.testing($0)), directories: .testing(), realPaths: realPaths)
+    }
+
+    panes[0].start(origin: .user)
+    let isParked = await parked.waitUntilParked()
+    XCTAssertTrue(isParked)
+
+    panes[1].start(origin: .user)
+    let entered = await parked.waitUntilParked(timeout: 0.5)
+    XCTAssertFalse(entered)
+
+    panes[1].close()
+    panes[2].start(origin: .user)
+    parked.releaseOne()
+
+    let nextStarted = await parked.waitUntilParked()
+    XCTAssertTrue(nextStarted)
+    XCTAssertEqual(parked.calls, ["/synthetic/parked", "/synthetic/next"])
+
+    parked.release()
+    for pane in panes { await pane.settle() }
+  }
+
+  /// Catches a resolve asked for by a task already cancelled, which no later cancel would withdraw.
+  func testACancelledTaskStartsNoResolve() async {
+    let answers = RealPathAnswers()
+    answers.set("/synthetic/real")
+    let realPaths = answers.resolver
+
+    let resolve = Task {
+      withUnsafeCurrentTask { $0?.cancel() }
+
+      return await realPaths.realPath(of: "/synthetic/link")
+    }
+    let answer = await resolve.value
+
+    XCTAssertNil(answer)
+    XCTAssertEqual(answers.asked, [])
+  }
+
   /// A folder by the path `realpath` gives it, removed after the test. The temporary directory is
   /// itself reached through a link.
   private func makeRealFolder() throws -> String {

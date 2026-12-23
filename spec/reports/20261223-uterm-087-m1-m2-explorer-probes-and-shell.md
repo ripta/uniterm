@@ -224,3 +224,88 @@ checked again only when a folder is shown or focused, so a listing or a capture 
   controls a pane whose folder is outside its read scope can open a terminal beside it. The terminal starts in that
   folder and reports it. A test confirmed it for the explorer. The same path through a viewer was traced, not run. The
   fix needs a design call, and the file lays out four options.
+
+## Row review and final review
+
+The run has one row, so the row review and the final review cover the same three commits. One review served as both,
+with the ADR review included. The range adds and edits no ADR.
+
+### What landed
+
+Two commits. "File two directory-check bugs, and note ADRs on the folder bug's options" holds the bug files. "Withdraw
+a closed explorer pane's waiting folder checks" holds the fixes.
+
+### Review findings
+
+| Finding | Disposition |
+|---|---|
+| UTERM-050 says the app builds one directory resolver, and M2 shipped two | Fixed. UTERM-087's Impacts lists UTERM-050, which carries a "Superseded in part" marker |
+| A folder check or real-path resolve still waiting in a queue started after its pane closed | Confirmed by failing tests, and fixed. A request is withdrawn when its pane closes or Home is pressed |
+| The new ADR-05 P4 bullet promised that a parked call returns | Fixed. It may return after the close, or never |
+| The USB-stick risk read as if the user accepted the refusal for a Mac's SMB share | Fixed. The acceptance covers ExFAT, as recorded |
+| The resolver guard's new scan failed on some valid code and passed some it should fail | Fixed, with nine self-test cases. Its header names what a text scan cannot catch |
+| A doc comment lost its paragraph break | Fixed |
+| M10 carried two "Amended" markers | Fixed |
+| Two of the folder bug's options meet ADR-15 and ADR-06 | Fixed. The bug file says so |
+| The folder bug's Cause gives no line numbers | Dismissed. This project names the calls a bug file points at, not their lines |
+
+### Checks
+
+All ran on the final files. Builds and tests ran in the `uniterm-ui` VM.
+
+| Check | Result |
+|---|---|
+| `make fmt`, `lint`, `check`, `test-ci` | Pass |
+| `make test-package` | 8,083 tests, 45 skipped, 0 failures. The log store pass ran 4 tests, 0 failures |
+| `FileExplorerUITests`, `DirectoryWaitUITests`, `LauncherUITests`, `TerminalUITests` | 23 tests, 0 failures |
+| `proposals.py check` and `freeze` | Nothing new. No hunk on UTERM-050 or UTERM-087 |
+
+- **Scope:** derived from the fixes' own files. The shared resolver changed, so the full package suite ran, and
+  `TerminalUITests` joined the explorer, directory wait, and launcher classes.
+- **Reach check:** it found a reach into the read-scope boundary, the saved folder, and directory validation. The
+  package suite and the UI classes above already cover each, so nothing was added.
+- **UI run:** it opened no session outside the build and left no crash report.
+- **Crash reports:** the package run named four helper reports, each a deliberate abort from the tests' fault injection.
+- **Test cost:** four new tests each wait 0.5 s to show that a withdrawn request never starts.
+
+### Best guesses
+
+- The shared resolver gained one method that honors cancellation, and only the explorer calls it. Making the existing
+  check honor cancellation would change the open panel's behavior, which already cancels its check task.
+
+### Bugs found
+
+- **Filed:** `spec/bugs/20261223-a-closed-terminal-tabs-waiting-directory-check-still-starts.md`. The terminal has the
+  gap the explorer just closed. Traced, not run.
+- **Filed:** `spec/bugs/20261223-two-waiters-queued-on-one-path-can-check-it-twice.md`. Seen in a test of the shared
+  resolver. The two checks never run at once.
+- **Not a bug:** a compiler warning in `UnsavedHandoffTests.swift` about a value changed after a closure captured it.
+  The closure and the test both run on the main actor, and each write comes before the call that reads it.
+
+## For the next row
+
+The reviews named these for M3 to M6. None is a defect today.
+
+- **The real path can go stale.** It is checked when a folder is shown and when the keyboard enters the pane. A listing
+  or a capture should resolve it at the time of use, so a link changed in between cannot list one folder while the read
+  scope is judged on another.
+- **Returning to the window refreshes nothing.** `windowDidBecomeKey` does not call the applet's `focus()`. M6's look on
+  focus needs that path.
+- **The Home button acts only while the folder is being checked.** A waiting view reused for a blocked listing needs
+  that guard widened.
+- **The folder check says only found or not.** A refusal by macOS shows in the listing's error, as M1 read.
+- **Some state is per pane and must become per tab.** That covers the rule that a restored folder stays when it is
+  gone, the generation counter, and the real paths of tabs that are not selected, which M5's `list-panes` check needs.
+- **A listing blocked behind a permission prompt can outlive its pane.** The run's ADR-05 P4 deviation covers a folder
+  check and a real-path resolve. M3 should confirm it covers the listing, or withdraw the listing too.
+
+## Left for the user
+
+- The three pending overrides at the top of this report.
+- The run's ADR-05 P4 deviation: a folder check or real-path resolve already in the kernel when its pane closes may
+  return after the close, or never. The user accepted the earlier P4 deviation for copies and moves only.
+- Under the rule as written, the explorer puts nothing under a new name on a Mac's SMB share.
+- The pane has not been looked at on screen: light and dark, narrow widths, and VoiceOver.
+- The folder prompts and Finder's drawing were read on macOS 26.6.2 in a VM, not on macOS 27.
+- Hunks of origin `other` that `proposals.py freeze` reports on UTERM-003, 017, 042, 058, 071, 072, and 075. The run
+  did not make them and left them alone.

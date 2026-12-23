@@ -241,6 +241,31 @@ final class DirectoryResolverTests: XCTestCase {
     XCTAssertEqual(recorder.paths, [])
   }
 
+  /// Catches a caller cancelled before it asked, whose check still starts, and a plain check that
+  /// starts to honor cancellation, which would send a cancelled terminal start to home.
+  func testOnlyTheCancellableCheckGivesUpOnACancelledTask() async {
+    let recorder = Recorder()
+
+    let resolver = DirectoryResolver.testing { path in
+      recorder.record(path)
+      return true
+    }
+
+    let answers = Task {
+      withUnsafeCurrentTask { $0?.cancel() }
+
+      let withdrawn = await resolver.checkUnlessCancelled("/withdrawn")
+      let kept = await resolver.check("/kept")
+
+      return (withdrawn?.path, kept?.path)
+    }
+    let (withdrawn, kept) = await answers.value
+
+    XCTAssertNil(withdrawn)
+    XCTAssertEqual(kept, "/kept")
+    XCTAssertEqual(recorder.paths, ["/kept"])
+  }
+
   func testHomeNeedsNoCheck() {
     let recorder = Recorder()
 

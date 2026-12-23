@@ -2,7 +2,7 @@
 
 **Status:** implemented
 **Created:** 2026-11-22
-**Updated:** 2026-12-07
+**Updated:** 2026-12-23
 
 ## Dependencies
 
@@ -188,6 +188,8 @@ verdict needs the same consumer work, and sends a split made right after `cd` to
 The patch adds a change to a pinned dependency, which each libghostty bump must carry. One wait stays after it: a mount
 that dies between uniterm's check and libghostty's IO-thread check parks that thread, and closing the pane joins it on
 the main thread. See Risks.
+
+Superseded in part by UTERM-087; see Decision Log.
 
 ### What `list-panes` reports for a directory
 
@@ -429,6 +431,7 @@ Amended 2026-12-07; see Decision Log.
   not press it
 
 Amended 2026-12-07; see Decision Log.
+Superseded in part by UTERM-087; see Decision Log.
 
 **As built:**
 
@@ -675,6 +678,10 @@ Amended 2026-12-07; see Decision Log.
   straight to home." The "Superseded by M2" sentences were spliced before "This changes today's fallback", so the
   fallback sentence read as part of the M2 text. The M1 description and its fallback sentence now come first, and the
   M2 note ends the bullet. No meaning changed.
+- 2026-12-23: Superseded in part by UTERM-087. "How an applet meets the rule" and M2 say the app has one resolver. The
+  File Explorer applet checks its folders through a second one, so folders parked on a dead mount there delay no other
+  check. Every other caller still shares the first. Both are the same type, so a raw path still cannot reach a terminal
+  start.
 
 ## References
 

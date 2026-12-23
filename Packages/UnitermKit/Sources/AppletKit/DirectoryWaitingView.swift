@@ -3,7 +3,8 @@ import StatusKit
 import Theme
 
 /// What a pane shows while its directory is being checked. The check can wait on a network mount
-/// for as long as the mount takes, so the pane says what it waits for and offers a way out.///
+/// for as long as the mount takes, so the pane says what it waits for and offers a way out.
+///
 /// The view takes the keyboard and drops every key. Keys typed for a share, such as `rm -r build`,
 /// must never run in the home folder. Only the button goes to home, and a key never presses it. The
 /// button refuses first responder and has no key equivalent, so Space and Return reach the view and

@@ -131,12 +131,9 @@ public final class FileExplorerApplet: Applet {
     let keepsMissingFolder = keepsMissingFolder
 
     pendingCheck = Task { [weak self] in
-      let found =
-        keepsMissingFolder
-        ? await directories.check(requested)
-        : await directories.resolve(DirectoryHint(reported: requested))
+      let found = await directories.checkUnlessCancelled(requested)
 
-      self?.checked(found, generation: generation)
+      self?.checked(found ?? (keepsMissingFolder ? nil : directories.home), generation: generation)
     }
   }
 
@@ -157,6 +154,7 @@ public final class FileExplorerApplet: Applet {
   func goHome() {
     guard !closed, folder.state == .checking else { return }
 
+    pendingCheck?.cancel()
     show(directories.home.path)
   }
 
@@ -218,8 +216,12 @@ public final class FileExplorerApplet: Applet {
 
   public func willQuit() {}
 
+  /// A check or a resolve still waiting for a slot is withdrawn. One already in the kernel cannot
+  /// be ended, and its answer is dropped.
   public func close() {
     closed = true
+    pendingCheck?.cancel()
+    pendingRealPath?.cancel()
     pendingCheck = nil
     pendingRealPath = nil
   }
