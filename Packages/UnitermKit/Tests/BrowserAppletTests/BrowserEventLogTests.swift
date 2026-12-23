@@ -313,4 +313,50 @@ final class BrowserEventLogTests: XCTestCase {
     XCTAssertEqual(cut.text.utf8.count, 2046, "the combining mark was left behind")
     XCTAssertEqual(BrowserEventFields.cut("e\u{301}", to: 3).text, "e\u{301}")
   }
+
+  /// Catches a buffer that starts after a number and traps or miscounts when it overflows. The
+  /// dropped kinds are indexed from the first sequence the buffer ever stored, so a base other than
+  /// zero needs its own start.
+  func testOverflowAfterANonZeroStartCountsDropsRight() {
+    var limits = BrowserEventLimits()
+    var log = BrowserEventLog(startingAfter: 100)
+
+    limits.eventsPerTab = 10
+    fill(&log, 25, limits: limits)
+
+    XCTAssertEqual(log.newest, 125)
+    XCTAssertEqual(log.events.first?.sequence, 116)
+    XCTAssertEqual(log.dropped(after: 100, kinds: all), 15)
+    XCTAssertEqual(log.dropped(after: 110, kinds: all), 5)
+    XCTAssertEqual(log.dropped(after: 115, kinds: all), 0)
+  }
+
+  /// Catches the same overflow past the window of retained kinds, where older drops count for every
+  /// reader without a walk, and a base that leaves the window's index out of range.
+  func testOverflowPastTheDropWindowAfterANonZeroStartCountsDropsRight() {
+    var limits = BrowserEventLimits()
+    var log = BrowserEventLog(startingAfter: 7)
+
+    limits.eventsPerTab = 10
+    fill(&log, 9000, limits: limits)
+
+    XCTAssertEqual(log.newest, 9007)
+    XCTAssertEqual(log.dropped(after: 7, kinds: all), 8990)
+
+    let scan = log.scanDropped(after: 7, kinds: all)
+
+    XCTAssertLessThanOrEqual(scan.examined, 8192)
+    XCTAssertEqual(log.dropped(after: 9000, kinds: [.dialogOpened]), 0)
+  }
+
+  /// Catches a start that counts events it never stored. A buffer that starts after a number and
+  /// holds nothing has nothing to report to a reader at that number.
+  func testAnEmptyBufferAfterANumberReportsNothingAtThatNumber() {
+    let log = BrowserEventLog(startingAfter: 40)
+
+    XCTAssertEqual(log.newest, 40)
+    XCTAssertEqual(log.oldest, 41)
+    XCTAssertEqual(log.dropped(after: 40, kinds: all), 0)
+    XCTAssertFalse(log.hasNews(after: 40, kinds: all))
+  }
 }

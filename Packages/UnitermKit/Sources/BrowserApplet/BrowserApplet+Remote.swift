@@ -333,6 +333,8 @@ extension BrowserApplet: AppletCommandHandling {
 
       setOwner(caller, for: id)
 
+      if command.ownsPaneGroup { opened.markOpenedByGroupOwner() }
+
       // The buffer starts here, so a reader that starts from this cursor sees the load below.
       let start = eventHub.log(for: id)?.newest ?? 0
 
@@ -490,6 +492,7 @@ extension BrowserApplet: AppletCommandHandling {
 
     controlGeneration = control.generation
 
+    eventHub.controlChanged()
     releaseOwnedTabs()
   }
 
@@ -497,8 +500,32 @@ extension BrowserApplet: AppletCommandHandling {
     guard !closed else { return }
 
     setOwner(caller, for: tab.id)
+    tab.markOpenedByGroupOwner()
     refresh(.changed(tab.id))
   }
+
+  public func markFirstTabOpenedByGroupOwner() {
+    guard !closed else { return }
+
+    tab.markOpenedByGroupOwner()
+  }
+
+  public func handMarkedTabs(to caller: AppletCaller) {
+    guard !closed else { return }
+
+    let marked = tabs.filter { $0.record.openedByGroupOwner }.map(\.id)
+
+    guard !marked.isEmpty else { return }
+
+    setOwners(caller, for: marked)
+    refresh(.changed(Set(marked)))
+  }
+
+  public var markedTabTitles: [String] {
+    tabs.filter { $0.record.openedByGroupOwner }.map { Self.title(of: $0) }
+  }
+
+  public var tabOpenCommand: String { "open" }
 
   public func tabOwner(of tab: AppletTabID) -> AppletCaller? {
     tabOwners[tab]
@@ -590,7 +617,7 @@ extension BrowserApplet: AppletCommandHandling {
       AppletMessageSchema(
         name: "next-events",
         summary:
-          "Answers with the page events of a tab this controller opened that come after a cursor, the new cursor, and how many events were dropped before they were read. With no cursor it answers at once with the newest position and no events. With one, it answers at once when an event is waiting and otherwise after the timeout. Navigation events carry addresses, which may carry a token.",
+          "Answers with the page events of a tab this controller opened that come after a cursor, the new cursor, and how many events were dropped before they were read. With no cursor it answers at once with the newest position and no events, and with a changed key, the number of the tab's latest change of control, when it has one. With one, it answers at once when an event is waiting and otherwise after the timeout. A pane's change of control, such as the user's Disconnect and Enable, takes a number of its own in the same numbering as the events. A cursor below that number, and a call waiting at the change, are refused as ended, with the change and its number named. Navigation events carry addresses, which may carry a token.",
         arguments: AppletObjectSchema([
           "cursor": .init(.integer(minimum: 0, maximum: 9_007_199_254_740_991), required: false),
           "timeout-ms": .init(

@@ -81,10 +81,10 @@ final class TerminalDescriptionTests: XCTestCase {
   }
 
   func testNewerVersionIsRefused() {
-    let newer = AppletDescription(type: "terminal", version: 3, payload: .object([:]))
+    let newer = AppletDescription(type: "terminal", version: 4, payload: .object([:]))
 
     XCTAssertThrowsError(try TerminalDescription.decode(newer)) {
-      XCTAssertEqual($0 as? AppletRestoreError, .newerVersion(found: 3, supported: 2))
+      XCTAssertEqual($0 as? AppletRestoreError, .newerVersion(found: 4, supported: 3))
     }
   }
 

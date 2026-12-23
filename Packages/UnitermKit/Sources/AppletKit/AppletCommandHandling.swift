@@ -51,13 +51,20 @@ public struct ValidatedAppletCommand: Sendable, Equatable {
   /// Work the command starts that reads after `perform` returns stops when it ends.
   public let readGrant: ReadGrantWatch?
 
+  /// True when the host found that the caller owns the group of the pane the command reaches. The
+  /// applet never infers it from `caller`. An applet that marks the tabs a group's controller opens
+  /// reads it as the command opens a tab.
+  public let ownsPaneGroup: Bool
+
   init(
     name: String, arguments: [String: JSONValue], opened: [String: OpenedPath] = [:],
     access: ReadAccess = .none, caller: AppletCaller? = nil, tab: AppletTabID? = nil,
     permissions: Set<AppletCommandPermission> = [], standing: Set<AppletCommandPermission>? = nil,
     callerKind: AppletCallerKind = .script, imageFolder: ImageFolderGrant? = nil,
-    budget: ProgramBudgetSource? = nil, readGrant: ReadGrantWatch? = nil
+    budget: ProgramBudgetSource? = nil, readGrant: ReadGrantWatch? = nil,
+    ownsPaneGroup: Bool = false
   ) {
+    self.ownsPaneGroup = ownsPaneGroup
     self.readGrant = readGrant
     self.budget = budget
     self.imageFolder = imageFolder

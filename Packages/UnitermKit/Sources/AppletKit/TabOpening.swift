@@ -28,8 +28,14 @@ public protocol TabOpening: TabAddressing {
   ///
   /// The caller is the program that asked, or nil for the user. An applet that keeps tab owners
   /// records it as the new tab's owner.
+  ///
+  /// `byGroupOwner` is the host's fact that the caller owns the group the pane belongs to. An
+  /// applet that marks the tabs its group's controller opened marks this one when it is true. The
+  /// applet never infers it from the caller, and a nil caller never has it.
   @discardableResult
-  func openTab(startingIn directory: ResolvedDirectory?, for caller: AppletCaller?) -> AppletTabID?
+  func openTab(
+    startingIn directory: ResolvedDirectory?, for caller: AppletCaller?, byGroupOwner: Bool
+  ) -> AppletTabID?
 
   /// Why a program may not open a tab through the generic tab open, or nil when it may. This is
   /// not the user's New Tab, which never consults it. An applet whose tabs need a power of their
@@ -41,6 +47,14 @@ extension TabOpening {
   public var programOpenRefusal: String? { nil }
 
   public var newTabHint: DirectoryHint? { nil }
+
+  /// An open for a caller the host did not say owns the pane's group.
+  @discardableResult
+  public func openTab(startingIn directory: ResolvedDirectory?, for caller: AppletCaller?)
+    -> AppletTabID?
+  {
+    openTab(startingIn: directory, for: caller, byGroupOwner: false)
+  }
 
   /// The user's own tab open, which has no caller.
   @discardableResult
@@ -63,6 +77,12 @@ public protocol TabOwning: Applet {
   /// the pane's control.
   func adoptFirstTab(for caller: AppletCaller)
 
+  /// Marks the pane's first tab as opened by the owner of the group the pane belongs to. The host
+  /// calls it for a pane its group owner opened, including one that starts disconnected, where
+  /// `adoptFirstTab(for:)` waits for control. An applet that adopts the first tab marks it there
+  /// too. A viewer has no mark.
+  func markFirstTabOpenedByGroupOwner()
+
   /// The program that owns the tab, or nil for a tab the user opened or one the applet does not
   /// track.
   func tabOwner(of tab: AppletTabID) -> AppletCaller?
@@ -71,8 +91,37 @@ public protocol TabOwning: Applet {
 /// An applet that keeps state for the controller that made it, such as the tabs a controller
 /// opened. The state belongs to one grant. It ends with the grant, and with any change of the
 /// pane's control. The terminal and the browser follow this rule.
+///
+/// One exception is a tab marked as opened by the owner of the pane's group, which an applet that
+/// takes `GroupMarkedTabOwning` gives back. The change of control still clears the owner. Right
+/// after it, while the pane is remote-controlled and its group has an owner, the host hands each
+/// marked tab to that owner again. While the pane is not remote-controlled, a marked tab has no
+/// owner.
 @MainActor
 public protocol CallerOwning: TabOwning {}
+
+/// A `CallerOwning` applet whose tabs carry the group owner's mark. The host hands the marked tabs
+/// to the group's owner each time the pane is remote-controlled under it, and names them in the
+/// consent text first. An applet that adopts its first tab marks that tab too.
+@MainActor
+public protocol GroupMarkedTabOwning: CallerOwning {
+  /// Makes `caller` the owner of every tab marked as opened by the group's owner. A tab with no
+  /// mark keeps its owner, or none. The host calls it after a change of control and never while
+  /// the pane is disconnected.
+  func handMarkedTabs(to caller: AppletCaller)
+
+  /// The titles of the marked tabs, in tab order, for the text that tells the user what a
+  /// hand-over gives.
+  var markedTabTitles: [String] { get }
+
+  /// The command a controller opens its own tab with in this applet, for the consent text of a
+  /// pane that has no marked tab.
+  var tabOpenCommand: String { get }
+}
+
+extension TabOwning {
+  public func markFirstTabOpenedByGroupOwner() {}
+}
 
 extension CallerOwning {
   public var ownersSurviveControlChange: Bool { false }

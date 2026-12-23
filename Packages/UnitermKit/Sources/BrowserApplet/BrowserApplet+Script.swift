@@ -355,7 +355,9 @@ extension BrowserApplet {
     guard results.tab(of: handle) == owned.id, let power = resultPowers[handle],
       command.permissions.contains(power)
     else {
-      throw AppletCommandError(.notFound, "no result is held under that handle on this tab")
+      throw endedRefusal(
+        .result, handle, on: owned.id, "no result is held under that handle on this tab",
+        ended: "that result")
     }
 
     var offset = 0
@@ -384,7 +386,9 @@ extension BrowserApplet {
     guard results.tab(of: handle) == owned.id, let power = resultPowers[handle],
       command.permissions.contains(power)
     else {
-      throw AppletCommandError(.notFound, "no result is held under that handle on this tab")
+      throw endedRefusal(
+        .result, handle, on: owned.id, "no result is held under that handle on this tab",
+        ended: "that result")
     }
 
     try results.discard(handle, by: command.caller)
@@ -393,6 +397,17 @@ extension BrowserApplet {
     pendingOutputs[handle] = nil
 
     return .immediate(.object([:]))
+  }
+
+  /// The refusal for a command that names a handle this pane does not hold. When a change of
+  /// control ended the handle, the text names the change and its number.
+  func endedRefusal(
+    _ kind: EndedHandles.Kind, _ id: String, on tab: AppletTabID?, _ text: String,
+    ended what: String
+  ) -> AppletCommandError {
+    let change = endedHandles.change(of: EndedHandles.Key(kind: kind, tab: tab, id: id))
+
+    return ChangeOfControl.refusal(.notFound, text, change: change, ended: what)
   }
 
   private func handleName(of command: ValidatedAppletCommand) throws(AppletCommandError) -> String {
@@ -455,8 +470,14 @@ extension BrowserApplet {
   {
     let owned = try ownedTab(of: command)
 
-    guard case .string(let id)? = command.arguments["injection"], owned.scripts.remove(id) else {
+    guard case .string(let id)? = command.arguments["injection"] else {
       throw AppletCommandError(.notFound, "this tab holds no injection with that ID")
+    }
+
+    guard owned.scripts.remove(id) else {
+      throw endedRefusal(
+        .injection, id, on: owned.id, "this tab holds no injection with that ID",
+        ended: "that injection")
     }
 
     return .immediate(.object([:]))

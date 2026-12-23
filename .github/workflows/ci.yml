@@ -184,6 +184,9 @@ jobs:
       - name: Collect crash reports from this job
         if: failure() || cancelled()
         run: |
+          # A report lands a few seconds after its crash. A test process that died as its step ended
+          # once left none here, since the folder was read 3 seconds later.
+          sleep 15
           mkdir -p .build/crash-reports
           for dir in "$HOME/Library/Logs/DiagnosticReports" /Library/Logs/DiagnosticReports; do
             [[ -d "$dir" ]] || continue

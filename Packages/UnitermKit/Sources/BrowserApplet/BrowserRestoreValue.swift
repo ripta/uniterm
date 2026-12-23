@@ -93,16 +93,19 @@ extension BrowserDescription.Tab {
   }
 
   /// The tree a fresh encode of this record gives: an object with `url` and `title` as strings,
-  /// each present only when set. A stored tree that decodes to this record may still hold an
-  /// explicit null or a key this build does not know, and a fresh encode holds neither. The
-  /// restore adopts a stored tree only when it equals this one. A field added to the record that
-  /// this omits makes every stored tree unequal, so each is encoded, and the result stays right.
+  /// each present only when set, and `openedByGroupOwner` as true when the tab is marked. A stored
+  /// tree that decodes to this record may still hold an explicit null or a key this build does not
+  /// know, and a fresh encode holds neither. The restore adopts a stored tree only when it equals
+  /// this one. A field added to the record that this omits makes every stored tree unequal, so each
+  /// is encoded, and the result stays right.
   var canonicalTree: JSONValue {
     var fields: [String: JSONValue] = [:]
 
     if let url { fields["url"] = .string(url) }
 
     if let title { fields["title"] = .string(title) }
+
+    if openedByGroupOwner { fields["openedByGroupOwner"] = .bool(true) }
 
     return .object(fields)
   }

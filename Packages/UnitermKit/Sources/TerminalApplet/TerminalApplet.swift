@@ -26,7 +26,9 @@ private final class TerminalContainerView: NSView {
 /// each has its own tty. Program mode runs one program in one tab and opens no others. The tab bar
 /// shows only while there is more than one tab.
 @MainActor
-public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning, QuitSettling {
+public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedTabOwning,
+  QuitSettling
+{
   /// The longest notification text that reaches the status bar.
   static let maximumMessageLength = 200
 
@@ -92,6 +94,11 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     /// Only `saveScrollback` writes it.
     private(set) var savedScrollback: String?
 
+    /// True when the owner of the pane's group opened this tab. The tab's saved part holds it, and
+    /// no change of control clears it. Only `markOpenedByGroupOwner` writes it after the tab is
+    /// built.
+    private(set) var openedByGroupOwner: Bool
+
     /// The tab's saved part, encoded through `TerminalDescription.Tab`'s own coding. Every write to
     /// a saved field ends in `refreshRecord`, which rebuilds it only when a saved value really
     /// changed. A save copies it and encodes nothing.
@@ -106,14 +113,16 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     /// Runs after the record changed, so the applet can move its saved-state revision.
     var onSavedChange: (@MainActor () -> Void)?
 
-    init(start: TabStart, title: String) {
+    init(start: TabStart, title: String, openedByGroupOwner: Bool = false) {
       self.start = start
       self.title = title
       self.entry = AppletTabEntry(id: id, title: title)
       self.workingDirectory = start.reportedPath
+      self.openedByGroupOwner = openedByGroupOwner
 
       let first = TerminalDescription.Tab(
-        workingDirectory: start.reportedPath, startDirectory: start.startPath)
+        workingDirectory: start.reportedPath, startDirectory: start.startPath,
+        openedByGroupOwner: openedByGroupOwner)
       recorded = first
       record = Self.encode(first)
       recordBuilds = 1
@@ -123,11 +132,20 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     var startPath: String? { start.startPath }
 
     /// The tab as a description holds it. A closed tab's entry leaves the scrollback out, since
-    /// only a quit writes one.
-    func descriptionTab(withScrollback: Bool = true) -> TerminalDescription.Tab {
+    /// only a quit writes one, and leaves the mark out, since a tab brought back by Reopen Closed
+    /// Tab is the user's.
+    func descriptionTab(forClosing closing: Bool = false) -> TerminalDescription.Tab {
       TerminalDescription.Tab(
         workingDirectory: workingDirectory, startDirectory: startPath,
-        scrollback: withScrollback ? savedScrollback : nil)
+        scrollback: closing ? nil : savedScrollback,
+        openedByGroupOwner: closing ? false : openedByGroupOwner)
+    }
+
+    func markOpenedByGroupOwner() {
+      guard !openedByGroupOwner else { return }
+
+      openedByGroupOwner = true
+      refreshRecord()
     }
 
     /// Takes the directory the shell reported. An equal report changes nothing.
@@ -359,7 +377,8 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
   /// The program that opened each tab, or that a layout opened the pane's first tab for. A tab the
   /// user opened has no entry. A program's capture reaches only the tabs it owns and the tab it
   /// acts for. The entries end with the grant, with any change of the pane's control, and with the
-  /// tab.
+  /// tab. After a change, the host gives the tabs the group's owner opened back to that owner while
+  /// the pane is remote-controlled, through `handMarkedTabs(to:)`.
   var tabOwners: [AppletTabID: AppletCaller] = [:]
 
   /// The generation of the control the owners were recorded under.
@@ -435,6 +454,8 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     let decoded = value.description
     let carried = value.closedTabs
 
+    let marks = decoded.tabs.map(\.openedByGroupOwner)
+
     let starts = decoded.tabs.map {
       TabStart.waiting(
         DirectoryHint(reported: $0.workingDirectory, starting: $0.startDirectory))
@@ -444,7 +465,7 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     case .shell:
       self.init(
         engine: engine, mode: .shell, commandLine: nil, programWords: [], shellEnvironment: [:],
-        starts: starts, selected: decoded.selectedTab, directories: directories,
+        starts: starts, selected: decoded.selectedTab, marks: marks, directories: directories,
         scrollbackStore: scrollbackStore)
 
       for (tab, (saved, text)) in zip(tabs, zip(decoded.tabs, value.scrollback)) {
@@ -467,7 +488,7 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
 
       self.init(
         engine: engine, mode: .program, commandLine: line, programWords: words,
-        shellEnvironment: [:], starts: starts, selected: decoded.selectedTab,
+        shellEnvironment: [:], starts: starts, selected: decoded.selectedTab, marks: marks,
         directories: directories, scrollbackStore: scrollbackStore)
 
       for saved in decoded.tabs {
@@ -498,7 +519,7 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
   private init(
     engine: any TerminalEngine, mode: TerminalDescription.Mode, commandLine: String?,
     programWords: [String], shellEnvironment: [String: String], starts: [TabStart], selected: Int,
-    directories: DirectoryResolver, scrollbackStore: ScrollbackStore? = nil
+    marks: [Bool] = [], directories: DirectoryResolver, scrollbackStore: ScrollbackStore? = nil
   ) {
     self.engine = engine
     self.directories = directories
@@ -511,7 +532,11 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     self.view = container
 
     let title = Self.initialTitle(for: programWords)
-    let first = starts.map { Tab(start: $0, title: title) }
+    let first = starts.enumerated().map { index, start in
+      Tab(
+        start: start, title: title,
+        openedByGroupOwner: marks.indices.contains(index) && marks[index])
+    }
     let store = AppletTabStore(
       entries: first.map(\.entry),
       selected: first.indices.contains(selected) ? first[selected].id : nil)
@@ -808,7 +833,22 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     guard let first = tabs.first else { return }
 
     tabOwners[first.id] = caller
+    first.markOpenedByGroupOwner()
   }
+
+  public func markFirstTabOpenedByGroupOwner() {
+    tabs.first?.markOpenedByGroupOwner()
+  }
+
+  public func handMarkedTabs(to caller: AppletCaller) {
+    for tab in tabs where tab.openedByGroupOwner { tabOwners[tab.id] = caller }
+  }
+
+  public var markedTabTitles: [String] {
+    tabs.filter(\.openedByGroupOwner).map(\.title)
+  }
+
+  public var tabOpenCommand: String { "open-tab" }
 
   public func grantDidEnd(_ caller: AppletCaller) {
     for (id, owner) in tabOwners where owner == caller { tabOwners[id] = nil }
@@ -930,9 +970,11 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
 
     if let commandLine { payload["command"] = .string(commandLine) }
 
+    let version = TerminalDescription.version(
+      hasMarkedTab: tabs.contains(where: \.openedByGroupOwner))
+
     return AppletDescription(
-      type: TerminalDescription.typeID, version: TerminalDescription.currentVersion,
-      payload: .object(payload))
+      type: TerminalDescription.typeID, version: version, payload: .object(payload))
   }
 
   // MARK: Text actions
@@ -971,21 +1013,24 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
   /// directory, as script `open-tab` does off the main thread, so the session starts at once and
   /// nothing is checked again. With none named, the tab appears at once and waits for its check of
   /// `newTabHint`, as a tab the user opens does. The tab's ID is nil when the applet cannot open a
-  /// tab, or its session did not start. A program's tab is owned by that program.
+  /// tab, or its session did not start. A program's tab is owned by that program. The tab also
+  /// carries the group owner's mark when the host says the caller owns the pane's group.
   ///
   /// The user's own tab takes the keyboard. A program's tab takes it only when the pane held it,
   /// so a script cannot pull the keyboard from another pane.
   @discardableResult
-  public func openTab(startingIn directory: ResolvedDirectory?, for caller: AppletCaller?)
-    -> AppletTabID?
-  {
+  public func openTab(
+    startingIn directory: ResolvedDirectory?, for caller: AppletCaller?, byGroupOwner: Bool
+  ) -> AppletTabID? {
     guard canOpenTab else { return nil }
 
     let hadFocus = hasFocus
     let tab: Tab
 
     if let directory {
-      tab = Tab(start: .ready(launch(in: directory)), title: Self.defaultTitle)
+      tab = Tab(
+        start: .ready(launch(in: directory)), title: Self.defaultTitle,
+        openedByGroupOwner: byGroupOwner)
 
       if started {
         do {
@@ -996,7 +1041,9 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
         }
       }
     } else {
-      tab = Tab(start: .waiting(newTabHint ?? DirectoryHint()), title: Self.defaultTitle)
+      tab = Tab(
+        start: .waiting(newTabHint ?? DirectoryHint()), title: Self.defaultTitle,
+        openedByGroupOwner: byGroupOwner)
     }
 
     watch(tab)
@@ -1137,7 +1184,7 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     closedTabs.insert(
       TerminalDescription.ClosedTab(
         stamp: host.issueCloseStamp(), index: index, title: tab.title,
-        tab: tab.descriptionTab(withScrollback: false),
+        tab: tab.descriptionTab(forClosing: true),
         scrollback: tab.session?.scrollbackText()),
       at: 0)
 

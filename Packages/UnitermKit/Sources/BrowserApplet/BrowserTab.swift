@@ -356,6 +356,14 @@ final class BrowserTab: NSObject {
     }
   }
 
+  /// Marks the tab as opened by the owner of the pane's group. The mark is part of the record, so
+  /// it is saved with the tab and survives every change of control.
+  func markOpenedByGroupOwner() {
+    guard !record.openedByGroupOwner else { return }
+
+    record.openedByGroupOwner = true
+  }
+
   /// The record's tree, as the layout file holds it. The applet builds its saved description from
   /// these, so a save encodes nothing. It always equals `JSONValue(encoding: record)`.
   private(set) var encodedRecord: JSONValue
@@ -1615,8 +1623,10 @@ final class BrowserTab: NSObject {
 
     guard let stored = BrowserDescription.storableURL(webView.url) else { return }
 
-    record = BrowserDescription.Tab(
-      url: stored, title: BrowserDescription.boundedTitle(webView.title))
+    var next = record
+    next.url = stored
+    next.title = BrowserDescription.boundedTitle(webView.title)
+    record = next
   }
 
   /// Every failed load is an event, including one the user's own action cancelled, since a script

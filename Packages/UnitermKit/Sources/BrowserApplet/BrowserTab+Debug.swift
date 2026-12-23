@@ -246,6 +246,9 @@ extension BrowserTab {
     return reference
   }
 
+  /// The references of the breakpoints the controller holds now.
+  var breakpointReferences: [String] { Array(debug.breakpoints.keys) }
+
   func removeBreakpoint(_ reference: String) -> Bool {
     guard let number = debug.breakpoints.removeValue(forKey: reference) else { return false }
 

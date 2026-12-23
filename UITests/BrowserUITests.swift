@@ -107,7 +107,9 @@ final class BrowserUITests: UnitermUITestCase {
   /// The window opens and holds no browser pane. Whether the layout keeps the bytes is the layout
   /// tests' to prove.
   func testADescriptionFromANewerVersionIsNotRestoredAsABrowser() throws {
-    try plantBrowser(payload: #"{"tabs":[{"url":"about:blank"}],"selected":0}"#, version: 2)
+    // The UI test target cannot read the current version, so this one is far past any it reaches.
+    try plantBrowser(
+      payload: #"{"tabs":[{"url":"about:blank"}],"selected":0}"#, version: 1_000_000)
 
     let app = launchApp()
     let window = mainWindow(in: app)

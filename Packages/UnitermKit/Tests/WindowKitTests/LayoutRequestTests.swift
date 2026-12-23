@@ -197,6 +197,33 @@ final class LayoutRequestTests: XCTestCase {
     _ = try fixture.prepareSend(to: reference(controller, panes[2]))
   }
 
+  /// Catches a pane a controller opened disconnected whose first tab never becomes the controller's.
+  /// The tab carries the mark from the start, has no owner while the pane is disconnected, and is
+  /// the controller's once the user enables the pane. The enabled pane's tab is the controller's
+  /// from creation.
+  func testAPaneTheControllerOpenedDisconnectedBecomesItsOwnersOnceEnabled() async throws {
+    let fixture = makeFixture()
+    let (controller, pane) = try fixture.openWindow()
+    let source = NodeID(rawValue: pane.pane)
+
+    fixture.make = { MarkedTabsApplet() }
+
+    let panes = try await layOut(fixture, presentation(fixture, source))
+    let grant = AppletCaller(grant: GroupOwner(connection: 1).description)
+    let off = try XCTUnwrap(controller.paneArea.applet(for: panes[1]) as? MarkedTabsApplet)
+    let live = try XCTUnwrap(controller.paneArea.applet(for: panes[2]) as? MarkedTabsApplet)
+
+    XCTAssertEqual(controller.control(of: panes[1]).access, .disconnected)
+    XCTAssertEqual(off.marked, [off.tabID(0)], "the disconnected pane's first tab is unmarked")
+    XCTAssertNil(off.tabOwner(of: off.tabID(0)))
+    XCTAssertEqual(live.tabOwner(of: live.tabID(0)), grant)
+
+    controller.enableRemoteControl(panes[1])
+
+    XCTAssertEqual(off.tabOwner(of: off.tabID(0)), grant)
+    XCTAssertEqual(live.tabOwner(of: live.tabID(0)), grant)
+  }
+
   /// Catches an applet view that enters the window at zero size. An applet's own constraints, such
   /// as a stack inset inside its view, cannot hold at zero width, and AppKit breaks one as the
   /// view joins the window. Every way a pane gets its applet is checked: a new window's first

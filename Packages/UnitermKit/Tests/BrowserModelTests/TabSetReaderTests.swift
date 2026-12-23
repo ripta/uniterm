@@ -75,6 +75,17 @@ final class TabSetReaderTests: XCTestCase {
     XCTAssertEqual(opened.selected, 2)
   }
 
+  /// Catches a tab file that hands a tab the mark. A file a person or another program wrote cannot
+  /// say who opened a tab, so every tab it opens is unmarked.
+  func testATabSetFileCannotMarkATab() throws {
+    let opened = try tabSet(
+      #"{"type": "dev.uniterm.tabs", "version": 1, "selected": 0, "tabs": ["#
+        + #"{"url": "https://a.example/", "openedByGroupOwner": true}]}"#)
+
+    XCTAssertEqual(opened.tabs, [.init(url: "https://a.example/")])
+    XCTAssertFalse(opened.tabs[0].openedByGroupOwner)
+  }
+
   /// Catches an empty list, a selection past the end, and a negative selection that open anyway.
   func testATabSetWithNoTabsOrASelectionOutOfRangeIsRefused() {
     let head = #"{"type": "dev.uniterm.tabs", "version": 1, "#

@@ -1,5 +1,8 @@
 import AppKit
 import AppletKit
+import BrowserInspector
+import BrowserModel
+import BrowserTestSupport
 import ControllerPackage
 import ControllerTrust
 import LayoutKit
@@ -9,6 +12,7 @@ import ScriptWire
 import SourceAccess
 import XCTest
 
+@testable import BrowserApplet
 @testable import WindowKit
 
 /// A member that shows a user's file, so a read scope can hide its title.
@@ -17,6 +21,11 @@ private final class SourcedApplet: FakeApplet, UserFileSourcing {
   var userFileSource: String?
 
   func userFileSource(of tab: AppletTabID) -> String? { userFileSource }
+}
+
+@MainActor
+private final class NoReveal: FileRevealing {
+  func reveal(_ url: URL) {}
 }
 
 /// A member whose tabs have owners, as a viewer's do. It records each hand-over the window makes.
@@ -82,9 +91,13 @@ final class AdoptGroupTests: XCTestCase {
     members: [UInt64] = [2, 3], record: String? = fileRecord,
     memberAccess: String = "remote-controlled",
     extra: String = "", memberControl: String? = nil, enableSource: Bool = true,
-    owningMembers: Bool = false
+    owningMembers: Bool = false, browserTypes: Bool = false
   ) throws -> Rig {
-    let fixture = ScriptingFixture()
+    let fixture =
+      browserTypes
+      ? ScriptingFixture(
+        declarations: ScriptingFixture.declarations + [BrowserApplet.typeDeclaration])
+      : ScriptingFixture()
     addTeardownBlock { @MainActor in fixture.cleanUp() }
 
     if owningMembers { fixture.restoredBox.make = { OwningMember() } }
@@ -695,6 +708,228 @@ final class AdoptGroupTests: XCTestCase {
       rig.restored.paneArea.applet(for: NodeID(rawValue: 2)) as? OwningMember)
 
     XCTAssertEqual(member.handedTo, [grant], "Enable handed tabs over again")
+  }
+
+  /// Catches an Allow that hands a real browser member no tab, since the browser clears its owners
+  /// at each change of control and takes no viewer hand-over. The marked tab becomes the
+  /// controller's and the user's tab stays nobody's. This proves the window's wiring against the
+  /// browser's own owner table, which a stand-in cannot.
+  func testAllowGivesARealBrowserMemberItsMarkedTabAndNotTheUsers() async throws {
+    let rig = try makeRig(members: [2], browserTypes: true)
+    let member = try restoreBrowserMember(rig, pane: 2)
+
+    member.markFirstTabOpenedByGroupOwner()
+    member.openTab()
+
+    let marked = member.tabs[0].id
+    let unmarked = member.tabs[1].id
+
+    XCTAssertEqual(member.tabs.map(\.record.openedByGroupOwner), [true, false])
+
+    try await expectEqual(try await decide(rig, .allow), "allowed")
+
+    let grant = AppletCaller(grant: GroupOwner(connection: 5).description)
+
+    XCTAssertEqual(member.tabOwner(of: marked), grant)
+    XCTAssertNil(member.tabOwner(of: unmarked))
+  }
+
+  /// A real browser member with one marked tab and one tab the user opened, and the ID of each.
+  private func markedAndUserTabs(_ rig: Rig, pane: UInt64 = 2) throws -> (
+    BrowserApplet, marked: AppletTabID, user: AppletTabID
+  ) {
+    let member = try restoreBrowserMember(rig, pane: pane)
+
+    member.markFirstTabOpenedByGroupOwner()
+    member.openTab()
+
+    return (member, member.tabs[0].id, member.tabs[1].id)
+  }
+
+  private func grant(_ connection: UInt64) -> AppletCaller {
+    AppletCaller(grant: GroupOwner(connection: connection).description)
+  }
+
+  /// Catches a Give Group that hands a disconnected browser member's marked tab over before the
+  /// member is enabled, or never afterwards. Across Give Group, Enable, Disconnect, Enable, and a
+  /// driver's attach and detach, the marked tab is the controller's after each Enable and while the
+  /// driver is attached. It has no owner while the pane is disconnected. The user's tab never has
+  /// one. The browser's own clearing at every change of control is real here.
+  func testMarkedTabsFollowTheOwnerAcrossEnableDisconnectAndADriver() async throws {
+    let rig = try makeRig(members: [2], memberAccess: "disconnected", browserTypes: true)
+    let (member, marked, user) = try markedAndUserTabs(rig)
+    let pane = NodeID(rawValue: 2)
+
+    rig.authority.acting[rig.restored.scriptWindowID] = [5, 6]
+    rig.restored.adoptGroup(of: pane, by: GroupOwner(connection: 6))
+
+    XCTAssertNil(member.tabOwner(of: marked), "a disconnected pane's tab has an owner")
+
+    rig.restored.enableRemoteControl(pane)
+
+    XCTAssertEqual(member.tabOwner(of: marked), grant(6))
+    XCTAssertNil(member.tabOwner(of: user))
+
+    rig.restored.disconnect(pane)
+
+    XCTAssertNil(member.tabOwner(of: marked), "the paused pane's tab has an owner")
+    XCTAssertNil(member.tabOwner(of: user))
+
+    rig.restored.enableRemoteControl(pane)
+
+    XCTAssertEqual(member.tabOwner(of: marked), grant(6))
+
+    let attached = rig.restored.paneControls.set(driver: .exec, for: pane)
+
+    rig.restored.pushControl(attached, to: pane)
+
+    XCTAssertEqual(member.tabOwner(of: marked), grant(6), "a driver's attach cost the tab")
+    XCTAssertNil(member.tabOwner(of: user))
+
+    rig.restored.pushControl(rig.restored.paneControls.set(driver: .none, for: pane), to: pane)
+
+    XCTAssertEqual(member.tabOwner(of: marked), grant(6), "a driver's detach cost the tab")
+    XCTAssertNil(member.tabOwner(of: user))
+  }
+
+  /// Catches a group released in this launch whose next owner gets no marked tab. The first run
+  /// ends, the group has no owner and so no tab does, and Give Group to a second run gives the
+  /// marked tab of a member that is still remote-controlled, with nothing enabled again.
+  func testAGroupReleasedThisLaunchHandsItsMarkedTabsToTheNextOwner() async throws {
+    let rig = try makeRig(members: [2], browserTypes: true)
+    let (member, marked, user) = try markedAndUserTabs(rig)
+
+    try await expectEqual(try await decide(rig, .allow), "allowed")
+
+    XCTAssertEqual(member.tabOwner(of: marked), grant(5))
+
+    rig.restored.controllerEnded(5)
+
+    XCTAssertNil(rig.group?.owner)
+    XCTAssertNil(member.tabOwner(of: marked), "a ended run still owns the tab")
+
+    rig.authority.acting[rig.restored.scriptWindowID] = [6]
+    rig.restored.adoptGroup(of: NodeID(rawValue: 2), by: GroupOwner(connection: 6))
+
+    XCTAssertEqual(member.tabOwner(of: marked), grant(6))
+    XCTAssertNil(member.tabOwner(of: user))
+  }
+
+  /// Catches a Revoke that leaves a marked tab with its owner, or one that gives it back by hand.
+  /// Revoke releases the group first, so the change it makes hands the tab to nobody.
+  func testRevokeLeavesMarkedTabsWithNoOwner() async throws {
+    let rig = try makeRig(members: [2], browserTypes: true)
+    let (member, marked, _) = try markedAndUserTabs(rig)
+
+    try await expectEqual(try await decide(rig, .allow), "allowed")
+
+    XCTAssertEqual(member.tabOwner(of: marked), grant(5))
+
+    rig.restored.revokeController(NodeID(rawValue: 2))
+
+    XCTAssertNil(member.tabOwner(of: marked))
+  }
+
+  /// Catches a hand-back that reaches a pane that is not remote-controlled. A viewer-style member
+  /// that was only adopted, not enabled, keeps no owner until the user enables it, and the fake
+  /// shows the host asked it for nothing before then.
+  func testTheHostHandsBackOnlyOnceAMemberIsRemoteControlled() async throws {
+    let rig = try makeRig(members: [2], memberAccess: "disconnected")
+    let member = MarkedTabsApplet()
+
+    XCTAssertNotNil(rig.restored.paneArea.replace(NodeID(rawValue: 2), with: member))
+    member.markFirstTabOpenedByGroupOwner()
+
+    rig.authority.acting[rig.restored.scriptWindowID] = [5, 6]
+    rig.restored.adoptGroup(of: NodeID(rawValue: 2), by: GroupOwner(connection: 6))
+
+    XCTAssertEqual(member.handBacks, [])
+
+    rig.restored.enableRemoteControl(NodeID(rawValue: 2))
+
+    XCTAssertEqual(member.handBacks, [grant(6)])
+    XCTAssertEqual(member.tabOwner(of: member.tabID(0)), grant(6))
+  }
+
+  /// Replaces the pane's applet with a real browser that has the layout's own pane ID.
+  private func restoreBrowserMember(_ rig: Rig, pane: UInt64) throws -> BrowserApplet {
+    let made = BrowserApplet(
+      dataStore: .nonPersistent(),
+      services: BrowserServices(
+        searchEngine: { .duckDuckGo }, hsts: HSTSStore(), downloadsDirectory: { nil },
+        reveal: NoReveal(), capabilities: BrowserCapabilities.shipped,
+        privateCapabilities: PrivateCapabilityReport(available: [.userGestureScript]),
+        savePanel: { _, _, _ in nil }))
+
+    XCTAssertNotNil(rig.restored.paneArea.replace(NodeID(rawValue: pane), with: made))
+
+    return made
+  }
+
+  /// Catches a request row and a Give Group item that name different tabs, or none. A member with a
+  /// marked tab names it, and one with none says the controller can open its own, with the command
+  /// of its applet. The row and the item's subtitle come from the same phrases.
+  func testTheRequestRowAndTheGiveGroupSubtitleNameTheTabsTheActGives() async throws {
+    let rig = try makeRig()
+    let marked = MarkedTabsApplet()
+    let bare = MarkedTabsApplet()
+
+    marked.markedTitle = "build"
+    marked.markFirstTabOpenedByGroupOwner()
+    bare.tabOpenCommand = "open"
+
+    XCTAssertNotNil(rig.restored.paneArea.replace(NodeID(rawValue: 2), with: marked))
+    XCTAssertNotNil(rig.restored.paneArea.replace(NodeID(rawValue: 3), with: bare))
+
+    rig.authority.acting[rig.restored.scriptWindowID] = [5, 6]
+
+    let item = try giveGroupItem(rig, pane: 2, owner: 6)
+
+    XCTAssertEqual(
+      item.subtitle,
+      "Fake: Gives tab \u{201C}build\u{201D}. Fake: Gives no tab. It can open its own with open.")
+
+    let task = ask(rig)
+    let request = try await waitForRequest(rig)
+    let text = try XCTUnwrap(rig.restored.adoptionText(for: request))
+
+    XCTAssertTrue(text.contains("    Gives tab \u{201C}build\u{201D}."), text)
+    XCTAssertTrue(text.contains("    Gives no tab. It can open its own with open."), text)
+
+    rig.requests.decide(request.id, .deny)
+    _ = try await task.value
+  }
+
+  /// Catches a viewer member whose tabs the request row leaves out, since a viewer gives every tab.
+  func testTheRequestRowNamesEveryTabOfAViewerMember() async throws {
+    let rig = try makeRig(members: [2], owningMembers: true)
+    let viewer = try XCTUnwrap(
+      rig.restored.paneArea.applet(for: NodeID(rawValue: 2)) as? OwningMember)
+
+    viewer.tabCount = 2
+
+    let task = ask(rig)
+    let request = try await waitForRequest(rig)
+    let text = try XCTUnwrap(rig.restored.adoptionText(for: request))
+
+    XCTAssertTrue(text.contains("    Gives tabs "), text)
+    XCTAssertEqual(text.components(separatedBy: "\u{201C}").count - 1, 2, text)
+
+    rig.requests.decide(request.id, .deny)
+    _ = try await task.value
+  }
+
+  private func giveGroupItem(_ rig: Rig, pane: UInt64, owner: UInt64) throws -> NSMenuItem {
+    let view = try XCTUnwrap(rig.restored.paneArea.paneView(for: NodeID(rawValue: pane)))
+
+    view.controlMark = try mark(rig, pane)
+
+    let identifiers = view.controlMenu().items
+    let wanted = try XCTUnwrap(
+      try mark(rig, pane).adoptions.firstIndex { $0.owner == GroupOwner(connection: owner) })
+
+    return try XCTUnwrap(
+      identifiers.first { $0.accessibilityIdentifier() == "pane-control-adopt-\(wanted)" })
   }
 
   /// Catches a Give Group that adopts the group for a controller and leaves its members' tabs

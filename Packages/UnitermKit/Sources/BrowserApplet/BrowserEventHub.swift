@@ -48,6 +48,15 @@ final class BrowserEventHub {
   private let scheduler: BrowserWaitScheduler
 
   private var logs: [AppletTabID: BrowserEventLog] = [:]
+
+  /// The newest number each tab has used, for an event or for a change of control. It outlives the
+  /// tab's buffer, so a later buffer continues after it and a cursor from before never matches an
+  /// event of the later one. A tab's entry goes when the tab closes.
+  private var numbers: [AppletTabID: UInt64] = [:]
+
+  /// The number of each tab's latest change of control. A cursor below it is refused.
+  private var changes: [AppletTabID: UInt64] = [:]
+
   private var owners: [AppletTabID: AppletCaller] = [:]
   private var held: [AppletCaller: Set<AppletCommandPermission>] = [:]
   private var waiters: [Waiter] = []
@@ -83,13 +92,16 @@ final class BrowserEventHub {
     let left = logs.keys.filter { now[$0] != owners[$0] }
 
     for tab in left {
+      numbers[tab] = max(numbers[tab] ?? 0, logs[tab]?.newest ?? 0)
       logs[tab] = nil
       fail(
         waitersOn: tab,
         AppletCommandError(.notOwned, "the tab left this controller, so its events ended"))
     }
 
-    for tab in now.keys where logs[tab] == nil { logs[tab] = BrowserEventLog() }
+    for tab in now.keys where logs[tab] == nil {
+      logs[tab] = BrowserEventLog(startingAfter: numbers[tab] ?? 0)
+    }
 
     owners = now
 
@@ -97,6 +109,39 @@ final class BrowserEventHub {
 
     held = held.filter { owning.contains($0.key) }
   }
+
+  /// The pane's control changed. Each tab the hub knows takes a change number, one past the newest
+  /// number it has used, and no event sits at it. The calls waiting on the tab fail with a reason
+  /// that names the change. It runs before the applet releases its owners, so the tabs are still
+  /// known then.
+  func controlChanged() {
+    for tab in Set(logs.keys).union(numbers.keys) {
+      let number = max(numbers[tab] ?? 0, logs[tab]?.newest ?? 0) + 1
+
+      numbers[tab] = number
+      changes[tab] = number
+
+      fail(waitersOn: tab, ChangeOfControl.ended(number, "its events"))
+    }
+  }
+
+  /// The tab closed, so its numbers are of no use to any cursor.
+  func forget(tabs: [AppletTabID]) {
+    for tab in tabs {
+      numbers[tab] = nil
+      changes[tab] = nil
+    }
+  }
+
+  /// The number of the tab's latest change of control, or nil when none happened since it was
+  /// opened.
+  func change(of tab: AppletTabID) -> UInt64? { changes[tab] }
+
+  /// The latest change number of each tab.
+  var changesByTab: [AppletTabID: UInt64] { changes }
+
+  /// The newest change number of any tab, which a handle that belongs to the whole pane carries.
+  var latestChange: UInt64? { changes.values.max() }
 
   /// Notes the powers a caller holds for its whole run, as it sends a command.
   func note(_ caller: AppletCaller?, standing: Set<AppletCommandPermission>) {
@@ -132,7 +177,13 @@ final class BrowserEventHub {
     }
 
     guard let cursor else {
-      return .immediate(Self.reply(events: [], cursor: log.newest, dropped: 0, kinds: kinds))
+      return .immediate(
+        Self.reply(
+          events: [], cursor: log.newest, dropped: 0, kinds: kinds, changed: changes[tab]))
+    }
+
+    if let change = changes[tab], cursor < change {
+      throw ChangeOfControl.staleCursor(cursor, change: change)
     }
 
     guard cursor <= log.newest else {
@@ -173,14 +224,21 @@ final class BrowserEventHub {
       events: read.events.map(\.value), cursor: read.cursor, dropped: dropped, kinds: kinds)
   }
 
+  /// The reply a read gives. `changed` is the tab's latest change-of-control number, sent only on
+  /// a read with no cursor and only when there is one, so an older reader sees the keys it knew.
   nonisolated static func reply(
-    events: [JSONValue], cursor: UInt64, dropped: Int, kinds: Set<BrowserEventKind>
+    events: [JSONValue], cursor: UInt64, dropped: Int, kinds: Set<BrowserEventKind>,
+    changed: UInt64? = nil
   ) -> JSONValue {
-    .object([
+    var fields: [String: JSONValue] = [
       "events": .array(events), "cursor": .number(Double(cursor)),
       "dropped": .number(Double(dropped)),
       "kinds": .array(kinds.map(\.rawValue).sorted().map { .string($0) }),
-    ])
+    ]
+
+    if let changed { fields["changed"] = .number(Double(changed)) }
+
+    return .object(fields)
   }
 
   // MARK: Waiting
@@ -253,6 +311,8 @@ final class BrowserEventHub {
 
     waiters = []
     logs = [:]
+    numbers = [:]
+    changes = [:]
     owners = [:]
     held = [:]
 

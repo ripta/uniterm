@@ -44,6 +44,8 @@ extension BrowserApplet {
   func endRun(of caller: AppletCaller?) -> [BrowserTab] {
     let ended = tabs(endedBy: caller)
 
+    if caller == nil { noteEndedHandles(of: ended) }
+
     endSaves(of: caller)
 
     for tab in ended { tab.scripts.removeInjections() }
@@ -61,6 +63,8 @@ extension BrowserApplet {
       tab.resetPageSettings()
       tab.endDirectControl()
     }
+
+    rawHub.endChangeOfControl()
 
     var marked: [BrowserTab] = []
 
@@ -84,6 +88,47 @@ extension BrowserApplet {
     for tab in ended { popupOwners[tab.id] = nil }
 
     return marked
+  }
+
+  /// Records the handles a change of control is about to end, each with the number the change took
+  /// in its tab. A command that names one later is refused with the change named. A save belongs to
+  /// the whole pane, so it carries the newest number of any tab. A tab the event hub gave no number
+  /// has no run state a controller could name.
+  ///
+  /// Workers have no handle a command names, so none is recorded for them.
+  private func noteEndedHandles(of ended: [BrowserTab]) {
+    for tab in ended {
+      guard let change = eventHub.change(of: tab.id) else { continue }
+
+      for injection in tab.scripts.injections {
+        endedHandles.record(
+          EndedHandles.Key(kind: .injection, tab: tab.id, id: injection.id), change: change)
+      }
+
+      for rule in tab.controlRuleReferences {
+        endedHandles.record(
+          EndedHandles.Key(kind: .rule, tab: tab.id, id: rule), change: change)
+      }
+
+      for breakpoint in tab.breakpointReferences {
+        endedHandles.record(
+          EndedHandles.Key(kind: .breakpoint, tab: tab.id, id: breakpoint), change: change)
+      }
+    }
+
+    for (handle, tab) in results.heldHandles {
+      guard let change = eventHub.change(of: tab) else { continue }
+
+      endedHandles.record(EndedHandles.Key(kind: .result, tab: tab, id: handle), change: change)
+    }
+
+    if let change = eventHub.latestChange {
+      for handle in heldSaveHandles {
+        endedHandles.record(EndedHandles.Key(kind: .save, tab: nil, id: handle), change: change)
+      }
+    }
+
+    rawHub.noteChangeOfControl(eventHub.changesByTab)
   }
 
   /// Starts the removal of the registrations a run added. It never waits, and it is bounded, so a

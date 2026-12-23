@@ -79,7 +79,9 @@ extension BrowserApplet {
     }
 
     guard owned.removeBreakpoint(reference) else {
-      throw AppletCommandError(.notFound, "that breakpoint is not held on this tab")
+      throw endedRefusal(
+        .breakpoint, reference, on: owned.id, "that breakpoint is not held on this tab",
+        ended: "that breakpoint")
     }
 
     return .immediate(.object(["removed": .bool(true)]))

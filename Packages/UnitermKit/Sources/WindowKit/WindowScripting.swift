@@ -902,12 +902,14 @@ public final class WindowScripting: ScriptWindowAPI {
       guard controller.paneActionsEnabled else { throw Self.waitingForAnAnswer }
     }
 
-    let owner = AppletCaller(grant: GroupOwner(connection: caller.connection).description)
+    let groupOwner = GroupOwner(connection: caller.connection)
+    let owner = AppletCaller(grant: groupOwner.description)
+    let ownsGroup = controller.owner(of: pane) == groupOwner
 
     guard
       let tab = try windows.spend(
         .opening, for: budget,
-        { opener.openTab(startingIn: start, for: owner) })
+        { opener.openTab(startingIn: start, for: owner, byGroupOwner: ownsGroup) })
     else {
       throw ScriptCallError.refused("the tab did not open")
     }
@@ -1457,14 +1459,15 @@ public final class WindowScripting: ScriptWindowAPI {
           }
         },
         reads: CommandReads(opened: opened, access: access),
-        caller: {
+        caller: { [weak controller] in
           CommandCaller(
             identity: grant, permissions: Self.appletPermissions(powers()),
             standing: standing.map { Self.appletPermissions($0()) },
             inputFolder: inputFolder().map {
               AppletInputFolder(folder: $0.folder, comparison: $0.comparison, protected: .current)
             },
-            budget: budget)
+            budget: budget,
+            ownsPaneGroup: controller?.owner(of: pane) == GroupOwner(connection: caller.connection))
         },
         tab: tab,
         answer: { continuation.resume(returning: $0) })

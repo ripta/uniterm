@@ -255,6 +255,9 @@ class FakeApplet: Applet {
 
   /// The caller each `openTab(startingIn:for:)` was given, in order. Nil is the user's own open.
   var openedTabCallers: [AppletCaller?] = []
+
+  /// What the host said about each open: whether the caller owns the group the pane belongs to.
+  var openedTabByGroupOwner: [Bool] = []
   var openedTabs = 0
   var tabsClosed = 0
 
@@ -699,15 +702,62 @@ extension AppletHost {
 extension FakeApplet: TabOpening {
   var newTabHint: DirectoryHint? { newTabHintValue }
 
-  func openTab(startingIn directory: ResolvedDirectory?, for caller: AppletCaller?) -> AppletTabID?
-  {
+  func openTab(
+    startingIn directory: ResolvedDirectory?, for caller: AppletCaller?, byGroupOwner: Bool
+  ) -> AppletTabID? {
     guard canOpenTab, !refusesOpenedTab else { return nil }
 
     openedTabDirectories.append(directory?.path)
     openedTabCallers.append(caller)
+    openedTabByGroupOwner.append(byGroupOwner)
     openTab()
 
     return tabID(tabCount - 1)
+  }
+}
+
+/// A member that follows the terminal's and the browser's owner rule. Every new control generation
+/// clears its owners, and a tab marked as opened by the group's owner has an owner again only when
+/// the host hands it back. A test marks tabs through `mark`, or the host does through the first tab.
+@MainActor
+final class MarkedTabsApplet: FakeApplet, GroupMarkedTabOwning {
+  private(set) var marked: Set<AppletTabID> = []
+  private var generation: UInt64?
+
+  /// The grants the host handed the marked tabs to, oldest first.
+  private(set) var handBacks: [AppletCaller] = []
+
+  var tabOpenCommand = "open-tab"
+
+  /// The title every marked tab reports to the consent text.
+  var markedTitle = "Marked"
+
+  var markedTabTitles: [String] { tabIDs.filter { marked.contains($0) }.map { _ in markedTitle } }
+
+  func mark(_ index: Int) { marked.insert(tabID(index)) }
+
+  func markFirstTabOpenedByGroupOwner() { mark(0) }
+
+  func adoptFirstTab(for caller: AppletCaller) {
+    tabOwners[tabID(0)] = caller
+    mark(0)
+  }
+
+  func tabOwner(of tab: AppletTabID) -> AppletCaller? { tabOwners[tab] }
+
+  func handMarkedTabs(to caller: AppletCaller) {
+    handBacks.append(caller)
+
+    for id in marked { tabOwners[id] = caller }
+  }
+
+  override func controlDidChange(_ control: PaneControl) {
+    super.controlDidChange(control)
+
+    if control.generation != generation {
+      generation = control.generation
+      tabOwners = [:]
+    }
   }
 }
 

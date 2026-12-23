@@ -131,6 +131,22 @@ final class TabSetFileTests: XCTestCase {
 
   // MARK: Filters
 
+  /// Catches a tab-set file that carries the group owner's mark. The mark belongs to the layout
+  /// payload only, so a marked record saves the bytes an unmarked one does.
+  func testTheMarkNeverEntersATabSetFile() throws {
+    let marked = TabSet(
+      storing: [.init(url: "https://example.com/a", title: "A", openedByGroupOwner: true)],
+      selected: 0)
+    let plain = TabSet(
+      storing: [.init(url: "https://example.com/a", title: "A")], selected: 0)
+
+    for format in [TabSetFormat.tabSet, .uriList, .bookmarks] {
+      XCTAssertEqual(try text(marked, format), try text(plain, format))
+    }
+
+    XCTAssertFalse(try text(marked, .tabSet).contains("openedByGroupOwner"))
+  }
+
   /// Catches a save that trusts a tab's stored values. A `javascript:`, `blob:`, `data:`, or
   /// `file:` URL, a URL over 32 KiB, and a string that does not parse each become nothing
   /// storable, without a trap. A title over 512 characters is cut, and an empty title is none.

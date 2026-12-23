@@ -20,7 +20,7 @@ import WebKit
 /// navigation each have a source, and the policy is the one place that says what that source may
 /// load. A refused address leaves the page where it was.
 @MainActor
-public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwning,
+public final class BrowserApplet: Applet, TabOpening, URLTabOpening, GroupMarkedTabOwning,
   BrowserTabDelegate,
   BrowserDownloadsDelegate, PageWaitListener
 {
@@ -121,7 +121,9 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
 
   /// The tabs controllers opened, by the grant that opened each. A tab a page opened, a tab
   /// reopened with Cmd-Shift-T, and a restored tab never enter it. It empties when the pane's
-  /// control moves to a new generation and when a grant ends.
+  /// control moves to a new generation and when a grant ends. After a new generation, the host gives
+  /// the tabs the group's owner opened back to that owner while the pane is remote-controlled,
+  /// through `handMarkedTabs(to:)`.
   ///
   /// Every writer in the module goes through `setOwner` and `setOwners`, which do the work for the
   /// tabs they name. Assigning the whole table, as a test does, changes the tabs that differ.
@@ -180,6 +182,9 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
   /// The page events of the tabs controllers opened, and the next-events calls waiting on them.
   private(set) lazy var eventHub = BrowserEventHub(
     limits: services.eventLimits, scheduler: services.waitScheduler)
+
+  /// The handles the last changes of control ended, so a command that names one is told why.
+  let endedHandles = EndedHandles()
 
   /// The raw events of the tabs controllers opened, in rings of their own, and the calls waiting on
   /// them.
@@ -507,7 +512,9 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     payloadBuilds += 1
 
     return AppletDescription(
-      type: BrowserDescription.typeID, version: BrowserDescription.currentVersion,
+      type: BrowserDescription.typeID,
+      version: BrowserDescription.version(
+        hasMarkedTab: tabs.contains(where: { $0.record.openedByGroupOwner })),
       payload: .object([
         "tabs": .array(tabs.map(\.encodedRecord)),
         "selected": .number(Double(selectedIndex)),
@@ -785,9 +792,9 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
   /// Opens a blank tab as `openTab()` does. The directory is not used. The caller is not recorded,
   /// since a program opens a browser tab through the browser's own command, which names the owner.
   @discardableResult
-  public func openTab(startingIn directory: ResolvedDirectory?, for caller: AppletCaller?)
-    -> AppletTabID?
-  {
+  public func openTab(
+    startingIn directory: ResolvedDirectory?, for caller: AppletCaller?, byGroupOwner: Bool
+  ) -> AppletTabID? {
     guard !closed else { return nil }
 
     let opened = BrowserTab(
@@ -1020,7 +1027,8 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
 
     closedTabs.insert(
       BrowserDescription.ClosedTab(
-        stamp: host.issueCloseStamp(), index: index, title: Self.title(of: tab), tab: tab.record,
+        stamp: host.issueCloseStamp(), index: index, title: Self.title(of: tab),
+        tab: tab.record.forClosedEntry,
         interactionState: tab.liveInteractionData),
       at: 0)
 
@@ -1071,6 +1079,8 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     splice(removing: indexes, selecting: next - removed)
 
     setOwners(nil, for: Array(leavingIDs))
+    eventHub.forget(tabs: Array(leavingIDs))
+    endedHandles.forget(tabs: leavingIDs)
 
     for tab in leaving {
       popupOwners[tab.id] = nil
@@ -1118,7 +1128,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     }
 
     let reopened = BrowserTab(
-      id: .make(), record: entry.tab, dataStore: dataStore, hsts: services.hsts,
+      id: .make(), record: entry.tab.forClosedEntry, dataStore: dataStore, hsts: services.hsts,
       blocking: services.makeTabBlocking(),
       clock: services.clock,
       restoredState: entry.interactionState, hang: services.hang)
@@ -2058,7 +2068,10 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
 
       ownerTable[id] = owner
 
-      if let owner { tabsByOwner[owner, default: []].insert(id) }
+      if let owner {
+        tabsByOwner[owner, default: []].insert(id)
+        sparedTabs.remove(id)
+      }
     }
 
     eventHub.reconcile(owners: ownerTable)

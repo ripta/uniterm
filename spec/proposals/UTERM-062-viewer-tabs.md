@@ -1361,3 +1361,5 @@ open, switch, close, reopen, and a look at the tab bar in light and dark.
 - ADR-14: a controller controls what it opened
 - ADR-15 (proposed): an action means one thing, whoever starts it
 - [ADR-16](../adr/ADR-16-a-program-can-name-what-it-made.md) (proposed): a program can name what it made
+- [UTERM-081](UTERM-081-a-controller-can-command-the-tabs-of-a-restored-pane-it-adopts.md), which hands a terminal or browser member only the tabs its group's controller opened, where a
+  viewer gives every tab
