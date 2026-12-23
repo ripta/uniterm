@@ -36,6 +36,7 @@
   may not address" changes that rule for a caller that can read the listing. UTERM-064 is frozen, so it gets a marker
   once this proposal is accepted.
 - UTERM-021 (implemented) — the set of powers a declaration may name grows by the two levels of the new power.
+- UTERM-028 (implemented) — the exec wire gains the query. See "Exec drivers get the query too".
 
 ## ADR Deviations
 
@@ -171,7 +172,7 @@ what it keeps, as the inspector shows them. The kept bytes never reach a program
 
 No main window is key while another app is active, or while a uniterm panel is key. So the listing carries two fields.
 One says which window is key at the moment of the read, and may be on no window. The other says which main window was
-key most recently (`WindowKit/WindowSet.swift:339`), which holds while uniterm is in the background.
+key most recently (`WindowKit/WindowSet.swift:348`), which holds while uniterm is in the background.
 
 **Decided by:** user, 2026-12-22
 
@@ -238,9 +239,10 @@ consistent in itself. The result says when a window changed during the read. ADR
 
 ### Structure by default, and content on request
 
-A caller that does not say gets structure: windows, panes, tabs, types, titles, and state. A flag on the verb, and a
-matching option on the call, adds the content: saved descriptions, history, and the inspector's sections. A count
-stays fast and small.
+A caller that does not say gets the light listing: windows, panes, tabs, types, and state, with titles and directories
+where the caller may read them. A flag on the verb, and a matching option on the call, adds the heavy content: saved
+descriptions, history, and the inspector's sections. A count stays fast and small. A program that holds the structure
+level alone gets no title under either.
 
 **Decided by:** user, 2026-12-22
 
@@ -264,7 +266,7 @@ program does. The wire changes in place at version 0.
 - The verb's flags name a window, name a pane, and choose JSON. Each has a long form and a short form.
 - The verb's exit statuses follow `uniterm open`, with one more for a refused read.
 - A command is in a uniterm terminal when it passes the test `uniterm open` uses for a caller inside a session
-  (`ScriptHost/ScriptOpen.swift:233`).
+  (`openSession`, `ScriptHost/ScriptOpen.swift:176`).
 - The app's hello says whether it has the call, so a program never sends a call an older app would drop the connection
   on.
 - The JSON output is an external version, and stays at 0.
@@ -317,7 +319,8 @@ names a place by the identity the listing gave.
 ### The wire changes in place at version 0
 
 The new call joins ScriptWire with no new version, as ADR-13 and UTERM-063 require. The deploy units are the app and
-the programs that speak its wires: the `uniterm` command the app carries, an installed link to it, and controllers.
+the programs that speak its wires: the `uniterm` command the app carries, an installed link to it, controllers, and
+exec drivers.
 
 - A newer program against an older app, for the call: the older app cannot decode a call it does not know. It sends
   no refusal, records a protocol violation, and stops reading the connection (`ScriptHost/ScriptListener.swift:568`).
@@ -361,19 +364,19 @@ most on the wire today.
 ## Risks
 
 - **A reader learns everything the user has open.** That is what the listing is for, and it is also what UTERM-064's
-  one-error rule was written to prevent. Likelihood: certain for a reader, impact: medium. Mitigation: the power is
+  one-error rule was written to prevent. Likelihood: high, impact: medium. Mitigation: the power is
   separate, named in the approval, and never implied by another, and its structure level carries no content. A program
   outside a uniterm terminal that holds neither level learns nothing new, and a test pins that.
 - **Any program run in a uniterm terminal reads the listing without asking.** The read is given to the session, and a
   session cannot tell the command the user typed from one a program ran. A script can also run the command to read
-  what its own declaration does not name. Likelihood: certain, impact: medium. Accepted by the user: the shell already
+  what its own declaration does not name. Likelihood: high, impact: medium. Accepted by the user: the shell already
   runs as the user. It reads everything, under "A uniterm terminal reads everything the listing holds".
 - **A field hands over content another power guards.** A description's payload can hold a file's contents or a page's
   address. Likelihood: medium, impact: high. Mitigation: no field ships without its own decision under "How each field
   is gated", and a test pins the exact field set of the listing, as one pins `list-panes` today.
 - **The ADR-14 carve-out is worded wider than a read needs.** A loose text could let a later proposal reach panes for
   more than reading. Likelihood: low, impact: high. Mitigation: the carve-out covers only a read that changes nothing
-  and gives no target, and the user approves its text.
+  and gives no target, and the user approved its text.
 - **The field names become a contract.** Controllers and shell scripts will depend on them, and JSON printed by a
   command is read by programs uniterm does not build. Likelihood: high, impact: medium. Mitigation: every external
   version stays at 0, so a breaking change lands in place. An older program's message is refused, never
@@ -452,6 +455,7 @@ most on the wire today.
   listing. Its pane says the payload was withheld, and every other pane is still listed
 - Text a program may have set is cleaned and bounded on the way out, as `list-panes` does for titles
 - `docs/scripting.md` names every field, its level, and its gate
+- The scripting call returns one whole listing, and its level option defaults to the light listing
 
 ### M4: The uniterm command lists panes and tabs
 
@@ -462,7 +466,7 @@ most on the wire today.
 - Typed in a uniterm terminal, `uniterm list` reads with no prompt and no grant, from a disconnected pane too
 - Input typed into a REPL pane reads the same way, and a script file loaded there needs the power
 - A listing past the rate limit fails with a message that says so, in a terminal and in a REPL pane too
-- There it prints every field of the listing, the content level included
+- There, with the content flag, it prints every field of the listing
 - From a shell outside uniterm, the verb asks the user on each call and keeps no grant. One answer covers every part
   of one listing, as it covers a capture and its reads
 - The verb works from outside uniterm while no uniterm pane of the caller's is open
@@ -470,7 +474,9 @@ most on the wire today.
 - With no window named, the verb lists every window, and each says whether it is key and whether the command runs in
   it
 - The verb prints a table by default and JSON with a flag, and both carry the same data
-- With no flag the verb prints structure, and a flag adds the content
+- With no flag the verb prints the light listing, titles and directories included in a uniterm terminal, and a flag
+  adds the heavy content
+- The window flag and the pane flag narrow the output to that place
 - Each flag has a long form and a short form
 - A session too large for one reply prints as one whole listing, and the user sees no chunk
 - An app without the call is named in the verb's error, and the connection is not dropped
@@ -548,6 +554,9 @@ most on the wire today.
   place by its identity, so both are content. The proposed text of the ADR-14 carve-out is recorded under its
   decision, for the user's approval.
 - 2026-12-22: ADR-14 gained carve-out C3, with the wording the user approved.
+- 2026-12-22: A critique of the settled design corrected two citations, the risk likelihoods, and the wording of the
+  default listing, which named titles in the structure level. It added UTERM-028 to Impacts, exec drivers to the
+  deploy units, and three checks. Seven of its findings need the user and are not yet answered. (new-proposal)
 
 ## References
 
