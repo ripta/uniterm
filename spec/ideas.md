@@ -674,3 +674,166 @@ in the user's default browser and answer `accept`. The spec also asks for a warn
 
 Still open: whether the URL-mode consent form is worth building over Claude Code's own dialog, and whether a uniterm
 browser tab that no script or driver can reach would meet the spec's rule.
+
+## File explorer applet
+
+**Status:** open
+**Captured:** 2026-12-22
+
+A pane that lists a folder, lets the user move through the file system, and opens what they pick. Finding a file
+today means leaving for Finder, typing in a terminal, or using File > Open. Finder is too complicated for this, with
+its several views. The explorer has one view, a list.
+
+The pane shows one folder at a time. A bar at the top holds a Back button and the path as breadcrumbs, with the
+current folder last and in bold. Under it sits a header row with three columns: Name, Modified, and Size. Each row
+below is one entry of the folder, with an icon, its name, its modified time, and its size. A folder's icon is filled,
+as in Finder, and a file's icon is an outline. A folder shows no size. A name too long for its column ends in an
+ellipsis. The picked row is highlighted across its whole width. Opening a folder replaces the listing with that
+folder's entries, and Back returns to the folder before it. A status line at the bottom counts the entries, such as
+"6 items in spec".
+
+The Modified column shows a short form. An entry changed today shows its time as `HH:MM:SS`. An entry changed on an
+earlier day shows its date as `YYYY-MM-DD`. Hovering over the cell shows the full `YYYY-MM-DD HH:MM:SS` in a
+tooltip, so the short form loses nothing. The column is as wide as the date form, which is the wider of the two. A
+full timestamp on every row would need about half as much width again, which a narrow pane cannot spare.
+
+The pane holds several folders as tabs. Each tab is one folder, with its own Back history and its own picked row,
+and its title is the folder's name. When two tabs' folders share a name, each title shows more of its path, such as
+`uniterm/spec`, until the titles differ. The tab bar is the one every applet shares: a strip above the content with
+equal-width tabs and a close button on each, hidden while only one tab is open (`AppletKit/AppletTabBar.swift:221`).
+
+The listing shows every entry, hidden files included. Folders come first, then files, each sorted by name. There is
+no other sort order and no filter. The listing refreshes by itself when the folder changes on disk.
+
+The user drags entries out of the listing and drops files into it. A row dragged out carries its file, so it can go to
+another pane, which opens it, or to another app. Files dropped on the listing go into the folder it shows, and files
+dropped on a folder's row go into that folder. A drop moves the files. Holding Option copies them instead, as in
+Finder. A drop from another volume copies, since a move across volumes cannot be done in one step. When the folder
+already holds an entry with the same name, the drop is refused for that file and nothing is overwritten.
+
+The user can also rename an entry and move it to the Trash. So the explorer writes to the file system, not only
+reads it.
+
+Where other applets already have a rule, the explorer follows it. A pane opened from another pane starts in that
+pane's directory, as a new terminal pane does. It claims `public.folder` below the terminal's rank, so a folder still
+opens in a terminal by default and Open With offers the explorer. Its tabs start in a directory, so New Tab follows
+the terminal's rule: it opens a tab at once in the selected tab's folder (`AppletKit/TabOpening.swift:22`). Rename and
+Move to Trash are applet commands, so they sit in the menu and the palette like any applet's. Programs reach it as
+they reach any applet, through the commands and control modes it declares, with paths under the path-reading power.
+
+No applet does this. The shipped applet types are the terminal, the viewers, the browser, the REPL, Questions, and the
+canvas (`AppletCatalog/BuiltInApplets.swift:16`). The image viewer lists a folder only to step through its images
+(`ImageViewerModel/FolderScan.swift:38`). UTERM-015, UTERM-018, File > Open, and Open With cover how a file reaches
+an applet, not browsing for one. The "Scriptable sidebar" idea above is a window component that scripts program, not a
+pane.
+
+The parts around it exist. An applet asks its host to open a file, and the host walks to the nearest pane that opens
+it, or makes a new pane (`AppletKit/Applet.swift:195`, `WindowKit/RoutedOpener+Walk.swift:59`). So picking a file
+needs no new routing. Entering a folder has to stay inside the explorer, because a routed folder opens a terminal
+(`TerminalApplet/TerminalOpenDeclaration.swift:11`). The selected tab's folder is the applet's `currentDirectory`
+in the applet contract (`AppletKit/Applet.swift:389`), so a new terminal opened beside it starts there, with no
+hidden hand-off. The build needs a new applet target, its declaration in `BuiltInApplets`, a saved description so a
+restored pane returns to its tabs and their folders, and launcher and palette entries.
+
+Nothing found blocks it. The app is not sandboxed (`ENABLE_APP_SANDBOX = NO` in the Xcode project), so listing a
+folder needs no entitlement. Not checked: whether macOS asks before the app lists Desktop, Documents, or Downloads.
+`App/Info.plist` carries no usage strings, and a probe in a built app would settle it. Listing and stat calls must
+run off the main thread, since a path on a stalled mount may never answer. UTERM-050 fixed the same hazard for
+`currentDirectory`.
+
+Dragging is half built. The viewers and the browser already take a dropped file and open it
+(`TextViewerApplet/TextViewerView.swift:228`, `BrowserApplet/BrowserView.swift:222`), so a row dragged onto one
+needs nothing new there. No applet starts a file drag today, so the drag source is new. A pane that takes a drop
+itself keeps it from the host's open-as-a-batch path (`AppletKit/Applet.swift:200`), which is what the listing does
+with a drop. The copy or move behind a drop runs off the main thread, like the listing.
+
+The refresh has a mechanism to build on. The text and map viewers already watch a file and its folder through a
+dispatch source on a descriptor, on a queue of the watcher's own (`FileWatching/FileWatcher.swift:230`). That
+watcher delivers only when its one file changes, so the explorer needs a form that reports any change in the folder.
+A dispatch source on a folder fires when an entry is added, removed, or renamed. It does not fire when a file already
+in the folder is written, so that file's Modified and Size would go stale.
+
+Still open: how the listing learns that a file in it was written. FSEvents reports that, and the dispatch source does
+not.
+
+## CLI: list and query panes and tabs
+
+**Status:** open
+**Captured:** 2026-12-22
+**Extends:** "Automations scriptable from Bash"
+
+Give the `uniterm` command a verb that lists or queries panes and tabs, so a shell script can ask how many panes a
+window has, how many tabs a pane has, and what each pane and tab reports. The output is structured, such as JSON, so
+a pipeline can read it. "Automations scriptable from Bash" above covers the general wish for direct CLI operations,
+and its two refinements ask how a Bash caller gets its authority and how replies are encoded. None of them names a
+query verb, the counts, or the fields it answers with.
+
+The command has `run`, `lint`, `open`, `ask`, and `controller`, and nothing that reads a pane
+(`ScriptRuntime/ScriptHelperMain.swift:82`). The only route from a shell today is a Janet file that calls
+`list-panes` and prints the reply, run with `uniterm run`. Janet has `list-windows`, `list-panes`, `find-panes`,
+and `find-tabs`, all under the pane-control permission (`ScriptWire/ScriptCallTable.swift:101`). A pane record
+holds `:window-id`, `:pane-id`, `:applet`, `:control`, `:owner`, `:title`, `:focused`, `:tabs`, and
+`:held-directory` when the applet reports a directory. A tab record holds `:window-id`, `:pane-id`, `:tab-id`,
+`:title`, `:owner`, and `:selected` (`WindowKit/ListPanesProjection.swift:58`).
+
+The plumbing is buildable. The verb is another branch beside `open` and `ask` in `ScriptHelperMain.swift`, it
+finds the socket as they do, and it can send the wire calls that exist. Rendering the reply as JSON is the client's
+work. The limit is authority, not code. A pane the user makes starts disconnected, and `list-panes` refuses a caller
+whose own pane is disconnected and who owns no group (`WindowKit/WindowScripting.swift:2119`). After Enable Remote
+Control it lists only the caller's own pane and the members of groups its connection owns
+(`WindowKit/MainWindowController+Control.swift:89`). A shell command's fresh connection owns no group, so the verb
+would answer with one pane at most, and never a window's true count. A shell outside uniterm has no window at all
+until it opens a pane. The useful form therefore waits on "Scripting: see every pane of a window" below.
+
+Still open: the verb's name and whether one verb or several cover windows, panes, and tabs; whether it takes the
+`find-panes` query keys as flags; the output format and exit statuses; and how a place's identity is printed so a
+later command can name it.
+
+## Scripting: see every pane of a window
+
+**Status:** open
+**Captured:** 2026-12-22
+**Extends:** `list-panes` at `WindowKit/WindowScripting.swift:528`, and "Scripting: ask a pane or tab what it shows"
+
+Let the user's own script see a whole window: every pane in it, each pane's tabs, and the state the Pane Inspector
+shows. Three things are missing today.
+
+- The listing is scoped to the caller. `list-panes` returns the caller's own pane and the members of groups it
+  owns, while they are remote-controlled. Its length is not the window's pane count.
+- No call reaches the window the user is in. A program names its own window or the one it opened
+  (`WindowKit/WindowScripting.swift:2080`), and nothing answers for the focused window or for all windows.
+- The script record is a fixed subset of what the inspector reads. The inspector also shows the driver kind, the
+  control generation, the group owner, the group's saved controller, a pending adoption request, the saved control
+  intent, and whether the pane is running something (`WindowKit/PaneInspection.swift:138`). It shows a row for
+  each controller, with its standing, owner, name, program, package ID, and version digest. It shows the markers
+  beside the badge, and the saved description with its type, version, payload, undo-only part, and verbatim bytes.
+  It shows each applet's own sections for the pane and for each tab, and each tab's ID. None of these reaches a
+  script.
+
+"Scripting: ask a pane or tab what it shows" above covers the applet's own state, such as a viewer's file path, the
+data viewer's sheet, and the browser's address. It does not cover the panes a caller cannot address, another
+window, or the window-side fields in the list above. UTERM-048 shows all of it to the user and to no program.
+
+The data is already gathered. One snapshot type holds every field the panel shows, and several are marked for the
+inspector only (`WindowKit/PaneSnapshot.swift:39`). The work is a new call or a wider projection, a power the user
+approves, the wire change in place at version 0, and `docs/scripting.md`. Four settled decisions stand in the way,
+and each needs the user:
+
+1. UTERM-004 "Trust follows the pane tree" says a program addresses its own source pane and the panes of groups it
+   owns, and is not trusted with unrelated siblings. ADR-14 P2 limits a run's windows to its source window and the
+   ones it opened. P3 lets the user widen a run's targets. Seeing other panes needs a read-only grant the user
+   makes, and reading another window likely needs an amendment to ADR-14.
+2. UTERM-048 "One snapshot, and scripts see a fixed subset" says a field the snapshot gains does not reach scripts
+   without its own decision. Passing every field would silently widen what an approved controller reads. A separate
+   declared power is not silent, so each field needs its decision and no reversal.
+3. UTERM-064 gives one error for a place that is not open and a place that is not the caller's, so a program cannot
+   probe what the user has open (`docs/scripting.md:78`). A listing of every pane tells the caller exactly that.
+   The rule would need an exception for a caller that holds the grant.
+4. UTERM-064 and ADR-16 P3 say a command never takes its target from the user's focus. A listing that marks which
+   window is key fits, as `list-panes` already reports `:focused`. An alias for the focused window as a target
+   would break the rule.
+
+Still open: whether the grant covers one window or all; whether a disconnected pane is listed; which inspector
+fields a program may read, since controller rows name other programs and a description's payload can hold a user's
+file contents; how the read scope withholds fields for files outside it, as it does for titles and directories
+today; and whether the answer is a snapshot only, or a program can also wait for a change.
