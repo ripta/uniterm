@@ -12,6 +12,9 @@ folder. M1 checks the facts its design rests on, in throwaway virtual machines. 
 | UTERM-087 M1 | DONE |
 | UTERM-087 M2 | DONE |
 
+The run is finished. Both milestones are built and reviewed, and the row has moved to `history.md`. UTERM-087 stays
+accepted, since M3 to M16 remain.
+
 The row has no dependency. No row is held or blocked. The run is serial, with no row branch or worktree. The run and the
 row start from the snip marker that follows "Wrap five long lines in the command results report". The specs live in
 this repo, so the code commits are the specs commits.
