@@ -392,7 +392,112 @@ final class CommandMarksUITests: UnitermUITestCase {
     assertAFullScreenProgramGetsTheJumpKeys(app, window)
   }
 
+  /// Keeps the screenshots a person judges the stripes, the jump's mark, the menu, and a restored
+  /// tab from, in light. It catches a state that no longer comes up to be judged, and judges
+  /// nothing about how one looks.
+  func testCommandResultsForReviewInLight() throws {
+    try keepLooks(in: "light")
+  }
+
+  /// As `testCommandResultsForReviewInLight`, in dark.
+  func testCommandResultsForReviewInDark() throws {
+    try keepLooks(in: "dark")
+  }
+
   // MARK: Helpers
+
+  /// One launch and one relaunch, since only a relaunch brings back a command with no exit code:
+  /// the one still running at the quit.
+  private func keepLooks(in mode: String) throws {
+    let (app, window, terminal) = try launchShell(settings: ["appearance": mode])
+
+    run("true", in: app)
+    run("sleep 2", in: app)
+    run("sh -c \"sleep 3; exit 7\"", in: app)
+    run("sh -c \"exit 2\"", in: app)
+    app.typeText("read x\n")
+    XCTAssertTrue(
+      waitForStripe(in: window) { $0.hasPrefix("read x, running for ") }, "\(labels(in: window))")
+    keepLook(window, "stripes", in: mode)
+
+    stripe(of: "true", in: window).rightClick()
+
+    let lineItem = app.menuItems["terminal-context-copy-line"]
+
+    XCTAssertTrue(lineItem.appears(timeout: 5), "no menu on the stripe")
+    XCTAssertTrue(app.menuItems["terminal-context-copy-output"].exists)
+    keepLook(window, "context-menu", in: mode)
+    app.typeKey(.escape, modifierFlags: [])
+    XCTAssertTrue(waitUntilGone(lineItem, timeout: 5))
+
+    for (name, label) in [
+      ("target-on-running", "Jump target, read x, running for "),
+      ("target-on-failure", "Jump target, sh -c \"exit 2\", exit code 2, "),
+    ] {
+      app.typeKey(.upArrow, modifierFlags: .command)
+      XCTAssertTrue(
+        pollUntil(timeout: 10) {
+          self.target(in: window).exists && self.target(in: window).label.hasPrefix(label)
+        },
+        "\(name): \(target(in: window).exists ? target(in: window).label : "no target")")
+      keepLook(window, name, in: mode)
+    }
+
+    app.typeText("\n")
+    XCTAssertTrue(
+      waitForStripe(in: window) { $0.hasPrefix("read x, exit code 0, ran ") },
+      "\(labels(in: window))")
+    app.typeText("read y\n")
+    XCTAssertTrue(
+      waitForStripe(in: window) { $0.hasPrefix("read y, running for ") }, "\(labels(in: window))")
+
+    // The replay brings back every prompt on screen here, and the new shell adds one.
+    let prompts = promptCount(on: terminal)
+
+    app.typeKey("q", modifierFlags: .command)
+
+    let sheet = window.sheets.firstMatch
+
+    XCTAssertTrue(sheet.appears(timeout: 10), "quit never asked")
+    sheet.buttons["Quit"].click()
+    XCTAssertTrue(app.wait(for: .notRunning, timeout: 15))
+
+    let relaunched = launchApp(settings: ["appearance": mode])
+    let restored = waitForTerminal(in: relaunched)
+    let restoredWindow = mainWindow(in: relaunched)
+
+    let kept = [
+      "true, exit code 0, ",
+      "sh -c \"exit 2\", exit code 2, ",
+      "read y, no exit code, ",
+    ]
+
+    for prefix in kept {
+      XCTAssertTrue(
+        waitForStripe(in: restoredWindow) { $0.hasPrefix(prefix) },
+        "no restored stripe \(prefix): \(labels(in: restoredWindow))")
+    }
+
+    XCTAssertTrue(
+      pollUntil(timeout: 40) { self.promptCount(on: restored) > prompts },
+      "the new shell never showed a prompt: \(restored.value ?? "")")
+    keepLook(restoredWindow, "restored", in: mode)
+
+    relaunched.typeText("read z\n")
+    XCTAssertTrue(
+      waitForStripe(in: restoredWindow) { $0.hasPrefix("read z, running for ") },
+      "\(labels(in: restoredWindow))")
+    keepLook(restoredWindow, "four-stripes", in: mode)
+  }
+
+  private func keepLook(_ window: XCUIElement, _ name: String, in mode: String) {
+    settleForScreenshot()
+    keepForReview(window, check: "uterm-085-m6-command-results-look", name: "\(mode)-\(name)")
+  }
+
+  private func promptCount(on terminal: XCUIElement) -> Int {
+    (terminal.value as? String ?? "").components(separatedBy: "% ").count - 1
+  }
 
   /// The program takes the alternate screen, asks for the kitty keyboard protocol, which is how a
   /// program reads a Command key, and shows what it is sent.
@@ -492,7 +597,7 @@ final class CommandMarksUITests: UnitermUITestCase {
 
   /// Launches with a `.zshrc` of this class's own, whose short prompt the tests find on screen.
   private func launchShell(
-    copyingTo board: NSPasteboard? = nil
+    copyingTo board: NSPasteboard? = nil, settings: [String: String] = [:]
   ) throws -> (XCUIApplication, XCUIElement, XCUIElement) {
     try write("PROMPT=\"%% \"\n", to: scratch + "-shell/.zshrc")
 
@@ -500,7 +605,7 @@ final class CommandMarksUITests: UnitermUITestCase {
 
     if let board { environment["UNITERM_TEST_TERMINAL_PASTEBOARD"] = board.name.rawValue }
 
-    let app = launchApp(environment: environment)
+    let app = launchApp(environment: environment, settings: settings)
     let terminal = waitForTerminal(in: app)
 
     return (app, mainWindow(in: app), terminal)

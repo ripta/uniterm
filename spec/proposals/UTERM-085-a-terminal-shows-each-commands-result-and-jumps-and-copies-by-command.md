@@ -992,7 +992,9 @@ Amended 2026-12-23; see Decision Log.
 
 ### M6: The user's checks
 
-**Status:** NOT STARTED
+**Status:** DONE
+
+Amended 2026-12-23; see Decision Log.
 
 Checks that only a person can judge.
 
@@ -1001,6 +1003,28 @@ Checks that only a person can judge.
 - The user runs the jump and the copy commands in the shells and prompt themes they use, and confirms each acts on the
   command they expect. A tab running macOS's `/bin/bash` shows what a tab with no marks should
 - The user relaunches uniterm and confirms a restored tab's commands look and act as they did before
+- The user reviews screenshots of the stripes, the details, the jump's target, the context menu, and a restored tab, in
+  light and dark
+- The user hears VoiceOver read a stripe
+- The user hears VoiceOver read the jump target's arrowhead
+- The user runs Copy Command Line under their own starship prompt in bash, after a resize
+
+**As built:**
+
+- The milestone changes no product code.
+- Two UI tests keep twelve screenshots, six states in light and dark, under the review id
+  `uterm-085-m6-command-results-look`: the stripes and their details, the context menu, the target on a running command
+  and on a failed one, a restored tab, and a restored tab with a command running, which holds all four stripe colors.
+  The tests check that each state is present and judge nothing about the look. The drawn codes and durations are hidden
+  from accessibility, so no assertion sees one. Only someone looking at the pictures does.
+- Each is a capture of the window. The gray stripe is the command that was still running at the quit.
+- The files are in `.build/reviews/uterm-085-m6-command-results-look/`, which git does not track. A later run of the
+  tests keeps new ones in its result bundle.
+- The steps for each check are in the session report.
+- Still waiting for the user: the review of those screenshots, the look at rest and in motion, both VoiceOver checks,
+  the jumps and the copies in their shells and prompt themes, Copy Command Line under starship in bash, a `/bin/bash`
+  tab, and the relaunch. No one has confirmed the look.
+- The hand-check bundle was not regenerated.
 
 ## Decision Log
 
@@ -1232,6 +1256,10 @@ Checks that only a person can judge.
   mark, a file that does not fit its text, and the replay of a session that has not shown it yet. A command still
   running at quit comes back with no code, so the status bar segment then shows none, as after any command whose shell
   reported none. (work-queue, best guess)
+- 2026-12-23: Amended M6. Its checks now also name the review of the screenshots, both VoiceOver checks, and Copy
+  Command Line under starship in bash. M2 and M3 left the VoiceOver checks to the user, and M4 left the copy under
+  starship. The screenshot review comes from M6 itself, as in UTERM-084 M4. The last milestone now lists every check
+  that waits. (work-queue, best guess)
 
 ## References
 

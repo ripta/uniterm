@@ -15,7 +15,7 @@ line or its output. It rests on a new patch to the pinned Ghostty, the library t
 | UTERM-085 M3 | DONE |
 | UTERM-085 M4 | DONE |
 | UTERM-085 M5 | DONE |
-| UTERM-085 M6 | IN PROGRESS |
+| UTERM-085 M6 | DONE |
 
 The run paused after M1 at the user's request on 2026-12-22, and resumed the same day at M2.
 
@@ -527,6 +527,308 @@ tab's scrollback on the main thread.
 ### Changes outside the repo
 
 The implementer's scratch Ghostty tree is still in the session's scratchpad under `m5`.
+
+## M6: the user's checks
+
+Status: DONE, with the user's checks still waiting.
+
+### What landed
+
+One commit, "Keep review screenshots of a terminal's command results". No product code changed. Two UI tests keep twelve
+screenshots, six states in light and dark, and judge nothing about the look. The steps for each check that waits on the
+user are below.
+
+The screenshots are in `.build/reviews/uterm-085-m6-command-results-look/`, which git ignores: `stripes`,
+`context-menu`, `target-on-running`, `target-on-failure`, `restored`, and `four-stripes`, each as `light-` and
+`dark-`. The implementer, the reviewer, and the coordinator opened them. Each shows what its name says, and none shows
+a defect of this row.
+
+### Checks
+
+| Check | Result |
+|---|---|
+| `make fmt-check`, `lint`, `check` | Pass |
+| `CommandMarksUITests` | 14 tests, 0 failures |
+
+- **Scope:** the plan's. No package suite ran, since the change is one UI test file and the proposal.
+- **Reach check:** the coordinator made it without an agent. A UI test file and a proposal reach no security, access,
+  stored data, or format.
+- **UI run:** it opened no session outside the build and left no crash report.
+- **Test cost:** the two new tests take about 17 seconds each, and the class 105 seconds.
+
+### Review findings
+
+| Finding | Disposition |
+|---|---|
+| The capture question named a command that leaves the stripes out of the image | Fixed in the steps below |
+| "Open a new tab in that shell" cannot be done, since uniterm picks one shell at its start | Fixed in the steps below |
+| A Decision Log entry gave a wrong source for the screenshot review | Corrected |
+| Five notes on the steps and on As built | All taken |
+
+The ADR check found nothing the change touches.
+
+### Bugs found
+
+- **Open:** a restored terminal tab gains one more "Last login" line at each relaunch, the newer above the older. The
+  reviewer read from the code that it predates this row. Filed as
+  `bugs/20261223-a-restored-terminal-tab-gains-a-last-login-line-at-each-relaunch.md`.
+
+### Best guesses made in M6
+
+- M6's check list now names every check that waits on the user, from M2 to M6. The Decision Log says so.
+- The hand-check bundle was not regenerated.
+- The launch lines in the steps come from reading the source. Nobody has tried them.
+
+### Left to the user
+
+None of these has been done. No one has confirmed the look. Each check needs a uniterm built from this branch with
+`make build`, on a Mac with Xcode. `make run` builds and starts it. Each step is one action, and each "Expect" line
+belongs to the step it sits under. The suggested ids are for a later `/hand-checks` run.
+
+#### Review the screenshots: `uterm-085-m6-command-results-look`
+
+1. Open `.build/reviews/uterm-085-m6-command-results-look/` in the checkout.
+2. Look at `light-stripes.png`, then `dark-stripes.png`.
+   - Expect: green stripes, wider red stripes, and a blue one beside `read x` with no text after it. A failed command
+     shows its code, and a duration shows from 2 seconds.
+3. Look at `light-context-menu.png` and `dark-context-menu.png`.
+   - Expect: the menu holds Copy Command Line and Copy Command Output, and nothing else.
+4. Look at the two `target-on-running` files.
+   - Expect: a blue arrowhead over the blue stripe of `read x`, told apart by its shape.
+5. Look at the two `target-on-failure` files.
+   - Expect: the arrowhead sits at the prompt row of `sh -c "exit 2"`, and the stripe stays red.
+6. Look at the two `restored` files.
+   - Expect: `true`, `sleep 2`, and the two `sh -c` commands have the same stripes and details as in the
+     `stripes` files. A gray stripe is beside `read y`, and the status bar shows no code. The finished `read x`
+     and `read y` are in no picture from before the quit, so there is nothing to compare them with.
+7. Look at the two `four-stripes` files.
+   - Expect: green, red, gray, and blue can be told apart.
+
+Each restored picture has two "Last login" lines at the top, the newer one above the older.
+
+#### The look at rest and in motion: `uterm-085-m6-stripes-in-motion`
+
+Needs a trackpad. Run it in a zsh tab.
+
+1. Run `true`.
+2. Run `false`.
+3. Run `sleep 3`.
+4. Run `seq 500`.
+5. Scroll up slowly.
+   - Expect: each stripe stays beside its own command's rows.
+6. Scroll up and down fast.
+   - Expect: no stripe lags behind its rows or sits beside another command's rows.
+7. Drag the window's corner to make it narrower, then wider.
+   - Expect: the stripes follow their rows, and no code or duration covers terminal text.
+8. Choose Bigger Text three times with Cmd-+.
+   - Expect: the stripes grow with the rows and stay beside them.
+9. Run `sleep 30`.
+10. Scroll up and down while it runs.
+    - Expect: the blue stripe stays with its command and does not move by itself.
+
+#### VoiceOver on a stripe: `uterm-085-m2-voiceover-stripe`
+
+Needs VoiceOver. Run it in a zsh tab.
+
+1. Run `true`.
+2. Run `sh -c "sleep 3; exit 7"`.
+3. Run `read x` and leave it waiting.
+4. Quit uniterm with Cmd-Q.
+5. Press Quit in the "Quit uniterm?" sheet.
+6. Start uniterm again.
+7. Run `read y` and leave it waiting.
+8. Turn VoiceOver on with Cmd-F5.
+9. Move the VoiceOver cursor into the group named "Command results".
+10. Move to the stripe of `true`.
+    - Expect: VoiceOver says the command line, "exit code 0", and how long it ran.
+11. Move to the stripe of the failed command.
+    - Expect: it says the command line, "exit code 7", and how long it ran.
+12. Move to the stripe of `read x`.
+    - Expect: it says the command line, "no exit code", and how long it ran.
+13. Move to the stripe of `read y`.
+    - Expect: it says the command line and "running for" with a time.
+
+#### VoiceOver on the jump's arrowhead: `uterm-085-m3-voiceover-jump-target`
+
+Needs VoiceOver. Run it in a zsh tab.
+
+1. Run `true`.
+2. Run `seq 100`.
+3. Turn VoiceOver on with Cmd-F5.
+4. Press Cmd-Up.
+5. Move the VoiceOver cursor to the arrowhead in "Command results".
+   - Expect: it says "Jump target," and then the summary of `seq 100`.
+6. Scroll until that command's first row leaves the view.
+7. Move through "Command results" again.
+   - Expect: no element says "Jump target".
+
+#### Jumps and copies in your own shells and theme: `uterm-085-m6-jumps-and-copies-own-shells`
+
+Do this once for each shell and prompt theme you use. It uses your own settings, since your prompt is under test. This
+also answers whether the marks hold up under your theme.
+
+uniterm picks one shell when it starts, and every new tab runs it. For that shell, open a new terminal tab. For any
+other shell, start a second instance from another terminal in the checkout. Run `mkdir -p /tmp/uc-shell`, then this
+command, with the shell's full path in place of `<path>`:
+
+```sh
+SHELL=<path> \
+  UNITERM_DEFAULTS_PATH=/tmp/uc-shell/defaults \
+  UNITERM_TERMINAL_DIR=/tmp/uc-shell/terminal \
+  UNITERM_LAYOUT_DIR=/tmp/uc-shell/layout \
+  UNITERM_BROWSER_DIR=/tmp/uc-shell/browser \
+  UNITERM_SCRIPT_DIR=/tmp/uc-shell/s \
+  UNITERM_CONTROLLER_RUNS_DIR=/tmp/uc-shell/runs \
+  UNITERM_CONTROLLER_POLICY_DIR=/tmp/uc-shell/policy \
+  UNITERM_SENT_DIR=/tmp/uc-shell/sent \
+  .build/DerivedData/Build/Products/Debug/uniterm.app/Contents/MacOS/uniterm
+```
+
+1. Run `ps -o comm= -p $$`, with `$fish_pid` in place of `$$` in fish, or `$pid` in elvish.
+   - Expect: the shell you mean to test.
+2. Run `clear`.
+3. Run `echo first`.
+4. Type `echo one two` over two lines and run it, with the shell's own way to continue a line, such as a trailing `\`
+   after `one` in zsh or bash.
+5. Run `false`.
+   - Expect: one stripe beside each of the three commands, the last one red, and none beside the idle prompt.
+6. Press Cmd-Up.
+   - Expect: the arrowhead sits on the prompt of `false`.
+7. Press Cmd-Up.
+   - Expect: it sits on the prompt of the two-line command.
+8. Press Cmd-Up.
+   - Expect: it sits on the prompt of `echo first`.
+9. Press Cmd-Down.
+   - Expect: it is back on the two-line command.
+10. Choose Terminal > Copy Command Line.
+11. Paste into an empty text document.
+    - Expect: the two lines as typed, with no prompt text.
+12. Choose Terminal > Copy Command Output.
+13. Paste into the document.
+    - Expect: `one two` and nothing else.
+14. Right-click the row of `echo first`.
+    - Expect: a menu with Copy Command Line and Copy Command Output only.
+15. Choose Copy Command Line.
+16. Paste.
+    - Expect: `echo first`.
+17. Right-click the stripe of `echo first`.
+18. Choose Copy Command Output.
+19. Paste.
+    - Expect: `first`.
+20. Make the window narrower.
+    - Expect: still one stripe for each command, also under a prompt that redraws itself.
+21. Right-click the stripe of `echo first`.
+22. Choose Copy Command Line.
+23. Paste.
+    - Expect: `echo first`.
+
+#### Copy Command Line under starship in bash: `uterm-085-m4-copy-line-starship-bash`
+
+The fault this checks was reproduced with a plain two-line prompt. starship itself was not run again after the fix. The
+tab must start as Homebrew's bash, with your own starship setup. When that is not your login shell, start a second
+instance from another terminal in the checkout, with throwaway state. A uniterm started from a terminal runs `SHELL`
+only when that terminal sets `TERM_PROGRAM`, so step 3 confirms the shell:
+
+1. Run `mkdir -p /tmp/uc-brew-bash`.
+2. Start uniterm with this command.
+   ```sh
+   SHELL=/opt/homebrew/bin/bash \
+     UNITERM_DEFAULTS_PATH=/tmp/uc-brew-bash/defaults \
+     UNITERM_TERMINAL_DIR=/tmp/uc-brew-bash/terminal \
+     UNITERM_LAYOUT_DIR=/tmp/uc-brew-bash/layout \
+     UNITERM_BROWSER_DIR=/tmp/uc-brew-bash/browser \
+     UNITERM_SCRIPT_DIR=/tmp/uc-brew-bash/s \
+     UNITERM_CONTROLLER_RUNS_DIR=/tmp/uc-brew-bash/runs \
+     UNITERM_CONTROLLER_POLICY_DIR=/tmp/uc-brew-bash/policy \
+     UNITERM_SENT_DIR=/tmp/uc-brew-bash/sent \
+     .build/DerivedData/Build/Products/Debug/uniterm.app/Contents/MacOS/uniterm
+   ```
+3. Run `echo $BASH_VERSION` in its terminal.
+   - Expect: a version newer than 3.2. When it prints 3.2 or nothing, the tab is not Homebrew's bash.
+4. Run `true`.
+5. Make the window narrower.
+6. Run `/bin/echo again`.
+7. Choose Terminal > Copy Command Line.
+8. Paste into an empty text document.
+   - Expect: `/bin/echo again`, with no `❯ ` or other prompt text in front.
+
+The fix is skipped when `PS1` holds `$(...)`, `${...}`, or a backquote, so note what was pasted either way.
+
+#### A `/bin/bash` tab has no marks: `uterm-085-m6-bin-bash-no-marks`
+
+Start a second instance from another terminal in the checkout, with throwaway state. A uniterm started from a terminal
+runs `SHELL` when that terminal sets `TERM_PROGRAM`, and step 3 confirms the shell. The launch lines in this list were
+read from the source and were not tried.
+
+1. Run `mkdir -p /tmp/uc-bin-bash`.
+2. Start uniterm with this command.
+   ```sh
+   SHELL=/bin/bash \
+     UNITERM_DEFAULTS_PATH=/tmp/uc-bin-bash/defaults \
+     UNITERM_TERMINAL_DIR=/tmp/uc-bin-bash/terminal \
+     UNITERM_LAYOUT_DIR=/tmp/uc-bin-bash/layout \
+     UNITERM_BROWSER_DIR=/tmp/uc-bin-bash/browser \
+     UNITERM_SCRIPT_DIR=/tmp/uc-bin-bash/s \
+     UNITERM_CONTROLLER_RUNS_DIR=/tmp/uc-bin-bash/runs \
+     UNITERM_CONTROLLER_POLICY_DIR=/tmp/uc-bin-bash/policy \
+     UNITERM_SENT_DIR=/tmp/uc-bin-bash/sent \
+     .build/DerivedData/Build/Products/Debug/uniterm.app/Contents/MacOS/uniterm
+   ```
+3. Run `echo $BASH_VERSION` in its terminal.
+   - Expect: a version that starts with 3.2, and no stripe beside the command.
+4. Press Cmd-Up.
+   - Expect: the status bar says "“Jump to Previous Prompt” did not run. This shell has sent no prompt marks. zsh,
+     fish, and a bash newer than macOS's own send them."
+5. Open the Terminal menu.
+   - Expect: Jump to Previous Prompt, Jump to Next Prompt, Copy Command Line, and Copy Command Output are dimmed.
+6. Close the menu with Escape.
+7. Press Cmd-K.
+8. Type `copy command`.
+   - Expect: both copy rows are unavailable and give the same reason.
+9. Press Escape.
+10. Right-click the row of the command.
+    - Expect: no menu with the two copies opens.
+
+#### A relaunch: `uterm-085-m6-relaunch-keeps-commands`
+
+This uses your own settings and layout. Run it in zsh, or your own shell.
+
+1. Open a new terminal tab.
+2. Run `echo second tab`.
+3. Open another new terminal tab.
+4. Run `echo kept`.
+5. Run `sleep 3`.
+6. Run `false`.
+7. Quit uniterm with Cmd-Q, confirming the sheet if one shows.
+8. Start uniterm again.
+   - Expect: the three commands have the same stripes and details as before, and the status bar shows the code 1.
+9. Press Cmd-Up.
+   - Expect: the arrowhead sits on the prompt of `false`.
+10. Press Cmd-Up twice more.
+    - Expect: it sits on the prompt of `echo kept`.
+11. Choose Terminal > Copy Command Output.
+12. Paste into an empty text document.
+    - Expect: `kept`.
+13. Choose Terminal > Copy Command Line.
+14. Paste.
+    - Expect: `echo kept`.
+15. Select the tab of `echo second tab`, which has not been selected since the start.
+    - Expect: its command has its stripe.
+16. Run `read x` and leave it waiting.
+17. Quit uniterm with Cmd-Q.
+18. Press Quit in the sheet.
+19. Start uniterm again.
+    - Expect: `read x` has a gray stripe, and the status bar shows no code.
+
+### A question for you, not a check: do pane captures fit "Programs cannot read command marks"?
+
+The proposal keeps programs from reading command marks. A program that is allowed to capture a pane sees the stripes,
+the codes, and the durations as pixels. No ADR rules that out. You can see what such a capture holds by choosing
+File > Save Pane Screenshot As… in a tab with stripes. File > Save Screenshot As… captures only the tab's content, which
+leaves out the gutter, the stripes, the codes, and the durations.
+
+- If the decision was about reading marks as data, captures stay as built.
+- If it was meant to cover pixels too, captures need a follow-up proposal.
 
 ## Edits seen but not made by this run
 
