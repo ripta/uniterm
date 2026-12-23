@@ -14,6 +14,7 @@
 - UTERM-064, for place identities, `find-panes`, and `find-tabs`
 - UTERM-069, for how a program that runs in no uniterm tab is admitted
 - UTERM-071, for the stand-in windows and panes that hold saved state this build cannot read
+- UTERM-028, for the exec wire that exec drivers speak
 
 ## Impacts
 
@@ -235,6 +236,41 @@ consistent in itself. The result says when a window changed during the read. ADR
 
 **Decided by:** user, 2026-12-22
 
+### Structure by default, and content on request
+
+A caller that does not say gets structure: windows, panes, tabs, types, titles, and state. A flag on the verb, and a
+matching option on the call, adds the content: saved descriptions, history, and the inspector's sections. A count
+stays fast and small.
+
+**Decided by:** user, 2026-12-22
+
+### No caller sees the parts of a large result
+
+A large result crosses the wire in chunks from a result handle, as `read-capture` reads a capture. `uniterm list` and
+the scripting call read every chunk and hand back one whole listing. No user and no script author handles a chunk.
+
+**Decided by:** user, 2026-12-22
+
+### Exec drivers get the query too
+
+The exec wire gains the same query, with its two levels and its limits. An exec driver declares the power as any
+program does. The wire changes in place at version 0.
+
+**Decided by:** user, 2026-12-22
+
+### The mechanics of the call and the verb
+
+- Text past its cap is cut, and the listing marks it as cut.
+- The verb's flags name a window, name a pane, and choose JSON. Each has a long form and a short form.
+- The verb's exit statuses follow `uniterm open`, with one more for a refused read.
+- A command is in a uniterm terminal when it passes the test `uniterm open` uses for a caller inside a session
+  (`ScriptHost/ScriptOpen.swift:233`).
+- The app's hello says whether it has the call, so a program never sends a call an older app would drop the connection
+  on.
+- The JSON output is an external version, and stays at 0.
+
+**Decided by:** user, 2026-12-22
+
 ### The power is its own, and list-panes stays as it is
 
 ADR-14 P8 says one granted power never silently grants another. P10 says a change in a permission's meaning cannot
@@ -280,24 +316,17 @@ The wire already bounds a reply. A reply's payload is at most 63 KiB, and a larg
 (`ScriptWire/ScriptProtocol.swift:117`, `ScriptHost/ScriptHost.swift:1373`). A string is at most 4,096 bytes
 (`ScriptWire/ScriptValue.swift:40`). No pane has a cap on its tabs, so a session with a few hundred tabs fills one
 reply before any inspector field. A bound that cuts the listing would break the count this proposal is for. So the
-counts of windows, panes, and tabs are always complete, whatever else a reply leaves for a later read. "The shape of
-the call" settles how the rest is read.
+counts of windows, panes, and tabs are always complete, whatever else a reply leaves for a later read. "No
+caller sees the parts of a large result" says how the rest is read.
 
 Reading the snapshots is main-thread work, and it is larger than the inspector's poll. The poll reads one pane and
 the sections of its expanded tabs (`WindowKit/PaneSnapshot.swift:180`). The listing reads every pane of every
 window, each pane's description, and every tab's sections, and several of those reads grow with a pane's tab count.
-"The shape of the call" settles the bound on that work.
+"The listing is gathered window by window" bounds that work.
 
 **Decided by:** new-proposal (ADR-08 with ADR-11 and ADR-14 P11), 2026-12-22
 
 ## Design Decisions (Open)
-
-### How the app tells a command in a uniterm terminal
-
-"A uniterm terminal reads without asking, and a program declares a power" gives a command in a uniterm terminal
-session the read with no prompt. `uniterm open` already tells a caller inside a session from one outside
-(`ScriptHost/ScriptOpen.swift:233`). Open: whether the listing uses that same test, and what a session that fails it
-is told.
 
 ### How each field is gated
 
@@ -323,30 +352,17 @@ withholds a title and a directory only for the viewers, whose panes name a user'
 (`SourceAccess/ReadScope.swift:208`). For a browser or a terminal it withholds nothing. So a listing of every pane
 with today's fields would hand a reader the title of every browser tab and every terminal's title and directory.
 
-### The shape of the call
+### Whether a caller can wait for a change
 
-"The listing is gathered window by window" settles the frame.
+- No addition. The listing is a snapshot of what is open now.
+- A wait that reports a pane or a tab that opened or closed. Adds scope: a standing read, which the rate budget then
+  has to bound.
 
-- How the parts are read: pages, or a result handle read in chunks as `read-capture` reads a capture. One window with
-  a pane of many tabs can pass the wire's 63 KiB, so a window may need more than one part.
-- Whether a caller can ask for less, such as counts only, or name the fields it wants, so a count never pays for
-  descriptions.
-- The caps: on each text field, on a description's payload, and what a reply says when a cap cut a field. A string is
-  4,096 bytes at most on the wire today.
-- The measured limit on one turn of the main thread, and what happens to a window whose single read passes it.
-- How a program learns that the app has the call. See "The wire changes in place at version 0" for what an older app
-  does with it.
-- A snapshot only, or also a way to wait for a change. A wait is a standing read, and the rate budget then has to
-  bound it too.
-- Whether the exec driver wire gets the same query. It lands in place at version 0 as well.
+### The caps and the measured limits
 
-### The command verb
-
-- The flags that narrow it to one window or one pane.
-- Whether it takes the `find-panes` query keys as flags.
-- The name of the flag for JSON, and the table's columns. Diagnostics go to stderr.
-- Its exit statuses, beside the ones `uniterm open` and `uniterm ask` use.
-- Whether its output is an external version, which UTERM-063 would hold at 0.
+The values come from measurement in M2: the cap on each text field and on a description's payload, the limit on one
+turn of the main thread, and what happens to a window whose single read passes that limit. A string is 4,096 bytes at
+most on the wire today.
 
 ## Risks
 
@@ -375,8 +391,8 @@ with today's fields would hand a reader the title of every browser tab and every
   over. Likelihood: high, impact: medium. Mitigation: a field reaches the listing only by its own decision, and the
   test that pins the exact field set fails when the snapshot gains one.
 - **A program that uses the call loses its session on an older app.** The older app drops the connection without a
-  refusal. Likelihood: low while the command ships inside the app, impact: medium. Accepted for now: every external
-  version is 0, and "The shape of the call" asks how a program learns that the app has the call.
+  refusal. Likelihood: low while the command ships inside the app, impact: medium. Mitigation: the app's hello
+  says whether it has the call, so a program does not send it to an app that lacks it.
 - **A listing is stale when it is used.** A pane can close between the listing and the next command. Likelihood:
   high, impact: low. Accepted: an identity names the same place until it closes and is never given to another
   place, so a stale one fails and never lands elsewhere.
@@ -460,15 +476,30 @@ with today's fields would hand a reader the title of every browser tab and every
 - With no window named, the verb lists every window, and each says whether it is key and whether the command runs in
   it
 - The verb prints a table by default and JSON with a flag, and both carry the same data
+- With no flag the verb prints structure, and a flag adds the content
+- Each flag has a long form and a short form
+- A session too large for one reply prints as one whole listing, and the user sees no chunk
+- An app without the call is named in the verb's error, and the connection is not dropped
 - `uniterm --help` names the verb, and `docs/scripting.md` documents its output and exit statuses
 
-### M5: The user's checks
+### M5: Exec drivers get the query
+
+**Status:** NOT STARTED
+
+- An exec driver that declares the power reads the listing over the exec wire, at the level it holds
+- An exec driver without the power is refused by name
+- The rate limit and the caps hold on the exec wire as they do for a script
+- An exec driver never handles a chunk it did not ask for: the result reaches it as the exec wire's documented
+  messages
+- `docs/scripting.md` documents the query under "Exec Drivers"
+
+### M6: The user's checks
 
 **Status:** NOT STARTED
 
 - The user reads the approval for each level of the power and confirms it says plainly what the program will see
-- The user runs the verb in a uniterm terminal with several windows open, and confirms that it does not ask and that
-  the counts and the state match the Pane Inspector
+- The user runs `uniterm list` in a uniterm terminal with several windows open, and confirms that it does not ask and
+  that the counts and the state match the Pane Inspector
 - The user runs the verb from another terminal app and confirms that it asks once
 
 ## Decision Log
@@ -511,6 +542,10 @@ with today's fields would hand a reader the title of every browser tab and every
 - 2026-12-22: Four more decisions settled: the verb is `uniterm list`, the REPL pane reads as a terminal does, one
   rate limit covers every reader, and the listing is gathered window by window. No candidate that deviates from ADR-08
   remains.
+- 2026-12-22: Structure is the default and content comes on request. No caller sees the parts of a large result: the
+  verb and the scripting call hand back one whole listing. The mechanics of the call and the verb are settled, with a
+  short form for every flag.
+- 2026-12-22: Exec drivers get the query on the exec wire, as a new milestone. (addition)
 
 ## References
 
