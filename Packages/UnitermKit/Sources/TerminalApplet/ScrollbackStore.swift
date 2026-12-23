@@ -1,11 +1,13 @@
 import Foundation
+import TerminalSurface
 import os
 
 /// Keeps terminal tabs' scrollback from a quit to the next launch.
 ///
-/// Each tab's text is one file, named by an ID that the tab's description holds. A restore reads
-/// the file and deletes it, so the text is on disk only between a quit and the launch after it.
-/// The folder and the files are private to the user.
+/// Each tab's text is one file, named by an ID that the tab's description holds. A tab with command
+/// marks has a second file under the same ID, `<ID>.marks.txt`, whose name the stale sweep of older
+/// builds also covers. A restore reads the files and deletes them, so the text is on disk only
+/// between a quit and the launch after it. The folder and the files are private to the user.
 public struct ScrollbackStore: Sendable {
   public let directory: URL
 
@@ -24,14 +26,19 @@ public struct ScrollbackStore: Sendable {
 
   let sweeps = Sweeps()
 
+  private static let log = Logger(subsystem: "dev.uniterm.app", category: "terminal")
+
+  /// Names each file a writer makes. A test sets it to know the name.
+  var makeID: @Sendable () -> String = { UUID().uuidString }
+
   public init(directory: URL) {
     self.directory = directory
   }
 
-  /// Writes one tab's text and returns its ID. It also deletes stale files. A caller with several
-  /// texts to save takes a `writer()`, so the folder is set up and swept once for all of them.
-  public func write(_ text: String) throws -> String {
-    try writer().write(text)
+  /// Writes one tab's scrollback and returns its ID. It also deletes stale files. A caller with
+  /// several to save takes a `writer()`, so the folder is set up and swept once for all of them.
+  public func write(_ scrollback: TerminalScrollback) throws -> String {
+    try writer().write(scrollback)
   }
 
   /// A writer for the texts of one save, such as one quit.
@@ -43,8 +50,8 @@ public struct ScrollbackStore: Sendable {
   /// files. Later writes only add their file, so a save of many tabs lists the folder once. A
   /// writer that is never asked to write touches nothing.
   ///
-  /// Each text is at most `ScrollbackText.limit` bytes when it comes from a session, so each write
-  /// has a known size.
+  /// Each text is at most `ScrollbackText.limit` bytes when it comes from a session, and each marks
+  /// file at most `ScrollbackMarks.limit`, so each write has a known size.
   public final class Writer {
     private let store: ScrollbackStore
     private var isReady = false
@@ -53,21 +60,35 @@ public struct ScrollbackStore: Sendable {
       self.store = store
     }
 
-    /// Writes one text and returns its ID.
-    public func write(_ text: String) throws -> String {
+    /// Writes one text, then its commands when it has any, and returns their ID. A text that cannot
+    /// be written throws, and no marks are written. Marks that cannot be written are only logged,
+    /// since the text alone still restores.
+    public func write(_ scrollback: TerminalScrollback) throws -> String {
       if !isReady {
         try store.prepareFolder()
         isReady = true
       }
 
-      let id = UUID().uuidString
-      let file = store.url(for: id)
+      let id = store.makeID()
 
-      try Data(text.utf8).write(to: file, options: .atomic)
-      try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+      try store.write(Data(scrollback.text.utf8), to: store.url(for: id))
+
+      do {
+        if let marks = try ScrollbackMarks.encoded(for: scrollback) {
+          try store.write(marks, to: store.marksURL(for: id))
+        }
+      } catch {
+        ScrollbackStore.log.error(
+          "a tab's command marks were not saved: \(String(describing: error))")
+      }
 
       return id
     }
+  }
+
+  private func write(_ data: Data, to file: URL) throws {
+    try data.write(to: file, options: .atomic)
+    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
   }
 
   private func prepareFolder() throws {
@@ -78,31 +99,46 @@ public struct ScrollbackStore: Sendable {
     removeStaleFiles()
   }
 
-  /// Reads the text with this ID and leaves its file in place. Nil when the ID is not one this
-  /// store makes, or the file is gone. An ID comes from a layout file, so it never names a path.
+  /// Reads the text with this ID, and its commands, and leaves the files in place. Nil when the ID
+  /// is not one this store makes, or the text's file is gone. An ID comes from a layout file, so it
+  /// never names a path.
   ///
   /// A restore step reads with this, since a step must have no effect but the read.
-  public func peek(_ id: String) -> String? {
+  public func peek(_ id: String) -> TerminalScrollback? {
     guard UUID(uuidString: id)?.uuidString == id else { return nil }
 
     guard let data = try? Data(contentsOf: url(for: id)) else { return nil }
 
-    return String(decoding: data, as: UTF8.self)
+    let text = String(decoding: data, as: UTF8.self)
+
+    return TerminalScrollback(
+      text: text, commands: commands(of: id, textBytes: data.count, text: text))
   }
 
-  /// Reads the text with this ID and deletes its file. Nil when the ID is not one this store makes,
-  /// or the file is gone.
-  public func take(_ id: String) -> String? {
+  private func commands(of id: String, textBytes: Int, text: String) -> [TerminalSavedCommand] {
+    let file = marksURL(for: id)
+    let size = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? Int
+
+    guard let size, size <= ScrollbackMarks.limit, let data = try? Data(contentsOf: file) else {
+      return []
+    }
+
+    return ScrollbackMarks.commands(in: data, textBytes: textBytes, text: text)
+  }
+
+  /// Reads the text with this ID as `peek` does, and deletes its files.
+  public func take(_ id: String) -> TerminalScrollback? {
     defer { remove(id) }
 
     return peek(id)
   }
 
-  /// Deletes the file with this ID, if there is one.
+  /// Deletes the files with this ID, if there are any.
   public func remove(_ id: String) {
     guard UUID(uuidString: id)?.uuidString == id else { return }
 
     try? FileManager.default.removeItem(at: url(for: id))
+    try? FileManager.default.removeItem(at: marksURL(for: id))
   }
 
   func removeStaleFiles(now: Date = Date()) {
@@ -121,7 +157,11 @@ public struct ScrollbackStore: Sendable {
     }
   }
 
-  fileprivate func url(for id: String) -> URL {
+  func url(for id: String) -> URL {
     directory.appending(path: "\(id).txt")
+  }
+
+  func marksURL(for id: String) -> URL {
+    directory.appending(path: "\(id).marks.txt")
   }
 }

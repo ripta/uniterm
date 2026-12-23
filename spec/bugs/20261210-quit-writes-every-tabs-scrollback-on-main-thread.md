@@ -3,9 +3,9 @@
 **Status:** open
 **Triaged:** 2026-12-12 (part fixed; what is left may be by design, which the user decides; see "Triage 2026-12-12,
 second run")
-**Estimate:** small; one decision left, and it is the user's. Each tab's write is already capped at 1 MiB, so the
-question is whether a quit may do one bounded write for each tab on the main thread. See "Triage 2026-12-12, second
-run".
+**Estimate:** small; one decision left, and it is the user's. Each tab's writes are already capped, at 1 MiB of text
+and 8 MiB of command marks, so the question is whether a quit may do that bounded work for each tab on the main
+thread. See "Triage 2026-12-12, second run".
 **Found:** 2026-12-10, by the critic that checked the fix for
 `20261207-terminal-restore-reads-scrollback-files-on-main-thread.md`
 
@@ -103,8 +103,8 @@ Two facts above are wrong, and they change the estimate.
 - A tab's saved text is capped. `ScrollbackText.limit` in `TerminalSurface/ScrollbackReplay.swift` is 1 MiB, and
   `ScrollbackText.prepared` keeps the newest whole lines under it. `GhosttySurfaceView.scrollbackText()` returns only
   prepared text. So "Bound the text" under "Fix" is already how the code works, with the size and the kept end chosen.
-- So each write has a known size, at most 1 MiB. A tab that has not started writes the text a restore read, which a
-  quit wrote under the same cap.
+- So each write has a known size. The text is at most 1 MiB, and a tab with command marks writes a second file of at
+  most 8 MiB. A tab that has not started writes what a restore read, which a quit wrote under the same caps.
 
 What was fixed: the folder work that ran once for each tab. `ScrollbackStore.write` set the folder's permissions and
 listed it for stale files at every call. The list grows by one file with each tab saved, so that work grew with the
@@ -114,8 +114,8 @@ saw 5 sweeps for 5 tabs before the fix, and sees 1 now.
 
 Files changed: `TerminalApplet/ScrollbackStore.swift` and `TerminalApplet/TerminalApplet.swift`.
 
-What is left: a quit still does one write of at most 1 MiB for each shell tab, on the main thread. One measurement on
-this machine, in a script and not in a test: 100 atomic writes of 1 MiB took 0.10 s.
+What is left: a quit still writes at most 1 MiB of text and 8 MiB of command marks for each shell tab, on the main
+thread. One measurement on this machine, in a script and not in a test: 100 atomic writes of 1 MiB took 0.10 s.
 
 The one decision left is whether ADR-08 allows that. Its Decision says "The main thread may do local work whose
 duration uniterm bounds, such as a write of a known, small size."

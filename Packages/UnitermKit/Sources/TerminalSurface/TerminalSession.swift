@@ -29,15 +29,16 @@ public struct TerminalLaunch: Sendable, Equatable {
   /// still inherits `GHOSTTY_SHELL_FEATURES`, which libghostty sets for every child.
   public var program: [String]?
 
-  /// Plain text the terminal shows before the login shell starts, such as a closed tab's earlier
-  /// output. A program launch ignores it. See `ScrollbackText.prepared`.
-  public var replay: String?
+  /// Output the terminal shows before the login shell starts, such as a closed tab's earlier
+  /// output, with the commands it marks again. A program launch ignores it. See
+  /// `ScrollbackText.prepared`.
+  public var replay: TerminalScrollback?
 
   /// Starts the user's default login shell, from `$SHELL` or the passwd entry. The launch reports
   /// uniterm as the terminal program. A variable in `environment` replaces that.
   public static func loginShell(
     workingDirectory: ResolvedDirectory, fallbackDirectory: ResolvedDirectory,
-    environment: [String: String] = [:], replay: String? = nil,
+    environment: [String: String] = [:], replay: TerminalScrollback? = nil,
     version: String = TerminalIdentity.bundleVersion
   ) -> TerminalLaunch {
     TerminalLaunch(
@@ -312,8 +313,13 @@ public protocol TerminalSession: AnyObject {
 
   /// The screen and its scrollback as plain text, prepared by `ScrollbackText.prepared`. Colors and
   /// other attributes are lost. While a program such as vim uses the alternate screen, this is that
-  /// screen. Nil when there is no text.
+  /// screen. While the session's replay is still being shown, it is the replay. Nil when there is no
+  /// text.
   func scrollbackText() -> String?
+
+  /// `scrollbackText` with where each command is in it, read under one lock. No commands come with
+  /// the alternate screen's text. It walks the whole scrollback.
+  func scrollbackWithCommands() -> TerminalScrollback?
 
   /// The shell commands in view and their results. It reads only the rows in view, so its cost does
   /// not grow with the scrollback. Nil when the session cannot tell, or is closed.
@@ -375,6 +381,11 @@ public protocol TerminalSession: AnyObject {
 
 extension TerminalSession {
   public func reportNotificationDrops() {}
+
+  /// A session that knows no commands keeps its text.
+  public func scrollbackWithCommands() -> TerminalScrollback? {
+    scrollbackText().map { TerminalScrollback(text: $0) }
+  }
 
   public func commands() -> TerminalCommands? { nil }
 

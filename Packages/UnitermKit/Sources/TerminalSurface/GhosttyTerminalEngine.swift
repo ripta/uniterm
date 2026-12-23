@@ -268,13 +268,15 @@ public final class GhosttyTerminalEngine: TerminalEngine {
       launch.environment.merge(replay.environment) { $1 }
     }
 
+    launch.replay = replay?.scrollback
+
     let view: GhosttySurfaceView
     do {
       view = try GhosttySurfaceView(
         app: app, launch: launch, clipboardPolicy: clipboardPolicy, area: area,
         pasteboard: pasteboard, copier: copier,
         shellCommand: replay?.command ?? ShellPick.command(path: shell),
-        baseEnvironment: childBase, registrar: registrar)
+        replayNonce: replay?.nonce, baseEnvironment: childBase, registrar: registrar)
     } catch {
       if let file = replay?.file { try? FileManager.default.removeItem(at: file) }
       throw error
@@ -289,13 +291,20 @@ public final class GhosttyTerminalEngine: TerminalEngine {
     store.directory.appending(path: "replay", directoryHint: .isDirectory)
   }
 
+  /// Makes the nonce of one replay's marks, 32 lowercase hex digits. A test sets it to know what to
+  /// look for.
+  var makeReplayNonce: () -> String = {
+    (0..<16).map { _ in String(format: "%02x", UInt8.random(in: .min ... .max)) }.joined()
+  }
+
   /// Writes the launch's saved output and picks the launcher that shows it. Nil when the output is
   /// empty or the files cannot be written. The shell then starts without it, since saved output is
   /// never worth a tab that fails to open.
-  private func prepareReplay(_ text: String) -> (
-    command: String, environment: [String: String], file: URL
+  private func prepareReplay(_ scrollback: TerminalScrollback) -> (
+    command: String, environment: [String: String], file: URL, nonce: String,
+    scrollback: TerminalScrollback
   )? {
-    guard let text = ScrollbackText.prepared(text) else { return nil }
+    guard let scrollback = ScrollbackText.prepared(scrollback) else { return nil }
 
     let launcher = replayDirectory.appending(path: ScrollbackReplay.launcherName(forShell: shell))
 
@@ -311,12 +320,16 @@ public final class GhosttyTerminalEngine: TerminalEngine {
         launchersInstalled = true
       }
 
-      let file = try ScrollbackReplay.writeReplayFile(text, in: replayDirectory)
+      // The nonce reaches libghostty in the surface's config, and the marks in the file that the
+      // launcher deletes before it becomes the shell. No environment holds it.
+      let nonce = makeReplayNonce()
+      let file = try ScrollbackReplay.writeReplayFile(
+        ScrollbackReplay.compose(scrollback, nonce: nonce), in: replayDirectory)
 
       return (
         command,
         [ScrollbackReplay.fileVariable: file.path, ScrollbackReplay.shellVariable: shell],
-        file
+        file, nonce, scrollback
       )
     } catch {
       logger.error("the saved output was not written: \(String(describing: error))")

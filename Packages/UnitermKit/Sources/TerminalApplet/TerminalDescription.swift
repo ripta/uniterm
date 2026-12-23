@@ -1,5 +1,6 @@
 import AppletKit
 import Foundation
+import TerminalSurface
 import os
 
 /// The restorable state of a terminal applet.
@@ -136,16 +137,36 @@ public struct TerminalDescription: Codable, Equatable, Sendable {
     public var title: String
     public var tab: Tab
 
-    /// The tab's output as it closed, which the reopened tab shows above its first prompt. It lives
-    /// only in memory, with the rest of the undo state.
-    public var scrollback: String?
+    /// The tab's output as it closed, which the reopened tab shows above its first prompt, with its
+    /// commands. It lives only in memory, with the rest of the undo state.
+    public var scrollback: TerminalScrollback?
 
-    public init(stamp: UInt64, index: Int, title: String, tab: Tab, scrollback: String? = nil) {
+    public init(
+      stamp: UInt64, index: Int, title: String, tab: Tab, scrollback: TerminalScrollback? = nil
+    ) {
       self.stamp = stamp
       self.index = index
       self.title = title
       self.tab = tab
       self.scrollback = scrollback
+    }
+
+    private enum CodingKeys: String, CodingKey {
+      case stamp
+      case index
+      case title
+      case tab
+      case scrollback
+    }
+
+    /// The text alone stands for the scrollback, so the Pane Inspector shows no command marks.
+    public func encode(to encoder: any Encoder) throws {
+      var container = encoder.container(keyedBy: CodingKeys.self)
+      try container.encode(stamp, forKey: .stamp)
+      try container.encode(index, forKey: .index)
+      try container.encode(title, forKey: .title)
+      try container.encode(tab, forKey: .tab)
+      try container.encodeIfPresent(scrollback?.text, forKey: .scrollback)
     }
   }
 
@@ -205,9 +226,9 @@ public struct TerminalRestoreValue: Sendable {
   let description: TerminalDescription
   let closedTabs: [TerminalDescription.ClosedTab]
 
-  /// The saved text of each tab, in tab order. Nil for a tab with none, and for every tab of a
+  /// The saved scrollback of each tab, in tab order. Nil for a tab with none, and for every tab of a
   /// program description, whose files the build deletes unread.
-  let scrollback: [String?]
+  let scrollback: [TerminalScrollback?]
 
   public init(_ description: AppletDescription, scrollbackStore: ScrollbackStore? = nil) throws {
     let decoded = try TerminalDescription.decode(description)

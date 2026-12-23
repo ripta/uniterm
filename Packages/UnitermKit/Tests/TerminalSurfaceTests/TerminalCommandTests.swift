@@ -599,6 +599,331 @@ final class TerminalCommandTests: XCTestCase {
     XCTAssertLessThan(slowest, .milliseconds(500))
   }
 
+  // MARK: Restore
+
+  func testZshRestoresItsCommands() async throws { try await assertRestoresCommands(.zsh) }
+  func testBashRestoresItsCommands() async throws { try await assertRestoresCommands(.bash) }
+  func testFishRestoresItsCommands() async throws { try await assertRestoresCommands(.fish) }
+  func testElvishRestoresItsCommands() async throws { try await assertRestoresCommands(.elvish) }
+
+  /// Catches a restore that loses a command, its rows, its code, its duration, its line, or its
+  /// output, and one that leaves it out of reach of a jump or a copy. It also catches a replayed
+  /// command that reports a finish, as if it ran again.
+  private func assertRestoresCommands(_ shell: TestShell) async throws {
+    let path = try shell.install(home: home)
+    let first = try start(
+      .loginShell(
+        workingDirectory: .testing(home.path), fallbackDirectory: .testing(home.path)),
+      shell: path)
+    _ = try await prompt(of: first)
+
+    var results: [TerminalCommandResult] = []
+    for command in ["/bin/echo one", "/usr/bin/printf 'two\\n\\nfour\\n'", "/bin/sh -c 'exit 3'"] {
+      results.append(try await run(command, in: first))
+    }
+
+    // fish marks its prompt before it draws it, and a prompt with no text is not saved.
+    try await waitUntil("the drawn prompt") {
+      (first.commands()?.visible.last?.firstRowTextEnd ?? 0) > 0
+    }
+
+    let rows = try XCTUnwrap(first.commands()).visible.map(\.rows.count)
+    let lines = try results.map { try text(.line, of: $0.number, in: first) }
+    let outputs = try results.map { try text(.output, of: $0.number, in: first) }
+
+    let saved = try XCTUnwrap(first.scrollbackWithCommands())
+    XCTAssertEqual(saved.commands.count, 4, "three commands and the idle prompt: \(saved)")
+    XCTAssertNil(saved.commands.last?.output)
+    first.close()
+
+    var finishes = 0
+    let second = try restore(saved, shell: path)
+    second.onEvent = { event in
+      if case .commandFinished = event { finishes += 1 }
+    }
+    // What a shell prints before its first prompt, as fish prints its greeting, takes a number of its
+    // own, so the count of commands in view differs by shell.
+    try await waitUntil("the restored commands and a new prompt") {
+      guard let commands = second.commands(), !second.isRunningSomething else { return false }
+      return commands.visible.count > 4 && commands.visible.last?.state == .prompt
+    }
+
+    let restored = try XCTUnwrap(second.commands())
+    let commands = Array(restored.visible.prefix(3))
+    XCTAssertEqual(commands.map(\.state), [.finished, .finished, .finished])
+    XCTAssertEqual(commands.map(\.result.exitCode), [0, 0, 3])
+    XCTAssertEqual(commands.map(\.result.duration), results.map(\.duration))
+    XCTAssertEqual(commands.map(\.rows.count), Array(rows.prefix(3)))
+    XCTAssertEqual(restored.visible[3].state, .prompt)
+    XCTAssertEqual(restored.lastFinished?.exitCode, 3)
+    XCTAssertEqual(restored.lastFinished?.duration, results[2].duration)
+    XCTAssertEqual(try commands.map { try text(.line, of: $0.number, in: second) }, lines)
+    XCTAssertEqual(try commands.map { try text(.output, of: $0.number, in: second) }, outputs)
+
+    XCTAssertEqual(second.jumpToCommand(.previous, from: nil), commands[2].number)
+    XCTAssertEqual(second.jumpToCommand(.previous, from: commands[2].number), commands[1].number)
+
+    let line = await second.copyCommand(commands[0].number, part: .line).value
+    XCTAssertEqual(line, .copied(trimmed: false))
+    XCTAssertEqual(pasteboard.string(forType: .string), "/bin/echo one")
+    let output = await second.copyCommand(commands[1].number, part: .output).value
+    XCTAssertEqual(output, .copied(trimmed: false))
+    XCTAssertEqual(pasteboard.string(forType: .string), "two\n\nfour")
+
+    // The new shell's own command goes on from there, and only it reports a finish.
+    XCTAssertEqual(finishes, 0)
+    let after = try await run("/bin/echo after", in: second)
+    XCTAssertEqual(after.exitCode, 0)
+    try await waitUntil("its finish") { finishes == 1 }
+  }
+
+  /// Catches a command still running at the save that comes back running, or with a code, and an
+  /// idle prompt that comes back with a result.
+  func testACommandRunningAtTheSaveComesBackClosedWithNoCode() async throws {
+    let path = try TestShell.zsh.install(home: home)
+    let first = try start(
+      .loginShell(
+        workingDirectory: .testing(home.path), fallbackDirectory: .testing(home.path)),
+      shell: path)
+    _ = try await prompt(of: first)
+    try enter("echo begun; sleep 600", in: first)
+    try await waitUntil("its output") {
+      first.commands()?.visible.last?.state == .running && screen(first).contains("\nbegun")
+    }
+
+    let saved = try XCTUnwrap(first.scrollbackWithCommands())
+    XCTAssertEqual(saved.commands.map(\.exitCode), [nil])
+    XCTAssertNotNil(saved.commands.first?.output)
+    first.close()
+
+    let second = try restore(saved, shell: path)
+    _ = try await prompt(of: second)
+
+    let command = try XCTUnwrap(second.commands()?.visible.first)
+    XCTAssertEqual(command.state, .finished)
+    XCTAssertNil(command.result.exitCode)
+    XCTAssertEqual(try text(.output, of: command.number, in: second), "begun\n")
+    XCTAssertNil(second.commands()?.lastFinished?.exitCode)
+  }
+
+  /// Catches a restored command that takes in what the next session writes before its first prompt,
+  /// at the save after that. A command still running at a quit comes back as the last one, with
+  /// nothing but the next session's own output below it.
+  func testTwoRestoresKeepACommandsRowsItsOwn() async throws {
+    let path = try TestShell.zsh.install(home: home)
+    let first = try start(
+      .loginShell(
+        workingDirectory: .testing(home.path), fallbackDirectory: .testing(home.path)),
+      shell: path)
+    _ = try await prompt(of: first)
+    try enter("echo begun; sleep 600", in: first)
+    try await waitUntil("its output") {
+      first.commands()?.visible.last?.state == .running && screen(first).contains("\nbegun")
+    }
+    let saved = try XCTUnwrap(first.scrollbackWithCommands())
+    first.close()
+
+    try write("echo greeting\n", to: ".zshrc")
+    let second = try restore(saved, shell: path)
+    _ = try await prompt(of: second)
+    XCTAssertTrue(screen(second).contains("greeting"), screen(second))
+    let again = try XCTUnwrap(second.scrollbackWithCommands())
+    second.close()
+
+    try write("", to: ".zshrc")
+    let third = try restore(again, shell: path)
+    _ = try await prompt(of: third)
+
+    let command = try XCTUnwrap(third.commands()?.visible.first)
+    XCTAssertEqual(try text(.output, of: command.number, in: third), "begun\n")
+    XCTAssertEqual(command.rows.count, 2, "\(screen(third))")
+  }
+
+  /// Catches a command line that fills its mark and is lost in libghostty, with the command's start.
+  func testALongCommandLineReachesARestoredCommand() async throws {
+    let line = String(repeating: "a", count: ScrollbackReplay.lineLimit)
+    let session = try restore(
+      TerminalScrollback(
+        text: "$ a\n",
+        commands: [TerminalSavedCommand(prompt: 0, output: 4, end: 4, exitCode: 1, line: line)]),
+      shell: TestShell.zsh.install(home: home))
+    _ = try await prompt(of: session)
+
+    let command = try XCTUnwrap(session.commands()?.visible.first)
+    XCTAssertEqual(command.result.exitCode, 1)
+    XCTAssertEqual(try text(.line, of: command.number, in: session), line)
+  }
+
+  /// Catches a restore that switches the token filter off or leaves a program's marks in force, so a
+  /// file that holds marks could add a command to a restored tab.
+  func testAFileOfMarksChangesNothingAfterARestore() async throws {
+    try write("\u{1B}]133;D;9\u{07}\u{1B}]133;A\u{07}fake \u{1B}]133;C\u{07}forged\n", to: "forged")
+    let path = try TestShell.zsh.install(home: home)
+    let session = try restore(savedByHand(), shell: path)
+    _ = try await prompt(of: session)
+
+    let shown = try await run("/bin/cat forged", in: session)
+
+    XCTAssertEqual(shown.exitCode, 0)
+    XCTAssertEqual(try text(.output, of: shown.number, in: session), "fake forged\n")
+    XCTAssertEqual(session.commands()?.visible.map(\.result.exitCode), [3, 0, nil])
+  }
+
+  /// Catches a replay that switches the token filter on for a shell that never sends the token. zsh
+  /// takes the token from the environment, and then becomes fish, whose marks have none.
+  func testAShellWithoutTheTokenKeepsItsMarksAfterARestore() async throws {
+    let fish = try TestShell.fish.install(home: home)
+    try write("exec '\(fish)'\n", to: ".zshrc")
+
+    let session = try restore(savedByHand(), shell: TestShell.zsh.install(home: home))
+    _ = try await prompt(of: session)
+    let failed = try await run("/bin/sh -c 'exit 7'", in: session)
+
+    XCTAssertEqual(failed.exitCode, 7)
+    XCTAssertEqual(session.commands()?.visible.first?.result.exitCode, 3)
+  }
+
+  /// Catches a nonce that reaches the shell, its start-up files, or what it starts. Such a program
+  /// could write marks that count, for as long as the replay lasts.
+  func testTheReplaysNonceReachesNoEnvironment() async throws {
+    let nonce = "0123456789abcdef0123456789abcdef"
+    try write("env > \"$HOME/at-start-up\"\n", to: ".zshrc")
+    let session = try restore(savedByHand(), shell: TestShell.zsh.install(home: home), nonce: nonce)
+    _ = try await prompt(of: session)
+    XCTAssertEqual(session.commands()?.visible.first?.result.exitCode, 3, "the replay ran")
+
+    let listed = try await run("/usr/bin/env; /bin/ps -E -ww -p $$", in: session)
+    let seen = try text(.output, of: listed.number, in: session)
+    let atStartUp = try String(contentsOf: home.appending(path: "at-start-up"), encoding: .utf8)
+
+    XCTAssertTrue(seen.contains("HOME="), seen)
+    for environment in [seen, atStartUp] {
+      XCTAssertFalse(environment.contains(nonce), environment)
+      XCTAssertFalse(environment.contains("REPLAY"), environment)
+    }
+
+    // The shell's first mark ended the replay, so a mark with the nonce is a program's now.
+    let forged = try await run("printf '\\033]133;D;9;replay=\(nonce)\\007'", in: session)
+    XCTAssertEqual(forged.exitCode, 0)
+  }
+
+  /// Catches a shell with no integration that gets no commands back, or keeps showing the replay as
+  /// its scrollback after it is over.
+  func testAShellWithNoMarksStillGetsItsCommandsBack() async throws {
+    let session = try restore(savedByHand(), shell: "/bin/bash")
+    try await waitUntil("the replayed command") {
+      session.commands()?.visible.first?.result.exitCode == 3
+    }
+    try enter("echo AFTERWARDS", in: session)
+
+    try await waitUntil("output after the replay") {
+      session.scrollbackText()?.contains("\nAFTERWARDS") == true
+    }
+
+    // What the shell writes is not the restored command's, so no stripe runs beside it.
+    XCTAssertEqual(session.commands()?.visible.first?.rows.count, 2)
+  }
+
+  /// Catches marks read from the alternate screen, whose text they do not fit.
+  func testTheAlternateScreensTextIsSavedWithNoCommands() async throws {
+    let session = try startShell(.zsh)
+    _ = try await prompt(of: session)
+    _ = try await run("true", in: session)
+
+    try enter("printf '\\033[?1049hFULL'; sleep 600", in: session)
+    try await waitUntil("the alternate screen") {
+      session.commands()?.isAlternateScreen == true && screen(session).contains("FULL")
+    }
+
+    let saved = try XCTUnwrap(session.scrollbackWithCommands())
+    XCTAssertTrue(saved.text.contains("FULL"), saved.text)
+    XCTAssertEqual(saved.commands, [])
+  }
+
+  /// Measures what a save costs on the main thread, as a quit pays it for each tab: over a full
+  /// scrollback with few commands, and with a command on every other row. The bound is loose, and
+  /// the numbers are printed to be recorded.
+  func testSavingAFullScrollbackStaysQuick() async throws {
+    var slowest = Duration.zero
+
+    func timed(_ session: any TerminalSession, _ label: String) -> TerminalScrollback? {
+      var saved: TerminalScrollback?
+      var costs: [Duration] = []
+
+      for _ in 0..<5 {
+        let start = ContinuousClock.now
+        saved = session.scrollbackWithCommands()
+        costs.append(start.duration(to: .now))
+      }
+
+      let start = ContinuousClock.now
+      _ = session.scrollbackText()
+      let textAlone = start.duration(to: .now)
+
+      costs.sort()
+      slowest = max(slowest, costs[4])
+      print(
+        "save cost: \(label): median \(costs[2]), most \(costs[4]), text alone \(textAlone), "
+          + "\(saved?.commands.count ?? 0) commands, \(saved?.text.utf8.count ?? 0) bytes")
+
+      return saved
+    }
+
+    // What a session's start pays on the main thread to show that output again.
+    func timedRestore(_ saved: TerminalScrollback, _ label: String) throws {
+      var start = ContinuousClock.now
+      let prepared = try XCTUnwrap(ScrollbackText.prepared(saved))
+      let preparing = start.duration(to: .now)
+
+      start = .now
+      let composed = ScrollbackReplay.compose(
+        prepared, nonce: "0123456789abcdef0123456789abcdef")
+      let composing = start.duration(to: .now)
+
+      start = .now
+      _ = try ScrollbackReplay.writeReplayFile(composed, in: sandbox.appending(path: "timed"))
+      let writing = start.duration(to: .now)
+
+      slowest = max(slowest, preparing + composing + writing)
+      print(
+        "restore cost: \(label): prepared \(preparing), compose \(composing), write \(writing), "
+          + "\(composed.utf8.count) bytes")
+    }
+
+    let session = try startShell(.zsh)
+    _ = try await prompt(of: session)
+    _ = try await run("seq 400000", in: session, timeout: .seconds(120))
+    try timedRestore(XCTUnwrap(timed(session, "one long output")), "one long output")
+
+    // Marks with no token, from a program in a tab whose shell has not marked yet.
+    let program = try start(
+      .program(
+        [
+          "/bin/sh", "-c",
+          "awk 'BEGIN { for (i = 0; i < 30000; i++) printf "
+            + "\"\\033]133;A\\007$ \\033]133;B\\007c\\n\\033]133;C\\007o\\n\\033]133;D;0\\007\" }'; "
+            + "echo DONE; sleep 600",
+        ], workingDirectory: .testing(home.path), fallbackDirectory: .testing(home.path)),
+      shell: "/bin/zsh")
+    try await waitUntil("the commands", timeout: .seconds(120)) { screen(program).contains("DONE") }
+    let saved = try XCTUnwrap(timed(program, "many commands"))
+    XCTAssertGreaterThan(saved.commands.count, 10_000)
+    try timedRestore(saved, "many commands")
+
+    XCTAssertLessThan(slowest, .seconds(1))
+  }
+
+  /// Saved output as an earlier session would hand it over: one failed command and its output.
+  private func savedByHand() -> TerminalScrollback {
+    TerminalScrollback(
+      text: "% false\nfailed\n",
+      commands: [
+        TerminalSavedCommand(
+          prompt: 0, input: [2], output: 8, end: 15, exitCode: 3, nanoseconds: 2_500_000_000,
+          line: "false")
+      ])
+  }
+
   // MARK: Copies
 
   /// Catches a wrapped line copied with breaks in it, blank lines left at the end, and a line that
@@ -695,7 +1020,7 @@ final class TerminalCommandTests: XCTestCase {
     let session = try start(
       .loginShell(
         workingDirectory: .testing(home.path), fallbackDirectory: .testing(home.path),
-        replay: replay),
+        replay: TerminalScrollback(text: replay)),
       shell: TestShell.zsh.install(home: home))
     try await waitUntil("the replayed text") { screen(session).contains("replayed output") }
     let first = try await prompt(of: session)
@@ -1539,10 +1864,24 @@ final class TerminalCommandTests: XCTestCase {
       shell: shell.install(home: home))
   }
 
-  private func start(_ launch: TerminalLaunch, shell: String) throws -> any TerminalSession {
+  /// A session that shows saved output first, as a restored or reopened tab does.
+  private func restore(
+    _ scrollback: TerminalScrollback, shell: String, nonce: String? = nil
+  ) throws -> any TerminalSession {
+    try start(
+      .loginShell(
+        workingDirectory: .testing(home.path), fallbackDirectory: .testing(home.path),
+        replay: scrollback),
+      shell: shell, nonce: nonce)
+  }
+
+  private func start(
+    _ launch: TerminalLaunch, shell: String, nonce: String? = nil
+  ) throws -> any TerminalSession {
     let engine = try TestTerminal.makeEngine(
       configDirectory: sandbox.appending(path: "config-\(engines.count)"), home: home, shell: shell,
       pasteboard: pasteboard)
+    if let nonce { engine.makeReplayNonce = { nonce } }
     engines.append(engine)
 
     let content = try XCTUnwrap(window.contentView)

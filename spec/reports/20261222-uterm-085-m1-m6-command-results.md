@@ -14,8 +14,8 @@ line or its output. It rests on a new patch to the pinned Ghostty, the library t
 | UTERM-085 M2 | DONE |
 | UTERM-085 M3 | DONE |
 | UTERM-085 M4 | DONE |
-| UTERM-085 M5 | IN PROGRESS |
-| UTERM-085 M6 | QUEUED |
+| UTERM-085 M5 | DONE |
+| UTERM-085 M6 | IN PROGRESS |
 
 The run paused after M1 at the user's request on 2026-12-22, and resumed the same day at M2.
 
@@ -429,6 +429,104 @@ updated these in As built after the last fix, so the proposal holds the final fi
 ### Left to the user
 
 - Copy Command Line under the user's own starship prompt. The fault was reproduced with a plain two-line prompt.
+
+## M5: restore
+
+### What landed
+
+One commit, "Bring a terminal tab's commands back after a relaunch or a reopen". A restored or reopened tab has its
+stripes, codes, durations, jumps, and both copies again. The commands are saved in a file beside the saved text, and
+replayed as marks that only uniterm can make. The saved layout and its versions did not change.
+
+### Checks
+
+All ran on the final files, in the VM.
+
+| Check | Result |
+|---|---|
+| `make fmt-check`, `lint`, `check`, `test-ci` | Pass |
+| `scripts/check-external-versions.sh` | Pass |
+| `make test-package` | 8,053 tests, 0 failures, 45 skipped |
+| `make test-ghostty-patches` | 53 tests, pass |
+| `make ghostty-offline-check` | Pass |
+| `LayoutUITests`, `TabsUITests`, `WindowSlotUITests`, `CommandMarksUITests` | 41 tests, 0 failures |
+
+- **Widened from the plan:** the change reached one bug file, `bugs/20261210-quit-writes-every-tabs-scrollback-on-main-thread.md`,
+  whose stated size per tab it changes.
+- **Reach check:** it found a reach into stored data, into security through the marks the terminal trusts, into access
+  boundaries through the new file's permissions, and into formats only uniterm reads. The project's "Test Scope" rule
+  keeps the full UI suite out, so the run added `ShortcutOwnershipUITests`, `RestoredGroupAdoptionUITests`, and
+  `PaneTreeUITests`, with 29 tests and 0 failures. It noted that `WindowSlotUITests` checks no restored window, so its
+  run is no evidence here.
+- **UI runs:** none opened a session outside the build, and none left a crash report.
+- **Crash reports:** the last package run left 4, all helpers that `FaultInjection.perform` ends on purpose.
+- **Test cost:** each new package test takes under 0.5 seconds, but for the save measurement at 0.9. The two new UI
+  tests take 7.1 and 8.6 seconds.
+
+### Review findings
+
+| Finding | Disposition |
+|---|---|
+| A command restored by a replay took in the new session's output at the next save | Fixed in patches 011 and 012, and in the marks file. The trace confirmed it, and two tests failed before the fix |
+| The test for a quit right after launch missed the path a quit takes | Fixed, and seen to fail with the fix removed |
+| The recorded save cost left out the marks file | Measured again, and As built corrected |
+| The proposal named no bound on the save's walk | Amended |
+| An older open bug had no file | Filed, below |
+
+No reviewer agent has seen the fixes. The row review covers them. The fix for the first finding went further than the
+reviewer suggested: the save also records where rows of no command start, and the replay marks that place.
+
+The ADR check found no conflict with an accepted ADR. It found one clash with ADR-18, which is only proposed: this
+build removes a marks file that a newer build wrote. ADR-18 says its guarantee starts at uniterm's version 1. The
+proposal records it under ADR Deviations as an advisory note, and the behavior stands.
+
+### Bugs found
+
+- A tab closed before its session started lost its saved output. Fixed, with a test that failed first.
+- A quit or a close right after launch, before the replay had printed, lost the earlier output. Fixed, with a test that
+  failed first. Neither fix separates from the milestone's commit.
+- **Open, not confirmed:** a failed write of the replay file at a restore loses the tab's history at the next quit. It
+  is older than this row. Filed as `bugs/20261223-a-failed-replay-write-at-a-restore-loses-the-tabs-history.md`.
+
+### Best guesses made in M5
+
+Each is in the proposal's Decision Log.
+
+- The marks file holds the command line the shell sent, so Copy Command Line works after a restore in fish and elvish.
+  Those lines are already on disk in the saved text.
+- The nonce travels in a surface config field. No environment ever holds it.
+- A replay mark alone carries a duration. A mark from the shell cannot set one.
+- What follows the replay gets a command number of its own with no result, and stays nobody's at every later restore.
+- A command running at quit comes back with no code.
+- A command whose prompt was trimmed, starts mid-line, or has nothing drawn comes back as plain rows.
+- The marks file has its own version 1, which only uniterm reads, and a cap of 8 MiB. Any doubt gives a plain replay.
+
+### Measurements
+
+Per tab on the main thread, in the VM, with debug Swift and release libghostty:
+
+| Scrollback | Save at quit | Session start after a restore |
+|---|---|---|
+| 58,000 rows, one command | about 12 ms | about 10 ms |
+| 29,042 commands | about 70 ms | about 75 ms |
+
+For the large case, the save is 30 ms to read and 40 ms to encode and write, and 54 ms of the start is placing the
+marks. The read and the writes were timed in two test targets and added. uniterm sets no scrollback limit, so the
+pinned Ghostty's default of 50 MB of pages per terminal bounds the walk. An open bug already says a quit writes every
+tab's scrollback on the main thread.
+
+### Limits and notes for later milestones
+
+- If the replay file vanishes before the launcher reads it and the shell sends no marks, the session keeps saving the
+  old replay. Nothing is known to cause this.
+- The launcher is a bash script, so `BASH_ENV` runs while the replay file with its nonce still exists. That is the
+  user's own code. The shell and its start-up files never see the nonce.
+- A marks file edited by hand that still fits its text can set any code, duration, or line. That needs the same user
+  account, and the proposal accepts it.
+
+### Changes outside the repo
+
+The implementer's scratch Ghostty tree is still in the session's scratchpad under `m5`.
 
 ## Edits seen but not made by this run
 

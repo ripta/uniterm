@@ -43,6 +43,10 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
   /// How many times libghostty has applied a new config to this surface.
   private(set) var configChangeCount = 0
 
+  /// The output the child was given to show first, until the terminal has taken all of it. It
+  /// stands for the scrollback until then, so a quit or a close right after a launch keeps it.
+  private var unshownReplay: TerminalScrollback?
+
   /// A counter that increments each time a session starts in this view. It identifies the session
   /// instance for authority checks.
   private var sessionGeneration: UInt64 = 0
@@ -87,10 +91,13 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
   ///
   /// The child starts on the grid that fits `area`. An empty area leaves the first grid to
   /// libghostty.
+  ///
+  /// `replayNonce` is the nonce on the marks of the replay that `shellCommand` prints, which is
+  /// `launch.replay`.
   init(
     app: ghostty_app_t, launch: TerminalLaunch, clipboardPolicy: TerminalClipboardPolicy,
     area: TerminalArea, pasteboard: NSPasteboard, copier: TerminalCommandCopier,
-    shellCommand: String? = nil,
+    shellCommand: String? = nil, replayNonce: String? = nil,
     baseEnvironment: BaseEnvironment? = nil, registrar: (any ChildRegistrar)? = nil
   ) throws {
     self.clipboardPolicy = clipboardPolicy
@@ -143,6 +150,11 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
       config.command = UnsafePointer(copy(ShellWords.quote(program)))
     } else if let shellCommand {
       config.command = UnsafePointer(copy(shellCommand))
+    }
+
+    if let replayNonce {
+      config.replay_nonce = UnsafePointer(copy(replayNonce))
+      unshownReplay = launch.replay
     }
 
     func copy(bytes: [UInt8]) -> UnsafeMutablePointer<CChar> {
@@ -309,7 +321,62 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
     asking = []
   }
 
+  /// The replay, while the terminal has not taken all of it.
+  private func replayStillShowing() -> TerminalScrollback? {
+    guard let surface, let unshownReplay else { return nil }
+
+    if ghostty_surface_replay_pending(surface) { return unshownReplay }
+
+    self.unshownReplay = nil
+    return nil
+  }
+
   func scrollbackText() -> String? {
+    if let replay = replayStillShowing() { return replay.text }
+
+    return screenText()
+  }
+
+  func scrollbackWithCommands() -> TerminalScrollback? {
+    if let replay = replayStillShowing() { return replay }
+
+    guard let surface else { return nil }
+
+    var raw = ghostty_shell_scrollback_s()
+    guard ghostty_surface_read_scrollback_commands(surface, &raw) else {
+      return screenText().map { TerminalScrollback(text: $0) }
+    }
+
+    defer { ghostty_surface_free_scrollback_commands(surface, &raw) }
+
+    let bytes = UnsafeRawBufferPointer(start: UnsafeRawPointer(raw.text), count: raw.text_len)
+    let text = String(decoding: bytes, as: UTF8.self)
+
+    // A byte that was not valid UTF-8 changed length in the decode, and every offset after it.
+    let commands =
+      text.utf8.count == raw.text_len
+      ? UnsafeBufferPointer(start: raw.commands, count: raw.count).map(Self.savedCommand) : []
+
+    return ScrollbackText.prepared(TerminalScrollback(text: text, commands: commands))
+  }
+
+  private static func savedCommand(_ raw: ghostty_shell_saved_command_s) -> TerminalSavedCommand {
+    let line = raw.line.map {
+      String(
+        decoding: UnsafeRawBufferPointer(start: UnsafeRawPointer($0), count: raw.line_len),
+        as: UTF8.self)
+    }
+
+    return TerminalSavedCommand(
+      prompt: raw.prompt,
+      input: UnsafeBufferPointer(start: raw.input, count: raw.input_count).map { Int($0) },
+      output: raw.started ? Int(raw.output) : nil, end: Int(raw.end),
+      release: raw.has_release ? Int(raw.release) : nil,
+      exitCode: raw.has_exit_code ? Int(raw.exit_code) : nil, nanoseconds: raw.duration,
+      line: line)
+  }
+
+  private func screenText() -> String? {
     guard let surface else { return nil }
 
     func corner(_ coord: ghostty_point_coord_e) -> ghostty_point_s {
@@ -544,6 +611,9 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
   // MARK: Callbacks
 
   func receive(_ notice: SurfaceNotice) {
+    // Lets go of the replay's text once the terminal has all of it.
+    if unshownReplay != nil { _ = replayStillShowing() }
+
     switch notice {
     case .title(let value):
       title = value

@@ -112,6 +112,52 @@ final class CommandMarksUITests: UnitermUITestCase {
     XCTAssertLessThanOrEqual(stripes(in: window).firstMatch.frame.maxX, terminal.frame.minX + 0.5)
   }
 
+  /// Catches a relaunch that brings back a terminal's commands without their stripes, out of reach
+  /// of the jump or the copies, or without the last failed exit code in the status bar.
+  func testARestoredTabKeepsItsCommands() throws {
+    let board = makePasteboard()
+    let (app, _, _) = try launchShell(copyingTo: board)
+
+    run("echo kept", in: app)
+    run("sh -c \"exit 7\"", in: app)
+    app.typeKey("q", modifierFlags: .command)
+    XCTAssertTrue(app.wait(for: .notRunning, timeout: 15))
+
+    let relaunched = launchApp(
+      environment: ["UNITERM_TEST_TERMINAL_PASTEBOARD": board.name.rawValue])
+    let terminal = waitForTerminal(in: relaunched)
+    let window = mainWindow(in: relaunched)
+
+    XCTAssertTrue(
+      waitForStripe(in: window) { $0.hasPrefix("echo kept, exit code 0") },
+      "\(labels(in: window))")
+    XCTAssertTrue(
+      waitForStripe(in: window) { $0.hasPrefix("sh -c \"exit 7\", exit code 7") },
+      "\(labels(in: window))")
+
+    let code = window.descendants(matching: .any)["status-applet-1"]
+    XCTAssertTrue(waitFor(code, timeout: 20) { $0 == "7" }, "the status bar lost the failed code")
+
+    XCTAssertTrue(waitFor(terminal, timeout: 40) { $0.contains("% ") })
+    relaunched.typeKey(.upArrow, modifierFlags: .command)
+    XCTAssertTrue(
+      pollUntil(timeout: 10) {
+        self.target(in: window).exists
+          && self.target(in: window).label.hasPrefix("Jump target, sh -c \"exit 7\", ")
+      })
+    choose("Copy Command Line", in: relaunched)
+    assertPasteboard(board, holds: "sh -c \"exit 7\"")
+
+    relaunched.typeKey(.upArrow, modifierFlags: .command)
+    XCTAssertTrue(
+      pollUntil(timeout: 10) {
+        self.target(in: window).exists
+          && self.target(in: window).label.hasPrefix("Jump target, echo kept, ")
+      })
+    choose("Copy Command Output", in: relaunched)
+    assertPasteboard(board, holds: "kept")
+  }
+
   /// Catches a file of marks that adds a stripe in a tab whose shell has its token, and a full
   /// screen program with stripes left beside it.
   func testOnlyTheShellsOwnMarksMakeStripes() throws {

@@ -142,6 +142,13 @@ final class FakeSession: TerminalSession {
   var scrollback: String?
   func scrollbackText() -> String? { scrollback }
 
+  /// The commands that come with `scrollback`.
+  var savedCommands: [TerminalSavedCommand] = []
+
+  func scrollbackWithCommands() -> TerminalScrollback? {
+    scrollback.map { TerminalScrollback(text: $0, commands: savedCommands) }
+  }
+
   /// What `captureFrame` gives, and how many times it was asked. A test sets `holdsFrames` to
   /// finish the requests itself, in any order.
   var frameResult: Result<TerminalFrame, TerminalFrameFailure> = .failure(.empty)

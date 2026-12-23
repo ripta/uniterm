@@ -31,7 +31,10 @@
 
 ## ADR Deviations
 
-None.
+- ADR-18 (proposed), P2, advisory: data a build cannot read is kept as written. A marks file of a newer version is read
+  as no commands, and the restore then removes it with its text, so this build deletes it. The marks describe a text
+  that the restore consumes, so marks kept past it would describe nothing. ADR-18 is not accepted, and its guarantee
+  starts at version 1 of uniterm, so it does not bind yet.
 
 ## Summary
 
@@ -563,21 +566,38 @@ new prompt.
   launcher prints a mark for each, carrying the saved code and duration as options, around the saved text, whose
   filter is unchanged. The patch takes the duration from the mark when it has one. No seeding call and no hold-back.
 
-**Decision:** the restore brings the commands back, through marks uniterm writes into the replay, kept in a file
-beside the saved text. Amended 2026-12-21; see Decision Log. At quit, the save writes, beside each tab's saved text in
-the scrollback store and under the same ID, a marks file with its own format version. It holds, for each command,
-where its prompt, its command line, and its output start in the prepared text, with its exit code and its duration. It
-reads the marks under the same lock as the text, so output arriving between them shifts nothing. The terminal's saved
-payload does not change. The marks also travel with a restored tab that was never selected, and with a closed tab's
-undo entry, as its text does.
+**Decision:** the restore brings the commands back, through marks uniterm writes into the replay, kept in a file beside
+the saved text. Amended 2026-12-23; see Decision Log. At quit, the save writes, beside each tab's saved text in the
+scrollback store and under the same ID, a marks file with its own format version, `<ID>.marks.txt`, only for a tab with
+commands. It holds the text's length, and for each command where its prompt, its typed text, and its output start and
+end in the prepared text, with its exit code, its duration, and the command line its shell sent. The line is there
+because fish and elvish mark no start of the typed text, so nothing else gives Copy Command Line their line after a
+restore. The same lines are already in the saved text. Where rows of no command follow a command, such as what a later
+session wrote before its first prompt, the file also holds where they start. The save reads the marks under the same
+lock as the text, so output arriving between them shifts nothing. A command whose prompt is gone, or starts in the
+middle of a line, is left out. That walk runs on the main thread over the whole primary screen, and the 1 MiB and 8 MiB
+caps limit only what it gives back. Its bound is Ghostty's scrollback limit, which uniterm does not set, so the pinned
+default of 50 MB of pages applies to each terminal. A quit pays it once for each tab, and so does closing a tab. The
+file is at most 8 MiB, and a save that would pass that drops the oldest commands. A marks file that is unreadable, of
+another version, over the size, for a text of another length, or with a command that does not fit the text gives no
+commands, and the text replays plain. The terminal's saved payload does not change. The marks also travel with a
+restored tab that was never selected, and with a closed tab's undo entry, as its text does.
 
-On restore, uniterm writes a mark for each command into the replay file, around the saved text, carrying the saved code
-and duration as options. The patch takes a mark's duration from it when it has one. The marks carry a nonce of the
-replay's own, not the session's token. The patch takes marks with that nonce, and they never switch the token filter on.
-Only the shell's own token does. So a replay changes nothing for a shell that will not send the token. Amended
-2026-12-21; see Decision Log. The text's filter does not change. The replay's contract narrows from "the saved text can
-never act as an escape sequence" to "only marks uniterm generates from the saved marks file can act". So a restored tab
-has its stripes, its jumps, and its copies back.
+On restore, uniterm writes a mark for each command into the replay file, around the saved text, carrying the saved code,
+duration, and line as options. A command line whose mark would pass libghostty's 2048-byte limit is left out. The patch
+takes a duration only from a mark of the replay. The marks carry a nonce of the replay's own, not the session's token.
+The nonce reaches the patch in the surface's configuration, so no environment holds it, and only the replay file, which
+the launcher deletes before the shell starts, carries it. The patch takes marks with that nonce, and they never switch
+the token filter on. Only the shell's own token does. So a replay changes nothing for a shell that will not send the
+token. A replayed command starts no timer and reports no finish. The patch forgets the nonce at the replay's end, or at
+the first mark without it. The text's filter does not change. The replay's contract narrows from "the saved text can
+never act as an escape sequence" to "only marks uniterm generates from the saved marks file, and the mark that ends the
+replay, can act". So a restored tab has its stripes, its jumps, and its copies back.
+
+The replay ends with a mark of its own, also when there are no commands. What is written after it belongs to none of the
+replayed commands, so a shell that marks nothing does not leave its output under the last one's stripe. Such rows stay
+nobody's at later restores, through a mark of the replay where they start. Until the terminal has taken that mark, the
+session's scrollback is the replay it was given, so a quit or a close right after a launch keeps the text and the marks.
 
 An older build never opens the marks file and replays plain text, as today, and a new build that finds no marks file
 does the same. A version step in the terminal's payload would instead make an older build refuse every shell pane
@@ -663,9 +683,9 @@ None.
   measures output throughput with and without it.
 - **A long copy holds up output.** Each chunk of Copy Command Output takes the terminal's lock. Likelihood: low,
   impact: low. Mitigation: the chunks are bounded, and the read runs off the main thread.
-- **The marks file and its text disagree.** A save that writes the text and fails on the marks, or a text cut to its
-  size limit, can leave marks that do not fit. Likelihood: low, impact: low. Mitigation: marks are offsets in the
-  prepared text, a mark past the text's end is dropped, and a missing marks file replays plain text.
+- **The marks file and its text disagree.** A save that writes the text and fails on the marks, or a file changed by
+  hand, can leave marks that do not fit. Likelihood: low, impact: low. Mitigation: marks are offsets in the prepared
+  text, a command cut by the text's size limit is left out, and any misfit or a missing marks file replays plain text.
 
 ## Milestones
 
@@ -920,26 +940,55 @@ Amended 2026-12-22; see Decision Log.
 
 ### M5: A restored tab keeps its commands
 
-**Status:** NOT STARTED
+**Status:** DONE
+
+Amended 2026-12-23; see Decision Log.
 
 - At quit, a marks file beside each tab's saved text holds each command's place in the prepared text, its exit code,
-  and its duration, read under the same lock as the text
+  its duration, and the command line its shell sent, read under the same lock as the text
 - The terminal's saved payload does not change, and an older build restores every terminal pane as it does today
 - No marks are saved when the saved text comes from the alternate screen
 - A command cut off by the saved text's size limit comes back as unnumbered rows, and a command still running at quit,
   or the prompt at quit, is closed with no exit code
-- The marks travel with a restored tab that was never selected, and with a closed tab's undo entry
+- The marks travel with a restored tab that was never selected, and with a closed tab's undo entry, as does the replay
+  of a session that has not shown it yet
 - The marks file is removed wherever its text is removed, and its name matches the store's sweep in this build and in
   older ones
-- A marks file with a newer format version, or one that cannot be read, gives a plain-text replay
-- The replay prints only marks uniterm generates from the marks file, written into the replay file, and the saved
-  text's filter is unchanged
+- A marks file with a newer format version, or one that cannot be read or does not fit its text, gives a plain-text
+  replay
+- The replay prints only marks uniterm generates, those of the marks file and the one that ends the replay, written into
+  the replay file, and the saved text's filter is unchanged
 - The replay's marks carry the replay's own nonce, and never switch the token filter on. A tab whose shell sends no
   token, such as one whose `.zshrc` runs `exec fish`, keeps taking its shell's marks after a restore
 - A restored tab shows each restored command's stripe with its saved exit code and duration, and the jumps and the
   copies reach it
 - A replayed command changes nothing the status bar segment shows except through the table, and the segment shows the
   restored tab's last failed exit code
+
+**As built:**
+
+- The patches' core part builds the saved text itself, and records each command's places as it goes. A test pins that
+  the text is what a selection of the whole screen reads. A tab with no marks, or with the alternate screen up, is saved
+  through the read it used before.
+- The C API gained the save call, a query for whether a replay is still coming, and a surface setting for the nonce.
+- Fixed here: a tab closed before its session started lost its output, though a quit kept it. A quit or a close before
+  the launcher had printed the replay lost it too. Each has a test that failed first.
+- What a later session writes after a restored command, before its first prompt, stays no command's at every later
+  restore. The first build gave those rows back to the command at the second restore. A review found it, and a test that
+  failed first pins it.
+- A command whose prompt was trimmed from scrollback, or cut by the saved text's size limit, comes back as rows of no
+  command. So does a prompt with nothing drawn on it, such as one saved the instant before fish draws its prompt.
+- An old idle prompt comes back as a numbered prompt with no stripe, and a jump stops on it.
+- If the launcher finds its replay file gone and the shell sends no marks, the session keeps saving the replay as its
+  scrollback. uniterm writes the file just before the launch, so nothing is known to cause this.
+- The save's cost on the main thread for each tab, at quit and at a tab's close, in the VM, with a debug build of the
+  Swift side and a release build of libghostty. It is the session's read, then the store's encoding of the marks and its
+  two writes, measured apart. Over 58,000 rows with one command (406 KB), about 12 ms: the read is the same as the text
+  read alone, and the writes take under 1 ms. Over the same scrollback with 29,042 commands, about 70 ms at the median:
+  30 ms for the read, against 6 ms for the text alone, and 40 ms for a 3.1 MB marks file and the text.
+- A restored session's start pays on the main thread to prepare the text, mark it, and write the replay file, before
+  the shell starts. That is about 10 ms over the one-command scrollback, and about 75 ms with 29,042 commands, of which
+  marking takes 54 ms.
 
 ### M6: The user's checks
 
@@ -1165,6 +1214,24 @@ Checks that only a person can judge.
 - 2026-12-23: Amended "What copy output copies". It did not say what a copy says when a newer copy replaces it or its
   tab closes. It says nothing. The newer copy reports for itself, and a closed tab has nothing left to report on.
   (work-queue, best guess)
+- 2026-12-23: Amended "Whether marks survive a restore". It said the marks file holds where each command's prompt,
+  command line, and output start, with its code and duration, and that the replay prints only marks generated from that
+  file. It now also holds where each ends and the command line the shell sent, since fish and elvish give a restored
+  command no other source for Copy Command Line. It said the patch takes a mark's duration when it has one. It takes it
+  only from a replay's mark, since nothing else writes one. It did not say how the nonce reaches the patch. It goes in
+  the surface's configuration, as patch 010's size does, over an environment variable the patch would have to remove
+  before the spawn. It did not say what happens at the replay's end. A closing mark forgets the nonce and gives what
+  follows a number of its own, since a shell that marks nothing would otherwise write its output under the last restored
+  command's stripe. The marks file also holds where such rows start, since a save after the restore would otherwise give
+  them back to that command, and the next restore would put them under its stripe and, for a command closed by no row of
+  its own, into its copied output. The walk's bound and the ADR-18 note were added too. It did not say what a quit saves
+  before the replay is shown. The launcher had not printed it, so a quit or a close right after a launch kept nothing of
+  the earlier output. That was traced with a test that failed first. It did not bound the file. (work-queue, best guess)
+- 2026-12-23: Amended M5. Its checks named the place, code, and duration in the marks file, marks from that file alone
+  in the replay, and a plain replay only for an unreadable or newer file. They now name the command line, the closing
+  mark, a file that does not fit its text, and the replay of a session that has not shown it yet. A command still
+  running at quit comes back with no code, so the status bar segment then shows none, as after any command whose shell
+  reported none. (work-queue, best guess)
 
 ## References
 

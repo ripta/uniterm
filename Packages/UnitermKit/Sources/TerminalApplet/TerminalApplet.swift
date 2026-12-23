@@ -102,7 +102,7 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
 
     /// Earlier output the tab's next session shows above its first prompt. The session takes it as
     /// it starts, so the text is not held for the tab's whole life.
-    var pendingReplay: String?
+    var pendingReplay: TerminalScrollback?
 
     /// The ID of the scrollback this tab saved as the app quit. The tab's description names it.
     /// Only `saveScrollback` writes it.
@@ -969,9 +969,9 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
     for tab in tabs { tab.session?.reportNotificationDrops() }
   }
 
-  /// Saves each shell tab's scrollback, so the next launch shows it above the tab's first prompt.
-  /// A tab whose session has not started saves the text it was going to show. A program-mode
-  /// terminal saves none, since its tab comes back waiting to run.
+  /// Saves each shell tab's scrollback and command marks, so the next launch shows them above the
+  /// tab's first prompt. A tab whose session has not started saves what it was going to show. A
+  /// program-mode terminal saves none, since its tab comes back waiting to run.
   public func willQuit() {
     guard mode == .shell, let scrollbackStore else { return }
 
@@ -983,14 +983,20 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
         tab.saveScrollback(nil)
       }
 
-      guard let text = tab.session?.scrollbackText() ?? tab.pendingReplay else { continue }
+      guard let scrollback = scrollback(of: tab) else { continue }
 
       do {
-        tab.saveScrollback(try writer.write(text))
+        tab.saveScrollback(try writer.write(scrollback))
       } catch {
         Self.scrollbackLog.error("a tab's scrollback was not saved: \(String(describing: error))")
       }
     }
+  }
+
+  /// What a quit saves and a close keeps: the session's scrollback, or what a tab whose session has
+  /// not started is going to show.
+  private func scrollback(of tab: Tab) -> TerminalScrollback? {
+    tab.session?.scrollbackWithCommands() ?? tab.pendingReplay
   }
 
   /// The saved description with the undo-only part. A pane close and the Pane Inspector call it.
@@ -1235,7 +1241,7 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
       TerminalDescription.ClosedTab(
         stamp: host.issueCloseStamp(), index: index, title: tab.title,
         tab: tab.descriptionTab(forClosing: true),
-        scrollback: tab.session?.scrollbackText()),
+        scrollback: scrollback(of: tab)),
       at: 0)
 
     while closedTabs.count > Self.closedTabDepth,

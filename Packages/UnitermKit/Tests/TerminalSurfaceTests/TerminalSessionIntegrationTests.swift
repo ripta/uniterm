@@ -99,12 +99,14 @@ final class TerminalSessionIntegrationTests: XCTestCase {
 
   private func startShell(
     policy: TerminalClipboardPolicy = .interactive, replay: String? = nil,
+    restoring: TerminalScrollback? = nil, environment: [String: String] = [:],
     in target: NSWindow? = nil
   ) throws -> any TerminalSession {
     let launch = TerminalLaunch.loginShell(
       workingDirectory: .testing(sandbox.appending(path: "work").path),
       fallbackDirectory: .testing(sandbox.appending(path: "fallback-home").path),
-      environment: ["HOME": sandbox.appending(path: "home").path], replay: replay)
+      environment: ["HOME": sandbox.appending(path: "home").path].merging(environment) { $1 },
+      replay: restoring ?? replay.map { TerminalScrollback(text: $0) })
     let area = TerminalArea(filling: (target ?? window).contentView!)
 
     return host(
@@ -504,6 +506,44 @@ final class TerminalSessionIntegrationTests: XCTestCase {
 
     let left = try FileManager.default.contentsOfDirectory(atPath: engine.replayDirectory.path)
     XCTAssertFalse(left.contains { $0.hasPrefix("replay-") }, "the replay file was kept: \(left)")
+  }
+
+  /// Catches a quit right after a launch that loses the saved output. The launcher has not printed it
+  /// yet, so the screen holds nothing. A start-up file of the launcher waits on a pipe, which stands
+  /// in for a slow start.
+  func testOutputStillBeingReplayedIsStillTheScrollback() async throws {
+    let gate = sandbox.appending(path: "gate")
+    XCTAssertEqual(mkfifo(gate.path, 0o600), 0)
+
+    let wait = sandbox.appending(path: "wait.sh")
+    try Data("unset BASH_ENV\nread -r _ < '\(gate.path)'\n".utf8).write(to: wait)
+
+    let replay = TerminalScrollback(
+      text: "% false\nEARLIER\n",
+      commands: [
+        TerminalSavedCommand(
+          prompt: 0, input: [2], output: 8, end: 16, exitCode: 3, nanoseconds: 1, line: "false")
+      ])
+    let session = try startShell(restoring: replay, environment: ["BASH_ENV": wait.path])
+
+    // A quit and a tab close read the commands too.
+    XCTAssertEqual(session.scrollbackWithCommands(), replay)
+    XCTAssertEqual(session.scrollbackText(), replay.text)
+
+    DispatchQueue.global().async {
+      let writer = FileHandle(forWritingAtPath: gate.path)
+      try? writer?.write(contentsOf: Data("go\n".utf8))
+      try? writer?.close()
+    }
+
+    // Once the replay is shown, the scrollback is the terminal's own text again.
+    try await waitUntil("the replay and a prompt") {
+      self.screen(session).contains("EARLIER") && !session.isRunningSomething
+    }
+    try run("echo AFTERWARDS", in: session)
+    try await waitUntil("the command's output") {
+      session.scrollbackText()?.contains("\nAFTERWARDS\n") == true
+    }
   }
 
   /// Catches an engine that runs any shell but the one it was given: for a new shell, for a

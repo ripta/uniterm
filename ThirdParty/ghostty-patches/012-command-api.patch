@@ -1,7 +1,22 @@
 diff --git i/include/ghostty.h w/include/ghostty.h
 --- i/include/ghostty.h
 +++ w/include/ghostty.h
-@@ -590,6 +590,104 @@ typedef struct {
+@@ -546,6 +546,14 @@ typedef struct {
+   // When either is zero, the surface starts at 800 by 600 pixels.
+   uint32_t width;
+   uint32_t height;
++  // 32 lowercase hex digits, or null. The command shows output saved from an earlier session,
++  // which holds OSC 133 marks with replay=<nonce> and ends with OSC 133;P;replay_done=<nonce>.
++  // OSC 133;P;replay_detach=<nonce> in it says that what follows belongs to no command.
++  // A mark with the nonce is part of that replay: it starts no timer, reports no finish, never
++  // counts as the shell's own, and its end mark may give duration=<nanoseconds>. The nonce never
++  // reaches the child's environment. It is forgotten at the replay's end, or at the first mark
++  // without it.
++  const char* replay_nonce;
+ } ghostty_surface_config_s;
+ 
+ // The options of ghostty_init_with_options. Every field may be zero.
+@@ -590,6 +598,140 @@ typedef struct {
    uint32_t cell_height_px;
  } ghostty_surface_size_s;
  
@@ -103,10 +118,46 @@ diff --git i/include/ghostty.h w/include/ghostty.h
 +  bool trimmed;
 +} ghostty_shell_command_text_s;
 +
++// Where one command sits in the text of ghostty_surface_read_scrollback_commands.
++// Offsets count bytes. One past the text's end means the line that would follow it.
++typedef struct {
++  // The start of the line its prompt starts on.
++  size_t prompt;
++  // Where typed text starts and where it stops, in turn.
++  const size_t* input;
++  size_t input_count;
++  // False for a prompt that ran nothing.
++  bool started;
++  // Where the output starts and ends.
++  size_t output;
++  size_t end;
++  // Where rows that belong to no command start, after its own. A replay leaves such rows.
++  bool has_release;
++  size_t release;
++  bool has_exit_code;
++  int32_t exit_code;
++  // Nanoseconds it ran, or had run.
++  uint64_t duration;
++  // The command line the shell sent, or null.
++  const char* line;
++  size_t line_len;
++} ghostty_shell_saved_command_s;
++
++typedef struct {
++  // The primary screen and its scrollback, as ghostty_surface_read_text reads them.
++  const char* text;
++  size_t text_len;
++  // In the order of the text, and no two overlap.
++  const ghostty_shell_saved_command_s* commands;
++  size_t count;
++  // Belongs to the library.
++  void* owner;
++} ghostty_shell_scrollback_s;
++
  // Config types
  
  // config.Path
-@@ -1092,6 +1190,7 @@ typedef enum {
+@@ -1092,6 +1234,7 @@ typedef enum {
    GHOSTTY_ACTION_CHILD_STARTED,
    GHOSTTY_ACTION_REMOTE_HOST,
    GHOSTTY_ACTION_NOTIFICATION_DROPS,
@@ -114,7 +165,7 @@ diff --git i/include/ghostty.h w/include/ghostty.h
  } ghostty_action_tag_e;
  
  typedef union {
-@@ -1337,6 +1436,36 @@ GHOSTTY_API bool ghostty_surface_read_text(ghostty_surface_t,
+@@ -1337,6 +1480,47 @@ GHOSTTY_API bool ghostty_surface_read_text(ghostty_surface_t,
                                                ghostty_text_s*);
  GHOSTTY_API void ghostty_surface_free_text(ghostty_surface_t, ghostty_text_s*);
  
@@ -148,13 +199,32 @@ diff --git i/include/ghostty.h w/include/ghostty.h
 +                                                                      ghostty_shell_command_text_s*);
 +GHOSTTY_API void ghostty_surface_free_command_text(ghostty_surface_t, ghostty_shell_command_text_s*);
 +
++// The whole scrollback's text and where each command is in it, under one lock. It walks the
++// whole primary screen. Returns false when the shell marked no prompt, a program holds the
++// alternate screen, or memory ran out. Free a true result.
++GHOSTTY_API bool ghostty_surface_read_scrollback_commands(ghostty_surface_t,
++                                                          ghostty_shell_scrollback_s*);
++GHOSTTY_API void ghostty_surface_free_scrollback_commands(ghostty_surface_t,
++                                                          ghostty_shell_scrollback_s*);
++
++// Whether the saved output is still coming, when the surface started with a replay_nonce.
++GHOSTTY_API bool ghostty_surface_replay_pending(ghostty_surface_t);
++
  #ifdef __APPLE__
  GHOSTTY_API void ghostty_surface_set_display_id(ghostty_surface_t, uint32_t);
  GHOSTTY_API void* ghostty_surface_quicklook_font(ghostty_surface_t);
 diff --git i/src/Surface.zig w/src/Surface.zig
 --- i/src/Surface.zig
 +++ w/src/Surface.zig
-@@ -1192,6 +1192,13 @@ pub fn handleMessage(self: *Surface, msg: Message) !void {
+@@ -510,6 +510,7 @@ pub fn init(
+         // it. We preserve this so directory inheritance works.
+         c.@"working-directory" = config_original.@"working-directory";
+         c._fallback_directory = config_original._fallback_directory;
++        c._replay_nonce = config_original._replay_nonce;
+         break :config c;
+     } else config_original;
+ 
+@@ -1192,6 +1193,13 @@ pub fn handleMessage(self: *Surface, msg: Message) !void {
  
          .child_exited => |v| self.childExited(v),
  
@@ -168,7 +238,7 @@ diff --git i/src/Surface.zig w/src/Surface.zig
          .notification_drops => {
              const count = self.notification_bound.takeDropped();
              if (count == 0) return;
-@@ -1301,10 +1308,60 @@ pub fn handleMessage(self: *Surface, msg: Message) !void {
+@@ -1301,10 +1309,60 @@ pub fn handleMessage(self: *Surface, msg: Message) !void {
                  .search_selected,
                  .{ .selected = v },
              );
@@ -229,7 +299,7 @@ diff --git i/src/Surface.zig w/src/Surface.zig
  fn selectionScrollTick(self: *Surface) !void {
      // If we're no longer active then we don't do anything.
      if (!self.selection_scroll_active) return;
-@@ -1341,6 +1398,8 @@ fn selectionScrollTick(self: *Surface) !void {
+@@ -1341,6 +1399,8 @@ fn selectionScrollTick(self: *Surface) !void {
          },
      });
  
@@ -238,7 +308,7 @@ diff --git i/src/Surface.zig w/src/Surface.zig
      // If we're no longer autoscrolling for whatever reason, disable it.
      if (self.mouse.selection_gesture.left_drag_autoscroll == .none) {
          self.queueIo(
-@@ -3015,7 +3074,10 @@ pub fn keyCallback(
+@@ -3015,7 +3075,10 @@ pub fn keyCallback(
              try self.setSelection(null);
          }
  
@@ -250,7 +320,7 @@ diff --git i/src/Surface.zig w/src/Surface.zig
  
          try self.queueRender();
      }
-@@ -3804,6 +3866,7 @@ pub fn scrollCallback(
+@@ -3804,6 +3867,7 @@ pub fn scrollCallback(
              // rendering. We have to switch signs here because our delta
              // is negative down but our viewport is positive down.
              self.io.terminal.scrollViewport(.{ .delta = y.delta * -1 });
@@ -258,7 +328,7 @@ diff --git i/src/Surface.zig w/src/Surface.zig
          }
      }
  
-@@ -4971,6 +5034,7 @@ pub fn posToViewport(self: Surface, xpos: f64, ypos: f64) terminal.point.Coordin
+@@ -4971,6 +5035,7 @@ pub fn posToViewport(self: Surface, xpos: f64, ypos: f64) terminal.point.Coordin
  /// Precondition: the render_state mutex must be held.
  fn scrollToBottom(self: *Surface) !void {
      self.io.terminal.scrollViewport(.{ .bottom = {} });
@@ -266,7 +336,7 @@ diff --git i/src/Surface.zig w/src/Surface.zig
      try self.queueRender();
  }
  
-@@ -5124,6 +5188,7 @@ pub fn performBindingAction(self: *Surface, action: input.Binding.Action) !bool
+@@ -5124,6 +5189,7 @@ pub fn performBindingAction(self: *Surface, action: input.Binding.Action) !bool
              self.renderer_state.mutex.lockUncancelable(global.io());
              defer self.renderer_state.mutex.unlock(global.io());
              self.renderer_state.terminal.fullReset();
@@ -274,7 +344,7 @@ diff --git i/src/Surface.zig w/src/Surface.zig
          },
  
          .start_search => {
-@@ -5451,6 +5516,7 @@ pub fn performBindingAction(self: *Surface, action: input.Binding.Action) !bool
+@@ -5451,6 +5517,7 @@ pub fn performBindingAction(self: *Surface, action: input.Binding.Action) !bool
                  defer self.renderer_state.mutex.unlock(global.io());
                  const t: *terminal.Terminal = self.renderer_state.terminal;
                  t.screens.active.scroll(.{ .row = n });
@@ -282,7 +352,7 @@ diff --git i/src/Surface.zig w/src/Surface.zig
              }
  
              try self.queueRender();
-@@ -5463,6 +5529,7 @@ pub fn performBindingAction(self: *Surface, action: input.Binding.Action) !bool
+@@ -5463,6 +5530,7 @@ pub fn performBindingAction(self: *Surface, action: input.Binding.Action) !bool
                  const sel = self.io.terminal.screens.active.selection orelse return false;
                  const tl = sel.topLeft(self.io.terminal.screens.active);
                  self.io.terminal.screens.active.scroll(.{ .pin = tl });
@@ -290,7 +360,7 @@ diff --git i/src/Surface.zig w/src/Surface.zig
              }
  
              try self.queueRender();
-@@ -5877,6 +5944,7 @@ pub fn performBindingAction(self: *Surface, action: input.Binding.Action) !bool
+@@ -5877,6 +5945,7 @@ pub fn performBindingAction(self: *Surface, action: input.Binding.Action) !bool
                      sel.end().up(screen.pages.rows - 1) orelse sel.end();
  
                  screen.scroll(.{ .pin = target });
@@ -331,7 +401,27 @@ diff --git i/src/apprt/embedded.zig w/src/apprt/embedded.zig
  const renderer = @import("../renderer.zig");
  const terminal = @import("../terminal/main.zig");
  const CoreApp = @import("../App.zig");
-@@ -1650,6 +1651,120 @@ pub const CAPI = struct {
+@@ -518,6 +519,9 @@ pub const Surface = struct {
+         /// the header.
+         width: u32 = 0,
+         height: u32 = 0,
++
++        /// The nonce on the marks of the saved output the command shows first. See the header.
++        replay_nonce: ?[*:0]const u8 = null,
+     };
+ 
+     pub fn init(self: *Surface, app: *App, opts: Options) !void {
+@@ -598,6 +602,9 @@ pub const Surface = struct {
+             if (fallback.len > 0) config._fallback_directory = fallback;
+         }
+ 
++        // Termio reads the nonce as it starts, so the pointer need only outlive this call.
++        if (opts.replay_nonce) |c_nonce| config._replay_nonce = std.mem.sliceTo(c_nonce, 0);
++
+         // If we have a command from the options then we set it.
+         if (opts.command) |c_command| {
+             const cmd = std.mem.sliceTo(c_command, 0);
+@@ -1650,6 +1657,146 @@ pub const CAPI = struct {
          }
      };
  
@@ -449,10 +539,36 @@ diff --git i/src/apprt/embedded.zig w/src/apprt/embedded.zig
 +        trimmed: bool,
 +    };
 +
++    // ghostty_shell_saved_command_s
++    const SavedCommand = extern struct {
++        prompt: usize,
++        input: [*]const usize,
++        input_count: usize,
++        started: bool,
++        output: usize,
++        end: usize,
++        has_release: bool,
++        release: usize,
++        has_exit_code: bool,
++        exit_code: i32,
++        duration: u64,
++        line: ?[*]const u8,
++        line_len: usize,
++    };
++
++    // ghostty_shell_scrollback_s
++    const Scrollback = extern struct {
++        text: [*]const u8,
++        text_len: usize,
++        commands: [*]const SavedCommand,
++        count: usize,
++        owner: ?*anyopaque,
++    };
++
      // ghostty_point_s
      const Point = extern struct {
          tag: Tag,
-@@ -2020,6 +2135,123 @@ pub const CAPI = struct {
+@@ -2020,6 +2167,196 @@ pub const CAPI = struct {
          ptr.deinit();
      }
  
@@ -573,6 +689,79 @@ diff --git i/src/apprt/embedded.zig w/src/apprt/embedded.zig
 +        global.alloc().free(ptr.text[0..ptr.text_len]);
 +    }
 +
++    /// The scrollback's text and where each command is in it, under one lock.
++    export fn ghostty_surface_read_scrollback_commands(
++        surface: *Surface,
++        result: *Scrollback,
++    ) bool {
++        const arena = global.alloc().create(std.heap.ArenaAllocator) catch return false;
++        arena.* = .init(global.alloc());
++        const found = readScrollback(surface, arena.allocator(), result) catch |err| found: {
++            log.warn("error reading scrollback commands err={}", .{err});
++            break :found false;
++        };
++        if (found) {
++            result.owner = arena;
++            return true;
++        }
++
++        arena.deinit();
++        global.alloc().destroy(arena);
++        return false;
++    }
++
++    fn readScrollback(
++        surface: *Surface,
++        alloc: std.mem.Allocator,
++        result: *Scrollback,
++    ) std.mem.Allocator.Error!bool {
++        const core_surface = &surface.core_surface;
++        core_surface.renderer_state.mutex.lockUncancelable(global.io());
++        defer core_surface.renderer_state.mutex.unlock(global.io());
++
++        const t: *terminal.Terminal = core_surface.renderer_state.terminal;
++        const saved = try t.commands.saved(t, alloc) orelse return false;
++        const commands = try alloc.alloc(SavedCommand, saved.commands.len);
++        for (saved.commands, commands) |v, *out| out.* = .{
++            .prompt = v.prompt,
++            .input = v.input.ptr,
++            .input_count = v.input.len,
++            .started = v.started,
++            .output = v.output,
++            .end = v.end,
++            .has_release = v.release != null,
++            .release = v.release orelse 0,
++            .has_exit_code = v.exit_code != null,
++            .exit_code = v.exit_code orelse 0,
++            .duration = v.duration,
++            .line = if (v.line) |line| line.ptr else null,
++            .line_len = if (v.line) |line| line.len else 0,
++        };
++
++        result.* = .{
++            .text = saved.text.ptr,
++            .text_len = saved.text.len,
++            .commands = commands.ptr,
++            .count = commands.len,
++            .owner = null,
++        };
++        return true;
++    }
++
++    export fn ghostty_surface_free_scrollback_commands(_: *Surface, ptr: *Scrollback) void {
++        const owner = ptr.owner orelse return;
++        const arena: *std.heap.ArenaAllocator = @ptrCast(@alignCast(owner));
++        arena.deinit();
++        global.alloc().destroy(arena);
++    }
++
++    export fn ghostty_surface_replay_pending(surface: *Surface) bool {
++        const core_surface = &surface.core_surface;
++        core_surface.renderer_state.mutex.lockUncancelable(global.io());
++        defer core_surface.renderer_state.mutex.unlock(global.io());
++        return core_surface.io.terminal_stream.handler.mark_filter.replay != null;
++    }
++
      /// Tell the surface that it needs to schedule a render
      export fn ghostty_surface_refresh(surface: *Surface) void {
          surface.refresh();
@@ -589,6 +778,20 @@ diff --git i/src/apprt/surface.zig w/src/apprt/surface.zig
      /// A command has started in the shell, start a timer.
      start_command,
  
+diff --git i/src/config/Config.zig w/src/config/Config.zig
+--- i/src/config/Config.zig
++++ w/src/config/Config.zig
+@@ -4044,6 +4044,10 @@ _replay_steps: std.ArrayList(Replay.Step) = .empty,
+ /// config.
+ _fallback_directory: ?[]const u8 = null,
+ 
++/// The nonce on the marks of the saved output the child shows first. See
++/// terminal.Commands.Filter. It is borrowed, as the fallback directory is.
++_replay_nonce: ?[]const u8 = null,
++
+ pub fn deinit(self: *Config) void {
+     if (self._arena) |arena| arena.deinit();
+     self.* = undefined;
 diff --git i/src/termio/Exec.zig w/src/termio/Exec.zig
 --- i/src/termio/Exec.zig
 +++ w/src/termio/Exec.zig
@@ -660,15 +863,18 @@ diff --git i/src/termio/Termio.zig w/src/termio/Termio.zig
  /// The stream parser. This parses the stream of escape codes and so on
  /// from the child process and calls callbacks in the stream handler.
  terminal_stream: StreamHandler.Stream,
-@@ -318,6 +322,7 @@ pub fn init(self: *Termio, alloc: Allocator, opts: termio.Options) !void {
+@@ -318,6 +322,10 @@ pub fn init(self: *Termio, alloc: Allocator, opts: termio.Options) !void {
          .renderer_state = opts.renderer_state,
          .renderer_wakeup = opts.renderer_wakeup,
          .renderer_mailbox = opts.renderer_mailbox,
-+        .mark_filter = .{ .token = backend.markToken() },
++        .mark_filter = .{
++            .token = backend.markToken(),
++            .replay = terminalpkg.Commands.Filter.parseNonce(opts.full_config._replay_nonce),
++        },
          .size = &self.size,
          .terminal = &self.terminal,
          .osc_color_report_format = opts.config.osc_color_report_format,
-@@ -556,6 +561,8 @@ pub fn resize(
+@@ -556,6 +564,8 @@ pub fn resize(
          if (self.terminal.modes.get(.in_band_size_reports)) {
              try self.sizeReportLocked(td, .mode_2048);
          }
@@ -677,7 +883,7 @@ diff --git i/src/termio/Termio.zig w/src/termio/Termio.zig
      }
  
      // Mail the renderer so that it can update the GPU and re-render
-@@ -612,6 +619,7 @@ pub fn clearScreen(self: *Termio, td: *ThreadData, history: bool) !void {
+@@ -612,6 +622,7 @@ pub fn clearScreen(self: *Termio, td: *ThreadData, history: bool) !void {
          // knowledge of where the cursor is and causes rendering issues. So,
          // for alt screen, we do nothing.
          if (self.terminal.screens.active_key == .alternate) return;
@@ -685,7 +891,7 @@ diff --git i/src/termio/Termio.zig w/src/termio/Termio.zig
  
          // Clear our selection
          self.terminal.screens.active.clearSelection();
-@@ -625,6 +633,7 @@ pub fn clearScreen(self: *Termio, td: *ThreadData, history: bool) !void {
+@@ -625,6 +636,7 @@ pub fn clearScreen(self: *Termio, td: *ThreadData, history: bool) !void {
                  self.terminal.screens.active.eraseActive(
                      self.terminal.screens.active.cursor.y - 1,
                  );
@@ -693,7 +899,7 @@ diff --git i/src/termio/Termio.zig w/src/termio/Termio.zig
              }
  
              // Clear all Kitty graphics state for this screen. This copies
-@@ -665,6 +674,18 @@ pub fn scrollViewport(
+@@ -665,6 +677,18 @@ pub fn scrollViewport(
      self.renderer_state.mutex.lockUncancelable(global.io());
      defer self.renderer_state.mutex.unlock(global.io());
      self.terminal.scrollViewport(scroll);
@@ -712,7 +918,7 @@ diff --git i/src/termio/Termio.zig w/src/termio/Termio.zig
  }
  
  /// Jump the viewport to the prompt.
-@@ -673,6 +694,7 @@ pub fn jumpToPrompt(self: *Termio, delta: isize) !void {
+@@ -673,6 +697,7 @@ pub fn jumpToPrompt(self: *Termio, delta: isize) !void {
          self.renderer_state.mutex.lockUncancelable(global.io());
          defer self.renderer_state.mutex.unlock(global.io());
          self.terminal.screens.active.scroll(.{ .delta_prompt = delta });
@@ -720,7 +926,7 @@ diff --git i/src/termio/Termio.zig w/src/termio/Termio.zig
      }
  
      try self.renderer_wakeup.notify();
-@@ -759,6 +781,8 @@ fn processOutputLocked(self: *Termio, buf: []const u8) void {
+@@ -759,6 +784,8 @@ fn processOutputLocked(self: *Termio, buf: []const u8) void {
          self.terminal_stream.handler.termio_messaged = false;
          self.mailbox.notify();
      }
@@ -769,12 +975,37 @@ diff --git i/src/termio/stream_handler.zig w/src/termio/stream_handler.zig
          self: *StreamHandler,
          msg: apprt.surface.Message,
      ) void {
-@@ -1476,6 +1479,8 @@ pub const StreamHandler = struct {
+@@ -1476,12 +1479,21 @@ pub const StreamHandler = struct {
          self: *StreamHandler,
          cmd: Stream.Action.SemanticPrompt,
      ) !void {
-+        if (!self.mark_filter.accepts(cmd)) return;
++        const verdict = self.mark_filter.accepts(cmd);
++        if (verdict == .drop) return;
++        if (verdict == .replay_done or verdict == .replay_detach) {
++            return self.terminal.commands.detach(self.terminal);
++        }
 +
++        // A replayed command ran in an earlier session, so it starts no timer
++        // and reports no finish.
++        const replayed = verdict == .replay;
          switch (cmd.action) {
-             .end_input_start_output => {
+-            .end_input_start_output => {
++            .end_input_start_output => if (!replayed) {
                  self.surfaceMessageWriter(.start_command);
+             },
+ 
+-            .end_command => {
++            .end_command => if (!replayed) {
+                 // The specification seems to not specify the type but
+                 // other terminals accept 32-bits, but exit codes are really
+                 // bytes, so we just do our best here.
+@@ -1503,6 +1515,9 @@ pub const StreamHandler = struct {
+             => {},
+         }
+ 
++        self.terminal.commands.replaying = replayed;
++        defer self.terminal.commands.replaying = false;
++
+         // We do this last so failures are still processed correctly
+         // above.
+         try self.terminal.semanticPrompt(cmd);
