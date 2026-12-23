@@ -1,9 +1,10 @@
 # An edited map past 32 MiB saves, but cannot be reopened
 
-**Status:** open
+**Status:** fixed 2026-12-23
+**Fixed:** 2026-12-23, confirmed fixed. [UTERM-040](../proposals/UTERM-040-program-map-pins-edit-the-map.md) M1 landed the fix on
+2026-12-06, in "Give the map one edit model, a measured byte bound, and a way back from an unreadable edit".
 **Estimate:** small; the bound's value waits on UTERM-040 M1's measurement.
 **Triaged:** 2026-11-22 (still reproduces by trace; fix stays with UTERM-040 M1)
-**Validation:** confirmed by tracing the code during the UTERM-040 review. Not reproduced in a test or the running app.
 **Found:** 2026-11-21, during the UTERM-040 review of the map's caps
 
 ## Observed
@@ -45,4 +46,17 @@ Triage run on 2026-11-22.
 
 ## Fix
 
-Waits on UTERM-040's review gate. If the user keeps its caps decision, UTERM-040 M1 fixes this.
+UTERM-040 M1 took the first option. `applyEdit` in `MapViewerApplet.swift` refuses any edit whose result would pass the
+reader's byte bound, before any effect, for the user's edit and a program's alike. The user sees a warning, and a
+program's command fails as `refused`. Undo and redo are never refused. The bound is now a measured 16 MiB, down from
+32 MiB.
+
+Every other route that replaces the document puts back bytes the map already held: undo and redo, a restored unsaved
+document, and "Go Back to the Last Readable Map". So a save can no longer write a document past the bound.
+
+Three tests pin it, and they passed on 2026-12-23 in the UI test VM through
+`make test-package-select PACKAGE_TESTS=ByteBound`:
+
+- `MapEditModelTests.testAnEditThatWouldPassTheByteBoundIsRefusedBeforeAnyEffect`
+- `MapEditModelTests.testUndoAndRedoAcrossTheByteBoundAreNeverRefused`
+- `MapEditCommandTests.testAnEditPastTheByteBoundIsRefusedBeforeAnyEffect`
