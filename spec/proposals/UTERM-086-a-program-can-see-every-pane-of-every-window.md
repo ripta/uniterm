@@ -119,7 +119,14 @@ listing reads past each of these, so ADR-14 is amended. It is not deviated from 
 
 The carve-out covers a read that changes nothing. Such a read reaches every open window and pane, whenever they came
 to be there, and gives no control and no target for any other power. A command in a uniterm terminal session makes
-that read without a grant. The user approves the carve-out's text before this proposal is accepted.
+that read without a grant. The user approves the carve-out's text before this proposal is accepted. The proposed text:
+
+> **C3** (relaxes P2, P12, P13, P14): A read that changes nothing may reach every open window and pane, whenever each
+came to be there. That includes a pane the user disconnected and a window restored from a former run. The read gives
+no control of any pane, tab, or window, and no target for any other power. A program makes it under a power the user
+grants for reading, and the grant ends with the run. A command in a terminal session inside uniterm, or input the user
+types into a REPL pane, makes it with no grant, since that session already acts as the user. A caller outside uniterm
+makes it only by one-use consent. P8 still holds, so the read grants no other power. P15 bounds it by rate.
 
 **Decided by:** user, 2026-12-22
 
@@ -279,11 +286,12 @@ rest. The read scope still withholds a viewer's file outside it, as it does for 
 - Structure: the identities, the applet type, focus, the control mode, the owner kind, the group owner, the number of
   controllers, the saved control intent, whether an adoption request is pending, whether the pane is running
   something, whether it has unsaved work, the tab list with its selection and owners, the stand-in marks, and the two
-  key-window fields.
-- Content: the controller rows with each controller's name, program, package ID, version digest, and signing key, the
-  status segments, the running labels, the details of unsaved work and of saves under way, the closed tab stamps, the
-  markers of the pane and of each tab, the saved description, and the applet's sections for the pane and for every
-  tab.
+  key-window fields. It carries no title and no directory. A title is display text, and a program selects a place by
+  its identity.
+- Content: the title of a pane and of each tab, the directory, the controller rows with each controller's name,
+  program, package ID, version digest, and signing key, the status segments, the running labels, the details of
+  unsaved work and of saves under way, the closed tab stamps, the markers of the pane and of each tab, the saved
+  description, and the applet's sections for the pane and for every tab.
 
 **Decided by:** user, 2026-12-22
 
@@ -350,19 +358,6 @@ window, each pane's description, and every tab's sections, and several of those 
 **Decided by:** new-proposal (ADR-08 with ADR-11 and ADR-14 P11), 2026-12-22
 
 ## Design Decisions (Open)
-
-### Whether the structure level carries titles and directories
-
-"Which level carries each field" leaves out a pane's title, a tab's title, and a directory. A command in a uniterm
-terminal reads them under either answer.
-
-- No. The structure level holds no text of the user's, so a program that only counts never receives a title. Titles
-  and directories need the content level.
-- Yes. The structure level is then enough for most scripts, and it hands a program every browser tab's title and every
-  terminal's directory.
-
-The fields `list-panes` gives today are not changed by either. The read scope withholds a title and a directory only
-for the viewers (`SourceAccess/ReadScope.swift:208`), and for a browser or a terminal it withholds nothing.
 
 ### The caps and the measured limits
 
@@ -557,6 +552,9 @@ most on the wire today.
   wrote, and the content level carries the rest, the controller rows included. Whether the structure level carries
   titles and directories stays open.
 - 2026-12-22: Waiting for a change is out of scope. The listing is a snapshot, and no program has a use for a wait.
+- 2026-12-22: The structure level carries no title and no directory. A title is display text, and a program selects a
+  place by its identity, so both are content. The proposed text of the ADR-14 carve-out is recorded under its
+  decision, for the user's approval.
 
 ## References
 
