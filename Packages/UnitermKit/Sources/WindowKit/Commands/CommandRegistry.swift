@@ -194,7 +194,14 @@ public final class CommandRegistry {
               return false
             }
 
-            return spec.isAvailable(applet)
+            return spec.isAvailable(applet) && spec.unavailable(applet) == nil
+          },
+          unavailability: { context in
+            guard context.actionsEnabled, let applet = context.applet(ofType: typeID) else {
+              return nil
+            }
+
+            return spec.unavailable(applet)
           },
           run: { context in
             guard let applet = context.applet(ofType: typeID) else { return }
@@ -262,6 +269,12 @@ public final class CommandRegistry {
     }
 
     return command.isAvailable(context)
+  }
+
+  /// The reason a command gives for not running here. Nil for one that can run, one that gives no
+  /// reason, and one refused for something outside the applet, such as a sheet or a gone pane.
+  func unavailability(of id: CommandID, in context: CommandContext) -> AppletCommandUnavailable? {
+    command(id)?.unavailability(context)
   }
 
   static func paneExists(_ context: CommandContext) -> Bool {

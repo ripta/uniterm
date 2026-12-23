@@ -2,7 +2,7 @@ diff --git i/src/terminal/Commands.zig w/src/terminal/Commands.zig
 new file mode 100644
 --- /dev/null
 +++ w/src/terminal/Commands.zig
-@@ -0,0 +1,2270 @@
+@@ -0,0 +1,2583 @@
 +//! The shell commands in a terminal, as shell integration marks them with
 +//! OSC 133.
 +//!
@@ -153,6 +153,10 @@ new file mode 100644
 +/// Advances when something about a command changes that its rows do not show.
 +version: u64 = 0,
 +
++/// How many commands have started, so a caller can tell that one did since it
++/// last looked, wherever its rows are.
++started: u64 = 0,
++
 +/// What `changed` saw last. See `changed`.
 +seen: std.ArrayList(RowState) = .empty,
 +seen_version: ?u64 = null,
@@ -242,6 +246,7 @@ new file mode 100644
 +    if (self.phase != .prompt) return;
 +    self.phase = .running;
 +    self.version +%= 1;
++    self.started +%= 1;
 +    if (self.newest == exhausted) return;
 +
 +    const alloc = t.gpa();
@@ -738,6 +743,113 @@ new file mode 100644
 +        }
 +    }
 +    return null;
++}
++
++//-------------------------------------------------------------------
++// Jumping
++
++pub const Direction = enum { previous, next };
++
++/// What came of a jump.
++pub const Jump = union(enum) {
++    /// The view moved to the prompt of this command.
++    landed: Number,
++
++    /// No prompt lies that way.
++    none,
++
++    /// The shell has marked no prompt.
++    no_marks,
++
++    /// A program holds the alternate screen, which has no commands.
++    alternate,
++};
++
++/// Scroll the primary screen to the nearest prompt above or below a row, and
++/// say which command it belongs to. A prompt already in the active area leaves
++/// the view at the bottom.
++///
++/// The search starts from the row the command `from` starts on. When no row
++/// carries that number, it starts from the top of the view. A view at the bottom
++/// is the exception, since its top is only how far the screen reaches up: a
++/// jump back then lands on the newest command that ran or runs, and a jump
++/// forward goes nowhere.
++///
++/// Only a row marked as a prompt is a stop, so a command whose prompt was
++/// trimmed is none.
++///
++/// Its cost does not grow with the outputs between the two prompts.
++pub fn jump(
++    self: *const Commands,
++    t: *Terminal,
++    direction: Direction,
++    from: Number,
++) Jump {
++    if (t.screens.active_key != .primary) return .alternate;
++    if (self.newest == 0) return .no_marks;
++
++    const screen = t.screens.active;
++    const pages = &screen.pages;
++    const target = self.find(t, from);
++    const at_bottom = pages.getTopLeft(.viewport).eql(pages.getTopLeft(.active));
++    const start = target orelse pages.getTopLeft(.viewport);
++    const found: ?Found = found: switch (direction) {
++        .previous => {
++            if (target == null and at_bottom) break :found self.newestStarted(t);
++
++            var it = self.iterator(t, .left_up, start.up(1) orelse break :found null);
++            while (it.next()) |v| {
++                if (isPrompt(v.pin)) break :found v;
++            }
++            break :found null;
++        },
++
++        .next => {
++            if (target == null and at_bottom) break :found null;
++
++            var it = self.iterator(t, .right_down, self.numberedFrom(t, start) orelse
++                break :found null);
++            while (it.next()) |v| {
++                // The first one found is the one that covers the start.
++                if (start.before(v.pin) and isPrompt(v.pin)) break :found v;
++            }
++            break :found null;
++        },
++    };
++
++    const v = found orelse return .none;
++    screen.scroll(.{ .pin = v.pin });
++    return .{ .landed = v.number };
++}
++
++/// The newest command with an entry and a prompt. The idle prompt has no
++/// entry, and neither has one that was left empty.
++fn newestStarted(self: *const Commands, t: *Terminal) ?Found {
++    const bottom = primary(t).pages.getBottomRight(.active).?;
++    var it = self.iterator(t, .left_up, bottom);
++    while (it.next()) |v| {
++        if (isPrompt(v.pin) and self.get(v.number) != null) return v;
++    }
++    return null;
++}
++
++fn isPrompt(pin: Pin) bool {
++    return pin.rowAndCell().row.semantic_prompt == .prompt;
++}
++
++/// Where a walk down from a row meets its first command.
++///
++/// Rows have no number when they were written before the first prompt, or
++/// cleared, which is never more than a screen of them. So a longer run can only
++/// be what came before the first command. It may be most of the scrollback, and
++/// is skipped without making its pages resident.
++fn numberedFrom(self: *const Commands, t: *Terminal, start: Pin) ?Pin {
++    var rows = start.rowIterator(.right_down, null);
++    for (0..reach(&primary(t).pages)) |_| {
++        const pin = rows.next() orelse return null;
++        if (pin.rowAndCell().row.command.number != 0) return pin;
++    }
++    return self.after(t, 0);
 +}
 +
 +//-------------------------------------------------------------------
@@ -2272,6 +2384,207 @@ new file mode 100644
 +            try testing.expectEqual(null, c.get(n));
 +        }
 +    }
++}
++
++/// The row the view starts on, counted from the top of the scrollback.
++fn viewTop(t: *Terminal) u32 {
++    const pages = &t.screens.active.pages;
++    return pages.pointFromPin(.screen, pages.getTopLeft(.viewport)).?.screen.y;
++}
++
++test "Commands a jump goes to the nearest prompt each way" {
++    var tt: TestTerminal = undefined;
++    try tt.init(.{ .cols = 20, .rows = 5, .max_scrollback_bytes = 1_000_000 });
++    defer tt.deinit();
++    const c = &tt.t.commands;
++    const t = &tt.t;
++
++    // Each command takes its prompt row and three rows of output, so they
++    // start on rows 0, 4, 8, and 12, and the prompt at the bottom is on 16.
++    for (0..4) |_| tt.run("c", "1\r\n2\r\n3\r\n", ";0");
++    tt.feed("\x1b]133;A\x07$ ");
++    try testing.expectEqual(12, viewTop(t));
++
++    // At the bottom with nothing to go from, the newest command that ran, and
++    // nothing below it.
++    try testing.expectEqual(Jump.none, c.jump(t, .next, 0));
++    try testing.expectEqual(Jump{ .landed = 4 }, c.jump(t, .previous, 0));
++    try testing.expectEqual(12, viewTop(t));
++    try testing.expectEqual(Jump{ .landed = 3 }, c.jump(t, .previous, 4));
++    try testing.expectEqual(8, viewTop(t));
++
++    // From the middle of an output, the nearest prompt above is its own.
++    t.screens.active.scroll(.{ .row = 6 });
++    try testing.expectEqual(Jump{ .landed = 2 }, c.jump(t, .previous, 0));
++    try testing.expectEqual(4, viewTop(t));
++
++    t.screens.active.scroll(.{ .row = 6 });
++    try testing.expectEqual(Jump{ .landed = 3 }, c.jump(t, .next, 0));
++    try testing.expectEqual(8, viewTop(t));
++
++    // A jump leaves the selection alone.
++    const screen = t.screens.active;
++    try screen.select(.init(
++        screen.pages.getTopLeft(.screen),
++        screen.pages.getTopLeft(.screen).down(1).?,
++        false,
++    ));
++    const selection = screen.selection.?;
++    try testing.expectEqual(Jump{ .landed = 3 }, c.jump(t, .previous, 4));
++    try testing.expect(screen.selection.?.eql(selection));
++
++    // Past the first and the last there is nothing, and the view stays.
++    t.screens.active.scroll(.{ .row = 0 });
++    try testing.expectEqual(Jump.none, c.jump(t, .previous, 0));
++    try testing.expectEqual(0, viewTop(t));
++    try testing.expectEqual(Jump.none, c.jump(t, .next, 5));
++    try testing.expectEqual(0, viewTop(t));
++}
++
++test "Commands a jump from a command goes past it when the view did not move" {
++    var tt: TestTerminal = undefined;
++    try tt.init(.{ .cols = 20, .rows = 24, .max_scrollback_bytes = 1_000_000 });
++    defer tt.deinit();
++    const c = &tt.t.commands;
++    const t = &tt.t;
++
++    // Everything is on the screen, so no jump between these moves the view.
++    for (0..3) |_| tt.run("c", "out\r\n", ";0");
++    tt.feed("\x1b]133;A\x07$ ");
++
++    try testing.expectEqual(Jump.none, c.jump(t, .next, 0));
++    try testing.expectEqual(Jump{ .landed = 3 }, c.jump(t, .previous, 0));
++    try testing.expectEqual(Jump{ .landed = 2 }, c.jump(t, .previous, 3));
++    try testing.expectEqual(Jump{ .landed = 3 }, c.jump(t, .next, 2));
++    try testing.expectEqual(Jump{ .landed = 4 }, c.jump(t, .next, 3));
++    try testing.expectEqual(Jump.none, c.jump(t, .next, 4));
++    try testing.expectEqual(0, viewTop(t));
++}
++
++test "Commands a jump from the bottom finds a command that still runs" {
++    var tt: TestTerminal = undefined;
++    try tt.init(.{ .cols = 20, .rows = 24, .max_scrollback_bytes = 1_000_000 });
++    defer tt.deinit();
++    const c = &tt.t.commands;
++    const t = &tt.t;
++
++    // A lone prompt has run nothing.
++    tt.feed("\x1b]133;A\x07$ \x1b]133;B\x07");
++    try testing.expectEqual(Jump.none, c.jump(t, .previous, 0));
++
++    // A prompt left empty is no command, and is passed over.
++    tt.feed("\r\n\x1b]133;D\x07");
++    tt.run("a", "x\r\n", ";0");
++    tt.feed("\x1b]133;A\x07$ \x1b]133;B\x07\r\n\x1b]133;D\x07");
++    tt.feed("\x1b]133;A\x07$ ");
++    try testing.expectEqual(Jump{ .landed = 2 }, c.jump(t, .previous, 0));
++
++    tt.feed("\x1b]133;B\x07b\r\n\x1b]133;C\x07out\r\n");
++    try testing.expectEqual(Jump{ .landed = 4 }, c.jump(t, .previous, 0));
++}
++
++test "Commands a count of the commands started" {
++    var tt: TestTerminal = undefined;
++    try tt.init(.{ .cols = 20, .rows = 24, .max_scrollback_bytes = 1_000_000 });
++    defer tt.deinit();
++    const c = &tt.t.commands;
++
++    tt.feed("\x1b]133;A\x07$ \x1b]133;B\x07\r\n\x1b]133;D\x07");
++    tt.feed("\x1b]133;A\x07$ ");
++    try testing.expectEqual(0, c.started);
++
++    tt.run("a", "x\r\n", ";0");
++    tt.run("b", "y\r\n", ";0");
++    try testing.expectEqual(2, c.started);
++
++    // A reset takes the commands, and the count does not go back.
++    tt.t.fullReset();
++    try testing.expectEqual(2, c.started);
++}
++
++test "Commands a jump lands nowhere with no marks or on the alternate screen" {
++    var tt: TestTerminal = undefined;
++    try tt.init(.{ .cols = 20, .rows = 5, .max_scrollback_bytes = 1_000_000 });
++    defer tt.deinit();
++    const c = &tt.t.commands;
++    const t = &tt.t;
++
++    for (0..20) |_| tt.feed("text\r\n");
++    const bottom = viewTop(t);
++    try testing.expectEqual(Jump.no_marks, c.jump(t, .previous, 0));
++    try testing.expectEqual(Jump.no_marks, c.jump(t, .next, 0));
++    try testing.expectEqual(bottom, viewTop(t));
++
++    for (0..3) |_| tt.run("c", "1\r\n2\r\n3\r\n", ";0");
++    const before = viewTop(t);
++    tt.feed("\x1b[?1049h");
++    try testing.expectEqual(Jump.alternate, c.jump(t, .previous, 0));
++    try testing.expectEqual(Jump.alternate, c.jump(t, .next, 1));
++    tt.feed("\x1b[?1049l");
++    try testing.expectEqual(before, viewTop(t));
++}
++
++test "Commands a jump steps over an output of any size" {
++    var tt: TestTerminal = undefined;
++    try tt.init(.{ .cols = 20, .rows = 10, .max_scrollback_bytes = 10_000_000 });
++    defer tt.deinit();
++    const c = &tt.t.commands;
++    const t = &tt.t;
++
++    tt.run("a", "x\r\n", ";0");
++    tt.feed("\x1b]133;A\x07$ \x1b]133;B\x07b\r\n\x1b]133;C\x07");
++    for (0..5000) |_| tt.feed("line\r\n");
++    tt.feed("\x1b]133;D;0\x07");
++    tt.feed("\x1b]133;A\x07$ ");
++
++    try testing.expectEqual(Jump{ .landed = 2 }, c.jump(t, .previous, 0));
++    try testing.expectEqual(2, viewTop(t));
++    try testing.expectEqual(Jump{ .landed = 1 }, c.jump(t, .previous, 2));
++    try testing.expectEqual(0, viewTop(t));
++    try testing.expectEqual(Jump{ .landed = 2 }, c.jump(t, .next, 1));
++    try testing.expectEqual(2, viewTop(t));
++    try testing.expectEqual(Jump{ .landed = 3 }, c.jump(t, .next, 2));
++    try testing.expect(t.screens.active.pages.viewport == .active);
++}
++
++test "Commands a jump from a number with no rows starts at the top of the view" {
++    var tt: TestTerminal = undefined;
++    try tt.init(.{ .cols = 20, .rows = 5, .max_scrollback_bytes = 1_000_000 });
++    defer tt.deinit();
++    const c = &tt.t.commands;
++    const t = &tt.t;
++
++    for (0..3) |_| tt.run("c", "1\r\n2\r\n3\r\n", ";0");
++    tt.feed("\x1b]133;A\x07$ ");
++    t.fullReset();
++    for (0..2) |_| tt.run("c", "1\r\n2\r\n3\r\n", ";0");
++    tt.feed("\x1b]133;A\x07$ ");
++
++    // Number 2 was a command before the reset. The view's top is in the output
++    // of the first one after it.
++    t.screens.active.scroll(.{ .row = 2 });
++    try testing.expectEqual(null, c.find(t, 2));
++    try testing.expectEqual(Jump{ .landed = 5 }, c.jump(t, .next, 2));
++}
++
++test "Commands a jump skips the text above the first prompt" {
++    var tt: TestTerminal = undefined;
++    try tt.init(.{ .cols = 20, .rows = 10, .max_scrollback_bytes = 10_000_000 });
++    defer tt.deinit();
++    const c = &tt.t.commands;
++    const t = &tt.t;
++    // Far more text before the first prompt than a screen holds.
++    for (0..3000) |_| tt.feed("restored\r\n");
++    tt.feed("\x1b]133;A\x07$ \r\n");
++    for (0..20) |_| tt.feed("output\r\n");
++
++    t.screens.active.scroll(.{ .row = 0 });
++    try testing.expectEqual(Jump.none, c.jump(t, .previous, 0));
++    try testing.expectEqual(0, viewTop(t));
++
++    try testing.expectEqual(Jump{ .landed = 1 }, c.jump(t, .next, 0));
++    try testing.expectEqual(3000, viewTop(t));
++    try testing.expectEqual(Jump.none, c.jump(t, .next, 1));
 +}
 diff --git i/src/terminal/PageList.zig w/src/terminal/PageList.zig
 --- i/src/terminal/PageList.zig

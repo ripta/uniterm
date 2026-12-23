@@ -12,7 +12,7 @@ line or its output. It rests on a new patch to the pinned Ghostty, the library t
 |---|---|
 | UTERM-085 M1 | DONE |
 | UTERM-085 M2 | DONE |
-| UTERM-085 M3 | IN PROGRESS |
+| UTERM-085 M3 | DONE |
 | UTERM-085 M4 | QUEUED |
 | UTERM-085 M5 | QUEUED |
 | UTERM-085 M6 | QUEUED |
@@ -250,6 +250,95 @@ of 0.99 ms, 1.9 ms at the 99th percentile, and 2.2 ms at most.
 - **A question:** the proposal says programs cannot read command marks. A program allowed to capture a pane now sees the
   stripes, codes, and durations as pixels. No ADR rules that out. If the decision was meant to cover captures, it needs
   the user's ruling.
+
+## M3: jumps
+
+### What landed
+
+One commit, "Jump between prompts in a terminal with Cmd-Up and Cmd-Down". Two terminal commands scroll to the previous
+and the next prompt, from the palette, the Terminal menu, and the keys. An arrowhead in the gutter marks the prompt a
+jump landed on. A command can now say why it cannot run, and whether its key stops there or goes on to the program.
+The Ghostty patches gained the jump call.
+
+### Checks
+
+All ran on the final files, in the VM.
+
+| Check | Result |
+|---|---|
+| `make fmt-check`, `lint`, `check`, `test-ci` | Pass |
+| `make test-package` | 7,990 tests, 0 failures, 45 skipped |
+| `make test-ghostty-patches` | 41 tests, pass |
+| `make ghostty-offline-check` | Pass |
+| `CommandPaletteUITests`, `ShortcutOwnershipUITests`, `PaneTreeUITests`, `TerminalUITests`, `CommandMarksUITests` | 72 tests, 0 failures |
+
+- **Widened from the plan:** the plan did not say the patches would change. They did, so the two patch checks ran. The
+  change also reached `AppletCatalogTests`.
+- **Reach check:** it found a reach into access boundaries, through the two key routes that decide whether a key goes
+  to a controller. Both new outcomes only withhold a key. The project's "Test Scope" rule keeps the full UI suite out,
+  so the run added `TextViewerUITests`, with 34 tests and 0 failures.
+- **UI runs:** none opened a session outside the build, and none left a crash report.
+- **Crash reports:** the last package run left 4, all helpers that `FaultInjection.perform` ends on purpose.
+- **Test cost:** each new package test takes under 0.5 seconds, but for one at about 0.9. Each new UI test takes 2.6 to
+  7.8 seconds.
+- **Early failures:** two new UI tests failed in their first run, from mistakes in the tests. One wheeled the wrong way.
+  One sent Ctrl-C to a program on the kitty keyboard protocol, which that does not interrupt. Both were fixed.
+
+### Review findings
+
+| Finding | Disposition |
+|---|---|
+| A remapped jump key that shares its key with a uniterm command ran that command under a full-screen program, against ADR-04 | Fixed. The key now goes to the view, and the menu never sees it. The tests failed before the fix |
+| With no target, Cmd-Up could not reach a command already on screen | Fixed by a best guess, below |
+| A target outlived newer commands, so a later copy key would act on an older command | Fixed by a best guess, below |
+| The no-marks reason blamed the shell in a tab that runs a program | Fixed. A program tab has its own wording |
+| The plain-key route had no test of its own | Added |
+| UTERM-013 and UTERM-061 were narrowed with no marker | Marked "Superseded in part", each with a Decision Log entry |
+| A doc comment and two proposal lines were not wrapped | Fixed |
+
+No reviewer agent has seen the fixes. The row review covers them.
+
+The ADR check found the ADR-04 conflict in the first row above, and nothing else. It weighed the rule for an unavailable
+command's key as an ADR candidate. The rule does not cut across applets yet, since only the terminal's jumps give a
+reason, so it is not recorded as one.
+
+### Best guesses made in M3
+
+Each is in the proposal's Decision Log. The first two change a decision the proposal's autonomous review had settled.
+
+- **Where a jump starts:** with no target and the view at the bottom, Jump to Previous Prompt lands on the newest
+  command that ran or is running, and skips the idle prompt. Jump to Next Prompt does nothing there. With the view
+  scrolled up, both start from the top of the view, as settled before. If this is wrong, Cmd-Up goes back to doing
+  nothing while every prompt is on screen.
+- **When a target ends:** also when a command starts in that tab after the jump. If this is wrong, a target lasts as
+  long as its prompt is in view.
+- A jump with no prompt further that way does nothing and keeps the target.
+- The idle prompt is a stop. A command whose prompt was trimmed is not.
+- The accent is the theme's blue, the same as a running stripe. The shapes tell them apart, which M6 should look at.
+- A tab with no session gives no reason, as Clear Screen does.
+- A new shell tab before its first prompt cannot be told from a shell that never marks. So the reason says only "This
+  shell has sent no prompt marks", and names the shells that do.
+
+### Measurements
+
+A jump takes 0.2 to 0.3 ms on the main thread from the top of a scrollback with 200,000 lines before the first prompt,
+and under 20 µs with the prompts at the bottom. An earlier figure of 0.1 to 0.3 ms was measured before the scroll to
+the top had finished.
+
+### Limits and notes for later milestones
+
+- "No marks does not walk the scrollback" is pinned by its answer. The early return is checked only by reading.
+- A full-screen program gets Cmd-Up and Cmd-Down only when it asks for the kitty keyboard protocol.
+- **M4:** the jump target is `jumpTarget` on the tab. A copy should check it against a fresh answer when it runs.
+
+### Left to the user
+
+- Listening to the arrowhead with VoiceOver.
+
+### Changes outside the repo
+
+The implementer's scratch Ghostty tree, about 1.3 GB, is still in the session's scratchpad under `m3`. A safety hook
+blocked its removal.
 
 ## Edits seen but not made by this run
 

@@ -52,6 +52,36 @@ final class CommandPaletteUITests: UnitermUITestCase {
       "the terminal did not get the keyboard back")
   }
 
+  /// Catches Command-Up or Command-Down in the open palette that jumps the terminal behind it, hides
+  /// the palette, or no longer moves the field's caret.
+  func testCommandUpAndCommandDownStayWithThePalettesField() {
+    let app = launchApp()
+    let terminal = waitForTerminal(in: app)
+
+    app.typeText("seq 100; echo seq-done\n")
+    XCTAssertTrue(waitFor(terminal, timeout: 20) { $0.contains("\nseq-done") })
+    let shown = terminal.value as? String
+
+    showPalette(in: app)
+    app.typeText("ear")
+
+    app.typeKey(.upArrow, modifierFlags: .command)
+    app.typeText("cl")
+    XCTAssertTrue(
+      waitFor(field(in: app), timeout: 5) { $0 == "clear" },
+      "Cmd-Up did not move the caret: \(field(in: app).value ?? "")")
+
+    app.typeKey(.downArrow, modifierFlags: .command)
+    app.typeText("!")
+    XCTAssertTrue(
+      waitFor(field(in: app), timeout: 5) { $0 == "clear!" },
+      "Cmd-Down did not move the caret: \(field(in: app).value ?? "")")
+
+    XCTAssertTrue(palette(in: app).exists, "a jump key hid the palette")
+    XCTAssertEqual(terminal.value as? String, shown, "the terminal scrolled")
+    XCTAssertFalse(app.descendants(matching: .any)["terminal-command-jump-target"].exists)
+  }
+
   /// Catches a keyword key that the palette takes from the shell while it is closed, or one that
   /// does not fill in its keyword while it is open. The shell's Control-A moves to the start of the
   /// line, so the `e` typed after it completes `echo`. Its Control-K kills the rest of the line, so

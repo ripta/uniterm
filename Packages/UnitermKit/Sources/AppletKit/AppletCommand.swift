@@ -15,6 +15,26 @@ public enum AppletMenuHome: Sendable {
   case applet
 }
 
+/// Why a command cannot run now, and what a key pressed on it does.
+public struct AppletCommandUnavailable: Sendable, Equatable {
+  public enum Key: Sendable {
+    /// The key stops at the command, and the reason is posted.
+    case consumed
+
+    /// The key goes on to the view, as the key of a command with no reason does.
+    case passedOn
+  }
+
+  /// Full sentences, shown to the user as they are.
+  public let reason: String
+  public let key: Key
+
+  public init(reason: String, key: Key) {
+    self.reason = reason
+    self.key = key
+  }
+}
+
 /// One thing an applet type lets the user do, such as opening a tab or clearing the screen.
 ///
 /// The host builds a registry entry, a menu item, and a palette entry from it. The run action
@@ -43,12 +63,19 @@ public struct AppletCommand {
   public let listedInPalette: Bool
 
   public let isAvailable: @MainActor (any Applet) -> Bool
+
+  /// Why the command cannot run now, for a command that can say. A command with a reason is
+  /// unavailable, whatever `isAvailable` answers. It is read on each key press and menu update, so
+  /// it must be cheap.
+  public let unavailable: @MainActor (any Applet) -> AppletCommandUnavailable?
+
   public let run: @MainActor (any Applet) -> Void
 
   public init(
     name: String, title: String, key: KeyChord? = nil, home: AppletMenuHome, section: Int = 0,
     listedInPalette: Bool = true,
     isAvailable: @escaping @MainActor (any Applet) -> Bool = { _ in true },
+    unavailable: @escaping @MainActor (any Applet) -> AppletCommandUnavailable? = { _ in nil },
     run: @escaping @MainActor (any Applet) -> Void
   ) {
     self.name = name
@@ -58,6 +85,7 @@ public struct AppletCommand {
     self.section = section
     self.listedInPalette = listedInPalette
     self.isAvailable = isAvailable
+    self.unavailable = unavailable
     self.run = run
   }
 }

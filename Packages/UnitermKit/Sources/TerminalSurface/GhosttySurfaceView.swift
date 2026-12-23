@@ -334,7 +334,25 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
     return TerminalCommands(
       visible: UnsafeBufferPointer(start: raw.commands, count: raw.count).map(Self.command),
       lastFinished: raw.has_last_finished ? Self.result(raw.last_finished) : nil,
-      hasMarks: raw.has_marks, isAlternateScreen: raw.alternate_screen)
+      hasMarks: raw.has_marks, isAlternateScreen: raw.alternate_screen,
+      startedCount: raw.started_count)
+  }
+
+  func jumpToCommand(_ direction: TerminalCommandJump, from: TerminalCommandNumber?)
+    -> TerminalCommandNumber?
+  {
+    guard let surface else { return nil }
+
+    var landed: UInt32 = 0
+    let jumped = ghostty_surface_jump_command(
+      surface,
+      direction == .previous
+        ? GHOSTTY_SHELL_COMMAND_JUMP_PREVIOUS : GHOSTTY_SHELL_COMMAND_JUMP_NEXT,
+      from?.rawValue ?? 0, &landed)
+
+    guard jumped == GHOSTTY_SHELL_COMMAND_JUMPED_LANDED else { return nil }
+
+    return TerminalCommandNumber(rawValue: landed)
   }
 
   private static func command(_ raw: ghostty_shell_command_s) -> TerminalCommand {

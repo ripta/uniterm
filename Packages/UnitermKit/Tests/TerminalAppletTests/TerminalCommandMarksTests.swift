@@ -25,11 +25,11 @@ private func command(
 }
 
 private func commands(
-  _ visible: [TerminalCommand], alternate: Bool = false
+  _ visible: [TerminalCommand], alternate: Bool = false, started: UInt64 = 0
 ) -> TerminalCommands {
   TerminalCommands(
     visible: visible, lastFinished: visible.last { $0.state == .finished }?.result,
-    hasMarks: true, isAlternateScreen: alternate)
+    hasMarks: true, isAlternateScreen: alternate, startedCount: started)
 }
 
 /// The command stripes and details: how they are laid out, how often the session is asked, and what
@@ -440,6 +440,229 @@ final class TerminalCommandMarksTests: XCTestCase {
     XCTAssertTrue(again[0] === elements[0], "a command's element changed under VoiceOver")
   }
 
+  // MARK: Jumps
+
+  private func jumpCommand(_ name: String = "jump-to-previous-prompt") throws -> AppletCommand {
+    try XCTUnwrap(TerminalApplet.commandSet.commands.first { $0.name == name })
+  }
+
+  private func number(_ value: UInt32) -> TerminalCommandNumber {
+    TerminalCommandNumber(rawValue: value)
+  }
+
+  /// Catches the jumps staying live in a tab with no marks, or refused with no word why, and a
+  /// full screen program whose key is held back.
+  func testTheJumpsSayWhyTheyAreUnavailable() throws {
+    let (applet, session, _) = makeApplet()
+    let commands = [try jumpCommand(), try jumpCommand("jump-to-next-prompt")]
+
+    XCTAssertEqual(commands.map(\.title), ["Jump to Previous Prompt", "Jump to Next Prompt"])
+    XCTAssertEqual(commands.map(\.key), [KeyChord("\u{F700}"), KeyChord("\u{F701}")])
+
+    for (marks, alternate, expected) in [
+      (false, false, AppletCommandUnavailable.Key.consumed),
+      (false, true, .passedOn),
+      (true, true, .passedOn),
+    ] {
+      session.commandsAnswer = TerminalCommands(
+        visible: [], lastFinished: nil, hasMarks: marks, isAlternateScreen: alternate)
+
+      for command in commands {
+        let why = try XCTUnwrap(command.unavailable(applet), command.name)
+
+        XCTAssertEqual(why.key, expected, "marks \(marks), alternate screen \(alternate)")
+        XCTAssertEqual(
+          why.reason,
+          alternate
+            ? "A full-screen program is using this tab."
+            : "This shell has sent no prompt marks. zsh, fish, and a bash newer than macOS's own "
+              + "send them.")
+      }
+    }
+
+    session.commandsAnswer = TerminalCommands(
+      visible: [], lastFinished: nil, hasMarks: true, isAlternateScreen: false)
+    XCTAssertNil(commands[0].unavailable(applet))
+    XCTAssertTrue(commands[0].isAvailable(applet))
+  }
+
+  /// Catches a tab that runs a program being told about a shell it does not have.
+  func testAProgramTabsReasonNamesNoShell() throws {
+    let engine = FakeEngine()
+    let applet = try TerminalApplet(engine: engine, program: "vim", directories: .testing())
+    retained.append(applet)
+    applet.start(origin: .user)
+
+    let session = try XCTUnwrap(engine.sessions.first)
+    session.commandsAnswer = TerminalCommands(
+      visible: [], lastFinished: nil, hasMarks: false, isAlternateScreen: false)
+
+    let why = try XCTUnwrap(try jumpCommand().unavailable(applet))
+
+    XCTAssertEqual(why.key, .consumed)
+    XCTAssertEqual(
+      why.reason, "This tab runs a program, not a shell, and it has marked no prompts.")
+  }
+
+  /// Catches an older target that a keyed copy would act on after newer commands ran below it,
+  /// though its prompt is still in view.
+  func testTheTargetGoesWhenACommandStarts() throws {
+    let (applet, session, _) = makeApplet()
+    let marked = [command(1, rows: 2..<5)]
+
+    session.commandsAnswer = commands(marked, started: 4)
+    session.jumpAnswer = number(1)
+    try jumpCommand().run(applet)
+
+    session.onEvent?(.commandsChanged)
+    applet.commandRefresh.flushNow()
+    XCTAssertEqual(applet.jumpTarget, number(1), "the target went with no command started")
+
+    session.commandsAnswer = commands(marked, started: 5)
+    session.onEvent?(.commandsChanged)
+    applet.commandRefresh.flushNow()
+
+    XCTAssertNil(applet.jumpTarget)
+    XCTAssertNil(applet.commandGutter.target)
+
+    // A command the refresh has not answered yet ends it too, before the next jump starts.
+    try jumpCommand().run(applet)
+    XCTAssertEqual(applet.jumpTarget, number(1))
+
+    session.commandsAnswer = commands(marked, started: 6)
+    session.jumpAnswer = nil
+    try jumpCommand().run(applet)
+
+    XCTAssertNil(session.jumps.last?.from)
+    XCTAssertNil(applet.jumpTarget)
+  }
+
+  /// Catches an answer kept from the last report. The screen can change between it and the key.
+  func testAJumpAsksTheSessionWhetherTheAlternateScreenIsUp() throws {
+    let (applet, session, _) = makeApplet()
+    let previous = try jumpCommand()
+
+    show([command(1)], in: applet, session)
+    XCTAssertNil(previous.unavailable(applet))
+
+    session.commandsAnswer = commands([], alternate: true)
+    let asked = session.commandQueries
+
+    XCTAssertEqual(previous.unavailable(applet)?.key, .passedOn)
+    XCTAssertEqual(session.commandQueries, asked + 1)
+  }
+
+  /// Catches a jump that leaves no mark, one whose mark sits on the wrong row or needs a stripe to
+  /// show, and a next jump that forgets where the last one went.
+  func testAJumpMarksItsTargetAndTheNextStartsThere() throws {
+    let (applet, session, window) = makeApplet()
+    let gutter = applet.commandGutter
+    let responder = window.firstResponder
+
+    session.commandsAnswer = commands([
+      command(1, rows: 2..<5), command(2, .prompt, rows: 5..<6),
+    ])
+    session.onEvent?(.commandsChanged)
+    applet.commandRefresh.flushNow()
+    XCTAssertNil(gutter.target)
+
+    session.jumpAnswer = number(1)
+    try jumpCommand().run(applet)
+
+    XCTAssertEqual(session.jumps.map(\.direction), [.previous])
+    XCTAssertNil(session.jumps[0].from)
+    XCTAssertEqual(gutter.target?.number, number(1))
+    XCTAssertEqual(gutter.target?.frame, CGRect(x: 0, y: 2 + 2 * 16, width: 8, height: 16))
+
+    // Nothing moved, so the session reported no change. The next jump still starts at the target.
+    session.jumpAnswer = number(2)
+    try jumpCommand("jump-to-next-prompt").run(applet)
+
+    XCTAssertEqual(session.jumps.last?.direction, .next)
+    XCTAssertEqual(session.jumps.last?.from, number(1))
+
+    // A prompt that has run nothing has no stripe, and is marked all the same.
+    XCTAssertEqual(gutter.stripes.map(\.number), [number(1)])
+    XCTAssertEqual(gutter.target?.number, number(2))
+    XCTAssertEqual(gutter.target?.frame.minY, 2 + 5 * 16)
+
+    let elements = try XCTUnwrap(gutter.accessibilityChildren() as? [NSAccessibilityElement])
+    let marked = try XCTUnwrap(elements.last)
+
+    XCTAssertEqual(marked.accessibilityIdentifier(), TerminalCommandGutter.targetIdentifier)
+    XCTAssertEqual(marked.accessibilityLabel(), "Jump target, Empty prompt")
+    XCTAssertEqual(
+      marked.accessibilityFrame(),
+      window.convertToScreen(gutter.convert(try XCTUnwrap(gutter.target).frame, to: nil)))
+
+    // With nothing further that way, the target stays.
+    session.jumpAnswer = nil
+    try jumpCommand("jump-to-next-prompt").run(applet)
+    XCTAssertEqual(gutter.target?.number, number(2))
+
+    XCTAssertEqual(session.sent, [], "a jump typed into the shell")
+    XCTAssertTrue(window.firstResponder === responder, "a jump moved the keyboard")
+  }
+
+  /// Catches a target that outlives its place on screen, which a copy would then act on unseen.
+  func testTheTargetGoesWhenTheViewMovesOffIt() throws {
+    let (applet, session, _) = makeApplet()
+    let marked = [command(1, rows: 2..<5)]
+
+    func jumpToFirst() throws {
+      session.commandsAnswer = commands(marked)
+      session.jumpAnswer = number(1)
+      try jumpCommand().run(applet)
+      XCTAssertEqual(applet.commandGutter.target?.number, number(1))
+      session.jumpAnswer = nil
+    }
+
+    for (name, left) in [
+      ("its prompt scrolled out", commands([command(1, rows: 0..<3, startsInView: false)])),
+      ("it scrolled out", commands([command(2)])),
+      ("a full screen program", commands([], alternate: true)),
+    ] {
+      try jumpToFirst()
+
+      session.commandsAnswer = left
+      session.onEvent?(.commandsChanged)
+      applet.commandRefresh.flushNow()
+
+      XCTAssertNil(applet.commandGutter.target, name)
+      XCTAssertNil(applet.jumpTarget, name)
+
+      session.commandsAnswer = commands(marked)
+      session.onEvent?(.commandsChanged)
+      applet.commandRefresh.flushNow()
+
+      XCTAssertNil(applet.jumpTarget, "\(name): the target came back")
+    }
+
+    // A scroll the refresh has not answered yet must not leave the jump starting out of sight.
+    try jumpToFirst()
+    session.commandsAnswer = commands([command(2)])
+    try jumpCommand().run(applet)
+
+    XCTAssertNil(session.jumps.last?.from)
+  }
+
+  /// Catches one target shared by the tabs, and a tab that shows another's.
+  func testEachTabKeepsItsOwnTarget() throws {
+    let (applet, session, _) = makeApplet()
+
+    session.commandsAnswer = commands([command(1)])
+    session.jumpAnswer = number(1)
+    try jumpCommand().run(applet)
+
+    applet.openResolvedTab()
+    XCTAssertNil(applet.jumpTarget)
+    XCTAssertNil(applet.commandGutter.target)
+
+    applet.selectTab(at: 0)
+    XCTAssertEqual(applet.jumpTarget, number(1))
+    XCTAssertEqual(applet.commandGutter.target?.number, number(1))
+  }
+
   // MARK: Screenshots
 
   /// A frame of one color, as the session would hand back.
@@ -490,5 +713,26 @@ final class TerminalCommandMarksTests: XCTestCase {
     }
 
     XCTAssertTrue(drawn, "no detail over the frame")
+  }
+
+  /// Catches an arrowhead drawn under the stripe, or left out of a screenshot.
+  func testAPaneCaptureShowsTheJumpTargetOverItsStripe() throws {
+    let (applet, session, _) = makeApplet()
+
+    session.frameResult = .success(blue(session.view.bounds.size))
+    session.commandsAnswer = commands([command(1, exit: 1, rows: 0..<2)])
+    session.jumpAnswer = number(1)
+    try jumpCommand().run(applet)
+
+    var result: CaptureResult?
+    applet.capture(CaptureRequest(target: .pane, scale: 2)) { result = $0 }
+
+    let pixels = CapturePixels(try XCTUnwrap(result).get().image)
+    let latte = ThemePalette.latte
+    let accent = [latte[.blue].red, latte[.blue].green, latte[.blue].blue]
+    let red = [latte[.red].red, latte[.red].green, latte[.red].blue]
+
+    XCTAssertTrue(pixels.isNear(5, 20, accent, tolerance: 40), "the arrowhead over the stripe")
+    XCTAssertTrue(pixels.isNear(6, 56, red, tolerance: 40), "the stripe below it")
   }
 }

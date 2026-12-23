@@ -136,7 +136,184 @@ final class CommandMarksUITests: UnitermUITestCase {
       "the stripes did not come back. \(labels(in: window))")
   }
 
+  /// Catches a jump that does not reach the app from its key, the menu, or the palette, one that
+  /// marks no target or the wrong prompt, and a mark left once the view moved off it. It also
+  /// catches a jump that moves the keyboard or types into the shell.
+  func testTheJumpsMoveFromPromptToPrompt() throws {
+    let (app, window, terminal) = try launchShell()
+
+    run("true", in: app)
+    run("seq 200", in: app)
+    run("seq 100", in: app)
+
+    func waitForTarget(_ command: String, _ what: String) {
+      XCTAssertTrue(
+        pollUntil(timeout: 10) {
+          self.target(in: window).exists
+            && self.target(in: window).label.hasPrefix("Jump target, \(command), ")
+        },
+        "\(what): \(target(in: window).exists ? target(in: window).label : "no target")")
+    }
+
+    XCTAssertFalse(target(in: window).exists)
+
+    app.typeKey(.upArrow, modifierFlags: .command)
+    waitForTarget("seq 100", "Cmd-Up from the bottom")
+
+    app.typeKey(.upArrow, modifierFlags: .command)
+    waitForTarget("seq 200", "a second Cmd-Up")
+    XCTAssertEqual(
+      target(in: window).frame.minY, terminal.frame.minY, accuracy: 4,
+      "the prompt is not at the top of the view")
+
+    keepElementScreenshot(window, named: "command-jump-target")
+
+    app.typeKey(.downArrow, modifierFlags: .command)
+    waitForTarget("seq 100", "Cmd-Down")
+
+    app.menuBars.menuBarItems["Terminal"].click()
+    app.menuBars.menuItems["Jump to Previous Prompt"].click()
+    waitForTarget("seq 200", "the menu item")
+
+    app.typeKey("k", modifierFlags: .command)
+    XCTAssertTrue(app.descendants(matching: .any)["command-palette"].appears(timeout: 5))
+    app.typeText("jump to next")
+    XCTAssertTrue(paletteRow("Jump to Next Prompt", in: app).appears(timeout: 5))
+    app.typeKey(.return, modifierFlags: [])
+    waitForTarget("seq 100", "the palette row")
+
+    // The palette gave the keyboard back, and no jump takes it or writes to the shell. A line that
+    // held anything else would not read as the command typed.
+    app.typeKey(.upArrow, modifierFlags: .command)
+    waitForTarget("seq 200", "Cmd-Up after the palette")
+
+    // The target sits at the top of the view, so a wheel toward the bottom takes it out. Which way
+    // a wheel moves follows the machine's scroll direction, so the other way is tried too.
+    for delta in [-10_000.0, 10_000.0] where target(in: window).exists {
+      sendWheel(deltaY: delta, at: terminal, in: window)
+      _ = pollUntil(timeout: 3) { !self.target(in: window).exists }
+    }
+
+    XCTAssertFalse(target(in: window).exists, "the mark stayed after its prompt left the view")
+
+    run("echo after", in: app)
+  }
+
+  /// Catches a first Command-Up that finds nothing when every command is still on screen.
+  func testCommandUpReachesACommandOnScreen() throws {
+    let (app, window, _) = try launchShell()
+
+    run("true", in: app)
+    run("echo two", in: app)
+
+    for command in ["echo two", "true"] {
+      app.typeKey(.upArrow, modifierFlags: .command)
+      XCTAssertTrue(
+        pollUntil(timeout: 10) {
+          self.target(in: window).exists
+            && self.target(in: window).label.hasPrefix("Jump target, \(command), ")
+        },
+        "\(command): \(target(in: window).exists ? target(in: window).label : "no target")")
+    }
+
+    // A command that starts ends the target, though its prompt is still in view.
+    run("echo three", in: app)
+    XCTAssertFalse(target(in: window).exists, "the target outlived a newer command")
+  }
+
+  /// Catches a jump in a tab with no marks that is silent, or a palette row that dims with no word
+  /// why.
+  func testAJumpSaysWhyATabWithNoMarksHasNone() throws {
+    let (app, window) = try launchShellWithoutMarks()
+    let message = window.staticTexts["status-message"]
+    let reason = "This shell has sent no prompt marks."
+
+    app.typeKey(.upArrow, modifierFlags: .command)
+
+    XCTAssertTrue(message.appears(timeout: 10), "nothing said why")
+    let text = (message.value as? String) ?? message.label
+    XCTAssertTrue(
+      text.contains("Jump to Previous Prompt") && text.contains(reason), "the message: \(text)")
+
+    app.typeKey("k", modifierFlags: .command)
+    XCTAssertTrue(app.descendants(matching: .any)["command-palette"].appears(timeout: 5))
+    app.typeText("jump to")
+
+    let row = paletteRow("Jump to Next Prompt", in: app)
+    XCTAssertTrue(row.appears(timeout: 5))
+    let value = row.value as? String ?? ""
+    XCTAssertTrue(value.contains(reason), "the row: \(value)")
+    XCTAssertFalse(value.hasSuffix("enabled"), "the row: \(value)")
+    app.typeKey(.escape, modifierFlags: [])
+
+    app.menuBars.menuBarItems["Terminal"].click()
+    let item = app.menuBars.menuItems["Jump to Previous Prompt"]
+    XCTAssertTrue(item.appears(timeout: 5))
+    XCTAssertFalse(item.isEnabled)
+    app.typeKey(.escape, modifierFlags: [])
+  }
+
+  /// Catches Command-Up and Command-Down held back from a full screen program, or remarked on, in a
+  /// tab whose shell marks its prompts.
+  func testAFullScreenProgramGetsTheJumpKeys() throws {
+    let (app, window, _) = try launchShell()
+
+    run("true", in: app)
+    assertAFullScreenProgramGetsTheJumpKeys(app, window)
+  }
+
+  /// Catches the same keys held back in a tab with no marks, where the jumps have a reason of
+  /// their own to give.
+  func testAFullScreenProgramGetsTheJumpKeysWithoutMarks() throws {
+    let (app, window) = try launchShellWithoutMarks()
+
+    assertAFullScreenProgramGetsTheJumpKeys(app, window)
+  }
+
   // MARK: Helpers
+
+  /// The program takes the alternate screen, asks for the kitty keyboard protocol, which is how a
+  /// program reads a Command key, and shows what it is sent.
+  private func assertAFullScreenProgramGetsTheJumpKeys(
+    _ app: XCUIApplication, _ window: XCUIElement
+  ) {
+    let terminal = window.textViews["terminal"]
+
+    app.typeText("printf \"\\033[?1049h\\033[>1uready\"; cat -v\n")
+    XCTAssertTrue(
+      waitFor(terminal, timeout: 20) { $0.contains("ready") && !$0.contains("printf") })
+
+    for (key, sent) in [(XCUIKeyboardKey.upArrow, "[1;9A"), (.downArrow, "[1;9B")] {
+      app.typeKey(key, modifierFlags: .command)
+      XCTAssertTrue(
+        waitFor(terminal, timeout: 10) { $0.contains(sent) },
+        "the program never got \(sent): \(terminal.value ?? "")")
+    }
+
+    let message = window.staticTexts["status-message"]
+    XCTAssertFalse(
+      message.exists && ((message.value as? String) ?? message.label).contains("Jump to"),
+      "a jump key was remarked on")
+  }
+
+  private func target(in window: XCUIElement) -> XCUIElement {
+    window.descendants(matching: .any)["terminal-command-jump-target"]
+  }
+
+  private func paletteRow(_ title: String, in app: XCUIApplication) -> XCUIElement {
+    app.descendants(matching: .any).matching(identifier: "command-palette-row")
+      .element(matching: NSPredicate(format: "label == %@", title))
+  }
+
+  /// Launches into `/bin/sh`, which gets no shell integration, so it marks no prompt.
+  private func launchShellWithoutMarks() throws -> (XCUIApplication, XCUIElement) {
+    try write("export PS1=\"% \"; exec /bin/sh\n", to: scratch + "-shell/.zshrc")
+
+    let app = launchApp()
+    _ = waitForTerminal(in: app)
+
+    return (app, mainWindow(in: app))
+  }
 
   /// Launches with a `.zshrc` of this class's own, whose short prompt the tests find on screen.
   private func launchShell() throws -> (XCUIApplication, XCUIElement, XCUIElement) {

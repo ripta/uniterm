@@ -319,6 +319,18 @@ public protocol TerminalSession: AnyObject {
   /// not grow with the scrollback. Nil when the session cannot tell, or is closed.
   func commands() -> TerminalCommands?
 
+  /// Scrolls to the nearest prompt that way and returns its command. It starts from the command
+  /// `from` while that one still has rows, and otherwise from the top of the view. From a view at
+  /// the bottom with no such command, a jump back lands on the newest command that ran or runs, and
+  /// a jump forward goes nowhere.
+  ///
+  /// Nil when no prompt lies that way, the shell has marked none, or a program holds the alternate
+  /// screen.
+  ///
+  /// Only the view moves. Nothing is written to the child, and the selection stays.
+  func jumpToCommand(_ direction: TerminalCommandJump, from: TerminalCommandNumber?)
+    -> TerminalCommandNumber?
+
   /// Reads a command's line, or the next `maxRows` rows of its output, from the primary screen. It
   /// works while a program holds the alternate screen too.
   ///
@@ -352,6 +364,10 @@ extension TerminalSession {
   public func reportNotificationDrops() {}
 
   public func commands() -> TerminalCommands? { nil }
+
+  public func jumpToCommand(_ direction: TerminalCommandJump, from: TerminalCommandNumber?)
+    -> TerminalCommandNumber?
+  { nil }
 
   public var gridGeometry: TerminalGridGeometry? { nil }
 

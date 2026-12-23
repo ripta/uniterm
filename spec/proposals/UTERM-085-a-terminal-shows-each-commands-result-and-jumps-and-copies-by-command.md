@@ -22,6 +22,12 @@
   marker once this proposal is accepted.
 - UTERM-002 — the command palette. "What a command without marks shows, or with marks that are wrong" gives the
   command registry a reason for an unavailable command, which the palette row shows for any applet's command.
+- UTERM-013 — "A disabled remap or uniterm item consumes the key. A disabled applet item lets the key go on to the
+  view, since an applet's key is not reserved.", narrowed. A command that gives a reason for being unavailable decides
+  for itself what its key does, remapped or not. "What a command without marks shows, or with marks that are wrong" says
+  which.
+- UTERM-061 — "Applet commands declare no reason text", narrowed. Such a command now may, and its row shows the reason
+  also when the walked pane's own check is what dims it.
 
 ## ADR Deviations
 
@@ -313,8 +319,15 @@ its stripe in the gutter, opens a menu with Copy Command Line and Copy Command O
 the menu bar, and a key act on the command the last jump landed on, while the view stays on it. Otherwise they act on
 the last finished command. The jump's target is marked in the gutter while it stands, so a key never acts on a jump
 target the user cannot see. With no target, a key acts on the last finished command, as a "last command" copy does
-in other terminals. The jumps move from the target when there is one, and from the top of the view when there
-is none.
+in other terminals. The jumps move from the target when there is one. With none, they move from the top of a view that
+is scrolled up. From a view at the bottom, a jump back lands on the newest command that ran or runs, past the idle
+prompt, and a jump forward does nothing.
+
+The view stays on the target while the command's first row is in view. Once that row leaves the view, a program takes
+the alternate screen, or a command starts in the tab, the target ends and does not return. A jump with no prompt further
+that way does nothing, and keeps the target and the view as they are. The idle prompt is a stop like any other, and is
+marked though it has no stripe. A command whose prompt was trimmed from scrollback is no stop. Amended 2026-12-22; see
+Decision Log.
 
 So the jump goes through the patch's command iterator, which reports the command it landed on. Ghostty's
 `jump_to_prompt` reports nothing. "Nearest the top of the view" picks the wrong command after a jump to a prompt
@@ -450,10 +463,15 @@ The decision below settles both: on the alternate screen, and for a command with
 
 - A tab with no marks shows no stripe. The jump and copy commands are unavailable there. uniterm's command registry
   gains a reason for an unavailable command. The palette row shows it, and a key pressed on the command posts it, except
-  while the alternate screen is up, when the key reaches the program. An example: "This shell sends no prompt marks.
-  zsh, fish, and a bash newer than macOS's own send them." Today a key on an unavailable applet command passes through
-  to the pane (`WindowKit/MainWindow.swift:274`), and the palette says only that it "is not available now"
-  (`WindowKit/MainWindowController+Commands.swift:51`). This reaches every applet's commands.
+  while the alternate screen is up, when the key reaches the program. A held key posts it once. A key the user remapped
+  follows the same rule, and no other item on that key runs. A command held back by something outside its applet, such
+  as a sheet, gives no reason, and its key does what it did before. In the open palette, Cmd-Up and Cmd-Down stay with
+  the search field, which moves its caret. An example: "This shell has sent no prompt marks. zsh, fish, and a bash newer
+  than macOS's own send them." A tab that runs a program says that it runs a program, not a shell. A shell that has not
+  drawn its first prompt yet cannot be told from one that never will, so the shell's reason says only what has happened.
+  Today a key on an unavailable applet command passes through to the pane (`WindowKit/MainWindow.swift:274`), and the
+  palette says only that it "is not available now" (`WindowKit/MainWindowController+Commands.swift:51`). This reaches
+  every applet's commands.
 - Marks from a program's output are dropped where the shell's integration runs, through a token per session. The patch
   gives each shell a random token at launch, in that session's own environment, and only once Ghostty has set up the
   shell's integration. So a program tab, `/bin/bash`, and nushell never get one. Ghostty's shell
@@ -785,7 +803,7 @@ Amended 2026-12-22; see Decision Log.
 
 ### M3: Jump to the previous and the next prompt
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - Two terminal commands scroll to the previous and to the next prompt, from the palette, the menu, Cmd-Up, and Cmd-Down
 - uniterm's command registry carries a reason for an unavailable command. The palette row shows it, and a key pressed
@@ -798,8 +816,34 @@ Amended 2026-12-22; see Decision Log.
 - A jump lands only on numbered prompts, never on a prompt a mark without the token drew
 - A jump in a tab with no marks does not walk the whole scrollback
 - The jump never writes to the shell, and never moves the keyboard focus
-- A jump reports the command it landed on, which stays marked as the target until the view moves off it
+- A jump reports the command it landed on, which stays marked as the target until the view moves off it or a command
+  starts
 - A jump to a prompt already on the screen moves from that prompt on the next jump, not from the top of the view
+
+Amended 2026-12-22; see Decision Log.
+
+**As built:**
+
+- The jump is a call in the patch's core iterator part and one in its C API part. It moves the view under the
+  terminal's lock, runs the change check, and leaves the selection alone.
+- A jump's cost on the main thread, in the VM: under 20 µs over a full scrollback with its prompts at the bottom, and
+  0.2 to 0.3 ms from the top of the scrollback across 200,000 lines printed before the first prompt. Such a run is
+  skipped by searching pages, so the walk down never reads it row by row.
+- With no marks, the patch answers before it reads a row. The test pins the answer, and the early return is checked only
+  by reading.
+- From a view at the bottom with no target, Cmd-Up reaches a command already on the screen.
+- The patch counts the commands started, and uniterm ends the target when the count moves. So a target ends also when
+  the command that started is out of view.
+- A full screen program gets Cmd-Up and Cmd-Down only when it asks for the kitty keyboard protocol. A program that does
+  not reads nothing from a Command key, as before.
+- A key remapped through App Shortcuts onto a jump reaches such a program on the alternate screen, and posts the reason
+  off it in a tab with no marks. One remapped onto a key of uniterm's runs nothing of uniterm's there. Declining the key
+  was not enough, since AppKit then offers it to the menu, so the window hands it to the view itself.
+- A new tab's shell reads as one with no marks until its first prompt. Nothing the session reports tells the two apart.
+- The reason for a shell tab with no marks names zsh, fish, and a newer bash, as the settled example does. elvish marks
+  its prompts too, when its `rc.elv` loads Ghostty's module.
+- The arrowhead is drawn in the pane, so a screenshot holds it, and VoiceOver reads it as the jump target. Nobody has
+  listened to it, so that is left to the user.
 
 ### M4: Copy a command, and copy its output
 
@@ -1026,6 +1070,32 @@ Checks that only a person can judge.
 - 2026-12-22: A click or a drag on the gutter is sent to the terminal without its Command key. The gutter's press lands
   in the first column, so a Command-click beside a link there opened it in one gesture, which the rule that a click opens
   only a shown target forbids. (work-queue, best guess)
+- 2026-12-22: Amended "Which command the copy commands and the jump act on". It said the palette, the menu, and a key
+  act on the jump's target "while the view stays on it", and that the jumps move from the target when there is one. It
+  did not say when the view stops staying, what a jump with nowhere to go does, or whether the idle prompt and a trimmed
+  command are stops. The text now says each. The target ends with its first row, so that a copy never acts on a command
+  whose start the user cannot see. (work-queue, best guess)
+- 2026-12-22: Amended "What a command without marks shows, or with marks that are wrong". It did not say what a held
+  key, a remapped key, a sheet, or the open palette does. A remapped key follows the default key's rule, over keeping
+  uniterm's rule that a remap consumes its key, since that rule would take Command keys from a full screen program.
+  The palette rule covers an applet's default key on Cmd-Up and Cmd-Down only. A remap and uniterm's own keys keep the
+  palette's rules. (work-queue, best guess)
+- 2026-12-22: The jumps sit in the Terminal menu, apart from Clear Screen by a separator. A tab with no session leaves
+  them unavailable with no reason, as it does Clear Screen. The arrowhead's accent is the theme's blue, the color of
+  uniterm's selection and of the focused pane's border, which is also a running stripe's color. The shapes and widths
+  tell the two apart. (work-queue, best guess)
+- 2026-12-22: Amended "Which command the copy commands and the jump act on". It said: "The jumps move from the target
+  when there is one, and from the top of the view when there is none." With every prompt on the screen and the view at
+  the bottom, the top of the view is above them all, so Cmd-Up did nothing. The same text already rejects the top of the
+  view for copies, since it picks an old command there. A jump back from the bottom now lands on the newest command that
+  ran or runs. (work-queue, best guess)
+- 2026-12-22: Amended "Which command the copy commands and the jump act on" and M3. The target lasted while its prompt
+  was in view, also after newer commands ran below it, so a keyed copy would have acted on the older marked command over
+  the last finished one. A command that starts in the tab now ends the target. (work-queue, best guess)
+- 2026-12-22: Amended "What a command without marks shows, or with marks that are wrong". Its example said "This shell
+  sends no prompt marks.", which blames a shell before its first prompt, and a tab that runs a program has no shell. A
+  shell tab now says it has sent none, and a program tab has its own wording. A remapped key on the alternate screen now
+  runs no other item on the same key, since ADR-04 has a user's remap win over every default. (work-queue, best guess)
 
 ## References
 

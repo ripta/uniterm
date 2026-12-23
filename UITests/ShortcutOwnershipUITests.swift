@@ -45,6 +45,8 @@ final class ShortcutOwnershipUITests: UnitermUITestCase {
 
     bar.menuBarItems["Terminal"].click()
     XCTAssertTrue(items(of: "Terminal")["Clear Screen"].exists)
+    XCTAssertTrue(items(of: "Terminal")["Jump to Previous Prompt"].exists)
+    XCTAssertTrue(items(of: "Terminal")["Jump to Next Prompt"].exists)
     app.typeKey(.escape, modifierFlags: [])
 
     bar.menuBarItems["Edit"].click()
@@ -148,6 +150,69 @@ final class ShortcutOwnershipUITests: UnitermUITestCase {
 
     XCTAssertTrue(waitFor(terminal, timeout: 10) { !$0.contains("C:42:") })
     XCTAssertTrue(mainWindow(in: app).exists, "Close ran instead")
+  }
+
+  /// Catches a remapped jump key that keeps the rule of other remaps, which holds a key back from
+  /// the program though the jump cannot run, or that passes it on with no word off the alternate
+  /// screen.
+  func testARemappedJumpKeyReachesAFullScreenProgramAndSaysWhyElsewhere() throws {
+    // The shell marks no prompt, so off the alternate screen the jump has a reason to give.
+    try write("export PS1=\"% \"; exec /bin/sh\n", to: scratch + "-shell/.zshrc")
+
+    let app = launchApp(
+      arguments: ["-NSUserKeyEquivalents", #"{"Jump to Previous Prompt"="@~^j";}"#])
+    let terminal = waitForTerminal(in: app)
+    let remapped: XCUIElement.KeyModifierFlags = [.command, .option, .control]
+
+    // The program takes the alternate screen and the kitty keyboard protocol until Return, and the
+    // terminal driver echoes what it is sent.
+    app.typeText(
+      "printf \"\\033[?1049h\\033[>1uready\"; head -n 1 >/dev/null; "
+        + "printf \"\\033[<u\\033[?1049l\"; echo back\n")
+    XCTAssertTrue(
+      waitFor(terminal, timeout: 20) { $0.contains("ready") && !$0.contains("printf") })
+
+    app.typeKey("j", modifierFlags: remapped)
+    XCTAssertTrue(
+      waitFor(terminal, timeout: 10) { $0.contains("[106;") },
+      "the remapped key never reached the program: \(terminal.value ?? "")")
+
+    let warning = message(in: app)
+    XCTAssertFalse(
+      warning.exists && ((warning.value as? String) ?? warning.label).contains("Jump to"),
+      "the key was remarked on")
+
+    app.typeKey(.return, modifierFlags: [])
+    XCTAssertTrue(waitFor(terminal, timeout: 20) { $0.contains("\nback") })
+
+    app.typeKey("j", modifierFlags: remapped)
+    XCTAssertTrue(
+      pollUntil(timeout: 10) {
+        warning.exists
+          && ((warning.value as? String) ?? warning.label).contains("This shell has sent no prompt")
+      },
+      "nothing said why off the alternate screen")
+  }
+
+  /// Catches a remapped jump key that a full screen program should get, and that runs uniterm's
+  /// default on the same key instead. Command-D is Split Right.
+  func testAJumpRemappedOntoAUnitermKeyRunsNothingOfUnitermsOnAFullScreenProgram() {
+    let app = launchApp(
+      arguments: ["-NSUserKeyEquivalents", #"{"Jump to Previous Prompt"="@d";}"#])
+    let window = mainWindow(in: app)
+    let terminal = waitForTerminal(in: app)
+
+    app.typeText(
+      "printf \"\\033[?1049h\\033[>1uready\"; head -n 1 >/dev/null; "
+        + "printf \"\\033[<u\\033[?1049l\"; echo back\n")
+    XCTAssertTrue(
+      waitFor(terminal, timeout: 20) { $0.contains("ready") && !$0.contains("printf") })
+
+    app.typeKey("d", modifierFlags: .command)
+    XCTAssertTrue(
+      waitFor(terminal, timeout: 10) { $0.contains("[100;9u") },
+      "the key never reached the program: \(terminal.value ?? "")")
+    XCTAssertFalse(window.groups["pane-2"].exists, "Split Right ran")
   }
 
   /// Catches an App Shortcuts remap of Undo or Redo that stops matching. App Shortcuts match a menu

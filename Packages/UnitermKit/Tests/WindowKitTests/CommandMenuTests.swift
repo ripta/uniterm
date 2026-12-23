@@ -4,6 +4,17 @@ import XCTest
 
 @testable import WindowKit
 
+/// A view that records the keys that reach it.
+private final class KeyRecorder: NSView {
+  private(set) var keys: [String] = []
+
+  override var acceptsFirstResponder: Bool { true }
+
+  override func keyDown(with event: NSEvent) {
+    keys.append(event.charactersIgnoringModifiers ?? "")
+  }
+}
+
 /// The menus the registry generates, the keys applets may hold, and the Cmd-W question. The real
 /// key window, App Shortcuts remaps, and the field editor need the app, so the UI tests cover them.
 @MainActor
@@ -385,12 +396,14 @@ final class CommandMenuTests: XCTestCase {
 
   // MARK: Key route
 
-  private func key(_ characters: String, _ flags: NSEvent.ModifierFlags) throws -> NSEvent {
+  private func key(
+    _ characters: String, _ flags: NSEvent.ModifierFlags, repeating: Bool = false
+  ) throws -> NSEvent {
     try XCTUnwrap(
       NSEvent.keyEvent(
         with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
         windowNumber: controller.window?.windowNumber ?? 0, context: nil, characters: characters,
-        charactersIgnoringModifiers: characters, isARepeat: false, keyCode: 0))
+        charactersIgnoringModifiers: characters, isARepeat: repeating, keyCode: 0))
   }
 
   private func install() -> CommandMenu {
@@ -464,6 +477,119 @@ final class CommandMenuTests: XCTestCase {
     let window = try XCTUnwrap(controller.window)
 
     XCTAssertFalse(window.performKeyEquivalent(with: try key("t", .command)))
+  }
+
+  private let reason = AppletCommandUnavailable(reason: "Nothing to clear.", key: .consumed)
+  private let passing = AppletCommandUnavailable(reason: "A program has it.", key: .passedOn)
+
+  private var history: [String] { fixture.center.history.map(\.text) }
+
+  private func pressClear(repeating: Bool = false) throws -> Bool {
+    let window = try XCTUnwrap(controller.window)
+
+    return window.performKeyEquivalent(with: try key("l", .command, repeating: repeating))
+  }
+
+  /// Catches a key on a command with a reason that falls through to the view, that says nothing, or
+  /// that says it again on every repeat of a held key.
+  func testAReasonedKeyIsConsumedAndSaysWhyOnce() throws {
+    installed = install()
+    made(0).commandReason = reason
+
+    XCTAssertFalse(installed!.validateMenuItem(try item(.fakeClear, in: installed!)))
+
+    let before = history.count
+    XCTAssertTrue(try pressClear())
+    XCTAssertEqual(
+      history.dropFirst(before), ["\u{201C}Clear Screen\u{201D} did not run. Nothing to clear."])
+
+    XCTAssertTrue(try pressClear(repeating: true))
+    XCTAssertEqual(history.count, before + 1, "a held key posted again")
+    XCTAssertEqual(made(0).textActions, [])
+  }
+
+  /// Gives the keyboard to a view that records its keys, and sends one as AppKit does: to the
+  /// window as a key equivalent, then to the menu, then to the window as a plain key.
+  private func deliver(_ event: NSEvent, to view: KeyRecorder) throws {
+    let window = try XCTUnwrap(controller.window)
+
+    if view.superview == nil { try XCTUnwrap(window.contentView).addSubview(view) }
+
+    XCTAssertTrue(window.makeFirstResponder(view))
+
+    if window.performKeyEquivalent(with: event) { return }
+    if try XCTUnwrap(NSApp.mainMenu).performKeyEquivalent(with: event) { return }
+
+    window.sendEvent(event)
+  }
+
+  /// Catches a key the command says is the program's being held back or remarked on.
+  func testAReasonThatPassesTheKeyOnSaysNothing() throws {
+    installed = install()
+    made(0).commandReason = passing
+    let view = KeyRecorder()
+
+    let before = history.count
+    try deliver(try key("l", .command), to: view)
+
+    XCTAssertEqual(view.keys, ["l"])
+    XCTAssertEqual(history.count, before)
+  }
+
+  /// Catches a passed-on key that runs a default of uniterm's on the same key, where a user's remap
+  /// put a command over it. Command-D is Split Right.
+  func testARemappedKeyThatPassesOnRunsNoDefaultOnThatKey() throws {
+    installed = install()
+    let clear = try item(.fakeClear, in: installed!)
+    clear.keyEquivalent = "d"
+    clear.keyEquivalentModifierMask = .command
+    MenuKeyMatch.isRemapped = { ($0 as? CommandMenuItem)?.commandID == .fakeClear }
+    defer { MenuKeyMatch.isRemapped = MenuKeyMatch.hasUserKeyEquivalent }
+
+    made(0).commandReason = passing
+    let view = KeyRecorder()
+
+    try deliver(try key("d", .command), to: view)
+
+    XCTAssertEqual(controller.paneIDs.count, 1, "Split Right ran")
+    XCTAssertEqual(view.keys, ["d"], "the key never reached the view")
+  }
+
+  /// Catches a remapped key that keeps the old rule, which consumes it whatever the command says.
+  func testARemappedKeyFollowsTheCommandsOwnRule() throws {
+    installed = install()
+    MenuKeyMatch.isRemapped = { ($0 as? CommandMenuItem)?.commandID == .fakeClear }
+    defer { MenuKeyMatch.isRemapped = MenuKeyMatch.hasUserKeyEquivalent }
+
+    made(0).commandReason = passing
+    let view = KeyRecorder()
+    let before = history.count
+    try deliver(try key("l", .command), to: view)
+    XCTAssertEqual(view.keys, ["l"])
+    XCTAssertEqual(history.count, before)
+
+    made(0).commandReason = reason
+    XCTAssertTrue(try pressClear())
+    XCTAssertEqual(history.count, before + 1)
+  }
+
+  /// Catches a reason posted for a command that something outside the applet holds back. A sheet's
+  /// key is treated as it was before.
+  func testASheetKeepsAReasonedCommandQuiet() throws {
+    installed = install()
+    made(0).commandReason = reason
+    let window = try XCTUnwrap(controller.window)
+    window.orderFrontRegardless()
+    defer { window.close() }
+
+    let sheet = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.titled],
+      backing: .buffered, defer: false)
+    window.beginSheet(sheet)
+
+    let before = history.count
+    XCTAssertFalse(try pressClear())
+    XCTAssertEqual(history.count, before)
   }
 
   /// Catches Redo that is live with no text being edited, which would hand Cmd-Shift-Z to a pane.

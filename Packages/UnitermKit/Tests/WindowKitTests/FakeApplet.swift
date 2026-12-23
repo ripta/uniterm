@@ -450,6 +450,10 @@ class FakeApplet: Applet {
     return .reopened(title: closed.title)
   }
 
+  /// Why the fake's Clear Screen and Jump Up cannot run, when a test says.
+  var commandReason: AppletCommandUnavailable?
+  var jumps = 0
+
   /// The text actions the applet performed, oldest first.
   var textActions: [String] = []
   var canPerformText = true
@@ -671,7 +675,15 @@ extension FakeApplet {
         run: { fake($0)?.step(by: -1) }),
       text("bigger-text", "Bigger Text", KeyChord("+")),
       text("actual-size", "Actual Size", KeyChord("0")),
-      text("clear", "Clear Screen", KeyChord("l"), .applet),
+      AppletCommand(
+        name: "clear", title: "Clear Screen", key: KeyChord("l"), home: .applet,
+        isAvailable: { fake($0)?.canPerformText == true },
+        unavailable: { fake($0)?.commandReason },
+        run: { fake($0)?.textActions.append("clear") }),
+      AppletCommand(
+        name: "jump-up", title: "Jump Up", key: KeyChord("\u{F700}"), home: .applet,
+        listedInPalette: false, unavailable: { fake($0)?.commandReason },
+        run: { fake($0)?.jumps += 1 }),
       AppletCommand(
         name: "find", title: "Find\u{2026}", key: KeyChord("f"), home: .editFind,
         isAvailable: { fake($0)?.canFind == true }, run: { fake($0)?.finds += 1 }),
@@ -713,6 +725,7 @@ extension CommandID {
   static let fakeBiggerText: CommandID = "fake.bigger-text"
   static let fakeActualSize: CommandID = "fake.actual-size"
   static let fakeClear: CommandID = "fake.clear"
+  static let fakeJumpUp: CommandID = "fake.jump-up"
   static let fakeFind: CommandID = "fake.find"
 
   static func fakeTab(_ number: Int) -> CommandID {

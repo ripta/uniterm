@@ -2,21 +2,26 @@ import AppKit
 import TerminalSurface
 import Theme
 
-/// The column beside the terminal that holds each command's result stripe. Every terminal pane has
-/// it, with marks or without, so the grid never changes width when the first mark arrives.
+/// The column beside the terminal that holds each command's result stripe, and the jump's target.
+/// Every terminal pane has it, with marks or without, so the grid never changes width when the first
+/// mark arrives.
 ///
-/// The stripes are drawn in `draw(_:)`, so a screenshot of the pane holds them. A click, a drag,
-/// and a scroll over the gutter go to the terminal.
+/// The stripes, and the arrowhead over the jump's target, are drawn in `draw(_:)`, so a screenshot
+/// of the pane holds them. A click, a drag, and a scroll over the gutter go to the terminal.
 @MainActor
 final class TerminalCommandGutter: NSView, NSViewToolTipOwner {
-  static let width: CGFloat = 8
+  nonisolated static let width: CGFloat = 8
 
   static let identifier = "terminal-command-gutter"
 
   /// The accessibility identifier of each stripe.
   static let stripeIdentifier = "terminal-command-stripe"
 
+  /// The accessibility identifier of the jump target's arrowhead.
+  static let targetIdentifier = "terminal-command-jump-target"
+
   private(set) var stripes: [CommandStripe] = []
+  private(set) var target: CommandJumpMark?
 
   /// Says what a stripe's command was and how it went, as of now.
   var summary: ((TerminalCommandNumber) -> String)?
@@ -28,6 +33,8 @@ final class TerminalCommandGutter: NSView, NSViewToolTipOwner {
   /// One element per stripe, kept while the command stays in view, so VoiceOver's cursor stays on
   /// it as output moves it.
   private var elements: [TerminalCommandNumber: NSAccessibilityElement] = [:]
+
+  private var targetElement: NSAccessibilityElement?
 
   override var isFlipped: Bool { true }
 
@@ -50,8 +57,16 @@ final class TerminalCommandGutter: NSView, NSViewToolTipOwner {
     needsDisplay = true
   }
 
-  func show(_ stripes: [CommandStripe]) {
-    guard stripes != self.stripes else { return }
+  func show(_ stripes: [CommandStripe], target: CommandJumpMark?) {
+    guard stripes != self.stripes || target != self.target else { return }
+
+    if target?.number != self.target?.number { targetElement = nil }
+
+    self.target = target
+
+    if let target, let targetElement {
+      place(targetElement, at: target.frame)
+    }
 
     let styles = Dictionary(self.stripes.map { ($0.number, $0.style) }) { first, _ in first }
 
@@ -69,7 +84,7 @@ final class TerminalCommandGutter: NSView, NSViewToolTipOwner {
 
       guard let element = elements[stripe.number] else { continue }
 
-      place(element, beside: stripe)
+      place(element, at: stripe.frame)
 
       if styles[stripe.number] != stripe.style {
         element.setAccessibilityLabel(summary?(stripe.number))
@@ -81,19 +96,21 @@ final class TerminalCommandGutter: NSView, NSViewToolTipOwner {
 
   /// An element's frame is set in the gutter's space, so its place on screen follows the window.
   /// AppKit counts that space from the bottom, whether or not the view is flipped.
-  private func place(_ element: NSAccessibilityElement, beside stripe: CommandStripe) {
-    var frame = stripe.frame
-    frame.origin.y = bounds.height - stripe.frame.maxY
+  private func place(_ element: NSAccessibilityElement, at frame: CGRect) {
+    var flipped = frame
+    flipped.origin.y = bounds.height - frame.maxY
 
-    element.setAccessibilityFrameInParentSpace(frame)
+    element.setAccessibilityFrameInParentSpace(flipped)
   }
 
   override func setFrameSize(_ newSize: NSSize) {
     super.setFrameSize(newSize)
 
     for stripe in stripes {
-      if let element = elements[stripe.number] { place(element, beside: stripe) }
+      if let element = elements[stripe.number] { place(element, at: stripe.frame) }
     }
+
+    if let target, let targetElement { place(targetElement, at: target.frame) }
   }
 
   func color(of style: CommandStripeStyle) -> ThemeColor {
@@ -113,6 +130,27 @@ final class TerminalCommandGutter: NSView, NSViewToolTipOwner {
       color(of: stripe.style).nsColor.setFill()
       stripe.frame.fill()
     }
+
+    if let target {
+      accent.nsColor.setFill()
+      Self.arrowhead(in: target.frame).fill()
+    }
+  }
+
+  /// uniterm's accent, the color of its selection and of the focused pane's border.
+  var accent: ThemeColor { palette[.blue] }
+
+  /// A triangle pointing at the grid, centered on the row and as wide as the gutter.
+  static func arrowhead(in row: CGRect) -> NSBezierPath {
+    let half = min(row.height, width) / 2
+    let path = NSBezierPath()
+
+    path.move(to: CGPoint(x: row.minX, y: row.midY - half))
+    path.line(to: CGPoint(x: row.maxX, y: row.midY))
+    path.line(to: CGPoint(x: row.minX, y: row.midY + half))
+    path.close()
+
+    return path
   }
 
   /// The gutter's whole width beside a stripe's rows, since a stripe alone is a few points wide.
@@ -130,7 +168,7 @@ final class TerminalCommandGutter: NSView, NSViewToolTipOwner {
   }
 
   override func accessibilityChildren() -> [Any]? {
-    stripes.map { stripe in
+    let marks: [NSAccessibilityElement] = stripes.map { stripe in
       let element = elements[stripe.number] ?? NSAccessibilityElement()
       elements[stripe.number] = element
 
@@ -139,10 +177,24 @@ final class TerminalCommandGutter: NSView, NSViewToolTipOwner {
       element.setAccessibilityIdentifier(Self.stripeIdentifier)
       element.setAccessibilityLabel(summary?(stripe.number))
 
-      place(element, beside: stripe)
+      place(element, at: stripe.frame)
 
       return element
     }
+
+    guard let target else { return marks }
+
+    let element = targetElement ?? NSAccessibilityElement()
+    targetElement = element
+
+    element.setAccessibilityParent(self)
+    element.setAccessibilityRole(.image)
+    element.setAccessibilityIdentifier(Self.targetIdentifier)
+    element.setAccessibilityLabel(summary.map { "Jump target, \($0(target.number))" })
+
+    place(element, at: target.frame)
+
+    return marks + [element]
   }
 
   override func mouseDown(with event: NSEvent) { forward?(event) }

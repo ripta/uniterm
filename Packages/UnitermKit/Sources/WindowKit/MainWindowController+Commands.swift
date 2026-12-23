@@ -53,6 +53,23 @@ extension MainWindowController {
       level: .warning,
       text: "\u{201C}\(title)\u{201D} did not run, because it is not available now.")
   }
+
+  /// Says why a command did not run, with the command's own reason when it gives one for that pane.
+  func postCommandUnavailable(for title: String, of id: CommandID, in context: CommandContext) {
+    guard let unavailable = commands.unavailability(of: id, in: context) else {
+      return postCommandUnavailable(for: title)
+    }
+
+    postCommandUnavailable(for: title, reason: unavailable.reason)
+  }
+
+  func postCommandUnavailable(_ id: CommandID, reason: String) {
+    postCommandUnavailable(for: commands.command(id)?.title ?? id.rawValue, reason: reason)
+  }
+
+  private func postCommandUnavailable(for title: String, reason: String) {
+    statusCenter.post(level: .warning, text: "\u{201C}\(title)\u{201D} did not run. \(reason)")
+  }
 }
 
 // MARK: Actions

@@ -265,6 +265,55 @@ final class ControllerKeyRouteTests: XCTestCase {
     return SecondWindow(controller: controller, pane: pane, body: body)
   }
 
+  // MARK: A command's reason on the plain key route
+
+  /// Puts Clear Screen on a plain key the controller also asks for, as a user's remap would. A
+  /// plain key reaches the menu only through the window's own route.
+  private func remapClear(onto key: String, in rig: Rig) throws {
+    func find(in menu: NSMenu) -> CommandMenuItem? {
+      for item in menu.items {
+        if let found = item as? CommandMenuItem, found.commandID == .fakeClear { return found }
+        if let submenu = item.submenu, let found = find(in: submenu) { return found }
+      }
+
+      return nil
+    }
+
+    let clear = try XCTUnwrap(find(in: rig.menu.menu))
+    clear.keyEquivalent = key
+    clear.keyEquivalentModifierMask = []
+    MenuKeyMatch.isRemapped = { $0 === clear }
+  }
+
+  /// Catches a plain key on a command with a reason that reaches the view or the controller, or
+  /// that says nothing.
+  func testAPlainKeyWithAConsumedReasonStopsThereAndSaysWhy() async throws {
+    let rig = try await makeRig()
+    try remapClear(onto: "j", in: rig)
+    rig.applet.commandReason = AppletCommandUnavailable(reason: "Nothing to clear.", key: .consumed)
+
+    rig.press(try rig.make("j"))
+
+    XCTAssertEqual(rig.body.content.received, [])
+    XCTAssertEqual(rig.recordedCommands, [])
+    XCTAssertTrue(
+      rig.posted.contains("\u{201C}Clear Screen\u{201D} did not run. Nothing to clear."),
+      "\(rig.posted)")
+  }
+
+  /// Catches a plain key that a command passes on and that goes to the controller, or nowhere.
+  func testAPlainKeyWithAPassedOnReasonReachesTheViewAlone() async throws {
+    let rig = try await makeRig()
+    try remapClear(onto: "j", in: rig)
+    rig.applet.commandReason = AppletCommandUnavailable(reason: "A program has it.", key: .passedOn)
+
+    rig.press(try rig.make("j"))
+
+    XCTAssertEqual(rig.body.content.received, ["j"])
+    XCTAssertEqual(rig.recordedCommands, [])
+    XCTAssertFalse(rig.posted.contains { $0.contains("did not run") }, "\(rig.posted)")
+  }
+
   // MARK: Delivery
 
   /// Catches a plain key, a modified key, and a letter that fail to reach the controller from a

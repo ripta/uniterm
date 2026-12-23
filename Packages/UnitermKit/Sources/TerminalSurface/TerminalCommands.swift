@@ -90,15 +90,26 @@ public struct TerminalCommands: Sendable, Equatable {
   /// True while a program such as vim holds the alternate screen.
   public let isAlternateScreen: Bool
 
+  /// How many commands the shell has started. It only grows, so a change means one started, even
+  /// one that is nowhere in view.
+  public let startedCount: UInt64
+
   public init(
     visible: [TerminalCommand], lastFinished: TerminalCommandResult?, hasMarks: Bool,
-    isAlternateScreen: Bool
+    isAlternateScreen: Bool, startedCount: UInt64 = 0
   ) {
+    self.startedCount = startedCount
     self.visible = visible
     self.lastFinished = lastFinished
     self.hasMarks = hasMarks
     self.isAlternateScreen = isAlternateScreen
   }
+}
+
+/// Which way a jump goes from where it starts.
+public enum TerminalCommandJump: Sendable, Equatable {
+  case previous
+  case next
 }
 
 public enum TerminalCommandPart: Sendable, Equatable {

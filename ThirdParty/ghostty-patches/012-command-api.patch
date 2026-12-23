@@ -1,7 +1,7 @@
 diff --git i/include/ghostty.h w/include/ghostty.h
 --- i/include/ghostty.h
 +++ w/include/ghostty.h
-@@ -590,6 +590,86 @@ typedef struct {
+@@ -590,6 +590,104 @@ typedef struct {
    uint32_t cell_height_px;
  } ghostty_surface_size_s;
  
@@ -60,6 +60,8 @@ diff --git i/include/ghostty.h w/include/ghostty.h
 +  bool has_marks;
 +  // Whether a program holds the alternate screen, which has no commands.
 +  bool alternate_screen;
++  // How many commands have started. It only grows.
++  uint64_t started_count;
 +} ghostty_shell_commands_s;
 +
 +typedef enum {
@@ -76,6 +78,22 @@ diff --git i/include/ghostty.h w/include/ghostty.h
 +  GHOSTTY_SHELL_COMMAND_READ_FAILED,
 +} ghostty_shell_command_read_e;
 +
++typedef enum {
++  GHOSTTY_SHELL_COMMAND_JUMP_PREVIOUS,
++  GHOSTTY_SHELL_COMMAND_JUMP_NEXT,
++} ghostty_shell_command_jump_e;
++
++typedef enum {
++  // The view moved to a command's prompt.
++  GHOSTTY_SHELL_COMMAND_JUMPED_LANDED,
++  // No prompt lies that way.
++  GHOSTTY_SHELL_COMMAND_JUMPED_NONE,
++  // The shell has marked no prompt.
++  GHOSTTY_SHELL_COMMAND_JUMPED_NO_MARKS,
++  // A program holds the alternate screen.
++  GHOSTTY_SHELL_COMMAND_JUMPED_ALTERNATE,
++} ghostty_shell_command_jumped_e;
++
 +typedef struct {
 +  const char* text;
 +  size_t text_len;
@@ -88,7 +106,7 @@ diff --git i/include/ghostty.h w/include/ghostty.h
  // Config types
  
  // config.Path
-@@ -1092,6 +1172,7 @@ typedef enum {
+@@ -1092,6 +1190,7 @@ typedef enum {
    GHOSTTY_ACTION_CHILD_STARTED,
    GHOSTTY_ACTION_REMOTE_HOST,
    GHOSTTY_ACTION_NOTIFICATION_DROPS,
@@ -96,7 +114,7 @@ diff --git i/include/ghostty.h w/include/ghostty.h
  } ghostty_action_tag_e;
  
  typedef union {
-@@ -1337,6 +1418,25 @@ GHOSTTY_API bool ghostty_surface_read_text(ghostty_surface_t,
+@@ -1337,6 +1436,35 @@ GHOSTTY_API bool ghostty_surface_read_text(ghostty_surface_t,
                                                ghostty_text_s*);
  GHOSTTY_API void ghostty_surface_free_text(ghostty_surface_t, ghostty_text_s*);
  
@@ -106,6 +124,16 @@ diff --git i/include/ghostty.h w/include/ghostty.h
 +// Returns false when out of memory. Free the result otherwise.
 +GHOSTTY_API bool ghostty_surface_commands(ghostty_surface_t, ghostty_shell_commands_s*);
 +GHOSTTY_API void ghostty_surface_free_commands(ghostty_surface_t, ghostty_shell_commands_s*);
++
++// Scroll the view to the nearest prompt above or below the command `from`, or
++// above or below the top of the view when `from` is zero or names no row. In
++// that case a view at the bottom jumps back to the newest command that ran or
++// runs, and nowhere forward. It sets the number of the command it landed on.
++// Nothing is written to the child, and the selection stays.
++GHOSTTY_API ghostty_shell_command_jumped_e ghostty_surface_jump_command(ghostty_surface_t,
++                                                                        ghostty_shell_command_jump_e,
++                                                                        uint32_t from,
++                                                                        uint32_t* landed);
 +
 +// The text of one command, by its number, from the primary screen whichever
 +// screen is active. An output comes in chunks of about the given number of
@@ -139,7 +167,7 @@ diff --git i/src/Surface.zig w/src/Surface.zig
          .notification_drops => {
              const count = self.notification_bound.takeDropped();
              if (count == 0) return;
-@@ -1301,10 +1308,35 @@ pub fn handleMessage(self: *Surface, msg: Message) !void {
+@@ -1301,10 +1308,60 @@ pub fn handleMessage(self: *Surface, msg: Message) !void {
                  .search_selected,
                  .{ .selected = v },
              );
@@ -172,10 +200,35 @@ diff --git i/src/Surface.zig w/src/Surface.zig
 +    if (t.commands.changed(t)) self.sendCommandsChanged();
 +}
 +
++/// Scroll to the nearest prompt one way. See terminal.Commands.jump. Only the
++/// view moves: nothing is written to the child, and the selection stays.
++///
++/// Precondition: on the app thread, without the render_state mutex.
++pub fn jumpToCommand(
++    self: *Surface,
++    direction: terminal.Commands.Direction,
++    from: terminal.Commands.Number,
++) terminal.Commands.Jump {
++    const jumped = jumped: {
++        self.renderer_state.mutex.lockUncancelable(global.io());
++        defer self.renderer_state.mutex.unlock(global.io());
++        const t: *terminal.Terminal = self.renderer_state.terminal;
++        const result = t.commands.jump(t, direction, from);
++        if (result == .landed) self.checkCommandsLocked();
++        break :jumped result;
++    };
++
++    if (jumped == .landed) self.queueRender() catch |err| {
++        log.warn("error queueing a render after a jump err={}", .{err});
++    };
++
++    return jumped;
++}
++
  fn selectionScrollTick(self: *Surface) !void {
      // If we're no longer active then we don't do anything.
      if (!self.selection_scroll_active) return;
-@@ -1341,6 +1373,8 @@ fn selectionScrollTick(self: *Surface) !void {
+@@ -1341,6 +1398,8 @@ fn selectionScrollTick(self: *Surface) !void {
          },
      });
  
@@ -184,7 +237,7 @@ diff --git i/src/Surface.zig w/src/Surface.zig
      // If we're no longer autoscrolling for whatever reason, disable it.
      if (self.mouse.selection_gesture.left_drag_autoscroll == .none) {
          self.queueIo(
-@@ -3015,7 +3049,10 @@ pub fn keyCallback(
+@@ -3015,7 +3074,10 @@ pub fn keyCallback(
              try self.setSelection(null);
          }
  
@@ -196,7 +249,7 @@ diff --git i/src/Surface.zig w/src/Surface.zig
  
          try self.queueRender();
      }
-@@ -3804,6 +3841,7 @@ pub fn scrollCallback(
+@@ -3804,6 +3866,7 @@ pub fn scrollCallback(
              // rendering. We have to switch signs here because our delta
              // is negative down but our viewport is positive down.
              self.io.terminal.scrollViewport(.{ .delta = y.delta * -1 });
@@ -204,7 +257,7 @@ diff --git i/src/Surface.zig w/src/Surface.zig
          }
      }
  
-@@ -4971,6 +5009,7 @@ pub fn posToViewport(self: Surface, xpos: f64, ypos: f64) terminal.point.Coordin
+@@ -4971,6 +5034,7 @@ pub fn posToViewport(self: Surface, xpos: f64, ypos: f64) terminal.point.Coordin
  /// Precondition: the render_state mutex must be held.
  fn scrollToBottom(self: *Surface) !void {
      self.io.terminal.scrollViewport(.{ .bottom = {} });
@@ -212,7 +265,7 @@ diff --git i/src/Surface.zig w/src/Surface.zig
      try self.queueRender();
  }
  
-@@ -5124,6 +5163,7 @@ pub fn performBindingAction(self: *Surface, action: input.Binding.Action) !bool
+@@ -5124,6 +5188,7 @@ pub fn performBindingAction(self: *Surface, action: input.Binding.Action) !bool
              self.renderer_state.mutex.lockUncancelable(global.io());
              defer self.renderer_state.mutex.unlock(global.io());
              self.renderer_state.terminal.fullReset();
@@ -220,7 +273,7 @@ diff --git i/src/Surface.zig w/src/Surface.zig
          },
  
          .start_search => {
-@@ -5451,6 +5491,7 @@ pub fn performBindingAction(self: *Surface, action: input.Binding.Action) !bool
+@@ -5451,6 +5516,7 @@ pub fn performBindingAction(self: *Surface, action: input.Binding.Action) !bool
                  defer self.renderer_state.mutex.unlock(global.io());
                  const t: *terminal.Terminal = self.renderer_state.terminal;
                  t.screens.active.scroll(.{ .row = n });
@@ -228,7 +281,7 @@ diff --git i/src/Surface.zig w/src/Surface.zig
              }
  
              try self.queueRender();
-@@ -5463,6 +5504,7 @@ pub fn performBindingAction(self: *Surface, action: input.Binding.Action) !bool
+@@ -5463,6 +5529,7 @@ pub fn performBindingAction(self: *Surface, action: input.Binding.Action) !bool
                  const sel = self.io.terminal.screens.active.selection orelse return false;
                  const tl = sel.topLeft(self.io.terminal.screens.active);
                  self.io.terminal.screens.active.scroll(.{ .pin = tl });
@@ -236,7 +289,7 @@ diff --git i/src/Surface.zig w/src/Surface.zig
              }
  
              try self.queueRender();
-@@ -5877,6 +5919,7 @@ pub fn performBindingAction(self: *Surface, action: input.Binding.Action) !bool
+@@ -5877,6 +5944,7 @@ pub fn performBindingAction(self: *Surface, action: input.Binding.Action) !bool
                      sel.end().up(screen.pages.rows - 1) orelse sel.end();
  
                  screen.scroll(.{ .pin = target });
@@ -277,7 +330,7 @@ diff --git i/src/apprt/embedded.zig w/src/apprt/embedded.zig
  const renderer = @import("../renderer.zig");
  const terminal = @import("../terminal/main.zig");
  const CoreApp = @import("../App.zig");
-@@ -1650,6 +1651,97 @@ pub const CAPI = struct {
+@@ -1650,6 +1651,120 @@ pub const CAPI = struct {
          }
      };
  
@@ -340,6 +393,7 @@ diff --git i/src/apprt/embedded.zig w/src/apprt/embedded.zig
 +        has_last_finished: bool,
 +        has_marks: bool,
 +        alternate_screen: bool,
++        started_count: u64,
 +    };
 +
 +    // ghostty_shell_command_part_e
@@ -364,6 +418,28 @@ diff --git i/src/apprt/embedded.zig w/src/apprt/embedded.zig
 +        }
 +    };
 +
++    // ghostty_shell_command_jump_e
++    const CommandJumpDirection = enum(c_int) {
++        previous,
++        next,
++
++        test "ghostty.h CommandJumpDirection" {
++            try lib.checkGhosttyHEnum(CommandJumpDirection, "GHOSTTY_SHELL_COMMAND_JUMP_");
++        }
++    };
++
++    // ghostty_shell_command_jumped_e
++    const CommandJumped = enum(c_int) {
++        landed,
++        none,
++        no_marks,
++        alternate,
++
++        test "ghostty.h CommandJumped" {
++            try lib.checkGhosttyHEnum(CommandJumped, "GHOSTTY_SHELL_COMMAND_JUMPED_");
++        }
++    };
++
 +    // ghostty_shell_command_text_s
 +    const CommandText = extern struct {
 +        text: [*]const u8,
@@ -375,7 +451,7 @@ diff --git i/src/apprt/embedded.zig w/src/apprt/embedded.zig
      // ghostty_point_s
      const Point = extern struct {
          tag: Tag,
-@@ -2020,6 +2112,95 @@ pub const CAPI = struct {
+@@ -2020,6 +2135,123 @@ pub const CAPI = struct {
          ptr.deinit();
      }
  
@@ -414,12 +490,40 @@ diff --git i/src/apprt/embedded.zig w/src/apprt/embedded.zig
 +            .has_last_finished = last != null,
 +            .has_marks = t.commands.newest != 0,
 +            .alternate_screen = t.screens.active_key == .alternate,
++            .started_count = t.commands.started,
 +        };
 +        return true;
 +    }
 +
 +    export fn ghostty_surface_free_commands(_: *Surface, ptr: *Commands) void {
 +        global.alloc().free(ptr.commands[0..ptr.count]);
++    }
++
++    /// Scroll to the previous or the next prompt, and report the command it
++    /// belongs to. The number is set only when the view landed.
++    export fn ghostty_surface_jump_command(
++        surface: *Surface,
++        direction: CommandJumpDirection,
++        from: u32,
++        landed: *u32,
++    ) CommandJumped {
++        const jumped = surface.core_surface.jumpToCommand(
++            switch (direction) {
++                .previous => .previous,
++                .next => .next,
++            },
++            std.math.cast(terminal.Commands.Number, from) orelse 0,
++        );
++
++        return switch (jumped) {
++            .landed => |number| landed: {
++                landed.* = number;
++                break :landed .landed;
++            },
++            .none => .none,
++            .no_marks => .no_marks,
++            .alternate => .alternate,
++        };
 +    }
 +
 +    /// Read a shell command's line or a chunk of its output. The lock is taken

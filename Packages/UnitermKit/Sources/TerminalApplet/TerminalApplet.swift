@@ -72,6 +72,13 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
     /// The session's commands as of its last answer, and when that was.
     var commands: TerminalCommands?
     var commandsReadAt = SuspendingClock.now
+
+    /// The command the last jump landed on, while the view stays on its first row and no other
+    /// command starts.
+    var jumpTarget: TerminalCommandNumber?
+
+    /// How many commands had started when the last jump landed.
+    var startedAtJump: UInt64 = 0
     var processIdentity: (pid: pid_t, started: Int)?
 
     /// The link under the pointer as of its last hover, exactly as libghostty reported it. A click
@@ -1366,6 +1373,7 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
     tab.hoveredLink = nil
     tab.session = session
     tab.commands = nil
+    tab.jumpTarget = nil
     session.onEvent = { [weak self, weak tab] event in
       guard let self, let tab else { return }
 
@@ -1671,6 +1679,12 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
       tab.commands = commands
       tab.commandsReadAt = SuspendingClock.now
 
+      if let target = tab.jumpTarget,
+        commands.startedCount != tab.startedAtJump || !commands.showsStart(of: target)
+      {
+        tab.jumpTarget = nil
+      }
+
       let failed = commands.lastFinished?.exitCode.flatMap { $0 != 0 ? $0 : nil }
       let changed = failed != tab.failedExitCode
       tab.failedExitCode = failed
@@ -1685,6 +1699,30 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
     if redraw { renderCommands() }
   }
 
+  /// The selected tab's commands as its session has them this moment.
+  var sessionCommands: TerminalCommands? { selectedTab?.session?.commands() }
+
+  /// The selected tab's jump target, as of the session's last answer.
+  var jumpTarget: TerminalCommandNumber? { selectedTab?.jumpTarget }
+
+  /// Scrolls the selected tab to the previous or the next prompt. It starts from the target of the
+  /// last jump while that stands, and otherwise where the session starts one. With no prompt that
+  /// way, the target and the view stay as they are.
+  func jump(_ direction: TerminalCommandJump) {
+    guard let tab = selectedTab, let session = tab.session else { return }
+
+    // The user may have scrolled since the last frame, so the target is checked again first.
+    readCommands(of: [tab.id])
+
+    if let landed = session.jumpToCommand(direction, from: tab.jumpTarget) {
+      tab.jumpTarget = landed
+      tab.startedAtJump = tab.commands?.startedCount ?? 0
+    }
+
+    // A jump to a prompt already on screen may move nothing, so no change is reported.
+    readCommands(of: [tab.id])
+  }
+
   /// Draws the selected tab's stripes and details where its grid is now.
   private func renderCommands() {
     let session = selectedTab?.session
@@ -1694,14 +1732,16 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
 
     guard let session, let commands = selectedTab?.commands, let geometry = session.gridGeometry
     else {
-      commandGutter.show([])
+      commandGutter.show([], target: nil)
       commandDetails.show([])
       return
     }
 
     let rowHeight = geometry.cellSize.height
 
-    commandGutter.show(CommandStripe.layout(commands, in: geometry))
+    commandGutter.show(
+      CommandStripe.layout(commands, in: geometry),
+      target: CommandJumpMark.layout(commands, target: selectedTab?.jumpTarget, in: geometry))
     commandDetails.show(
       CommandDetail.layout(commands, in: geometry, columns: session.gridSize.columns) {
         TerminalCommandDetails.width(of: $0, rowHeight: rowHeight)
@@ -1713,6 +1753,8 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
     guard let tab = selectedTab, let session = tab.session,
       let command = tab.commands?.visible.first(where: { $0.number == number })
     else { return nil }
+
+    if command.state == .prompt { return "Empty prompt" }
 
     let line = try? session.readCommand(
       number, part: .line, from: nil, maxRows: Self.maximumLineRows)

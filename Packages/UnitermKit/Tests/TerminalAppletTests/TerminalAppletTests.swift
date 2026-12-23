@@ -65,6 +65,23 @@ final class FakeSession: TerminalSession {
     return TerminalCommandText(text: line, next: nil, isTrimmed: false)
   }
 
+  /// What each jump asked for, the command it answers with, and what moving there does.
+  var jumps: [(direction: TerminalCommandJump, from: TerminalCommandNumber?)] = []
+  var jumpAnswer: TerminalCommandNumber?
+  var onJump: (@MainActor () -> Void)?
+
+  func jumpToCommand(_ direction: TerminalCommandJump, from: TerminalCommandNumber?)
+    -> TerminalCommandNumber?
+  {
+    jumps.append((direction, from))
+    onJump?()
+
+    return jumpAnswer
+  }
+
+  /// The text the applet sent to the child.
+  var sent: [String] = []
+
   var forwarded: [NSEvent.EventType] = []
 
   func forwardMouse(_ event: NSEvent) { forwarded.append(event.type) }
@@ -87,7 +104,7 @@ final class FakeSession: TerminalSession {
 
   init(launch: TerminalLaunch) { self.launch = launch }
 
-  func send(text: String) {}
+  func send(text: String) { sent.append(text) }
   var acceptsInput = true
   func perform(_ action: TerminalAction) {}
   func resize(to size: CGSize) {}

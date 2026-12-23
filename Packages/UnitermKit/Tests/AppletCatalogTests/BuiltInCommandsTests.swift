@@ -38,6 +38,27 @@ final class BuiltInCommandsTests: XCTestCase {
     XCTAssertNil(open?.key)
   }
 
+  /// Catches a jump key that uniterm reserves, so the item loses it with a warning, and the REPL
+  /// gaining a jump of its own, since it has no prompts.
+  func testTheTerminalHoldsItsJumpKeys() throws {
+    var warnings: [String] = []
+    let registry = CommandRegistry(app: AppCommandHooks(warn: { warnings.append($0) }))
+
+    for set in BuiltInApplets.commandSets {
+      registry.register(set)
+    }
+
+    CommandMenu(registry: registry, activeController: { nil }).refreshKeys()
+
+    XCTAssertEqual(
+      registry.appletKeys["terminal.jump-to-previous-prompt"], KeyChord("\u{F700}"))
+    XCTAssertEqual(registry.appletKeys["terminal.jump-to-next-prompt"], KeyChord("\u{F701}"))
+    XCTAssertTrue(warnings.isEmpty, "\(warnings)")
+
+    let repl = try XCTUnwrap(BuiltInApplets.commandSets.first { $0.typeID == "repl" })
+    XCTAssertFalse(repl.commands.contains { $0.name.hasPrefix("jump") })
+  }
+
   /// Catches a data viewer find key that uniterm reserves, whether a window command, a fixed Edit
   /// key, or one a later catalog entry takes. Every find key survives the reservation pass with no
   /// warning, the commands sit in Edit > Find, and Focus Filter asks for no key.

@@ -57,6 +57,36 @@ struct CommandStripe: Equatable {
   }
 }
 
+extension TerminalCommands {
+  /// Whether the command's own first row is in view, which is what keeps it a jump's target.
+  func showsStart(of number: TerminalCommandNumber) -> Bool {
+    visible.contains { $0.number == number && $0.startsInView && !$0.rows.isEmpty }
+  }
+}
+
+/// The arrowhead beside the prompt a jump landed on. It is drawn over the gutter's whole width and
+/// over the stripe, which keeps its color. A prompt that has run nothing has one too.
+struct CommandJumpMark: Equatable {
+  let number: TerminalCommandNumber
+
+  /// In the gutter's coordinates, as tall as the prompt's row.
+  let frame: CGRect
+
+  static func layout(
+    _ commands: TerminalCommands, target: TerminalCommandNumber?, in geometry: TerminalGridGeometry
+  ) -> CommandJumpMark? {
+    guard !commands.isAlternateScreen, let target, commands.showsStart(of: target),
+      let command = commands.visible.first(where: { $0.number == target })
+    else { return nil }
+
+    return CommandJumpMark(
+      number: target,
+      frame: CGRect(
+        x: 0, y: geometry.top(ofRow: command.rows.lowerBound), width: TerminalCommandGutter.width,
+        height: geometry.cellSize.height))
+  }
+}
+
 /// The exit code and the duration shown after the text on a command's first row.
 struct CommandDetail: Equatable {
   let number: TerminalCommandNumber

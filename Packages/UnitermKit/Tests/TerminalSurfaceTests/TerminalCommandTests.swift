@@ -388,6 +388,147 @@ final class TerminalCommandTests: XCTestCase {
     }
   }
 
+  // MARK: Jumps
+
+  /// Catches a jump that lands on the wrong prompt or leaves it out of sight, one from a command on
+  /// screen that does not go past it, and one that stops at a mark a file drew. It also catches a
+  /// jump that types into the shell.
+  func testJumpsGoFromPromptToPrompt() async throws {
+    try write("\u{1B}]133;A\u{07}fake \u{1B}]133;C\u{07}forged\n", to: "forged")
+
+    let session = try startShell(.zsh)
+    let first = try await prompt(of: session)
+    XCTAssertNil(session.jumpToCommand(.next, from: first), "no prompt lies below the only one")
+
+    let long = try await run("seq 60", in: session)
+    let shown = try await run("/bin/cat '\(home.path)/forged'; seq 60", in: session)
+    let short = try await run("true", in: session)
+    let idle = try await prompt(of: session)
+
+    func atTop(_ number: TerminalCommandNumber) -> Bool {
+      let commands = session.commands()?.visible
+      return commands?.first?.number == number && commands?.first?.startsInView == true
+    }
+
+    // With nothing to go from at the bottom, back is the newest command that ran, and forward is
+    // nowhere.
+    XCTAssertNil(session.jumpToCommand(.next, from: nil))
+    XCTAssertEqual(session.jumpToCommand(.previous, from: nil), short.number)
+    XCTAssertEqual(session.jumpToCommand(.previous, from: short.number), shown.number)
+    XCTAssertTrue(atTop(shown.number), "\(String(describing: session.commands()))")
+    XCTAssertEqual(session.jumpToCommand(.previous, from: shown.number), long.number)
+    XCTAssertTrue(atTop(long.number))
+    XCTAssertNil(session.jumpToCommand(.previous, from: long.number))
+    XCTAssertTrue(atTop(long.number), "a jump with nowhere to go moved the view")
+
+    // Scrolled up with nothing to go from, a jump starts at the top of the view.
+    XCTAssertEqual(session.jumpToCommand(.next, from: nil), shown.number)
+    XCTAssertEqual(session.jumpToCommand(.previous, from: nil), long.number)
+
+    XCTAssertEqual(session.jumpToCommand(.next, from: long.number), shown.number)
+    XCTAssertTrue(atTop(shown.number))
+
+    // The last two prompts are near enough the bottom to stay where they are.
+    XCTAssertEqual(session.jumpToCommand(.next, from: shown.number), short.number)
+    let resting = session.commands()?.visible.map(\.rows)
+    XCTAssertEqual(session.jumpToCommand(.next, from: short.number), idle)
+    XCTAssertEqual(session.commands()?.visible.map(\.rows), resting)
+    XCTAssertNil(session.jumpToCommand(.next, from: idle))
+    XCTAssertEqual(session.jumpToCommand(.previous, from: idle), short.number)
+
+    let after = try await run("echo after", in: session)
+    XCTAssertEqual(try text(.line, of: after.number, in: session), "echo after")
+  }
+
+  /// Catches a first jump back that passes every command on screen for one scrolled out of sight,
+  /// and a count of the commands started that stands still.
+  func testAJumpFromTheBottomReachesACommandOnScreen() async throws {
+    let session = try startShell(.zsh)
+    let idle = try await prompt(of: session)
+    XCTAssertNil(session.jumpToCommand(.previous, from: nil), "\(idle) has run nothing")
+
+    let first = try await run("true", in: session)
+    let started = try XCTUnwrap(session.commands()).startedCount
+    let second = try await run("echo two", in: session)
+    XCTAssertEqual(session.commands()?.startedCount, started + 1)
+
+    XCTAssertEqual(session.jumpToCommand(.previous, from: nil), second.number)
+    XCTAssertEqual(session.jumpToCommand(.previous, from: second.number), first.number)
+  }
+
+  /// Catches a jump that moves the view under a full screen program, and one in a tab whose shell
+  /// marks nothing.
+  func testAJumpGoesNowhereWithoutMarksOrOnTheAlternateScreen() async throws {
+    let plain = try start(
+      .program(
+        ["/bin/sh", "-c", "seq 200; echo DONE; exec sleep 600"],
+        workingDirectory: .testing(home.path), fallbackDirectory: .testing(home.path)),
+      shell: "/bin/zsh")
+    try await waitUntil("the program's output") { screen(plain).contains("DONE") }
+
+    let resting = screen(plain)
+    XCTAssertNil(plain.jumpToCommand(.previous, from: nil))
+    XCTAssertNil(plain.jumpToCommand(.next, from: nil))
+    XCTAssertEqual(screen(plain), resting)
+
+    let session = try startShell(.zsh)
+    _ = try await prompt(of: session)
+    let done = try await run("true", in: session)
+    try enter("printf '\\033[?1049h'; read key; printf '\\033[?1049l'", in: session)
+    try await waitUntil("the alternate screen") { session.commands()?.isAlternateScreen == true }
+
+    XCTAssertNil(session.jumpToCommand(.previous, from: nil))
+    XCTAssertNil(session.jumpToCommand(.previous, from: done.number))
+  }
+
+  /// Measures what a jump costs on the main thread over a full scrollback: with prompts far apart,
+  /// and from the top of a long run of text that came before the first prompt, as a noisy
+  /// `.zshrc` leaves. The bound is loose, and the numbers are printed to be recorded.
+  func testAJumpOverAFullScrollbackStaysQuick() async throws {
+    var slowest = Duration.zero
+
+    func timed(
+      _ session: any TerminalSession, _ direction: TerminalCommandJump
+    ) -> TerminalCommandNumber? {
+      let start = ContinuousClock.now
+      let landed = session.jumpToCommand(direction, from: nil)
+      let cost = start.duration(to: .now)
+      slowest = max(slowest, cost)
+      print("jump cost: \(direction) \(cost)")
+
+      return landed
+    }
+
+    // The scroll runs on the terminal's own thread, so it is waited for.
+    func scrollToTop(
+      _ session: any TerminalSession, until there: (TerminalCommands) -> Bool
+    ) async throws {
+      let view = try XCTUnwrap(session.view as? GhosttySurfaceView)
+      XCTAssertTrue(view.bindingAction("scroll_to_top"))
+      try await waitUntil("the top") { session.commands().map(there) == true }
+    }
+
+    try write("seq 200000\n", to: ".zshrc")
+    let noisy = try startShell(.zsh)
+    let only = try await prompt(of: noisy)
+    try await scrollToTop(noisy) { $0.visible.isEmpty }
+    XCTAssertEqual(timed(noisy, .next), only)
+
+    try write("", to: ".zshrc")
+    let session = try startShell(.zsh)
+    _ = try await prompt(of: session)
+    let oldest = try await run("true", in: session)
+    _ = try await run("seq 400000", in: session, timeout: .seconds(120))
+
+    // The scrollback dropped the first command, so the only prompts left are at the bottom.
+    XCTAssertThrowsError(try text(.output, of: oldest.number, in: session))
+    try await scrollToTop(session) { $0.visible.map(\.startsInView) == [false] }
+    XCTAssertNil(timed(session, .previous))
+    XCTAssertNotNil(timed(session, .next))
+
+    XCTAssertLessThan(slowest, .milliseconds(500))
+  }
+
   // MARK: Changes
 
   /// The `commandsChanged` events of one session, and what the session said on the last one.
