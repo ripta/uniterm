@@ -421,8 +421,7 @@ most on the wire today.
 
 - A reader gets every open window, each with every pane and each pane's tabs, with their identities, applet types, and
   the fields "Which level carries each field" puts in the structure level
-- No title, directory, or other text of a pane the caller may not address is in the listing until its field has an
-  answer under "Which level carries each field"
+- A listing at the structure level holds no title, no directory, and no other text a page, a file, or a program wrote
 - The count of panes in a window's listing equals the number of panes the window holds, including panes the user made,
   panes of other programs, and panes a zoom hides
 - The counts of windows, panes, and tabs are complete in a session too large for one reply
