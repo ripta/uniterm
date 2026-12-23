@@ -17,7 +17,8 @@ line or its output. It rests on a new patch to the pinned Ghostty, the library t
 | UTERM-085 M5 | DONE |
 | UTERM-085 M6 | DONE |
 
-The run paused after M1 at the user's request on 2026-12-22, and resumed the same day at M2.
+The run paused after M1 at the user's request on 2026-12-22, and resumed the same day at M2. The row review and the
+final review are done, and the proposal is implemented. The run is finished.
 
 The row has no dependency. No row is held or blocked. The run and the row start from "Settle data safety, staged copies,
 the waiting close, and the catalog rule", a commit of another session on the same branch. The specs live in this repo,
@@ -894,6 +895,71 @@ The run handles both after the row, by the project's rule for flaky tests.
 - **An ADR candidate,** recorded as undecided in the proposal's Decision Log: a copy that finishes later never
   overwrites what reached the clipboard after the user asked for it. It cuts across the inspector's copy, the command
   copies, and the screenshot copy, and no ADR states it. The screenshot copy does not follow it today.
+
+## Final review
+
+One reviewer read the run's twelve commits, and made the run's ADR review. It found no correctness or security defect.
+The run adds or edits no ADR. The proposal's ADR Deviations match the code as it ends.
+
+| Finding | Disposition |
+|---|---|
+| Two bug files this run filed cited line numbers that later commits moved | Fixed, in "Name the calls two bug files point at, not their lines". They name the calls now |
+| The copier's default wait is no longer tested, since the test passes its own | Not fixed. No cheap way covers it without a timed wait. The test's doc says what it proves and what it does not |
+| UTERM-001's newer supersession was added to an older Decision Log entry | Fixed. It has its own entry of 2026-12-23 |
+| A doc comment on `scrollbackText()` names its callers, and can go stale | Left. The row review chose it |
+
+The last two rows of fixes are in "Say what the copier test proves, and date a supersession". Its checks were
+`make fmt-check`, `make lint`, `proposals.py check`, and `proposals.py freeze`. No test ran again, since the test file
+changed only in a comment.
+
+## The two flaky tests
+
+Handled after the row, by the project's rule, in two commits apart from the feature.
+
+- **Fixed:** `NetworkBodyTests.testARequestOfAnOldTargetIsExpiredAfterACrossSiteSwap`. The cause was a race in the
+  test. It read an old request's body before the inspector had heard that the page's target was replaced. The old test
+  failed 1 run in 40 in the VM, and the fixed one passed 200 of 200. The commit is "Wait for the new page target before
+  reading an old request's body".
+- **Traced, not fixed:** `SessionLeaderSignalTests.testAnOrdinaryProcessCanStopContinueAndEndTheWholeSession`. A probe
+  showed that a process exiting by itself reads as unreached, which fits the lead its entry already held. Which member
+  the test met is not known. All three loops now name each member when they fail. The fix in the signal call is a
+  design call. The commit is "Trace every member when a session signal goes unreached".
+- The full package suite then passed, with 8,054 tests, 0 failures, and 45 skipped.
+
+## Commits of the run
+
+In order, on `develop`, none pushed:
+
+1. "Report each shell command's place and result from Ghostty"
+2. "File the hang when a flooded terminal tab closes"
+3. "Show each command's result beside its rows in a terminal"
+4. "Jump between prompts in a terminal with Cmd-Up and Cmd-Down"
+5. "File a screenshot copy that may overwrite a newer clipboard"
+6. "Copy a command's line or its output from a terminal"
+7. "File a restore that can lose a tab's history for good"
+8. "Bring a terminal tab's commands back after a relaunch or a reopen"
+9. "File the "Last login" line a restored terminal tab gains"
+10. "Keep review screenshots of a terminal's command results"
+11. "Tidy the command results after their review"
+12. "Mark the command results proposal implemented"
+13. "Name the calls two bug files point at, not their lines"
+14. "Wait for the new page target before reading an old request's body"
+15. "Trace every member when a session signal goes unreached"
+16. "Say what the copier test proves, and date a supersession"
+
+The report's last amendments follow in a commit of their own.
+
+## Left open
+
+- The user's checks, in "M6: the user's checks" above. Nobody has confirmed the look.
+- The ADR-08 deviation and the ADR candidate, in "Row review" above.
+- Whether a pane capture that shows stripes fits "Programs cannot read command marks", at the end of M6's steps.
+- Four open bugs filed by this run, under `spec/bugs/`: the hang at a flooded tab's close, the screenshot copy, the
+  failed replay write, and the "Last login" lines.
+- The best guesses that change a settled decision: where a jump starts and when its target ends, in M3.
+- The new CI step that runs the Ghostty patch tests has not run on a GitHub runner.
+- `develop` was rebased and differs from `origin/develop`. Bringing that in line needs a force push by the user.
+- The implementers' scratch Ghostty trees are still in the session's scratchpad, under `m3` and `m5`.
 
 ## Edits seen but not made by this run
 
