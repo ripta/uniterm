@@ -30,8 +30,8 @@
   changes both for the new listing. The kept bytes still never reach a program. UTERM-071 is frozen, so each gets a
   marker once this proposal is accepted.
 - UTERM-048 (implemented) — "One snapshot, and scripts see a fixed subset" says a field the snapshot gains does not
-  reach scripts without its own decision. "Everything the inspector shows is in scope" and "How each field is gated"
-  are where those decisions are made. `list-panes` keeps its fixed subset.
+  reach scripts without its own decision. "Everything the inspector shows is in scope" and "Which level carries each
+  field" are where those decisions are made. `list-panes` keeps its fixed subset.
 - UTERM-064 (implemented) — "One error for 'not open' and 'not yours'". "A reader gets a distinct error for a place it
   may not address" changes that rule for a caller that can read the listing. UTERM-064 is frozen, so it gets a marker
   once this proposal is accepted.
@@ -179,7 +179,7 @@ key most recently (`WindowKit/WindowSet.swift:339`), which holds while uniterm i
 
 The listing may carry all the state the Pane Inspector shows: the pane's own state, the controller rows, the markers,
 the saved description, and each applet's sections for the pane and its tabs. Each field reaches a program only by its
-own decision, as UTERM-048 requires. "How each field is gated" makes those decisions.
+own decision, as UTERM-048 requires. "Which level carries each field" makes those decisions.
 
 **Decided by:** user, 2026-12-22
 
@@ -271,6 +271,22 @@ program does. The wire changes in place at version 0.
 
 **Decided by:** user, 2026-12-22
 
+### Which level carries each field
+
+The structure level carries state that holds no text a page, a file, or a program wrote. The content level carries the
+rest. The read scope still withholds a viewer's file outside it, as it does for `list-panes`.
+
+- Structure: the identities, the applet type, focus, the control mode, the owner kind, the group owner, the number of
+  controllers, the saved control intent, whether an adoption request is pending, whether the pane is running
+  something, whether it has unsaved work, the tab list with its selection and owners, the stand-in marks, and the two
+  key-window fields.
+- Content: the controller rows with each controller's name, program, package ID, version digest, and signing key, the
+  status segments, the running labels, the details of unsaved work and of saves under way, the closed tab stamps, the
+  markers of the pane and of each tab, the saved description, and the applet's sections for the pane and for every
+  tab.
+
+**Decided by:** user, 2026-12-22
+
 ### The power is its own, and list-panes stays as it is
 
 ADR-14 P8 says one granted power never silently grants another. P10 says a change in a permission's meaning cannot
@@ -328,29 +344,18 @@ window, each pane's description, and every tab's sections, and several of those 
 
 ## Design Decisions (Open)
 
-### How each field is gated
+### Whether the structure level carries titles and directories
 
-"Two levels of the power, and existing powers still gate" settles the frame. What stays open is the answer for each
-field: the structure level, the content level, or the content level together with an existing power.
+"Which level carries each field" leaves out a pane's title, a tab's title, and a directory. A command in a uniterm
+terminal reads them under either answer.
 
-A description's payload, its undo-only part, its verbatim bytes, and an applet's sections can hold file paths, a
-browser's addresses, REPL history, and the contents of a user's file. The read scope withholds titles and directories
-for files outside it (`WindowKit/ListPanesProjection.swift:14`). Controller rows name other programs and their
-identities. ADR-14 P8 says one power never silently grants another.
+- No. The structure level holds no text of the user's, so a program that only counts never receives a title. Titles
+  and directories need the content level.
+- Yes. The structure level is then enough for most scripts, and it hands a program every browser tab's title and every
+  terminal's directory.
 
-Some content has no power guarding it today. `browser-read` covers the browser tabs a controller opened, so no power
-guards the address of a tab the user opened, and letting `browser-read` unlock it would widen that power's meaning,
-which P10 forbids. No power guards a terminal's title or directory, REPL history, the running labels, or the undo-only
-part, which holds closed tabs and a browser's history. The content level's approval names each of these.
-
-The decision is made per field, and the proposal lists each field with its answer before it is accepted. The list is
-taken from the code, from the snapshot's fields and the panel's builder, and not from the prose in "Motivation". A
-field with no answer does not ship.
-
-The fields `list-panes` gives today need an answer too, for a pane the caller may not address. The read scope
-withholds a title and a directory only for the viewers, whose panes name a user's file
-(`SourceAccess/ReadScope.swift:208`). For a browser or a terminal it withholds nothing. So a listing of every pane
-with today's fields would hand a reader the title of every browser tab and every terminal's title and directory.
+The fields `list-panes` gives today are not changed by either. The read scope withholds a title and a directory only
+for the viewers (`SourceAccess/ReadScope.swift:208`), and for a browser or a terminal it withholds nothing.
 
 ### Whether a caller can wait for a change
 
@@ -419,9 +424,9 @@ most on the wire today.
 **Status:** NOT STARTED
 
 - A reader gets every open window, each with every pane and each pane's tabs, with their identities, applet types, and
-  the fields "How each field is gated" puts in the structure level
+  the fields "Which level carries each field" puts in the structure level
 - No title, directory, or other text of a pane the caller may not address is in the listing until its field has an
-  answer under "How each field is gated"
+  answer under "Which level carries each field"
 - The count of panes in a window's listing equals the number of panes the window holds, including panes the user made,
   panes of other programs, and panes a zoom hides
 - The counts of windows, panes, and tabs are complete in a session too large for one reply
@@ -448,12 +453,13 @@ most on the wire today.
 
 **Status:** NOT STARTED
 
-- Each field "How each field is gated" allows is in the listing, at the level and under the gate that decision names
+- Each field "Which level carries each field" allows is in the listing, at the level and under the gate that decision
+  names
 - A test pins the exact field set of a window record, a pane record, and a tab record, at each level
 - A field of a pane whose file lies outside the caller's read scope is withheld as titles and directories are today
 - A description's payload, its verbatim bytes, and an applet's sections are capped, and encoded off the main thread
 - Every listed tab carries its sections, not only the selected tab
-- Each tab's markers have their own answer under "How each field is gated", apart from the pane's markers
+- Each tab's markers have their own answer under "Which level carries each field", apart from the pane's markers
 - A description the wire cannot carry, such as one nested too deep or with a key the wire refuses, does not fail the
   listing. Its pane says the payload was withheld, and every other pane is still listed
 - Text a program may have set is cleaned and bounded on the way out, as `list-panes` does for titles
@@ -546,6 +552,9 @@ most on the wire today.
   verb and the scripting call hand back one whole listing. The mechanics of the call and the verb are settled, with a
   short form for every flag.
 - 2026-12-22: Exec drivers get the query on the exec wire, as a new milestone. (addition)
+- 2026-12-22: Each field has its level. The structure level carries state with no text a page, a file, or a program
+  wrote, and the content level carries the rest, the controller rows included. Whether the structure level carries
+  titles and directories stays open.
 
 ## References
 
