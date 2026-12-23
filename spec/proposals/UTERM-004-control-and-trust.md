@@ -2,7 +2,7 @@
 
 **Status:** implemented
 **Created:** 2026-10-31
-**Updated:** 2026-12-06
+**Updated:** 2026-12-22
 
 ## Dependencies
 
@@ -91,6 +91,7 @@ recorded terminal session root. A pane token is not authority.
   again. A reconnect needs fresh admission; verified controller policies may supply its permissions. An ordinary
   unbound caller asks again. An outside caller never receives every window.
   Superseded in part by UTERM-069; see Decision Log.
+  Superseded in part by UTERM-086; see Decision Log.
 - Ordinary descendants of a terminal session may act for that source pane. A daemon that loses its ancestry needs an
   explicit grant. Focus, a claimed PID, environment state, and a tty name never establish authority.
   Superseded in part by UTERM-069; see Decision Log.
@@ -123,6 +124,7 @@ supported commands.
 
 Rationale: the presentation program owns its explicitly created subtree and may lay it out. Normalized split-tree
 shape cannot represent that authority. Amended 2026-11-02; see "What anchors trust" and the Decision Log.
+Superseded in part by UTERM-086; see Decision Log.
 
 ### Same window only
 
@@ -197,6 +199,7 @@ Decision: explicit ownership and membership anchored by a nonmerging group, neve
 - Scope checks apply to discovery and reads as well as mutations. Callers cannot list unrelated windows or pane
   metadata. Stale and out-of-scope references return no target data. Programs cannot enable control on existing
   disconnected panes. The user can revoke through pane chrome independently of applet content.
+  Superseded in part by UTERM-086; see Decision Log.
 - Layout requests stage and validate a candidate tree and applet preparation, then revalidate authority at publication.
   Invalid references, unsupported combinations, insufficient space, or preparation failure publish nothing. Existing
   applet identities and content stay intact. External process effects cannot roll back: approved programs start only
@@ -1777,6 +1780,10 @@ Superseded in part by UTERM-033; see Decision Log.
   adoption request as a second local way to enable a pane, which sets only the adopted members' saved modes. M4's Give
   Group hides the run whose adoption request waits on the group, and a layout request from a run whose request waits
   is refused as busy.
+- 2026-12-22: Superseded in part by UTERM-086. A read that changes nothing may list every open window and pane, with
+  the state the Pane Inspector shows. That replaces three statements for such a read: "Trust follows the pane tree" as
+  it bounds reads, "An outside caller never receives every window", and "Scope checks apply to discovery and reads as
+  well as mutations. Callers cannot list unrelated windows or pane metadata." Control of a pane is unchanged.
 
 ## References
 

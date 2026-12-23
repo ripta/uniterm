@@ -87,7 +87,7 @@
 | [UTERM-083](UTERM-083-dont-save-and-a-map-write-under-way.md) | Which answer wins when a map's close question meets a write already under way, and what quit and the inspector say then | implemented |
 | [UTERM-084](UTERM-084-form-choices-carry-a-label-and-a-detail-and-forms-ask-for-dates-and-links.md) | Form choices carry a label and a detail, `multi` takes `other`, and forms ask for email, URL, date, and date-time | implemented |
 | [UTERM-085](UTERM-085-a-terminal-shows-each-commands-result-and-jumps-and-copies-by-command.md) | Each terminal command shows its exit code and duration, with commands to jump between prompts and copy a command or its output, on a Ghostty patch that reports where commands are | accepted |
-| [UTERM-086](UTERM-086-a-program-can-see-every-pane-of-every-window.md) | A listing of every pane of every window with the Pane Inspector's state, read freely by a `uniterm` verb in a uniterm terminal and by a program under a new read-only power | draft |
+| [UTERM-086](UTERM-086-a-program-can-see-every-pane-of-every-window.md) | A listing of every pane of every window with the Pane Inspector's state, read freely by a `uniterm` verb in a uniterm terminal and by a program under a new read-only power | accepted |
 | [UTERM-087](UTERM-087-file-explorer-applet.md) | A File Explorer applet lists one folder per tab, opens files, takes drags out and drops in, and renames and trashes entries | accepted |
 
 ## Dependency Graph

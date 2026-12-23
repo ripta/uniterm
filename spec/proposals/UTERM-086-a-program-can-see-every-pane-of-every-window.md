@@ -1,6 +1,6 @@
 # UTERM-086: A Program Can See Every Pane of Every Window, and the uniterm Command Lists Them
 
-**Status:** draft
+**Status:** accepted
 **Created:** 2026-12-22
 **Updated:** 2026-12-22
 
@@ -312,6 +312,24 @@ program has a use for one today.
 
 **Decided by:** user, 2026-12-22
 
+### The caps and the limits are set by measurement
+
+The cap on each text field and on a description's payload, and the limit on one turn of the main thread, are deferred
+to M2, which measures them against a large session. A string is 4,096 bytes at most on the wire today.
+
+**Revisit:** when M2 measures the listing against a session of many windows and a pane with thousands of tabs
+
+**Decided by:** user, 2026-12-22
+
+### How a session inside tmux is recognised is found in M4
+
+The test `uniterm open` uses follows process ancestry, and tmux and screen break that chain. The way to recognise such
+a session is deferred to the first step of M4. If no way is sound, the question returns to the user.
+
+**Revisit:** when M4 starts, at its first step
+
+**Decided by:** user, 2026-12-22
+
 ### The power is its own, and list-panes stays as it is
 
 ADR-14 P8 says one granted power never silently grants another. P10 says a change in a permission's meaning cannot
@@ -370,15 +388,7 @@ window, each pane's description, and every tab's sections, and several of those 
 
 ## Design Decisions (Open)
 
-### The caps and the measured limits
-
-The values come from measurement in M2: the cap on each text field and on a description's payload, and the limit on
-one turn of the main thread. A string is 4,096 bytes at most on the wire today.
-
-### How a session inside tmux is recognised
-
-The test `uniterm open` uses follows process ancestry, and tmux and screen break that chain. A way to recognise such a
-session is found first in M4. If none is sound, the question returns to the user.
+None.
 
 ## Risks
 
@@ -592,6 +602,10 @@ session is found first in M4. If none is sound, the question returns to the user
   approval.
 - 2026-12-22: An exec driver gets the read by the rule its other powers follow: a package's declaration is a limit,
   and the driver asks on first use.
+- 2026-12-22: Two questions are deferred: the caps and the main-thread limit to the measurement in M2, and how a
+  session inside tmux is recognised to the first step of M4.
+- 2026-12-22: Accepted. UTERM-004, UTERM-064, and UTERM-071 carry their "Superseded in part by UTERM-086" markers.
+- 2026-12-22: Scheduled as UTERM-086 M1-M6 in queue.md.
 
 ## References
 
