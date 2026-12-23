@@ -2,7 +2,7 @@
 
 **Status:** accepted
 **Created:** 2026-12-22
-**Updated:** 2026-12-22
+**Updated:** 2026-12-23
 
 ## Dependencies
 
@@ -189,6 +189,14 @@ Rationale: hidden files do not show in Finder by default, and a staging entry th
 there. Finder already has a sign for a copy under way, and using it costs one metadata write.
 
 **Decided by:** user, 2026-12-22
+**Pending override:** keep the date, and give a staging file Finder's type `brok` and creator `MACS` as well. The file's
+own Finder info goes back before it takes its final name. A staging folder needs the date alone. M1 found that macOS
+26.6.2 greys a folder or an empty file that has the date. It does not grey a file that holds data. Finder's own file
+copy marks the unfinished file with `brok` and `MACS`, and its own folder copy sets the date. As this decision stands, a
+file being copied looks finished in Finder once it holds data, and M16's check for a greyed staging entry fails for a
+file. Keeping the text as written also leaves a file that a crash left behind looking finished in Finder. Two other
+decisions assume a greyed file: "greyed out by its date" under the visible staging name, and "its bar on the greyed
+entry" under progress. Recommended by the UTERM-087 M1 implementer.
 
 ### A staging entry has a visible name built from the final name
 
@@ -227,6 +235,12 @@ then replace that file. Refusing is the only choice with no window, which "The s
 asks for.
 
 **Decided by:** user, 2026-12-22
+**Pending override:** follow the capability, so FAT32 is refused. The first sentence refuses a volume that cannot make a
+name only when it is free, and the second bullet reads that from the capability. On FAT32 they disagree: the capability
+is clear, and M1's call worked. Whether the call is atomic there was not measured, and "The safety of the user's files
+comes first" ranks the option that cannot lose data first. Keeping the text as written leaves open which of those two
+sentences governs FAT32. M1 also read that a Mac's SMB share has no exclusive rename. Recommended by the UTERM-087 M1
+implementer.
 
 ### A close or quit waits while a copy or move runs
 
@@ -345,6 +359,10 @@ confirmed that. So that watcher alone would leave Modified and Size stale, and "
 changes" unmet for writes.
 
 **Decided by:** user, 2026-12-22
+**Pending override:** the filter also keeps an event on the watched folder itself, and such an event lists the folder
+again. M1 found that a share reports another Mac's add, remove, or rename only as such an event, with no entry name. As
+the decision stands, another machine's change on a share shows only when the pane next gains focus. Recommended by the
+UTERM-087 M1 implementer.
 
 ### Several rows can be picked
 
@@ -547,17 +565,20 @@ None. Every question is settled above.
   file, a notice names what moved and where, and a move within one volume is reversed by moving the files back. Undo
   reverses it with one command, per "Undo reverses a move, copy, rename, or Move to Trash".
 - **macOS asks for permission, or refuses, when the explorer lists Desktop, Documents, or Downloads** — likelihood:
-  medium, impact: medium. The app is not sandboxed and carries no usage strings, and nothing has checked what a listing
-  does there. The likelihood is the higher rating for that reason. Mitigation: M1 probes each folder in a built app
-  before the listing work starts, and records what the pane must show for a refusal.
+  medium, impact: medium. The app is not sandboxed and carries no usage strings. M1 found that each of the three folders
+  prompts, and so does a network volume. A refusal fails every later listing with "Operation not permitted", with no
+  second prompt. Mitigation: M3 checks that a refused listing never shows an empty folder, and M4 checks that it shows
+  the permission message M1's As built block describes. Amended 2026-12-23; see Decision Log.
 - **Two writers race for one name** — likelihood: low, impact: high. A check for the name followed by a move could
   overwrite a file that appeared in between. Mitigation: the move and the copy refuse an existing name in the same
   system call that makes the new entry, as the browser's downloads already do (`BrowserApplet/DownloadFiles.swift:156`).
   A test races two moves at one name. A volume with no such call takes no new names, per "A volume with no exclusive
   rename takes no new names".
-- **The explorer cannot put files on a USB stick** — likelihood: high, impact: medium. ExFAT has no exclusive rename,
-  and FAT32 and network shares are not yet probed. Accepted by the user with "A volume with no exclusive rename takes no
-  new names". The notice says why, the refusal comes before anything changes, and Finder still does the job.
+- **The explorer cannot put files on a USB stick** — likelihood: high, impact: medium. ExFAT and a Mac's SMB share have
+  no exclusive rename. FAT32 reports none, and whether that refuses it is the Pending override on "A volume with no
+  exclusive rename takes no new names". Accepted by the user with "A volume with no exclusive rename takes no new
+  names". The notice says why, the refusal comes before anything changes, and Finder still does the job. Amended
+  2026-12-23; see Decision Log.
 - **A copy or move stops part way** — likelihood: medium, impact: high. A full disk, a pulled drive, a stop, or a crash
   can end it, and a half-copied folder that looks whole can cost the user files. Mitigation: "A copy arrives whole or
   not at all" leaves nothing under the final name, and refuses a copy up front when the destination lacks room. A notice
@@ -592,7 +613,7 @@ None. Every question is settled above.
 
 ### M1: Probes
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 Two facts the design rests on are checked before any applet code.
 
@@ -608,6 +629,110 @@ Two facts the design rests on are checked before any applet code.
 - A probe publishes a `Progress` for a file in a folder, and the As built block records whether Finder draws a bar on it
 - A probe sets a creation date of 24 January 1984 on a file and on a folder, on APFS and on a network share, and records
   whether it reads back, and whether the modification date must be set too for Finder to grey the entry
+
+**As built:**
+
+No product code changed. Every probe was thrown away after its reading. The readings are from 2026-12-23.
+
+The guest readings are from Tart VMs with macOS 26.6.2. The host readings are from macOS 27.0, on APFS, ExFAT, and FAT32
+disk images only. The permission, share, and Finder readings were not repeated on macOS 27.
+
+The share was one kind of network share. One VM served an APFS disk image over SMB with macOS File Sharing, and another
+VM mounted it. The two VMs could not reach each other directly, so the host relayed the connection. No other SMB server,
+NFS, or AFP was probed.
+
+**Desktop, Documents, and Downloads.** A build of uniterm with a throwaway call added at launch, started with `open`,
+with System Integrity Protection on.
+
+- Each of the three folders prompts: "uniterm" would like to access files in your Desktop folder, with Don't Allow and
+  Allow. The prompt has no usage text.
+- The listing call does not return while the prompt is up. It returns the listing after Allow, and an error after Don't
+  Allow.
+- After Don't Allow, `opendir` and `open` fail with `EPERM`, errno 1. `contentsOfDirectory` throws `NSCocoaErrorDomain`
+  257 over `NSPOSIXErrorDomain` 1. `stat` of the folder still succeeds.
+- Later calls, in the same process and after a relaunch, fail at once with no second prompt.
+- A network volume prompts too, with "access files on a network volume", and a refusal returns the same errors.
+- With System Integrity Protection off, nothing prompted and every listing succeeded. So a VM with it off cannot show a
+  refusal.
+
+For M3 and M4, a refused folder shows the message of "A folder that cannot be listed says so, and the pane stays". It
+says that macOS has not allowed uniterm to read the folder. It does not offer a bare retry as a fix, since no second
+prompt comes. The listing runs off the main thread and shows the waiting view until the prompt is answered. The
+permission error from the listing is the sign of a refusal, not `stat`.
+
+For Desktop, Documents, Downloads, and a network volume, the four cases M1 probed, the message points to Privacy &
+Security, Files and Folders, in System Settings. M1 did not open that pane. Other protected folders, such as
+`~/Library/Mail`, were not probed. Such a folder may need Full Disk Access, show no prompt, and have no switch there.
+For those, the message must not send the user to a setting that M1 did not see. Whether allowing a folder in System
+Settings takes effect without a relaunch was not measured.
+
+**FSEvents.** A stream with file events on a folder.
+
+- On a local APFS folder, a write, an add, a remove, a rename, and a deeper change each arrived with the entry's path. A
+  rename arrived under both names. An entry's flags pile up over its history, so they do not say what just happened.
+- ExFAT and FAT32 reported the same five changes. On macOS 27 they also reported a `._` companion file beside some
+  entries.
+- On the share, changes made by the watching Mac arrived with the entry's path. An add, a remove, and a rename also
+  flagged the folder itself `MustScanSubDirs`.
+- On the share, an add, a remove, and a rename made by the serving Mac arrived only as a `MustScanSubDirs` event on the
+  folder, with no entry name. A change deeper than the folder did not arrive.
+- A write made by the serving Mac arrived as a folder event in 3 of 3 tries after the watching Mac had listed the
+  folder. It did not arrive in 5 of 5 tries on folders it had not listed. In the first of those folders, a listing after
+  the one write showed it. Each of the other two took two writes, and one listing at the end showed both.
+- A filter to the folder's direct children alone would drop the serving Mac's events, which name only the folder. See
+  the Pending override on "An FSEvents stream and a check on focus keep the listing fresh".
+
+**Exclusive rename.** `renamex_np` with `RENAME_EXCL`, beside the valid and set bits of `VOL_CAP_INT_RENAME_EXCL`.
+
+- APFS: the capability is set. A free name is taken, and a taken name fails with `EEXIST`.
+- ExFAT: the capability is valid and clear. A free name fails with `ENOTSUP`, and a taken name with `EEXIST`. They
+  agree.
+- FAT32: the capability is valid and clear, but a free name is taken, for a file and a folder. A taken name fails with
+  `EEXIST`. They disagree. See the Pending override on "A volume with no exclusive rename takes no new names". Whether
+  the call there is atomic against another writer was not measured.
+- The SMB share: the capability bit is not valid, so it must count as absent. A free name fails with `ENOTSUP`, and a
+  taken name with `EEXIST`. The serving Mac's own APFS volume had the capability. So the explorer puts nothing under a
+  new name on such a share.
+- A volume without the call still answers `EEXIST` for a taken name. So a trial onto a taken name does not show support.
+
+**Free space on a share.** Disk images of 40 MiB and, with an APFS volume quota, 20 MB. The file sharing command offers
+no quota of its own.
+
+- The client's `statfs` and `volumeAvailableCapacityKey` matched the server's volume, with the quota too.
+  `volumeAvailableCapacityForImportantUsageKey` read 0 on the share, so a room check must not use it.
+- The 40 MiB image reported 41,230,336 bytes free. A write on the server itself failed with "No space left" after
+  38,797,312 bytes.
+- From the client, `write` accepted 2 GiB onto either share with no error. `fsync` and `close` then failed with
+  `ENOSPC`. So a copy must treat a failed `fsync` or `close` as a failed copy.
+
+**Finder's progress bar.** `Progress.publish` from a separate process, on entries of an APFS folder that Finder showed.
+
+- Finder drew a bar in icon view and a pie in list view, on a file, a folder, and an empty file, under a staging name,
+  with the 1984 date and without it. It moved as the count rose, and went when the progress was withdrawn. A window
+  opened after publishing showed it too.
+- It needs `kind` set to `.file` and the URL under `fileURLKey`. The operation kind key is not needed. With the URL and
+  no kind, no bar showed.
+
+**The 1984 date.** The creation date was set with `setattrlist` and with `FileManager`.
+
+- It read back on APFS, ExFAT, and FAT32, after a detach and attach, and on the share from both Macs. FAT32 read
+  08:00:01 back as 08:00:00.
+- Finder greys by exactly 1984-01-24 08:00:00 UTC. One second either side, 00:00, and 12:00 did not grey. A guest set to
+  Asia/Tokyo gave the same result.
+- The modification date need not be set.
+- A folder and an empty file were greyed by the date, on APFS and the share. A file that holds data was not, whether or
+  not the modification date was set.
+- A file that Finder first saw empty stayed greyed in that window after data was written. A reopened window drew it
+  normally.
+- A file with Finder type `brok` and creator `MACS` was greyed with data in it, on APFS and the share.
+- Finder's own folder copy between two APFS volumes gave the folder the 1984 date. Its own file copy gave the file
+  `brok`, `MACS`, and a creation date of 1 January 1904, which alone did not grey a file.
+- File, Open in Finder did not enter a folder with the date, and did enter a plain one. Whether Finder opens a marked
+  file was not measured, because no document opened from Finder in the VM.
+- A file that lost the type, got a current date, and was renamed was drawn normally in the open window.
+- On APFS, a modification date set earlier than the creation date moved the creation date back with it. M10 restores the
+  two dates with that in mind.
+- On the share, setting the date failed with "Permission denied" on an entry that another user of the server owned.
 
 ### M2: The applet shell
 
@@ -650,6 +775,8 @@ An explorer pane exists, opens from the launcher, and comes back after a relaunc
   still answering
 - A folder of 50,000 entries lists in batches, and the pane scrolls while it loads
 - VoiceOver reads each row's name, kind, modified time, and size
+- A listing that macOS refuses shows that the folder could not be read, and never shows an empty folder. Amended
+  2026-12-23; see Decision Log
 
 ### M4: Moving through folders and opening files
 
@@ -662,8 +789,9 @@ An explorer pane exists, opens from the launcher, and comes back after a relaunc
 - The keys in "Return opens, and Cmd-Delete moves to the Trash" open an entry and move between folders, and each is
   checked against uniterm's reserved keys
 - The arrow keys move the picked row, and typing a name's first letters picks the matching row
-- A folder that cannot be listed shows what "A folder that cannot be listed says so, and the pane stays" says, with
-  its ways out
+- A folder that cannot be listed shows what "A folder that cannot be listed says so, and the pane stays" says, with its
+  ways out. A refusal by macOS shows the permission message M1's As built block describes. Amended 2026-12-23; see
+  Decision Log
 - Entering a linked folder does what "The path bar keeps a link's own path" says
 - Back is in the menu and the palette under the title the browser uses, and it is unavailable with no history
 - `currentDirectory` follows the shown folder
@@ -770,6 +898,10 @@ A drop moves files within one volume. Copies come in M10.
 - A test ends a copy just before the entry takes its final name, and the entry left behind is still under its staging
   name
 - A copy that runs out of room part way, though the check passed, stops and removes its staging entry
+- A copy treats a failed `fsync` or `close` as a failed copy and removes its staging entry, and a test injects the
+  failure at each. Amended 2026-12-23; see Decision Log
+- The finished entry carries the source's dates when the source's creation date is later than its modification date, and
+  a test pins it. Amended 2026-12-23; see Decision Log
 - A test ends a copy at a full disk, at a stop, and at a crash, and in each nothing is left under the final name
 - A copy or a promise onto a volume that has no exclusive rename is refused before the copy starts, with a notice that
   says why
@@ -982,6 +1114,38 @@ A drop moves files within one volume. Copies come in M10.
 - 2026-12-22: The user accepted the proposal, with every question settled.
 
 - 2026-12-22: Scheduled as M1-M2, M3-M6, M7-M8, M9, M10-M12, M13-M15, and M16 in queue.md.
+
+- 2026-12-23 (M1 implementer, override pending): on "A volume with no exclusive rename takes no new names", M1 found
+  that FAT32 reports no exclusive rename though the call worked there. The recommendation is to follow the capability.
+  M1 also found that a Mac's SMB share has no exclusive rename. The readings are in M1's As built block. The decision's
+  text is unchanged, including its sentence that FAT32 and network shares are not yet probed, which M1 has now answered.
+- 2026-12-23 (M1 probes): The risk on USB sticks said FAT32 and network shares were not yet probed. It now states what
+  M1 found.
+- 2026-12-23 (M1 probes): The reading of an SMB share under "An FSEvents stream and a check on focus keep the listing
+  fresh" is recorded in M1's As built block. The decision's text is unchanged, including its sentence that a network
+  share has not been probed, which M1 has now answered.
+- 2026-12-23 (M1 probes): The reading on Finder's progress bar, for "A copy shows how much is done, in the pane and in
+  Finder", is recorded in M1's As built block. The decision's text is unchanged, including its sentence that the bar is
+  not yet checked, which M1 has now answered.
+- 2026-12-23 (M1 implementer, override pending): on "An FSEvents stream and a check on focus keep the listing fresh",
+  the recommendation is that the filter also keeps an event on the watched folder itself, and lists the folder again. A
+  share reports another Mac's add, remove, or rename only that way. The decision's text is unchanged until the user
+  answers.
+- 2026-12-23 (M1 probes): The risk on Desktop, Documents, and Downloads said nothing had checked what a listing does
+  there. It said the likelihood was rated higher for that reason, and that M1 would probe it. The risk now states what
+  M1 found. Its ratings are unchanged.
+- 2026-12-23 (M1 implementer, override pending): on "A staging entry carries the date Finder reads as an unfinished
+  copy", M1 found that the date greys a folder or an empty file, and not a file that holds data. The decision's
+  statement that Finder greys any entry with the date does not hold on macOS 26.6.2, and nor does its statement that
+  Finder's copies set the date, for a single file. The recommendation is to add Finder's `brok` and `MACS` marks to a
+  staging file. The decision's text is unchanged until the user answers.
+- 2026-12-23 (run best guess): M3 gains a check that a refused listing never shows an empty folder. M4's check on a
+  folder that cannot be listed said only that it shows what the decision says, with its ways out. It now also asks for
+  the permission message. The permission risk said "M1 probes each folder in a built app before the listing work starts,
+  and records what the pane must show for a refusal", and its mitigation now names these two checks.
+- 2026-12-23 (run best guess): M10 gains a check that a failed `fsync` or `close` fails the copy, since M1 saw `write`
+  accept 2 GiB onto a full share. It gains a check on the dates of a source created later than it was modified, since M1
+  set the two dates in one order only.
 
 ## References
 
