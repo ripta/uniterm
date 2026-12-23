@@ -177,3 +177,4 @@
 | [20261223-the-flaky-test-count-never-reads-a-package-job](20261223-the-flaky-test-count-never-reads-a-package-job.md) | `flaky-clean-runs.py` wants a job named `package`, and CI names them `package (0)` and `package (1)` | open |
 | [20261222-closing-a-tab-can-hang-the-app-while-a-program-floods-it](20261222-closing-a-tab-can-hang-the-app-while-a-program-floods-it.md) | Closing a terminal tab can hang the app while its program floods it with messages | open |
 | [20261223-a-slow-screenshot-copy-may-overwrite-a-newer-clipboard](20261223-a-slow-screenshot-copy-may-overwrite-a-newer-clipboard.md) | A slow screenshot copy may overwrite something the user copied after asking for it | open |
+| [20261223-a-failed-replay-write-at-a-restore-loses-the-tabs-history](20261223-a-failed-replay-write-at-a-restore-loses-the-tabs-history.md) | A failed write of the replay file at a restore loses the tab's history at the next quit | open |
