@@ -11,3 +11,4 @@
 | UTERM-087 M13-M15 | UTERM-087 M12 | File promises, rename, Trash, Undo, and docs. Undo covers the moves and copies of earlier rows |
 | UTERM-087 M16 | UTERM-087 M15 | The user's own check in the running app. It advances when the user reports the check |
 | UTERM-060 M5 | UTERM-060 M2 | Needs a Cmd-T stall with recording on, seen in an ordinary run. No run repeats the shortcut test to find one. `make ci-waiting-evidence` reports a CI failure of it |
+| UTERM-086 M1-M6 | None | |
