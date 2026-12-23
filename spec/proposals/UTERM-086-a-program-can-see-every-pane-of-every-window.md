@@ -18,8 +18,8 @@
 
 ## Impacts
 
-- ADR-14 — gains a carve-out for reads, which the user approved in direction. It touches P2, P12, P13, and P14. See
-  "ADR-14 gains a carve-out for reads". The user approves its text before this proposal is accepted.
+- ADR-14 — gained carve-out C3 for reads, which relaxes P2, P12, P13, and P14. See "ADR-14 gains a carve-out for
+  reads".
 - UTERM-004 (implemented) — "Trust follows the pane tree", the sentence "An outside caller never receives every
   window", and under "What anchors trust" the sentences "Scope checks apply to discovery and reads as well as
   mutations. Callers cannot list unrelated windows or pane metadata." "A uniterm terminal reads without asking, and a
@@ -119,14 +119,7 @@ listing reads past each of these, so ADR-14 is amended. It is not deviated from 
 
 The carve-out covers a read that changes nothing. Such a read reaches every open window and pane, whenever they came
 to be there, and gives no control and no target for any other power. A command in a uniterm terminal session makes
-that read without a grant. The user approves the carve-out's text before this proposal is accepted. The proposed text:
-
-> **C3** (relaxes P2, P12, P13, P14): A read that changes nothing may reach every open window and pane, whenever each
-came to be there. That includes a pane the user disconnected and a window restored from a former run. The read gives
-no control of any pane, tab, or window, and no target for any other power. A program makes it under a power the user
-grants for reading, and the grant ends with the run. A command in a terminal session inside uniterm, or input the user
-types into a REPL pane, makes it with no grant, since that session already acts as the user. A caller outside uniterm
-makes it only by one-use consent. P8 still holds, so the read grants no other power. P15 bounds it by rate.
+that read without a grant. The carve-out is C3 in ADR-14.
 
 **Decided by:** user, 2026-12-22
 
@@ -554,6 +547,7 @@ most on the wire today.
 - 2026-12-22: The structure level carries no title and no directory. A title is display text, and a program selects a
   place by its identity, so both are content. The proposed text of the ADR-14 carve-out is recorded under its
   decision, for the user's approval.
+- 2026-12-22: ADR-14 gained carve-out C3, with the wording the user approved.
 
 ## References
 

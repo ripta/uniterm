@@ -92,6 +92,12 @@ guarantee the behavior of approved code.
   and the access they declare. The interpreter, its install, and whatever the script loads beyond its package are
   outside it, and the user is told so. Verifying files cannot isolate a program from the system it runs on, so the
   approval states its boundary rather than claim one it cannot hold.
+- **C3** (relaxes P2, P12, P13, P14): A read that changes nothing may reach every open window and pane, whenever each
+  came to be there. That includes a pane the user disconnected and a window restored from a former run. The read gives
+  no control of any pane, tab, or window, and no target for any other power. A program makes it under a power the user
+  grants for reading, and the grant ends with the run. A command in a terminal session inside uniterm, or input the
+  user types into a REPL pane, makes it with no grant, since that session already acts as the user. A caller outside
+  uniterm makes it only by one-use consent. P8 still holds, so the read grants no other power. P15 bounds it by rate.
 
 ## Consequences
 
@@ -139,6 +145,9 @@ guarantee the behavior of approved code.
   name the user's own interpreter, and a choice only the user makes is no claim of the kind P9 guards against. C2 said
   before: "starts the interpreter with a command line those verified files fix" and "No argument comes before the
   script". It now starts "the interpreter the user chose", and refuses an argument from outside the verified files.
+- 2026-12-22: Added C3, which relaxes P2, P12, P13, and P14 for a read that changes nothing. Those principles guard
+  control of the user's panes, and a read that gives no control and no target takes none. The user's own terminal
+  session needs no grant for it, since it already acts as the user.
 
 ## References
 
