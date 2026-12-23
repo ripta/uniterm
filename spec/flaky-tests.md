@@ -102,6 +102,22 @@ fixed ones.
   XCTest to see the app in front after it is shown again", N 14.
 - Status: likely fixed, awaiting clean CI runs.
 
+### `NetworkBodyTests.testARequestOfAnOldTargetIsExpiredAfterACrossSiteSwap`, a read before the frontend heard of the swap
+
+- Seen: 2026-12-23, in a full local package run in the VM, and again in a rerun of its class alone. Three class runs
+  then passed, as did one with that day's change reverted. The change touched only the terminal's copy code. It did not
+  run in CI, so it adds nothing to N.
+- Evidence: one body command was sent where none was expected. The read still ended as expired.
+- Cause: the test read the old request as soon as the navigation finished. The frontend can hear that the page target
+  was replaced only after that. In the gap it still holds the old request and the old target, so it sends
+  `Network.getResponseBody` to the old target, which answers with an error. Nothing is fetched from the server again.
+- Reproduced in the VM: 1 of 40 runs of the old body sent the command. With the frontend's two target notices held for
+  1.5 s, the old body sent it, and the fixed body did not.
+- Fix: "Wait for the new page target before reading an old request's body". The test waits until the connection has
+  validated a target other than the old one, then reads once. In the VM the fixed body sent nothing in 200 of 200 runs.
+- N: none. Both sightings are local.
+- Status: fixed. With no CI failure it stays under Potential.
+
 ### `BrowserPageWaitTests.testAProgramsClickAndScrollOnAWaitingPageArriveAfterTheAnswerAndItsKeysAreRefused`, a held click's mouseup with activation
 
 - Seen: 2026-12-22, once, in a full local `make test-package` run in the VM. It was the local check of a land-branch
@@ -790,9 +806,24 @@ fixed ones.
 - Fix for the second sighting: "Wait for the leader's child before listing its session". A child of the leader shows
   that `login` runs. The test now also fails when the leader is not in its own session, and the last failure's message
   lists each kill's result. A leader that outlives the kills with results listed would refute this cause.
-- N: not counted yet. The CI attempts that ran the test before the fix have not been listed.
-- Status: the second sighting is fixed if its likely cause holds. The first one's cause is unknown, with its tracing in
-  place.
+- Seen again: 2026-12-23, once, in a full local package run in the VM. It did not run in CI, so it adds nothing to N.
+  The run's change touched only the terminal's copy code. The class passed when rerun.
+- Evidence: `SessionLeaderSignalTests.swift:168`, the SIGSTOP loop, "signal 17 did not reach" one member. That loop had
+  no tracing, so the member and its state are not known.
+- The lead can explain this one too, if a member exited by itself. Nothing is killed yet in that loop. The test lists
+  the members as soon as `login` has a child, while the shell is still starting. `/etc/zprofile` runs
+  `path_helper` then, and any such short-lived member can be exiting when its turn comes.
+- The mechanism, now confirmed outside the test: a C probe on macOS 27.0 copied `signal` and pointed it at a child that
+  exits by itself. It read `unreached` in 1809 of 2000 children with SIGSTOP and in 468 of 500 with SIGCONT. In every
+  one the start time still matched, and the last try found no token. A child that only slept read `unreached` in none
+  of 200. So the lead holds for a process that is exiting. It does not show that either sighting was one.
+- Tracing added 2026-12-23: the SIGSTOP, SIGCONT, and SIGKILL loops now share one failure message. It adds each
+  member's name, read before the first signal. At the next sighting, a nil start read with `kill(pid, 0)` errno 3 fits
+  an exiting member, and the name says which one. A matching start read says the member still lived.
+- No fix yet. Making `signal` report an exiting process as anything but `unreached` is the design call named above.
+- N: not counted yet. The CI attempts that ran the test before the second sighting's fix have not been listed.
+- Status: the second sighting is fixed if its likely cause holds. Which member the first and third met is unknown,
+  with the tracing in place for all three loops.
 
 ### `InspectorConnectionTests.testAFailedCleanupNamesItsCause`, a time limit that started after the clock moved
 
