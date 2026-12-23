@@ -1,6 +1,6 @@
 # UTERM-084: Form Choices Carry a Label and a Detail, and Forms Ask for Email, URL, Date, and Date-Time
 
-**Status:** draft
+**Status:** accepted
 **Created:** 2026-12-21
 **Updated:** 2026-12-21
 
@@ -154,25 +154,6 @@ Decision: the change lands in place, under "The form spec is a version-0 contrac
 
 **Decided by:** user, 2026-12-21
 
-## Design Decisions (Open)
-
-### Where a choice's detail shows
-
-A `multi` question always shows checkboxes, in a scroll box past 8 (`QuestionsApplet/FieldWidget.swift:634`), so its
-details sit under each checkbox. A `choice` question shows radios up to 5 entries, `other` included, and a pop-up past
-that (`QuestionsApplet/FieldWidget.swift:372`). The count is not part of the contract. The question is the pop-up.
-
-- Each pop-up item shows its detail as a native subtitle, `NSMenuItem.subtitle`, from macOS 14.4. The package targets
-  macOS 26 (`Package.swift:18`). The selected choice's detail also shows under the closed pop-up, and changes with the
-  selection.
-- Each pop-up item shows its detail as a native subtitle, and the closed pop-up shows nothing more. Leaves undone: once
-  the menu closes, the user no longer sees the chosen choice's detail.
-- The pop-up shows only the selected choice's detail under it. Leaves undone: the user sees no detail before choosing.
-- Any `choice` with a detail on any choice shows radios, whatever the count. No scroll box holds radios today, so 64
-  detailed radios grow the form without bound.
-- An attributed title on each pop-up item, which draws the detail in uniterm's own style instead of the native
-  subtitle.
-
 ### How an answer marks the free text
 
 Today a `choice` answer with `other` is plain text, and the checker treats any text that is not a choice as the free
@@ -191,6 +172,85 @@ parse. Changing it again is another breaking change.
   the list for `multi`. The shorthands then unwrap it to keep their plain output.
 - `multi` with `other` answers `{"values": [...], "other": "text"}`, and `choice` stays plain with the refusal above.
 
+Decision: the free text travels apart from the values, as `{"other": "text"}`.
+
+- A `choice` answer is a value, or `{"other": "text"}`.
+- A `multi` answer is a list of values that holds at most one `{"other": "text"}` entry. That entry counts as one
+  entry toward `minItems` and `maxItems`.
+- A `default` takes the answer's shape. When `other` is set, a `choice` default may be `{"other": "text"}`, and a
+  `multi` default may hold one such entry. A plain default that names no value is refused with an error that names the
+  field.
+- The checker refuses a free text equal to a choice's label, with an error that names that choice.
+- The result budget counts the `{"other": …}` record at the Other cap of 256 bytes, with its key.
+- The shorthands `uniterm ask choose` and Janet `ask-choose` unwrap the record, so they print the plain text they
+  print today, with and without `--json`. A `--multiple --other` answer prints the free text as one of its lines.
+
+Rationale: the answer's shape alone tells a free text from a value, so a program needs no membership check to read it.
+A plain answer would have to refuse a free text equal to a value. Values sit behind labels the user sees, so the user
+would be refused for text they had no way to know was taken. A plain default that names no value would load as free
+text, so a typo in a default would go unnoticed. Mapping an equal free text to its choice would hand the program a
+choice the user never picked.
+
+**Decided by:** proposal-reviewer (autonomous), 2026-12-21
+
+### Where a choice's detail shows
+
+A `multi` question always shows checkboxes, in a scroll box past 8 (`QuestionsApplet/FieldWidget.swift:674`), so its
+details sit under each checkbox. A `choice` question shows radios up to 5 entries, `other` included, and a pop-up past
+that (`QuestionsApplet/FieldWidget.swift:372`). The count is not part of the contract. The question is the pop-up.
+
+- Each pop-up item shows its detail as a native subtitle, `NSMenuItem.subtitle`, from macOS 14.4. The package targets
+  macOS 26 (`Package.swift:18`). The selected choice's detail also shows under the closed pop-up, and changes with the
+  selection.
+- Each pop-up item shows its detail as a native subtitle, and the closed pop-up shows nothing more. Leaves undone: once
+  the menu closes, the user no longer sees the chosen choice's detail.
+- The pop-up shows only the selected choice's detail under it. Leaves undone: the user sees no detail before choosing.
+- Any `choice` with a detail on any choice shows radios, whatever the count. No scroll box holds radios today, so 64
+  detailed radios grow the form without bound.
+- An attributed title on each pop-up item, which draws the detail in uniterm's own style instead of the native
+  subtitle.
+
+Decision: each pop-up item shows its detail as a native subtitle, `NSMenuItem.subtitle`. The selected choice's detail
+also shows under the closed pop-up, and changes with the selection. That line is empty while the placeholder or Other is
+selected. Radios and checkboxes show each detail under its choice.
+
+The pop-up rests on two facts not yet checked: that a subtitle renders inside an `NSPopUpButton`'s menu, and that
+VoiceOver reads it. M1 probes both before the widget work. If either fails, a `choice` past the radio limit shows its
+radios, with their details, in a scroll box, the way `multi` shows its checkboxes past 8.
+
+Rationale: the user reads every detail before choosing, and still sees the chosen one after the menu closes. Showing
+only the selected detail would have the user choose blind. A subtitle with nothing under the closed pop-up hides the
+detail of the choice the user made. Radios for every detailed `choice` would grow the form without bound. An attributed
+title replaces the native drawing and gains nothing over the subtitle.
+
+**Decided by:** proposal-reviewer (autonomous), 2026-12-21
+
+### Caps on a choice's label, value, and detail
+
+The whole spec is capped at 32 KiB (`ScriptWire/ScriptProtocol.swift:103`), and a question holds at most 64 choices
+(`QuestionForm/FormLimits.swift:32`). A choice is capped at 256 bytes today (`QuestionForm/FormLimits.swift:35`). Under
+every option but the last, a question of 64 choices at full size passes the 32 KiB cap: 64 × (256 + 256 + 256) is
+49,152 bytes. The reader refuses such a spec cleanly, as it refuses any spec over the cap. Corrected 2026-12-21; see
+Decision Log.
+
+- Label and value 256 bytes each, detail 500 bytes, as question text is. A spec at full size is refused.
+- Label and value 256 bytes each, detail 256 bytes. A spec at full size is refused.
+- Label and value 256 bytes each, detail 2000 bytes, as a question's detail is. A spec at full size is refused.
+- Caps derived from the budget, so that one question of 64 choices at full size fits in 32 KiB with room for the rest
+  of the form. The caps then fall below 256 bytes.
+
+Decision: a choice's label and value are capped at 256 bytes each, and its detail at 500 bytes, as question text is.
+The 32 KiB spec cap stays the bound on the whole spec.
+
+Rationale: the field caps bound what one field may show, not the size of a spec. They have never been sized to fit the
+spec cap. Today one `multi` of 64 choices at 256 bytes, with a 64-entry default, already passes 32 KiB, and the reader
+refuses it cleanly. A detail is a line under its label, and 500 bytes matches the caps on other short prose: question
+text is 500 bytes, and a list entry and a table value are 512. A cap can rise later without refusing a spec that read
+before, and cannot fall without breaking one. Caps derived from the budget would fall below today's 256-byte choice cap
+and refuse working specs. M1 records the lengths of real AskUserQuestion descriptions against the 500-byte cap.
+
+**Decided by:** proposal-reviewer (autonomous), 2026-12-21
+
 ### What the `email` and `url` checks accept
 
 - `email`: RFC 5321's `Mailbox` rule. JSON Schema's `email` format, which MCP's `format` follows, is defined by it.
@@ -202,6 +262,62 @@ parse. Changing it again is another breaking change.
 - `url`: `http` and `https` only. An MCP `uri` with another scheme cannot be asked.
 - Adds scope: `url` takes a `schemes` key that lists the schemes it accepts. No caller named so far needs it.
 
+Decision: `email` accepts RFC 5321's `Mailbox`. `url` accepts RFC 3986's `URI`: a scheme is required, and a
+fragment is allowed.
+
+- `email` accepts what JSON Schema's `email` format names, quoted local parts and address literals included. Leaves
+  undone: internationalized addresses, which JSON Schema puts under `idn-email`.
+- `url` accepts what JSON Schema's `uri` format names. RFC 3986's `absolute-URI` would refuse a fragment, such as
+  `https://example.com/doc#s2`, which an MCP server accepts. Leaves undone: IRIs with raw non-ASCII text, which JSON
+  Schema puts under `iri`.
+- `url` takes no `schemes` key.
+
+Rationale: uniterm then accepts what the MCP server checks against, which shrinks the risk that the two disagree. The
+HTML rule disagrees with RFC 5321 both ways: it accepts consecutive dots in a local part, and refuses quoted local parts.
+RFC 5322 accepts more than the server's format. `http` and `https` alone would refuse an MCP `uri` with another
+scheme. No caller needs a scheme list.
+
+**Decided by:** proposal-reviewer (autonomous), 2026-12-21
+
+### How precise a date-time answer is
+
+- To the minute, with seconds written as `00`. Most pickers show no seconds. Leaves undone: a `default` with seconds
+  or fractional seconds must be refused or rounded, and the option must say which, so nothing is lost silently.
+- To the second. The picker shows seconds. A `default` with fractional seconds still needs the same rule.
+- Added by the review: the picker shows minutes. A time the user picks answers with seconds written as `00`. An
+  untouched `default` answers its own instant exactly, seconds and fraction as written, in the user's local offset.
+
+Decision: the picker shows hours and minutes. Once the user edits the date or the time, the answer is to the minute,
+with seconds written as `00`. An untouched `default` answers its own instant exactly, with its seconds and fraction as
+written, moved to the user's local offset. A `default` that names a leap second is refused with an error that names the
+field.
+
+Rationale: RFC 3339 requires seconds in every time, and a default made from "now" almost always carries nonzero seconds,
+often with a fraction, as JavaScript's `toISOString()` always writes milliseconds. Refusing such a default would refuse
+ordinary specs. Rounding it would change the program's own value, against M3's rule that a default keeps its instant. A
+`number` default already answers its own literal unchanged. A seconds field in the picker serves no named caller.
+
+**Decided by:** proposal-reviewer (autonomous), 2026-12-21
+
+### Whether dates take `minimum` and `maximum`
+
+- No addition. A date has no bounds. MCP's `date` and `date-time` formats define none.
+- Adds scope: `minimum` and `maximum` on `date` and `date-time`, written in the answer's own format. The picker
+  then limits its range.
+
+Decision: no addition. `date` and `date-time` take no bound keys. A `minimum` or `maximum` on a date question is
+refused when the spec is read, as any key a type does not take is.
+
+Leaves undone: a script that needs a bounded date checks the answer after the form returns. The user then gets no limit
+in the picker. They submit, the form closes, and a second form asks again. The script must pass the rest of the form's
+answers back as defaults, or lose them.
+
+Rationale: no caller the proposal names sends a date bound. AskUserQuestion has no date questions, MCP's string schema
+carries only `minLength`, `maxLength`, and `format`, and no script or idea asks for one. The reader refuses the
+keys today, so a later uniterm that accepts them breaks no spec that reads now.
+
+**Decided by:** proposal-reviewer (autonomous), 2026-12-21
+
 ### Which validation keys `email` and `url` take, and their answer caps
 
 MCP lets a `format` string carry `minLength` and `maxLength`. Each new type also needs an answer cap for the result
@@ -211,12 +327,29 @@ budget (`QuestionForm/FormSpec.swift:164`).
   limit. `url` caps its answer at `string`'s 1024 bytes.
 - `minLength` and `maxLength` only. A `pattern` on a type that already checks its own grammar is refused.
 - None. An MCP property with a length bound falls back to Claude Code's own dialog.
+- Added by the review: `minLength` and `maxLength` only, with `pattern` refused. `email` caps its answer at 1024
+  bytes, as `string` does, and its grammar check holds RFC 5321's length limits. `url` caps its answer at 4096 bytes,
+  and its widget holds input past the cap, so the checker refuses an over-long URL instead of the widget cutting it.
 
-### Whether dates take `minimum` and `maximum`
+Decision: `email` and `url` take `minLength` and `maxLength`, and no `pattern`.
 
-- No addition. A date has no bounds. MCP's `date` and `date-time` formats define none.
-- Adds scope: `minimum` and `maximum` on `date` and `date-time`, written in the answer's own format. The picker
-  then limits its range.
+- A `pattern` on either type is refused with an error that names the field and points to a `string` question with a
+  `pattern`. No type with a grammar of its own takes one today.
+- `email` caps its answer at 1024 bytes, as `string` does. Its grammar check holds RFC 5321's length limits: a local
+  part of at most 64 octets, and an address of at most 254. A pasted address of 255 bytes or more is refused, not cut
+  to another valid address. Its `maxLength` takes `string`'s limit of 1024, so a schema's common `maxLength` of 320
+  reads. A `minLength` above 254, which no address could meet, is refused.
+- `url` caps its answer at 4096 bytes, the most the reply encoder carries in one string. Its widget holds input past
+  that cap, so a longer paste stays whole and the checker refuses it as too long.
+- A button that does not validate sends `null` for an `email` or `url` answer that fails its grammar or its cap,
+  as it sends `null` for a `color` that does not read.
+
+Rationale: an address or URL cut at a cap can still pass its grammar check, so the program would get a different
+address or a URL with a broken query, and nothing would say so. Refusing over-long input, and sending `null` for it
+past a button that does not validate, means no paste is ever turned into another valid value. MCP's string schema
+carries `minLength` and `maxLength`, so leaving them out would refuse those properties.
+
+**Decided by:** proposal-reviewer (autonomous), 2026-12-21
 
 ### Whether `uniterm ask` and Janet get shorthands for the new types
 
@@ -224,24 +357,22 @@ budget (`QuestionForm/FormSpec.swift:164`).
 - Adds scope: `uniterm ask email`, `url`, `date`, and `date-time`, and Janet `ask-email`, `ask-url`, `ask-date`,
   and `ask-date-time`, beside the existing shorthands.
 
-### Caps on a choice's label, value, and detail
+Decision: no addition. A program asks for `email`, `url`, `date`, and `date-time` through `uniterm ask form` and
+Janet `uniterm/ask`.
 
-The whole spec is capped at 32 KiB (`ScriptWire/ScriptProtocol.swift:103`), and a question holds at most 64 choices
-(`QuestionForm/FormLimits.swift:32`). A choice is capped at 256 bytes today (`QuestionForm/FormLimits.swift:35`). Under
-every option below, a question of 64 choices at full size passes the 32 KiB cap: 64 × (256 + 256 + 256) is 49,152
-bytes. The reader refuses such a spec cleanly, as it refuses any spec over the cap.
+Leaves undone: a shell script that wants one address, URL, or date writes a JSON spec and reads `.answers.<id>` itself,
+as it does today for `boolean` and multiline `text`. `jq`, at `/usr/bin/jq` on the macOS versions the package
+targets, builds and reads that JSON without hand quoting.
 
-- Label and value 256 bytes each, detail 500 bytes, as question text is. A spec at full size is refused.
-- Label and value 256 bytes each, detail 256 bytes. A spec at full size is refused.
-- Label and value 256 bytes each, detail 2000 bytes, as a question's detail is. A spec at full size is refused.
-- Caps derived from the budget, so that one question of 64 choices at full size fits in 32 KiB with room for the rest
-  of the form. The caps then fall below 256 bytes.
+Rationale: the shorthands have never covered every type, so a type without one follows the convention. The two Claude
+Code hooks build whole specs through `uniterm ask form`, and no other caller is named. Each shorthand would add a
+public command or helper whose flags this proposal has not settled.
 
-### How precise a date-time answer is
+**Decided by:** proposal-reviewer (autonomous), 2026-12-21
 
-- To the minute, with seconds written as `00`. Most pickers show no seconds. Leaves undone: a `default` with seconds
-  or fractional seconds must be refused or rounded, and the option must say which, so nothing is lost silently.
-- To the second. The picker shows seconds. A `default` with fractional seconds still needs the same rule.
+## Design Decisions (Open)
+
+None.
 
 ## Risks
 
@@ -253,13 +384,18 @@ bytes. The reader refuses such a spec cleanly, as it refuses any spec over the c
   Mitigation: M1's first check captures a real hook input for each and records it before the form work starts. Choice
   details and values still serve scripts if the hooks fail, so the work is not wasted.
 - **The free-text answer shape is hard to change once programs parse it** — likelihood: medium, impact: low. Mitigation:
-  the open question settles it before M1, and its options keep the shorthands' output plain. A later change is another
+  "How an answer marks the free text" settles it before M1, and the shorthands unwrap it to keep their output plain. A later change is another
   breaking change under the version-0 contract.
 - **A date-time near a daylight-saving change gets the wrong offset** — likelihood: low, impact: medium. Mitigation: the
   offset comes from the user's time zone for the chosen instant, not for now, and a test pins a time on each side of a
   change.
 - **A question of many detailed choices passes the spec's size cap** — likelihood: low, impact: low. Accepted: the
-  reader refuses such a spec with an error, as it does any spec over the cap, and the caps question weighs this.
+  reader refuses such a spec with an error, as it does any spec over the cap. The field caps have never been sized to
+  the spec cap, per "Caps on a choice's label, value, and detail".
+- **A native subtitle does not render in a pop-up's menu, or VoiceOver does not read it** — likelihood: medium, impact:
+  low. The likelihood is the higher rating, since nothing has checked it yet. Mitigation: M1 probes both before the
+  widget work, and a failed probe gives a detailed `choice` past the radio limit its radios in a scroll box, as
+  "Where a choice's detail shows" records.
 - **uniterm's `email` or `url` check disagrees with an MCP server's check** — likelihood: medium, impact: low. Accepted:
   the server still checks what it gets, and refuses with its own error. The Claude Code hook can fall back to Claude
   Code's own dialog.
@@ -276,13 +412,27 @@ bytes. The reader refuses such a spec cleanly, as it refuses any spec over the c
   limits and strict decoding", and its Risks entries "The form spec becomes a published contract" and "`uniterm ask`'s
   output and exit codes become a published contract", with a matching Decision Log entry that also names the output
   clause of its 2026-11-23 entry as superseded in part
+- The capture records the length of each AskUserQuestion option description, against a choice detail's 500-byte cap
+- A probe shows whether a native subtitle renders in a pop-up's menu and whether VoiceOver reads it, and the As built
+  block records both before the widget work. A failed probe gives a `choice` past the radio limit, with a detail on
+  any choice, its radios and their details in a scroll box. One with no detail stays a pop-up
 - The reader accepts choice objects and refuses a string entry, a missing `value`, a repeated value, a repeated label,
-  and an unknown key, each with an error that names the field
-- A `default` names values, and the reader refuses a default that names no value
-- Each answer names values, for `choice` and `multi`, with and without `other`, in the form the open question settles
-- The free text's count toward `minItems` and `maxItems`, and its share of the result budget, follow the open
-  question's rule, and a test pins each
-- Radios, checkboxes, and the pop-up show labels, and each choice's detail shows where the open question settles
+  an unknown key, a label or value over 256 bytes, a detail over 500 bytes, and an empty `label` or `detail`, each with
+  an error that names the field
+- A `default` names values, or holds `{"other": "text"}` when `other` is set, and the reader refuses a plain default
+  that names no value and an `{"other": …}` default on a question without `other`
+- Each answer names values, for `choice` and `multi`, with and without `other`, and carries a free text as
+  `{"other": "text"}`, at most once in a `multi` list
+- The free text counts as one entry toward `minItems` and `maxItems`, and the result budget counts it at the Other cap
+  with its key, and a test pins each
+- A `multi` with `other` and no `maxItems` takes as many entries as it has choices plus one. A test checks every choice,
+  types a free text, and gets every entry back, and the result budget's worst case counts all of them
+- A valid `{"other": …}` default shows in the Other field for `choice` and `multi`, and an `{"other": …}` default equal
+  to a label is refused when the spec is read
+- The checker refuses a free text equal to a choice's label, with an error that names that choice
+- Radios, checkboxes, and the pop-up show labels. Each choice's detail shows under its radio or checkbox, as a pop-up
+  item's subtitle, and under the closed pop-up for the selected choice
+- The line under the closed pop-up is empty while the placeholder or Other is selected, and a test pins it
 - A label equal to the pop-up's placeholder or its Other item keeps its own item, and a test pins it
 - VoiceOver reads each choice's detail with its choice
 - A `multi` with more than 8 choices that carry details shows every choice and its detail inside its scroll box
@@ -290,7 +440,8 @@ bytes. The reader refuses such a spec cleanly, as it refuses any spec over the c
 - A resolved tab shows the chosen labels
 - `uniterm ask choose --multiple --other` and Janet `ask-choose :multiple :other` are accepted, and their usage text and
   docstring say so
-- `uniterm ask choose --other` and Janet `ask-choose :other` print the same plain answer they print today
+- `uniterm ask choose --other`, with and without `--json`, and Janet `ask-choose :other` print the same answer they
+  print today, and a `--multiple --other` answer prints its free text as one plain line
 - `uniterm ask choose`, Janet `ask-choose`, the `ask` docstring, the `uniterm ask` usage text, and every fixture use
   choice objects
 - `QuestionFormTests`, `QuestionsAppletTests`, `ScriptRuntimeTests`, and `ScriptHostTests` pass, and the UI classes
@@ -300,12 +451,16 @@ bytes. The reader refuses such a spec cleanly, as it refuses any spec over the c
 
 **Status:** NOT STARTED
 
-- The reader accepts `email` and `url` questions, with `default`, `placeholder`, and the keys the open question
-  allows, and refuses the rest
-- Each type has the fixed answer cap the settled open question records, whichever keys it allows, and a test pins it
-  and the result budget's count of it
-- The checker accepts and refuses addresses and URLs by the rule the open question settles, with a table of cases from
-  that rule's own examples
+- The reader accepts `email` and `url` questions, with `default`, `placeholder`, `minLength`, and `maxLength`, and
+  refuses the rest. A refused `pattern` names the field and points to a `string` question with a `pattern`
+- The reader accepts an `email` `maxLength` up to 1024 and refuses a `minLength` above 254
+- `email` caps its answer at 1024 bytes and `url` at 4096, and a test pins each and the result budget's count of it
+- The checker accepts and refuses addresses and URLs by RFC 5321's `Mailbox` and RFC 3986's `URI`, with a table of
+  cases that includes a quoted local part, an address literal, an address past 254 bytes, a URL with a fragment, and a
+  URL past 4096 bytes
+- A URL with no scheme is refused with an error that says to include one, such as `https://`
+- A URL pasted past 4096 bytes stays whole in its field, and the checker refuses it as too long
+- A button that does not validate sends `null` for an `email` or `url` answer that fails its grammar or its cap
 - `QuestionsUITests` answers each type and reads back its answer
 
 ### M3: The `date` and `date-time` types
@@ -318,6 +473,13 @@ bytes. The reader refuses such a spec cleanly, as it refuses any spec over the c
   to `null`. A required one with no default blocks a validating button until the user picks
 - Answers use the Gregorian calendar and a POSIX locale, whatever calendar and locale the user has set
 - A `date` default reads as a local calendar date, and a `date-time` default in any offset keeps its instant
+- An untouched `date-time` default answers its instant with its seconds and fraction as written, in the local offset,
+  with no digit lost to a floating-point round trip
+- An edit of the date or the time answers with seconds written as `00`, also when the picker started from the
+  current time
+- The reader refuses a `date-time` default that names a leap second, with an error that names the field
+- The reader caps the length of a `date-time` default, and the result budget counts the longest answer it allows
+- A year outside 0000 to 9999 cannot be picked, or is refused with a message
 - A test with an injected time zone answers a time on each side of a daylight-saving change with the right offset. The
   time zone reaches the widget through a seam the test can set
 - The reader refuses a malformed `default` for each type, with an error that names the field
@@ -348,6 +510,51 @@ bytes. The reader refuses such a spec cleanly, as it refuses any spec over the c
   types' keys and answer caps, the shorthands' output under the free-text shapes, and wrong citations. Each is fixed
   above. Its implementation findings are checks on M1 and M3. A re-check found that UTERM-022's `uniterm ask` output
   rule was not superseded, so the version-0 decision now names it. The closing re-check converged, after three passes.
+
+- 2026-12-21: Review start: 4 milestones, 8 settled decisions, 6 risks, no `**Live after:**` lines or row gates; one
+  out-of-scope statement, that the Claude Code hooks are not part of this proposal. The user asked for a design review of
+  the open questions, in autonomous mode. Proposal as of the commit
+  "Draft a proposal for form choice details, values, and date and link types".
+
+- 2026-12-21 (autonomous): The free text travels apart as `{"other": "text"}` for `choice` and `multi`, with defaults in
+  the same shape, a refusal of a free text equal to a label, and shorthands that unwrap it. A plain answer would refuse
+  text equal to a hidden value.
+- 2026-12-21 (autonomous): A pop-up choice shows its detail as a native subtitle, and the selected detail shows under
+  the closed pop-up. M1 probes the subtitle and VoiceOver first. A failed probe falls back to radios in a scroll box.
+- 2026-12-21 (autonomous): A choice's label and value are capped at 256 bytes, and its detail at 500. Correction of
+  fact in the caps question: it said "Under every option below, a question of 64 choices at full size passes the 32 KiB
+  cap: 64 × (256 + 256 + 256) is 49,152 bytes." The budget-derived option fits by its own terms, so the sentence now
+  says "every option but the last".
+- 2026-12-21 (autonomous): `email` accepts RFC 5321's `Mailbox`, and `url` accepts RFC 3986's `URI`, fragment
+  included, matching JSON Schema's `email` and `uri` formats.
+
+- 2026-12-21 (autonomous): A date-time picker shows minutes. An edit answers to the minute, and an untouched default
+  answers its own instant exactly, in the local offset. Refusing or rounding a default with seconds would refuse or
+  change ordinary RFC 3339 defaults.
+
+- 2026-12-21 (autonomous): `date` and `date-time` take no `minimum` or `maximum`. No named caller sends a date
+  bound, and adding the keys later breaks no spec.
+
+- 2026-12-21 (autonomous): `email` and `url` take `minLength` and `maxLength`, not `pattern`. `email` caps at 1024
+  bytes with RFC 5321's length limits in its check, and `url` caps at 4096 with its widget holding longer input. Answers
+  that fail past a button that does not validate are sent as `null`. A cap that cuts could turn a paste into another
+  valid value.
+
+- 2026-12-21 (autonomous): No shorthands for the four new types. `uniterm ask form` and `uniterm/ask` ask them, as they
+  ask `boolean` and multiline `text` today.
+
+- 2026-12-21 (autonomous): The coherence review found no inconsistency, gap, or weak decision at the design level.
+  Its five implementation findings became checks: a `multi` with `other` takes one entry past its choices, free-text
+  defaults reach the widget, M1 lists the cap and empty-text refusals, the scroll-box fallback applies only to detailed
+  choices, and a `date-time` default's length is capped. The proposal loop converged on its first pass.
+- 2026-12-21 (autonomous): Risk review. Added the risk that a native subtitle fails in a pop-up or under VoiceOver,
+  rated medium likelihood since nothing has checked it, and mitigated by M1's probe and the scroll-box fallback. The
+  other risks are compliant, and none is high likelihood and high impact.
+
+- 2026-12-21: Review gate: kept all. No decision was contested, and no override is pending.
+- 2026-12-21: Accepted by the user after the review. No decision earns an ADR: the version-0 rule for the form spec is
+  already the project's rule for every external version.
+- 2026-12-21: Scheduled as UTERM-084 M1-M4 in queue.md.
 
 ## References
 

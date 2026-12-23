@@ -1,0 +1,848 @@
+# UTERM-085: A Terminal Shows Each Command's Result, and Jumps and Copies by Command
+
+**Status:** accepted
+**Created:** 2026-12-21
+**Updated:** 2026-12-21
+
+## Dependencies
+
+- UTERM-001, for the terminal applet, the terminal surface protocol, and the status bar segment that shows a failed
+  exit code
+- UTERM-002 and UTERM-013, for the command registry and the rule for which keys an applet may bind
+
+## Impacts
+
+- UTERM-012 (deferred) — narrowed. "A command's result shows beside it" and "Copying by command" take over where a
+  command starts and ends, its exit code, and copying a command or its output. UTERM-012 keeps in-place folding and the
+  split of stdout from stderr. Its "Finding block boundaries" question is answered here.
+- UTERM-001 — "two segments: its working directory and the exit code of a failed command". "What the status bar
+  segment shows" keeps that segment, and changes where its value comes from. "What a command without marks shows, or
+  with marks that are wrong" narrows it: a remote shell reached from a tab whose shell has its token no longer shows
+  its failed exit codes there. UTERM-001 is implemented and frozen, so it gets a "Superseded in part by UTERM-085"
+  marker once this proposal is accepted.
+- UTERM-002 — the command palette. "What a command without marks shows, or with marks that are wrong" gives the
+  command registry a reason for an unavailable command, which the palette row shows for any applet's command.
+
+## ADR Deviations
+
+None.
+
+## Summary
+
+Each shell command in a terminal tab's scrollback carries a badge with its exit code and how long it ran. Commands jump
+to the previous or the next prompt. Two more commands copy a command's text, and copy its output. A new patch to the
+pinned Ghostty reports where each command sits in the grid, and uniterm draws the badges itself. Nothing folds: a
+command's output stays in the scrollback as Ghostty drew it.
+
+## Motivation
+
+Scrollback mixes many commands into one stream. Three things are hard in it today:
+
+- Seeing which command failed, and how long each one took. uniterm shows a failed exit code only for the last command
+  of the selected tab, as a status bar segment (`TerminalApplet/TerminalApplet.swift:1830`). The next command replaces
+  it. libghostty reports each command's duration with its exit code, and uniterm drops it
+  (`TerminalApplet/TerminalApplet.swift:1584`).
+- Finding where a command's output starts. The user scrolls by eye.
+- Copying one command's output. Copy works only on a selection the user makes
+  (`TerminalSurface/GhosttySurfaceView.swift:682`).
+
+UTERM-012 asked for these as part of shell blocks, with each block folding in place. Folding is blocked on Ghostty.
+Ghostty's surface owns the grid and draws it, and at the pinned v1.4.0 neither its C API nor its binding actions hide
+rows. The rest of UTERM-012 does not need folding. It needs only to know where each command is.
+
+Ghostty already knows. With shell integration on, the shell marks each prompt, each command line, and each command's
+output with OSC 133. uniterm's generated config turns shell integration on. Ghostty keeps the marks in its grid: each
+row says whether it holds a prompt, and each cell says whether it is prompt, input, or output
+(`src/terminal/page.zig`, `Row.semantic_prompt` and `Cell.semantic_content`). It uses them for its own
+`jump_to_prompt` action and for clicks at a prompt. It tells the host only that a command finished, with an exit code
+and a duration and no position (`include/ghostty.h`, `ghostty_action_command_finished_s`). So uniterm cannot say which
+rows a command covers.
+
+## Design Decisions (Settled)
+
+### What this proposal builds
+
+A terminal tab running a shell with shell integration gets three things:
+
+- A badge for a command in the scrollback, with its exit code and its duration
+- Commands that scroll to the previous and to the next prompt
+- A command that copies a command's text, and a command that copies a command's output
+
+**Decided by:** user, 2026-12-21
+
+### A patch reports where commands are, and uniterm draws the badges
+
+A new patch in `ThirdParty/ghostty-patches` exposes, through libghostty's C API, where each command's prompt, input,
+and output are. It reads the marks Ghostty already keeps. uniterm draws the badges itself, in AppKit, over the terminal
+surface. Ghostty's renderer is not changed.
+
+uniterm already carries ten patches against the pin. They apply in order at build time, and their digest is part of the
+build's cache key (`scripts/build-ghostty.sh:142`, `:315`). Each one's behavior is pinned by an integration test in
+`Tests/TerminalSurfaceTests`.
+
+**Decided by:** user, 2026-12-21
+
+### Nothing folds, and stdout stays merged with stderr
+
+A command's output is never hidden or collapsed. A terminal sees stdout and stderr as one stream, and this proposal
+copies that stream as one. Both stay with UTERM-012, which stays deferred.
+
+**Decided by:** user, 2026-12-21
+
+### Programs cannot read command marks
+
+No script, controller, or exec driver reads a command's exit code, duration, text, or output through this proposal.
+ScriptWire, the Janet host API, and the exec driver wire do not change. The pane inspector's "Last failed exit code"
+field is a panel for the user and stays as it is. `spec/ideas.md` records program access as a possible later proposal,
+under "Scripting: read a terminal's commands and their results".
+
+**Decided by:** user, 2026-12-21
+
+### The new calls go through the terminal surface protocol, and every key is uniterm's
+
+ADR-01 says only the terminal surface module talks to libghostty, and no libghostty type appears outside it. So the
+patched call, the jump, and the two reads are additions to the terminal surface protocol, and the badge views read
+uniterm's own types. ADR-04 says no key comes from libghostty. So jump and copy are commands in the terminal applet's
+command set (`TerminalApplet/TerminalCommands.swift:11`), with keys that follow UTERM-013. The jump goes through the
+patch's command iterator, a call in the terminal surface protocol, since it reports the command it lands on. That is an
+API call, not a key binding. Amended 2026-12-21; see Decision Log.
+
+**Decided by:** new-proposal (ADR-01 and ADR-04), 2026-12-21
+
+### How a command keeps its exit code and duration
+
+Ghostty does not store either one. It times a command on the surface and sends both with the finished action, then
+forgets them (`src/Surface.zig`, `command_timer`). A badge needs them for every command on screen, not only the last.
+
+Ghostty writes the marks on its IO thread, under the terminal's lock. It times a command on the surface, from messages
+that thread posts. It also turns an end mark with no exit code into 0 before the finished action
+(`src/termio/stream_handler.zig`), so the finished action cannot tell a command that exited 0 from one whose shell sent
+no code.
+
+- The patch stores them in Ghostty's grid, beside the mark, and the query returns them with the rows. They move with
+  the rows through trim and reflow. The patch then changes what a row stores, and reflow copies a row's fields one by
+  one (`src/terminal/PageList.zig`), so the patch changes reflow too.
+- uniterm stores them, keyed by a number the patch gives each command. The patch counts commands per surface, sends the
+  count with the finished action, and returns it with each command's rows. The number has to stay with its command
+  through trim and reflow. In the grid, that changes the same code as the option above, for one value instead of two.
+  In a table like the next option's, it does not.
+- The patch keeps a table of commands outside the grid, each holding a tracked pin, its exit code, and its duration.
+  Ghostty already moves a tracked pin through reflow. When the pin's row is trimmed, erased, or reset, Ghostty
+  moves the pin to the top of the screen and marks it as garbage (`src/terminal/PageList.zig`), so a trimmed command
+  leaves the table. The grid's layout does not change.
+  Reflow scans every tracked pin for each row it moves (`src/terminal/PageList.zig`, `reflowRow`), so a resize with
+  thousands of commands in a full scrollback compares rows times commands while it holds the terminal's lock.
+- uniterm stores them in order of arrival, and matches them to commands by counting prompts from the bottom. Needs no
+  stored identity, and it is the only option whose patch writes nothing in Ghostty. Leaves undone: a prompt with no
+  result shifts the count. In zsh, an empty Enter sends an end mark with no command before it
+  (`src/shell-integration/zsh/ghostty-integration`), so the empty prompt shows the result of the command above it.
+- The patch writes a number for each command into the row of its prompt, and keeps a table keyed by that number with
+  the exit code and the times. Row has 23 bits of padding (`src/terminal/page.zig`, `Row`). A page clone copies the
+  whole row, and reflow needs one more field in `copyRowMetadata`. No tracked pins.
+
+**Decision:** a number in the row, and a table in the patch. The patch gives each command a number when its prompt
+starts, and writes it into every row the command covers, from its prompt to the row before the next prompt, in bits
+Row leaves free. So a command whose prompt was trimmed keeps its number on the rows still in scrollback, and the query
+finds the command of any row on screen without walking up to its prompt. A number is never reused in a surface.
+Amended 2026-12-21; see Decision Log. The patch
+keeps a table keyed by that number. Each entry holds the exit code read from the end mark itself, absent when the mark
+has none, and the start and end times, taken where the marks are written, under the terminal's lock. Reflow carries
+the number in `copyRowMetadata`. The query returns each command's rows with its number, its code, and its duration,
+under one lock.
+
+The table of tracked pins keeps Ghostty's row layout, but its cost grows with every command in scrollback on every
+resize. A number in the row costs the same at any count, and gives a read under one lock the identity it needs. Storing
+the code and the duration in the grid needs a per-page store that trim, reflow, and clear must carry, for nothing the
+table lacks. A number sent with the finished action reads a missing code as 0. Counting prompts from the bottom shows
+the wrong result after an empty Enter. Converged in one pass of critique.
+
+**Decided by:** proposal-reviewer (autonomous), 2026-12-21
+
+### Where a badge sits, and which commands get one
+
+Nothing in uniterm draws at a cell's position today. The only view over the surface is the link preview, pinned to a
+corner (`TerminalApplet/TerminalLinkPreview.swift:100`). uniterm keeps the cell size only for the text caret, and
+ignores Ghostty's scrollbar action, which reports the scroll position (`TerminalSurface/GhosttyCallbacks.swift:156`).
+
+Where:
+
+- At the right edge of the command's first row, over the terminal's own text. It covers whatever text reaches the edge
+  of that row.
+- In a gutter column beside the grid, which takes width from every terminal pane, with or without marks.
+- On the row under the command, drawn between rows. Ghostty's grid has no space between rows, so this needs the
+  renderer changed. It is listed to be ruled out.
+
+Which commands:
+
+- Every finished command shows its exit code and its duration.
+- Only a failed command shows a code, and only a command that ran longer than a threshold shows a duration. A row of
+  quick, successful commands stays bare.
+- Every finished command shows a small mark, and the code and duration show on hover or in a tooltip.
+
+The decision below settles VoiceOver, and sends what a running command shows and how a duration reads to the mockup.
+
+**Decision:** a result stripe in a narrow gutter, with the details at the end of the row when it has room. Every
+terminal pane has a gutter at its left edge, of a fixed width, so the grid never reflows when marks first arrive. Each
+finished command gets a stripe there, beside its rows, colored by its result. A failed command also shows its exit
+code, and a command that ran past a threshold shows its duration, after the last text on the command's first row. That
+text never covers the terminal's own text. When the row has no room, as when a command line fills it and wraps, only
+the stripe shows. The stripe's tooltip and its VoiceOver label always carry the code and the duration. The query
+reports where the first row's text ends. The mockup settles the gutter's width, the colors, the threshold, how a
+duration reads, and what a command that is still running shows.
+
+Right prompts from zsh, powerlevel10k, and starship sit at the right edge of the prompt row, stay in scrollback, and
+often show the shell's own status. A badge over the row's edge would hide them on every command. A badge at the row's
+end alone has no place when the command line fills the row. A gutter whose details show only on hover hides what a
+glance should give. In the open upstream discussion of command blocks, a Ghostty maintainer prefers the same minimal
+success and failure line, as Konsole draws. Converged in one pass of critique.
+
+**Decided by:** proposal-reviewer (autonomous), 2026-12-21
+
+### Which keys and names the commands take
+
+Ghostty's own defaults for the jump on macOS are Cmd-Up and Cmd-Down, as in Terminal.app, and Cmd-Shift-Up and
+Cmd-Shift-Down (`src/config/Config.zig`). uniterm cleared them with the rest of Ghostty's bindings.
+UTERM-013 says which keys uniterm reserves. ADR-17, still proposed, asks that one action read the same in the menu, the
+palette, and a shortcut.
+
+- Keys for the two jumps only, and no key for the copy commands
+- Keys for all four
+- No keys. The commands are in the palette and the menu, and the user binds what they want
+
+**Decision:** keys for the two jumps only. "Jump to Previous Prompt" and "Jump to Next Prompt" take Cmd-Up and
+Cmd-Down, as in Terminal.app and in Ghostty's own macOS defaults. uniterm's Focus Pane commands use Cmd-Option and the
+arrows (`WindowKit/Commands/StandardCommands.swift:151`), and nothing in uniterm binds Cmd-Up or Cmd-Down. "Copy
+Command Line" and "Copy Command Output" take no default key, as the Copy Screenshot commands take none. A user can give
+any of the four a key through macOS App Shortcuts, which uniterm honors (`WindowKit/MainWindow.swift:258`). Each
+command has one title, which the menu and the palette both show, as ADR-17 asks. "Copy Command" alone would read in
+the palette as copying a palette command.
+
+The terminal applet gives a default key to an action with a platform convention, such as New Tab and the text size
+commands, and none to an action without one. The jumps have one. The copies do not. Converged in one pass of critique.
+
+**Decided by:** proposal-reviewer (autonomous), 2026-12-21
+
+### Whether the patch is offered to Ghostty
+
+- Keep the patch in uniterm's series only. It is then reapplied, and fixed where it no longer applies, at every pin
+  bump.
+- Offer it upstream once it has shipped here. An accepted patch leaves the series at a later pin bump. This publishes
+  code under the user's name, so the user makes the offer.
+- Shape the patch to go upstream, and leave the offer to the user. See the decision.
+
+**Decision:** the patch is shaped to go upstream, and whether to offer it is the user's. The patch has two parts. A core
+part in `src/terminal` iterates commands, forward or backward from a pin, in the shape Ghostty's lead maintainer
+sketched in the open discussion of command blocks (ghostty-org/ghostty discussion 7607). A thin part exposes it, and the
+table, through libghostty's C API for uniterm. Both parts stay in uniterm's series. Joining that discussion, and
+offering the core part once it has shipped here, publish under the user's name. Ghostty asks for a vouch, a disclosure
+of AI use, and a contributor who understands the code fully (`CONTRIBUTING.md`, `AI_POLICY.md`). So the user decides
+whether and when. Nothing in this proposal waits on it.
+
+Keeping the patch shaped like nothing upstream would take leaves its whole diff to carry at every pin bump. A new
+discussion would duplicate the one already open. Converged in one pass of critique.
+
+**Decided by:** proposal-reviewer (autonomous), 2026-12-21
+
+### What the status bar segment shows
+
+The selected tab's status bar shows the exit code of its last failed command
+(`TerminalApplet/TerminalApplet.swift:1830`).
+
+- It stays as it is. The badge and the segment both show a failure.
+- It also shows the last command's duration.
+- It goes away, since the badge shows the same code beside the command. A tab whose view is scrolled away from the
+  failed command then shows nothing about it.
+- It stays as it is, and reads the last finished command's result from the patch's table, the source the badges read.
+
+**Decision:** the segment stays as it is, fed from the patch's table. It still shows the exit code of the selected
+tab's last failed command, and the pane inspector's field still shows the same value. The value now comes from the
+table the badges read, not from Ghostty's finished action. That action caps a code to a byte, so a code of 256 reads
+as 1 there and 256 on a badge (`src/termio/stream_handler.zig`). It is also sent only while Ghostty's one timer runs
+(`src/Surface.zig`), so an end mark from a program's output can keep the real command's result from it. One source
+keeps the segment and the badge from disagreeing.
+
+The segment still shows a failure the view has scrolled away from, or one a program on the alternate screen hides.
+Dropping it narrows UTERM-001 for no gain. A duration there would change after every command, and the stripe already
+carries it beside the command. Converged in one pass of critique.
+
+**Decided by:** proposal-reviewer (autonomous), 2026-12-21
+
+### Which command the copy commands and the jump act on
+
+Ghostty already selects a command's output on a triple-click with Cmd or Ctrl held (`src/Surface.zig`,
+`src/terminal/SelectionGesture.zig`). uniterm passes a click's modifiers to the surface
+(`TerminalSurface/GhosttySurfaceView.swift:822`). If nothing in uniterm takes that click first, a Cmd-triple-click and
+then Copy already copies a command's output today. That has not been run. M1 runs it and records the result. The
+gesture needs the pointer, has no menu item or palette row, and selects before it copies. It runs Ghostty's own
+selection, so no rule this proposal settles for Copy Output applies to it. It stays an extra path beside the Copy
+Output command, which this proposal builds either way.
+
+- The jump moves from the top of the view, as Ghostty's `jump_to_prompt` does. Copy acts on the command nearest the
+  top of the view.
+- Copy acts on the command under the pointer, from a context menu on the terminal. The palette and a key have no
+  pointer, so they need another rule.
+- Copy acts on the last finished command. The jump moves from the top of the view.
+- A badge is a button. Clicking it offers Copy Command and Copy Output for that command.
+
+These combine. The question is which ones ship, and what the palette and a key act on.
+
+The terminal has no context menu today. A right-click goes to Ghostty, which selects the word under the pointer and
+leaves the click for the app's menu (`src/Surface.zig`), and uniterm shows none
+(`TerminalSurface/GhosttySurfaceView.swift:839`). A jump to a prompt already on the screen leaves the view at the
+bottom, not with that prompt at the top (`src/terminal/PageList.zig`, `scrollPrompt`).
+- A context menu on a command's rows and on its stripe offers both copies for that command. The palette, the menu,
+  and a key act on the command the last jump landed on while the view stays there, and on the last finished command
+  otherwise. The jump's target is marked while it stands.
+
+**Decision:** a context menu for the pointer, and the jump's target for the keys. Right-clicking a command's rows, or
+its stripe in the gutter, opens a menu with Copy Command Line and Copy Command Output for that command. The palette,
+the menu bar, and a key act on the command the last jump landed on, while the view stays on it. Otherwise they act on
+the last finished command. The jump's target is marked in the gutter while it stands, so a key never acts on a jump
+target the user cannot see. With no target, a key acts on the last finished command, as a "last command" copy does
+in other terminals. The jumps move from the target when there is one, and from the top of the view when there
+is none.
+
+So the jump goes through the patch's command iterator, which reports the command it landed on. Ghostty's
+`jump_to_prompt` reports nothing. "Nearest the top of the view" picks the wrong command after a jump to a prompt
+already on the screen, and an old one when the view is at the bottom. "Last finished" alone leaves a key no way to
+copy an older command after a jump. A stripe that is a button adds a second pointer path, for no case the context menu
+misses. The terminal applet has no program-facing command schema, so no program can run these commands, and nothing
+here aims at a command from the user's view on a program's behalf. The context menu and the target's mark are new
+interactions, so they get a mockup. Converged in one pass of critique.
+
+**Decided by:** proposal-reviewer (autonomous), 2026-12-21
+
+### How the patch hands over positions
+
+Ghostty addresses a row by its place in the screen, and that place changes. Rows fall off the top when the scrollback
+limit trims them. A resize reflows wrapped lines, so a command's rows renumber. `clear` and a full reset drop rows.
+Inside Ghostty, a pin tracks a cell through all of these. A row number handed to the host does not.
+
+Two patches are precedents. Patch 001 adds an action that pushes an event to the host. Patch 004 adds a C function the
+host calls.
+
+- An event per mark. The patch sends an action when a prompt starts, when a command starts, and when it ends, each with
+  a screen row. uniterm keeps the table. Leaves undone: the rows go stale on trim, reflow, and clear, and uniterm has no
+  signal for any of the three.
+- A query for the rows on screen. The patch adds a C function that returns, for the visible rows, each command's prompt
+  row, input range, and output range. uniterm calls it when it draws badges, and stores nothing between calls. A copy
+  then reads the text with `ghostty_surface_read_text`, at a row from that answer. Leaves undone: the two calls take
+  Ghostty's lock one after the other, and `ghostty_surface_read_text` reads whichever screen is active
+  (`src/apprt/embedded.zig`). Output that scrolls between them trims rows, so the read lands on later rows. A program
+  that takes the alternate screen between them is read instead. Either way another command's text is copied, and
+  nothing says so.
+- A query for the rows on screen, plus one call that finds a command and reads it. The query returns an identity for
+  each command. The second call takes that identity, and returns the command's text or output under a single lock,
+  always from the primary screen. Ghostty has the pieces: `Screen.selectOutput` and
+  `PageList.highlightSemanticContent` (`src/terminal/Screen.zig`, `src/terminal/PageList.zig`). No row number crosses
+  to uniterm for a read. This needs an answer to "How a command keeps its exit code and duration" that gives a command
+  an identity: the per-command number, or the table of tracked pins. Under the other answers the call could take only
+  a place in the view, and a view that scrolls between the badge's draw and the click resolves to another command.
+- A query over the whole scrollback, called once per change. uniterm holds every command's rows and refreshes them on
+  each scroll, resize, and finished command. It supports a list of all commands, which nothing here asks for.
+
+Constraints: ADR-08 bounds the work on the main thread, so a query names its bound. A query over the visible rows is
+bounded by the grid's height. The call reads Ghostty's terminal state, which its IO thread writes, so it takes the lock
+Ghostty's own readers take. ADR-07 holds libghostty in-process, so a fault in the patch is a crash of the app.
+
+A query also needs something to tell uniterm when to ask again. Ghostty sends its scrollbar action only when the
+scroll position or the row count changes (`src/renderer/generic.zig`), and sends the finished action when a command
+ends. Nothing reaches the host when a command starts, or when a shell redraws a prompt in place. So a
+query option also picks its trigger:
+
+- The signals uniterm already gets: the scrollbar action, the finished action, a resize, and a cell size change. Leaves
+  undone: in a tab whose screen has not filled, the row count does not change, so no scrollbar action comes. A command
+  that has started, and a prompt the shell redraws in place, send nothing. The badges stay as last drawn.
+- Ghostty's render action, ruled out. uniterm ignores it today (`TerminalSurface/GhosttyCallbacks.swift:156`). Ghostty
+  sends it when its surface gets a redraw message (`src/Surface.zig`, `redraw`). Only the OpenGL renderer sends that
+  message (`src/renderer/opengl/Frame.zig`). uniterm draws with Metal, so on macOS the render action never comes.
+- A new action from the patch that says the marks changed. It is a second addition to the C API, and the one trigger
+  known to cover a command's start and a prompt redrawn in place.
+- A check in the patch's terminal-side code, at the end of each batch of output, each resize, and each scroll of the
+  view (`src/termio/Termio.zig`, `processOutputLocked`, `resize`, `scrollViewport`). It compares the commands on
+  screen, as numbers and rows, and the table's version, with the last check, and sends the patch's action only when
+  they changed. It covers every way a row moves, with no list of terminal operations to keep.
+- The same comparison, made in Ghostty's renderer where it sends the scrollbar action. Ruled out: the settled decision
+  that a patch reports positions says Ghostty's renderer is not changed.
+
+**Decision:** a query for the rows on screen, one call that reads a command by its number, and a change check in the
+patch. The query returns each command on screen with its number, its rows, its exit code, and its duration. A second
+call takes a command's number and returns its command line or its output, always from the primary screen, so no row
+number crosses to uniterm for a read. The trigger is the patch's own check, run under the terminal's lock at the end of
+each batch of output, each resize, and each scroll of the view. It sends one action when the commands on screen or the
+table changed, and only for the primary screen. uniterm asks again at most once a frame.
+
+A list of the operations that move rows would need checking at every pin bump, and it already missed the reflow a
+resize does on Ghostty's IO thread after uniterm's own resize call returns. Ghostty's render action never comes on
+macOS. The signals uniterm already gets say nothing when a command starts or a prompt is redrawn. An event per mark,
+a read at a row, and a query over the whole scrollback each go stale, copy the wrong text, or walk every row. Reached
+after two passes of critique. The first pass ranked the same check in Ghostty's renderer first; the second found it in
+the IO thread, which keeps the user's decision.
+
+**Decided by:** proposal-reviewer (autonomous), 2026-12-21
+
+### What a command without marks shows, or with marks that are wrong
+
+Marks come from the shell. Several cases have none, or have wrong ones:
+
+- A shell with no integration: a shell Ghostty does not detect, or a tab in program mode. macOS's own `/bin/bash` is
+  one. libghostty gives it no integration (`TerminalSurface/ScrollbackReplay.swift:59`), so a user whose login shell is
+  `/bin/bash` gets no badge, jump, or copy in any tab
+- A shell on a remote host, or a shell started inside another shell, where the inner one sends no marks
+- A full-screen program on the alternate screen, such as `vim` or `less`
+- A prompt theme that redraws the prompt, which can leave marks on the wrong rows
+- Marks inside a program's output. Ghostty reads OSC 133 from every byte the pty sends, and cannot tell the shell from
+  a program. A `cat` of a recorded session or a CI log that holds marks adds commands that never ran, with the exit
+  codes the file gives. A recorded end mark also clears Ghostty's one timer, so the real command's end finds no timer
+  and sends nothing (`src/Surface.zig`, `command_timer`). A file written to deceive can draw a prompt and a command
+  with a clean exit, and Copy Command then copies the file's text. The status bar segment trusts the same marks today
+
+Options for a tab with no marks:
+
+- Nothing. No badge shows, and jump and copy are unavailable, with the command's palette row saying why.
+- Nothing, plus a one-time note in the tab that the shell sends no marks, with what to do about it.
+
+Options for marks from a program's output:
+
+- No rule. A badge and a copy trust every mark, as the status bar segment does today. Leaves undone: output can forge
+  a command and its result.
+- The patch takes marks only while the shell is at its prompt, and drops the ones that arrive between a command's start
+  and its end. Leaves undone: the shell's own end mark arrives in that window too, so the rule must still let it
+  through, and a forged end mark looks the same.
+- A badge and the copy commands say what they are: a result the terminal's contents reported, not one uniterm
+  verified. Nothing is filtered.
+
+- A tab with no marks: the commands are unavailable, and say why on every path. The command registry gains a reason
+  for an unavailable command, which the palette row shows, and which a key pressed on it posts.
+- Marks from a program's output: a token per session. uniterm gives each shell a random token at launch, through the
+  base environment patch 008 already sets. Ghostty's shell integration scripts, patched, put the token on every mark
+  and drop the variable, so the shell's children do not inherit it. Once a tab's first mark with its token arrives,
+  the patch drops every mark without it before Ghostty's grid sees it. Until then, marks without a token are taken as
+  today, so nushell, whose Ghostty integration writes no marks, and a prompt framework that writes its own, still work.
+
+The decision below settles both: on the alternate screen, and for a command with no rows to copy.
+
+**Decision:** say why a command is unavailable, and take marks only from the tab's own shell.
+
+- A tab with no marks shows no stripe. The jump and copy commands are unavailable there. uniterm's command registry
+  gains a reason for an unavailable command. The palette row shows it, and a key pressed on the command posts it, except
+  while the alternate screen is up, when the key reaches the program. An example: "This shell sends no prompt marks.
+  zsh, fish, and a bash newer than macOS's own send them." Today a key on an unavailable applet command passes through
+  to the pane (`WindowKit/MainWindow.swift:274`), and the palette says only that it "is not available now"
+  (`WindowKit/MainWindowController+Commands.swift:51`). This reaches every applet's commands.
+- Marks from a program's output are dropped where the shell's integration runs, through a token per session. uniterm
+  gives each shell a random token at launch, through the base environment that patch 008 sets. Ghostty's shell
+  integration scripts, patched, put the token on every mark and remove the variable, so the shell's children do not
+  inherit it. Once a tab's first mark with its token arrives, the patch drops every mark without it, before Ghostty's
+  grid sees it. So a forged mark changes no badge, no copy range, and no jump. Until that first mark, marks without a
+  token are taken as today. A shell with no token, such as nushell or a prompt framework that writes its own marks,
+  keeps today's behavior and its exposure.
+- While the alternate screen is up, the jumps and the copies are unavailable, and say why. So Cmd-Up reaches the
+  program, and no copy acts on a command the user cannot see. Amended 2026-12-21; see Decision Log.
+- A copy whose command has no rows to copy writes nothing to the clipboard, and says why.
+
+Leaves undone: a remote shell, reached through `ssh` from a tab whose shell has the token, sends marks without it.
+They are dropped, so that shell gets no badges, and the status bar segment no longer shows its failed exit codes, as it
+can today. A program that reads the token from the shell's own prompt string, such as one that prints `$PS1`, can
+forge marks in that session. It already runs as the user.
+
+Trusting every mark lets a `cat` of a log forge a result, end the real command's output early in a copy, and put
+its own text behind Copy Command Line. A label on every badge fixes none of it. Taking marks only at the prompt fails
+to the first forged end mark. A reason only in the palette leaves a key silent, and a note in the tab repeats in every
+macOS `/bin/bash` tab or appears once and is gone. Converged in one pass of critique.
+
+**Decided by:** proposal-reviewer (autonomous), 2026-12-21
+
+### What "copy output" copies
+
+- Plain text of the output range, with soft-wrapped lines joined, as `scrollbackText` reads text today
+- The same, with trailing blank lines trimmed
+
+Constraints: an output can be as large as the scrollback, and ADR-08 bounds the main thread, so the read needs a size
+bound or a path off the main thread. A command whose output was partly trimmed from scrollback copies what is left, and
+the question is whether the user is told. The user's own copy never asks, per the clipboard policy
+(`TerminalSurface/TerminalSession.swift:92`).
+- The same text, read on the main thread under one lock and capped at a fixed size, copying the last part past the cap.
+- The same text with nothing trimmed.
+
+**Decision:** the plain text of the output, with soft-wrapped lines joined and trailing blank lines trimmed, read off
+the main thread in chunks. Each chunk takes the terminal's lock, finds the command again by its number, and resumes
+where the last chunk ended. A command trimmed during the read is found gone. An output partly trimmed before or during
+the read copies what is left, and uniterm says so. There is no cap beyond the scrollback. The output runs to the line
+before the next prompt, as Ghostty's own selection of an output does. If M1 finds that a shell prints job notices after
+its end mark, the patch also records the end mark's row, and the output ends there.
+
+A read under one lock on the main thread stalls the app for an output as large as the scrollback, and a cap copies a
+truncated output by design. Keeping trailing blank lines copies the blank line a prompt framework prints before each
+prompt, which Ghostty's own selection leaves out. Converged in one pass of critique.
+
+**Decided by:** proposal-reviewer (autonomous), 2026-12-21
+
+### Whether marks survive a restore
+
+A restored shell tab replays its saved scrollback as plain text above the first prompt
+(`TerminalApplet/TerminalApplet.swift:1320`). The save reads text only (`TerminalSurface/TerminalSession.swift:285`).
+So with no rule for it, restored scrollback has no marks: no badges, and no command to jump to or copy above the first
+new prompt.
+
+- Marks do not survive. Restored text is plain, as it is today. The layout file does not change. Leaves undone:
+  Ghostty's `selectOutput` treats the restored text above the first prompt as one output that runs from the top of the
+  screen, so the copy commands need a rule for it.
+- The save keeps each command's place, exit code, and duration, and the restore brings the badges back. This changes the
+  terminal's saved payload, so ADR-06 asks for a version step, and unread marks are kept as they are. The replay is
+  printed into the pty by a launcher (`TerminalSurface/ScrollbackReplay.swift:53`), so marks written into the replay
+  would mark rows. Two things stand in the way. The replay's filter drops every control character but tab and newline,
+  ESC included (`ScrollbackReplay.swift:42`). A replayed start and end pair would also run Ghostty's timer, so each
+  restored command would send a finished action with a duration near zero, and overwrite the status bar's exit code. A
+  replay would write prompt marks only, or the patch would hold those actions back, and the saved codes and durations
+  would reach uniterm another way.
+- uniterm writes the replayed marks itself. The saved payload keeps each command's place, exit code, and duration. The
+  launcher prints a mark for each, carrying the saved code and duration as options, around the saved text, whose
+  filter is unchanged. The patch takes the duration from the mark when it has one. No seeding call and no hold-back.
+
+**Decision:** the restore brings the commands back, through marks uniterm writes into the replay, kept in a file
+beside the saved text. Amended 2026-12-21; see Decision Log. At quit, the save writes, beside each tab's saved text in
+the scrollback store and under the same ID, a marks file with its own format version. It holds, for each command,
+where its prompt, its command line, and its output start in the prepared text, with its exit code and its duration. It
+reads the marks under the same lock as the text, so output arriving between them shifts nothing. The terminal's saved
+payload does not change. The marks also travel with a restored tab that was never selected, and with a closed tab's
+undo entry, as its text does.
+
+On restore, uniterm writes a mark for each command into the replay file, around the saved text, carrying the saved code
+and duration as options. The patch takes a mark's duration from it when it has one. The marks carry a nonce of the
+replay's own, not the session's token. The patch takes marks with that nonce, and they never switch the token filter on.
+Only the shell's own token does. So a replay changes nothing for a shell that will not send the token. Amended
+2026-12-21; see Decision Log. The text's filter does not change. The replay's contract narrows from "the saved text can
+never act as an escape sequence" to "only marks uniterm generates from the saved marks file can act". So a restored tab
+has its stripes, its jumps, and its copies back.
+
+An older build never opens the marks file and replays plain text, as today, and a new build that finds no marks file
+does the same. A version step in the terminal's payload would instead make an older build refuse every shell pane
+whole, its tabs and directories included. A host call that seeds the table, or holds Ghostty's actions back, races
+the replay, since the launcher prints the text and then becomes the shell in one pty stream. Restoring plain text
+leaves every relaunch with no stripe, jump, or copy for the history it brings back. Reopened after the
+whole-proposal critique found the version step's downgrade loss, and converged in one more pass.
+
+**Decided by:** proposal-reviewer (autonomous), 2026-12-21
+
+## Design Decisions (Open)
+
+None.
+
+## Risks
+
+- **Every Ghostty upgrade must carry the patch, which reaches further into Ghostty than the ten before it.** It writes
+  a number into a row's free bits, changes reflow's copy of a row's fields, keeps a table, drops marks without the
+  session's token before Ghostty's grid sees them, and patches Ghostty's shell integration scripts. Each of these
+  changes between releases. Likelihood: high, impact: medium. Mitigation: the core part follows the shape Ghostty's
+  maintainer sketched for command blocks, so a later release is more likely to keep or absorb it. Row is a packed
+  64-bit struct, so a release that claims the free bits fails to compile rather than corrupting the number. The patch's
+  integration tests run each patched shell, and fail at the pin bump when the patch no longer applies or no longer
+  answers.
+- **Carrying patches against the pin has no ADR.** ADR-07 bounds libghostty by its exact pin and says nothing about
+  patches. Each proposal that added one decided for itself. Likelihood: certain, impact: low. Accepted: the practice is
+  ten patches old, and this proposal adds one more of the same kind. A rule for patches is its own decision.
+- **Ghostty claims Row's free bits.** A release that uses them leaves the number nowhere to live. Likelihood: low,
+  impact: medium. Mitigation: the build fails at the pin bump, as above. The number then moves to a store beside each
+  page, which trim, reflow, and clear carry.
+- **Marks are wrong for some shells and prompts.** A theme that redraws its prompt, or a shell that sends marks in an
+  odd order, puts a stripe on the wrong row or copies the wrong range. Likelihood: medium, impact: medium. Mitigation:
+  the patched scripts write their own prompt mark, with the token, even under a prompt framework that writes one. M1
+  records how the marks hold up under the shells and prompt themes the user runs.
+- **A program's output forges a command.** Ghostty takes OSC 133 from any output, so a file shown with `cat` can add
+  a command, end a real command's output early, or put its own text behind Copy Command Line. Likelihood: low for a
+  file written to deceive, medium for a recorded session shown by accident, impact: medium. Mitigation: where the
+  tab's shell sends its token, marks without it are dropped before Ghostty's grid sees them. The exposure stays as today
+  for a shell with no token, such as nushell, and before the tab's first tokened mark.
+- **A remote shell loses what it shows today.** A shell reached through `ssh` from a tab whose shell has its token
+  sends marks without it, so it gets no stripes, and the status bar no longer shows its failed exit codes. Likelihood:
+  medium, impact: low. Accepted: remote marks come only from integration the user installed on the remote host, and
+  taking them would take forged ones too. (autonomous)
+- **A multiplexer gets none of this.** A shell inside tmux, or another multiplexer, runs on the alternate screen, and
+  the multiplexer does not pass its shell's marks on. So a tab whose shells all run under a multiplexer gets no stripe,
+  jump, or copy. Likelihood: high, impact: high. No mitigation within this proposal. Accepted by the user on
+  2026-12-21: the feature serves tabs whose shell runs directly, and a multiplexer's tabs behave as they do today.
+- **A stripe goes stale.** The stripes redraw only when something tells uniterm to ask again. Likelihood: medium,
+  impact: low. Mitigation: the patch's own check runs at the end of each batch of output, each resize, and each scroll
+  of the view, and M1 and M2 check a stripe after each kind of change.
+- **A stripe drifts from its row.** The stripe is an AppKit view, and the row is drawn by Ghostty's renderer on its own
+  thread. During a scroll or a resize the two can disagree for a frame. Likelihood: medium, impact: low. Mitigation: M2
+  checks the stripe against the row through scrolling and resizing, and the user's checks look at it in motion.
+- **A query reads terminal state on the main thread.** A slow query stalls the app. Likelihood: low, impact: high.
+  Mitigation: the query reads only the rows on screen, since every row carries its command's number, per ADR-08. M1
+  measures it against a full scrollback.
+- **The change check slows output.** It runs on Ghostty's IO thread at the end of each batch of output, under the lock
+  the renderer also takes. Likelihood: low, impact: medium. Mitigation: it reads only the rows on screen, and M1
+  measures output throughput with and without it.
+- **A long copy holds up output.** Each chunk of Copy Command Output takes the terminal's lock. Likelihood: low,
+  impact: low. Mitigation: the chunks are bounded, and the read runs off the main thread.
+- **The marks file and its text disagree.** A save that writes the text and fails on the marks, or a text cut to its
+  size limit, can leave marks that do not fit. Likelihood: low, impact: low. Mitigation: marks are offsets in the
+  prepared text, a mark past the text's end is dropped, and a missing marks file replays plain text.
+
+## Milestones
+
+### M1: The patch reports where commands are
+
+**Status:** NOT STARTED
+
+- A patch in `ThirdParty/ghostty-patches` reports the commands on screen, each with its number, its prompt, command
+  line, and output rows, its exit code, and its duration, and reads a command's line or output by its number from the
+  primary screen
+- The terminal surface protocol carries the report as uniterm's own types, and `make check-ghosttykit-imports` passes
+- An integration test runs commands in a real shell and reads back where each one is, through a resize that reflows
+  them, through scrollback trimming, and after `clear`
+- A command's exit code and duration reach the protocol with the command's number, and a test pins that a trimmed
+  command does not shift them
+- An end mark with no exit code leaves the code absent, never 0
+- An end mark with no open command, such as the one zsh sends after an empty Enter, makes no entry and changes no other
+  command's result
+- Marks written while the alternate screen is up make no entry
+- Every row a command covers carries its number, so a command whose prompt was trimmed is still found by its rows
+- A blank row inside an output keeps its command's number after a resize that reflows it, and a row made by a linefeed
+  or a scroll carries the open command's number, never a stale one
+- One prompt starts exactly one command. A continuation prompt, a right prompt, or bash's second prompt mark for the
+  same prompt starts none
+- The table drops each entry whose number no row still carries, after trim, `clear`, or a reset
+- The patched shell scripts write their own prompt mark, with the token, even when a prompt framework's mark is already
+  in the prompt
+- A trackpad or wheel scroll sends the patch's action, as a scroll of the view by any other path does
+- Output throughput with the patch's change check is measured against the same output without the patch, and both
+  numbers are recorded in the As built block
+- The patch's command iterator sits in Ghostty's core, apart from the C API part that exposes it to uniterm
+- The patch's action comes after a command starts, after it ends, after a prompt is redrawn in place, after a resize
+  reflows the screen, and after lines move without a change in the row count, and never for the alternate screen
+- The As built block records whether Cmd-triple-click selects a command's output in uniterm today
+- The As built block records, for each shell tried, whether a job notice prints before or after the shell's end mark
+- A prompt the shell draws again, as after a resize, does not count as a new command
+- A command that trim, `clear`, or a reset removed is never returned, at its old place or at the top of the screen
+- A command's number is never used again in its tab, even when the counter's range runs out, so one taken before a
+  `clear` or a reset reads as gone
+- Each shell started in a tab gets its own token, its marks carry it, and no child process of the shell inherits it
+- Once a tab's first mark with its token arrives, a mark without it, such as one in a file shown with `cat`, changes
+  no command, no copy range, and nothing in Ghostty's grid. Before that, a mark without a token is taken as today
+- Whatever the patch stores per command is measured at the scrollback limit, and the number is recorded in the As built
+  block
+- The query's cost on the main thread is measured against a full scrollback, and the number is recorded in the As built
+  block. A tab with no marks and a full scrollback stays within the bound, and does not walk every row
+- The As built block records how the marks hold up under each shell and prompt theme tried, including one that redraws
+  its prompt
+
+### M2: A badge shows a command's exit code and duration
+
+**Status:** NOT STARTED
+
+- A mockup of the gutter, the stripe, and the badge is shown to the user before the build
+- A finished command shows its stripe, and its details when its first row has room, as "Where a badge sits, and which
+  commands get one" settles
+- A command line that fills its first row shows only the stripe, and no badge ever covers text
+- The gutter, the stripes, and the badges pass clicks and drags through to the terminal, except the right-click that
+  opens a command's context menu
+- The gutter's width never changes the grid's column count when marks first arrive
+- The stripe stays on its command's rows through scrolling, a resize, a text size change, and scrollback trimming
+- A command whose shell reported no exit code shows no code, and never reads as a failure
+- A stripe is right after a command starts, after it ends, after the shell redraws its prompt in place, and after a
+  command ends while the view is scrolled away from it
+- Output that scrolls without pause asks for positions at most once a frame, and the main thread stays within its bound
+- A tab with no marks shows no stripe, and a file shown with `cat` that holds marks adds no stripe in a tab whose shell
+  has its token
+- The status bar segment and the pane inspector read the last failed exit code from the patch's table, and a code above
+  255 reads the same there as on the badge
+- VoiceOver reads a stripe's command, exit code, and duration
+- A screenshot of a pane shows the gutter and the stripes as the pane does
+
+### M3: Jump to the previous and the next prompt
+
+**Status:** NOT STARTED
+
+- Two terminal commands scroll to the previous and to the next prompt, from the palette, the menu, Cmd-Up, and Cmd-Down
+- uniterm's command registry carries a reason for an unavailable command. The palette row shows it, and a key pressed
+  on the command posts it. Commands of other applets that give no reason behave as today
+- Each jump is unavailable in a tab with no marks, and says why
+- While the alternate screen is up, the jumps are unavailable, and Cmd-Up and Cmd-Down reach the program, in a tab with
+  marks or without. Off it, a key pressed on an unavailable jump posts the reason
+- Whether the alternate screen is up is read when the key is pressed, through the terminal surface protocol
+- A key the user remapped through App Shortcuts does on the alternate screen what a test pins
+- A jump lands only on numbered prompts, never on a prompt a mark without the token drew
+- A jump in a tab with no marks does not walk the whole scrollback
+- The jump never writes to the shell, and never moves the keyboard focus
+- A jump reports the command it landed on, which stays marked as the target until the view moves off it
+- A jump to a prompt already on the screen moves from that prompt on the next jump, not from the top of the view
+
+### M4: Copy a command, and copy its output
+
+**Status:** NOT STARTED
+
+- A mockup of the context menu and of the jump target's mark is shown to the user before the build
+- Copy Command Line and Copy Command Output act on the command the context menu was opened on, or from the palette,
+  the menu, and a key on the jump's target while the view stays on it, and on the last finished command otherwise
+- A right-click on a terminal row that holds no command keeps Ghostty's own behavior
+- The copied output is the plain text "What copy output copies" settles, and a test pins it for wrapped lines, for
+  trailing blank lines, and for an output partly trimmed from scrollback, which copies what is left and says so
+- A very large output copies off the main thread in chunks, without stalling the app
+- A resize between two chunks neither repeats nor skips text
+- A copy writes the clipboard only when nothing else wrote it since the copy began, and otherwise says why. A newer
+  copy cancels one still running
+- Closing the tab while a copy runs neither crashes the app nor writes the clipboard
+- Writing the largest output to the clipboard is measured on the main thread, and the number is recorded in the As
+  built block
+- Output that scrolls, and a program that takes the alternate screen, while a copy runs never put another command's
+  text on the clipboard
+- Finding a command for a copy does not walk the whole scrollback on the main thread
+- Text printed after a command ends and before the next prompt, such as a job notice, is in or out of that command's
+  output by the rule a test pins, following what M1 recorded
+- A copy never reaches restored text above the first restored prompt, or any row that no numbered command holds
+- A copy of a command with no rows to copy writes nothing to the clipboard, and says why
+- Each copy is unavailable in a tab with no marks, and says why
+- While the alternate screen is up, the copies are unavailable, and say why
+
+### M5: A restored tab keeps its commands
+
+**Status:** NOT STARTED
+
+- At quit, a marks file beside each tab's saved text holds each command's place in the prepared text, its exit code,
+  and its duration, read under the same lock as the text
+- The terminal's saved payload does not change, and an older build restores every terminal pane as it does today
+- No marks are saved when the saved text comes from the alternate screen
+- A command cut off by the saved text's size limit comes back as unnumbered rows, and a command still running at quit,
+  or the prompt at quit, is closed with no exit code
+- The marks travel with a restored tab that was never selected, and with a closed tab's undo entry
+- The marks file is removed wherever its text is removed, and its name matches the store's sweep in this build and in
+  older ones
+- A marks file with a newer format version, or one that cannot be read, gives a plain-text replay
+- The replay prints only marks uniterm generates from the marks file, written into the replay file, and the saved
+  text's filter is unchanged
+- The replay's marks carry the replay's own nonce, and never switch the token filter on. A tab whose shell sends no
+  token, such as one whose `.zshrc` runs `exec fish`, keeps taking its shell's marks after a restore
+- A restored tab shows each restored command's stripe with its saved exit code and duration, and the jumps and the
+  copies reach it
+- A replayed command changes nothing the status bar segment shows except through the table, and the segment shows the
+  restored tab's last failed exit code
+
+### M6: The user's checks
+
+**Status:** NOT STARTED
+
+Checks that only a person can judge.
+
+- The user looks at the stripes and badges in a real session, at rest and while scrolling and resizing, and confirms
+  the look
+- The user runs the jump and the copy commands in the shells and prompt themes they use, and confirms each acts on the
+  command they expect. A tab running macOS's `/bin/bash` shows what a tab with no marks should
+- The user relaunches uniterm and confirms a restored tab's commands look and act as they did before
+
+## Decision Log
+
+- 2026-12-21: Drafted from a feasibility check of UTERM-012 against the pinned Ghostty v1.4.0. Folding is blocked
+  there, and the rest of UTERM-012 needs only command positions. The user chose to build that part now, on a patch that
+  reports positions, and to keep folding deferred.
+- 2026-12-21: Programs cannot read command marks. The user kept that out of scope, and asked for a note that it may
+  come later. The note is in `spec/ideas.md`.
+- 2026-12-21: The critique's full pass found the draft's claim that the patch only reads to be wrong for most answers
+  to the exit code question, and removed it. It added an option to "How the patch hands over positions" for a read
+  under one lock, an option to the exit code question for a table of tracked pins, the case of marks inside a
+  program's output with its risk, the redraw trigger with its risk, and what stands in the way of marks in a replay.
+  It found nothing against a decision of the user's. (new-proposal)
+- 2026-12-21: The critique's re-check corrected two of those changes. The redraw trigger is now a list of its own,
+  since no option had named one. The read under one lock now takes a command's identity, since a place in the view can
+  go stale before a click. It also corrected the first risk: Ghostty's Cmd-triple-click selects a command's output
+  through the range function, so that function follows a feature Ghostty ships. That gesture may already work in
+  uniterm, which the copy question now says. (new-proposal)
+- 2026-12-21: The critique's last pass found that an option added in the pass before, leaving Copy Output to that
+  gesture, dropped a feature the user decided on. The option is removed. A closing re-check of the removal
+  found no defect, and the critique converged. (new-proposal)
+- 2026-12-21: UTERM-012 is narrowed to folding and the split of stdout from stderr, and stays deferred. The user chose
+  this over leaving it as written and over superseding it.
+- 2026-12-21: Review start: 5 milestones, 5 settled decisions, 8 risks, no `**Live after:**` lines or row gates, at
+  commit "Record the closing re-check of the command results proposal". Out of scope: folding, splitting stdout from
+  stderr, and program access to command marks. The user asked for an autonomous review of every open question. The
+  premise holds: uniterm shows only the last failed exit code, has no jump to a prompt, and copies only a selection.
+  Cmd-triple-click may already select a command's output, which the copy question records. (proposal-reviewer)
+- 2026-12-21: Corrected four citations, and traced the render action: only Ghostty's OpenGL renderer sends it, so it
+  never comes on macOS. M1 no longer traces it. (proposal-reviewer)
+- 2026-12-21: A command's exit code and duration live in a table in the patch, keyed by a number written into the
+  prompt's row. Chosen over tracked pins, whose cost on every resize grows with the commands in scrollback. Checks for
+  the bare end mark, the alternate screen, and a missing code went to M1. (autonomous)
+- 2026-12-21: A badge is a result stripe in a fixed gutter, with the code and the duration after the first row's text
+  when there is room. It never covers text, such as a right prompt. Checks for a full row and for clicks went to M2.
+  (autonomous)
+- 2026-12-21: The jumps take Cmd-Up and Cmd-Down. Copy Command Line and Copy Command Output take no default key. A check
+  that Cmd-Up reaches a program on the alternate screen went to M3. (autonomous)
+- 2026-12-21: The patch is split into a core command iterator shaped as Ghostty's maintainer sketched, and a thin C API
+  part. Whether to offer the core part upstream is the user's, and nothing waits on it. (autonomous, addition)
+- 2026-12-21: The status bar segment stays as it is, and reads the patch's table instead of Ghostty's finished action,
+  so it never disagrees with a badge. (autonomous)
+- 2026-12-21: The copies act on the command a context menu was opened on. The palette, the menu, and a key act on the
+  jump's marked target while the view stays on it, and on the last finished command otherwise. The jump goes through the
+  patch's iterator, which reports where it landed. The context menu and the target's mark are new on the terminal.
+  (autonomous, addition)
+- 2026-12-21: Positions come from a query for the rows on screen and a read by a command's number. The patch's own
+  check, at the end of each batch of output, resize, and scroll, says when to ask again. Reached in two passes; the
+  first ranked a check in Ghostty's renderer, which the user's decision rules out. (autonomous)
+- 2026-12-21: A tab with no marks shows no stripe, and its commands say why they are unavailable. uniterm's command
+  registry gains a reason for every applet's commands, built in M3. (autonomous, addition)
+- 2026-12-21: Marks from a program's output are dropped where the shell's integration runs, through a token per session
+  that patched shell integration scripts put on every mark. A remote shell under such a tab loses its badges and its
+  failed exit codes in the status bar. (autonomous, addition)
+- 2026-12-21: While the alternate screen is up, the jumps are unavailable and the copies act on the primary screen.
+  (autonomous)
+- 2026-12-21: Copy Command Output copies the plain text of the output, trailing blank lines trimmed, read off the main
+  thread in chunks found by the command's number, and says when part was trimmed. (autonomous)
+- 2026-12-21: A restore brings the commands back through marks uniterm writes into the replay, carrying the saved code
+  and duration. The terminal payload takes a version step. Held until the token decision, since the replay reaches
+  Ghostty as a program's output does. New milestone M5, and the user's checks move to M6. (autonomous, addition)
+- 2026-12-21: Amended "The new calls go through the terminal surface protocol, and every key is uniterm's". It said:
+  "The jump may still be carried out by Ghostty's `jump_to_prompt` binding action, sent through the call path `perform`
+  already uses. That is an API call, not a key binding, and it works without the patch. The patch is what lets the jump
+  say it is unavailable in a tab with no marks." The jump now goes through the patch's iterator, since it must report
+  the command it lands on. The Impacts entries for UTERM-001 and UTERM-002 follow the settled answers. (autonomous)
+- 2026-12-21: The whole-proposal critique found the command's number only on its prompt row, so a command whose prompt
+  was trimmed could not be copied, and the query had to walk up to a prompt. The number now goes on every row the
+  command covers. It also found the copies acting on the primary screen while a program held the alternate one, unseen.
+  The copies are now unavailable there, as the jumps are. Checks for prompt frameworks, table pruning, wheel scrolling,
+  output throughput, and screenshots went to M1 and M2. (autonomous)
+- 2026-12-21: Amended the restore decision. It took a version step in the terminal's payload, which would make an older
+  build refuse every shell pane. The marks now live in a file beside the saved text, and the payload does not change.
+  The replay's marks carry the token only for a shell whose integration sends it, so a restore never switches the
+  filter on for a shell that will not. The marks travel with a tab never selected and with a closed tab's undo entry.
+  (autonomous, addition)
+- 2026-12-21: Rewrote the Risks section for the settled design. The badge risks now name the stripe. "A badge covers
+  text" is gone, since nothing draws over text. New risks: Row's free bits, a remote shell's lost status, a
+  multiplexer, the change check's cost to output, a long copy, and the marks file. Each is rated on the evidence, and
+  the higher rating is taken where the evidence does not settle one. (autonomous)
+- 2026-12-21: Growth check. Over its last two passes, the review added special cases to the rule that drops marks from a
+  program's output: the first tokened mark switches it on, the patched scripts write their own prompt mark under a
+  prompt framework, the replay carries the token only for some shells, and a remote shell loses its marks. It added
+  cases to the restore too: a tab never selected, a closed tab's undo entry, the alternate screen, and a cut command.
+  Both stop here, as they stand, and go to the review gate. (autonomous)
+- 2026-12-21: The closing re-check confirmed the other fixes, and found one design-level defect, left open for the user.
+  A replay's tokened marks can still switch the token filter on for a shell that never sends the token. Scenario: a
+  user's `.zshrc` runs `exec fish`. Zsh's integration loads first and removes the token, so a fresh tab never switches
+  the filter on, and fish's own marks work. After a restore, the replay's tokened marks switch it on, so every later
+  fish mark is dropped, with its stripes and the status bar's failed exit codes, for the life of the tab. The critique's
+  fix gives replayed marks a separate nonce, which the patch accepts but which never switches the filter on. It is not
+  applied, since the growth check stopped adding cases to the token rule. Checks for blank rows across a reflow, prompt
+  marks, the alternate screen, remapped keys, and an unreadable marks file went to M1, M3, and M5. (autonomous)
+- 2026-12-21: ADR candidate (cuts across the system): a command the user invokes and cannot run says why, on every path,
+  for every applet. Declined on 2026-12-21: a command's reason is optional, so the claim does not hold for every
+  command.
+- 2026-12-21: Review gate: kept all. The user kept the restore, the reason on unavailable commands, and the terminal's
+  context menu with the jump target's mark, and the patch's upstream shape, and accepted the multiplexer risk.
+- 2026-12-21: Accepted by the user. Upstream Ghostty was checked first: its main branch, 757 commits past the pin, has
+  no command iterator and no call that reports where commands are, so the patch is still needed.
+- 2026-12-21: No decision earns an ADR. The token rule and the marks file shape one applet, and ADR-06 already covers
+  stored payloads.
+- 2026-12-21: Scheduled as UTERM-085 M1-M6 in queue.md.
+
+## References
+
+- ADR-01: only the terminal surface module talks to libghostty, and each new capability is a protocol addition
+- ADR-04: no key comes from libghostty, and terminal actions are the terminal applet's
+- ADR-07: libghostty runs in-process, bounded by its exact pin
+- ADR-08: work on the main thread is bounded
+- ADR-06: a change to an applet's saved payload, which the marks file beside the saved text avoids
+- UTERM-012: shell blocks, which this proposal narrows
+- Ghostty at the commit in `ghostty.pin`: `include/ghostty.h`, `src/Surface.zig`, `src/input/Binding.zig`,
+  `src/terminal/page.zig`, and `src/terminal/PageList.zig`
+- OSC 133, semantic prompts:
+  https://gitlab.freedesktop.org/Per_Bothner/specifications/blob/master/proposals/semantic-prompts.md
