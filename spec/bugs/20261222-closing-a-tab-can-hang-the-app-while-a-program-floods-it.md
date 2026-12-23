@@ -13,7 +13,7 @@ passes to the app, such as title changes. The main thread never comes back, so e
 ## Cause
 
 Not confirmed. `close()` in `Packages/UnitermKit/Sources/TerminalSurface/GhosttySurfaceView.swift` calls
-`ghostty_surface_free` on the main thread (line 441). A sample of the hung app shows the main thread in
+`ghostty_surface_free` on the main thread, its only call there. A sample of the hung app shows the main thread in
 `pthread_join` and Ghostty's IO thread asleep.
 
 The reading: the output reader blocks while it pushes into the app's full mailbox. The main thread is the one that
