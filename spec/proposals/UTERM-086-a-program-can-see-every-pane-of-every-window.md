@@ -38,8 +38,7 @@
 
 ## ADR Deviations
 
-None recorded. One open question has a candidate that is a deviation listed here: under "The shape of the call", the
-bound on the main thread's work that ADR-08 asks for.
+None.
 
 ## Summary
 
@@ -207,6 +206,35 @@ same data.
 
 **Decided by:** user, 2026-12-22
 
+### The verb is uniterm list
+
+One verb, `uniterm list`, prints windows, their panes, and their tabs as a tree. The name matches `list-panes` and
+`list-windows`. Flags narrow it to one window or one pane.
+
+**Decided by:** user, 2026-12-22
+
+### The REPL pane reads as a terminal does
+
+Input the user types into a REPL pane reads the listing with no prompt, as a command in a terminal session does. A
+script file loaded there still declares the power.
+
+**Decided by:** user, 2026-12-22
+
+### One rate limit covers every reader
+
+The rate budget covers a command in a uniterm terminal and input in a REPL pane, as well as a program that holds the
+power. Each listing does work on the main thread, so a tight loop could slow the app. A listing past the limit fails
+with a message that says so. The limit comes from a measurement in the build.
+
+**Decided by:** user, 2026-12-22
+
+### The listing is gathered window by window
+
+The app gathers one window in each turn of the main thread, and the caller reads the result in parts. Each window is
+consistent in itself. The result says when a window changed during the read. ADR-08 holds with no deviation.
+
+**Decided by:** user, 2026-12-22
+
 ### The power is its own, and list-panes stays as it is
 
 ADR-14 P8 says one granted power never silently grants another. P10 says a change in a permission's meaning cannot
@@ -264,15 +292,12 @@ window, each pane's description, and every tab's sections, and several of those 
 
 ## Design Decisions (Open)
 
-### What counts as a command in a uniterm terminal
+### How the app tells a command in a uniterm terminal
 
 "A uniterm terminal reads without asking, and a program declares a power" gives a command in a uniterm terminal
-session the read with no prompt.
-
-- Whether input typed into the REPL applet counts as such a command, or as a script that declares the power.
-- Whether the rate budget covers such a command.
-- How the app tells that a command runs in a uniterm terminal session. `uniterm open` already tells a caller inside a
-  session from one outside (`ScriptHost/ScriptOpen.swift:233`).
+session the read with no prompt. `uniterm open` already tells a caller inside a session from one outside
+(`ScriptHost/ScriptOpen.swift:233`). Open: whether the listing uses that same test, and what a session that fails it
+is told.
 
 ### How each field is gated
 
@@ -300,19 +325,15 @@ with today's fields would hand a reader the title of every browser tab and every
 
 ### The shape of the call
 
-- A new call, apart from `list-panes`. Candidates for what it returns: one reply with every window, a list of windows
-  and a second call for one window's panes, or a read in parts. One reply cannot carry the content fields past the
-  wire's 63 KiB, and a call for one window overflows for one pane with many tabs. A read in parts is either pages, or
-  a result handle read in chunks as `read-capture` reads a capture.
-- Whether the parts of one read come from one moment or from several, and what a caller is told when a pane changed
-  between them.
+"The listing is gathered window by window" settles the frame.
+
+- How the parts are read: pages, or a result handle read in chunks as `read-capture` reads a capture. One window with
+  a pane of many tabs can pass the wire's 63 KiB, so a window may need more than one part.
 - Whether a caller can ask for less, such as counts only, or name the fields it wants, so a count never pays for
   descriptions.
 - The caps: on each text field, on a description's payload, and what a reply says when a cap cut a field. A string is
   4,096 bytes at most on the wire today.
-- The bound on the main thread's work. Candidates: one window or one part per turn of the main thread, with a measured
-  limit, or a deviation from ADR-08 listed under "ADR Deviations", as UTERM-053 listed one for costs that grow with
-  the tab count.
+- The measured limit on one turn of the main thread, and what happens to a window whose single read passes it.
 - How a program learns that the app has the call. See "The wire changes in place at version 0" for what an older app
   does with it.
 - A snapshot only, or also a way to wait for a change. A wait is a standing read, and the rate budget then has to
@@ -321,7 +342,7 @@ with today's fields would hand a reader the title of every browser tab and every
 
 ### The command verb
 
-- Its name, and whether one verb or several cover windows, panes, and tabs.
+- The flags that narrow it to one window or one pane.
 - Whether it takes the `find-panes` query keys as flags.
 - The name of the flag for JSON, and the table's columns. Diagnostics go to stderr.
 - Its exit statuses, beside the ones `uniterm open` and `uniterm ask` use.
@@ -401,9 +422,10 @@ with today's fields would hand a reader the title of every browser tab and every
 - Reading a restored or inert pane starts nothing and sends no lifecycle event
 - A grant revoked while a reply is being built delivers no reply, and one revoked between two parts of a read delivers
   no later part
-- The time the listing holds the main thread in one turn stays within the bound "The shape of the call" settles,
-  measured against a session of many windows and a pane with thousands of tabs. The number is recorded in the As built
-  block
+- The app gathers one window in each turn of the main thread, and the result says when a window changed during the
+  read
+- The time one turn holds the main thread stays within the measured limit, against a session of many windows and a
+  pane with thousands of tabs. The number is recorded in the As built block
 - A field past its cap says that it was cut
 
 ### M3: The inspector's state reaches the listing
@@ -427,7 +449,9 @@ with today's fields would hand a reader the title of every browser tab and every
 
 - The verb's JSON is structured output that a shell pipeline can read, and diagnostics go to stderr
 - A shell script can print the number of panes in a window and the number of tabs in a pane
-- Typed in a uniterm terminal, the verb reads with no prompt and no grant, from a disconnected pane too
+- Typed in a uniterm terminal, `uniterm list` reads with no prompt and no grant, from a disconnected pane too
+- Input typed into a REPL pane reads the same way, and a script file loaded there needs the power
+- A listing past the rate limit fails with a message that says so, in a terminal and in a REPL pane too
 - There it prints every field of the listing, the content level included
 - From a shell outside uniterm, the verb asks the user on each call and keeps no grant. One answer covers every part
   of one listing, as it covers a capture and its reads
@@ -484,6 +508,9 @@ with today's fields would hand a reader the title of every browser tab and every
 - 2026-12-22: Four more decisions settled: a command in a uniterm terminal reads everything the listing holds, a
   reader gets a distinct error for a place it may not address, and the verb lists every window by default, as a table
   or as JSON with a flag.
+- 2026-12-22: Four more decisions settled: the verb is `uniterm list`, the REPL pane reads as a terminal does, one
+  rate limit covers every reader, and the listing is gathered window by window. No candidate that deviates from ADR-08
+  remains.
 
 ## References
 
