@@ -262,10 +262,18 @@ the scripting call read every chunk and hand back one whole listing. No user and
 
 ### Exec drivers get the query too
 
-The exec wire gains the same query, with its two levels and its limits. An exec driver declares the power as any
-program does. The wire changes in place at version 0.
+The exec wire gains the same query, with its two levels and its limits. The wire changes in place at version 0.
 
 **Decided by:** user, 2026-12-22
+
+### An exec driver gets the read as it gets its other powers
+
+A driver's declared power is a limit and not a grant, and the driver asks at the time of use
+(`docs/scripting.md:438`). The read follows that rule. A driver package lists the power in its permissions, and the
+driver asks on first use, for that run. A bare executable driver has no declaration, and asks on first use. A driver
+reads a large result in chunks, as it reads a capture.
+
+**Decided by:** new-proposal (the existing rule for driver powers), 2026-12-22
 
 ### The mechanics of the call and the verb
 
@@ -361,11 +369,6 @@ window, each pane's description, and every tab's sections, and several of those 
 **Decided by:** new-proposal (ADR-08 with ADR-11 and ADR-14 P11), 2026-12-22
 
 ## Design Decisions (Open)
-
-### How an exec driver gets the read
-
-"Exec drivers get the query too" is settled. An exec driver's powers are not granted by a declaration
-(`docs/scripting.md:438`), so how it gets this one is open.
 
 ### The caps and the measured limits
 
@@ -509,11 +512,12 @@ session is found first in M4. If none is sound, the question returns to the user
 
 **Status:** NOT STARTED
 
-- An exec driver that declares the power reads the listing over the exec wire, at the level it holds
-- An exec driver without the power is refused by name
+- A driver package may list the power among its permissions, and a driver whose package did not list it is refused
+  with no prompt
+- A driver asks on first use, through the prompt its other powers use, and the answer lasts for that run
+- A bare executable driver asks on first use
 - The rate limit and the caps hold on the exec wire as they do for a script
-- An exec driver never handles a chunk it did not ask for: the result reaches it as the exec wire's documented
-  messages
+- A driver reads a large listing in chunks, as it reads a capture, and a revoked grant delivers no later chunk
 - `docs/scripting.md` documents the query under "Exec Drivers"
 
 ### M6: The user's checks
@@ -586,6 +590,8 @@ session is found first in M4. If none is sound, the question returns to the user
   each time. A session in tmux inside uniterm counts as inside, and M4 first finds how. The hello does not announce
   the call. A very large window's content is read over several turns. ADR-14 C3 was reworded to match, with the user's
   approval.
+- 2026-12-22: An exec driver gets the read by the rule its other powers follow: a package's declaration is a limit,
+  and the driver asks on first use. (new-proposal)
 
 ## References
 
