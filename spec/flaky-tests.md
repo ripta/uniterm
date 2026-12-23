@@ -1052,6 +1052,26 @@ fixed ones.
   clean runs show.
 - Status: fixed, awaiting clean CI runs.
 
+### `BrowserFullscreenTests.testAClickInAFrameOfAnotherOriginLeavesNoActivationForALoadEither`, WebKit's allocator ends the test process
+
+- Seen: 2026-12-23, once, in CI `package (0)` attempt 1 of #298, run 51250525257. The test had run for about 0.1 s when
+  the process printed `pas panic: deallocation did fail at 0x10b174b60: Alloc bit not set in
+  pas_segregated_page_deallocate_with_page`. `xctest` then exited with signal 5, which failed the job. No assertion
+  failed, and the tests after it never ran.
+- Evidence: `pas` is libpas, the allocator inside WebKit. The message says that something freed a block that was not
+  allocated, such as a second free. The free that panicked may not be the one at fault, so an earlier test in the
+  process may have caused it. #298 changes the browser applet, but a search of its source diff
+  found no unsafe pointer, no manual release, and no WebKit type. The full package suite had passed on the same head in
+  the VM. The runner had macOS 26.7.3.
+- Cause: unknown. The job kept three crash reports, and all three are from the stand-in process that `make test-ci`
+  aborts. The step that collects them ran 3 s after the crash, likely before macOS had written this one's report.
+- Tracing: the package job now waits 15 s before it collects the reports, as the UI shards do. At the next sighting,
+  read the `xctest` report in the `package-crash-reports-shard-0-attempt-N` artifact, which CI keeps for 7 days. Its
+  crashed thread names the caller of the failed free. A stack in WebKit alone points at WebKit. A uniterm frame, or an
+  Objective-C release under one, names the object that uniterm let go twice.
+- N: not counted. One sighting.
+- Status: open. Seen once, in CI.
+
 ### `ControllerTrustTests.FilePolicyTests.testReadingAStoreNearTheBoundIsFast`, a wall-clock bound under load
 
 - Seen: 2026-12-08, once, in a full local `make test-package` run under `caffeinate`, while another session ran
