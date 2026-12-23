@@ -31,8 +31,9 @@
 - UTERM-048 (implemented) — "One snapshot, and scripts see a fixed subset" says a field the snapshot gains does not
   reach scripts without its own decision. "Everything the inspector shows is in scope" and "How each field is gated"
   are where those decisions are made. `list-panes` keeps its fixed subset.
-- UTERM-064 (implemented) — "One error for 'not open' and 'not yours'". "What a reader learns from an error" asks
-  whether that rule changes for a caller that can read the listing.
+- UTERM-064 (implemented) — "One error for 'not open' and 'not yours'". "A reader gets a distinct error for a place it
+  may not address" changes that rule for a caller that can read the listing. UTERM-064 is frozen, so it gets a marker
+  once this proposal is accepted.
 - UTERM-021 (implemented) — the set of powers a declaration may name grows by the two levels of the new power.
 
 ## ADR Deviations
@@ -182,6 +183,30 @@ own decision, as UTERM-048 requires. "How each field is gated" makes those decis
 
 **Decided by:** user, 2026-12-22
 
+### A uniterm terminal reads everything the listing holds
+
+A command in a uniterm terminal session reads the whole listing, the content level included. That takes in a browser
+tab's address, the closed-tab and browser history, and a saved description. One command answers every question the
+inspector can. Any program run in that session can read the same.
+
+**Decided by:** user, 2026-12-22
+
+### A reader gets a distinct error for a place it may not address
+
+UTERM-064 gives one error for a place that is not open and a place outside the caller's reach. A caller that can read
+the listing already knows which places are open. So its command on a listed place it may not address gets an error
+that says the place is not the caller's. A caller that cannot read the listing keeps the one error.
+
+**Decided by:** user, 2026-12-22
+
+### The verb lists every window by default, as a table or as JSON
+
+With no window named, the verb lists every window. Each window says whether it is key and whether it is the one the
+command runs in, so a script can filter. The verb prints a table for a person, and JSON with a flag. Both carry the
+same data.
+
+**Decided by:** user, 2026-12-22
+
 ### The power is its own, and list-panes stays as it is
 
 ADR-14 P8 says one granted power never silently grants another. P10 says a change in a permission's meaning cannot
@@ -239,18 +264,13 @@ window, each pane's description, and every tab's sections, and several of those 
 
 ## Design Decisions (Open)
 
-### What a command typed in a uniterm terminal reads
+### What counts as a command in a uniterm terminal
 
-"A uniterm terminal reads without asking, and a program declares a power" gives such a command the read with no
-prompt. Any program run in that session can run the command too, so this is what every program in a uniterm shell can
-read.
+"A uniterm terminal reads without asking, and a program declares a power" gives a command in a uniterm terminal
+session the read with no prompt.
 
-- Everything, the content level included. One command answers every question the inspector can.
-- Structure, titles, and directories. A browser tab's address, closed-tab and browser history, REPL history, and a
-  description's payload need the content level, which only a declared program holds. Leaves undone: a typed command
-  cannot print those fields.
-- Whether input typed into the REPL applet counts as a typed command, or as a script that declares the power.
-- Whether the rate budget covers a typed command.
+- Whether input typed into the REPL applet counts as such a command, or as a script that declares the power.
+- Whether the rate budget covers such a command.
 - How the app tells that a command runs in a uniterm terminal session. `uniterm open` already tells a caller inside a
   session from one outside (`ScriptHost/ScriptOpen.swift:233`).
 
@@ -278,18 +298,6 @@ withholds a title and a directory only for the viewers, whose panes name a user'
 (`SourceAccess/ReadScope.swift:208`). For a browser or a terminal it withholds nothing. So a listing of every pane
 with today's fields would hand a reader the title of every browser tab and every terminal's title and directory.
 
-### What a reader learns from an error
-
-UTERM-064 gives one error for a place that is not open and a place outside the caller's reach. A caller that can read
-the listing sees places it may not address.
-
-- A reader gets a distinct error for a place it can see and may not address. It already knows the place is open, so
-  the error tells it nothing new. This changes UTERM-064's rule for readers, which needs a marker there.
-- The rule stays whole for every caller. A reader's command on a listed place it may not address still gets the one
-  error. Leaves undone: the listing is the only thing that tells the two cases apart.
-
-A caller that cannot read the listing keeps the one error under both.
-
 ### The shape of the call
 
 - A new call, apart from `list-panes`. Candidates for what it returns: one reply with every window, a list of windows
@@ -315,11 +323,9 @@ A caller that cannot read the listing keeps the one error under both.
 
 - Its name, and whether one verb or several cover windows, panes, and tabs.
 - Whether it takes the `find-panes` query keys as flags.
-- The output: JSON alone, or JSON and a table for a person. Diagnostics go to stderr.
+- The name of the flag for JSON, and the table's columns. Diagnostics go to stderr.
 - Its exit statuses, beside the ones `uniterm open` and `uniterm ask` use.
 - Whether its output is an external version, which UTERM-063 would hold at 0.
-- What it lists when no window is named. "The key-window mark reports, and never picks a target" rules out the key
-  window. Candidates are every window, or the window of the session it runs in.
 
 ## Risks
 
@@ -330,7 +336,7 @@ A caller that cannot read the listing keeps the one error under both.
 - **Any program run in a uniterm terminal reads the listing without asking.** The read is given to the session, and a
   session cannot tell the command the user typed from one a program ran. A script can also run the command to read
   what its own declaration does not name. Likelihood: certain, impact: medium. Accepted by the user: the shell already
-  runs as the user. "What a command typed in a uniterm terminal reads" bounds what this hands over.
+  runs as the user. It reads everything, under "A uniterm terminal reads everything the listing holds".
 - **A field hands over content another power guards.** A description's payload can hold a file's contents or a page's
   address. Likelihood: medium, impact: high. Mitigation: no field ships without its own decision under "How each field
   is gated", and a test pins the exact field set of the listing, as one pins `list-panes` today.
@@ -389,7 +395,8 @@ A caller that cannot read the listing keeps the one error under both.
   while another app is active
 - No call or alias takes the key window as a target
 - Every listed window, pane, and tab carries an identity that the caller's later calls can name
-- A command on a listed place the caller may not address is refused as "What a reader learns from an error" settles
+- A reader's command on a listed place it may not address gets the error that says the place is not the caller's, and
+  a caller that cannot read the listing still gets the one error
 - A disconnected pane and a restored window are listed with their control mode and the same fields as any other pane
 - Reading a restored or inert pane starts nothing and sends no lifecycle event
 - A grant revoked while a reply is being built delivers no reply, and one revoked between two parts of a read delivers
@@ -418,15 +425,17 @@ A caller that cannot read the listing keeps the one error under both.
 
 **Status:** NOT STARTED
 
-- The verb prints the listing as structured output that a shell pipeline can read, and diagnostics go to stderr
+- The verb's JSON is structured output that a shell pipeline can read, and diagnostics go to stderr
 - A shell script can print the number of panes in a window and the number of tabs in a pane
 - Typed in a uniterm terminal, the verb reads with no prompt and no grant, from a disconnected pane too
-- There it prints the fields "What a command typed in a uniterm terminal reads" settles, and no others
+- There it prints every field of the listing, the content level included
 - From a shell outside uniterm, the verb asks the user on each call and keeps no grant. One answer covers every part
   of one listing, as it covers a capture and its reads
 - The verb works from outside uniterm while no uniterm pane of the caller's is open
 - A caller that is refused gets a refusal that says why, and its own exit status
-- With no window named, the verb lists what "The command verb" settles, and never the key window
+- With no window named, the verb lists every window, and each says whether it is key and whether the command runs in
+  it
+- The verb prints a table by default and JSON with a flag, and both carry the same data
 - `uniterm --help` names the verb, and `docs/scripting.md` documents its output and exit statuses
 
 ### M5: The user's checks
@@ -472,6 +481,9 @@ A caller that cannot read the listing keeps the one error under both.
   list, disconnected panes and restored windows are listed in full, stand-ins are listed with their kind and size, and
   the key-window mark is two fields. One open question was added, on what a command typed in a uniterm terminal reads.
   The milestones, risks, and impacts follow these decisions.
+- 2026-12-22: Four more decisions settled: a command in a uniterm terminal reads everything the listing holds, a
+  reader gets a distinct error for a place it may not address, and the verb lists every window by default, as a table
+  or as JSON with a flag.
 
 ## References
 
