@@ -162,45 +162,21 @@ final class SessionLeaderSignalTests: XCTestCase {
     defer { session.close() }
 
     for number in [SIGSTOP, SIGCONT] {
-      for member in ProcessInspection.members(
-        of: leader, scope: .session, recordedStartMicroseconds: started)
-      {
-        XCTAssertNotEqual(
-          ProcessInspection.signal(
-            number, pid: member.pid, startedMicroseconds: member.startedMicroseconds),
-          .unreached, "signal \(number) did not reach \(member.pid)")
-      }
+      signal(
+        number,
+        to: ProcessInspection.members(
+          of: leader, scope: .session, recordedStartMicroseconds: started),
+        leader: leader)
     }
 
-    // Each kill can end another member, so a later member may be exiting when its turn comes. A
-    // process that is exiting has lost its task before it reads as a zombie, which is a window
-    // where a signal may report `unreached` for a process that no signal could stop. The failure
-    // message records the order and each member's state after its signal, to confirm or refute that.
+    // Each kill can end another member, so a later member may be exiting when its turn comes.
     let members = ProcessInspection.members(
       of: leader, scope: .session, recordedStartMicroseconds: started)
-    var trail: [String] = []
 
     XCTAssertTrue(
       members.contains { $0.pid == leader }, "the leader \(leader) is not in its own session")
 
-    for member in members {
-      let result = ProcessInspection.signal(
-        SIGKILL, pid: member.pid, startedMicroseconds: member.startedMicroseconds)
-      let startNow = ProcessInspection.startTimeMicroseconds(of: member.pid)
-      let probe = Darwin.kill(member.pid, 0) == 0 ? "kill0=ok" : "kill0=errno \(errno)"
-
-      trail.append(
-        "pid \(member.pid) \(result), start read now \(startNow.map(String.init) ?? "nil") "
-          + "against \(member.startedMicroseconds), \(probe)")
-
-      XCTAssertNotEqual(
-        result, .unreached,
-        "SIGKILL did not reach a session member. Members in order: "
-          + "\(members.map { String($0.pid) }.joined(separator: ", ")). Leader \(leader). "
-          + "Results so far: \(trail.joined(separator: "; ")). A start read of nil with kill0 "
-          + "errno 3 means the member ended just after the signal. A matching start read means it "
-          + "still ran as a live process.")
-    }
+    let trail = signal(SIGKILL, to: members, leader: leader)
 
     let deadline = ContinuousClock.now + .seconds(10)
 
@@ -213,6 +189,40 @@ final class SessionLeaderSignalTests: XCTestCase {
     XCTAssertNil(
       ProcessInspection.startTimeMicroseconds(of: leader),
       "the leader \(leader) outlived the kills. Results: \(trail.joined(separator: "; "))")
+  }
+
+  /// Signals each member in turn, fails for each one no signal reached, and returns what each did.
+  ///
+  /// A process that is exiting, whether by a signal or by itself, has lost its task before it reads
+  /// as a zombie. That is a window where a signal may report `unreached` for a process that no
+  /// signal could reach. The failure message records the order, each member's name, and its state
+  /// right after its signal, to confirm or refute that.
+  @discardableResult
+  private func signal(_ number: Int32, to members: [ProcessMember], leader: pid_t) -> [String] {
+    // Read before the first signal, since a process that has ended has no name left to read.
+    let names = members.map { ProcessInspection.name(of: $0.pid) ?? "unnamed" }
+    var trail: [String] = []
+
+    for (member, name) in zip(members, names) {
+      let result = ProcessInspection.signal(
+        number, pid: member.pid, startedMicroseconds: member.startedMicroseconds)
+      let startNow = ProcessInspection.startTimeMicroseconds(of: member.pid)
+      let probe = Darwin.kill(member.pid, 0) == 0 ? "kill0=ok" : "kill0=errno \(errno)"
+
+      trail.append(
+        "pid \(member.pid) \(name) \(result), start read now \(startNow.map(String.init) ?? "nil") "
+          + "against \(member.startedMicroseconds), \(probe)")
+
+      XCTAssertNotEqual(
+        result, .unreached,
+        "signal \(number) did not reach \(member.pid). Members in order: "
+          + "\(members.map { String($0.pid) }.joined(separator: ", ")). Leader \(leader). "
+          + "Results so far: \(trail.joined(separator: "; ")). A start read of nil with kill0 "
+          + "errno 3 means the member ended just after the signal. A matching start read means it "
+          + "still ran as a live process.")
+    }
+
+    return trail
   }
 
   func testASessionRegistersItsLeaderAndDropsItWhenItCloses() async throws {
