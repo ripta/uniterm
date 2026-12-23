@@ -39,7 +39,9 @@ if [[ "$installed" != "$expected_build" ]]; then
 fi
 
 xcodebuild -downloadComponent MetalToolchain </dev/null
-brew install bash jq </dev/null
+
+# The terminal tests drive each shell whose integration uniterm patches. macOS brings zsh.
+brew install bash jq fish elvish </dev/null
 
 # The VM tooling shows a banner at the top right that never leaves and takes clicks meant for the app
 # under test. Terminal would reopen at each login for the same reason.

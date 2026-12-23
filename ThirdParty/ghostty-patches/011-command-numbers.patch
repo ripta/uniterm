@@ -1,0 +1,2572 @@
+diff --git i/src/terminal/Commands.zig w/src/terminal/Commands.zig
+new file mode 100644
+--- /dev/null
++++ w/src/terminal/Commands.zig
+@@ -0,0 +1,2270 @@
++//! The shell commands in a terminal, as shell integration marks them with
++//! OSC 133.
++//!
++//! Each command has a number. A command is numbered when its prompt starts,
++//! and every row it covers carries the number, from its prompt to the row
++//! before the next prompt. So the command of any row is known without walking
++//! up to its prompt, also when the prompt has been trimmed from scrollback.
++//! Rows keep their number as they scroll, reflow, and move between pages.
++//!
++//! What a row cannot hold is in a table keyed by the number: the exit code,
++//! the start and end times, and the command line when the shell sent one. An
++//! entry leaves the table once no row carries its number.
++//!
++//! A number is never used twice in a terminal, so a number taken before a
++//! clear or a reset finds nothing afterwards. Numbers grow from the top of the
++//! screen to the bottom, except where a program moved the cursor up and wrote
++//! over the rows of an earlier command. That disorder is never taller than the
++//! screen was, which the searches here rely on.
++//!
++//! A command starts at its prompt. Rows with its number above the prompt are
++//! ones it wrote over, and they are not part of it. See `find`. Once the prompt
++//! is gone, the command starts at the top one of its rows.
++//!
++//! Only the primary screen has commands.
++const Commands = @This();
++
++const std = @import("std");
++const Allocator = std.mem.Allocator;
++const assert = @import("../quirks.zig").inlineAssert;
++const osc = @import("osc.zig");
++const pagepkg = @import("page.zig");
++const size = @import("size.zig");
++const PageList = @import("PageList.zig");
++const Screen = @import("Screen.zig");
++const Terminal = @import("Terminal.zig");
++const Cell = pagepkg.Cell;
++const Node = PageList.List.Node;
++const Page = pagepkg.Page;
++const Pin = PageList.Pin;
++const Row = pagepkg.Row;
++
++const log = std.log.scoped(.terminal_commands);
++
++/// Identifies a command. Zero is no command.
++pub const Number = u22;
++
++/// Rows carry this once every other number has been used. It names no command.
++/// It is the highest number, so rows stay in order for the searches.
++const exhausted: Number = std.math.maxInt(Number);
++
++/// What a row stores about the command it belongs to. The zero value is no
++/// command, since rows are zeroed when they are recycled.
++pub const Tag = packed struct(u23) {
++    number: Number = 0,
++
++    /// The row was reached after the command's end mark, so it holds none of
++    /// the command's output. A shell may print there before its next prompt,
++    /// such as a notice about a background job.
++    tail: bool = false,
++};
++
++/// Where the shell is, as its marks tell it.
++const Phase = enum {
++    /// No prompt has been marked yet.
++    none,
++
++    /// A prompt was marked, and its command has not started. The shell may
++    /// draw the prompt again any number of times.
++    prompt,
++
++    /// The command's output started.
++    running,
++
++    /// The end mark came, and the next prompt has not.
++    ended,
++};
++
++/// A command that started. A prompt whose line was left empty has a number and
++/// rows, but no entry.
++pub const Entry = struct {
++    number: Number,
++
++    /// Null while the command runs, and when the shell reported no code. It is
++    /// the value of the mark, not capped to a byte.
++    exit_code: ?i32 = null,
++
++    /// Nanoseconds on a clock that only differences are meaningful for.
++    start: i64,
++    end: ?i64 = null,
++
++    /// The command line as the shell sent it with its start mark, or null.
++    /// Owned by the table.
++    line: ?[]const u8 = null,
++
++    fn duration(self: Entry, now_ns: i64) u64 {
++        return @intCast(@max(0, (self.end orelse now_ns) - self.start));
++    }
++};
++
++/// The result of a finished command.
++pub const Result = struct {
++    number: Number,
++    exit_code: ?i32,
++
++    /// Nanoseconds from the start mark to the end mark.
++    duration: u64,
++};
++
++/// Tells the marks of the shell this terminal started from marks in the output
++/// of a program, such as a recorded session shown with `cat`.
++///
++/// The shell gets a token that only its integration script knows, and the
++/// script puts it on every mark. The first mark with the token proves that the
++/// script runs. From then on, a mark without it comes from somewhere else.
++/// Until then every mark is taken, since the shell may have an integration of
++/// its own that knows no token.
++pub const Filter = struct {
++    /// Hex, so the token passes through a shell's prompt expansion unchanged.
++    token: ?[token_len]u8 = null,
++    seen: bool = false,
++
++    pub const token_len = 32;
++
++    pub fn accepts(self: *Filter, cmd: osc.Command.SemanticPrompt) bool {
++        const token = self.token orelse return true;
++        const matches = if (cmd.readOption(.token)) |v|
++            std.mem.eql(u8, v, &token)
++        else
++            false;
++        if (matches) self.seen = true;
++        return matches or !self.seen;
++    }
++};
++
++phase: Phase = .none,
++
++/// The newest number given out, which is the command that rows are being
++/// written for.
++newest: Number = 0,
++
++/// The started commands, by ascending number.
++entries: std.ArrayList(Entry) = .empty,
++
++/// The result of the command that finished last. It stays when the command's
++/// rows are gone.
++last_finished: ?Result = null,
++
++/// Advances when something about a command changes that its rows do not show.
++version: u64 = 0,
++
++/// What `changed` saw last. See `changed`.
++seen: std.ArrayList(RowState) = .empty,
++seen_version: ?u64 = null,
++seen_cols: size.CellCountInt = 0,
++seen_top_starts: bool = false,
++seen_alternate: bool = false,
++
++/// The work `update` has to do. The top is the page the table was last checked
++/// against. Trimming always replaces the top page or gives it a new serial.
++pending: enum { nothing, new_command, erased } = .nothing,
++top: ?struct { node: *const Node, serial: u64 } = null,
++
++/// The one read that is part way through. See `read`.
++reading: ?Reading = null,
++last_read_id: u64 = 0,
++
++const Reading = struct {
++    id: u64,
++    number: Number,
++
++    /// The next cell to read, tracked in the primary screen.
++    pin: *Pin,
++};
++
++/// The screens must still be alive.
++pub fn deinit(self: *Commands, t: *Terminal, alloc: Allocator) void {
++    self.endRead(t);
++    for (self.entries.items) |entry| if (entry.line) |line| alloc.free(line);
++    self.entries.deinit(alloc);
++    self.seen.deinit(alloc);
++    self.* = undefined;
++}
++
++fn primary(t: *const Terminal) *Screen {
++    return t.screens.get(.primary).?;
++}
++
++fn now(t: *Terminal) i64 {
++    const ts: std.Io.Timestamp = .now(t.io(), .awake);
++    return @intCast(ts.nanoseconds);
++}
++
++//-------------------------------------------------------------------
++// Marks
++
++/// A prompt mark. Call it once the cursor is where the prompt starts.
++///
++/// Only the first mark of a prompt starts a command. Shells mark one prompt
++/// many times: on each redraw, and bash both before its prompt and inside it.
++pub fn markPrompt(
++    self: *Commands,
++    t: *Terminal,
++    kind: osc.semantic_prompt.PromptKind,
++) void {
++    if (t.screens.active_key != .primary) return;
++    if (kind != .initial) return;
++
++    switch (self.phase) {
++        // The rows may be unchanged, but what they show is not.
++        .prompt => self.version +%= 1,
++
++        .none, .running, .ended => {
++            // The shell is back at a prompt, so whatever ran is over. Its end
++            // mark was lost, and its exit code with it.
++            if (self.phase == .running) self.finish(t, null);
++
++            self.phase = .prompt;
++            self.newest = self.newest +| 1;
++            if (self.pending == .nothing) self.pending = .new_command;
++        },
++    }
++
++    const screen = t.screens.active;
++    screen.command = .{ .number = self.newest };
++    const row = screen.cursor.page_row;
++    if (row.command.number != self.newest) takeRow(screen, .prompt);
++    row.command = screen.command;
++}
++
++/// The mark between a command line and its output.
++pub fn markStart(
++    self: *Commands,
++    t: *Terminal,
++    cmd: osc.Command.SemanticPrompt,
++) void {
++    if (t.screens.active_key != .primary) return;
++    if (self.phase != .prompt) return;
++    self.phase = .running;
++    self.version +%= 1;
++    if (self.newest == exhausted) return;
++
++    const alloc = t.gpa();
++    const line = commandLine(alloc, cmd);
++    self.entries.append(alloc, .{
++        .number = self.newest,
++        .start = now(t),
++        .line = line,
++    }) catch |err| {
++        log.warn("no room for command result err={}", .{err});
++        if (line) |v| alloc.free(v);
++    };
++}
++
++fn commandLine(alloc: Allocator, cmd: osc.Command.SemanticPrompt) ?[]const u8 {
++    if (cmd.readOption(.cmdline) == null and
++        cmd.readOption(.cmdline_url) == null) return null;
++
++    var writer: std.Io.Writer.Allocating = .init(alloc);
++    defer writer.deinit();
++    cmd.writeCommandLine(&writer.writer) catch return null;
++    return writer.toOwnedSlice() catch null;
++}
++
++/// The mark after a command's output.
++///
++/// It counts once for each prompt. Shells also send it after an empty command
++/// line, some with the status of the command before.
++///
++/// It is the one mark that counts on the alternate screen. A full-screen
++/// program that dies there leaves the screen up, and its shell reports the
++/// result before anything switches back.
++pub fn markEnd(self: *Commands, t: *Terminal, exit_code: ?i32) void {
++    switch (self.phase) {
++        .none, .ended => return,
++        .prompt => if (t.screens.active_key != .primary) return,
++        .running => self.finish(t, exit_code),
++    }
++    self.phase = .ended;
++
++    const screen = primary(t);
++    screen.command.tail = true;
++
++    // The end of the output's last line brought the cursor to a row that is
++    // still blank. What comes there is not output.
++    const cursor = &screen.cursor;
++    if (cursor.x == 0 and
++        cursor.page_row.command.number == self.newest and
++        !Cell.hasTextAny(cursor.page_pin.cells(.all)))
++    {
++        cursor.page_row.command.tail = true;
++    }
++}
++
++fn finish(self: *Commands, t: *Terminal, exit_code: ?i32) void {
++    self.version +%= 1;
++
++    if (self.entries.items.len == 0) return;
++    const entry = &self.entries.items[self.entries.items.len - 1];
++    if (entry.number != self.newest) return;
++
++    const end = now(t);
++    entry.end = end;
++    entry.exit_code = exit_code;
++    self.last_finished = .{
++        .number = entry.number,
++        .exit_code = exit_code,
++        .duration = entry.duration(end),
++    };
++}
++
++//-------------------------------------------------------------------
++// Writing
++
++/// Give the cursor's row to the command that is writing. Every write calls
++/// this, so it does nothing more than compare when the row is its own.
++pub inline fn claimRow(screen: *Screen) void {
++    const row = screen.cursor.page_row;
++    if (row.command == screen.command) return;
++    if (row.command.number != 0 and row.command.number != screen.command.number) {
++        // Only a prompt mark starts a command. See `markPrompt`.
++        takeRow(screen, switch (screen.cursor.semantic_content) {
++            .output => .none,
++            .prompt, .input => .prompt_continuation,
++        });
++    }
++    row.command = screen.command;
++}
++
++/// The row may have held another command's prompt. What is left of it is no
++/// prompt of the command that writes over it, which would seem to start here
++/// otherwise.
++fn takeRow(screen: *Screen, prompt: Row.SemanticPrompt) void {
++    @branchHint(.cold);
++    const cursor = &screen.cursor;
++    for (cursor.page_pin.cells(.all)) |*cell| cell.semantic_content = .output;
++    cursor.page_row.semantic_prompt = prompt;
++}
++
++//-------------------------------------------------------------------
++// Erasing
++
++/// Rows of the primary screen were erased.
++pub fn erased(self: *Commands) void {
++    self.pending = .erased;
++}
++
++/// The screen was cleared by scrolling it into scrollback. The shell is about
++/// to draw the prompt it was at again. The copy in scrollback gives up its
++/// number, or the command would start there.
++pub fn clearedByScrolling(self: *Commands, t: *Terminal) void {
++    if (t.screens.active_key != .primary) return;
++    self.pending = .erased;
++    if (self.phase != .prompt) return;
++
++    const pages = &t.screens.active.pages;
++    var it = pages.getTopLeft(.active).rowIterator(.left_up, null);
++    _ = it.next();
++    for (0..pages.rows) |_| {
++        const pin = it.next() orelse return;
++        const row = pin.rowAndCell().row;
++        if (row.command.number == self.newest) row.command = .{};
++    }
++}
++
++//-------------------------------------------------------------------
++// The table
++
++/// The entry of a command that started, or null.
++pub fn get(self: *const Commands, number: Number) ?*const Entry {
++    const i = std.sort.binarySearch(Entry, self.entries.items, number, struct {
++        fn order(n: Number, entry: Entry) std.math.Order {
++            return std.math.order(n, entry.number);
++        }
++    }.order) orelse return null;
++    return &self.entries.items[i];
++}
++
++/// Drop the entries that no row carries. This is cheap when nothing was
++/// trimmed or erased since the last call. It never walks the scrollback, whose
++/// pages may be compressed: it reads the rows at each end, and searches.
++fn update(self: *Commands, t: *Terminal) void {
++    const pages = &primary(t).pages;
++    const top = pages.pages.first.?;
++    const trimmed = if (self.top) |v|
++        v.node != top or v.serial != top.serial
++    else
++        true;
++    const pending = self.pending;
++    if (!trimmed and pending == .nothing) return;
++    self.pending = .nothing;
++    self.top = .{ .node = top, .serial = top.serial };
++
++    // The newest command is kept while its rows are still to come.
++    const alloc = t.gpa();
++    const entries = &self.entries;
++    if (entries.items.len == 0) return;
++    if (entries.items[0].number == self.newest) return;
++
++    // The numbers of the bottom rows. Erasing happens on the screen, so an
++    // entry that lost its rows without a trim belongs here.
++    var buf: [1024]Number = undefined;
++    var len: usize = 0;
++    var rows: usize = 0;
++    const window = @min(buf.len, reach(pages));
++    var node: ?*Node = pages.pages.last;
++    bottom: while (node) |n| : (node = n.prev) {
++        var view: RowsView = .init(n, alloc);
++        defer view.deinit();
++        var y = view.rows.len;
++        while (y > 0) {
++            if (rows == window) break :bottom;
++            rows += 1;
++            y -= 1;
++            const number = view.rows[y].command.number;
++            if (number == 0) continue;
++            if (len > 0 and buf[len - 1] == number) continue;
++            buf[len] = number;
++            len += 1;
++        }
++    }
++    const bottom = buf[0..len];
++    std.mem.sort(Number, bottom, {}, std.sort.asc(Number));
++    const whole = rows < window;
++
++    // Trimming took the lowest numbers.
++    var drop_below: Number = 0;
++    if (whole) {
++        drop_below = if (len > 0) bottom[0] else self.newest;
++    } else if (trimmed or pending == .erased) {
++        drop_below = lowest(pages, alloc, window);
++    }
++
++    var keep: usize = entries.items.len;
++    var checking = pending == .erased;
++    var i = entries.items.len;
++    var drop: std.DynamicBitSetUnmanaged = std.DynamicBitSetUnmanaged.initEmpty(
++        alloc,
++        entries.items.len,
++    ) catch return;
++    defer drop.deinit(alloc);
++    while (i > 0) {
++        i -= 1;
++        const number = entries.items[i].number;
++        if (number == self.newest) continue;
++        const gone = if (number < drop_below)
++            true
++        else if (std.sort.binarySearch(Number, bottom, number, orderNumber) != null)
++            false
++        else if (whole)
++            true
++        else if (len > 0 and number > bottom[0])
++            self.find(t, number) == null
++        else if (checking) gone: {
++            // Older commands sit above this one, out of an erase's reach.
++            const gone = self.find(t, number) == null;
++            checking = gone;
++            break :gone gone;
++        } else if (drop_below == 0)
++            break
++        else
++            false;
++        if (gone) {
++            drop.set(i);
++            keep -= 1;
++        }
++    }
++    if (keep == entries.items.len) return;
++
++    var out: usize = 0;
++    for (entries.items, 0..) |entry, j| {
++        if (drop.isSet(j)) {
++            if (entry.line) |line| alloc.free(line);
++        } else {
++            entries.items[out] = entry;
++            out += 1;
++        }
++    }
++    assert(out == keep);
++    entries.shrinkRetainingCapacity(out);
++    if (entries.capacity > 64 and entries.capacity / 4 > out) {
++        entries.shrinkAndFree(alloc, out);
++    }
++    self.version +%= 1;
++}
++
++fn orderNumber(a: Number, b: Number) std.math.Order {
++    return std.math.order(a, b);
++}
++
++/// The lowest number near the top of the screen, or zero when the top holds
++/// rows of no command. Nothing numbered was trimmed in that case, since such
++/// rows are older than every command.
++fn lowest(pages: *const PageList, alloc: Allocator, limit: usize) Number {
++    var result: Number = 0;
++    var rows: usize = 0;
++    var node: ?*Node = pages.pages.first;
++    while (node) |n| : (node = n.next) {
++        var view: RowsView = .init(n, alloc);
++        defer view.deinit();
++        for (view.rows) |row| {
++            const number = row.command.number;
++            if (number != 0 and (result == 0 or number < result)) result = number;
++            rows += 1;
++            if (rows == limit) return result;
++        }
++    }
++    return result;
++}
++
++//-------------------------------------------------------------------
++// Searching rows
++
++/// How many rows a search looks past a row that seems to end it. Numbers are
++/// out of order over at most the height of the screen, and so are the rows
++/// without a number among a command's own.
++fn reach(pages: *const PageList) usize {
++    return @max(256, 2 * @as(usize, pages.rows));
++}
++
++/// The rows of a page, read without making a compressed page resident.
++const RowsView = struct {
++    page: ?Node.PreservedPage,
++    rows: []const Row,
++
++    fn init(node: *Node, alloc: Allocator) RowsView {
++        const preserved = node.pagePreservingState(alloc) catch {
++            const page = node.page();
++            return .{
++                .page = null,
++                .rows = page.rows.ptr(page.memory)[0..page.size.rows],
++            };
++        };
++        const page = preserved.page();
++        return .{
++            .page = preserved,
++            .rows = page.rows.ptr(page.memory)[0..page.size.rows],
++        };
++    }
++
++    fn deinit(self: *RowsView) void {
++        if (self.page) |*page| page.deinit();
++    }
++};
++
++fn firstNumber(node: *Node, alloc: Allocator) Number {
++    var view: RowsView = .init(node, alloc);
++    defer view.deinit();
++    for (view.rows) |row| if (row.command.number != 0) return row.command.number;
++    return 0;
++}
++
++/// A page that no row of the given command comes before. It reads a number of
++/// pages that grows with the logarithm of the scrollback.
++fn seek(pages: *const PageList, alloc: Allocator, number: Number) *Node {
++    var result = pages.pages.first.?;
++    var lo = result;
++    var len: usize = 0;
++    var it: ?*Node = lo;
++    while (it) |node| : (it = node.next) len += 1;
++
++    while (len > 0) {
++        const half = len / 2;
++        var mid = lo;
++        for (0..half) |_| mid = mid.next.?;
++
++        // A page of rows without a number says nothing about the order, so the
++        // first page after it that does stands in for it.
++        var probe = mid;
++        var first = firstNumber(probe, alloc);
++        for (half + 1..len) |_| {
++            if (first != 0) break;
++            probe = probe.next.?;
++            first = firstNumber(probe, alloc);
++        }
++
++        if (first != 0 and first < number) {
++            result = mid;
++            len -= half + 1;
++            if (len > 0) lo = mid.next.?;
++        } else {
++            len = half;
++        }
++    }
++
++    // The page starts with an older command. The one searched for can still
++    // have rows above it, when it was drawn over the top of the screen and the
++    // older rows are what is left below. This reads nothing from the pages.
++    var above: usize = 0;
++    while (above < reach(pages)) {
++        result = result.prev orelse break;
++        above += result.rows();
++    }
++
++    return result;
++}
++
++/// The row a command starts on, or null when no row carries its number.
++///
++/// This is the row its first prompt mark is on. When that row is gone, it is
++/// the top row with the number.
++pub fn find(self: *const Commands, t: *Terminal, number: Number) ?Pin {
++    if (number == 0 or number == exhausted or number > self.newest) return null;
++    const pages = &primary(t).pages;
++    const alloc = t.gpa();
++
++    const limit = reach(pages);
++    var top: ?Pin = null;
++    var below_top: usize = 0;
++    var past: usize = 0;
++    var it: ?*Node = seek(pages, alloc, number);
++    while (it) |node| : (it = node.next) {
++        var view: RowsView = .init(node, alloc);
++        defer view.deinit();
++        for (view.rows, 0..) |row, y| {
++            const other = row.command.number;
++            if (other == number) {
++                const pin: Pin = .{ .node = node, .y = @intCast(y) };
++                if (row.semantic_prompt == .prompt) return pin;
++                if (top == null) top = pin;
++            }
++
++            // The rows a command wrote over are near its prompt, so an output
++            // of any size is not searched for one.
++            if (top != null) {
++                below_top += 1;
++                if (below_top > limit) return top;
++            }
++
++            if (other > number) {
++                past += 1;
++                if (past > limit) return top;
++            } else if (other != 0) past = 0;
++        }
++    }
++    return top;
++}
++
++/// A command found by an iterator, and the row it starts on.
++pub const Found = struct {
++    number: Number,
++    pin: Pin,
++};
++
++/// Iterates the commands from a row, one step for each command, whatever the
++/// size of its output.
++pub const Iterator = struct {
++    commands: *const Commands,
++    terminal: *Terminal,
++    direction: PageList.Direction,
++    current: ?Pin,
++
++    /// The command returned last. Every step goes past it, so rows that are
++    /// out of order cannot send the iterator back.
++    last: Number = 0,
++
++    pub fn next(self: *Iterator) ?Found {
++        const from = self.current orelse return null;
++        self.current = null;
++        if (self.commands.newest == 0) return null;
++
++        switch (self.direction) {
++            .left_up => {
++                var rows = from.rowIterator(.left_up, null);
++                for (0..reach(&primary(self.terminal).pages)) |_| {
++                    const pin = rows.next() orelse return null;
++                    const number = pin.rowAndCell().row.command.number;
++                    if (number == 0 or number == exhausted) continue;
++                    if (self.last != 0 and number >= self.last) continue;
++
++                    const first = self.commands.find(self.terminal, number) orelse pin;
++                    if (writtenOver(pin, first)) continue;
++                    self.current = first.up(1);
++                    self.last = number;
++                    return .{ .number = number, .pin = first };
++                }
++                return null;
++            },
++
++            .right_down => {
++                var rows = from.rowIterator(.right_down, null);
++                while (rows.next()) |pin| {
++                    const number = pin.rowAndCell().row.command.number;
++                    if (number == 0 or number <= self.last) continue;
++                    if (number == exhausted) return null;
++
++                    const first = self.commands.find(self.terminal, number) orelse pin;
++                    if (writtenOver(pin, first)) continue;
++                    self.current = self.commands.after(self.terminal, number);
++                    self.last = number;
++                    return .{ .number = number, .pin = first };
++                }
++                return null;
++            },
++        }
++    }
++
++    /// Whether the row is one that a command further down wrote over.
++    fn writtenOver(pin: Pin, start: Pin) bool {
++        var row = pin;
++        row.x = 0;
++        return row.before(start);
++    }
++};
++
++/// Iterate commands forward or backward from a row of the primary screen. The
++/// first one found is the one that covers the row.
++pub fn iterator(
++    self: *const Commands,
++    t: *Terminal,
++    direction: PageList.Direction,
++    from: Pin,
++) Iterator {
++    return .{
++        .commands = self,
++        .terminal = t,
++        .direction = direction,
++        .current = from,
++    };
++}
++
++/// Where to look for the commands after the given one.
++fn after(self: *const Commands, t: *Terminal, number: Number) ?Pin {
++    if (number >= self.newest) return null;
++    if (self.find(t, number + 1)) |pin| return pin;
++
++    const alloc = t.gpa();
++    var it: ?*Node = seek(&primary(t).pages, alloc, number + 1);
++    while (it) |node| : (it = node.next) {
++        var view: RowsView = .init(node, alloc);
++        defer view.deinit();
++        for (view.rows, 0..) |row, y| {
++            if (row.command.number > number) return .{ .node = node, .y = @intCast(y) };
++        }
++    }
++    return null;
++}
++
++//-------------------------------------------------------------------
++// The commands in view
++
++fn startsAt(self: *const Commands, t: *Terminal, number: Number, pin: Pin) bool {
++    const start = self.find(t, number) orelse return false;
++    return start.eql(pin);
++}
++
++/// Whether a command starts below the view. Its rows in view are then all ones
++/// it wrote over.
++fn startsBelow(self: *const Commands, t: *Terminal, number: Number) bool {
++    const pages = &primary(t).pages;
++    if (pages.viewport == .active) return false;
++    const start = self.find(t, number) orelse return false;
++    return pages.getBottomRight(.viewport).?.before(start);
++}
++
++/// Everything `visible` takes from the cells and flags of one row.
++const RowState = packed struct(u64) {
++    tag: Tag = .{},
++    kind: Kind = .other,
++
++    /// A prompt was marked on the row. A prompt's other rows are continuations,
++    /// but a first row that wrapped is more than one of these.
++    prompt_start: bool = false,
++
++    /// Set by `changed` alone, on the first of a command's rows. The command
++    /// starts below the view, so it has nothing to show in it.
++    starts_below: bool = false,
++    _padding: u5 = 0,
++
++    /// Set by `changed` alone, on a row that may be the first of a command that
++    /// started. The column after its last text.
++    text_end: size.CellCountInt = 0,
++    _padding_end: u16 = 0,
++
++    const Kind = enum(u2) { other, prompt, input };
++
++    fn init(pin: Pin) RowState {
++        const row = pin.rowAndCell().row;
++        return .{
++            .tag = row.command,
++            .kind = kind: {
++                // Most rows are output, and one pass over their cells says so.
++                // It has no branch, so it reads several cells at a time.
++                if (row.semantic_prompt == .none) {
++                    const Bits = @typeInfo(Cell.SemanticContent).@"enum".tag_type;
++                    var bits: Bits = 0;
++                    for (pin.cells(.all)) |*cell| bits |= @backingInt(cell.semantic_content);
++                    if (bits == 0) break :kind .other;
++                }
++
++                break :kind switch (content(pin)) {
++                    .blank, .output => .other,
++                    .prompt => .prompt,
++                    .input => .input,
++                };
++            },
++            .prompt_start = row.semantic_prompt == .prompt,
++        };
++    }
++};
++
++/// True when the commands in view, or anything known about them, changed since
++/// the last call that returned true.
++///
++/// The alternate screen has no commands, so this is true once when it comes up
++/// and once when it goes, and false in between.
++///
++/// One thing `visible` returns is left out: a letter typed at a prompt moves
++/// the end of the text on its first row, and that alone is no change. It counts
++/// once the command started. A running time is no change either.
++///
++/// Call it when a batch of output, a resize, or a scroll is done. It reads the
++/// rows in view, and nothing more unless a prompt is at the top of the view, the
++/// view is scrolled up, or rows were trimmed or erased.
++pub fn changed(self: *Commands, t: *Terminal) bool {
++    if (self.newest == 0) return false;
++
++    const alternate = t.screens.active_key != .primary;
++    var differs = alternate != self.seen_alternate;
++    self.seen_alternate = alternate;
++    if (alternate) return differs;
++
++    self.update(t);
++
++    const pages = &t.screens.active.pages;
++    if (self.seen_version != self.version or
++        self.seen_cols != pages.cols or
++        self.seen.items.len != pages.rows) differs = true;
++    self.seen.resize(t.gpa(), pages.rows) catch return true;
++    self.seen_version = self.version;
++    self.seen_cols = pages.cols;
++
++    var it = pages.rowIterator(.right_down, .{ .viewport = .{} }, null);
++    var y: usize = 0;
++    var previous: Number = 0;
++    while (it.next()) |pin| : (y += 1) {
++        if (y == self.seen.items.len) break;
++        var state: RowState = .init(pin);
++        const number = state.tag.number;
++        if (number != 0) {
++            if (previous == 0) {
++                const starts = state.prompt_start and self.startsAt(t, number, pin);
++                if (starts != self.seen_top_starts) differs = true;
++                self.seen_top_starts = starts;
++            }
++            if (number != previous and !state.prompt_start) {
++                state.starts_below = self.startsBelow(t, number);
++            }
++            if ((number != previous or state.prompt_start) and
++                self.get(number) != null)
++            {
++                state.text_end = textEnd(pin);
++            }
++            previous = number;
++        }
++        if (self.seen.items[y] != state) {
++            differs = true;
++            self.seen.items[y] = state;
++        }
++    }
++    return differs;
++}
++
++/// Rows in view, from the top one. The end is not in the range.
++pub const Range = struct {
++    start: size.CellCountInt,
++    end: size.CellCountInt,
++
++    fn extend(self: ?Range, y: size.CellCountInt) Range {
++        return .{ .start = if (self) |v| v.start else y, .end = y + 1 };
++    }
++};
++
++/// A command with rows in view. Each range covers only the rows in view.
++pub const Visible = struct {
++    number: Number,
++    state: State,
++    exit_code: ?i32 = null,
++
++    /// Nanoseconds the command ran, or has run so far.
++    duration: u64 = 0,
++
++    rows: Range,
++
++    /// The rows of the prompt that hold no typed text.
++    prompt: ?Range = null,
++
++    /// The rows with typed text, when the shell marks where typing starts.
++    line: ?Range = null,
++    output: ?Range = null,
++
++    /// True when the first of the rows is the one the command starts on, not
++    /// only the first one in view. False for good once that row was trimmed.
++    first_row_in_view: bool,
++
++    /// The column after the last text on the first of the rows.
++    first_row_text_end: size.CellCountInt,
++
++    pub const State = enum {
++        /// A prompt that has run nothing.
++        prompt,
++        running,
++        finished,
++    };
++};
++
++/// The commands in view, from the top. The alternate screen has none. Reads the
++/// rows in view, and what `find` reads for the first command and for one whose
++/// rows are out of order.
++pub fn visible(self: *Commands, t: *Terminal, alloc: Allocator) Allocator.Error![]Visible {
++    var result: std.ArrayList(Visible) = .empty;
++    errdefer result.deinit(alloc);
++
++    // Those of the result whose start was passed, in view or above it.
++    var started: std.ArrayList(bool) = .empty;
++    defer started.deinit(alloc);
++    if (self.newest == 0 or t.screens.active_key != .primary) return result.toOwnedSlice(alloc);
++
++    const now_ns = now(t);
++    const pages = &primary(t).pages;
++    var it = pages.rowIterator(.right_down, .{ .viewport = .{} }, null);
++    var y: size.CellCountInt = 0;
++    var previous: Number = 0;
++    while (it.next()) |pin| : (y += 1) {
++        const state: RowState = .init(pin);
++        const number = state.tag.number;
++        if (number == 0 or number == exhausted) continue;
++        defer previous = number;
++
++        // A command after a lower number starts where its rows do. The first in
++        // view may have started above it, and so may one after a row that a
++        // later command wrote over.
++        const above = (previous == 0 or number < previous) and above: {
++            const start = self.find(t, number) orelse break :above false;
++            break :above start.before(pin);
++        };
++        const starts = state.prompt_start and !above;
++        const fresh: Visible = .{
++            .number = number,
++            .state = .prompt,
++            .rows = .{ .start = y, .end = y + 1 },
++            .first_row_in_view = starts,
++            .first_row_text_end = textEnd(pin),
++        };
++
++        // Rows above the start are ones the command wrote over.
++        const command: *Visible = command: {
++            for (result.items, started.items) |*v, *passed| {
++                if (v.number != number) continue;
++                if (starts and !passed.*) {
++                    passed.* = true;
++                    v.* = fresh;
++                } else if (previous != number) break :command null;
++                break :command v;
++            }
++            try started.append(alloc, starts or above);
++            try result.append(alloc, fresh);
++            break :command &result.items[result.items.len - 1];
++        } orelse continue;
++        command.rows.end = y + 1;
++
++        const entry = self.get(number);
++        switch (state.kind) {
++            .input => {
++                command.line = Range.extend(command.line, y);
++                command.output = null;
++            },
++            .prompt => {
++                command.prompt = Range.extend(command.prompt, y);
++                command.output = null;
++            },
++            .other => if (entry != null and !state.tag.tail) {
++                command.output = Range.extend(command.output, y);
++            },
++        }
++        if (entry) |v| {
++            command.state = if (v.end == null) .running else .finished;
++            command.exit_code = v.exit_code;
++            command.duration = v.duration(now_ns);
++        }
++    }
++
++    var kept: usize = 0;
++    for (result.items, started.items) |v, passed| {
++        if (!passed and self.startsBelow(t, v.number)) continue;
++        result.items[kept] = v;
++        kept += 1;
++    }
++    result.shrinkRetainingCapacity(kept);
++
++    return result.toOwnedSlice(alloc);
++}
++
++const Content = enum { blank, prompt, input, output };
++
++/// What a row of a command holds. The row's own flag covers a prompt row that
++/// has no text. The cells cover one the shell reached without a linefeed.
++fn content(pin: Pin) Content {
++    var result: Content = if (pin.rowAndCell().row.semantic_prompt != .none) .prompt else .blank;
++    for (pin.cells(.all)) |*cell| {
++        if (!cell.hasText()) continue;
++        switch (cell.semantic_content) {
++            .input => return .input,
++            .prompt => result = .prompt,
++            .output => if (result == .blank) {
++                result = .output;
++            },
++        }
++    }
++    return result;
++}
++
++fn textEnd(pin: Pin) size.CellCountInt {
++    const cells = pin.cells(.all);
++    if (pin.rowAndCell().row.wrap) return @intCast(cells.len);
++    var x = cells.len;
++    while (x > 0) : (x -= 1) {
++        const cell = &cells[x - 1];
++        if (cell.wide == .spacer_tail) return @intCast(x);
++        if (cell.hasText() and cell.codepoint() != ' ') return @intCast(x);
++    }
++    return 0;
++}
++
++//-------------------------------------------------------------------
++// Reading text
++
++pub const Part = enum { line, output };
++
++pub const Read = struct {
++    /// Owned by the caller.
++    text: []const u8 = "",
++
++    /// Pass this to the next call for the text that follows. Zero when there
++    /// is none.
++    next: u64 = 0,
++
++    /// Text at the start of the part was trimmed from scrollback.
++    trimmed: bool = false,
++};
++
++pub const ReadError = Allocator.Error || error{
++    /// No row carries the number, or the read was replaced by a newer one.
++    CommandGone,
++
++    /// The command ran nothing, or its shell never said what its line was.
++    LineUnknown,
++
++    WriteFailed,
++};
++
++/// Read a command's line or its output from the primary screen, whichever
++/// screen is active.
++///
++/// An output is read in chunks of about the given number of rows, so that the
++/// caller can let go of the terminal in between. Pass zero for the first
++/// chunk, then the value each one returned. The place is kept through output,
++/// a resize, and trimming. There is one read at a time: a new one ends the one
++/// before, whose next chunk reports the command gone.
++///
++/// Rows that wrap are joined. Blank cells at the end of a line are left out,
++/// and blank lines are not.
++pub fn read(
++    self: *Commands,
++    t: *Terminal,
++    alloc: Allocator,
++    number: Number,
++    part: Part,
++    from: u64,
++    max_rows: usize,
++) ReadError!Read {
++    // Rows can be trimmed between two chunks, and the command with them.
++    const first = self.find(t, number) orelse return error.CommandGone;
++    return switch (part) {
++        .line => try self.readLine(t, alloc, number, first),
++        .output => try self.readOutput(t, alloc, number, first, from, @max(1, max_rows)),
++    };
++}
++
++fn readLine(
++    self: *Commands,
++    t: *Terminal,
++    alloc: Allocator,
++    number: Number,
++    first: Pin,
++) ReadError!Read {
++    const entry = self.get(number) orelse return error.LineUnknown;
++    if (entry.line) |line| return .{ .text = try alloc.dupe(u8, line) };
++
++    // What the shell drew stands in for what it did not send.
++    var writer: std.Io.Writer.Allocating = .init(alloc);
++    defer writer.deinit();
++    var found = false;
++    var rows: RowsOf = .init(t, first, number);
++    while (rows.next()) |pin| switch (content(pin)) {
++        .input => {
++            found = true;
++            try writeRow(&writer.writer, pin, .input);
++        },
++        .prompt => {},
++        .blank => {},
++        .output => break,
++    };
++    if (!found) return error.LineUnknown;
++
++    const text = std.mem.trimEnd(u8, writer.written(), "\n");
++    return .{
++        .text = try alloc.dupe(u8, text),
++        .trimmed = first.rowAndCell().row.semantic_prompt != .prompt,
++    };
++}
++
++fn readOutput(
++    self: *Commands,
++    t: *Terminal,
++    alloc: Allocator,
++    number: Number,
++    first: Pin,
++    from: u64,
++    max_rows: usize,
++) ReadError!Read {
++    const pages = &primary(t).pages;
++
++    // A command whose first row is not its prompt lost rows at the top. The
++    // rows that are left may all be output.
++    var trimmed = switch (content(first)) {
++        .prompt, .input => false,
++        .blank, .output => true,
++    };
++
++    const start = start: {
++        if (from == 0) break :start null;
++        const reading = self.reading orelse return error.CommandGone;
++        if (reading.id != from or reading.number != number) return error.CommandGone;
++        const pin = reading.pin.*;
++        self.endRead(t);
++        if (pin.garbage) {
++            trimmed = true;
++            break :start null;
++        }
++        trimmed = false;
++        break :start pin;
++    } orelse outputStart(t, first, number) orelse return .{ .trimmed = trimmed };
++
++    var writer: std.Io.Writer.Allocating = .init(alloc);
++    defer writer.deinit();
++    var count: usize = 0;
++    var rows: RowsOf = .init(t, start, number);
++    const next: ?Pin = while (rows.next()) |pin| {
++        if (pin.rowAndCell().row.command.tail) break null;
++        if (count == max_rows) break pin;
++        count += 1;
++
++        // A resize can join the row the last chunk ended on with the next one.
++        var at = pin;
++        if (pin.node == start.node and pin.y == start.y) at.x = start.x;
++        try writeRow(&writer.writer, at, null);
++    } else null;
++
++    const text = try writer.toOwnedSlice();
++    errdefer alloc.free(text);
++    if (next) |pin| {
++        // A read that was given up on part way.
++        self.endRead(t);
++
++        self.last_read_id += 1;
++        self.reading = .{
++            .id = self.last_read_id,
++            .number = number,
++            .pin = try pages.trackPin(.{ .node = pin.node, .y = pin.y }),
++        };
++        return .{ .text = text, .next = self.last_read_id, .trimmed = trimmed };
++    }
++
++    return .{ .text = text, .trimmed = trimmed };
++}
++
++fn endRead(self: *Commands, t: *Terminal) void {
++    const reading = self.reading orelse return;
++    self.reading = null;
++    primary(t).pages.untrackPin(reading.pin);
++}
++
++/// The first row of a command's output, or null when it has none.
++fn outputStart(t: *Terminal, first: Pin, number: Number) ?Pin {
++    var start: ?Pin = null;
++    var rows: RowsOf = .init(t, first, number);
++    while (rows.next()) |pin| switch (content(pin)) {
++        .prompt, .input => start = null,
++
++        // A blank row is output unless more of the prompt follows it.
++        .blank => if (start == null) {
++            start = pin;
++        },
++        .output => return start orelse pin,
++    };
++    return start;
++}
++
++/// The rows of one command from a row down, including the rows among them that
++/// have no number.
++const RowsOf = struct {
++    rows: PageList.RowIterator,
++    number: Number,
++    limit: usize,
++
++    /// Rows without a number, held back until the command goes on after them.
++    held: usize = 0,
++    held_rows: PageList.RowIterator,
++    resume_at: ?Pin = null,
++
++    fn init(t: *Terminal, from: Pin, number: Number) RowsOf {
++        var at = from;
++        at.x = 0;
++        const rows = at.rowIterator(.right_down, null);
++        return .{
++            .rows = rows,
++            .held_rows = rows,
++            .number = number,
++            .limit = reach(&primary(t).pages),
++        };
++    }
++
++    fn next(self: *RowsOf) ?Pin {
++        if (self.held > 0) {
++            self.held -= 1;
++            return self.held_rows.next();
++        }
++        if (self.resume_at) |pin| {
++            self.resume_at = null;
++            return pin;
++        }
++
++        self.held_rows = self.rows;
++        var blank: usize = 0;
++        for (0..self.limit) |_| {
++            const pin = self.rows.next() orelse return null;
++            const other = pin.rowAndCell().row.command.number;
++            if (other == self.number) {
++                if (blank == 0) return pin;
++                self.held = blank - 1;
++                self.resume_at = pin;
++                return self.held_rows.next();
++            }
++            if (other > self.number) return null;
++
++            if (other == 0) {
++                blank += 1;
++            } else {
++                // An earlier command's row that this one wrote around.
++                blank = 0;
++                self.held_rows = self.rows;
++            }
++        }
++        return null;
++    }
++};
++
++/// Write the text of a row from the pin's column. A row that does not wrap
++/// into the next ends in a newline.
++fn writeRow(
++    writer: *std.Io.Writer,
++    pin: Pin,
++    only: ?Cell.SemanticContent,
++) std.Io.Writer.Error!void {
++    const page = pin.node.page();
++    const row = pin.rowAndCell().row;
++    const cells = pin.cells(.all)[pin.x..];
++
++    // Blank cells are written once text follows them.
++    var blank: usize = 0;
++    for (cells) |*cell| {
++        if (cell.wide == .spacer_tail or cell.wide == .spacer_head) continue;
++        if (only) |v| if (cell.semantic_content != v) continue;
++        if (!cell.hasText() or cell.codepoint() == ' ') {
++            blank += 1;
++            continue;
++        }
++
++        try writer.splatByteAll(' ', blank);
++        blank = 0;
++        try writer.print("{u}", .{cell.codepoint()});
++        if (cell.hasGrapheme()) {
++            for (page.lookupGrapheme(cell).?) |cp| try writer.print("{u}", .{cp});
++        }
++    }
++
++    if (row.wrap) {
++        try writer.splatByteAll(' ', blank);
++    } else {
++        try writer.writeByte('\n');
++    }
++}
++
++//-------------------------------------------------------------------
++// Tests
++
++const testing = std.testing;
++
++const TestTerminal = struct {
++    t: Terminal,
++    stream: @import("stream_terminal.zig").Stream,
++
++    fn init(self: *TestTerminal, opts: Terminal.Options) !void {
++        self.t = try .init(testing.io, testing.allocator, opts);
++        self.stream = self.t.vtStream();
++    }
++
++    fn deinit(self: *TestTerminal) void {
++        self.stream.deinit();
++        self.t.deinit(testing.allocator);
++    }
++
++    fn feed(self: *TestTerminal, bytes: []const u8) void {
++        self.stream.nextSlice(bytes);
++    }
++
++    /// A prompt, a typed line, and its output, as zsh marks them.
++    fn run(self: *TestTerminal, line: []const u8, text: []const u8, end: []const u8) void {
++        self.feed("\x1b]133;A\x07$ \x1b]133;B\x07");
++        self.feed(line);
++        self.feed("\r\n\x1b]133;C\x07");
++        self.feed(text);
++        self.feed("\x1b]133;D");
++        self.feed(end);
++        self.feed("\x07");
++    }
++
++    fn number(self: *TestTerminal, y: u32) Number {
++        const pin = self.t.screens.active.pages.pin(.{ .screen = .{ .y = y } }).?;
++        return pin.rowAndCell().row.command.number;
++    }
++
++    fn output(self: *TestTerminal, n: Number, max_rows: usize) ![]const u8 {
++        var all: std.ArrayList(u8) = .empty;
++        errdefer all.deinit(testing.allocator);
++        var from: u64 = 0;
++        while (true) {
++            const chunk = try self.t.commands.read(
++                &self.t,
++                testing.allocator,
++                n,
++                .output,
++                from,
++                max_rows,
++            );
++            defer testing.allocator.free(chunk.text);
++            try all.appendSlice(testing.allocator, chunk.text);
++            from = chunk.next;
++            if (from == 0) return all.toOwnedSlice(testing.allocator);
++        }
++    }
++};
++
++test "Commands exit codes stay with their own command" {
++    var tt: TestTerminal = undefined;
++    try tt.init(.{ .cols = 20, .rows = 24 });
++    defer tt.deinit();
++    const c = &tt.t.commands;
++
++    tt.run("true", "", ";0");
++    tt.run("false", "", ";256;aid=1");
++    try testing.expectEqual(@as(?i32, 0), c.get(1).?.exit_code);
++    try testing.expectEqual(@as(?i32, 256), c.get(2).?.exit_code);
++
++    // An empty line ends with no start. It has a number and no entry.
++    tt.feed("\x1b]133;A\x07$ \x1b]133;B\x07\r\n\x1b]133;D;7\x07");
++    try testing.expectEqual(null, c.get(3));
++    try testing.expectEqual(@as(?i32, 256), c.get(2).?.exit_code);
++    try testing.expectEqual(@as(Number, 2), c.last_finished.?.number);
++
++    // No code is not zero, also when another option comes first.
++    tt.run("a", "", "");
++    tt.run("b", "", ";aid=5");
++    try testing.expectEqual(@as(?i32, null), c.get(4).?.exit_code);
++    try testing.expectEqual(@as(?i32, null), c.get(5).?.exit_code);
++    try testing.expect(c.get(5).?.end != null);
++
++    // A second end mark has no command left to end.
++    tt.feed("\x1b]133;D;9\x07");
++    try testing.expectEqual(@as(?i32, null), c.get(5).?.exit_code);
++
++    // A prompt with no end mark before it ends the command without a code.
++    tt.feed("\x1b]133;A\x07$ \x1b]133;B\x07x\r\n\x1b]133;C\x07");
++    try testing.expectEqual(null, c.get(6).?.end);
++    tt.feed("\x1b]133;A\x07$ ");
++    try testing.expect(c.get(6).?.end != null);
++    try testing.expectEqual(@as(?i32, null), c.get(6).?.exit_code);
++}
++
++test "Commands one prompt is one command" {
++    var tt: TestTerminal = undefined;
++    try tt.init(.{ .cols = 20, .rows = 24 });
++    defer tt.deinit();
++    const c = &tt.t.commands;
++
++    // Bash marks its prompt before and inside it, and each continuation.
++    tt.feed("\x1b]133;A;redraw=last\x07\x1b]133;P;k=i\x07$ \x1b]133;B\x07");
++    try testing.expectEqual(@as(Number, 1), c.newest);
++    tt.feed("for\r\n\x1b]133;P;k=s\x07> \x1b]133;B\x07");
++    tt.feed("\x1b]133;P;k=c\x07> \x1b]133;P;k=r\x07right");
++    try testing.expectEqual(@as(Number, 1), c.newest);
++
++    // A redraw starts none, on the same row or on another.
++    tt.feed("\r\x1b]133;A\x07$ \x1b]133;B\x07");
++    tt.feed("\r\n\x1b]133;A\x07$ \x1b]133;B\x07");
++    try testing.expectEqual(@as(Number, 1), c.newest);
++
++    // An empty line is a prompt of its own.
++    tt.feed("\r\n\x1b]133;D\x07\x1b]133;A\x07$ ");
++    try testing.expectEqual(@as(Number, 2), c.newest);
++}
++
++test "Commands every row carries the newest number" {
++    var tt: TestTerminal = undefined;
++    try tt.init(.{ .cols = 10, .rows = 6 });
++    defer tt.deinit();
++
++    // Text from before the first prompt belongs to nothing.
++    tt.feed("restored\r\n");
++    tt.run("a", "one\r\n\r\n\r\nfour\r\n", ";0");
++    try testing.expectEqual(@as(Number, 0), tt.number(0));
++    for (1..6) |y| try testing.expectEqual(@as(Number, 1), tt.number(@intCast(y)));
++
++    // Enough output to scroll, wrap, and recycle rows of the first command.
++    tt.run("b", "0123456789abcdef\r\n\r\n\r\n\r\n\r\nx\r\n", ";0");
++    const screen = tt.t.screens.active;
++    for (6..screen.pages.total_rows - 1) |y| {
++        try testing.expectEqual(@as(Number, 2), tt.number(@intCast(y)));
++    }
++
++    // Rows made by scrolling and by inserting and deleting lines.
++    tt.feed("\x1b]133;A\x07$ \x1b]133;B\x07c\r\n\x1b]133;C\x07\x1b[3S\x1b[2;5r\x1b[2;1H\x1b[2L\x1b[1M\x1b[2T");
++    var made: usize = 0;
++    for (0..screen.pages.total_rows) |y| {
++        if (tt.number(@intCast(y)) == 3) made += 1;
++    }
++    try testing.expect(made >= 5);
++    try testing.expect(tt.number(@intCast(screen.pages.total_rows - 2)) != 0);
++}
++
++test "Commands a program that moves the cursor takes the rows it writes" {
++    var tt: TestTerminal = undefined;
++    try tt.init(.{ .cols = 20, .rows = 12 });
++    defer tt.deinit();
++
++    tt.run("a", "1\r\n2\r\n3\r\n4\r\n5\r\n", ";0");
++    tt.feed("\x1b]133;A\x07$ \x1b]133;B\x07b\r\n\x1b]133;C\x07");
++
++    // Plain text, a character with an accent, a wide one, and a link.
++    tt.feed("\x1b[2;1Htext\x1b[3;1He\u{301}\x1b[4;1H\u{4F60}");
++    tt.feed("\x1b[6;1H\x1b]8;;http://example.com\x1b\\link\x1b]8;;\x1b\\");
++    for ([_]Number{ 1, 2, 2, 2, 1, 2, 2 }, 0..) |n, y| {
++        try testing.expectEqual(n, tt.number(@intCast(y)));
++    }
++
++    // Landing on a row takes nothing.
++    tt.feed("\x1b[5;1H");
++    try testing.expectEqual(@as(Number, 1), tt.number(4));
++}
++
++test "Commands a reflow keeps numbers on blank rows" {
++    var tt: TestTerminal = undefined;
++    try tt.init(.{ .cols = 20, .rows = 10 });
++    defer tt.deinit();
++
++    tt.feed("old\r\n\r\n");
++    tt.run("a", "0123456789abcde\r\n\r\n\r\nlast\r\n", ";0");
++    tt.feed("\x1b]133;A\x07$ ");
++
++    for ([_]size.CellCountInt{ 5, 20, 7 }) |cols| {
++        try tt.t.resize(testing.allocator, .{ .cols = cols, .rows = 10 });
++        const screen = tt.t.screens.active;
++        const cursor = screen.pages.pointFromPin(.screen, screen.cursor.page_pin.*).?.screen.y;
++        try testing.expectEqual(@as(Number, 0), tt.number(0));
++        try testing.expectEqual(@as(Number, 0), tt.number(1));
++        for (2..cursor) |y| try testing.expectEqual(@as(Number, 1), tt.number(@intCast(y)));
++        try testing.expectEqual(@as(Number, 2), tt.number(cursor));
++    }
++}
++
++test "Commands a reflow keeps where a command starts" {
++    const alloc = testing.allocator;
++
++    // The line takes two rows before and after, then four before and two after,
++    // then the other way around. Each goes back to its first width.
++    for ([_][2]size.CellCountInt{ .{ 46, 60 }, .{ 20, 46 }, .{ 46, 20 } }) |widths| {
++        var tt: TestTerminal = undefined;
++        try tt.init(.{ .cols = widths[0], .rows = 12, .max_scrollback_bytes = 1_000_000 });
++        defer tt.deinit();
++        const c = &tt.t.commands;
++
++        tt.feed("\x1b]133;A\x07$ \x1b]133;B\x07");
++        for (0..70) |_| tt.feed("x");
++        tt.feed("\r\n\x1b]133;C\x07out\r\n");
++
++        for ([_]size.CellCountInt{ widths[1], widths[0] }) |cols| {
++            try tt.t.resize(alloc, .{ .cols = cols, .rows = 12 });
++            const top = tt.t.screens.active.pages.getTopLeft(.screen);
++            try testing.expect(c.find(&tt.t, 1).?.eql(top));
++            try testing.expectEqual(.prompt, top.rowAndCell().row.semantic_prompt);
++
++            const all = try c.visible(&tt.t, alloc);
++            defer alloc.free(all);
++            try testing.expect(all[0].first_row_in_view);
++
++            const line = try c.read(&tt.t, alloc, 1, .line, 0, 1);
++            defer alloc.free(line.text);
++            try testing.expectEqual(@as(usize, 70), line.text.len);
++            try testing.expect(!line.trimmed);
++        }
++    }
++}
++
++test "Commands trimming drops entries and keeps the ones with rows" {
++    var tt: TestTerminal = undefined;
++    try tt.init(.{ .cols = 80, .rows = 24, .max_scrollback_bytes = 100_000 });
++    defer tt.deinit();
++    const c = &tt.t.commands;
++
++    for (0..3000) |i| {
++        var buf: [16]u8 = undefined;
++        const end = try std.fmt.bufPrint(&buf, ";{d}", .{i + 1});
++        tt.run("x", "one\r\ntwo\r\n", end);
++        _ = c.changed(&tt.t);
++    }
++
++    // The table holds what the rows hold, and every code is its command's own.
++    const first = tt.number(0);
++    try testing.expect(first > 1);
++    try testing.expectEqual(first, c.entries.items[0].number);
++    try testing.expectEqual(@as(usize, 3000 - first + 1), c.entries.items.len);
++    for (c.entries.items) |entry| {
++        try testing.expectEqual(@as(?i32, entry.number), entry.exit_code);
++        try testing.expect(c.find(&tt.t, entry.number) != null);
++    }
++    try testing.expectEqual(null, c.find(&tt.t, 1));
++    try testing.expectError(error.CommandGone, c.read(
++        &tt.t,
++        testing.allocator,
++        1,
++        .output,
++        0,
++        10,
++    ));
++
++    // An output longer than the scrollback has lost its prompt.
++    tt.feed("\x1b]133;A\x07$ \x1b]133;B\x07y\r\n\x1b]133;C\x07");
++    for (0..5000) |_| tt.feed("line\r\n");
++    try testing.expect(c.changed(&tt.t));
++    try testing.expectEqual(@as(usize, 1), c.entries.items.len);
++    const pin = c.find(&tt.t, 3001).?;
++    try testing.expectEqual(@as(size.CellCountInt, 0), pin.y);
++    const chunk = try c.read(&tt.t, testing.allocator, 3001, .output, 0, 2);
++    defer testing.allocator.free(chunk.text);
++    try testing.expect(chunk.trimmed);
++    try testing.expectEqualStrings("line\nline\n", chunk.text);
++
++    // What is left starts at the top of the scrollback, without its prompt.
++    tt.t.scrollViewport(.top);
++    const all = try c.visible(&tt.t, testing.allocator);
++    defer testing.allocator.free(all);
++    try testing.expectEqual(@as(usize, 1), all.len);
++    try testing.expectEqual(@as(Number, 3001), all[0].number);
++    try testing.expect(!all[0].first_row_in_view);
++}
++
++test "Commands a clear and a reset end them for good" {
++    var tt: TestTerminal = undefined;
++    try tt.init(.{ .cols = 20, .rows = 8, .max_scrollback_bytes = 1_000_000 });
++    defer tt.deinit();
++    const c = &tt.t.commands;
++
++    for (0..20) |_| tt.run("x", "out\r\n", ";1");
++    try testing.expect(c.changed(&tt.t));
++    try testing.expectEqual(@as(usize, 20), c.entries.items.len);
++
++    // What the clear program sends.
++    tt.run("clear", "\x1b[H\x1b[2J\x1b[3J", ";0");
++    tt.feed("\x1b]133;A\x07$ ");
++    try testing.expect(c.changed(&tt.t));
++    for (1..22) |n| try testing.expectEqual(null, c.find(&tt.t, @intCast(n)));
++    try testing.expectEqual(@as(usize, 0), c.entries.items.len);
++    try testing.expectEqual(@as(Number, 22), c.newest);
++
++    // The rows on the screen, with the scrollback above them left alone. The
++    // command that clears has output, so its screen is not kept.
++    tt.feed("\x1b]133;B\x07seq\r\n\x1b]133;C\x07");
++    for (0..600) |_| tt.feed("line\r\n");
++    tt.feed("\x1b]133;D;0\x07");
++    tt.run("a", "1\r\n", ";1");
++    tt.run("b", "", ";2");
++    tt.run("c", "2\r\n\x1b[H\x1b[2J", ";3");
++    tt.feed("\x1b]133;A\x07$ ");
++    try testing.expect(c.changed(&tt.t));
++    try testing.expectEqual(@as(usize, 1), c.entries.items.len);
++    try testing.expectEqual(@as(Number, 22), c.entries.items[0].number);
++    try testing.expect(c.find(&tt.t, 22) != null);
++    try testing.expectEqual(null, c.find(&tt.t, 23));
++
++    // A full reset. The number goes on, and so does the prompt.
++    tt.feed("\x1bc");
++    try testing.expect(c.changed(&tt.t));
++    try testing.expectEqual(@as(usize, 0), c.entries.items.len);
++    try testing.expectEqual(null, c.find(&tt.t, 22));
++    tt.run("d", "", ";0");
++    try testing.expect(c.newest > 25);
++
++    // The result of the last command outlives its rows.
++    try testing.expectEqual(c.newest, c.last_finished.?.number);
++}
++
++test "Commands a cleared prompt is not left behind in scrollback" {
++    var tt: TestTerminal = undefined;
++    try tt.init(.{ .cols = 20, .rows = 8, .max_scrollback_bytes = 1_000_000 });
++    defer tt.deinit();
++    const c = &tt.t.commands;
++
++    tt.run("a", "out\r\n", ";0");
++    tt.feed("\x1b]133;A\x07$ \x1b]133;B\x07typed");
++
++    // Control-L in zsh and bash.
++    tt.feed("\x1b[H\x1b[2J\x1b]133;A\x07$ \x1b]133;B\x07typed");
++    const screen = tt.t.screens.active;
++    const pin = c.find(&tt.t, 2).?;
++    try testing.expectEqual(
++        @as(u32, 0),
++        screen.pages.pointFromPin(.active, pin).?.active.y,
++    );
++    try testing.expect(c.find(&tt.t, 1) != null);
++}
++
++test "Commands a filter drops marks without the token once it is seen" {
++    const mark = struct {
++        fn mark(action: osc.semantic_prompt.Command.Action, options: []const u8) osc.Command.SemanticPrompt {
++            var cmd: osc.Command.SemanticPrompt = .init(action);
++            cmd.options_unvalidated = options;
++            return cmd;
++        }
++    }.mark;
++    const token: [Filter.token_len]u8 = @splat('a');
++
++    var filter: Filter = .{ .token = token };
++    try testing.expect(filter.accepts(mark(.fresh_line_new_prompt, "")));
++    try testing.expect(filter.accepts(mark(.end_command, "0;token=bb")));
++    try testing.expect(filter.accepts(mark(.end_command, "3;token=" ++ &token)));
++    try testing.expect(!filter.accepts(mark(.fresh_line_new_prompt, "")));
++    try testing.expect(!filter.accepts(mark(.end_command, "0;token=bb")));
++    try testing.expect(!filter.accepts(mark(.end_command, "0;token=")));
++    try testing.expect(filter.accepts(mark(.end_input_start_output, "token=" ++ &token)));
++
++    var none: Filter = .{};
++    try testing.expect(none.accepts(mark(.end_input_start_output, "token=" ++ &token)));
++    try testing.expect(none.accepts(mark(.end_input_start_output, "")));
++}
++
++test "Commands numbers run out without being used again" {
++    var tt: TestTerminal = undefined;
++    try tt.init(.{ .cols = 20, .rows = 24 });
++    defer tt.deinit();
++    const c = &tt.t.commands;
++
++    tt.run("a", "", ";1");
++    c.newest = exhausted - 2;
++    tt.run("b", "", ";2");
++    const last = c.newest;
++    try testing.expectEqual(exhausted - 1, last);
++    for (0..3) |_| tt.run("c", "out\r\n", ";3");
++
++    try testing.expectEqual(@as(?i32, 2), c.get(last).?.exit_code);
++    try testing.expectEqual(@as(usize, 2), c.entries.items.len);
++    try testing.expectEqual(last, c.last_finished.?.number);
++    try testing.expect(c.find(&tt.t, last) != null);
++    try testing.expect(c.find(&tt.t, 1) != null);
++    try testing.expectEqual(null, c.find(&tt.t, exhausted));
++
++    const commands = try c.visible(&tt.t, testing.allocator);
++    defer testing.allocator.free(commands);
++    try testing.expectEqual(@as(usize, 2), commands.len);
++}
++
++test "Commands the alternate screen has none" {
++    var tt: TestTerminal = undefined;
++    try tt.init(.{ .cols = 20, .rows = 8 });
++    defer tt.deinit();
++    const c = &tt.t.commands;
++
++    tt.feed("\x1b]133;A\x07$ \x1b]133;B\x07vim\r\n\x1b]133;C\x07");
++    try testing.expect(c.changed(&tt.t));
++    tt.feed("\x1b[?1049h");
++    tt.feed("\x1b]133;A\x07$ \x1b]133;B\x07x\r\n\x1b]133;C\x07out\r\n");
++    try testing.expectEqual(@as(Number, 1), c.newest);
++    try testing.expectEqual(@as(usize, 1), c.entries.items.len);
++    for (0..8) |y| try testing.expectEqual(@as(Number, 0), tt.number(@intCast(y)));
++
++    // Once for the screen coming up, and nothing for what the program does.
++    try testing.expect(c.changed(&tt.t));
++    try testing.expect(!c.changed(&tt.t));
++    tt.feed("more\r\n\x1b[2J");
++    try testing.expect(!c.changed(&tt.t));
++
++    const shown = try c.visible(&tt.t, testing.allocator);
++    defer testing.allocator.free(shown);
++    try testing.expectEqual(@as(usize, 0), shown.len);
++
++    // The primary screen is read all the same.
++    const line = try c.read(&tt.t, testing.allocator, 1, .line, 0, 1);
++    defer testing.allocator.free(line.text);
++    try testing.expectEqualStrings("vim", line.text);
++
++    // The program died there, and its shell says so.
++    tt.feed("\x1b]133;D;137\x07");
++    try testing.expectEqual(@as(?i32, 137), c.get(1).?.exit_code);
++    try testing.expect(!c.changed(&tt.t));
++    tt.feed("\x1b[?1049l");
++    try testing.expect(c.changed(&tt.t));
++    try testing.expect(!c.changed(&tt.t));
++
++    // Again, with nothing else to tell.
++    tt.feed("\x1b[?1049h");
++    try testing.expect(c.changed(&tt.t));
++    tt.feed("\x1b[?1049l");
++    try testing.expect(c.changed(&tt.t));
++    try testing.expect(!c.changed(&tt.t));
++}
++
++test "Commands changed says when to ask again" {
++    var tt: TestTerminal = undefined;
++    try tt.init(.{ .cols = 20, .rows = 8 });
++    defer tt.deinit();
++    const c = &tt.t.commands;
++
++    tt.feed("no marks yet\r\n");
++    try testing.expect(!c.changed(&tt.t));
++
++    tt.feed("\x1b]133;A\x07$ \x1b]133;B\x07");
++    try testing.expect(c.changed(&tt.t));
++
++    // The first letter makes the prompt's row a row with typed text.
++    tt.feed("t");
++    try testing.expect(c.changed(&tt.t));
++    tt.feed("yped");
++    try testing.expect(!c.changed(&tt.t));
++
++    // A prompt drawn again in the same place.
++    tt.feed("\r\x1b]133;A\x07$ \x1b]133;B\x07typed");
++    try testing.expect(c.changed(&tt.t));
++    try testing.expect(!c.changed(&tt.t));
++
++    tt.feed("\r\n\x1b]133;C\x07");
++    try testing.expect(c.changed(&tt.t));
++    for (0..20) |_| tt.feed("line\r\n");
++    try testing.expect(c.changed(&tt.t));
++
++    // One command fills the view, so more of its output changes nothing.
++    tt.feed("line\r\n");
++    try testing.expect(!c.changed(&tt.t));
++    tt.feed("\x1b]133;D;0\x07");
++    try testing.expect(c.changed(&tt.t));
++
++    // Lines move, and the row count stays.
++    tt.feed("\x1b]133;A\x07$ \x1b]133;B\x07");
++    try testing.expect(c.changed(&tt.t));
++    tt.feed("\x1b[1;1H\x1b[2M");
++    try testing.expect(c.changed(&tt.t));
++
++    // A scroll of the view, and a resize that reflows.
++    tt.t.scrollViewport(.top);
++    try testing.expect(c.changed(&tt.t));
++    try testing.expect(!c.changed(&tt.t));
++    tt.t.scrollViewport(.bottom);
++    try testing.expect(c.changed(&tt.t));
++    try tt.t.resize(testing.allocator, .{ .cols = 3, .rows = 8 });
++    try testing.expect(c.changed(&tt.t));
++}
++
++test "Commands changed sees a first row leave the view and come back" {
++    var tt: TestTerminal = undefined;
++    try tt.init(.{ .cols = 20, .rows = 8, .max_scrollback_bytes = 1_000_000 });
++    defer tt.deinit();
++    const c = &tt.t.commands;
++
++    // Every row in view is of the one command, before and after each scroll.
++    tt.feed("\x1b]133;A\x07$ \x1b]133;B\x07seq\r\n\x1b]133;C\x07");
++    for (0..20) |_| tt.feed("line\r\n");
++    tt.t.scrollViewport(.top);
++    try testing.expect(c.changed(&tt.t));
++
++    for ([_]isize{ 1, -1 }, [_]bool{ false, true }) |delta, starts| {
++        tt.t.scrollViewport(.{ .delta = delta });
++        try testing.expect(c.changed(&tt.t));
++        try testing.expect(!c.changed(&tt.t));
++
++        const all = try c.visible(&tt.t, testing.allocator);
++        defer testing.allocator.free(all);
++        try testing.expectEqual(@as(usize, 1), all.len);
++        try testing.expectEqual(starts, all[0].first_row_in_view);
++        try testing.expectEqual(starts, all[0].line != null);
++    }
++}
++
++test "Commands changed sees where the text on a first row ends" {
++    const alloc = testing.allocator;
++
++    // The text on the first row takes two rows at either width, so no row
++    // changes its command or its kind. The command runs, or it is finished with
++    // another one below it.
++    for ([_]bool{ false, true }) |finished| {
++        var tt: TestTerminal = undefined;
++        try tt.init(.{ .cols = 46, .rows = 12, .max_scrollback_bytes = 1_000_000 });
++        defer tt.deinit();
++        const c = &tt.t.commands;
++
++        tt.feed("\x1b]133;A\x07$ \x1b]133;B\x07");
++        for (0..88) |_| tt.feed("x");
++        tt.feed("\r\n\x1b]133;C\x07");
++        if (finished) {
++            tt.feed("\x1b]133;D;0\x07\x1b]133;A\x07$ \x1b]133;B\x07wait\r\n\x1b]133;C\x07");
++        }
++        try testing.expect(c.changed(&tt.t));
++
++        try tt.t.resize(alloc, .{ .cols = 60, .rows = 12 });
++        try testing.expect(c.changed(&tt.t));
++        try testing.expect(!c.changed(&tt.t));
++
++        const all = try c.visible(&tt.t, alloc);
++        defer alloc.free(all);
++        try testing.expectEqual(@as(size.CellCountInt, 60), all[0].first_row_text_end);
++        try testing.expectEqual(Range{ .start = 0, .end = 2 }, all[0].line.?);
++        try testing.expect(all[0].first_row_in_view);
++
++        // An erase writes nothing, so the row stays the command's own.
++        tt.feed("\x1b7\x1b[1;30H\x1b[K\x1b8");
++        try testing.expect(c.changed(&tt.t));
++    }
++}
++
++test "Commands changed is true whenever the commands in view differ" {
++    const alloc = testing.allocator;
++    var tt: TestTerminal = undefined;
++    try tt.init(.{ .cols = 20, .rows = 10, .max_scrollback_bytes = 1_000_000 });
++    defer tt.deinit();
++    const c = &tt.t.commands;
++
++    var prng: std.Random.DefaultPrng = .init(2);
++    const random = prng.random();
++    var before: []Visible = try alloc.alloc(Visible, 0);
++    defer alloc.free(before);
++    var starts: usize = 0;
++    var same: usize = 0;
++    for (0..4000) |_| {
++        switch (random.uintLessThan(u8, 13)) {
++            0 => tt.feed("\r\n\x1b]133;A\x07top\r\n$ \x1b]133;B\x07"),
++            1 => tt.feed("typed"),
++            2 => tt.feed("\r\n\x1b]133;C\x07"),
++            3 => tt.feed("\r\n\x1b]133;D;1\x07"),
++            4 => tt.feed("line\r\n"),
++            5 => for (0..15) |_| tt.feed("line\r\n"),
++            6 => tt.feed("\x1b[2;1Hover\x1b[10;1H"),
++            7 => if (random.uintLessThan(u8, 20) == 0) tt.feed("\x1b[H\x1b[2J"),
++            8 => try tt.t.resize(alloc, .{
++                .cols = random.intRangeAtMost(size.CellCountInt, 5, 30),
++                .rows = 10,
++            }),
++            9 => tt.t.scrollViewport(.bottom),
++            10 => tt.feed("\x1b7\x1b[3;4H\x1b[K\x1b8"),
++            else => tt.t.scrollViewport(.{ .delta = random.intRangeAtMost(isize, -3, 2) }),
++        }
++
++        const changes = c.changed(&tt.t);
++        const shown = try c.visible(&tt.t, alloc);
++        const equal = shown.len == before.len and for (shown, before) |a, b| {
++            var other = b;
++            other.duration = a.duration;
++
++            // Typing at a prompt moves this, and alone it is no change.
++            if (a.state == .prompt) other.first_row_text_end = a.first_row_text_end;
++            if (!std.meta.eql(a, other)) break false;
++        } else true;
++        alloc.free(before);
++        before = shown;
++        if (!equal) try testing.expect(changes);
++        if (equal and !changes) same += 1;
++
++        // The view and a search agree on where a command starts.
++        const top = tt.t.screens.active.pages.getTopLeft(.viewport);
++        for (shown) |v| {
++            var first = top.down(v.rows.start).?;
++            first.x = 0;
++            const start = c.find(&tt.t, v.number).?;
++            if (v.first_row_in_view) {
++                starts += 1;
++                try testing.expect(start.eql(first));
++            } else {
++                try testing.expect(!start.eql(first) or
++                    start.rowAndCell().row.semantic_prompt != .prompt);
++            }
++        }
++    }
++
++    // The walk went through both sides of each.
++    try testing.expect(starts > 100);
++    try testing.expect(same > 100);
++}
++
++test "Commands visible reports rows in view" {
++    var tt: TestTerminal = undefined;
++    try tt.init(.{ .cols = 10, .rows = 10 });
++    defer tt.deinit();
++    const c = &tt.t.commands;
++
++    tt.feed("old\r\n");
++    tt.feed("\x1b]133;A\x07top\r\n$ \x1b]133;B\x07echo 12345\r\n\x1b]133;C\x07");
++    tt.feed("a\r\n\r\nb\r\n\x1b]133;D;3\x07");
++    tt.feed("\x1b]133;A\x07$ \x1b]133;B\x07x");
++
++    {
++        const all = try c.visible(&tt.t, testing.allocator);
++        defer testing.allocator.free(all);
++        try testing.expectEqual(@as(usize, 2), all.len);
++
++        const v = all[0];
++        try testing.expectEqual(@as(Number, 1), v.number);
++        try testing.expectEqual(Visible.State.finished, v.state);
++        try testing.expectEqual(@as(?i32, 3), v.exit_code);
++        try testing.expectEqual(Range{ .start = 1, .end = 7 }, v.rows);
++        try testing.expectEqual(Range{ .start = 1, .end = 2 }, v.prompt.?);
++        try testing.expectEqual(Range{ .start = 2, .end = 4 }, v.line.?);
++        try testing.expectEqual(Range{ .start = 4, .end = 7 }, v.output.?);
++        try testing.expect(v.first_row_in_view);
++        try testing.expectEqual(@as(size.CellCountInt, 3), v.first_row_text_end);
++
++        try testing.expectEqual(Visible.State.prompt, all[1].state);
++        try testing.expectEqual(null, all[1].output);
++        try testing.expectEqual(Range{ .start = 7, .end = 8 }, all[1].rows);
++    }
++
++    // The command's first rows leave the view.
++    tt.feed("\r\n\x1b]133;C\x07\r\n\r\n\r\n\r\n");
++    {
++        const all = try c.visible(&tt.t, testing.allocator);
++        defer testing.allocator.free(all);
++        try testing.expectEqual(@as(Number, 1), all[0].number);
++        try testing.expect(!all[0].first_row_in_view);
++        try testing.expectEqual(@as(size.CellCountInt, 0), all[0].rows.start);
++        try testing.expect(all[1].first_row_in_view);
++        try testing.expectEqual(Visible.State.running, all[1].state);
++    }
++}
++
++test "Commands text after the end mark is not output" {
++    var tt: TestTerminal = undefined;
++    try tt.init(.{ .cols = 20, .rows = 10 });
++    defer tt.deinit();
++
++    tt.run("sleep 1 &", "out\r\n", ";0");
++    tt.feed("[1] + done  sleep 1\r\n\x1b]133;A\x07$ ");
++    const text = try tt.output(1, 100);
++    defer testing.allocator.free(text);
++    try testing.expectEqualStrings("out\n", text);
++
++    // The rows still belong to the command.
++    try testing.expectEqual(@as(Number, 1), tt.number(2));
++
++    // Output with no newline ends on the row of the end mark.
++    tt.feed("\x1b]133;B\x07printf x\r\n\x1b]133;C\x07x\x1b]133;D;0\x07\x1b]133;A\x07$ ");
++    const partial = try tt.output(2, 100);
++    defer testing.allocator.free(partial);
++    try testing.expectEqualStrings("x\n", partial);
++}
++
++test "Commands a line comes from the shell or from its marks" {
++    var tt: TestTerminal = undefined;
++    try tt.init(.{ .cols = 10, .rows = 20 });
++    defer tt.deinit();
++    const c = &tt.t.commands;
++    const alloc = testing.allocator;
++
++    // Typed text that wraps, with a continuation prompt in it.
++    tt.feed("\x1b]133;A\x07$ \x1b]133;B\x07echo 'abcdefg\r\n");
++    tt.feed("\x1b]133;P;k=s\x07> \x1b]133;B\x07b'\r\n\x1b]133;C\x07\x1b]133;D;0\x07");
++    const drawn = try c.read(&tt.t, alloc, 1, .line, 0, 1);
++    defer alloc.free(drawn.text);
++    try testing.expectEqualStrings("echo 'abcdefg\nb'", drawn.text);
++
++    // A shell with no mark where typing starts sends the line itself.
++    tt.feed("\x1b]133;A\x07$ echo hi\r\n\x1b]133;C;cmdline_url=echo%20hi%0Atwo\x07\x1b]133;D;0\x07");
++    const sent = try c.read(&tt.t, alloc, 2, .line, 0, 1);
++    defer alloc.free(sent.text);
++    try testing.expectEqualStrings("echo hi\ntwo", sent.text);
++
++    // One that does neither, and a prompt that ran nothing.
++    tt.feed("\x1b]133;A\x07$ echo hi\r\n\x1b]133;C\x07\x1b]133;D;0\x07\x1b]133;A\x07$ ");
++    try testing.expectError(error.LineUnknown, c.read(&tt.t, alloc, 3, .line, 0, 1));
++    try testing.expectError(error.LineUnknown, c.read(&tt.t, alloc, 4, .line, 0, 1));
++}
++
++test "Commands an output is read in chunks through a resize and a trim" {
++    var tt: TestTerminal = undefined;
++    try tt.init(.{ .cols = 10, .rows = 6, .max_scrollback_bytes = 1_000_000 });
++    defer tt.deinit();
++    const c = &tt.t.commands;
++    const alloc = testing.allocator;
++
++    const lines = "0123456789abcdefghij\r\n\r\n  b\r\n\u{4F60}\u{597D} e\u{301}\r\nlast\r\n";
++    const expected = "0123456789abcdefghij\n\n  b\n\u{4F60}\u{597D} e\u{301}\nlast\n";
++    tt.run("a", lines, ";0");
++    tt.feed("\x1b]133;A\x07$ ");
++    for (1..8) |max_rows| {
++        const text = try tt.output(1, max_rows);
++        defer alloc.free(text);
++        try testing.expectEqualStrings(expected, text);
++    }
++
++    // The first chunk ends inside a wrapped line, which a wider screen joins.
++    {
++        const one = try c.read(&tt.t, alloc, 1, .output, 0, 1);
++        defer alloc.free(one.text);
++        try testing.expectEqualStrings("0123456789", one.text);
++        try tt.t.resize(alloc, .{ .cols = 30, .rows = 6 });
++        const two = try c.read(&tt.t, alloc, 1, .output, one.next, 100);
++        defer alloc.free(two.text);
++        try testing.expectEqualStrings(expected[10..], two.text);
++        try testing.expectEqual(@as(u64, 0), two.next);
++    }
++
++    // A newer read takes the place of one that is part way.
++    {
++        const one = try c.read(&tt.t, alloc, 1, .output, 0, 1);
++        defer alloc.free(one.text);
++        const other = try c.read(&tt.t, alloc, 1, .output, 0, 1);
++        defer alloc.free(other.text);
++        try testing.expectError(
++            error.CommandGone,
++            c.read(&tt.t, alloc, 1, .output, one.next, 1),
++        );
++    }
++
++    // The command goes away between two chunks.
++    {
++        const one = try c.read(&tt.t, alloc, 1, .output, 0, 1);
++        defer alloc.free(one.text);
++        tt.feed("\x1b[H\x1b[2J\x1b[3J");
++        try testing.expectError(
++            error.CommandGone,
++            c.read(&tt.t, alloc, 1, .output, one.next, 1),
++        );
++    }
++}
++
++test "Commands an iterator steps over outputs of any size" {
++    var tt: TestTerminal = undefined;
++    try tt.init(.{ .cols = 20, .rows = 10, .max_scrollback_bytes = 10_000_000 });
++    defer tt.deinit();
++    const c = &tt.t.commands;
++
++    tt.feed("old\r\n");
++    tt.run("a", "x\r\n", ";0");
++    tt.feed("\x1b]133;A\x07$ \x1b]133;B\x07b\r\n\x1b]133;C\x07");
++    for (0..5000) |_| tt.feed("line\r\n");
++    tt.feed("\x1b]133;D;0\x07");
++    tt.feed("\x1b]133;A\x07$ ");
++
++    const pages = &tt.t.screens.active.pages;
++    var up = c.iterator(&tt.t, .left_up, pages.getBottomRight(.screen).?);
++    for ([_]Number{ 3, 2, 1 }) |n| {
++        const found = up.next().?;
++        try testing.expectEqual(n, found.number);
++        try testing.expectEqual(n, found.pin.rowAndCell().row.command.number);
++        try testing.expectEqual(.prompt, found.pin.rowAndCell().row.semantic_prompt);
++    }
++    try testing.expectEqual(null, up.next());
++
++    var down = c.iterator(&tt.t, .right_down, pages.getTopLeft(.screen));
++    for ([_]Number{ 1, 2, 3 }) |n| try testing.expectEqual(n, down.next().?.number);
++    try testing.expectEqual(null, down.next());
++}
++
++test "Commands rows written above a prompt are not where its command starts" {
++    const alloc = testing.allocator;
++
++    // Over the output of the command before, over its prompt, over the row
++    // right above the prompt, and past the text that is there. Last, a prompt
++    // that draws something at the top of the screen.
++    for (
++        [_][]const u8{ "3;1", "1;1", "5;1", "1;9", "1;1" },
++        [_]bool{ false, false, false, false, true },
++    ) |at, by_prompt| {
++        var tt: TestTerminal = undefined;
++        try tt.init(.{ .cols = 20, .rows = 12, .max_scrollback_bytes = 1_000_000 });
++        defer tt.deinit();
++        const c = &tt.t.commands;
++        const pages = &tt.t.screens.active.pages;
++
++        // The first command has rows 0 to 4, and the second starts on row 5.
++        tt.run("one", "1\r\n2\r\n3\r\n4\r\n", ";0");
++        tt.feed("\x1b]133;A\x07$ ");
++        if (by_prompt) {
++            tt.feed("\x1b[");
++            tt.feed(at);
++            tt.feed("Hhi\x1b[6;3H");
++        }
++        tt.feed("\x1b]133;B\x07two\r\n\x1b]133;C\x07out\r\n");
++        if (!by_prompt) {
++            tt.feed("\x1b[");
++            tt.feed(at);
++            tt.feed("Hhi");
++        }
++        tt.feed("\x1b[8;1Hmore\r\n\x1b]133;D;0\x07");
++        tt.run("three", "x\r\n", ";0");
++
++        const start = pages.pin(.{ .screen = .{ .y = 5 } }).?;
++        try testing.expect(c.find(&tt.t, 2).?.eql(start));
++
++        const line = try c.read(&tt.t, alloc, 2, .line, 0, 1);
++        defer alloc.free(line.text);
++        try testing.expectEqualStrings("two", line.text);
++        try testing.expect(!line.trimmed);
++
++        const out = try c.read(&tt.t, alloc, 2, .output, 0, 100);
++        defer alloc.free(out.text);
++        try testing.expectEqualStrings("out\nmore\n", out.text);
++        try testing.expect(!out.trimmed);
++
++        const all = try c.visible(&tt.t, alloc);
++        defer alloc.free(all);
++        const two = for (all) |v| {
++            if (v.number == 2) break v;
++        } else return error.TestUnexpectedResult;
++        try testing.expectEqual(Range{ .start = 5, .end = 8 }, two.rows);
++        try testing.expectEqual(Range{ .start = 6, .end = 8 }, two.output.?);
++        try testing.expect(two.first_row_in_view);
++
++        // Each command once, whichever way, also from the row written over.
++        var up = c.iterator(&tt.t, .left_up, pages.getBottomRight(.screen).?);
++        for ([_]Number{ 3, 2, 1 }) |n| try testing.expectEqual(n, up.next().?.number);
++        try testing.expectEqual(null, up.next());
++
++        var down = c.iterator(&tt.t, .right_down, pages.getTopLeft(.screen));
++        for ([_]Number{ 1, 2, 3 }) |n| {
++            const found = down.next().?;
++            try testing.expectEqual(n, found.number);
++            try testing.expect(found.pin.eql(c.find(&tt.t, n).?));
++        }
++        try testing.expectEqual(null, down.next());
++    }
++}
++
++test "Commands a search sees past rows that are out of order across a page" {
++    const alloc = testing.allocator;
++    var tt: TestTerminal = undefined;
++    try tt.init(.{ .cols = 20, .rows = 12, .max_scrollback_bytes = 10_000_000 });
++    defer tt.deinit();
++    const c = &tt.t.commands;
++    const pages = &tt.t.screens.active.pages;
++
++    // The screen's last rows are the first ones of a new page. All of it is one
++    // command's output.
++    tt.run("one", "1\r\n", ";0");
++    tt.feed("\x1b]133;A\x07$ \x1b]133;B\x07two\r\n\x1b]133;C\x07");
++    while (pages.pages.first == pages.pages.last or pages.pages.last.?.rows() != 4) {
++        tt.feed("line\r\n");
++    }
++    tt.feed("\x1b]133;D;0\x07");
++
++    // The next prompts are above that page, and what is in it is older.
++    tt.feed("\x1b[H\x1b]133;A\x07$ \x1b]133;B\x07");
++    const three = pages.getTopLeft(.active);
++    try testing.expect(c.find(&tt.t, 3).?.eql(three));
++
++    tt.feed("three\r\n\x1b]133;C\x07text\r\n\x1b]133;D;0\x07");
++    tt.feed("\x1b]133;A\x07$ ");
++    _ = c.changed(&tt.t);
++    const four = three.down(2).?;
++    try testing.expect(c.find(&tt.t, 4).?.eql(four));
++
++    const out = try c.read(&tt.t, alloc, 3, .output, 0, 100);
++    defer alloc.free(out.text);
++    try testing.expectEqualStrings("text\n", out.text);
++
++    // The fourth has no row left once the fifth takes it.
++    tt.feed("\r\x1b]133;D\x07\x1b]133;A\x07$ ");
++    try testing.expectEqual(null, c.find(&tt.t, 4));
++
++    var down = c.iterator(&tt.t, .right_down, pages.getTopLeft(.screen));
++    for ([_]Number{ 1, 2, 3, 5 }) |n| try testing.expectEqual(n, down.next().?.number);
++    try testing.expectEqual(null, down.next());
++
++    var up = c.iterator(&tt.t, .left_up, four);
++    for ([_]Number{ 5, 3, 2, 1 }) |n| try testing.expectEqual(n, up.next().?.number);
++    try testing.expectEqual(null, up.next());
++}
++
++test "Commands a search finds what a walk of every row finds" {
++    var tt: TestTerminal = undefined;
++    try tt.init(.{ .cols = 40, .rows = 12, .max_scrollback_bytes = 2_000_000 });
++    defer tt.deinit();
++    const c = &tt.t.commands;
++
++    var prng: std.Random.DefaultPrng = .init(1);
++    const random = prng.random();
++    for (0..700) |_| tt.feed("restored\r\n");
++    var disordered_pages: usize = 0;
++    for (0..1500) |_| {
++        tt.feed("\x1b]133;A\x07$ \x1b]133;B\x07");
++
++        // The rows below the cursor may be older, and may be on a page of their
++        // own. Later output takes them, so this looks while they are there.
++        const cursor = tt.t.screens.active.cursor.page_pin.*;
++        const start: Pin = .{ .node = cursor.node, .y = cursor.y };
++        try testing.expect(c.find(&tt.t, c.newest).?.eql(start));
++        if (start.node.next) |below| {
++            const other = firstNumber(below, testing.allocator);
++            if (other != 0 and other < c.newest) disordered_pages += 1;
++        }
++
++        tt.feed("x\r\n\x1b]133;C\x07");
++        for (0..random.uintLessThan(usize, 30)) |_| {
++            tt.feed(if (random.boolean()) "text\r\n" else "\r\n");
++        }
++
++        // A program that writes over the rows of earlier commands.
++        if (random.uintLessThan(usize, 10) == 0) tt.feed("\x1b[1;1Hover\x1b[4;1Hthis\x1b[12;1H");
++        if (random.uintLessThan(usize, 40) == 0) tt.feed("\x1b[H\x1b[2J");
++        tt.feed("\x1b]133;D;0\x07");
++
++        // One that leaves the cursor at the top, so the next prompt is drawn
++        // over older rows with more of them below it.
++        if (random.uintLessThan(usize, 5) == 0) tt.feed("\x1b[H");
++        if (random.uintLessThan(usize, 5) == 0) _ = c.changed(&tt.t);
++    }
++    try testing.expect(disordered_pages > 0);
++    tt.feed("\x1b]133;A\x07$ ");
++    _ = c.changed(&tt.t);
++
++    // A search reads compressed pages, and leaves them compressed.
++    const compressed = tt.t.compress(.full) != .unsupported;
++    const first_node = tt.t.screens.active.pages.pages.first.?;
++    _ = c.find(&tt.t, 5);
++    if (compressed) try testing.expectEqual(.compressed, first_node.storage());
++
++    var rows: std.AutoHashMapUnmanaged(Number, Pin) = .empty;
++    defer rows.deinit(testing.allocator);
++    const pages = &tt.t.screens.active.pages;
++    var it = pages.rowIterator(.right_down, .{ .screen = .{} }, null);
++    var walked: usize = 0;
++    while (it.next()) |pin| {
++        walked += 1;
++        const row = pin.rowAndCell().row;
++        const got = try rows.getOrPut(testing.allocator, row.command.number);
++
++        // A command starts at its prompt. Without one it is the top row.
++        const prompt = row.semantic_prompt == .prompt and
++            (!got.found_existing or
++                got.value_ptr.rowAndCell().row.semantic_prompt != .prompt);
++        if (!got.found_existing or prompt) got.value_ptr.* = pin;
++    }
++    try testing.expect(walked > 5000);
++
++    _ = tt.t.compress(.full);
++    for (1..c.newest + 1) |i| {
++        const n: Number = @intCast(i);
++        const found = c.find(&tt.t, n);
++        if (rows.get(n)) |pin| {
++            try testing.expect(found.?.eql(pin));
++        } else {
++            try testing.expectEqual(null, found);
++            try testing.expectEqual(null, c.get(n));
++        }
++    }
++}
+diff --git i/src/terminal/PageList.zig w/src/terminal/PageList.zig
+--- i/src/terminal/PageList.zig
++++ w/src/terminal/PageList.zig
+@@ -1743,13 +1743,23 @@ const ReflowCursor = struct {
+             break :cap self.computeAndMemoizeCap(src_page);
+         } else self.computeAndMemoizeCap(src_page);
+ 
+-        // Our row isn't blank, write any new rows we deferred.
++        // The source row can be the rest of a line whose start is already in
++        // the row being written. That row keeps the metadata of the start. It
++        // would stop being the first row of a prompt otherwise.
++        const continues = self.new_rows == 0 and (self.x > 0 or self.pending_wrap);
++
++        // Our row isn't blank, write any new rows we deferred. The deferred
++        // rows left no metadata behind. They come before the next prompt, so
++        // they belong to the command of the row written before them. The last
++        // row written here is the one our source row fills in.
+         while (self.new_rows > 0) {
++            const command = self.page_row.command;
+             try self.cursorScrollOrNewPage(list, cap);
++            self.page_row.command = command;
+             self.new_rows -= 1;
+         }
+ 
+-        self.copyRowMetadata(src_row);
++        if (!continues) self.copyRowMetadata(src_row);
+ 
+         var x: usize = 0;
+         while (x < cols_len) {
+@@ -2786,6 +2796,7 @@ const ReflowCursor = struct {
+ 
+     fn copyRowMetadata(self: *ReflowCursor, other: *const Row) void {
+         self.page_row.semantic_prompt = other.semantic_prompt;
++        self.page_row.command = other.command;
+     }
+ };
+ 
+diff --git i/src/terminal/Screen.zig w/src/terminal/Screen.zig
+--- i/src/terminal/Screen.zig
++++ w/src/terminal/Screen.zig
+@@ -6,6 +6,7 @@ const Allocator = std.mem.Allocator;
+ const assert = @import("../quirks.zig").inlineAssert;
+ const ansi = @import("ansi.zig");
+ const charsets = @import("charsets.zig");
++const Commands = @import("Commands.zig");
+ const fastmem = @import("../fastmem.zig");
+ const kitty = @import("kitty.zig");
+ const lib = @import("lib.zig");
+@@ -49,6 +50,11 @@ pages: PageList,
+ /// we can always have an active screen.
+ no_scrollback: bool = false,
+ 
++/// What rows are given as the cursor reaches or writes to them. This is the
++/// newest command on the primary screen, and always unset on the alternate
++/// screen. A reset keeps it, since the command goes on. See Commands.
++command: Commands.Tag = .{},
++
+ /// The current cursor position
+ cursor: Cursor,
+ 
+diff --git i/src/terminal/Terminal.zig w/src/terminal/Terminal.zig
+--- i/src/terminal/Terminal.zig
++++ w/src/terminal/Terminal.zig
+@@ -19,6 +19,7 @@ const modespkg = @import("modes.zig");
+ const charsets = @import("charsets.zig");
+ const xt_checksum = @import("xt_checksum.zig");
+ const csi = @import("csi.zig");
++const Commands = @import("Commands.zig");
+ const hyperlink = @import("hyperlink.zig");
+ const glyph = @import("apc/glyph.zig");
+ const kitty = @import("kitty.zig");
+@@ -102,6 +103,10 @@ glyph_glossary: glyph.Glossary = .empty,
+ /// nothing for it. Non-null means a client currently accepts drops.
+ kitty_dnd: ?*kitty.dnd.State = null,
+ 
++/// The shell commands on the primary screen. A full reset keeps this, since it
++/// must not make a command number come back.
++commands: Commands = .{},
++
+ /// These are just a packed set of flags we may set on the terminal.
+ flags: packed struct {
+     // This supports a Kitty extension where programs using semantic
+@@ -393,6 +398,7 @@ pub fn init(
+ }
+ 
+ pub fn deinit(self: *Terminal, alloc: Allocator) void {
++    self.commands.deinit(self, alloc);
+     self.tabstops.deinit(alloc);
+     self.screens.deinit(alloc);
+     self.colors.palette.deinit(alloc);
+@@ -1010,6 +1016,7 @@ fn printSliceFill(
+         // its page cannot be compressed while this print path is active.
+         const page = cursor.page_pin.node.pageAssumeResident();
+         const cells: [*]Cell = @ptrCast(cursor.page_cell);
++        Commands.claimRow(screen);
+         const style_id = cursor.style_id;
+         const template: Cell = .{
+             .content_tag = .codepoint,
+@@ -1684,6 +1691,7 @@ fn writeCell(
+     // TODO: spacers should use a bgcolor only cell
+ 
+     const cell = self.screens.active.cursor.page_cell;
++    Commands.claimRow(self.screens.active);
+ 
+     // If the wide property of this cell is the same, then we don't
+     // need to do the special handling here because the structure will
+@@ -2197,6 +2205,8 @@ pub fn semanticPrompt(
+ 
+             // The "aid" and "cl" options are also valid for this
+             // command but we don't yet handle these in any meaningful way.
++
++            self.commands.markPrompt(self, cmd.readOption(.prompt_kind) orelse .initial);
+         },
+ 
+         .new_command => {
+@@ -2223,9 +2233,9 @@ pub fn semanticPrompt(
+             // The k (kind) option specifies the type of prompt:
+             // regular primary prompt (k=i or default),
+             // right-side prompts (k=r), or prompts for continuation lines (k=c or k=s).
+-            self.screens.active.cursorSetSemanticContent(.{
+-                .prompt = cmd.readOption(.prompt_kind) orelse .initial,
+-            });
++            const kind = cmd.readOption(.prompt_kind) orelse .initial;
++            self.screens.active.cursorSetSemanticContent(.{ .prompt = kind });
++            self.commands.markPrompt(self, kind);
+         },
+ 
+         .end_prompt_start_input => {
+@@ -2261,6 +2271,8 @@ pub fn semanticPrompt(
+             {
+                 self.screens.active.cursor.page_row.semantic_prompt = .none;
+             }
++
++            self.commands.markStart(self, cmd);
+         },
+ 
+         .end_command => {
+@@ -2269,6 +2281,8 @@ pub fn semanticPrompt(
+             // its reasonable at this point to reset our semantic content
+             // state but the spec doesn't really say what to do.
+             self.screens.active.cursorSetSemanticContent(.output);
++
++            self.commands.markEnd(self, cmd.readOption(.exit_code));
+         },
+     }
+ }
+@@ -2392,6 +2406,10 @@ pub fn index(self: *Terminal) !void {
+     // Unset pending wrap state
+     screen.cursor.pending_wrap = false;
+ 
++    // Whichever way we get there, the row we land on is new to the command
++    // that is writing, or it is one that the command writes over.
++    defer Commands.claimRow(screen);
++
+     // We handle our cursor semantic prompt state AFTER doing the
+     // scrolling, because we may need to apply to new rows.
+     defer if (screen.cursor.semantic_content != .output) {
+@@ -2838,7 +2856,10 @@ pub fn scrollUp(self: *Terminal, count: usize) !void {
+         // Move our cursor to the bottom of the scroll region so we can
+         // use the cursorScrollAbove function to create scrollback
+         self.screens.active.cursorAbsolute(0, self.scrolling_region.bottom);
+-        for (0..adjusted_count) |_| try self.screens.active.cursorScrollAbove();
++        for (0..adjusted_count) |_| {
++            try self.screens.active.cursorScrollAbove();
++            self.screens.active.cursor.page_row.command = self.screens.active.command;
++        }
+         return;
+     }
+ 
+@@ -3213,7 +3234,10 @@ pub fn insertLines(self: *Terminal, count: usize) void {
+             // storage it recycles. With left/right margins the row
+             // keeps content outside the margins so the metadata is
+             // preserved, matching the shift case above.
+-            if (!left_right) cur_row.reset();
++            if (!left_right) {
++                cur_row.reset();
++                cur_row.command = self.screens.active.command;
++            }
+         }
+ 
+         // Mark the row as dirty
+@@ -3381,7 +3405,10 @@ pub fn deleteLines(self: *Terminal, count: usize) void {
+             // storage it recycles. With left/right margins the row
+             // keeps content outside the margins so the metadata is
+             // preserved, matching the shift case above.
+-            if (!left_right) cur_row.reset();
++            if (!left_right) {
++                cur_row.reset();
++                cur_row.command = self.screens.active.command;
++            }
+         }
+ 
+         // Mark the row as dirty
+@@ -3699,6 +3726,8 @@ pub fn eraseDisplay(
+     // not currently set.
+     const protected = self.screens.active.protected_mode == .iso or protected_req;
+ 
++    if (self.screens.active_key == .primary) self.commands.erased();
++
+     switch (mode) {
+         .scroll_complete => {
+             self.screens.active.scrollClear() catch |err| {
+@@ -3707,6 +3736,8 @@ pub fn eraseDisplay(
+                 return;
+             };
+ 
++            self.commands.clearedByScrolling(self);
++
+             // Unsets pending wrap state
+             self.screens.active.cursor.pending_wrap = false;
+ 
+@@ -3762,6 +3793,7 @@ pub fn eraseDisplay(
+                     // If we fail, we just fall back to doing a normal clear
+                     // so we don't worry about the error.
+                 };
++                self.commands.clearedByScrolling(self);
+             }
+ 
+             // All active area
+@@ -5113,6 +5145,7 @@ pub fn fullReset(self: *Terminal) void {
+ 
+     // Reset primary screen
+     self.screens.active.reset();
++    self.commands.erased();
+ 
+     // Reset our basic state
+     self.flags = .{
+diff --git i/src/terminal/main.zig w/src/terminal/main.zig
+--- i/src/terminal/main.zig
++++ w/src/terminal/main.zig
+@@ -10,6 +10,7 @@ pub const dcs = @import("dcs.zig");
+ pub const osc = @import("osc.zig");
+ pub const point = @import("point.zig");
+ pub const color = @import("color.zig");
++pub const Commands = @import("Commands.zig");
+ pub const xt_checksum = @import("xt_checksum.zig");
+ pub const clipboard = @import("clipboard.zig");
+ pub const device_attributes = @import("device_attributes.zig");
+diff --git i/src/terminal/osc/parsers/semantic_prompt.zig w/src/terminal/osc/parsers/semantic_prompt.zig
+--- i/src/terminal/osc/parsers/semantic_prompt.zig
++++ w/src/terminal/osc/parsers/semantic_prompt.zig
+@@ -103,6 +103,10 @@ pub const Option = enum {
+     // See: https://sw.kovidgoyal.net/kitty/shell-integration/#notes-for-shell-developers
+     click_events,
+ 
++    // Says that the shell this terminal started wrote the mark, not a program
++    // whose output holds one. See Commands.Filter.
++    token,
++
+     // Not technically an option that can be set with k=v and only
+     // present currently with command 'D' but its easier to just
+     // parse it into our options.
+@@ -119,6 +123,7 @@ pub const Option = enum {
+             .click_events => ClickEvents,
+             .cmdline => []const u8,
+             .cmdline_url => []const u8,
++            .token => []const u8,
+             .exit_code => i32,
+         };
+     }
+@@ -134,6 +139,7 @@ pub const Option = enum {
+             .click_events => "click_events",
+             .cmdline => "cmdline",
+             .cmdline_url => "cmdline_url",
++            .token => "token",
+ 
+             // special case, handled before ever calling key
+             .exit_code => unreachable,
+@@ -226,6 +232,7 @@ pub const Option = enum {
+                 } else null,
+                 .cmdline => value,
+                 .cmdline_url => value,
++                .token => value,
+                 // Handled above
+                 .exit_code => unreachable,
+             };
+diff --git i/src/terminal/page.zig w/src/terminal/page.zig
+--- i/src/terminal/page.zig
++++ w/src/terminal/page.zig
+@@ -10,6 +10,7 @@ const posix = std.posix;
+ const windows = @import("../os/windows.zig");
+ const fastmem = @import("../fastmem.zig");
+ const color = @import("color.zig");
++const Commands = @import("Commands.zig");
+ const hyperlink = @import("hyperlink.zig");
+ const kitty = @import("kitty.zig");
+ const stylepkg = @import("style.zig");
+@@ -2109,7 +2110,8 @@ pub const Row = packed struct(u64) {
+     /// screen.
+     dirty: bool = false,
+ 
+-    _padding: u23 = 0,
++    /// The shell command this row belongs to, if any. See Commands.
++    command: Commands.Tag = .{},
+ 
+     /// The semantic prompt state of the row. See `semantic_prompt`.
+     pub const SemanticPrompt = enum(u2) {

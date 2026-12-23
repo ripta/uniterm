@@ -244,7 +244,7 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
     pasting = action == .paste
     defer { pasting = false }
 
-    _ = bindingAction(name)
+    bindingAction(name)
   }
 
   func resize(to size: CGSize) {
@@ -299,6 +299,71 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
       start: UnsafeRawPointer(pointer).assumingMemoryBound(to: UInt8.self),
       count: Int(text.text_len))
     return ScrollbackText.prepared(String(decoding: bytes, as: UTF8.self))
+  }
+
+  func commands() -> TerminalCommands? {
+    guard let surface else { return nil }
+
+    var raw = ghostty_shell_commands_s()
+    guard ghostty_surface_commands(surface, &raw) else { return nil }
+
+    defer { ghostty_surface_free_commands(surface, &raw) }
+
+    return TerminalCommands(
+      visible: UnsafeBufferPointer(start: raw.commands, count: raw.count).map(Self.command),
+      lastFinished: raw.has_last_finished ? Self.result(raw.last_finished) : nil,
+      hasMarks: raw.has_marks, isAlternateScreen: raw.alternate_screen)
+  }
+
+  private static func command(_ raw: ghostty_shell_command_s) -> TerminalCommand {
+    func rows(_ raw: ghostty_shell_command_rows_s) -> Range<Int> { Int(raw.start)..<Int(raw.end) }
+
+    let state: TerminalCommand.State =
+      switch raw.state {
+      case GHOSTTY_SHELL_COMMAND_RUNNING: .running
+      case GHOSTTY_SHELL_COMMAND_FINISHED: .finished
+      default: .prompt
+      }
+
+    return TerminalCommand(
+      result: result(raw.result), state: state, rows: rows(raw.rows), prompt: rows(raw.prompt),
+      line: rows(raw.line), output: rows(raw.output), startsInView: raw.first_row_in_view,
+      firstRowTextEnd: Int(raw.first_row_text_end))
+  }
+
+  private static func result(_ raw: ghostty_shell_command_result_s) -> TerminalCommandResult {
+    TerminalCommandResult(
+      number: TerminalCommandNumber(rawValue: raw.number),
+      exitCode: raw.has_exit_code ? Int(raw.exit_code) : nil,
+      duration: .nanoseconds(raw.duration))
+  }
+
+  func readCommand(
+    _ number: TerminalCommandNumber, part: TerminalCommandPart,
+    from position: TerminalCommandReadPosition?, maxRows: Int
+  ) throws(TerminalCommandReadError) -> TerminalCommandText {
+    guard let surface else { throw .gone }
+
+    var raw = ghostty_shell_command_text_s()
+    let status = ghostty_surface_read_command(
+      surface, number.rawValue,
+      part == .line ? GHOSTTY_SHELL_COMMAND_PART_LINE : GHOSTTY_SHELL_COMMAND_PART_OUTPUT,
+      position?.rawValue ?? 0, max(1, maxRows), &raw)
+
+    switch status {
+    case GHOSTTY_SHELL_COMMAND_READ_OK: break
+    case GHOSTTY_SHELL_COMMAND_READ_GONE: throw .gone
+    case GHOSTTY_SHELL_COMMAND_READ_LINE_UNKNOWN: throw .lineUnknown
+    default: throw .failed
+    }
+
+    defer { ghostty_surface_free_command_text(surface, &raw) }
+
+    let bytes = UnsafeRawBufferPointer(start: UnsafeRawPointer(raw.text), count: raw.text_len)
+    return TerminalCommandText(
+      text: String(decoding: bytes, as: UTF8.self),
+      next: raw.next == 0 ? nil : TerminalCommandReadPosition(rawValue: raw.next),
+      isTrimmed: raw.trimmed)
   }
 
   /// Notifications libghostty handed to the main queue that `receive` has not yet run. They are
@@ -378,7 +443,10 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
     }
   }
 
-  private func bindingAction(_ action: String) -> Bool {
+  /// Runs one of libghostty's own actions by name. A test uses it for the actions that uniterm has no
+  /// command for.
+  @discardableResult
+  func bindingAction(_ action: String) -> Bool {
     guard let surface else { return false }
 
     return ghostty_surface_binding_action(surface, action, UInt(action.utf8.count))
@@ -443,6 +511,9 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
 
     case .commandFinished(let exitCode, let nanoseconds):
       onEvent?(.commandFinished(exitCode: exitCode, duration: .nanoseconds(nanoseconds)))
+
+    case .commandsChanged:
+      onEvent?(.commandsChanged)
 
     case .bell:
       onEvent?(.bell)

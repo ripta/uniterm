@@ -11,6 +11,7 @@ enum SurfaceNotice: Sendable {
   case notification(title: String, body: String)
   case notificationDrops(count: UInt64)
   case commandFinished(exitCode: Int?, durationNanoseconds: UInt64)
+  case commandsChanged
   case bell
   case mouseShape(MouseShape)
   case cellSize(width: UInt32, height: UInt32)
@@ -133,6 +134,11 @@ enum GhosttyCallbacks {
       let raw = action.action.command_finished
       notice = .commandFinished(
         exitCode: raw.exit_code < 0 ? nil : Int(raw.exit_code), durationNanoseconds: raw.duration)
+
+    // libghostty may hold the terminal's lock here, and asking it for the commands takes that lock.
+    // The query waits for the main queue's next turn, as every notice does.
+    case GHOSTTY_ACTION_COMMANDS_CHANGED:
+      notice = .commandsChanged
 
     case GHOSTTY_ACTION_RING_BELL:
       notice = .bell

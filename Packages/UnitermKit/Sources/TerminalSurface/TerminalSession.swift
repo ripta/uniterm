@@ -205,6 +205,11 @@ public enum TerminalEvent: Sendable {
   /// `isRunningSomething`.
   case commandFinished(exitCode: Int?, duration: Duration)
 
+  /// The commands in view, or their results, may have changed. `commands()` gives them as they are
+  /// by then. A program that takes the alternate screen causes one, and one more when it gives the
+  /// screen back. What it does in between causes none.
+  case commandsChanged
+
   /// With Command held, the pointer moved onto a link, or off it. The text is the link's target for
   /// an OSC 8 hyperlink, and the text on screen for any other link, so a hyperlink's text can differ
   /// from it. Nothing is looked up for it. A program chose it.
@@ -284,6 +289,20 @@ public protocol TerminalSession: AnyObject {
   /// screen. Nil when there is no text.
   func scrollbackText() -> String?
 
+  /// The shell commands in view and their results. It reads only the rows in view, so its cost does
+  /// not grow with the scrollback. Nil when the session cannot tell, or is closed.
+  func commands() -> TerminalCommands?
+
+  /// Reads a command's line, or the next `maxRows` rows of its output, from the primary screen. It
+  /// works while a program holds the alternate screen too.
+  ///
+  /// An output can be as large as the scrollback, so it comes in pieces and the terminal runs on in
+  /// between. Pass nil for the first piece, then each piece's `next`.
+  func readCommand(
+    _ number: TerminalCommandNumber, part: TerminalCommandPart,
+    from position: TerminalCommandReadPosition?, maxRows: Int
+  ) throws(TerminalCommandReadError) -> TerminalCommandText
+
   /// Draws the session's current frame and hands it back. It returns before the frame is done. The
   /// completion runs once on the main actor.
   ///
@@ -305,6 +324,15 @@ public protocol TerminalSession: AnyObject {
 
 extension TerminalSession {
   public func reportNotificationDrops() {}
+
+  public func commands() -> TerminalCommands? { nil }
+
+  public func readCommand(
+    _ number: TerminalCommandNumber, part: TerminalCommandPart,
+    from position: TerminalCommandReadPosition?, maxRows: Int
+  ) throws(TerminalCommandReadError) -> TerminalCommandText {
+    throw .gone
+  }
 
   /// A session that cannot read its frame back says so, on a later turn of the main actor, so the
   /// completion never runs before the call returns. The libghostty session overrides this.
