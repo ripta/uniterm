@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #
 # Prints the cache key that records a passing offline Ghostty rebuild. CI saves an entry under this
-# key after the rebuild passes, and skips the rebuild when the entry already exists.
+# key after the rebuild and the Ghostty patches' own tests pass, and skips both when the entry already
+# exists.
 #
 # The key names everything the rebuild depends on: the repo files that drive it, the runner's
 # architecture, and the runner image, which carries Xcode and the SDK. The workflow and its setup

@@ -1,0 +1,675 @@
+diff --git i/include/ghostty.h w/include/ghostty.h
+--- i/include/ghostty.h
++++ w/include/ghostty.h
+@@ -590,6 +590,86 @@ typedef struct {
+   uint32_t cell_height_px;
+ } ghostty_surface_size_s;
+ 
++// A shell command, as shell integration marks them. See ghostty_surface_commands.
++typedef enum {
++  // A prompt that has run nothing.
++  GHOSTTY_SHELL_COMMAND_PROMPT,
++  GHOSTTY_SHELL_COMMAND_RUNNING,
++  GHOSTTY_SHELL_COMMAND_FINISHED,
++} ghostty_shell_command_state_e;
++
++// Rows of the view, from its top. The end is not in the range. A range that
++// ends where it starts is empty.
++typedef struct {
++  uint16_t start;
++  uint16_t end;
++} ghostty_shell_command_rows_s;
++
++typedef struct {
++  // Never zero, and never used for another command of the same surface.
++  uint32_t number;
++  // The value the shell reported, not capped to a byte.
++  int32_t exit_code;
++  // False while the command runs, and when the shell reported no code.
++  bool has_exit_code;
++  // Nanoseconds the command ran, or has run so far.
++  uint64_t duration;
++} ghostty_shell_command_result_s;
++
++typedef struct {
++  ghostty_shell_command_result_s result;
++  ghostty_shell_command_state_e state;
++  // All of the command's rows in view.
++  ghostty_shell_command_rows_s rows;
++  // The rows of the prompt that hold no typed text.
++  ghostty_shell_command_rows_s prompt;
++  // The rows with typed text. Empty when the shell does not mark where typing
++  // starts. The prompt's rows then hold it.
++  ghostty_shell_command_rows_s line;
++  ghostty_shell_command_rows_s output;
++  // Whether the first of the rows is the command's first row, not only the
++  // first one in view.
++  bool first_row_in_view;
++  // The column after the last text on the first of the rows.
++  uint16_t first_row_text_end;
++} ghostty_shell_command_s;
++
++typedef struct {
++  // The commands in view, from the top. None on the alternate screen.
++  const ghostty_shell_command_s* commands;
++  size_t count;
++  // The command that finished last. Its rows may be gone.
++  ghostty_shell_command_result_s last_finished;
++  bool has_last_finished;
++  // Whether the shell has marked any prompt.
++  bool has_marks;
++  // Whether a program holds the alternate screen, which has no commands.
++  bool alternate_screen;
++} ghostty_shell_commands_s;
++
++typedef enum {
++  GHOSTTY_SHELL_COMMAND_PART_LINE,
++  GHOSTTY_SHELL_COMMAND_PART_OUTPUT,
++} ghostty_shell_command_part_e;
++
++typedef enum {
++  GHOSTTY_SHELL_COMMAND_READ_OK,
++  // No row holds the command, or a newer read replaced this one.
++  GHOSTTY_SHELL_COMMAND_READ_GONE,
++  // The command ran nothing, or its shell never told what its line was.
++  GHOSTTY_SHELL_COMMAND_READ_LINE_UNKNOWN,
++  GHOSTTY_SHELL_COMMAND_READ_FAILED,
++} ghostty_shell_command_read_e;
++
++typedef struct {
++  const char* text;
++  size_t text_len;
++  // Pass this to the next read for the text that follows. Zero at the end.
++  uint64_t next;
++  // Text at the start was trimmed from scrollback.
++  bool trimmed;
++} ghostty_shell_command_text_s;
++
+ // Config types
+ 
+ // config.Path
+@@ -1092,6 +1172,7 @@ typedef enum {
+   GHOSTTY_ACTION_CHILD_STARTED,
+   GHOSTTY_ACTION_REMOTE_HOST,
+   GHOSTTY_ACTION_NOTIFICATION_DROPS,
++  GHOSTTY_ACTION_COMMANDS_CHANGED,
+ } ghostty_action_tag_e;
+ 
+ typedef union {
+@@ -1337,6 +1418,25 @@ GHOSTTY_API bool ghostty_surface_read_text(ghostty_surface_t,
+                                               ghostty_text_s*);
+ GHOSTTY_API void ghostty_surface_free_text(ghostty_surface_t, ghostty_text_s*);
+ 
++// The shell commands in view. It reads the rows in view, whatever the size of
++// the scrollback. GHOSTTY_ACTION_COMMANDS_CHANGED says when to call it again.
++// Do not call it from inside that action, which may hold the lock this takes.
++// Returns false when out of memory. Free the result otherwise.
++GHOSTTY_API bool ghostty_surface_commands(ghostty_surface_t, ghostty_shell_commands_s*);
++GHOSTTY_API void ghostty_surface_free_commands(ghostty_surface_t, ghostty_shell_commands_s*);
++
++// The text of one command, by its number, from the primary screen whichever
++// screen is active. An output comes in chunks of about the given number of
++// rows. Pass zero for the first chunk, then the next value of each one. A new
++// read ends the one before. It may run on any thread. Free an OK result.
++GHOSTTY_API ghostty_shell_command_read_e ghostty_surface_read_command(ghostty_surface_t,
++                                                                      uint32_t number,
++                                                                      ghostty_shell_command_part_e,
++                                                                      uint64_t from,
++                                                                      size_t max_rows,
++                                                                      ghostty_shell_command_text_s*);
++GHOSTTY_API void ghostty_surface_free_command_text(ghostty_surface_t, ghostty_shell_command_text_s*);
++
+ #ifdef __APPLE__
+ GHOSTTY_API void ghostty_surface_set_display_id(ghostty_surface_t, uint32_t);
+ GHOSTTY_API void* ghostty_surface_quicklook_font(ghostty_surface_t);
+diff --git i/src/Surface.zig w/src/Surface.zig
+--- i/src/Surface.zig
++++ w/src/Surface.zig
+@@ -1192,6 +1192,13 @@ pub fn handleMessage(self: *Surface, msg: Message) !void {
+ 
+         .child_exited => |v| self.childExited(v),
+ 
++        .commands_changed => {
++            // Cleared before the embedder is told, so a change that comes
++            // while it asks for the commands sends another message.
++            self.io.commands_changed.store(false, .release);
++            self.sendCommandsChanged();
++        },
++
+         .notification_drops => {
+             const count = self.notification_bound.takeDropped();
+             if (count == 0) return;
+@@ -1301,10 +1308,35 @@ pub fn handleMessage(self: *Surface, msg: Message) !void {
+                 .search_selected,
+                 .{ .selected = v },
+             );
++
++            // The search thread moved the view to the match.
++            self.renderer_state.mutex.lockUncancelable(global.io());
++            defer self.renderer_state.mutex.unlock(global.io());
++            self.checkCommandsLocked();
+         },
+     }
+ }
+ 
++fn sendCommandsChanged(self: *Surface) void {
++    _ = self.rt_app.performAction(
++        .{ .surface = self },
++        .commands_changed,
++        {},
++    ) catch |err| {
++        log.warn("apprt failed to handle changed commands err={}", .{err});
++    };
++}
++
++/// Tell the embedder when the commands in view changed since it last heard.
++/// The app thread moves the view without going through the IO thread, which
++/// makes this check for everything else. See Termio.checkCommandsLocked.
++///
++/// Precondition: the render_state mutex must be held, on the app thread.
++fn checkCommandsLocked(self: *Surface) void {
++    const t: *terminal.Terminal = self.renderer_state.terminal;
++    if (t.commands.changed(t)) self.sendCommandsChanged();
++}
++
+ fn selectionScrollTick(self: *Surface) !void {
+     // If we're no longer active then we don't do anything.
+     if (!self.selection_scroll_active) return;
+@@ -1341,6 +1373,8 @@ fn selectionScrollTick(self: *Surface) !void {
+         },
+     });
+ 
++    self.checkCommandsLocked();
++
+     // If we're no longer autoscrolling for whatever reason, disable it.
+     if (self.mouse.selection_gesture.left_drag_autoscroll == .none) {
+         self.queueIo(
+@@ -3015,7 +3049,10 @@ pub fn keyCallback(
+             try self.setSelection(null);
+         }
+ 
+-        if (self.config.scroll_to_bottom.keystroke) self.io.terminal.scrollViewport(.bottom);
++        if (self.config.scroll_to_bottom.keystroke) {
++            self.io.terminal.scrollViewport(.bottom);
++            self.checkCommandsLocked();
++        }
+ 
+         try self.queueRender();
+     }
+@@ -3804,6 +3841,7 @@ pub fn scrollCallback(
+             // rendering. We have to switch signs here because our delta
+             // is negative down but our viewport is positive down.
+             self.io.terminal.scrollViewport(.{ .delta = y.delta * -1 });
++            self.checkCommandsLocked();
+         }
+     }
+ 
+@@ -4971,6 +5009,7 @@ pub fn posToViewport(self: Surface, xpos: f64, ypos: f64) terminal.point.Coordin
+ /// Precondition: the render_state mutex must be held.
+ fn scrollToBottom(self: *Surface) !void {
+     self.io.terminal.scrollViewport(.{ .bottom = {} });
++    self.checkCommandsLocked();
+     try self.queueRender();
+ }
+ 
+@@ -5124,6 +5163,7 @@ pub fn performBindingAction(self: *Surface, action: input.Binding.Action) !bool
+             self.renderer_state.mutex.lockUncancelable(global.io());
+             defer self.renderer_state.mutex.unlock(global.io());
+             self.renderer_state.terminal.fullReset();
++            self.checkCommandsLocked();
+         },
+ 
+         .start_search => {
+@@ -5451,6 +5491,7 @@ pub fn performBindingAction(self: *Surface, action: input.Binding.Action) !bool
+                 defer self.renderer_state.mutex.unlock(global.io());
+                 const t: *terminal.Terminal = self.renderer_state.terminal;
+                 t.screens.active.scroll(.{ .row = n });
++                self.checkCommandsLocked();
+             }
+ 
+             try self.queueRender();
+@@ -5463,6 +5504,7 @@ pub fn performBindingAction(self: *Surface, action: input.Binding.Action) !bool
+                 const sel = self.io.terminal.screens.active.selection orelse return false;
+                 const tl = sel.topLeft(self.io.terminal.screens.active);
+                 self.io.terminal.screens.active.scroll(.{ .pin = tl });
++                self.checkCommandsLocked();
+             }
+ 
+             try self.queueRender();
+@@ -5877,6 +5919,7 @@ pub fn performBindingAction(self: *Surface, action: input.Binding.Action) !bool
+                     sel.end().up(screen.pages.rows - 1) orelse sel.end();
+ 
+                 screen.scroll(.{ .pin = target });
++                self.checkCommandsLocked();
+             }
+ 
+             // Queue a render so its shown
+diff --git i/src/apprt/action.zig w/src/apprt/action.zig
+--- i/src/apprt/action.zig
++++ w/src/apprt/action.zig
+@@ -374,6 +374,10 @@ pub const Action = union(Key) {
+     /// The terminal dropped desktop notifications past its bound.
+     notification_drops: NotificationDrops,
+ 
++    /// The shell commands in view, or their results, may have changed. The
++    /// terminal's lock may be held, so ask for them after this returns.
++    commands_changed,
++
+     /// Sync with: ghostty_action_tag_e
+     pub const Key = enum(c_int) {
+         quit,
+@@ -449,6 +453,7 @@ pub const Action = union(Key) {
+         child_started,
+         remote_host,
+         notification_drops,
++        commands_changed,
+ 
+         test "ghostty.h Action.Key" {
+             try lib.checkGhosttyHEnum(Key, "GHOSTTY_ACTION_");
+diff --git i/src/apprt/embedded.zig w/src/apprt/embedded.zig
+--- i/src/apprt/embedded.zig
++++ w/src/apprt/embedded.zig
+@@ -14,6 +14,7 @@ const font = @import("../font/main.zig");
+ const global = @import("../global.zig");
+ const input = @import("../input.zig");
+ const internal_os = @import("../os/main.zig");
++const lib = @import("../lib/main.zig");
+ const renderer = @import("../renderer.zig");
+ const terminal = @import("../terminal/main.zig");
+ const CoreApp = @import("../App.zig");
+@@ -1650,6 +1651,97 @@ pub const CAPI = struct {
+         }
+     };
+ 
++    // ghostty_shell_command_state_e
++    const CommandState = enum(c_int) {
++        prompt,
++        running,
++        finished,
++
++        test "ghostty.h CommandState" {
++            try lib.checkGhosttyHEnum(CommandState, "GHOSTTY_SHELL_COMMAND_");
++        }
++    };
++
++    // ghostty_shell_command_rows_s
++    const CommandRows = extern struct {
++        start: u16 = 0,
++        end: u16 = 0,
++
++        fn init(range: ?terminal.Commands.Range) CommandRows {
++            const v = range orelse return .{};
++            return .{ .start = v.start, .end = v.end };
++        }
++    };
++
++    // ghostty_shell_command_result_s
++    const CommandResult = extern struct {
++        number: u32 = 0,
++        exit_code: i32 = 0,
++        has_exit_code: bool = false,
++        duration: u64 = 0,
++
++        fn init(number: u32, exit_code: ?i32, duration: u64) CommandResult {
++            return .{
++                .number = number,
++                .exit_code = exit_code orelse 0,
++                .has_exit_code = exit_code != null,
++                .duration = duration,
++            };
++        }
++    };
++
++    // ghostty_shell_command_s
++    const Command = extern struct {
++        result: CommandResult,
++        state: CommandState,
++        rows: CommandRows,
++        prompt: CommandRows,
++        line: CommandRows,
++        output: CommandRows,
++        first_row_in_view: bool,
++        first_row_text_end: u16,
++    };
++
++    // ghostty_shell_commands_s
++    const Commands = extern struct {
++        commands: [*]const Command,
++        count: usize,
++        last_finished: CommandResult,
++        has_last_finished: bool,
++        has_marks: bool,
++        alternate_screen: bool,
++    };
++
++    // ghostty_shell_command_part_e
++    const CommandPart = enum(c_int) {
++        line,
++        output,
++
++        test "ghostty.h CommandPart" {
++            try lib.checkGhosttyHEnum(CommandPart, "GHOSTTY_SHELL_COMMAND_PART_");
++        }
++    };
++
++    // ghostty_shell_command_read_e
++    const CommandRead = enum(c_int) {
++        ok,
++        gone,
++        line_unknown,
++        failed,
++
++        test "ghostty.h CommandRead" {
++            try lib.checkGhosttyHEnum(CommandRead, "GHOSTTY_SHELL_COMMAND_READ_");
++        }
++    };
++
++    // ghostty_shell_command_text_s
++    const CommandText = extern struct {
++        text: [*]const u8,
++        text_len: usize,
++        next: u64,
++        trimmed: bool,
++    };
++
+     // ghostty_point_s
+     const Point = extern struct {
+         tag: Tag,
+@@ -2020,6 +2112,95 @@ pub const CAPI = struct {
+         ptr.deinit();
+     }
+ 
++    /// The shell commands in view, under one lock.
++    export fn ghostty_surface_commands(surface: *Surface, result: *Commands) bool {
++        const core_surface = &surface.core_surface;
++        const alloc = global.alloc();
++        core_surface.renderer_state.mutex.lockUncancelable(global.io());
++        defer core_surface.renderer_state.mutex.unlock(global.io());
++
++        const t: *terminal.Terminal = core_surface.renderer_state.terminal;
++        const visible = t.commands.visible(t, alloc) catch return false;
++        defer alloc.free(visible);
++        const commands = alloc.alloc(Command, visible.len) catch return false;
++        for (commands, visible) |*c, v| c.* = .{
++            .result = .init(v.number, v.exit_code, v.duration),
++            .state = switch (v.state) {
++                inline else => |tag| @field(CommandState, @tagName(tag)),
++            },
++            .rows = .init(v.rows),
++            .prompt = .init(v.prompt),
++            .line = .init(v.line),
++            .output = .init(v.output),
++            .first_row_in_view = v.first_row_in_view,
++            .first_row_text_end = v.first_row_text_end,
++        };
++
++        const last = t.commands.last_finished;
++        result.* = .{
++            .commands = commands.ptr,
++            .count = commands.len,
++            .last_finished = if (last) |v|
++                .init(v.number, v.exit_code, v.duration)
++            else
++                .{},
++            .has_last_finished = last != null,
++            .has_marks = t.commands.newest != 0,
++            .alternate_screen = t.screens.active_key == .alternate,
++        };
++        return true;
++    }
++
++    export fn ghostty_surface_free_commands(_: *Surface, ptr: *Commands) void {
++        global.alloc().free(ptr.commands[0..ptr.count]);
++    }
++
++    /// Read a shell command's line or a chunk of its output. The lock is taken
++    /// for this chunk only.
++    export fn ghostty_surface_read_command(
++        surface: *Surface,
++        number: u32,
++        part: CommandPart,
++        from: u64,
++        max_rows: usize,
++        result: *CommandText,
++    ) CommandRead {
++        const core_surface = &surface.core_surface;
++        core_surface.renderer_state.mutex.lockUncancelable(global.io());
++        defer core_surface.renderer_state.mutex.unlock(global.io());
++
++        const t: *terminal.Terminal = core_surface.renderer_state.terminal;
++        const read = t.commands.read(
++            t,
++            global.alloc(),
++            std.math.cast(terminal.Commands.Number, number) orelse return .gone,
++            switch (part) {
++                .line => .line,
++                .output => .output,
++            },
++            from,
++            max_rows,
++        ) catch |err| switch (err) {
++            error.CommandGone => return .gone,
++            error.LineUnknown => return .line_unknown,
++            error.OutOfMemory, error.WriteFailed => {
++                log.warn("error reading command err={}", .{err});
++                return .failed;
++            },
++        };
++        result.* = .{
++            .text = read.text.ptr,
++            .text_len = read.text.len,
++            .next = read.next,
++            .trimmed = read.trimmed,
++        };
++        return .ok;
++    }
++
++    export fn ghostty_surface_free_command_text(_: *Surface, ptr: *CommandText) void {
++        global.alloc().free(ptr.text[0..ptr.text_len]);
++    }
++
+     /// Tell the surface that it needs to schedule a render
+     export fn ghostty_surface_refresh(surface: *Surface) void {
+         surface.refresh();
+diff --git i/src/apprt/surface.zig w/src/apprt/surface.zig
+--- i/src/apprt/surface.zig
++++ w/src/apprt/surface.zig
+@@ -150,6 +150,9 @@ pub const Message = union(enum) {
+     /// Report the progress of an action using a GUI element
+     progress_report: terminal.osc.Command.ProgressReport,
+ 
++    /// The shell commands in view changed.
++    commands_changed,
++
+     /// A command has started in the shell, start a timer.
+     start_command,
+ 
+diff --git i/src/termio/Exec.zig w/src/termio/Exec.zig
+--- i/src/termio/Exec.zig
++++ w/src/termio/Exec.zig
+@@ -607,9 +607,15 @@ const Subprocess = struct {
+     pty: ?Pty = null,
+     process: ?Process = null,
+ 
++    /// What the shell integration script puts on its marks. See
++    /// terminal.Commands.Filter.
++    mark_token: ?MarkToken = null,
++
+     rt_pre_exec_info: Command.RtPreExecInfo,
+     rt_post_fork_info: Command.RtPostForkInfo,
+ 
++    const MarkToken = [terminal.Commands.Filter.token_len]u8;
++
+     /// Union that represents the running process type.
+     const Process = union(enum) {
+         /// Standard POSIX fork/exec
+@@ -772,6 +778,7 @@ const Subprocess = struct {
+         _ = env.orderedRemove("VTE_VERSION");
+ 
+         // Setup our shell integration, if we can.
++        var mark_token: ?MarkToken = null;
+         const shell_command: configpkg.Command = shell: {
+             const default_shell_command: configpkg.Command =
+                 cfg.command orelse .{ .shell = switch (builtin.target.os.tag) {
+@@ -825,6 +832,21 @@ const Subprocess = struct {
+                 .{integration.shell},
+             );
+ 
++            // The script takes the token and removes it from the environment.
++            // The script for nushell writes no marks and would leave it there.
++            //
++            // Whatever runs before the script does see it, such as a program
++            // started from /etc/zshenv or from a conf.d file in fish, and every
++            // program in an elvish that does not load the module. Such a program
++            // could write marks that count. The token is there for text that a program only
++            // shows, and that has no way to read it.
++            if (integration.shell != .nushell) {
++                var bytes: [@sizeOf(MarkToken) / 2]u8 = undefined;
++                global.io().random(&bytes);
++                mark_token = std.fmt.bytesToHex(bytes, .lower);
++                try env.put("GHOSTTY_SHELL_INTEGRATION_TOKEN", &mark_token.?);
++            }
++
+             break :shell integration.command;
+         };
+ 
+@@ -890,6 +912,7 @@ const Subprocess = struct {
+             .cwd = cwd,
+             .fallback_cwd = fallback_cwd,
+             .args = args,
++            .mark_token = mark_token,
+ 
+             .rt_pre_exec_info = cfg.rt_pre_exec_info,
+             .rt_post_fork_info = cfg.rt_post_fork_info,
+diff --git i/src/termio/Termio.zig w/src/termio/Termio.zig
+--- i/src/termio/Termio.zig
++++ w/src/termio/Termio.zig
+@@ -61,6 +61,10 @@ size: renderer.Size,
+ /// The mailbox implementation to use.
+ mailbox: termio.Mailbox,
+ 
++/// True from when the surface is told that the commands in view changed until
++/// it passes that on. More changes in between need no message of their own.
++commands_changed: std.atomic.Value(bool) = .init(false),
++
+ /// The stream parser. This parses the stream of escape codes and so on
+ /// from the child process and calls callbacks in the stream handler.
+ terminal_stream: StreamHandler.Stream,
+@@ -318,6 +322,7 @@ pub fn init(self: *Termio, alloc: Allocator, opts: termio.Options) !void {
+         .renderer_state = opts.renderer_state,
+         .renderer_wakeup = opts.renderer_wakeup,
+         .renderer_mailbox = opts.renderer_mailbox,
++        .mark_filter = .{ .token = backend.markToken() },
+         .size = &self.size,
+         .terminal = &self.terminal,
+         .osc_color_report_format = opts.config.osc_color_report_format,
+@@ -556,6 +561,8 @@ pub fn resize(
+         if (self.terminal.modes.get(.in_band_size_reports)) {
+             try self.sizeReportLocked(td, .mode_2048);
+         }
++
++        self.checkCommandsLocked();
+     }
+ 
+     // Mail the renderer so that it can update the GPU and re-render
+@@ -612,6 +619,7 @@ pub fn clearScreen(self: *Termio, td: *ThreadData, history: bool) !void {
+         // knowledge of where the cursor is and causes rendering issues. So,
+         // for alt screen, we do nothing.
+         if (self.terminal.screens.active_key == .alternate) return;
++        defer self.checkCommandsLocked();
+ 
+         // Clear our selection
+         self.terminal.screens.active.clearSelection();
+@@ -625,6 +633,7 @@ pub fn clearScreen(self: *Termio, td: *ThreadData, history: bool) !void {
+                 self.terminal.screens.active.eraseActive(
+                     self.terminal.screens.active.cursor.y - 1,
+                 );
++                self.terminal.commands.erased();
+             }
+ 
+             // Clear all Kitty graphics state for this screen. This copies
+@@ -665,6 +674,18 @@ pub fn scrollViewport(
+     self.renderer_state.mutex.lockUncancelable(global.io());
+     defer self.renderer_state.mutex.unlock(global.io());
+     self.terminal.scrollViewport(scroll);
++    self.checkCommandsLocked();
++}
++
++/// Tell the surface when the commands in view changed since it last heard. Call
++/// this last in whatever changed the terminal, since it lets go of the lock
++/// when the surface's mailbox is full.
++///
++/// Precondition: the render_state mutex must be held.
++fn checkCommandsLocked(self: *Termio) void {
++    if (!self.terminal.commands.changed(&self.terminal)) return;
++    if (self.commands_changed.swap(true, .acq_rel)) return;
++    self.terminal_stream.handler.surfaceMessageWriter(.commands_changed);
+ }
+ 
+ /// Jump the viewport to the prompt.
+@@ -673,6 +694,7 @@ pub fn jumpToPrompt(self: *Termio, delta: isize) !void {
+         self.renderer_state.mutex.lockUncancelable(global.io());
+         defer self.renderer_state.mutex.unlock(global.io());
+         self.terminal.screens.active.scroll(.{ .delta_prompt = delta });
++        self.checkCommandsLocked();
+     }
+ 
+     try self.renderer_wakeup.notify();
+@@ -759,6 +781,8 @@ fn processOutputLocked(self: *Termio, buf: []const u8) void {
+         self.terminal_stream.handler.termio_messaged = false;
+         self.mailbox.notify();
+     }
++
++    self.checkCommandsLocked();
+ }
+ 
+ /// Sends a DSR response for the current color scheme to the pty.
+diff --git i/src/termio/backend.zig w/src/termio/backend.zig
+--- i/src/termio/backend.zig
++++ w/src/termio/backend.zig
+@@ -36,6 +36,14 @@ pub const Backend = union(Kind) {
+         }
+     }
+ 
++    /// The token on the marks of the shell this runs. Null when nothing told
++    /// the shell to send one.
++    pub fn markToken(self: *const Backend) ?[terminal.Commands.Filter.token_len]u8 {
++        return switch (self.*) {
++            .exec => |*exec| exec.subprocess.mark_token,
++        };
++    }
++
+     pub fn threadEnter(
+         self: *Backend,
+         alloc: Allocator,
+diff --git i/src/termio/stream_handler.zig w/src/termio/stream_handler.zig
+--- i/src/termio/stream_handler.zig
++++ w/src/termio/stream_handler.zig
+@@ -37,6 +37,9 @@ pub const StreamHandler = struct {
+     /// The mailbox for notifying the renderer of things.
+     renderer_mailbox: *renderer.Thread.Mailbox,
+ 
++    /// Decides which shell integration marks are the shell's own.
++    mark_filter: terminal.Commands.Filter = .{},
++
+     /// A handle to wake up the renderer. This hints to the renderer that
+     /// a repaint should happen.
+     renderer_wakeup: xev.Async,
+@@ -135,7 +138,7 @@ pub const StreamHandler = struct {
+         // sending to it here would deadlock if the mailbox were full.
+     }
+ 
+-    inline fn surfaceMessageWriter(
++    pub inline fn surfaceMessageWriter(
+         self: *StreamHandler,
+         msg: apprt.surface.Message,
+     ) void {
+@@ -1476,6 +1479,8 @@ pub const StreamHandler = struct {
+         self: *StreamHandler,
+         cmd: Stream.Action.SemanticPrompt,
+     ) !void {
++        if (!self.mark_filter.accepts(cmd)) return;
++
+         switch (cmd.action) {
+             .end_input_start_output => {
+                 self.surfaceMessageWriter(.start_command);

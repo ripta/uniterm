@@ -1586,6 +1586,9 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
 
       if isSelected { rebuildSegments() }
 
+    case .commandsChanged:
+      break
+
     case .notification(let title, let body):
       let text = [title, body].map { Self.sanitized($0) }.filter { !$0.isEmpty }.joined(
         separator: ": ")

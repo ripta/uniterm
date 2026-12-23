@@ -2,7 +2,7 @@
 
 **Status:** accepted
 **Created:** 2026-12-21
-**Updated:** 2026-12-21
+**Updated:** 2026-12-22
 
 ## Dependencies
 
@@ -143,12 +143,20 @@ no code.
 **Decision:** a number in the row, and a table in the patch. The patch gives each command a number when its prompt
 starts, and writes it into every row the command covers, from its prompt to the row before the next prompt, in bits
 Row leaves free. So a command whose prompt was trimmed keeps its number on the rows still in scrollback, and the query
-finds the command of any row on screen without walking up to its prompt. A number is never reused in a surface.
-Amended 2026-12-21; see Decision Log. The patch
+finds the command of any row on screen without walking up to its prompt. The number takes 22 of Row's 23 free bits. The
+last one marks a row the shell reached after the end mark, so it is not output. A number is never reused in a surface,
+and numbering stops when the 4,194,302 numbers run out. Amended 2026-12-22; see Decision Log. The patch
 keeps a table keyed by that number. Each entry holds the exit code read from the end mark itself, absent when the mark
-has none, and the start and end times, taken where the marks are written, under the terminal's lock. Reflow carries
-the number in `copyRowMetadata`. The query returns each command's rows with its number, its code, and its duration,
+has none, and the start and end times, taken where the marks are written, under the terminal's lock. It also holds the
+command line the shell sent with its start mark, in zsh, fish, and elvish. Bash sends none. Reflow carries
+the number in `copyRowMetadata`, and gives a blank row it writes late the number of the row before it. The query
+returns each command's rows with its number, its code, and its duration,
 under one lock.
+
+A command starts at its prompt. A program can move the cursor up and write over an older command's rows, which then
+carry the newer number above its prompt. Those rows never count as the command's start, so the query, a read by number,
+and a walk over the commands all begin at the prompt. When the prompt itself was trimmed, the first row still there
+stands in for it, and the query says the command's first row is not in view.
 
 The table of tracked pins keeps Ghostty's row layout, but its cost grows with every command in scrollback on every
 resize. A number in the row costs the same at any count, and gives a read under one lock the identity it needs. Storing
@@ -366,11 +374,18 @@ query option also picks its trigger:
   that a patch reports positions says Ghostty's renderer is not changed.
 
 **Decision:** a query for the rows on screen, one call that reads a command by its number, and a change check in the
-patch. The query returns each command on screen with its number, its rows, its exit code, and its duration. A second
+patch. Amended 2026-12-22; see Decision Log. The query returns each command on screen with its number, its rows, its
+exit code, and its duration. A second
 call takes a command's number and returns its command line or its output, always from the primary screen, so no row
 number crosses to uniterm for a read. The trigger is the patch's own check, run under the terminal's lock at the end of
-each batch of output, each resize, and each scroll of the view. It sends one action when the commands on screen or the
-table changed, and only for the primary screen. uniterm asks again at most once a frame.
+each batch of output, each resize, and each scroll of the view. A scroll of the view includes the wheel, a scroll to
+the bottom on a key press, a selection dragged past the edge, a search, and a scroll to a row or to the selection. A
+clear and a reset from a key binding run it too. It sends one action when anything the query reports about the commands
+on screen changed, or when the table did. That covers which command holds each row, whether a row is prompt, command
+line, or output, whether a command's first row is in view, and how far the text on that row reaches once the command
+has started. A change of the column count counts by itself. It leaves out how far a line reaches while it is typed at a
+prompt, and a running command's duration. When a program takes the alternate screen it sends one action, and one more
+when the program gives it back. In between it sends none. uniterm asks again at most once a frame.
 
 A list of the operations that move rows would need checking at every pin bump, and it already missed the reflow a
 resize does on Ghostty's IO thread after uniterm's own resize call returns. Ghostty's render action never comes on
@@ -430,15 +445,21 @@ The decision below settles both: on the alternate screen, and for a command with
   zsh, fish, and a bash newer than macOS's own send them." Today a key on an unavailable applet command passes through
   to the pane (`WindowKit/MainWindow.swift:274`), and the palette says only that it "is not available now"
   (`WindowKit/MainWindowController+Commands.swift:51`). This reaches every applet's commands.
-- Marks from a program's output are dropped where the shell's integration runs, through a token per session. uniterm
-  gives each shell a random token at launch, through the base environment that patch 008 sets. Ghostty's shell
-  integration scripts, patched, put the token on every mark and remove the variable, so the shell's children do not
-  inherit it. Once a tab's first mark with its token arrives, the patch drops every mark without it, before Ghostty's
-  grid sees it. So a forged mark changes no badge, no copy range, and no jump. Until that first mark, marks without a
-  token are taken as today. A shell with no token, such as nushell or a prompt framework that writes its own marks,
-  keeps today's behavior and its exposure.
+- Marks from a program's output are dropped where the shell's integration runs, through a token per session. The patch
+  gives each shell a random token at launch, in that session's own environment, and only once Ghostty has set up the
+  shell's integration. So a program tab, `/bin/bash`, and nushell never get one. Ghostty's shell
+  integration scripts, patched, put the token on every mark and remove the variable, so what the shell starts from then
+  on does not inherit it. Whatever runs before Ghostty's script can see the token. Examples are `/etc/zshenv` in zsh,
+  the `conf.d` files of the user, the system, and earlier vendors in fish, and what `rc.elv` starts before it loads
+  Ghostty's module in elvish. An elvish that never loads the module never removes the token. In a bash with `promptvars`
+  off, the prompt variables hold the token itself, so the script takes away their export. A program that sees the token
+  can write marks that count as the shell's. It already runs as the user. A file shown with `cat` still cannot, since a
+  file does not hold the token. Once a tab's first mark with its token arrives, the patch drops every mark without it,
+  before Ghostty's grid sees it. So a forged mark changes no badge, no copy range, and no jump. Until that first mark,
+  marks without a token are taken as today. A shell with no token, such as nushell or a prompt framework that writes its
+  own marks, keeps today's behavior and its exposure.
 - While the alternate screen is up, the jumps and the copies are unavailable, and say why. So Cmd-Up reaches the
-  program, and no copy acts on a command the user cannot see. Amended 2026-12-21; see Decision Log.
+  program, and no copy acts on a command the user cannot see. Amended 2026-12-22; see Decision Log.
 - A copy whose command has no rows to copy writes nothing to the clipboard, and says why.
 
 Leaves undone: a remote shell, reached through `ssh` from a tab whose shell has the token, sends marks without it.
@@ -525,6 +546,29 @@ whole-proposal critique found the version step's downgrade loss, and converged i
 
 **Decided by:** proposal-reviewer (autonomous), 2026-12-21
 
+### How the stripe, the details, and the jump's target look
+
+The answers to the mockups of the gutter, the stripe, the details, the jump target's mark, and the context menu.
+
+- The stripe runs beside all of a command's rows, in a gutter 8 points wide. It is green for exit code 0, red for a
+  failure, and gray when the shell sent no code. A failed stripe is 5 points wide and the others are 3, so a failure
+  does not rely on color.
+- A duration shows at the end of the command's first row when the command ran for 2 seconds or more. It reads as
+  `4.2s`, `1m 12s`, or `1h 03m`.
+- A running command has a static blue stripe and no text.
+- The jump's target is marked by an arrowhead in the accent color, in the gutter at the target's prompt row, over the
+  stripe. The stripe keeps its result color.
+- The context menu on a command's rows or its stripe holds Copy Command Line and Copy Command Output, and nothing else.
+
+**Decided by:** user, 2026-12-22
+
+### Which shells the patched scripts are tested in
+
+fish and elvish are test tools, beside zsh and Homebrew's bash. They are installed in the UI test VM, by its setup
+script, and in CI's package jobs. So every patched shell integration script is tested at each Ghostty pin bump.
+
+**Decided by:** user, 2026-12-22
+
 ## Design Decisions (Open)
 
 None.
@@ -538,7 +582,8 @@ None.
   maintainer sketched for command blocks, so a later release is more likely to keep or absorb it. Row is a packed
   64-bit struct, so a release that claims the free bits fails to compile rather than corrupting the number. The patch's
   integration tests run each patched shell, and fail at the pin bump when the patch no longer applies or no longer
-  answers.
+  answers. The patches' own tests run in CI when the pin, the build script, or a patch changes. Neither covers a path
+  M1's As built block names as checked only by reading.
 - **Carrying patches against the pin has no ADR.** ADR-07 bounds libghostty by its exact pin and says nothing about
   patches. Each proposal that added one decided for itself. Likelihood: certain, impact: low. Accepted: the practice is
   ten patches old, and this proposal adds one more of the same kind. A rule for patches is its own decision.
@@ -584,7 +629,9 @@ None.
 
 ### M1: The patch reports where commands are
 
-**Status:** NOT STARTED
+**Status:** DONE
+
+Amended 2026-12-22; see Decision Log.
 
 - A patch in `ThirdParty/ghostty-patches` reports the commands on screen, each with its number, its prompt, command
   line, and output rows, its exit code, and its duration, and reads a command's line or output by its number from the
@@ -611,14 +658,17 @@ None.
   numbers are recorded in the As built block
 - The patch's command iterator sits in Ghostty's core, apart from the C API part that exposes it to uniterm
 - The patch's action comes after a command starts, after it ends, after a prompt is redrawn in place, after a resize
-  reflows the screen, and after lines move without a change in the row count, and never for the alternate screen
+  reflows the screen, and after lines move without a change in the row count. It comes once when a program takes the
+  alternate screen, once when the program gives it back, and never in between
 - The As built block records whether Cmd-triple-click selects a command's output in uniterm today
 - The As built block records, for each shell tried, whether a job notice prints before or after the shell's end mark
 - A prompt the shell draws again, as after a resize, does not count as a new command
 - A command that trim, `clear`, or a reset removed is never returned, at its old place or at the top of the screen
 - A command's number is never used again in its tab, even when the counter's range runs out, so one taken before a
   `clear` or a reset reads as gone
-- Each shell started in a tab gets its own token, its marks carry it, and no child process of the shell inherits it
+- Each shell started in a tab gets its own token, its marks carry it, and nothing the shell starts after the patched
+  script has run inherits it, also when a prompt variable is exported. Whatever runs before the script can see it, and a
+  test pins examples of that in fish and in elvish
 - Once a tab's first mark with its token arrives, a mark without it, such as one in a file shown with `cat`, changes
   no command, no copy range, and nothing in Ghostty's grid. Before that, a mark without a token is taken as today
 - Whatever the patch stores per command is measured at the scrollback limit, and the number is recorded in the As built
@@ -627,6 +677,54 @@ None.
   block. A tab with no marks and a full scrollback stays within the bound, and does not walk every row
 - The As built block records how the marks hold up under each shell and prompt theme tried, including one that redraws
   its prompt
+
+**As built:**
+
+- The patch is three files: the core in `src/terminal`, the C API over it, and the shell integration scripts.
+- Throughput, in the VM, two rounds of seven `cat` runs each. A 216 MB file of 72-byte lines took 0.92 s and 0.89 s at
+  the median with the patch, and 0.90 s in both rounds without it. 8 million lines of up to 7 digits took 0.54 s and
+  0.52 s with it, and 0.53 s in both rounds without it. The unpatched side is the build before this work.
+- The query's cost on the main thread, at the median of 2,000 calls: under 0.1 µs with a full scrollback and no
+  marks, 3.7 µs with one command over a full scrollback, and 5.9 µs with 29,015 commands in it and 11 on screen. The
+  slowest single call took 22 µs. Finding a command by number took 0.8 µs, and reading a 406 KB output took 7.5 ms.
+- The scrollback limit kept 29,015 commands of two rows each. The table holds 56 bytes per command, about 1.6 MB there,
+  plus the command line the shell sent. The number takes no space of its own in a row.
+- Cmd-triple-click selects a command's whole output in uniterm today.
+- A notice for a job that ended while another command ran prints before the end mark in zsh, bash, and fish, so it is
+  the last line of that command's output. In elvish it prints after the next prompt's mark, so it belongs to that
+  prompt. A notice after an empty Enter belongs to no command's output in any of the four.
+- Themes tried: starship in zsh, bash, fish, and elvish, and powerlevel10k with its transient prompt, which redraws each
+  prompt, and with its own shell marks. In each, two commands and a reflow kept their numbers, exit codes, and output,
+  and the reflow's redraw started no command.
+- With starship in bash, a command line typed after a resize reads back with the prompt's last line in front, as
+  `❯ /bin/echo again`. starship puts a real newline in `PS1`, and Ghostty's script marks only `\n`. Copy Command Line
+  must handle this.
+- When a theme rebuilds a multi-line `PS1` as zsh starts to edit, the prompt's earlier rows may lack the new number.
+- elvish prints its message for a failed command after the end mark, so the message is not in the output.
+- An elvish whose `rc.elv` does not load Ghostty's module never sends a mark with the token, so its marks stay
+  unfiltered.
+- `make test-ghostty-patches` applies the patches and runs every Zig test that a patch adds, 33 today, plus Ghostty's
+  own check of its C header. It takes the names from the patches, and fails when one of them did not run. Ghostty's
+  other tests stay out, since one image test fails without the patches too. CI runs it in the offline Ghostty job,
+  where it takes about two minutes.
+- These callers of the change check are checked only by reading: a selection dragged past the edge, and a key binding
+  that sends text or an escape sequence and so scrolls to the bottom. Ghostty's option to scroll to the bottom on
+  output moves the view with no check. uniterm never sets that option.
+- A search for a command looks past at least 256 rows that carry other numbers before it gives up. A program that writes
+  over old rows, followed by a very narrow resize, could spread a command further than that.
+- In a bash with `promptvars` off, the script puts the token's value in the prompt, and marks where a command's
+  output starts without its hook. Before that, the prompt printed the names of the variable and the hook. An exported
+  `PS0`, `PS1`, or `PS2` loses its export there, and a user who relies on it finds it gone in every program the shell
+  starts. bash has no place to give the export back before a command runs, as the zsh script does. With `promptvars` on,
+  bash's default, the export stays.
+- Ghostty's reflow lost the start of a prompt when the second row of a wrapped command line moved up to the first. The
+  patch keeps it. Without that, a wider pane made such a command look as if its first row had been trimmed.
+- A command drawn over the top of the screen, above rows of an older one, takes over the row its output ends on only
+  when the next prompt is drawn. Until then, a read of its output ends with the older text on that row.
+- macOS's `clear` does not erase scrollback. Ghostty moves the screen into it, and the commands there stay readable. A
+  clear that erases scrollback, and a reset, remove them.
+- A copy of a prompt that Ctrl-L pushes into scrollback carries no number.
+- An output's trailing blank rows are part of what a read returns. Trimming them is left to the copy.
 
 ### M2: A badge shows a command's exit code and duration
 
@@ -833,6 +931,52 @@ Checks that only a person can judge.
 - 2026-12-21: No decision earns an ADR. The token rule and the marks file shape one applet, and ADR-06 already covers
   stored payloads.
 - 2026-12-21: Scheduled as UTERM-085 M1-M6 in queue.md.
+- 2026-12-22: The user chose the look of the stripe, the details, the running state, and the jump target's mark from
+  mockups, and what the context menu holds. The 2-second threshold and the static running stripe were chosen over a
+  10-second threshold, a live count, and no stripe while running. The arrowhead was chosen over an accent stripe and a
+  tint, which draws over text.
+- 2026-12-22: The user chose to add fish and elvish to the UI test VM and to CI's package jobs, over the VM alone and
+  over neither.
+- 2026-12-22: Amended "How a command keeps its exit code and duration". It said a number is never reused, and did not
+  say what happens when the numbers run out. It said "Reflow carries the number in `copyRowMetadata`", which loses the
+  number of a blank row, since reflow writes that row later with no metadata. One of the 23 free bits now marks rows
+  after the end mark, so a job notice printed there stays out of the command's output. That leaves 4,194,302 numbers.
+  When they run out, later commands get no number, and the ones already numbered still read. (work-queue, best guess)
+- 2026-12-22: Amended "How the patch hands over positions". It named three places for the change check: the end of each
+  batch of output, each resize, and each scroll of the view. Several scrolls, a clear, and a reset run on the main
+  thread and pass through none of the three places in the code, so the text now names them. (work-queue, best guess)
+- 2026-12-22: Amended "What a command without marks shows, or with marks that are wrong". It said uniterm gives the
+  token "through the base environment that patch 008 sets". That environment is one value for the whole engine, and
+  reaches programs and shells with no integration. (work-queue, best guess)
+- 2026-12-22: zsh, fish, and elvish send the command line on their tokened start mark, as `cmdline_url`. fish and elvish
+  mark no start of the typed text, so their line cannot be read from the grid. zsh's line editor can redraw a line in
+  ways that blur it. bash sends none, and its line is read from the grid. When neither source has it, the read says the
+  line is unknown. A line past the shell's own limit, about 600 bytes in zsh and elvish and 1,800 in fish, is not sent.
+  (work-queue, best guess)
+- 2026-12-22: The patch sends nothing when a program takes the alternate screen. The query reports that it is up, and
+  returns no commands then. (work-queue, best guess)
+- 2026-12-22: A duration does not count time the Mac slept. (work-queue, best guess)
+- 2026-12-22: Amended "How the patch hands over positions" and M1. The text said the action comes "only for the primary
+  screen", and M1 said "never for the alternate screen". Nothing would then tell uniterm to take the stripes off a pane
+  that `vim` has filled. One action now comes when the alternate screen comes up, and one when it goes. This replaces
+  the entry above that says the patch sends nothing then. (work-queue, best guess)
+- 2026-12-22: Amended "How the patch hands over positions" again. It said the action comes "when the commands on screen
+  or the table changed", and the check compared only which command holds each row. A scroll of one row inside a command
+  can take its prompt out of view and leave that the same. The check now compares what the query reports, except a
+  running command's duration and how far a line reaches while it is typed. Typing would otherwise send an action for
+  each letter. How far the first row reaches counts once the command has started, since a wider pane or an erase can
+  move that and nothing else. A change of the column count counts too. (work-queue, best guess)
+- 2026-12-22: Amended "How a command keeps its exit code and duration". It said an entry holds the exit code and the
+  times. An entry also holds the command line, since three of the shells now send it. The text now also says where a
+  command starts. A command that wrote over older rows was taken to start there, so a read of its output returned its
+  prompt too. (work-queue, best guess)
+- 2026-12-22: Amended "What a command without marks shows, or with marks that are wrong" and M1. They said the shell's
+  children do not inherit the token, and M1 said no child process does. Whatever runs before Ghostty's script can see
+  it, and the text now says so with examples. No cheap way closes that. The script cannot run before `/etc/zshenv` or
+  another `conf.d` file, or in an elvish that never loads it. A bash with `promptvars` off also passed the token on
+  inside an exported prompt. The script now takes that export away, over leaving such a prompt without marks. A token in
+  the shell's arguments or in a file would be easier to read than one in its environment. The exposure is a program that
+  already runs as the user writing marks into its own tab. (work-queue, best guess)
 
 ## References
 

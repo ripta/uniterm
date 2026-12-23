@@ -147,12 +147,12 @@ jobs:
   # Those 40 minutes assume a warm Ghostty cache. A change to ghostty.pin or a Ghostty patch misses
   # it, and GhosttyKit then builds from source in every macOS job, about 9 minutes on run
   # 48966876233. That build has a step and a limit of its own, so the job cap is the step's 15
-  # minutes plus the 40.
+  # minutes plus the 40, plus 5 for the shells the terminal tests drive.
   package:
     needs: [changes, swiftpm]
     if: needs.changes.outputs.build_required == 'true' && needs.changes.outputs.tested != 'true'
     runs-on: macos-26
-    timeout-minutes: 55
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -170,6 +170,12 @@ jobs:
       - name: Build GhosttyKit when the cache missed
         timeout-minutes: 15
         run: make ghostty
+
+      # The terminal tests run each shell whose integration uniterm patches, and fail here when one is
+      # missing. The image brings zsh, and the setup action brings bash.
+      - name: Install the shells the terminal tests drive
+        timeout-minutes: 5
+        run: brew install fish elvish
 
       # A check script once died with a bus error and left no record of which process crashed. Marking
       # the job's start lets a failed job keep only the crash reports it caused.
@@ -317,9 +323,10 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
-  # The offline rebuild proves the pinned Ghostty rebuilds with the network off. Its result depends
-  # only on the files and the runner image that the proof key names. Once a run proves a key, later
-  # runs with the same key end early. A pull request reads the keys that main saved.
+  # The offline rebuild proves the pinned Ghostty rebuilds with the network off, and the Ghostty
+  # patches' own tests run after it. Their results depend only on the files and the runner image that
+  # the proof key names. Once a run proves a key, later runs with the same key end early. A pull
+  # request reads the keys that main saved.
   ghostty-offline:
     needs: changes
     if: needs.changes.outputs.build_required == 'true'
@@ -363,6 +370,12 @@ jobs:
       - name: make ghostty-offline-check
         if: steps.earlier.outputs.cache-hit != 'true' || (github.event_name == 'push' && steps.ghostty-cache.outputs.cache-hit != 'true')
         run: make ghostty-offline-check
+
+      # The patches' own tests depend on the same files as the rebuild, so the same proof covers them.
+      # The rebuild comes first, since it checks the caches as main left them.
+      - name: make test-ghostty-patches
+        if: steps.earlier.outputs.cache-hit != 'true'
+        run: make test-ghostty-patches
 
       - name: Record the proof
         if: steps.earlier.outputs.cache-hit != 'true'

@@ -1,0 +1,770 @@
+import AppKit
+import DirectoryTestSupport
+import TerminalTestSupport
+import Theme
+import XCTest
+
+@testable import TerminalSurface
+
+/// Runs commands in real shells and reads them back through the session protocol.
+///
+/// The patch's own tests prove its bookkeeping from bytes. These prove what those cannot: that each
+/// shell's patched integration script writes the marks, with the token, and that the numbers, the
+/// results, and the text reach uniterm's types.
+@MainActor
+final class TerminalCommandTests: XCTestCase {
+  private var sandbox: URL!
+  private var home: URL!
+  private var pasteboard: NSPasteboard!
+  private var window: NSWindow!
+  private var sessions: [any TerminalSession] = []
+  private var engines: [GhosttyTerminalEngine] = []
+
+  override func setUp() async throws {
+    _ = NSApplication.shared
+
+    sandbox = FileManager.default.temporaryDirectory.appending(
+      path: "uniterm-commands-\(UUID().uuidString)", directoryHint: .isDirectory)
+    home = sandbox.appending(path: "home", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+    try write("", to: ".zshrc")
+
+    pasteboard = NSPasteboard(name: NSPasteboard.Name("uniterm-test-\(UUID().uuidString)"))
+    window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 800, height: 400), styleMask: [.titled],
+      backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+  }
+
+  override func tearDown() async throws {
+    for session in sessions { session.close() }
+    sessions = []
+    engines = []
+    pasteboard.releaseGlobally()
+    window.close()
+    try? FileManager.default.removeItem(at: sandbox)
+  }
+
+  // MARK: Each shell
+
+  func testZshReportsItsCommands() async throws { try await assertReportsCommands(.zsh) }
+  func testBashReportsItsCommands() async throws { try await assertReportsCommands(.bash) }
+  func testFishReportsItsCommands() async throws { try await assertReportsCommands(.fish) }
+  func testElvishReportsItsCommands() async throws { try await assertReportsCommands(.elvish) }
+
+  /// Catches a script that writes no mark, a mark without the token, a wrong exit code, or a command
+  /// line that holds the prompt. It also catches a prompt with nothing typed that counts as a
+  /// command, and a result that moves to another command.
+  ///
+  /// Then it shows a file that holds marks of its own, once the shell's marks have proved the token.
+  /// None of them may change a command. A child's environment must hold no token, and an exported
+  /// prompt must not carry one.
+  private func assertReportsCommands(_ shell: TestShell) async throws {
+    let forged = "\u{1B}]133;D;9\u{07}\u{1B}]133;A\u{07}fake \u{1B}]133;C\u{07}forged\n"
+    try write(forged, to: "forged")
+
+    // An exported prompt reaches every program, with whatever marks the script put in it.
+    if shell == .zsh || shell == .bash {
+      try write("export PS1='ready> '\n", to: shell == .zsh ? ".zshrc" : ".bash_profile")
+    }
+
+    let session = try startShell(shell)
+    let first = try await prompt(of: session)
+
+    XCTAssertNil(session.commands()?.lastFinished)
+
+    let hello = try await run("/bin/echo 'hello  there'", in: session)
+    XCTAssertGreaterThanOrEqual(hello.number.rawValue, first.rawValue)
+    XCTAssertEqual(hello.exitCode, 0)
+    XCTAssertEqual(try text(.line, of: hello.number, in: session), "/bin/echo 'hello  there'")
+    XCTAssertEqual(try text(.output, of: hello.number, in: session), "hello  there\n")
+
+    let failed = try await run("/bin/sh -c 'sleep 0.4; exit 7'", in: session)
+    XCTAssertEqual(failed.exitCode, 7)
+    XCTAssertGreaterThanOrEqual(failed.duration, .milliseconds(300))
+    XCTAssertLessThan(failed.duration, .seconds(15))
+
+    let idle = try await prompt(of: session)
+    try press(session, keyCode: 0x24, characters: "\r")
+    try await waitUntil("a new prompt after an empty line") {
+      guard let last = session.commands()?.visible.last else { return false }
+      return last.state == .prompt && last.number != idle
+    }
+    XCTAssertEqual(session.commands()?.lastFinished, failed)
+    XCTAssertThrowsError(try text(.line, of: idle, in: session)) {
+      XCTAssertEqual($0 as? TerminalCommandReadError, .lineUnknown)
+    }
+
+    let shown = try await run("/bin/cat '\(home.path)/forged'", in: session)
+    XCTAssertEqual(shown.exitCode, 0)
+    XCTAssertEqual(try text(.output, of: shown.number, in: session), "fake forged\n")
+
+    let listed = try await run("/usr/bin/env", in: session)
+    let environment = try text(.output, of: listed.number, in: session)
+    XCTAssertTrue(environment.contains("GHOSTTY_SHELL_FEATURES="), environment)
+    XCTAssertFalse(environment.contains("GHOSTTY_SHELL_INTEGRATION_TOKEN"), environment)
+    XCTAssertFalse(environment.contains("token="), environment)
+    if shell == .zsh || shell == .bash {
+      XCTAssertTrue(environment.contains("PS1="), environment)
+    }
+
+    let numbers = session.commands()?.visible.map(\.number.rawValue) ?? []
+    XCTAssertEqual(numbers, numbers.sorted())
+    XCTAssertEqual(Set(numbers).count, numbers.count)
+  }
+
+  /// Catches a token that two tabs share, and one that a shell without integration receives.
+  func testEachShellGetsATokenOfItsOwn() async throws {
+    let home = try XCTUnwrap(self.home)
+    var tokens: [String] = []
+
+    for name in ["one", "two"] {
+      let session = try startShell(.zsh)
+      _ = try await prompt(of: session)
+      _ = try await run("print -r -- $_ghostty_token > '\(home.path)/\(name)'", in: session)
+      tokens.append(try String(contentsOf: home.appending(path: name), encoding: .utf8))
+    }
+
+    XCTAssertNotEqual(tokens[0], tokens[1])
+    for token in tokens {
+      XCTAssertNotNil(token.wholeMatch(of: /;token=[0-9a-f]{32}\n/), token)
+    }
+
+    let plain = try start(
+      .program(
+        ["/bin/sh", "-c", "/usr/bin/env; echo DONE"], workingDirectory: .testing(home.path),
+        fallbackDirectory: .testing(home.path)), shell: "/bin/zsh")
+    try await waitUntil("the program's environment") { screen(plain).contains("DONE") }
+    XCTAssertFalse(screen(plain).contains("INTEGRATION_TOKEN"), screen(plain))
+  }
+
+  /// Pins that whatever runs before the script can see the token, since only the script takes it out
+  /// of the environment. These are two examples. fish runs the user's own `conf.d` files first. An
+  /// elvish whose `rc.elv` does not load the module never runs the script at all, and every mark is
+  /// then taken as it comes.
+  func testAProgramStartedBeforeTheScriptSeesTheToken() async throws {
+    let conf = home.appending(path: ".config/fish/conf.d", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: conf, withIntermediateDirectories: true)
+    try write("/usr/bin/env > '\(home.path)/early'\n", to: ".config/fish/conf.d/early.fish")
+
+    let fish = try startShell(.fish)
+    _ = try await prompt(of: fish)
+    let early = try String(contentsOf: home.appending(path: "early"), encoding: .utf8)
+    XCTAssertTrue(early.contains("GHOSTTY_SHELL_INTEGRATION_TOKEN="), early)
+
+    let elvish = try start(
+      .loginShell(workingDirectory: .testing(home.path), fallbackDirectory: .testing(home.path)),
+      shell: TestShell.elvish.install(home: home, loadsIntegration: false))
+    try await waitUntil("a prompt") { !screen(elvish).isEmpty }
+    try enter("env | grep -c SHELL_INTEGRATION_TOKEN=; echo DO'NE'", in: elvish)
+    try await waitUntil("the count") { screen(elvish).contains("DONE") }
+    XCTAssertTrue(screen(elvish).contains("\n1\n"), screen(elvish))
+    XCTAssertEqual(elvish.commands()?.hasMarks, false)
+  }
+
+  /// Catches a bash prompt that hands the token to every program. With `promptvars` off, bash cannot
+  /// look the token up as it draws, so the prompt variables hold it, and an exported one is in each
+  /// child's environment. `set -a` exports whatever the script assigns.
+  ///
+  /// Such a prompt loses its export. It keeps it with `promptvars` on, where the prompt holds only
+  /// the name of the token's variable. `testBashReportsItsCommands` covers that.
+  func testAnExportedBashPromptNeverCarriesTheToken() async throws {
+    for extra in ["", "set -a\n"] {
+      try write(
+        "\(extra)shopt -u promptvars\nexport PS0='' PS1='ready> ' PS2='more> '\n",
+        to: ".bash_profile")
+
+      let session = try startShell(.bash)
+      _ = try await prompt(of: session)
+
+      for change in ["true", "PS1='again> '; export PS1"] {
+        _ = try await run(change, in: session)
+        let listed = try await run("/usr/bin/env", in: session)
+        let environment = try text(.output, of: listed.number, in: session)
+        XCTAssertTrue(environment.contains("GHOSTTY_SHELL_FEATURES="), environment)
+        XCTAssertNil(environment.firstMatch(of: /token=[0-9a-f]{32}/), environment)
+        XCTAssertFalse(environment.contains("\nPS1="), environment)
+      }
+    }
+  }
+
+  // MARK: Prompts
+
+  /// Catches a bash prompt that writes the name of the token's variable in its marks, and a script
+  /// that never marks a command's start. With `promptvars` off, bash expands no variable in a
+  /// prompt, and runs nothing from `PS0`.
+  func testBashMarksItsPromptWithoutPromptVariables() async throws {
+    try write("shopt -u promptvars\nPS1='ready> '\n", to: ".bash_profile")
+
+    let session = try startShell(.bash)
+    _ = try await prompt(of: session)
+
+    let result = try await run("(exit 3)", in: session)
+    XCTAssertEqual(result.exitCode, 3)
+    XCTAssertEqual(try text(.line, of: result.number, in: session), "(exit 3)")
+
+    // Turned on again, a prompt marks itself the usual way.
+    _ = try await run("shopt -s promptvars", in: session)
+    let after = try await run("(exit 4)", in: session)
+    XCTAssertEqual(try text(.line, of: after.number, in: session), "(exit 4)")
+  }
+
+  /// Catches a script that writes no mark of its own when a prompt framework's mark is already in
+  /// the prompt. The framework's mark has no token, so nothing would be numbered.
+  func testAPromptFrameworksMarkDoesNotReplaceTheScripts() async throws {
+    try write(
+      """
+      precmd_functions+=(theme)
+      theme() { PS1=$'%{\\e]133;A\\a%}theme> %{\\e]133;B\\a%}' }
+
+      """, to: ".zshrc")
+
+    let session = try startShell(.zsh)
+    _ = try await prompt(of: session)
+
+    for code in 1...3 {
+      let result = try await run("(exit \(code))", in: session)
+      XCTAssertEqual(result.exitCode, code)
+      XCTAssertEqual(try text(.line, of: result.number, in: session), "(exit \(code))")
+    }
+  }
+
+  /// Catches a right prompt read as part of the command line, and a theme that draws its prompt
+  /// again counted as a new command. The prompt has two lines, and a resize makes zsh redraw it.
+  func testARedrawnPromptWithARightSideIsOneCommand() async throws {
+    try write(
+      "PS1=$'top line\\nready> '\nRPROMPT=right\nTRAPWINCH() { zle && zle reset-prompt }\n",
+      to: ".zshrc")
+
+    let session = try startShell(.zsh)
+    let number = try await prompt(of: session)
+
+    for width in [500, 700, 420] {
+      session.resize(to: CGSize(width: width, height: 400))
+      let columns = session.gridSize.columns
+      try await waitUntil("the prompt drawn for \(columns) columns") {
+        screen(session).split(separator: "\n").contains { $0.hasSuffix("right") }
+      }
+      XCTAssertEqual(session.commands()?.visible.last?.number, number)
+    }
+
+    let result = try await run("true", in: session)
+    XCTAssertEqual(result.number, number)
+    XCTAssertEqual(try text(.line, of: number, in: session), "true")
+  }
+
+  /// Catches bash's second mark for one prompt, or a continuation prompt, counted as a command. It
+  /// also catches a line of more than one row that loses its later rows.
+  func testAContinuedLineInBashIsOneCommand() async throws {
+    let session = try startShell(.bash)
+    let number = try await prompt(of: session)
+
+    session.send(text: "echo one \\")
+    try press(session, keyCode: 0x24, characters: "\r")
+    try await waitUntil("the continuation prompt") { screen(session).contains("\n> ") }
+    XCTAssertEqual(session.commands()?.visible.last?.number, number)
+
+    let result = try await run("two", in: session)
+    XCTAssertEqual(result.number, number)
+    XCTAssertEqual(try text(.output, of: number, in: session), "one two\n")
+    XCTAssertEqual(session.commands()?.visible.count, 2)
+  }
+
+  // MARK: Rows
+
+  /// Catches a command whose rows are lost, or whose text changes, when a resize reflows them. The
+  /// output has a blank row and a row that wraps.
+  func testAReflowKeepsEachCommandsRows() async throws {
+    let session = try startShell(.zsh)
+    _ = try await prompt(of: session)
+
+    let long = String(repeating: "0123456789", count: 9)
+    let output = "top\n\n\(long)\n\nend\n"
+    let result = try await run("print 'top\\n\\n\(long)\\n\\nend'", in: session)
+    let after = try await run("(exit 4)", in: session)
+
+    for width in [300, 800, 420] {
+      session.resize(to: CGSize(width: width, height: 400))
+      _ = try await prompt(of: session)
+
+      XCTAssertEqual(try text(.output, of: result.number, in: session), output, "\(width)")
+
+      let commands = try XCTUnwrap(session.commands()).visible
+      let shown = try XCTUnwrap(commands.first { $0.number == result.number })
+      let lines = screen(session).split(separator: "\n", omittingEmptySubsequences: false)
+
+      // The text leaves out blank rows at the top of the view, so only distances compare.
+      let top = try XCTUnwrap(lines.firstIndex(of: "top"))
+      let end = try XCTUnwrap(lines.lastIndex(of: "end"))
+      let next = try XCTUnwrap(lines.firstIndex { $0.hasSuffix("(exit 4)") })
+      let below = try XCTUnwrap(commands.first { $0.number == after.number })
+      XCTAssertEqual(end - top, shown.output.count - 1, "\(width)")
+      XCTAssertEqual(next - top, below.line.lowerBound - shown.output.lowerBound, "\(width)")
+      XCTAssertEqual(shown.result.exitCode, 0)
+      XCTAssertEqual(commands.first { $0.number == after.number }?.result, after)
+
+      for (above, below) in zip(commands, commands.dropFirst()) {
+        XCTAssertEqual(above.rows.upperBound, below.rows.lowerBound, "\(width)")
+      }
+    }
+  }
+
+  /// Catches a result that moves to another command once scrollback drops the oldest, and a dropped
+  /// command that still reads. The command that fills the scrollback loses its own prompt and is
+  /// still found by the rows that are left. The output is read in pieces.
+  func testTrimmingDropsTheOldestCommandsOnly() async throws {
+    let session = try startShell(.zsh)
+    _ = try await prompt(of: session)
+
+    let oldest = try await run("(exit 3)", in: session)
+    let large = try await run("seq 400000; (exit 5)", in: session, timeout: .seconds(120))
+    let newest = try await run("(exit 6)", in: session)
+
+    for part in [TerminalCommandPart.line, .output] {
+      XCTAssertThrowsError(try text(part, of: oldest.number, in: session)) {
+        XCTAssertEqual($0 as? TerminalCommandReadError, .gone)
+      }
+    }
+
+    XCTAssertEqual(large.exitCode, 5)
+    XCTAssertEqual(session.commands()?.lastFinished, newest)
+
+    let commands = try XCTUnwrap(session.commands()).visible
+    let shown = try XCTUnwrap(commands.first { $0.number == large.number })
+    XCTAssertEqual(shown.result, large)
+    XCTAssertFalse(shown.startsInView)
+
+    // What is left of the command is at the top of the scrollback, and its prompt is not.
+    let view = try XCTUnwrap(session.view as? GhosttySurfaceView)
+    XCTAssertTrue(view.bindingAction("scroll_to_top"))
+    try await waitUntil("the top") { session.commands()?.visible.last?.number == large.number }
+    XCTAssertEqual(session.commands()?.visible.map(\.startsInView), [false])
+
+    let start = try session.readCommand(large.number, part: .output, from: nil, maxRows: 1000)
+    XCTAssertTrue(start.isTrimmed)
+    XCTAssertNotNil(start.next)
+
+    let rows = try text(.output, of: large.number, in: session).split(separator: "\n")
+    XCTAssertEqual(rows.last, "400000")
+    XCTAssertEqual(rows.compactMap { Int($0) }, Array((400_001 - rows.count)...400_000))
+  }
+
+  /// Catches a command that survives a clear or a reset, at its old place or at the top of the
+  /// screen, and a number given out a second time.
+  ///
+  /// The `clear` that macOS brings only scrolls the screen into scrollback, so its command must
+  /// leave the view and still read right. The other two erase scrollback as well.
+  func testAClearAndAResetEndTheirCommands() async throws {
+    let session = try startShell(.zsh)
+    var last = try await prompt(of: session)
+
+    for (clear, erases) in [
+      ("/usr/bin/clear", false), ("printf '\\033[H\\033[2J\\033[3J'", true),
+      ("printf '\\033c'", true),
+    ] {
+      let before = try await run("echo text", in: session)
+      XCTAssertEqual(before.number, last)
+
+      let clearing = try await run(clear, in: session)
+      last = try await prompt(of: session)
+
+      XCTAssertLessThan(before.number.rawValue, clearing.number.rawValue)
+      XCTAssertLessThan(clearing.number.rawValue, last.rawValue)
+      XCTAssertFalse(
+        session.commands()?.visible.contains { $0.number == before.number } ?? true, clear)
+
+      if erases {
+        XCTAssertThrowsError(try text(.output, of: before.number, in: session), clear) {
+          XCTAssertEqual($0 as? TerminalCommandReadError, .gone)
+        }
+      } else {
+        XCTAssertEqual(try text(.output, of: before.number, in: session), "text\n")
+      }
+    }
+
+    session.perform(.clearScreen)
+    try await waitUntil("the menu's clear") {
+      session.commands()?.visible.map(\.state) == [.prompt]
+    }
+  }
+
+  // MARK: Changes
+
+  /// The `commandsChanged` events of one session, and what the session said on the last one.
+  @MainActor
+  private final class Reports {
+    private(set) var count = 0
+    private(set) var last: TerminalCommands?
+
+    init(_ session: any TerminalSession) {
+      session.onEvent = { [unowned self, unowned session] in
+        guard case .commandsChanged = $0 else { return }
+
+        count += 1
+        last = session.commands()
+      }
+    }
+
+    func forget() {
+      count = 0
+      last = nil
+    }
+  }
+
+  /// Makes one change, and waits for a report of it that shows what the session settles on.
+  ///
+  /// Nothing may change by itself between the reset and the change, or the wait would miss it. So a
+  /// command here ends on a key press, not after a time.
+  private func expectReport(
+    of what: String, in session: any TerminalSession, to reports: Reports,
+    showing expected: (TerminalCommands) -> Bool = { _ in true }, after change: () throws -> Void
+  ) async throws {
+    try await settle { reports.count }
+    reports.forget()
+    try change()
+    try await waitUntil("a report of \(what)") { reports.last.map(expected) ?? false }
+
+    try await settle { reports.count }
+    XCTAssertEqual(reports.last?.visible.map(\.rows), session.commands()?.visible.map(\.rows), what)
+    XCTAssertEqual(
+      reports.last?.visible.map(\.startsInView), session.commands()?.visible.map(\.startsInView),
+      what)
+    XCTAssertEqual(
+      reports.last?.visible.map(\.state), session.commands()?.visible.map(\.state), what)
+    XCTAssertEqual(reports.last?.lastFinished, session.commands()?.lastFinished, what)
+  }
+
+  /// Catches a change that is not reported: a command that starts or ends, a view that scrolls by
+  /// the wheel or by a key press, a clear, and a reset. Each wait starts from no event at all.
+  func testEachChangeIsReported() async throws {
+    let session = try startShell(.zsh)
+    let reports = Reports(session)
+
+    _ = try await prompt(of: session)
+    _ = try await run("seq 200", in: session)
+    let last = try await run("seq 200", in: session)
+
+    try await expectReport(
+      of: "a start", in: session, to: reports,
+      showing: { $0.visible.last?.state == .running },
+      after: { try enter("read -rs go", in: session) })
+    try await expectReport(
+      of: "an end", in: session, to: reports,
+      showing: { $0.lastFinished != last && $0.visible.last?.state == .prompt },
+      after: { try press(session, keyCode: 0x24, characters: "\r") })
+    _ = try await prompt(of: session)
+
+    let view = try XCTUnwrap(session.view as? GhosttySurfaceView)
+    let wheel = try XCTUnwrap(
+      CGEvent(
+        scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 2500, wheel2: 0,
+        wheel3: 0
+      ).flatMap(NSEvent.init(cgEvent:)))
+    try await expectReport(of: "a wheel scroll", in: session, to: reports) {
+      view.scrollWheel(with: wheel)
+    }
+    try await expectReport(of: "a key press that scrolls down", in: session, to: reports) {
+      try press(session, keyCode: 0, characters: "a")
+    }
+
+    // The shell waits in a program that prints nothing, so it draws no prompt after either.
+    try press(session, keyCode: 0x33, characters: "\u{7F}")
+    for action in ["clear_screen", "reset"] {
+      _ = try await run("seq 3", in: session)
+      try enter("/bin/sh -c 'read go'", in: session)
+      try await waitUntil("the program") { session.commands()?.visible.last?.state == .running }
+
+      let before = session.commands()?.visible.count ?? 0
+      try await expectReport(
+        of: action, in: session, to: reports, showing: { $0.visible.count < before },
+        after: { view.bindingAction(action) })
+
+      try press(session, keyCode: 0x24, characters: "\r")
+      _ = try await prompt(of: session)
+    }
+  }
+
+  /// Catches a scroll or a jump that moves the view with no report. One output fills the view
+  /// before and after the scroll by a row, so only the command's first row tells the two apart.
+  func testEachWayToMoveTheViewIsReported() async throws {
+    let session = try startShell(.zsh)
+    let reports = Reports(session)
+    let view = try XCTUnwrap(session.view as? GhosttySurfaceView)
+
+    _ = try await prompt(of: session)
+    let first = try await run("seq 1000 1200", in: session)
+    let second = try await run("seq 2000 2200", in: session)
+
+    func shows(_ number: TerminalCommandNumber, start: Bool) -> (TerminalCommands) -> Bool {
+      {
+        $0.visible.count == 1 && $0.visible[0].number == number
+          && $0.visible[0].startsInView == start
+      }
+    }
+
+    for (action, expected) in [
+      ("jump_to_prompt:-1", shows(second.number, start: true)),
+      ("scroll_page_lines:1", shows(second.number, start: false)),
+      ("scroll_page_lines:-1", shows(second.number, start: true)),
+      ("scroll_to_top", { $0.visible.first?.number == first.number }),
+      ("scroll_to_row:100", shows(first.number, start: false)),
+      ("scroll_to_bottom", { $0.visible.last?.state == .prompt }),
+    ] {
+      try await expectReport(
+        of: action, in: session, to: reports, showing: expected,
+        after: { XCTAssertTrue(view.bindingAction(action)) })
+    }
+
+    // The search thread moves the view, to a match that is out of sight.
+    XCTAssertTrue(view.bindingAction("search:1005"))
+    try await expectReport(
+      of: "a search", in: session, to: reports,
+      showing: { $0.visible.first?.number == first.number },
+      after: { XCTAssertTrue(view.bindingAction("navigate_search:next")) })
+    view.bindingAction("end_search")
+
+    // The selection reaches past the bottom, so moving its end home scrolls up to it.
+    view.bindingAction("scroll_to_bottom")
+    try await waitUntil("the bottom") { session.commands()?.visible.last?.state == .prompt }
+    session.perform(.selectAll)
+    try await expectReport(
+      of: "a selection's end", in: session, to: reports,
+      showing: { $0.visible.first?.number == first.number },
+      after: { XCTAssertTrue(view.bindingAction("adjust_selection:home")) })
+
+    view.bindingAction("scroll_to_bottom")
+    try await waitUntil("the bottom") { session.commands()?.visible.last?.state == .prompt }
+    try await expectReport(
+      of: "a scroll to the selection", in: session, to: reports,
+      showing: { $0.visible.first?.number == first.number },
+      after: { XCTAssertTrue(view.bindingAction("scroll_to_selection")) })
+  }
+
+  /// Catches a reflow with no report. The program that runs draws nothing when the size changes,
+  /// and the shell under it is not at a prompt, so no output comes that would cause a report.
+  func testAReflowAloneIsReported() async throws {
+    let session = try startShell(.zsh)
+    let reports = Reports(session)
+    _ = try await prompt(of: session)
+
+    let long = String(repeating: "0123456789", count: 9)
+    try enter("echo \(long); /bin/sh -c 'read go'", in: session)
+    try await waitUntil("the output") {
+      session.commands()?.visible.last?.state == .running && screen(session).contains("\n0123")
+    }
+    let wide = try XCTUnwrap(session.commands()?.visible.last)
+
+    try await expectReport(
+      of: "a reflow", in: session, to: reports,
+      showing: { $0.visible.last.map { $0.output.count > wide.output.count } ?? false },
+      after: { session.resize(to: CGSize(width: 300, height: 400)) })
+    XCTAssertEqual(session.commands()?.visible.last?.state, .running)
+  }
+
+  /// Catches a reflow with no report when it leaves every row with the command it had. A line of one
+  /// and a half times the width takes two rows before and after, and only the end of its first row
+  /// moves. The command that runs under it is silent, as above.
+  func testAReflowThatMovesOnlyTheEndOfARowIsReported() async throws {
+    let session = try startShell(.zsh)
+    let reports = Reports(session)
+    _ = try await prompt(of: session)
+
+    let sized = try await run("echo $COLUMNS", in: session)
+    let columns = try XCTUnwrap(
+      Int(try text(.output, of: sized.number, in: session).trimmingCharacters(in: .newlines)))
+    let line = ": " + String(repeating: "x", count: columns * 3 / 2)
+    let long = try await run(line, in: session)
+    try enter("/bin/sh -c 'read go'", in: session)
+    try await waitUntil("the silent command") {
+      session.commands()?.visible.last?.state == .running
+    }
+
+    func first(_ commands: TerminalCommands) -> TerminalCommand? {
+      commands.visible.first { $0.number == long.number }
+    }
+
+    let narrow = try XCTUnwrap(session.commands())
+    XCTAssertEqual(first(narrow)?.firstRowTextEnd, columns)
+
+    try await expectReport(
+      of: "a reflow of the same rows", in: session, to: reports,
+      showing: { (first($0)?.firstRowTextEnd ?? 0) > columns },
+      after: { session.resize(to: CGSize(width: 880, height: 400)) })
+    XCTAssertEqual(session.commands()?.visible.map(\.rows), narrow.visible.map(\.rows))
+    XCTAssertEqual(
+      session.commands()?.visible.map(\.startsInView), narrow.visible.map(\.startsInView))
+  }
+
+  /// Catches a program that takes the alternate screen, or gives it back, with no report, or with
+  /// more than one. It also catches a report, or a command, that comes from the alternate screen.
+  /// The program scrolls that screen and writes marks there.
+  func testTheAlternateScreenIsReportedOnceEachWay() async throws {
+    let session = try start(
+      .program(
+        [
+          "/bin/sh", "-c",
+          """
+          stty -echo
+          printf '\\033]133;A\\007$ \\033]133;B\\007x\\r\\n\\033]133;C\\007out\\r\\n'
+          read go; printf '\\033[?1049h'; read go
+          printf '\\033]133;D;1\\007\\033]133;A\\007$ \\033]133;C\\007'
+          i=0; while [ $i -lt 200 ]; do echo row$i; i=$((i+1)); done
+          printf ALT-DONE; read go; printf '\\033[?1049l'; read go
+          """,
+        ], workingDirectory: .testing(home.path), fallbackDirectory: .testing(home.path)),
+      shell: "/bin/zsh")
+    let reports = Reports(session)
+    try await waitUntil("the command") { session.commands()?.visible.count == 1 }
+
+    try await expectReport(
+      of: "the alternate screen", in: session, to: reports, showing: { $0.isAlternateScreen },
+      after: { try press(session, keyCode: 0x24, characters: "\r") })
+    XCTAssertEqual(reports.last?.visible, [])
+    XCTAssertEqual(reports.last?.hasMarks, true)
+    XCTAssertEqual(reports.count, 1)
+
+    reports.forget()
+    try press(session, keyCode: 0x24, characters: "\r")
+    try await waitUntil("the alternate screen's rows") { screen(session).contains("ALT-DONE") }
+    try await settle { reports.count }
+    XCTAssertEqual(reports.count, 0)
+
+    try await expectReport(
+      of: "the primary screen", in: session, to: reports, showing: { !$0.isAlternateScreen },
+      after: { try press(session, keyCode: 0x24, characters: "\r") })
+    XCTAssertEqual(reports.count, 1)
+
+    let commands = try XCTUnwrap(session.commands()).visible
+    XCTAssertEqual(commands.count, 1)
+    XCTAssertTrue(try text(.output, of: commands[0].number, in: session).hasPrefix("out\n"))
+  }
+
+  // MARK: Helpers
+
+  private func write(_ text: String, to name: String) throws {
+    try Data(text.utf8).write(to: home.appending(path: name))
+  }
+
+  private func startShell(_ shell: TestShell) throws -> any TerminalSession {
+    try start(
+      .loginShell(
+        workingDirectory: .testing(home.path), fallbackDirectory: .testing(home.path)),
+      shell: shell.install(home: home))
+  }
+
+  private func start(_ launch: TerminalLaunch, shell: String) throws -> any TerminalSession {
+    let engine = try TestTerminal.makeEngine(
+      configDirectory: sandbox.appending(path: "config-\(engines.count)"), home: home, shell: shell,
+      pasteboard: pasteboard)
+    engines.append(engine)
+
+    let content = try XCTUnwrap(window.contentView)
+    let session = try engine.makeSession(
+      launch: launch, clipboardPolicy: .interactive, area: TerminalArea(filling: content))
+    sessions.append(session)
+    session.view.frame = content.bounds
+    content.addSubview(session.view)
+    session.setFocused(true)
+
+    return session
+  }
+
+  private func screen(_ session: any TerminalSession) -> String {
+    session.view.accessibilityValue() as? String ?? ""
+  }
+
+  private func waitUntil(
+    _ description: String, timeout: Duration = .seconds(20), _ condition: () -> Bool
+  ) async throws {
+    let deadline = ContinuousClock.now + timeout
+
+    while !condition() {
+      if ContinuousClock.now > deadline {
+        let session = sessions.last
+        XCTFail(
+          "timed out waiting for \(description). Commands:\n"
+            + "\(String(describing: session?.commands()))\nScreen:\n\(session.map(screen) ?? "")")
+        throw CancellationError()
+      }
+
+      try await Task.sleep(for: .milliseconds(20))
+    }
+  }
+
+  /// Returns once `value` has stood still for a while, so a later change has a cause of its own.
+  private func settle(_ value: () -> Int) async throws {
+    var last = value()
+    var still = 0
+
+    while still < 15 {
+      try await Task.sleep(for: .milliseconds(20))
+      still = value() == last ? still + 1 : 0
+      last = value()
+    }
+  }
+
+  /// Waits for an idle prompt at the end of the view, and returns its number.
+  private func prompt(of session: any TerminalSession) async throws -> TerminalCommandNumber {
+    try await waitUntil("a prompt") {
+      session.commands()?.visible.last?.state == .prompt && !session.isRunningSomething
+    }
+
+    return try XCTUnwrap(session.commands()?.visible.last).number
+  }
+
+  /// `send(text:)` pastes, and a shell does not run a pasted newline. Return is a real key event.
+  private func enter(_ command: String, in session: any TerminalSession) throws {
+    session.send(text: command)
+    try press(session, keyCode: 0x24, characters: "\r")
+  }
+
+  /// Runs one command at an idle prompt, and returns its result once the next prompt is up.
+  private func run(
+    _ command: String, in session: any TerminalSession, timeout: Duration = .seconds(20)
+  ) async throws -> TerminalCommandResult {
+    let before = session.commands()?.lastFinished?.number
+    try enter(command, in: session)
+
+    try await waitUntil("the end of \(command)", timeout: timeout) {
+      guard let commands = session.commands(), let last = commands.lastFinished else {
+        return false
+      }
+
+      return last.number != before && commands.visible.last?.state == .prompt
+    }
+
+    return try XCTUnwrap(session.commands()?.lastFinished)
+  }
+
+  /// All of a command's line or output, read in pieces.
+  private func text(
+    _ part: TerminalCommandPart, of number: TerminalCommandNumber, in session: any TerminalSession
+  ) throws -> String {
+    var text = ""
+    var position: TerminalCommandReadPosition?
+
+    repeat {
+      let piece = try session.readCommand(number, part: part, from: position, maxRows: 5000)
+      text += piece.text
+      position = piece.next
+    } while position != nil
+
+    return text
+  }
+
+  private func press(_ session: any TerminalSession, keyCode: UInt16, characters: String) throws {
+    for type in [NSEvent.EventType.keyDown, .keyUp] {
+      let event = try XCTUnwrap(
+        NSEvent.keyEvent(
+          with: type, location: .zero, modifierFlags: [], timestamp: 0,
+          windowNumber: window.windowNumber, context: nil, characters: characters,
+          charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode))
+
+      if type == .keyDown {
+        session.view.keyDown(with: event)
+      } else {
+        session.view.keyUp(with: event)
+      }
+    }
+  }
+}
