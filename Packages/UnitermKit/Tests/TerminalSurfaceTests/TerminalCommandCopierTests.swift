@@ -124,6 +124,10 @@ final class TerminalCommandCopierTests: XCTestCase {
   /// Catches an older copy that writes over a newer one, or goes on reading once replaced. It also
   /// catches a newer copy that reads while the older one still does, whose late first piece would
   /// take the terminal's one place from it.
+  ///
+  /// It proves that the copier calls its wait before the newer read. It does not prove that the
+  /// default wait awaits the older reading, since the test passes a wait of its own. Telling that a
+  /// wait did not return early takes a time limit.
   func testANewerCopyCancelsTheOlder() async {
     let old = ScriptedReader([piece("old\n", next: 1), piece("rest\n")])
     let new = ScriptedReader([piece("new\n")])

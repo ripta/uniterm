@@ -1362,10 +1362,10 @@ Added 2026-11-01 by amendment. It can run before or after the user records M9.
   from memory. Applets now hear a `willQuit` event before the last layout save.
 - 2026-12-21: Superseded in part by UTERM-085. The terminal's exit code segment showed a failed code from any shell's
   marks. UTERM-085 takes marks only from the tab's own shell, so a remote shell reached from such a tab no longer shows
-  its failed exit codes there. Also superseded in part by UTERM-085, recorded 2026-12-23: the scrollback restore of
-  2026-11-26. A quit saved each tab's scrollback as plain text, and a launch showed that text. A tab with commands now
-  has a marks file beside the text, the launch replays marks and command lines with it, and a replay not yet shown is
-  saved again.
+  its failed exit codes there.
+- 2026-12-23: Superseded in part by UTERM-085. The scrollback restore of 2026-11-26 had a quit save each tab's
+  scrollback as plain text, and a launch show that text. A tab with commands now has a marks file beside the text, the
+  launch replays marks and command lines with it, and a replay not yet shown is saved again.
 
 ## References
 
