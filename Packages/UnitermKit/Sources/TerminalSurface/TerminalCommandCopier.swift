@@ -23,6 +23,7 @@ final class TerminalCommandCopier {
 
   private let pasteboard: NSPasteboard
   private let chunkRows: Int
+  private let awaitPrevious: @Sendable (Task<Gathered, Never>) async -> Void
   private var latest = 0
 
   /// The newest copy's reading. The next one waits for it to end, since the terminal keeps the place
@@ -32,9 +33,17 @@ final class TerminalCommandCopier {
   /// True while the copier keeps the newest copy's reading, and with it the text. A test reads it.
   var keepsText: Bool { reading != nil }
 
-  init(pasteboard: NSPasteboard, chunkRows: Int = TerminalCommandCopier.chunkRows) {
+  /// `awaitPrevious` is how a newer copy waits for the reading before it to end. A test replaces it
+  /// to learn that the newer copy is waiting.
+  init(
+    pasteboard: NSPasteboard, chunkRows: Int = TerminalCommandCopier.chunkRows,
+    awaitPrevious: @escaping @Sendable (Task<Gathered, Never>) async -> Void = {
+      _ = await $0.value
+    }
+  ) {
     self.pasteboard = pasteboard
     self.chunkRows = chunkRows
+    self.awaitPrevious = awaitPrevious
   }
 
   func copy(
@@ -47,11 +56,12 @@ final class TerminalCommandCopier {
     let changes = pasteboard.changeCount
     let rows = chunkRows
     let previous = reading
+    let awaitPrevious = awaitPrevious
 
     previous?.cancel()
 
     let gathering = Task.detached(priority: .userInitiated) {
-      _ = await previous?.value
+      if let previous { await awaitPrevious(previous) }
 
       return Self.gather(number, part: part, from: reader, chunkRows: rows)
     }
@@ -69,7 +79,7 @@ final class TerminalCommandCopier {
     }
   }
 
-  private enum Gathered: Sendable {
+  enum Gathered: Sendable {
     case text(String, trimmed: Bool)
     case failed(TerminalCommandCopyOutcome)
   }

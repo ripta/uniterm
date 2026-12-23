@@ -4,8 +4,9 @@
 **Triaged:** 2026-12-12 (part fixed; what is left may be by design, which the user decides; see "Triage 2026-12-12,
 second run")
 **Estimate:** small; one decision left, and it is the user's. Each tab's writes are already capped, at 1 MiB of text
-and 8 MiB of command marks, so the question is whether a quit may do that bounded work for each tab on the main
-thread. See "Triage 2026-12-12, second run".
+and 8 MiB of command marks. Before them, a tab with command marks is walked over its whole primary screen, bounded by
+Ghostty's 50 MB default and not by 1 MiB. So the question is whether a quit may do that bounded work for each tab on
+the main thread. See "Triage 2026-12-12, second run".
 **Found:** 2026-12-10, by the critic that checked the fix for
 `20261207-terminal-restore-reads-scrollback-files-on-main-thread.md`
 
@@ -115,7 +116,9 @@ saw 5 sweeps for 5 tabs before the fix, and sees 1 now.
 Files changed: `TerminalApplet/ScrollbackStore.swift` and `TerminalApplet/TerminalApplet.swift`.
 
 What is left: a quit still writes at most 1 MiB of text and 8 MiB of command marks for each shell tab, on the main
-thread. One measurement on this machine, in a script and not in a test: 100 atomic writes of 1 MiB took 0.10 s.
+thread. It also walks each tab's whole primary screen for the marks, which Ghostty's 50 MB default bounds and 1 MiB
+does not. With 29,042 commands the walk was about 30 ms of the 70 ms that a tab's save took. One measurement on this
+machine, in a script and not in a test: 100 atomic writes of 1 MiB took 0.10 s.
 
 The one decision left is whether ADR-08 allows that. Its Decision says "The main thread may do local work whose
 duration uniterm bounds, such as a write of a known, small size."

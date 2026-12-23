@@ -1459,8 +1459,8 @@ new file mode 100644
 +/// An output is read in chunks of about the given number of rows, so that the
 +/// caller can let go of the terminal in between. Pass zero for the first
 +/// chunk, then the value each one returned. The place is kept through output,
-+/// a resize, and trimming. There is one read at a time: a new one ends the one
-+/// before, whose next chunk reports the command gone.
++/// a resize, and trimming. Only one place is kept. A newer output read of several chunks takes it,
++/// and the older read's next chunk then reports the command gone. Other reads leave it.
 +///
 +/// A read ends where the output stood when it began, so it ends even for a
 +/// command that prints faster than it can be read. Once the scrollback drops

@@ -152,6 +152,32 @@ final class TerminalScrollbackTests: XCTestCase {
     XCTAssertEqual(files(), ["\(plain).txt"])
   }
 
+  /// Catches a field added to, taken from, or renamed in the marks file while its version stays at 1,
+  /// which another build would read wrong. A change here needs a decision about the version first. An
+  /// optional field left nil is not encoded, so the fields are read from the types too.
+  func testTheMarksFileKeepsItsVersionOneShape() throws {
+    let command = TerminalSavedCommand(
+      prompt: 0, input: [2], output: 8, end: 15, release: 15, exitCode: 1, nanoseconds: 7,
+      line: "false")
+    let data = try XCTUnwrap(
+      ScrollbackMarks.encoded(for: TerminalScrollback(text: marked.text, commands: [command])))
+    let file = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let saved = try XCTUnwrap((file["commands"] as? [[String: Any]])?.first)
+
+    let fileKeys: Set = ["version", "textLength", "commands"]
+    let commandKeys: Set = [
+      "prompt", "input", "output", "end", "release", "exitCode", "nanoseconds", "line",
+    ]
+
+    XCTAssertEqual(file["version"] as? Int, 1)
+    XCTAssertEqual(Set(file.keys), fileKeys)
+    XCTAssertEqual(Set(saved.keys), commandKeys)
+
+    let marks = try JSONDecoder().decode(ScrollbackMarks.self, from: data)
+    XCTAssertEqual(Set(Mirror(reflecting: marks).children.compactMap(\.label)), fileKeys)
+    XCTAssertEqual(Set(Mirror(reflecting: command).children.compactMap(\.label)), commandKeys)
+  }
+
   /// Catches a marks file that the sweep misses. A build that knows no marks sweeps by the same
   /// suffix, reads only the text, and leaves the marks file behind it, which no ID reaches.
   func testAnOrphanedMarksFileIsNeverReadAndIsSwept() throws {

@@ -315,6 +315,9 @@ public protocol TerminalSession: AnyObject {
   /// other attributes are lost. While a program such as vim uses the alternate screen, this is that
   /// screen. While the session's replay is still being shown, it is the replay. Nil when there is no
   /// text.
+  ///
+  /// The app saves through `scrollbackWithCommands`, and nothing in it calls this. Tests read a
+  /// session's text here, and measure what the text alone costs.
   func scrollbackText() -> String?
 
   /// `scrollbackText` with where each command is in it, read under one lock. No commands come with
@@ -341,7 +344,8 @@ public protocol TerminalSession: AnyObject {
   /// works while a program holds the alternate screen too.
   ///
   /// An output can be as large as the scrollback, so it comes in pieces and the terminal runs on in
-  /// between. Pass nil for the first piece, then each piece's `next`.
+  /// between. Pass nil for the first piece, then each piece's `next`. `maxRows` applies to output
+  /// only. A line comes whole.
   func readCommand(
     _ number: TerminalCommandNumber, part: TerminalCommandPart,
     from position: TerminalCommandReadPosition?, maxRows: Int

@@ -188,8 +188,8 @@ diff --git i/include/ghostty.h w/include/ghostty.h
 +
 +// The text of one command, by its number, from the primary screen whichever
 +// screen is active. An output comes in chunks of about the given number of
-+// rows. Pass zero for the first chunk, then the next value of each one. A new
-+// read ends the one before. A read ends where the output stood when it began.
++// rows. Pass zero for the first chunk, then the next value of each one. Only a newer output
++// read of several chunks ends one part way. A read ends where the output stood when it began.
 +// It may run on any thread, and it sends the app no message. Free an OK result.
 +GHOSTTY_API ghostty_shell_command_read_e ghostty_surface_read_command(ghostty_surface_t,
 +                                                                      uint32_t number,

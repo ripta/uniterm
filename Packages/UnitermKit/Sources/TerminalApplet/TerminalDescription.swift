@@ -7,7 +7,8 @@ import os
 ///
 /// It is inert. Restoring a terminal starts a fresh shell in each tab's directory. It never runs a
 /// program. A program-mode terminal keeps its command here and shows it with a Run action. A shell
-/// tab saved at quit shows its earlier output again, as plain text above its first prompt.
+/// tab saved at quit shows its earlier output again above its first prompt, with each command marked
+/// as it was.
 public struct TerminalDescription: Codable, Equatable, Sendable {
   public enum Mode: String, Codable, Sendable {
     case shell

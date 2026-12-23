@@ -20,6 +20,12 @@
   with marks that are wrong" narrows it: a remote shell reached from a tab whose shell has its token no longer shows
   its failed exit codes there. UTERM-001 is implemented and frozen, so it gets a "Superseded in part by UTERM-085"
   marker once this proposal is accepted.
+- UTERM-001 — the scrollback restore it gained on 2026-11-26: "Each shell tab now saves its scrollback as plain text at
+  quit", narrowed. "Whether marks survive a restore" also saves a marks file beside the text, replays marks and command
+  lines with it, and saves a replay that is not yet shown. UTERM-001 gets the marker on that decision too.
+- UTERM-067 — its store inventory, "Each file stands alone and holds plain text" for terminal scrollback, narrowed. A
+  tab with commands has a marks file beside its text, which is read only with that text. UTERM-067 is implemented and
+  frozen, so it gets a "Superseded in part by UTERM-085" marker.
 - UTERM-002 — the command palette. "What a command without marks shows, or with marks that are wrong" gives the
   command registry a reason for an unavailable command, which the palette row shows for any applet's command.
 - UTERM-013 — "A disabled remap or uniterm item consumes the key. A disabled applet item lets the key go on to the
@@ -31,10 +37,17 @@
 
 ## ADR Deviations
 
-- ADR-18 (proposed), P2, advisory: data a build cannot read is kept as written. A marks file of a newer version is read
-  as no commands, and the restore then removes it with its text, so this build deletes it. The marks describe a text
-  that the restore consumes, so marks kept past it would describe nothing. ADR-18 is not accepted, and its guarantee
-  starts at version 1 of uniterm, so it does not bind yet.
+- ADR-08, no carve-out, left to the user: a quit saves every shell tab on the main thread. Each tab's work has a named
+  bound, the scrollback limit for the walk and 1 MiB and 8 MiB for the writes. The number of tabs has none, so the
+  wait at quit has none. This proposal adds the walk for the marks and the marks file, which take a tab with 29,042
+  commands from about 6 ms to about 70 ms. The wait at quit predates it, and is filed as
+  `bugs/20261210-quit-writes-every-tabs-scrollback-on-main-thread.md`. That bug's fix is the user's call.
+- ADR-18 (proposed), P1 and P2, advisory: data a build cannot read costs no readable data, and is kept as written. A
+  marks file gives no commands when it is unreadable, of another version, over 8 MiB, for a text of another length, or
+  does not fit its text. The restore then removes it with its text, so this build deletes it. One command that does not
+  fit drops every command in the file, against P1. An older build never opens a marks file, and its sweep of old files
+  removes it unread. The marks describe a text that the restore consumes, so marks kept past it would describe nothing.
+  ADR-18 is not accepted, and its guarantee starts at version 1 of uniterm, so it does not bind yet.
 
 ## Summary
 
@@ -577,8 +590,11 @@ session wrote before its first prompt, the file also holds where they start. The
 lock as the text, so output arriving between them shifts nothing. A command whose prompt is gone, or starts in the
 middle of a line, is left out. That walk runs on the main thread over the whole primary screen, and the 1 MiB and 8 MiB
 caps limit only what it gives back. Its bound is Ghostty's scrollback limit, which uniterm does not set, so the pinned
-default of 50 MB of pages applies to each terminal. A quit pays it once for each tab, and so does closing a tab. The
-file is at most 8 MiB, and a save that would pass that drops the oldest commands. A marks file that is unreadable, of
+default of 50 MB of pages applies to each terminal. A quit pays it once for each tab, and so does closing a tab. A
+restored session's start pays on the main thread too, before its shell starts, to prepare the text, mark it, and write
+the replay file. That was about 75 ms with 29,042 commands. At launch, the 1 MiB and 8 MiB caps of a save bound it, and
+the restore step has already read and decoded the marks file off the main thread. The file is at most 8 MiB, and a save
+that would pass that drops the oldest commands. A marks file that is unreadable, of
 another version, over the size, for a text of another length, or with a command that does not fit the text gives no
 commands, and the text replays plain. The terminal's saved payload does not change. The marks also travel with a
 restored tab that was never selected, and with a closed tab's undo entry, as its text does.
@@ -792,12 +808,15 @@ Amended 2026-12-22; see Decision Log.
 
 **Status:** DONE
 
+Amended 2026-12-23; see Decision Log.
+
 - A mockup of the gutter, the stripe, and the badge is shown to the user before the build
 - A finished command shows its stripe, and its details when its first row has room, as "Where a badge sits, and which
   commands get one" settles
 - A command line that fills its first row shows only the stripe, and no badge ever covers text
 - The gutter, the stripes, and the badges pass clicks and drags through to the terminal, except the right-click that
-  opens a command's context menu
+  opens a command's context menu. A click or a drag from the gutter carries no Command, so it opens no link there, and
+  a Command-triple-click there selects a line
 - The gutter's width never changes the grid's column count when marks first arrive
 - The stripe stays on its command's rows through scrolling, a resize, a text size change, and scrollback trimming
 - A command whose shell reported no exit code shows no code, and never reads as a failure
@@ -926,6 +945,9 @@ Amended 2026-12-22; see Decision Log.
 - The row count does not bound the first piece of an output of only blank lines, which walks every row to find where the
   output starts, or a command line, which is read whole. In the VM, the first took 1.5 to 1.9 ms over a scrollback of
   blank lines, and a line of 400,000 characters read in 1.0 ms.
+- A stripe's tooltip and accessibility label read the command line the same way, on the main thread, each time one is
+  asked for. The line is read whole, so only Ghostty's scrollback limit bounds the read. The applet then cleans the
+  whole line before it cuts it to 200 characters. That step was not measured.
 - The bash script marks a line break that `PS1` holds as it is. The test types a command under a two-line `PS1` after a
   resize, and read `ready> /bin/echo again` before the change. starship itself was not run again, since the VM no longer
   has it.
@@ -983,12 +1005,15 @@ Amended 2026-12-23; see Decision Log.
   scrollback. uniterm writes the file just before the launch, so nothing is known to cause this.
 - The save's cost on the main thread for each tab, at quit and at a tab's close, in the VM, with a debug build of the
   Swift side and a release build of libghostty. It is the session's read, then the store's encoding of the marks and its
-  two writes, measured apart. Over 58,000 rows with one command (406 KB), about 12 ms: the read is the same as the text
-  read alone, and the writes take under 1 ms. Over the same scrollback with 29,042 commands, about 70 ms at the median:
-  30 ms for the read, against 6 ms for the text alone, and 40 ms for a 3.1 MB marks file and the text.
+  two writes, measured apart. A quit pays both. A tab's close pays only the read, since it keeps the text and the marks
+  in memory for a reopen and writes nothing. Over 58,000 rows with one command (406 KB), a quit took about 12 ms: the
+  read is the same as the text read alone, and the writes take under 1 ms. Over the same scrollback with 29,042
+  commands, a quit took about 70 ms at the median: 30 ms for the read, against 6 ms for the text alone, and 40 ms for a
+  3.1 MB marks file and the text.
 - A restored session's start pays on the main thread to prepare the text, mark it, and write the replay file, before
   the shell starts. That is about 10 ms over the one-command scrollback, and about 75 ms with 29,042 commands, of which
-  marking takes 54 ms.
+  marking takes 54 ms. At launch, the marks file is read and decoded before that, in the restore step, which runs off
+  the main thread.
 
 ### M6: The user's checks
 
@@ -1260,6 +1285,19 @@ Checks that only a person can judge.
   Command Line under starship in bash. M2 and M3 left the VoiceOver checks to the user, and M4 left the copy under
   starship. The screenshot review comes from M6 itself, as in UTERM-084 M4. The last milestone now lists every check
   that waits. (work-queue, best guess)
+- 2026-12-23: Amended M2. Its check said: "The gutter, the stripes, and the badges pass clicks and drags through to the
+  terminal, except the right-click that opens a command's context menu". The gutter drops the Command key, as the entry
+  of 2026-12-22 on that key says, and the check now names what that leaves out. (work-queue, best guess)
+- 2026-12-23: Amended "Whether marks survive a restore". It named the main thread's cost of a save and said nothing of
+  a restored session's start, which also works on the main thread. The text now states that cost and what bounds it.
+  (work-queue, best guess)
+- 2026-12-23: Widened the ADR Deviations. The ADR-18 entry said only: "A marks file of a newer version is read as no
+  commands, and the restore then removes it with its text". Other doubts, a misfit command, and an older build's sweep
+  lose data the same way. An ADR-08 entry records the wait at quit, left to the user. Impacts gained UTERM-001's
+  scrollback restore and UTERM-067's store inventory. (work-queue)
+- 2026-12-23: ADR candidate (cuts across the system): a copy that finishes later never overwrites what reached the
+  clipboard after the user asked for it. Undecided. The inspector copy and the command copy follow it. By its code the
+  screenshot copy does not, filed as `bugs/20261223-a-slow-screenshot-copy-may-overwrite-a-newer-clipboard.md`.
 
 ## References
 

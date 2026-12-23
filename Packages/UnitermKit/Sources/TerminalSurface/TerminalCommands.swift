@@ -216,8 +216,8 @@ public enum TerminalCommandPart: Sendable, Equatable {
   case output
 }
 
-/// Where a read of a command goes on. Only the session that made it can use it, and a newer read
-/// ends it.
+/// Where a read of a command goes on. Only the session that made it can use it. The session keeps
+/// one, so a newer output read that comes in more than one piece ends it.
 public struct TerminalCommandReadPosition: Sendable, Equatable {
   let rawValue: UInt64
 }

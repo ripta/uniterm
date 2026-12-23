@@ -830,6 +830,71 @@ leaves out the gutter, the stripes, the codes, and the durations.
 - If the decision was about reading marks as data, captures stay as built.
 - If it was meant to cover pixels too, captures need a follow-up proposal.
 
+## Row review
+
+One reviewer read all six milestones together, with an ADR check beside it. It found no correctness or security defect
+in the product code, also in the rounds of fixes that no reviewer had seen. A fresh implementer made the fixes, which
+are one commit, "Tidy the command results after their review".
+
+### Checks
+
+All ran on the final files, in the VM.
+
+| Check | Result |
+|---|---|
+| `make fmt-check`, `lint`, `check`, `test-ci` | Pass |
+| `make test-package` | 8,054 tests, 2 failures, 45 skipped. Neither failure is this row's, below |
+| `make test-ghostty-patches` | 53 tests, pass |
+| `make ghostty-offline-check` | Pass |
+| `CommandMarksUITests`, `TerminalUITests` | 27 tests, 0 failures |
+
+- **Scope:** the full package suite, since product code changed. The patch checks, since two patch comments changed. The
+  two UI classes that read what the fixes touch.
+- **Reach check:** it found no reach. The patch edits are comments only.
+- **UI run:** it opened no session outside the build and left no crash report.
+- **Crash reports:** the package run left 4, all helpers that `FaultInjection.perform` ends on purpose.
+
+### Unowned failures
+
+Both failed in the full package run. Neither test is in a file this row changed.
+
+- `NetworkBodyTests.testARequestOfAnOldTargetIsExpiredAfterACrossSiteSwap` sent one body command where it expected
+  none. It failed again in a rerun of its class, then passed 3 of 3 runs with the fixes and 1 of 1 without them. The
+  fixes touch no browser code. A lead, not confirmed: the test's first read goes out before the page swap is noticed.
+- `SessionLeaderSignalTests.testAnOrdinaryProcessCanStopContinueAndEndTheWholeSession` reported that signal 17 did not
+  reach a member, in its SIGSTOP loop. Its class passed when rerun. It is already in `spec/flaky-tests.md`, from its
+  SIGKILL loop, and only that loop has tracing.
+
+The run handles both after the row, by the project's rule for flaky tests.
+
+### Findings
+
+| Finding | Disposition |
+|---|---|
+| A copier test waited 200 ms for something that must not happen | Fixed. The wait on the older copy is injected, and the test failed with the wait removed |
+| A constant that capped nothing, under a comment that said it did | Removed. The read's doc says what its limit covers |
+| Three doc comments said a newer read always ends the one before | Corrected. Behavior is unchanged |
+| A type's doc still said a saved tab comes back as plain text | Corrected |
+| Nothing forced a decision about the marks file's version when its fields change | A test now pins its keys |
+| M2's check did not say that a click from the gutter loses Command | Amended |
+| The settled restore text named no cost at a restored session's start | Amended. The marks file is decoded off the main thread at launch |
+| As built overstated the cost of a tab close | Corrected. A close pays only the read |
+| ADR-08: a quit saves every shell tab on the main thread, and the tab count has no bound | Recorded as a deviation, left to the user, below |
+| ADR-18: the deviation entry named one of five cases | Widened |
+| The quit-on-main-thread bug file left out the walk over the screen | Corrected |
+| Impacts left out UTERM-001's scrollback decision and UTERM-067's store list | Added, each with a marker in its own file |
+| `scrollbackText()` has no caller in the app since M5 | Kept, and its doc says so. A test still times it |
+
+### For the user
+
+- **ADR-08.** A quit saves each shell tab on the main thread. Each tab's cost has a bound, and the number of tabs has
+  none. The wait is older than this row, and `bugs/20261210-quit-writes-every-tabs-scrollback-on-main-thread.md`
+  leaves its fix to the user. This row makes a tab with 29,042 commands cost about 70 ms where it cost about 6. The
+  proposal lists it under ADR Deviations.
+- **An ADR candidate,** recorded as undecided in the proposal's Decision Log: a copy that finishes later never
+  overwrites what reached the clipboard after the user asked for it. It cuts across the inspector's copy, the command
+  copies, and the screenshot copy, and no ADR states it. The screenshot copy does not follow it today.
+
 ## Edits seen but not made by this run
 
 `proposals.py freeze` lists edits to implemented proposals UTERM-003, 017, 042, 058, 071, 072, and 075, all from outside this

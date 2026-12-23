@@ -32,9 +32,6 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
   /// The longest notification text that reaches the status bar.
   static let maximumMessageLength = 200
 
-  /// The most rows of a command line a stripe's tooltip reads.
-  private static let maximumLineRows = 8
-
   /// One tab: a session, and what the applet knows about it.
   @MainActor
   final class Tab {
@@ -1908,8 +1905,8 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
 
     if command.state == .prompt { return "Empty prompt" }
 
-    let line = try? session.readCommand(
-      number, part: .line, from: nil, maxRows: Self.maximumLineRows)
+    // A line comes whole, so the count of rows says nothing here.
+    let line = try? session.readCommand(number, part: .line, from: nil, maxRows: 0)
     let running = command.state == .running
 
     return CommandSummary.text(

@@ -22,6 +22,11 @@ final class TerminalCommandCopierTests: XCTestCase {
 
   private let number = TerminalCommandNumber(rawValue: 1)
 
+  private enum NewerCopy: Sendable {
+    case waits
+    case reads
+  }
+
   private var clipboard: String? { pasteboard.string(forType: .string) }
 
   private func piece(_ text: String, next: UInt64 = 0, trimmed: Bool = false)
@@ -123,17 +128,24 @@ final class TerminalCommandCopierTests: XCTestCase {
     let old = ScriptedReader([piece("old\n", next: 1), piece("rest\n")])
     let new = ScriptedReader([piece("new\n")])
     let gate = old.holdFirstRead()
-    let copier = TerminalCommandCopier(pasteboard: pasteboard)
+    let (progress, continuation) = AsyncStream.makeStream(of: NewerCopy.self)
+    let copier = TerminalCommandCopier(
+      pasteboard: pasteboard,
+      awaitPrevious: { previous in
+        continuation.yield(.waits)
+        _ = await previous.value
+      })
     let first = copier.copy(number, part: .output, from: old)
 
     await gate.reached()
-    let newRead = new.arrival()
+    new.onNextRead { continuation.yield(.reads) }
     let second = copier.copy(number, part: .output, from: new)
 
-    // A bounded wait for something that must not happen. A copier that reads beside the older copy
-    // gets there at once, and one that waits its turn never does while the older read is held.
-    let read = await signalled(newRead, within: .milliseconds(200))
-    XCTAssertFalse(read, "the newer copy read beside the older one")
+    // The older read is still held. The newer copy either starts to wait for it or reads beside it,
+    // and whichever it does first says which.
+    var steps = progress.makeAsyncIterator()
+    let step = await steps.next()
+    XCTAssertEqual(step, .waits, "the newer copy read beside the older one")
     gate.release()
 
     let outcomes = (await first.value, await second.value)
@@ -236,17 +248,6 @@ private func signalled(_ semaphore: DispatchSemaphore) async {
   }
 }
 
-/// Whether the semaphore is signalled before `limit` passes.
-private func signalled(_ semaphore: DispatchSemaphore, within limit: DispatchTimeInterval) async
-  -> Bool
-{
-  await withCheckedContinuation { continuation in
-    DispatchQueue.global().async {
-      continuation.resume(returning: semaphore.wait(timeout: .now() + limit) == .success)
-    }
-  }
-}
-
 /// Answers each read with the next scripted piece. It can hold the first read until the test lets it
 /// go on.
 private final class ScriptedReader: TerminalCommandReader, @unchecked Sendable {
@@ -270,7 +271,7 @@ private final class ScriptedReader: TerminalCommandReader, @unchecked Sendable {
     var answers: [Result<TerminalCommandText, TerminalCommandReadError>]
     var asked: [TerminalCommandReadPosition?] = []
     var hold: Hold?
-    var arrival: DispatchSemaphore?
+    var onNextRead: (@Sendable () -> Void)?
     var readOnMain: [Bool] = []
     var closed = false
   }
@@ -287,11 +288,9 @@ private final class ScriptedReader: TerminalCommandReader, @unchecked Sendable {
     return hold
   }
 
-  /// Signalled by the next read.
-  func arrival() -> DispatchSemaphore {
-    let semaphore = DispatchSemaphore(value: 0)
-    state.withLockUnchecked { $0.arrival = semaphore }
-    return semaphore
+  /// Runs `action` at the start of the next read.
+  func onNextRead(_ action: @escaping @Sendable () -> Void) {
+    state.withLockUnchecked { $0.onNextRead = action }
   }
 
   var asked: [TerminalCommandReadPosition?] { state.withLockUnchecked { $0.asked } }
@@ -310,8 +309,8 @@ private final class ScriptedReader: TerminalCommandReader, @unchecked Sendable {
     let (answer, hold) = state.withLockUnchecked { state in
       state.asked.append(position)
       state.readOnMain.append(onMain)
-      state.arrival?.signal()
-      state.arrival = nil
+      state.onNextRead?()
+      state.onNextRead = nil
       let hold = state.hold
       state.hold = nil
       return (state.answers.isEmpty ? .failure(.gone) : state.answers.removeFirst(), hold)
