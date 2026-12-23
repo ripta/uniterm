@@ -175,3 +175,4 @@
 | [20261223-a-data-pane-with-one-row-says-1-rows](20261223-a-data-pane-with-one-row-says-1-rows.md) | A data pane with one row says "1 rows" in the status bar | open |
 | [20261223-two-drop-functions-have-tests-and-no-caller-in-the-app](20261223-two-drop-functions-have-tests-and-no-caller-in-the-app.md) | `replaceSource(withDropped:)` and `raiseRefusedDropBanner` have tests and no caller in the app | open |
 | [20261223-the-flaky-test-count-never-reads-a-package-job](20261223-the-flaky-test-count-never-reads-a-package-job.md) | `flaky-clean-runs.py` wants a job named `package`, and CI names them `package (0)` and `package (1)` | open |
+| [20261222-closing-a-tab-can-hang-the-app-while-a-program-floods-it](20261222-closing-a-tab-can-hang-the-app-while-a-program-floods-it.md) | Closing a terminal tab can hang the app while its program floods it with messages | open |
