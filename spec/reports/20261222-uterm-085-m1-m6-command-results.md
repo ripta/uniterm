@@ -156,8 +156,8 @@ The slowest query stayed at 22 µs.
 - A command drawn above older rows can read with old text on its last row until the next prompt is drawn.
 - **M2:** place the duration from the text end the event reports. Mouse events that the gutter forwards must send a
   position first.
-- **M4:** `readCommand` runs on the main actor today, and `close()` frees the surface there. With starship in bash, a line
-  typed after a resize reads back with the prompt's last line in front.
+- **M4:** `readCommand` runs on the main actor today, and `close()` frees the surface there. With starship in bash, a
+  line typed after a resize reads back with the prompt's last line in front.
 
 ### Left to the user
 
@@ -165,8 +165,8 @@ The slowest query stayed at 22 µs.
 
 ### Changes outside the repo
 
-fish and elvish are installed in the `uniterm-ui` VM. The prompt themes used for the record were removed. `pkg`, `probe`,
-`zz4`, and `w.patch` in the VM's home folder are of unknown origin and were left alone.
+fish and elvish are installed in the `uniterm-ui` VM. The prompt themes used for the record were removed. `pkg`,
+`probe`, `zz4`, and `w.patch` in the VM's home folder are of unknown origin and were left alone.
 
 ## M2: stripes and details
 
@@ -374,8 +374,8 @@ All ran on the final files, in the VM.
   `TerminalCommandTests` at 42 tests and 0 failures.
 - **UI runs:** none opened a session outside the build, and none left a crash report.
 - **Crash reports:** the last package run left 4, all helpers that `FaultInjection.perform` ends on purpose.
-- **Test cost:** each new package test takes under 2.3 seconds, but for the two-line bash prompt test at 4.4. Each new UI
-  test takes 5.8 to 7.5 seconds.
+- **Test cost:** each new package test takes under 2.3 seconds, but for the two-line bash prompt test at 4.4. Each new
+  UI test takes 5.8 to 7.5 seconds.
 
 ### Review findings
 
@@ -452,8 +452,8 @@ All ran on the final files, in the VM.
 | `make ghostty-offline-check` | Pass |
 | `LayoutUITests`, `TabsUITests`, `WindowSlotUITests`, `CommandMarksUITests` | 41 tests, 0 failures |
 
-- **Widened from the plan:** the change reached one bug file, `bugs/20261210-quit-writes-every-tabs-scrollback-on-main-thread.md`,
-  whose stated size per tab it changes.
+- **Widened from the plan:** the change reached one bug file,
+  `bugs/20261210-quit-writes-every-tabs-scrollback-on-main-thread.md`, whose stated size per tab it changes.
 - **Reach check:** it found a reach into stored data, into security through the marks the terminal trusts, into access
   boundaries through the new file's permissions, and into formats only uniterm reads. The project's "Test Scope" rule
   keeps the full UI suite out, so the run added `ShortcutOwnershipUITests`, `RestoredGroupAdoptionUITests`, and
@@ -963,5 +963,6 @@ The report's last amendments follow in a commit of their own.
 
 ## Edits seen but not made by this run
 
-`proposals.py freeze` lists edits to implemented proposals UTERM-003, 017, 042, 058, 071, 072, and 075, all from outside this
-row. `proposals.py check` lists pending overrides the user has not answered on UTERM-048, 049, 052, 053, and 080.
+`proposals.py freeze` lists edits to implemented proposals UTERM-003, 017, 042, 058, 071, 072, and 075, all from
+outside this row. `proposals.py check` lists pending overrides the user has not answered on UTERM-048, 049, 052, 053,
+and 080.
