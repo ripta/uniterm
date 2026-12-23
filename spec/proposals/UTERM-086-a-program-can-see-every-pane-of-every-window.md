@@ -98,14 +98,17 @@ reads without asking, and a program declares a power".
 
 ### A uniterm terminal reads without asking, and a program declares a power
 
-Who may read the listing depends on where the caller runs.
+Who may read the listing depends on what the caller is.
 
 - A `uniterm` command run in a terminal session inside uniterm reads with no prompt and no grant. The shell already
-  runs as the user, in a pane the user made.
+  runs as the user, in a pane the user made. A session inside tmux or screen, in a uniterm terminal, counts as inside.
+- Code run in a REPL pane reads the same way, whether the user typed it or the REPL loaded it from a file. The app
+  cannot tell the two apart.
 - A script file or a controller package reads only while it holds a new power that it declares. The user approves the
-  power in the review the program already gets when it starts. No new kind of prompt is added.
-- A caller outside uniterm asks the user on each call and keeps no grant, as `uniterm open` does there
-  (`ScriptHost/ScriptOpen.swift:233`).
+  power in the review the program already gets. That holds wherever the program was started, from inside uniterm or
+  from outside. No new kind of prompt is added.
+- A bare `uniterm list` typed outside uniterm declares nothing. It asks the user on each call and keeps no grant, as
+  `uniterm open` does there (`ScriptHost/ScriptOpen.swift:233`).
 
 The read gives no control of any pane, tab, or window, and no target for any other power. A caller that may not read
 gets what it gets today.
@@ -124,11 +127,14 @@ that read without a grant. The carve-out is C3 in ADR-14.
 
 **Decided by:** user, 2026-12-22
 
-### A program's grant ends with its run, and a rate budget bounds it
+### A program's grant lasts as its other powers do, and a rate budget bounds it
 
-ADR-14 P15 says every power carries a bound. A program's grant of the new power ends when its run ends, and is never
-remembered. A budget also caps how often a program may list, in the table of "Budgets" in `docs/scripting.md`. The
-budget is what bounds a controller that never exits.
+ADR-14 P15 says every power carries a bound. A budget caps how often a program may list, in the table of "Budgets" in
+`docs/scripting.md`. The budget is what bounds a controller that never exits.
+
+The grant itself lasts as the program's other powers do. A script approved for a run holds it for that run. A
+controller the user trusted keeps it with the rest of its approval, so it runs unattended. A new version that adds the
+power asks once, as it does for any new power.
 
 **Decided by:** user, 2026-12-22
 
@@ -217,8 +223,8 @@ One verb, `uniterm list`, prints windows, their panes, and their tabs as a tree.
 
 ### The REPL pane reads as a terminal does
 
-Input the user types into a REPL pane reads the listing with no prompt, as a command in a terminal session does. A
-script file loaded there still declares the power.
+Code run in a REPL pane reads the listing with no prompt, as a command in a terminal session does. That covers a file
+the REPL loads.
 
 **Decided by:** user, 2026-12-22
 
@@ -232,8 +238,9 @@ with a message that says so. The limit comes from a measurement in the build.
 
 ### The listing is gathered window by window
 
-The app gathers one window in each turn of the main thread, and the caller reads the result in parts. Each window is
-consistent in itself. The result says when a window changed during the read. ADR-08 holds with no deviation.
+The app gathers one window in each turn of the main thread, and the caller reads the result in parts. A window's
+structure and counts are read in one turn and are exact. The heavy content of a very large window is read over several
+turns, and nothing is dropped. The result says when a window changed during the read. ADR-08 holds with no deviation.
 
 **Decided by:** user, 2026-12-22
 
@@ -267,8 +274,8 @@ program does. The wire changes in place at version 0.
 - The verb's exit statuses follow `uniterm open`, with one more for a refused read.
 - A command is in a uniterm terminal when it passes the test `uniterm open` uses for a caller inside a session
   (`openSession`, `ScriptHost/ScriptOpen.swift:176`).
-- The app's hello says whether it has the call, so a program never sends a call an older app would drop the connection
-  on.
+- The app's hello does not change. A program built apart from the app that calls the listing on an older app loses its
+  connection, which version 0 allows. `uniterm list` ships with the app and never meets an older one.
 - The JSON output is an external version, and stays at 0.
 
 **Decided by:** user, 2026-12-22
@@ -355,11 +362,20 @@ window, each pane's description, and every tab's sections, and several of those 
 
 ## Design Decisions (Open)
 
+### How an exec driver gets the read
+
+"Exec drivers get the query too" is settled. An exec driver's powers are not granted by a declaration
+(`docs/scripting.md:438`), so how it gets this one is open.
+
 ### The caps and the measured limits
 
-The values come from measurement in M2: the cap on each text field and on a description's payload, the limit on one
-turn of the main thread, and what happens to a window whose single read passes that limit. A string is 4,096 bytes at
-most on the wire today.
+The values come from measurement in M2: the cap on each text field and on a description's payload, and the limit on
+one turn of the main thread. A string is 4,096 bytes at most on the wire today.
+
+### How a session inside tmux is recognised
+
+The test `uniterm open` uses follows process ancestry, and tmux and screen break that chain. A way to recognise such a
+session is found first in M4. If none is sound, the question returns to the user.
 
 ## Risks
 
@@ -388,8 +404,8 @@ most on the wire today.
   over. Likelihood: high, impact: medium. Mitigation: a field reaches the listing only by its own decision, and the
   test that pins the exact field set fails when the snapshot gains one.
 - **A program that uses the call loses its session on an older app.** The older app drops the connection without a
-  refusal. Likelihood: low while the command ships inside the app, impact: medium. Mitigation: the app's hello
-  says whether it has the call, so a program does not send it to an app that lacks it.
+  refusal. Likelihood: low while the command ships inside the app, impact: medium. Accepted by the user: every
+  external version is 0, and announcing the call in the hello would break every native controller already built.
 - **A listing is stale when it is used.** A pane can close between the listing and the next command. Likelihood:
   high, impact: low. Accepted: an identity names the same place until it closes and is never given to another
   place, so a stale one fails and never lands elsewhere.
@@ -406,7 +422,10 @@ most on the wire today.
 - A program that holds every other power and neither level is refused the listing by name
 - A program that holds the structure level alone receives no content field
 - Holding the power changes no reply of `list-panes`, `list-windows`, `find-panes`, or `find-tabs`
-- The grant ends with the run. Nothing is stored, and the next run asks again
+- A script holds the grant for its run. A trusted controller keeps it with its other powers, and a new version that
+  adds it asks once
+- A script or a package started from outside uniterm that declares the power is reviewed as any declared program is,
+  and then lists without asking again
 - Revoking the approval ends the power in every window
 - A listing past the rate budget is refused by name, the budget is in the table of "Budgets" in `docs/scripting.md`,
   and a test pins it
@@ -436,6 +455,8 @@ most on the wire today.
   no later part
 - The app gathers one window in each turn of the main thread, and the result says when a window changed during the
   read
+- A window's structure and counts come from one turn, and the heavy content of a very large window comes over several,
+  with nothing dropped
 - The time one turn holds the main thread stays within the measured limit, against a session of many windows and a
   pane with thousands of tabs. The number is recorded in the As built block
 - A field past its cap says that it was cut
@@ -463,12 +484,15 @@ most on the wire today.
 
 - The verb's JSON is structured output that a shell pipeline can read, and diagnostics go to stderr
 - A shell script can print the number of panes in a window and the number of tabs in a pane
-- Typed in a uniterm terminal, `uniterm list` reads with no prompt and no grant, from a disconnected pane too
-- Input typed into a REPL pane reads the same way, and a script file loaded there needs the power
+- The first step finds a sound way to recognise a session inside tmux or screen in a uniterm terminal. If there is
+  none, the work stops and the question goes to the user
+- Typed in a uniterm terminal, `uniterm list` reads with no prompt and no grant, from a disconnected pane too, and
+  from tmux inside one
+- Code run in a REPL pane reads the same way, typed or loaded from a file
 - A listing past the rate limit fails with a message that says so, in a terminal and in a REPL pane too
 - There, with the content flag, it prints every field of the listing
-- From a shell outside uniterm, the verb asks the user on each call and keeps no grant. One answer covers every part
-  of one listing, as it covers a capture and its reads
+- A bare `uniterm list` from a shell outside uniterm asks the user on each call and keeps no grant. One answer covers
+  every part of one listing, as it covers a capture and its reads
 - The verb works from outside uniterm while no uniterm pane of the caller's is open
 - A caller that is refused gets a refusal that says why, and its own exit status
 - With no window named, the verb lists every window, and each says whether it is key and whether the command runs in
@@ -479,7 +503,6 @@ most on the wire today.
 - The window flag and the pane flag narrow the output to that place
 - Each flag has a long form and a short form
 - A session too large for one reply prints as one whole listing, and the user sees no chunk
-- An app without the call is named in the verb's error, and the connection is not dropped
 - `uniterm --help` names the verb, and `docs/scripting.md` documents its output and exit statuses
 
 ### M5: Exec drivers get the query
@@ -557,6 +580,12 @@ most on the wire today.
 - 2026-12-22: A critique of the settled design corrected two citations, the risk likelihoods, and the wording of the
   default listing, which named titles in the structure level. It added UTERM-028 to Impacts, exec drivers to the
   deploy units, and three checks. Seven of its findings need the user and are not yet answered. (new-proposal)
+- 2026-12-22: Six findings of the critique are settled. Code a REPL loads reads as typed input does, since the app
+  cannot tell them apart. A trusted controller keeps the power with its other powers, which replaces "never
+  remembered". A declared program started outside uniterm is granted as any other, and only a bare command there asks
+  each time. A session in tmux inside uniterm counts as inside, and M4 first finds how. The hello does not announce
+  the call. A very large window's content is read over several turns. ADR-14 C3 was reworded to match, with the user's
+  approval.
 
 ## References
 
