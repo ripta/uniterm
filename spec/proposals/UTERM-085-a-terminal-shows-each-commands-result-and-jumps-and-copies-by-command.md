@@ -1,6 +1,6 @@
 # UTERM-085: A Terminal Shows Each Command's Result, and Jumps and Copies by Command
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-12-21
 **Updated:** 2026-12-23
 
