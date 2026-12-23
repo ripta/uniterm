@@ -7,7 +7,8 @@ import TerminalSurface
 /// thread. The view capture would leave the terminal's area empty, since libghostty owns that layer.
 ///
 /// The tab's content is the selected session's frame alone. The pane adds the tab bar, which shows
-/// from two tabs, and the link preview that floats over the terminal.
+/// from two tabs, the gutter with its command stripes, the command details over the grid, and the
+/// link preview that floats over the terminal.
 ///
 /// The frame is drawn fresh each time, from cells brought up to date, so a tab that is not selected,
 /// a pane in a background window, and a minimized window each give what the screen would show, and
@@ -51,6 +52,9 @@ extension TerminalApplet: PaneCapturing, TabScoping {
       tab = selected
     }
 
+    // A change still waiting for its frame would be missing from the image.
+    commandRefresh.flushNow()
+
     let selected = tab === selectedTab
 
     if request.target == .pane, !selected {
@@ -71,7 +75,9 @@ extension TerminalApplet: PaneCapturing, TabScoping {
         return
       }
 
-      let region = request.target == .pane ? nil : sessionArea.frame
+      let region =
+        request.target == .pane
+        ? nil : contentFrame(showingBar: AppletTabList.barShows(forTabCount: tabs.count))
       let drawn = ViewCapture.image(of: view, in: region, scale: request.scale)
 
       completion(drawn.map { CapturedImage(image: $0, scale: request.scale) })
@@ -81,7 +87,7 @@ extension TerminalApplet: PaneCapturing, TabScoping {
     TerminalSessionCapture.frame(
       of: session,
       isCurrent: { [weak self, weak tab] in
-        guard let self, let tab else { return false }
+        guard self != nil, let tab else { return false }
         return tab.session === session
       },
       completion: { [weak self, weak tab] result in
@@ -115,7 +121,8 @@ extension TerminalApplet: PaneCapturing, TabScoping {
           }
 
           let drawn = ViewCapture.image(
-            of: self.view, laying: frame.image, over: session.view, above: [self.linkPreview],
+            of: self.view, laying: frame.image, over: session.view,
+            above: [self.commandDetails, self.linkPreview],
             scale: request.scale)
 
           completion(drawn.map { CapturedImage(image: $0, scale: request.scale) })

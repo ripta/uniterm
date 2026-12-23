@@ -63,7 +63,8 @@ final class TerminalInspectionTests: XCTestCase {
     session.onEvent?(
       .processStarted(TerminalProcessIdentity(pid: 4242, started: 9_000_001, sessionGeneration: 1)))
     session.onEvent?(.workingDirectoryChanged("/var/tmp"))
-    session.onEvent?(.commandFinished(exitCode: 3, duration: .seconds(1)))
+    session.finishCommand(exitCode: 3)
+    applet.commandRefresh.flushNow()
     session.onEvent?(.remoteHostReported("server.example"))
     session.hasExited = true
 
@@ -77,7 +78,8 @@ final class TerminalInspectionTests: XCTestCase {
     XCTAssertEqual(initial["exited"], .flag(true))
     XCTAssertEqual(initial["owner"], AppletInspectionField.Value.none)
 
-    session.onEvent?(.commandFinished(exitCode: 0, duration: .zero))
+    session.finishCommand(exitCode: 0)
+    applet.commandRefresh.flushNow()
 
     XCTAssertEqual(fields(applet, tab)["exit-code"], AppletInspectionField.Value.none)
   }

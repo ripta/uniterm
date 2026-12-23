@@ -89,6 +89,24 @@ public struct TerminalGridSize: Sendable, Equatable {
   }
 }
 
+/// Where a session draws its grid inside its view, in points.
+public struct TerminalGridGeometry: Sendable, Equatable {
+  public let cellSize: CGSize
+
+  /// The top left corner of the first cell, measured from the top left of the view.
+  public let origin: CGPoint
+
+  public init(cellSize: CGSize, origin: CGPoint) {
+    self.cellSize = cellSize
+    self.origin = origin
+  }
+
+  /// The top of a row, counted from the top of the view.
+  public func top(ofRow row: Int) -> CGFloat {
+    origin.y + CGFloat(row) * cellSize.height
+  }
+}
+
 /// How a session treats programmatic clipboard use. The host sets it per session, before the
 /// session starts and before any change to the pane's control takes effect.
 ///
@@ -207,7 +225,8 @@ public enum TerminalEvent: Sendable {
 
   /// The commands in view, or their results, may have changed. `commands()` gives them as they are
   /// by then. A program that takes the alternate screen causes one, and one more when it gives the
-  /// screen back. What it does in between causes none.
+  /// screen back. What it does in between causes none. A change of the text size causes one too,
+  /// since every row then moves.
   case commandsChanged
 
   /// With Command held, the pointer moved onto a link, or off it. The text is the link's target for
@@ -252,6 +271,9 @@ public protocol TerminalSession: AnyObject {
   var workingDirectory: String? { get }
   var gridSize: TerminalGridSize { get }
 
+  /// Where the grid is drawn in the view. Nil when the session cannot tell, or is closed.
+  var gridGeometry: TerminalGridGeometry? { get }
+
   /// True unless the cursor sits at an idle shell prompt. Shell integration marks the prompt with
   /// OSC 133. A shell without those marks always reads as running.
   var isRunningSomething: Bool { get }
@@ -267,6 +289,10 @@ public protocol TerminalSession: AnyObject {
   var acceptsInput: Bool { get set }
 
   func perform(_ action: TerminalAction)
+
+  /// Takes a mouse or wheel event that a view beside this one received, such as a click on the
+  /// gutter. A pointer left of the view counts as one at its left edge.
+  func forwardMouse(_ event: NSEvent)
 
   /// Sets the view's size in points. The child sees the new grid size.
   func resize(to size: CGSize)
@@ -326,6 +352,10 @@ extension TerminalSession {
   public func reportNotificationDrops() {}
 
   public func commands() -> TerminalCommands? { nil }
+
+  public var gridGeometry: TerminalGridGeometry? { nil }
+
+  public func forwardMouse(_ event: NSEvent) {}
 
   public func readCommand(
     _ number: TerminalCommandNumber, part: TerminalCommandPart,

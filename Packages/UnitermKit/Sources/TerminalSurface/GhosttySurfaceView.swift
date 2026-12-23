@@ -18,6 +18,12 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
   private var markedText = NSMutableAttributedString()
   private var keyTextAccumulator: [String]?
   private var cellSize = CGSize(width: 8, height: 16)
+
+  /// The backing pixels per point that libghostty was last given.
+  private var pushedScale: CGFloat
+
+  /// True while a button event from beside the view is handled. See `forwardMouse`.
+  private var withholdsCommand = false
   private var cursor = NSCursor.arrow
   private var focused = false
   private var visible = true
@@ -83,6 +89,7 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
     self.clipboardPolicy = clipboardPolicy
     self.pasteboard = pasteboard
     self.registrar = registrar
+    self.pushedScale = area.scale
     super.init(
       frame: NSRect(
         origin: .zero, size: area.isEmpty ? CGSize(width: 800, height: 600) : area.size))
@@ -186,6 +193,21 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
 
     let size = ghostty_surface_size(surface)
     return TerminalGridSize(columns: Int(size.columns), rows: Int(size.rows))
+  }
+
+  var gridGeometry: TerminalGridGeometry? {
+    guard let surface else { return nil }
+
+    let size = ghostty_surface_size(surface)
+    guard size.cell_width_px > 0, size.cell_height_px > 0, pushedScale > 0 else { return nil }
+
+    let padding = TerminalConfig.windowPadding
+
+    return TerminalGridGeometry(
+      cellSize: CGSize(
+        width: CGFloat(size.cell_width_px) / pushedScale,
+        height: CGFloat(size.cell_height_px) / pushedScale),
+      origin: CGPoint(x: padding, y: padding))
   }
 
   var isRunningSomething: Bool {
@@ -533,6 +555,9 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
       let scale = window?.backingScaleFactor ?? 1
       cellSize = CGSize(width: Double(width) / scale, height: Double(height) / scale)
 
+      // The rows can stay the same while each one moves, which the patch's check does not report.
+      onEvent?(.commandsChanged)
+
     case .configChanged:
       configChangeCount += 1
 
@@ -869,6 +894,7 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
     guard let surface, frame.width > 0, frame.height > 0 else { return }
 
     let backing = convertToBacking(frame)
+    pushedScale = backing.height / frame.height
     ghostty_surface_set_content_scale(
       surface, backing.width / frame.width, backing.height / frame.height)
   }
@@ -888,10 +914,10 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
     if window?.firstResponder !== self { window?.makeFirstResponder(self) }
 
     Self.linkLog.debug(
-      "press mods=\(Self.mods(event.modifierFlags).rawValue, privacy: .public)")
+      "press mods=\(self.pointerMods(event).rawValue, privacy: .public)")
 
     ghostty_surface_mouse_button(
-      surface, GHOSTTY_MOUSE_PRESS, GHOSTTY_MOUSE_LEFT, Self.mods(event.modifierFlags),
+      surface, GHOSTTY_MOUSE_PRESS, GHOSTTY_MOUSE_LEFT, pointerMods(event),
       mouseWritesNothing)
   }
 
@@ -899,10 +925,10 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
     guard let surface else { return }
 
     Self.linkLog.debug(
-      "release mods=\(Self.mods(event.modifierFlags).rawValue, privacy: .public)")
+      "release mods=\(self.pointerMods(event).rawValue, privacy: .public)")
 
     ghostty_surface_mouse_button(
-      surface, GHOSTTY_MOUSE_RELEASE, GHOSTTY_MOUSE_LEFT, Self.mods(event.modifierFlags),
+      surface, GHOSTTY_MOUSE_RELEASE, GHOSTTY_MOUSE_LEFT, pointerMods(event),
       mouseWritesNothing)
     ghostty_surface_mouse_pressure(surface, 0, 0)
   }
@@ -911,7 +937,7 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
     guard let surface else { return super.rightMouseDown(with: event) }
 
     let consumed = ghostty_surface_mouse_button(
-      surface, GHOSTTY_MOUSE_PRESS, GHOSTTY_MOUSE_RIGHT, Self.mods(event.modifierFlags),
+      surface, GHOSTTY_MOUSE_PRESS, GHOSTTY_MOUSE_RIGHT, pointerMods(event),
       mouseWritesNothing)
     if !consumed { super.rightMouseDown(with: event) }
   }
@@ -920,7 +946,7 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
     guard let surface else { return super.rightMouseUp(with: event) }
 
     let consumed = ghostty_surface_mouse_button(
-      surface, GHOSTTY_MOUSE_RELEASE, GHOSTTY_MOUSE_RIGHT, Self.mods(event.modifierFlags),
+      surface, GHOSTTY_MOUSE_RELEASE, GHOSTTY_MOUSE_RIGHT, pointerMods(event),
       mouseWritesNothing)
     if !consumed { super.rightMouseUp(with: event) }
   }
@@ -930,7 +956,7 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
 
     ghostty_surface_mouse_button(
       surface, GHOSTTY_MOUSE_PRESS, Self.button(event.buttonNumber),
-      Self.mods(event.modifierFlags), mouseWritesNothing)
+      pointerMods(event), mouseWritesNothing)
   }
 
   override func otherMouseUp(with event: NSEvent) {
@@ -938,7 +964,7 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
 
     ghostty_surface_mouse_button(
       surface, GHOSTTY_MOUSE_RELEASE, Self.button(event.buttonNumber),
-      Self.mods(event.modifierFlags), mouseWritesNothing)
+      pointerMods(event), mouseWritesNothing)
   }
 
   override func mouseEntered(with event: NSEvent) {
@@ -950,13 +976,90 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
     guard let surface, NSEvent.pressedMouseButtons == 0 else { return }
 
     ghostty_surface_mouse_pos(
-      surface, -1, -1, Self.mods(event.modifierFlags), mouseWritesNothing)
+      surface, -1, -1, pointerMods(event), mouseWritesNothing)
   }
 
   override func mouseMoved(with event: NSEvent) { reportMouse(event) }
   override func mouseDragged(with event: NSEvent) { reportMouse(event) }
   override func rightMouseDragged(with event: NSEvent) { reportMouse(event) }
   override func otherMouseDragged(with event: NSEvent) { reportMouse(event) }
+
+  /// The surface's own handlers report no position with a press, since a press inside the view
+  /// follows the pointer's reports. A pointer beside the view was last reported as gone, so each
+  /// event here sends its position first.
+  ///
+  /// A button or a drag from beside the view carries no Command. It lands in the first column, where
+  /// a Command-click would open a link whose target the user was never shown.
+  func forwardMouse(_ event: NSEvent) {
+    withholdsCommand = event.type != .scrollWheel
+    defer { withholdsCommand = false }
+
+    switch event.type {
+    case .leftMouseDown:
+      movePointer(for: event)
+      mouseDown(with: event)
+
+    case .rightMouseDown:
+      movePointer(for: event)
+      rightMouseDown(with: event)
+
+    case .otherMouseDown:
+      movePointer(for: event)
+      otherMouseDown(with: event)
+
+    case .leftMouseDragged, .rightMouseDragged, .otherMouseDragged:
+      movePointer(for: event)
+
+    case .leftMouseUp:
+      movePointer(for: event)
+      mouseUp(with: event)
+      leaveIfBeside(event)
+
+    case .rightMouseUp:
+      movePointer(for: event)
+      rightMouseUp(with: event)
+      leaveIfBeside(event)
+
+    case .otherMouseUp:
+      movePointer(for: event)
+      otherMouseUp(with: event)
+      leaveIfBeside(event)
+
+    case .scrollWheel:
+      movePointer(for: event)
+      scrollWheel(with: event)
+
+      // A wheel during a drag leaves the pointer to the drag.
+      if NSEvent.pressedMouseButtons == 0 { leaveIfBeside(event) }
+
+    default:
+      break
+    }
+  }
+
+  private func pointerMods(_ event: NSEvent) -> ghostty_input_mods_e {
+    let flags = event.modifierFlags
+
+    return Self.mods(withholdsCommand ? flags.subtracting(.command) : flags)
+  }
+
+  private func movePointer(for event: NSEvent) {
+    guard let surface else { return }
+
+    let position = convert(event.locationInWindow, from: nil)
+
+    ghostty_surface_mouse_pos(
+      surface, max(0, position.x), frame.height - position.y, pointerMods(event),
+      mouseWritesNothing)
+  }
+
+  /// An event from beside the view that is over leaves no pointer in it, so no link stays hovered.
+  private func leaveIfBeside(_ event: NSEvent) {
+    guard let surface, convert(event.locationInWindow, from: nil).x < 0 else { return }
+
+    ghostty_surface_mouse_pos(
+      surface, -1, -1, pointerMods(event), mouseWritesNothing)
+  }
 
   private func reportMouse(_ event: NSEvent) {
     guard let surface else { return }

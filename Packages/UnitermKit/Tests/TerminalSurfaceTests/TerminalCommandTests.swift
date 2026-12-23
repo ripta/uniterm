@@ -639,6 +639,266 @@ final class TerminalCommandTests: XCTestCase {
     XCTAssertTrue(try text(.output, of: commands[0].number, in: session).hasPrefix("out\n"))
   }
 
+  // MARK: Beside the grid
+
+  /// Catches stripes placed by a grid the terminal does not draw: a padding or a cell size that
+  /// differs from what the session says, before and after a text size change. It also catches a
+  /// size change that sends no report when it leaves each row with its command.
+  func testTheGridGeometryMatchesWhatIsDrawn() async throws {
+    let session = try start(
+      .program(
+        ["/bin/sh", "-c", "printf '\\033[4;1H\\033[48;2;255;0;0m \\033[0m'; exec sleep 600"],
+        workingDirectory: .testing(home.path), fallbackDirectory: .testing(home.path)),
+      shell: "/bin/zsh")
+    let reports = Reports(session)
+
+    try await assertRed(atColumn: 0, row: 3, in: session)
+    let before = try XCTUnwrap(session.gridGeometry)
+
+    try await settle { reports.count }
+    reports.forget()
+    session.perform(.increaseFontSize)
+    session.perform(.increaseFontSize)
+    session.perform(.increaseFontSize)
+
+    try await waitUntil("a taller cell") {
+      (session.gridGeometry?.cellSize.height ?? 0) > before.cellSize.height
+    }
+    try await waitUntil("a report of the text size") { reports.count > 0 }
+    try await assertRed(atColumn: 0, row: 3, in: session)
+  }
+
+  /// Waits for the frame to be red across the middle of one cell, where the geometry puts it, and
+  /// not red in the cells above and below.
+  private func assertRed(
+    atColumn column: Int, row: Int, in session: any TerminalSession
+  ) async throws {
+    let deadline = ContinuousClock.now + .seconds(20)
+    var seen = ""
+
+    while ContinuousClock.now < deadline {
+      let frame = await withCheckedContinuation { continuation in
+        session.captureFrame { continuation.resume(returning: $0) }
+      }
+
+      if case .success(let frame) = frame, let geometry = session.gridGeometry {
+        let scale = CGFloat(frame.image.width) / session.view.bounds.width
+        let x = geometry.origin.x + (CGFloat(column) + 0.5) * geometry.cellSize.width
+
+        func isRed(atY y: CGFloat) -> Bool {
+          let pixel = pixel(of: frame.image, x: Int(x * scale), y: Int(y * scale))
+
+          return pixel.red > 200 && pixel.green < 60 && pixel.blue < 60
+        }
+
+        let top = geometry.top(ofRow: row)
+        let height = geometry.cellSize.height
+        let found = [
+          isRed(atY: top - 1.5), isRed(atY: top + 1), isRed(atY: top + height - 1),
+          isRed(atY: top + height + 1.5),
+        ]
+
+        if found == [false, true, true, false] { return }
+
+        seen = "\(found) with \(geometry)"
+      }
+
+      try await Task.sleep(for: .milliseconds(50))
+    }
+
+    XCTFail("row \(row) is not drawn where the geometry says: \(seen)")
+  }
+
+  private func pixel(of image: CGImage, x: Int, y: Int) -> (red: UInt8, green: UInt8, blue: UInt8) {
+    var bytes = [UInt8](repeating: 0, count: 4)
+
+    bytes.withUnsafeMutableBytes { raw in
+      let context = CGContext(
+        data: raw.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+        space: CGColorSpace(name: CGColorSpace.sRGB)!,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+
+      context?.draw(
+        image,
+        in: CGRect(x: -x, y: y + 1 - image.height, width: image.width, height: image.height))
+    }
+
+    return (bytes[0], bytes[1], bytes[2])
+  }
+
+  /// Catches a press forwarded from beside the view that lands where the pointer was last seen, or
+  /// nowhere, so a drag that starts in the gutter selects from the wrong row or not at all.
+  func testADragFromBesideTheViewSelectsFromTheFirstColumn() async throws {
+    let session = try start(
+      .program(
+        ["/bin/sh", "-c", "printf '\\033[2J\\033[Hfirst\\r\\nabcdefgh\\r\\nlast'; exec sleep 600"],
+        workingDirectory: .testing(home.path), fallbackDirectory: .testing(home.path)),
+      shell: "/bin/zsh")
+    try await waitUntil("the text") { screen(session).contains("last") }
+
+    let geometry = try XCTUnwrap(session.gridGeometry)
+    let row = geometry.top(ofRow: 1) + geometry.cellSize.height / 2
+    let y = session.view.frame.height - row
+    let end = geometry.origin.x + 3.9 * geometry.cellSize.width
+
+    func forward(_ type: NSEvent.EventType, x: CGFloat) throws {
+      let event = try XCTUnwrap(
+        NSEvent.mouseEvent(
+          with: type, location: NSPoint(x: x, y: y), modifierFlags: [], timestamp: 0,
+          windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+          pressure: type == .leftMouseUp ? 0 : 1))
+
+      session.forwardMouse(event)
+    }
+
+    try forward(.leftMouseDown, x: -5)
+    try forward(.leftMouseDragged, x: end)
+    try forward(.leftMouseUp, x: end)
+    session.perform(.copy)
+
+    try await waitUntil("the copy") { pasteboard.string(forType: .string) != nil }
+    XCTAssertEqual(pasteboard.string(forType: .string), "abcd")
+  }
+
+  /// Pins why the applet asks for the commands when one finishes. A command that ends while a
+  /// program holds the alternate screen sends no change of the commands, and its result is in them
+  /// all the same.
+  func testACommandThatEndsOnTheAlternateScreenReportsOnlyThatItFinished() async throws {
+    let session = try start(
+      .program(
+        [
+          "/bin/sh", "-c",
+          """
+          stty -echo
+          printf '\\033]133;A\\007$ \\033]133;B\\007x\\r\\n\\033]133;C\\007out\\r\\n'
+          read go; printf '\\033[?1049h'; read go
+          printf '\\033]133;D;7\\007'; read go
+          """,
+        ], workingDirectory: .testing(home.path), fallbackDirectory: .testing(home.path)),
+      shell: "/bin/zsh")
+    var changes = 0
+    var finished: [Int?] = []
+
+    session.onEvent = {
+      switch $0 {
+      case .commandsChanged: changes += 1
+      case .commandFinished(let code, _): finished.append(code)
+      default: break
+      }
+    }
+    try await waitUntil("the command") { session.commands()?.visible.count == 1 }
+    try press(session, keyCode: 0x24, characters: "\r")
+    try await waitUntil("the alternate screen") {
+      session.commands()?.isAlternateScreen == true
+    }
+    try await settle { changes }
+    changes = 0
+
+    try press(session, keyCode: 0x24, characters: "\r")
+    try await waitUntil("the end") { !finished.isEmpty }
+    try await settle { changes }
+
+    XCTAssertEqual(finished, [7])
+    XCTAssertEqual(changes, 0)
+    XCTAssertEqual(session.commands()?.lastFinished?.exitCode, 7)
+  }
+
+  /// Catches a wheel over the gutter that leaves the pointer in the view. With Command held, the
+  /// link in the first column would stay shown after the pointer is gone.
+  func testAWheelFromBesideTheViewLeavesNoLinkHovered() async throws {
+    let session = try start(
+      .program(
+        [
+          "/bin/sh", "-c",
+          "printf '\\033[2J\\033[Hhttps://example.com/beside'; exec sleep 600",
+        ], workingDirectory: .testing(home.path), fallbackDirectory: .testing(home.path)),
+      shell: "/bin/zsh")
+    var hovered: [String?] = []
+
+    session.onEvent = {
+      if case .linkHovered(let link) = $0 { hovered.append(link) }
+    }
+    try await waitUntil("the link") { screen(session).contains("beside") }
+
+    let geometry = try XCTUnwrap(session.gridGeometry)
+    let y = session.view.frame.height - (geometry.origin.y + geometry.cellSize.height / 2)
+    let wheel = try XCTUnwrap(
+      CGEvent(
+        scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: 1, wheel2: 0, wheel3: 0))
+
+    // An event of no window reads its location from the screen, counted from the top there.
+    wheel.location = CGPoint(x: -5, y: (NSScreen.screens.first?.frame.height ?? 0) - y)
+    wheel.flags = .maskCommand
+
+    let event = try XCTUnwrap(NSEvent(cgEvent: wheel))
+    XCTAssertEqual(event.locationInWindow.x, -5, accuracy: 0.5)
+    XCTAssertEqual(event.locationInWindow.y, y, accuracy: 0.5)
+
+    session.forwardMouse(event)
+
+    try await waitUntil("the link's hover") {
+      hovered.contains("https://example.com/beside")
+    }
+    try await waitUntil("its end") { hovered.last == .some(nil) }
+  }
+
+  /// Catches a Command-click on the gutter that opens the link in the first column. A forwarded
+  /// press lands there, so the link would open without its target ever having been shown.
+  ///
+  /// The click on the second link, inside the view, shows that such a click does open one.
+  func testACommandClickFromBesideTheViewOpensNoLink() async throws {
+    let session = try start(
+      .program(
+        [
+          "/bin/sh", "-c",
+          "printf '\\033[2J\\033[Hhttps://example.com/beside\\r\\n\\r\\nhttps://example.com/inside'; "
+            + "exec sleep 600",
+        ], workingDirectory: .testing(home.path), fallbackDirectory: .testing(home.path)),
+      shell: "/bin/zsh")
+    var opened: [String] = []
+    var events = 0
+
+    session.onEvent = {
+      events += 1
+      if case .linkOpenRequested(let link) = $0 { opened.append(link) }
+    }
+    try await waitUntil("the links") { screen(session).contains("inside") }
+
+    let geometry = try XCTUnwrap(session.gridGeometry)
+
+    func click(row: Int, x: CGFloat, send: (NSEvent) -> Void) throws {
+      let y =
+        session.view.frame.height - geometry.top(ofRow: row) - geometry.cellSize.height / 2
+
+      for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+        let event = try XCTUnwrap(
+          NSEvent.mouseEvent(
+            with: type, location: NSPoint(x: x, y: y), modifierFlags: .command, timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+            pressure: type == .leftMouseUp ? 0 : 1))
+
+        send(event)
+      }
+    }
+
+    try click(row: 0, x: -5) { session.forwardMouse($0) }
+    try await settle { events }
+
+    XCTAssertEqual(opened, [], "a click beside the view opened a link")
+
+    try click(row: 2, x: geometry.origin.x + geometry.cellSize.width * 3) { event in
+      if event.type == .leftMouseDown {
+        session.view.mouseMoved(with: event)
+        session.view.mouseDown(with: event)
+      } else {
+        session.view.mouseUp(with: event)
+      }
+    }
+    try await waitUntil("the link inside the view") {
+      opened.last == "https://example.com/inside"
+    }
+  }
+
   // MARK: Helpers
 
   private func write(_ text: String, to name: String) throws {

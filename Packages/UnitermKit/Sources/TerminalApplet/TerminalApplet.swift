@@ -32,6 +32,9 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
   /// The longest notification text that reaches the status bar.
   static let maximumMessageLength = 200
 
+  /// The most rows of a command line a stripe's tooltip reads.
+  private static let maximumLineRows = 8
+
   /// One tab: a session, and what the applet knows about it.
   @MainActor
   final class Tab {
@@ -65,6 +68,10 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
     /// never seeded from the launch or a restored description, so it is nil until a report arrives.
     var shellReportedDirectory: String?
     var failedExitCode: Int?
+
+    /// The session's commands as of its last answer, and when that was.
+    var commands: TerminalCommands?
+    var commandsReadAt = SuspendingClock.now
     var processIdentity: (pid: pid_t, started: Int)?
 
     /// The link under the pointer as of its last hover, exactly as libghostty reported it. A click
@@ -264,6 +271,9 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
   private let runPrompt = TerminalRunPrompt()
   let waitingView = TerminalWaitingView()
   let linkPreview = TerminalLinkPreview()
+  let commandGutter = TerminalCommandGutter()
+  let commandDetails = TerminalCommandDetails()
+  let commandRefresh = TerminalCommandRefresh()
   private let engine: any TerminalEngine
   let mode: TerminalDescription.Mode
   private let commandLine: String?
@@ -554,6 +564,8 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
     container.setAccessibilityIdentifier("terminal-applet")
     container.addSubview(tabBar)
     container.addSubview(sessionArea)
+    container.addSubview(commandGutter)
+    container.addSubview(commandDetails)
     container.addSubview(runPrompt)
     container.addSubview(waitingView)
     container.addSubview(linkPreview)
@@ -563,6 +575,17 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
     runPrompt.onClose = { [weak self] in self?.closePendingProgram() }
     waitingView.onStartInHome = { [weak self] in self?.startSelectedTabInHome() }
     container.onResize = { [weak self] in self?.layoutContents() }
+    commandRefresh.flush = { [weak self] due in self?.readCommands(of: due) }
+    commandRefresh.interval = { [weak container] in
+      let screen = container?.window?.screen ?? NSScreen.main
+      let rate = screen?.maximumFramesPerSecond ?? 0
+
+      return .seconds(1) / (rate > 0 ? rate : 60)
+    }
+    commandGutter.summary = { [weak self] number in self?.summary(of: number) ?? "" }
+    commandGutter.forward = { [weak self] event in
+      self?.selectedTab?.session?.forwardMouse(event)
+    }
 
     tabBar.onSelect = { [weak self] id in
       guard let self, let index = self.tabByID(id)?.entry.position else { return }
@@ -796,6 +819,12 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
     runPrompt.apply(palette)
     waitingView.apply(palette)
     linkPreview.apply(palette)
+    commandGutter.apply(palette)
+    commandDetails.apply(palette)
+
+    // The details carry their colors with them, so they are built again.
+    commandDetails.show([])
+    renderCommands()
   }
 
   public func hostBadgeReachDidChange(_ width: CGFloat) {
@@ -1078,6 +1107,7 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
     let hadFocus = hasFocus
     selectedIndex = index
 
+    commandRefresh.flushNow()
     refreshTabs()
     updateSegments()
     host?.appletDidChange(self)
@@ -1335,6 +1365,7 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
     tab.remoteSource = nil
     tab.hoveredLink = nil
     tab.session = session
+    tab.commands = nil
     session.onEvent = { [weak self, weak tab] event in
       guard let self, let tab else { return }
 
@@ -1357,7 +1388,7 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
     let count = holds(tab) ? tabs.count : tabs.count + 1
     let content = contentFrame(showingBar: AppletTabList.barShows(forTabCount: count))
 
-    return TerminalArea(size: content.size, in: container)
+    return TerminalArea(size: gridFrame(in: content).size, in: container)
   }
 
   // MARK: Waiting for a directory
@@ -1515,12 +1546,28 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
 
     runPrompt.frame = content
     waitingView.frame = content
-    sessionArea.frame = content
-    linkPreview.place(in: content)
+
+    let grid = gridFrame(in: content)
+
+    sessionArea.frame = grid
+    commandDetails.frame = grid
+    commandGutter.frame = NSRect(
+      x: content.minX, y: content.minY, width: grid.minX - content.minX, height: content.height)
+    linkPreview.place(in: grid)
+    renderCommands()
+  }
+
+  /// The terminal's part of `content`, right of the gutter.
+  private func gridFrame(in content: NSRect) -> NSRect {
+    let gutter = min(TerminalCommandGutter.width, content.width)
+
+    return NSRect(
+      x: content.minX + gutter, y: content.minY, width: content.width - gutter,
+      height: content.height)
   }
 
   /// The space under the tab bar, or the whole applet when no bar shows.
-  private func contentFrame(showingBar: Bool) -> NSRect {
+  func contentFrame(showingBar: Bool) -> NSRect {
     let bounds = container.bounds
     let barHeight = showingBar ? AppletTabBar.height : 0
 
@@ -1581,13 +1628,11 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
         self, sessionStarted: tab.id, pid: identity.pid, started: identity.started,
         generation: identity.sessionGeneration)
 
-    case .commandFinished(let exitCode, _):
-      tab.failedExitCode = exitCode.flatMap { $0 != 0 ? $0 : nil }
-
-      if isSelected { rebuildSegments() }
-
-    case .commandsChanged:
-      break
+    // The exit code comes from the session's commands, so the status bar agrees with the stripes.
+    // A command that ends while a program holds the alternate screen changes no commands the session
+    // reports, so its end asks too.
+    case .commandFinished, .commandsChanged:
+      commandRefresh.request(tab.id)
 
     case .notification(let title, let body):
       let text = [title, body].map { Self.sanitized($0) }.filter { !$0.isEmpty }.joined(
@@ -1612,6 +1657,72 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
     case .exited:
       end(tab)
     }
+  }
+
+  // MARK: Commands
+
+  /// Takes each tab's commands as they are now. A session that cannot tell keeps its last answer.
+  private func readCommands(of due: Set<AppletTabID>) {
+    var redraw = false
+
+    for id in due {
+      guard let tab = tabByID(id), let commands = tab.session?.commands() else { continue }
+
+      tab.commands = commands
+      tab.commandsReadAt = SuspendingClock.now
+
+      let failed = commands.lastFinished?.exitCode.flatMap { $0 != 0 ? $0 : nil }
+      let changed = failed != tab.failedExitCode
+      tab.failedExitCode = failed
+
+      guard tab === selectedTab else { continue }
+
+      redraw = true
+
+      if changed { rebuildSegments() }
+    }
+
+    if redraw { renderCommands() }
+  }
+
+  /// Draws the selected tab's stripes and details where its grid is now.
+  private func renderCommands() {
+    let session = selectedTab?.session
+
+    commandGutter.isHidden = session == nil
+    commandDetails.isHidden = session == nil
+
+    guard let session, let commands = selectedTab?.commands, let geometry = session.gridGeometry
+    else {
+      commandGutter.show([])
+      commandDetails.show([])
+      return
+    }
+
+    let rowHeight = geometry.cellSize.height
+
+    commandGutter.show(CommandStripe.layout(commands, in: geometry))
+    commandDetails.show(
+      CommandDetail.layout(commands, in: geometry, columns: session.gridSize.columns) {
+        TerminalCommandDetails.width(of: $0, rowHeight: rowHeight)
+      })
+  }
+
+  /// What a stripe of the selected tab says about its command. The line is read only when asked.
+  private func summary(of number: TerminalCommandNumber) -> String? {
+    guard let tab = selectedTab, let session = tab.session,
+      let command = tab.commands?.visible.first(where: { $0.number == number })
+    else { return nil }
+
+    let line = try? session.readCommand(
+      number, part: .line, from: nil, maxRows: Self.maximumLineRows)
+    let running = command.state == .running
+
+    return CommandSummary.text(
+      line: line.map { Self.sanitized($0.text, limit: Self.maximumMessageLength) },
+      command: command,
+      duration: command.result.duration
+        + (running ? tab.commandsReadAt.duration(to: SuspendingClock.now) : .zero))
   }
 
   // MARK: Links

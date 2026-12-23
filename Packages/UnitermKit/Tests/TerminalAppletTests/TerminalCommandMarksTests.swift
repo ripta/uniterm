@@ -1,0 +1,494 @@
+import AppKit
+import AppletKit
+import AppletTestSupport
+import DirectoryTestSupport
+import Theme
+import XCTest
+
+@testable import TerminalApplet
+@testable import TerminalSurface
+
+private let geometry = TerminalGridGeometry(
+  cellSize: CGSize(width: 8, height: 16), origin: CGPoint(x: 2, y: 2))
+
+private func command(
+  _ number: UInt32, _ state: TerminalCommand.State = .finished, exit: Int? = 0,
+  seconds: Double = 0, rows: Range<Int> = 0..<1, startsInView: Bool = true, textEnd: Int = 10
+) -> TerminalCommand {
+  TerminalCommand(
+    result: TerminalCommandResult(
+      number: TerminalCommandNumber(rawValue: number), exitCode: state == .finished ? exit : nil,
+      duration: .seconds(seconds)),
+    state: state, rows: rows, prompt: rows.lowerBound..<rows.lowerBound, line: rows,
+    output: rows.upperBound..<rows.upperBound, startsInView: startsInView,
+    firstRowTextEnd: textEnd)
+}
+
+private func commands(
+  _ visible: [TerminalCommand], alternate: Bool = false
+) -> TerminalCommands {
+  TerminalCommands(
+    visible: visible, lastFinished: visible.last { $0.state == .finished }?.result,
+    hasMarks: true, isAlternateScreen: alternate)
+}
+
+/// The command stripes and details: how they are laid out, how often the session is asked, and what
+/// the applet draws and says with the answer. The session is a fake. Where the real one draws its
+/// grid is proved in `TerminalCommandTests`.
+@MainActor
+final class TerminalCommandMarksTests: XCTestCase {
+  private var retained: [TerminalApplet] = []
+  private var hosts: [RecordingHost] = []
+
+  private func makeApplet() -> (TerminalApplet, FakeSession, NSWindow) {
+    let engine = FakeEngine()
+    let applet = TerminalApplet(engine: engine, directories: .testing())
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled],
+      backing: .buffered, defer: false)
+
+    window.isReleasedWhenClosed = false
+    window.contentView = applet.view
+    addTeardownBlock { @MainActor in window.close() }
+
+    let host = RecordingHost()
+    hosts.append(host)
+    applet.host = host
+    applet.start(origin: .user)
+    applet.view.layoutSubtreeIfNeeded()
+    retained.append(applet)
+
+    return (applet, engine.sessions[0], window)
+  }
+
+  private func show(
+    _ visible: [TerminalCommand], alternate: Bool = false, in applet: TerminalApplet,
+    _ session: FakeSession
+  ) {
+    session.commandsAnswer = commands(visible, alternate: alternate)
+    session.onEvent?(.commandsChanged)
+    applet.commandRefresh.flushNow()
+  }
+
+  // MARK: Durations
+
+  /// Catches a duration that rounds up into a unit it has not reached, one shown for a quick
+  /// command, and a format that differs from the one the user chose.
+  func testADurationShowsFromTwoSeconds() {
+    let cases: [(Duration, String?)] = [
+      (.milliseconds(1999), nil), (.seconds(2), "2.0s"), (.milliseconds(4250), "4.2s"),
+      (.milliseconds(9999), "9.9s"), (.seconds(48), "48s"), (.milliseconds(59_960), "59s"),
+      (.seconds(60), "1m 00s"), (.seconds(72), "1m 12s"), (.seconds(3599), "59m 59s"),
+      (.seconds(3600), "1h 00m"), (.seconds(3780), "1h 03m"),
+    ]
+
+    for (duration, shown) in cases {
+      XCTAssertEqual(CommandDuration.shown(duration), shown, "\(duration)")
+    }
+  }
+
+  /// Catches a tooltip or a spoken label that says nothing for a quick command, or that VoiceOver
+  /// would read as meters.
+  func testASpokenDurationNamesEveryDurationInWords() {
+    let cases: [(Duration, String)] = [
+      (.milliseconds(40), "under 0.1 seconds"), (.milliseconds(400), "0.4 seconds"),
+      (.seconds(1), "1.0 second"), (.seconds(48), "48 seconds"),
+      (.seconds(61), "1 minute 1 second"), (.seconds(3780), "1 hour 3 minutes"),
+    ]
+
+    for (duration, spoken) in cases {
+      XCTAssertEqual(CommandDuration.spoken(duration), spoken, "\(duration)")
+    }
+  }
+
+  // MARK: Layout
+
+  /// Catches a stripe of the wrong color or width, one on a prompt that ran nothing, one that
+  /// misses a command's rows, and a missing code that reads as a failure.
+  func testEachStateHasItsStripeBesideItsRows() {
+    let stripes = CommandStripe.layout(
+      commands([
+        command(1, exit: 0, rows: 0..<2), command(2, exit: 7, rows: 2..<3),
+        command(3, exit: nil, rows: 3..<4), command(4, .running, rows: 4..<6),
+        command(5, .prompt, rows: 6..<7),
+      ]), in: geometry)
+
+    XCTAssertEqual(stripes.map(\.style), [.succeeded, .failed, .noExitCode, .running])
+    XCTAssertEqual(
+      stripes.map(\.frame),
+      [
+        CGRect(x: 1, y: 2, width: 3, height: 31), CGRect(x: 1, y: 34, width: 5, height: 15),
+        CGRect(x: 1, y: 50, width: 3, height: 15), CGRect(x: 1, y: 66, width: 3, height: 31),
+      ])
+  }
+
+  /// Catches stripes or details drawn beside a full-screen program.
+  func testTheAlternateScreenHasNeitherStripesNorDetails() {
+    let shown = commands([command(1, exit: 1, seconds: 9)], alternate: true)
+
+    XCTAssertEqual(CommandStripe.layout(shown, in: geometry), [])
+    XCTAssertEqual(
+      CommandDetail.layout(shown, in: geometry, columns: 80) { CGFloat($0.count * 8) }, [])
+  }
+
+  /// Catches details that cover the terminal's text, sit on a row that is not the command's first,
+  /// show a code the shell never sent, or show for a quick command that succeeded.
+  func testDetailsShowOnlyWhereTheyFitAndOnlyWhatIsWorthSaying() {
+    func details(_ visible: [TerminalCommand]) -> [String] {
+      CommandDetail.layout(commands(visible), in: geometry, columns: 40) { CGFloat($0.count * 8) }
+        .map(\.text)
+    }
+
+    XCTAssertEqual(details([command(1, exit: 2, seconds: 48)]), ["\u{2717} 2 \u{00B7} 48s"])
+    XCTAssertEqual(details([command(1, exit: 2)]), ["\u{2717} 2"])
+    XCTAssertEqual(details([command(1, exit: 0, seconds: 4.25)]), ["4.2s"])
+    XCTAssertEqual(details([command(1, exit: nil, seconds: 3)]), ["3.0s"])
+    XCTAssertEqual(details([command(1, exit: nil)]), [])
+    XCTAssertEqual(details([command(1, exit: 0)]), [])
+    XCTAssertEqual(details([command(1, .running)]), [])
+    XCTAssertEqual(details([command(1, .prompt)]), [])
+    XCTAssertEqual(details([command(1, exit: 1, startsInView: false)]), [])
+
+    // "✗ 1" takes three of the 40 columns, two cells past the text.
+    XCTAssertEqual(details([command(1, exit: 1, textEnd: 35)]), ["\u{2717} 1"])
+    XCTAssertEqual(details([command(1, exit: 1, textEnd: 36)]), [])
+    XCTAssertEqual(details([command(1, exit: 1, textEnd: 40)]), [], "a full row or right prompt")
+  }
+
+  /// Catches details placed over the row's text, or on another row.
+  func testDetailsStartTwoCellsPastTheText() throws {
+    let detail = try XCTUnwrap(
+      CommandDetail.layout(
+        commands([command(1, exit: 1, rows: 3..<5, textEnd: 10)]), in: geometry, columns: 40
+      ) { _ in 24 }.first)
+
+    XCTAssertEqual(detail.frame, CGRect(x: 2 + 12 * 8, y: 2 + 3 * 16, width: 24, height: 16))
+  }
+
+  // MARK: Refresh
+
+  /// Catches a session asked once per change while output scrolls, which puts a query and the
+  /// terminal's lock on the main thread thousands of times a second, and a last change dropped with
+  /// the rest.
+  func testOutputThatScrollsAsksAtMostOnceAFrame() {
+    let refresh = TerminalCommandRefresh()
+    var time = SuspendingClock.now
+    var scheduled: [(Duration, @MainActor () -> Void)] = []
+    var flushed: [Set<AppletTabID>] = []
+    let tab = AppletTabID.make()
+    let other = AppletTabID.make()
+
+    refresh.interval = { .milliseconds(16) }
+    refresh.now = { time }
+    refresh.schedule = { scheduled.append(($0, $1)) }
+    refresh.flush = { flushed.append($0) }
+
+    for _ in 0..<100 { refresh.request(tab) }
+    refresh.request(other)
+
+    XCTAssertEqual(flushed, [[tab]], "the first change did not wait")
+    XCTAssertEqual(scheduled.map(\.0), [.milliseconds(16)])
+
+    time = time.advanced(by: .milliseconds(16))
+    scheduled.removeFirst().1()
+
+    XCTAssertEqual(flushed, [[tab], [tab, other]])
+    XCTAssertTrue(scheduled.isEmpty)
+
+    refresh.request(tab)
+    XCTAssertEqual(flushed.count, 2)
+
+    // A flush made for a screenshot takes the pending tab, and the frame's timer finds nothing.
+    refresh.flushNow()
+    XCTAssertEqual(flushed.count, 3)
+
+    time = time.advanced(by: .milliseconds(16))
+    scheduled.removeFirst().1()
+    XCTAssertEqual(flushed.count, 3)
+  }
+
+  /// Catches a timer that fires less than a frame after a screenshot's flush and asks again.
+  func testAChangeAfterAnEarlyFlushStillWaitsAFrame() {
+    let refresh = TerminalCommandRefresh()
+    var time = SuspendingClock.now
+    var scheduled: [(Duration, @MainActor () -> Void)] = []
+    var flushed = 0
+    let tab = AppletTabID.make()
+
+    refresh.interval = { .milliseconds(16) }
+    refresh.now = { time }
+    refresh.schedule = { scheduled.append(($0, $1)) }
+    refresh.flush = { _ in flushed += 1 }
+
+    refresh.request(tab)
+    refresh.request(tab)
+    time = time.advanced(by: .milliseconds(10))
+    refresh.flushNow()
+    refresh.request(tab)
+    time = time.advanced(by: .milliseconds(6))
+    scheduled.removeFirst().1()
+
+    XCTAssertEqual(flushed, 2)
+    XCTAssertEqual(scheduled.map(\.0), [.milliseconds(10)])
+  }
+
+  // MARK: The applet
+
+  /// Catches a gutter that takes width only once marks arrive, which would resize the grid, and a
+  /// link preview that sits over the gutter.
+  func testTheGutterIsThereBeforeAnyMarkAndMovesNothingAfter() {
+    let (applet, session, _) = makeApplet()
+    let before = session.view.convert(session.view.bounds, to: applet.view)
+
+    XCTAssertEqual(before, NSRect(x: 8, y: 0, width: 392, height: 300))
+    XCTAssertEqual(applet.commandGutter.frame, NSRect(x: 0, y: 0, width: 8, height: 300))
+    XCTAssertFalse(applet.commandGutter.isHidden)
+
+    session.commandsAnswer = TerminalCommands(
+      visible: [], lastFinished: nil, hasMarks: false, isAlternateScreen: false)
+    session.onEvent?(.commandsChanged)
+    applet.commandRefresh.flushNow()
+
+    XCTAssertEqual(applet.commandGutter.stripes, [], "a tab with no marks has a stripe")
+    XCTAssertEqual(applet.commandGutter.accessibilityChildren()?.count, 0)
+
+    show([command(1, exit: 1, rows: 0..<2)], in: applet, session)
+
+    XCTAssertEqual(session.view.convert(session.view.bounds, to: applet.view), before)
+    XCTAssertEqual(applet.commandGutter.stripes.count, 1)
+
+    session.onEvent?(.linkHovered("https://example.com"))
+    XCTAssertEqual(applet.linkPreview.frame.minX, 16, "8 points past the gutter")
+  }
+
+  /// Catches a tab's stripes left beside another tab's terminal.
+  func testTheGutterShowsTheSelectedTabsCommands() {
+    let (applet, session, _) = makeApplet()
+
+    show([command(1, exit: 1)], in: applet, session)
+    applet.openResolvedTab()
+
+    XCTAssertEqual(applet.commandGutter.stripes, [])
+    XCTAssertEqual(applet.commandDetails.details, [])
+
+    applet.selectTab(at: 0)
+
+    XCTAssertEqual(applet.commandGutter.stripes.map(\.style), [.failed])
+  }
+
+  /// Catches the status bar, the inspector, and the details reading a failed code from different
+  /// places. A code past 255 is the one that shows it, since the engine's own action caps it.
+  func testACodeAbove255ReadsTheSameEverywhere() throws {
+    let (applet, session, _) = makeApplet()
+
+    session.onEvent?(.commandFinished(exitCode: 1, duration: .zero))
+    show([command(1, exit: 256)], in: applet, session)
+
+    XCTAssertEqual(applet.segments.last?.text, "256")
+    XCTAssertEqual(applet.commandDetails.details.map(\.text), ["\u{2717} 256"])
+
+    let fields = applet.inspectionSections(of: applet.publishedTabs.selected).flatMap(\.fields)
+
+    XCTAssertEqual(fields.first { $0.id == "exit-code" }?.value, .text("256"))
+  }
+
+  /// Catches a status bar and an inspector that keep an old code when a command ends behind a full
+  /// screen program, such as an `ssh` that drops under a remote editor. The session reports no
+  /// change of the commands until that screen goes, only that the command finished.
+  func testACommandThatEndsBehindTheAlternateScreenReachesTheStatusBar() {
+    let (applet, session, _) = makeApplet()
+
+    show([], alternate: true, in: applet, session)
+
+    session.commandsAnswer = TerminalCommands(
+      visible: [],
+      lastFinished: TerminalCommandResult(
+        number: TerminalCommandNumber(rawValue: 1), exitCode: 7, duration: .seconds(1)),
+      hasMarks: true, isAlternateScreen: true)
+    session.onEvent?(.commandFinished(exitCode: 7, duration: .seconds(1)))
+    applet.commandRefresh.flushNow()
+
+    XCTAssertEqual(applet.segments.last?.text, "7")
+
+    let fields = applet.inspectionSections(of: applet.publishedTabs.selected).flatMap(\.fields)
+
+    XCTAssertEqual(fields.first { $0.id == "exit-code" }?.value, .text("7"))
+  }
+
+  /// Catches an element left where its stripe was, or saying what its command was doing, when the
+  /// stripes move or the window does and nothing asks for the elements again.
+  func testAStripesElementStaysWithItsStripe() throws {
+    let (applet, session, window) = makeApplet()
+    let gutter = applet.commandGutter
+
+    func stripeOnScreen() -> NSRect {
+      window.convertToScreen(gutter.convert(gutter.stripes[0].frame, to: nil))
+    }
+
+    show([command(1, .running, rows: 0..<1)], in: applet, session)
+
+    let element = try XCTUnwrap(
+      gutter.accessibilityChildren()?.first as? NSAccessibilityElement)
+
+    XCTAssertEqual(element.accessibilityFrame(), stripeOnScreen())
+
+    show([command(1, exit: 3, rows: 5..<7)], in: applet, session)
+
+    XCTAssertEqual(element.accessibilityFrame(), stripeOnScreen(), "after the stripe moved")
+    XCTAssertEqual(element.accessibilityLabel(), "Command, exit code 3, ran under 0.1 seconds")
+
+    window.setFrameOrigin(NSPoint(x: window.frame.minX + 40, y: window.frame.minY + 30))
+
+    XCTAssertEqual(element.accessibilityFrame(), stripeOnScreen(), "after the window moved")
+
+    // A taller pane leaves each stripe at its distance from the top.
+    window.setContentSize(NSSize(width: 400, height: 360))
+    applet.view.layoutSubtreeIfNeeded()
+
+    XCTAssertEqual(element.accessibilityFrame(), stripeOnScreen(), "after the pane grew")
+  }
+
+  /// Catches a click, a drag, or a scroll over the gutter that stops there.
+  func testTheGutterSendsMouseEventsToTheTerminal() throws {
+    let (applet, session, window) = makeApplet()
+
+    for type in [
+      NSEvent.EventType.leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown,
+      .rightMouseUp,
+    ] {
+      let event = try XCTUnwrap(
+        NSEvent.mouseEvent(
+          with: type, location: NSPoint(x: 3, y: 100), modifierFlags: [], timestamp: 0,
+          windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+          pressure: 0))
+
+      switch type {
+      case .leftMouseDown: applet.commandGutter.mouseDown(with: event)
+      case .leftMouseDragged: applet.commandGutter.mouseDragged(with: event)
+      case .leftMouseUp: applet.commandGutter.mouseUp(with: event)
+      case .rightMouseDown: applet.commandGutter.rightMouseDown(with: event)
+      default: applet.commandGutter.rightMouseUp(with: event)
+      }
+    }
+
+    let beside = applet.view.convert(NSPoint(x: 3, y: 100), to: applet.view.superview)
+
+    XCTAssertTrue(applet.view.hitTest(beside) === applet.commandGutter)
+
+    XCTAssertEqual(
+      session.forwarded,
+      [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown, .rightMouseUp])
+
+    let wheel = try XCTUnwrap(
+      CGEvent(
+        scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: 3, wheel2: 0, wheel3: 0))
+    let scroll = try XCTUnwrap(NSEvent(cgEvent: wheel))
+
+    applet.commandGutter.scrollWheel(with: scroll)
+
+    XCTAssertEqual(session.forwarded.last, .scrollWheel)
+  }
+
+  /// Catches a click on a command's details that never reaches the terminal under them.
+  func testTheDetailsTakeNoClick() {
+    let (applet, session, _) = makeApplet()
+
+    show([command(1, exit: 1)], in: applet, session)
+
+    let label = applet.commandDetails.labels[0]
+    let point = label.convert(
+      NSPoint(x: label.bounds.midX, y: label.bounds.midY), to: applet.view.superview)
+
+    XCTAssertTrue(applet.view.hitTest(point) === session.view)
+  }
+
+  /// Catches a stripe that VoiceOver and the pointer cannot read: its command, its exit code, and
+  /// its duration.
+  func testEachStripeSaysItsCommandItsCodeAndItsDuration() throws {
+    let (applet, session, _) = makeApplet()
+
+    session.commandLines = [
+      TerminalCommandNumber(rawValue: 1): "make\ttest", TerminalCommandNumber(rawValue: 2): "true",
+    ]
+    show(
+      [
+        command(1, exit: 2, seconds: 48, rows: 0..<2), command(2, exit: nil, rows: 2..<3),
+        command(3, .running, seconds: 90, rows: 3..<4),
+      ], in: applet, session)
+
+    let elements = try XCTUnwrap(
+      applet.commandGutter.accessibilityChildren() as? [NSAccessibilityElement])
+
+    XCTAssertEqual(
+      elements.prefix(2).map { $0.accessibilityLabel() },
+      [
+        "make test, exit code 2, ran 48 seconds",
+        "true, no exit code, ran under 0.1 seconds",
+      ])
+    XCTAssertTrue(
+      elements[2].accessibilityLabel()?.hasPrefix("Command, running for 1 minute 30") == true,
+      elements[2].accessibilityLabel() ?? "no label")
+
+    let tooltip = applet.commandGutter.view(
+      applet.commandGutter, stringForToolTip: 0, point: NSPoint(x: 6, y: 10), userData: nil)
+
+    XCTAssertEqual(tooltip, "make test, exit code 2, ran 48 seconds")
+
+    let again = try XCTUnwrap(
+      applet.commandGutter.accessibilityChildren() as? [NSAccessibilityElement])
+
+    XCTAssertTrue(again[0] === elements[0], "a command's element changed under VoiceOver")
+  }
+
+  // MARK: Screenshots
+
+  /// A frame of one color, as the session would hand back.
+  private func blue(_ size: CGSize) -> TerminalFrame {
+    let context = CGContext(
+      data: nil, width: Int(size.width * 2), height: Int(size.height * 2), bitsPerComponent: 8,
+      bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+
+    context.setFillColor(red: 0, green: 0, blue: 1, alpha: 1)
+    context.fill(
+      CGRect(origin: .zero, size: CGSize(width: size.width * 2, height: size.height * 2)))
+
+    return TerminalFrame(image: context.makeImage()!)
+  }
+
+  /// Catches a pane screenshot that leaves out the stripes or the details, or one taken before a
+  /// change still waiting for its frame is in them.
+  func testAPaneCaptureShowsTheGutterAndTheDetails() throws {
+    let (applet, session, _) = makeApplet()
+
+    // A frame that never ends while the test runs, so only the capture can flush the change.
+    applet.commandRefresh.interval = { .seconds(3600) }
+    session.frameResult = .success(blue(session.view.bounds.size))
+    show([], in: applet, session)
+
+    session.commandsAnswer = commands([command(1, exit: 1, rows: 0..<2)])
+    session.onEvent?(.commandsChanged)
+
+    var result: CaptureResult?
+    applet.capture(CaptureRequest(target: .pane, scale: 2)) { result = $0 }
+
+    let pixels = CapturePixels(try XCTUnwrap(result).get().image)
+    let red = ThemePalette.latte[.red]
+    let stripe = [red.red, red.green, red.blue]
+
+    XCTAssertTrue(pixels.isNear(6, 20, stripe, tolerance: 40), "the stripe")
+    XCTAssertTrue(pixels.isNear(300, 500, [0, 0, 255], tolerance: 3), "the frame")
+
+    let detail = try XCTUnwrap(applet.commandDetails.details.first).frame.offsetBy(dx: 8, dy: 0)
+    var drawn = false
+
+    for x in Int(detail.minX * 2)..<Int(detail.maxX * 2) {
+      for y in Int(detail.minY * 2)..<Int(detail.maxY * 2)
+      where !pixels.isNear(x, y, [0, 0, 255], tolerance: 40) {
+        drawn = true
+      }
+    }
+
+    XCTAssertTrue(drawn, "no detail over the frame")
+  }
+}

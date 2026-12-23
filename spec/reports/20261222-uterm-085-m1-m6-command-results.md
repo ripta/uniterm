@@ -11,14 +11,13 @@ line or its output. It rests on a new patch to the pinned Ghostty, the library t
 | Milestone | Run status |
 |---|---|
 | UTERM-085 M1 | DONE |
-| UTERM-085 M2 | QUEUED |
-| UTERM-085 M3 | QUEUED |
+| UTERM-085 M2 | DONE |
+| UTERM-085 M3 | IN PROGRESS |
 | UTERM-085 M4 | QUEUED |
 | UTERM-085 M5 | QUEUED |
 | UTERM-085 M6 | QUEUED |
 
-**Paused after M1, at the user's request on 2026-12-22.** M1 is reviewed and committed. M2 does not
-start until the user says to resume. The plan's approval still covers M2 to M6.
+The run paused after M1 at the user's request on 2026-12-22, and resumed the same day at M2.
 
 The row has no dependency. No row is held or blocked. The run and the row start from "Settle data safety, staged copies,
 the waiting close, and the catalog rule", a commit of another session on the same branch. The specs live in this repo,
@@ -163,7 +162,96 @@ The slowest query stayed at 22 µs.
 fish and elvish are installed in the `uniterm-ui` VM. The prompt themes used for the record were removed. `pkg`, `probe`,
 `zz4`, and `w.patch` in the VM's home folder are of unknown origin and were left alone.
 
+## M2: stripes and details
+
+### What landed
+
+One commit, "Show each command's result beside its rows in a terminal". Each terminal pane has an 8-point gutter with
+a stripe per command, a failed code and a duration after the first row's text, and tooltips and accessibility labels.
+The status bar and the pane inspector read the last failed exit code from the command table. The REPL is unchanged.
+
+### Checks
+
+All ran on the final files, in the VM. The scope is the plan's, widened by the reach check below.
+
+| Check | Result |
+|---|---|
+| `make fmt-check`, `lint`, `check` | Pass |
+| `make test-package` | 7,966 tests, 0 failures, 45 skipped |
+| `WindowSlotUITests`, `PaneInspectorUITests`, `TerminalUITests`, `TabsUITests`, `ScreenshotReviewUITests`, `TerminalLinkUITests`, `DockedPaletteUITests`, `CommandMarksUITests` | 72 tests, 0 failures, before the last fix |
+| `TerminalLinkUITests`, `CommandMarksUITests`, `ScriptRunUITests`, `TerminalUITests` | 27 tests, 0 failures, on the final files |
+
+- **Not run:** the Ghostty patch checks, since no patch or build script changed.
+- **Reach check:** it found a reach into security, through link clicks from the gutter, and into access boundaries,
+  through a script's captures. The project's "Test Scope" rule keeps the full UI suite out, so the run added
+  `ScriptRunUITests`, with 7 tests and 0 failures, and a test for a Command-click in the gutter.
+- **UI runs:** none opened a session outside the build, and none left a crash report.
+- **Crash reports:** the last package run left 11 helper reports, up from 3. All show `FaultInjection.perform`, which
+  ends a helper on purpose. Nobody checked why the count differs.
+- **Test cost:** `CommandMarksUITests` has 3 tests and takes about 25 seconds.
+- **A wait on the VM:** another session's package run held the VM for about 20 minutes and looked hung. It ended by
+  itself. This run did not touch it.
+
+### Review findings
+
+| Finding | Disposition |
+|---|---|
+| A command that ends while the alternate screen is up left the status bar's code stale | Fixed. The trace confirmed it, and the test failed before the fix |
+| A doc comment named a parameter that does not exist | Fixed |
+| A file-level doc block bound to no declaration | Removed |
+| A UI test slept 4 seconds, and could pass without testing its claim | Fixed. The command now waits for a file |
+| "How the patch hands over positions" named one trigger of three | Amended |
+| A wheel over the gutter could leave a link preview up | Fixed, with a test that failed first |
+| Stripe accessibility frames went stale when stripes moved | Fixed, with a test that failed first |
+| The capture test depended on timing | Fixed |
+| No test said a tab with no marks has no stripe | Added |
+| As built did not say how an exit code of 256 is tested | Added |
+| A doc comment left out a config key | Fixed |
+| A Command-click in the gutter opened a link whose target was never shown, found by the reach check | Fixed. Presses and drags from the gutter no longer carry Command. The test failed before the fix |
+
+No reviewer agent has seen the fixes. The row review covers them.
+
+The ADR check found no conflict, no deviation, and no decision that earns an ADR.
+
+### Bugs found
+
+- **Open:** closing a terminal tab can hang the app while its program floods it with messages. Filed as
+  `bugs/20261222-closing-a-tab-can-hang-the-app-while-a-program-floods-it.md`. The hang reproduced. Its cause is not
+  confirmed, and nobody knows yet whether it predates this row. The fix needs a design call in a Ghostty patch.
+
+### Best guesses made in M2
+
+Each is in the proposal's Decision Log.
+
+- A failed command reads `✗ 2 · 48s`, with no duration under 2 seconds.
+- A duration shows tenths under 10 seconds and whole seconds from there, cut and not rounded.
+- The details start two cells past the row's last text.
+- A running stripe's label says how long it has run. A command with no known line is called "Command".
+- Stripes sit 1 point from the gutter's left edge, with a 1-point gap between neighbors.
+- uniterm now sets Ghostty's window padding itself, at Ghostty's defaults.
+- A text size change and a finished command each ask for the commands again.
+- A right-click on the gutter goes to the terminal until M4 takes it.
+- A Command-triple-click in the gutter selects a line, not a command's whole output, since the gutter drops Command.
+
+### Measurements
+
+With a new command every few milliseconds for 10 seconds and 20 stripes on screen, one query and redraw took a median
+of 0.99 ms, 1.9 ms at the 99th percentile, and 2.2 ms at most.
+
+### Limits and notes for later milestones
+
+- Stripes after scrollback trimming and after an in-place prompt redraw rest on M1's session tests.
+- An exit code of 256 is tested with a fake session on the applet side. The patch's own test stores 256.
+- **M3:** the C API has no jump call, so M3 changes the patch again.
+
+### Left to the user
+
+- Listening to a stripe with VoiceOver. The run checked only what the accessibility tree exposes.
+- **A question:** the proposal says programs cannot read command marks. A program allowed to capture a pane now sees the
+  stripes, codes, and durations as pixels. No ADR rules that out. If the decision was meant to cover captures, it needs
+  the user's ruling.
+
 ## Edits seen but not made by this run
 
-`proposals.py freeze` lists edits to implemented proposals UTERM-003, 017, 042, 058, 072, and 075, all from outside this
+`proposals.py freeze` lists edits to implemented proposals UTERM-003, 017, 042, 058, 071, 072, and 075, all from outside this
 row. `proposals.py check` lists pending overrides the user has not answered on UTERM-048, 049, 052, 053, and 080.

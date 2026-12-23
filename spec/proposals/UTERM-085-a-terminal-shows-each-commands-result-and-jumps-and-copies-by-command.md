@@ -204,6 +204,12 @@ end alone has no place when the command line fills the row. A gutter whose detai
 glance should give. In the open upstream discussion of command blocks, a Ghostty maintainer prefers the same minimal
 success and failure line, as Konsole draws. Converged in one pass of critique.
 
+Where the mockups did not say, M2 settled these. Amended 2026-12-22; see Decision Log. A failed command's details read
+as a cross mark, the code, and the duration, such as `✗ 2 · 48s`, and leave the duration out under the threshold. A
+duration shows tenths under ten seconds and whole seconds from there, so `4.2s` and `48s`, and is cut, never rounded.
+The details start two cells past the row's last text. The label says the command line, or "Command" when the shell gave
+none, and a running command's says how long it has run, since it has no code yet.
+
 **Decided by:** proposal-reviewer (autonomous), 2026-12-21
 
 ### Which keys and names the commands take
@@ -385,7 +391,10 @@ on screen changed, or when the table did. That covers which command holds each r
 line, or output, whether a command's first row is in view, and how far the text on that row reaches once the command
 has started. A change of the column count counts by itself. It leaves out how far a line reaches while it is typed at a
 prompt, and a running command's duration. When a program takes the alternate screen it sends one action, and one more
-when the program gives it back. In between it sends none. uniterm asks again at most once a frame.
+when the program gives it back. In between it sends none. uniterm also asks again at two signals of its own. One is a
+change of the cell size, which moves every row and may leave each with the command it had. The other is Ghostty's
+finished action, since a command that ends on the alternate screen sends no action of the patch's. uniterm asks again
+at most once a frame.
 
 A list of the operations that move rows would need checking at every pin bump, and it already missed the reflow a
 resize does on Ghostty's IO thread after uniterm's own resize call returns. Ghostty's render action never comes on
@@ -728,7 +737,7 @@ Amended 2026-12-22; see Decision Log.
 
 ### M2: A badge shows a command's exit code and duration
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - A mockup of the gutter, the stripe, and the badge is shown to the user before the build
 - A finished command shows its stripe, and its details when its first row has room, as "Where a badge sits, and which
@@ -748,6 +757,31 @@ Amended 2026-12-22; see Decision Log.
   255 reads the same there as on the badge
 - VoiceOver reads a stripe's command, exit code, and duration
 - A screenshot of a pane shows the gutter and the stripes as the pane does
+
+**As built:**
+
+- The mockups were shown to the user and answered before the build. "How the stripe, the details, and the jump's target
+  look" records the answers.
+- The change check needed no patch work here. M1 already reports a one-row scroll and the alternate screen each way.
+  It reports nothing for a command that ends while the alternate screen is up. uniterm asks again at the finished
+  action for that.
+- An exit code of 256 is tested with a fake session on the applet side. The patch's own test stores 256.
+- Commands are asked for at most once a frame. Under 10 s of constant output that added a command every few
+  milliseconds, 20 stripes on screen, asking and redrawing took 0.99 ms at the median, 1.9 ms at the 99th percentile,
+  and 2.2 ms at most, in the VM. Constant output inside one command sends no report after the first.
+- VoiceOver is checked only as far as the accessibility tree. Each stripe is an element whose label says the command
+  line, the exit code, and the duration. Nobody has listened to it, so that is left to the user.
+- A gutter press sends the pointer's position first. The surface's own press handlers send none, and a press from
+  beside the view would otherwise land where the pointer was last seen.
+- A failed code's details, a right-click on the gutter, and the window padding follow the Decision Log's entries of
+  2026-12-22.
+- A click, a drag, and a wheel from beside the view are pinned against a real session.
+- A click or a drag from the gutter carries no Command. It lands in the first column, where a Command-click opened a
+  link at once, with its target never shown. So it opens no link, and a Command-triple-click there selects a line, not
+  a command's output.
+- A drag that starts on the gutter in a mouse-reporting program is covered only by the forwarding itself.
+- A stripe after scrollback trimming, and after a prompt is redrawn in place, rests on M1's session tests. A stripe is
+  drawn from the rows those tests read, and M2 adds no test of its own for either.
 
 ### M3: Jump to the previous and the next prompt
 
@@ -977,6 +1011,21 @@ Checks that only a person can judge.
   inside an exported prompt. The script now takes that export away, over leaving such a prompt without marks. A token in
   the shell's arguments or in a file would be easier to read than one in its environment. The exposure is a program that
   already runs as the user writing marks into its own tab. (work-queue, best guess)
+- 2026-12-22: Amended "Where a badge sits, and which commands get one". The mockups gave the duration's forms and the
+  colors, and not how the code reads, how a duration between ten seconds and a minute reads, or what a label says for a
+  running command, which has no code. The settled text now says each. (work-queue, best guess)
+- 2026-12-22: The gutter holds the stripes 1 point from its left edge, with 1 point left below each, so two neighbors
+  of one color read apart. uniterm now sets Ghostty's window padding itself, at Ghostty's defaults of 2 points and
+  unbalanced, since the stripes are placed by it. A change of the text size reports the commands as changed, since the
+  rows move with no change in which command holds each. A click, a drag, and a right-click on the gutter go to the
+  terminal as they came, until M4 takes the right-click for the menu. (work-queue, best guess)
+- 2026-12-22: Amended "How the patch hands over positions". It named the patch's own check as the only trigger. A change
+  of the text size moves rows with no change the check sees. A command that ends while a program holds the alternate
+  screen sends no action either, so the status bar and the inspector kept the old exit code. uniterm now asks again at
+  both, with no change to the patch. (work-queue, best guess)
+- 2026-12-22: A click or a drag on the gutter is sent to the terminal without its Command key. The gutter's press lands
+  in the first column, so a Command-click beside a link there opened it in one gesture, which the rule that a click opens
+  only a shown target forbids. (work-queue, best guess)
 
 ## References
 
