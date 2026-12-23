@@ -2,7 +2,7 @@
 
 **Status:** implemented
 **Created:** 2026-11-26
-**Updated:** 2026-11-28
+**Updated:** 2026-12-22
 
 ## Dependencies
 
@@ -72,6 +72,8 @@ Decision: a command naming a place that is not open, and one naming a place outs
 error. The user chose this on 2026-11-26.
 
 Rationale: a different error would let a program probe which places the user has open.
+
+Superseded in part by UTERM-086; see Decision Log.
 
 ### Finding an identity to name
 
@@ -429,6 +431,9 @@ None.
   2026-11-27 is P6 word for word. The entry said: "The rewrite into principles with handles waits, since the user
   approved only the added paragraph, and a rewrite of the accepted ADR's text needs the user's review." Correction of
   fact in an implemented proposal. (autonomous)
+- 2026-12-22: Superseded in part by UTERM-086. A caller that can read the listing of every pane already knows which
+  places are open, so its command on a listed place it may not address gets an error that says the place is not the
+  caller's. A caller that cannot read the listing keeps the one error.
 
 ## References
 

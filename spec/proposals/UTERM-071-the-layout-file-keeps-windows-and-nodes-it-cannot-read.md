@@ -2,7 +2,7 @@
 
 **Status:** implemented
 **Created:** 2026-11-27
-**Updated:** 2026-12-11
+**Updated:** 2026-12-22
 
 ## Dependencies
 
@@ -382,7 +382,7 @@ None.
   and a save writes the description's bytes back
 - The group rule is checked against the IDs in the file. A stand-in's fresh ID never counts as a member the list names
 - A stand-in window is absent from what a program can list, is never the target of a pane move or a drop, and offers
-  no window action but Close
+  no window action but Close. Superseded in part by UTERM-086; see Decision Log
 - A known member whose value this build cannot read makes its node a stand-in, with these exceptions. A weight or a
   frame is repaired. A screen, a focus, or a mark is left out or repaired. A pane's `control` and a group's
   `controller` are held unread. An `applet` description makes its pane a placeholder. Amended 2026-12-11; see Decision
@@ -671,6 +671,9 @@ None.
   order they were made." (run best guess)
 - 2026-12-11: Implemented. M1 to M3 are built and reviewed. The UI classes for the row did not run, and stay a check
   left to the user.
+- 2026-12-22: Superseded in part by UTERM-086. The listing of every pane includes a stand-in window and a stand-in
+  pane, marked as stand-ins, with the kind and the size of what each keeps. The kept bytes still never reach a
+  program, and a stand-in is still never a target.
 
 ## References
 
