@@ -273,7 +273,7 @@ A driver's declared power is a limit and not a grant, and the driver asks at the
 driver asks on first use, for that run. A bare executable driver has no declaration, and asks on first use. A driver
 reads a large result in chunks, as it reads a capture.
 
-**Decided by:** new-proposal (the existing rule for driver powers), 2026-12-22
+**Decided by:** user, 2026-12-22
 
 ### The mechanics of the call and the verb
 
@@ -591,7 +591,7 @@ session is found first in M4. If none is sound, the question returns to the user
   the call. A very large window's content is read over several turns. ADR-14 C3 was reworded to match, with the user's
   approval.
 - 2026-12-22: An exec driver gets the read by the rule its other powers follow: a package's declaration is a limit,
-  and the driver asks on first use. (new-proposal)
+  and the driver asks on first use.
 
 ## References
 
