@@ -29,6 +29,9 @@ public enum AppletChoice: Sendable, Equatable {
   /// directory goes unused.
   case canvas
 
+  /// A File Explorer in the pane's directory.
+  case fileExplorer
+
   /// A browser with no page loaded. It has no directory, so the pane's directory goes unused.
   case browser
 

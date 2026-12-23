@@ -2,50 +2,71 @@ import AppKit
 import StatusKit
 import Theme
 
-/// What a new terminal tab shows while its directory is being checked. The check can wait on a
-/// network mount for as long as the mount takes, so the tab says what it waits for and offers a
-/// way out.
-///
+/// What a pane shows while its directory is being checked. The check can wait on a network mount
+/// for as long as the mount takes, so the pane says what it waits for and offers a way out.///
 /// The view takes the keyboard and drops every key. Keys typed for a share, such as `rm -r build`,
-/// must never run in the home folder. Only the button starts the shell in home, and a key never
-/// presses it. The button refuses first responder and has no key equivalent, so Space and Return
-/// reach the view and are dropped.
+/// must never run in the home folder. Only the button goes to home, and a key never presses it. The
+/// button refuses first responder and has no key equivalent, so Space and Return reach the view and
+/// are dropped.
 @MainActor
-final class TerminalWaitingView: NSView {
-  /// The longest folder text the label shows. The path comes from OSC 7, which any program can set.
-  static let maximumFolderBytes = 200
+public final class DirectoryWaitingView: NSView {
+  /// The words one applet shows, and the accessibility identifiers it is found by.
+  public struct Labels: Sendable, Equatable {
+    public var heading: String
+    public var buttonTitle: String
+    public var viewIdentifier: String
+    public var folderIdentifier: String
+    public var buttonIdentifier: String
 
-  private let heading = NSTextField(labelWithString: "Waiting for this folder")
+    public init(
+      heading: String = "Waiting for this folder", buttonTitle: String, viewIdentifier: String,
+      folderIdentifier: String, buttonIdentifier: String
+    ) {
+      self.heading = heading
+      self.buttonTitle = buttonTitle
+      self.viewIdentifier = viewIdentifier
+      self.folderIdentifier = folderIdentifier
+      self.buttonIdentifier = buttonIdentifier
+    }
+  }
+
+  /// The longest folder text the label shows. A terminal's path comes from OSC 7, which any program
+  /// can set.
+  package static let maximumFolderBytes = 200
+
+  private let heading = NSTextField(labelWithString: "")
   private let folderLabel = NSTextField(labelWithString: "")
   private let button = NSButton()
   private let stack = NSStackView()
   private var palette: ThemePalette = .latte
 
-  var onStartInHome: (() -> Void)?
+  public var onStartInHome: (() -> Void)?
 
-  /// The folder the tab waits on, bounded and cleaned as the status bar cleans program-chosen text.
-  var folder = "" {
+  /// The folder the pane waits on, bounded and cleaned as the status bar cleans program-chosen text.
+  public var folder = "" {
     didSet {
       folderLabel.stringValue = StatusText.bounded(folder, maximumBytes: Self.maximumFolderBytes)
     }
   }
 
   /// The text the label shows, so a test can read what the user reads.
-  var shownFolder: String { folderLabel.stringValue }
+  package var shownFolder: String { folderLabel.stringValue }
 
-  override var isFlipped: Bool { true }
+  public override var isFlipped: Bool { true }
 
-  override var acceptsFirstResponder: Bool { true }
+  public override var acceptsFirstResponder: Bool { true }
 
   /// The view takes the keyboard only when the applet asks for it or the user clicks it. It stays out
   /// of the window's key loop, so AppKit never picks it as the first responder of a window that
   /// opens. A pane that has not asked for the keyboard then keeps what it had.
-  override var canBecomeKeyView: Bool { false }
+  public override var canBecomeKeyView: Bool { false }
 
-  override init(frame frameRect: NSRect) {
-    super.init(frame: frameRect)
+  public init(labels: Labels) {
+    super.init(frame: .zero)
 
     wantsLayer = true
+
+    heading.stringValue = labels.heading
 
     heading.font = .systemFont(ofSize: 12)
     heading.alignment = .center
@@ -54,14 +75,14 @@ final class TerminalWaitingView: NSView {
     folderLabel.alignment = .center
     folderLabel.lineBreakMode = .byTruncatingMiddle
     folderLabel.maximumNumberOfLines = 3
-    folderLabel.setAccessibilityIdentifier("terminal-waiting-folder")
+    folderLabel.setAccessibilityIdentifier(labels.folderIdentifier)
 
-    button.title = "Start in Home Folder"
+    button.title = labels.buttonTitle
     button.bezelStyle = .rounded
     button.refusesFirstResponder = true
     button.target = self
     button.action = #selector(startPressed(_:))
-    button.setAccessibilityIdentifier("terminal-waiting-home-button")
+    button.setAccessibilityIdentifier(labels.buttonIdentifier)
 
     stack.orientation = .vertical
     stack.alignment = .centerX
@@ -89,7 +110,7 @@ final class TerminalWaitingView: NSView {
 
     setAccessibilityElement(true)
     setAccessibilityRole(.group)
-    setAccessibilityIdentifier("terminal-waiting-view")
+    setAccessibilityIdentifier(labels.viewIdentifier)
   }
 
   @available(*, unavailable)
@@ -97,7 +118,7 @@ final class TerminalWaitingView: NSView {
     fatalError("init(coder:) is not supported")
   }
 
-  func apply(_ palette: ThemePalette) {
+  public func apply(_ palette: ThemePalette) {
     self.palette = palette
     layer?.backgroundColor = palette[.base].cgColor
     heading.textColor = palette[.subtext1].nsColor
@@ -105,15 +126,15 @@ final class TerminalWaitingView: NSView {
   }
 
   /// Drops the key. It reaches no shell, and it does not press the button.
-  override func keyDown(with event: NSEvent) {}
+  public override func keyDown(with event: NSEvent) {}
 
   /// Presses the button as the user would.
-  func pressStartInHome() {
+  public func pressStartInHome() {
     onStartInHome?()
   }
 
   /// The button, so a test can check that it never takes the keyboard.
-  var startButton: NSButton { button }
+  package var startButton: NSButton { button }
 
   @objc private func startPressed(_ sender: Any?) {
     pressStartInHome()

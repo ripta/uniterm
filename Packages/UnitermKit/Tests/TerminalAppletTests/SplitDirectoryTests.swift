@@ -78,7 +78,7 @@ final class SplitDirectoryTests: XCTestCase {
         return applet
 
       case .dataViewer, .mapViewer, .browser, .browserPage, .imageViewer, .textViewer, .repl,
-        .canvas, .hosted:
+        .canvas, .fileExplorer, .hosted:
         throw AppletRestoreError.unsupported("this fixture builds terminals only")
       }
     }

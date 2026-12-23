@@ -6,7 +6,11 @@
 # directory that libghostty starts the shell in when it cannot enter the first. Only the app's
 # directory resolver makes one. The type holds that promise while it has no initializer outside its
 # own file, no `Codable`, and no literal conformance. The resolver itself is built in one place in
-# the app, so no second resolver checks directories on its own.
+# the app, so no resolver checks directories on its own.
+#
+# The app builds two. One checks for every terminal, panel, script, and layout. The other is File
+# Explorer's alone, with its own queue and bound, so a folder parked on a dead mount there holds back
+# no terminal's check.
 #
 # The checks:
 #   1. TerminalLaunch.workingDirectory and TerminalLaunch.fallbackDirectory are ResolvedDirectory.
@@ -14,6 +18,8 @@
 #   3. No type conforms ResolvedDirectory to Codable, Decodable, Encodable, or a literal protocol.
 #   4. DirectoryResolver is constructed only in the app delegate and its debug hook, and in the
 #      resolver's own module.
+#   5. The app delegate makes its two resolvers once each, as `directories` and
+#      `explorerDirectories`, and hands `explorerDirectories` to File Explorer and nothing else.
 #
 # Usage: scripts/check-resolved-directory.sh [root]
 #        scripts/check-resolved-directory.sh --self-test
@@ -23,6 +29,45 @@ set -euo pipefail
 
 RESOLVER="Packages/UnitermKit/Sources/DirectoryResolution/DirectoryResolver.swift"
 LAUNCH="Packages/UnitermKit/Sources/TerminalSurface/TerminalSession.swift"
+
+# Prints one finding per line for the resolvers the app delegate makes and where it hands them.
+scan_delegate() {
+  perl -0777 -e '
+    my ($file) = @ARGV;
+    open(my $fh, "<", $file) or exit 0;
+    local $/;
+    my $text = <$fh>;
+    $text =~ s{//[^\n]*}{}g;
+
+    my %made;
+    my $calls = () = $text =~ /(?<!func )\bmakeDirectoryResolver\s*\(/g;
+    $made{$_}++ for $text =~ /\bself\.(directories|explorerDirectories)\s*=\s*Self\.makeDirectoryResolver\s*\(/g;
+    my $kept = ($made{directories} || 0) + ($made{explorerDirectories} || 0);
+
+    if ($calls != $kept || grep { $_ > 1 } values %made) {
+      print "makes a resolver beyond directories and explorerDirectories.\n";
+    }
+
+    while ($text =~ /^(.*?)(?<![A-Za-z])DirectoryResolver\s*\(/mg) {
+      if ($1 !~ /^\s*return\s+$/) {
+        print "constructs a DirectoryResolver outside makeDirectoryResolver.\n";
+      }
+    }
+
+    # File Explorer takes the resolver of its own, and no other call does.
+    my $explorer = () = $text =~ /\bFileExplorerApplet(?:\.restoration)?\s*\(/g;
+    my $handed = () = $text =~
+      /\bFileExplorerApplet(?:\.restoration)?\s*\([^()]*?\bdirectories:\s*explorerDirectories\b/g;
+    my $passed = () = $text =~ /:\s*(?:self\.)?explorerDirectories\b/g;
+
+    if ($explorer != $handed) {
+      print "builds File Explorer without explorerDirectories.\n";
+    }
+    if ($passed > $handed) {
+      print "hands explorerDirectories to something other than File Explorer.\n";
+    }
+  ' "$1"
+}
 
 # Prints one finding per line for the ResolvedDirectory declarations in a file. The second argument
 # is "own" for the resolver's file and "other" for any other.
@@ -92,6 +137,10 @@ check_root() {
     done < <(scan_declarations "$file" "$([ "${file#"$root"/}" = "$RESOLVER" ] && echo own || echo other)")
   done < <(find "$root/Packages" "$root/App" -name '*.swift' -not -path '*/.build/*' 2>/dev/null)
 
+  while IFS= read -r finding; do
+    [ -n "$finding" ] && fail "App/AppDelegate.swift: $finding"
+  done < <(scan_delegate "$root/App/AppDelegate.swift")
+
   while IFS= read -r file; do
     local relative="${file#"$root"/}"
 
@@ -102,7 +151,7 @@ check_root() {
     esac
 
     if grep -Eq 'DirectoryResolver[[:space:]]*\(' "$file"; then
-      fail "$relative: constructs a DirectoryResolver. The app builds the one resolver."
+      fail "$relative: constructs a DirectoryResolver. Only the app delegate builds one."
     fi
   done < <(find "$root/Packages/UnitermKit/Sources" "$root/App" -name '*.swift' 2>/dev/null)
 
@@ -126,7 +175,22 @@ self_test() {
       >"$scratch/case/$RESOLVER"
     printf 'public struct TerminalLaunch {\n  public var workingDirectory: ResolvedDirectory\n  public var fallbackDirectory: ResolvedDirectory\n}\n' \
       >"$scratch/case/$LAUNCH"
-    printf 'let directories = DirectoryResolver()\n' >"$scratch/case/App/AppDelegate.swift"
+    delegate
+  }
+
+  # An app delegate that makes both resolvers, with any extra lines after.
+  delegate() {
+    {
+      printf 'private let directories: DirectoryResolver\n'
+      printf 'private let explorerDirectories: DirectoryResolver\n'
+      printf 'self.directories = Self.makeDirectoryResolver(environment)\n'
+      printf 'self.explorerDirectories = Self.makeDirectoryResolver(environment)\n'
+      printf 'func makeDirectoryResolver() -> DirectoryResolver {\n  return DirectoryResolver()\n}\n'
+      printf 'let explorerDirectories = self.explorerDirectories\n'
+      printf 'FileExplorerApplet.restoration(directories: explorerDirectories)\n'
+      printf 'FileExplorerApplet(\n  start: directory, directories: explorerDirectories)\n'
+      printf '%s\n' "$@"
+    } >"$scratch/case/App/AppDelegate.swift"
   }
 
   expect() {
@@ -204,6 +268,26 @@ self_test() {
     >"$scratch/case/Packages/UnitermKit/Sources/WindowKit/Second.swift"
   expect "a second resolver" reject "constructs a DirectoryResolver"
 
+  seed
+  delegate 'let third = Self.makeDirectoryResolver(environment)'
+  expect "a third resolver" reject "beyond directories and explorerDirectories"
+
+  seed
+  delegate 'self.directories = Self.makeDirectoryResolver(environment)'
+  expect "a resolver made again" reject "beyond directories and explorerDirectories"
+
+  seed
+  delegate 'let third = DirectoryResolver()'
+  expect "a resolver built in place" reject "outside makeDirectoryResolver"
+
+  seed
+  delegate 'FileExplorerApplet(start: nil, directories: directories)'
+  expect "an explorer on the app's resolver" reject "without explorerDirectories"
+
+  seed
+  delegate 'TerminalApplet(directories: explorerDirectories)'
+  expect "a terminal on the explorer's resolver" reject "other than File Explorer"
+
   return "$failures"
 }
 
@@ -215,7 +299,7 @@ fi
 ROOT="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 
 if check_root "$ROOT"; then
-  echo "A terminal launch takes only a resolved directory, and the app builds one resolver."
+  echo "A terminal launch takes only a resolved directory, and only the app builds resolvers."
 else
   exit 1
 fi

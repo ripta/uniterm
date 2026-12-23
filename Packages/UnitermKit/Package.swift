@@ -29,6 +29,7 @@ let package = Package(
     .library(name: "StatusKit", targets: ["StatusKit"]),
     .library(name: "AppletKit", targets: ["AppletKit"]),
     .library(name: "TerminalApplet", targets: ["TerminalApplet"]),
+    .library(name: "FileExplorerApplet", targets: ["FileExplorerApplet"]),
     .library(name: "FileRouting", targets: ["FileRouting"]),
     .library(name: "AppletCatalog", targets: ["AppletCatalog"]),
     .library(name: "SourceAccess", targets: ["SourceAccess"]),
@@ -376,11 +377,25 @@ let package = Package(
     .target(
       name: "QuestionsApplet",
       dependencies: ["AppletKit", "QuestionForm", "StatusKit", "Theme"]),
+    // The File Explorer applet: a pane that holds a folder. It reads the folder's real path through
+    // SourceAccess, so a program's read scope is checked against it.
+    .target(
+      name: "FileExplorerApplet",
+      dependencies: [
+        "AppletKit", "DirectoryResolution", "SourceAccess", "StatusKit", "Theme",
+      ]),
+    .testTarget(
+      name: "FileExplorerAppletTests",
+      dependencies: [
+        "DirectoryTestSupport", "FileExplorerApplet", "AppletKit", "AppletTestSupport",
+        "SourceAccess",
+      ]),
     .target(
       name: "AppletCatalog",
       dependencies: [
-        "AppletKit", "BrowserApplet", "CanvasApplet", "DataViewerApplet", "ImageViewerApplet",
-        "MapViewerApplet", "QuestionsApplet", "ReplApplet", "TerminalApplet", "TextViewerApplet",
+        "AppletKit", "BrowserApplet", "CanvasApplet", "DataViewerApplet", "FileExplorerApplet",
+        "ImageViewerApplet", "MapViewerApplet", "QuestionsApplet", "ReplApplet", "TerminalApplet",
+        "TextViewerApplet",
       ]),
     .testTarget(name: "StatusKitTests", dependencies: ["StatusKit"]),
     .testTarget(
@@ -391,7 +406,7 @@ let package = Package(
         "DirectoryTestSupport",
         "AppletCatalog", "FileRouting", "AppletKit", "WindowKit", "BrowserApplet", "BrowserModel",
         "Preferences", "BrowserTestSupport", "TerminalApplet", "ReplApplet", "DataViewerApplet",
-        "MapViewerApplet", "CanvasApplet",
+        "MapViewerApplet", "CanvasApplet", "FileExplorerApplet",
         "ImageViewerApplet", "TextViewerApplet", "QuestionsApplet", "DefaultsTestSupport",
         "TerminalSurface", "Theme",
       ]),
@@ -663,7 +678,7 @@ let package = Package(
         "QuestionForm",
         "QuestionsApplet", "DefaultsTestSupport", "ProcessTestSupport", "ProcessInspection",
         "AppletTestSupport", "ControllerTestSupport", "ExecNativeFixture", "ExecInterpreterFixture",
-        "CanvasApplet",
+        "CanvasApplet", "FileExplorerApplet",
       ]),
   ],
   swiftLanguageModes: [.v6],

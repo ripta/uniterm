@@ -4,6 +4,7 @@ import AppletKit
 import BrowserApplet
 import CanvasApplet
 import DataViewerApplet
+import FileExplorerApplet
 import FileRouting
 import ImageViewerApplet
 import MapViewerApplet
@@ -24,7 +25,8 @@ final class BuiltInAppletsTests: XCTestCase {
   /// The REPL opens nothing, and neither does the Questions pane, which a program opens and takes
   /// no control. The terminal, the REPL, the text viewer, and the browser declare remote control.
   /// The image viewer, the map viewer, and the canvas declare every combination. The canvas opens
-  /// nothing, since programs draw on it.
+  /// nothing, since programs draw on it. The File Explorer declares remote control and opens
+  /// nothing, so it does not claim folders from the terminal.
   func testTheCatalogIsTheTerminalOpeningFoldersAndTheDataViewerOpeningTables() {
     XCTAssertEqual(
       BuiltInApplets.declarations,
@@ -77,6 +79,9 @@ final class BuiltInAppletsTests: XCTestCase {
         AppletTypeDeclaration(
           typeID: "canvas", displayName: "Canvas", symbolName: "scribble", opens: [],
           controlSupport: ControlCombination.all),
+        AppletTypeDeclaration(
+          typeID: "file-explorer", displayName: "File Explorer", symbolName: "folder", opens: [],
+          controlSupport: [.disconnected, .remoteControlled]),
       ])
   }
 
@@ -90,7 +95,7 @@ final class BuiltInAppletsTests: XCTestCase {
       "terminal": remote, "repl": remote, "data-viewer": [.disconnected],
       "map-viewer": ControlCombination.all, "browser": remote,
       "image-viewer": ControlCombination.all, "text-viewer": remote, "questions": [.disconnected],
-      "canvas": ControlCombination.all,
+      "canvas": ControlCombination.all, "file-explorer": remote,
     ]
 
     XCTAssertEqual(Set(BuiltInApplets.declarations.map(\.typeID)), Set(expected.keys))
@@ -118,7 +123,7 @@ final class BuiltInAppletsTests: XCTestCase {
       ("data-viewer", DataViewerApplet.self, false), ("map-viewer", MapViewerApplet.self, true),
       ("browser", BrowserApplet.self, true), ("image-viewer", ImageViewerApplet.self, true),
       ("text-viewer", TextViewerApplet.self, true), ("questions", QuestionsApplet.self, false),
-      ("canvas", CanvasApplet.self, true),
+      ("canvas", CanvasApplet.self, true), ("file-explorer", FileExplorerApplet.self, false),
     ]
 
     for (name, type, adopts) in types {
@@ -138,6 +143,7 @@ final class BuiltInAppletsTests: XCTestCase {
     (TextViewerApplet.typeDeclaration, TextViewerApplet.self),
     (QuestionsApplet.typeDeclaration, QuestionsApplet.self),
     (CanvasApplet.typeDeclaration, CanvasApplet.self),
+    (FileExplorerApplet.typeDeclaration, FileExplorerApplet.self),
   ]
 
   /// Catches a routed file that replaces what a pane shows, and a batch question that counts the

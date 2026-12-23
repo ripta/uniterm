@@ -31,6 +31,9 @@
 - ADR-05 P4, no carve-out: a file-system call already parked in the kernel when the user stops, as on a mount that does
   not answer, returns after the pane closes. uniterm cannot end such a call, so it cannot be bounded. A copy's call can
   then only remove its own staging entry. A rename parked there may still land, whole.
+- ADR-05 P4, no carve-out: a folder check or a real-path resolve already parked in the kernel when the pane closes
+  returns after the close. uniterm cannot end the call, so it is neither bounded nor visible. Its answer is dropped. The
+  terminal's directory check behaves the same way.
 
 ## Summary
 
@@ -736,7 +739,7 @@ no quota of its own.
 
 ### M2: The applet shell
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 An explorer pane exists, opens from the launcher, and comes back after a relaunch. It shows no listing yet.
 
@@ -755,6 +758,28 @@ An explorer pane exists, opens from the launcher, and comes back after a relaunc
 - A description of a newer version, a wrong type, or a corrupt payload is refused, and the pane keeps its exact bytes
 - `FileExplorerAppletTests` and `AppletCatalogTests` pass, and the UI classes `FileExplorerUITests` and
   `LauncherUITests` pass
+
+**As built:**
+
+- The pane shows the waiting view while its folder is checked, with Go to Home Folder, and otherwise nothing. A check
+  that has not answered is what a stalled mount looks like, so no timer tells the two apart. The terminal now shares
+  that view, and keeps its own words.
+- A new pane whose folder is gone starts in the home folder, as a terminal does. A restored pane keeps the folder and
+  says it cannot be found. That message offers no way out until M4.
+- A folder that is found is not known to be readable. M3 and M4 take the refusal from the listing, as M1 found.
+- The real path is resolved off the main thread when a folder is shown, and again each time the pane takes focus. A
+  click moves the keyboard into the pane without a call to its `focus()`, so the pane's view reports taking the keyboard.
+  Until the path is known, and after it fails, no read scope holds the folder.
+- The explorer checks folders through a resolver of its own, with its own queue and bound, so its paths parked on a dead
+  mount hold back no terminal's check. The app builds it beside the one every other applet shares.
+  `scripts/check-resolved-directory.sh` allows those two, and fails when the second goes to anything but the explorer.
+- The `list-panes` check holds for the explorer pane itself. A terminal opened beside it inherits its folder and reports
+  it. See `spec/bugs/20261223-a-terminal-opened-beside-a-withheld-pane-tells-a-program-its-folder.md`.
+- The pane publishes the selected tab only. It keeps the other saved tabs and writes them back, until M5 shows them.
+- The type registers no commands. A program's capture is refused as a pane that cannot be captured, until M15 adds the
+  screenshot.
+- File Explorer is the last launcher entry. It has no Command-digit, since nine entries come before it.
+- `list-windows` tells nothing of the folder, since every window's title is `uniterm`.
 
 ### M3: The listing
 
@@ -1146,6 +1171,14 @@ A drop moves files within one volume. Copies come in M10.
 - 2026-12-23 (run best guess): M10 gains a check that a failed `fsync` or `close` fails the copy, since M1 saw `write`
   accept 2 GiB onto a full share. It gains a check on the dates of a source created later than it was modified, since M1
   set the two dates in one order only.
+- 2026-12-23 (run best guess): "What the ADRs require of the explorer" says file work runs on queues of the explorer's
+  own. M2's folder check first ran on the app's shared directory resolver, where explorer folders parked on dead paths
+  would have queued every terminal's check behind them. The app now builds a second resolver for the explorer alone.
+  UTERM-050 says the app has one resolver. The resolved-directory guarantee it rests on holds for both, since both are
+  the same type and each checks before it makes one.
+- 2026-12-23 (run best guess, for the user to rule on): "ADR Deviations" gains an ADR-05 P4 entry for a folder check or
+  real-path resolve parked in the kernel when the pane closes. The accepted P4 deviation covers only a call parked when
+  the user stops a copy or move.
 
 ## References
 

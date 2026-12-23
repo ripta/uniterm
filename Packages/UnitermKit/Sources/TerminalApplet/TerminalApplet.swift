@@ -273,7 +273,12 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
 
   private let tabBar = AppletTabBar()
   private let runPrompt = TerminalRunPrompt()
-  let waitingView = TerminalWaitingView()
+  static let waitingLabels = DirectoryWaitingView.Labels(
+    buttonTitle: "Start in Home Folder", viewIdentifier: "terminal-waiting-view",
+    folderIdentifier: "terminal-waiting-folder",
+    buttonIdentifier: "terminal-waiting-home-button")
+
+  let waitingView = DirectoryWaitingView(labels: TerminalApplet.waitingLabels)
   let linkPreview = TerminalLinkPreview()
   let commandGutter = TerminalCommandGutter()
   let commandDetails = TerminalCommandDetails()

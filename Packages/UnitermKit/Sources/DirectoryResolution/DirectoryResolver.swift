@@ -61,7 +61,8 @@ public enum PanelStart: Sendable, Equatable {
 public typealias PanelWait = @Sendable () async -> Void
 
 /// The one place the app checks a directory. Every directory a terminal starts in, every start folder
-/// of an open or save panel, and every directory a script or layout names comes through it.
+/// of an open or save panel, and every directory a script or layout names comes through it. File
+/// Explorer panes check through a second instance, so their parked paths take no slot from those.
 ///
 /// A check can park its thread for as long as a dead network mount takes to time out, and a hard
 /// mount may never answer. A check therefore runs on a dispatch queue, never on the main thread

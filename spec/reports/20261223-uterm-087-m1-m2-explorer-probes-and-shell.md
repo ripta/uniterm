@@ -10,7 +10,7 @@ folder. M1 checks the facts its design rests on, in throwaway virtual machines. 
 | Milestone | Run status |
 |---|---|
 | UTERM-087 M1 | DONE |
-| UTERM-087 M2 | QUEUED |
+| UTERM-087 M2 | DONE |
 
 The row has no dependency. No row is held or blocked. The run is serial, with no row branch or worktree. The run and the
 row start from the snip marker that follows "Wrap five long lines in the command results report". The specs live in
@@ -45,6 +45,9 @@ suite, and the project's "Test Scope" rule picks its UI classes. This Mac has no
 
 M1 left three pending overrides in the proposal. Each sits beside a decision the user made, and that decision's text is
 unchanged. None holds M2.
+
+M2 also added an ADR-05 P4 deviation to the proposal as a best guess, for the user to rule on. See "M2: the applet
+shell".
 
 1. **The 1984 date.** On macOS 26.6.2 the date greys a folder or an empty file, and not a file that holds data. The
    recommendation is to give a staging file Finder's type `brok` and creator `MACS` as well, as Finder's own file copy
@@ -140,3 +143,84 @@ made them. The run left them alone.
 ### Bugs found
 
 None.
+
+## M2: the applet shell
+
+### What landed
+
+Two commits. "File the folder a terminal beside a withheld pane tells a program" holds the bug file. "Add the File
+Explorer applet as an empty pane with a folder" holds the milestone.
+
+- A new `FileExplorerApplet` module. The pane opens from the launcher, from `open-pane`, and from a layout request. It
+  holds a folder, lists nothing yet, and comes back after a relaunch.
+- The terminal's waiting view is now a shared view in AppletKit that takes its words and identifiers from its caller.
+  The terminal's own are unchanged, and a test pins them.
+- The pane tells a program its title and directory only when the folder's real path is known and inside the program's
+  read scope.
+- The explorer checks its folder through a directory resolver of its own, so folders parked on dead mounts there delay
+  no terminal's check. `scripts/check-resolved-directory.sh` now allows the app's two resolvers and nothing more.
+
+### Checks
+
+All ran on the final files. Builds and tests ran in the `uniterm-ui` VM.
+
+| Check | Result |
+|---|---|
+| `make fmt`, `lint`, `check`, `test-ci` | Pass |
+| `make test-package` | 8,077 tests, 45 skipped, 0 failures, 1,117 s of test time. The log store pass ran 4 tests, 0 failures |
+| `FileExplorerUITests`, `LauncherUITests`, `ScriptRunUITests`, `DirectoryWaitUITests` | 17 tests, 0 failures |
+| `LayoutUITests` | 16 tests, 0 failures |
+| `proposals.py check` | The three pending overrides, and the row waiting to move to `history.md` |
+
+- **Scope:** the plan's list, for the reasons it gave.
+- **Widened:** `make test-ci` joined because a file under `scripts/` changed. The reach check found a reach into access
+  boundaries, persisted data, and the kinds `open-pane` accepts. The full package suite had already run. The project's
+  "Test Scope" rule keeps the full UI suite out, so the run added `LayoutUITests`, which restores panes through the
+  changed app delegate.
+- **Outside the plan's paths:** `CJanet/uniterm_janet.c` for the `open-pane` docstring, `DirectoryResolver.swift` for a
+  doc comment, `Makefile` for one help line, `scripts/check-resolved-directory.sh`, and the bug file with its index row.
+- **UI runs:** three ran on the final files. None opened a session outside the build, and none left a crash report.
+- **Crash reports:** the package run named three helper reports, each a deliberate abort from the tests' fault
+  injection. Two carry times from before the run, and why they were listed again was not found.
+- **An early failure:** the first UI run failed one new test, which assumed the new terminal's pane number. It now
+  finds the focused pane.
+- **Test cost:** the explorer's package classes each run in under 1 s. The explorer's UI test takes 7.6 s. One new
+  package test waits 0.5 s to show that a path beyond the resolver's bound has not started.
+- **Not checked:** nobody looked at the pane on screen. Light and dark, narrow widths, and VoiceOver are unchecked.
+
+### Review findings
+
+| Finding | Disposition |
+|---|---|
+| A click into the pane did not check the folder's real path again | Confirmed by a failing test, and fixed |
+| The test of the real-path resolver's bound passed with the bound removed | Fixed. It failed with the bound removed |
+| `list-panes` had no test with the real path pending or failed | Fixed, with a test |
+| A doc comment named the waiting view's callers | Fixed |
+| Nothing tested that the keyboard follows the waiting view | Fixed, with a test |
+| The folder check shared the app's resolver, against the proposal's "queues of the explorer's own" | Confirmed, and fixed with the explorer's own resolver |
+| A folder check parked on a dead mount outlives a closed pane, which ADR-05 P4's listed deviation does not cover | A new deviation in the proposal, as a best guess for the user |
+| A terminal opened beside a withheld pane tells a program the folder | Filed as a bug. See below |
+
+The ADR check found no confirmed conflict, and no decision that earns an ADR. Its note for M3 and M15: the real path is
+checked again only when a folder is shown or focused, so a listing or a capture should resolve it at the time of use.
+
+### Best guesses
+
+- The plan's ten, with these changes from the planning pass:
+  - The shared waiting view takes its words as parameters. Moving it as it was would give the explorer the terminal's.
+  - M2 publishes the selected tab only, and writes the other saved tabs back untouched.
+  - The window title is always "uniterm", so `list-windows` tells a program nothing about the folder. Guess 9 is moot.
+  - The `open-pane` docstring in the Janet binding names the new kind now. The three docs still wait for M15.
+- A folder with no last component, such as `/`, takes its path as its title.
+- A restored pane whose folder is gone shows a message and no button. M4 owns the ways out.
+- The explorer has its own directory resolver. UTERM-050's text says the app builds one. That proposal is implemented
+  and was left as it is, and UTERM-087's Decision Log records the change.
+- The new ADR-05 P4 deviation is the run's. If the user rejects it, the explorer needs a way to bound or show a parked
+  folder check, which uniterm cannot end.
+
+### Bugs found
+
+- **Filed:** `spec/bugs/20261223-a-terminal-opened-beside-a-withheld-pane-tells-a-program-its-folder.md`. A program that
+  controls a pane whose folder is outside its read scope can open a terminal beside it. The terminal starts in that
+  folder and reports it. A test confirmed it for the explorer. The same path through a viewer was traced, not run. The
+  fix needs a design call, and the file lays out four options.

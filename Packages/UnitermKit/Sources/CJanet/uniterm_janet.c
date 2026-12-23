@@ -2535,7 +2535,8 @@ static const JanetReg uniterm_cfuns[] = {
     {"open-pane", cfun_open_pane,
      "(uniterm/open-pane kind pane &named axis control directory)\n\nSplits a pane the script "
      "may control and starts an applet in the new one, in the script's group. The kind is "
-     ":terminal, :data-viewer, :map-viewer, :image-viewer, :text-viewer, :browser, or :canvas. "
+     ":terminal, :data-viewer, :map-viewer, :image-viewer, :text-viewer, :browser, :canvas, or "
+     ":file-explorer. "
      "The pane is a pane identity, or :own-window for a program that runs in no uniterm tab, "
      "which opens beside its own newest pane. The axis is :row or :column. The control is "
      ":disconnected, the default, or :remote-controlled. The directory is an absolute path, and "

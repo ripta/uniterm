@@ -12,6 +12,7 @@ struct LauncherEntry: Equatable {
     case textViewer
     case canvas
     case repl
+    case fileExplorer
   }
 
   let kind: Kind
@@ -50,6 +51,9 @@ struct LauncherEntry: Equatable {
     LauncherEntry(
       kind: .canvas, name: "Canvas",
       detail: "Shows the diagrams a program draws", symbol: "scribble"),
+    LauncherEntry(
+      kind: .fileExplorer, name: "File Explorer",
+      detail: "Shows the files in a folder", symbol: "folder"),
   ]
 }
 
@@ -182,6 +186,9 @@ struct LauncherModel: Equatable {
     case .repl:
       return .success(.repl)
 
+    case .fileExplorer:
+      return .success(.fileExplorer)
+
     case nil:
       return .failure(LauncherRefusal(reason: "No applet matches."))
     }
@@ -200,6 +207,7 @@ extension LauncherEntry.Kind {
     case .textViewer: return "launcher-text-viewer"
     case .canvas: return "launcher-canvas"
     case .repl: return "launcher-repl"
+    case .fileExplorer: return "launcher-file-explorer"
     }
   }
 }

@@ -32,6 +32,7 @@ public final class WindowScripting: ScriptWindowAPI {
     ("text-viewer", .textViewer),
     ("browser", .browser),
     ("canvas", .canvas),
+    ("file-explorer", .fileExplorer),
   ]
 
   /// The longest title or directory reported for a pane, in UTF-8 bytes. Both come from programs.

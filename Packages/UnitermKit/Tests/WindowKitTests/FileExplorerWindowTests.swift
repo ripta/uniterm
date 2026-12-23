@@ -1,0 +1,282 @@
+import AppKit
+import AppletKit
+import DirectoryTestSupport
+import PaneModel
+import ScriptHost
+import ScriptWire
+import SourceAccess
+import Synchronization
+import XCTest
+
+@testable import FileExplorerApplet
+@testable import WindowKit
+
+/// A File Explorer pane as a window and a program see it: opened by `open-pane` and by a layout
+/// request, listed under a read scope, and kept when its description is refused.
+@MainActor
+final class FileExplorerWindowTests: XCTestCase {
+  private var folders: [String: String] = [:]
+  private var explorers: [FileExplorerApplet] = []
+
+  private func makeFixture(realPaths: FolderRealPaths = FolderRealPaths()) -> ScriptingFixture {
+    let fixture = ScriptingFixture(
+      declarations: ScriptingFixture.declarations + [FileExplorerApplet.typeDeclaration])
+    let directories = fixture.directories
+
+    fixture.makeReal = { [unowned self, unowned fixture] choice in
+      guard choice == .fileExplorer else { return nil }
+
+      let applet = FileExplorerApplet(
+        start: fixture.requestedStarts.last ?? nil, directories: directories,
+        realPaths: realPaths)
+      explorers.append(applet)
+
+      return applet
+    }
+
+    addTeardownBlock { @MainActor in fixture.cleanUp() }
+    return fixture
+  }
+
+  private func record(_ value: ScriptValue) throws -> [String: ScriptValue] {
+    guard case .record(let fields) = value else {
+      throw ScriptCallError.failed("not a record: \(value)")
+    }
+
+    return fields
+  }
+
+  /// Catches a kind `open-pane` does not know, a type that refuses a program's remote control, a
+  /// pane that ignores the directory named, and a terminal beside it that starts elsewhere.
+  func testAProgramOpensAnExplorerAndATerminalBesideItStartsInItsFolder() async throws {
+    let fixture = makeFixture()
+    let (controller, pane) = try fixture.openWindow()
+
+    let created = try record(
+      try await fixture.openPane(
+        kind: "file-explorer", beside: pane, axis: nil, directory: "/synthetic/project",
+        access: .remoteControlled))
+
+    let opened = try XCTUnwrap(fixture.pane(of: created["pane-id"]))
+
+    XCTAssertEqual(fixture.choices.last, .fileExplorer)
+    XCTAssertNotNil(fixture.tab(of: created["tab-id"]))
+    XCTAssertEqual(controller.control(of: opened).access, .remoteControlled)
+    XCTAssertTrue(controller.paneArea.applet(for: opened) === explorers.first)
+    XCTAssertEqual(explorers.first?.currentDirectory, "/synthetic/project")
+    XCTAssertNil(controller.capturingApplet(in: opened), "an explorer pane cannot be captured")
+
+    _ = try await fixture.openPane(
+      kind: "terminal",
+      beside: ScriptPaneReference(window: controller.scriptWindowID, pane: opened.rawValue),
+      axis: nil, directory: nil)
+
+    XCTAssertEqual(fixture.requested.last, "/synthetic/project")
+  }
+
+  /// Catches a layout request that cannot name the explorer.
+  func testALayoutRequestOpensAnExplorer() async throws {
+    let fixture = makeFixture()
+    let (controller, pane) = try fixture.openWindow()
+
+    _ = try await fixture.scripting.requestLayout(
+      anchor: fixture.target(pane),
+      layout: #"{"split":"row","children":[\#(fixture.leaf(controller.focusedPane)),"#
+        + #"{"open":"file-explorer"}]}"#,
+      caller: fixture.caller, budget: .testing, stillAllowed: {})
+
+    XCTAssertEqual(fixture.choices.last, .fileExplorer)
+    XCTAssertEqual(controller.paneIDs.count, 2)
+    XCTAssertEqual(explorers.count, 1)
+  }
+
+  /// Catches a pane list that tells a program the title or the folder of a pane its read scope does
+  /// not hold, and one that checks the folder as typed, so a link inside the scope shows a folder
+  /// outside it.
+  func testThePaneListHidesAFolderTheReadScopeDoesNotHold() async throws {
+    let base = try makeRealFolder()
+    let scopeFolder = base + "/scope"
+    let manager = FileManager.default
+
+    for folder in [scopeFolder + "/inside", base + "/outside"] {
+      try manager.createDirectory(atPath: folder, withIntermediateDirectories: true)
+    }
+
+    try manager.createSymbolicLink(
+      atPath: scopeFolder + "/link", withDestinationPath: base + "/outside")
+
+    let access = ReadAccess(scope: try ReadScope(directories: [scopeFolder]))
+    let fixture = makeFixture()
+    let (controller, pane) = try fixture.openWindow()
+    var opened: [NodeID] = []
+
+    for folder in [scopeFolder + "/inside", scopeFolder + "/link", base + "/outside"] {
+      let created = try record(
+        try await fixture.openPane(
+          kind: "file-explorer", beside: pane, axis: nil, directory: folder,
+          access: .remoteControlled))
+
+      opened.append(try XCTUnwrap(fixture.pane(of: created["pane-id"])))
+    }
+
+    for explorer in explorers { await explorer.settle() }
+
+    let reply = try fixture.scripting.listPanes(
+      window: fixture.windowIdentity(controller.scriptWindowID), caller: fixture.caller,
+      access: access)
+
+    guard case .array(let entries) = reply else { return XCTFail("\(reply)") }
+
+    var listed: [NodeID: [String: ScriptValue]] = [:]
+
+    for entry in entries {
+      let fields = try record(entry)
+      listed[try XCTUnwrap(fixture.pane(of: fields["pane-id"]))] = fields
+    }
+
+    let inside = try XCTUnwrap(listed[opened[0]])
+    XCTAssertEqual(inside["title"], .string("inside"))
+    XCTAssertEqual(inside["held-directory"], .string(scopeFolder + "/inside"))
+
+    for hidden in opened[1...] {
+      let fields = try XCTUnwrap(listed[hidden])
+      XCTAssertEqual(fields["title"], .string(""))
+      XCTAssertNil(fields["held-directory"])
+
+      guard case .array(let tabs)? = fields["tabs"] else { return XCTFail("\(fields)") }
+
+      for tab in tabs {
+        let title = try record(tab)["title"]
+        XCTAssertEqual(title, .string(""))
+      }
+    }
+  }
+
+  /// Catches a click that moves the keyboard into an explorer pane without resolving its folder
+  /// again. The frame calls `focus()` only for a press that leaves the keyboard outside the pane,
+  /// and AppKit has moved it in before the press reaches the frame.
+  func testAClickIntoAnExplorerResolvesItsFolderAgain() async throws {
+    let asked = Mutex<[String]>([])
+    let fixture = makeFixture(
+      realPaths: FolderRealPaths(resolve: { path in
+        asked.withLock { $0.append(path) }
+        return path
+      }))
+    let (controller, pane) = try fixture.openWindow()
+
+    _ = try await fixture.openPane(
+      kind: "file-explorer", beside: pane, axis: nil, directory: "/synthetic/project",
+      access: .remoteControlled)
+
+    let explorer = try XCTUnwrap(explorers.first)
+    await explorer.settle()
+
+    let window = try XCTUnwrap(controller.window)
+    let content = try XCTUnwrap(window.contentView)
+    content.layoutSubtreeIfNeeded()
+
+    XCTAssertTrue(window.makeFirstResponder(nil))
+    let before = asked.withLock { $0.count }
+
+    // What `sendEvent` does with a press: the view under it takes the keyboard if it accepts it,
+    // and then gets the press.
+    let point = explorer.view.convert(
+      NSPoint(x: explorer.view.bounds.midX, y: explorer.view.bounds.midY), to: nil)
+    let hit = try XCTUnwrap(content.hitTest(content.superview?.convert(point, from: nil) ?? point))
+
+    XCTAssertTrue(hit === explorer.view)
+    XCTAssertTrue(window.makeFirstResponder(hit))
+    hit.mouseDown(
+      with: try XCTUnwrap(
+        NSEvent.mouseEvent(
+          with: .leftMouseDown, location: point, modifierFlags: [], timestamp: 0,
+          windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+          pressure: 1)))
+
+    await explorer.settle()
+
+    XCTAssertEqual(asked.withLock { $0.count }, before + 1)
+  }
+
+  /// Catches a pane list that tells a program about a folder whose real path is not known yet, or
+  /// could not be resolved. Both folders are inside the read scope, so only that hides them.
+  func testThePaneListHidesAFolderWhoseRealPathIsNotKnown() async throws {
+    let base = try makeRealFolder()
+    let folder = base + "/inside"
+    try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+
+    let access = ReadAccess(scope: try ReadScope(directories: [base]))
+    let released = DispatchSemaphore(value: 0)
+    defer { released.signal() }
+
+    let pending = FolderRealPaths(resolve: { path in
+      _ = released.wait(timeout: .now() + 10)
+      return path
+    })
+    let failed = FolderRealPaths(resolve: { _ in nil })
+
+    for (realPaths, state) in [(pending, "pending"), (failed, "failed")] {
+      explorers = []
+
+      let fixture = makeFixture(realPaths: realPaths)
+      let (controller, pane) = try fixture.openWindow()
+      let created = try record(
+        try await fixture.openPane(
+          kind: "file-explorer", beside: pane, axis: nil, directory: folder,
+          access: .remoteControlled))
+      let opened = try XCTUnwrap(fixture.pane(of: created["pane-id"]))
+      let explorer = try XCTUnwrap(explorers.first)
+
+      if state == "failed" { await explorer.settle() }
+
+      XCTAssertEqual(explorer.folder.state, .shown, state)
+
+      let reply = try fixture.scripting.listPanes(
+        window: fixture.windowIdentity(controller.scriptWindowID), caller: fixture.caller,
+        access: access)
+
+      guard case .array(let entries) = reply else { return XCTFail("\(reply)") }
+
+      let fields = try XCTUnwrap(
+        try entries.map { try record($0) }.first { fixture.pane(of: $0["pane-id"]) == opened })
+
+      XCTAssertEqual(fields["title"], .string(""), state)
+      XCTAssertNil(fields["held-directory"], state)
+    }
+  }
+
+  /// Catches a description this build cannot read being dropped or rewritten. The pane becomes a
+  /// placeholder that writes back the exact bytes.
+  func testARefusedDescriptionKeepsItsExactBytes() throws {
+    let restorers = AppletRestorers([
+      FileExplorerApplet.restoration(
+        directories: .testing(), realPaths: FolderRealPaths(resolve: { _ in nil }))
+    ])
+
+    for (raw, version, payload) in [
+      (#"{"type":"file-explorer","version":2,  "payload":{"later":[ 1 ]}}"#, 2, JSONValue.null),
+      (#"{"type":"file-explorer","version":1,  "payload":{ }}"#, 1, .object([:])),
+    ] {
+      let saved = AppletDescription(
+        type: "file-explorer", version: version, payload: payload, verbatim: Data(raw.utf8))
+      let result = PaneRestoration.applet(for: saved, prepared: nil, restorers: restorers)
+
+      XCTAssertTrue(result.isPlaceholder, raw)
+      XCTAssertEqual(result.applet.describe().verbatim, Data(raw.utf8), raw)
+    }
+  }
+
+  /// A folder by the path `realpath` gives it, removed after the test.
+  private func makeRealFolder() throws -> String {
+    let folder = NSTemporaryDirectory() + "uniterm-explorer-window-\(UUID().uuidString)"
+    try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+
+    let pointer = try XCTUnwrap(realpath(folder, nil))
+    defer { free(pointer) }
+
+    let real = String(cString: pointer)
+    addTeardownBlock { try? FileManager.default.removeItem(atPath: real) }
+
+    return real
+  }
+}
