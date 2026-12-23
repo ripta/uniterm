@@ -287,6 +287,13 @@ rest. The read scope still withholds a viewer's file outside it, as it does for 
 
 **Decided by:** user, 2026-12-22
 
+### The listing is a snapshot, and waiting for a change is out of scope
+
+The listing answers what is open at the moment of the read. No call waits for a pane or a tab to open or close. No
+program has a use for one today.
+
+**Decided by:** user, 2026-12-22
+
 ### The power is its own, and list-panes stays as it is
 
 ADR-14 P8 says one granted power never silently grants another. P10 says a change in a permission's meaning cannot
@@ -356,12 +363,6 @@ terminal reads them under either answer.
 
 The fields `list-panes` gives today are not changed by either. The read scope withholds a title and a directory only
 for the viewers (`SourceAccess/ReadScope.swift:208`), and for a browser or a terminal it withholds nothing.
-
-### Whether a caller can wait for a change
-
-- No addition. The listing is a snapshot of what is open now.
-- A wait that reports a pane or a tab that opened or closed. Adds scope: a standing read, which the rate budget then
-  has to bound.
 
 ### The caps and the measured limits
 
@@ -555,6 +556,7 @@ most on the wire today.
 - 2026-12-22: Each field has its level. The structure level carries state with no text a page, a file, or a program
   wrote, and the content level carries the rest, the controller rows included. Whether the structure level carries
   titles and directories stays open.
+- 2026-12-22: Waiting for a change is out of scope. The listing is a snapshot, and no program has a use for a wait.
 
 ## References
 
