@@ -137,6 +137,34 @@ public struct TerminalCommandText: Sendable, Equatable {
   public let isTrimmed: Bool
 }
 
+/// How a copy of a command's line or output to the clipboard went. Only `copied` wrote it.
+public enum TerminalCommandCopyOutcome: Sendable, Equatable {
+  /// `trimmed` says that scrollback no longer held the start of the text, so what was left of it
+  /// was copied.
+  case copied(trimmed: Bool)
+
+  /// A newer copy took its place.
+  case superseded
+
+  /// Something else wrote the clipboard after the copy began.
+  case clipboardChanged
+
+  /// No row holds the command.
+  case gone
+
+  /// The command printed nothing.
+  case nothingToCopy
+
+  /// The prompt ran nothing, or its shell never told what the line was.
+  case lineUnknown
+
+  /// The session closed.
+  case closed
+
+  /// The text could not be read, or the clipboard did not take it.
+  case failed
+}
+
 /// Why a command could not be read.
 public enum TerminalCommandReadError: Error, Sendable, Equatable {
   /// No row holds the command, the session is closed, or a newer read replaced this one.

@@ -114,7 +114,7 @@ diff --git i/include/ghostty.h w/include/ghostty.h
  } ghostty_action_tag_e;
  
  typedef union {
-@@ -1337,6 +1436,35 @@ GHOSTTY_API bool ghostty_surface_read_text(ghostty_surface_t,
+@@ -1337,6 +1436,36 @@ GHOSTTY_API bool ghostty_surface_read_text(ghostty_surface_t,
                                                ghostty_text_s*);
  GHOSTTY_API void ghostty_surface_free_text(ghostty_surface_t, ghostty_text_s*);
  
@@ -138,7 +138,8 @@ diff --git i/include/ghostty.h w/include/ghostty.h
 +// The text of one command, by its number, from the primary screen whichever
 +// screen is active. An output comes in chunks of about the given number of
 +// rows. Pass zero for the first chunk, then the next value of each one. A new
-+// read ends the one before. It may run on any thread. Free an OK result.
++// read ends the one before. A read ends where the output stood when it began.
++// It may run on any thread, and it sends the app no message. Free an OK result.
 +GHOSTTY_API ghostty_shell_command_read_e ghostty_surface_read_command(ghostty_surface_t,
 +                                                                      uint32_t number,
 +                                                                      ghostty_shell_command_part_e,

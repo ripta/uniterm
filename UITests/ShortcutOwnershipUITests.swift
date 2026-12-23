@@ -46,6 +46,8 @@ final class ShortcutOwnershipUITests: UnitermUITestCase {
     bar.menuBarItems["Terminal"].click()
     XCTAssertTrue(items(of: "Terminal")["Clear Screen"].exists)
     XCTAssertTrue(items(of: "Terminal")["Jump to Previous Prompt"].exists)
+    XCTAssertTrue(items(of: "Terminal")["Copy Command Line"].exists)
+    XCTAssertTrue(items(of: "Terminal")["Copy Command Output"].exists)
     XCTAssertTrue(items(of: "Terminal")["Jump to Next Prompt"].exists)
     app.typeKey(.escape, modifierFlags: [])
 

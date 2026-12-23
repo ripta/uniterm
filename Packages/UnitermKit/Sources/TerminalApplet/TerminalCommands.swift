@@ -10,7 +10,7 @@ import TerminalSurface
 extension TerminalApplet {
   public static let commandSet = AppletCommandSet(
     typeID: TerminalDescription.typeID, menuTitle: "Terminal",
-    commands: tabCommands() + textCommands() + jumpCommands())
+    commands: tabCommands() + textCommands() + jumpCommands() + copyCommands())
 
   private static func tabCommands() -> [AppletCommand] {
     var commands = [
@@ -71,15 +71,55 @@ extension TerminalApplet {
       run: { ($0 as? TerminalApplet)?.jump(direction) })
   }
 
+  static let copyLineTitle = "Copy Command Line"
+  static let copyOutputTitle = "Copy Command Output"
+
+  /// Neither copy has a default key, as the screenshot commands have none.
+  private static func copyCommands() -> [AppletCommand] {
+    [
+      copy("copy-command-line", copyLineTitle, .line),
+      copy("copy-command-output", copyOutputTitle, .output),
+    ]
+  }
+
+  private static func copy(
+    _ name: String, _ title: String, _ part: TerminalCommandPart
+  ) -> AppletCommand {
+    AppletCommand(
+      name: name, title: title, home: .applet, section: 2, isAvailable: hasSession,
+      unavailable: copyUnavailable,
+      run: { ($0 as? TerminalApplet)?.copyCommand(part) })
+  }
+
+  /// Why the selected tab has no command to copy.
+  private static func copyUnavailable(_ applet: any Applet) -> AppletCommandUnavailable? {
+    guard let terminal = applet as? TerminalApplet, let commands = terminal.sessionCommands
+    else { return nil }
+
+    if let unavailable = unreadable(commands, in: terminal) { return unavailable }
+
+    guard terminal.copyTarget(in: commands) == nil else { return nil }
+
+    return AppletCommandUnavailable(
+      reason: "No command has finished in this tab.", key: .consumed)
+  }
+
   /// Why the selected tab has nothing to jump between. It asks the session each time, since a
   /// program takes the alternate screen and gives it back between one key press and the next.
-  ///
-  /// The alternate screen comes first. The key is the program's there, whether or not the shell
-  /// under it marks its prompts.
   private static func jumpUnavailable(_ applet: any Applet) -> AppletCommandUnavailable? {
     guard let terminal = applet as? TerminalApplet, let commands = terminal.sessionCommands
     else { return nil }
 
+    return unreadable(commands, in: terminal)
+  }
+
+  /// Why no command of the tab can be acted on.
+  ///
+  /// The alternate screen comes first. The key is the program's there, whether or not the shell
+  /// under it marks its prompts.
+  private static func unreadable(
+    _ commands: TerminalCommands, in terminal: TerminalApplet
+  ) -> AppletCommandUnavailable? {
     if commands.isAlternateScreen {
       return AppletCommandUnavailable(
         reason: "A full-screen program is using this tab.", key: .passedOn)

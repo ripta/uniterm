@@ -188,6 +188,37 @@ final class TerminalCommandTests: XCTestCase {
     }
   }
 
+  /// Catches the same leak from a prompt of two lines that holds its line break as it is, where the
+  /// script adds a mark with the token after the break. It also catches such a prompt recording no
+  /// command, or reading one back with the prompt in front once bash draws the last line again.
+  func testAnExportedBashPromptOfTwoLinesNeverCarriesTheToken() async throws {
+    for extra in ["", "set -a\n"] {
+      try write(
+        "\(extra)shopt -u promptvars\nexport PS1=$'top line\\nready> '\n", to: ".bash_profile")
+
+      let session = try startShell(.bash)
+      _ = try await prompt(of: session)
+
+      session.resize(to: CGSize(width: 500, height: 400))
+      try await settle { screen(session).hashValue }
+      try await waitUntil("the prompt drawn again") {
+        screen(session).hasSuffix("ready> ") || screen(session).hasSuffix("ready>")
+      }
+
+      for change in ["true", "PS1=$'again\\nready> '; export PS1"] {
+        let changed = try await run(change, in: session)
+        XCTAssertEqual(try text(.line, of: changed.number, in: session), change)
+
+        let listed = try await run("/usr/bin/env", in: session)
+        XCTAssertEqual(try text(.line, of: listed.number, in: session), "/usr/bin/env")
+        let environment = try text(.output, of: listed.number, in: session)
+        XCTAssertTrue(environment.contains("GHOSTTY_SHELL_FEATURES="), environment)
+        XCTAssertNil(environment.firstMatch(of: /token=[0-9a-f]{32}/), environment)
+        XCTAssertFalse(environment.contains("\nPS1="), environment)
+      }
+    }
+  }
+
   // MARK: Prompts
 
   /// Catches a bash prompt that writes the name of the token's variable in its marks, and a script
@@ -207,6 +238,45 @@ final class TerminalCommandTests: XCTestCase {
     _ = try await run("shopt -s promptvars", in: session)
     let after = try await run("(exit 4)", in: session)
     XCTAssertEqual(try text(.line, of: after.number, in: session), "(exit 4)")
+  }
+
+  /// Catches a command line read back with part of the prompt in front, in bash after a resize. A
+  /// theme such as starship puts a real line break in `PS1`, and bash redraws only the last line of
+  /// the prompt, which then has no mark of its own.
+  func testABashPromptOfTwoLinesReadsItsCommandAfterAResize() async throws {
+    try write("PS1=$'top line\\nready> '\n", to: ".bash_profile")
+
+    let session = try startShell(.bash)
+    _ = try await prompt(of: session)
+
+    for width in [500, 700, 420] {
+      session.resize(to: CGSize(width: width, height: 400))
+
+      // bash draws the last line of the prompt again, once the new size reaches it.
+      try await settle { screen(session).hashValue }
+      try await waitUntil("the prompt drawn again") {
+        screen(session).hasSuffix("ready> ") || screen(session).hasSuffix("ready>")
+      }
+    }
+
+    let result = try await run("/bin/echo again", in: session)
+    XCTAssertEqual(
+      try text(.line, of: result.number, in: session), "/bin/echo again", screen(session))
+    XCTAssertEqual(try text(.output, of: result.number, in: session), "again\n")
+  }
+
+  /// Catches a script that puts a mark inside a command substitution that holds a line break, which
+  /// breaks the prompt's syntax. Such a prompt gets no mark at its line breaks.
+  func testABashPromptWithALineBreakInASubstitutionStillDraws() async throws {
+    try write("PS1=$'$(printf top\\n)\\nready> '\n", to: ".bash_profile")
+
+    let session = try startShell(.bash)
+    _ = try await prompt(of: session)
+
+    let result = try await run("/bin/echo again", in: session)
+    XCTAssertEqual(result.exitCode, 0)
+    XCTAssertTrue(screen(session).contains("top\nready> "), screen(session))
+    XCTAssertFalse(screen(session).contains("syntax error"), screen(session))
   }
 
   /// Catches a script that writes no mark of its own when a prompt framework's mark is already in
@@ -527,6 +597,422 @@ final class TerminalCommandTests: XCTestCase {
     XCTAssertNotNil(timed(session, .next))
 
     XCTAssertLessThan(slowest, .milliseconds(500))
+  }
+
+  // MARK: Copies
+
+  /// Catches a wrapped line copied with breaks in it, blank lines left at the end, and a line that
+  /// holds the prompt.
+  func testACopyPutsACommandsTextOnTheClipboard() async throws {
+    let session = try startShell(.zsh)
+    _ = try await prompt(of: session)
+
+    let long = String(repeating: "0123456789", count: 30)
+    let result = try await run("print 'one\\n\\n\(long)\\n\\n\\n'", in: session)
+
+    let output = await session.copyCommand(result.number, part: .output).value
+    XCTAssertEqual(output, .copied(trimmed: false))
+    XCTAssertEqual(pasteboard.string(forType: .string), "one\n\n\(long)")
+
+    let line = await session.copyCommand(result.number, part: .line).value
+    XCTAssertEqual(line, .copied(trimmed: false))
+    XCTAssertEqual(
+      pasteboard.string(forType: .string), "print 'one\\n\\n\(long)\\n\\n\\n'")
+  }
+
+  /// Catches Copy Command Line reading the prompt, or nothing, in a shell that sends its line and in
+  /// one whose line is read from the grid.
+  func testEachShellsLineCopies() async throws {
+    for shell in TestShell.allCases {
+      let session = try startShell(shell)
+      _ = try await prompt(of: session)
+      let result = try await run("/bin/echo 'hello  there'", in: session)
+
+      let outcome = await session.copyCommand(result.number, part: .line).value
+      XCTAssertEqual(outcome, .copied(trimmed: false), "\(shell)")
+      XCTAssertEqual(pasteboard.string(forType: .string), "/bin/echo 'hello  there'", "\(shell)")
+    }
+  }
+
+  /// Catches a command with nothing to copy that empties the clipboard or writes a blank string: one
+  /// that printed nothing, one whose output is only blank lines, and a prompt that ran nothing.
+  func testACommandWithNothingToCopyWritesNothing() async throws {
+    let session = try startShell(.zsh)
+    let idle = try await prompt(of: session)
+    pasteboard.clearContents()
+    pasteboard.setString("before", forType: .string)
+
+    for part in [TerminalCommandPart.line, .output] {
+      let outcome = await session.copyCommand(idle, part: part).value
+      XCTAssertEqual(outcome, part == .line ? .lineUnknown : .nothingToCopy, "\(part)")
+    }
+
+    for command in ["true", "print '\\n\\n'"] {
+      let result = try await run(command, in: session)
+      let outcome = await session.copyCommand(result.number, part: .output).value
+      XCTAssertEqual(outcome, .nothingToCopy, command)
+    }
+
+    XCTAssertEqual(pasteboard.string(forType: .string), "before")
+  }
+
+  /// Catches text printed after a command ends copied with its output, and a job notice printed
+  /// while the next command still runs left out of it. zsh prints such a notice before the end mark.
+  func testTextAfterTheEndIsNotPartOfTheOutput() async throws {
+    let program = try start(
+      .program(
+        [
+          "/bin/sh", "-c",
+          "printf '\\033]133;A\\007$ \\033]133;B\\007x\\r\\n\\033]133;C\\007out\\r\\n"
+            + "\\033]133;D;0\\007late notice\\r\\n\\033]133;A\\007$ \\033]133;B\\007'; exec sleep 600",
+        ], workingDirectory: .testing(home.path), fallbackDirectory: .testing(home.path)),
+      shell: "/bin/zsh")
+    try await waitUntil("both prompts") { program.commands()?.visible.count == 2 }
+    let first = try XCTUnwrap(program.commands()?.visible.first)
+    XCTAssertTrue(screen(program).contains("late notice"))
+
+    let outcome = await program.copyCommand(first.number, part: .output).value
+    XCTAssertEqual(outcome, .copied(trimmed: false))
+    XCTAssertEqual(pasteboard.string(forType: .string), "out")
+
+    let shell = try startShell(.zsh)
+    _ = try await prompt(of: shell)
+    let result = try await run("sleep 0.1 & sleep 1", in: shell)
+    let noticed = await shell.copyCommand(result.number, part: .output).value
+    XCTAssertEqual(noticed, .copied(trimmed: false))
+    XCTAssertTrue(
+      pasteboard.string(forType: .string)?.contains("done") == true,
+      pasteboard.string(forType: .string) ?? "nothing")
+  }
+
+  /// Catches a copy that reaches the replayed text of an earlier session, which holds no command. The
+  /// text reads like a prompt, a typed line, and its output, marks and all. The replay drops the
+  /// marks' control characters, so what is left must stay out of every command's line and output.
+  func testACopyNeverReachesReplayedText() async throws {
+    let replay =
+      "\u{1B}]133;A\u{07}% \u{1B}]133;B\u{07}echo replayed\n\u{1B}]133;C\u{07}replayed output\n"
+      + "\u{1B}]133;D;0\u{07}% \n"
+    let session = try start(
+      .loginShell(
+        workingDirectory: .testing(home.path), fallbackDirectory: .testing(home.path),
+        replay: replay),
+      shell: TestShell.zsh.install(home: home))
+    try await waitUntil("the replayed text") { screen(session).contains("replayed output") }
+    let first = try await prompt(of: session)
+
+    // A command that prints nothing sits right below the replay.
+    let silent = try await run("true", in: session)
+    let spoken = try await run("echo here", in: session)
+    XCTAssertEqual(silent.number, first)
+    pasteboard.clearContents()
+
+    var copied: [String] = []
+
+    for raw in 0...spoken.number.rawValue + 3 {
+      for part in [TerminalCommandPart.line, .output] {
+        let number = TerminalCommandNumber(rawValue: raw)
+        let outcome = await session.copyCommand(number, part: part).value
+
+        guard outcome == .copied(trimmed: false) || outcome == .copied(trimmed: true) else {
+          continue
+        }
+
+        copied.append(pasteboard.string(forType: .string) ?? "")
+      }
+    }
+
+    XCTAssertEqual(copied, ["true", "echo here", "here"])
+  }
+
+  /// Catches a copy that holds another command's text, repeats or skips rows, or gives up, when the
+  /// view scrolls on, a program takes the alternate screen, and the size changes between two pieces.
+  /// The copy is held after its first piece, so each change lands in the middle of it.
+  func testOutputScrollingOnAndAResizeBetweenPiecesDoNotChangeACopy() async throws {
+    let session = try startShell(.zsh)
+    _ = try await prompt(of: session)
+
+    let long = String(repeating: "abcdefghij", count: 12)
+    let printed = try await run(
+      "for i in {1..40}; do print -r -- \"$i \(long)\"; done", in: session)
+    let expected = (1...40).map { "\($0) \(long)" }.joined(separator: "\n")
+
+    let reader = try PausingReader(of: session)
+    let copier = TerminalCommandCopier(pasteboard: pasteboard, chunkRows: 7)
+    let copying = copier.copy(printed.number, part: .output, from: reader)
+
+    await reader.paused()
+    for width in [300, 640] {
+      session.resize(to: CGSize(width: width, height: 400))
+      _ = try await prompt(of: session)
+    }
+    _ = try await run("seq 500", in: session)
+    try enter("printf '\\033[?1049h'; print taken; read key", in: session)
+    try await waitUntil("the alternate screen") { session.commands()?.isAlternateScreen == true }
+    reader.resume()
+
+    let outcome = await copying.value
+
+    XCTAssertEqual(outcome, .copied(trimmed: false))
+    XCTAssertEqual(pasteboard.string(forType: .string), expected)
+  }
+
+  /// Catches a copy of a running command that never ends, chasing output printed faster than it is
+  /// read.
+  func testACopyOfAFloodingCommandEnds() async throws {
+    let session = try startShell(.zsh)
+    let number = try await prompt(of: session)
+    try enter("yes", in: session)
+    try await waitUntil("the flood") { screen(session).contains("y\ny\ny") }
+
+    let ended = expectation(description: "the copy ends")
+    let copying = session.copyCommand(number, part: .output)
+    var outcome: TerminalCommandCopyOutcome?
+    let waiting = Task {
+      outcome = await copying.value
+      ended.fulfill()
+    }
+
+    await fulfillment(of: [ended], timeout: 60)
+    waiting.cancel()
+
+    // Either the rows that were there are copied, or the flood pushed every one out first.
+    XCTAssertTrue(
+      outcome == .gone || outcome == .copied(trimmed: false) || outcome == .copied(trimmed: true),
+      "\(String(describing: outcome))")
+
+    // A line that goes on with no newline has no row the output could end after.
+    let endless = try startShell(.zsh)
+    let line = try await prompt(of: endless)
+    try enter("yes | tr -d '\\n'", in: endless)
+    try await waitUntil("the line") { screen(endless).contains("yyyy") }
+
+    let copy = expectation(description: "the copy of the line ends")
+    let reading = endless.copyCommand(line, part: .output)
+    var read: TerminalCommandCopyOutcome?
+    let second = Task {
+      read = await reading.value
+      copy.fulfill()
+    }
+
+    await fulfillment(of: [copy], timeout: 60)
+    second.cancel()
+
+    XCTAssertTrue(
+      read == .gone || read == .copied(trimmed: false) || read == .copied(trimmed: true),
+      "\(String(describing: read))")
+  }
+
+  // MARK: The right button
+
+  /// Catches a right-click that opens the menu over a program that asked for the mouse, one that
+  /// never reaches that program, and a Control-click that opens a menu rather than pressing the left
+  /// button. A tab whose program asked for nothing shows that such a right-click does ask.
+  func testARightClickGoesToAProgramThatReportsTheMouse() async throws {
+    for reports in [false, true] {
+      let mode = reports ? "printf '\\033[?1000h\\033[?1006h'; " : ""
+      let session = try start(
+        .program(
+          ["/bin/sh", "-c", "stty raw -echo; \(mode)printf 'READY\\r\\n'; exec cat -v"],
+          workingDirectory: .testing(home.path), fallbackDirectory: .testing(home.path)),
+        shell: "/bin/zsh")
+      var asked = 0
+      session.onContextMenu = { _ in
+        asked += 1
+        return true
+      }
+      try await waitUntil("the program") { screen(session).contains("READY") }
+
+      try click(.right, on: session)
+
+      if reports {
+        try await waitUntil("the right press") { screen(session).contains("[<2;") }
+      }
+
+      XCTAssertEqual(asked, reports ? 0 : 1, "reports \(reports)")
+      asked = 0
+
+      try click(.left, modifiers: .control, on: session)
+
+      if reports {
+        // A left button with Control is button 16.
+        try await waitUntil("the left press") { screen(session).contains("[<16;") }
+      }
+
+      XCTAssertEqual(asked, 0, "a Control-click asked for a menu, reports \(reports)")
+    }
+  }
+
+  private enum Button {
+    case left
+    case right
+  }
+
+  /// A press and a release in the middle of the view, after the pointer's position.
+  private func click(
+    _ button: Button, modifiers: NSEvent.ModifierFlags = [], on session: any TerminalSession
+  ) throws {
+    let types: [NSEvent.EventType] =
+      button == .left
+      ? [.mouseMoved, .leftMouseDown, .leftMouseUp]
+      : [.mouseMoved, .rightMouseDown, .rightMouseUp]
+
+    for type in types {
+      let event = try XCTUnwrap(
+        NSEvent.mouseEvent(
+          with: type, location: NSPoint(x: 100, y: 100), modifierFlags: modifiers, timestamp: 0,
+          windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+          pressure: type == .mouseMoved ? 0 : 1))
+
+      switch type {
+      case .mouseMoved: session.view.mouseMoved(with: event)
+      case .leftMouseDown: session.view.mouseDown(with: event)
+      case .leftMouseUp: session.view.mouseUp(with: event)
+      case .rightMouseDown: session.view.rightMouseDown(with: event)
+      default: session.view.rightMouseUp(with: event)
+      }
+    }
+  }
+
+  /// Catches a surface freed under a copy that is reading it, and a write after the tab closed.
+  func testClosingTheSessionDuringACopyWritesNothing() async throws {
+    let session = try startShell(.zsh)
+    _ = try await prompt(of: session)
+    let printed = try await run("seq 200", in: session)
+
+    let reader = try PausingReader(of: session)
+    let copier = TerminalCommandCopier(pasteboard: pasteboard, chunkRows: 7)
+    pasteboard.clearContents()
+    pasteboard.setString("before", forType: .string)
+    let copying = copier.copy(printed.number, part: .output, from: reader)
+
+    await reader.paused()
+    session.close()
+    reader.resume()
+
+    let outcome = await copying.value
+    XCTAssertEqual(outcome, .closed)
+    XCTAssertEqual(pasteboard.string(forType: .string), "before")
+
+    let late = await session.copyCommand(printed.number, part: .output).value
+    XCTAssertEqual(late, .closed)
+
+    // Without a pause the close meets the read wherever it is, while a flood still fills the grid.
+    for round in 0..<12 {
+      let flooding = try startShell(.zsh)
+      let number = try await prompt(of: flooding)
+      try enter("yes", in: flooding)
+      try await waitUntil("the flood") { screen(flooding).contains("y\ny\ny") }
+
+      let copying = TerminalCommandCopier(pasteboard: pasteboard, chunkRows: 1 + round * 50)
+        .copy(number, part: .output, from: try PausingReader(of: flooding, pauses: false))
+      if round.isMultiple(of: 2) { await Task.yield() }
+      flooding.close()
+
+      let outcome = await copying.value
+      XCTAssertTrue(outcome == .closed || outcome == .gone, "\(outcome)")
+      XCTAssertEqual(pasteboard.string(forType: .string), "before", "round \(round)")
+    }
+  }
+
+  /// Measures what a copy of the largest output costs: each piece's hold on the terminal's lock,
+  /// the longest wait of the main thread while the copy runs, and the clipboard write. The numbers are
+  /// printed to be recorded.
+  ///
+  /// It is a measurement, and its bounds catch only a gross stall. A copy read on the main thread
+  /// takes a few milliseconds here, which no bound can tell from a slow machine.
+  /// `TerminalCommandCopierTests.testEveryPieceIsReadOffTheMainThread` proves where the pieces are
+  /// read.
+  func testALargeOutputCopiesWithoutHoldingTheMainThread() async throws {
+    let session = try startShell(.zsh)
+    _ = try await prompt(of: session)
+    let large = try await run("seq 400000", in: session, timeout: .seconds(120))
+
+    var slowestPiece = Duration.zero
+    var position: TerminalCommandReadPosition?
+    var pieces = 0
+    repeat {
+      let start = ContinuousClock.now
+      let piece = try session.readCommand(
+        large.number, part: .output, from: position, maxRows: TerminalCommandCopier.chunkRows)
+      slowestPiece = max(slowestPiece, start.duration(to: .now))
+      position = piece.next
+      pieces += 1
+    } while position != nil
+
+    var longestGap = Duration.zero
+    var done = false
+    let ticking = Task { @MainActor in
+      var last = ContinuousClock.now
+      while !done {
+        await Task.yield()
+        longestGap = max(longestGap, last.duration(to: .now))
+        last = .now
+      }
+    }
+
+    let began = ContinuousClock.now
+    let outcome = await session.copyCommand(large.number, part: .output).value
+    let whole = began.duration(to: .now)
+    done = true
+    await ticking.value
+
+    XCTAssertEqual(outcome, .copied(trimmed: true))
+    let text = try XCTUnwrap(pasteboard.string(forType: .string))
+    let rows = text.split(separator: "\n")
+    XCTAssertEqual(rows.last, "400000")
+    XCTAssertEqual(rows.compactMap { Int($0) }, Array((400_001 - rows.count)...400_000))
+
+    let writing = ContinuousClock.now
+    pasteboard.clearContents()
+    XCTAssertTrue(pasteboard.setString(text, forType: .string))
+    let write = writing.duration(to: .now)
+
+    print(
+      "copy cost: \(text.utf8.count) bytes, \(rows.count) rows, \(pieces) pieces, slowest piece "
+        + "\(slowestPiece), whole copy \(whole), longest main-thread gap \(longestGap), "
+        + "clipboard write \(write)")
+
+    XCTAssertLessThan(slowestPiece, .milliseconds(250))
+    XCTAssertLessThan(longestGap, .milliseconds(500))
+  }
+
+  /// Measures the one piece that the row count does not bound: the first piece of an output of only
+  /// blank lines, which walks them all to find where the output starts, and a command line that
+  /// fills the scrollback. The numbers are printed to be recorded.
+  func testTheUnboundedPartsOfAReadStayQuick() async throws {
+    let cases: [(String, TerminalCommandPart, String)] = [
+      (
+        "blank output", .output,
+        "printf '\\033]133;A\\007$ \\033]133;B\\007x\\r\\n\\033]133;C\\007'; "
+          + "awk 'BEGIN { for (i = 0; i < 200000; i++) print \"\" }'; echo DONE; exec sleep 600"
+      ),
+      (
+        "long line", .line,
+        "printf '\\033]133;A\\007$ \\033]133;B\\007'; "
+          + "awk 'BEGIN { for (i = 0; i < 400000; i++) printf \"x\" }'; echo; "
+          + "printf '\\033]133;C\\007'; echo DONE; exec sleep 600"
+      ),
+    ]
+
+    for (name, part, script) in cases {
+      let session = try start(
+        .program(
+          ["/bin/sh", "-c", script], workingDirectory: .testing(home.path),
+          fallbackDirectory: .testing(home.path)), shell: "/bin/zsh")
+      try await waitUntil("the output of \(name)", timeout: .seconds(120)) {
+        screen(session).contains("DONE")
+      }
+      let number = try XCTUnwrap(session.commands()?.visible.last?.number, name)
+
+      let start = ContinuousClock.now
+      let piece = try? session.readCommand(
+        number, part: part, from: nil, maxRows: TerminalCommandCopier.chunkRows)
+      let cost = start.duration(to: .now)
+
+      print("read cost: \(name), \(piece?.text.utf8.count ?? -1) bytes in \(cost)")
+      XCTAssertNotNil(piece, name)
+      XCTAssertLessThan(cost, .milliseconds(500), name)
+    }
   }
 
   // MARK: Changes
@@ -1167,5 +1653,48 @@ final class TerminalCommandTests: XCTestCase {
         session.view.keyUp(with: event)
       }
     }
+  }
+}
+
+/// Reads through a session's own gate, and stops after its first piece until the test lets it go on,
+/// so a change can be made in the middle of a copy.
+private final class PausingReader: TerminalCommandReader {
+  private let reader: GhosttyCommandReader
+  private let pauses: Bool
+  private let reached = DispatchSemaphore(value: 0)
+  private let gate = DispatchSemaphore(value: 0)
+
+  @MainActor
+  init(of session: any TerminalSession, pauses: Bool = true) throws {
+    let view = try XCTUnwrap(session.view as? GhosttySurfaceView)
+    reader = GhosttyCommandReader(gate: try XCTUnwrap(view.gate))
+    self.pauses = pauses
+  }
+
+  var isClosed: Bool { reader.isClosed }
+
+  func paused() async {
+    await withCheckedContinuation { continuation in
+      DispatchQueue.global().async { [reached] in
+        reached.wait()
+        continuation.resume()
+      }
+    }
+  }
+
+  func resume() { gate.signal() }
+
+  func read(
+    _ number: TerminalCommandNumber, part: TerminalCommandPart,
+    from position: TerminalCommandReadPosition?, maxRows: Int
+  ) -> Result<TerminalCommandText, TerminalCommandReadError> {
+    let piece = reader.read(number, part: part, from: position, maxRows: maxRows)
+
+    if pauses && position == nil {
+      reached.signal()
+      gate.wait()
+    }
+
+    return piece
   }
 }

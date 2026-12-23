@@ -578,7 +578,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         start: terminalStart, base: terminalStart.environment,
         configStore: TerminalConfigStore(directory: try terminalConfigDirectory()),
         paneCommandDirectory: Self.paneCommandDirectory(), scriptAddress: scripting.paneAddress,
-        palette: appearance.palette, registrar: childGuard)
+        palette: appearance.palette, pasteboard: terminalPasteboard(), registrar: childGuard)
     } catch {
       logger.error("the terminal engine did not start: \(String(describing: error))")
 
@@ -1269,6 +1269,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       paneInspector ?? PaneInspectorController(windows: windows, pasteboard: inspectorPasteboard())
     paneInspector = inspector
     inspector.toggle()
+  }
+
+  /// The clipboard the terminals copy to and paste from. UI tests set
+  /// `UNITERM_TEST_TERMINAL_PASTEBOARD` to the name of a private pasteboard, so no test touches the
+  /// clipboard the developer is using. Only debug builds honor it.
+  private func terminalPasteboard() -> NSPasteboard {
+    #if DEBUG
+      if let name = debugEnvironment["UNITERM_TEST_TERMINAL_PASTEBOARD"],
+        name.hasPrefix("uniterm-test-")
+      {
+        return NSPasteboard(name: NSPasteboard.Name(name))
+      }
+    #endif
+
+    return .general
   }
 
   /// Where the inspector's Copy writes. UI tests set `UNITERM_TEST_INSPECTOR_PASTEBOARD` to the

@@ -13,8 +13,8 @@ line or its output. It rests on a new patch to the pinned Ghostty, the library t
 | UTERM-085 M1 | DONE |
 | UTERM-085 M2 | DONE |
 | UTERM-085 M3 | DONE |
-| UTERM-085 M4 | QUEUED |
-| UTERM-085 M5 | QUEUED |
+| UTERM-085 M4 | DONE |
+| UTERM-085 M5 | IN PROGRESS |
 | UTERM-085 M6 | QUEUED |
 
 The run paused after M1 at the user's request on 2026-12-22, and resumed the same day at M2.
@@ -24,6 +24,11 @@ the waiting close, and the catalog rule", a commit of another session on the sam
 so the code commits are the specs commits.
 
 `make ci-waiting-evidence` ran once at the start. Nothing it watches had fired.
+
+On 2026-12-23, after M3 and at the user's request, the branch was rebased onto the upstream mainline, and one snip
+marker the rebase made redundant was dropped. Nine commits had already landed there and fell out. No commit of this
+run changed content. The rebase brought in a CI workflow change and three spec files, and no code, so no test ran
+again for it. The run's base is still "Settle data safety, staged copies, the waiting close, and the catalog rule".
 
 ## The user's answers
 
@@ -339,6 +344,91 @@ the top had finished.
 
 The implementer's scratch Ghostty tree, about 1.3 GB, is still in the session's scratchpad under `m3`. A safety hook
 blocked its removal.
+
+## M4: copies and the context menu
+
+### What landed
+
+One commit, "Copy a command's line or its output from a terminal". Copy Command Line and Copy Command Output are in
+the Terminal menu and the palette, with no key. A right-click on a command's rows or its stripe opens a menu with the
+two. A copy reads off the main thread, and writes only if nothing else wrote the clipboard since it began.
+
+### Checks
+
+All ran on the final files, in the VM.
+
+| Check | Result |
+|---|---|
+| `make fmt-check`, `lint`, `check`, `test-ci` | Pass |
+| `make test-package` | 8,021 tests, 0 failures, 45 skipped |
+| `make test-ghostty-patches` | 46 tests, pass |
+| `make ghostty-offline-check` | Pass |
+| `TerminalUITests`, `TerminalLinkUITests`, `ShortcutOwnershipUITests`, `CommandMarksUITests` | 41 tests, 0 failures |
+
+- **Widened from the plan:** all three patches changed, so the two patch checks ran. The change also reached
+  `AppletCatalogTests` and `ReplAppletTests`.
+- **Reach check:** it found a reach into security, through the bash script that carries the token, and into access
+  boundaries, through the new clipboard write. Every UI class that checks either had already run. It named one
+  untested case: an exported two-line `PS1` with `promptvars` off. A new test pins it, and it passed at once, with
+  `TerminalCommandTests` at 42 tests and 0 failures.
+- **UI runs:** none opened a session outside the build, and none left a crash report.
+- **Crash reports:** the last package run left 4, all helpers that `FaultInjection.perform` ends on purpose.
+- **Test cost:** each new package test takes under 2.3 seconds, but for the two-line bash prompt test at 4.4. Each new UI
+  test takes 5.8 to 7.5 seconds.
+
+### Review findings
+
+| Finding | Disposition |
+|---|---|
+| A copy of a running command could read past where the output stood when it began | Fixed in patch 011. Three patch tests failed before the fix |
+| Two best guesses were not in the proposal | Amended |
+| Two decisions carried two amendment markers each, and one sentence was left false | Fixed |
+| No test covered a right-click under mouse reporting, or a Control-click | Added. The test failed with the guard removed |
+| The newer-copy test could not fail | Fixed, and seen to fail |
+| The replayed-text test was weak | Strengthened. Nobody saw it fail, since nothing lets a copy reach replayed text |
+| The copier kept the last copy's text in memory | Fixed, with a test that failed first |
+| A 500 ms bound could not catch a main-thread read | Its comment now calls it a measurement. A new test proves the read is off the main thread |
+
+No reviewer agent has seen the fixes. The row review covers them. One thing for it to weigh: the newer-copy test waits
+200 ms for something that must not happen.
+
+The ADR check found no conflict, no deviation, and no decision that earns an ADR. The reviewer confirmed that the
+lifetime guard does not make the filed tab-close hang worse.
+
+### Bugs found
+
+- A read of a command that prints without pause never ended. Fixed in patch 011.
+- bash with a prompt of two lines read the command line back with the prompt's last line in front. Fixed in patch 013,
+  by marking the real line breaks in `PS1`.
+- **Open, not confirmed:** a slow screenshot copy may overwrite something copied after it was asked for. The ADR check
+  read it from the code. Filed as `bugs/20261223-a-slow-screenshot-copy-may-overwrite-a-newer-clipboard.md`.
+
+### Best guesses made in M4
+
+Each is in the proposal's Decision Log.
+
+- A copy of a running command takes what it had printed when the copy began.
+- A program that reports the mouse gets a right-click in the grid. A right-click on the gutter beside a command opens
+  the menu anyway, since the gutter is uniterm's.
+- A prompt that has run nothing, and a row with no command, have no menu.
+- Ghostty still selects the word under the pointer before the menu opens.
+- With marks but no finished command and no target, the copies are unavailable and say so.
+- No VoiceOver action opens the menu. The palette and the menu bar are the keyboard path.
+- The copied output has no final newline. A replaced copy, or one on a closed tab, says nothing.
+- The menu turns off AppKit's context menu plug-ins, which had added AutoFill to it.
+- The bash fix marks line breaks and does not send the line on the start mark. bash's history can hold an earlier line
+  under `HISTCONTROL`, which would copy the wrong command.
+
+### Measurements
+
+In the VM, for an output of 57,996 rows and 406 KB: the slowest piece held the lock for 63 µs, the whole copy took
+4.3 ms in 114 pieces, the main thread's longest gap was 0.25 ms, and the clipboard write took 0.12 to 0.15 ms. The first
+piece of an all-blank output took 1.5 to 1.9 ms, and a command line of 400,000 characters 1.0 ms. The implementer
+updated these in As built after the last fix, so the proposal holds the final figures.
+
+### Left to the user
+
+- Copy Command Line under the user's own starship prompt. The fault was reproduced with a plain two-line prompt.
 
 ## Edits seen but not made by this run
 

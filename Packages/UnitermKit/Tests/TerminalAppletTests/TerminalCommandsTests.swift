@@ -41,6 +41,8 @@ final class TerminalCommandsTests: XCTestCase {
       "terminal.new-tab": "New Tab", "terminal.next-tab": "Select Next Tab",
       "terminal.previous-tab": "Select Previous Tab", "terminal.tab-1": "Select Tab 1",
       "terminal.last-tab": "Select Last Tab",
+      "terminal.copy-command-line": "Copy Command Line",
+      "terminal.copy-command-output": "Copy Command Output",
     ]
 
     for (id, title) in expected {

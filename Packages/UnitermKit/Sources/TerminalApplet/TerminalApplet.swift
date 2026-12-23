@@ -383,6 +383,14 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
   /// Notifications reach the status bar through this.
   private var alerts = AppletAlerts()
 
+  /// Shows a command's context menu. A test records it instead.
+  var presentContextMenu: (NSMenu, NSEvent, NSView) -> Void = {
+    AppletContextMenu.present($0, event: $1, from: $2)
+  }
+
+  /// What says how the newest copy of a command went. A test waits for it.
+  private(set) var pendingCopy: Task<Void, Never>?
+
   /// The pane's control state, as the host last pushed it. Every session gets the clipboard policy
   /// it implies, from its creation on.
   private var control = PaneControl.disconnected
@@ -592,6 +600,11 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
     commandGutter.summary = { [weak self] number in self?.summary(of: number) ?? "" }
     commandGutter.forward = { [weak self] event in
       self?.selectedTab?.session?.forwardMouse(event)
+    }
+    commandGutter.openMenu = { [weak self] event in
+      guard let self else { return false }
+
+      return showCommandMenu(for: event)
     }
 
     tabBar.onSelect = { [weak self] id in
@@ -1379,6 +1392,11 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
 
       self.handle(event, in: tab)
     }
+    session.onContextMenu = { [weak self, weak tab] event in
+      guard let self, tab === selectedTab else { return false }
+
+      return showCommandMenu(for: event)
+    }
 
     // A session starts hidden. The next refresh shows it when its tab is the selected one.
     session.view.isHidden = true
@@ -1721,6 +1739,134 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
 
     // A jump to a prompt already on screen may move nothing, so no change is reported.
     readCommands(of: [tab.id])
+  }
+
+  /// The command a keyed copy acts on: the jump's target while it stands, and otherwise the one
+  /// that finished last. Nil when there is neither.
+  func copyTarget(in commands: TerminalCommands) -> TerminalCommandNumber? {
+    if let tab = selectedTab, let target = tab.jumpTarget,
+      commands.startedCount == tab.startedAtJump, commands.showsStart(of: target)
+    {
+      return target
+    }
+
+    return commands.lastFinished?.number
+  }
+
+  /// Copies the line or the output of the command a keyed copy acts on.
+  func copyCommand(_ part: TerminalCommandPart) {
+    guard let tab = selectedTab, let session = tab.session else { return }
+
+    // The user may have scrolled since the last frame, so the target is checked against the answer
+    // this takes.
+    readCommands(of: [tab.id])
+
+    guard let commands = tab.commands, let number = copyTarget(in: commands) else { return }
+
+    copy(number, part: part, from: session)
+  }
+
+  private func copy(
+    _ number: TerminalCommandNumber, part: TerminalCommandPart, from session: any TerminalSession
+  ) {
+    let copying = session.copyCommand(number, part: part)
+
+    pendingCopy = Task { @MainActor [weak self] in
+      let outcome = await copying.value
+
+      guard let self, let notice = Self.notice(for: outcome, of: part) else { return }
+
+      alerts.deliver(notice.level, notice.text, from: self, to: host)
+    }
+  }
+
+  /// What to say about a copy. A copy that did what was asked says nothing, and neither does one
+  /// that a newer copy or a closing tab ended.
+  static func notice(
+    for outcome: TerminalCommandCopyOutcome, of part: TerminalCommandPart
+  ) -> (level: StatusLevel, text: String)? {
+    let name = part == .line ? "command line" : "output"
+
+    switch outcome {
+    case .copied(trimmed: false), .superseded, .closed:
+      return nil
+
+    case .copied(trimmed: true):
+      return (
+        .info, "Copied what is left of the \(name). Its start is no longer in the scrollback."
+      )
+
+    case .clipboardChanged:
+      return (
+        .warning, "Nothing was copied. The clipboard changed while the \(name) was being read."
+      )
+
+    case .gone:
+      return (.warning, "Nothing was copied. That command is no longer in the scrollback.")
+
+    case .nothingToCopy:
+      return (
+        .warning,
+        part == .line
+          ? "Nothing was copied. The command line is empty."
+          : "Nothing was copied. The command printed nothing."
+      )
+
+    case .lineUnknown:
+      return (
+        .warning,
+        "Nothing was copied. This prompt ran nothing, or its shell did not report the command line."
+      )
+
+    case .failed:
+      return (.warning, "Nothing was copied. The \(name) could not be copied.")
+    }
+  }
+
+  /// Shows the menu of the command beside a right-click, from the terminal or from its gutter. False
+  /// when no command is there, so the click keeps what it did before.
+  private func showCommandMenu(for event: NSEvent) -> Bool {
+    guard let tab = selectedTab, let session = tab.session, let geometry = session.gridGeometry,
+      let commands = session.commands()
+    else { return false }
+
+    let point = session.view.convert(event.locationInWindow, from: nil)
+    let fromTop = session.view.isFlipped ? point.y : session.view.bounds.height - point.y
+
+    guard let command = commands.command(atY: fromTop, in: geometry) else { return false }
+
+    // The number is taken now, so output that moves the view while the menu is up changes nothing.
+    presentContextMenu(commandMenu(for: command.number, in: session), event, view)
+
+    return true
+  }
+
+  private func commandMenu(
+    for number: TerminalCommandNumber, in session: any TerminalSession
+  ) -> NSMenu {
+    let menu = NSMenu()
+    menu.autoenablesItems = false
+    // AppKit adds AutoFill and Services to the menu of a view that takes text, and this menu holds
+    // the two copies only.
+    menu.allowsContextMenuPlugIns = false
+
+    for (title, part, identifier) in [
+      (Self.copyLineTitle, TerminalCommandPart.line, "terminal-context-copy-line"),
+      (Self.copyOutputTitle, .output, "terminal-context-copy-output"),
+    ] {
+      let action = MenuAction { [weak self, weak session] in
+        guard let self, let session else { return }
+
+        copy(number, part: part, from: session)
+      }
+      let item = NSMenuItem(title: title, action: #selector(MenuAction.run), keyEquivalent: "")
+      item.target = action
+      item.representedObject = action
+      item.identifier = NSUserInterfaceItemIdentifier(identifier)
+      menu.addItem(item)
+    }
+
+    return menu
   }
 
   /// Draws the selected tab's stripes and details where its grid is now.
@@ -2134,5 +2280,19 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
   private static func preview(_ text: String) -> String {
     let shown = sanitized(text, limit: 120)
     return "\u{201C}\(shown)\u{201D}"
+  }
+}
+
+/// What a context menu item does. The item keeps it, since a menu item holds its target weakly.
+@MainActor
+private final class MenuAction: NSObject {
+  private let action: () -> Void
+
+  init(_ action: @escaping () -> Void) {
+    self.action = action
+  }
+
+  @objc func run() {
+    action()
   }
 }

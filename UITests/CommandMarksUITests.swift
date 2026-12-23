@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 
 /// Drives the launched app with a real zsh, and reads the command stripes beside its terminal as
@@ -253,6 +254,81 @@ final class CommandMarksUITests: UnitermUITestCase {
     app.typeKey(.escape, modifierFlags: [])
   }
 
+  /// Catches copies that do not reach the app from the menu or the palette, and ones that act on a
+  /// command other than the last finished one, or the jump's target while the view stays on it.
+  func testTheCopiesTakeTheLastCommandOrTheJumpTarget() throws {
+    let board = makePasteboard()
+    let (app, window, _) = try launchShell(copyingTo: board)
+
+    run("echo one", in: app)
+    run("echo two", in: app)
+
+    choose("Copy Command Output", in: app)
+    assertPasteboard(board, holds: "two")
+
+    app.typeKey(.upArrow, modifierFlags: .command)
+    app.typeKey(.upArrow, modifierFlags: .command)
+    XCTAssertTrue(
+      pollUntil(timeout: 10) {
+        self.target(in: window).exists
+          && self.target(in: window).label.hasPrefix("Jump target, echo one, ")
+      }, "no target on the first command")
+
+    chooseInPalette("Copy Command Line", typing: "copy command line", in: app)
+    assertPasteboard(board, holds: "echo one")
+
+    chooseInPalette("Copy Command Output", typing: "copy command output", in: app)
+    assertPasteboard(board, holds: "one")
+  }
+
+  /// Catches a right-click on a command's row or its stripe that opens no menu, one with more or
+  /// fewer than the two copies, or one that copies another command, and a menu where there is no
+  /// command.
+  func testARightClickOnACommandCopiesIt() throws {
+    let board = makePasteboard()
+    let (app, window, terminal) = try launchShell(copyingTo: board)
+
+    run("echo one", in: app)
+    run("echo two", in: app)
+
+    let first = stripe(of: "echo one", in: window)
+    let lineItem = app.menuItems["terminal-context-copy-line"]
+    let outputItem = app.menuItems["terminal-context-copy-output"]
+
+    terminal.coordinate(withNormalizedOffset: .zero)
+      .withOffset(CGVector(dx: 120, dy: first.frame.midY - terminal.frame.minY))
+      .rightClick()
+
+    XCTAssertTrue(outputItem.appears(timeout: 5), "no menu on the command's row")
+    let menu = app.menus.containing(.menuItem, identifier: "terminal-context-copy-line").firstMatch
+    XCTAssertEqual(menu.menuItems.count, 2, menu.debugDescription)
+    keepElementScreenshot(menu, named: "command-context-menu")
+    outputItem.click()
+    assertPasteboard(board, holds: "one")
+
+    stripe(of: "echo two", in: window).rightClick()
+    XCTAssertTrue(lineItem.appears(timeout: 5), "no menu on the stripe")
+    lineItem.click()
+    assertPasteboard(board, holds: "echo two")
+
+    // Nothing is on the terminal's lowest row.
+    terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.95)).rightClick()
+    XCTAssertFalse(lineItem.appears(timeout: 2), "a menu opened beside no command")
+  }
+
+  /// Catches copies that are silent, or dim with no word why, in a tab with no marks and in one on
+  /// the alternate screen.
+  func testACopySaysWhyATabHasNothingToCopy() throws {
+    let (app, window) = try launchShellWithoutMarks()
+
+    assertTheCopyRowSays("This shell has sent no prompt marks.", in: app)
+
+    app.typeText("printf \"\\033[?1049h\"; read x\n")
+    let terminal = window.textViews["terminal"]
+    XCTAssertTrue(waitFor(terminal, timeout: 20) { !$0.contains("printf") })
+    assertTheCopyRowSays("A full-screen program is using this tab.", in: app)
+  }
+
   /// Catches Command-Up and Command-Down held back from a full screen program, or remarked on, in a
   /// tab whose shell marks its prompts.
   func testAFullScreenProgramGetsTheJumpKeys() throws {
@@ -296,6 +372,59 @@ final class CommandMarksUITests: UnitermUITestCase {
       "a jump key was remarked on")
   }
 
+  private func assertTheCopyRowSays(_ reason: String, in app: XCUIApplication) {
+    app.typeKey("k", modifierFlags: .command)
+    XCTAssertTrue(app.descendants(matching: .any)["command-palette"].appears(timeout: 5))
+    app.typeText("copy command output")
+
+    let row = paletteRow("Copy Command Output", in: app)
+    XCTAssertTrue(row.appears(timeout: 5))
+    let value = row.value as? String ?? ""
+    XCTAssertTrue(value.contains(reason), "the row: \(value)")
+    XCTAssertFalse(value.hasSuffix("enabled"), "the row: \(value)")
+    app.typeKey(.escape, modifierFlags: [])
+
+    app.menuBars.menuBarItems["Terminal"].click()
+    let item = app.menuBars.menuItems["Copy Command Output"]
+    XCTAssertTrue(item.appears(timeout: 5))
+    XCTAssertFalse(item.isEnabled)
+    app.typeKey(.escape, modifierFlags: [])
+  }
+
+  /// A pasteboard of the test's own, which the app's terminals write through
+  /// `UNITERM_TEST_TERMINAL_PASTEBOARD`. No test reads or writes the general pasteboard.
+  private func makePasteboard() -> NSPasteboard {
+    let board = NSPasteboard(name: NSPasteboard.Name("uniterm-test-\(UUID().uuidString)"))
+
+    addTeardownBlock { board.releaseGlobally() }
+
+    return board
+  }
+
+  private func assertPasteboard(_ board: NSPasteboard, holds text: String) {
+    XCTAssertTrue(
+      pollUntil(timeout: 10) { board.string(forType: .string) == text },
+      "the pasteboard holds \(board.string(forType: .string) ?? "nothing"), not \(text)")
+  }
+
+  private func choose(_ item: String, in app: XCUIApplication) {
+    app.menuBars.menuBarItems["Terminal"].click()
+    app.menuBars.menuItems[item].click()
+  }
+
+  private func chooseInPalette(_ title: String, typing text: String, in app: XCUIApplication) {
+    app.typeKey("k", modifierFlags: .command)
+    XCTAssertTrue(app.descendants(matching: .any)["command-palette"].appears(timeout: 5))
+    app.typeText(text)
+    XCTAssertTrue(paletteRow(title, in: app).appears(timeout: 5))
+    app.typeKey(.return, modifierFlags: [])
+  }
+
+  private func stripe(of command: String, in window: XCUIElement) -> XCUIElement {
+    stripes(in: window).matching(NSPredicate(format: "label BEGINSWITH %@", command + ", "))
+      .firstMatch
+  }
+
   private func target(in window: XCUIElement) -> XCUIElement {
     window.descendants(matching: .any)["terminal-command-jump-target"]
   }
@@ -316,10 +445,16 @@ final class CommandMarksUITests: UnitermUITestCase {
   }
 
   /// Launches with a `.zshrc` of this class's own, whose short prompt the tests find on screen.
-  private func launchShell() throws -> (XCUIApplication, XCUIElement, XCUIElement) {
+  private func launchShell(
+    copyingTo board: NSPasteboard? = nil
+  ) throws -> (XCUIApplication, XCUIElement, XCUIElement) {
     try write("PROMPT=\"%% \"\n", to: scratch + "-shell/.zshrc")
 
-    let app = launchApp()
+    var environment: [String: String] = [:]
+
+    if let board { environment["UNITERM_TEST_TERMINAL_PASTEBOARD"] = board.name.rawValue }
+
+    let app = launchApp(environment: environment)
     let terminal = waitForTerminal(in: app)
 
     return (app, mainWindow(in: app), terminal)

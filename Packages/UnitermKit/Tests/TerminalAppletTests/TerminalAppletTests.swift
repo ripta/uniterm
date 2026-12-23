@@ -79,6 +79,20 @@ final class FakeSession: TerminalSession {
     return jumpAnswer
   }
 
+  /// Every copy asked for, and how it goes. A test sets `copyAnswer`.
+  var copies: [(number: TerminalCommandNumber, part: TerminalCommandPart)] = []
+  var copyAnswer: TerminalCommandCopyOutcome = .copied(trimmed: false)
+  var onContextMenu: (@MainActor (NSEvent) -> Bool)?
+
+  func copyCommand(_ number: TerminalCommandNumber, part: TerminalCommandPart)
+    -> Task<TerminalCommandCopyOutcome, Never>
+  {
+    copies.append((number, part))
+
+    let answer = copyAnswer
+    return Task { answer }
+  }
+
   /// The text the applet sent to the child.
   var sent: [String] = []
 

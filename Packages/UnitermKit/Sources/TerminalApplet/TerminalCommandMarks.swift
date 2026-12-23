@@ -58,6 +58,18 @@ struct CommandStripe: Equatable {
 }
 
 extension TerminalCommands {
+  /// The command whose rows hold the point `y` points down the view. A prompt that has run nothing
+  /// is none.
+  func command(atY y: CGFloat, in geometry: TerminalGridGeometry) -> TerminalCommand? {
+    guard geometry.cellSize.height > 0 else { return nil }
+
+    let row = ((y - geometry.origin.y) / geometry.cellSize.height).rounded(.down)
+
+    guard row >= 0, row < CGFloat(Int32.max) else { return nil }
+
+    return visible.first { $0.rows.contains(Int(row)) && $0.state != .prompt }
+  }
+
   /// Whether the command's own first row is in view, which is what keeps it a jump's target.
   func showsStart(of number: TerminalCommandNumber) -> Bool {
     visible.contains { $0.number == number && $0.startsInView && !$0.rows.isEmpty }

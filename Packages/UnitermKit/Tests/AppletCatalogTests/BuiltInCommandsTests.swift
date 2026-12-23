@@ -59,6 +59,26 @@ final class BuiltInCommandsTests: XCTestCase {
     XCTAssertFalse(repl.commands.contains { $0.name.hasPrefix("jump") })
   }
 
+  /// Catches a copy command that takes a default key, or the REPL gaining copies of its own, since
+  /// it has no prompts.
+  func testTheCommandCopiesHaveNoKey() throws {
+    let registry = CommandRegistry()
+
+    for set in BuiltInApplets.commandSets {
+      registry.register(set)
+    }
+
+    CommandMenu(registry: registry, activeController: { nil }).refreshKeys()
+
+    for id in ["terminal.copy-command-line", "terminal.copy-command-output"] {
+      XCTAssertNotNil(registry.command(CommandID(id)), id)
+      XCTAssertNil(registry.appletKeys[CommandID(id)], id)
+    }
+
+    let repl = try XCTUnwrap(BuiltInApplets.commandSets.first { $0.typeID == "repl" })
+    XCTAssertFalse(repl.commands.contains { $0.name.hasPrefix("copy-command") })
+  }
+
   /// Catches a data viewer find key that uniterm reserves, whether a window command, a fixed Edit
   /// key, or one a later catalog entry takes. Every find key survives the reservation pass with no
   /// warning, the commands sit in Edit > Find, and Focus Filter asks for no key.

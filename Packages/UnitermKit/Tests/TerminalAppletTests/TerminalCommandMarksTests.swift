@@ -2,6 +2,7 @@ import AppKit
 import AppletKit
 import AppletTestSupport
 import DirectoryTestSupport
+import StatusKit
 import Theme
 import XCTest
 
@@ -661,6 +662,239 @@ final class TerminalCommandMarksTests: XCTestCase {
     applet.selectTab(at: 0)
     XCTAssertEqual(applet.jumpTarget, number(1))
     XCTAssertEqual(applet.commandGutter.target?.number, number(1))
+  }
+
+  // MARK: Copies
+
+  private func copyCommand(_ name: String = "copy-command-output") throws -> AppletCommand {
+    try XCTUnwrap(TerminalApplet.commandSet.commands.first { $0.name == name })
+  }
+
+  private func copyCommands() throws -> [AppletCommand] {
+    [try copyCommand("copy-command-line"), try copyCommand()]
+  }
+
+  private func answer(
+    _ visible: [TerminalCommand] = [], last: UInt32?, started: UInt64 = 0
+  ) -> TerminalCommands {
+    TerminalCommands(
+      visible: visible,
+      lastFinished: last.map {
+        TerminalCommandResult(number: number($0), exitCode: 0, duration: .zero)
+      }, hasMarks: true, isAlternateScreen: false, startedCount: started)
+  }
+
+  /// Catches a copy that acts on a command other than the jump's target while it stands, or other
+  /// than the last finished one without it, and one that asks the session more than once.
+  func testACopyActsOnTheTargetAndOtherwiseOnTheLastFinishedCommand() throws {
+    let (applet, session, _) = makeApplet()
+    let marked = [command(1, rows: 2..<5)]
+
+    session.commandsAnswer = answer(marked, last: 3, started: 3)
+
+    for (command, part) in [
+      (try copyCommand("copy-command-line"), TerminalCommandPart.line),
+      (try copyCommand(), .output),
+    ] {
+      let asked = session.commandQueries
+
+      command.run(applet)
+
+      XCTAssertEqual(session.commandQueries, asked + 1)
+      XCTAssertEqual(session.copies.last?.number, number(3))
+      XCTAssertEqual(session.copies.last?.part, part)
+    }
+
+    session.jumpAnswer = number(1)
+    try jumpCommand().run(applet)
+    try copyCommand().run(applet)
+    XCTAssertEqual(session.copies.last?.number, number(1))
+
+    // The view left the target since the last frame, and the copy must not act on it unseen.
+    session.commandsAnswer = answer([command(2)], last: 3, started: 3)
+    try copyCommand().run(applet)
+    XCTAssertEqual(session.copies.last?.number, number(3))
+
+    // A command that started since the jump ends the target, though its prompt is still in view.
+    session.commandsAnswer = answer(marked, last: 3, started: 3)
+    try jumpCommand().run(applet)
+    session.commandsAnswer = answer(marked, last: 4, started: 4)
+    try copyCommand().run(applet)
+    XCTAssertEqual(session.copies.last?.number, number(4))
+  }
+
+  /// Catches copies that stay live, or go without a word, where there is nothing to copy, and keys
+  /// held back from a full screen program.
+  func testTheCopiesSayWhyTheyAreUnavailable() throws {
+    let (applet, session, _) = makeApplet()
+    let commands = try copyCommands()
+
+    XCTAssertEqual(commands.map(\.title), ["Copy Command Line", "Copy Command Output"])
+    XCTAssertEqual(commands.map(\.key), [nil, nil])
+
+    for (marks, alternate, reason, key) in [
+      (
+        false, false,
+        "This shell has sent no prompt marks. zsh, fish, and a bash newer than macOS's own send "
+          + "them.", AppletCommandUnavailable.Key.consumed
+      ),
+      (true, true, "A full-screen program is using this tab.", .passedOn),
+      (true, false, "No command has finished in this tab.", .consumed),
+    ] {
+      session.commandsAnswer = TerminalCommands(
+        visible: [], lastFinished: nil, hasMarks: marks, isAlternateScreen: alternate)
+
+      for command in commands {
+        let why = try XCTUnwrap(command.unavailable(applet), command.name)
+
+        XCTAssertEqual(why.reason, reason)
+        XCTAssertEqual(why.key, key)
+      }
+    }
+
+    session.commandsAnswer = answer(last: 1)
+    XCTAssertNil(commands[0].unavailable(applet))
+    XCTAssertTrue(commands[0].isAvailable(applet))
+
+    // A jump's target can be copied before anything has finished.
+    session.commandsAnswer = answer([command(1, .running)], last: nil)
+    session.jumpAnswer = number(1)
+    try jumpCommand().run(applet)
+    XCTAssertNil(commands[1].unavailable(applet))
+  }
+
+  /// Catches a copy that ends with nothing said, one that says the wrong thing, and a successful one
+  /// that is remarked on.
+  func testEachWayACopyGoesSaysWhatItNeedsTo() async throws {
+    let (applet, session, _) = makeApplet()
+    let host = try XCTUnwrap(hosts.last)
+    session.commandsAnswer = answer(last: 1)
+
+    let outcomes: [(TerminalCommandCopyOutcome, TerminalCommandPart, StatusLevel?, String?)] = [
+      (.copied(trimmed: false), .output, nil, nil),
+      (
+        .copied(trimmed: true), .output, .info,
+        "Copied what is left of the output. Its start is no longer in the scrollback."
+      ),
+      (.superseded, .output, nil, nil),
+      (.closed, .output, nil, nil),
+      (
+        .clipboardChanged, .line, .warning,
+        "Nothing was copied. The clipboard changed while the command line was being read."
+      ),
+      (
+        .gone, .output, .warning, "Nothing was copied. That command is no longer in the scrollback."
+      ),
+      (.nothingToCopy, .output, .warning, "Nothing was copied. The command printed nothing."),
+      (
+        .lineUnknown, .line, .warning,
+        "Nothing was copied. This prompt ran nothing, or its shell did not report the command line."
+      ),
+      (.failed, .output, .warning, "Nothing was copied. The output could not be copied."),
+    ]
+
+    for (outcome, part, level, text) in outcomes {
+      session.copyAnswer = outcome
+      host.forgetSent()
+
+      applet.copyCommand(part)
+      await applet.pendingCopy?.value
+
+      XCTAssertEqual(host.sent.map(\.level), level.map { [$0] } ?? [], "\(outcome)")
+      XCTAssertEqual(host.sent.map(\.text), text.map { [$0] } ?? [], "\(outcome)")
+    }
+  }
+
+  // MARK: Context menu
+
+  private func rightClick(at y: CGFloat, x: CGFloat, in window: NSWindow) throws -> NSEvent {
+    try XCTUnwrap(
+      NSEvent.mouseEvent(
+        with: .rightMouseDown, location: NSPoint(x: x, y: y), modifierFlags: [], timestamp: 0,
+        windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+        pressure: 1))
+  }
+
+  /// A window point on the terminal's row `row`, counted from the top of the view.
+  private func windowY(ofRow row: Int, in applet: TerminalApplet, _ session: FakeSession) -> CGFloat
+  {
+    let top = geometry.top(ofRow: row) + geometry.cellSize.height / 2
+    let y = session.view.isFlipped ? top : session.view.bounds.height - top
+
+    return session.view.convert(NSPoint(x: 20, y: y), to: nil).y
+  }
+
+  /// Catches a menu with more or fewer than the two copies, one that acts on a command other than
+  /// the one clicked, one for a row no command holds or a prompt that ran nothing, and a menu that
+  /// follows the view as output scrolls on under it.
+  func testARightClickOnACommandOffersItsTwoCopies() throws {
+    let (applet, session, window) = makeApplet()
+    var menus: [NSMenu] = []
+    applet.presentContextMenu = { menu, _, _ in menus.append(menu) }
+
+    session.commandsAnswer = answer(
+      [command(1, rows: 1..<3), command(2, .prompt, rows: 3..<4)], last: 1)
+
+    let handler = try XCTUnwrap(session.onContextMenu)
+
+    for (row, shown) in [(0, false), (1, true), (2, true), (3, false), (4, false)] {
+      menus = []
+
+      let event = try rightClick(at: windowY(ofRow: row, in: applet, session), x: 40, in: window)
+
+      XCTAssertEqual(handler(event), shown, "row \(row)")
+      XCTAssertEqual(menus.count, shown ? 1 : 0, "row \(row)")
+    }
+
+    let event = try rightClick(at: windowY(ofRow: 2, in: applet, session), x: 40, in: window)
+    menus = []
+    XCTAssertTrue(handler(event))
+    let menu = try XCTUnwrap(menus.first)
+
+    XCTAssertEqual(menu.items.map(\.title), ["Copy Command Line", "Copy Command Output"])
+    XCTAssertTrue(menu.items.allSatisfy(\.isEnabled))
+
+    // The view moved while the menu was up. The items still act on the command it opened on.
+    session.commandsAnswer = answer([command(5, rows: 1..<3)], last: 5)
+
+    for index in 0..<2 {
+      menu.performActionForItem(at: index)
+    }
+
+    XCTAssertEqual(session.copies.map(\.number), [number(1), number(1)])
+    XCTAssertEqual(session.copies.map(\.part), [.line, .output])
+  }
+
+  /// Catches a right-click on a stripe that reaches the terminal as well as opening the menu, and one
+  /// beside no command that opens a menu or goes nowhere.
+  func testARightClickOnTheGutterOpensTheMenuBesideACommand() throws {
+    let (applet, session, window) = makeApplet()
+    let gutter = applet.commandGutter
+    var menus = 0
+    applet.presentContextMenu = { _, _, _ in menus += 1 }
+    session.commandsAnswer = answer([command(1, rows: 1..<3)], last: 1)
+
+    func release(at y: CGFloat) throws -> NSEvent {
+      try XCTUnwrap(
+        NSEvent.mouseEvent(
+          with: .rightMouseUp, location: NSPoint(x: 3, y: y), modifierFlags: [], timestamp: 0,
+          windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+          pressure: 0))
+    }
+
+    let on = windowY(ofRow: 1, in: applet, session)
+    gutter.rightMouseDown(with: try rightClick(at: on, x: 3, in: window))
+    gutter.rightMouseUp(with: try release(at: on))
+
+    XCTAssertEqual(menus, 1)
+    XCTAssertEqual(session.forwarded, [])
+
+    let off = windowY(ofRow: 6, in: applet, session)
+    gutter.rightMouseDown(with: try rightClick(at: off, x: 3, in: window))
+    gutter.rightMouseUp(with: try release(at: off))
+
+    XCTAssertEqual(menus, 1)
+    XCTAssertEqual(session.forwarded, [.rightMouseDown, .rightMouseUp])
   }
 
   // MARK: Screenshots

@@ -341,6 +341,19 @@ public protocol TerminalSession: AnyObject {
     from position: TerminalCommandReadPosition?, maxRows: Int
   ) throws(TerminalCommandReadError) -> TerminalCommandText
 
+  /// Copies a command's line, or its whole output, to the clipboard. Blank lines at the end are left
+  /// out. The output is read off the main thread in pieces, so a large one never holds the main
+  /// thread, and the output of a running command ends where it stood when the copy began.
+  ///
+  /// Nothing is written when another write reached the clipboard after this call, or when a newer
+  /// copy began or the session closed first.
+  func copyCommand(_ number: TerminalCommandNumber, part: TerminalCommandPart)
+    -> Task<TerminalCommandCopyOutcome, Never>
+
+  /// Asked for a right-click that the program in the terminal does not take. A handler that answers
+  /// true has shown a menu, and the click goes no further.
+  var onContextMenu: (@MainActor (NSEvent) -> Bool)? { get set }
+
   /// Draws the session's current frame and hands it back. It returns before the frame is done. The
   /// completion runs once on the main actor.
   ///
@@ -370,6 +383,17 @@ extension TerminalSession {
   { nil }
 
   public var gridGeometry: TerminalGridGeometry? { nil }
+
+  public var onContextMenu: (@MainActor (NSEvent) -> Bool)? {
+    get { nil }
+    set {}
+  }
+
+  public func copyCommand(_ number: TerminalCommandNumber, part: TerminalCommandPart)
+    -> Task<TerminalCommandCopyOutcome, Never>
+  {
+    Task { .gone }
+  }
 
   public func forwardMouse(_ event: NSEvent) {}
 

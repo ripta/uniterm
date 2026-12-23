@@ -7,7 +7,8 @@ import Theme
 /// mark arrives.
 ///
 /// The stripes, and the arrowhead over the jump's target, are drawn in `draw(_:)`, so a screenshot
-/// of the pane holds them. A click, a drag, and a scroll over the gutter go to the terminal.
+/// of the pane holds them. A click, a drag, and a scroll over the gutter go to the terminal. A
+/// right-click beside a command opens its menu instead.
 @MainActor
 final class TerminalCommandGutter: NSView, NSViewToolTipOwner {
   nonisolated static let width: CGFloat = 8
@@ -22,6 +23,13 @@ final class TerminalCommandGutter: NSView, NSViewToolTipOwner {
 
   private(set) var stripes: [CommandStripe] = []
   private(set) var target: CommandJumpMark?
+
+  /// Opens the menu of the command beside a right-click, and says whether there was one.
+  var openMenu: ((NSEvent) -> Bool)?
+
+  /// True from a right press that opened the menu to the release that goes with it, so the terminal
+  /// gets neither.
+  private var opened = false
 
   /// Says what a stripe's command was and how it went, as of now.
   var summary: ((TerminalCommandNumber) -> String)?
@@ -200,9 +208,21 @@ final class TerminalCommandGutter: NSView, NSViewToolTipOwner {
   override func mouseDown(with event: NSEvent) { forward?(event) }
   override func mouseDragged(with event: NSEvent) { forward?(event) }
   override func mouseUp(with event: NSEvent) { forward?(event) }
-  override func rightMouseDown(with event: NSEvent) { forward?(event) }
-  override func rightMouseDragged(with event: NSEvent) { forward?(event) }
-  override func rightMouseUp(with event: NSEvent) { forward?(event) }
+  override func rightMouseDown(with event: NSEvent) {
+    opened = openMenu?(event) == true
+
+    if !opened { forward?(event) }
+  }
+
+  override func rightMouseDragged(with event: NSEvent) {
+    if !opened { forward?(event) }
+  }
+
+  override func rightMouseUp(with event: NSEvent) {
+    if !opened { forward?(event) }
+
+    opened = false
+  }
   override func otherMouseDown(with event: NSEvent) { forward?(event) }
   override func otherMouseDragged(with event: NSEvent) { forward?(event) }
   override func otherMouseUp(with event: NSEvent) { forward?(event) }

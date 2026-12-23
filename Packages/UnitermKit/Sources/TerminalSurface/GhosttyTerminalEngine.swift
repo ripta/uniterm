@@ -135,6 +135,9 @@ public final class GhosttyTerminalEngine: TerminalEngine {
   private let logger = Logger(subsystem: "dev.uniterm.app", category: "terminal")
   private let store: TerminalConfigStore
   private let pasteboard: NSPasteboard
+
+  /// One for every session, so a copy in one terminal takes the place of a copy in another.
+  private let copier: TerminalCommandCopier
   private let wakeupTarget = WakeupTarget()
   private var app: ghostty_app_t?
   private var config: ghostty_config_t?
@@ -195,6 +198,7 @@ public final class GhosttyTerminalEngine: TerminalEngine {
     self.basePath = InheritedEnvironment.path(of: base)
     self.shell = shell ?? ShellPick.forThisProcess(environment: filtered)
     self.pasteboard = pasteboard
+    self.copier = TerminalCommandCopier(pasteboard: pasteboard)
     self.registrar = registrar
     self.store = configStore
     self.palette = palette
@@ -268,7 +272,7 @@ public final class GhosttyTerminalEngine: TerminalEngine {
     do {
       view = try GhosttySurfaceView(
         app: app, launch: launch, clipboardPolicy: clipboardPolicy, area: area,
-        pasteboard: pasteboard,
+        pasteboard: pasteboard, copier: copier,
         shellCommand: replay?.command ?? ShellPick.command(path: shell),
         baseEnvironment: childBase, registrar: registrar)
     } catch {

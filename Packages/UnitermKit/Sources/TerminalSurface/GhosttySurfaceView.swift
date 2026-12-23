@@ -15,6 +15,12 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
   private static let maximumAccessibilityCharacters = 65_536
 
   private var surface: ghostty_surface_t?
+
+  /// The same surface for the reads that run off the main thread. `close` shuts it before it frees
+  /// the surface.
+  private(set) var gate: HandleGate<ghostty_surface_t>?
+  private let copier: TerminalCommandCopier
+  var onContextMenu: (@MainActor (NSEvent) -> Bool)?
   private var markedText = NSMutableAttributedString()
   private var keyTextAccumulator: [String]?
   private var cellSize = CGSize(width: 8, height: 16)
@@ -83,11 +89,13 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
   /// libghostty.
   init(
     app: ghostty_app_t, launch: TerminalLaunch, clipboardPolicy: TerminalClipboardPolicy,
-    area: TerminalArea, pasteboard: NSPasteboard, shellCommand: String? = nil,
+    area: TerminalArea, pasteboard: NSPasteboard, copier: TerminalCommandCopier,
+    shellCommand: String? = nil,
     baseEnvironment: BaseEnvironment? = nil, registrar: (any ChildRegistrar)? = nil
   ) throws {
     self.clipboardPolicy = clipboardPolicy
     self.pasteboard = pasteboard
+    self.copier = copier
     self.registrar = registrar
     self.pushedScale = area.scale
     super.init(
@@ -175,6 +183,7 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
     }
 
     surface = created
+    gate = HandleGate(created)
     sessionGeneration += 1
     updateTrackingAreas()
   }
@@ -384,6 +393,23 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
   ) throws(TerminalCommandReadError) -> TerminalCommandText {
     guard let surface else { throw .gone }
 
+    return try Self.read(surface, number, part: part, from: position, maxRows: maxRows).get()
+  }
+
+  func copyCommand(_ number: TerminalCommandNumber, part: TerminalCommandPart)
+    -> Task<TerminalCommandCopyOutcome, Never>
+  {
+    guard let gate else { return Task { .closed } }
+
+    return copier.copy(number, part: part, from: GhosttyCommandReader(gate: gate))
+  }
+
+  /// One piece of a command's text. libghostty takes the terminal's lock for this piece only, and
+  /// sends no message to the app, so a thread that holds the gate never waits for the main thread.
+  fileprivate nonisolated static func read(
+    _ surface: ghostty_surface_t, _ number: TerminalCommandNumber, part: TerminalCommandPart,
+    from position: TerminalCommandReadPosition?, maxRows: Int
+  ) -> Result<TerminalCommandText, TerminalCommandReadError> {
     var raw = ghostty_shell_command_text_s()
     let status = ghostty_surface_read_command(
       surface, number.rawValue,
@@ -392,18 +418,19 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
 
     switch status {
     case GHOSTTY_SHELL_COMMAND_READ_OK: break
-    case GHOSTTY_SHELL_COMMAND_READ_GONE: throw .gone
-    case GHOSTTY_SHELL_COMMAND_READ_LINE_UNKNOWN: throw .lineUnknown
-    default: throw .failed
+    case GHOSTTY_SHELL_COMMAND_READ_GONE: return .failure(.gone)
+    case GHOSTTY_SHELL_COMMAND_READ_LINE_UNKNOWN: return .failure(.lineUnknown)
+    default: return .failure(.failed)
     }
 
     defer { ghostty_surface_free_command_text(surface, &raw) }
 
     let bytes = UnsafeRawBufferPointer(start: UnsafeRawPointer(raw.text), count: raw.text_len)
-    return TerminalCommandText(
-      text: String(decoding: bytes, as: UTF8.self),
-      next: raw.next == 0 ? nil : TerminalCommandReadPosition(rawValue: raw.next),
-      isTrimmed: raw.trimmed)
+    return .success(
+      TerminalCommandText(
+        text: String(decoding: bytes, as: UTF8.self),
+        next: raw.next == 0 ? nil : TerminalCommandReadPosition(rawValue: raw.next),
+        isTrimmed: raw.trimmed))
   }
 
   /// Notifications libghostty handed to the main queue that `receive` has not yet run. They are
@@ -450,6 +477,10 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
 
     self.surface = nil
     onEvent = nil
+    onContextMenu = nil
+
+    // Waits for the piece a copy may be reading. The free below must not run under it.
+    gate?.close()
 
     // Freeing the surface hangs the child up and waits until the child is gone. A stopped child
     // cannot act on the hangup until it continues, so the free would block the main thread. A
@@ -957,7 +988,17 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
     let consumed = ghostty_surface_mouse_button(
       surface, GHOSTTY_MOUSE_PRESS, GHOSTTY_MOUSE_RIGHT, pointerMods(event),
       mouseWritesNothing)
-    if !consumed { super.rightMouseDown(with: event) }
+    guard !consumed else { return }
+
+    guard onContextMenu?(event) == true else { return super.rightMouseDown(with: event) }
+
+    // The menu takes the release, so libghostty would hold the button down. The session may have
+    // closed while the menu was up.
+    if let surface = self.surface {
+      ghostty_surface_mouse_button(
+        surface, GHOSTTY_MOUSE_RELEASE, GHOSTTY_MOUSE_RIGHT, pointerMods(event),
+        mouseWritesNothing)
+    }
   }
 
   override func rightMouseUp(with event: NSEvent) {
@@ -1557,3 +1598,19 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
 }
 
 extension GhosttySurfaceView: @preconcurrency NSTextInputClient {}
+
+/// Reads commands through a surface's gate, so a read never outlives the surface.
+struct GhosttyCommandReader: TerminalCommandReader {
+  let gate: HandleGate<ghostty_surface_t>
+
+  var isClosed: Bool { gate.isClosed }
+
+  func read(
+    _ number: TerminalCommandNumber, part: TerminalCommandPart,
+    from position: TerminalCommandReadPosition?, maxRows: Int
+  ) -> Result<TerminalCommandText, TerminalCommandReadError> {
+    gate.withHandle { surface in
+      GhosttySurfaceView.read(surface, number, part: part, from: position, maxRows: maxRows)
+    } ?? .failure(.gone)
+  }
+}

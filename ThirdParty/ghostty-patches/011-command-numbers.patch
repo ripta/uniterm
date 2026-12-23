@@ -2,7 +2,7 @@ diff --git i/src/terminal/Commands.zig w/src/terminal/Commands.zig
 new file mode 100644
 --- /dev/null
 +++ w/src/terminal/Commands.zig
-@@ -0,0 +1,2583 @@
+@@ -0,0 +1,2798 @@
 +//! The shell commands in a terminal, as shell integration marks them with
 +//! OSC 133.
 +//!
@@ -179,6 +179,9 @@ new file mode 100644
 +
 +    /// The next cell to read, tracked in the primary screen.
 +    pin: *Pin,
++
++    /// Where the output ended when the read began, tracked too.
++    stop: *Pin,
 +};
 +
 +/// The screens must still be alive.
@@ -1174,6 +1177,10 @@ new file mode 100644
 +/// a resize, and trimming. There is one read at a time: a new one ends the one
 +/// before, whose next chunk reports the command gone.
 +///
++/// A read ends where the output stood when it began, so it ends even for a
++/// command that prints faster than it can be read. Once the scrollback drops
++/// everything that was there, the next chunk reports the command gone.
++///
 +/// Rows that wrap are joined. Blank cells at the end of a line are left out,
 +/// and blank lines are not.
 +pub fn read(
@@ -1244,24 +1251,48 @@ new file mode 100644
 +        .blank, .output => true,
 +    };
 +
-+    const start = start: {
-+        if (from == 0) break :start null;
++    // Both pins of a read that goes on. This call owns the second until it
++    // hands it to the read it leaves behind.
++    var resume_pin: ?Pin = null;
++    var stop: ?*Pin = null;
++    defer if (stop) |v| pages.untrackPin(v);
++    if (from != 0) {
 +        const reading = self.reading orelse return error.CommandGone;
 +        if (reading.id != from or reading.number != number) return error.CommandGone;
-+        const pin = reading.pin.*;
-+        self.endRead(t);
-+        if (pin.garbage) {
++        resume_pin = reading.pin.*;
++        stop = reading.stop;
++        self.reading = null;
++        pages.untrackPin(reading.pin);
++
++        // Every row that was there when the read began is gone.
++        if (stop.?.garbage) return error.CommandGone;
++    }
++
++    const start = start: {
++        if (resume_pin) |pin| {
++            if (!pin.garbage) {
++                trimmed = false;
++                break :start pin;
++            }
 +            trimmed = true;
-+            break :start null;
 +        }
-+        trimmed = false;
-+        break :start pin;
-+    } orelse outputStart(t, first, number) orelse return .{ .trimmed = trimmed };
++        break :start outputStart(t, first, number) orelse return .{ .trimmed = trimmed };
++    };
++    const end = if (stop) |v| v.* else lastText(t);
++
++    // An output that had no text when the read began starts below the row the
++    // read ends on.
++    var end_row = end;
++    end_row.x = 0;
++    var start_row = start;
++    start_row.x = 0;
++    if (end_row.before(start_row)) return .{ .trimmed = trimmed };
 +
 +    var writer: std.Io.Writer.Allocating = .init(alloc);
 +    defer writer.deinit();
 +    var count: usize = 0;
 +    var rows: RowsOf = .init(t, start, number);
++    rows.stop = end;
 +    const next: ?Pin = while (rows.next()) |pin| {
 +        if (pin.rowAndCell().row.command.tail) break null;
 +        if (count == max_rows) break pin;
@@ -1279,11 +1310,17 @@ new file mode 100644
 +        // A read that was given up on part way.
 +        self.endRead(t);
 +
++        const ends = stop orelse try pages.trackPin(end);
++        stop = ends;
++        const resumes = try pages.trackPin(.{ .node = pin.node, .y = pin.y });
++        stop = null;
++
 +        self.last_read_id += 1;
 +        self.reading = .{
 +            .id = self.last_read_id,
 +            .number = number,
-+            .pin = try pages.trackPin(.{ .node = pin.node, .y = pin.y }),
++            .pin = resumes,
++            .stop = ends,
 +        };
 +        return .{ .text = text, .next = self.last_read_id, .trimmed = trimmed };
 +    }
@@ -1295,6 +1332,22 @@ new file mode 100644
 +    const reading = self.reading orelse return;
 +    self.reading = null;
 +    primary(t).pages.untrackPin(reading.pin);
++    primary(t).pages.untrackPin(reading.stop);
++}
++
++/// The last cell with text on the lowest row of the screen that has any, or the
++/// top row of the screen when none does. A pin on that cell stays with its text
++/// when a resize splits the row.
++fn lastText(t: *Terminal) Pin {
++    const pages = &primary(t).pages;
++    const top = pages.getTopLeft(.active);
++    var pin = pages.getBottomRight(.active).?;
++    pin.x = 0;
++    while (content(pin) == .blank and (pin.node != top.node or pin.y != top.y)) {
++        pin = pin.up(1) orelse break;
++    }
++    pin.x = textEnd(pin) -| 1;
++    return pin;
 +}
 +
 +/// The first row of a command's output, or null when it has none.
@@ -1325,6 +1378,10 @@ new file mode 100644
 +    held_rows: PageList.RowIterator,
 +    resume_at: ?Pin = null,
 +
++    /// The row no later one is read after.
++    stop: ?Pin = null,
++    stopped: bool = false,
++
 +    fn init(t: *Terminal, from: Pin, number: Number) RowsOf {
 +        var at = from;
 +        at.x = 0;
@@ -1350,7 +1407,13 @@ new file mode 100644
 +        self.held_rows = self.rows;
 +        var blank: usize = 0;
 +        for (0..self.limit) |_| {
++            if (self.stopped) return null;
 +            const pin = self.rows.next() orelse return null;
++
++            // Checked on every row scanned, since the row to stop on may be one
++            // that this command does not give out.
++            if (self.stop) |v| self.stopped = pin.node == v.node and pin.y == v.y;
++
 +            const other = pin.rowAndCell().row.command.number;
 +            if (other == self.number) {
 +                if (blank == 0) return pin;
@@ -2162,6 +2225,158 @@ new file mode 100644
 +            c.read(&tt.t, alloc, 1, .output, one.next, 1),
 +        );
 +    }
++}
++
++test "Commands a read ends where the output stood when it began" {
++    var tt: TestTerminal = undefined;
++    try tt.init(.{ .cols = 10, .rows = 4, .max_scrollback_bytes = 1_000_000 });
++    defer tt.deinit();
++    const c = &tt.t.commands;
++    const alloc = testing.allocator;
++
++    tt.feed("\x1b]133;A\x07$ \x1b]133;B\x07x\r\n\x1b]133;C\x07");
++    tt.feed("one\r\ntwo\r\nabcdefghij\r\n");
++
++    var from: u64 = 0;
++    var all: std.ArrayList(u8) = .empty;
++    defer all.deinit(alloc);
++    for (0..100) |i| {
++        const chunk = try c.read(&tt.t, alloc, 1, .output, from, 1);
++        defer alloc.free(chunk.text);
++        try all.appendSlice(alloc, chunk.text);
++        from = chunk.next;
++        if (from == 0) break;
++
++        // The command goes on printing, and a narrower screen splits the line
++        // the output ended on.
++        if (i == 0) {
++            tt.feed("later\r\nlater\r\n");
++            try tt.t.resize(alloc, .{ .cols = 4, .rows = 4 });
++        }
++        tt.feed("more\r\n");
++    }
++    try testing.expectEqual(@as(u64, 0), from);
++    try testing.expectEqualStrings("one\ntwo\nabcdefghij\n", all.items);
++}
++
++test "Commands a read overtaken by the scrollback gives the command up" {
++    var tt: TestTerminal = undefined;
++    try tt.init(.{ .cols = 10, .rows = 4, .max_scrollback_bytes = 1_000 });
++    defer tt.deinit();
++    const c = &tt.t.commands;
++    const alloc = testing.allocator;
++
++    tt.feed("\x1b]133;A\x07$ \x1b]133;B\x07x\r\n\x1b]133;C\x07");
++    for (0..20) |_| tt.feed("line\r\n");
++
++    const one = try c.read(&tt.t, alloc, 1, .output, 0, 1);
++    defer alloc.free(one.text);
++    try testing.expect(one.next != 0);
++
++    // Everything that was there is trimmed, while the command still prints.
++    for (0..100_000) |_| tt.feed("later\r\n");
++    try testing.expectError(error.CommandGone, c.read(&tt.t, alloc, 1, .output, one.next, 100));
++}
++
++/// Feeds plain lines until the cursor sits on the last row of the first page,
++/// so that what follows runs into the next one.
++fn fillFirstPage(tt: *TestTerminal, opts: Terminal.Options) !void {
++    var probe: TestTerminal = undefined;
++    try probe.init(opts);
++    defer probe.deinit();
++    const pages = &probe.t.screens.active.pages;
++    while (pages.pages.first == pages.pages.last) probe.feed("l\r\n");
++    const rows = pages.pages.first.?.rows();
++
++    const own = &tt.t.screens.active.pages;
++    while (true) {
++        const cursor = tt.t.screens.active.cursor.page_pin.*;
++        if (cursor.node == own.pages.first.? and cursor.y == rows - 1) return;
++        tt.feed("l\r\n");
++    }
++}
++
++/// Reads the rest of an output, and fails when it goes on for too long.
++fn rest(tt: *TestTerminal, all: *std.ArrayList(u8), first: Commands.Read) !void {
++    var from = first.next;
++    for (0..1_000) |_| {
++        if (from == 0) return;
++        // Longer than what is written in between, so a read with an end gets to
++        // it.
++        const chunk = try tt.t.commands.read(&tt.t, testing.allocator, 1, .output, from, 100);
++        defer testing.allocator.free(chunk.text);
++        try all.appendSlice(testing.allocator, chunk.text);
++        from = chunk.next;
++        tt.feed("yyyyyyyyyyyyyyyyyyyy");
++    }
++    return error.TestReadNeverEnds;
++}
++
++test "Commands a read ends on a line that goes on with no newline" {
++    var tt: TestTerminal = undefined;
++    try tt.init(.{ .cols = 10, .rows = 4, .max_scrollback_bytes = 1_000_000 });
++    defer tt.deinit();
++    const alloc = testing.allocator;
++
++    tt.feed("\x1b]133;A\x07$ \x1b]133;B\x07x\r\n\x1b]133;C\x07");
++    tt.feed("one\r\nend");
++
++    var all: std.ArrayList(u8) = .empty;
++    defer all.deinit(alloc);
++    const one = try tt.t.commands.read(&tt.t, alloc, 1, .output, 0, 1);
++    defer alloc.free(one.text);
++    try all.appendSlice(alloc, one.text);
++
++    const more: [100]u8 = @splat('x');
++    tt.feed(&more);
++    try rest(&tt, &all, one);
++    try testing.expectEqualStrings("one\nendxxxxxxx", all.items);
++}
++
++test "Commands a read ends when the line it ended on wraps into the next page" {
++    const opts: Terminal.Options = .{ .cols = 10, .rows = 4, .max_scrollback_bytes = 1_000_000 };
++    var tt: TestTerminal = undefined;
++    try tt.init(opts);
++    defer tt.deinit();
++    const alloc = testing.allocator;
++
++    tt.feed("\x1b]133;A\x07$ \x1b]133;B\x07x\r\n\x1b]133;C\x07");
++    try fillFirstPage(&tt, opts);
++    tt.feed("end");
++
++    var all: std.ArrayList(u8) = .empty;
++    defer all.deinit(alloc);
++    const one = try tt.t.commands.read(&tt.t, alloc, 1, .output, 0, 1);
++    defer alloc.free(one.text);
++    try all.appendSlice(alloc, one.text);
++
++    const more: [50]u8 = @splat('x');
++    tt.feed(&more);
++    tt.feed("\r\nmore\r\n");
++    try rest(&tt, &all, one);
++    try testing.expect(std.mem.endsWith(u8, all.items, "endxxxxxxx"));
++}
++
++test "Commands a read of an output with no text yet does not chase it" {
++    const opts: Terminal.Options = .{ .cols = 10, .rows = 10, .max_scrollback_bytes = 1_000_000 };
++    var tt: TestTerminal = undefined;
++    try tt.init(opts);
++    defer tt.deinit();
++    const alloc = testing.allocator;
++
++    // The typed line is the last text, on the last row of a page.
++    try fillFirstPage(&tt, opts);
++    tt.feed("\x1b]133;A\x07$ \x1b]133;B\x07x\r\n\x1b]133;C\x07\r\n\r\n\r\n");
++
++    const one = try tt.t.commands.read(&tt.t, alloc, 1, .output, 0, 1);
++    defer alloc.free(one.text);
++    tt.feed("later\r\n");
++
++    var all: std.ArrayList(u8) = .empty;
++    defer all.deinit(alloc);
++    try all.appendSlice(alloc, one.text);
++    try rest(&tt, &all, one);
++    try testing.expectEqualStrings("", std.mem.trimEnd(u8, all.items, "\n"));
 +}
 +
 +test "Commands an iterator steps over outputs of any size" {

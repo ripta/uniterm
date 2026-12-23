@@ -2,7 +2,7 @@
 
 **Status:** accepted
 **Created:** 2026-12-21
-**Updated:** 2026-12-22
+**Updated:** 2026-12-23
 
 ## Dependencies
 
@@ -314,20 +314,26 @@ bottom, not with that prompt at the top (`src/terminal/PageList.zig`, `scrollPro
   and a key act on the command the last jump landed on while the view stays there, and on the last finished command
   otherwise. The jump's target is marked while it stands.
 
-**Decision:** a context menu for the pointer, and the jump's target for the keys. Right-clicking a command's rows, or
-its stripe in the gutter, opens a menu with Copy Command Line and Copy Command Output for that command. The palette,
-the menu bar, and a key act on the command the last jump landed on, while the view stays on it. Otherwise they act on
-the last finished command. The jump's target is marked in the gutter while it stands, so a key never acts on a jump
-target the user cannot see. With no target, a key acts on the last finished command, as a "last command" copy does
-in other terminals. The jumps move from the target when there is one. With none, they move from the top of a view that
-is scrolled up. From a view at the bottom, a jump back lands on the newest command that ran or runs, past the idle
-prompt, and a jump forward does nothing.
+**Decision:** a context menu for the pointer, and the jump's target for the keys. A right-click beside a command, on its
+stripe in the gutter or on its rows in the terminal, opens a menu with Copy Command Line and Copy Command Output for
+that command. On the rows, a program that reports the mouse takes the click instead. A prompt that has run nothing has
+no menu. The palette, the menu bar, and a key act on the command the last jump landed on, while the view stays on it.
+Otherwise they act on the last finished command. The jump's target is marked in the gutter while it stands, so a key
+never acts on a jump target the user cannot see. With no target, a key acts on the last finished command, as a "last
+command" copy does in other terminals. The jumps move from the target when there is one. With none, they move from the
+top of a view that is scrolled up. From a view at the bottom, a jump back lands on the newest command that ran or runs,
+past the idle prompt, and a jump forward does nothing.
 
 The view stays on the target while the command's first row is in view. Once that row leaves the view, a program takes
 the alternate screen, or a command starts in the tab, the target ends and does not return. A jump with no prompt further
 that way does nothing, and keeps the target and the view as they are. The idle prompt is a stop like any other, and is
-marked though it has no stripe. A command whose prompt was trimmed from scrollback is no stop. Amended 2026-12-22; see
-Decision Log.
+marked though it has no stripe. A command whose prompt was trimmed from scrollback is no stop.
+
+The gutter is uniterm's own, so its right-click opens the menu under a program that reports the mouse too. A row no
+command holds has no menu, and the click there does what it did before. Control-click stays a left press. Ghostty
+selects the word under the pointer before the menu opens, as it does in Ghostty's own app. AppKit's AutoFill and
+Services items are kept out of the menu. No VoiceOver action opens it, so the palette and the menu bar are the keyboard
+path. Amended 2026-12-23; see Decision Log.
 
 So the jump goes through the patch's command iterator, which reports the command it landed on. Ghostty's
 `jump_to_prompt` reports nothing. "Nearest the top of the view" picks the wrong command after a jump to a prompt
@@ -486,8 +492,10 @@ The decision below settles both: on the alternate screen, and for a command with
   marks without a token are taken as today. A shell with no token, such as nushell or a prompt framework that writes its
   own marks, keeps today's behavior and its exposure.
 - While the alternate screen is up, the jumps and the copies are unavailable, and say why. So Cmd-Up reaches the
-  program, and no copy acts on a command the user cannot see. Amended 2026-12-22; see Decision Log.
+  program, and no copy acts on a command the user cannot see.
 - A copy whose command has no rows to copy writes nothing to the clipboard, and says why.
+- With marks, but no jump target and no command that has finished, the copies are unavailable, and say so. Amended
+  2026-12-23; see Decision Log.
 
 Leaves undone: a remote shell, reached through `ssh` from a tab whose shell has the token, sends marks without it.
 They are dropped, so that shell gets no badges, and the status bar segment no longer shows its failed exit codes, as it
@@ -513,12 +521,19 @@ the question is whether the user is told. The user's own copy never asks, per th
 - The same text, read on the main thread under one lock and capped at a fixed size, copying the last part past the cap.
 - The same text with nothing trimmed.
 
-**Decision:** the plain text of the output, with soft-wrapped lines joined and trailing blank lines trimmed, read off
-the main thread in chunks. Each chunk takes the terminal's lock, finds the command again by its number, and resumes
-where the last chunk ended. A command trimmed during the read is found gone. An output partly trimmed before or during
-the read copies what is left, and uniterm says so. There is no cap beyond the scrollback. The output runs to the line
-before the next prompt, as Ghostty's own selection of an output does. If M1 finds that a shell prints job notices after
-its end mark, the patch also records the end mark's row, and the output ends there.
+**Decision:** the plain text of the output, with soft-wrapped lines joined, trailing blank lines trimmed, and no final
+newline, read off the main thread in chunks. Each chunk takes the terminal's lock, finds the command again by its
+number, and resumes where the last chunk ended. A command trimmed during the read is found gone. An output partly
+trimmed before or during the read copies what is left, and uniterm says so. There is no cap beyond the scrollback. The
+output runs to the line before the next prompt, as Ghostty's own selection of an output does. If M1 finds that a shell
+prints job notices after its end mark, the patch also records the end mark's row, and the output ends there.
+
+A read also ends where the output stood when the copy began, at the lowest row of the screen that had text. Without
+that, a copy of a command that prints faster than it is read never ends, and what it gathers grows without bound. A
+command that prints on during a copy therefore copies what it had printed when the copy was asked for, though a row
+that is still being written can gain text before it is read. Once the scrollback drops every row the copy had to read,
+the command reads as gone. A copy that a newer one replaced, or whose tab closed, writes nothing and says nothing.
+Amended 2026-12-23; see Decision Log.
 
 A read under one lock on the main thread stalls the app for an output as large as the scrollback, and a cap copies a
 truncated output by design. Keeping trailing blank lines copies the blank line a prompt framework prints before each
@@ -847,7 +862,7 @@ Amended 2026-12-22; see Decision Log.
 
 ### M4: Copy a command, and copy its output
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - A mockup of the context menu and of the jump target's mark is shown to the user before the build
 - Copy Command Line and Copy Command Output act on the command the context menu was opened on, or from the palette,
@@ -871,6 +886,37 @@ Amended 2026-12-22; see Decision Log.
 - A copy of a command with no rows to copy writes nothing to the clipboard, and says why
 - Each copy is unavailable in a tab with no marks, and says why
 - While the alternate screen is up, the copies are unavailable, and say why
+
+**As built:**
+
+- The mockups of the context menu and the target's mark were shown to the user and answered before M2's build, and "How
+  the stripe, the details, and the jump's target look" records the answers. No new mockup was shown.
+- A copy reads through a gate that holds the surface. `close` shuts the gate, which waits for the piece being read,
+  before it frees the surface. A piece takes the terminal's lock for itself only and sends the app no message, so
+  `close` never waits on the main thread's own work. The filed hang on closing a flooded tab is unchanged.
+- A copy reads in pieces of 512 rows off the main thread. One read runs at a time, since the patch keeps the place of
+  one.
+- The patch changed too. A read ends where the output stood when it began, which it tracks on the last cell with text on
+  the lowest row then. Without that, a copy of a flooding command chases it. A wrapped line that goes on, and a line a
+  resize splits into another page, end there too, and an output with no text yet reads as empty.
+- The copier lets go of a finished copy's text, which can be as large as the scrollback.
+- A very large output, in the VM, with `seq 400000` and the 57,996 rows that scrollback keeps (406 KB): 114 pieces, the
+  slowest of which held the main thread 63 to 68 µs when read from it, 4.3 to 5.0 ms for the whole copy, a longest
+  main-thread gap of 0.25 to 0.37 ms while it ran, and 0.12 to 0.19 ms to write the clipboard on the main thread.
+- The row count does not bound the first piece of an output of only blank lines, which walks every row to find where the
+  output starts, or a command line, which is read whole. In the VM, the first took 1.5 to 1.9 ms over a scrollback of
+  blank lines, and a line of 400,000 characters read in 1.0 ms.
+- The bash script marks a line break that `PS1` holds as it is. The test types a command under a two-line `PS1` after a
+  resize, and read `ready> /bin/echo again` before the change. starship itself was not run again, since the VM no longer
+  has it.
+- AppKit added AutoFill to the context menu. The menu takes no context menu plug-ins, which leaves the two copies.
+- A key a user gives a copy through App Shortcuts follows the jumps' rule under a full screen program, since both use
+  one reason. No test presses such a key.
+- UI tests write a private pasteboard, which a debug build takes from `UNITERM_TEST_TERMINAL_PASTEBOARD`.
+- Real-session tests drive a right-click and a Control-click under a program that reports the mouse, and both reach the
+  program.
+- The test of a very large output is a measurement. Its bounds catch only a gross stall, since the whole copy takes a
+  few milliseconds. A test of the copier proves that every piece is read off the main thread.
 
 ### M5: A restored tab keeps its commands
 
@@ -1096,6 +1142,29 @@ Checks that only a person can judge.
   sends no prompt marks.", which blames a shell before its first prompt, and a tab that runs a program has no shell. A
   shell tab now says it has sent none, and a program tab has its own wording. A remapped key on the alternate screen now
   runs no other item on the same key, since ADR-04 has a user's remap win over every default. (work-queue, best guess)
+- 2026-12-23: Amended "What copy output copies". It set no end for the read of a running command. A command that prints
+  faster than the copy reads would never end, and the text gathered would grow without bound. A read now ends where
+  the output stood when the copy began, which the patch tracks, over a fixed cap on the text gathered, which cuts a
+  large finished output too. (work-queue, best guess)
+- 2026-12-23: Amended "Which command the copy commands and the jump act on". It said a right-click on a command's rows
+  or stripe opens the menu, and did not say what happens under a program that reports the mouse, on a prompt that has
+  run nothing, or with AppKit's own menu items. The click goes to the program in the terminal and opens the menu on the
+  gutter. AppKit added AutoFill to the menu, which the choice that it holds the two copies only rules out.
+  (work-queue, best guess)
+- 2026-12-23: Amended "What a command without marks shows, or with marks that are wrong". It did not say what the copies
+  do in a tab with marks and no finished command. They are unavailable with a reason, over running and then saying why,
+  so the menu item dims and the palette row says so. (work-queue, best guess)
+- 2026-12-23: With starship in bash, a command line typed after a resize read back with the prompt's last line in front.
+  The bash script now marks a line break that `PS1` holds as it is, when `PS1` holds no `$(...)`, `${...}`, or backquote
+  to break. Sending the line on the start mark, as zsh does, was not taken. bash's preexec hook reads the line from its
+  history, which can hold an earlier line under `HISTCONTROL`, and would then copy the wrong command. (work-queue, best
+  guess)
+- 2026-12-23: Amended "What copy output copies". It did not say whether the copied text ends with a newline, and it
+  does not. A pasted final newline would run the last line in a shell without bracketed paste, and the copy of a command
+  line has none either. (work-queue, best guess)
+- 2026-12-23: Amended "What copy output copies". It did not say what a copy says when a newer copy replaces it or its
+  tab closes. It says nothing. The newer copy reports for itself, and a closed tab has nothing left to report on.
+  (work-queue, best guess)
 
 ## References
 
