@@ -1,8 +1,8 @@
 # UTERM-080: Accessibility Answers While a Page Waits in a Dialog
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-12-10
-**Updated:** 2026-12-20
+**Updated:** 2026-12-21
 
 ## Dependencies
 

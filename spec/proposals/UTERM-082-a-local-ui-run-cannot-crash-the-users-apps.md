@@ -1,8 +1,8 @@
 # UTERM-082: A Local UI Run Cannot Crash the User's Apps
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-12-12
-**Updated:** 2026-12-19
+**Updated:** 2026-12-21
 
 ## Dependencies
 

@@ -81,10 +81,11 @@
 | [UTERM-077](UTERM-077-reopen-a-closed-pane-when-the-window-fits-it.md) | Cmd-Shift-T reopens a closed pane whenever the window has room for it, even with uneven sibling weights | implemented |
 | [UTERM-078](UTERM-078-a-page-may-enter-fullscreen-under-a-bound.md) | A browser page may enter fullscreen on the user's own click, and a controller-driven entry is bounded by UTERM-075's budget | implemented |
 | [UTERM-079](UTERM-079-a-tab-can-run-the-uniterm-command.md) | A tab can run `uniterm run` as the examples say, with the install step named and `PATH` settled | implemented |
-| [UTERM-080](UTERM-080-accessibility-answers-while-a-page-waits-in-a-dialog.md) | Accessibility queries return while a browser page waits in its own dialog, with the card answering alone | accepted |
-| [UTERM-081](UTERM-081-a-controller-can-command-the-tabs-of-a-restored-pane-it-adopts.md) | A controller that adopts a restored terminal or browser pane can command the tabs the user gives it | accepted |
-| [UTERM-082](UTERM-082-a-local-ui-run-cannot-crash-the-users-apps.md) | A local UI test run cannot crash apps the user left open, even after the test daemon restarts | accepted |
+| [UTERM-080](UTERM-080-accessibility-answers-while-a-page-waits-in-a-dialog.md) | Accessibility queries return while a browser page waits in its own dialog, with the card answering alone | implemented |
+| [UTERM-081](UTERM-081-a-controller-can-command-the-tabs-of-a-restored-pane-it-adopts.md) | A controller that adopts a restored terminal or browser pane can command the tabs the user gives it | implemented |
+| [UTERM-082](UTERM-082-a-local-ui-run-cannot-crash-the-users-apps.md) | A local UI test run cannot crash apps the user left open, even after the test daemon restarts | implemented |
 | [UTERM-083](UTERM-083-dont-save-and-a-map-write-under-way.md) | Which answer wins when a map's close question meets a write already under way, and what quit and the inspector say then | draft |
+| [UTERM-084](UTERM-084-form-choices-carry-a-label-and-a-detail-and-forms-ask-for-dates-and-links.md) | Form choices carry a label and a detail, `multi` takes `other`, and forms ask for email, URL, date, and date-time | draft |
 
 ## Dependency Graph
 
@@ -156,6 +157,7 @@ UTERM-072 ← UTERM-005, UTERM-067
 UTERM-073 ← UTERM-015, UTERM-067
 UTERM-074 ← UTERM-023, UTERM-046
 UTERM-076 ← UTERM-003, UTERM-004, UTERM-021, UTERM-024, UTERM-032, UTERM-043, UTERM-063, UTERM-075
+UTERM-084 ← UTERM-022
 ```
 
 ## Not Yet Filed
