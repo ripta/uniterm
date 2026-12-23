@@ -48,10 +48,13 @@ One design call: which part gives way. The options:
 - Withhold `held-directory`, and the title, on a pane whose directory came from a pane the caller was not shown. The
   terminal still starts where the user would expect. The mark has to be saved with the layout, and it has to end at
   some point, such as when the shell reports another directory. The terminal's title and screen can still name the
-  folder to a program with the capture or screen powers.
+  folder to a program with the capture or screen powers. A saved mark needs a payload version change under ADR-06, or a
+  schema version change when it sits on the pane's wrapper.
 - Read-scope the terminal's directory, as a viewer's file is scoped. Every terminal outside the scope loses its
   `held-directory` and title, the user's own terminals too. This changes what existing programs are told.
 - Refuse the inherited start. A pane opened beside a withheld pane, with no directory named, starts in home. It closes
   the report, the title, and the screen at once. A program that relied on the inherited folder now starts elsewhere.
+  A program's open would then start elsewhere than the user's same open. ADR-15, which is proposed, speaks to that: "An
+  action means one thing, whoever starts it".
 - Accept it. A program that controls a pane and may open terminals can run `pwd` in one. Record that
   `held-directory` is not a boundary for such a program, and say so in `docs/scripting.md`.
