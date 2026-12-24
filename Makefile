@@ -434,6 +434,10 @@ check-ghosttykit-imports: ## Fail when any module but TerminalSurface can reach 
 update-adapter-digest: ## Rewrite the digest of the BrowserInspector sources that the adapter revision reads (commit the result, then run make test-webkit-smoke)
 	scripts/adapter-digest.sh --write
 
+.PHONY: private-webkit-signatures
+private-webkit-signatures: ## Report whether this Mac's WebKit has each private method uniterm calls with the expected signature, and its macOS and WebKit versions. The script also runs alone on a Mac with no checkout
+	scripts/private-webkit-signatures.sh
+
 .PHONY: check-private-webkit
 check-private-webkit: ## Fail when any module but BrowserInspector reaches private WebKit API
 	scripts/check-private-webkit.sh --self-test

@@ -3186,3 +3186,25 @@ expect_report() {
 expect_report "a failed job's log holding an escape sequence is read"
 FAKE_GH_FLAG=unknown expect_report "a gh that does not know the escape flag still reads the logs"
 FAKE_GH_FLAG=nohelp expect_report "a gh whose help query fails still reads the logs"
+
+# The signature report must say so when a Mac's WebKit differs from the table. This copy of the script
+# expects another signature for one method, and names a method and a class WebKit does not have. The
+# report must give the signature this Mac has, so the table can be corrected from the output alone.
+sed -e 's|^WKWebView _inspector @16@0:8$|WKWebView _inspector v16@0:8|' \
+  -e 's|^_WKInspector webView @16@0:8$|_WKInspector webViewThatIsGone @16@0:8|' \
+  -e 's|^_WKResourceLoadInfo$|_WKClassThatIsGone|' \
+  "$root/scripts/private-webkit-signatures.sh" >"$scratch/signatures-drifted.sh"
+status=0
+bash "$scratch/signatures-drifted.sh" >"$scratch/signatures-out" 2>&1 || status=$?
+if [[ "$status" != 1 ]] ||
+  ! grep -qxF 'changed  WKWebView _inspector v16@0:8 now @16@0:8' "$scratch/signatures-out" ||
+  ! grep -qxF 'missing  _WKInspector webViewThatIsGone @16@0:8' "$scratch/signatures-out" ||
+  ! grep -qxF 'missing  class _WKClassThatIsGone' "$scratch/signatures-out" ||
+  ! grep -qxF 'result: 3 changed or missing' "$scratch/signatures-out" ||
+  ! grep -qE '^macOS: [0-9.]+ \([0-9A-Za-z]+\)$' "$scratch/signatures-out" ||
+  ! grep -qE '^WebKit: [0-9.]+ \([0-9.]+\)$' "$scratch/signatures-out"; then
+  echo "FAIL: the signature report missed a changed method, a missing one, or a version line; exit $status" >&2
+  cat "$scratch/signatures-out" >&2
+  exit 1
+fi
+echo "PASS: the signature report names a changed method with the signature this Mac has, and what is missing"
