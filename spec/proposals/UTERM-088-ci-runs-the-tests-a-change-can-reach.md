@@ -84,15 +84,34 @@ faster. This is a tradeoff between time and confidence, accepted for now.
 
 **Decided by:** user, 2026-12-23
 
+### The goal is fewer tests on every pull request
+
+The point of this proposal is to reduce the tests a pull request has to run. A selection need not be proven safe. A
+failure that a pull request's subset does not catch is caught by a full run after the merge. An option that runs every
+test for a common kind of change does not meet this goal.
+
+**Decided by:** user, 2026-12-23
+
 ## Design Decisions (Open)
+
+### What the options below must meet
+
+Of the last 60 merged pull requests, 51 needed a build. 13 changed only tests. 6 changed app source inside one applet
+module. 19 changed a shared module, and 16 of the 25 source changes touched `WindowKit` or `AppletKit`. 11 changed
+scripts, the `Makefile`, or CI files. An option that gives a subset only to test-only changes, or only to changes
+inside one applet, leaves 32 of 51 running everything. Under the settled goal, each question below needs an option
+that also cuts the run for a shared-module change.
 
 ### How package tests are chosen
 
 `Packages/UnitermKit/Package.swift` declares 133 targets, 51 of them test targets, mostly one per module. Swift has no
 built-in test impact analysis. The target graph gives one at the grain of a target, for the dependencies it knows.
 
+- **The changed targets and their dependents, with the rest on `main`.** A pull request runs the test targets its
+  changed files reach through the target graph. A read by path can be missed there. The full run after the merge
+  catches it. This meets the settled goal.
 - **All of them, as today.** The 2 package jobs stay whole whenever a package job runs. Nothing is missed. The package
-  side of the wait stays as it is. The earlier measurement found little to save under its build-wide list.
+  side of the wait stays as it is, which does not meet the settled goal.
 - **From the target graph alone.** A script maps each changed file to its target, walks to every target that depends on
   it, and runs those test targets through `swift test --filter`. It misses every read by path above, quietly.
 - **From the target graph, plus declared extra inputs.** Each test target that reads files by path declares them in a
@@ -115,8 +134,13 @@ Constraints on any option that reads the graph:
 A UI test drives the built app through accessibility. It links none of the app's code, so no static analysis ties a
 source file to a UI test. This is where the tradeoff lives.
 
+- **The changed area's classes, plus a fixed smoke set.** A pull request runs the UI classes for the applet modules it
+  changed. It also runs a small kept list of classes that exercise the shared paths: launch, windows, panes, tabs, and
+  the palette. A change to a shared module runs the smoke set, and the classes of each applet it also touched. The
+  target is one UI job in place of three. Everything else runs on `main` after the merge. This is the one option here
+  that cuts the run for a shared-module change.
 - **The full suite for any app source change.** Only test-only changes run a subset. No confidence is traded on source
-  changes. The 27 of 60 pull requests that touch source wait as they do today.
+  changes. The 27 of 60 pull requests that touch source wait as they do today, which does not meet the settled goal.
 - **A kept map from module to UI classes.** A checked-in file names the UI classes each source module runs. A module
   the file does not name runs the full suite. The map can miss a real dependency, and it goes stale as code moves.
 - **The target graph, then a map.** The graph finds every applet module a change reaches. The map names each applet
@@ -225,7 +249,8 @@ minutes, after about 6 to build.
 
 ### How a subset maps onto jobs
 
-The runner wait depends on how many macOS jobs start, not only on how many tests run.
+Fewer tests cut the wait only when they also cut the macOS jobs that start. A job that starts with nothing to run
+still waits for a runner. So under the settled goal, the job count must follow the selection.
 
 - **The same jobs, some empty.** 3 UI shards and 2 package jobs always start, and an empty one ends at once. No change
   to the job list, and each empty job still waits for a runner. `make test-app-shard` fails on an empty shard today.
@@ -360,6 +385,10 @@ Built only if "How package tests are chosen" settles on a selection.
   had said the target graph trades away no confidence. That claim was removed. The pass added the Motivation sections
   on the earlier measurement and on reads by path, three open questions, three risks, and options and constraints on
   the others. It settled nothing.
+- 2026-12-23: The user restated the goal: the point is to reduce the tests that have to run. Counting the last 60
+  merged pull requests by module showed that subsets for test-only and single-applet changes leave 32 of 51 running
+  everything. The goal became a settled decision. The package and UI questions each gained an option that runs a
+  subset on the pull request and the rest on `main`. No critic pass has seen these two options.
 - 2026-12-23: A re-check pass converged with no design-level finding. It corrected two facts: `AppletFixtures` is a
   plain target, and the `changes` job can already read each job's check run. Its other findings became milestone
   checks. The safeguards for a cancelled or failed full run, and for a pull request that edits the selection, moved
