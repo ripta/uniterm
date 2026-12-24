@@ -59,7 +59,8 @@ final class PaneAreaView: NSView {
   private var updateObserver: NSObjectProtocol?
   private var responderObservation: NSKeyValueObservation?
 
-  override var isFlipped: Bool { true }
+  // AppKit reads this off the main thread while it converts the frames of dragged rows.
+  override nonisolated var isFlipped: Bool { true }
 
   override var mouseDownCanMoveWindow: Bool { false }
 

@@ -16,6 +16,10 @@ struct FolderEntry: Sendable, Equatable {
   /// It is nil for a directory and a link to one, packages included, since a directory's entry says
   /// nothing of what it holds. It is nil too for an entry that could not be read.
   var size: Int64?
+
+  /// False when the name on disk is not valid UTF-8, so `name` is a repair that may name no file,
+  /// or another one.
+  var hasExactName = true
 }
 
 /// The listing's order: folders first, then files, each by name.

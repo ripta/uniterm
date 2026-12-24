@@ -347,44 +347,22 @@ final class RefreshTests: XCTestCase {
     XCTAssertEqual(pane.applet.userFileSource, "/synthetic/two")
   }
 
-  /// Catches a table that does not tell of a press it tracks, so rows move under it. The release is
-  /// queued before the press, which the table's tracking then takes.
+  /// Catches a table that does not tell of a press it tracks, or a hold that ends before the
+  /// release, so rows move under the press. The rows arrive while the table tracks it.
   func testARealPressHoldsTheRowsUntilItsRelease() async throws {
     let folders = FakeFolders(["/s": [.folder("m")], "/s/m": []])
     let pane = pane(lister: watched(folders))
     await pane.open()
     pane.view.layoutSubtreeIfNeeded()
-    let table = try XCTUnwrap(pane.view.listing.tableView as? KeyboardTableView)
 
-    var rowsDuringPress: [Int] = []
-    let began = table.onPressBegan
-    table.onPressBegan = { row, clicks in
-      began?(row, clicks)
-      pane.view.listing.show(
-        [.folder("a"), .folder("m")], picked: [], visit: pane.tab.visit)
-      rowsDuringPress.append(table.numberOfRows)
+    var rowsDuringPress = 0
+    try pane.trackedClick(row: 0) {
+      pane.view.listing.show([.folder("a"), .folder("m")], picked: [], visit: pane.tab.visit)
+      rowsDuringPress = pane.table.numberOfRows
     }
 
-    func click(count: Int) throws {
-      let rect = table.rect(ofRow: 0)
-      let point = table.convert(NSPoint(x: rect.minX + 40, y: rect.midY), to: nil)
-      let event = { (type: NSEvent.EventType) in
-        try XCTUnwrap(
-          NSEvent.mouseEvent(
-            with: type, location: point, modifierFlags: [],
-            timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: pane.window.windowNumber, context: nil, eventNumber: 0,
-            clickCount: count, pressure: 1))
-      }
-
-      NSApplication.shared.postEvent(try event(.leftMouseUp), atStart: false)
-      table.mouseDown(with: try event(.leftMouseDown))
-    }
-
-    try click(count: 1)
-
-    XCTAssertEqual(rowsDuringPress, [1])
-    XCTAssertEqual(table.numberOfRows, 2)
+    XCTAssertEqual(rowsDuringPress, 1)
+    XCTAssertEqual(pane.table.numberOfRows, 2)
   }
 
   /// Catches a link pointed at another folder that leaves the watch on the old one, so its changes

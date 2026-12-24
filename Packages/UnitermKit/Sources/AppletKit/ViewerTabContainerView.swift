@@ -13,7 +13,8 @@ public final class ViewerTabContainerView: NSView {
   private var tabBarHeight: NSLayoutConstraint?
   private var body: NSView?
 
-  public override var isFlipped: Bool { true }
+  // AppKit reads this off the main thread while it converts the frames of dragged rows.
+  public override nonisolated var isFlipped: Bool { true }
 
   public override init(frame: NSRect) {
     super.init(frame: frame)

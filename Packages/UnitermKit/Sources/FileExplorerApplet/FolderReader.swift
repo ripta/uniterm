@@ -76,6 +76,14 @@ enum FolderReader {
     return 0
   }
 
+  /// A name as text, and whether the text is the name's own bytes. A name that is not valid UTF-8
+  /// is repaired, so it can still be shown.
+  static func name(_ raw: UnsafePointer<CChar>) -> (text: String, isExact: Bool) {
+    if let exact = String(validatingCString: raw) { return (exact, true) }
+
+    return (String(cString: raw), false)
+  }
+
   /// The entry as `lstat` sees it. It is nil for `.` and `..`, and for an entry removed since the
   /// folder named it. A link is resolved for its kind only.
   private static func entry(
@@ -86,7 +94,7 @@ enum FolderReader {
 
     return withUnsafePointer(to: &next.pointee.d_name) { tuple in
       tuple.withMemoryRebound(to: CChar.self, capacity: length + 1) { raw -> FolderEntry? in
-        let name = String(cString: raw)
+        let (name, isExact) = Self.name(raw)
 
         guard name != ".", name != ".." else { return nil }
 
@@ -95,7 +103,8 @@ enum FolderReader {
         guard fstatat(descriptor, raw, &info, AT_SYMLINK_NOFOLLOW) == 0 else {
           guard errno != ENOENT else { return nil }
 
-          return FolderEntry(name: name, isFolder: type == DT_DIR, modified: nil, size: nil)
+          return FolderEntry(
+            name: name, isFolder: type == DT_DIR, modified: nil, size: nil, hasExactName: isExact)
         }
 
         let mode = info.st_mode & S_IFMT
@@ -117,7 +126,8 @@ enum FolderReader {
           name: name,
           isFolder: isFolder,
           modified: Double(time.tv_sec) + Double(time.tv_nsec) / 1_000_000_000,
-          size: isDirectory ? nil : Int64(info.st_size))
+          size: isDirectory ? nil : Int64(info.st_size),
+          hasExactName: isExact)
       }
     }
   }

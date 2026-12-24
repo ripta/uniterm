@@ -16,7 +16,7 @@ row before it.
 | UTERM-087 M5 | DONE |
 | UTERM-087 M6 | DONE |
 | UTERM-087 M7 | DONE |
-| UTERM-087 M8 | QUEUED |
+| UTERM-087 M8 | DONE |
 
 No row is held or blocked. The run is serial, with no row branch or worktree. The run and the row start from the snip
 marker that follows "Call into the hidden inspector page so WebKit keeps it running, again". The specs live in this

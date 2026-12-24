@@ -13,6 +13,17 @@ The row starts after "Finish the UTERM-087 M3-M6 row".
 - 2026-12-24: a file dragged from the explorer to another app may be moved or copied. The app that takes the drop does
   the work, and undoing it is that app's.
 
+## Awaiting the user's ruling
+
+1. **A drag can still hang the app when a network mount dies at the wrong moment.** macOS looks up each dragged file on
+   the main thread, and no public way to hand over a file avoids that. uniterm checks off the main thread first that the
+   files answer, waits at most 0.5 seconds for that, and carries at most 500 rows. A mount that dies after the check, or
+   answers it from its cache, can still hang the app. It is a new ADR-08 entry under "ADR Deviations", marked as a run
+   best guess.
+2. **A drag does not always carry every picked row.** The user decided that it does. A row whose name is not valid UTF-8
+   stays behind, and a drag of more than 500 rows is refused. The pane says so each time. It is a pending override under
+   "Several rows can be picked".
+
 ## Check scope
 
 Each milestone runs `make fmt`, `make lint`, `make check`, the full `make test-package`, and the UI classes its changes
@@ -100,3 +111,82 @@ did not.
 - Dropping a folder on the Dock icon, and opening one from Finder, with uniterm running and not running, before and
   after File Explorer is saved for folders. Both need a person.
 - The branch that leaves a tab unmarked has no test. The review found no way to reach it.
+
+## M8: dragging entries out
+
+### What landed
+
+Two commits. "Refuse a real path that is not valid UTF-8" fixes shared code that the review led to. "Drag files out of
+the File Explorer" holds the milestone. Another app may move or copy the file. Inside uniterm a drag copies only.
+
+### Checks
+
+All ran on the final files.
+
+| Check | Result |
+|---|---|
+| `make fmt`, `lint`, `check` | Pass |
+| `make test-package` | 8,249 tests, 45 skipped, 0 failures |
+| `FileExplorerUITests` | 6 tests, 0 failures |
+| 12 more UI classes | 146 tests, 0 failures |
+| `proposals.py check` | Three pending overrides on UTERM-087: the 1984 date, FAT32, and the one above |
+
+- **Scope:** wider than the plan. The fix to real paths reaches every applet that opens a file, so these classes ran
+  too: `TerminalLink`, `FileOpen`, `ScriptOpen`, `LaunchServicesOpen`, `OpenPanel`, `TextViewer`, `DataViewer`,
+  `ImageViewer`, `MapViewer`, `PaneControl`, `ControllerConsent`, and `ControllerRun`.
+- **Crash reports:** three from the package run, all from the build's helpers through the tests' fault injection. Two of
+  uniterm itself came from UI runs before the crash below was fixed. The final runs left none.
+- **Test cost:** the project has no `test-cost` target.
+
+### What a drag costs
+
+Measured in the VM with a real drag, before the cap. The work grows with the count, since macOS makes four file calls
+for each file on the main thread.
+
+| Rows | Longest stall of the main thread |
+|---|---|
+| 500 | 0.11 s |
+| 1,000 | 0.14 s |
+| 10,000 | 0.66 s |
+
+The proposal's As built block lists the ways that were tried. Giving the file only when a receiver asks moves the same
+calls to the drop, and makes them slower.
+
+### Review findings
+
+| Finding | Disposition |
+|---|---|
+| Starting a drag looks up each file on the main thread (ADR-08) | Bounded, and left for the user as above |
+| The cost of a large drag had no bound (ADR-08) | Fixed with the cap |
+| Dragging many rows ended the app, since macOS reads the view layout on other threads | Found while measuring, and fixed |
+| A refresh could cancel a click's narrowing of the pick, so extra rows stayed picked | Fixed. The pick narrows at the release |
+| A row with a repaired name could open another file | Fixed. The row is refused, and the pane says why |
+| A repaired real path could mislead a program's read scope | Confirmed by reading, and fixed in shared code |
+| A test did not prove that rows hold until the mouse is released | Fixed |
+| The user's "every picked row" was narrowed with no pending override | Added |
+| The risk on slips promised an Undo that uniterm does not have for other apps | Fixed |
+| A text field would take a dropped row's path as text | Not confirmed. The find bars were not tried |
+
+### Best guesses
+
+- A row sends its folder's real path, so a link pointed elsewhere cannot send another file. With no real path, nothing
+  travels.
+- Dragging a row that is not picked carries that row alone, and leaves the pick.
+- A press that moves drags the row. It no longer sweeps a selection.
+- Other apps are offered a copy and a move, with no link and no delete.
+- The drag carries the file's URL, and uniterm adds no plain text.
+- The cap is 500 rows, and the wait is 0.5 seconds.
+
+### Bugs found
+
+- Two more places repair a path or a scope root that is not valid UTF-8: `ScopedOpen.swift` and `ScriptInputFile.swift`.
+  The row review's fixes cover them.
+- A repaired name and a real name with the same text share one pick. Filed.
+
+### Left open, for a person
+
+- Drags of one file and of several to Finder and another app, with Option, with Command, and across volumes.
+- A drop on the Dock's Trash. uniterm offers no delete, but whether the Dock then refuses the file is not proven. An
+  open Trash window in Finder looks like any other move.
+- Escape during a drag, the drag image, and the cursor.
+- A drag from a share that has stopped answering.

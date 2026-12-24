@@ -51,6 +51,14 @@
   affected. A helper process that uniterm can end would remove this, and `spec/ideas.md` holds that idea under "File
   explorer: run folder calls in a helper process". Accepted by the user for now, 2026-12-24. Amended 2026-12-24; see
   Decision Log.
+- ADR-08, no carve-out: as a drag starts, AppKit calls `stat` and `getattrlist`, twice each, on every file the drag
+  carries, on the main thread. Each form of file URL probed that uniterm's viewers read brings these calls, either as
+  the drag starts or when a receiver asks. uniterm bounds what it can. A drag carries at most 500 rows, which held the
+  main thread about 0.1 seconds in the VM. It starts only once the folder and each file have answered a `stat` off the
+  main thread, which the main thread waits for at most 0.5 seconds. What is left has no bound: a mount that stops
+  answering between that look and AppKit's calls, or one that answers the look from a cache, holds the whole app until
+  it answers. No mount that stopped answering was tried. A run best guess, waiting for the user's ruling. Amended
+  2026-12-24; see Decision Log.
 
 ## Summary
 
@@ -398,6 +406,10 @@ Decision: the user picks several rows, with Shift and Cmd clicks as in any macOS
 Rationale: with one row, clearing ten files takes ten steps.
 
 **Decided by:** user, 2026-12-22
+**Pending override:** leave out of a drag and an open a row whose name is not valid UTF-8, and name it in the status
+line. Refuse a drag of more than 500 rows whole, with a line that gives the limit. A name shown repaired may be another
+file's, and AppKit's look at each dragged file holds the main thread for as long as there are files. See "ADR
+Deviations". This ships now. Recommended by the implementer of M8 (run best guess).
 
 ### Undo reverses a move, copy, rename, or Move to Trash
 
@@ -588,9 +600,10 @@ None. Every question is settled above.
 
 ## Risks
 
-- **A slip during a drag moves the user's files** — likelihood: medium, impact: medium. Mitigation: no drop overwrites a
-  file, a notice names what moved and where, and a move within one volume is reversed by moving the files back. Undo
-  reverses it with one command, per "Undo reverses a move, copy, rename, or Move to Trash".
+- **A slip during a drag moves the user's files** — likelihood: medium, impact: medium. Mitigation for a drop on the
+  explorer: no drop overwrites a file, a notice names what moved and where, and a move within one volume is reversed by
+  moving the files back. Undo reverses it with one command, per "Undo reverses a move, copy, rename, or Move to Trash".
+  A move that another app makes of a dragged file is that app's to undo. Amended 2026-12-24; see Decision Log.
 - **macOS asks for permission, or refuses, when the explorer lists Desktop, Documents, or Downloads** — likelihood:
   medium, impact: medium. The app is not sandboxed and carries no usage strings. M1 found that each of the three folders
   prompts, and so does a network volume. A refusal fails every later listing with "Operation not permitted", with no
@@ -1096,13 +1109,64 @@ What shipped:
 
 ### M8: Dragging entries out
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - A row dragged onto a viewer pane opens its file there
 - A row dropped on a pane that takes no files does nothing
 - A row dragged to another app arrives as its file
-- Every picked row travels in one drag
-- Starting a drag runs no file-system call on the main thread
+- Every picked row travels in one drag, up to 500 rows. A drag of more is refused whole, with a line that gives the
+  limit. A row whose name is not valid UTF-8 stays behind and is named, and a folder whose real path is not known lets
+  nothing travel and says so
+- Starting a drag runs no file-system call of uniterm's own on the main thread. AppKit asks the disk about each dragged
+  file there, so a drag starts only once the files have answered a look off that thread. See "ADR Deviations"
+
+Amended 2026-12-24; see Decision Log.
+
+**As built:**
+
+- A row's drag carries its file URL and no plain text. AppKit adds its own older forms of the URL to the drag
+  pasteboard.
+- The path is the folder's real path with the entry's name, so a link keeps to itself and a link to the folder shown is
+  resolved. With no real path, nothing travels. `DescriptorPath.read` now gives no path for one that is not valid UTF-8,
+  where it repaired it. The scoped open and the viewers' `open` and `show` commands then refuse such a file.
+- Until the next listing, a folder replaced under the same path shows the old rows, while a drag names the new folder's
+  entry of the same name.
+- A drag from a picked row carries every picked row, and one from another row carries that row alone and leaves the
+  pick. Pressing a row and moving now drags it, where it swept a selection before.
+- A row whose name is not valid UTF-8 is neither opened nor entered. The status line names what a drag or an open left
+  out, until the pick or the folder changes.
+- A click on one of several picked rows picks it alone at its release. AppKit did so about half a second later, and a
+  listing redrawn meanwhile cancelled it.
+- Another app is offered a copy and a move, and uniterm a copy only. Delete is never offered. uniterm changes no file
+  when a drag ends, whatever operation is reported.
+- A press and a drag hold the listing's new rows through one mechanism. In the app in the `uniterm-ui` VM, AppKit asked
+  for the URLs during `mouseDown`, returned from it, and only then told of the drag. So rows that arrived during the
+  press can draw between the two, after the URLs are fixed. The next press drops a drag whose end was never told.
+- AppKit calls `canDragRows` with every press, so the first row it asks a URL for decides whether the drag may start.
+  After a refusal the table takes no selection until the release, since AppKit reads the rest of the press as a sweep
+  over the rows.
+- AppKit converts the frames of the dragged rows on several threads at once. That asked each view above the table for
+  `isFlipped` off the main thread, which ended the app on a drag of many rows. Those four overrides are now
+  `nonisolated`.
+- AppKit's calls on each file, probed with an interposed library, run on the main thread: 4 a file. In a drag in the
+  VM, the session took 0.07 seconds to start for 500 rows, 0.11 for 1,000, and 0.63 for 10,000, with the longest stall
+  of the main thread 0.11, 0.14, and 0.66 seconds. With the URLs held back by a data provider, so that no call ran, the
+  items and drag images took 0.04 seconds for 1,000 rows and 0.13 for 10,000. A provider only moves the calls to the
+  drop, and its reads in the writing process took 0.4 seconds for 1,000 rows and 37 for 10,000.
+- A drag inside uniterm offers a copy only, and the text fields tried take nothing from it. The Questions field refused
+  the drop. The browser's address field and the data viewer's filter field passed it to their pane, which opened the
+  file. The find bars were not tried.
+- A UI test drags rows to a data viewer and to a terminal in one window, and another drags 500 rows and is refused 501.
+  They drag by coordinate, since a drag from one element to another released away from the target's middle. Neither
+  tries Escape, or a drag to another app.
+- The package tests cannot start a drag. They do drive a click through the table's tracking, with the window ordered
+  front far off screen and the release posted from a timer.
+- The Dock's Trash was not tried. uniterm offers it no delete. Whether it takes a file from a source that offers a move
+  is not documented and not proven. A Trash window open in Finder looks like any other move, and nothing refuses it.
+- Left to a person: a drag of one row and of several to Finder and to another app, with Option, with Command, and across
+  volumes. Also the Dock's Trash icon and a Trash window, Escape during a drag, the drag image and cursor, and a drag
+  from a share that has stopped answering.
+- The full package suite and the UI class `FileExplorerUITests` were run in the VM.
 
 ### M9: Dropping files in
 
@@ -1504,6 +1568,34 @@ Amended 2026-12-24; see Decision Log.
   that only a tiebreak could pick one, and a lone alternate needs none.
   A routed folder's tab also follows a choice the decisions do not make. It lands after the selected tab and is
   selected, as the explorer's other new tabs are, though a viewer adds a routed file at the end of its bar.
+- 2026-12-24: Decided by the user. A file dragged from the explorer to another app may be moved or copied. The app that
+  takes the drop does the work, and undoing it is that app's.
+- 2026-12-24 (run best guess): a drag carries the folder's real path with the entry's name. The typed path may hold a
+  link that another program points elsewhere, and the taking app would then move another file of the same name. With no
+  real path known, nothing travels.
+- 2026-12-24 (run best guess, override pending): a name that is not valid UTF-8 is shown repaired, and the repair may
+  name another file, so its row does not travel, and it is neither opened nor entered. The status line names it.
+  "Several rows can be picked" says a drag and an open act on every picked row, and "The safety of the user's files comes
+  first" ranks above it here.
+- 2026-12-24 (run best guess): M8's check "Every picked row travels in one drag" now names the rows that stay behind. Its
+  check "Starting a drag runs no file-system call on the main thread" now says uniterm's own calls, since what AppKit
+  does with a file URL cannot be shown.
+- 2026-12-24 (run best guess): a drag from a row that is not picked carries that row alone and leaves the pick, as AppKit
+  does. Pressing a row and moving drags it, in place of sweeping a selection.
+- 2026-12-24 (run best guess): a drag offers another app a copy and a move and no link, and offers uniterm a copy only
+  until a drop can move. It offers no delete. Whether the Dock's Trash then refuses it was not tried.
+- 2026-12-24 (run best guess): the drag carries the file URL and no plain text, since a name with a newline pasted into a
+  shell would run as a command.
+- 2026-12-24 (run best guess, override pending): a drag carries at most 500 rows, and one of more is refused whole. It
+  starts only once the folder and its files have answered a `stat` off the main thread, waited for at most 0.5 seconds.
+  "ADR Deviations" gains an ADR-08 entry for what is left, for the user to rule on. A data provider was not used, since
+  it moves AppKit's calls to the drop and reads far more slowly, and a file promise cannot serve a move.
+- 2026-12-24 (run best guess): M8's checks on every picked row and on starting a drag now give the limit and the look
+  off the main thread.
+- 2026-12-24 (run best guess): a descriptor's real path that is not valid UTF-8 is no path, in place of a repaired one
+  that a scope check could judge and a viewer open.
+- 2026-12-24: the risk "A slip during a drag moves the user's files" gave Undo as the mitigation of every drag. It now
+  gives it for a drop on the explorer only.
 
 ## References
 
