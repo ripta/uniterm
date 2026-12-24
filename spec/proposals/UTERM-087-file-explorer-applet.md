@@ -34,10 +34,12 @@
 - ADR-05 P4, no carve-out: a file-system call already parked in the kernel when the user stops, as on a mount that does
   not answer, returns after the pane closes. uniterm cannot end such a call, so it cannot be bounded. A copy's call can
   then only remove its own staging entry. A rename parked there may still land, whole.
-- ADR-05 P4, no carve-out: a folder check or a real-path resolve already parked in the kernel when the pane closes may
-  return after the close, or never. uniterm cannot end the call, so it is neither bounded nor visible. Its answer is
-  dropped. The terminal's check of a directory behaves the same way for a call in the kernel. An explorer request still
-  waiting for a slot is withdrawn at the close and never starts, as is a folder check that Go to Home Folder replaces.
+- ADR-05 P4, no carve-out: a folder check, a real-path resolve, or a listing already parked in the kernel when the pane
+  closes may return after the close, or never. That includes a listing behind a macOS permission prompt. uniterm cannot
+  end the call, so it is neither bounded nor visible. Its answer is dropped. At most 8 calls of each kind can be parked
+  at a time. The terminal's check of a directory behaves the same way for a call in the kernel. An explorer request
+  still waiting for a slot is withdrawn at the close and never starts, as is a folder check that Go to Home Folder
+  replaces. Amended 2026-12-23; see Decision Log.
 
 ## Summary
 
@@ -351,13 +353,16 @@ as the terminal does, would split the window every time.
 
 ### An FSEvents stream and a check on focus keep the listing fresh
 
-Decision: the listing watches its folder with an FSEvents stream, filtered to the folder's direct children, and takes a
-fresh look at every entry each time the pane gains focus.
+Decision: the listing watches its folder with an FSEvents stream, and takes a fresh look at every entry each time the
+pane gains focus. The stream is filtered to events on the folder itself and on its direct children. Amended 2026-12-23;
+see Decision Log.
 
 - FSEvents reports a write to a listed file. A probe on APFS showed it, and showed that it also reports changes deeper
   than the folder, which the filter drops.
-- The look on focus lists the folder again. It covers a volume where FSEvents stays silent, which may include another
-  machine's change on a network share. A network share has not been probed, and M1 does that.
+- An event on the folder itself lists the folder again. M1 found that a share reports another Mac's add, remove, or
+  rename only as such an event, with no entry name.
+- The look on focus lists the folder again. It covers a change that FSEvents does not report. M1 found one on a share:
+  another Mac's write in a folder this Mac had not listed.
 - FSEvents is an API the app does not use yet.
 
 Rationale: the app's watcher is a dispatch source on a descriptor (`FileWatching/FileWatcher.swift:230`). On a folder it
@@ -365,11 +370,7 @@ fires when an entry is added, removed, or renamed, and not when a listed file is
 confirmed that. So that watcher alone would leave Modified and Size stale, and "The listing refreshes when the folder
 changes" unmet for writes.
 
-**Decided by:** user, 2026-12-22
-**Pending override:** the filter also keeps an event on the watched folder itself, and such an event lists the folder
-again. M1 found that a share reports another Mac's add, remove, or rename only as such an event, with no entry name. As
-the decision stands, another machine's change on a share shows only when the pane next gains focus. Recommended by the
-UTERM-087 M1 implementer.
+**Decided by:** user, 2026-12-23
 
 ### Several rows can be picked
 
@@ -1198,6 +1199,13 @@ Amended 2026-12-23; see Decision Log.
   so and covers only a call in the kernel.
 - 2026-12-23 (review fix): "Impacts" gains UTERM-050, whose "one resolver" the explorer's second resolver supersedes in
   part. M10 carried two amendment markers and now carries one, for both of its amended checks.
+- 2026-12-23: Pending override answered by the user, on "An FSEvents stream and a check on focus keep the listing
+  fresh". The user's earlier choice, on 2026-12-22, filtered the stream to the folder's direct children. The user now
+  chose that the filter also keeps an event on the folder itself, and that such an event lists the folder again. The
+  decision also said that a network share had not been probed. It now states what M1 found.
+- 2026-12-23: The user accepted the ADR-05 P4 deviation for a folder check or real-path resolve parked in the kernel
+  when the pane closes, which the M2 run had added as a best guess. The user also widened it to a listing. The entry
+  said only "a folder check or a real-path resolve", and gave no count of the calls that can be parked.
 
 ## References
 
