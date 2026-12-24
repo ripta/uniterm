@@ -89,8 +89,8 @@ can get stuck itself. A link in a healthy folder can lead to a dead drive, so a 
 drive a call will touch. A call can also be stuck behind a macOS permission prompt, on a drive that is healthy.
 
 - One helper for each mounted volume, with a stated number of calls at once. A link is resolved one step at a time, and
-  each step goes to the helper of the volume it leads to. A dead drive then sticks only its own helper. It needs a
-  message for each step.
+  each step goes to the helper of the volume it leads to. A mount point is found in the mount table first, since even a
+  look at it asks the mounted server. A dead drive then sticks only its own helper. It needs a message for each step.
 - One helper for each mounted volume, and links are followed inside it. A link to a dead drive sticks the helper of the
   volume that holds the link. Ending that one drops every lookup and watch on that volume, which can be the local disk.
 - One helper for each pane, plus one for work that belongs to no pane. No mount table is needed. A pane's own lookups on
@@ -101,8 +101,9 @@ drive a call will touch. A call can also be stuck behind a macOS permission prom
   helper, and the old one keeps only what it already had. It needs no mount table, and it covers links and prompts. It
   cannot tell drives apart. Each new lookup on the dead drive can make one more stuck helper.
 
-The options with one helper for each volume read the system's mount table. The `getfsstat` manual says that `MNT_NOWAIT`
-does not wait on a file system. M1 probes it.
+The first option splits a path's walk among helpers. It then does not fit a read-scope check that keeps the whole walk
+in one helper, unless the walk is handed over at each volume. The options with one helper for each volume read the
+system's mount table. The `getfsstat` manual says that `MNT_NOWAIT` does not wait on a file system. M1 probes it.
 
 ### What counts as waiting on a drive
 
@@ -116,7 +117,7 @@ helper, while another pane's lookup is stuck there. The answer must say what hap
 - The same, and every watch counts too. No open pane is disturbed. A stuck lookup stays after its own pane closes, for
   as long as any pane shows a folder on that drive.
 - Only lookups that something on screen shows as pending. A hidden tab's lookup is withdrawn and sent again when the tab
-  is shown. A pane left open in a hidden tab then stops waiting.
+  is shown. The settled rule says that a pane left open keeps waiting, so the user would have to change that.
 
 ### What happens to helpers that cannot be ended
 
@@ -132,6 +133,9 @@ mount, not by its path, or a share mounted again would inherit the old one's lim
   included.
 - Set no limit, and show the number in the app. Processes can pile up until the server answers.
 
+A limit for each drive needs helpers that each serve one drive. When links are followed inside a volume's helper, an
+ended one can belong to the local disk, though a dead share holds it.
+
 Whether anything tells the user that such a process remains after uniterm quits is part of this question. Such a notice
 would be an addition.
 
@@ -141,13 +145,14 @@ A helper can crash, or be ended. Its lookups and its folder watches are lost.
 
 - uniterm starts a fresh helper, sends each waiting lookup again, sets up each watch again, and lists those folders
   again. After a crash, the lookups are sent again one at a time, so the one that crashes the helper again fails alone,
-  with a message.
+  with a message. When a helper serves several drives, one that does not answer must be passed over, or the healthy ones
+  wait behind it.
 - The same, with all lookups sent again together, once. When one of them crashes the helper again, all of them fail.
 - Each affected pane shows that its folder stopped responding, with a way to try again. One crash of the local disk's
   helper marks every local pane.
-- Watches stay in uniterm, and only lookups move. The probes saw the start of a watch block for over 20 seconds on a
-  dead NFS mount, so a thread in uniterm can still get stuck. The settled scope names watches as helper work, so the
-  user would have to change that.
+- Watches stay in uniterm, and only lookups move. UTERM-087's probes saw the start of a watch block for over 20 seconds
+  on a dead NFS mount, so a thread in uniterm can still get stuck. The settled scope names watches as helper work, so
+  the user would have to change that.
 
 Setting a watch up again on a dead drive makes a new stuck lookup, which counts toward the limit in the question above.
 
@@ -180,9 +185,11 @@ bounds it. This one must read any folder that the user can.
 
 ### How a listing treats an entry that leads to another drive
 
-The explorer follows each link in a folder to learn whether it leads to a folder. Rows are sent in groups of 512. A home
-folder that holds one link to a dead drive then shows no rows at all. It does so today, and the helper alone does not
-change it.
+The explorer looks at every entry in a folder, and follows each link to learn whether it leads to a folder. Even a look
+at a mount point asks the mounted server, as in `/Volumes`. Rows are sent in groups of 512. A home folder that holds one
+link to a dead drive among its first 512 entries then shows no rows at all. It does so today, and the helper alone does
+not change it. Any option but the last is an addition. A mount point is listed from the mount table under each of the
+first three.
 
 - The rows are sent without waiting for what links lead to. A link shows as a link until its answer comes, then takes
   its kind and its place among folders or files. A row can move after it is shown.
@@ -206,16 +213,17 @@ that.
 
 ### What a lookup answers when it could not be done
 
-Today a folder check says yes or no, and a no sends a new terminal to the home folder. UTERM-050 lets only the user's
-press do that. A helper adds new ways to have no answer: a limit, a crash, a missing helper, or versions that do not
-match because the app was replaced while it ran.
+Today a folder check says yes or no, and a no sends a new terminal to the home folder. That is right for a folder that
+is gone. For one that has not answered, UTERM-050 lets only the user's press do that. A helper adds new ways to have no
+answer: a limit, a crash, a missing helper, or versions that do not match because the app was replaced while it ran.
 
 - A third answer, "could not be checked". A terminal keeps waiting, with its button. The explorer and file opens show a
   message with a way to try again. When no helper can start, every pane says so, and names a relaunch as the fix.
-- The same, and uniterm does the lookup in its own process when no helper can start. The app keeps working after it is
-  replaced. A dead drive can then stick uniterm again, and the old code path has to be kept and tested.
-- uniterm starts one spare helper at launch and keeps it, so a replaced app still has one. A spare that is used up
-  leaves the first case.
+- As an addition, the same, and uniterm does the lookup in its own process when no helper can start. The app keeps
+  working after it is replaced. A dead drive can then stick uniterm again, and the old code path has to be kept and
+  tested.
+- As an addition, uniterm starts one spare helper at launch and keeps it, so a replaced app still has one. A spare that
+  is used up leaves the first case.
 
 ### What a file open shows while it waits
 
@@ -225,20 +233,22 @@ rule for ending a helper never applies to it. Any of the first three is an addit
 - A notice with a Cancel button appears after a short wait. Cancel withdraws the lookup.
 - A pane appears after a short wait, and shows the file's name with its ways out. Closing it withdraws the lookup. Its
   applet is not known yet.
-- The open gives up after a fixed time, with a message. It cuts off a slow drive for this one case.
+- The open gives up after a fixed time, with a message. It cuts off a slow drive for this one case. The settled rule has
+  no time limit, so the user would have to change that.
 - No addition. The open waits unseen, and its helper stays until the drive answers or uniterm quits.
 
 ### Which other calls move
 
 The settled scope says every folder and file lookup, and names a list. Some calls that can get stuck are not on it: a
-viewer's watch on its file, its lookup of a saved bookmark, and its reads. Many viewer loads run on Swift's shared
-threads, so enough stuck ones can stall every pane. UTERM-087 also has work ahead on drops, copies, and renames.
+viewer's watch on its file, its lookup of a saved bookmark, and its reads. The image viewer also lists a folder and
+looks at each image in it, to step through them. Many viewer loads run on Swift's shared threads, so enough stuck ones
+can stall every pane. UTERM-087 also has work ahead on drops, copies, and renames.
 
-- The viewers' watches and bookmark lookups move to the helper. The viewers' reads move to a queue of their own in
-  uniterm, with a limit for each drive. That last part is an addition.
-- The viewers' watches and bookmark lookups move, and nothing is done about reads. Stuck reads can still stall every
+- The viewers' watches, bookmark lookups, and folder listings move to the helper. The viewers' reads move to a queue of
+  their own in uniterm, with a limit for each drive. That last part is an addition.
+- The same lookups move, and nothing is done about reads. Stuck reads can still stall every
   pane.
-- Only the named list moves. Watches and bookmark lookups can still get stuck in uniterm.
+- Only the named list moves. The viewers' watches, bookmark lookups, and folder listings can still get stuck in uniterm.
 
 Copies, moves, and renames change files, so they stay with UTERM-087 under each option.
 
@@ -305,6 +315,7 @@ that is replaced while it runs can start a helper from the newer build, so both 
 - A listing still arrives in batches, can be cancelled, and lets the selected tab go first.
 - A folder of 50,000 entries lists without a visible delay added, by a recorded measurement.
 - No change is missed between the listing and its watch, while the watch still runs in uniterm.
+- A folder that holds a link to a dead share, or its mount point, lists as settled.
 - Eight stuck folders on one drive no longer hold back a listing on another.
 
 ### M4: Folder watches
@@ -328,7 +339,8 @@ that is replaced while it runs can start a helper from the newer build, so both 
 
 - Looking up files on a dead drive does not delay a file from another drive, and holds none of Swift's shared threads.
   The viewers' own reads are not covered here.
-- A file swapped between the check and the open is refused.
+- A file swapped between the check and the open is refused, for each kind of open that "How the helper returns an opened
+  file" covers.
 - A name outside a read scope is never looked up, by the helper or by uniterm. A test records each lookup.
 
 ### M7: Folder checks for terminals and other applets
@@ -339,6 +351,8 @@ that is replaced while it runs can start a helper from the newer build, so both 
 - An open or save panel still falls back to the home folder after 2 seconds, with its notice.
 - A new terminal on a healthy folder starts while other checks are stuck.
 - A folder that could not be checked never starts a shell in the home folder.
+- A script or layout that names a folder which could not be checked gets a different error from one that is not a
+  folder.
 - Closing a waiting terminal withdraws its check, and so does a panel that stopped waiting.
 - The check that only a resolver can produce a launch folder still holds.
 
@@ -357,6 +371,8 @@ that is replaced while it runs can start a helper from the newer build, so both 
 - ADR-05: P2 and P4, who ends a pane's work and when
 - ADR-07: work in one pane does not end work in another
 - ADR-08: a result arrives later, and the main thread does not wait on it
-- ADR-10: helpers are sandboxed
+- ADR-10: a helper that needs file access says why it is not sandboxed, and what bounds it
+- [Browsing explorer report](../reports/20261223-uterm-087-m3-m6-browsing-explorer.md): the probes of a watch on a dead
+  mount
 - ADR-14: P7 and P11, a program's reach is judged at the effect
 - ADR-19: uniterm acts on exactly what was meant, or on nothing
