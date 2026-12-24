@@ -20,6 +20,9 @@ public final class FileExplorerApplet: Applet {
   public weak var host: (any AppletHost)?
   public internal(set) var publishedTabs: AppletTabList
 
+  /// The adds of routed folders. A folder starts in itself, so none waits on a `stat`.
+  public let sourceAdds = SourceAdds(startDirectory: { $0.path })
+
   /// The pane's view: the tab bar and the selected tab's view.
   let container = ViewerTabContainerView()
 
@@ -82,6 +85,23 @@ public final class FileExplorerApplet: Applet {
     self.init(
       start: start, directories: directories, lister: lister, times: .system,
       subscribe: TimeChangeObserver.system)
+  }
+
+  /// A pane for a routed folder. The folder is listed with no check before it, so one that is gone
+  /// or cannot be read says so and never gives way to home.
+  public convenience init(
+    showing folder: String, directories: DirectoryResolver, lister: FolderLister
+  ) {
+    let directory = FileExplorerFolder(path: folder, state: .shown)
+    let scheduler = DispatchWatchScheduler()
+
+    self.init(
+      tabs: [
+        ExplorerTab(
+          folder: directory, keepsMissingFolder: false, directories: directories, lister: lister,
+          scheduler: scheduler)
+      ], selected: 0, closed: [], directories: directories, lister: lister, scheduler: scheduler,
+      times: .system, subscribe: TimeChangeObserver.system)
   }
 
   convenience init(
@@ -378,10 +398,10 @@ public final class FileExplorerApplet: Applet {
 
   // MARK: Opening
 
-  /// Opens what is picked in `source`. One folder alone is entered, since a routed folder would open
-  /// a terminal. Otherwise each folder opens in a tab of its own, and the files go to the host, which
-  /// finds the pane for each and asks before a large batch. A large number of folders is asked about
-  /// here first.
+  /// Opens what is picked in `source`. One folder alone is entered, since a routed folder would
+  /// leave the tab, for a terminal or for a tab of its own. Otherwise each folder opens in a tab of
+  /// its own, and the files go to the host, which finds the pane for each and asks before a large
+  /// batch. A large number of folders is asked about here first.
   func openPicked(in source: ExplorerTab) {
     guard !closed, source === tab, pendingQuestion == nil else { return }
 
@@ -524,6 +544,7 @@ public final class FileExplorerApplet: Applet {
     started = true
     closed = true
     questions.end()
+    sourceAdds.cancel()
 
     container.tabBar.onSelect = nil
     container.tabBar.onClose = nil

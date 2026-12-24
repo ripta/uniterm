@@ -698,6 +698,62 @@ final class FileOpenUITests: UnitermUITestCase {
     XCTAssertTrue(app.menuBars.menuBarItems["Map"].appears(timeout: 10))
   }
 
+  /// Catches an Open With on a folder that does not offer File Explorer, and a saved pick of it that
+  /// folders do not follow. The first folder makes an explorer pane, and the next opens as a tab in
+  /// it.
+  func testOpenWithSendsFoldersToFileExplorer() throws {
+    let folder = try makeFolder()
+    let first = folder.appendingPathComponent("first", isDirectory: true)
+    let second = folder.appendingPathComponent("second", isDirectory: true)
+
+    for made in [first, second] {
+      try FileManager.default.createDirectory(at: made, withIntermediateDirectories: false)
+    }
+
+    let app = launchApp()
+    let window = mainWindow(in: app)
+    _ = waitForTerminal(in: app)
+
+    app.menuBars.menuBarItems["File"].click()
+    app.menuBars.menuItems["Open With\u{2026}"].click()
+    choose(first, in: app, window: window)
+
+    let sheet = window.sheets.firstMatch
+    XCTAssertTrue(sheet.appears(timeout: 15), "Open With showed no chooser on the window")
+
+    let popUp = sheet.popUpButtons.firstMatch
+    XCTAssertEqual(popUp.value as? String, "Terminal", "the terminal is not the default pick")
+
+    popUp.click()
+    XCTAssertTrue(
+      pollUntil(timeout: 5) { popUp.menuItems.count > 0 }, "the pop-up's menu never opened")
+    XCTAssertEqual(
+      popUp.menuItems.allElementsBoundByIndex.map(\.title),
+      ["Terminal", "Image Viewer", "File Explorer"], "the chooser lists the wrong applets")
+    popUp.menuItems["File Explorer"].click()
+
+    sheet.checkBoxes.firstMatch.click()
+    sheet.buttons["Open"].click()
+
+    let pane = window.groups["pane-2"]
+    let explorer = pane.descendants(matching: .any)["file-explorer-view"]
+    XCTAssertTrue(explorer.appears(timeout: 20), "the pick did not open File Explorer")
+    XCTAssertTrue(
+      waitFor(explorer, timeout: 10) { $0 == first.path },
+      "the explorer holds \(explorer.value ?? "nothing")")
+
+    app.typeKey("o", modifierFlags: .command)
+    choose(second, in: app, window: window)
+
+    XCTAssertTrue(
+      pane.descendants(matching: .any)["tab-1"].appears(timeout: 20),
+      "the second folder got no tab")
+    XCTAssertTrue(
+      waitFor(explorer, timeout: 10) { $0 == second.path },
+      "the explorer holds \(explorer.value ?? "nothing")")
+    XCTAssertEqual(panes(in: window).count, 2, "the second folder opened a pane")
+  }
+
   /// Catches an Open With chooser that hides a stored choice this build cannot read. A number is
   /// stored for GeoJSON, so the chooser offers Clear Saved Choice and says the choice is not used
   /// here. The screenshots show the line at the alert's width for a person to judge.

@@ -25,8 +25,8 @@ final class BuiltInAppletsTests: XCTestCase {
   /// The REPL opens nothing, and neither does the Questions pane, which a program opens and takes
   /// no control. The terminal, the REPL, the text viewer, and the browser declare remote control.
   /// The image viewer, the map viewer, and the canvas declare every combination. The canvas opens
-  /// nothing, since programs draw on it. The File Explorer declares remote control and opens
-  /// nothing, so it does not claim folders from the terminal.
+  /// nothing, since programs draw on it. The File Explorer declares remote control and claims
+  /// folders as an alternate, so the terminal stays their owner.
   func testTheCatalogIsTheTerminalOpeningFoldersAndTheDataViewerOpeningTables() {
     XCTAssertEqual(
       BuiltInApplets.declarations,
@@ -80,7 +80,8 @@ final class BuiltInAppletsTests: XCTestCase {
           typeID: "canvas", displayName: "Canvas", symbolName: "scribble", opens: [],
           controlSupport: ControlCombination.all),
         AppletTypeDeclaration(
-          typeID: "file-explorer", displayName: "File Explorer", symbolName: "folder", opens: [],
+          typeID: "file-explorer", displayName: "File Explorer", symbolName: "folder",
+          opens: [OpenedType("public.folder", rank: .alternate)],
           controlSupport: [.disconnected, .remoteControlled]),
       ])
   }
@@ -149,7 +150,8 @@ final class BuiltInAppletsTests: XCTestCase {
   /// Catches a routed file that replaces what a pane shows, and a batch question that counts the
   /// wrong panes. The walk takes a file in place only in an applet that adds a tab for it, and the
   /// list the router counts new panes from names exactly those applets. The terminal declares
-  /// folders and takes none in place, so a folder always gets a pane of its own.
+  /// folders and takes none in place, so a folder it opens gets a pane of its own. The explorer
+  /// takes a folder as a tab, with no swap of what a pane shows.
   func testAFileIsMatchedInPlaceOnlyInAnAppletThatTakesItAsATab() {
     XCTAssertEqual(
       Set(appletTypes.map(\.0.typeID)), Set(BuiltInApplets.declarations.map(\.typeID)),
@@ -159,13 +161,24 @@ final class BuiltInAppletsTests: XCTestCase {
       let name = declaration.typeID
       let inPlace = OpenCapability.takesFileInPlace(type)
 
-      XCTAssertEqual(inPlace, type is any TabAdding.Type, name)
       XCTAssertEqual(inPlace, BuiltInApplets.filesAsTabs.contains(name), name)
     }
 
     XCTAssertFalse(OpenCapability.takesFileInPlace(TerminalApplet.self))
+    XCTAssertFalse(FileExplorerApplet.self is any SourceReplacing.Type)
     XCTAssertEqual(
-      BuiltInApplets.filesAsTabs, ["data-viewer", "map-viewer", "image-viewer", "text-viewer"])
+      BuiltInApplets.filesAsTabs,
+      ["data-viewer", "map-viewer", "image-viewer", "text-viewer", "file-explorer"])
+  }
+
+  /// Catches an applet whose routed tabs would carry no group mark, with no error to say so. An
+  /// applet that marks the tabs its group's owner opens, and also adds a tab for a routed source,
+  /// marks that tab too.
+  func testAnAppletThatMarksTabsAndAddsRoutedOnesMarksThoseToo() {
+    for (declaration, type) in appletTypes
+    where type is any GroupMarkedTabOwning.Type && type is any TabAdding.Type {
+      XCTAssertTrue(type is any GroupMarkedTabAdding.Type, declaration.typeID)
+    }
   }
 
   /// Catches an applet that declares a URL scheme but cannot open a URL as a new tab, so a link the
@@ -227,6 +240,30 @@ final class BuiltInAppletsTests: XCTestCase {
     }
 
     XCTAssertEqual(folderApplet, "terminal")
+  }
+
+  /// Catches an Open With on a folder that misses the explorer or lists it before the owner, and a
+  /// saved choice of the explorer that folders do not follow.
+  @MainActor
+  func testOpenWithOffersTheExplorerForAFolderAndASavedChoiceSendsItThere() throws {
+    let folder = try makeFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+
+    let router = FileRouter(declarations: BuiltInApplets.declarations)
+
+    XCTAssertEqual(
+      router.candidates(forType: "public.folder").map(\.typeID),
+      ["terminal", "image-viewer", "file-explorer"])
+
+    let saved = FileRouter(
+      declarations: BuiltInApplets.declarations,
+      savedChoices: ["public.folder": "file-explorer"])
+
+    XCTAssertEqual(
+      saved.decide(folder),
+      .open(
+        file: folder, appletTypeID: "file-explorer", startDirectory: folder.path,
+        type: "public.folder"))
   }
 
   /// Catches a misspelled symbol name. The system returns no image for a name it lacks, and the
@@ -323,8 +360,8 @@ final class BuiltInAppletsTests: XCTestCase {
   /// `.uris` file whose preferred type another app declares that misses the browser.
   ///
   /// It also runs the catalog audit with the browser's new types known. The audit catches two
-  /// applets that claim a type or a scheme at the same rank, a type no one declares or one declared
-  /// with no conformance, and a `public.directory` claim.
+  /// applets that own a type or claim a scheme at the same rank, a type no one declares or one
+  /// declared with no conformance, and a `public.directory` claim.
   ///
   /// The table stands in for the system's types, which do not know uniterm's own until the app
   /// registers.
@@ -368,7 +405,7 @@ final class BuiltInAppletsTests: XCTestCase {
 
     XCTAssertEqual(
       CatalogAudit.problems(in: BuiltInApplets.declarations, types: types), [],
-      "the catalog has a same-rank claim, an undeclared type, or a directory claim")
+      "the catalog has two owners, an undeclared type, or a directory claim")
   }
 
   /// Catches a shipped scheme claim that fails the audit, or a web link that resolves to anything

@@ -1,0 +1,102 @@
+# UTERM-087 M7 to M8: Folders in the File Explorer, and Files Dragged Out
+
+<!-- session-report owner: 394030fe-0087-40c5-8182-afb4fc2574a4 -->
+
+The second row of the work-queue run that started on 2026-12-23. The user added it on 2026-12-24 and approved its plan.
+The run state is in `20261223-uterm-087-m3-m6-browsing-explorer.md`. M7 lets a folder open in the File Explorer. M8 lets
+a row be dragged out of it. Nothing in this row changes a user's file by itself.
+
+The row starts after "Finish the UTERM-087 M3-M6 row".
+
+## The user's decisions
+
+- 2026-12-24: a file dragged from the explorer to another app may be moved or copied. The app that takes the drop does
+  the work, and undoing it is that app's.
+
+## Check scope
+
+Each milestone runs `make fmt`, `make lint`, `make check`, the full `make test-package`, and the UI classes its changes
+reach, under the project's "Test Scope" rule.
+
+| Milestone | UI classes | Reason |
+|---|---|---|
+| M7 | `FileExplorerUITests`, `FileOpenUITests`, `OpenPanelUITests`, `LaunchServicesOpenUITests`, `ScriptOpenUITests` | Folder routing, Open With, and each way a folder must still open in a terminal |
+| M8 | `FileExplorerUITests` | The drags, and the clicks that share the table's mouse handling |
+
+## Best guesses from the plan
+
+1. `uniterm open` on a folder makes a new explorer pane when the user saved the explorer for folders. Only a program's
+   `open-file` that names no pane is refused.
+2. One alternate with no owner is not a fault in the catalog audit. Two or more are.
+3. With no explorer pane in the window, a folder opens in one new pane beside the origin, and a batch shares it.
+4. The nearest explorer is found by the walk the viewers use.
+5. Dragging a row that is not picked carries that row alone.
+6. A folder's row dropped on a viewer acts as a folder dropped from Finder does today.
+7. Inside uniterm, a drag offers a copy only in M8. M9 adds the move, with the place to drop it.
+8. The Dock's Trash takes no row. M14 owns Move to Trash.
+9. `docs/scripting.md` changes in M15, apart from what M7 makes untrue.
+
+## M7: folders routed to the explorer
+
+### What landed
+
+One commit, "Let folders open in the File Explorer". A folder still opens in a terminal by default, on every way in.
+File Explorer is an alternate that the user picks from Open With, or saves for folders. "Fix a flaky test of closing
+during a copy" landed before it.
+
+### Checks
+
+All ran on the final files.
+
+| Check | Result |
+|---|---|
+| `make fmt`, `lint`, `check` | Pass |
+| `make test-package` | 8,224 tests, 45 skipped, 0 failures |
+| The five UI classes of the scope table | 28 tests, 0 failures. No session opened outside the build |
+| `proposals.py check` | The two known pending overrides on UTERM-087 |
+
+- **Scope:** the plan's. The copy test's file is outside its paths, and the package suite covers it.
+- **Crash reports:** three from the package run, all from the build's helpers through the tests' fault injection.
+- **Test cost:** the project has no `test-cost` target.
+
+### Review findings
+
+The review found no fault in the product code. The ADR check found no conflict.
+
+| Finding | Disposition |
+|---|---|
+| Two readings of the user's decisions were in no Decision Log entry | Logged as run best guesses. The decisions' text stands |
+| An assertion compared an expression with itself | Deleted |
+| A failed test was recorded without its name | Named, and its cause fixed |
+| Nothing would catch an applet that takes routed tabs without marking them for its group | A catalog test now does |
+| The reason "a routed folder would open a terminal" is true only by default now | Left. It is in a decision of the user's |
+| `proposals.py freeze` hunks of origin `other` | For the user, as in the first report |
+
+### The failed test
+
+`TerminalCommandTests.testClosingTheSessionDuringACopyWritesNothing` failed in the first full run. On even rounds it
+yielded before closing the terminal, so the copy could finish first. Forcing that order gave the same messages. The
+product was right. The fixed test fails when the copy's own check for a closed terminal is removed, which the old one
+did not.
+
+### Best guesses
+
+- The decision "a program's open that names no pane is refused" is read as a program's `open-file`. `uniterm open` and
+  an allowed app's open make a new explorer pane.
+- One alternate for a type with no owner is not a fault. Two or more are.
+- A routed folder is listed with no check first. A missing or unreadable one says so in its tab, and never falls back to
+  the home folder.
+- A routed folder lands after the selected tab, where the viewers append at the end.
+- A tab that a group's owner opens with `open-file` joins the group, as an `open-tab` one does. The plan did not hold
+  this. The review found that the shared tab rule asks for it.
+
+### Bugs found
+
+- The flaky test above, fixed.
+- `spec/bugs/20261222-open-with-lists-other-claimants-in-declaration-order.md`, already filed, now shows for folders.
+
+### Left open
+
+- Dropping a folder on the Dock icon, and opening one from Finder, with uniterm running and not running, before and
+  after File Explorer is saved for folders. Both need a person.
+- The branch that leaves a tab unmarked has no test. The review found no way to reach it.

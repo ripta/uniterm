@@ -849,6 +849,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         try TextViewerApplet.opening(
           file, startDirectory: startDirectory, directories: directories, picker: picker)
       },
+      FileExplorerApplet.typeDeclaration.typeID: { folder, _ in
+        FileExplorerApplet(
+          showing: folder.path, directories: explorerDirectories, lister: folderLister)
+      },
     ]
 
     // A tab file is read, and asks past its threshold, before its pane exists.

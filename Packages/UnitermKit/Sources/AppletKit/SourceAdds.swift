@@ -23,6 +23,12 @@ public final class SourceAdds {
 
   public init() {}
 
+  /// Adds that learn a start directory from `startDirectory`, for an applet whose sources need no
+  /// `stat`, such as one that shows folders.
+  public init(startDirectory: @escaping @Sendable (URL) async -> String) {
+    self.startDirectory = startDirectory
+  }
+
   /// Learns `file`'s start directory, then calls `add` with both, after every add made before this
   /// one has called its own. A cancel that came first drops it.
   @discardableResult
@@ -68,11 +74,12 @@ public enum BatchOpen {
 }
 
 /// An applet that holds a tab for each file and adds one for every open the user makes. A viewer
-/// that gains tabs adopts it in place of the single-source swap.
+/// that gains tabs adopts it in place of the single-source swap. The File Explorer adopts it with
+/// no swap, for a routed folder.
 ///
-/// The pane-local Open, Cmd-T's panel, and a drop each add a tab and select it. A drop of several
-/// files adds one tab per file, in order, and selects the last one. A tab whose file fails to load
-/// shows its failure in that tab, and no check runs before the tab opens.
+/// A viewer's pane-local Open, Cmd-T's panel, and a drop each add a tab and select it. A drop of
+/// several files adds one tab per file, in order, and selects the last one. A tab whose file fails
+/// to load shows its failure in that tab, and no check runs before the tab opens.
 @MainActor
 public protocol TabAdding: TabAddressing {
   /// The ordered adds of the user's opens.

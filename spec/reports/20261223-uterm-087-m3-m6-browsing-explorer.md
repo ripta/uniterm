@@ -15,7 +15,7 @@ row before it.
 | UTERM-087 M4 | DONE |
 | UTERM-087 M5 | DONE |
 | UTERM-087 M6 | DONE |
-| UTERM-087 M7 | QUEUED |
+| UTERM-087 M7 | DONE |
 | UTERM-087 M8 | QUEUED |
 
 No row is held or blocked. The run is serial, with no row branch or worktree. The run and the row start from the snip

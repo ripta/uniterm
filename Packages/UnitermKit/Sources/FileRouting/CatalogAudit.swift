@@ -3,8 +3,12 @@ import Foundation
 
 /// A fault in the set of applet declarations. A test fails on any of these.
 public enum CatalogProblem: Sendable, Equatable {
-  /// Two applets claim the same type at the same rank, so only a tiebreak could pick one.
-  case sameRankClaim(type: String, rank: OpenRank, applets: [String])
+  /// Two applets own the same type, so only a tiebreak could pick one.
+  case severalOwners(type: String, applets: [String])
+
+  /// Two applets claim a type as alternates and none owns it, so only a tiebreak could pick one.
+  /// Below an owner, any number of applets may claim a type as alternates.
+  case alternatesWithNoOwner(type: String, applets: [String])
 
   /// A declared type the system lacks and the host does not import.
   case unknownType(type: String, applet: String)
@@ -40,13 +44,9 @@ public enum CatalogAudit {
     imported: [String: Set<String>] = [:], exported: [String: Set<String>] = [:]
   ) -> [CatalogProblem] {
     var problems: [CatalogProblem] = []
-    var claimants: [String: [String]] = [:]
 
     for declaration in declarations {
       for opened in declaration.opens {
-        let key = "\(opened.identifier)\u{0}\(opened.rank.rawValue)"
-        claimants[key, default: []].append(declaration.typeID)
-
         if opened.identifier == "public.directory" {
           problems.append(.declaresDirectory(applet: declaration.typeID))
         }
@@ -69,22 +69,41 @@ public enum CatalogAudit {
       }
     }
 
-    for declaration in declarations {
-      for opened in declaration.opens {
-        let key = "\(opened.identifier)\u{0}\(opened.rank.rawValue)"
-
-        guard let applets = claimants[key], Set(applets).count > 1,
-          applets.first == declaration.typeID
-        else { continue }
-
-        problems.append(
-          .sameRankClaim(type: opened.identifier, rank: opened.rank, applets: applets.sorted()))
-      }
-    }
-
+    problems.append(contentsOf: rankProblems(in: declarations))
     problems.append(contentsOf: schemeProblems(in: declarations))
 
     return problems
+  }
+
+  /// The types only a tiebreak could route: several owners, or several alternates and no owner.
+  /// Each type is reported once, in the order the declarations first name it.
+  private static func rankProblems(in declarations: [AppletTypeDeclaration]) -> [CatalogProblem] {
+    var order: [String] = []
+    var owners: [String: Set<String>] = [:]
+    var alternates: [String: Set<String>] = [:]
+
+    for declaration in declarations {
+      for opened in declaration.opens {
+        if owners[opened.identifier] == nil, alternates[opened.identifier] == nil {
+          order.append(opened.identifier)
+        }
+
+        switch opened.rank {
+        case .owner: owners[opened.identifier, default: []].insert(declaration.typeID)
+        case .alternate: alternates[opened.identifier, default: []].insert(declaration.typeID)
+        }
+      }
+    }
+
+    return order.compactMap { type in
+      if let owning = owners[type] {
+        return owning.count > 1 ? .severalOwners(type: type, applets: owning.sorted()) : nil
+      }
+
+      guard let others = alternates[type], others.count > 1 else { return nil }
+
+      return .alternatesWithNoOwner(type: type, applets: others.sorted())
+    }
   }
 
   private static func schemeProblems(in declarations: [AppletTypeDeclaration]) -> [CatalogProblem] {

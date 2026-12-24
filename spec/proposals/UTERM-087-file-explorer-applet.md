@@ -1060,7 +1060,7 @@ What shipped:
 
 ### M7: Folders routed to the explorer
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - The catalog audit allows several alternates for a type that has an owner, and still reports a type with two owners,
   and a type with alternates and no owner
@@ -1072,6 +1072,27 @@ What shipped:
   folders. It then follows "A folder sent to an explorer pane opens as a tab", and the program gets the identity of what
   it made
 - UTERM-015 carries a "Superseded in part by UTERM-087" marker when its catalog rule changes
+
+**As built:**
+
+- A routed folder is listed with no check before it, as a picked folder's tab is. The listing's own open says that a
+  folder is gone or cannot be read, and the tab never gives way to home.
+- A folder sent to a pane lands after the selected tab and is selected, and a batch keeps its order. A viewer adds a
+  routed file at the end of its bar. See Decision Log, 2026-12-24.
+- The walk now takes a file or folder in place in an applet that adds a tab for it, and no longer by the single-source
+  swap. No viewer changes. The explorer adopts no swap, so no panel pick and no sent content reaches it.
+- A tab that the owner of the pane's group opens with `open-file` carries the mark that an `open-tab` tab does. See
+  Decision Log, 2026-12-24.
+- With the explorer saved for folders, `uniterm open` and an allowed open from another app make a new explorer pane for
+  each folder, as they do for a viewer's files.
+- Open With on a folder lists Terminal, Image Viewer, and File Explorer.
+- No test drops a folder on the Dock icon or opens one from Finder. A package test pins that the shipped catalog routes a
+  folder with no saved choice to a terminal. A person has to try both, with uniterm running and not running, before and
+  after saving the explorer.
+- A first run of the full package suite in the VM failed in
+  `TerminalCommandTests.testClosingTheSessionDuringACopyWritesNothing`, which this change does not reach. Its cause is
+  fixed apart from this milestone, and the suite then passed in full. The UI classes `FileExplorerUITests`,
+  `FileOpenUITests`, `OpenPanelUITests`, `LaunchServicesOpenUITests`, and `ScriptOpenUITests` passed in the VM.
 
 ### M8: Dragging entries out
 
@@ -1471,6 +1492,18 @@ Amended 2026-12-24; see Decision Log.
 - 2026-12-24 (run best guess): M15 gains two checks on a capture. It blanks the titles of tabs the program may not read,
   and it draws each remaining tab under its plain folder name. A longer title names a parent folder, which the program
   may not read.
+- 2026-12-24 (run best guess): a tab that the owner of the pane's group opens with `open-file` is marked, as one it
+  opens with `open-tab` is, so a change of control hands it back. The explorer is the first applet with marked tabs that
+  also takes a routed source as a tab, and `docs/scripting.md` promises a member hands over the tabs the group's
+  controller opened.
+- 2026-12-24 (run best guess): two lines of decisions the user made are read as follows, and their text stands. Under
+  "A folder sent to an explorer pane opens as a tab", "A program's open that names no pane is refused" means a script's
+  `open-file`. `uniterm open` and an allowed open from another app make a new explorer pane, since that is what the
+  same line does for the viewers it compares the explorer with. Under "Several applets may offer one type below its
+  owner", "A type with alternates and no owner stays a fault" means two or more alternates. The reason given there is
+  that only a tiebreak could pick one, and a lone alternate needs none.
+  A routed folder's tab also follows a choice the decisions do not make. It lands after the selected tab and is
+  selected, as the explorer's other new tabs are, though a viewer adds a routed file at the end of its bar.
 
 ## References
 

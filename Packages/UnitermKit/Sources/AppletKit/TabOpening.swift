@@ -121,6 +121,14 @@ public protocol GroupMarkedTabOwning: CallerOwning {
   var tabOpenCommand: String { get }
 }
 
+/// A `GroupMarkedTabOwning` applet that also adds a tab for a routed source. A tab the group's
+/// owner adds that way carries the mark, as one it opens with a tab open does.
+@MainActor
+public protocol GroupMarkedTabAdding: GroupMarkedTabOwning, TabAdding {
+  /// Marks `tab` as opened by the owner of the group the pane belongs to.
+  func markTabOpenedByGroupOwner(_ tab: AppletTabID)
+}
+
 extension TabOwning {
   public func markFirstTabOpenedByGroupOwner() {}
 }

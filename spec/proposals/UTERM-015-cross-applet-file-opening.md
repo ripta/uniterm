@@ -2,7 +2,7 @@
 
 **Status:** implemented
 **Created:** 2026-11-03
-**Updated:** 2026-12-12
+**Updated:** 2026-12-24
 
 ## Dependencies
 
@@ -158,6 +158,7 @@ per-type choice the user saves overrides the rank.
   so no silent tiebreak ever picks a default. Two unrelated declared types can still tie at run time, when one file's
   type conforms to both. The router then asks the user to pick, and refuses the file with a message when nothing can
   ask. Amended 2026-11-03; see Decision Log.
+  Superseded in part by UTERM-087; see Decision Log.
 - When the file's own type matches no applet's declaration, the router also considers every type the system registers
   for the file's filename extension. It pools their claims and picks among them by the same specificity, rank, and tie
   rules. The file's own type wins whenever it matches, and the saved choice still keys on that exact type. A file with
@@ -522,6 +523,7 @@ a libghostty that cannot mark rows, one remote session turns off clicks in that 
 - No script or controller can write a saved choice
 - A test fails when two applets claim the same type at the same rank, and when a declared type the system lacks is not
   imported with its conformance
+  Superseded in part by UTERM-087; see Decision Log.
 - Type resolution and the file-system checks run off the main thread, so a path on a slow network volume never stalls
   the UI. Choosing the pane and changing the window stay on the main thread, since AppKit owns them. Amended
   2026-11-03; see Decision Log.
@@ -1501,6 +1503,10 @@ Amended 2026-11-03 and 2026-11-04; see Decision Log. Moved from M2. This milesto
   test, `CaseSensitiveVolumeTests`, now attaches a real case-sensitive APFS image and runs the scoped open on it. A
   request for the scope's case twin, directly or through a link, is refused. The test skips, naming the reason, where a
   disk image cannot be attached.
+- 2026-12-24: Superseded in part by UTERM-087. "How a file type maps to an applet" and M1 say two applets claiming a type at
+  the same rank fail a test. The rule is now one owner per type. Any number of applets may claim an owned type as
+  alternates, so File Explorer can offer folders beside the image viewer. Two owners still fail, and so do two alternates
+  of a type that no applet owns.
 
 ## References
 

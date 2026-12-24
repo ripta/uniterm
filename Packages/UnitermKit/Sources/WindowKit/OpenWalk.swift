@@ -2,8 +2,8 @@ import AppKit
 import AppletKit
 import PaneModel
 
-/// What the walk looks for in a pane. A file is capable in place only in an applet that takes a
-/// file as its source. A URL is capable in any pane of an applet that declares its scheme, since
+/// What the walk looks for in a pane. A file or folder is capable in place only in an applet that
+/// adds a tab for it. A URL is capable in any pane of an applet that declares its scheme, since
 /// the pane opens it as a new tab and not as its source.
 enum OpenWalkKind {
   case file
@@ -15,7 +15,7 @@ enum OpenWalkKind {
 public enum OpenCapability {
   /// Whether a file target is capable in a pane of this type. See `OpenWalkKind`.
   public static func takesFileInPlace(_ type: any Applet.Type) -> Bool {
-    type is any SourceReplacing.Type
+    type is any TabAdding.Type
   }
 }
 
@@ -81,7 +81,7 @@ enum OpenWalk {
 
   /// The pane a program's open lands in. A program never walks, so the only candidate is the pane
   /// it names. That pane takes the open when its applet is the winning type, and a file also needs
-  /// an applet that takes a file as its source. A pane the user made is never reached by position.
+  /// an applet that adds a tab for it. A pane the user made is never reached by position.
   static func programDestination(
     appletTypeID: String, kind: OpenWalkKind, from origin: RouteAnchor
   ) -> NodeID? {

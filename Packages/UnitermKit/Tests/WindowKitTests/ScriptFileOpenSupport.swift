@@ -1,6 +1,7 @@
 import AppKit
 import AppletKit
 import ControllerPackage
+import FileExplorerApplet
 import FileRouting
 import Foundation
 import PaneModel
@@ -88,7 +89,8 @@ final class FileOpenRecord {
 
 /// A router and a read scope over a scripting fixture's windows, for a program's file opens.
 ///
-/// The router's applets are fixtures. The terminal opens folders and never takes a file in place.
+/// The router's applets are fixtures, apart from a real File Explorer that claims folders below the
+/// terminal. The terminal opens folders and never takes a file in place.
 /// A viewer owns plain text and adds a tab for each file. Two applets own CSV equally, so the
 /// router has no single winner. A page applet owns HTML, never takes a file in place, and loads a
 /// page, so it stands in for the browser before the browser declares a file type. Types come from
@@ -101,6 +103,10 @@ final class FileOpenRig {
   let record = FileOpenRecord()
   let handoff = RecordingHandoff()
   let opens = ScopedOpenCount()
+
+  /// The File Explorer panes the router made, and how each explorer made from here on lists.
+  private(set) var explorers: [FileExplorerApplet] = []
+  var explorerLister = FolderLister()
 
   /// What the tab file's preparation asks, and how many times it read a file and completed one.
   let tabFile = TabFileScript()
@@ -134,6 +140,7 @@ final class FileOpenRig {
     AppletTypeDeclaration(
       typeID: "tabfile", displayName: "Tab File", symbolName: "globe",
       opens: [OpenedType("com.adobe.pdf", rank: .owner)]),
+    FileExplorerApplet.typeDeclaration,
   ]
 
   init(on fixture: ScriptingFixture) throws {
@@ -172,9 +179,14 @@ final class FileOpenRig {
         })
     ]
 
+    let explorerType = FileExplorerApplet.typeDeclaration.typeID
+    var explorerFactory: AppletSourceFactory = { _, _ in FakeApplet() }
+    factories[explorerType] = { file, start in try explorerFactory(file, start) }
+
     opener = RoutedOpener(
       windows: fixture.windows, declarations: Self.declarations, factories: factories,
-      preparations: preparations, tabbedTypes: ["viewer", "table", "sheet"],
+      preparations: preparations,
+      tabbedTypes: ["viewer", "table", "sheet", explorerType],
       pageLoadingTypes: ["page", "tabfile"],
       store: SavedChoiceStore(defaults: fixture.defaults),
       chooser: { _ in
@@ -203,6 +215,60 @@ final class FileOpenRig {
       })
 
     scope = try ReadScope(approved: [realFolder.path])
+
+    explorerFactory = { [unowned self] file, _ in
+      record.made.append((file, explorerType))
+
+      return explorer(showing: file.path)
+    }
+  }
+
+  /// A real explorer in `folder`, listed by `explorerLister`.
+  func explorer(showing folder: String) -> FileExplorerApplet {
+    let applet = FileExplorerApplet(
+      showing: folder, directories: fixture.directories, lister: explorerLister)
+    explorers.append(applet)
+
+    return applet
+  }
+
+  /// Saves File Explorer as the user's Open With choice for folders.
+  func saveExplorerForFolders() {
+    fixture.defaults.set(
+      ["public.folder": FileExplorerApplet.typeDeclaration.typeID],
+      forKey: SavedChoiceStore.defaultsKey)
+  }
+
+  /// An explorer pane in `folder` that the user made beside `pane`, in no group.
+  func userExplorer(
+    showing folder: URL, in controller: MainWindowController, beside pane: ScriptPaneReference
+  ) throws -> (NodeID, FileExplorerApplet) {
+    let applet = explorer(showing: folder.path)
+    let make = fixture.makeReal
+
+    fixture.makeReal = { _ in applet }
+    defer { fixture.makeReal = make }
+
+    let anchor = NodeID(rawValue: pane.pane)
+
+    guard let created = controller.openPane(.fileExplorer, axis: .row, from: anchor) else {
+      throw ScriptCallError.failed("the user's explorer did not open")
+    }
+
+    return (created, applet)
+  }
+
+  /// An explorer pane in `folder` that the caller's group owns, remote-controlled, beside `pane`.
+  func ownedExplorer(showing folder: URL, beside pane: ScriptPaneReference) async throws -> (
+    NodeID, FileExplorerApplet
+  ) {
+    let applet = explorer(showing: folder.path)
+    let make = fixture.makeReal
+
+    fixture.makeReal = { _ in applet }
+    defer { fixture.makeReal = make }
+
+    return (try await fixture.openOwned(beside: pane), applet)
   }
 
   private static func plain(_ typeID: String) -> FakeApplet {
@@ -212,6 +278,8 @@ final class FileOpenRig {
   }
 
   func cleanUp() {
+    for explorer in explorers { explorer.close() }
+
     try? FileManager.default.removeItem(at: folder)
   }
 
