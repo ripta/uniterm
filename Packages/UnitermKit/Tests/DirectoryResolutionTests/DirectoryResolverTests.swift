@@ -46,6 +46,23 @@ final class DirectoryResolverTests: XCTestCase {
     XCTAssertEqual(recorder.paths, [])
   }
 
+  /// A name that starts with a combining mark makes one character with the slash before it, so a
+  /// test by characters would take such a path for a relative one.
+  func testAFolderWhoseNameStartsWithACombiningMarkIsAbsolute() async {
+    let path = "/\u{301}x"
+    let resolver = DirectoryResolver.testing(exists: { _ in true })
+
+    let checked = await resolver.check(path)
+    XCTAssertEqual(checked?.path, path)
+
+    let cancellable = await resolver.checkUnlessCancelled(path)
+    XCTAssertEqual(cancellable?.path, path)
+
+    let start = await resolver.panelStart(
+      for: path, wait: { try? await Task.sleep(for: .seconds(60)) })
+    XCTAssertEqual(start, .folder(ResolvedDirectory.testing(path)))
+  }
+
   func testCheckRefusesAMissingDirectory() async {
     let resolver = DirectoryResolver.testing(exists: { $0 == "/here" })
 
