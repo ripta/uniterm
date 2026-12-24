@@ -1,0 +1,449 @@
+diff --git i/src/shell-integration/bash/ghostty.bash w/src/shell-integration/bash/ghostty.bash
+--- i/src/shell-integration/bash/ghostty.bash
++++ w/src/shell-integration/bash/ghostty.bash
+@@ -26,6 +26,15 @@ if [ -n "$GHOSTTY_BASH_INJECT" ]; then
+   builtin declare __ghostty_bash_flags="$GHOSTTY_BASH_INJECT"
+   builtin unset ENV GHOSTTY_BASH_INJECT
+ 
++  # Ghostty takes only marks that carry this token once it has seen one that
++  # does. Hide it from the startup files, which are read below, and from every
++  # program the shell starts.
++  #
++  # The leading separator lets every mark append the variable as it is.
++  builtin declare __ghostty_token="${GHOSTTY_SHELL_INTEGRATION_TOKEN:+;token=$GHOSTTY_SHELL_INTEGRATION_TOKEN}"
++  builtin export -n __ghostty_token
++  builtin unset GHOSTTY_SHELL_INTEGRATION_TOKEN
++
+   # Restore an existing ENV that was replaced by the shell integration code.
+   if [[ -n "$GHOSTTY_BASH_ENV" ]]; then
+     builtin export ENV=$GHOSTTY_BASH_ENV
+@@ -133,6 +142,20 @@ fi
+ _ghostty_executing=""
+ _ghostty_last_reported_cwd=""
+ 
++# Take the export off each named variable that holds the token itself, which
++# every program would get otherwise. This comes after the assignments, since
++# "set -a" exports a variable each time it is assigned.
++#
++# The export does not come back. bash offers no place to restore it before a
++# command runs, and a child that is a shell sets a prompt of its own.
++function __ghostty_hide_token() {
++  [[ -n "${__ghostty_token-}" ]] || builtin return 0
++  builtin local name
++  for name in "$@"; do
++    [[ "${!name-}" != *"$__ghostty_token"* ]] || builtin export -n "${name?}"
++  done
++}
++
+ function __ghostty_precmd() {
+   local ret="${1:-$?}"
+   if test "$_ghostty_executing" != "0"; then
+@@ -142,8 +165,17 @@ function __ghostty_precmd() {
+     # Use 133;P (not 133;A) inside PS1 to avoid fresh-line behavior on
+     # readline redraws (e.g., vi mode switches, Ctrl-L). The initial
+     # 133;A with fresh-line is emitted once via printf below.
+-    PS1='\[\e]133;P;k=i\a\]'$PS1'\[\e]133;B\a\]'
+-    PS2='\[\e]133;P;k=s\a\]'$PS2'\[\e]133;B\a\]'
++    #
++    # The marks name the token's variable and leave it to the prompt to expand.
++    # A program started from an exported PS1 then never sees the token itself.
++    # With promptvars off nothing would expand it, so the token goes in, and
++    # the prompt loses its export below.
++    # shellcheck disable=SC2016
++    builtin local token='${__ghostty_token-}'
++    builtin shopt -q promptvars || token="${__ghostty_token-}"
++    builtin local mark='\[\e]133;P;k=s'$token'\a\]'
++    PS1='\[\e]133;P;k=i'$token'\a\]'$PS1'\[\e]133;B'$token'\a\]'
++    PS2=$mark$PS2'\[\e]133;B'$token'\a\]'
+ 
+     # Bash doesn't redraw the leading lines in a multiline prompt so we mark
+     # the start of each line (after each newline) as a secondary prompt. This
+@@ -154,7 +186,7 @@ function __ghostty_precmd() {
+     # because literal newlines may appear inside $(...) command substitutions
+     # where inserting escape sequences would break shell syntax.
+     if [[ "$PS1" == *"\n"* ]]; then
+-      PS1="${PS1//\\n/\\n$'\\[\\e]133;P;k=s\\a\\]'}"
++      PS1="${PS1//\\n/\\n$mark}"
+     fi
+ 
+     # Cursor
+@@ -170,11 +202,13 @@ function __ghostty_precmd() {
+     if [[ "$GHOSTTY_SHELL_FEATURES" == *"title"* ]]; then
+       PS1=$PS1'\[\e]2;\w\a\]'
+     fi
++
++    __ghostty_hide_token PS1 PS2 _GHOSTTY_SAVE_PS1 _GHOSTTY_SAVE_PS2
+   fi
+ 
+   if test "$_ghostty_executing" != ""; then
+     # End of current command. Report its status.
+-    builtin printf "\e]133;D;%s;aid=%s\a" "$ret" "$BASHPID"
++    builtin printf "\e]133;D;%s;aid=%s%s\a" "$ret" "$BASHPID" "${__ghostty_token-}"
+   fi
+ 
+   # Fresh line and start of prompt. When ble.sh is active, emit 133;P instead
+@@ -183,9 +217,9 @@ function __ghostty_precmd() {
+   # desyncs its position state, causing display artifacts like duplicate
+   # prompts. See: https://github.com/akinomyoga/ble.sh/issues/684
+   if [[ -n "${BLE_VERSION-}" ]]; then
+-    builtin printf "\e]133;P;k=i\a"
++    builtin printf "\e]133;P;k=i%s\a" "${__ghostty_token-}"
+   else
+-    builtin printf "\e]133;A;redraw=last;cl=line;aid=%s\a" "$BASHPID"
++    builtin printf "\e]133;A;redraw=last;cl=line;aid=%s%s\a" "$BASHPID" "${__ghostty_token-}"
+   fi
+ 
+   # unfortunately bash provides no hooks to detect cwd changes
+@@ -216,7 +250,7 @@ function __ghostty_preexec() {
+   fi
+ 
+   # End of input, start of output.
+-  builtin printf "\e]133;C;\a"
++  builtin printf "\e]133;C;%s\a" "${__ghostty_token-}"
+   _ghostty_executing=1
+ }
+ 
+@@ -237,8 +271,37 @@ if (( BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4) )
+   __ghostty_hook() {
+     builtin local ret="${__ghostty_status:-$?}"
+     builtin unset __ghostty_status
++
++    # The last command was started by the mark alone, as set up below. So the
++    # prompt still needs what the preexec hook does.
++    if [[ -n "${__ghostty_ps0-}" ]]; then
++      [[ "$PS1" == "$__ghostty_ps1" ]] && PS1="$_GHOSTTY_SAVE_PS1"
++      [[ "$PS2" == "$__ghostty_ps2" ]] && PS2="$_GHOSTTY_SAVE_PS2"
++      PS0="${PS0//"$__ghostty_ps0"/}"
++      builtin unset __ghostty_ps0 __ghostty_ps1 __ghostty_ps2
++      _ghostty_executing=1
++    fi
++
+     __ghostty_precmd "$ret"
+ 
++    # With promptvars off, PS0 cannot run the preexec hook, and would print its
++    # text at every command. PS0 then holds the mark for the start of output.
++    if ! builtin shopt -q promptvars; then
++      # shellcheck disable=SC2016
++      builtin local funsub='${ __ghostty_preexec_hook; }'
++      # shellcheck disable=SC2016
++      builtin local comsub='$(__ghostty_preexec_hook >/dev/tty)'
++      PS0="${PS0//"$funsub"/}"
++      PS0="${PS0//"$comsub"/}"
++
++      __ghostty_ps0='\e]133;C;'"${__ghostty_token-}"'\a'
++      __ghostty_ps1="$PS1"
++      __ghostty_ps2="$PS2"
++      PS0+="$__ghostty_ps0"
++      __ghostty_hide_token PS0 __ghostty_ps0 __ghostty_ps1 __ghostty_ps2
++      builtin return
++    fi
++
+     # Append preexec hook to PS0 if not already present.
+     # Use function substitution in 5.3+, otherwise command substitution.
+     if [[ "$PS0" != *"__ghostty_preexec_hook"* ]]; then
+diff --git i/src/shell-integration/elvish/lib/ghostty-integration.elv w/src/shell-integration/elvish/lib/ghostty-integration.elv
+--- i/src/shell-integration/elvish/lib/ghostty-integration.elv
++++ w/src/shell-integration/elvish/lib/ghostty-integration.elv
+@@ -2,6 +2,17 @@
+   use platform
+   use str
+ 
++  # Ghostty takes only marks that carry this token once it has seen one that
++  # does. Hide it from every program the shell starts from here on. What
++  # rc.elv started before it loaded this module has seen it.
++  #
++  # The leading separator lets every mark append the variable as it is.
++  var token = ''
++  if (has-env GHOSTTY_SHELL_INTEGRATION_TOKEN) {
++    set token = ";token="$E:GHOSTTY_SHELL_INTEGRATION_TOKEN
++    unset-env GHOSTTY_SHELL_INTEGRATION_TOKEN
++  }
++
+   # Clean up XDG_DATA_DIRS by removing GHOSTTY_SHELL_INTEGRATION_XDG_DIR
+   if (and (has-env GHOSTTY_SHELL_INTEGRATION_XDG_DIR) (has-env XDG_DATA_DIRS)) {
+     set-env XDG_DATA_DIRS (str:replace $E:GHOSTTY_SHELL_INTEGRATION_XDG_DIR":" "" $E:XDG_DATA_DIRS)
+@@ -11,26 +22,30 @@
+   # List of enabled shell integration features
+   var features = [(str:split ',' $E:GHOSTTY_SHELL_FEATURES)]
+ 
+-  # State tracking for semantic prompt sequences
+-  # Values: 'prompt-start', 'pre-exec', 'post-exec'
+-  fn set-prompt-state {|new| set-env __ghostty_prompt_state $new }
+-
++  # The first end mark closes a command whose own end mark was lost. An empty
++  # line has none, so it is also what separates its prompt from the next one. A
++  # second end mark changes nothing.
+   fn mark-prompt-start {
+-    if (not-eq $E:__ghostty_prompt_state 'prompt-start') {
+-      printf "\e]133;D;aid="$pid"\a"
+-    }
+-    set-prompt-state 'prompt-start'
+-    printf "\e]133;A;aid="$pid"\a"
++    printf "\e]133;D;aid="$pid$token"\a"
++    printf "\e]133;A;aid="$pid$token"\a"
+   }
+ 
+-  fn mark-output-start {|_|
+-    set-prompt-state 'pre-exec'
+-    printf "\e]133;C\a"
++  # The line goes with the mark, since there is no mark where typing starts. See
++  # the note about OSC 133;B below. Ghostty drops a mark of 2048 bytes.
++  fn mark-output-start {|line|
++    if (eq (str:trim-space $line) '') {
++      return
++    }
++
++    var option = ''
++    var bytes = [(str:to-utf8-bytes $line)]
++    if (<= (count $bytes) 600) {
++      set option = ";cmdline_url="(str:join '' [(each {|b| printf "%%%02x\n" (num $b) } $bytes)])
++    }
++    print "\e]133;C"$option$token"\a"
+   }
+ 
+   fn mark-output-end {|cmd-info|
+-    set-prompt-state 'post-exec'
+-
+     var exit-status = 0
+ 
+     # in case of error: retrieve exit status,
+@@ -45,7 +60,7 @@
+       }
+     }
+ 
+-    printf "\e]133;D;"$exit-status";aid="$pid"\a"
++    printf "\e]133;D;"$exit-status";aid="$pid$token"\a"
+   }
+ 
+   # NOTE: OSC 133;B (end of prompt, start of input) cannot be reliably
+diff --git i/src/shell-integration/fish/vendor_conf.d/ghostty-shell-integration.fish w/src/shell-integration/fish/vendor_conf.d/ghostty-shell-integration.fish
+--- i/src/shell-integration/fish/vendor_conf.d/ghostty-shell-integration.fish
++++ w/src/shell-integration/fish/vendor_conf.d/ghostty-shell-integration.fish
+@@ -37,6 +37,18 @@ function ghostty_exit -d "exit the shell integration setup"
+     exit 0
+ end
+ 
++# Ghostty takes only marks that carry this token once it has seen one that does.
++# Hide it from every program the shell starts from here on. The conf.d
++# files of the user and of the system have run by now, and so have those of
++# earlier vendors. What they started has seen it.
++#
++# The leading separator lets every mark append the variable as it is.
++set --global --unexport __ghostty_token
++if set -q GHOSTTY_SHELL_INTEGRATION_TOKEN
++    set __ghostty_token ";token=$GHOSTTY_SHELL_INTEGRATION_TOKEN"
++    set --erase GHOSTTY_SHELL_INTEGRATION_TOKEN
++end
++
+ # We always try to restore the XDG data dir
+ ghostty_restore_xdg_data_dir
+ 
+@@ -67,9 +79,9 @@ function __ghostty_setup --on-event fish_prompt -d "Setup ghostty integration"
+ 
+     # Our OSC133A (prompt start) sequence. If we're using Fish >= 4.1
+     # then it supports click_events so we enable that.
+-    set -g __ghostty_prompt_start_mark "\e]133;A\a"
++    set -g __ghostty_prompt_start_mark "\e]133;A$__ghostty_token\a"
+     if test "$fish_major" -gt 4; or test "$fish_major" -eq 4 -a "$fish_minor" -ge 1
+-        set -g __ghostty_prompt_start_mark "\e]133;A;click_events=1\a"
++        set -g __ghostty_prompt_start_mark "\e]133;A;click_events=1$__ghostty_token\a"
+     end
+ 
+     if string match -q 'cursor*' -- $features
+@@ -136,23 +148,27 @@ function __ghostty_setup --on-event fish_prompt -d "Setup ghostty integration"
+ 
+     # Setup prompt marking
+     function __ghostty_mark_prompt_start --on-event fish_prompt --on-event fish_posterror
+-        # If we never got the output end event, then we need to send it now.
+-        if test "$__ghostty_prompt_state" != prompt-start
+-            echo -en "\e]133;D\a"
+-        end
+-
+-        set --global __ghostty_prompt_state prompt-start
++        # If we never got the output end event, then we need to send it now. An
++        # empty line has neither event, so this is also what separates its
++        # prompt from the next one. A second end mark changes nothing.
++        echo -en "\e]133;D;$__ghostty_token\a"
+         echo -en $__ghostty_prompt_start_mark
+     end
+ 
+     function __ghostty_mark_output_start --on-event fish_preexec
+-        set --global __ghostty_prompt_state pre-exec
+-        echo -en "\e]133;C\a"
++        # The line goes with the mark, since fish does not mark where typing
++        # starts. Ghostty drops a mark of 2048 bytes.
++        set -l line (string escape --style=url -- "$argv[1]")
++        if test (string length -- "$line") -le 1800
++            set line ";cmdline_url=$line"
++        else
++            set line ""
++        end
++        printf '\e]133;C%s%s\a' "$line" "$__ghostty_token"
+     end
+ 
+     function __ghostty_mark_output_end --on-event fish_postexec
+-        set --global __ghostty_prompt_state post-exec
+-        echo -en "\e]133;D;$status\a"
++        echo -en "\e]133;D;$status$__ghostty_token\a"
+     end
+ 
+     # Report pwd. This is actually built-in to fish but only for terminals
+diff --git i/src/shell-integration/zsh/.zshenv w/src/shell-integration/zsh/.zshenv
+--- i/src/shell-integration/zsh/.zshenv
++++ w/src/shell-integration/zsh/.zshenv
+@@ -32,6 +32,16 @@ else
+     'builtin' 'unset' 'ZDOTDIR'
+ fi
+ 
++# Ghostty takes only marks that carry this token once it has seen one that does.
++# Hide it from the user's own files and from every program the shell starts from
++# here on. /etc/zshenv has run by now, and what it started has seen it.
++#
++# The leading separator lets every mark append the variable as it is.
++if [[ -n "${GHOSTTY_SHELL_INTEGRATION_TOKEN-}" ]]; then
++    'builtin' 'typeset' '-g' '+x' _ghostty_token=";token=$GHOSTTY_SHELL_INTEGRATION_TOKEN"
++fi
++'builtin' 'unset' 'GHOSTTY_SHELL_INTEGRATION_TOKEN'
++
+ # Use try-always to have the right error code.
+ {
+     # Zsh treats unset ZDOTDIR as if it was HOME. We do the same.
+diff --git i/src/shell-integration/zsh/ghostty-integration w/src/shell-integration/zsh/ghostty-integration
+--- i/src/shell-integration/zsh/ghostty-integration
++++ w/src/shell-integration/zsh/ghostty-integration
+@@ -50,11 +50,18 @@ _entrypoint() {
+         builtin return 1
+     fi
+ 
++    # Set by our .zshenv when Ghostty started this shell. A shell that sourced
++    # this file by hand has no token, and its marks carry none.
++    builtin typeset -g +x _ghostty_token=${_ghostty_token-}
++
+     # 0: no OSC 133 [AC] marks have been written yet.
+     # 1: the last written OSC 133 C has not been closed with D yet.
+     # 2: none of the above.
+     builtin typeset -gi _ghostty_state
+ 
++    # The prompt variables that were exported before we took that away.
++    builtin typeset -ga _ghostty_exported
++
+     # Attempt to create a writable file descriptor to the TTY so that we can print
+     # to the TTY later even when STDOUT is redirected. This code is fairly subtle.
+     #
+@@ -113,15 +120,15 @@ _ghostty_deferred_init() {
+             if (( _ghostty_state == 1 )); then
+                 # The last written OSC 133 C has not been closed with D yet.
+                 # Close it and supply status.
+-                builtin print -nu $_ghostty_fd '\e]133;D;'$cmd_status'\a'
++                builtin print -nu $_ghostty_fd '\e]133;D;'$cmd_status$_ghostty_token'\a'
+                 (( _ghostty_state = 2 ))
+             elif (( _ghostty_state == 2 )); then
+                 # There might be an unclosed OSC 133 C. Close that.
+-                builtin print -nu $_ghostty_fd '\e]133;D\a'
++                builtin print -nu $_ghostty_fd '\e]133;D;'$_ghostty_token'\a'
+             fi
+         fi
+ 
+-        builtin local mark1=$'%{\e]133;A;cl=line\a%}'
++        builtin local mark1=$'%{\e]133;A;cl=line'$_ghostty_token$'\a%}'
+         if [[ -o prompt_percent ]]; then
+             builtin typeset -g precmd_functions
+             if [[ ${precmd_functions[-1]} == _ghostty_precmd ]]; then
+@@ -155,8 +162,8 @@ _ghostty_deferred_init() {
+                 # Add our marks. Since we always start from a clean PS1
+                 # (either restored above or freshly set by a theme), we can
+                 # unconditionally add mark1 and markB.
+-                builtin local mark2=$'%{\e]133;P;k=s\a%}'
+-                builtin local markB=$'%{\e]133;B\a%}'
++                builtin local mark2=$'%{\e]133;P;k=s'$_ghostty_token$'\a%}'
++                builtin local markB=$'%{\e]133;B'$_ghostty_token$'\a%}'
+                 # If PS1 ends with a bare '%', it combines with the '{'
+                 # in markB to form a '%{' prompt escape, swallowing the
+                 # marker and producing a visible '{'. Fix by doubling the
+@@ -178,6 +185,14 @@ _ghostty_deferred_init() {
+                 [[ $PS2 == *[^%]% || $PS2 == % ]] && PS2=$PS2%
+                 PS2=${mark2}${PS2}${markB}
+ 
++                # A widget can start a program while the prompt is up. Keep an
++                # exported prompt from passing the token on to it.
++                if [[ -n $_ghostty_token ]]; then
++                    [[ ${(t)PS1} != *export* ]] || _ghostty_exported+=(PS1)
++                    [[ ${(t)PS2} != *export* ]] || _ghostty_exported+=(PS2)
++                    builtin typeset -g +x PS1 PS2
++                fi
++
+                 # Save the marked PS1 so we can detect modifications
+                 # by other hooks in the next cycle.
+                 _ghostty_marked_ps1=$PS1
+@@ -209,6 +224,29 @@ _ghostty_deferred_init() {
+         fi
+     }
+ 
++    # Set line to the option that carries a command line on its start mark. The
++    # line's cells on screen can hold more than was typed, such as a right
++    # prompt.
++    #
++    # Ghostty drops a mark of 2048 bytes, and each byte of the line can take
++    # three. It reads a longer line from the screen.
++    _ghostty_line_option() {
++        builtin emulate -L zsh -o no_warn_create_global -o no_aliases -o no_multibyte
++
++        line=
++        [[ -n $1 ]] && (( ${#1} <= 600 )) || builtin return 0
++
++        builtin local char hex
++        for char in ${(s::)1}; do
++            if [[ $char != [a-zA-Z0-9/_.~-] ]]; then
++                builtin printf -v hex '%%%02X' $(( #char & 255 ))
++                char=$hex
++            fi
++            line+=$char
++        done
++        line=";cmdline_url=$line"
++    }
++
+     _ghostty_preexec() {
+         builtin emulate -L zsh -o no_warn_create_global -o no_aliases
+ 
+@@ -221,12 +259,23 @@ _ghostty_deferred_init() {
+             PS2=$_ghostty_saved_ps2
+         fi
+ 
++        # A prompt that a theme changed since still holds the token, so it
++        # stays unexported.
++        builtin local name
++        for name in $_ghostty_exported; do
++            [[ ${(P)name} == *$_ghostty_token* ]] || builtin typeset -gx $name
++        done
++        _ghostty_exported=()
++
++        builtin local line
++        _ghostty_line_option "$1"
++
+         # This will work incorrectly in the presence of a preexec hook that
+         # prints. For example, if MichaelAquilina/zsh-you-should-use installs
+         # its preexec hook before us, we'll incorrectly mark its output as
+         # belonging to the command (as if the user typed it into zle) rather
+         # than command output.
+-        builtin print -nu $_ghostty_fd '\e]133;C\a'
++        builtin print -rnu $_ghostty_fd -- $'\e]133;C'$line$_ghostty_token$'\a'
+         (( _ghostty_state = 1 ))
+     }
+ 
+@@ -286,12 +335,13 @@ _ghostty_deferred_init() {
+     # marks. This ensures the terminal sees prompt markers even if another
+     # plugin (like zinit or oh-my-posh) regenerated PS1 after our precmd ran.
+     # We use 133;P instead of 133;A to avoid fresh-line behavior which would
+-    # disrupt the display since the prompt has already been drawn. We also
++    # disrupt the display since the prompt has already been drawn. Another
++    # plugin's own mark has no token, so Ghostty takes ours only. We also
+     # emit 133;B to mark the input area, which is needed for click-to-move.
+     (( $+functions[_ghostty_zle_line_init] )) || _ghostty_zle_line_init() { builtin true; }
+     functions[_ghostty_zle_line_init]="
+-        if [[ \$PS1 != *$'%{\\e]133;A'* ]]; then
+-            builtin print -nu \$_ghostty_fd '\\e]133;P;k=i\\a\\e]133;B\\a'
++        if [[ \$PS1 != *$'%{\\e]133;A'*\$_ghostty_token* ]]; then
++            builtin print -nu \$_ghostty_fd '\\e]133;P;k=i'\$_ghostty_token'\\a\\e]133;B'\$_ghostty_token'\\a'
+         fi
+     "${functions[_ghostty_zle_line_init]}
+ 

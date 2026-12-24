@@ -352,6 +352,10 @@ ui-test-times: ## Refresh scripts/ui-test-class-times.txt, the class times the U
 ghostty-offline-check: ## Rebuild the pinned Ghostty with the network off, from the kept caches
 	scripts/ghostty-offline-check.sh
 
+.PHONY: test-ghostty-patches
+test-ghostty-patches: ## Run the Zig tests that the Ghostty patches add, against the patched source
+	scripts/build-ghostty.sh test
+
 .PHONY: swiftpm-offline-check
 swiftpm-offline-check: ## Resolve and build the Swift packages with the network off, from the committed pins
 	scripts/swiftpm-offline-check.sh
@@ -463,12 +467,13 @@ record-starter-list: ghostty ## Generate the starter list and write its hashes i
 web-assets: ## Fetch the pinned Markdown parser and sanitizer, verify them, and copy them in. Needs the network
 	scripts/fetch-web-assets.sh
 
-# CI runs two package jobs and three app shards side by side, then ghostty-offline-check. The offline
-# rebuild runs only when no earlier run proved the same Ghostty inputs on the same runner image. The
-# job targets let a failed job be rerun locally on its own. A CI run calls ci-package-shard and
-# test-app-shard, not ci-package and ci-app, so those two cover everything for a local full run.
+# CI runs two package jobs and three app shards side by side, then ghostty-offline-check and
+# test-ghostty-patches. Those two run only when no earlier run proved the same Ghostty inputs on the
+# same runner image. The job targets let a failed job be rerun locally on its own. A CI run calls
+# ci-package-shard and test-app-shard, not ci-package and ci-app, so those two cover everything for a
+# local full run.
 .PHONY: ci
-ci: ci-package ci-app ghostty-offline-check ## Run every CI job. Includes the 4-minute offline Ghostty rebuild
+ci: ci-package ci-app ghostty-offline-check test-ghostty-patches ## Run every CI job. Includes the 4-minute offline Ghostty rebuild
 
 .PHONY: ci-package
 ci-package: fmt-check lint check test-ci test-package test-helper-sandbox swiftpm-offline-check ## Run what CI's two package jobs run: checks, package tests, helper sandbox tests, and the SwiftPM offline check

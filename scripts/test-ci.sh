@@ -326,6 +326,18 @@ unknown_first="$(proof_key ImageOS= ImageVersion= GITHUB_RUN_ID=7 GITHUB_RUN_ATT
 unknown_second="$(proof_key ImageOS= ImageVersion= GITHUB_RUN_ID=7 GITHUB_RUN_ATTEMPT=1)"
 expect_keys "no image version never repeats a key" different "$unknown_first" "$unknown_second"
 
+# The proof covers the Ghostty patches' own tests too. A run that recorded it without them would skip
+# them for every later run.
+steps_before_proof="$(sed -n '/^  ghostty-offline:$/,/- name: Record the proof/p' "$root/.github/workflows/ci.yml" |
+  sed -n 's/^        run: //p')"
+for command in "make ghostty-offline-check" "make test-ghostty-patches"; do
+  if ! grep -qxF "$command" <<<"$steps_before_proof"; then
+    echo "FAIL: the offline job records its proof without running $command" >&2
+    exit 1
+  fi
+done
+echo "PASS: the offline job rebuilds and runs the patch tests before it records the proof"
+
 rm "$proof/ghostty.pin"
 if proof_key "${image[@]}" >/dev/null 2>&1 && [[ -n "$(proof_key "${image[@]}" 2>/dev/null)" ]]; then
   echo "FAIL: a missing input still produced a key" >&2

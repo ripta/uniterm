@@ -8,6 +8,7 @@
 #   scripts/build-ghostty.sh path     print the directory of the artifact for the current pin
 #   scripts/build-ghostty.sh tree-hash  print the source tree hash for GHOSTTY_COMMIT
 #   scripts/build-ghostty.sh zig      print the path of the pinned Zig, downloading it when missing
+#   scripts/build-ghostty.sh test     run the Zig tests that the patches add, against the patched source
 #
 # Bumping the pin: set GHOSTTY_TAG and GHOSTTY_COMMIT in ghostty.pin, run `tree-hash` and record its
 # output as GHOSTTY_TREE_SHA256, then update the toolchain fields. A build fails when the extracted
@@ -301,14 +302,15 @@ print_tree_hash() {
   tree_hash "$WORK/src"
 }
 
-build() {
+# Makes the scratch space for a build, with the verified and patched source in $WORK/src. The caller
+# holds the build lock.
+prepare_source() {
   fetch_source
 
   mkdir -p "$CACHE/tmp" "$CACHE/zig-global" "$CACHE/artifacts"
   remove_stale_work
   WORK="$(mktemp -d "$CACHE/tmp/build.XXXXXX")"
 
-  # The build runs without git, so Zig is given the version explicitly.
   extract_source "$WORK/src"
   verify_source "$WORK/src"
 
@@ -320,6 +322,55 @@ build() {
       (cd "$WORK/src" && patch -p1 -i "$patch") || die "patch $(basename "$patch") failed."
     done
   fi
+}
+
+# Runs every test that a patch adds, and Ghostty's own tests that its C header agrees with its Zig
+# types, which a patch can break. Ghostty's other tests are its own to pass. One of them fails in the
+# plain pinned source too.
+#
+# A filter that matches nothing passes, so each name is then looked up in the list that the test
+# program prints as it runs them.
+test_patches() {
+  local header_test="ghostty.h"
+  local names=() name
+  while IFS= read -r name; do
+    names+=("$name")
+  done < <(sed -n 's/^+test "\(.*\)" {$/\1/p' "$ROOT/ThirdParty/ghostty-patches"/*.patch)
+  [ ${#names[@]} -gt 0 ] || die "no patch in ThirdParty/ghostty-patches adds a test."
+
+  local filters=("-Dtest-filter=$header_test")
+  for name in "${names[@]}"; do filters+=("-Dtest-filter=$name"); done
+
+  prepare_source
+
+  echo "Running the ${#names[@]} tests that the patches add. This takes a few minutes."
+  (
+    cd "$WORK/src"
+    ZIG_GLOBAL_CACHE_DIR="$CACHE/zig-global" "$ZIG" build test \
+      --cache-dir "$WORK/zig-cache" \
+      --prefix "$WORK/prefix" \
+      -Demit-test-exe=true \
+      -Demit-macos-app=false \
+      -Dversion-string="${GHOSTTY_TAG#v}" \
+      -Dsentry=false \
+      "${filters[@]}"
+  ) || die "a test of the Ghostty patches failed."
+
+  local ran="$WORK/ran"
+  (cd "$WORK/src" && "$WORK/prefix/bin/ghostty-test") >"$ran" 2>&1 || {
+    cat "$ran" >&2
+    die "a test of the Ghostty patches failed."
+  }
+  for name in "${names[@]}"; do
+    grep -qF ".test.$name..." "$ran" || die "the test \"$name\" did not run."
+  done
+  grep -qF ".test.$header_test" "$ran" || die "no test of ghostty.h ran."
+
+  echo "Ghostty patch tests passed."
+}
+
+build() {
+  prepare_source
 
   local proxy_env=()
   if [ "$OFFLINE" = "1" ]; then
@@ -330,6 +381,7 @@ build() {
     )
   fi
 
+  # The build runs without git, so Zig is given the version explicitly.
   echo "Building GhosttyKit for $KEY. This takes a few minutes."
   (
     cd "$WORK/src"
@@ -398,6 +450,13 @@ main() {
       ensure_zig
     } >&2
     echo "$ZIG"
+    ;;
+  test)
+    trap cleanup EXIT
+    trap 'exit 130' INT TERM
+    acquire_lock
+    ensure_zig
+    test_patches
     ;;
   build)
     if [ ! -d "$ARTIFACT" ]; then

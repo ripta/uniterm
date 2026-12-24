@@ -635,7 +635,7 @@ public final class ReplApplet: Applet, InputOwning, ControllerSuspending {
         ProcessIdentity(pid: identity.pid, started: identity.started),
         generation: identity.sessionGeneration)
 
-    case .titleChanged, .workingDirectoryChanged, .commandFinished, .notification,
+    case .titleChanged, .workingDirectoryChanged, .commandFinished, .commandsChanged, .notification,
       .notificationsDropped,
       .bell, .linkHovered, .linkOpenRequested, .remoteHostReported:
       break
