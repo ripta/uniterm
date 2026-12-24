@@ -1200,42 +1200,63 @@ final class TerminalCommandTests: XCTestCase {
 
   /// Catches a surface freed under a copy that is reading it, and a write after the tab closed.
   func testClosingTheSessionDuringACopyWritesNothing() async throws {
-    let session = try startShell(.zsh)
-    _ = try await prompt(of: session)
-    let printed = try await run("seq 200", in: session)
+    // The second size holds the whole output in one piece. No later read can then notice the close,
+    // so only the write's own check keeps the text off the clipboard.
+    for rows in [7, TerminalCommandCopier.chunkRows] {
+      let session = try startShell(.zsh)
+      _ = try await prompt(of: session)
+      let printed = try await run("seq 200", in: session)
 
-    let reader = try PausingReader(of: session)
-    let copier = TerminalCommandCopier(pasteboard: pasteboard, chunkRows: 7)
-    pasteboard.clearContents()
-    pasteboard.setString("before", forType: .string)
-    let copying = copier.copy(printed.number, part: .output, from: reader)
+      let reader = try PausingReader(of: session)
+      let copier = TerminalCommandCopier(pasteboard: pasteboard, chunkRows: rows)
+      pasteboard.clearContents()
+      pasteboard.setString("before", forType: .string)
+      let copying = copier.copy(printed.number, part: .output, from: reader)
 
-    await reader.paused()
-    session.close()
-    reader.resume()
+      await reader.paused()
+      session.close()
+      reader.resume()
 
-    let outcome = await copying.value
-    XCTAssertEqual(outcome, .closed)
-    XCTAssertEqual(pasteboard.string(forType: .string), "before")
+      let outcome = await copying.value
+      XCTAssertEqual(outcome, .closed, "\(rows) rows")
+      XCTAssertEqual(pasteboard.string(forType: .string), "before", "\(rows) rows")
 
-    let late = await session.copyCommand(printed.number, part: .output).value
-    XCTAssertEqual(late, .closed)
+      let late = await session.copyCommand(printed.number, part: .output).value
+      XCTAssertEqual(late, .closed)
+    }
 
     // Without a pause the close meets the read wherever it is, while a flood still fills the grid.
+    // A copy may also finish first, and then its write is right.
     for round in 0..<12 {
       let flooding = try startShell(.zsh)
       let number = try await prompt(of: flooding)
       try enter("yes", in: flooding)
       try await waitUntil("the flood") { screen(flooding).contains("y\ny\ny") }
 
+      pasteboard.clearContents()
+      pasteboard.setString("before", forType: .string)
+      let unwritten = pasteboard.changeCount
+
       let copying = TerminalCommandCopier(pasteboard: pasteboard, chunkRows: 1 + round * 50)
         .copy(number, part: .output, from: try PausingReader(of: flooding, pauses: false))
       if round.isMultiple(of: 2) { await Task.yield() }
+
+      // A copy writes on the main actor, and nothing suspends between this read and the close. So it
+      // says whether the write came first.
+      let wroteFirst = pasteboard.changeCount != unwritten
       flooding.close()
 
       let outcome = await copying.value
-      XCTAssertTrue(outcome == .closed || outcome == .gone, "\(outcome)")
-      XCTAssertEqual(pasteboard.string(forType: .string), "before", "round \(round)")
+      if wroteFirst {
+        guard case .copied = outcome else {
+          XCTFail("round \(round) wrote, then said \(outcome)")
+          continue
+        }
+      } else {
+        XCTAssertTrue(outcome == .closed || outcome == .gone, "round \(round): \(outcome)")
+        XCTAssertEqual(pasteboard.changeCount, unwritten, "round \(round)")
+        XCTAssertEqual(pasteboard.string(forType: .string), "before", "round \(round)")
+      }
     }
   }
 
