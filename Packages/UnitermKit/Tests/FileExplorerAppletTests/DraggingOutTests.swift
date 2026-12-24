@@ -329,7 +329,7 @@ final class DraggingOutTests: XCTestCase {
 
   /// Catches a drag started on a folder that has stopped answering, where AppKit's look at each
   /// file would hold the app for as long as the mount does, and a check run on the main thread.
-  func testNoDragStartsUntilItsFilesAnswer() async {
+  func testNoDragStartsUntilItsFilesAnswer() async throws {
     let pane = pane(lister: watched(FakeFolders(["/s": [.file("a")]])))
     await pane.open()
 
@@ -337,9 +337,12 @@ final class DraggingOutTests: XCTestCase {
     defer { answers.signal() }
     let asked = Mutex<[String]>([])
     let askedOnMain = Mutex(false)
+    let looking = expectation(description: "looking")
+    looking.assertForOverFulfill = false
     pane.tab.patience = 0.05
     pane.tab.reachProbe = { path in
       asked.withLock { $0.append(path) }
+      looking.fulfill()
       if Thread.isMainThread { askedOnMain.withLock { $0 = true } }
       answers.wait()
       answers.signal()
@@ -350,37 +353,139 @@ final class DraggingOutTests: XCTestCase {
     pane.pick("a")
 
     XCTAssertFalse(drag(pane))
-    XCTAssertEqual(status(pane), "Nothing was dragged, since s is not answering")
+    XCTAssertEqual(status(pane), "Nothing was dragged, since s has not answered in time")
     XCTAssertFalse(askedOnMain.withLock { $0 })
+
+    await fulfillment(of: [looking])
+    pane.view.listing.pressBegan(row: 0, clicks: 1)
+    XCTAssertFalse(drag(pane))
+    try await Task.sleep(for: .milliseconds(200))
+    XCTAssertEqual(asked.withLock { $0 }, ["/s"], "a check still out was started again")
 
     pane.view.listing.pressBegan(row: 0, clicks: 1)
     answers.signal()
-    pane.tab.patience = 10
+    pane.tab.patience = 60
     XCTAssertTrue(drag(pane))
-    XCTAssertEqual(asked.withLock { $0 }, ["/s", "/s/a"], "a check still out was started again")
+    XCTAssertEqual(status(pane), "1 item in s", "the refusal outlived the drag that started")
   }
 
-  /// Catches a check that starts only once the drag does, which a slow volume then fails.
-  func testThePressStartsTheCheckOfWhatItWouldDrag() async {
-    let pane = pane(lister: watched(FakeFolders(["/s": [.file("a"), .file("b"), .file("c")]])))
+  /// Catches a repeated refusal that VoiceOver reads only the first time, since its words are the
+  /// same.
+  func testEachRefusedAttemptIsAnnounced() async throws {
+    let rows = [repaired(.file("a\u{FFFD}"))]
+    let lister = FolderLister(read: { _, _, report in
+      report(.opened(realPath: nil))
+      report(.entries(rows))
+      return 0
+    })
+    let pane = pane(lister: lister)
+    var said: [String] = []
+    pane.view.postAnnouncement = { said.append($0) }
     await pane.open()
+    pane.pick("a\u{FFFD}")
+
+    try await pane.pressReturn()
+    try await pane.pressReturn()
+
+    for _ in 0..<2 {
+      pane.view.listing.pressBegan(row: 0, clicks: 1)
+      XCTAssertFalse(drag(pane))
+      pane.view.listing.pressEnded()
+    }
+
+    let open = "Not opened, since the name is not valid UTF-8: a\u{FFFD}"
+    let dragged = "Nothing was dragged, since the real path of s is not known"
+    XCTAssertEqual(said, [open, open, dragged, dragged])
+  }
+
+  /// Catches checks that pile up against a mount that does not answer, each holding a thread the
+  /// whole app shares, and a listing that waits behind them.
+  func testDragsOnAMountThatNeverAnswersStartOnlyAFewChecks() async throws {
+    let files = (0..<6).map { FolderEntry.file("f\($0)") }
+    let folders = FakeFolders(["/s": files, "/t": [.file("t")]])
+    let release = DispatchSemaphore(value: 0)
+    defer { release.signal() }
+    let started = Mutex(0)
+    let hang: @Sendable (String) -> Bool = { _ in
+      started.withLock { $0 += 1 }
+      release.wait()
+      release.signal()
+
+      return true
+    }
+    let slots = DragCheckSlots()
+    let panes = (0..<3).map { _ in pane(lister: watched(folders)) }
+    XCTAssertTrue(panes.allSatisfy { $0.tab.dragSlots === DragCheckSlots.app })
+
+    for pane in panes {
+      await pane.open()
+      pane.tab.dragSlots = slots
+      pane.tab.reachProbe = hang
+      pane.tab.patience = 0.01
+
+      for row in 0..<6 {
+        pane.pick("f\(row)")
+        pane.view.listing.pressBegan(row: row, clicks: 1)
+        XCTAssertFalse(drag(pane))
+        pane.view.listing.pressEnded()
+        XCTAssertEqual(status(pane), "Nothing was dragged, since s has not answered in time")
+      }
+    }
+
+    // A check that was started may still be on its way to the disk.
+    try await Task.sleep(for: .milliseconds(200))
+    XCTAssertEqual(started.withLock { $0 }, 4)
+
+    // A check that hangs keeps its place after its pane closed, and nothing else waits for it.
+    panes[0].applet.close()
+    panes[1].pick("f5")
+    panes[1].view.listing.pressBegan(row: 5, clicks: 1)
+    XCTAssertFalse(drag(panes[1]))
+    panes[1].view.listing.pressEnded()
+
+    panes[2].tab.go(to: "/t")
+    await panes[2].applet.settle()
+    XCTAssertEqual(panes[2].names, ["t"])
+    XCTAssertEqual(started.withLock { $0 }, 4)
+
+    // Once the checks return, drags start again.
+    release.signal()
+    panes[2].pick("t")
+    panes[2].tab.patience = 60
+
+    var dragged = false
+
+    for _ in 0..<500 where !dragged {
+      panes[2].view.listing.pressBegan(row: 0, clicks: 1)
+      dragged = drag(panes[2])
+      panes[2].view.listing.pressEnded()
+
+      if !dragged { try await Task.sleep(for: .milliseconds(10)) }
+    }
+
+    XCTAssertTrue(dragged, "a check that returned gave no place back")
+  }
+
+  /// Catches a press that is no drag and still looks at the files, which on a mount that does not
+  /// answer holds a thread for a click. The click goes through the table's own tracking, so it also
+  /// catches AppKit asking for a row's URL before the pointer moved.
+  func testAPressThatIsNoDragAsksNothing() async throws {
+    let pane = pane(lister: watched(FakeFolders(["/s": [.file("a"), .file("b")]])))
+    await pane.open()
+    pane.view.layoutSubtreeIfNeeded()
 
     let asked = Mutex<[String]>([])
-    let done = expectation(description: "asked")
     pane.tab.reachProbe = { path in
       asked.withLock { $0.append(path) }
-      if path == "/s/b" { done.fulfill() }
 
       return true
     }
     pane.pick("a", "b")
 
-    pane.view.listing.pressBegan(row: 1, clicks: 1)
-    await fulfillment(of: [done])
-    XCTAssertTrue(drag(pane))
-    pane.view.listing.pressEnded()
+    try pane.trackedClick(row: 1)
+    try await Task.sleep(for: .milliseconds(200))
 
-    XCTAssertEqual(asked.withLock { $0 }, ["/s", "/s/a", "/s/b"])
+    XCTAssertEqual(asked.withLock { $0 }, [])
   }
 
   // MARK: A click on one of several picked rows

@@ -157,6 +157,39 @@ final class FileExplorerWindowTests: XCTestCase {
     }
   }
 
+  /// Catches a view above the table whose `isFlipped` belongs to the main actor. AppKit reads it on
+  /// other threads while it converts the frames of dragged rows, which then ends the app.
+  func testEveryViewAboveTheListingAnswersItsOrientationOffTheMainThread() async throws {
+    let fixture = makeFixture()
+    let (controller, pane) = try fixture.openWindow()
+
+    _ = try await fixture.openPane(
+      kind: "file-explorer", beside: pane, axis: nil, directory: try makeRealFolder(),
+      access: .remoteControlled)
+
+    let explorer = try XCTUnwrap(explorers.first)
+    await explorer.settle()
+    let window = try XCTUnwrap(controller.window)
+    try XCTUnwrap(window.contentView).layoutSubtreeIfNeeded()
+
+    var views: [NSView] = [explorer.explorer.listing.tableView]
+    while let next = views.last?.superview { views.append(next) }
+    XCTAssertTrue(views.contains(explorer.explorer))
+    XCTAssertTrue(views.contains(try XCTUnwrap(window.contentView)), "the pane is in no window")
+
+    for view in views {
+      let answered = expectation(description: "\(type(of: view))")
+
+      // Through the Objective-C runtime, as AppKit asks. A main-actor override traps here.
+      DispatchQueue.global().async {
+        _ = view.value(forKey: "isFlipped")
+        answered.fulfill()
+      }
+
+      await fulfillment(of: [answered])
+    }
+  }
+
   /// Catches a click that moves the keyboard into an explorer pane without listing its folder
   /// again. The frame calls `focus()` only for a press that leaves the keyboard outside the pane,
   /// and AppKit has moved it in before the press reaches the frame.

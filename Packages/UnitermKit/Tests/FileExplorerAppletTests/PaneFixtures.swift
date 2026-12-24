@@ -82,6 +82,10 @@ struct ExplorerPane {
       subscribe: TimeChangeObserver.system, scheduler: scheduler)
     applet.host = host
 
+    // A test of a drag that is refused sets its own. A loaded machine can take longer to answer
+    // than the app waits.
+    applet.tab.patience = 60
+
     window = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: width, height: height), styleMask: [.titled],
       backing: .buffered, defer: true)

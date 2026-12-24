@@ -228,7 +228,6 @@ public final class FileExplorerApplet: Applet {
     view.onTakeFocus = { [weak tab] in tab?.refreshForFocus() }
     view.listing.onHoldChange = { [weak tab] held in tab?.setHeld(held) }
     view.listing.pathForDrag = { [weak tab] entry in tab?.dragPath(of: entry) }
-    view.listing.onPressCarrying = { [weak tab] entries in tab?.prepareDrag(of: entries) }
     view.listing.allowsDrag = { [weak tab] entries in tab?.allowsDrag(of: entries) ?? false }
     view.apply(palette)
     views[tab.id] = view

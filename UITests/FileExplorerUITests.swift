@@ -360,16 +360,22 @@ final class FileExplorerUITests: UnitermUITestCase {
 
   /// Catches a drag of many picked rows that ends the app. AppKit converts each dragged row's frame
   /// on several threads at once, and every view above the table is asked for its orientation there.
-  /// It drops on a terminal, which takes no files, so no file opens.
+  /// It drops on a data viewer, whose new tabs are the only sign that says the drag started. A drag
+  /// refused for any reason adds none.
   ///
   /// It also catches a drag over the limit that starts, carries part of the pick, or says nothing,
   /// and a refused drag that changes the pick.
   func testADragOfManyPickedRowsLeavesTheAppRunning() throws {
     let folder = try makeFolder()
+    let listed = folder.appendingPathComponent("listed", isDirectory: true)
+    try FileManager.default.createDirectory(at: listed, withIntermediateDirectories: false)
+
+    let first = folder.appendingPathComponent("first.csv")
+    try Data("region,amount\neast,3\n".utf8).write(to: first)
 
     // One more than a drag carries.
     for index in 0...500 {
-      try Data().write(to: folder.appendingPathComponent("file\(index)"))
+      try Data().write(to: listed.appendingPathComponent("file\(index)"))
     }
 
     try plantLayout(
@@ -377,9 +383,9 @@ final class FileExplorerUITests: UnitermUITestCase {
       {"version":1,"windows":[{"frame":{"x":100,"y":100,"width":900,"height":500},
       "highWaterMark":3,"focusedPane":1,"tree":{"kind":"split","id":3,"axis":"row","children":[
       {"weight":0.5,"node":{"kind":"pane","id":1,"applet":{"type":"file-explorer","version":1,
-      "payload":{"tabs":[{"folder":"\(folder.path)"}],"selected":0}}}},
-      {"weight":0.5,"node":{"kind":"pane","id":2,"applet":{"type":"terminal","version":1,
-      "payload":{"mode":"shell","tabs":[{"workingDirectory":null}],"selectedTab":0}}}}]}}]}
+      "payload":{"tabs":[{"folder":"\(listed.path)"}],"selected":0}}}},
+      {"weight":0.5,"node":{"kind":"pane","id":2,"applet":{"type":"data-viewer","version":1,
+      "payload":{"startDirectory":"\(folder.path)","path":"\(first.path)"}}}}]}}]}
       """)
 
     let app = launchApp(arguments: ["-NSQuitAlwaysKeepsWindows", "NO"])
@@ -389,18 +395,18 @@ final class FileExplorerUITests: UnitermUITestCase {
     XCTAssertTrue(waitForForeground(app, activating: true), "the app never became frontmost")
 
     let table = explorer.tables["file-explorer-table"]
-    let terminal = waitForTerminal(in: app)
-    let first = table.staticTexts["file0"]
-    XCTAssertTrue(first.appears(timeout: 20), "no listing")
+    let viewer = window.groups["pane-2"]
+    let top = table.staticTexts["file0"]
+    XCTAssertTrue(top.appears(timeout: 20), "no listing")
 
-    first.click()
+    top.click()
     app.typeKey("a", modifierFlags: .command)
 
     let middle = CGVector(dx: 0.5, dy: 0.5)
 
-    func dragToTheTerminal() {
-      first.coordinate(withNormalizedOffset: middle)
-        .click(forDuration: 0.2, thenDragTo: terminal.coordinate(withNormalizedOffset: middle))
+    func dragToTheViewer() {
+      top.coordinate(withNormalizedOffset: middle)
+        .click(forDuration: 0.2, thenDragTo: viewer.coordinate(withNormalizedOffset: middle))
     }
 
     func row(_ name: String) -> XCUIElement {
@@ -410,7 +416,7 @@ final class FileExplorerUITests: UnitermUITestCase {
     let status = explorer.staticTexts["file-explorer-status"]
     let refusal = "Nothing was dragged. A drag carries at most 500 items, and this one had 501"
 
-    dragToTheTerminal()
+    dragToTheViewer()
     XCTAssertTrue(
       waitFor(status, timeout: 10) { $0 == refusal },
       "the status line reads \(status.value ?? "nothing")")
@@ -419,10 +425,14 @@ final class FileExplorerUITests: UnitermUITestCase {
 
     XCUIElement.perform(withKeyModifiers: .command) { table.staticTexts["file1"].click() }
     XCTAssertTrue(pollUntil(timeout: 5) { !row("file1").isSelected })
-    dragToTheTerminal()
+    dragToTheViewer()
+
+    XCTAssertTrue(
+      viewer.descendants(matching: .any)["tab-1"].appears(timeout: 60),
+      "the drag never started. The status line reads \(status.value ?? "nothing")")
 
     // The new file's row shows that the app still runs and that the listing let its rows go.
-    try Data().write(to: folder.appendingPathComponent("added"))
+    try Data().write(to: listed.appendingPathComponent("added"))
     XCTAssertTrue(
       table.staticTexts["added"].appears(timeout: 20),
       "the listing stayed as it was, or the app is gone: \(app.state.rawValue)")

@@ -46,9 +46,6 @@ final class FolderTableView: NSView, NSTableViewDataSource, NSTableViewDelegate 
   /// The path a drag of an entry carries, or nil for an entry that stays behind.
   var pathForDrag: ((FolderEntry) -> String?)?
 
-  /// Runs before the table tracks a press on a row, with what a drag from it would carry.
-  var onPressCarrying: (([FolderEntry]) -> Void)?
-
   /// Asked once as a drag starts, with every row it would carry. Unset, every drag may start.
   var allowsDrag: (([FolderEntry]) -> Bool)?
 
@@ -294,10 +291,6 @@ final class FolderTableView: NSView, NSTableViewDataSource, NSTableViewDelegate 
     allowed = nil
     refusedDrag = false
     narrowsTo = clicks == 1 && plain && picked.count > 1 && picked.contains(row) ? row : nil
-
-    if entries.indices.contains(row) {
-      onPressCarrying?((picked.contains(row) ? picked : [row]).map { entries[$0] })
-    }
   }
 
   /// A click on one of several picked rows picks it alone. AppKit does that about half a second

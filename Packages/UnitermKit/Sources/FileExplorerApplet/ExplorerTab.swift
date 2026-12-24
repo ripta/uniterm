@@ -4,6 +4,13 @@ import FileWatching
 import Foundation
 import StatusKit
 
+/// Why something the user asked for was not done. Each attempt makes one of its own, so a second
+/// refusal in the same words is told from the first and is announced again.
+struct ExplorerNotice: Equatable {
+  let text: String
+  private let id = UUID()
+}
+
 /// A folder the tab left, and the names that were picked in it.
 struct ExplorerPlace: Equatable {
   var path: String
@@ -36,12 +43,15 @@ final class ExplorerTab: ViewerTab {
   /// Asks the disk about one path of a drag. See `DragCheck`.
   var reachProbe = DragCheck.system
 
+  /// Where a look at a drag's files takes its place. Every tab of the app shares one.
+  var dragSlots = DragCheckSlots.app
+
   /// The last look at what a drag would carry.
   private var dragCheck: DragCheck?
 
   /// Why something the user asked for was not done. It stands in the status line until the pick or
   /// the folder changes.
-  private(set) var notice: String?
+  private(set) var notice: ExplorerNotice?
 
   /// How long a refresh runs before the pane says that it reads. A folder that changes all the time
   /// is read every few seconds, and a word that came and went each time would only flicker.
@@ -212,7 +222,7 @@ final class ExplorerTab: ViewerTab {
   }
 
   func say(_ text: String?) {
-    notice = text
+    notice = text.map { ExplorerNotice(text: $0) }
     onChange?(folder.path)
   }
 
@@ -245,20 +255,14 @@ final class ExplorerTab: ViewerTab {
     return FolderPath.appending(entry.name, to: realPath)
   }
 
-  /// Looks at what a drag from a press would carry, so the answer is in by the time one starts.
-  func prepareDrag(of entries: [FolderEntry]) {
-    guard entries.count <= Self.dragLimit, let paths = checkedPaths(of: entries) else { return }
-
-    if let dragCheck, dragCheck.isOut, dragCheck.paths == paths { return }
-
-    dragCheck = DragCheck(paths: paths, answers: reachProbe)
-  }
-
   /// True when a drag of `entries` may start. It says why one may not, and names the rows one
   /// leaves behind, so a drag never carries part of a pick without a word.
   ///
-  /// The main thread waits here for the files to answer, never longer than `patience`.
+  /// The files are looked at here, once the pointer has moved, so a press that is no drag starts
+  /// nothing. The main thread waits for them to answer, never longer than `patience`.
   func allowsDrag(of entries: [FolderEntry]) -> Bool {
+    if notice != nil { say(nil) }
+
     let name = StatusText.bounded(
       folder.title, maximumBytes: DirectoryWaitingView.maximumFolderBytes)
 
@@ -274,21 +278,31 @@ final class ExplorerTab: ViewerTab {
       return false
     }
 
-    if let paths = checkedPaths(of: entries) {
-      let check =
-        dragCheck?.paths == paths ? dragCheck! : DragCheck(paths: paths, answers: reachProbe)
-      dragCheck = check
-
-      guard check.allAnswered(within: patience) else {
-        say("Nothing was dragged, since \(name) is not answering")
-        return false
-      }
+    if let paths = checkedPaths(of: entries), !answered(paths) {
+      say("Nothing was dragged, since \(name) has not answered in time")
+      return false
     }
 
     let leftOut = entries.filter { !$0.hasExactName }
     sayLeftOut(leftOut, from: "Not dragged")
 
     return leftOut.count < entries.count
+  }
+
+  /// True once `paths` have answered. A look at them that is still out is waited for and not
+  /// started again. False at once when the app has no place for another look.
+  private func answered(_ paths: [String]) -> Bool {
+    if let dragCheck, dragCheck.isOut, dragCheck.paths == paths {
+      return dragCheck.allAnswered(within: patience)
+    }
+
+    guard let check = DragCheck(paths: paths, slots: dragSlots, answers: reachProbe) else {
+      return false
+    }
+
+    dragCheck = check
+
+    return check.allAnswered(within: patience)
   }
 
   /// The folder's real path and then what a drag of `entries` carries, or nil when it carries none.

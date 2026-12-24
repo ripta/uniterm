@@ -64,7 +64,7 @@ final class FileExplorerView: NSView {
   }
 
   private var announced: String?
-  private var announcedNotice: String?
+  private var announcedNotice: ExplorerNotice?
 
   /// True while the pane moves the keyboard it holds from one of its views to another.
   private var isMovingKeyboard = false
@@ -277,7 +277,7 @@ final class FileExplorerView: NSView {
     )
 
     let line =
-      tab.notice
+      tab.notice?.text
       ?? Self.statusLine(listed, in: folder.title, isReadingAgain: tab.isReadingAgain)
 
     status.stringValue = line ?? ""
@@ -297,7 +297,7 @@ final class FileExplorerView: NSView {
 
     announced = failure
 
-    if let notice = tab.notice, notice != announcedNotice { postAnnouncement(notice) }
+    if let notice = tab.notice, notice != announcedNotice { postAnnouncement(notice.text) }
 
     announcedNotice = tab.notice
   }

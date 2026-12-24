@@ -16,11 +16,13 @@ The row starts after "Finish the UTERM-087 M3-M6 row".
 ## Awaiting the user's ruling
 
 1. **A drag can still hang the app when a network mount dies at the wrong moment.** macOS looks up each dragged file on
-   the main thread, and no public way to hand over a file avoids that. uniterm checks off the main thread first that the
-   files answer, waits at most 0.5 seconds for that, and carries at most 500 rows. A mount that dies after the check, or
-   answers it from its cache, can still hang the app. It is a new ADR-08 entry under "ADR Deviations", marked as a run
-   best guess.
-2. **A drag does not always carry every picked row.** The user decided that it does. A row whose name is not valid UTF-8
+   the main thread, and no public way to hand over a file avoids that. uniterm first checks away from the main thread
+   that the files answer. The main thread waits for that check, for at most 0.5 seconds. A mount that dies after the
+   check, or answers it from its cache, can still hang the app. So can a pane in uniterm that reads the files as the
+   drag enters it. It is a new ADR-08 entry under "ADR Deviations", marked as a run best guess.
+2. **A check that is stuck on a dead mount outlives its tab.** At most 4 can be stuck across the app. While all 4 are,
+   drags are refused, and nothing else is affected. It is a new entry for ADR-05 and ADR-07, marked the same way.
+3. **A drag does not always carry every picked row.** The user decided that it does. A row whose name is not valid UTF-8
    stays behind, and a drag of more than 500 rows is refused. The pane says so each time. It is a pending override under
    "Several rows can be picked".
 
@@ -190,3 +192,30 @@ calls to the drop, and makes them slower.
   open Trash window in Finder looks like any other move.
 - Escape during a drag, the drag image, and the cursor.
 - A drag from a share that has stopped answering.
+
+## The row review
+
+Two commits hold the fixes: "Refuse names and links that are not valid UTF-8", and "Limit the checks that a drag can
+leave stuck".
+
+| Finding | Disposition |
+|---|---|
+| Each press on a row could leave a check stuck on a dead mount, with no limit. About 64 would stall listings and other work across the app (ADR-05, ADR-07) | Fixed. A check starts only when a drag does, and at most 4 are out |
+| "Nothing was dragged" stayed after the next drag worked | Fixed |
+| VoiceOver heard a repeated refusal only once | Fixed |
+| The UI test of 500 rows passed when its second drag never started | Fixed |
+| The package drag tests rested on a real wait of 0.5 seconds | Fixed |
+| A slow share was called "not answering" | Fixed. It "has not answered in time" |
+| Only one UI test guarded against the crash with many rows | A package test guards it too |
+| Older code in the read scope repaired names, links, and roots | Fixed. The link case was confirmed on a local disk, in two places |
+| The user's decision on drags to other apps was in the log only | Added to the decision's text |
+| The ADR-08 entry did not say all that is left | Rewritten |
+
+The final files passed `make fmt`, `lint`, and `check`, 8,257 package tests with 45 skipped, and 177 UI tests in 16
+classes. Beyond the classes M8 ran, `ScriptRun`, `Presentation`, and `ExecPane` ran, since they read files for scripts.
+The runs left three crash reports, all from the build's helpers through the tests' fault injection.
+
+- **Cost of the limit:** the check no longer starts at the press, so a slow volume can be refused sooner than before.
+- **Approval panel:** a folder whose real path is not valid UTF-8 still shows as written, and Allow then grants nothing.
+  The panel does not say so.
+- **Bug filed:** seven more places outside the read scope repair a name or a path.
