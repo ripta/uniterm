@@ -1,32 +1,43 @@
-# ADR-17: One Thing Reads the Same Everywhere
+# ADR-17: One Thing Is the Same Everywhere
 
 **Status:** proposed
 **Date:** 2026-11-26
 
 ## Context
 
-uniterm names the same action or object in several places. The main menu, the command palette, right-click menus,
-pop-up menus, and markers such as badges and outlines can each show it. Each place is built by its own code, so each
-can drift to its own wording.
+uniterm shows the same kinds of thing in many places. The app itself has windows, panes, the main menu, the command
+palette, and right-click and pop-up menus. Each built-in applet has its own content: the terminal, the browser, the
+canvas, the REPL, the Questions pane, the file explorer, and the data, text, image, and map viewers. Tabs, buttons,
+palette items, menu items, actions, and markers appear across them. Each place is built by its own code, so each can
+drift to its own look, its own wording, and its own behavior.
+
+When they drift, the user has to learn the same thing again in each place. A tab that closes one way in the terminal
+and another way in a viewer cannot be predicted in a third applet.
+
+Wording is one case. uniterm names the same action or object in several places. The main menu, the command palette,
+right-click menus, pop-up menus, and markers such as badges and outlines can each show it.
 
 When the wording drifts, the user has to learn two names for one thing. A search in the palette for the word the menu
 uses finds nothing. An App Shortcuts remap matches a menu item by its title, so it cannot follow a command whose title
 changes from place to place. The user also cannot tell whether two differently worded items do the same thing.
 
-The rule governs uniterm's own wording. A controller, a script, or a driver is written by its author, and its titles
-are the author's text. uniterm does not hold that text to its own standards. An author may show one action under
-different words in different places.
+The rule governs what is built into uniterm or bundled with it. A script, a controller, or a driver that is neither is
+written by its author. Its titles, its look, and its behavior are the author's, and uniterm does not hold them to this
+rule.
 
 A rule about where an action may appear is a separate question. Some actions belong in the menu only, some in the
 palette only, and some in a right-click menu only. This ADR does not decide that.
 
 ## Principles
 
-- **P1**: Wherever uniterm shows the same action or the same object in its own words, it uses the same words. That covers the main
-  menu, the palette, right-click menus, pop-up menus, and markers. One thing then has one name to learn, to search
-  for, and to remap. Two wordings would leave the user unsure whether they mean one thing or two.
-- **P2**: Two of uniterm's own items that do the same thing read the same, even when different code provides them. What the user sees is
-  the action, not the code behind it. Different words would suggest a difference that does not exist.
+- **P1**: The same kind of thing looks, reads, and behaves the same wherever uniterm or a built-in applet shows it. A
+  tab is the same tab in the terminal, the browser, and the viewers. The same holds for a button, a palette item, a
+  menu item, an action, and a marker. The user then learns each thing once, and can predict it in an applet they have
+  never used. What a thing reads as is part of this. One thing has one name to learn, to search for, and to remap, in
+  the main menu, the palette, right-click menus, pop-up menus, and markers.
+- **P2**: A built-in applet that needs something the app already has gets the standard one. It adds to the standard
+  where its content needs more, and never replaces it with its own version. A second version would behave a little
+  differently, and the user could not tell which they were looking at.
 
 ## Carve-outs
 
@@ -38,16 +49,24 @@ palette only, and some in a right-click menu only. This ADR does not decide that
 ## Consequences
 
 - An action shown in several places takes its words from one source, or every place must be checked against the others.
+  The same holds for how a tab, a button, or a marker looks and behaves.
 - Existing titles that differ between places need a review. Each one either changes to match, or names the context C1
-  lets it add.
+  lets it add. Existing places that differ in look or behavior need the same review.
 - Renaming an action renames it everywhere at once. An App Shortcuts remap of the old title stops matching in every
   place, not in one.
+- A change to a standard thing reaches every applet at once. No applet keeps the old behavior for itself.
+- A new built-in applet starts from the standard tab, button, and action. A need the standard does not meet is met by
+  adding to the standard, which costs more than a version of the applet's own.
 - Nothing here requires an action to appear in more than one place.
 
 ## Alternatives Considered
 
 - **Let each place word an action for its own setting.** Each item reads well alone, but the user must learn every
   variant, and a search or a remap finds only one of them.
+- **Let each applet build the tabs and buttons that suit its content.** Each applet fits its content well alone. The
+  user then learns each applet apart, and what they know of one says nothing about the next.
+- **Hold only wording to the rule.** Two tabs that read the same and behave differently mislead more than two names
+  for one thing do.
 - **Show every action in every place, so the wording follows from one list.** That would put actions where they do not
   belong. Where an action appears is a separate decision from how it reads.
 
@@ -58,7 +77,23 @@ palette only, and some in a right-click menu only. This ADR does not decide that
   about uniterm's own items. Removed from P1: "Wherever uniterm shows the same action or the same object, it uses the
   same words." Removed from P2: "Two items that do the same thing read the same, even when different code provides
   them."
+- 2026-12-24: Widened P1 and P2 from wording to how a thing looks, reads, and behaves, and from menus and markers to
+  every built-in applet. Same wording was one case of the rule's reason: a user who learns a thing once can rely on it
+  everywhere. That reason holds for a tab or a button as it does for a title. The title was "One Thing Reads the Same
+  Everywhere". Removed from P1: "Wherever uniterm shows the same action or the same object in its own words, it uses
+  the same words. That covers the main menu, the palette, right-click menus, pop-up menus, and markers. One thing then
+  has one name to learn, to search for, and to remap. Two wordings would leave the user unsure whether they mean one
+  thing or two." Removed from P2: "Two of uniterm's own items that do the same thing read the same, even when different
+  code provides them. What the user sees is the action, not the code behind it. Different words would suggest a
+  difference that does not exist."
+- 2026-12-24: The scope now covers what is bundled with uniterm, and leaves alone only what is neither built in nor
+  bundled. A bundled script or controller reaches the user as part of uniterm, so the user expects it to match.
+  Removed from Context: "The rule governs uniterm's own wording. A controller, a script, or a driver is written by its
+  author, and its titles are the author's text. uniterm does not hold that text to its own standards. An author may
+  show one action under different words in different places."
 
 ## References
 
 - `spec/bugs/20261126-file-menu-shows-two-open-items-for-viewers.md`, whose fix raised this rule
+- [ADR-15](ADR-15-a-programs-operation-is-the-users.md): an action means one thing whoever starts it, as it does here
+  wherever it shows
