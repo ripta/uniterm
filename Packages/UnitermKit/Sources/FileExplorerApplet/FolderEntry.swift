@@ -11,9 +11,10 @@ struct FolderEntry: Sendable, Equatable {
   /// link's is its own.
   var modified: Double?
 
-  /// The size of the entry itself in bytes, or nil for a folder and for an entry that could not be
-  /// read. A package shows the size of its directory entry, and a link to anything but a folder the
-  /// size of the link.
+  /// The size of the entry itself in bytes. A link's is that of the link.
+  ///
+  /// It is nil for a directory and a link to one, packages included, since a directory's entry says
+  /// nothing of what it holds. It is nil too for an entry that could not be read.
   var size: Int64?
 }
 

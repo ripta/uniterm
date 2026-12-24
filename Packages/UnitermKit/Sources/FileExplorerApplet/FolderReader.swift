@@ -137,7 +137,7 @@ enum FolderReader {
           name: name,
           isFolder: isFolder,
           modified: Double(time.tv_sec) + Double(time.tv_nsec) / 1_000_000_000,
-          size: isFolder ? nil : Int64(info.st_size))
+          size: isDirectory ? nil : Int64(info.st_size))
       }
     }
   }

@@ -73,7 +73,8 @@ view.
 
 - A bar at the top holds a Back button and the path as breadcrumbs. The current folder is last and in bold.
 - A header row names three columns: Name, Modified, and Size.
-- Each row is one entry, with an icon, its name, its modified time, and its size. A folder shows no size.
+- Each row is one entry, with an icon, its name, its modified time, and its size. A folder shows no size, and neither
+  does a package, such as an app bundle.
 - A folder's icon is filled, as in Finder. A file's icon is an outline.
 - A name too long for its column ends in an ellipsis.
 - The picked row is highlighted across its whole width.
@@ -83,10 +84,9 @@ view.
 Rationale: the list shows the details beside each name, and it fits a narrow pane. A tree has no room for details and
 pushes deep paths to the right. Columns keep the whole path in view but need a wide pane.
 
-**Decided by:** user, 2026-12-22
-**Pending override:** show no size for a package. A package is listed as a file, and the only size a single read gives
-for one is that of its directory entry, which says nothing about what the package holds. Keeping the text as written
-means an app shows a size of a few hundred bytes or less. Recommended by the UTERM-087 M3 implementer.
+Amended 2026-12-24; see Decision Log.
+
+**Decided by:** user, 2026-12-24
 
 ### The Modified column shows a time today and a date otherwise
 
@@ -802,8 +802,8 @@ An explorer pane exists, opens from the launcher, and comes back after a relaunc
 **Status:** DONE
 
 - The pane lists every entry of its folder, hidden files included, folders first, then files, each sorted by name
-- Each row shows an icon, the name, the modified time, and the size, and a folder shows no size. An entry that cannot
-  be read is listed with no time and no size. Amended 2026-12-23; see Decision Log
+- Each row shows an icon, the name, the modified time, and the size, and a folder and a package show no size. An entry
+  that cannot be read is listed with no time and no size. Amended 2026-12-24; see Decision Log
 - A folder's icon is filled and a file's icon is an outline
 - A package is listed as a file
 - Names sort by the comparison the image viewer's listing uses, so `file2` comes before `file10`
@@ -843,10 +843,9 @@ An explorer pane exists, opens from the launcher, and comes back after a relaunc
   after its first entries keeps those rows. M4 adds the ways out.
 - A listing that fails, at the open or part way, shows no rows. The pane says the folder could not be read, with the
   system's reason. M4 adds the permission message and the ways out.
-- A link's time is its own, and so is its size, but a link to a folder is a folder and shows none. Its target says
-  only whether it is a folder. A dangling link is listed as a file.
-- A package is listed as a file, so it shows the size of its directory entry. See the Pending override on "One view: a
-  list of one folder".
+- A link's time is its own, and so is its size, but a link to a folder or a package shows none. Its target says only
+  what kind it is. A dangling link is listed as a file.
+- A package is listed as a file and shows no size, and VoiceOver reads none for its row.
 - A date after today shows as a date, since a time alone would read as today.
 - VoiceOver reads a row from its cells: the name, the kind from the icon's description, the modified time as shown,
   and the size. The full time is the cell's tooltip.
@@ -1321,6 +1320,11 @@ Amended 2026-12-23; see Decision Log.
   this, Go to Home Folder did nothing when home itself could not be read. The message still offers no Retry.
 - 2026-12-24 (run best guess): a double-click with Command or Shift held builds a pick, so it opens the pick only when
   the row under the pointer is in it.
+- 2026-12-24: Pending override answered by the user, on "One view: a list of one folder". The text said "Each row is one
+  entry, with an icon, its name, its modified time, and its size. A folder shows no size." The user now chose that a
+  package shows no size either, since blank is better than inaccurate.
+- 2026-12-24 (run best guess): a link to a package shows no size, as a link to a folder shows none. M3 showed the
+  link's own size, a few bytes that read as the app's.
 
 ## References
 

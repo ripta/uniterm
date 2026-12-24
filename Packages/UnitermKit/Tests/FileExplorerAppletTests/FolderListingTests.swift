@@ -49,8 +49,8 @@ final class FolderListingTests: XCTestCase {
   }
 
   /// Catches an entry left out, folders mixed with files, a name order that puts `file10` before
-  /// `file2`, a package or a dangling link taken for a folder, and a link to a folder taken for a
-  /// file.
+  /// `file2`, a package or a dangling link taken for a folder, a link to a folder taken for a file,
+  /// and a size shown for a package or a link to one.
   func testEveryEntryIsListedFoldersFirstByName() throws {
     let base = try makeRealFolder()
 
@@ -83,11 +83,12 @@ final class FolderListingTests: XCTestCase {
       XCTAssertNotNil(byName[name]?.modified, name)
     }
 
-    // A package is listed as a file, so it shows the size of its own entry.
-    var package = stat()
-    XCTAssertEqual(lstat(base + "/Tool.app", &package), 0)
-    XCTAssertEqual(byName["Tool.app"]?.size, Int64(package.st_size))
-    XCTAssertEqual(byName["to-package"]?.size, Int64("Tool.app".utf8.count))
+    // A package is listed as a file, and the size of its directory entry says nothing of what it
+    // holds. A link to one has only its own size, which says no more.
+    for name in ["Tool.app", "to-package"] {
+      XCTAssertNil(byName[name]?.size, name)
+      XCTAssertNotNil(byName[name]?.modified, name)
+    }
 
     XCTAssertEqual(byName["file2"]?.size, 3)
     XCTAssertEqual(byName["dangling"]?.size, Int64("nowhere".utf8.count))

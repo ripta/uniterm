@@ -128,6 +128,7 @@ final class ListingPaneTests: XCTestCase {
     let applet = pane(
       lister: lister(holding: [
         .folder("docs", modified: modified), .file("notes", modified: modified, size: 2_000),
+        FolderEntry(name: "Tool.app", isFolder: false, modified: modified, size: nil),
       ]))
     clock.set("2026-12-23T12:00:00")
     applet.start(origin: .user)
@@ -135,9 +136,9 @@ final class ListingPaneTests: XCTestCase {
 
     let table = applet.explorer.listing.tableView
     XCTAssertFalse(applet.explorer.listing.isHidden)
-    XCTAssertEqual(table.numberOfRows, 2)
+    XCTAssertEqual(table.numberOfRows, 3)
     XCTAssertEqual(table.tableColumns.map(\.title), ["Name", "Modified", "Size"])
-    XCTAssertEqual(applet.explorer.status.stringValue, "2 items in spec")
+    XCTAssertEqual(applet.explorer.status.stringValue, "3 items in spec")
 
     XCTAssertEqual(try text(applet, column: 0, row: 0), "docs")
     XCTAssertEqual(try text(applet, column: 2, row: 0), "")
@@ -159,6 +160,7 @@ final class ListingPaneTests: XCTestCase {
     // VoiceOver reads a row's cells in order, and an icon by its description.
     for (row, spoken) in [
       (0, ["docs", "folder", "2026-12-20", ""]), (1, ["notes", "file", "2026-12-20", "2 KB"]),
+      (2, ["Tool.app", "file", "2026-12-20", ""]),
     ] {
       let kind = try cell(applet, column: 0, row: row).icon?.image?.accessibilityDescription
 
