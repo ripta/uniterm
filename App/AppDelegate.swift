@@ -178,6 +178,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     return DirectoryResolver()
   }
 
+  /// The lister that every File Explorer pane shares. UI tests set `UNITERM_TEST_DRAG_PATIENCE` to
+  /// raise how long its drags wait. Only debug builds honor it.
+  private static func makeFolderLister(_ environment: [String: String]) -> FolderLister {
+    #if DEBUG
+      if let patience = DragPatienceTestHook.patience(environment: environment) {
+        return FolderLister(dragPatience: patience)
+      }
+    #endif
+
+    return FolderLister()
+  }
+
   /// UI tests set `UNITERM_TERMINAL_DIR` so the generated terminal config stays out of the
   /// developer's Application Support folder. Only debug builds honor it, since a release build has
   /// no test to serve.
@@ -681,7 +693,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     let directories = self.directories
     let explorerDirectories = self.explorerDirectories
-    let folderLister = FolderLister()
+    let folderLister = Self.makeFolderLister(debugEnvironment)
     let canvasExportPicker = canvasSavePicker()
 
     // Canvases keep their scenes beside the layout file. The layout's persistence turns the store's

@@ -114,14 +114,15 @@ public struct ReadScope: Hashable, Sendable {
   }
 
   /// Each directory with every link in it resolved, by the directory as written. A directory that
-  /// is not there, or whose real path is not valid UTF-8, is left out. This reads the disk, so it is not for the main thread.
+  /// is not there, or whose real path is not valid UTF-8, is left out. This reads the disk, so it
+  /// is not for the main thread.
   public func resolvedDirectories() -> [String: String] {
     Self.resolve(directories)
   }
 
   /// Each of `directories` with every link in it resolved, by the directory as written. A
-  /// directory that is not there, or whose real path is not valid UTF-8, is left out. This reads the disk, so it is not for the main
-  /// thread.
+  /// directory that is not there, or whose real path is not valid UTF-8, is left out. This reads
+  /// the disk, so it is not for the main thread.
   public static func resolve(_ directories: some Sequence<String>) -> [String: String] {
     resolve(directories, reading: RealPath.system)
   }

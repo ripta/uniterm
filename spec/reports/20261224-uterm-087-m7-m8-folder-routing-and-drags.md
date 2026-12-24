@@ -219,3 +219,31 @@ The runs left three crash reports, all from the build's helpers through the test
 - **Approval panel:** a folder whose real path is not valid UTF-8 still shows as written, and Allow then grants nothing.
   The panel does not say so.
 - **Bug filed:** seven more places outside the read scope repair a name or a path.
+
+## The final review of the run
+
+The review covered both rows, M3 to M8. It found no security, stability, or read-scope defect, and no ADR was added or
+edited. "Give a drag its own words when checks are stuck" holds the fixes.
+
+| Finding | Disposition |
+|---|---|
+| A test of the drag limit rested on a fixed sleep | Fixed. It waits for the checks themselves |
+| With four checks stuck, a refusal blamed a folder that was never asked | Fixed. The case has its own message |
+| Dragging A, then B, then A started the check of A twice | Fixed. Checks still out are shared across the app |
+| The UI test of 500 rows rested on the product's 0.5 seconds | Fixed. A hook in debug builds raises the wait for the test |
+| The pending override left out two ways a drag is refused | Added: no answer in 0.5 seconds, and four checks stuck |
+| The entry on a drag's lookups named ADR-08 only | It names ADR-07 too, since a hang takes every pane |
+| The entry on the drag check gave the queue as the reason, where the limit is | Fixed |
+| The flaky-test entry named a commit that does not exist | Fixed |
+| The package check can miss a file with an invalid name | Traced. Harmless, since only files that the package lists are read and copied |
+| An open on a dead mount can park every shared thread (ADR-07) | Confirmed by reading. Older than this run, and shared by every way of opening a file. Filed |
+| An approval panel shows a folder whose Allow grants nothing | Left as a note. It behaves as a missing folder does |
+| Three commit messages opened with a recap of the state before | Reworded. No tree changed |
+| `proposals.py freeze` hunks of origin `other` | For the user. They are on UTERM-003, 017, 042, 058, 071, 072, and 075 |
+
+The final files passed `make fmt`, `lint`, and `check`, 8,258 package tests with 45 skipped, and the 6 tests of
+`FileExplorerUITests`. The runs left three crash reports, all from the build's helpers through the tests' fault
+injection.
+
+An ADR candidate is in the proposal's Decision Log as Undecided: uniterm never repairs a name or path and then judges or
+acts on the repaired text.

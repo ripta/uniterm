@@ -37,17 +37,15 @@ final class ExplorerTab: ViewerTab {
   /// starts, and this many take it about 0.1 seconds.
   static let dragLimit = 500
 
-  /// How long after a look at a drag's files began the drag still waits for its answer.
-  var patience: TimeInterval = 0.5
+  /// How long after a look at a drag's files began the drag still waits for its answer. It is the
+  /// lister's `dragPatience`.
+  var patience: TimeInterval
 
   /// Asks the disk about one path of a drag. See `DragCheck`.
   var reachProbe = DragCheck.system
 
-  /// Where a look at a drag's files takes its place. Every tab of the app shares one.
+  /// Where a look at a drag's files is made and takes its place. Every tab of the app shares one.
   var dragSlots = DragCheckSlots.app
-
-  /// The last look at what a drag would carry.
-  private var dragCheck: DragCheck?
 
   /// Why something the user asked for was not done. It stands in the status line until the pick or
   /// the folder changes.
@@ -157,6 +155,7 @@ final class ExplorerTab: ViewerTab {
     self.directories = directories
     self.lister = lister
     self.scheduler = scheduler
+    patience = lister.dragPatience
   }
 
   /// True while the folder is being checked, or while its listing has shown nothing yet.
@@ -278,9 +277,16 @@ final class ExplorerTab: ViewerTab {
       return false
     }
 
-    if let paths = checkedPaths(of: entries), !answered(paths) {
-      say("Nothing was dragged, since \(name) has not answered in time")
-      return false
+    if let paths = checkedPaths(of: entries) {
+      guard let answered = answered(paths) else {
+        say("Nothing was dragged, since earlier drags still wait for files that do not answer")
+        return false
+      }
+
+      guard answered else {
+        say("Nothing was dragged, since \(name) has not answered in time")
+        return false
+      }
     }
 
     let leftOut = entries.filter { !$0.hasExactName }
@@ -290,19 +296,9 @@ final class ExplorerTab: ViewerTab {
   }
 
   /// True once `paths` have answered. A look at them that is still out is waited for and not
-  /// started again. False at once when the app has no place for another look.
-  private func answered(_ paths: [String]) -> Bool {
-    if let dragCheck, dragCheck.isOut, dragCheck.paths == paths {
-      return dragCheck.allAnswered(within: patience)
-    }
-
-    guard let check = DragCheck(paths: paths, slots: dragSlots, answers: reachProbe) else {
-      return false
-    }
-
-    dragCheck = check
-
-    return check.allAnswered(within: patience)
+  /// started again. Nil at once, with nothing started, when the app has no place for another look.
+  private func answered(_ paths: [String]) -> Bool? {
+    dragSlots.look(at: paths, answers: reachProbe)?.allAnswered(within: patience)
   }
 
   /// The folder's real path and then what a drag of `entries` carries, or nil when it carries none.

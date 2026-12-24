@@ -399,21 +399,29 @@ final class DraggingOutTests: XCTestCase {
   }
 
   /// Catches checks that pile up against a mount that does not answer, each holding a thread the
-  /// whole app shares, and a listing that waits behind them.
+  /// whole app shares, and a listing that waits behind them. Also catches a check still out that is
+  /// started again, and a refusal for want of a place that blames a folder never asked.
   func testDragsOnAMountThatNeverAnswersStartOnlyAFewChecks() async throws {
     let files = (0..<6).map { FolderEntry.file("f\($0)") }
     let folders = FakeFolders(["/s": files, "/t": [.file("t")]])
     let release = DispatchSemaphore(value: 0)
     defer { release.signal() }
     let started = Mutex(0)
+    let looking = expectation(description: "four checks look")
+    looking.expectedFulfillmentCount = DragCheckSlots.limit
+    looking.assertForOverFulfill = false
     let hang: @Sendable (String) -> Bool = { _ in
       started.withLock { $0 += 1 }
+      looking.fulfill()
       release.wait()
       release.signal()
 
       return true
     }
     let slots = DragCheckSlots()
+    let late = "Nothing was dragged, since s has not answered in time"
+    let noPlace =
+      "Nothing was dragged, since earlier drags still wait for files that do not answer"
     let panes = (0..<3).map { _ in pane(lister: watched(folders)) }
     XCTAssertTrue(panes.allSatisfy { $0.tab.dragSlots === DragCheckSlots.app })
 
@@ -423,17 +431,19 @@ final class DraggingOutTests: XCTestCase {
       pane.tab.reachProbe = hang
       pane.tab.patience = 0.01
 
-      for row in 0..<6 {
+      // The first row comes back after another, and after the last place is taken. The first four
+      // rows have checks out, in every pane, and the others find no place.
+      for row in [0, 1, 0, 2, 3, 4, 5, 0] {
         pane.pick("f\(row)")
         pane.view.listing.pressBegan(row: row, clicks: 1)
         XCTAssertFalse(drag(pane))
         pane.view.listing.pressEnded()
-        XCTAssertEqual(status(pane), "Nothing was dragged, since s has not answered in time")
+        XCTAssertEqual(status(pane), row < 4 ? late : noPlace, "row \(row)")
       }
     }
 
-    // A check that was started may still be on its way to the disk.
-    try await Task.sleep(for: .milliseconds(200))
+    // A refusal for want of a place started nothing, so no check but these four is on its way.
+    await fulfillment(of: [looking])
     XCTAssertEqual(started.withLock { $0 }, 4)
 
     // A check that hangs keeps its place after its pane closed, and nothing else waits for it.
@@ -441,6 +451,7 @@ final class DraggingOutTests: XCTestCase {
     panes[1].pick("f5")
     panes[1].view.listing.pressBegan(row: 5, clicks: 1)
     XCTAssertFalse(drag(panes[1]))
+    XCTAssertEqual(status(panes[1]), noPlace)
     panes[1].view.listing.pressEnded()
 
     panes[2].tab.go(to: "/t")
@@ -464,6 +475,18 @@ final class DraggingOutTests: XCTestCase {
     }
 
     XCTAssertTrue(dragged, "a check that returned gave no place back")
+  }
+
+  /// Catches a tab that waits another time than its lister was made with, as when the hook by which
+  /// a UI test raises the wait no longer reaches the drag.
+  func testATabWaitsForItsDragAsLongAsItsListerSays() {
+    XCTAssertEqual(FolderLister().dragPatience, 0.5, "the app's own wait")
+
+    let lister = FolderLister(read: { _, _, _ in 0 }, dragPatience: 7)
+    let applet = FileExplorerApplet(showing: "/s", directories: .testing(), lister: lister)
+    defer { applet.close() }
+
+    XCTAssertEqual(applet.tab.patience, 7)
   }
 
   /// Catches a press that is no drag and still looks at the files, which on a mount that does not

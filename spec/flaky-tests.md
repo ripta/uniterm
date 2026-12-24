@@ -150,7 +150,7 @@ fixed ones.
   each later round read the text that round 8 had left.
 - Reproduced in the VM: with round 8 waiting for its copy before the close, the old body failed with the same
   messages.
-- Fix: "Judge each closed copy by whether it wrote first". Each round sets the clipboard again, and reads it just before
+- Fix: "Fix a flaky test of closing during a copy". Each round sets the clipboard again, and reads it just before
   the close to learn whether the copy had written. A copy that had not must say it was closed or gone, and must leave
   the clipboard alone. A second paused copy, whose one piece holds the whole output, fails without the write's own check.
 - N: none. The one sighting is local.

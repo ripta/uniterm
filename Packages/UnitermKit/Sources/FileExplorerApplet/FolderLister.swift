@@ -1,6 +1,6 @@
 import Darwin
-import Dispatch
 import FileWatching
+import Foundation
 import Synchronization
 
 /// One state of a listing. Every snapshot holds all that was read so far, in order, so a reader may
@@ -67,6 +67,9 @@ public final class FolderLister: Sendable {
 
   public static let defaultMaximumInFlight = 8
 
+  /// How long a drag waits for its files to answer. See `ExplorerTab.allowsDrag`.
+  public static let defaultDragPatience: TimeInterval = 0.5
+
   private final class Request: Sendable {
     let path: String
     let continuation: AsyncStream<FolderSnapshot>.Continuation
@@ -90,6 +93,9 @@ public final class FolderLister: Sendable {
     var queued: [Request] = []
   }
 
+  /// The wait of a drag from any folder this lists. Only a UI test gives the app another.
+  let dragPatience: TimeInterval
+
   private let read: Read
   private let settingApplies: SettingApplies
   private let maximumInFlight: Int
@@ -98,19 +104,21 @@ public final class FolderLister: Sendable {
     label: "dev.uniterm.file-explorer.listing", qos: .userInitiated, attributes: .concurrent)
   private let state = Mutex(State())
 
-  public convenience init() {
+  public convenience init(dragPatience: TimeInterval = FolderLister.defaultDragPatience) {
     self.init(
       read: { path, isCancelled, report in
         FolderReader.read(path, isCancelled: isCancelled, report: report)
-      }, watching: .system)
+      }, watching: .system, dragPatience: dragPatience)
   }
 
   /// With no `watching`, no folder is watched.
   init(
     read: @escaping Read, maximumInFlight: Int = FolderLister.defaultMaximumInFlight,
     settingApplies: @escaping SettingApplies = { FilesAndFolders.holds($0) },
-    watching: FolderWatching? = nil
+    watching: FolderWatching? = nil,
+    dragPatience: TimeInterval = FolderLister.defaultDragPatience
   ) {
+    self.dragPatience = dragPatience
     self.read = read
     self.settingApplies = settingApplies
     self.maximumInFlight = max(1, maximumInFlight)

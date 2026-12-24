@@ -25,8 +25,8 @@ final class FileExplorerUITests: UnitermUITestCase {
   }
 
   /// Catches an explorer the launcher cannot open, one that ignores the directory it was opened
-  /// from, rows whose name, kind, time, or size VoiceOver cannot reach or that come in the wrong order, a terminal split from
-  /// it that starts elsewhere, and a relaunch that loses its folder.
+  /// from, rows whose name, kind, time, or size VoiceOver cannot reach or that come in the wrong
+  /// order, a terminal split from it that starts elsewhere, and a relaunch that loses its folder.
   func testAnExplorerFollowsTheShellGivesItsFolderOnAndKeepsItOverARelaunch() throws {
     let folder = try makeFolder()
     try FileManager.default.createDirectory(
@@ -365,6 +365,9 @@ final class FileExplorerUITests: UnitermUITestCase {
   ///
   /// It also catches a drag over the limit that starts, carries part of the pick, or says nothing,
   /// and a refused drag that changes the pick.
+  ///
+  /// The app looks at 500 files before the drag starts, and waits half a second for them. The test
+  /// raises that wait, so a loaded machine refuses no drag it expects to start.
   func testADragOfManyPickedRowsLeavesTheAppRunning() throws {
     let folder = try makeFolder()
     let listed = folder.appendingPathComponent("listed", isDirectory: true)
@@ -388,7 +391,9 @@ final class FileExplorerUITests: UnitermUITestCase {
       "payload":{"startDirectory":"\(folder.path)","path":"\(first.path)"}}}}]}}]}
       """)
 
-    let app = launchApp(arguments: ["-NSQuitAlwaysKeepsWindows", "NO"])
+    let app = launchApp(
+      environment: ["UNITERM_TEST_DRAG_PATIENCE": "30"],
+      arguments: ["-NSQuitAlwaysKeepsWindows", "NO"])
     let window = mainWindow(in: app)
     let explorer = window.descendants(matching: .any)["file-explorer-view"]
     XCTAssertTrue(explorer.appears(timeout: 20), "no File Explorer pane")

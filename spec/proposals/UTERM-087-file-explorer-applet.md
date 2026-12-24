@@ -22,7 +22,7 @@
   what shipped. "How an applet meets the rule" and its M2 carry a "Superseded in part by UTERM-087" marker.
 - UTERM-015 — its catalog rule that no two applets claim one type at one rank. "Several applets may offer one type below
   its owner" relaxes it to one owner per type. UTERM-015 is implemented, so its text stays as the record of what
-  shipped. It gets a "Superseded in part by UTERM-087" marker when M7 changes the rule.
+  shipped. It has its "Superseded in part by UTERM-087" marker, added when M7 changed the rule.
 - UTERM-083 — its applet contract for saves under way. "A close or quit waits while a copy or move runs" widens it to
   copies and moves. It is implemented too, and gets the same marker when M12 widens the contract.
 
@@ -51,21 +51,27 @@
   affected. A helper process that uniterm can end would remove this, and `spec/ideas.md` holds that idea under "File
   explorer: run folder calls in a helper process". Accepted by the user for now, 2026-12-24. Amended 2026-12-24; see
   Decision Log.
-- ADR-08, no carve-out: a drag waits on the main thread, and AppKit then reads the dragged files there. A drag carries
-  at most 500 rows. It starts only once the folder and each file have answered a `stat` off the main thread. The main
-  thread waits up to 0.5 seconds for that check, which is itself a wait under this ADR, on work uniterm does not bound.
-  AppKit's own lookups follow on the main thread, about four for each file: `stat` and `getattrlist`, twice each. Each
-  form of file URL probed that uniterm's viewers read brings these calls, either as the drag starts or when a receiver
-  asks. A receiver inside uniterm also reads the URLs on the main thread whenever the drag enters it, however long the
-  drag has lasted. 500 rows held the main thread about 0.11 seconds on local files in the VM, and a slow mount that
-  answers can make them take longer. None of this is bounded: a mount that stops answering after the check, or one
-  that answers it from a cache, holds the whole app until it answers. No mount that stopped answering was tried. A run
-  best guess, waiting for the user's ruling. Amended 2026-12-24; see Decision Log.
+- ADR-07 and ADR-08, no carve-out: a drag waits on the main thread, and AppKit then reads the dragged files there. A
+  drag carries at most 500 rows. It starts only once the folder and each file have answered a `stat` off the main
+  thread. The main thread waits up to 0.5 seconds for that check, which is itself a wait under this ADR, on work uniterm
+  does not bound. AppKit's own lookups follow on the main thread, about four for each file: `stat` and `getattrlist`,
+  twice each. Each form of file URL probed that uniterm's viewers read brings these calls, either as the drag starts or
+  when a receiver asks. A receiver inside uniterm also reads the URLs on the main thread whenever the drag enters it,
+  however long the drag has lasted. 500 rows held the main thread about 0.11 seconds on local files in the VM, and a
+  slow mount that answers can make them take longer. None of this is bounded: a mount that stops answering after the
+  check, or one that answers it from a cache, holds the whole app until it answers. That hang takes every pane, so a
+  failure under one explorer is not held to its pane, as ADR-07 asks. What bounds the exposure is that only a drag the
+  user makes brings these calls, on at most 500 rows whose files have each answered. None of that bounds how long the
+  app is held. A receiver inside uniterm reads the files when the drag reaches it, which may be long after the check. No
+  mount that stopped answering was tried. A run best guess, waiting for the user's ruling. Amended 2026-12-24; see
+  Decision Log.
 - ADR-05 P4 and ADR-07, no carve-out: a drag check stuck on a mount that does not answer holds its thread until the
   mount does, after its tab or pane has closed, with nothing that shows it. At most 4 drag checks are out at once in the
-  whole app, and a stuck one counts until it returns. While all 4 are out, every drag from an explorer is refused until
-  one returns. Nothing else is affected: the checks run on a queue of their own, and take none of the places of
-  listings or folder checks. A run best guess, waiting for the user's ruling. Amended 2026-12-24; see Decision Log.
+  whole app, a stuck one counts until it returns, and a check of the same paths as one still out starts no second one.
+  While all 4 are stuck, every drag from an explorer is refused until one returns. The cap is what keeps the rest of the
+  app unaffected. The checks run on a queue of their own, but a queue draws on the threads the whole app shares, so the
+  queue alone would not. They take none of the places of listings or folder checks. A run best guess, waiting for the
+  user's ruling. Amended 2026-12-24; see Decision Log.
 
 ## Summary
 
@@ -418,9 +424,11 @@ Rationale: with one row, clearing ten files takes ten steps.
 
 **Decided by:** user, 2026-12-22
 **Pending override:** leave out of a drag and an open a row whose name is not valid UTF-8, and name it in the status
-line. Refuse a drag of more than 500 rows whole, with a line that gives the limit. A name shown repaired may be another
-file's, and AppKit's look at each dragged file holds the main thread for as long as there are files. See "ADR
-Deviations". This ships now. Recommended by the implementer of M8 (run best guess).
+line. Refuse a drag of more than 500 rows whole, with a line that gives the limit. Refuse a drag whose files do not
+answer within 0.5 seconds, and refuse drags while four checks of dragged files are stuck, each with a line that says so.
+A name shown repaired may be another file's, and AppKit's look at each dragged file holds the main thread for as long as
+there are files, or for as long as their mount does not answer. A stuck check holds a thread the whole app shares. See
+"ADR Deviations". This ships now. Recommended by the implementer of M8 (run best guess).
 
 ### Undo reverses a move, copy, rename, or Move to Trash
 
@@ -1158,8 +1166,12 @@ Amended 2026-12-24; see Decision Log.
   moved, so a press that is no drag starts nothing. A package test pins that through the table's own tracking. The
   main thread then waits for the whole look, where one begun at the press had the time until the pointer moved. A
   local drag is no later for it, and a slow volume can be refused sooner.
-- The looks run on a queue of the explorer's own, and at most 4 are out at once in the app. At that number a drag is
-  refused at once, in the words of a look that did not answer in time. A look that returns gives its place back.
+- The looks run on a queue of the explorer's own, and at most 4 are out at once in the app. A drag of the same paths
+  as a look still out, from any tab, waits on that one and starts no other. At that number a drag that needs a new look
+  is refused at once, and the line says that earlier drags still wait for files that do not answer. A look that returns
+  gives its place back.
+- The lister that every explorer pane shares holds the 0.5 second wait. A debug build raises it from
+  `UNITERM_TEST_DRAG_PATIENCE`, so the UI test of 500 rows does not depend on how fast the files answer.
 - A new attempt clears the line of the one before, and VoiceOver reads each refusal, also one in the same words. A
   look that did not answer reads "has not answered in time", since a healthy slow share can miss the wait too.
 - AppKit calls `canDragRows` with every press, so the first row it asks a URL for decides whether the drag may start.
@@ -1631,6 +1643,18 @@ Amended 2026-12-24; see Decision Log.
   drag look.
 - 2026-12-24: "Entries drag out, and files drop in" now says what the user decided on this day: a file dragged to another
   app may be moved or copied, the app which takes the drop does the work, and undoing it is that app's.
+- 2026-12-24 (run best guess): a drag refused because 4 looks are out now says that earlier drags still wait for files
+  that do not answer. The words of a late look blamed the current folder, which had not been asked.
+- 2026-12-24 (run best guess): a look still out is not started again, from any tab of the app. Each tab had remembered
+  its last look only, so a drag of one row, another, and the first again started the first look twice.
+- 2026-12-24 (run best guess, override pending): the pending override under "Several rows can be picked" now also names
+  the refusal of a drag whose files do not answer in time, and of drags while 4 looks are stuck.
+- 2026-12-24 (run best guess, for the user to rule on): the entry under "ADR Deviations" on AppKit's lookups now names
+  ADR-07 beside ADR-08, since a hang there takes every pane. The entry on a stuck look now gives the cap, not the queue,
+  as the reason that the rest of the app is unaffected.
+- 2026-12-24: ADR candidate (cuts across the system): uniterm never repairs a name or path and then judges or acts on
+  the repaired text. It holds for the read scope, script input files, and the explorer's open and drag, and it replaces
+  repair that had shipped. Undecided. Found in UTERM-087 M8.
 
 ## References
 

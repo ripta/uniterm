@@ -25,8 +25,8 @@ public protocol TabOpening: TabAddressing {
   var newTabHint: DirectoryHint? { get }
 
   /// Opens a tab after the selected one and selects it. The directory is where the tab starts, and
-  /// the caller has resolved it, so the applet checks nothing it is given. Returns the new tab's ID, or nil
-  /// when the tab did not open. The tab starts its session at once.
+  /// the caller has resolved it, so the applet checks nothing it is given. Returns the new tab's
+  /// ID, or nil when the tab did not open. The tab starts its session at once.
   ///
   /// The caller is the program that asked, or nil for the user. An applet that keeps tab owners
   /// records it as the new tab's owner.
