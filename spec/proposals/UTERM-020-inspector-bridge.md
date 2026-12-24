@@ -2,7 +2,7 @@
 
 **Status:** implemented
 **Created:** 2026-11-11
-**Updated:** 2026-12-01
+**Updated:** 2026-12-23
 
 ## Dependencies
 
@@ -234,6 +234,8 @@ This adds compatibility records and a release-maintenance obligation to the exis
 
 Rationale: a selector can keep its name while its signature or behavior changes. Enabling first and warning cannot
 protect a running terminal session from that failure. Converged in one critic pass.
+
+Changed by the user on 2026-12-23; see Decision Log.
 
 ### Raw events
 
@@ -1958,6 +1960,16 @@ and `next-raw-events`. The measurements and the best guesses are in the Decision
      it tested is replaced by one that compares the names a report adds with the private names the commands declare.
      A UI test in `UITests/BrowserRemoteUITests.swift` lists the private capabilities in the running app, receives a
      console message from a watched page, and runs a script with browser script alone that opens no pop-up.
+- 2026-12-23: Changed by the user. Untested macOS builds: no hard gate by macOS version. A private capability is not
+  turned off because of the macOS build, the WebKit version, or the architecture the app runs on, nor because the
+  adapter's sources changed since a record was made. The check of each private class and each selector's type
+  encoding stays, at startup and at every call. The compatibility record may note which versions were tried. The
+  user revisits a version gate if the capabilities prove brittle, such as by crashing often.
+  1. As built, under that decision: a capability is on when any entry of the record passes it, and off when none
+     does. So heap snapshot, network throttle, and timezone stay off on every build. A smoke run replaces its own
+     build's entry and keeps the others.
+  2. `scripts/private-webkit-signatures.sh` reports a Mac's classes and selectors against the table, with no Xcode.
+     Reports so far are in `spec/private-webkit-signature-reports.md`.
 
 ## References
 

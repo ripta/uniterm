@@ -7,8 +7,6 @@ public enum PrivateUnavailableReason: Equatable, Sendable, CustomStringConvertib
   case classMissing(String)
   case selectorProblem(String)
   case recordUnreadable(String)
-  case unknownBuild(String)
-  case staleRevision(recorded: [String], current: String)
   case noResult
   case notPassed(String)
   case prerequisitesChanged
@@ -20,14 +18,10 @@ public enum PrivateUnavailableReason: Equatable, Sendable, CustomStringConvertib
     case .classMissing(let name): return "the private class \(name) is missing"
     case .selectorProblem(let why): return why
     case .recordUnreadable(let why): return "no compatibility record: \(why)"
-    case .unknownBuild(let build): return "the smoke tests recorded no pass for \(build)"
-    case .staleRevision(let recorded, let current):
-      return "the record covers adapter revision \(recorded.joined(separator: ", ")) "
-        + "and this build ships \(current)"
     case .noResult: return "the record has no result for this capability"
     case .notPassed(let why): return "the record's result is \(why)"
     case .prerequisitesChanged:
-      return "the record checked other prerequisites than this build needs"
+      return "the record's passes checked other prerequisites than this build needs"
     case .dependsOn(let name): return "it needs \(name), which is unavailable"
     }
   }
@@ -124,9 +118,11 @@ public struct PrivateCapabilityGate: Sendable {
 /// Decides which private capabilities this build may use. It does lookups only. It creates no web
 /// view, starts no inspector, and waits on nothing, so it runs in milliseconds at startup and in
 /// the unit tests.
+///
+/// The macOS build the app runs on never decides. What protects a call on any build is the check of
+/// each private class and each selector's encoding, here and again at the call. The record says
+/// which capabilities work at all: one that no recorded build passes stays off everywhere.
 struct PrivateCapabilityProbe {
-  var build: WebKitCompatibilityRecord.Tuple
-  var revision: String
   var record: Result<WebKitCompatibilityRecord, WebKitCompatibilityRecord.Failure>
   var relayAllowed: Set<PrivateCapability>
   var classNamed: (String) -> AnyClass?
@@ -136,7 +132,6 @@ struct PrivateCapabilityProbe {
     _ = WKWebView.self
 
     return PrivateCapabilityProbe(
-      build: .current(), revision: AdapterRevision.current,
       record: WebKitCompatibilityRecord.bundled(),
       relayAllowed: PrivateIngress.relayAllowed, classNamed: { NSClassFromString($0) })
   }
@@ -198,27 +193,20 @@ struct PrivateCapabilityProbe {
   private func recordedAvailability(
     of capability: PrivateCapability, in record: WebKitCompatibilityRecord
   ) -> PrivateAvailability {
-    let sameBuild = record.entries.filter { $0.matchesBuild(build) }
+    // Every recorded build counts, whichever build the app runs on and whichever adapter revision
+    // the entry was made at. A build nobody tested keeps the capability, and so does a change to
+    // the adapter's sources.
+    let results = record.entries.compactMap { $0.capabilities[capability.capabilityName] }
 
-    guard !sameBuild.isEmpty else {
-      return .unavailable(
-        .unknownBuild("\(build.macOSBuild), WebKit \(build.webKitVersion), \(build.architecture)"))
+    guard let first = results.first else { return .unavailable(.noResult) }
+
+    let passes = results.filter { $0.outcome == .pass }
+
+    guard !passes.isEmpty else {
+      return .unavailable(.notPassed("\(first.outcome.rawValue): \(first.detail)"))
     }
 
-    guard let entry = sameBuild.first(where: { $0.adapterRevision == revision }) else {
-      return .unavailable(
-        .staleRevision(recorded: sameBuild.map(\.adapterRevision), current: revision))
-    }
-
-    guard let result = entry.capabilities[capability.capabilityName] else {
-      return .unavailable(.noResult)
-    }
-
-    guard result.outcome == .pass else {
-      return .unavailable(.notPassed("\(result.outcome.rawValue): \(result.detail)"))
-    }
-
-    guard result.prerequisites == capability.prerequisites else {
+    guard passes.contains(where: { $0.prerequisites == capability.prerequisites }) else {
       return .unavailable(.prerequisitesChanged)
     }
 

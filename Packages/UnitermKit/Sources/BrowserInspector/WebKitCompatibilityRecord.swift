@@ -3,8 +3,8 @@ import WebKit
 
 /// The smoke-test record the app ships. Each entry names one macOS build, WebKit version, CPU
 /// architecture, and adapter revision, with a result and the prerequisites it checked for each
-/// capability. A capability is available only when an entry matches the running build exactly and
-/// its result there is a pass.
+/// capability. A capability is available when any entry passes it. The build and the revision say
+/// where and when a result was seen. They never turn a capability off.
 ///
 /// The record is read at startup from a bundled file. The parser accepts nothing it does not know.
 /// An unknown format, an unknown field, a value of the wrong type, or a file past the size cap fails
@@ -43,11 +43,6 @@ struct WebKitCompatibilityRecord: Equatable, Sendable {
     var adapterRevision: String
     var recorded: String
     var capabilities: [String: CapabilityResult]
-
-    func matchesBuild(_ build: Tuple) -> Bool {
-      macOSBuild == build.macOSBuild && webKitVersion == build.webKitVersion
-        && architecture == build.architecture
-    }
   }
 
   /// The running build, as an entry names it.
@@ -223,29 +218,16 @@ struct WebKitCompatibilityRecord: Equatable, Sendable {
     return data
   }
 
-  /// Replaces the entry for the same build and revision, drops entries for an older adapter
-  /// revision, and returns the revisions it dropped.
-  @discardableResult
-  mutating func record(_ entry: Entry, current revision: String) -> [String] {
-    var dropped: [String] = []
-
+  /// Replaces the entry for the same build, and keeps every other build's entry, whatever adapter
+  /// revision it was made at. A run on one build says nothing about another.
+  mutating func record(_ entry: Entry) {
     entries.removeAll { existing in
-      if existing.adapterRevision != revision {
-        dropped.append(
-          "\(existing.macOSBuild) \(existing.architecture) \(existing.adapterRevision)")
-
-        return true
-      }
-
-      return existing.macOSBuild == entry.macOSBuild
-        && existing.webKitVersion == entry.webKitVersion
+      existing.macOSBuild == entry.macOSBuild && existing.webKitVersion == entry.webKitVersion
         && existing.architecture == entry.architecture
     }
 
     entries.append(entry)
     entries.sort { ($0.macOSBuild, $0.architecture) < ($1.macOSBuild, $1.architecture) }
-
-    return dropped
   }
 
   // MARK: Loading

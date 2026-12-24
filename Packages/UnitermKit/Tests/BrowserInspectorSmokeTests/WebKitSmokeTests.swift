@@ -153,9 +153,7 @@ final class WebKitSmokeTests: XCTestCase {
       recorded: Self.today(),
       capabilities: Dictionary(
         uniqueKeysWithValues: recorder.results.map { ($0.key.capabilityName, $0.value) }))
-    let dropped = record.record(entry, current: AdapterRevision.current)
-
-    for line in dropped { print("WEBKIT-SMOKE dropped a stale entry: \(line)") }
+    record.record(entry)
 
     try record.encoded().write(to: file, options: .atomic)
 

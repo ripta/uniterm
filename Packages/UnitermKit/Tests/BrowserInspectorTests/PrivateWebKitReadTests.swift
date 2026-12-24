@@ -20,14 +20,13 @@ final class PrivateWebKitReadTests: XCTestCase {
   }
 
   /// A probe over an empty record keeps every capability off. The read still answers, so hang
-  /// recovery works on a build the smoke tests have not passed.
+  /// recovery works whatever the record holds.
   func testTheReadAnswersWhileTheRecordKeepsEveryCapabilityOff() async throws {
     let fixture = InspectorFixture()
 
     await fixture.load()
 
     let probe = PrivateCapabilityProbe(
-      build: .current(), revision: AdapterRevision.current,
       record: .success(WebKitCompatibilityRecord(entries: [])),
       relayAllowed: PrivateIngress.relayAllowed,
       classNamed: { NSClassFromString($0) })
@@ -35,14 +34,13 @@ final class PrivateWebKitReadTests: XCTestCase {
     XCTAssertTrue(probe.report().available.isEmpty)
     XCTAssertNotNil(
       PrivateWebKit.contentProcessIdentifier(of: fixture.webView),
-      "hang recovery must work on a build the smoke tests have not passed")
+      "hang recovery must work whatever the record holds")
   }
 
-  /// The cookie write the app awaits at quit. Like the read, it runs on a build the smoke tests
-  /// have not passed, since an unrecorded build is exactly where a login would be lost.
+  /// The cookie write the app awaits at quit. Like the read, it runs whatever the record holds, since
+  /// a login must not be lost where every capability is off.
   func testTheCookieWriteAnswersWhileTheRecordKeepsEveryCapabilityOff() async {
     let probe = PrivateCapabilityProbe(
-      build: .current(), revision: AdapterRevision.current,
       record: .success(WebKitCompatibilityRecord(entries: [])),
       relayAllowed: PrivateIngress.relayAllowed,
       classNamed: { NSClassFromString($0) })
