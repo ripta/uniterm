@@ -15,7 +15,8 @@ public struct HelperLocation: Sendable, Equatable {
   /// helper. A release build never reads it, so the environment cannot swap a decoder.
   public static func bundled(named name: String, debugOverride: String) -> HelperLocation {
     #if DEBUG
-      if let path = ProcessInfo.processInfo.environment[debugOverride], !path.isEmpty {
+      if let path = getenv(debugOverride).flatMap({ String(validatingCString: $0) }), !path.isEmpty
+      {
         return HelperLocation(url: URL(fileURLWithPath: path))
       }
     #endif

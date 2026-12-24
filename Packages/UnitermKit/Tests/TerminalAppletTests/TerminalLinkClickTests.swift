@@ -793,3 +793,37 @@ private final class BareHost: AppletHost {
   ) {}
   func applet(_ applet: any Applet, sessionEnded tab: AppletTabID, pid: pid_t, started: Int) {}
 }
+
+extension TerminalLinkClickTests {
+  /// Catches a link that is not valid UTF-8, in its bytes or in the path it encodes, that opens
+  /// something or is refused for another reason.
+  func testALinkThatIsNotUTF8IsRefusedAndSaysSo() async {
+    let (applet, _, host, session) = makeApplet()
+
+    XCTAssertEqual(TerminalLinkTarget.classify("file:///tmp/a%FF"), .refused(.notUTF8))
+    XCTAssertEqual(TerminalLinkTarget.classify("file://%FF/tmp/x"), .refused(.notUTF8))
+
+    session.onEvent?(.linkOpenRequested(nil))
+    XCTAssertNil(applet.linkClick)
+    XCTAssertEqual(host.posts.map(\.text), [TerminalLinkRefusal.notUTF8.message])
+    XCTAssertTrue(host.openedFiles.isEmpty)
+  }
+
+  /// Catches a tab that keeps the folder it had, or says nothing, when the shell reports one whose
+  /// name is not valid UTF-8. A second such report says nothing more.
+  func testAReportedFolderThatIsNotUTF8LeavesTheFolderUnknownAndSaysSo() {
+    let (applet, _, host, session) = makeApplet()
+
+    session.onEvent?(.workingDirectoryChanged("/synthetic/a"))
+    session.onEvent?(.workingDirectoryChanged(nil))
+    session.onEvent?(.workingDirectoryChanged(nil))
+
+    XCTAssertNil(applet.tabs[0].workingDirectory)
+    XCTAssertEqual(
+      host.posts.map(\.text).filter { $0.contains("UTF-8") },
+      [
+        "The shell reported a folder whose name is not valid UTF-8, so this tab's folder is not known."
+      ]
+    )
+  }
+}

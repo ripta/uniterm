@@ -18,6 +18,13 @@ print("loader: \(loaderKeys.isEmpty ? "none" : loaderKeys.joined(separator: " ")
 print("marker: \(environment["UNITERM_LOADER_SCRUBBED"] == nil ? "none" : "set")")
 print("directory: \(FileManager.default.currentDirectoryPath)")
 
+// The value's own bytes, since `environment` repairs one that is not valid UTF-8.
+if let raw = getenv("UNITERM_TEST_RAW") {
+  let bytes = UnsafeRawBufferPointer(start: raw, count: strlen(raw))
+
+  print("raw: \(bytes.map { String($0, radix: 16) }.joined(separator: " "))")
+}
+
 /// The connection, kept open for "exec" mode.
 nonisolated(unsafe) var kept: FramedSocket?
 

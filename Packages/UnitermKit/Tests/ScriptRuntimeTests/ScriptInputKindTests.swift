@@ -158,6 +158,32 @@ final class ScriptInputKindTests: XCTestCase {
     XCTAssertEqual(try InputFile.read(deck.path).images, ["ok.png"])
   }
 
+  /// Catches a deck that drops an image whose name is not valid UTF-8 without saying so, or that
+  /// lists the file its repaired name names.
+  func testAnImageWhoseNameIsNotUTF8IsLeftOutAndSaidSo() throws {
+    let deck = try folder("deck")
+    _ = try file("a\u{FFFD}.png", in: deck)
+
+    let name = Array("a".utf8) + [0xFF] + Array(".png".utf8)
+    let fake = UnsafeMutablePointer<dirent>.allocate(capacity: 1)
+    defer { fake.deallocate() }
+
+    fake.initialize(to: dirent())
+    fake.pointee.d_namlen = UInt16(name.count)
+    withUnsafeMutableBytes(of: &fake.pointee.d_name) { $0.copyBytes(from: name) }
+
+    var listed = false
+    let input = try InputFile.read(
+      deck.path,
+      nextEntry: { _ in
+        defer { listed = true }
+        return listed ? nil : fake
+      })
+
+    XCTAssertEqual(input.images, [])
+    XCTAssertTrue(input.warning?.contains("not valid UTF-8") == true, "\(input.warning ?? "none")")
+  }
+
   /// Catches an off-by-one at each listing limit, with the limits as parameters so the test needs
   /// no thousands of files.
   func testEachListingLimitHoldsAtItsEdgeAndRefusesPastIt() throws {

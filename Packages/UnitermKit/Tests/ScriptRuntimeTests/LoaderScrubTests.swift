@@ -79,11 +79,11 @@ final class LoaderScrubTests: XCTestCase {
   /// returns its reason, and so does a command that cannot find its own path.
   func testAFailedExecReturnsItsReasonAndNeverProceeds() {
     let missing = LoaderScrub.exec(
-      path: "/nonexistent/uniterm", arguments: ["uniterm"], entries: [])
+      path: Array("/nonexistent/uniterm".utf8), arguments: [Array("uniterm".utf8)], entries: [])
 
     XCTAssertEqual(missing, String(cString: strerror(ENOENT)))
     XCTAssertEqual(
-      LoaderScrub.exec(path: nil, arguments: ["uniterm"], entries: []),
+      LoaderScrub.exec(path: nil, arguments: [Array("uniterm".utf8)], entries: []),
       "the command's own path is unknown")
   }
 

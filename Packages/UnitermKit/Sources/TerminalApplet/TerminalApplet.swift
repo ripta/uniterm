@@ -1611,6 +1611,9 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
 
   // MARK: Events
 
+  private static let unnamedDirectoryNotice =
+    "The shell reported a folder whose name is not valid UTF-8, so this tab's folder is not known."
+
   private func handle(_ event: TerminalEvent, in tab: Tab) {
     let isSelected = tab === selectedTab
 
@@ -1633,6 +1636,10 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
 
       if tab.workingDirectory != before { tabStore.markChanged(tab.id) }
 
+      if path == nil, before != nil {
+        alerts.deliver(.warning, Self.unnamedDirectoryNotice, from: self, to: host)
+      }
+
       reportTabs()
 
       if isSelected {
@@ -1650,6 +1657,11 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
       if isSelected { updateLinkPreview() }
 
     case .linkOpenRequested(let text):
+      guard let text else {
+        refuse(.notUTF8)
+        return
+      }
+
       if let click = openLink(text, in: tab) { linkClick = click }
 
     case .remoteHostReported(let host):

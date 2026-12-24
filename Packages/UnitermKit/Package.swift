@@ -353,7 +353,9 @@ let package = Package(
     // no Janet, so the app, the helper, and the fuzzers read one meaning from the same bytes.
     .target(name: "QuestionForm", dependencies: ["ControllerPackage", "ScriptWire"]),
     // The helper side of scripting. It owns the one Janet VM of its process, on its main thread.
-    .target(name: "ScriptRuntime", dependencies: ["CJanet", "ControllerPackage", "ScriptWire"]),
+    .target(
+      name: "ScriptRuntime",
+      dependencies: ["CJanet", "ControllerPackage", "ScriptWire", "SourceAccess"]),
     // A thin main over ScriptRuntime, so tests can run a helper without the hardened runtime. The
     // shipped command is the Xcode target UnitermCLI.
     .executableTarget(name: "ScriptHelper", dependencies: ["ScriptRuntime"]),

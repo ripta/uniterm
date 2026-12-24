@@ -211,8 +211,9 @@ public struct TerminalProcessIdentity: Sendable, Equatable {
 public enum TerminalEvent: Sendable {
   case titleChanged(String)
 
-  /// The shell reported its directory with OSC 7. The value is a path.
-  case workingDirectoryChanged(String)
+  /// The shell reported its directory with OSC 7. The value is a path. It is nil when the reported
+  /// path is not valid UTF-8, so the directory is not known.
+  case workingDirectoryChanged(String?)
 
   /// The session's child process started. The identity names the process libghostty spawned,
   /// never one a program claims. It arrives on the main actor shortly after the session starts,
@@ -235,9 +236,10 @@ public enum TerminalEvent: Sendable {
   /// from it. Nothing is looked up for it. A program chose it.
   case linkHovered(String?)
 
-  /// The user clicked a link with Command held. The text is the same kind as the hover's. The
-  /// engine opens nothing, so the owner decides what the click does.
-  case linkOpenRequested(String)
+  /// The user clicked a link with Command held. The text is the same kind as the hover's, and nil
+  /// when the link is not valid UTF-8. The engine opens nothing, so the owner decides what the click
+  /// does.
+  case linkOpenRequested(String?)
 
   /// A program reported a working directory that names another host with OSC 7. The engine does not
   /// adopt it, and `workingDirectory` keeps its value.

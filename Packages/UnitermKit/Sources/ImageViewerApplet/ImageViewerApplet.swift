@@ -126,6 +126,9 @@ final class ImageTab: ViewerTab {
   }
   var scanGeneration = 0
   var reloadBuffer: [ListedImage]?
+
+  /// How many images the scan under way, or the last one, left out for their names.
+  var scanLeftOut = 0
   var scannedOrder: (sort: ImageSort, images: [ListedImage])?
   var sortGeneration = 0
 

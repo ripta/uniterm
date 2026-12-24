@@ -335,7 +335,8 @@ extension MainWindowController {
 
   /// The checks that read the disk. A copy made here is removed again when a later check fails.
   nonisolated static func verifyPackage(
-    at path: String, keys: [String], directory: String, runsRoot: URL
+    at path: String, keys: [String], directory: String, runsRoot: URL,
+    reading: RealPath.Reader = RealPath.system
   ) -> Result<ExecPackageRun, PackageFailure> {
     let verified: VerifiedDriverPackage
 
@@ -361,9 +362,20 @@ extension MainWindowController {
     var folder: String?
 
     if verified.descriptor.readsStartFolder {
+      let real = RealPath.of(directory, reading: reading)
+
+      if real == .notUTF8 {
+        verified.snapshot.remove()
+        return .failure(
+          PackageFailure(
+            text:
+              "The real path of the folder \(directory) is not valid UTF-8, and the package reads the folder it starts in. Rename the part that is not. Nothing ran."
+          ))
+      }
+
       var isFolder: ObjCBool = false
 
-      guard let resolved = HostLaunchScope.resolved(directory),
+      guard let resolved = real.value,
         FileManager.default.fileExists(atPath: resolved, isDirectory: &isFolder), isFolder.boolValue
       else {
         verified.snapshot.remove()

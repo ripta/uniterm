@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 
 /// Which shell a terminal tab runs. uniterm picks it once, for a new tab and for a restored tab
 /// alike, and hands it to libghostty as the tab's command. So the two cannot run different shells,
@@ -14,6 +15,8 @@ import Foundation
 enum ShellPick {
   /// The shell with no passwd entry and no `SHELL`, as libghostty falls back.
   static let fallback = "/bin/sh"
+
+  private static let logger = Logger(subsystem: "dev.uniterm.app", category: "terminal")
 
   /// - Parameters:
   ///   - environment: The engine's base without the scrubbed variables. libghostty reads its own
@@ -43,11 +46,21 @@ enum ShellPick {
     var passwdShell: String?
 
     if let entry = getpwuid(getuid()), let shell = entry.pointee.pw_shell {
-      passwdShell = String(cString: shell)
+      passwdShell = String(validatingCString: shell)
+    }
+
+    var strings = environment.strings
+
+    // A repaired `SHELL` can name another program, so one that is not valid UTF-8 counts as unset.
+    if let shell = environment.variables[Array("SHELL".utf8)],
+      String(validating: shell, as: UTF8.self) == nil
+    {
+      strings["SHELL"] = nil
+      logger.warning("ignored SHELL, since it is not valid UTF-8")
     }
 
     return path(
-      environment: environment.strings, parentIsInit: getppid() == 1,
+      environment: strings, parentIsInit: getppid() == 1,
       passwdShell: passwdShell)
   }
 

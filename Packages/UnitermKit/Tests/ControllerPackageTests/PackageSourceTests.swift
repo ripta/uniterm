@@ -209,3 +209,38 @@ final class PackageSourceTests: XCTestCase {
     XCTAssertEqual(Set(contents.files.keys), ["main.janet"])
   }
 }
+
+extension PackageSourceTests {
+  /// Catches an unlisted file whose name is not valid UTF-8 that passes the package's check under a
+  /// repaired name. The bytes are injected, since the local disk refuses such names.
+  func testAnEntryWhoseNameIsNotUTF8FailsTheListing() throws {
+    let builder = ControllerPackageBuilder(files: ["main.janet": main])
+    let package = try builder.write()
+
+    try Data().write(to: package.appendingPathComponent("extra"))
+
+    let root = Darwin.open(package.path, O_RDONLY | O_DIRECTORY)
+    defer { close(root) }
+
+    XCTAssertThrowsError(
+      try PackageFiles.listTree(
+        root, what: "the package",
+        entryBytes: { $0 == Array("extra".utf8) ? $0 + [0xFF] : $0 })
+    ) {
+      XCTAssertEqual(
+        "\($0)",
+        "\(ControllerPackageError.contents("the package holds \"extra\u{FFFD}\", whose name is not valid UTF-8. Rename or remove it."))"
+      )
+    }
+  }
+
+  /// Catches a launch scope's program that is compared by a repaired real path, which is another
+  /// program's.
+  func testARealPathThatIsNotUTF8ResolvesToNoProgram() {
+    let bytes = Array("/bin/l".utf8) + [0xFF]
+
+    XCTAssertNil(HostLaunchScope.resolved("/anything", reading: { _ in bytes }))
+    XCTAssertEqual(
+      HostLaunchScope.resolved("/anything", reading: { _ in Array("/bin/ls".utf8) }), "/bin/ls")
+  }
+}

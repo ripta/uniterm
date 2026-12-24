@@ -932,3 +932,45 @@ final class ImageViewerNavigationTests: XCTestCase {
     XCTAssertEqual(current, "b.png")
   }
 }
+
+extension ImageViewerNavigationTests {
+  /// Entry names with a byte that is not UTF-8 put into each name that starts with `bad`. The local
+  /// disk refuses such names.
+  private var spoiledNames: ScanPace {
+    ScanPace(entryBytes: { bytes in
+      bytes.starts(with: Array("bad".utf8)) ? [0xFF] + bytes : bytes
+    })
+  }
+
+  /// Catches a folder whose images with names that are not UTF-8 are listed under repaired names,
+  /// or are left out without a word, on the first listing and on a reload.
+  func testTheUserIsToldOfImagesLeftOutForTheirNames() async throws {
+    try write("a.png", "bad1.png", "bad2.png")
+
+    let (applet, host) = panes.make(scanPace: spoiledNames)
+    try applet.replaceSource(with: folder, startDirectory: folder.path)
+
+    let complete = await listed(applet)
+    XCTAssertTrue(complete)
+    XCTAssertEqual(applet.listing.images.map(\.name), ["a.png"])
+    XCTAssertEqual(
+      host.posts.map(\.text).filter { $0.contains("UTF-8") },
+      ["2 images are not listed, since their names are not valid UTF-8."])
+  }
+
+  /// Catches a folder of only such images that is called empty.
+  func testAFolderWhoseImagesAllHaveSuchNamesSaysSo() async throws {
+    try write("bad1.png")
+
+    let (applet, _) = panes.make(scanPace: spoiledNames)
+    try applet.replaceSource(with: folder, startDirectory: folder.path)
+
+    let told = await Harness.eventually {
+      if case .problem(let message) = applet.phase { return message.text.contains("UTF-8") }
+
+      return false
+    }
+
+    XCTAssertTrue(told)
+  }
+}

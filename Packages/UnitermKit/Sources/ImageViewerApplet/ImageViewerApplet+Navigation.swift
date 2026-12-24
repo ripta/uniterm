@@ -21,6 +21,7 @@ extension ImageTab {
     scanTask?.cancel()
     scanGeneration += 1
     reloadBuffer = reload ? [] : nil
+    scanLeftOut = 0
 
     let generation = scanGeneration
     let stream = FolderScan.updates(
@@ -55,6 +56,9 @@ extension ImageTab {
       }
 
       refresh()
+
+    case .leftOut(let count):
+      scanLeftOut = count
 
     case .ordered(let sort, let images):
       scannedOrder = (sort, images)
@@ -95,6 +99,10 @@ extension ImageTab {
       showNoImages()
     }
 
+    if listing.count > 0, scanLeftOut > 0 {
+      notify(.warning, LeftOutImages.notice(scanLeftOut), delivery: .message)
+    }
+
     refresh()
     maybePrefetch()
   }
@@ -119,7 +127,10 @@ extension ImageTab {
 
   private func showNoImages() {
     let path = folder?.path ?? record.path ?? ""
-    let text = SourceLoadFailure.noImages(folder: path).localizedDescription
+    let text =
+      scanLeftOut > 0
+      ? LeftOutImages.noneListed(folder: path)
+      : SourceLoadFailure.noImages(folder: path).localizedDescription
 
     phase = .problem(PaneMessage(text: text, offersOpen: true, offersRetry: false))
     notify(.warning, text, delivery: .historyOnly)
@@ -142,7 +153,12 @@ extension ImageTab {
 
   private func applyReload(_ scanned: [ListedImage], ordered: [ListedImage]?) {
     guard !scanned.isEmpty else {
-      notify(.warning, "The folder has no images in it now.", delivery: .message)
+      let text =
+        scanLeftOut > 0
+        ? LeftOutImages.noneListed(folder: folder?.path ?? record.path ?? "")
+        : "The folder has no images in it now."
+
+      notify(.warning, text, delivery: .message)
       return
     }
 
@@ -156,9 +172,14 @@ extension ImageTab {
     prefetchFailed = []
     dropPrefetched()
 
-    notify(
-      .info, "Reloaded. \(listing.count.formatted()) \(listing.count == 1 ? "image" : "images").",
-      delivery: .message)
+    let reloaded =
+      "Reloaded. \(listing.count.formatted()) \(listing.count == 1 ? "image" : "images")."
+
+    if scanLeftOut > 0 {
+      notify(.warning, "\(reloaded) \(LeftOutImages.notice(scanLeftOut))", delivery: .message)
+    } else {
+      notify(.info, reloaded, delivery: .message)
+    }
 
     if !outcome.kept { pump() }
 

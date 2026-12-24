@@ -312,6 +312,7 @@ extension ImageTab {
     let sort = record.sort
     let stream = FolderScan.updates(of: folder, supporting: types, sort: sort, pace: scanPace)
     var first: ListedImage?
+    var leftOut = 0
 
     scan: for await update in stream {
       try requireCurrent(job)
@@ -327,6 +328,9 @@ extension ImageTab {
         throw AsideFailure(
           code: .unreadable, message: error.localizedDescription, path: job.file.path)
 
+      case .leftOut(let count):
+        leftOut = count
+
       case .ordered, .finished:
         break
       }
@@ -337,7 +341,9 @@ extension ImageTab {
     guard let first else {
       throw AsideFailure(
         code: .noImages,
-        message: SourceLoadFailure.noImages(folder: folder.path).localizedDescription,
+        message: leftOut > 0
+          ? LeftOutImages.noneListed(folder: folder.path)
+          : SourceLoadFailure.noImages(folder: folder.path).localizedDescription,
         path: job.file.path)
     }
 

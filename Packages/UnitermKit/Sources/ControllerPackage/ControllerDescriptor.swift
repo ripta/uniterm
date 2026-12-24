@@ -762,12 +762,9 @@ public struct HostLaunchScope: Hashable, Sendable {
   /// `path` with every link in it resolved, or nil when nothing is there. A launch's folder is
   /// compared and entered in this form, so a link inside an approved folder cannot lead a driver
   /// out of it.
-  public static func resolved(_ path: String) -> String? {
-    guard let pointer = realpath(path, nil) else { return nil }
-
-    defer { free(pointer) }
-
-    return String(cString: pointer)
+  public static func resolved(_ path: String, reading: RealPath.Reader = RealPath.system) -> String?
+  {
+    RealPath.of(path, reading: reading).value
   }
 
   static func isPlainAbsolute(_ path: String) -> Bool {

@@ -1,6 +1,7 @@
 import AppKit
 import BrowserTestSupport
 import Darwin
+import SourceAccess
 import Theme
 import WebKit
 import XCTest
@@ -1053,4 +1054,38 @@ private final class RecordingSchemeTask: NSObject, @MainActor WKURLSchemeTask {
   }
 
   func didFailWithError(_ error: any Error) {}
+}
+
+extension MarkdownViewTests {
+  /// Catches an image named by bytes that are not valid UTF-8, which the page repairs, being read
+  /// from the file that really has the repaired name. A document that names that file is served it.
+  func testAnImageNamedByBytesThatAreNotUTF8IsNotRead() async throws {
+    let scratch = try scratchFolder()
+
+    try Pixels.png(width: 2).write(to: scratch.url.appendingPathComponent("a\u{FFFD}.png"))
+
+    let rig = try await MarkdownRig.make()
+    defer { rig.close() }
+
+    let folder = try ConfinedFile.Folder.at(path: scratch.url.path).get()
+    let named = await rig.show("![a](a\u{FFFD}.png)", folder: scratch.url)
+    XCTAssertTrue(named)
+
+    let loaded = await rig.imageLoaded("img")
+    XCTAssertTrue(loaded)
+
+    let before = rig.renders
+    let bytes = Data("![a](a".utf8) + Data([0xFF]) + Data(".png)".utf8)
+
+    rig.view.show(document: MarkdownDocument(text: bytes, folder: folder), anchor: nil)
+
+    let shown = await rig.eventually { rig.renders > before }
+    XCTAssertTrue(shown)
+
+    let settled = await rig.imageSettled("img")
+    XCTAssertTrue(settled)
+
+    let width = await rig.number("return document.querySelector('img').naturalWidth", [:])
+    XCTAssertEqual(width, 0)
+  }
 }

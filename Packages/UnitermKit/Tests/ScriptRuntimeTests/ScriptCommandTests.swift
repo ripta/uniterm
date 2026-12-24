@@ -2,6 +2,7 @@ import CJanet
 import Darwin
 import Foundation
 import ScriptWire
+import SourceAccess
 import XCTest
 
 @testable import ScriptRuntime
@@ -58,7 +59,7 @@ final class ScriptCommandTests: XCTestCase {
   }
 
   private func refusal(_ path: URL) -> String? {
-    ScriptCommandLocation.refusal(forResolved: ScriptCommandLocation.realpath(path.path))
+    ScriptCommandLocation.refusal(forResolved: RealPath.of(path.path).value)
   }
 
   /// Catches a command that refuses its own bundle, or accepts a copy. The bundle's helper passes.
@@ -104,6 +105,8 @@ final class ScriptCommandTests: XCTestCase {
     XCTAssertNil(refusal(good))
     XCTAssertNotNil(refusal(bad))
     XCTAssertNotNil(ScriptCommandLocation.refusal(forResolved: nil))
+    XCTAssertEqual(
+      ScriptCommandLocation.refusal(for: .notUTF8), ScriptCommandLocation.pathNotUTF8Message)
   }
 
   /// Catches the refusal naming a menu item other than the one the app shows. The text is built

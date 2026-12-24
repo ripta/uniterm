@@ -7,6 +7,10 @@ public enum ScanUpdate: Sendable, Equatable {
   /// More images, in the order the disk gave them.
   case batch([ListedImage])
 
+  /// How many images are not in the listing because their names are not valid UTF-8. It comes
+  /// before `finished`, and only when there is one.
+  case leftOut(Int)
+
   /// Every image has been reported.
   case finished
 
@@ -26,9 +30,17 @@ public struct ScanPace: Sendable {
   /// scan partial.
   public var beforeBatch: (@Sendable (Int) -> Void)?
 
-  public init(batchSize: Int = 256, beforeBatch: (@Sendable (Int) -> Void)? = nil) {
+  /// Stands in for the bytes of each entry's name. A test uses it, since the local disk holds no
+  /// name that is not valid UTF-8.
+  public var entryBytes: (@Sendable ([UInt8]) -> [UInt8])?
+
+  public init(
+    batchSize: Int = 256, beforeBatch: (@Sendable (Int) -> Void)? = nil,
+    entryBytes: (@Sendable ([UInt8]) -> [UInt8])? = nil
+  ) {
     self.batchSize = batchSize
     self.beforeBatch = beforeBatch
+    self.entryBytes = entryBytes
   }
 }
 
@@ -50,7 +62,7 @@ public enum FolderScan {
 
         let result = folder.scan(
           supporting: types, batchSize: pace.batchSize,
-          isCancelled: { cancelled.withLock { $0 } }
+          isCancelled: { cancelled.withLock { $0 } }, entryBytes: pace.entryBytes
         ) { batch in
           pace.beforeBatch?(batches)
           batches += 1
@@ -59,7 +71,9 @@ public enum FolderScan {
         }
 
         switch result {
-        case .success:
+        case .success(let leftOut):
+          if leftOut > 0 { continuation.yield(.leftOut(leftOut)) }
+
           if !cancelled.withLock({ $0 }) {
             continuation.yield(.ordered(sort, FolderListing.sorted(everything, by: sort)))
           }

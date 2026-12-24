@@ -43,6 +43,7 @@ final class FolderScanTests: XCTestCase {
       switch update {
       case .batch(let batch): sizes.append(batch.count)
       case .ordered(_, let all): XCTAssertEqual(all.count, 5)
+      case .leftOut: XCTFail("no name here is left out")
       case .finished: finished = true
       case .failed(let error): XCTFail("\(error)")
       }
@@ -100,5 +101,43 @@ private final class MainThreadSightings: @unchecked Sendable {
 
   func note(_ onMain: Bool) {
     lock.withLock { main = main || onMain }
+  }
+}
+
+extension FolderScanTests {
+  /// Catches an image whose name is not valid UTF-8 that is listed under a repaired name, which
+  /// opens the file that really has that name, and one that is left out with nothing to say so. The
+  /// bytes are injected, since the local disk refuses such names. A hidden file and a file that is
+  /// no image are not counted.
+  func testAnImageWhoseNameIsNotUTF8IsLeftOutAndCounted() async throws {
+    for name in ["a.png", "b.png", "b\u{FFFD}.png", ".h.png", "n.txt"] {
+      try ImageFixtures.write(ImageFixtures.png(), named: name, in: folder)
+    }
+
+    let pace = ScanPace(entryBytes: { bytes in
+      switch String(decoding: bytes, as: UTF8.self) {
+      case "b.png": [UInt8(ascii: "b"), 0xFF] + Array(".png".utf8)
+      case ".h.png": Array(".h".utf8) + [0xFF] + Array(".png".utf8)
+      case "n.txt": [UInt8(ascii: "n"), 0xFF] + Array(".txt".utf8)
+      default: bytes
+      }
+    })
+
+    var names: [String] = []
+    var leftOut: [Int] = []
+
+    for await update in FolderScan.updates(
+      of: try opened(), supporting: SupportedImageTypes(), sort: .name, pace: pace)
+    {
+      switch update {
+      case .batch(let batch): names += batch.map(\.name)
+      case .leftOut(let count): leftOut.append(count)
+      case .ordered, .finished: break
+      case .failed(let error): XCTFail("\(error)")
+      }
+    }
+
+    XCTAssertEqual(names.sorted(), ["a.png", "b\u{FFFD}.png"])
+    XCTAssertEqual(leftOut, [1])
   }
 }

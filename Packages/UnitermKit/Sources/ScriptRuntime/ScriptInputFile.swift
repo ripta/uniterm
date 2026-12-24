@@ -75,6 +75,12 @@ struct InputFile: Equatable {
   /// A folder input's image names, in natural order. Empty for another kind.
   let images: [String]
 
+  /// What the command tells the user on stderr about the input, or nil.
+  var warning: String?
+
+  /// `readdir`, which a test replaces to list a name the disk cannot hold.
+  typealias NextEntry = (UnsafeMutablePointer<DIR>) -> UnsafeMutablePointer<dirent>?
+
   /// A PDF input's open descriptor, or nil for another kind.
   let descriptor: InputDescriptor?
 
@@ -126,7 +132,8 @@ struct InputFile: Equatable {
   /// resolved path is then opened, and the descriptor must be that path's own file and be named by
   /// it. The folder is the parent of the path the descriptor names, or the folder itself.
   static func read(
-    _ argument: String, limit: Int = maxBytes, reading: RealPath.Reader = RealPath.system
+    _ argument: String, limit: Int = maxBytes, reading: RealPath.Reader = RealPath.system,
+    nextEntry: NextEntry = { readdir($0) }
   ) throws -> InputFile {
     if argument.hasPrefix("-") {
       throw Refusal(
@@ -209,7 +216,7 @@ struct InputFile: Equatable {
 
     if isFolder {
       return try folderInput(
-        descriptor: descriptor, path: path, name: name, argument: argument)
+        descriptor: descriptor, path: path, name: name, argument: argument, nextEntry: nextEntry)
     }
 
     if isPDFName(name) {
@@ -269,7 +276,7 @@ struct InputFile: Equatable {
   }
 
   private static func folderInput(
-    descriptor: Int32, path: String, name: String, argument: String
+    descriptor: Int32, path: String, name: String, argument: String, nextEntry: NextEntry
   ) throws -> InputFile {
     guard path != "/" else {
       throw Refusal(
@@ -278,10 +285,24 @@ struct InputFile: Equatable {
     }
 
     let folder = try grantedFolder(path, argument: argument)
-    let images = try listImages(in: descriptor, folder: folder, argument: argument)
+    var unnamed = 0
+    let images = try listImages(
+      in: descriptor, folder: folder, argument: argument, nextEntry: nextEntry,
+      unnamed: { unnamed += 1 })
 
-    return InputFile(
+    var input = InputFile(
       text: Data(), path: path, folder: folder, kind: .folder, name: name, images: images)
+
+    if unnamed > 0 {
+      let left =
+        unnamed == 1
+        ? "1 image whose name is not valid UTF-8. Rename it"
+        : "\(unnamed) images whose names are not valid UTF-8. Rename them"
+
+      input.warning = "warning: the deck folder \(argument) leaves out \(left) to include it."
+    }
+
+    return input
   }
 
   /// The image files of the folder `descriptor` holds, in natural name order.
@@ -292,10 +313,11 @@ struct InputFile: Equatable {
   /// real path lies inside the folder and outside the protected places. That is the rule
   /// `ScopedOpen` applies, so a listed name opens under the grant. A FIFO is opened without
   /// blocking and then left out, as are a folder, a socket, a dangling link, and a name that is not
-  /// UTF-8 or holds a control character.
+  /// UTF-8 or holds a control character. `unnamed` runs once for each image name left out for not
+  /// being UTF-8.
   static func listImages(
     in descriptor: Int32, folder: String, argument: String, entryLimit: Int = maxFolderEntries,
-    imageLimit: Int = maxImages
+    imageLimit: Int = maxImages, nextEntry: NextEntry = { readdir($0) }, unnamed: () -> Void = {}
   ) throws -> [String] {
     let copy = dup(descriptor)
 
@@ -320,7 +342,7 @@ struct InputFile: Equatable {
     var scanned = 0
     var images: [String] = []
 
-    while let entry = readdir(directory) {
+    while let entry = nextEntry(directory) {
       let raw = withUnsafePointer(to: &entry.pointee.d_name) {
         $0.withMemoryRebound(to: CChar.self, capacity: Int(NAME_MAX) + 1) { String(cString: $0) }
       }
@@ -337,7 +359,15 @@ struct InputFile: Equatable {
           status: ScriptHelperMain.Exit.dataError)
       }
 
-      guard isImageName(raw), isListable(rawName: entry, as: raw) else { continue }
+      guard isImageName(raw) else { continue }
+
+      guard String(validating: nameBytes(of: entry), as: UTF8.self) != nil else {
+        unnamed()
+
+        continue
+      }
+
+      guard isListable(rawName: entry, as: raw) else { continue }
 
       let file = openat(dirfd(directory), raw, O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC)
 
@@ -372,15 +402,17 @@ struct InputFile: Equatable {
   private static func isListable(rawName entry: UnsafeMutablePointer<dirent>, as text: String)
     -> Bool
   {
-    let bytes = withUnsafePointer(to: &entry.pointee.d_name) {
+    guard String(validating: nameBytes(of: entry), as: UTF8.self) == text else { return false }
+
+    return !text.unicodeScalars.contains { $0.properties.generalCategory == .control }
+  }
+
+  private static func nameBytes(of entry: UnsafeMutablePointer<dirent>) -> [UInt8] {
+    withUnsafePointer(to: &entry.pointee.d_name) {
       $0.withMemoryRebound(to: UInt8.self, capacity: Int(NAME_MAX) + 1) { pointer in
         Array(UnsafeBufferPointer(start: pointer, count: Int(entry.pointee.d_namlen)))
       }
     }
-
-    guard String(validating: bytes, as: UTF8.self) == text else { return false }
-
-    return !text.unicodeScalars.contains { $0.properties.generalCategory == .control }
   }
 
   /// Orders names the way a person counts: runs of digits by value, other text without regard to
@@ -451,7 +483,7 @@ struct InputFile: Equatable {
       status: ScriptHelperMain.Exit.dataError)
   }
 
-  private static func notUTF8(_ argument: String) -> Refusal {
+  static func notUTF8(_ argument: String) -> Refusal {
     Refusal(
       text:
         "\(argument) leads to a path that is not valid UTF-8, so uniterm cannot name the file. "

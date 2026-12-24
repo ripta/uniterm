@@ -82,12 +82,26 @@ public enum ProcessInspection {
   /// The executable path of the given process. Returns nil when the process does not exist or the
   /// system refuses the query.
   public static func executablePath(of pid: pid_t) -> String? {
+    executablePath(of: pid, reading: pathBytes)
+  }
+
+  /// `reading` stands in for the kernel's answer, which a test sets to a path the disk cannot hold.
+  static func executablePath(of pid: pid_t, reading: (pid_t) -> [UInt8]?) -> String? {
+    reading(pid).flatMap(decodedPath)
+  }
+
+  private static func pathBytes(of pid: pid_t) -> [UInt8]? {
     var buffer = [UInt8](repeating: 0, count: Int(MAXPATHLEN))
     let length = proc_pidpath(pid, &buffer, UInt32(MAXPATHLEN))
 
     guard length > 0 else { return nil }
 
-    return String(decoding: buffer.prefix(Int(length)), as: UTF8.self)
+    return Array(buffer.prefix(Int(length)))
+  }
+
+  /// Nil for a path that is not valid UTF-8, which is never repaired into another file's path.
+  static func decodedPath(_ bytes: [UInt8]) -> String? {
+    String(validating: bytes, as: UTF8.self)
   }
 
   /// The name the kernel keeps for the given process, which is the last component of the path it

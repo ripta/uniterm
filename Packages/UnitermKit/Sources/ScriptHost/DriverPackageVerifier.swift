@@ -1,6 +1,7 @@
 import ControllerPackage
 import Darwin
 import Foundation
+import SourceAccess
 
 /// A driver package that uniterm read, copied into a private run folder, and verified. What runs is
 /// the copy's entry, never the package's own folder.
@@ -58,14 +59,23 @@ public enum DriverPackageVerifier {
   ///
   /// The package is read once, through one opened folder, so the bytes the digests are checked
   /// against are the bytes copied. A package folder that changes afterward changes nothing.
-  public static func verify(at path: String, runsRoot: URL) throws -> VerifiedDriverPackage {
-    guard let resolved = realpath(path, nil) else {
+  public static func verify(
+    at path: String, runsRoot: URL, reading: RealPath.Reader = RealPath.system
+  ) throws -> VerifiedDriverPackage {
+    let source: String
+
+    switch RealPath.of(path, reading: reading) {
+    case .path(let resolved):
+      source = resolved
+
+    case .notUTF8:
+      throw ControllerPackageError.io(
+        "\(path) leads to a path that is not valid UTF-8, so uniterm cannot name the package. "
+          + "Rename the part of the path that is not.")
+
+    case .failed:
       throw ControllerPackageError.io("cannot find the package \(path)")
     }
-
-    defer { free(resolved) }
-
-    let source = String(cString: resolved)
     let contents = try PackageSource.read(at: source)
     let manifest = try PackageManifest.checkDriver(
       descriptor: contents.descriptorBytes, signature: contents.signatureBytes,

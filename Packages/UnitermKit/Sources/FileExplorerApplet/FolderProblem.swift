@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import SourceAccess
 
 /// Why the pane shows a message in place of its folder's listing.
 enum FolderProblem: Equatable {
@@ -51,9 +52,10 @@ enum FolderProblem: Equatable {
 enum FilesAndFolders {
   static func holds(
     _ path: String, home: String = NSHomeDirectory(),
-    isLocal: (String) -> Bool = FilesAndFolders.isOnLocalVolume
+    isLocal: (String) -> Bool = FilesAndFolders.isOnLocalVolume,
+    reading: RealPath.Reader = RealPath.system
   ) -> Bool {
-    let real = resolved(path)
+    let real = resolved(path, reading: reading)
 
     if isAtOrUnder(real, ["\(home)/Library"]) { return false }
 
@@ -92,12 +94,8 @@ enum FilesAndFolders {
     return Identity(device: info.st_dev, file: info.st_ino)
   }
 
-  private static func resolved(_ path: String) -> String {
-    guard let real = realpath(path, nil) else { return path }
-
-    defer { free(real) }
-
-    return String(cString: real)
+  private static func resolved(_ path: String, reading: RealPath.Reader) -> String {
+    RealPath.of(path, reading: reading).value ?? path
   }
 
   /// A volume that cannot be asked counts as local, so no setting is named on a guess.

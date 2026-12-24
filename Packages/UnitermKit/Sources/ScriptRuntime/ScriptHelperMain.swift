@@ -115,13 +115,38 @@ public enum ScriptHelperMain {
       """
   }
 
+  /// The command as a process starts it. Call it from `main`.
+  ///
+  /// An argument that is not valid UTF-8 is refused. `CommandLine.arguments` would repair it into
+  /// text that can name another file.
+  public static func main(identity: Identity = .bundle) -> Int32 {
+    var arguments: [String] = []
+
+    for (index, bytes) in LoaderScrub.currentArguments().enumerated() {
+      guard let argument = String(validating: bytes, as: UTF8.self) else {
+        // The first argument is the path the command was run by.
+        if index == 0 {
+          return fail(ScriptCommandLocation.pathNotUTF8Message, status: Exit.notBundleCommand)
+        }
+
+        return fail(
+          "argument \(index) is not valid UTF-8, so uniterm cannot name what it means. If it is a "
+            + "path, rename the part of the path that is not.",
+          status: Exit.usage)
+      }
+
+      arguments.append(argument)
+    }
+
+    return run(arguments: arguments, identity: identity)
+  }
+
   public static func run(
     arguments: [String], identity: Identity = .bundle,
     environment: [String: String] = ProcessInfo.processInfo.environment
   ) -> Int32 {
     if identity == .bundle,
-      let refusal = ScriptCommandLocation.refusal(
-        forResolved: ScriptCommandLocation.currentExecutablePath())
+      let refusal = ScriptCommandLocation.refusal(for: ScriptCommandLocation.currentExecutable())
     {
       return fail(refusal, status: Exit.notBundleCommand)
     }
@@ -391,9 +416,19 @@ public enum ScriptHelperMain {
     /// user database, never from `HOME`.
     static func resolve(
       socket flag: String?, environment: [String: String],
-      home: String? = ScriptAddress.homeDirectory()
+      home: String? = ScriptAddress.homeDirectory(),
+      variableBytes: [UInt8]? = Address.processVariableBytes()
     ) throws -> Address {
       if let flag, !flag.isEmpty { return Address(path: flag, source: .flag) }
+
+      // `environment` holds the value as text, where one that is not valid UTF-8 has been repaired
+      // into another address.
+      if let variableBytes, String(validating: variableBytes, as: UTF8.self) == nil {
+        throw NotFound(
+          text:
+            "\(ScriptHelperMain.addressVariable) is not valid UTF-8, so uniterm cannot name the "
+            + "socket. Unset it, or use --socket PATH.")
+      }
 
       if let variable = environment[ScriptHelperMain.addressVariable], !variable.isEmpty {
         return Address(path: variable, source: .variable)
@@ -412,6 +447,12 @@ public enum ScriptHelperMain {
       }
 
       return Address(path: path, source: .wellKnown)
+    }
+
+    static func processVariableBytes() -> [UInt8]? {
+      getenv(ScriptHelperMain.addressVariable).map { pointer in
+        UnsafeRawBufferPointer(start: pointer, count: strlen(pointer)).map { $0 }
+      }
     }
 
     /// True for the errors that mean no process listens at the address.

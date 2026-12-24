@@ -22,13 +22,19 @@ enum FolderReader {
   /// `readdir`, which a test replaces to fail or to stall part way.
   typealias NextEntry = @Sendable (UnsafeMutablePointer<DIR>) -> UnsafeMutablePointer<dirent>?
 
+  /// `fstatat`, which a test replaces to answer for a name the disk cannot hold.
+  typealias Status =
+    @Sendable (Int32, UnsafePointer<CChar>, UnsafeMutablePointer<stat>, Int32)
+    -> Int32
+
   static let batchSize = 512
 
   /// Returns 0 once every entry was delivered, and the `errno` of the failure otherwise. A read
   /// that `isCancelled` ends returns `ECANCELED`, since what it delivered is not the folder.
   static func read(
     _ path: String, batchSize: Int = batchSize, nextEntry: NextEntry = { readdir($0) },
-    isCancelled: () -> Bool, report: (FolderReadEvent) -> Void
+    status: Status = { fstatat($0, $1, $2, $3) }, isCancelled: () -> Bool,
+    report: (FolderReadEvent) -> Void
   ) -> Int32 {
     let descriptor = Darwin.open(path, O_RDONLY | O_DIRECTORY | O_NONBLOCK | O_CLOEXEC)
 
@@ -61,7 +67,8 @@ enum FolderReader {
         break
       }
 
-      guard let entry = entry(next, in: descriptor, folder: realPath ?? path) else { continue }
+      guard let entry = entry(next, in: descriptor, folder: realPath ?? path, status: status)
+      else { continue }
 
       batch.append(entry)
 
@@ -87,7 +94,7 @@ enum FolderReader {
   /// The entry as `lstat` sees it. It is nil for `.` and `..`, and for an entry removed since the
   /// folder named it. A link is resolved for its kind only.
   private static func entry(
-    _ next: UnsafeMutablePointer<dirent>, in descriptor: Int32, folder: String
+    _ next: UnsafeMutablePointer<dirent>, in descriptor: Int32, folder: String, status: Status
   ) -> FolderEntry? {
     let length = Int(next.pointee.d_namlen)
     let type = Int32(next.pointee.d_type)
@@ -100,7 +107,7 @@ enum FolderReader {
 
         var info = stat()
 
-        guard fstatat(descriptor, raw, &info, AT_SYMLINK_NOFOLLOW) == 0 else {
+        guard status(descriptor, raw, &info, AT_SYMLINK_NOFOLLOW) == 0 else {
           guard errno != ENOENT else { return nil }
 
           return FolderEntry(
@@ -114,13 +121,16 @@ enum FolderReader {
           var target = stat()
 
           isDirectory =
-            fstatat(descriptor, raw, &target, 0) == 0 && target.st_mode & S_IFMT == S_IFDIR
+            status(descriptor, raw, &target, 0) == 0 && target.st_mode & S_IFMT == S_IFDIR
         }
 
         let time = info.st_mtimespec
 
+        // A repaired name can be another entry's own, so nothing is asked by it, and the directory
+        // stays a folder as one whose type cannot be read does.
         let isFolder =
-          isDirectory && isFolderType((folder as NSString).appendingPathComponent(name))
+          isDirectory
+          && (!isExact || isFolderType((folder as NSString).appendingPathComponent(name)))
 
         return FolderEntry(
           name: name,

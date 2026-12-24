@@ -12,13 +12,14 @@ public enum ScriptAddress {
   /// The lock that tells a live owner of the well-known address from a stale socket file.
   public static let lockName = "uniterm.lock"
 
-  /// The current user's home folder, from the user database. Nil when the database has none.
+  /// The current user's home folder, from the user database. Nil when the database has none, or one
+  /// that is not valid UTF-8.
   public static func homeDirectory() -> String? {
     guard let entry = getpwuid(geteuid()), let home = entry.pointee.pw_dir else { return nil }
 
-    let path = String(cString: home)
+    guard let path = String(validatingCString: home), !path.isEmpty else { return nil }
 
-    return path.isEmpty ? nil : path
+    return path
   }
 
   /// The folder that holds the app's sockets and its lock, for a home folder.

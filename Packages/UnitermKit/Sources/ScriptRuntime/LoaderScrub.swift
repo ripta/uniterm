@@ -60,18 +60,26 @@ public enum LoaderScrub {
   }
 
   /// The raw entries of this process's environment.
-  private static func currentEntries() -> [Entry] {
+  static func currentEntries() -> [Entry] {
     var entries: [Entry] = []
     var cursor = environ
 
     while let pointer = cursor.pointee {
-      let characters = UnsafeBufferPointer(start: pointer, count: strlen(pointer))
-
-      entries.append(characters.map { UInt8(bitPattern: $0) })
+      entries.append(bytes(of: pointer))
       cursor += 1
     }
 
     return entries
+  }
+
+  /// This process's arguments as the kernel holds them. `CommandLine.arguments` repairs one that is
+  /// not valid UTF-8, into text that can name another file.
+  static func currentArguments() -> [[UInt8]] {
+    (0..<Int(CommandLine.argc)).compactMap { CommandLine.unsafeArgv[$0].map(bytes(of:)) }
+  }
+
+  private static func bytes(of string: UnsafeMutablePointer<CChar>) -> [UInt8] {
+    UnsafeRawBufferPointer(start: string, count: strlen(string)).map { $0 }
   }
 
   /// Runs the plan for this process. It returns when the command may go on, and ends the process
@@ -83,7 +91,7 @@ public enum LoaderScrub {
 
     case .reexec(let entries):
       let failure = exec(
-        path: ScriptCommandLocation.currentExecutablePath(), arguments: CommandLine.arguments,
+        path: ScriptCommandLocation.currentExecutableBytes(), arguments: currentArguments(),
         entries: entries)
 
       exit(
@@ -101,28 +109,20 @@ public enum LoaderScrub {
 
   /// Execs `path` with `arguments` and `entries`. It returns only when the exec failed, with the
   /// reason.
-  static func exec(path: String?, arguments: [String], entries: [Entry]) -> String {
+  static func exec(path: [UInt8]?, arguments: [[UInt8]], entries: [Entry]) -> String {
     guard let path else { return "the command's own path is unknown" }
 
-    let argv: [UnsafeMutablePointer<CChar>?] = arguments.map { strdup($0) } + [nil]
-    let envp: [UnsafeMutablePointer<CChar>?] =
-      entries.map { entry in
-        let copy = UnsafeMutablePointer<CChar>.allocate(capacity: entry.count + 1)
+    var failure: Int32 = 0
 
-        for (index, byte) in entry.enumerated() { copy[index] = CChar(bitPattern: byte) }
-
-        copy[entry.count] = 0
-
-        return copy
-      } + [nil]
-
-    defer {
-      for pointer in argv { free(pointer) }
-      for pointer in envp { pointer?.deallocate() }
+    ControllerCommands.withCStringArray([path]) { pathPointer in
+      ControllerCommands.withCStringArray(arguments) { argv in
+        ControllerCommands.withCStringArray(entries) { envp in
+          _ = execve(pathPointer[0]!, argv, envp)
+          failure = errno
+        }
+      }
     }
 
-    _ = execve(path, argv, envp)
-
-    return String(cString: strerror(errno))
+    return String(cString: strerror(failure))
   }
 }

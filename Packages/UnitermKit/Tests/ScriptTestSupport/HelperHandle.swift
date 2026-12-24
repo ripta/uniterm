@@ -162,13 +162,15 @@ public final class HelperHandle: @unchecked Sendable {
   /// Spawns a helper that this handle alone reaps.
   ///
   /// The helper runs `executable` with exactly `arguments` and `environment`. It starts in
-  /// `directory`, or in the test process's own folder when that is nil.
+  /// `directory`, or in the test process's own folder when that is nil. `rawEnvironment` holds more
+  /// `NAME=value` entries as exact bytes, which no `String` can hold when they are not UTF-8.
   ///
   /// Each deadline sends its signal if the helper still runs by then. `onExit` runs once, on the
   /// reaper thread, after the status is known.
   public static func spawn(
     executable: URL, arguments: [String], environment: [String: String],
-    directory: URL? = nil, ownProcessGroup: Bool = false, standardInput: HelperInput = .null,
+    rawEnvironment: [[UInt8]] = [], directory: URL? = nil, ownProcessGroup: Bool = false,
+    standardInput: HelperInput = .null,
     standardOutput: HelperOutput = .captured, standardError: HelperOutput = .captured,
     deadlines: [HelperDeadline], onExit: (@Sendable () -> Void)? = nil
   ) throws -> HelperHandle {
@@ -262,8 +264,11 @@ public final class HelperHandle: @unchecked Sendable {
     posix_spawnattr_setflags(&attributes, Int16(flags))
 
     let argv = ([path] + arguments).map { strdup($0) } + [nil]
+    let raw = rawEnvironment.map { entry in
+      (entry + [0]).withUnsafeBytes { strdup($0.baseAddress!.assumingMemoryBound(to: CChar.self)) }
+    }
     let envp =
-      environment.sorted { $0.key < $1.key }.map { strdup("\($0.key)=\($0.value)") } + [nil]
+      environment.sorted { $0.key < $1.key }.map { strdup("\($0.key)=\($0.value)") } + raw + [nil]
 
     defer {
       for pointer in argv + envp { free(pointer) }

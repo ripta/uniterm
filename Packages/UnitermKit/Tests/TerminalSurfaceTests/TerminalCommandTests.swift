@@ -1833,7 +1833,7 @@ final class TerminalCommandTests: XCTestCase {
 
     session.onEvent = {
       events += 1
-      if case .linkOpenRequested(let link) = $0 { opened.append(link) }
+      if case .linkOpenRequested(let link?) = $0 { opened.append(link) }
     }
     try await waitUntil("the links") { screen(session).contains("inside") }
 
