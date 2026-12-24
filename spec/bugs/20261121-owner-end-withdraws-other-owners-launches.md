@@ -1,9 +1,10 @@
 # An owner's end withdraws every launch waiting in its panes, whoever staged it
 
-**Status:** open
+**Status:** by-design 2026-12-23
+**Resolution:** The doc comment on `ownerEnded` in `MainWindowController+Control.swift` states the behavior: a launch
+that waits for approval in a pane the ended owner's group held is withdrawn. No other owner's launch can be caught,
+since a pane is a member of one group only.
 **Triaged:** 2026-11-22 (filed repro cannot happen; nested-group variant unconfirmed; see investigation notes)
-**Validation:** not confirmed; traced in code only. The repro needs a pane that one owner's group holds while another
-owner has a launch waiting in it.
 
 ## Observed
 
@@ -48,3 +49,13 @@ Triage run on 2026-11-22.
   stays. `releaseOwner` returns the pane, and `ownerEnded` withdraws D's waiting launch. D's user then sees "Not allowed.
   Choose Run to ask again." A fix would withdraw only when the pane's innermost owner was the one that ended.
 - The variant was not reproduced. Reproducing it needs a fixture with nested owned groups and a waiting launch.
+
+Triage run on 2026-12-23.
+
+- The nested variant cannot be built. `releaseOwner` returns only the members of the ended owner's own groups, and a
+  pane is a member of one group only. A layout's members are the panes it creates. A split adds only its new pane. A
+  program's new window claims that window's only pane. A restored group has no owner, and a group that holds a nested
+  group cannot be adopted. So the ended owner is always the innermost owner of each pane it releases.
+- `testRevokingTheOuterOwnerLeavesTheInnerOwnersLaunchWaiting` pins this with nested groups. It came with "Revoke one
+  controller of a pane from its badge or the palette". The revoke it runs reaches the same `ownerEnded`.
+- That test and `testOnlyTheLiveRunThatOwnsThePaneCoversItsLaunch` pass on the current build, in the VM.
