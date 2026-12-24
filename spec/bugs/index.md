@@ -183,4 +183,3 @@
 | [20261223-a-closed-terminal-tabs-waiting-directory-check-still-starts](20261223-a-closed-terminal-tabs-waiting-directory-check-still-starts.md) | A closed terminal tab's waiting directory check still starts once a slot frees (not confirmed) | open |
 | [20261223-two-waiters-queued-on-one-path-can-check-it-twice](20261223-two-waiters-queued-on-one-path-can-check-it-twice.md) | Two requests waiting on one path can each run their own call, one after the other | open |
 | [20261223-a-ui-build-outlives-its-ci-step-timeout](20261223-a-ui-build-outlives-its-ci-step-timeout.md) | A UI test build that reaches its CI step's timeout would keep running (not confirmed) | open |
-| [20261223-the-webkit-record-covers-26-6-2-only](20261223-the-webkit-record-covers-26-6-2-only.md) | The WebKit compatibility record covers macOS 26.6.2 only, so the private browser features are off on 26.7.4 and 27.3 | open |
