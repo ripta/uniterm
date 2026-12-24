@@ -3424,6 +3424,28 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
   assertion is on that same wait. It adds no retry and no longer timeout.
 - Status: fix made, awaiting clean CI runs.
 
+### `CanvasUITests.testAnExportedSVGDrawsAsThePaneDoesInLight`, Save Screenshot As read as disabled
+
+- Seen: 2026-12-23, once, in a run of 54 review tests directly on a Mac. The four `CanvasUITests` methods ran after
+  `BrowserBlockingUITests`, two `BrowserPageUITests` methods, and three `BrowserRemoteUITests` methods.
+- Evidence: `ScreenshotReviewUITests.swift:34` failed with "Save Screenshot As is disabled for the focused pane". The
+  dark twin passed in the same run. The light test passed in a run of six tests minutes later.
+- Suspected cause: unknown. `saveFocusedTabScreenshot` reads the item's `isEnabled` once, right after the File menu
+  opens. The read may come before the menu validates its items, or the canvas pane may not have held the focus.
+- Checked: nothing beyond the log. The failure message names neither the focused pane nor the frontmost app.
+- Status: unresolved. No tracing was added.
+
+### `PaneInspectorUITests.testNoMotionScrollPressOrReleaseReachesAMouseReportingTerminalInPickMode`, the window did not narrow
+
+- Seen: 2026-12-23, once, in the same run. The other 22 tests of the class passed.
+- Evidence: `PaneInspectorUITests.swift:92` failed with "the window (384.0, 131.0, 885.0, 640.0) still reaches under
+  the panel's place (1252.0, 50.0, 460.0, 644.0)". `openPanelClearOf` asked for a width of 860, and the window stayed
+  at 885 for the whole 5 s wait.
+- Suspected cause: unknown. The resize drag may not have reached the window's corner, or the window may refuse a width
+  under 885 with this test's layout.
+- Checked: nothing beyond the log. The test was not run alone.
+- Status: unresolved. No tracing was added.
+
 ## Fixed
 
 ### `PatternTests.testACatastrophicPatternStopsAtItsLimitAndStopsUsingCPU`
