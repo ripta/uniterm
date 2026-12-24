@@ -513,6 +513,41 @@ final class TabsTests: XCTestCase {
     XCTAssertEqual(pane.host.openedFiles, [])
   }
 
+  /// Catches a confirmed pick that is dropped, or opened in the wrong place, because its tab closed
+  /// while the question showed. The question is the pane's, so closing a tab does not withdraw it,
+  /// and the folders open after the tab selected at the answer.
+  func testAFolderQuestionAnsweredAfterItsTabClosedStillOpens() async throws {
+    let names = (1...11).map { "d\($0)" }
+    let folders = FakeFolders(["/s": names.map { .folder($0) } + [.file("f")]])
+    let pane = await pane(folders: folders)
+    let first = pane.tab.id
+    let source = try await newTab(pane)
+    let last = try await newTab(pane)
+    XCTAssertTrue(pane.applet.selectTab(id: source))
+    await pane.applet.settle()
+    pane.host.holdsQuestions = true
+    var questions = pane.host.questions.stream.makeAsyncIterator()
+
+    pane.table.selectAll(nil)
+    try pane.press("\r", keyCode: 36)
+    await questions.next()
+
+    let closed = await pane.applet.closeTabs(ids: [source])
+    XCTAssertEqual(closed, .closed)
+    XCTAssertTrue(pane.applet.selectTab(id: first))
+    let answer = try XCTUnwrap(pane.host.pendingAnswer, "the question was withdrawn")
+    pane.host.pendingAnswer = nil
+    answer.resume(returning: true)
+    await pane.applet.settle()
+
+    let tabs = pane.applet.publishedTabs.all
+    XCTAssertEqual(tabs.map(\.title), ["s"] + names + ["s"])
+    XCTAssertEqual(tabs.first?.id, first)
+    XCTAssertEqual(tabs.last?.id, last)
+    XCTAssertEqual(pane.applet.publishedTabs.selected, tabs.dropFirst(names.count).first?.id)
+    XCTAssertEqual(pane.host.openedFiles, [URL(fileURLWithPath: "/s/f", isDirectory: false)])
+  }
+
   /// Catches a question that promises less than opens, and one that promises a file or a further
   /// question that may not come.
   func testTheQuestionSaysWhatOpens() {

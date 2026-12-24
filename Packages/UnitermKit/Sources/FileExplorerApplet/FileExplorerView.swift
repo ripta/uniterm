@@ -32,6 +32,9 @@ final class FileExplorerView: NSView {
   /// What scrolls the message and the waiting view in a pane too small for them.
   private let problemScroll: FittingScrollView
   private let waitingScroll: FittingScrollView
+
+  /// Ends the message's scroll area above the status line while that line shows under it.
+  private lazy var problemBottom = problemScroll.bottomAnchor.constraint(equalTo: bottomAnchor)
   let message = NSTextField(wrappingLabelWithString: "")
   let listing: FolderTableView
   let status = NSTextField(labelWithString: "")
@@ -181,7 +184,7 @@ final class FileExplorerView: NSView {
       listing.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Self.statusHeight),
       pathBar.heightAnchor.constraint(equalToConstant: PathBarView.height),
       waitingScroll.bottomAnchor.constraint(equalTo: bottomAnchor),
-      problemScroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+      problemBottom,
     ]
 
     for constraint in yielding { constraint.priority = .init(999) }
@@ -275,6 +278,7 @@ final class FileExplorerView: NSView {
 
     status.stringValue = line ?? ""
     status.isHidden = line == nil
+    problemBottom.constant = status.isHidden ? 0 : -Self.statusHeight
 
     setAccessibilityValue(path)
 

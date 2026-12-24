@@ -14,7 +14,9 @@ import XCTest
 @MainActor
 final class FileExplorerAppletTests: XCTestCase {
   private func savedFolder(_ applet: FileExplorerApplet) throws -> String {
-    try FileExplorerDescription.restore(applet.describe()).folder
+    let restore = try FileExplorerDescription.restore(applet.describe())
+
+    return restore.folders[restore.selected]
   }
 
   private func restored(
@@ -142,43 +144,6 @@ final class FileExplorerAppletTests: XCTestCase {
     XCTAssertFalse(back.explorer.message.isHidden)
     XCTAssertTrue(back.explorer.message.stringValue.contains("/synthetic/gone"))
     XCTAssertTrue(back.explorer.waitingView.isHidden)
-  }
-
-  /// Catches a focus that keeps the old real path when a link is pointed elsewhere, and a failed
-  /// listing that leaves the old one standing.
-  func testFocusTakesTheRealPathAgain() async {
-    let answer = Mutex<String?>("/synthetic/real-one")
-    let fails = Mutex(false)
-    let host = RecordingHost()
-    let applet = FileExplorerApplet(
-      start: .resolved(.testing("/synthetic/link")), directories: .testing(),
-      lister: FolderLister(read: { _, _, report in
-        guard !fails.withLock({ $0 }) else { return ENOENT }
-
-        report(.opened(realPath: answer.withLock { $0 }))
-        return 0
-      }))
-    applet.host = host
-    applet.start(origin: .user)
-    await applet.settle()
-
-    XCTAssertEqual(applet.userFileSource, "/synthetic/real-one")
-    XCTAssertEqual(applet.currentDirectory, "/synthetic/link")
-
-    answer.withLock { $0 = "/synthetic/real-two" }
-    applet.focus()
-    await applet.settle()
-
-    XCTAssertEqual(applet.userFileSource, "/synthetic/real-two")
-
-    let changes = host.changes
-    fails.withLock { $0 = true }
-    applet.focus()
-    await applet.settle()
-
-    XCTAssertEqual(applet.userFileSource, UnreadableTabSource.path)
-    XCTAssertGreaterThan(host.changes, changes)
-    applet.close()
   }
 
   /// Catches a program told about a folder before it is listed, after the system gave no real path

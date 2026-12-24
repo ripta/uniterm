@@ -40,11 +40,11 @@
   terminal's check of a directory behaves the same way for a call in the kernel. An explorer request still waiting for a
   slot is withdrawn at the close and never starts, as is a folder check that Go to Home Folder replaces. Amended
   2026-12-24; see Decision Log.
-- ADR-05 P4, no carve-out: the end of a folder's watch runs after its tab or pane has closed, or has left the folder, and
-  nothing waits for it or shows it. At most 8 ends run at once. Should 8 hang, later ends wait, and their streams stay
-  open with their events ignored. No end was seen to hang: the probes ended streams on a dead NFS mount at once. No other
-  kind of mount that stops answering was probed. The accepted entry above does not cover this. A run best guess, waiting
-  for the user's ruling.
+- ADR-05 P4, no carve-out: the end of a folder's watch runs after its pane has closed, and nothing waits for it or shows
+  it. At most 8 ends run at once. Should 8 hang, later ends wait, and their streams stay open with their events ignored.
+  No end was seen to hang: the probes ended streams on a dead NFS mount at once. No other kind of mount that stops
+  answering was probed. ADR-07 is met, since nothing waits on an end. The accepted entry above does not cover this. A run
+  best guess, waiting for the user's ruling. Amended 2026-12-24; see Decision Log.
 - ADR-07, no carve-out: eight explorer listings parked at once make every later explorer listing wait, in every explorer
   pane, until one returns. The explorer's folder checks have the same bound, so eight parked ones, as from the tabs of a
   restored pane on a mount that does not answer, make every later explorer folder check wait. No other applet is
@@ -559,13 +559,15 @@ Decision: the explorer meets these requirements, which follow from accepted ADRs
   handling, copy, move, rename, and Trash. `currentDirectory` returns a held string. Each state that waits shows that
   it waits, a refresh of rows already shown only once it has run for 0.5 seconds, and a copy or move under way shows in the pane with what it is working on.
 - ADR-07: file work runs on queues of the explorer's own, so a call that hangs on a stalled mount cannot starve
-  another applet. A very large folder is listed in batches with bounded memory.
+  another applet. A very large folder is listed in batches. Only the batches in flight are bounded: every entry of a
+  listing is kept, for every tab.
 - ADR-03: restoring a pane lists and watches its folders. It opens no file, and it never resumes a copy or move that a
   quit cut short.
 - ADR-06: the saved description is payload version 1, with each tab's folder and the selected tab. A later change that
   an older build cannot read back and write unchanged takes a new version. One unreadable tab refuses the whole pane,
   which then keeps its exact bytes, as UTERM-062 reads the rule for the viewers.
-- ADR-02: a tab's identity is never reused within a launch, and nothing addresses a tab by its position.
+- ADR-02: a tab's identity is never reused within a launch, and a program names a tab by its identity, never by its
+  position.
 - ADR-04: the explorer binds only keys uniterm does not reserve.
 - ADR-14 P15: the explorer counts each tab's folder as a user's file. A program whose read scope does not hold the
   folder sees neither the tab's title nor the held directory, and a capture of the pane is refused with
@@ -574,7 +576,9 @@ Decision: the explorer meets these requirements, which follow from accepted ADRs
   screenshot.
 - ADR-05: closing the pane ends its folder watches.
 - ADR-17: "New Tab", "Back", "Enclosing Folder", "Go to Home Folder", "Rename", and "Move to Trash" read the same in
-  the menu, the palette, and a row's menu. Amended 2026-12-24; see Decision Log.
+  the menu, the palette, and a row's menu.
+
+Amended 2026-12-24; see Decision Log.
 
 **Decided by:** new-proposal (adr-impact), 2026-12-22
 
@@ -781,9 +785,9 @@ An explorer pane exists, opens from the launcher, and comes back after a relaunc
 
 **As built:**
 
-- The pane shows the waiting view while its folder is checked, with Go to Home Folder, and otherwise nothing. A check
-  that has not answered is what a stalled mount looks like, so no timer tells the two apart. The terminal now shares
-  that view, and keeps its own words.
+- The pane shows the waiting view while its folder is checked, with Go to Home Folder, and showed nothing otherwise
+  until M3 gave it the listing. A check that has not answered is what a stalled mount looks like, so no timer tells the
+  two apart. The terminal now shares that view, and keeps its own words.
 - A new pane whose folder is gone starts in the home folder, as a terminal does. A restored pane keeps the folder and
   says it cannot be found. M4 gave that message its other ways out.
 - A folder that is found is not known to be readable. M3 and M4 take the refusal from the listing, as M1 found.
@@ -802,8 +806,8 @@ An explorer pane exists, opens from the launcher, and comes back after a relaunc
 - The `list-panes` check holds for the explorer pane itself. A terminal opened beside it inherits its folder and reports
   it. See `spec/bugs/20261223-a-terminal-opened-beside-a-withheld-pane-tells-a-program-its-folder.md`.
 - The pane publishes the selected tab only. It keeps the other saved tabs and writes them back, until M5 shows them.
-- The type registers no commands. A program's capture is refused as a pane that cannot be captured, until M15 adds the
-  screenshot.
+- The type registered no commands until M4 and M5 added them. A program's capture is refused as a pane that cannot be
+  captured, until M15 adds the screenshot.
 - File Explorer is the last launcher entry. It has no Command-digit, since nine entries come before it.
 - `list-windows` tells nothing of the folder, since every window's title is `uniterm`.
 
@@ -903,8 +907,9 @@ Amended 2026-12-24; see Decision Log.
   takes the keyboard. Enclosing Folder is the keyboard's way up.
 - A path holding `.` or `..` shows the breadcrumbs of its real path once that is known. Until then there is no
   enclosing folder to go to.
-- In a pane too small for them, the message and the waiting view scroll under the path bar. The terminal's waiting view
-  does not scroll.
+- In a pane too small for them, the message and the waiting view scroll under the path bar. While the status line shows
+  that a folder that failed is being read again, the message scrolls above that line. The terminal's waiting view does
+  not scroll.
 - With several rows picked, each picked folder opens in a tab of its own, as M5's As built block says.
 - A click below the last row gave the keyboard to the pane, where no key of the listing worked. The UI test found it,
   and it is fixed.
@@ -1202,12 +1207,16 @@ Amended 2026-12-23; see Decision Log.
 - The screenshot commands capture an explorer pane and a tab
 - A program's capture of an explorer pane is refused with `outside-read-scope` when its read scope does not hold the
   pane's folder, by its resolved path
+- A capture of an explorer pane blanks the titles of tabs the program may not read
+- A capture draws each remaining tab under its plain folder name, never the longer title that names a parent folder
 - The Pane Inspector shows the explorer's tabs and their folders, and publishes no folder listing
 - `README.md` and `docs/glossary.md` name the File Explorer among the applets, and `docs/scripting.md` lists it among
   the applets with tabs and says what a folder open does when the explorer is the choice
 - `docs/glossary.md` says what a staging entry is, and that it carries the date Finder reads as an unfinished copy, with
   a note that Finder does not document the date
 - The "File explorer applet" section leaves `spec/ideas.md`
+
+Amended 2026-12-24; see Decision Log.
 
 ### M16: The user's check
 
@@ -1450,6 +1459,18 @@ Amended 2026-12-23; see Decision Log.
   each refresh of a busy folder would only flicker. The line now names the delay.
 - 2026-12-24 (run best guess, for the user to rule on): "ADR Deviations" gains an ADR-05 P4 entry for the end of a
   folder's watch. The accepted entry covers folder checks and listings only.
+- 2026-12-24 (run best guess): the entry on the end of a folder's watch said it runs after "its tab or pane has closed,
+  or has left the folder". ADR-05's close is the pane's close, so the entry now names that alone. It adds that ADR-07 is
+  met, since nothing waits on an end. It still waits for the user's ruling.
+- 2026-12-24 (run best guess): the ADR-07 line under "What the ADRs require of the explorer" said "A very large folder is
+  listed in batches with bounded memory." Only the batches in flight are bounded, and every entry of a listing is kept,
+  for every tab. The line now says so.
+- 2026-12-24 (run best guess): the ADR-02 line there said "nothing addresses a tab by its position", which Select Tab 1
+  to 9 does. ADR-02 asks that a program name a tab by identity, and the line now says that. The saved description still
+  marks the selected tab by its position, in the envelope the viewers share.
+- 2026-12-24 (run best guess): M15 gains two checks on a capture. It blanks the titles of tabs the program may not read,
+  and it draws each remaining tab under its plain folder name. A longer title names a parent folder, which the program
+  may not read.
 
 ## References
 

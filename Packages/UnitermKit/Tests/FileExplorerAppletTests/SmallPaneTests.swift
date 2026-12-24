@@ -1,5 +1,7 @@
 import AppKit
 import AppletKit
+import FileWatchingTestSupport
+import Synchronization
 import XCTest
 
 @testable import FileExplorerApplet
@@ -77,6 +79,63 @@ final class SmallPaneTests: XCTestCase {
         [pane.view.problemBack, pane.view.problemEnclosing, pane.view.problemHome],
         besides: [pane.view.message], in: pane, size)
       XCTAssertTrue(pane.window.firstResponder === pane.view)
+      pane.applet.close()
+    }
+  }
+
+  /// A folder read again after a failure says so under the message, which then ends above that
+  /// line and reaches the bottom again once the line goes.
+  func testTheStatusLineUnderTheMessageCoversNoWayOut() async {
+    for size in sizes {
+      let reads = Mutex(0)
+      let parked = ParkedRead()
+      defer { parked.release() }
+
+      let lister = FolderLister(
+        read: { _, _, _ in
+          let number = reads.withLock {
+            $0 += 1
+            return $0
+          }
+
+          if number > 1 { parked.park() }
+
+          return EPERM
+        }, settingApplies: { _ in true })
+      let scheduler = ManualScheduler()
+      let pane = ExplorerPane(
+        "/synthetic/a-folder-with-a-long-name/refused", lister: lister, scheduler: scheduler,
+        width: size.width, height: size.height)
+      defer { pane.window.close() }
+      hold(pane, at: size)
+
+      await pane.open()
+      pane.applet.focus()
+      let isParked = await parked.waitUntilParked()
+      XCTAssertTrue(isParked)
+      scheduler.advance(by: ExplorerTab.slowRefresh)
+      pane.view.layoutSubtreeIfNeeded()
+
+      let status = pane.view.status
+      let buttons = [pane.view.problemBack, pane.view.problemEnclosing, pane.view.problemHome]
+      XCTAssertFalse(status.isHidden)
+      assertReachable(buttons, besides: [pane.view.message], in: pane, size)
+
+      for button in buttons {
+        button.scrollToVisible(button.bounds)
+
+        let visible = button.visibleRect.intersection(button.bounds)
+        let rect = pane.view.convert(visible, from: button)
+
+        XCTAssertFalse(rect.intersects(status.frame), "\(button.title) at \(size)")
+      }
+
+      parked.release()
+      await pane.applet.settle()
+      pane.view.layoutSubtreeIfNeeded()
+
+      XCTAssertTrue(status.isHidden)
+      XCTAssertEqual(pane.view.message.enclosingScrollView?.frame.maxY, size.height)
       pane.applet.close()
     }
   }

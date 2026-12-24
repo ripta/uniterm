@@ -62,7 +62,7 @@ final class FolderPathTests: XCTestCase {
     let description = FileExplorerDescription.description(
       trees: [FileExplorerDescription.tree(folder: "/\u{301}x")], selected: 0)
 
-    XCTAssertEqual(try FileExplorerDescription.restore(description).folder, "/\u{301}x")
+    XCTAssertEqual(try FileExplorerDescription.restore(description).folders, ["/\u{301}x"])
   }
 
   func testNamesAreAppendedWithOneSlash() {

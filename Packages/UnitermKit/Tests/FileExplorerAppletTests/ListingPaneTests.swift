@@ -1,5 +1,6 @@
 import AppKit
 import AppletKit
+import AppletTestSupport
 import DirectoryTestSupport
 import FileWatchingTestSupport
 import SourceAccess
@@ -417,7 +418,8 @@ final class ListingPaneTests: XCTestCase {
 
   /// Catches a focus that leaves the rows of one folder judged by the real path of another, since a
   /// link pointed elsewhere must change both together. Also catches old rows that pass for current
-  /// while the new listing waits, and a word about that before the listing is slow.
+  /// while the new listing waits, a word about that before the listing is slow, and a host that is
+  /// not told of the new real path.
   func testAFocusAfterALinkMovedListsAgainAndKeepsRowsAndPathTogether() async throws {
     let target = Mutex("/synthetic/one")
     let parked = ParkedRead()
@@ -434,6 +436,8 @@ final class ListingPaneTests: XCTestCase {
         report(.entries([.file((real as NSString).lastPathComponent)]))
         return 0
       }))
+    let host = RecordingHost()
+    applet.host = host
     applet.start(origin: .user)
     await applet.settle()
 
@@ -449,10 +453,12 @@ final class ListingPaneTests: XCTestCase {
     scheduler.advance(by: ExplorerTab.slowRefresh)
     XCTAssertFalse(applet.explorer.status.isHidden)
     XCTAssertEqual(applet.explorer.status.stringValue, "1 item in link, reading again")
+    let changes = host.changes
 
     parked.release()
     await applet.settle()
 
+    XCTAssertGreaterThan(host.changes, changes)
     XCTAssertEqual(applet.userFileSource, "/synthetic/two")
     XCTAssertEqual(try text(applet, column: 0, row: 0), "two")
     XCTAssertEqual(applet.explorer.status.stringValue, "1 item in link")

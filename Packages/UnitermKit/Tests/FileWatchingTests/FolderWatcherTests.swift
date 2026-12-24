@@ -304,29 +304,36 @@ final class FolderWatcherTests: XCTestCase {
     }
   }
 
-  /// Catches a change below a direct child of a real folder being reported. A later change to a
-  /// direct child shows that the deeper one had arrived and was dropped.
+  /// Catches a change below a direct child of a real folder being reported. Each event reaches the
+  /// watcher by itself and is judged by its path, however FSEvents groups them. A later change to a
+  /// direct child shows that the watcher does report.
   func testARealFolderReportsNothingForAChangeDeeperDown() throws {
     let folder = try makeRealFolder()
     let manager = FileManager.default
     try manager.createDirectory(atPath: folder + "/sub", withIntermediateDirectories: true)
 
     let clock = ManualWatchClock()
+    let reports = reports
+    let judged = Mutex<[(path: String, reported: Bool)]>([])
     let arrived = Mutex<[(String, XCTestExpectation)]>([])
     var watching = FolderWatching.system
     let open = watching.open
     watching.clock = clock
     watching.retire = { $0() }
-    // Each batch is looked at only once the watcher has had it.
     watching.open = { path, deliver in
       open(path) { events in
-        deliver(events)
+        for index in 0..<events.count {
+          let path = String(cString: events.paths[index])
+          let before = reports.total
 
-        let paths = (0..<events.count).map { String(cString: events.paths[$0]) }
+          deliver(FolderEvents(count: 1, paths: events.paths + index, flags: events.flags + index))
+          clock.advance(by: FolderWatcher.ceiling)
 
-        arrived.withLock { waiting in
-          for (name, expectation) in waiting where paths.contains(name) { expectation.fulfill() }
-          waiting.removeAll { paths.contains($0.0) }
+          judged.withLock { $0.append((path, reports.total > before)) }
+          arrived.withLock { waiting in
+            for (name, expectation) in waiting where name == path { expectation.fulfill() }
+            waiting.removeAll { $0.0 == path }
+          }
         }
       }
     }
@@ -343,18 +350,17 @@ final class FolderWatcherTests: XCTestCase {
       wait(for: [seen], timeout: 10)
     }
 
-    // The folder that was just made can still be reported, so that is let by first.
-    create("/first")
-    clock.advance(by: FolderWatcher.ceiling)
-    let before = reports.total
-
     create("/sub/deep")
-    clock.advance(by: FolderWatcher.ceiling)
-    XCTAssertEqual(reports.total, before, "a change deeper down")
-
     create("/direct")
-    clock.advance(by: FolderWatcher.ceiling)
-    XCTAssertEqual(reports.total, before + 1, "a change of a direct child")
+
+    let events = judged.withLock { $0 }
+    let deeper = events.filter { $0.path.hasPrefix(folder + "/sub/") }
+    let direct = events.filter { $0.path == folder + "/direct" }
+
+    XCTAssertFalse(deeper.isEmpty)
+    XCTAssertFalse(deeper.contains { $0.reported }, "a change deeper down")
+    XCTAssertFalse(direct.isEmpty)
+    XCTAssertTrue(direct.allSatisfy { $0.reported }, "a change of a direct child")
   }
 
   private func makeRealFolder() throws -> String {

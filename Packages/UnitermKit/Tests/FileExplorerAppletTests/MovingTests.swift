@@ -44,7 +44,9 @@ final class MovingTests: XCTestCase {
   }
 
   private func savedFolder(_ pane: ExplorerPane) throws -> String {
-    try FileExplorerDescription.restore(pane.applet.describe()).folder
+    let restore = try FileExplorerDescription.restore(pane.applet.describe())
+
+    return restore.folders[restore.selected]
   }
 
   /// Catches a folder that does not open, a Back that loses the picked row, a directory or saved

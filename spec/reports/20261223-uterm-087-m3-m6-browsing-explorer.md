@@ -348,3 +348,29 @@ All ran on the final files.
 ### Left open
 
 - A change made by another Mac on a real network share, and VoiceOver during a refresh, by a person.
+
+## The row review
+
+The review of the four milestones together found no security, stability, or read-scope defect. "Tidy the File Explorer
+after its review" holds the fixes.
+
+| Finding | Disposition |
+|---|---|
+| In a small pane, "Reading ... again" drew over a failure message's buttons | Confirmed by a render, and fixed |
+| Two lines of M2's As built block were out of date | Fixed |
+| A test repeated what two later tests prove | Retired. Its one assertion of its own moved |
+| `Restore.folder` was called only by tests | Removed |
+| A test on real events could fail when the system splits one change across two reports | Fixed. It judges each event by its path |
+| No test closed a tab while the question for many folders showed | Fixed. The folders open beside the tab selected then, which the code already did |
+| `docs/scripting.md` named only the terminal and the browser where an explorer tab now behaves the same | Fixed |
+| Two lines of "What the ADRs require of the explorer" were wider than the code (ADR-02, ADR-07) | Fixed |
+| A capture in M15 would draw titles a program may not read | M15 has two new checks |
+| `ExplorerTab`, `FolderTableView`, and `FileExplorerApplet` have grown past their shape | Left for M8 and later. M8 needs one way to hold a refresh while the mouse is down, and builds it |
+| A restored folder whose parent cannot be searched says "cannot be found" until the first focus | Left as a note |
+| `proposals.py freeze` hunks of origin `other` | For the user, as in M3 |
+
+The final files passed `make fmt`, `lint`, and `check`, 8,207 package tests with 45 skipped, and the 4 tests of
+`FileExplorerUITests`.
+
+The ADR check found no conflict. It named one possible amendment, for the user: ADR-05 P4 could carve out a system call
+that uniterm cannot end. This proposal, UTERM-083, and the terminal's directory check all meet that case.

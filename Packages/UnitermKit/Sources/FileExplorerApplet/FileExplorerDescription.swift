@@ -25,9 +25,6 @@ enum FileExplorerDescription {
     var folders: [String]
 
     var closed: [ClosedTab] = []
-
-    /// The folder of the selected tab.
-    var folder: String { folders[selected] }
   }
 
   static func tree(folder: String) -> JSONValue {
