@@ -155,11 +155,6 @@ enum InspectorLimits {
   /// The pause between closing a view's inspector and connecting to it again.
   static let closeSettle = Duration.milliseconds(250)
 
-  /// How often the host calls into a live frontend. WebKit suspends a frontend that has no window
-  /// a few seconds after the host's last call, and what the page's target sends it then waits
-  /// until the next one. So this is also the longest an event waits there.
-  static let keepAwake = Duration.seconds(1)
-
   /// The longest a fetched body stays in the frontend, from the moment it is ready.
   static let bodyRetention = Duration.seconds(30)
 
