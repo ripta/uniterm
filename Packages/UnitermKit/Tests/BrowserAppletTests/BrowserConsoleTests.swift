@@ -223,6 +223,48 @@ final class BrowserConsoleTests: XCTestCase {
     XCTAssertFalse("\(messages)\(errors)".contains("objectId"))
   }
 
+  /// Catches a watch that goes quiet a few seconds after it starts, while the page goes on logging.
+  /// WebKit suspends the hidden frontend once the host stops calling into it, and what the page
+  /// logs then waits there, with no event to say so. The page logs its age on a timer, and a line
+  /// from its ninth second must arrive. Without the host's calls into the frontend, the last to
+  /// arrive is from about the fifth.
+  ///
+  /// Cost: about 10 s of real time. Only a real frontend is suspended, and only after seconds with
+  /// no call, so no fake and no shorter run can show it.
+  func testAWatchKeepsReportingAfterItsFirstSeconds() async throws {
+    let harness = try await make()
+    defer { harness.stop() }
+
+    let driver = controller(harness)
+    let (tab, owned) = try await opened(driver)
+
+    try await watch(driver, tab)
+
+    let evaluation = await page(
+      owned,
+      """
+      var began = Date.now();
+      setInterval(function () {
+        console.log('second ' + Math.floor((Date.now() - began) / 1000));
+      }, 200);
+      0
+      """)
+
+    var arrived = false
+
+    for _ in 0..<30 where !arrived {
+      // The harness's window is not on screen, so WebKit would suspend the page too, and it would
+      // log nothing. A call into the page keeps it running, as a tab on screen runs. It does not
+      // wake the frontend.
+      await page(owned, "0")
+      try await Task.sleep(for: .seconds(1))
+
+      arrived = texts(events(driver, tab, kind: "console-message")).contains("second 9")
+    }
+
+    XCTAssertTrue(arrived, watchReport(driver, tab, evaluation: evaluation))
+  }
+
   /// Catches a tab that reports console lines nobody asked for, or lines from before the watch.
   func testNothingIsReportedBeforeTheWatchOrOnAnUnwatchedTab() async throws {
     let harness = try await make()
