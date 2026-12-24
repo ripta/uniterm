@@ -1,7 +1,7 @@
 # A console watch goes silent after its program selects another tab
 
 **Status:** open
-**Estimate:** medium; no open design decisions. Landing waits on a compatibility record for every build it names
+**Estimate:** medium; no open design decisions. Landing waits on how the compatibility record handles a source change
 
 ## Observed
 
@@ -58,5 +58,7 @@ Triage run on 2026-12-23. The cause is found, and a fix is built and withdrawn. 
 - Why it was withdrawn: the fix changes the `BrowserInspector` sources, so the adapter revision changes and every
   entry of the compatibility record goes stale. Only 26.6.2 could be recorded again. The entries for 26.7.4 and 27.3
   were dropped, which turned the private browser features off on those builds.
-- To land it: apply the reverted commit again, then run `make test-webkit-smoke` on 26.6.2, 26.7.4, and 27.3 before
-  committing, so the record names all three. The last two need a VM each, which is about a 27 GB download.
+- What it waits on: today any change to the module's sources needs a smoke run on every build the record names, and a
+  build with no VM at hand needs an image of about 27 GB. That cost is ruled out as routine. The record's process has
+  to change first, so that a source change does not turn features off or call for new images. Then the reverted commit
+  can be applied again.
