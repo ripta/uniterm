@@ -89,6 +89,7 @@
 | [UTERM-085](UTERM-085-a-terminal-shows-each-commands-result-and-jumps-and-copies-by-command.md) | Each terminal command shows its exit code and duration, with commands to jump between prompts and copy a command or its output, on a Ghostty patch that reports where commands are | accepted |
 | [UTERM-086](UTERM-086-a-program-can-see-every-pane-of-every-window.md) | A listing of every pane of every window with the Pane Inspector's state, read freely by a `uniterm` verb in a uniterm terminal and by a program under a new read-only power | accepted |
 | [UTERM-087](UTERM-087-file-explorer-applet.md) | A File Explorer applet lists one folder per tab, opens files, takes drags out and drops in, and renames and trashes entries | accepted |
+| [UTERM-088](UTERM-088-ci-runs-the-tests-a-change-can-reach.md) | A pull request runs only the package tests and UI tests its changed files can affect, in place of every test for every change that needs a build | draft |
 
 ## Dependency Graph
 
