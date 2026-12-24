@@ -57,6 +57,9 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
     /// sometimes finds the reused frontend shown in a window when its reload finishes.
     public var closeSettle: Duration = InspectorLimits.closeSettle
 
+    /// How often the host calls into a live frontend, so WebKit does not leave it suspended.
+    public var keepAwake: Duration = InspectorLimits.keepAwake
+
     public init() {}
   }
 
@@ -391,6 +394,7 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
     try await validate(session, target: ready.target, epoch: epoch)
 
     state = .ready
+    keepAwake(session)
 
     return InspectorProof(
       build: .current(), generation: generation, connectedWithoutWindow: withoutWindow,
@@ -1276,6 +1280,8 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
     session.endedBecause = session.endedBecause ?? reason
     session.validatedTarget = nil
     session.liveWorkers = []
+    session.keepAwake?.cancel()
+    session.keepAwake = nil
 
     if reason == .userInspector { state = .handedOff }
 
@@ -1345,6 +1351,35 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
     session.visibilityObservation = nil
     session.loadObservation?.invalidate()
     session.loadObservation = nil
+    session.keepAwake?.cancel()
+    session.keepAwake = nil
+  }
+
+  /// Calls into the session's frontend at `Timeouts.keepAwake` until the session stops admitting
+  /// commands. The cleanup after that makes calls of its own.
+  ///
+  /// The frontend has no window, and WebKit suspends such a page a few seconds after the host's
+  /// last call into it. The page's target goes on sending it events, and they wait there with no
+  /// sign to the host, so a watch would go quiet while its page still logs. A call from the host
+  /// lets the frontend run again, and it then forwards what waited. No preference of the frontend
+  /// keeps it running: App Nap, process suppression, and hidden-page timer throttling were each
+  /// turned off, and it was suspended all the same.
+  private func keepAwake(_ session: Session) {
+    session.keepAwake?.cancel()
+
+    session.keepAwake = Task { [weak session, clock, interval = timeouts.keepAwake] in
+      while !Task.isCancelled {
+        do {
+          try await clock.sleep(for: interval)
+        } catch {
+          return
+        }
+
+        guard let session, session.admitting else { return }
+
+        _ = try? await session.frontend.evaluateJavaScript("0")
+      }
+    }
   }
 
   /// Releases the commands the host gave up on, retires the bridge, and closes the ingress gate.
@@ -1476,6 +1511,7 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
     var visibilityObservation: NSKeyValueObservation?
     var loadObservation: NSKeyValueObservation?
     var cleanup: Task<Void, Never>?
+    var keepAwake: Task<Void, Never>?
 
     /// The one body transfer of the session, and the number the next one takes.
     var body: BodyTransfer?

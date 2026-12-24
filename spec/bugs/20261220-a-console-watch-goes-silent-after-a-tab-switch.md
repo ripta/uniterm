@@ -1,7 +1,8 @@
 # A console watch goes silent after its program selects another tab
 
-**Status:** open
-**Estimate:** medium; no open design decisions. Landing waits on how the compatibility record handles a source change
+**Status:** fixed 2026-12-23
+**Fixed:** 2026-12-23. See "Investigation notes".
+**Estimate:** medium; no open design decisions
 
 ## Observed
 
@@ -37,7 +38,7 @@ with a reason, so no watch can end in silence.
 
 ## Investigation notes
 
-Triage run on 2026-12-23. The cause is found, and a fix is built and withdrawn. The tab switch plays no part.
+Triage run on 2026-12-23. The cause is found and fixed. The tab switch plays no part.
 
 - Reproduced in a package test against real web views, on macOS 26.6.2, with no tab switch. A page logged on a timer.
   About 5 s after the watch started, lines stopped arriving while the page went on logging. No `stopped` or `lost`
@@ -49,16 +50,19 @@ Triage run on 2026-12-23. The cause is found, and a fix is built and withdrawn. 
   off, DOM timer throttling off, and `_setThrottleStateForTesting:` with states 1 and 2. Putting the frontend in a
   window ended the watch, since the connection reads a frontend in a window as the user's inspector.
 - What helped: a call from the host into the frontend. With one call a second, every line arrived.
-- The fix is in "Call into the hidden inspector page so WebKit keeps it running", which was reverted. While a session
+- The fix is in "Call into the hidden inspector page so WebKit keeps it running". While a session
   admits commands, the connection calls into its frontend once a second. Its test is
   `BrowserConsoleTests.testAWatchKeepsReportingAfterItsFirstSeconds`. The test calls into the page each second,
   since the test window is not on screen and WebKit would suspend the page too.
 - With that fix, `BrowserInspectorTests` and `BrowserAppletTests` passed in the VM, 1323 tests, as did
   `BrowserRemoteUITests`, `BrowserFullscreenUITests`, and the smoke tests on 26.6.2.
-- Why it was withdrawn: the fix changes the `BrowserInspector` sources, so the adapter revision changes and every
-  entry of the compatibility record goes stale. Only 26.6.2 could be recorded again. The entries for 26.7.4 and 27.3
-  were dropped, which turned the private browser features off on those builds.
-- What it waits on: today any change to the module's sources needs a smoke run on every build the record names, and a
-  build with no VM at hand needs an image of about 27 GB. That cost is ruled out as routine. The record's process has
-  to change first, so that a source change does not turn features off or call for new images. Then the reverted commit
-  can be applied again.
+- It was withdrawn once, because a change to the `BrowserInspector` sources made every entry of the compatibility
+  record stale, and only 26.6.2 could be recorded again. That turned the private browser features off on 26.7.4 and
+  27.3.
+- The user then ruled out a hard gate by macOS version. See the Decision Log of UTERM-020. A capability is now on when
+  any recorded build passes it, and a source change makes no entry stale. So the fix landed again, in "Call into the
+  hidden inspector page so WebKit keeps it running, again", with the record's three entries as they were.
+- Checks on the final tree, in the VM: `BrowserInspectorTests` and `BrowserAppletTests`, 1325 tests, 21 skipped. The
+  only failures were three assertions of `WebContentProcessLogStoreTests`, which the selection ran inside the large
+  test process. It reads the log store, needs a process of its own, and passed alone. `BrowserRemoteUITests`, 12
+  tests, 0 failures, with no process outside the build reached. The smoke tests passed on 26.6.2.
