@@ -348,10 +348,14 @@ final class BrowserUITests: UnitermUITestCase {
     XCTAssertTrue(name.appears(timeout: 5), "the click shows no profile name")
     XCTAssertEqual(name.value as? String, "Default Profile")
 
-    // The popover reaches past the window's edge, so the screenshot takes both.
+    // The popover reaches past the window's edge, so the screenshot takes both. The note is the
+    // popover's widest line.
+    let note = app.descendants(matching: .any)["browser-profile-note"]
+
+    XCTAssertTrue(note.appears(timeout: 5), "the popover shows no note")
     settleForScreenshot()
     try keepForReview(
-      window, withPopoverAround: name, margin: 140, check: check, name: "\(appearance)-popover")
+      window, withPopoverAround: note, margin: 64, check: check, name: "\(appearance)-popover")
 
     app.typeKey(.escape, modifierFlags: [])
 
