@@ -182,3 +182,4 @@
 | [20261223-a-terminal-opened-beside-a-withheld-pane-tells-a-program-its-folder](20261223-a-terminal-opened-beside-a-withheld-pane-tells-a-program-its-folder.md) | A terminal opened beside a pane whose folder is withheld from a program reports that folder in `list-panes` | open |
 | [20261223-a-closed-terminal-tabs-waiting-directory-check-still-starts](20261223-a-closed-terminal-tabs-waiting-directory-check-still-starts.md) | A closed terminal tab's waiting directory check still starts once a slot frees (not confirmed) | open |
 | [20261223-two-waiters-queued-on-one-path-can-check-it-twice](20261223-two-waiters-queued-on-one-path-can-check-it-twice.md) | Two requests waiting on one path can each run their own call, one after the other | open |
+| [20261223-a-ui-build-outlives-its-ci-step-timeout](20261223-a-ui-build-outlives-its-ci-step-timeout.md) | A UI test build that reaches its CI step's timeout would keep running (not confirmed) | open |
