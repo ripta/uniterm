@@ -320,16 +320,16 @@ final class BrowserUITests: UnitermUITestCase {
   ///
   /// It judges nothing about where the button sits. A person reads that in the screenshots it keeps
   /// under the review id `uterm-005-m5-profile-button-place`.
-  func testEveryBrowserPaneShowsItsProfile() {
-    showProfile(in: "light")
+  func testEveryBrowserPaneShowsItsProfile() throws {
+    try showProfile(in: "light")
   }
 
   /// As `testEveryBrowserPaneShowsItsProfile`, in dark.
-  func testEveryBrowserPaneShowsItsProfileDark() {
-    showProfile(in: "dark")
+  func testEveryBrowserPaneShowsItsProfileDark() throws {
+    try showProfile(in: "dark")
   }
 
-  private func showProfile(in appearance: String) {
+  private func showProfile(in appearance: String) throws {
     let check = "uterm-005-m5-profile-button-place"
     let app = launchApp(settings: ["appearance": appearance])
     let window = openBrowser(in: app)
@@ -348,8 +348,10 @@ final class BrowserUITests: UnitermUITestCase {
     XCTAssertTrue(name.appears(timeout: 5), "the click shows no profile name")
     XCTAssertEqual(name.value as? String, "Default Profile")
 
+    // The popover reaches past the window's edge, so the screenshot takes both.
     settleForScreenshot()
-    keepForReview(window, check: check, name: "\(appearance)-popover")
+    try keepForReview(
+      window, withPopoverAround: name, margin: 140, check: check, name: "\(appearance)-popover")
 
     app.typeKey(.escape, modifierFlags: [])
 

@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 
 /// Helpers for the tests that keep screenshots for a person to judge. They change only what a
@@ -31,5 +32,55 @@ extension UnitermUITestCase {
   /// Gives a redraw after a change a moment to land before a screenshot.
   func settleForScreenshot() {
     Thread.sleep(forTimeInterval: 0.5)
+  }
+
+  /// Keeps a window together with a popover that reaches past its edge. A window's own screenshot
+  /// stops at the window's frame, so it cuts such a popover. `content` is an element inside the
+  /// popover, and `margin` is how far the popover's chrome reaches past it. The part that lies off
+  /// the main screen is left out.
+  func keepForReview(
+    _ window: XCUIElement, withPopoverAround content: XCUIElement, margin: CGFloat, check: String,
+    name: String
+  ) throws {
+    let screen = try XCTUnwrap(NSScreen.screens.first, "no screen").frame.size
+    let frame = window.frame
+      .union(content.frame.insetBy(dx: -margin, dy: -margin))
+      .intersection(CGRect(origin: .zero, size: screen))
+
+    try keepScreenRegionForReview(frame, check: check, name: name)
+  }
+
+  /// Keeps the part of the main screen that `frame` covers, under the name a review screenshot
+  /// has. `frame` is a window's frame, read while the app still answered accessibility queries.
+  /// It stands in for `keepForReview` where no element can be resolved. The capture is of the
+  /// screen, as an element's is, so the app that was frontmost is kept beside it.
+  func keepScreenRegionForReview(_ frame: CGRect, check: String, name: String) throws {
+    let screen = try XCTUnwrap(NSScreen.screens.first, "no screen").frame.size
+
+    XCTAssertTrue(
+      CGRect(origin: .zero, size: screen).contains(frame),
+      "the window \(frame) is not whole on the main screen, which is \(screen)")
+
+    let capture = try XCTUnwrap(
+      XCUIScreen.main.screenshot().image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+      "the screen capture could not be read")
+    let scale = CGFloat(capture.width) / screen.width
+    let region = CGRect(
+      x: frame.minX * scale, y: frame.minY * scale, width: frame.width * scale,
+      height: frame.height * scale
+    ).integral
+    let cropped = try XCTUnwrap(capture.cropping(to: region), "the capture holds no window")
+    let attachment = XCTAttachment(image: NSImage(cgImage: cropped, size: frame.size))
+
+    attachment.name = "review--\(check)--\(name)"
+    attachment.lifetime = .keepAlways
+    add(attachment)
+
+    let frontmost = NSWorkspace.shared.frontmostApplication?.localizedName ?? "none"
+    let record = XCTAttachment(string: "Review capture \(check)--\(name): frontmost \(frontmost)")
+
+    record.name = "review-frontmost--\(check)--\(name).txt"
+    record.lifetime = .keepAlways
+    add(record)
   }
 }

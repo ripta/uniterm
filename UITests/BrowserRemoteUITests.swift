@@ -733,40 +733,6 @@ final class BrowserRemoteUITests: UnitermUITestCase {
       frame, check: "uterm-019-m3-dialog-controller-note", name: "\(appearance)-confirm")
   }
 
-  /// Keeps the part of the main screen that `frame` covers, under the name a review screenshot
-  /// has. `frame` is a window's frame, read while the app still answered accessibility queries.
-  /// It stands in for `keepForReview` where no element can be resolved. The capture is of the
-  /// screen, as an element's is, so the app that was frontmost is kept beside it.
-  private func keepScreenRegionForReview(_ frame: CGRect, check: String, name: String) throws {
-    let screen = try XCTUnwrap(NSScreen.screens.first, "no screen").frame.size
-
-    XCTAssertTrue(
-      CGRect(origin: .zero, size: screen).contains(frame),
-      "the window \(frame) is not whole on the main screen, which is \(screen)")
-
-    let capture = try XCTUnwrap(
-      XCUIScreen.main.screenshot().image.cgImage(forProposedRect: nil, context: nil, hints: nil),
-      "the screen capture could not be read")
-    let scale = CGFloat(capture.width) / screen.width
-    let region = CGRect(
-      x: frame.minX * scale, y: frame.minY * scale, width: frame.width * scale,
-      height: frame.height * scale
-    ).integral
-    let cropped = try XCTUnwrap(capture.cropping(to: region), "the capture holds no window")
-    let attachment = XCTAttachment(image: NSImage(cgImage: cropped, size: frame.size))
-
-    attachment.name = "review--\(check)--\(name)"
-    attachment.lifetime = .keepAlways
-    add(attachment)
-
-    let frontmost = NSWorkspace.shared.frontmostApplication?.localizedName ?? "none"
-    let record = XCTAttachment(string: "Review capture \(check)--\(name): frontmost \(frontmost)")
-
-    record.name = "review-frontmost--\(check)--\(name).txt"
-    record.lifetime = .keepAlways
-    add(record)
-  }
-
   // MARK: Page output
 
   private static let needlePage = """

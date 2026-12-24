@@ -416,8 +416,9 @@ final class DataViewerUITests: UnitermUITestCase {
 
     let check = "uterm-009-m2-nested-cell-popover"
 
+    // The popover reaches past the window's edge, so the screenshot takes both.
     settleForScreenshot()
-    keepForReview(window, check: check, name: "light")
+    try keepForReview(window, withPopoverAround: nested, margin: 48, check: check, name: "light")
 
     // Settings takes the key window, which may close the popover, so the cell opens again in Dark.
     chooseAppearance("Dark", in: app)
@@ -428,7 +429,7 @@ final class DataViewerUITests: UnitermUITestCase {
 
     XCTAssertTrue(nested.staticTexts["beta"].appears(timeout: 10), "no nested table in Dark")
     settleForScreenshot()
-    keepForReview(window, check: check, name: "dark")
+    try keepForReview(window, withPopoverAround: nested, margin: 48, check: check, name: "dark")
   }
 
   /// Catches a long text cell that cannot be read past the column's edge. A double click opens the
