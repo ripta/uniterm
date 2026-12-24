@@ -66,7 +66,9 @@ pass it along to name a failure's line. Examples of real reads:
 - Others read `docs/scripting.md`, `examples/`, and `starter-list.pin`
 
 The reach runs the other way too. Three UI test classes run
-`Packages/UnitermKit/Tests/ExecTestSupport/Fixtures/driver.pl`, and the app links the `AppletFixtures` test target. UI
+`Packages/UnitermKit/Tests/ExecTestSupport/Fixtures/driver.pl`. `BrowserRemoteUITests` reads
+`Sources/BrowserInspector/Resources/webkit-compatibility.json`. The app links `AppletFixtures`, a test support target
+that the manifest declares as a plain `.target`, so a selection keyed on `.testTarget` would not see it. UI
 test class files also hold helpers that other classes call. `BrowserUITests.swift`, `CanvasUITests.swift`, and
 `ScreenshotReviewUITests.swift` each serve other classes.
 
@@ -128,7 +130,7 @@ source file to a UI test. This is where the tradeoff lives.
 `App/` and `Helpers/` belong to no package module. Any map or rule needs an answer for them.
 
 A pull request that edits the map or the selection script is judged by its own edit. Dropping a class from the map
-drops it from that run too. Each option that keeps a map must say what such a pull request runs.
+drops it from that run too. Under every option, such a pull request runs everything.
 
 ### Where the full suite still runs
 
@@ -156,12 +158,13 @@ Constraints from the workflow as it stands:
 
 ### How the push to `main` learns what a pull request ran
 
-The tested-tree skip is sound only for a pull request that ran the full set. The `changes` job can read checks, not
-Actions jobs.
+The tested-tree skip is sound only for a pull request that ran the full set. This question applies only when "Where
+the full suite still runs" settles on the push to `main`. The `changes` job holds `checks: read`, and each Actions
+job publishes a check run, so it can read every job's name and conclusion today.
 
 - **A separately named check.** A full run reports a second check, and the skip requires it.
-- **The run's own record.** The skip reads the pull request run's jobs or a file it uploaded. That needs a wider
-  permission than the `changes` job has today.
+- **The run's own record.** The skip reads the pull request run's job names and conclusions, which needs no new
+  permission. Reading a file the run uploaded would need a wider one.
 - **The skip recomputes the selection.** It runs the selection for the pull request's diff, and skips only when the
   answer is "everything". Nothing new to publish, and it trusts that the selection has not changed since.
 
@@ -202,8 +205,9 @@ skipping nothing.
   `XCUIElement`, and class files define helpers too. `UnitermUITestCase` runs the full suite.
 - **The changed classes only.** The cheapest. It misses a class that calls a helper the changed class file defines.
 
-Not every test class is named `<Name>UITests.swift`. `InputRecordingProofTest.swift` is one. The selection must list
-classes from the built bundle, as the shards do, not from file names.
+Not every test class is named `<Name>UITests.swift`. `InputRecordingProofTest.swift` is one. The built bundle lists
+class names and counts, not the file each class sits in, and the Linux `changes` job has no bundle. So the selection
+maps a changed file to its classes from the source, and the shard then checks those names against the bundle.
 
 ### Where the checks that are not tests run
 
@@ -295,10 +299,16 @@ No decision here is a one-way door. Reverting the change detection restores full
 - A change to `UITests/TextViewerUITests.swift` runs the package test that reads it
 - The checks that are not tests run as "Where the checks that are not tests run" settles
 - A path the selection does not recognize runs everything
-- A selection of one class passes, and a selection that matches no test fails
+- A selection of one class passes, and a selection that names a test the bundle lacks fails
+- A job that the selection gives nothing to run passes, and says so
+- A change to `InputRecordingProofTest.swift` runs its class
+- A pull request that changes the selection itself runs everything
+- The full suite runs where "Where the full suite still runs" settles
+- A full run that a newer push cancelled is made up, where "Where the full suite still runs" has one on `main`
+- A full run that fails after a subset passed is handled as "What happens when a full run on `main` fails" settles
 - `make test-ci` has a fixture case for each kind of change in the Motivation table
 - `scripts/ci-result.sh` fails when a job's result does not match the set chosen for it
-- The push to `main` skips its tests only when the merged pull request ran the full set
+- Where the push to `main` runs the full suite, it skips its tests only when the merged pull request ran the full set
 - Each run logs the tests it chose, and the rule that chose them
 - The recorded class times and the first-try measurement read only full runs
 - The Test Scope section of `CLAUDE.md` and the README describe what CI runs
@@ -314,7 +324,9 @@ Built only if "How package tests are chosen" settles on a selection.
 - A change inside one module runs that module's tests and the tests of every target that depends on it
 - A change to a file that a test reads by path runs that test
 - A change to a file in no target runs every package test
-- The `LogStoreTests` still run in a process of their own
+- The `LogStoreTests` classes the selection reaches still run in a process of their own, and that step passes when
+  the selection reaches none
+- A selection that includes `BrowserInspectorTests` still skips `BrowserInspectorSmokeTests`, as CI does today
 - A `make test-ci` case fails when the selection's view of the graph differs from `Package.swift`
 
 ### M3: A source change runs a subset of UI tests
@@ -323,10 +335,8 @@ Built only if "How package tests are chosen" settles on a selection.
 
 - A change to app source runs the UI classes that "How UI tests are chosen for a change to app source" settles
 - A change under `App/` or `Helpers/` runs what that decision says for them
-- A pull request that changes the selection itself runs everything
-- The full suite runs where "Where the full suite still runs" settles, and a cancelled full run is made up
-- A full run that fails after a subset passed names the merges it covers, and is handled as "What happens when a full
-  run on `main` fails" settles
+- A change to a package file that a UI test reads by path, such as `webkit-compatibility.json`, runs that class
+- A full run that fails after a subset passed names the merges it covers
 - An author can ask for the full suite as "How an author asks for the full suite" settles
 
 ### M4: The trade is measured
@@ -350,6 +360,10 @@ Built only if "How package tests are chosen" settles on a selection.
   had said the target graph trades away no confidence. That claim was removed. The pass added the Motivation sections
   on the earlier measurement and on reads by path, three open questions, three risks, and options and constraints on
   the others. It settled nothing.
+- 2026-12-23: A re-check pass converged with no design-level finding. It corrected two facts: `AppletFixtures` is a
+  plain target, and the `changes` job can already read each job's check run. Its other findings became milestone
+  checks. The safeguards for a cancelled or failed full run, and for a pull request that edits the selection, moved
+  from M3 to M1, so no subset ships without them.
 
 ## References
 
