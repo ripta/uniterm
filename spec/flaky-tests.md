@@ -139,6 +139,27 @@ fixed ones.
   XCTest to see the app in front after it is shown again", N 14.
 - Status: likely fixed, awaiting clean CI runs.
 
+### `BrowserRecoveryTests.testAStopWhileACloseQuestionIsUpStillClosesTheTabWithItsHistory`, a reopen that asked for the download again
+
+- Seen: 2026-12-24, once, in a full local package run in the VM. The change under test only refused names that are not
+  valid UTF-8. Two later full runs passed. It did not run in CI, so it adds nothing to N.
+- Evidence: the failure was "timed out waiting until the reopened tab loads", after 32.2 s.
+- Cause: the test waited only for the download to have a file. The file can appear before WebKit hears that the
+  navigation became a download. Until then the view's address is still the download's, and it reads as loading. The test
+  crashed the content process a few turns of the main loop later. When the report had not arrived by then, the history
+  record the tab kept held the download's address as a load still on its way. The reopened tab asked the server for the
+  download again, not for its page. The wait for the page then never held.
+- Reproduced in the VM: at the old wait, the view still read `/held` and loading in 34 of 35 probe runs read. With the
+  process killed there, the reopened tab asked for `/held` again in each of the 12 runs read after the first. With the
+  test's crash moved there and its body looped, each of the four rounds that ended within the time limit failed with
+  the same message.
+- Fix: "Wait for the tab to leave a download before the recovery test crashes it". The wait also names the tab's page,
+  loaded. With the crash still moved to just after the wait, 8 of 8 rounds passed.
+- The product keeps what WebKit's record holds, so a process that dies in that gap reopens on the download's address.
+  Nothing in the test asserts either way.
+- N: none. The one sighting is local.
+- Status: fixed. With no CI failure it stays under Potential.
+
 ### `TerminalCommandTests.testClosingTheSessionDuringACopyWritesNothing`, a copy that finished before the close
 
 - Seen: 2026-12-24, in a full local package run in the VM. A rerun of its class alone passed. It did not run in CI,

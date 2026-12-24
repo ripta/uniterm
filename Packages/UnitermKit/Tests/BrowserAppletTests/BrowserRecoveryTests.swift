@@ -617,8 +617,12 @@ final class BrowserRecoveryTests: XCTestCase {
     harness.applet.openTab()
     await harness.load("/a", expecting: "A")
     harness.applet.submit(address: harness.server.url("/held").absoluteString)
-    await harness.host.until("the download has a file") {
+    // The file can appear before WebKit hears that the navigation became a download. A view whose
+    // process dies in between keeps the download's address in its history record, and the reopen
+    // then asks for the download again. So the wait also names the page the tab is back on.
+    await harness.host.until("the download has a file and the tab is back on its page") {
       harness.applet.downloads.active.first?.temporary != nil
+        && harness.tab.currentURL?.path == "/a" && !harness.tab.isLoading
     }
 
     let target = harness.tab
