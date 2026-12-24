@@ -1,7 +1,7 @@
 # A console watch goes silent after its program selects another tab
 
 **Status:** open
-**Validation:** confirmed 2026-12-20 in the UI test VMs, on macOS 26.7.4 and 27.3
+**Estimate:** medium; no open design decisions. Landing waits on a compatibility record for every build it names
 
 ## Observed
 
@@ -34,3 +34,29 @@ both builds. The probe's own tracing may have caused that.
 Find where the watch loses tab a when another tab is selected. The inspector connection, the console watch's subscription,
 and the applet's handling of a background tab are the places to look. Whatever ends the delivery must also send `lost`
 with a reason, so no watch can end in silence.
+
+## Investigation notes
+
+Triage run on 2026-12-23. The cause is found, and a fix is built and withdrawn. The tab switch plays no part.
+
+- Reproduced in a package test against real web views, on macOS 26.6.2, with no tab switch. A page logged on a timer.
+  About 5 s after the watch started, lines stopped arriving while the page went on logging. No `stopped` or `lost`
+  event came. An 80 s run never recovered.
+- Cause: the inspector's frontend page has no window, and WebKit suspends such a page a few seconds after the host's
+  last call into it. The page's target goes on sending it events, and they wait there. WebKit reported the frontend
+  view as suspended while the lines were held.
+- What did not help, each tried on the frontend: App Nap off, process suppression off, hidden-page timer throttling
+  off, DOM timer throttling off, and `_setThrottleStateForTesting:` with states 1 and 2. Putting the frontend in a
+  window ended the watch, since the connection reads a frontend in a window as the user's inspector.
+- What helped: a call from the host into the frontend. With one call a second, every line arrived.
+- The fix is in "Call into the hidden inspector page so WebKit keeps it running", which was reverted. While a session
+  admits commands, the connection calls into its frontend once a second. Its test is
+  `BrowserConsoleTests.testAWatchKeepsReportingAfterItsFirstSeconds`. The test calls into the page each second,
+  since the test window is not on screen and WebKit would suspend the page too.
+- With that fix, `BrowserInspectorTests` and `BrowserAppletTests` passed in the VM, 1323 tests, as did
+  `BrowserRemoteUITests`, `BrowserFullscreenUITests`, and the smoke tests on 26.6.2.
+- Why it was withdrawn: the fix changes the `BrowserInspector` sources, so the adapter revision changes and every
+  entry of the compatibility record goes stale. Only 26.6.2 could be recorded again. The entries for 26.7.4 and 27.3
+  were dropped, which turned the private browser features off on those builds.
+- To land it: apply the reverted commit again, then run `make test-webkit-smoke` on 26.6.2, 26.7.4, and 27.3 before
+  committing, so the record names all three. The last two need a VM each, which is about a 27 GB download.
