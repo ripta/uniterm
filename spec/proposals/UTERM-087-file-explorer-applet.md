@@ -43,8 +43,8 @@
 - ADR-05 P4, no carve-out: the end of a folder's watch runs after its pane has closed, and nothing waits for it or shows
   it. At most 8 ends run at once. Should 8 hang, later ends wait, and their streams stay open with their events ignored.
   No end was seen to hang: the probes ended streams on a dead NFS mount at once. No other kind of mount that stops
-  answering was probed. ADR-07 is met, since nothing waits on an end. The accepted entry above does not cover this. A run
-  best guess, waiting for the user's ruling. Amended 2026-12-24; see Decision Log.
+  answering was probed. ADR-07 is met, since nothing waits on an end. The accepted entry above does not cover this.
+  Accepted by the user for now, 2026-12-24. Amended 2026-12-24; see Decision Log.
 - ADR-07, no carve-out: eight explorer listings parked at once make every later explorer listing wait, in every explorer
   pane, until one returns. The explorer's folder checks have the same bound, so eight parked ones, as from the tabs of a
   restored pane on a mount that does not answer, make every later explorer folder check wait. No other applet is
@@ -69,8 +69,8 @@
   whole app, a stuck one counts until it returns, and a check of the same paths as one still out starts no second one.
   While all 4 are stuck, every drag from an explorer is refused until one returns. The cap is what keeps the rest of the
   app unaffected. The checks run on a queue of their own, but a queue draws on the threads the whole app shares, so the
-  queue alone would not. They take none of the places of listings or folder checks. A run best guess, waiting for the
-  user's ruling. Amended 2026-12-24; see Decision Log.
+  queue alone would not. They take none of the places of listings or folder checks. Accepted by the user for now,
+  2026-12-24. Amended 2026-12-24; see Decision Log.
 
 ## Summary
 
@@ -1660,6 +1660,8 @@ Amended 2026-12-24; see Decision Log.
   waiting check is withdrawn when Go to Home Folder replaces it. Any later move replaces it.
 - 2026-12-24: The user decided that the ADR candidate on repaired names becomes an ADR, once the places outside the read
   scope that still repair a name are fixed.
+- 2026-12-24: The user accepted for now the ADR-05 P4 entry on the end of a folder's watch, and the ADR-05 P4 and ADR-07
+  entry on a stuck drag check. A helper process that uniterm can end gets a proposal of its own.
 
 ## References
 

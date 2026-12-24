@@ -79,6 +79,8 @@ The project has no suite map, and its "Test Scope" rule governs. Each milestone 
 
 ## Awaiting the user's ruling
 
+The user accepted item 1 for now on 2026-12-24.
+
 1. **Ending a folder watch may outlive its pane.** uniterm ends a watch after its tab or pane closes, at most eight at a
    time. On a dead NFS mount an end returned in under 1 ms. SMB was not probed, so a hang is not ruled out. If eight
    hang, later ends wait, and their streams stay open. It is a new ADR-05 entry under "ADR Deviations", marked as a run
