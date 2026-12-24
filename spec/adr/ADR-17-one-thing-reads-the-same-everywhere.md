@@ -45,6 +45,10 @@ palette only, and some in a right-click menu only. This ADR does not decide that
   supply it. One example is an action on "this pane" shown where it is not clear which pane that is. The added words
   name what the context would otherwise have said. Leaving them out would make the item ambiguous, and being clear
   outranks being identical.
+- **C2** (relaxes P1): A surface whose purpose is to show uniterm's internal state as it is may show internal words and
+  raw values in place of the names the rest of the app uses. A diagnostic inspector is one example. Its reader wants
+  what the code holds, and a translated name would hide that. The surface makes plain that it shows internals, so its
+  words are not taken for a second name.
 
 ## Consequences
 
@@ -91,6 +95,8 @@ palette only, and some in a right-click menu only. This ADR does not decide that
   Removed from Context: "The rule governs uniterm's own wording. A controller, a script, or a driver is written by its
   author, and its titles are the author's text. uniterm does not hold that text to its own standards. An author may
   show one action under different words in different places."
+- 2026-12-24: Added C2, which relaxes P1 for a surface that shows internal state as it is. P1's reason is a user who
+  learns one name for a thing. A reader of raw state is after the internal word itself, and takes it for nothing else.
 
 ## References
 
