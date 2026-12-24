@@ -909,7 +909,8 @@ final class ImageViewerUITests: UnitermUITestCase {
     let window = mainWindow(in: app)
 
     XCTAssertTrue(waitFor(segment(0, in: window), timeout: 20) { $0 == "400 \u{00D7} 200" })
-    attachScreenshot("image viewer, Display P3 image (compare with Preview)", of: window)
+    settleForScreenshot()
+    keepForReview(window, check: "uterm-006-m1-display-p3-colors", name: "p3")
   }
 
   /// Drives a pane from a script with the real signed helper. The script opens an image viewer

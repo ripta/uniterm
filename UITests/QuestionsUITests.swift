@@ -219,14 +219,16 @@ final class QuestionsUITests: UnitermUITestCase {
 
     XCTAssertTrue(element("question-region-choice-0", in: app).appears(timeout: 10))
     Thread.sleep(forTimeInterval: 0.5)
-    attachWindow(named: "questions-one-form-\(mode)", in: app)
+    keepForReview(mainWindow(in: app), check: Self.paneLookCheck, name: "\(mode)-one-form")
 
     try ask(branch, requester: "other", name: "Terminal session in Pane 2", pane: nil)
 
     XCTAssertTrue(element("tab-1", in: app).appears(timeout: 10))
     Thread.sleep(forTimeInterval: 0.5)
-    attachWindow(named: "questions-two-forms-\(mode)", in: app)
+    keepForReview(mainWindow(in: app), check: Self.paneLookCheck, name: "\(mode)-two-forms")
   }
+
+  private static let paneLookCheck = "uterm-022-m5-questions-pane-look"
 
   /// Catches a Save Screenshot As that writes no file for a Questions pane, a PNG that is not the
   /// form's size, and one that is one flat color. With one form the pane shows no tab bar, so the

@@ -9,7 +9,7 @@ final class PaneTreeUITests: UnitermUITestCase {
   /// Catches a split that does not nest and place panes: Cmd-D puts a second pane to the right of
   /// the first, and Cmd-Shift-D puts a third one below the second. Each pane runs its own shell.
   func testSplitsNestAndEachPaneRunsAShell() {
-    let app = launchApp()
+    let app = launchApp(settings: ["appearance": "light"])
     let window = app.windows["main-window"]
     _ = waitForTerminal(in: app)
 
@@ -33,6 +33,16 @@ final class PaneTreeUITests: UnitermUITestCase {
         waitFor(pane.textViews["terminal"], timeout: 40) { $0.contains("% ") },
         "a pane never showed a prompt")
     }
+
+    // A person judges the focus ring and the dividers in these two screenshots.
+    let check = "uterm-001-m3-focus-ring-dividers"
+
+    settleForScreenshot()
+    keepForReview(window, check: check, name: "light-nested-panes")
+
+    chooseAppearance("Dark", in: app)
+    settleForScreenshot()
+    keepForReview(window, check: check, name: "dark-nested-panes")
   }
 
   /// Catches a Zoom Pane key that ignores the user's remapped menu key, a zoom that leaves the
@@ -552,7 +562,7 @@ final class PaneTreeUITests: UnitermUITestCase {
   /// Catches a split that is refused silently: with three panes in a row, a fourth does not fit.
   /// The status bar says so, and no launcher opens.
   func testASplitThatDoesNotFitIsRefusedWithAMessage() {
-    let app = launchApp()
+    let app = launchApp(settings: ["appearance": "light"])
     let window = app.windows["main-window"]
     _ = waitForTerminal(in: app)
 
@@ -565,6 +575,10 @@ final class PaneTreeUITests: UnitermUITestCase {
 
     let message = window.staticTexts["status-message"]
     XCTAssertTrue(waitFor(message, timeout: 5) { $0.contains("not enough room") })
+
+    // The message leaves after about 5 seconds, so the screenshot is taken at once.
+    keepForReview(window, check: "uterm-001-m9-split-refused-warning", name: "light-split-refused")
+
     XCTAssertFalse(launcher(in: window).exists)
     XCTAssertEqual(paneGroups(in: window).count, 3)
   }
