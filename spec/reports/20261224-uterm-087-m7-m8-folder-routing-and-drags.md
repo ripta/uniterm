@@ -15,6 +15,8 @@ The row starts after "Finish the UTERM-087 M3-M6 row".
 
 ## Awaiting the user's ruling
 
+The user accepted item 1 on 2026-12-24. The rest wait.
+
 1. **A drag can still hang the app when a network mount dies at the wrong moment.** macOS looks up each dragged file on
    the main thread, and no public way to hand over a file avoids that. uniterm first checks away from the main thread
    that the files answer. The main thread waits for that check, for at most 0.5 seconds. A mount that dies after the

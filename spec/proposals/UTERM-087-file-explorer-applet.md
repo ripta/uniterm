@@ -38,7 +38,7 @@
   after the close, or never. That includes a listing behind a macOS permission prompt. uniterm cannot end the call, so
   it is neither bounded nor visible. Its answer is dropped. At most 8 calls of each kind can be parked at a time. The
   terminal's check of a directory behaves the same way for a call in the kernel. An explorer request still waiting for a
-  slot is withdrawn at the close and never starts, as is a folder check that Go to Home Folder replaces. Amended
+  slot is withdrawn at the close and never starts, as is a folder check that a later move replaces. Amended
   2026-12-24; see Decision Log.
 - ADR-05 P4, no carve-out: the end of a folder's watch runs after its pane has closed, and nothing waits for it or shows
   it. At most 8 ends run at once. Should 8 hang, later ends wait, and their streams stay open with their events ignored.
@@ -63,8 +63,7 @@
   failure under one explorer is not held to its pane, as ADR-07 asks. What bounds the exposure is that only a drag the
   user makes brings these calls, on at most 500 rows whose files have each answered. None of that bounds how long the
   app is held. A receiver inside uniterm reads the files when the drag reaches it, which may be long after the check. No
-  mount that stopped answering was tried. A run best guess, waiting for the user's ruling. Amended 2026-12-24; see
-  Decision Log.
+  mount that stopped answering was tried. Accepted by the user, 2026-12-24. Amended 2026-12-24; see Decision Log.
 - ADR-05 P4 and ADR-07, no carve-out: a drag check stuck on a mount that does not answer holds its thread until the
   mount does, after its tab or pane has closed, with nothing that shows it. At most 4 drag checks are out at once in the
   whole app, a stuck one counts until it returns, and a check of the same paths as one still out starts no second one.
@@ -1655,6 +1654,12 @@ Amended 2026-12-24; see Decision Log.
 - 2026-12-24: ADR candidate (cuts across the system): uniterm never repairs a name or path and then judges or acts on
   the repaired text. It holds for the read scope, script input files, and the explorer's open and drag, and it replaces
   repair that had shipped. Undecided. Found in UTERM-087 M8.
+- 2026-12-24: The user accepted the ADR-07 and ADR-08 deviation for a drag, with the hang that is left when a mount dies
+  after the check.
+- 2026-12-24: The user approved new words in the accepted ADR-05 P4 entry on folder checks and listings. It said that a
+  waiting check is withdrawn when Go to Home Folder replaces it. Any later move replaces it.
+- 2026-12-24: The user decided that the ADR candidate on repaired names becomes an ADR, once the places outside the read
+  scope that still repair a name are fixed.
 
 ## References
 

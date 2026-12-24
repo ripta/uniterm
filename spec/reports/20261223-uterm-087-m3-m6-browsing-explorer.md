@@ -83,8 +83,8 @@ The project has no suite map, and its "Test Scope" rule governs. Each milestone 
    time. On a dead NFS mount an end returned in under 1 ms. SMB was not probed, so a hang is not ruled out. If eight
    hang, later ends wait, and their streams stay open. It is a new ADR-05 entry under "ADR Deviations", marked as a run
    best guess.
-2. **One line of the accepted ADR-05 entry is narrower than the code.** It says that Go to Home Folder withdraws a
-   waiting folder check. Every move does.
+2. **One line of the accepted ADR-05 entry was narrower than the code.** It said that Go to Home Folder withdraws a
+   waiting folder check. Every move does. The user approved the new words on 2026-12-24.
 
 ## M3: the listing
 
