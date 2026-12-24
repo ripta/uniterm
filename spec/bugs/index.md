@@ -185,3 +185,4 @@
 | [20261223-a-ui-build-outlives-its-ci-step-timeout](20261223-a-ui-build-outlives-its-ci-step-timeout.md) | A UI test build that reaches its CI step's timeout would keep running (not confirmed) | open |
 | [20261224-a-name-that-starts-with-a-combining-mark-hides-a-slash-from-path-checks](20261224-a-name-that-starts-with-a-combining-mark-hides-a-slash-from-path-checks.md) | A name that starts with a combining mark hides the slash before it from path checks (effects traced, not run) | open |
 | [20261224-the-data-viewers-filter-row-overlaps-in-a-narrow-pane](20261224-the-data-viewers-filter-row-overlaps-in-a-narrow-pane.md) | The data viewer's filter row overlaps itself in a narrow pane | open |
+| [20261224-a-repaired-file-name-shares-its-pick-with-a-real-one](20261224-a-repaired-file-name-shares-its-pick-with-a-real-one.md) | A repaired file name shares its pick with a real one (not confirmed) | open |
