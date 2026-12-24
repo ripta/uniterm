@@ -19,11 +19,14 @@ final class FileExplorerWindowTests: XCTestCase {
   private var explorers: [FileExplorerApplet] = []
 
   private func makeFixture(
-    realPaths: FolderRealPaths = FolderRealPaths(), lister: FolderLister = FolderLister()
+    realPaths: FolderRealPaths = FolderRealPaths(), lister: FolderLister = FolderLister(),
+    directoryExists: @escaping @Sendable (String) -> Bool = { _ in true },
+    explorerDirectories: DirectoryResolver? = nil
   ) -> ScriptingFixture {
     let fixture = ScriptingFixture(
+      directoryExists: directoryExists,
       declarations: ScriptingFixture.declarations + [FileExplorerApplet.typeDeclaration])
-    let directories = fixture.directories
+    let directories = explorerDirectories ?? fixture.directories
 
     fixture.makeReal = { [unowned self, unowned fixture] choice in
       guard choice == .fileExplorer else { return nil }
@@ -258,6 +261,164 @@ final class FileExplorerWindowTests: XCTestCase {
 
       XCTAssertEqual(fields["title"], .string(""), state)
       XCTAssertNil(fields["held-directory"], state)
+    }
+  }
+
+  /// Catches a pane list or a tab search that tells a program the longer title of a tab, which
+  /// names a folder beside it that the program may not read, a tab outside the read scope that is
+  /// told at all, and a directory that does not follow the selected tab.
+  func testAProgramIsToldPlainTitlesOfTheTabsItsReadScopeHolds() async throws {
+    let base = try makeRealFolder()
+    let scopeFolder = base + "/scope"
+
+    for folder in [scopeFolder + "/spec", base + "/hush/spec"] {
+      try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+    }
+
+    try FileManager.default.createSymbolicLink(
+      atPath: scopeFolder + "/way", withDestinationPath: base + "/hush")
+
+    let access = ReadAccess(scope: try ReadScope(directories: [scopeFolder]))
+    let fixture = makeFixture()
+    let (controller, pane) = try fixture.openWindow()
+    let created = try record(
+      try await fixture.openPane(
+        kind: "file-explorer", beside: pane, axis: nil, directory: scopeFolder + "/spec",
+        access: .remoteControlled))
+    let opened = try XCTUnwrap(fixture.pane(of: created["pane-id"]))
+    let explorer = try XCTUnwrap(explorers.first)
+
+    for folder in [base + "/hush/spec", scopeFolder + "/way/spec"] {
+      _ = explorer.openTab(startingIn: .testing(folder))
+    }
+
+    _ = explorer.selectTab(id: explorer.publishedTabs.all[0].id)
+    await explorer.settle()
+
+    XCTAssertEqual(
+      explorer.publishedTabs.all.map(\.title), ["scope/spec", "hush/spec", "way/spec"])
+
+    func listed() throws -> [String: ScriptValue] {
+      let reply = try fixture.scripting.listPanes(
+        window: fixture.windowIdentity(controller.scriptWindowID), caller: fixture.caller,
+        access: access)
+
+      guard case .array(let entries) = reply else { throw ScriptCallError.failed("\(reply)") }
+
+      return try XCTUnwrap(
+        try entries.map { try record($0) }.first { fixture.pane(of: $0["pane-id"]) == opened })
+    }
+
+    func titles(_ fields: [String: ScriptValue]) throws -> [ScriptValue?] {
+      guard case .array(let tabs)? = fields["tabs"] else { throw ScriptCallError.failed("no tabs") }
+
+      return try tabs.map { try record($0)["title"] }
+    }
+
+    var fields = try listed()
+    XCTAssertEqual(try titles(fields), [.string("spec"), .string(""), .string("")])
+    XCTAssertEqual(fields["title"], .string("spec"))
+    XCTAssertEqual(fields["held-directory"], .string(scopeFolder + "/spec"))
+
+    let finder = PlaceFinder(
+      grant: AppletCaller(grant: "connection 1"), owner: GroupOwner(connection: 1),
+      sourcePane: opened, sourceTab: nil, drivesAllTabsOfSourcePane: true,
+      mayAddress: { _ in true })
+
+    func found(_ title: String) throws -> [String] {
+      try controller.find(
+        PlaceQuery(subject: .tabs, title: title), for: finder, access: access
+      ).map(\.title)
+    }
+
+    XCTAssertEqual(try found("spec"), ["spec"])
+    XCTAssertEqual(try found("scope/spec"), [])
+
+    _ = explorer.selectTab(id: explorer.publishedTabs.all[1].id)
+    await explorer.settle()
+
+    fields = try listed()
+    XCTAssertEqual(fields["title"], .string(""))
+    XCTAssertNil(fields["held-directory"])
+    XCTAssertEqual(try titles(fields), [.string("spec"), .string(""), .string("")])
+  }
+
+  /// Catches an `open-tab` that names no directory and has the shared resolver check the folder, so a
+  /// folder on a dead mount holds the call and one of the slots terminals check through.
+  func testAnOpenTabWithNoDirectoryNeverAsksTheSharedResolver() async throws {
+    let shared = Mutex<[String]>([])
+    let own = Mutex<[String]>([])
+    let fixture = makeFixture(
+      directoryExists: { path in
+        shared.withLock { $0.append(path) }
+        return true
+      },
+      explorerDirectories: .testing(exists: { path in
+        own.withLock { $0.append(path) }
+        return true
+      }))
+    let (_, pane) = try fixture.openWindow()
+    let created = try record(
+      try await fixture.openPane(
+        kind: "file-explorer", beside: pane, axis: nil, directory: "/synthetic/project",
+        access: .remoteControlled))
+    let opened = try XCTUnwrap(fixture.pane(of: created["pane-id"]))
+    let explorer = try XCTUnwrap(explorers.first)
+    await explorer.settle()
+    shared.withLock { $0 = [] }
+    own.withLock { $0 = [] }
+
+    _ = try await fixture.openTab(
+      pane: ScriptPaneReference(window: pane.window, pane: opened.rawValue), directory: nil)
+    await explorer.settle()
+
+    XCTAssertEqual(explorer.publishedTabs.count, 2)
+    XCTAssertEqual(shared.withLock { $0 }, [])
+    XCTAssertEqual(own.withLock { $0 }, ["/synthetic/project"])
+  }
+
+  /// Catches a change that the window never saves. The window saves an explorer pane when the
+  /// pane's revision moves, so each kind of change has to move it: another folder, another selected
+  /// tab, and another folder of the same name, which changes no tab entry.
+  func testAMoveAndASelectionAreEachSaved() async throws {
+    let lister = FolderLister(read: { path, _, report in
+      report(.opened(realPath: path))
+      return 0
+    })
+    let fixture = makeFixture(lister: lister)
+    let (controller, pane) = try fixture.openWindow()
+    _ = try await fixture.openPane(
+      kind: "file-explorer", beside: pane, axis: nil, directory: "/synthetic/a/spec",
+      access: .remoteControlled)
+    let explorer = try XCTUnwrap(explorers.first)
+    await explorer.settle()
+
+    var changes = 0
+    fixture.windows.onLayoutChange = { changes += 1 }
+
+    func assertSaved(_ step: String, after change: () throws -> Void) async throws {
+      _ = controller.savedWindow()
+      changes = 0
+
+      try change()
+      await explorer.settle()
+
+      XCTAssertGreaterThan(changes, 0, step)
+    }
+
+    try await assertSaved("a folder of the same name") {
+      explorer.tab.go(to: "/synthetic/b/spec")
+    }
+    XCTAssertEqual(explorer.publishedTabs.all.map(\.title), ["spec"])
+
+    try await assertSaved("another folder") { explorer.tab.go(to: "/synthetic/b/notes") }
+
+    let first = explorer.publishedTabs.all[0].id
+    _ = explorer.openTab(startingIn: .testing("/synthetic/c"))
+    await explorer.settle()
+
+    try await assertSaved("a selection alone") {
+      XCTAssertTrue(explorer.selectTab(id: first))
     }
   }
 

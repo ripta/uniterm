@@ -34,15 +34,19 @@ struct FolderListingRequest: Sendable {
   /// Withdraws a listing that waits for a slot before this returns, and stops one that runs at its
   /// next entry. Cancelling the task that reads the snapshots does the same, once that task runs.
   let cancel: @Sendable () -> Void
+
+  /// Moves a listing that waits for a slot ahead of those that are not first, or back among them.
+  let setFirst: @Sendable (Bool) -> Void
 }
 
 /// Lists folders off the main thread, on a queue of the explorer's own.
 ///
 /// A listing can park its thread for as long as a dead network mount or a permission prompt takes
 /// to answer. At most `maximumInFlight` run at once, so parked listings cannot use up every thread.
-/// A listing beyond the bound waits in the order it arrived for a slot to free. One cancelled while
-/// it waits leaves the line and never starts. One already in the kernel cannot be ended, and it
-/// stops at its next entry. The app has one.
+/// A listing beyond the bound waits for a slot to free. Those marked first, as the selected tab's
+/// is, go before the others, and otherwise they go in the order they arrived. One cancelled while it
+/// waits leaves the line and never starts. One already in the kernel cannot be ended, and it stops
+/// at its next entry. The app has one.
 public final class FolderLister: Sendable {
   typealias Read =
     @Sendable (
@@ -58,9 +62,11 @@ public final class FolderLister: Sendable {
     let path: String
     let continuation: AsyncStream<FolderSnapshot>.Continuation
     let cancelled = Atomic<Bool>(false)
+    let first: Atomic<Bool>
 
-    init(path: String, continuation: AsyncStream<FolderSnapshot>.Continuation) {
+    init(path: String, first: Bool, continuation: AsyncStream<FolderSnapshot>.Continuation) {
       self.path = path
+      self.first = Atomic(first)
       self.continuation = continuation
     }
   }
@@ -92,10 +98,10 @@ public final class FolderLister: Sendable {
     self.maximumInFlight = max(1, maximumInFlight)
   }
 
-  func list(_ path: String) -> FolderListingRequest {
+  func list(_ path: String, first: Bool = true) -> FolderListingRequest {
     let (stream, continuation) = AsyncStream.makeStream(
       of: FolderSnapshot.self, bufferingPolicy: .bufferingNewest(1))
-    let request = Request(path: path, continuation: continuation)
+    let request = Request(path: path, first: first, continuation: continuation)
     let cancel: @Sendable () -> Void = { [weak self] in
       request.cancelled.store(true, ordering: .relaxed)
       self?.withdraw(request)
@@ -121,7 +127,9 @@ public final class FolderLister: Sendable {
 
     if start { launch(request) }
 
-    return FolderListingRequest(snapshots: stream, cancel: cancel)
+    return FolderListingRequest(
+      snapshots: stream, cancel: cancel,
+      setFirst: { request.first.store($0, ordering: .relaxed) })
   }
 
   private func withdraw(_ request: Request) {
@@ -175,7 +183,9 @@ public final class FolderLister: Sendable {
         return nil
       }
 
-      return state.queued.removeFirst()
+      let next = state.queued.firstIndex { $0.first.load(ordering: .relaxed) }
+
+      return state.queued.remove(at: next ?? state.queued.startIndex)
     }
 
     if let next { launch(next) }

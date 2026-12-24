@@ -52,9 +52,9 @@ final class FileExplorerDescriptionTests: XCTestCase {
     XCTAssertEqual(applet.describe(), saved)
   }
 
-  /// Catches a pane that drops the tabs it does not show, or rewrites them. It shows the selected
-  /// tab, keeps every tree as it was given, and a change of folder writes the selected one only.
-  func testAPaneWithSeveralTabsShowsTheSelectedOneAndKeepsTheOthers() async throws {
+  /// Catches a restore that drops a tab or the selection, or rewrites a tree. Every tree stays as
+  /// it was given, and a change of folder writes the selected one only.
+  func testAPaneWithSeveralTabsRestoresThemAllAndKeepsTheirTrees() async throws {
     let other = JSONValue.object(["folder": .string("/synthetic/one"), "later": .bool(true)])
     let saved = description(tabs: [other, tab("/synthetic/two")], selected: 1)
     let gate = DirectoryGate()
@@ -65,7 +65,8 @@ final class FileExplorerDescriptionTests: XCTestCase {
       realPaths: FolderRealPaths(resolve: { _ in nil }), lister: .testing())
 
     XCTAssertEqual(applet.title, "two")
-    XCTAssertEqual(applet.publishedTabs.count, 1)
+    XCTAssertEqual(applet.publishedTabs.all.map(\.title), ["one", "two"])
+    XCTAssertEqual(applet.publishedTabs.selected, applet.publishedTabs.all[1].id)
     XCTAssertEqual(applet.describe(), saved)
 
     applet.start(origin: .restore)

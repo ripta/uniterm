@@ -12,8 +12,9 @@ final class FileExplorerCommandsTests: XCTestCase {
     try XCTUnwrap(BuiltInApplets.commandSets.first { $0.typeID == typeID })
   }
 
-  /// Catches a command key uniterm reserves, which the menu would drop, a Back with a key, and a
-  /// Back titled apart from the browser's, which one App Shortcuts remap would then miss.
+  /// Catches a command key uniterm reserves, which the menu would drop, a Back with a key, a Back
+  /// titled apart from the browser's, which one App Shortcuts remap would then miss, and tab
+  /// commands whose titles or keys differ from the terminal's.
   func testTheExplorersKeysAreFreeAndBackMatchesTheBrowser() throws {
     var warnings: [String] = []
     let registry = CommandRegistry(app: AppCommandHooks(warn: { warnings.append($0) }))
@@ -27,13 +28,27 @@ final class FileExplorerCommandsTests: XCTestCase {
 
     let explorer = try commandSet("file-explorer")
     XCTAssertEqual(explorer.menuTitle, "File Explorer")
-    XCTAssertEqual(
-      explorer.commands.map(\.title), ["Back", "Enclosing Folder", "Go to Home Folder"])
-    XCTAssertEqual(explorer.commands.map(\.key), [nil, KeyChord("\u{F700}"), nil])
-    XCTAssertTrue(explorer.commands.allSatisfy { $0.listedInPalette && $0.home == .applet })
+    let tabCommands = Array(explorer.commands.prefix(12))
+    let folderCommands = Array(explorer.commands.dropFirst(12))
+    let terminal = try commandSet("terminal").commands
+
+    XCTAssertEqual(tabCommands.first?.title, "New Tab")
+
+    for command in tabCommands {
+      let matching = try XCTUnwrap(terminal.first { $0.name == command.name }, command.name)
+      XCTAssertEqual(command.title, matching.title)
+      XCTAssertEqual(command.key, matching.key, command.name)
+      XCTAssertEqual(command.home, matching.home, command.name)
+      XCTAssertEqual(command.listedInPalette, matching.listedInPalette, command.name)
+    }
 
     XCTAssertEqual(
-      explorer.commands.first?.title,
+      folderCommands.map(\.title), ["Back", "Enclosing Folder", "Go to Home Folder"])
+    XCTAssertEqual(folderCommands.map(\.key), [nil, KeyChord("\u{F700}"), nil])
+    XCTAssertTrue(folderCommands.allSatisfy { $0.listedInPalette && $0.home == .applet })
+
+    XCTAssertEqual(
+      folderCommands.first?.title,
       try commandSet("browser").commands.first { $0.name == "back" }?.title)
 
     // Return and Enter are the listing's own keys, and Cmd-Up the menu's. None may be uniterm's.

@@ -162,12 +162,18 @@ public final class DirectoryResolver: Sendable {
   /// that has not started never starts, and returns nil at once. A check already running cannot be
   /// ended, so its caller waits for it as before. Other callers waiting on the same path keep their
   /// places.
-  public func checkUnlessCancelled(_ path: String) async -> ResolvedDirectory? {
+  ///
+  /// The call takes its place in line on its caller's actor, before it first suspends. A caller that
+  /// asks for one folder after another therefore has them checked in that order.
+  public func checkUnlessCancelled(
+    _ path: String, isolation: isolated (any Actor)? = #isolation
+  ) async -> ResolvedDirectory? {
     guard Self.isAbsolute(path) else { return nil }
 
     let waiter = Waiter()
+    // The closure names `isolation` so that it stays on the caller's actor with the call.
     let found = await withTaskCancellationHandler {
-      await isDirectory(path, waiter: waiter, unlessCancelled: true)
+      await isDirectory(path, waiter: waiter, unlessCancelled: true, isolation: isolation)
     } onCancel: {
       withdraw(waiter)
     }
@@ -203,9 +209,10 @@ public final class DirectoryResolver: Sendable {
   }
 
   private func isDirectory(
-    _ path: String, waiter: Waiter, unlessCancelled: Bool = false
+    _ path: String, waiter: Waiter, unlessCancelled: Bool = false,
+    isolation: isolated (any Actor)? = #isolation
   ) async -> Bool {
-    await withCheckedContinuation { continuation in
+    await withCheckedContinuation(isolation: isolation) { continuation in
       let start = state.withLock { state -> Bool in
         // A cancel that came before this lock found nothing to withdraw, so it is seen here.
         if unlessCancelled, Task.isCancelled {

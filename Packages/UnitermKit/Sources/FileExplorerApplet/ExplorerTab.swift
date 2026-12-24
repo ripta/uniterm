@@ -17,10 +17,23 @@ struct ExplorerPlace: Equatable {
 /// The entries and the real path a program's read scope is checked against come from one open of
 /// the folder, and they are taken together.
 @MainActor
-final class ExplorerTab {
+final class ExplorerTab: ViewerTab {
   static let historyLimit = 100
 
   let id = AppletTabID.make()
+
+  /// What the host reads of the tab. The applet writes its title and markers.
+  let entry: AppletTabEntry
+
+  /// What the tab saves. A tab whose folder does not change saves exactly what it was given.
+  var tree: JSONValue
+
+  /// True for a tab opened by the owner of the pane's group. It is held in memory only, since
+  /// payload version 1 has no room for it.
+  var openedByGroupOwner = false
+
+  /// True while the tab is the selected one of its pane, so its listing waits ahead of the others.
+  private var isInFront = false
 
   private(set) var folder: FileExplorerFolder
 
@@ -47,7 +60,7 @@ final class ExplorerTab {
   /// Runs when only what a read scope is checked against changes.
   var onSourceChange: (() -> Void)?
 
-  /// True for a restored tab, which keeps a folder that is gone.
+  /// True for a restored or reopened tab, which keeps a folder that is gone.
   private let keepsMissingFolder: Bool
 
   private let directories: DirectoryResolver
@@ -64,6 +77,9 @@ final class ExplorerTab {
   /// Withdraws the listing that `pendingListing` reads.
   private var cancelListing: (() -> Void)?
 
+  /// Moves the listing that `pendingListing` reads within the line it waits in.
+  private var moveListing: ((Bool) -> Void)?
+
   /// True from the start of a listing until it ends.
   private var isListing = false
 
@@ -75,9 +91,11 @@ final class ExplorerTab {
   private var resolvingGeneration: Int?
 
   init(
-    folder: FileExplorerFolder, keepsMissingFolder: Bool, directories: DirectoryResolver,
-    realPaths: FolderRealPaths, lister: FolderLister
+    folder: FileExplorerFolder, tree: JSONValue? = nil, keepsMissingFolder: Bool,
+    directories: DirectoryResolver, realPaths: FolderRealPaths, lister: FolderLister
   ) {
+    entry = AppletTabEntry(id: id, title: folder.title)
+    self.tree = tree ?? FileExplorerDescription.tree(folder: folder.path)
     self.folder = folder
     self.keepsMissingFolder = keepsMissingFolder
     self.directories = directories
@@ -139,6 +157,11 @@ final class ExplorerTab {
 
   func pick(_ names: Set<[UInt8]>) {
     picked = names
+  }
+
+  func setInFront(_ inFront: Bool) {
+    isInFront = inFront
+    moveListing?(inFront)
   }
 
   var canGoBack: Bool { !history.isEmpty }
@@ -239,9 +262,10 @@ final class ExplorerTab {
     isReadingAgain = !showingAsItArrives
 
     let generation = listingGeneration
-    let request = lister.list(folder.path)
+    let request = lister.list(folder.path, first: isInFront)
 
     cancelListing = request.cancel
+    moveListing = request.setFirst
     pendingListing = Task { [weak self] in
       for await snapshot in request.snapshots {
         guard showingAsItArrives || snapshot.state != .reading else { continue }

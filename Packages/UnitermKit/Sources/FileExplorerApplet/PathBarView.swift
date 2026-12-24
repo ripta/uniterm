@@ -25,6 +25,14 @@ final class PathBarView: NSView {
 
   var onBack: (() -> Void)?
 
+  /// How far in from the trailing edge the host's control badge reaches, while this bar is the
+  /// pane's top row. The folders stay clear of it, and the divider still runs under it.
+  var trailingReserve: CGFloat = 0 {
+    didSet {
+      if trailingReserve != oldValue { needsLayout = true }
+    }
+  }
+
   let back = NSButton()
   let more = NSButton()
   let current = NSTextField(labelWithString: "")
@@ -172,7 +180,8 @@ final class PathBarView: NSView {
     // A label reports its width without the insets its frame needs, so its cell is asked.
     let currentWidth = (current.cell?.cellSize.width ?? 0).rounded(.up)
     let moreWidth = Self.width(of: more)
-    let available = max(0, bounds.width - x - Self.margin)
+    let trailing = Self.margin + trailingReserve
+    let available = max(0, bounds.width - x - trailing)
     let hidden = Self.collapsed(
       widths: widths.map { $0 + Self.gap }, current: currentWidth, more: moreWidth + Self.gap,
       separator: separatorWidth + Self.gap, available: available)
@@ -203,7 +212,7 @@ final class PathBarView: NSView {
     let height = current.intrinsicContentSize.height
     current.frame = NSRect(
       x: x, y: (bounds.height - height) / 2,
-      width: max(0, min(currentWidth, bounds.width - x - Self.margin)), height: height)
+      width: max(0, min(currentWidth, bounds.width - x - trailing)), height: height)
 
     divider.frame = NSRect(x: 0, y: bounds.height - 1, width: bounds.width, height: 1)
   }

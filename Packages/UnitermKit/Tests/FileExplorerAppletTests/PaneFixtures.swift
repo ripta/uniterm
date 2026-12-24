@@ -67,6 +67,7 @@ struct ExplorerPane {
   let window: NSWindow
 
   var view: FileExplorerView { applet.explorer }
+  var titles: [String] { applet.publishedTabs.all.map(\.title) }
   var table: NSTableView { view.listing.tableView }
   var tab: ExplorerTab { applet.tab }
 

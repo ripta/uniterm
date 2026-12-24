@@ -25,6 +25,11 @@ enum ListPanesProjection {
     return sourcing.mayShow(access, tab: tab)
   }
 
+  /// The name of a tab as a program is told it, which for some applets is not the published one.
+  static func programTitle(of tab: AppletTab, in applet: any Applet) -> String {
+    (applet as? any UserFileSourcing)?.programTitle(of: tab.id) ?? tab.title
+  }
+
   /// The fields a pane record needs. A pane that is not shown has no title and no directory, so
   /// neither is read.
   static func fields(shown: Bool) -> PaneSnapshot.Fields {
@@ -57,6 +62,7 @@ enum ListPanesProjection {
 
   static func record(
     _ snapshot: PaneSnapshot, shown: Bool, tabShown: ((AppletTabID) -> Bool)? = nil,
+    tabTitle: (AppletTab) -> String,
     controller: MainWindowController, finder: PlaceFinder, identities: PlaceIdentities
   ) -> ScriptValue {
     var fields = idFields(window: snapshot.window, pane: snapshot.pane, identities: identities)
@@ -80,7 +86,7 @@ enum ListPanesProjection {
 
         let tabIsShown = tabShown?(tab.id) ?? shown
 
-        fields["title"] = .string(tabIsShown ? WindowScripting.reported(tab.title) : "")
+        fields["title"] = .string(tabIsShown ? WindowScripting.reported(tabTitle(tab)) : "")
         fields["owner"] = .string(owner.rawValue)
         fields["selected"] = .bool(tab.id == tabs.selected)
 

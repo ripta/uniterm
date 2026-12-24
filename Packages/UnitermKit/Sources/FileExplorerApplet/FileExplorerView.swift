@@ -197,8 +197,14 @@ final class FileExplorerView: NSView {
 
   /// Draws the tab. The keyboard follows what shows, since AppKit leaves a hidden first responder
   /// in place.
-  func show(_ tab: ExplorerTab) {
-    let held = holdsKeyboard
+  ///
+  /// `takingKeyboard` is for a tab just selected in a pane that holds the keyboard. The pane takes
+  /// the keyboard, and a failure the tab shows is read again.
+  func show(_ tab: ExplorerTab, takingKeyboard: Bool = false) {
+    let held = takingKeyboard || holdsKeyboard
+
+    if takingKeyboard { announced = nil }
+
     let folder = tab.folder
     let path = StatusText.bounded(
       folder.path, maximumBytes: DirectoryWaitingView.maximumFolderBytes)

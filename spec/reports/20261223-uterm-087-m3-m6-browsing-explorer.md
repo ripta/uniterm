@@ -2,9 +2,10 @@
 
 <!-- session-report owner: 394030fe-0087-40c5-8182-afb4fc2574a4 -->
 
-Work-queue run started 2026-12-23, one row. This report carries the run state. UTERM-087 adds an applet that lists a
-folder. M1 and M2 left an empty pane that holds a folder. This row makes it list, move through folders, hold tabs, and
-refresh. See `20261223-uterm-087-m1-m2-explorer-probes-and-shell.md` for the row before it.
+Work-queue run started 2026-12-23 with this row. UTERM-087 M7-M8 joined it on 2026-12-24. This report carries the run
+state. UTERM-087 adds an applet that lists a folder. M1 and M2 left an empty pane that holds a folder. This row makes it
+list, move through folders, hold tabs, and refresh. See `20261223-uterm-087-m1-m2-explorer-probes-and-shell.md` for the
+row before it.
 
 ## Status
 
@@ -12,8 +13,10 @@ refresh. See `20261223-uterm-087-m1-m2-explorer-probes-and-shell.md` for the row
 |---|---|
 | UTERM-087 M3 | DONE |
 | UTERM-087 M4 | DONE |
-| UTERM-087 M5 | QUEUED |
+| UTERM-087 M5 | DONE |
 | UTERM-087 M6 | QUEUED |
+| UTERM-087 M7 | QUEUED |
+| UTERM-087 M8 | QUEUED |
 
 No row is held or blocked. The run is serial, with no row branch or worktree. The run and the row start from the snip
 marker that follows "Call into the hidden inspector page so WebKit keeps it running, again". The specs live in this
@@ -64,13 +67,15 @@ The project has no suite map, and its "Test Scope" rule governs. Each milestone 
 `make check`, the full `make test-package`, and the UI classes its changes reach. Builds and tests run in the
 `uniterm-ui` VM.
 
-## Awaiting the user's ruling
+## Decided by the user during the run
 
-1. **An app bundle's size.** The user's decision gives every row but a folder's a size. A bundle's own directory entry
-   is a few hundred bytes or less, whatever the app holds. The recommendation is to show none. It is a pending override
-   on "One view: a list of one folder". Until the answer, the row shows the small number.
-2. **Eight stuck listings hold up every later one.** M3 lists it under "ADR Deviations" for ADR-07, as a best guess.
-   Other applets are not affected.
+- 2026-12-24: an app bundle's size is blank in the listing. A blank is better than an inaccurate number. This answers
+  the pending override on "One view: a list of one folder". It is built alongside M5.
+- 2026-12-24: the ADR-07 deviation is accepted for now. Eight stuck folder calls hold up every later one in the
+  explorer.
+- 2026-12-24: the row UTERM-087 M7-M8 joins the run. It starts once this row's review is done, and has its own report.
+- 2026-12-24: a file dragged from the explorer to another app may be moved or copied. The app that takes the drop does
+  the work, and undoing it is that app's. M8 builds this.
 
 ## M3: the listing
 
@@ -203,3 +208,71 @@ The ADR check found no conflict.
 - A real refusal of Desktop, Documents, or Downloads, seen by a person. Watch for an extra prompt, since asking about
   those folders was only seen to work after "Don't Allow".
 - Light and dark, narrow widths, and VoiceOver by a person. The implementer looked at screenshots of the first two.
+
+## M5: tabs
+
+### What landed
+
+Two code commits:
+
+- "Show no size for a package in the File Explorer" builds the user's decision of 2026-12-24.
+- "Give the File Explorer tabs" is the milestone. It adds New Tab, close, reopen, restore, the tab commands, titles that
+  tell two folders of one name apart, a tab for each picked folder, and a program's `open-tab`.
+
+### Checks
+
+All ran on the final files.
+
+| Check | Result |
+|---|---|
+| `make fmt`, `lint`, `check` | Pass |
+| `make test-package` | 8,178 tests, 45 skipped, 0 failures |
+| `FileExplorerUITests`, `ShortcutOwnershipUITests` | 16 tests, 0 failures |
+| `DirectoryWaitUITests`, `LayoutUITests` | 18 tests, 0 failures |
+| The plan's seven UI classes, before the review fixes | 133 tests, 0 failures |
+| `proposals.py check` | Two pending overrides on UTERM-087: the 1984 date, and FAT32 |
+
+- **Scope:** the plan's seven classes ran once, before the review. The fixes changed no viewer, `AppletKit`, or
+  `WindowKit` code, so the four viewer classes did not run again. The fixes did change `DirectoryResolver`, which
+  layouts and the terminal's waiting view reach, so those two classes ran on the final files.
+- **Crash reports:** five from the package run, all from the build's helpers through the tests' fault injection. No UI
+  run opened a session outside the build.
+- **The two commits:** they were built and tested together. The first was split out afterward, and was not tested alone.
+- **Test cost:** the project has no `test-cost` target.
+
+### Review findings
+
+| Finding | Disposition |
+|---|---|
+| No test showed that the selected tab is listed first | Fixed. The new test found that its folder check was not reliably first, which is fixed too |
+| No test showed that a change of folder is saved | Fixed. The behavior was right |
+| A test of a program's tab and the keyboard proved half of its claim | Fixed. The behavior was right |
+| Text in `docs/scripting.md` split two sentences that belong together | Fixed |
+| The question for many folders promised a second question that may never come | Confirmed by reading, and fixed |
+| "One view" had no Amended marker, and a log entry said more than the user decided | Fixed |
+| No test drove a scripted `open-tab`, or closed the pane during the question | Fixed. The behavior was right |
+| An over-long comment line | Fixed |
+| The ADR-05 entry names only Go to Home Folder as what withdraws a waiting folder check | For the user, who accepted its text. Every move does so now |
+
+The ADR check found no conflict. It left two notes for later work. A capture of the explorer, in M15, must blank the
+titles of tabs a program may not read. An applet whose tab titles say something about other tabs must answer
+`programTitle(of:)`.
+
+### Best guesses
+
+- Opening more than 10 picked folders asks first, as for files. The user's decision that each opens in a tab holds once
+  the user confirms.
+- The mark of a tab that a group's owner opened stays in memory. The saved description stays at version 1.
+- One folder picked among files opens in a tab. Picked alone, it is entered.
+- A reopened tab has no Back history and no pick.
+- A folder that a program names is checked by the host's shared resolver, as `open-pane` does.
+- A hidden tab's real path is read again when the user selects it with the keyboard in the pane.
+- A link to a package shows no size. A link to an ordinary file still shows its own.
+- There is no limit on tabs.
+
+### Bugs found
+
+Both were fixed in the milestone:
+
+- The control badge could cover the path bar.
+- Folder checks asked for in order could join the line out of order.

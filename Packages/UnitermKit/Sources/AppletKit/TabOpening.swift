@@ -19,11 +19,13 @@ public protocol TabOpening: TabAddressing {
 
   /// The directories a tab opened with none named starts from: the selected tab's reported
   /// directory, then the one it started in. Nil for an applet whose tabs have no directory. A
-  /// caller resolves the hint off the main thread, then opens the tab in the answer.
+  /// caller resolves the hint off the main thread, then opens the tab in the answer. An applet
+  /// that checks its own folders also answers nil, and checks the folder of a tab opened with none
+  /// named.
   var newTabHint: DirectoryHint? { get }
 
   /// Opens a tab after the selected one and selects it. The directory is where the tab starts, and
-  /// the caller has resolved it, so the applet checks nothing. Returns the new tab's ID, or nil
+  /// the caller has resolved it, so the applet checks nothing it is given. Returns the new tab's ID, or nil
   /// when the tab did not open. The tab starts its session at once.
   ///
   /// The caller is the program that asked, or nil for the user. An applet that keeps tab owners

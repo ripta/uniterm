@@ -108,6 +108,30 @@ final class PathBarTests: XCTestCase {
     XCTAssertEqual(read, ["back", "/", "a", "b", "d"], "\(children)")
   }
 
+  /// Catches the host's control badge drawn over the path, whose right end is the pane's top
+  /// corner while one tab is open.
+  func testThePathKeepsClearOfTheHostsBadge() async {
+    let folder = "/synthetic/" + String(repeating: "long-folder-name-", count: 4)
+    let applet = FileExplorerApplet(
+      start: .resolved(.testing(folder)), directories: .testing(),
+      realPaths: FolderRealPaths(resolve: { $0 }), lister: .testing())
+    defer { applet.close() }
+
+    // A pane's frame sets the applet's view by its frame, as here.
+    let frame = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
+    applet.view.frame = frame.bounds
+    frame.addSubview(applet.view)
+
+    applet.hostBadgeReachDidChange(80)
+    frame.layoutSubtreeIfNeeded()
+    applet.explorer.pathBar.layoutSubtreeIfNeeded()
+
+    let current = applet.explorer.pathBar.current
+    XCTAssertEqual(applet.view.bounds.width, 300)
+    XCTAssertFalse(current.stringValue.isEmpty)
+    XCTAssertLessThanOrEqual(current.convert(current.bounds, to: applet.view).maxX, 220)
+  }
+
   /// Catches a Back button enabled with nowhere to go, or one VoiceOver cannot name.
   func testBackIsNamedAndDisabledWithNoHistory() {
     XCTAssertFalse(bar("/a", width: 300).back.isEnabled)

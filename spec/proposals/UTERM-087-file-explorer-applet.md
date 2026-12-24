@@ -41,8 +41,11 @@
   still waiting for a slot is withdrawn at the close and never starts, as is a folder check that Go to Home Folder
   replaces. Amended 2026-12-23; see Decision Log.
 - ADR-07, no carve-out: eight explorer listings parked at once make every later explorer listing wait, in every explorer
-  pane, until one returns. No other applet is affected. A helper process that uniterm can end would remove this, and
-  `spec/ideas.md` holds that idea under "File explorer: run folder calls in a helper process".
+  pane, until one returns. The explorer's folder checks have the same bound, so eight parked ones, as from the tabs of a
+  restored pane on a mount that does not answer, make every later explorer folder check wait. No other applet is
+  affected. A helper process that uniterm can end would remove this, and `spec/ideas.md` holds that idea under "File
+  explorer: run folder calls in a helper process". Accepted by the user for now, 2026-12-24. Amended 2026-12-24; see
+  Decision Log.
 
 ## Summary
 
@@ -565,7 +568,8 @@ Decision: the explorer meets these requirements, which follow from accepted ADRs
   program with pane control and the capture power could open the explorer on any folder and read its entries from a
   screenshot.
 - ADR-05: closing the pane ends its folder watches.
-- ADR-17: "New Tab", "Back", "Rename", and "Move to Trash" read the same in the menu, the palette, and a row's menu.
+- ADR-17: "New Tab", "Back", "Enclosing Folder", "Go to Home Folder", "Rename", and "Move to Trash" read the same in
+  the menu, the palette, and a row's menu. Amended 2026-12-24; see Decision Log.
 
 **Decided by:** new-proposal (adr-impact), 2026-12-22
 
@@ -901,8 +905,7 @@ Amended 2026-12-24; see Decision Log.
   enclosing folder to go to.
 - In a pane too small for them, the message and the waiting view scroll under the path bar. The terminal's waiting view
   does not scroll.
-- With several rows picked, opening opens the files and enters no folder. A notice says to open one folder at a time,
-  until M5 opens each folder in a tab.
+- With several rows picked, each picked folder opens in a tab of its own, as M5's As built block says.
 - A click below the last row gave the keyboard to the pane, where no key of the listing worked. The UI test found it,
   and it is fixed.
 - A row has no Open action of its own for VoiceOver, and none of this was tried with VoiceOver.
@@ -913,7 +916,7 @@ Amended 2026-12-24; see Decision Log.
 
 ### M5: Tabs
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - New Tab opens a tab at once in the selected tab's folder, with the terminal's title and key
 - Each tab keeps its own folder, Back history, and picked row
@@ -931,6 +934,40 @@ Amended 2026-12-24; see Decision Log.
   too, the files open through the host and each folder opens in a tab. No notice asks for one folder at a time
 
 Amended 2026-12-24; see Decision Log.
+
+**As built:**
+
+- Each tab holds its own folder, listing, pick, Back history, and scroll position. Its view is made the first time the
+  tab is selected, and kept until it closes. Every tab is listed, shown or not.
+- The selected tab's listing goes ahead of the others that wait for one of the 8 slots. It takes no slot from a
+  listing that runs. A starting pane also asks for the selected tab's folder check first, and checks wait in the
+  order they were asked for.
+- New Tab, and an `open-tab` that names no directory, start in the selected tab's folder. The explorer checks it
+  through its own resolver, so `open-tab` answers at once, and a folder that is gone starts the tab in home. A
+  directory the program names is checked by the host, as for any applet.
+- A tab's title is worked out from the text of the paths alone. A tab with no more folders to show has its whole path,
+  so `/spec` beside `/a/spec` reads `/spec` and `a/spec`. Tabs on one path share a title.
+- The pane's title stays the plain folder name. A program is told the plain name too, by `list-panes` and
+  `find-tabs`, so a longer title never names a folder outside its read scope.
+- A reopened tab takes its former place under a new identity, with no owner, pick, or history. It keeps a folder that
+  is gone and says so. The pane holds the last 20 closed tabs while the app runs, and a layout file holds none.
+- A relaunch checks and lists every tab's folder. A restored tab keeps a folder that is gone. The payload stays at
+  version 1, and a tab whose folder does not change saves exactly what it was given.
+- Opening a pick of several rows opens each folder in a tab after the current one, in the listing's order, and selects
+  the last. One folder picked among files opens in a tab too. One folder picked alone is entered.
+- More than 10 picked folders ask first, and Cancel opens nothing. This is a run best guess that sets a condition on
+  "Several rows can be picked". The question counts the files in when there are 10 or fewer. With files picked, it says
+  that uniterm then tries to open them, since a file no applet claims does not open. With more than 10 files, the host
+  also asks its own question when more than 10 of them can open. The host's contract has no way to join the two.
+- A tab a program opened belongs to it until the pane's control changes, as a terminal's does. The mark that hands a
+  tab back to the group's owner is held in memory, so none survives a relaunch.
+- With one tab the path bar is the pane's top row, and it keeps clear of the host's control badge. Before this, a
+  control badge could cover the path. With more tabs, the tab bar makes the room.
+- There is no limit on the number of tabs. A hidden tab's real path is resolved again only when it is selected in a
+  pane that holds the keyboard.
+- Nothing was tried with VoiceOver.
+- The full package suite and the UI classes `FileExplorerUITests`, `LayoutUITests`, `ShortcutOwnershipUITests`,
+  `DataViewerUITests`, `TextViewerUITests`, `ImageViewerUITests`, and `MapViewerUITests` were run in the VM.
 
 ### M6: The listing refreshes
 
@@ -1325,6 +1362,19 @@ Amended 2026-12-23; see Decision Log.
   package shows no size either, since blank is better than inaccurate.
 - 2026-12-24 (run best guess): a link to a package shows no size, as a link to a folder shows none. M3 showed the
   link's own size, a few bytes that read as the app's.
+- 2026-12-24 (run best guess): the ADR-07 deviation now covers the explorer's folder checks too, since a restored pane
+  checks every tab's folder.
+- 2026-12-24: The user accepted the ADR-07 deviation for now, folder listings and folder checks alike. Eight that never
+  return hold up every later one in the explorer.
+- 2026-12-24 (run best guess): the ADR-17 line under "What the ADRs require of the explorer" read "\"New Tab\", \"Back\",
+  \"Rename\", and \"Move to Trash\"". It now names Enclosing Folder and Go to Home Folder, which M4 added to the menu.
+- 2026-12-24 (run best guess): opening more than 10 picked folders asks first, at the number the host asks about files.
+- 2026-12-24 (run best guess): one folder picked among files opens in a tab, and one folder picked alone is entered.
+- 2026-12-24 (run best guess): a program is told a tab's plain folder name. A title that shows the folders above would
+  name a folder the program may not read.
+- 2026-12-24 (run best guess): the mark that hands a program's tab back to the group's owner is not saved, since the
+  payload stays at version 1.
+- 2026-12-24 (run best guess): a reopened tab comes back with no pick and no history, and a folder that is gone stays.
 
 ## References
 

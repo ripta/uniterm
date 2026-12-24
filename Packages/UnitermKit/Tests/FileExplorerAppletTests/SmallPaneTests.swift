@@ -18,8 +18,9 @@ final class SmallPaneTests: XCTestCase {
 
     content.addSubview(frame)
     pane.window.contentView = content
-    frame.addSubview(pane.view)
-    pane.view.frame = frame.bounds
+    frame.addSubview(pane.applet.view)
+    pane.applet.view.frame = frame.bounds
+    content.layoutSubtreeIfNeeded()
   }
 
   /// Every way out can be brought into view and pressed, and nothing draws over the path bar.

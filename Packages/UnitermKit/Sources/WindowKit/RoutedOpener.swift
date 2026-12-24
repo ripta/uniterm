@@ -111,7 +111,7 @@ public final class RoutedOpener {
   let pathKind: PathKindReader
 
   /// A batch of more files than this asks for a confirmation before anything is placed.
-  public static let confirmationThreshold = 10
+  public static let confirmationThreshold = BatchOpen.confirmationThreshold
 
   /// The most failure messages one summary names before it counts the rest.
   static let namedFailures = 3

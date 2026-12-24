@@ -259,4 +259,33 @@ final class FolderListingTests: XCTestCase {
     for await _ in first {}
     for await _ in third {}
   }
+
+  /// Catches a selected tab's listing that waits behind hidden ones, and one that a new selection
+  /// does not move up.
+  func testAListingMarkedFirstGoesAheadOfThoseWaiting() async {
+    let parked = ParkedRead()
+    defer { parked.release() }
+
+    let lister = FolderLister(read: parked.read(), maximumInFlight: 1)
+    var streams = [lister.list("/running", first: false).snapshots]
+    let isParked = await parked.waitUntilParked()
+    XCTAssertTrue(isParked)
+
+    streams.append(lister.list("/hidden", first: false).snapshots)
+    let later = lister.list("/selected-later", first: false)
+    streams.append(later.snapshots)
+    streams.append(lister.list("/selected", first: true).snapshots)
+
+    for expected in ["/selected", "/selected-later", "/hidden"] {
+      parked.releaseOne()
+      let next = await parked.waitUntilParked()
+      XCTAssertTrue(next)
+      XCTAssertEqual(parked.calls.last, expected)
+
+      later.setFirst(true)
+    }
+
+    parked.release()
+    for stream in streams { for await _ in stream {} }
+  }
 }

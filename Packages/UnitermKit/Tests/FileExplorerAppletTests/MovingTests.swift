@@ -434,18 +434,20 @@ final class MovingTests: XCTestCase {
   }
 
   /// Catches one file opened as a batch, a batch opened one file at a time, which would skip the
-  /// host's question about a large one, a folder opened among files, and a folder alone sent to the
-  /// host, which would open a terminal.
+  /// host's question about a large one, folders opened anywhere but in tabs of their own, and a
+  /// folder alone sent to the host, which would open a terminal.
   func testWhatIsPickedDecidesWhatOpens() async throws {
     let many = (1...11).map { "file\($0)" }
     let folders = FakeFolders([
       "/s": [.folder("d1"), .folder("d2")] + many.map { .file($0) },
       "/s/d1": [],
+      "/s/d2": [],
     ])
     let url = { (name: String) in URL(fileURLWithPath: "/s/\(name)", isDirectory: false) }
-    let notice = "Open one folder at a time."
     let pane = pane(lister: folders.lister)
     await pane.open()
+    let first = pane.tab.id
+    var titles: [String] { pane.applet.publishedTabs.all.map(\.title) }
 
     try await pane.pressReturn()
     XCTAssertEqual(pane.host.openedFiles, [])
@@ -461,24 +463,30 @@ final class MovingTests: XCTestCase {
     XCTAssertEqual(pane.host.openedBatches.map(\.count), [11])
     XCTAssertEqual(pane.host.openedBatches.first?.first, url("file1"))
     XCTAssertEqual(pane.host.openedFiles.count, 1)
-    XCTAssertTrue(pane.host.sent.isEmpty)
+    XCTAssertEqual(titles, ["s"])
 
     pane.pick("d1", "file2")
     try await pane.pressReturn()
     XCTAssertEqual(pane.host.openedFiles.last, url("file2"))
-    XCTAssertEqual(pane.host.posts.map(\.text), [notice])
-    XCTAssertEqual(pane.applet.currentDirectory, "/s")
+    XCTAssertEqual(titles, ["s", "d1"])
+    XCTAssertEqual(pane.applet.currentDirectory, "/s/d1")
 
+    XCTAssertTrue(pane.applet.selectTab(id: first))
     pane.pick("d1", "d2")
     try await pane.pressReturn()
     XCTAssertEqual(pane.host.openedFiles.count, 2)
     XCTAssertEqual(pane.host.openedBatches.count, 1)
-    XCTAssertEqual(pane.host.posts.map(\.text), [notice, notice])
-    XCTAssertEqual(pane.applet.currentDirectory, "/s")
+    XCTAssertEqual(titles, ["s", "d1", "d2", "d1"])
+    XCTAssertEqual(pane.applet.currentDirectory, "/s/d2")
+    XCTAssertTrue(pane.window.firstResponder === pane.table)
+    XCTAssertTrue(pane.host.sent.isEmpty)
+    XCTAssertTrue(pane.host.confirmations.isEmpty)
 
+    XCTAssertTrue(pane.applet.selectTab(id: first))
     pane.pick("d1")
     try await pane.pressReturn()
     XCTAssertEqual(pane.applet.currentDirectory, "/s/d1")
+    XCTAssertEqual(pane.applet.publishedTabs.count, 4)
   }
 
   /// Catches Enter or a double-click that opens nothing, a held Return that walks down through

@@ -83,7 +83,7 @@ final class FileExplorerAppletTests: XCTestCase {
   ) -> FileExplorerApplet {
     FileExplorerApplet(
       restoring: .init(
-        trees: [FileExplorerDescription.tree(folder: folder)], selected: 0, folder: folder),
+        trees: [FileExplorerDescription.tree(folder: folder)], selected: 0, folders: [folder]),
       directories: directories, realPaths: realPaths, lister: .testing())
   }
 
@@ -364,7 +364,7 @@ final class FileExplorerAppletTests: XCTestCase {
       content.addSubview(applet.view)
       content.addSubview(elsewhere)
 
-      let before: NSView = paneHoldsKeyboard ? applet.view : elsewhere
+      let before: NSView = paneHoldsKeyboard ? applet.explorer : elsewhere
       XCTAssertTrue(window.makeFirstResponder(before))
 
       applet.start(origin: .user)

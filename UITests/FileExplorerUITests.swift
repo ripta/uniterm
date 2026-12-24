@@ -5,11 +5,12 @@ import XCTest
 /// What only the real app shows: the launcher's File Explorer row, the pane taking the directory of
 /// the shell it was split from, the listing's rows as the accessibility tree has them, a shell split
 /// from it starting there, a relaunch bringing the folder back, and a browse by the keys, the menu,
-/// and the path bar. The package tests prove the states of the folder, what each row holds, what
-/// each pick opens, and the read-scope rules.
+/// the path bar, and the tab bar. The package tests prove the states of the folder, what each row
+/// holds, what each pick opens, what each tab keeps, and the read-scope rules.
 @MainActor
 final class FileExplorerUITests: UnitermUITestCase {
   private static let look = "file-explorer-path-bar-and-message"
+  private static let tabsLook = "file-explorer-tab-bar"
 
   private func makeFolder() throws -> URL {
     let folder = URL(fileURLWithPath: NSTemporaryDirectory())
@@ -246,5 +247,125 @@ final class FileExplorerUITests: UnitermUITestCase {
     chooseAppearance("Light", in: app)
     settleForScreenshot()
     keepForReview(window, check: Self.look, name: "light-path-bar-narrow")
+  }
+
+  /// Catches two folders of one name that read alike in the tab bar, a New Tab, Select Tab, tab
+  /// menu, or Reopen Closed Tab that never reaches the explorer, picked folders that open in no
+  /// tabs, and a relaunch that loses a tab or the selection. It keeps the tab bar, wide and narrow,
+  /// in Light and Dark, for a person to judge.
+  func testAnExplorersTabsOpenCloseReopenAndComeBackAfterARelaunch() throws {
+    let folder = try makeFolder()
+    let mine = folder.appendingPathComponent("uniterm/spec", isDirectory: true)
+    let notes = folder.appendingPathComponent("notes/spec", isDirectory: true)
+
+    for made in [
+      mine.appendingPathComponent("adr"), mine.appendingPathComponent("bugs"), notes,
+    ] {
+      try FileManager.default.createDirectory(at: made, withIntermediateDirectories: true)
+    }
+
+    try plantLayout(
+      """
+      {"version":1,"windows":[{"frame":{"x":100,"y":100,"width":900,"height":500},
+      "highWaterMark":1,"tree":{"kind":"pane","id":1,"applet":{"type":"file-explorer",
+      "version":1,"payload":{"tabs":[{"folder":"\(mine.path)"},{"folder":"\(notes.path)"}],
+      "selected":1}}}}]}
+      """)
+
+    let closeWindowsOnQuit = ["-NSQuitAlwaysKeepsWindows", "NO"]
+    let app = launchApp(arguments: closeWindowsOnQuit, settings: ["appearance": "light"])
+    let window = mainWindow(in: app)
+    let explorer = window.descendants(matching: .any)["file-explorer-view"]
+
+    func tab(_ index: Int) -> XCUIElement { window.descendants(matching: .any)["tab-\(index)"] }
+
+    func assertTabs(_ titles: [String], selected: Int, _ step: String) {
+      for (index, title) in titles.enumerated() {
+        XCTAssertTrue(tab(index).appears(timeout: 10), "\(step): no tab \(index)")
+        XCTAssertEqual(tab(index).label, title, "\(step): tab \(index)")
+      }
+
+      XCTAssertTrue(waitUntilGone(tab(titles.count)), "\(step): more than \(titles.count) tabs")
+      XCTAssertTrue(
+        waitFor(tab(selected), timeout: 5) { $0 == "selected" },
+        "\(step): tab \(selected) is not selected")
+    }
+
+    func assertShows(_ shown: URL, _ step: String) {
+      XCTAssertTrue(
+        waitFor(explorer, timeout: 10) { $0 == shown.path },
+        "\(step): the explorer holds \(explorer.value ?? "nothing")")
+    }
+
+    XCTAssertTrue(explorer.appears(timeout: 20), "no File Explorer pane")
+    XCTAssertTrue(waitForForeground(app, activating: true), "the app never became frontmost")
+    assertTabs(["uniterm/spec", "notes/spec"], selected: 1, "at launch")
+    assertShows(notes, "at launch")
+    explorer.click()
+
+    app.typeKey("1", modifierFlags: .command)
+    assertTabs(["uniterm/spec", "notes/spec"], selected: 0, "Cmd-1")
+    assertShows(mine, "Cmd-1")
+
+    app.typeKey("t", modifierFlags: .command)
+    assertTabs(["uniterm/spec", "uniterm/spec", "notes/spec"], selected: 1, "Cmd-T")
+    assertShows(mine, "Cmd-T")
+
+    settleForScreenshot()
+    keepForReview(window, check: Self.tabsLook, name: "light-wide")
+    chooseAppearance("Dark", in: app)
+    settleForScreenshot()
+    keepForReview(window, check: Self.tabsLook, name: "dark-wide")
+
+    resize(window, toWidth: 400)
+    settleForScreenshot()
+    keepForReview(window, check: Self.tabsLook, name: "dark-narrow")
+    chooseAppearance("Light", in: app)
+    settleForScreenshot()
+    keepForReview(window, check: Self.tabsLook, name: "light-narrow")
+
+    tab(2).rightClick()
+    let closeOthers = app.menuItems["Close Other Tabs"]
+    XCTAssertTrue(closeOthers.appears(timeout: 5), "the tab's menu never opened")
+    closeOthers.click()
+
+    XCTAssertTrue(waitUntilGone(tab(0)), "the bar stayed with one tab")
+    assertShows(notes, "Close Other Tabs")
+
+    app.typeKey("t", modifierFlags: [.command, .shift])
+    app.typeKey("t", modifierFlags: [.command, .shift])
+    assertTabs(["uniterm/spec", "uniterm/spec", "notes/spec"], selected: 1, "Reopen twice")
+    assertShows(mine, "Reopen twice")
+
+    // Type-select picks the first folder, and Shift-Down adds the second.
+    XCTAssertTrue(
+      explorer.tables["file-explorer-table"].tableRows.firstMatch.appears(timeout: 10))
+    app.typeText("ad")
+    app.typeKey(.downArrow, modifierFlags: .shift)
+    app.typeKey(.return, modifierFlags: [])
+
+    let after = ["uniterm/spec", "uniterm/spec", "adr", "bugs", "notes/spec"]
+    assertTabs(after, selected: 3, "two picked folders")
+    assertShows(mine.appendingPathComponent("bugs"), "two picked folders")
+
+    app.typeKey("q", modifierFlags: .command)
+    XCTAssertTrue(app.wait(for: .notRunning, timeout: 15), "the app did not quit")
+
+    let relaunched = launchApp(arguments: closeWindowsOnQuit)
+    let restored = mainWindow(in: relaunched)
+
+    for (index, title) in after.enumerated() {
+      let element = restored.descendants(matching: .any)["tab-\(index)"]
+      XCTAssertTrue(element.appears(timeout: 20), "the relaunch lost tab \(index)")
+      XCTAssertEqual(element.label, title, "after the relaunch, tab \(index)")
+    }
+
+    XCTAssertTrue(
+      waitFor(restored.descendants(matching: .any)["tab-3"], timeout: 5) { $0 == "selected" },
+      "the relaunch lost the selection")
+    XCTAssertTrue(
+      waitFor(restored.descendants(matching: .any)["file-explorer-view"], timeout: 10) {
+        $0 == mine.appendingPathComponent("bugs").path
+      }, "the relaunch lost the selected tab's folder")
   }
 }

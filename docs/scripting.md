@@ -146,7 +146,8 @@ neighbour's directory is only a hint. A new terminal pane appears at once and ch
 folder that is gone starts the shell in the home folder. A folder that does not answer leaves the pane waiting, with a
 Start in Home Folder button. An `open-tab` checks the hint before it opens the tab, so a folder on a mount that does not
 answer holds the call until the mount answers. The same call is refused with "the tab did not open" when the new tab
-cannot start, and it leaves no tab behind.
+cannot start, and it leaves no tab behind. A File Explorer pane is different. Its `open-tab` answers at once, and a tab
+that names no `:directory` checks its neighbour's folder itself.
 
 `list-windows` answers the program's own window first. Its record is `{:window-id :pane-id :control}`, with `:title`,
 `:key`, and `:zoom` added while the program's pane is remote-controlled. A program whose pane is disconnected sees its
@@ -358,6 +359,9 @@ again can ask to take that group back, so its next layout places the restored pa
   state of the tabs, and the app then gives the marked tabs back. While the pane is disconnected its marked tabs have no
   owner, so the program cannot command them. A tab the user opened never becomes the program's. Revoke, and the end of the
   run, leave every marked tab with no owner until the user gives the group again.
+- A File Explorer tab follows the same rules as a marked terminal tab: the pane's first tab when the program made the
+  pane, and each tab the owner of the group opened with `open-tab`. Its mark is not saved, so none survives a relaunch.
+  A File Explorer tab the user opened carries none.
 - A browser tab's events keep their numbers across a change of control. The change takes a number of its own, one past
   the newest event, and no event sits at it. A `next-events` cursor below that number is refused as `ended`, with text
   that names the change of control and its number, also when the cursor was caught up. A cursor equal to the number
@@ -983,6 +987,9 @@ run holds, and shows it in a tab the program owns. The data viewer takes no `ope
   A tab holds at most 32 handles at once, and a closed tab ends its own.
 - A program may not read the title of a tab whose file lies outside its read scope. `list-panes` and `find-tabs` give
   such a tab an empty title, and so does a pane list for the pane's own title while that tab is selected.
+- A File Explorer tab follows the same read scope, by the folder it shows. Its tab bar may title a tab with more of its
+  path, to tell two folders of one name apart. A program is told the folder's own name, and a `find-tabs` title query
+  matches that name only.
 
 ## Text Viewer Slides
 

@@ -560,6 +560,7 @@ public final class WindowScripting: ScriptWindowAPI {
 
             return ListPanesProjection.shown(applet, tab: tab, access: access)
           },
+          tabTitle: { ListPanesProjection.programTitle(of: $0, in: applet) },
           controller: controller, finder: finder, identities: identities))
     }
 

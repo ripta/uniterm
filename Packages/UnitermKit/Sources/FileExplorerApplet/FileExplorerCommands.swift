@@ -5,12 +5,16 @@ extension FileExplorerApplet {
     typeID: FileExplorerDescription.typeID, displayName: "File Explorer", symbolName: "folder",
     opens: [], controlSupport: [.disconnected, .remoteControlled])
 
-  /// The explorer's own commands. Back has no key, as in the browser, since Cmd-[ and Cmd-] are
-  /// uniterm's pane keys. Return is the listing's own key and no command, so it opens only while the
-  /// listing holds the keyboard.
+  /// The tab commands, with the terminal's titles and keys, then the explorer's own. Back has no
+  /// key, as in the browser, since Cmd-[ and Cmd-] are uniterm's pane keys. Return is the listing's
+  /// own key and no command, so it opens only while the listing holds the keyboard.
   public static let commandSet = AppletCommandSet(
     typeID: FileExplorerDescription.typeID, menuTitle: "File Explorer",
     commands: [
+      AppletCommand.newTabCommand(
+        isAvailable: { $0 is FileExplorerApplet },
+        run: { ($0 as? FileExplorerApplet)?.openTab(startingIn: nil) })
+    ] + AppletCommand.tabSelectionCommands() + [
       AppletCommand(
         name: "back", title: "Back", home: .applet,
         isAvailable: { ($0 as? FileExplorerApplet)?.tab.canGoBack ?? false },
