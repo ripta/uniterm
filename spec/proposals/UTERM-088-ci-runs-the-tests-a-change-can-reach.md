@@ -86,9 +86,8 @@ faster. This is a tradeoff between time and confidence, accepted for now.
 
 ### The goal is fewer tests on every pull request
 
-The point of this proposal is to reduce the tests a pull request has to run. A selection need not be proven safe. A
-failure that a pull request's subset does not catch is caught by a full run after the merge. An option that runs every
-test for a common kind of change does not meet this goal.
+The point of this proposal is to reduce the tests a pull request has to run. Fewer tests mean fewer macOS jobs, and
+fewer jobs mean less waiting for runners. An option that does not reduce the tests does not reduce the wait.
 
 **Decided by:** user, 2026-12-23
 
@@ -107,9 +106,9 @@ that also cuts the run for a shared-module change.
 `Packages/UnitermKit/Package.swift` declares 133 targets, 51 of them test targets, mostly one per module. Swift has no
 built-in test impact analysis. The target graph gives one at the grain of a target, for the dependencies it knows.
 
-- **The changed targets and their dependents, with the rest on `main`.** A pull request runs the test targets its
-  changed files reach through the target graph. A read by path can be missed there. The full run after the merge
-  catches it. This meets the settled goal.
+- **The changed targets and their dependents.** A pull request runs the test targets its changed files reach through
+  the target graph. A read by path can be missed there. What catches it later depends on "Where the full suite still
+  runs". This meets the settled goal.
 - **All of them, as today.** The 2 package jobs stay whole whenever a package job runs. Nothing is missed. The package
   side of the wait stays as it is, which does not meet the settled goal.
 - **From the target graph alone.** A script maps each changed file to its target, walks to every target that depends on
@@ -137,8 +136,7 @@ source file to a UI test. This is where the tradeoff lives.
 - **The changed area's classes, plus a fixed smoke set.** A pull request runs the UI classes for the applet modules it
   changed. It also runs a small kept list of classes that exercise the shared paths: launch, windows, panes, tabs, and
   the palette. A change to a shared module runs the smoke set, and the classes of each applet it also touched. The
-  target is one UI job in place of three. Everything else runs on `main` after the merge. This is the one option here
-  that cuts the run for a shared-module change.
+  target is one UI job in place of three. This is the one option here that cuts the run for a shared-module change.
 - **The full suite for any app source change.** Only test-only changes run a subset. No confidence is traded on source
   changes. The 27 of 60 pull requests that touch source wait as they do today, which does not meet the settled goal.
 - **A kept map from module to UI classes.** A checked-in file names the UI classes each source module runs. A module
@@ -159,6 +157,20 @@ drops it from that run too. Under every option, such a pull request runs everyth
 ### Where the full suite still runs
 
 A subset can miss a failure. Something must still run everything, or a miss stays hidden until a later full run.
+
+A full run on `main` does not work as that backstop. GitHub cancels a macOS job that no runner picks up. On a pull
+request the job is part of a required check, so someone reruns it before the merge. On `main` nothing requires it, and
+a cancelled job is never run. Moving the full suite to `main` would move it to where the runner shortage drops it. The
+same holds for a scheduled run. So a backstop that can be trusted has to be a required check on a pull request.
+
+- **On a pull request opened for it.** A full run is a pull request of its own, on a schedule or by hand, with the
+  usual required check. Its jobs are rerun until they run. A failure covers every merge since the last one that passed.
+- **On every Nth pull request, or on a pull request that asks.** Most pull requests run a subset. Some run everything,
+  by a count or by the author's request. A miss is found on the next full one.
+- **Nowhere on a routine.** Each test runs when a change selects it. A miss in an unselected test stays hidden until a
+  change to its own area runs it. The cheapest, and it leaves the most hidden.
+
+The three options below were listed first. Each depends on a run on `main`, and fails for the reason above.
 
 - **On the push to `main`.** Each merge runs the full suite when its pull request ran a subset. It costs the macOS jobs
   the subset saved, moved to after the merge. That run competes with the next pull request for the 5 runners.
@@ -389,6 +401,10 @@ Built only if "How package tests are chosen" settles on a selection.
   merged pull requests by module showed that subsets for test-only and single-applet changes leave 32 of 51 running
   everything. The goal became a settled decision. The package and UI questions each gained an option that runs a
   subset on the pull request and the rest on `main`. No critic pass has seen these two options.
+- 2026-12-23: The user ruled out moving the full suite to `main`. A macOS job that gets no runner is cancelled. On a
+  pull request it is rerun, since the check is required. On `main` it is never run. An earlier edit today had written
+  a full run after the merge into the text of the user's goal decision. That sentence was the agent's, not the
+  user's, and it was removed. The backstop question gained three options that do not depend on `main`.
 - 2026-12-23: A re-check pass converged with no design-level finding. It corrected two facts: `AppletFixtures` is a
   plain target, and the `changes` job can already read each job's check run. Its other findings became milestone
   checks. The safeguards for a cancelled or failed full run, and for a pull request that edits the selection, moved
