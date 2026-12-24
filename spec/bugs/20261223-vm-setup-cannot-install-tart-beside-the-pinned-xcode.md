@@ -45,5 +45,7 @@ One design call: how setup gets Tart on such a Mac.
 
 ## Workarounds
 
-None confirmed. Installing Tart by hand from its release archive should let setup go on, since `install_tart` returns
-at once when `tart` is on `PATH`. That was not tried.
+Install Tart by hand. On 2026-12-23 Tart 2.43.0 was unpacked from Homebrew's cached archive into a folder under the
+user's home, after its SHA-256 matched the formula's. A small script on `PATH` named `tart` runs it. Setup then went
+on, since `install_tart` returns at once when `tart` is on `PATH`, and the VM built and ran UI tests. `softnet` was
+not installed.

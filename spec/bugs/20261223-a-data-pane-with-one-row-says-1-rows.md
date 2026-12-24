@@ -28,4 +28,6 @@ Expected: "1 row". Actual: "1 rows".
 No design call. Each count text picks "row" or "rows" by its count, as the no-columns notice does. For "N of M rows",
 the word follows M.
 
-Tests that assert on the text with a count of one change with it. A search for `1 rows` in the tests finds them.
+`DataViewerUITests` asserts "1 rows" for the filter count in two places, and those change with the fix. No proposal
+records the wording as a choice. `testAFileOfOneEmptyObjectSaysOneRow` already treats "1 rows" as a defect in the
+no-columns notice.
