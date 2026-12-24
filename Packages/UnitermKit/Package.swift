@@ -176,9 +176,14 @@ let package = Package(
     // Reaching a file for a viewer: the stored path and bookmark, and the errors for a missing,
     // protected, or irregular file. It has no AppKit, so the table and map targets share it.
     .target(name: "SourceAccess"),
-    // Watching one file for change: the file and its folder, bursts merged on an injected clock,
-    // and a look at a path that is gone. The map and text viewers share it.
+    // Watching for change on disk, with bursts merged on an injected clock. One file is watched with
+    // its folder, and a look at a path that is gone, for the map and text viewers. A folder is watched
+    // through FSEvents, for the File Explorer.
     .target(name: "FileWatching"),
+    // The hand-advanced clocks and the fed folder streams that watcher tests share.
+    .target(
+      name: "FileWatchingTestSupport", dependencies: ["FileWatching"],
+      path: "Tests/FileWatchingTestSupport"),
     .target(
       name: "TableData",
       dependencies: ["SourceAccess", .product(name: "ZIPFoundation", package: "ZIPFoundation")]),
@@ -382,13 +387,13 @@ let package = Package(
     .target(
       name: "FileExplorerApplet",
       dependencies: [
-        "AppletKit", "DirectoryResolution", "SourceAccess", "StatusKit", "Theme",
+        "AppletKit", "DirectoryResolution", "FileWatching", "SourceAccess", "StatusKit", "Theme",
       ]),
     .testTarget(
       name: "FileExplorerAppletTests",
       dependencies: [
         "DirectoryTestSupport", "FileExplorerApplet", "AppletKit", "AppletTestSupport",
-        "SourceAccess",
+        "FileWatching", "FileWatchingTestSupport", "SourceAccess",
       ]),
     .target(
       name: "AppletCatalog",
@@ -523,7 +528,8 @@ let package = Package(
       ]),
     .testTarget(name: "AtomicFileTests", dependencies: ["AtomicFile"]),
     .testTarget(name: "SourceAccessTests", dependencies: ["SourceAccess"]),
-    .testTarget(name: "FileWatchingTests", dependencies: ["FileWatching"]),
+    .testTarget(
+      name: "FileWatchingTests", dependencies: ["FileWatching", "FileWatchingTestSupport"]),
     .testTarget(name: "GeoDataTests", dependencies: ["GeoData", "ThemeCore"]),
     .testTarget(name: "PlaceSearchTests", dependencies: ["PlaceSearch", "GeoData", "Theme"]),
     .testTarget(

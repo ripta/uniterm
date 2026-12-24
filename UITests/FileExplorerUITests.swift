@@ -249,6 +249,67 @@ final class FileExplorerUITests: UnitermUITestCase {
     keepForReview(window, check: Self.look, name: "light-path-bar-narrow")
   }
 
+  /// Catches a listing that does not follow its folder in the launched app: an entry added, written,
+  /// renamed, or removed by another process, and the folder itself removed. Nothing clicks or types
+  /// meanwhile, so only the folder's watch can show each change, never a focus.
+  func testAnExplorersListingFollowsItsFolderWithNoClickOrKey() throws {
+    let folder = try makeFolder()
+    let watched = folder.appendingPathComponent("watched", isDirectory: true)
+    try FileManager.default.createDirectory(at: watched, withIntermediateDirectories: false)
+
+    try plantLayout(
+      """
+      {"version":1,"windows":[{"frame":{"x":100,"y":100,"width":900,"height":500},
+      "highWaterMark":1,"tree":{"kind":"pane","id":1,"applet":{"type":"file-explorer",
+      "version":1,"payload":{"tabs":[{"folder":"\(watched.path)"}],"selected":0}}}}]}
+      """)
+
+    let app = launchApp(arguments: ["-NSQuitAlwaysKeepsWindows", "NO"])
+    let explorer = mainWindow(in: app).descendants(matching: .any)["file-explorer-view"]
+    XCTAssertTrue(explorer.appears(timeout: 20), "no File Explorer pane")
+    XCTAssertTrue(waitForForeground(app, activating: true), "the app never became frontmost")
+
+    let status = explorer.staticTexts["file-explorer-status"]
+    let table = explorer.tables["file-explorer-table"]
+
+    func assertStatus(_ line: String, _ step: String) {
+      XCTAssertTrue(
+        waitFor(status, timeout: 10) { $0 == line },
+        "\(step): the status line reads \(status.value ?? "nothing")")
+    }
+
+    func cell(_ text: String) -> XCUIElement {
+      table.staticTexts.matching(NSPredicate(format: "value == %@", text)).firstMatch
+    }
+
+    assertStatus("0 items in watched", "at launch")
+
+    let first = watched.appendingPathComponent("first")
+    try Data(count: 2_000).write(to: first)
+    assertStatus("1 item in watched", "an added file")
+    XCTAssertTrue(cell("2 KB").appears(timeout: 10), "no size of the added file")
+
+    let handle = try FileHandle(forWritingTo: first)
+    try handle.seekToEnd()
+    try handle.write(contentsOf: Data(count: 3_000))
+    try handle.close()
+    XCTAssertTrue(cell("5 KB").appears(timeout: 10), "a write left the size as it was")
+
+    let second = watched.appendingPathComponent("second")
+    try FileManager.default.moveItem(at: first, to: second)
+    XCTAssertTrue(cell("second").appears(timeout: 10), "a renamed file kept its name")
+    XCTAssertTrue(waitUntilGone(cell("first")), "the old name stayed")
+
+    try FileManager.default.removeItem(at: second)
+    assertStatus("0 items in watched", "a removed file")
+
+    try FileManager.default.removeItem(at: watched)
+    let message = explorer.staticTexts["file-explorer-message"]
+    XCTAssertTrue(
+      waitFor(message, timeout: 10) { $0.contains("watched") },
+      "the removed folder shows no message")
+  }
+
   /// Catches two folders of one name that read alike in the tab bar, a New Tab, Select Tab, tab
   /// menu, or Reopen Closed Tab that never reaches the explorer, picked folders that open in no
   /// tabs, and a relaunch that loses a tab or the selection. It keeps the tab bar, wide and narrow,

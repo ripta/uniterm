@@ -1,5 +1,7 @@
 import AppletKit
 import DirectoryResolution
+import FileWatching
+import Foundation
 
 /// A folder the tab left, and the names that were picked in it.
 struct ExplorerPlace: Equatable {
@@ -13,12 +15,24 @@ struct ExplorerPlace: Equatable {
 /// Every move between folders goes through `move`, which checks no directory first. The listing's own
 /// open says that a folder is gone or refused, so a move never falls back to another folder.
 ///
-/// The folder's check, its listing, and the resolve of its real path all run off the main thread.
-/// The entries and the real path a program's read scope is checked against come from one open of
-/// the folder, and they are taken together.
+/// The folder's check, its listing, and its watch all run off the main thread. The entries and the
+/// real path a program's read scope is checked against come from one open of the folder, and they
+/// are taken together.
+///
+/// The folder is listed again when its watch reports a change and when the pane gains focus. One
+/// listing runs at a time, and a refresh replaces the rows only once it is complete.
 @MainActor
 final class ExplorerTab: ViewerTab {
   static let historyLimit = 100
+
+  /// How long a refresh runs before the pane says that it reads. A folder that changes all the time
+  /// is read every few seconds, and a word that came and went each time would only flicker.
+  static let slowRefresh = 0.5
+
+  /// Why a folder is listed again.
+  enum RefreshReason {
+    case event, focus
+  }
 
   let id = AppletTabID.make()
 
@@ -40,8 +54,9 @@ final class ExplorerTab: ViewerTab {
   /// The last listing taken, or nil before the folder was first listed.
   private(set) var listing: FolderSnapshot?
 
-  /// True while the folder is listed again and `listing` still holds what the listing before it
-  /// found. The pane says so, since a listing can wait for as long as a dead mount does.
+  /// True once a listing of the folder again has run for `slowRefresh` while `listing` still holds
+  /// what the listing before it found. The pane says so, since a listing can wait for as long as a
+  /// dead mount does.
   private(set) var isReadingAgain = false
 
   /// The picked entries, by the bytes of their names. A name may be picked before its row has
@@ -57,22 +72,19 @@ final class ExplorerTab: ViewerTab {
   /// Runs when the folder or what was listed there changes. It gets the path the tab held before.
   var onChange: ((_ oldPath: String) -> Void)?
 
-  /// Runs when only what a read scope is checked against changes.
-  var onSourceChange: (() -> Void)?
-
   /// True for a restored or reopened tab, which keeps a folder that is gone.
   private let keepsMissingFolder: Bool
 
   private let directories: DirectoryResolver
-  private let realPaths: FolderRealPaths
   private let lister: FolderLister
+  private let scheduler: any WatchScheduler
 
   private var closed = false
 
   /// The requests that run now. A test waits for them through `settle`.
   private var pendingCheck: Task<Void, Never>?
   private var pendingListing: Task<Void, Never>?
-  private var pendingRealPath: Task<Void, Never>?
+  private var pendingFocus: Task<Void, Never>?
 
   /// Withdraws the listing that `pendingListing` reads.
   private var cancelListing: (() -> Void)?
@@ -86,21 +98,37 @@ final class ExplorerTab: ViewerTab {
   /// Moves with each listing, so a snapshot of one that was replaced is told apart and dropped.
   private var listingGeneration = 0
 
-  /// The folder generation the pending resolve asks about, so repeated focus on a folder that does
-  /// not answer adds no more waiters.
-  private var resolvingGeneration: Int?
+  /// True while the listing that runs is the first of its visit, so its rows show as they arrive.
+  private var isFirstListing = false
+
+  /// True when the folder is to be listed once more after the listing that runs.
+  private var listsAgain = false
+
+  /// Says that the refresh that runs is slow, once `slowRefresh` has passed.
+  private var slowNote: (any ScheduledWork)?
+
+  /// The watch of the folder of this visit. A refresh keeps it.
+  private var watch: FolderWatcher?
+
+  /// True while a press on the listing is tracked.
+  private var isPressed = false
+
+  /// A refresh that found the folder elsewhere during a press. Its rows and its real path are taken
+  /// together at the release, so a read scope is never judged on a folder other than the one whose
+  /// rows show.
+  private var heldRefresh: (snapshot: FolderSnapshot, generation: Int)?
 
   init(
     folder: FileExplorerFolder, tree: JSONValue? = nil, keepsMissingFolder: Bool,
-    directories: DirectoryResolver, realPaths: FolderRealPaths, lister: FolderLister
+    directories: DirectoryResolver, lister: FolderLister, scheduler: any WatchScheduler
   ) {
     entry = AppletTabEntry(id: id, title: folder.title)
     self.tree = tree ?? FileExplorerDescription.tree(folder: folder.path)
     self.folder = folder
     self.keepsMissingFolder = keepsMissingFolder
     self.directories = directories
-    self.realPaths = realPaths
     self.lister = lister
+    self.scheduler = scheduler
   }
 
   /// True while the folder is being checked, or while its listing has shown nothing yet.
@@ -108,7 +136,7 @@ final class ExplorerTab: ViewerTab {
     switch folder.state {
     case .checking: true
     case .shown: listing.map { $0.state == .reading && $0.entries.isEmpty } ?? false
-    case .requested, .missing: false
+    case .requested: false
     }
   }
 
@@ -116,7 +144,7 @@ final class ExplorerTab: ViewerTab {
     switch folder.state {
     case .requested: checkFolder()
     case .shown: list()
-    case .checking, .missing: break
+    case .checking: break
     }
   }
 
@@ -140,7 +168,11 @@ final class ExplorerTab: ViewerTab {
     guard !closed, folder.generation == generation else { return }
 
     guard let found else {
-      folder.markMissing()
+      // Shown as a listing that failed, the tab is listed again at the next focus. That finds a
+      // folder whose volume has been mounted since.
+      folder.show(folder.path)
+      startWatch()
+      listing = FolderSnapshot(state: .failed(ENOENT), realPath: nil, entries: [])
       onChange?(folder.path)
       return
     }
@@ -207,8 +239,6 @@ final class ExplorerTab: ViewerTab {
     if records { recordPlace() }
 
     pendingCheck?.cancel()
-    pendingRealPath?.cancel()
-    resolvingGeneration = nil
 
     // Back to the folder that shows would do nothing, as after a folder that never listed.
     while let last = history.last, FolderPath.same(last.path, path) { history.removeLast() }
@@ -246,11 +276,58 @@ final class ExplorerTab: ViewerTab {
     list(replacing: old)
   }
 
-  /// Lists the folder from nothing. The entries show as they arrive.
+  /// Lists the folder from nothing, under a watch of its own. The entries show as they arrive.
   private func list(replacing old: String? = nil) {
+    startWatch()
     listing = FolderSnapshot(state: .reading, realPath: nil, entries: [])
+    isReadingAgain = false
     onChange?(old ?? folder.path)
     read(showingAsItArrives: true)
+  }
+
+  /// Drops the watch of the visit before, and makes one for this visit. The listing starts it.
+  private func startWatch() {
+    watch?.stop()
+
+    let visit = visit
+
+    watch = lister.makeWatch { [weak self] in
+      DispatchQueue.main.async {
+        MainActor.assumeIsolated { self?.watchReported(in: visit) }
+      }
+    }
+  }
+
+  private func watchReported(in reported: Int) {
+    if reported == visit { refresh(.event) }
+  }
+
+  /// Lists the folder again, and keeps its rows until the new listing is complete.
+  ///
+  /// It never cancels a listing that runs. One more follows it instead, so a folder that changes
+  /// all the time still shows each listing. A focus during the first listing of a visit asks for no
+  /// more, since that listing is as fresh as the focus.
+  func refresh(_ reason: RefreshReason) {
+    guard !closed, folder.state == .shown, listing != nil else { return }
+
+    guard !isListing else {
+      if reason == .event || !isFirstListing { listsAgain = true }
+      return
+    }
+
+    read(showingAsItArrives: false)
+  }
+
+  /// Lists the folder again because the pane gained focus. One gain can be told twice, as when
+  /// `focus()` moves the keyboard and the view reports that too, so the request waits for the main
+  /// actor's next turn and counts once.
+  func refreshForFocus() {
+    guard !closed, pendingFocus == nil else { return }
+
+    pendingFocus = Task { [weak self] in
+      self?.pendingFocus = nil
+      self?.refresh(.focus)
+    }
   }
 
   /// Reads the folder. A read that is not shown as it arrives replaces the listing whole, so what
@@ -259,10 +336,19 @@ final class ExplorerTab: ViewerTab {
     stopListing()
     listingGeneration += 1
     isListing = true
-    isReadingAgain = !showingAsItArrives
+    isFirstListing = showingAsItArrives
+    listsAgain = false
 
     let generation = listingGeneration
-    let request = lister.list(folder.path, first: isInFront)
+
+    // A refresh that follows a slow one goes on saying so.
+    if !showingAsItArrives, !isReadingAgain {
+      slowNote = scheduler.schedule(after: Self.slowRefresh) { [weak self] in
+        self?.noteSlowRefresh(generation: generation)
+      }
+    }
+
+    let request = lister.list(folder.path, first: isInFront, watch: watch)
 
     cancelListing = request.cancel
     moveListing = request.setFirst
@@ -275,7 +361,26 @@ final class ExplorerTab: ViewerTab {
     }
   }
 
+  private func noteSlowRefresh(generation: Int) {
+    guard !closed, listingGeneration == generation, isListing else { return }
+
+    isReadingAgain = true
+    onChange?(folder.path)
+  }
+
+  /// Takes what the listing's view says of a press on it.
+  func setPressed(_ pressed: Bool) {
+    isPressed = pressed
+
+    guard !pressed, let held = heldRefresh else { return }
+
+    heldRefresh = nil
+    take(held.snapshot, generation: held.generation)
+  }
+
   private func stopListing() {
+    heldRefresh = nil
+    slowNote?.cancel()
     cancelListing?()
     pendingListing?.cancel()
   }
@@ -283,74 +388,60 @@ final class ExplorerTab: ViewerTab {
   private func take(_ snapshot: FolderSnapshot, generation: Int) {
     guard !closed, listingGeneration == generation else { return }
 
+    // The listing still counts as running, so what is reported meanwhile asks for one more.
+    if isPressed, !isFirstListing, let realPath = snapshot.realPath, realPath != folder.realPath {
+      slowNote?.cancel()
+      heldRefresh = (snapshot, generation)
+      return
+    }
+
     if snapshot.state != .reading {
+      slowNote?.cancel()
       isListing = false
-      isReadingAgain = false
+
+      if !listsAgain { isReadingAgain = false }
     }
 
-    if snapshot.state == .complete, !picked.isEmpty {
-      picked = Set(snapshot.entries.lazy.map { Array($0.name.utf8) }.filter(picked.contains))
-    }
+    if snapshot.state == .complete { picked = picked.filter(snapshot.names.contains) }
 
-    listing = snapshot
-    _ = folder.setRealPath(snapshot.realPath)
+    var taken = snapshot
+    taken.names = []
+    listing = taken
+    folder.setRealPath(snapshot.realPath)
     onChange?(folder.path)
+
+    if !isListing, listsAgain { read(showingAsItArrives: false) }
   }
 
-  /// Resolves the folder's real path again, and lists the folder again when it leads elsewhere than
-  /// the listing did. The old listing and its path stay together until the new one is in.
-  func refreshRealPath() {
-    guard !closed, folder.state == .shown, listing != nil, !isListing,
-      resolvingGeneration != folder.generation
-    else { return }
-
-    let generation = folder.generation
-    let path = folder.path
-    let realPaths = realPaths
-
-    resolvingGeneration = generation
-    pendingRealPath = Task { [weak self] in
-      let answer = await realPaths.realPath(of: path)
-
-      self?.resolved(answer, generation: generation)
-    }
-  }
-
-  private func resolved(_ answer: String?, generation: Int) {
-    guard !closed, folder.generation == generation else { return }
-
-    resolvingGeneration = nil
-
-    guard answer != folder.realPath, !isListing else { return }
-
-    // A path that no longer resolves is withheld at once, since the listing may stall.
-    if answer == nil, folder.setRealPath(nil) { onSourceChange?() }
-
-    read(showingAsItArrives: false)
-    onChange?(folder.path)
-  }
-
-  /// Withdraws every request still waiting for a slot. One already in the kernel cannot be ended,
-  /// and its answer is dropped.
+  /// Ends the watch and withdraws every request still waiting for a slot. One already in the kernel
+  /// cannot be ended, and its answer is dropped.
   func close() {
     closed = true
+    watch?.stop()
+    watch = nil
     pendingCheck?.cancel()
     stopListing()
-    pendingRealPath?.cancel()
+    pendingFocus?.cancel()
+    pendingFocus = nil
   }
 
   /// Waits until no request runs. Tests use it. The app never waits.
   func settle() async {
     while true {
+      // What a watch reported is handed over through the main queue, so it is taken in first.
+      await withCheckedContinuation { continuation in
+        DispatchQueue.main.async { continuation.resume() }
+      }
+
       let check = pendingCheck
       let listing = pendingListing
-      let realPath = pendingRealPath
+      let focus = pendingFocus
 
       await check?.value
       await listing?.value
-      await realPath?.value
+      await focus?.value
 
-      if check == pendingCheck, listing == pendingListing, realPath == pendingRealPath { return }
+      if check == pendingCheck, listing == pendingListing, pendingFocus == nil { return }
     }
   }
 }

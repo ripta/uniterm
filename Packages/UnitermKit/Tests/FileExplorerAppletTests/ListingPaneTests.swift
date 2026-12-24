@@ -1,6 +1,7 @@
 import AppKit
 import AppletKit
 import DirectoryTestSupport
+import FileWatchingTestSupport
 import SourceAccess
 import Synchronization
 import XCTest
@@ -56,7 +57,7 @@ private func lister(holding entries: [FolderEntry]) -> FolderLister {
 /// in the app.
 @MainActor
 final class ListingPaneTests: XCTestCase {
-  private let noRealPath = FolderRealPaths(resolve: { _ in nil })
+  private let scheduler = ManualScheduler()
   private let clock = Clock()
   private var windows: [NSWindow] = []
 
@@ -67,12 +68,11 @@ final class ListingPaneTests: XCTestCase {
 
   private func pane(
     _ folder: String = "/synthetic/spec", lister: FolderLister,
-    realPaths: FolderRealPaths? = nil, width: CGFloat = 500
+    width: CGFloat = 500
   ) -> FileExplorerApplet {
     let applet = FileExplorerApplet(
-      start: .resolved(.testing(folder)), directories: .testing(),
-      realPaths: realPaths ?? noRealPath, lister: lister, times: clock.times,
-      subscribe: clock.subscribe)
+      start: .resolved(.testing(folder)), directories: .testing(), lister: lister,
+      times: clock.times, subscribe: clock.subscribe, scheduler: scheduler)
 
     let window = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: width, height: 300), styleMask: [.borderless],
@@ -417,7 +417,7 @@ final class ListingPaneTests: XCTestCase {
 
   /// Catches a focus that leaves the rows of one folder judged by the real path of another, since a
   /// link pointed elsewhere must change both together. Also catches old rows that pass for current
-  /// while the new listing waits.
+  /// while the new listing waits, and a word about that before the listing is slow.
   func testAFocusAfterALinkMovedListsAgainAndKeepsRowsAndPathTogether() async throws {
     let target = Mutex("/synthetic/one")
     let parked = ParkedRead()
@@ -433,8 +433,7 @@ final class ListingPaneTests: XCTestCase {
         report(.opened(realPath: real))
         report(.entries([.file((real as NSString).lastPathComponent)]))
         return 0
-      }),
-      realPaths: FolderRealPaths(resolve: { _ in target.withLock { $0 } }))
+      }))
     applet.start(origin: .user)
     await applet.settle()
 
@@ -445,6 +444,9 @@ final class ListingPaneTests: XCTestCase {
     XCTAssertTrue(isParked)
     XCTAssertEqual(applet.userFileSource, "/synthetic/one")
     XCTAssertEqual(try text(applet, column: 0, row: 0), "one")
+    XCTAssertEqual(applet.explorer.status.stringValue, "1 item in link")
+
+    scheduler.advance(by: ExplorerTab.slowRefresh)
     XCTAssertFalse(applet.explorer.status.isHidden)
     XCTAssertEqual(applet.explorer.status.stringValue, "1 item in link, reading again")
 
@@ -456,16 +458,16 @@ final class ListingPaneTests: XCTestCase {
     XCTAssertEqual(applet.explorer.status.stringValue, "1 item in link")
   }
 
-  /// Catches a folder that no longer resolves staying within a read scope while its new listing
-  /// waits.
-  func testAFolderThatNoLongerResolvesIsWithheldWhileItIsReadAgain() async throws {
-    let resolves = Mutex(true)
+  /// Catches rows and a real path that change apart when a folder stops being readable: the old pair
+  /// stays while the listing waits, and a failure takes both away.
+  func testAFolderThatNoLongerListsKeepsItsRowsAndPathUntilTheFailureArrives() async throws {
+    let lists = Mutex(true)
     let parked = ParkedRead()
     defer { parked.release() }
 
     let applet = pane(
       lister: FolderLister(read: { path, _, report in
-        guard resolves.withLock({ $0 }) else {
+        guard lists.withLock({ $0 }) else {
           parked.park()
           return ENOENT
         }
@@ -473,24 +475,25 @@ final class ListingPaneTests: XCTestCase {
         report(.opened(realPath: path))
         report(.entries([.file("early")]))
         return 0
-      }),
-      realPaths: FolderRealPaths(resolve: { path in resolves.withLock { $0 } ? path : nil }))
+      }))
     applet.start(origin: .user)
     await applet.settle()
     XCTAssertEqual(applet.userFileSource, "/synthetic/spec")
 
-    resolves.withLock { $0 = false }
+    lists.withLock { $0 = false }
     applet.focus()
 
     let isParked = await parked.waitUntilParked()
     XCTAssertTrue(isParked)
-    XCTAssertEqual(applet.userFileSource, UnreadableTabSource.path)
+    scheduler.advance(by: ExplorerTab.slowRefresh)
+    XCTAssertEqual(applet.userFileSource, "/synthetic/spec")
     XCTAssertEqual(try text(applet, column: 0, row: 0), "early")
     XCTAssertEqual(applet.explorer.status.stringValue, "1 item in spec, reading again")
 
     parked.release()
     await applet.settle()
 
+    XCTAssertEqual(applet.userFileSource, UnreadableTabSource.path)
     XCTAssertTrue(applet.explorer.listing.isHidden)
     XCTAssertTrue(applet.explorer.status.isHidden)
     XCTAssertFalse(applet.explorer.message.isHidden)
@@ -514,8 +517,7 @@ final class ListingPaneTests: XCTestCase {
         parked.park()
         report(.opened(realPath: path))
         return 0
-      }),
-      realPaths: FolderRealPaths(resolve: { $0 }))
+      }))
     applet.start(origin: .user)
     await applet.settle()
 
@@ -523,6 +525,7 @@ final class ListingPaneTests: XCTestCase {
 
     let isParked = await parked.waitUntilParked()
     XCTAssertTrue(isParked)
+    scheduler.advance(by: ExplorerTab.slowRefresh)
     XCTAssertFalse(applet.explorer.message.isHidden)
     XCTAssertFalse(applet.explorer.status.isHidden)
     XCTAssertEqual(applet.explorer.status.stringValue, "Reading spec again")
@@ -548,8 +551,7 @@ final class ListingPaneTests: XCTestCase {
         report(.opened(realPath: real))
         report(.entries([.file("a"), changed, .file(composed), .file(decomposed)]))
         return 0
-      }),
-      realPaths: FolderRealPaths(resolve: { _ in target.withLock { $0 } }))
+      }))
     let table = applet.explorer.listing.tableView
     applet.start(origin: .user)
     await applet.settle()
@@ -569,9 +571,9 @@ final class ListingPaneTests: XCTestCase {
     XCTAssertEqual(try names().map { Array($0.utf8) }, [Array("b".utf8), Array(composed.utf8)])
   }
 
-  /// Catches a focus check that spells the folder another way than its listing did, or finds a
-  /// folder its listing could not open, and so lists it again at every focus.
-  func testAFocusOnAnUnchangedFolderDoesNotListItAgain() async throws {
+  /// Catches a focus that lists nothing, one that lists twice for one gain, and one that changes the
+  /// spelling of the real path, which a read scope is checked against.
+  func testAFocusListsAnUnchangedFolderAgainAndKeepsItsRealPath() async throws {
     let folder = try makeRealFolder()
     let refused = try makeRealFolder()
     XCTAssertEqual(chmod(refused, 0), 0)
@@ -588,8 +590,7 @@ final class ListingPaneTests: XCTestCase {
           reads.withLock { $0 += 1 }
 
           return FolderReader.read(path, isCancelled: isCancelled, report: report)
-        }),
-        realPaths: FolderRealPaths())
+        }))
       applet.start(origin: .user)
       await applet.settle()
       XCTAssertEqual(applet.userFileSource, source, named)
@@ -597,7 +598,8 @@ final class ListingPaneTests: XCTestCase {
       applet.focus()
       await applet.settle()
 
-      XCTAssertEqual(reads.withLock { $0 }, 1, named)
+      XCTAssertEqual(reads.withLock { $0 }, 2, named)
+      XCTAssertEqual(applet.userFileSource, source, named)
     }
   }
 

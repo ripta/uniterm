@@ -34,12 +34,17 @@
 - ADR-05 P4, no carve-out: a file-system call already parked in the kernel when the user stops, as on a mount that does
   not answer, returns after the pane closes. uniterm cannot end such a call, so it cannot be bounded. A copy's call can
   then only remove its own staging entry. A rename parked there may still land, whole.
-- ADR-05 P4, no carve-out: a folder check, a real-path resolve, or a listing already parked in the kernel when the pane
-  closes may return after the close, or never. That includes a listing behind a macOS permission prompt. uniterm cannot
-  end the call, so it is neither bounded nor visible. Its answer is dropped. At most 8 calls of each kind can be parked
-  at a time. The terminal's check of a directory behaves the same way for a call in the kernel. An explorer request
-  still waiting for a slot is withdrawn at the close and never starts, as is a folder check that Go to Home Folder
-  replaces. Amended 2026-12-23; see Decision Log.
+- ADR-05 P4, no carve-out: a folder check or a listing already parked in the kernel when the pane closes may return
+  after the close, or never. That includes a listing behind a macOS permission prompt. uniterm cannot end the call, so
+  it is neither bounded nor visible. Its answer is dropped. At most 8 calls of each kind can be parked at a time. The
+  terminal's check of a directory behaves the same way for a call in the kernel. An explorer request still waiting for a
+  slot is withdrawn at the close and never starts, as is a folder check that Go to Home Folder replaces. Amended
+  2026-12-24; see Decision Log.
+- ADR-05 P4, no carve-out: the end of a folder's watch runs after its tab or pane has closed, or has left the folder, and
+  nothing waits for it or shows it. At most 8 ends run at once. Should 8 hang, later ends wait, and their streams stay
+  open with their events ignored. No end was seen to hang: the probes ended streams on a dead NFS mount at once. No other
+  kind of mount that stops answering was probed. The accepted entry above does not cover this. A run best guess, waiting
+  for the user's ruling.
 - ADR-07, no carve-out: eight explorer listings parked at once make every later explorer listing wait, in every explorer
   pane, until one returns. The explorer's folder checks have the same bound, so eight parked ones, as from the tabs of a
   restored pane on a mount that does not answer, make every later explorer folder check wait. No other applet is
@@ -552,7 +557,7 @@ Decision: the explorer meets these requirements, which follow from accepted ADRs
 
 - ADR-08: no file-system call runs on the main thread. That covers listing, stat, icon lookup, watch setup, drop
   handling, copy, move, rename, and Trash. `currentDirectory` returns a held string. Each state that waits shows that
-  it waits, and a copy or move under way shows in the pane with what it is working on.
+  it waits, a refresh of rows already shown only once it has run for 0.5 seconds, and a copy or move under way shows in the pane with what it is working on.
 - ADR-07: file work runs on queues of the explorer's own, so a call that hangs on a stalled mount cannot starve
   another applet. A very large folder is listed in batches with bounded memory.
 - ADR-03: restoring a pane lists and watches its folders. It opens no file, and it never resumes a copy or move that a
@@ -782,16 +787,17 @@ An explorer pane exists, opens from the launcher, and comes back after a relaunc
 - A new pane whose folder is gone starts in the home folder, as a terminal does. A restored pane keeps the folder and
   says it cannot be found. M4 gave that message its other ways out.
 - A folder that is found is not known to be readable. M3 and M4 take the refusal from the listing, as M1 found.
-- The real path is resolved off the main thread when a folder is shown, and again each time the pane takes focus. A
-  click moves the keyboard into the pane without a call to its `focus()`, so the pane's view reports taking the keyboard.
-  Until the path is known, and after it fails, no read scope holds the folder.
+- The real path was resolved off the main thread when a folder was shown, and again at each focus. M3 made the listing
+  give the path, and M6 removed the separate resolve. A click moves the keyboard into the pane without a call to its
+  `focus()`, so the pane's view reports taking the keyboard. Until the path is known, and after it fails, no read scope
+  holds the folder.
 - The explorer checks folders through a resolver of its own, with its own queue and bound, so its paths parked on a dead
   mount hold back no terminal's check. The app builds it beside the one every other applet shares.
   `scripts/check-resolved-directory.sh` allows those two. Its text scan of the app delegate fails a third resolver, one
   built outside the delegate's maker, and a mention of the explorer's resolver other than declaring it, making it, and
   handing it to File Explorer. The script's header names what a text scan cannot see.
-- A check or a real-path resolve still waiting for a slot is withdrawn when the pane closes, and a waiting check also
-  when Go to Home Folder replaces the folder. Another pane that waits on the same folder keeps its place. The explorer
+- A check still waiting for a slot is withdrawn when the pane closes, and also when Go to Home Folder replaces the
+  folder. Another pane that waits on the same folder keeps its place. The explorer
   asks through `checkUnlessCancelled`, and the terminal's checks do as before.
 - The `list-panes` check holds for the explorer pane itself. A terminal opened beside it inherits its folder and reports
   it. See `spec/bugs/20261223-a-terminal-opened-beside-a-withheld-pane-tells-a-program-its-folder.md`.
@@ -829,15 +835,9 @@ An explorer pane exists, opens from the launcher, and comes back after a relaunc
 - One open of the folder gives a listing its entries and its real path, and both reach the pane together. A program's
   read scope is checked against that path. Until the first entries are in, and after a listing fails, no read scope
   holds the folder.
-- Taking the keyboard still resolves the folder's path again. When it leads elsewhere than the listing did, as after a
-  link was pointed at another folder, the folder is listed again. The old rows and the old path stay until the new
-  listing is complete. Meanwhile the status line ends "reading again", or reads "Reading <folder> again" under a failure
-  message. A path that no longer opens is withheld from read scopes at once. Nothing else lists a folder again until
-  M6, which can use the same state for its refreshes.
-- That check opens the folder as the listing does and asks the descriptor for its path, not `realpath`. The two spell
-  some folders differently, such as one named through `/System/Volumes/Data`, which would then be listed again at every
-  focus. So would a folder that cannot be opened. It is listed again once it opens.
-- The check's own wait shows nothing. On a mount that does not answer, the rows stay as they were.
+- Taking the keyboard resolved the folder's path again and listed the folder only when the path led elsewhere. M6
+  replaced that: every gain of focus lists the folder, under the same "reading again" state, and the wait on a mount that
+  does not answer now shows.
 - The picked rows stay picked by name over a new listing.
 - The explorer lists folders on a queue of its own, at most 8 at a time. A listing that waits for a slot is withdrawn
   when the pane closes or a move replaces it. One already in the kernel stops at its next entry.
@@ -963,15 +963,15 @@ Amended 2026-12-24; see Decision Log.
   tab back to the group's owner is held in memory, so none survives a relaunch.
 - With one tab the path bar is the pane's top row, and it keeps clear of the host's control badge. Before this, a
   control badge could cover the path. With more tabs, the tab bar makes the room.
-- There is no limit on the number of tabs. A hidden tab's real path is resolved again only when it is selected in a
-  pane that holds the keyboard.
+- There is no limit on the number of tabs. A hidden tab's real path comes with each listing of it, which its watch
+  asks for as a selected tab's does. Selecting it in a pane that holds the keyboard lists it again.
 - Nothing was tried with VoiceOver.
 - The full package suite and the UI classes `FileExplorerUITests`, `LayoutUITests`, `ShortcutOwnershipUITests`,
   `DataViewerUITests`, `TextViewerUITests`, `ImageViewerUITests`, and `MapViewerUITests` were run in the VM.
 
 ### M6: The listing refreshes
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - An entry added, removed, or renamed by another program appears, disappears, or changes in the listing without the user
   asking
@@ -985,6 +985,73 @@ Amended 2026-12-24; see Decision Log.
 - Only the folders that tabs show are watched, and closing a tab or the pane ends its watch
 - A shown folder that is removed switches to what "A folder that cannot be listed says so, and the pane stays" says
 - No watch setup or event handling runs on the main thread
+
+**As built:**
+
+Probes first, with throwaway code in the `uniterm-ui` VM, on a stream with file events and the flag that watches the
+folder's path.
+
+- A folder removed and made again at the same path was reported as a changed root each time, and changes in the new
+  folder arrived on the same stream. While the folder, or its parent, was renamed, only the changed root arrived. Changes
+  arrived again once the name was back.
+- `hdiutil` ejected a watched disk image without force, so the stream did not hold the volume.
+- 100 streams were created and started in 0.05 seconds.
+- With the home folder watched while 100,000 files were made deep below it, over about 2 seconds, 100,000 events arrived
+  in about 3,360 batches. The receiving process spent 0.09 seconds of CPU. `fseventsd` spent about 3.4 seconds on the
+  files with no stream, and about 3.8 with one. The mechanism stays as decided.
+- On an NFS mount that the VM served to itself, with the server then stopped, ending a stream returned within 4
+  milliseconds. Starting a stream on the dead mount had not returned after 20 seconds. No SMB share was probed.
+- A second probe on that mount showed that the start parks in the call that creates the stream, and holds no other start
+  back. With one start parked, and then with eight, a stream on a local folder started in 2 milliseconds, reported a new
+  file, as did a stream already running, and ended in under 1 millisecond. So a start stays inside its listing's slot.
+- Streams started on the mount before its server stopped ended in under 1 millisecond each, with no start parked, one,
+  and eight.
+- A stream on a folder under `/System/Volumes/Data` reports paths without that prefix, for firmlinked folders and for
+  others. A folder reached through a firmlink, such as `/System/Volumes/Data/Users`, is watched as `/Users`, since the
+  listing's real path already drops the prefix.
+- Ejecting a volume sent an event to a stream on its root, and nothing to a stream on a folder inside it.
+
+What shipped:
+
+- A listing starts the watch once it has opened the folder, before it reads an entry. Starting can block as the open
+  does, so it takes the listing's slot, and the "ADR Deviations" entry for a parked listing covers it. A move ends the
+  watch and makes another. A refresh keeps it, and starts its stream again when the real path changed, or the folder's
+  root or mount did.
+- Ending a stream is waited for by nothing, on a queue that ends at most 8 at a time. The pane's close therefore does not
+  wait, and a stream that did not end would hold one of those threads. See "ADR Deviations".
+- An event lists the folder again when it is on the folder or a direct child, or says that events were dropped or the
+  root changed, or names a path that is not under the folder. For a folder under `/System/Volumes/Data`, paths are
+  compared without that prefix. A change deeper down does not, so a subfolder's Modified
+  time waits for the next focus unless an event names the subfolder itself.
+- Events are merged until 0.2 seconds pass with none, and for 2 seconds at most. 1,000 at once give one refresh, and one
+  each 10 milliseconds for 10 seconds gives five.
+- Focus is a click or `focus()` that gives the pane the keyboard, a tab selected in a pane that holds it, and the window
+  becoming key while the pane holds it. A click in a pane that already has the keyboard lists nothing. Waking from sleep
+  has no trigger of its own.
+- One listing of a tab runs at a time. A refresh never cancels it, and one more follows it. A focus during the first
+  listing of a folder asks for none. A refresh of a hidden tab waits behind a selected tab's listing.
+- "reading again" shows once a refresh has run for 0.5 seconds. ADR-08 still holds: the rows stay and the pane answers,
+  and a wait long enough to notice is shown. A word at each refresh of a busy folder would only flicker.
+- A refresh that fails replaces the rows with the message, and keeps the pick and the watch, so a folder that comes back
+  is listed again. A restored tab whose folder was gone is now such a failed listing, so focus finds it once it is back.
+- A refresh moves no saved state. Rows and real path change together, from one open. A refresh that finds the folder at
+  another real path while the mouse button is down on the table is taken whole at the release, so a program's read scope
+  is never judged on a folder other than the one whose rows show.
+- An ejected volume leaves the old rows of a folder inside it, since the watch is told nothing. The next focus lists the
+  folder and shows the failure.
+- A picked entry that is renamed loses its pick. When the top row in view goes, the next one stays where it was.
+- Rows that arrive while the mouse button is down on the table wait for its release. A double-click opens only when both
+  clicks landed on the same name.
+- A folder that cannot be watched is logged, and only focus lists it again. The pane says nothing of it.
+- The names a pick is pruned against are built with the listing, off the main thread. In a debug build in the VM, with
+  all of 50,000 entries picked, drawing a refresh that changed a row took 26 to 33 milliseconds on the main thread, and
+  an unchanged one 1 millisecond. Pruning the pick took 27 to 34 milliseconds more while it built the names on the main
+  thread, and was not measured after they moved off it.
+- The resolver of real paths is gone, since each listing gives the path.
+- The merging arithmetic is shared with the file watcher of the text and map viewers.
+- Nothing was tried with VoiceOver, and no change made by another Mac on a share was seen.
+- The full package suite and the UI classes `FileExplorerUITests`, `TextViewerUITests`, and `MapViewerUITests` were run in
+  the VM.
 
 ### M7: Folders routed to the explorer
 
@@ -1375,6 +1442,14 @@ Amended 2026-12-23; see Decision Log.
 - 2026-12-24 (run best guess): the mark that hands a program's tab back to the group's owner is not saved, since the
   payload stays at version 1.
 - 2026-12-24 (run best guess): a reopened tab comes back with no pick and no history, and a folder that is gone stays.
+- 2026-12-24 (run best guess): the ADR-05 P4 entry under "ADR Deviations", which the user accepted, said "a folder check,
+  a real-path resolve, or a listing". M6 removed the real-path resolve, since focus now lists the folder. The entry
+  names the two calls that remain, and nothing else in it changed.
+- 2026-12-24 (run best guess): "What the ADRs require of the explorer" said "Each state that waits shows that it waits".
+  A refresh keeps the rows on screen and says "reading again" only after 0.5 seconds, since a word that came and went at
+  each refresh of a busy folder would only flicker. The line now names the delay.
+- 2026-12-24 (run best guess, for the user to rule on): "ADR Deviations" gains an ADR-05 P4 entry for the end of a
+  folder's watch. The accepted entry covers folder checks and listings only.
 
 ## References
 

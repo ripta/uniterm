@@ -24,33 +24,13 @@ enum FolderReader {
 
   static let batchSize = 512
 
-  /// Opens a folder for its entries, or returns -1 with `errno` set.
-  private static func openFolder(_ path: String) -> Int32 {
-    Darwin.open(path, O_RDONLY | O_DIRECTORY | O_NONBLOCK | O_CLOEXEC)
-  }
-
-  /// The real path a read of `path` would report now, or nil when the folder cannot be opened.
-  ///
-  /// A listing and a later check of the same folder must spell it alike, so both open it the same way
-  /// and ask the descriptor. `realpath` keeps names such as `/System/Volumes/Data/Users` that a
-  /// descriptor reports as `/Users`, and it answers for a folder that cannot be opened.
-  static func realPath(of path: String) -> String? {
-    let descriptor = openFolder(path)
-
-    guard descriptor >= 0 else { return nil }
-
-    defer { Darwin.close(descriptor) }
-
-    return DescriptorPath.read(descriptor)
-  }
-
   /// Returns 0 once every entry was delivered, and the `errno` of the failure otherwise. A read
   /// that `isCancelled` ends returns `ECANCELED`, since what it delivered is not the folder.
   static func read(
     _ path: String, batchSize: Int = batchSize, nextEntry: NextEntry = { readdir($0) },
     isCancelled: () -> Bool, report: (FolderReadEvent) -> Void
   ) -> Int32 {
-    let descriptor = openFolder(path)
+    let descriptor = Darwin.open(path, O_RDONLY | O_DIRECTORY | O_NONBLOCK | O_CLOEXEC)
 
     guard descriptor >= 0 else { return errno }
 

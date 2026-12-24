@@ -14,7 +14,7 @@ row before it.
 | UTERM-087 M3 | DONE |
 | UTERM-087 M4 | DONE |
 | UTERM-087 M5 | DONE |
-| UTERM-087 M6 | QUEUED |
+| UTERM-087 M6 | DONE |
 | UTERM-087 M7 | QUEUED |
 | UTERM-087 M8 | QUEUED |
 
@@ -76,6 +76,14 @@ The project has no suite map, and its "Test Scope" rule governs. Each milestone 
 - 2026-12-24: the row UTERM-087 M7-M8 joins the run. It starts once this row's review is done, and has its own report.
 - 2026-12-24: a file dragged from the explorer to another app may be moved or copied. The app that takes the drop does
   the work, and undoing it is that app's. M8 builds this.
+
+## Awaiting the user's ruling
+
+1. **Ending a folder watch may outlive its pane.** uniterm ends a watch after its tab or pane closes, at most eight at a
+   time. On a dead NFS mount an end returned in under 1 ms. SMB was not probed, so a hang is not ruled out. It is a new
+   ADR-05 entry under "ADR Deviations", marked as a run best guess.
+2. **One line of the accepted ADR-05 entry is narrower than the code.** It says that Go to Home Folder withdraws a
+   waiting folder check. Every move does.
 
 ## M3: the listing
 
@@ -276,3 +284,67 @@ Both were fixed in the milestone:
 
 - The control badge could cover the path bar.
 - Folder checks asked for in order could join the line out of order.
+
+## M6: the listing refreshes
+
+### What landed
+
+One commit, "Refresh the File Explorer when its folder changes". An FSEvents stream watches the folder of each tab, and
+an event on the folder or a direct child lists it again. Focus lists it again too, which catches a change that sends no
+event.
+
+### Checks
+
+All ran on the final files.
+
+| Check | Result |
+|---|---|
+| `make fmt`, `lint`, `check` | Pass |
+| `make test-package` | 8,206 tests, 45 skipped, 0 failures |
+| `FileExplorerUITests`, `TextViewerUITests`, `MapViewerUITests` | 64 tests, 0 failures. No session opened outside the build |
+| `proposals.py check` | Two pending overrides on UTERM-087: the 1984 date, and FAT32 |
+
+- **Scope:** the plan's, and the text and map viewer classes. Those viewers share the code that merges bursts of
+  changes.
+- **Crash reports:** four from the package run, all from the build's helpers through the tests' fault injection. One
+  more came from a probe that slept past the runner's limit.
+- **Test cost:** the project has no `test-cost` target.
+
+### Probes on a dead NFS mount
+
+- A stream start on the dead mount had not returned after 20 seconds. It holds a listing slot, which the accepted ADR-07
+  entry covers.
+- With eight such starts stuck, a start on a healthy folder took 1.8 ms, and events arrived on it and on a running
+  stream.
+- Ending a stream whose mount had died returned in under 1 ms.
+
+### Review findings
+
+| Finding | Disposition |
+|---|---|
+| Leaving a slow refresh showed "Reading ... again" over the next folder | Confirmed by a failing test, and fixed |
+| With `/System/Volumes/Data` shown, any change on the volume listed it again | Confirmed by failing tests, and fixed |
+| During a mouse press, a program's scope was judged on the new folder while the old rows showed (ADR-14) | Confirmed by a failing test, and fixed. Rows and path change together |
+| No test failed when the watch started after the entries were read | Fixed. The behavior was right |
+| The test on real events could pass without the event it names | Fixed |
+| No test covered the thread of event handling, or a real mouse press | Fixed. The behavior was right |
+| Ejecting a volume sends nothing to a watched subfolder | Recorded in As built. The next focus shows it |
+| Ending a watch is not covered by the accepted ADR-05 entry | Recorded as an entry of its own, for the user |
+| Two comments | Fixed |
+
+### Best guesses
+
+- A subfolder's Modified time waits for the next focus, since a deeper change causes no refresh.
+- Dropped events, a changed root, and an event that cannot be placed list the folder again.
+- Focus means a click or a command that gives the pane the keyboard, a tab selected in such a pane, or the window
+  becoming key.
+- A renamed entry loses its pick, since a pick is kept by name.
+- A refresh that fails replaces the rows with the message.
+- Waking from sleep has no trigger of its own.
+- A folder that cannot be watched is logged, and shows no notice.
+- "Reading again" shows after 0.5 seconds.
+- Rows that arrive during a mouse press wait for its release. A double-click opens only when both clicks hit one name.
+
+### Left open
+
+- A change made by another Mac on a real network share, and VoiceOver during a refresh, by a person.

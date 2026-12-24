@@ -257,7 +257,7 @@ final class TabsTests: XCTestCase {
 
     XCTAssertEqual(pane.applet.publishedTabs.selected, first)
     XCTAssertEqual(pane.applet.tabs[1].folder.path, "/s/alpha")
-    XCTAssertEqual(pane.applet.tabs[1].folder.state, .missing)
+    XCTAssertEqual(pane.applet.tabs[1].listing?.state, .failed(ENOENT))
   }
 
   /// Catches a closed tab's listing that still waits for a slot and starts after the close.
@@ -302,7 +302,7 @@ final class TabsTests: XCTestCase {
       restoring: .init(
         trees: ["/a", "/b", "/c"].map { FileExplorerDescription.tree(folder: $0) }, selected: 1,
         folders: ["/a", "/b", "/c"]),
-      directories: .testing(), realPaths: FolderRealPaths(resolve: { $0 }), lister: lister)
+      directories: .testing(), lister: lister)
 
     XCTAssertEqual(applet.currentDirectory, "/b")
     XCTAssertEqual(listed.withLock { $0 }, [])
@@ -334,7 +334,7 @@ final class TabsTests: XCTestCase {
       restoring: .init(
         trees: paths.map { FileExplorerDescription.tree(folder: $0) }, selected: selected,
         folders: paths),
-      directories: gate.resolver(), realPaths: FolderRealPaths(resolve: { $0 }), lister: lister)
+      directories: gate.resolver(), lister: lister)
 
     let shown = applet.tabs.map { tab in
       let expectation = expectation(description: "\(tab.folder.path) asked for its listing")
@@ -383,7 +383,6 @@ final class TabsTests: XCTestCase {
         trees: paths.map { FileExplorerDescription.tree(folder: $0) }, selected: 1, folders: paths),
       directories: DirectoryResolver(
         exists: gate.check, home: "/synthetic/home", maximumChecksInFlight: 1),
-      realPaths: FolderRealPaths(resolve: { $0 }),
       lister: FolderLister(read: { _, _, _ in 0 }))
     defer { applet.close() }
 

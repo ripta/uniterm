@@ -1,12 +1,14 @@
 import AppKit
 import AppletKit
 import DirectoryResolution
+import FileWatching
 import Theme
 
 /// A pane that lists folders, one in each tab.
 ///
 /// Each tab holds its own folder, listing, pick, and history, and a view of its own, made the first
-/// time the tab is selected and kept until it closes. Every tab is listed, shown or not.
+/// time the tab is selected and kept until it closes. Every tab is listed and watched, shown or
+/// not, and lists its folder again when the folder changes or the pane gains focus.
 ///
 /// Nothing is read from disk on the main thread. A new pane or tab whose folder is gone starts in
 /// the home folder, as a terminal does. A restored or reopened tab keeps the folder and says it
@@ -53,8 +55,8 @@ public final class FileExplorerApplet: Applet {
   private(set) var started = false
 
   let directories: DirectoryResolver
-  private let realPaths: FolderRealPaths
   private let lister: FolderLister
+  private let scheduler: any WatchScheduler
   private let times: ExplorerTimes
   private let subscribe: TimeChangeObserver.Subscribe
 
@@ -75,17 +77,17 @@ public final class FileExplorerApplet: Applet {
   /// A pane in `start`. A resolved directory shows at once, a held one is checked when the pane
   /// starts, and none shows the home folder.
   public convenience init(
-    start: StartDirectory? = nil, directories: DirectoryResolver, realPaths: FolderRealPaths,
-    lister: FolderLister
+    start: StartDirectory? = nil, directories: DirectoryResolver, lister: FolderLister
   ) {
     self.init(
-      start: start, directories: directories, realPaths: realPaths, lister: lister,
-      times: .system, subscribe: TimeChangeObserver.system)
+      start: start, directories: directories, lister: lister, times: .system,
+      subscribe: TimeChangeObserver.system)
   }
 
   convenience init(
-    start: StartDirectory?, directories: DirectoryResolver, realPaths: FolderRealPaths,
-    lister: FolderLister, times: ExplorerTimes, subscribe: @escaping TimeChangeObserver.Subscribe
+    start: StartDirectory?, directories: DirectoryResolver, lister: FolderLister,
+    times: ExplorerTimes, subscribe: @escaping TimeChangeObserver.Subscribe,
+    scheduler: any WatchScheduler = DispatchWatchScheduler()
   ) {
     let folder: FileExplorerFolder
 
@@ -103,36 +105,36 @@ public final class FileExplorerApplet: Applet {
     self.init(
       tabs: [
         ExplorerTab(
-          folder: folder, keepsMissingFolder: false, directories: directories,
-          realPaths: realPaths, lister: lister)
-      ], selected: 0, closed: [], directories: directories, realPaths: realPaths, lister: lister,
+          folder: folder, keepsMissingFolder: false, directories: directories, lister: lister,
+          scheduler: scheduler)
+      ], selected: 0, closed: [], directories: directories, lister: lister, scheduler: scheduler,
       times: times, subscribe: subscribe)
   }
 
   /// A pane as its saved description held it. Each folder is checked when the pane starts.
   convenience init(
     restoring restore: FileExplorerDescription.Restore, directories: DirectoryResolver,
-    realPaths: FolderRealPaths, lister: FolderLister
+    lister: FolderLister, scheduler: any WatchScheduler = DispatchWatchScheduler()
   ) {
     let tabs = zip(restore.folders, restore.trees).map { path, tree in
       ExplorerTab(
         folder: FileExplorerFolder(path: path, state: .requested), tree: tree,
-        keepsMissingFolder: true, directories: directories, realPaths: realPaths, lister: lister)
+        keepsMissingFolder: true, directories: directories, lister: lister, scheduler: scheduler)
     }
 
     self.init(
       tabs: tabs, selected: restore.selected, closed: restore.closed, directories: directories,
-      realPaths: realPaths, lister: lister, times: .system, subscribe: TimeChangeObserver.system)
+      lister: lister, scheduler: scheduler, times: .system, subscribe: TimeChangeObserver.system)
   }
 
   private init(
     tabs: [ExplorerTab], selected: Int, closed: [FileExplorerDescription.ClosedTab],
-    directories: DirectoryResolver, realPaths: FolderRealPaths, lister: FolderLister,
+    directories: DirectoryResolver, lister: FolderLister, scheduler: any WatchScheduler,
     times: ExplorerTimes, subscribe: @escaping TimeChangeObserver.Subscribe
   ) {
     self.directories = directories
-    self.realPaths = realPaths
     self.lister = lister
+    self.scheduler = scheduler
     self.times = times
     self.subscribe = subscribe
     list = ViewerTabs(tabs: tabs, selected: selected)
@@ -178,7 +180,7 @@ public final class FileExplorerApplet: Applet {
   ) -> ExplorerTab {
     let tab = ExplorerTab(
       folder: folder, tree: tree, keepsMissingFolder: keepsMissingFolder, directories: directories,
-      realPaths: realPaths, lister: lister)
+      lister: lister, scheduler: scheduler)
     wire(tab)
 
     return tab
@@ -188,7 +190,6 @@ public final class FileExplorerApplet: Applet {
     tab.onChange = { [weak self, weak tab] old in
       if let tab { self?.tabDidChange(tab, from: old) }
     }
-    tab.onSourceChange = { [weak self] in self?.report() }
   }
 
   private func view(of tab: ExplorerTab) -> FileExplorerView {
@@ -204,7 +205,8 @@ public final class FileExplorerApplet: Applet {
     view.listing.onOpen = { [weak self, weak tab] in
       if let tab { self?.openPicked(in: tab) }
     }
-    view.onTakeKeyboard = { [weak tab] in tab?.refreshRealPath() }
+    view.onTakeFocus = { [weak tab] in tab?.refreshForFocus() }
+    view.listing.onPressChange = { [weak tab] pressed in tab?.setPressed(pressed) }
     view.apply(palette)
     views[tab.id] = view
 
@@ -265,7 +267,7 @@ public final class FileExplorerApplet: Applet {
     container.layoutSubtreeIfNeeded()
     view.show(tab, takingKeyboard: takingKeyboard)
 
-    if takingKeyboard { tab.refreshRealPath() }
+    if takingKeyboard { tab.refreshForFocus() }
   }
 
   /// True while the pane's view holds the window's first responder.
@@ -513,7 +515,7 @@ public final class FileExplorerApplet: Applet {
 
   public func focus() {
     explorer.takeKeyboard()
-    tab.refreshRealPath()
+    tab.refreshForFocus()
   }
 
   public func willQuit() {}

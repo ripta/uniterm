@@ -2,6 +2,8 @@ import AppKit
 import AppletKit
 import AppletTestSupport
 import DirectoryTestSupport
+import FileWatching
+import FileWatchingTestSupport
 import Synchronization
 import XCTest
 
@@ -38,7 +40,7 @@ final class FakeFolders: Sendable {
 
   var lister: FolderLister { lister(settingApplies: false) }
 
-  func lister(settingApplies: Bool) -> FolderLister {
+  func lister(settingApplies: Bool, watching: FolderWatching? = nil) -> FolderLister {
     FolderLister(
       read: { [self] path, _, report in
         let (failure, entries) = state.withLock { state in
@@ -55,7 +57,7 @@ final class FakeFolders: Sendable {
 
         return 0
       },
-      settingApplies: { _ in settingApplies })
+      settingApplies: { _ in settingApplies }, watching: watching)
   }
 }
 
@@ -73,12 +75,11 @@ struct ExplorerPane {
 
   init(
     _ folder: String, lister: FolderLister, directories: DirectoryResolver = .testing(),
-    realPaths: FolderRealPaths = FolderRealPaths(resolve: { $0 }), width: CGFloat = 500,
-    height: CGFloat = 300
+    scheduler: any WatchScheduler = ManualScheduler(), width: CGFloat = 500, height: CGFloat = 300
   ) {
     applet = FileExplorerApplet(
-      start: .resolved(.testing(folder)), directories: directories, realPaths: realPaths,
-      lister: lister)
+      start: .resolved(.testing(folder)), directories: directories, lister: lister, times: .system,
+      subscribe: TimeChangeObserver.system, scheduler: scheduler)
     applet.host = host
 
     window = NSWindow(
@@ -90,11 +91,12 @@ struct ExplorerPane {
     applet.view.layoutSubtreeIfNeeded()
   }
 
-  /// Starts the pane, gives it the keyboard, and waits for its listing.
+  /// Gives the pane the keyboard, starts it, and waits for its listing. A pane that gained focus
+  /// after its listing would list its folder again.
   func open() async {
-    applet.start(origin: .user)
-    await applet.settle()
     applet.focus()
+    await applet.settle()
+    applet.start(origin: .user)
     await applet.settle()
   }
 

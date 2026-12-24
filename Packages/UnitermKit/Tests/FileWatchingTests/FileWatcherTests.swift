@@ -1,3 +1,4 @@
+import FileWatchingTestSupport
 import Foundation
 import XCTest
 

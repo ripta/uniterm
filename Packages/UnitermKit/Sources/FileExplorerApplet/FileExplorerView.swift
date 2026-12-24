@@ -43,8 +43,9 @@ final class FileExplorerView: NSView {
   /// works.
   override var acceptsFirstResponder: Bool { listing.isHidden && waitingView.isHidden }
 
-  /// Runs each time the user or the applet puts the keyboard here, in the table or in the pane.
-  var onTakeKeyboard: (() -> Void)?
+  /// Runs each time the pane gains focus: the user or the applet puts the keyboard here, or the
+  /// window becomes key while the keyboard is here.
+  var onTakeFocus: (() -> Void)?
 
   /// The ways out the path bar, the waiting view, and the message offer.
   var onBack: (() -> Void)?
@@ -72,7 +73,28 @@ final class FileExplorerView: NSView {
   }
 
   private func tookKeyboard() {
-    if !isMovingKeyboard { onTakeKeyboard?() }
+    if !isMovingKeyboard { onTakeFocus?() }
+  }
+
+  /// Watches its own window, so a pane whose tab is hidden, and has no window, listens for none.
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+
+    let center = NotificationCenter.default
+    center.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: nil)
+
+    if let window {
+      center.addObserver(
+        self, selector: #selector(windowBecameKey), name: NSWindow.didBecomeKeyNotification,
+        object: window)
+    }
+  }
+
+  @objc private func windowBecameKey() {
+    guard let responder = window?.firstResponder as? NSView, responder.isDescendant(of: self)
+    else { return }
+
+    onTakeFocus?()
   }
 
   init(times: ExplorerTimes, subscribe: TimeChangeObserver.Subscribe) {
@@ -211,7 +233,6 @@ final class FileExplorerView: NSView {
 
     let problem: FolderProblem? =
       switch (folder.state, tab.listing?.state) {
-      case (.missing, _): .missing
       case (.shown, .failed(let code)):
         FolderProblem(failure: code, settingApplies: tab.listing?.settingApplies ?? false)
       default: nil

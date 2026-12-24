@@ -1,5 +1,6 @@
 import Darwin
 import Dispatch
+import FileWatching
 import Synchronization
 
 /// One state of a listing. Every snapshot holds all that was read so far, in order, so a reader may
@@ -20,6 +21,10 @@ struct FolderSnapshot: Sendable, Equatable {
   var realPath: String?
 
   var entries: [FolderEntry]
+
+  /// The bytes of every entry's name, for a complete listing. It is built with the listing, off the
+  /// main thread, so a pick is pruned at the cost of the pick and not of the folder.
+  var names: Set<[UInt8]> = []
 
   /// True when a refused folder is one that System Settings has a switch for.
   var settingApplies = false
@@ -47,6 +52,10 @@ struct FolderListingRequest: Sendable {
 /// is, go before the others, and otherwise they go in the order they arrived. One cancelled while it
 /// waits leaves the line and never starts. One already in the kernel cannot be ended, and it stops
 /// at its next entry. The app has one.
+///
+/// A listing also starts the watch of the folder it opens, before it reads an entry, so no change
+/// falls between the two. Starting a watch can block as the open does, so it takes the listing's
+/// slot.
 public final class FolderLister: Sendable {
   typealias Read =
     @Sendable (
@@ -63,9 +72,14 @@ public final class FolderLister: Sendable {
     let continuation: AsyncStream<FolderSnapshot>.Continuation
     let cancelled = Atomic<Bool>(false)
     let first: Atomic<Bool>
+    let watch: FolderWatcher?
 
-    init(path: String, first: Bool, continuation: AsyncStream<FolderSnapshot>.Continuation) {
+    init(
+      path: String, first: Bool, watch: FolderWatcher?,
+      continuation: AsyncStream<FolderSnapshot>.Continuation
+    ) {
       self.path = path
+      self.watch = watch
       self.first = Atomic(first)
       self.continuation = continuation
     }
@@ -79,29 +93,41 @@ public final class FolderLister: Sendable {
   private let read: Read
   private let settingApplies: SettingApplies
   private let maximumInFlight: Int
+  private let watching: FolderWatching?
   private let queue = DispatchQueue(
     label: "dev.uniterm.file-explorer.listing", qos: .userInitiated, attributes: .concurrent)
   private let state = Mutex(State())
 
   public convenience init() {
-    self.init(read: { path, isCancelled, report in
-      FolderReader.read(path, isCancelled: isCancelled, report: report)
-    })
+    self.init(
+      read: { path, isCancelled, report in
+        FolderReader.read(path, isCancelled: isCancelled, report: report)
+      }, watching: .system)
   }
 
+  /// With no `watching`, no folder is watched.
   init(
     read: @escaping Read, maximumInFlight: Int = FolderLister.defaultMaximumInFlight,
-    settingApplies: @escaping SettingApplies = { FilesAndFolders.holds($0) }
+    settingApplies: @escaping SettingApplies = { FilesAndFolders.holds($0) },
+    watching: FolderWatching? = nil
   ) {
     self.read = read
     self.settingApplies = settingApplies
     self.maximumInFlight = max(1, maximumInFlight)
+    self.watching = watching
   }
 
-  func list(_ path: String, first: Bool = true) -> FolderListingRequest {
+  /// A watch for one folder, which a listing that is given it starts. `onChange` runs off the main
+  /// thread.
+  func makeWatch(onChange: @escaping @Sendable () -> Void) -> FolderWatcher? {
+    watching.map { FolderWatcher($0, onChange: onChange) }
+  }
+
+  func list(_ path: String, first: Bool = true, watch: FolderWatcher? = nil) -> FolderListingRequest
+  {
     let (stream, continuation) = AsyncStream.makeStream(
       of: FolderSnapshot.self, bufferingPolicy: .bufferingNewest(1))
-    let request = Request(path: path, first: first, continuation: continuation)
+    let request = Request(path: path, first: first, watch: watch, continuation: continuation)
     let cancel: @Sendable () -> Void = { [weak self] in
       request.cancelled.store(true, ordering: .relaxed)
       self?.withdraw(request)
@@ -158,6 +184,8 @@ public final class FolderLister: Sendable {
       case .opened(let opened):
         realPath = opened
 
+        if let opened { request.watch?.arm(opened) }
+
       case .entries(let batch):
         entries = FolderOrder.merging(entries, batch)
         request.continuation.yield(
@@ -170,6 +198,7 @@ public final class FolderLister: Sendable {
       ? FolderSnapshot(state: .complete, realPath: realPath, entries: entries)
       : FolderSnapshot(state: .failed(failure), realPath: nil, entries: [])
 
+    if failure == 0 { last.names = Set(entries.lazy.map { Array($0.name.utf8) }) }
     if failure == EPERM { last.settingApplies = settingApplies(realPath ?? request.path) }
 
     request.continuation.yield(last)

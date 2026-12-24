@@ -681,7 +681,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     let directories = self.directories
     let explorerDirectories = self.explorerDirectories
-    let folderRealPaths = FolderRealPaths()
     let folderLister = FolderLister()
     let canvasExportPicker = canvasSavePicker()
 
@@ -706,7 +705,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       QuestionsApplet.restoration(),
       CanvasApplet.restoration(sidecars: canvasSidecars, savePicker: canvasExportPicker),
       FileExplorerApplet.restoration(
-        directories: explorerDirectories, realPaths: folderRealPaths, lister: folderLister),
+        directories: explorerDirectories, lister: folderLister),
     ]
 
     #if DEBUG
@@ -759,7 +758,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
       case .fileExplorer:
         return FileExplorerApplet(
-          start: directory, directories: explorerDirectories, realPaths: folderRealPaths,
+          start: directory, directories: explorerDirectories,
           lister: folderLister)
 
       case .hosted(let typeID):

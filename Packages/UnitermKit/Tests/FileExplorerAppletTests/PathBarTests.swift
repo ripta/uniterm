@@ -114,7 +114,7 @@ final class PathBarTests: XCTestCase {
     let folder = "/synthetic/" + String(repeating: "long-folder-name-", count: 4)
     let applet = FileExplorerApplet(
       start: .resolved(.testing(folder)), directories: .testing(),
-      realPaths: FolderRealPaths(resolve: { $0 }), lister: .testing())
+      lister: .testing())
     defer { applet.close() }
 
     // A pane's frame sets the applet's view by its frame, as here.

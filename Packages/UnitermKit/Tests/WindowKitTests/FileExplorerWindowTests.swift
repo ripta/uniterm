@@ -19,7 +19,7 @@ final class FileExplorerWindowTests: XCTestCase {
   private var explorers: [FileExplorerApplet] = []
 
   private func makeFixture(
-    realPaths: FolderRealPaths = FolderRealPaths(), lister: FolderLister = FolderLister(),
+    lister: FolderLister = FolderLister(),
     directoryExists: @escaping @Sendable (String) -> Bool = { _ in true },
     explorerDirectories: DirectoryResolver? = nil
   ) -> ScriptingFixture {
@@ -33,7 +33,7 @@ final class FileExplorerWindowTests: XCTestCase {
 
       let applet = FileExplorerApplet(
         start: fixture.requestedStarts.last ?? nil, directories: directories,
-        realPaths: realPaths, lister: lister)
+        lister: lister)
       explorers.append(applet)
 
       return applet
@@ -157,18 +157,19 @@ final class FileExplorerWindowTests: XCTestCase {
     }
   }
 
-  /// Catches a click that moves the keyboard into an explorer pane without resolving its folder
+  /// Catches a click that moves the keyboard into an explorer pane without listing its folder
   /// again. The frame calls `focus()` only for a press that leaves the keyboard outside the pane,
   /// and AppKit has moved it in before the press reaches the frame.
-  func testAClickIntoAnExplorerResolvesItsFolderAgain() async throws {
+  func testAClickIntoAnExplorerListsItsFolderAgain() async throws {
     let folder = try makeRealFolder()
     XCTAssertTrue(FileManager.default.createFile(atPath: folder + "/entry", contents: nil))
 
     let asked = Mutex<[String]>([])
     let fixture = makeFixture(
-      realPaths: FolderRealPaths(resolve: { path in
+      lister: FolderLister(read: { path, isCancelled, report in
         asked.withLock { $0.append(path) }
-        return path
+
+        return FolderReader.read(path, isCancelled: isCancelled, report: report)
       }))
     let (controller, pane) = try fixture.openWindow()
 
@@ -211,6 +212,40 @@ final class FileExplorerWindowTests: XCTestCase {
     await explorer.settle()
 
     XCTAssertEqual(asked.withLock { $0.count }, before + 1)
+  }
+
+  /// Catches a window that becomes key without its explorer listing again, and one that lists for a
+  /// pane that does not hold the keyboard.
+  func testAWindowBecomingKeyListsTheExplorerThatHoldsTheKeyboard() async throws {
+    let asked = Mutex(0)
+    let fixture = makeFixture(
+      lister: FolderLister(read: { path, _, report in
+        asked.withLock { $0 += 1 }
+        report(.opened(realPath: path))
+        return 0
+      }))
+    let (controller, pane) = try fixture.openWindow()
+
+    _ = try await fixture.openPane(
+      kind: "file-explorer", beside: pane, axis: nil, directory: "/synthetic/project",
+      access: .remoteControlled)
+
+    let explorer = try XCTUnwrap(explorers.first)
+    await explorer.settle()
+
+    let window = try XCTUnwrap(controller.window)
+
+    for (holdsKeyboard, listings) in [(true, 1), (false, 0)] {
+      if holdsKeyboard { explorer.focus() } else { XCTAssertTrue(window.makeFirstResponder(nil)) }
+
+      await explorer.settle()
+      let before = asked.withLock { $0 }
+
+      NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
+      await explorer.settle()
+
+      XCTAssertEqual(asked.withLock { $0 } - before, listings, "keyboard: \(holdsKeyboard)")
+    }
   }
 
   /// Catches a pane list that tells a program about a folder whose real path is not known yet, or
@@ -427,8 +462,7 @@ final class FileExplorerWindowTests: XCTestCase {
   func testARefusedDescriptionKeepsItsExactBytes() throws {
     let restorers = AppletRestorers([
       FileExplorerApplet.restoration(
-        directories: .testing(), realPaths: FolderRealPaths(resolve: { _ in nil }),
-        lister: FolderLister())
+        directories: .testing(), lister: FolderLister())
     ])
 
     for (raw, version, payload) in [

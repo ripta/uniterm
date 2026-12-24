@@ -25,10 +25,9 @@ final class MovingTests: XCTestCase {
 
   private func pane(
     _ folder: String = "/s", lister: FolderLister, directories: DirectoryResolver = .testing(),
-    realPaths: FolderRealPaths = FolderRealPaths(resolve: { $0 }), width: CGFloat = 500
+    width: CGFloat = 500
   ) -> ExplorerPane {
-    let pane = ExplorerPane(
-      folder, lister: lister, directories: directories, realPaths: realPaths, width: width)
+    let pane = ExplorerPane(folder, lister: lister, directories: directories, width: width)
     panes.append(pane)
 
     return pane
@@ -320,7 +319,7 @@ final class MovingTests: XCTestCase {
       let applet = FileExplorerApplet(
         restoring: try FileExplorerDescription.restore(description),
         directories: .testing(exists: { $0 != "/s/gone" }),
-        realPaths: FolderRealPaths(resolve: { $0 }), lister: tree().lister)
+        lister: tree().lister)
       defer { applet.close() }
 
       applet.start(origin: .restore)
@@ -414,7 +413,7 @@ final class MovingTests: XCTestCase {
     try manager.createSymbolicLink(
       atPath: folder + "/link", withDestinationPath: folder + "/far/target")
 
-    let pane = pane(folder, lister: FolderLister(), realPaths: FolderRealPaths())
+    let pane = pane(folder, lister: FolderLister())
     await pane.open()
 
     pane.pick("link")
