@@ -37,9 +37,41 @@ The last 60 merged pull requests, numbers 243 to 304, changed these kinds of fil
 
 Of the 27 that changed app source, 11 changed package tests and no UI test.
 
-A file counts as a UI test class when its path is `UITests/<Name>UITests.swift`, and as a UI test helper when it is any
-other file under `UITests/`. Package tests are files under `Packages/UnitermKit/Tests/`. CI files are `.github/`,
-`scripts/`, and the `Makefile`.
+The table sorts paths by these rough rules. A UI test class is `UITests/<Name>UITests.swift`, and any other file under
+`UITests/` is a helper. Package tests are files under `Packages/UnitermKit/Tests/`. CI files are `.github/`,
+`scripts/`, and the `Makefile`. The rules are good enough to count with. They are not good enough to select with, as
+"Tests reach files by path" shows.
+
+### An earlier measurement of package test selection
+
+`spec/reports/20261220-ci-first-try-third-measurement.md` asked whether running only the package test targets a change
+can reach is worth a proposal. Over 35 pull requests it found that the median pull request would skip 0% of package
+test seconds, down from 28% and then 17% in the two windows before. 19 of the 35 changed a build-wide file and so ran
+everything. It concluded "The bar is not met."
+
+That measurement counts every file under `scripts/`, `.github/`, `ThirdParty/`, and the `Makefile` as build-wide. So
+what package selection saves depends on "What always runs everything". The script behind it,
+`scripts/ci-first-try-report.py`, already parses `Package.swift` and computes each target's reach.
+
+### Tests reach files by path
+
+A test can depend on a file it does not link. Some package tests build a path from `#filePath` and read files
+elsewhere in the repo. How many do was not counted. About 100 test files mention `#filePath`, and many of those only
+pass it along to name a failure's line. Examples of real reads:
+
+- `WindowKitTests/TextViewerScriptTests.swift` reads `UITests/TextViewerUITests.swift`
+- `ExecLaunchIsolationTests.swift` reads the sources of `ScriptRuntime`, `ScriptHelper`, and `CJanet`
+- `AppletTabBarTests.swift` reads the Xcode project
+- `InfoPlistDriftTests.swift` reads `App/Info.plist`
+- Others read `docs/scripting.md`, `examples/`, and `starter-list.pin`
+
+The reach runs the other way too. Three UI test classes run
+`Packages/UnitermKit/Tests/ExecTestSupport/Fixtures/driver.pl`, and the app links the `AppletFixtures` test target. UI
+test class files also hold helpers that other classes call. `BrowserUITests.swift`, `CanvasUITests.swift`, and
+`ScreenshotReviewUITests.swift` each serve other classes.
+
+So neither the package's target graph nor a path pattern is a sound selection alone. Every option below that selects
+by graph or by path must also account for these reads.
 
 ## Design Decisions (Settled)
 
@@ -54,51 +86,94 @@ faster. This is a tradeoff between time and confidence, accepted for now.
 
 ### How package tests are chosen
 
-`Packages/UnitermKit/Package.swift` declares 133 targets, 51 of them test targets, mostly one per module.
-`swift package describe --type json` lists each target's sources and dependencies. Swift has no built-in test impact
-analysis, but that graph is enough for a sound one at the grain of a target. A test target cannot be affected by code it
-does not link.
+`Packages/UnitermKit/Package.swift` declares 133 targets, 51 of them test targets, mostly one per module. Swift has no
+built-in test impact analysis. The target graph gives one at the grain of a target, for the dependencies it knows.
 
-- **From the target graph.** A script maps each changed file to its target, walks to every target that depends on it,
-  and runs those test targets through `swift test --filter`. A file that belongs to no target, or to a target the
-  script cannot place, runs every package test. No confidence is traded away.
-- **All of them, as today.** The 2 package jobs stay whole whenever a package job runs. Simple, and it leaves the
-  package side of the wait as it is.
+- **All of them, as today.** The 2 package jobs stay whole whenever a package job runs. Nothing is missed. The package
+  side of the wait stays as it is. The earlier measurement found little to save under its build-wide list.
+- **From the target graph alone.** A script maps each changed file to its target, walks to every target that depends on
+  it, and runs those test targets through `swift test --filter`. It misses every read by path above, quietly.
+- **From the target graph, plus declared extra inputs.** Each test target that reads files by path declares them in a
+  checked-in list. A check fails when a test reads a path that its target did not declare. This is sound if the check
+  can see every such read, which is itself to be shown.
 - **By a kept list.** A file names which test targets each folder runs. It can go stale, and the graph already holds
-  the same facts.
+  most of the same facts.
 
-Open under the first option: whether the graph is read on the Linux `changes` runner, which has no Swift toolchain
-today, or is written to a checked-in file that `make test-ci` proves current.
+Constraints on any option that reads the graph:
+
+- `Package.swift` calls `fatalError` when `GhosttyKit.xcframework` is absent. `swift package describe` therefore fails
+  on the Linux `changes` runner, with or without a Swift toolchain there.
+- `scripts/ci-first-try-report.py` parses the manifest in Python with no toolchain, in `package_targets` and
+  `reach_of`. A selection could reuse it.
+- The `LogStoreTests` run in a process of their own, in package job 1 only. A selection must keep that.
+- The two package jobs split by a fixed list of targets. A small selection may leave one job with nothing to run.
 
 ### How UI tests are chosen for a change to app source
 
 A UI test drives the built app through accessibility. It links none of the app's code, so no static analysis ties a
 source file to a UI test. This is where the tradeoff lives.
 
+- **The full suite for any app source change.** Only test-only changes run a subset. No confidence is traded on source
+  changes. The 27 of 60 pull requests that touch source wait as they do today.
 - **A kept map from module to UI classes.** A checked-in file names the UI classes each source module runs. A module
   the file does not name runs the full suite. The map can miss a real dependency, and it goes stale as code moves.
+- **The target graph, then a map.** The graph finds every applet module a change reaches. The map names each applet
+  module's classes. A change to a shared module such as `Theme` then reaches every applet that links it, with no entry
+  of its own.
 - **A naming rule.** A change under `DataViewerApplet` runs the classes whose names start with `DataViewer`. Shared
   modules, such as `WindowKit` and `AppletKit`, run the full suite. No file to keep, and coarser than a map.
 - **A map recorded from coverage.** A full run records which source files each UI class executes, and the map is
   rebuilt from that. It needs coverage builds of the app and a place to keep the result. It is measured, not proven.
-- **The full suite for any app source change.** Only test-only changes run a subset. No confidence is traded on source
-  changes, and the 27 of 60 pull requests that touch source wait as they do today.
+
+`App/` and `Helpers/` belong to no package module. Any map or rule needs an answer for them.
+
+A pull request that edits the map or the selection script is judged by its own edit. Dropping a class from the map
+drops it from that run too. Each option that keeps a map must say what such a pull request runs.
 
 ### Where the full suite still runs
 
 A subset can miss a failure. Something must still run everything, or a miss stays hidden until a later full run.
 
-- **On the push to `main`.** Each merge runs the full suite when its pull request ran a subset. A miss is found one
-  merge later, and names its pull request. It costs the macOS jobs the subset saved, moved to after the merge.
+- **On the push to `main`.** Each merge runs the full suite when its pull request ran a subset. It costs the macOS jobs
+  the subset saved, moved to after the merge. That run competes with the next pull request for the 5 runners.
 - **On a schedule.** A nightly run tests `main`. A miss is found within a day, among that day's merges. It costs one
   full run a day.
+- **On `main`, covering everything since the last full pass.** A full run that a newer push cannot cancel, or one that
+  starts when the last finishes and tests the newest commit. A failure then names the range of merges it covers.
 - **On a label or a manual run only.** Nothing runs the full suite unless someone asks. The cheapest, and a miss stays
   hidden until the next unrelated full run.
 
-The push to `main` has a skip that this must account for. `scripts/ci-tested-tree.sh` skips the package and app jobs
-when the merged pull request's `ci` check passed on the same tree. It does not know which tests that check ran. After a
-subset run it would skip the full run too. Whichever option is chosen, the skip must apply only when the pull request
-ran the full set.
+Constraints from the workflow as it stands:
+
+- `ci.yml` cancels an older run on the same ref when a newer one starts. On `main`, a docs-only push would cancel the
+  full run of the merge before it and start none of its own. Pull requests 303 and 304 merged 3 minutes apart on
+  2026-12-23, the second docs-only. So a full run on each push does not always finish, and a failure can cover several
+  merges.
+- A scheduled run on `main` shares that concurrency group with pushes, so each can cancel the other.
+- `scripts/ci-tested-tree.sh` skips the package and app jobs on a push when the merged pull request's `ci` check passed
+  on the same tree. It reads only that check's conclusion, and does not know which tests ran. After a subset run it
+  would skip the full run too.
+
+### How the push to `main` learns what a pull request ran
+
+The tested-tree skip is sound only for a pull request that ran the full set. The `changes` job can read checks, not
+Actions jobs.
+
+- **A separately named check.** A full run reports a second check, and the skip requires it.
+- **The run's own record.** The skip reads the pull request run's jobs or a file it uploaded. That needs a wider
+  permission than the `changes` job has today.
+- **The skip recomputes the selection.** It runs the selection for the pull request's diff, and skips only when the
+  answer is "everything". Nothing new to publish, and it trusts that the selection has not changed since.
+
+### What happens when a full run on `main` fails
+
+A subset passed, the work merged, and the full run then failed. Nothing today says who is told or what stops.
+
+- **Landing stops until it is fixed or reverted.** The next pull request cannot merge. Safe, and one flake holds
+  everything.
+- **It is reported, and landing goes on.** A notice names the failing tests and the merges the run covers. Later merges
+  pile onto a broken `main`.
+- **It is filed as a bug by the run.** As above, with a record that outlives the notice.
 
 ### What always runs everything
 
@@ -107,39 +182,65 @@ Some changes reach every test, or cannot be placed. Candidates for the list:
 - `Packages/UnitermKit/Package.swift` and `Package.resolved`
 - The Ghostty pin, `ThirdParty/ghostty-patches/`, and `scripts/build-ghostty.sh`
 - The `Makefile`, `.github/`, and the scripts the test targets run
-- Shared test support targets, such as `TerminalTestSupport`
+- Shared test support targets, such as `TerminalTestSupport` and `ExecTestSupport`
 - The Xcode project and scheme
 - Any path the selection script does not recognize
 
-The last entry is the safe default: unknown means full. The open part is how fine the rest is. A change to
-`scripts/ci-waiting-evidence.sh` reaches no test, and 8 of 60 pull requests changed only CI files.
+The last entry is the safe default: unknown means full. It does not cover a recognized path that a test reads from
+outside its target, such as `App/Info.plist` or `docs/scripting.md`.
 
-### What a change to a UI test helper runs
+The open part is how fine the list is. A change to `scripts/ci-waiting-evidence.sh` reaches no test, and 8 of 60 pull
+requests changed only CI files. The earlier measurement found that a coarse list leaves the median pull request
+skipping nothing.
 
-- **The classes that call it.** A script finds the helper's callers by name. `UnitermUITestCase`, which every class
-  inherits, runs the full suite.
-- **The full UI suite.** Any file under `UITests/` that is not a test class runs everything. Simple, and it matches the
-  project's local rule only for helpers whose callers cannot be listed.
+### What a change under `UITests/` runs
+
+- **The full UI suite, and the package tests that read `UITests/`.** Any change under `UITests/` runs every UI class.
+  Simple. It saves only the package side, and only where no package test reads the changed file.
+- **The changed classes and the callers of what they define.** A script finds, by symbol, every class that calls a
+  function the changed file defines. A search by file or type name is not enough: `UITestWaiting` extends
+  `XCUIElement`, and class files define helpers too. `UnitermUITestCase` runs the full suite.
+- **The changed classes only.** The cheapest. It misses a class that calls a helper the changed class file defines.
+
+Not every test class is named `<Name>UITests.swift`. `InputRecordingProofTest.swift` is one. The selection must list
+classes from the built bundle, as the shards do, not from file names.
 
 ### Where the checks that are not tests run
 
 `fmt-check`, `lint`, `check`, `test-ci`, `test-helper-sandbox`, and `swiftpm-offline-check` run inside package job 0
-today. A pull request that skips the package jobs would skip them too. Six of the `check` scripts read `UITests/`, so a
-UI-test-only change still needs them. ADR-07 names `make check` as what enforces Janet isolation, and ADR-10 names
-`make test-helper-sandbox` as the proof of a helper's sandbox.
+today. A pull request that skips the package jobs would skip them too. Eight of the `check` scripts name `UITests/`, so
+a UI-test-only change still needs them. ADR-07 names `make check` as what enforces Janet isolation, and ADR-10 names
+`make test-helper-sandbox` as the proof of a helper's sandbox. The workflow's own comment puts these checks at about 8
+minutes, after about 6 to build.
 
 - **They always run.** They move to a job of their own, or stay in package job 0, which then runs with no tests when
-  none are selected. Which checks need macOS decides where they can go.
-- **They follow the selection.** Each check runs only when its inputs changed. More to get right, for checks that are
-  cheap beside the tests.
+  none are selected.
+- **They split.** Source scans always run. Checks that need a build follow their inputs. `test-ci` already runs on
+  Linux in the `changes` job. `fmt-check` needs Swift, and `test-helper-sandbox` needs a built app.
+- **They follow the selection.** Each check runs only when its inputs changed.
+
+### How a subset maps onto jobs
+
+The runner wait depends on how many macOS jobs start, not only on how many tests run.
+
+- **The same jobs, some empty.** 3 UI shards and 2 package jobs always start, and an empty one ends at once. No change
+  to the job list, and each empty job still waits for a runner. `make test-app-shard` fails on an empty shard today.
+- **The job count follows the selection.** A small selection runs in one job. The matrix is computed by the `changes`
+  job. `scripts/ci-result.sh` must then expect a different job list per run.
+
+Also open here: whether `swiftpm` and `ghostty-offline` run for a test-only change. They are 2 of the 7 macOS jobs, and
+`ci-result.sh` requires both.
 
 ### How an author asks for the full suite
 
 A subset is a guess. An author who doubts it needs a way to run everything on one pull request.
 
-- **A label on the pull request.** Visible in the list, and removable.
-- **A line in the pull request's description.** No label to create, and easy to miss in review.
-- **A manual run of the workflow.** Runs outside the pull request's checks, so it does not gate the merge.
+- **A label on the pull request.** Visible in the list, and removable. `ci.yml` uses the default `pull_request` types,
+  so adding a label starts no run today.
+- **A line in the pull request's description.** No label to create, and easy to miss in review. Editing a description
+  starts no run today either.
+- **A manual run of the workflow.** `workflow_dispatch` already runs everything. Whether its `ci` check gates the merge
+  was not checked.
 
 ### Whether this proposal carries the expedient marker
 
@@ -152,18 +253,28 @@ The settled decision trades test confidence for time. It does not say the mechan
 ## Risks
 
 - **A subset misses a failure, and it lands on `main`** — likelihood: high, impact: medium.
-  This is the tradeoff the settled decision accepts. How soon a miss is found depends on "Where the full suite still
-  runs", which is open. Until that settles, this risk has no mitigation.
+  Accepted: this is the tradeoff the settled decision takes. How soon a miss is found depends on "Where the full suite
+  still runs".
+- **A full run on `main` is cancelled and never replaced** — likelihood: high, impact: medium.
+  A docs-only push cancels the full run before it. Mitigation: none until "Where the full suite still runs" settles.
+  The option chosen there must say how a cancelled run is made up.
+- **A test's read of a file outside its target is missed quietly** — likelihood: high, impact: high.
+  Package tests read repo files by path, and UI tests run package fixtures. Mitigation: none until "How package
+  tests are chosen" and "What a change under `UITests/` runs" settle. "Unknown means full" does not help, since these
+  paths are known.
 - **The selection is wrong in a way nobody sees** — likelihood: medium, impact: high.
   A script that picks too few tests passes quietly. Mitigation: `make test-ci` gains fixture cases for each kind of
   change, an unrecognized path runs everything, and each run logs the tests it chose and why.
-- **A flake's clean-run count means less** — likelihood: medium, impact: low.
-  `spec/flaky-tests.md` counts clean CI runs after a fix. A run that did not select the test proves nothing about it.
-  Mitigation: the count takes only runs that selected the test. `scripts/flaky-clean-runs.py` must learn which those
-  are.
+- **A pull request changes its own selection** — likelihood: low, impact: high.
+  An edit to the map or the script can drop the tests that would catch it. Mitigation: such a change runs everything.
 - **The required `ci` check passes on less than it did** — likelihood: high, impact: medium.
   Branch protection reads one check. A green check stops meaning "every test passed". Mitigation: the check's summary
   says which set ran, and `scripts/ci-result.sh` fails when a job's result does not match the set chosen for it.
+- **Records built from CI runs mix subset and full runs** — likelihood: high, impact: low.
+  `scripts/ui-test-class-times.py` takes any run whose app shards passed, so a subset run would rewrite the times file
+  with only its classes. `scripts/ci-waiting-evidence.sh` counts any run with an app job toward the first-try
+  measurement. Mitigation: both read only full runs. `scripts/flaky-clean-runs.py` already skips an attempt in which
+  the test did not start.
 - **Local scoped runs lose their backstop** — likelihood: medium, impact: medium.
   `CLAUDE.md` lets a local check be scoped because "CI runs the full UI suite on every pull request that needs a
   build". That sentence becomes false. Mitigation: the Test Scope section changes with this proposal, and says where
@@ -177,25 +288,33 @@ No decision here is a one-way door. Reverting the change detection restores full
 
 **Status:** NOT STARTED
 
-The cases that follow from what each job compiles.
-
-- A pull request that changes only UI test class files runs those classes, and no package tests
-- A pull request that changes only package tests runs no UI shard
-- A pull request that changes a UI test helper runs what "What a change to a UI test helper runs" settles
+- A pull request that changes only files under `UITests/` runs what "What a change under `UITests/` runs" settles
+- A pull request that changes only package tests runs no UI shard, unless a UI test uses a changed file
+- A change to `Tests/ExecTestSupport/Fixtures/driver.pl` runs the UI classes that run it
+- A change to a test target the app links runs the UI suite
+- A change to `UITests/TextViewerUITests.swift` runs the package test that reads it
 - The checks that are not tests run as "Where the checks that are not tests run" settles
 - A path the selection does not recognize runs everything
+- A selection of one class passes, and a selection that matches no test fails
 - `make test-ci` has a fixture case for each kind of change in the Motivation table
 - `scripts/ci-result.sh` fails when a job's result does not match the set chosen for it
 - The push to `main` skips its tests only when the merged pull request ran the full set
 - Each run logs the tests it chose, and the rule that chose them
+- The recorded class times and the first-try measurement read only full runs
 - The Test Scope section of `CLAUDE.md` and the README describe what CI runs
 
-### M2: Package tests follow the target graph
+### M2: Package tests follow what a change can reach
 
 **Status:** NOT STARTED
 
+Built only if "How package tests are chosen" settles on a selection.
+
+- The share of package test seconds the median pull request would skip, under the settled build-wide list, is recorded
+  in the As built block before anything else is built
 - A change inside one module runs that module's tests and the tests of every target that depends on it
+- A change to a file that a test reads by path runs that test
 - A change to a file in no target runs every package test
+- The `LogStoreTests` still run in a process of their own
 - A `make test-ci` case fails when the selection's view of the graph differs from `Package.swift`
 
 ### M3: A source change runs a subset of UI tests
@@ -203,9 +322,12 @@ The cases that follow from what each job compiles.
 **Status:** NOT STARTED
 
 - A change to app source runs the UI classes that "How UI tests are chosen for a change to app source" settles
-- The full suite runs where "Where the full suite still runs" settles
+- A change under `App/` or `Helpers/` runs what that decision says for them
+- A pull request that changes the selection itself runs everything
+- The full suite runs where "Where the full suite still runs" settles, and a cancelled full run is made up
+- A full run that fails after a subset passed names the merges it covers, and is handled as "What happens when a full
+  run on `main` fails" settles
 - An author can ask for the full suite as "How an author asks for the full suite" settles
-- A full run that fails after a subset passed names the pull requests it covers
 
 ### M4: The trade is measured
 
@@ -223,12 +345,18 @@ The cases that follow from what each job compiles.
 - 2026-12-23: An ADR check found no ADR on CI, test scope, or test selection. ADR-07 and ADR-10 name `make check` and
   `make test-helper-sandbox`, which ride in package job 0. That became the open question on the checks that are not
   tests.
+- 2026-12-23: A critic pass on the draft showed that tests read files outside their targets by path, that a full run
+  on `main` can be cancelled by a docs-only push, and that an earlier report had measured package selection. The draft
+  had said the target graph trades away no confidence. That claim was removed. The pass added the Motivation sections
+  on the earlier measurement and on reads by path, three open questions, three risks, and options and constraints on
+  the others. It settled nothing.
 
 ## References
 
 - UTERM-044: Shard CI's UI Tests Across macOS Runners
 - ADR-07: Failure isolation
 - ADR-10: App unsandboxed, helpers sandboxed
-- `scripts/ci-changes.sh`, `scripts/ci-tested-tree.sh`, `scripts/ci-result.sh`
+- `scripts/ci-changes.sh`, `scripts/ci-tested-tree.sh`, `scripts/ci-result.sh`, `scripts/ci-first-try-report.py`
+- `spec/reports/20261220-ci-first-try-third-measurement.md`
 - `spec/reports/20261205-ci-package-job-speed.md`
 - [GitHub Actions limits](https://docs.github.com/en/actions/reference/limits)
