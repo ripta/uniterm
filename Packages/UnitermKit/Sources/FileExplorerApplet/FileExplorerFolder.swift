@@ -35,7 +35,7 @@ struct FileExplorerFolder: Equatable {
 
   /// The folder's name, or the whole path for a folder with no last component.
   var title: String {
-    path.split(separator: "/").last.map(String.init) ?? path
+    FolderPath.components(of: path).last ?? path
   }
 
   /// What a program's read scope is checked against. A scope compares paths as text, so the path as

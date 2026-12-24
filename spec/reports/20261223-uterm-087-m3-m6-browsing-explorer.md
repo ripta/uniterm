@@ -11,7 +11,7 @@ refresh. See `20261223-uterm-087-m1-m2-explorer-probes-and-shell.md` for the row
 | Milestone | Run status |
 |---|---|
 | UTERM-087 M3 | DONE |
-| UTERM-087 M4 | QUEUED |
+| UTERM-087 M4 | DONE |
 | UTERM-087 M5 | QUEUED |
 | UTERM-087 M6 | QUEUED |
 
@@ -35,8 +35,12 @@ Two pending overrides stay open for later rows: the 1984 date on a file with dat
 
 ## Notes from the user during the run
 
-- Rebase `develop` onto the upstream before the next milestone. It happens once M3 is committed and before M4 starts. The
-  redundant snips are dropped after it, and the state file's SHAs are rewritten.
+- The user asked for a rebase of `develop` onto the upstream before the next milestone. It ran after M3, onto the merge
+  of pull request 308 on `upstream/main`. The run still starts from the same snip marker. Neither of the run's commits
+  changed content.
+  - One conflict, in `spec/bugs/index.md`, where both sides added rows at the end. All rows were kept.
+  - Three snips that ended up next to another snip were dropped, and the tree did not change.
+  - `origin/develop` has the old history. Nothing was pushed.
 
 ## Best guesses from the plan
 
@@ -62,19 +66,19 @@ The project has no suite map, and its "Test Scope" rule governs. Each milestone 
 
 ## Awaiting the user's ruling
 
-1. **An app bundle's size.** The user's decision gives every row but a folder's a size. A bundle's own directory entry is
-   a few hundred bytes or less, whatever the app holds. The recommendation is to show none. It is a pending override on
-   "One view: a list of one folder". Until the answer, the row shows the small number.
-2. **Eight stuck listings hold up every later one.** M3 lists it under "ADR Deviations" for ADR-07, as a best guess. Other
-   applets are not affected.
+1. **An app bundle's size.** The user's decision gives every row but a folder's a size. A bundle's own directory entry
+   is a few hundred bytes or less, whatever the app holds. The recommendation is to show none. It is a pending override
+   on "One view: a list of one folder". Until the answer, the row shows the small number.
+2. **Eight stuck listings hold up every later one.** M3 lists it under "ADR Deviations" for ADR-07, as a best guess.
+   Other applets are not affected.
 
 ## M3: the listing
 
 ### What landed
 
-One commit, "List a folder's entries in the File Explorer". The pane lists every entry of its folder, folders first, with
-Modified and Size. Entries and the real path come from one open of the folder, so a program's read scope is always judged
-on the folder whose rows show.
+One commit, "List a folder's entries in the File Explorer". The pane lists every entry of its folder, folders first,
+with Modified and Size. Entries and the real path come from one open of the folder, so a program's read scope is always
+judged on the folder whose rows show.
 
 ### Checks
 
@@ -89,8 +93,8 @@ All ran on the final files. Builds and tests ran in the `uniterm-ui` VM.
 
 - **Scope:** the plan's. The read-scope boundary is a known reach, so the full package suite was in it from the start.
   Nothing widened.
-- **Crash reports:** 11 from the package run, all from the build's own helpers. The one stack read was a deliberate abort
-  from the tests' fault injection, and the rest were taken to be the same.
+- **Crash reports:** 11 from the package run, all from the build's own helpers. The one stack read was a deliberate
+  abort from the tests' fault injection, and the rest were taken to be the same.
 - **Test cost:** the project has no `test-cost` target.
 
 ### Review findings
@@ -123,5 +127,79 @@ All ran on the final files. Builds and tests ran in the `uniterm-ui` VM.
 
 - The focus check itself shows no wait. On a dead mount the old rows stay with a finished-looking status. M6 lists on
   focus, which shows it.
-- A listing that stalls after its first rows has no way out until M4.
+- A listing that stalled after its first rows had no way out. M4 added them.
 - Light and dark, narrow widths, and VoiceOver have not been looked at by a person.
+
+## M4: moving through folders and opening files
+
+### What landed
+
+Two code commits:
+
+- "Accept a path whose first name starts with a combining mark" fixes shared code that the review led to.
+- "Move through folders and open files in the File Explorer" is the milestone. It adds the path bar, Back, Enclosing
+  Folder, Go to Home Folder, opening files, and a message with ways out for a folder that cannot be listed.
+
+"File two bugs found while building the explorer's navigation" holds the bug files.
+
+### Checks
+
+All ran on the final files, on the rebased tree.
+
+| Check | Result |
+|---|---|
+| `make fmt`, `lint`, `check` | Pass |
+| `make test-package` | 8,109 passed, 45 skipped, 0 failures |
+| `FileExplorerUITests`, `DirectoryWaitUITests`, `ShortcutOwnershipUITests` | 17 tests, 0 failures. No session opened outside the build, and no crash report |
+| `proposals.py check` | The three known pending overrides on UTERM-087 |
+
+- **Scope:** the plan's. The files went past the assumed paths into `DirectoryResolution` and `AppletDirectory`. The
+  full package suite and `DirectoryWaitUITests` already cover those, so nothing widened.
+- **Test cost:** the project has no `test-cost` target.
+
+### Review findings
+
+| Finding | Disposition |
+|---|---|
+| A folder name that starts with a combining mark lost a breadcrumb, and Enclosing Folder skipped a level | Fixed, in the explorer and in the shared directory checks |
+| Go to Home Folder did nothing when the home folder itself failed to list | Fixed. Such a move lists again |
+| No M5 check carried the user's decision that several folders open in tabs | Fixed. M5 has the check |
+| The Back check changed with no marker | Fixed |
+| No test showed the Files and Folders sentence reaching the pane | Fixed. The behavior was right |
+| No test pressed the ways out of a restored pane whose folder is missing | Fixed. The behavior was right |
+| The accessibility order put the current folder before those that hold it | Fixed |
+| In a small pane, the message covered the path bar and lost buttons | Confirmed by a render, and fixed. Both views scroll |
+| A comment restated the code, wrongly | Removed |
+| A modified double-click could open rows without the one under the pointer | Fixed |
+| A refusal under `~/Library` on a network home named the wrong setting | Confirmed by a failing test, and fixed |
+| Opening a file on a stalled mount shows nothing while the host routes it | Left. The host's open path does this for every applet |
+| Two proposal lines about ADR-05 and ADR-17 are narrower than the code | Goes to M5, which edits the same sections |
+| A name that is not UTF-8 opens nothing, and a file that became a folder still goes to the host until M6 | Left as notes |
+
+The ADR check found no conflict.
+
+### Best guesses
+
+- Back returns only to folders that showed rows or were read to the end. It holds 100, and is not saved.
+- Enclosing Folder and a breadcrumb pick the folder the user came from.
+- The pane's directory changes as soon as a move starts.
+- A listing that stalls keeps the rows it has.
+- Go to Home Folder is a command, which M4's checks did not name.
+- The Files and Folders setting is named for Desktop, Documents, Downloads, what is in them, and network volumes. Only
+  the folders themselves and a share were probed. Nothing under `~/Library` names it.
+- With files and folders picked together, the files open and a notice asks for one folder at a time. M5 replaces it.
+- A double-click with Command or Shift opens the pick only when the row under the pointer is in it.
+- The explorer's waiting and message views scroll in a small pane. The terminal's waiting view does not.
+
+### Bugs found
+
+- Fixed, in the milestone: a click below the last row took the keyboard from the listing.
+- Fixed, in its own commit: the shared directory checks read some absolute paths as relative.
+- Filed: `20261224-a-name-that-starts-with-a-combining-mark-hides-a-slash-from-path-checks.md`.
+- Filed: `20261224-the-data-viewers-filter-row-overlaps-in-a-narrow-pane.md`.
+
+### Left open
+
+- A real refusal of Desktop, Documents, or Downloads, seen by a person. Watch for an extra prompt, since asking about
+  those folders was only seen to work after "Don't Allow".
+- Light and dark, narrow widths, and VoiceOver by a person. The implementer looked at screenshots of the first two.

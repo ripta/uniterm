@@ -273,7 +273,7 @@ final class ListingPaneTests: XCTestCase {
     XCTAssertFalse(applet.explorer.message.isHidden)
     XCTAssertEqual(
       applet.explorer.message.stringValue,
-      "\u{201C}/synthetic/spec\u{201D} could not be read: Operation not permitted.")
+      "macOS has not allowed uniterm to read \u{201C}/synthetic/spec\u{201D}.")
     XCTAssertEqual(applet.userFileSource, UnreadableTabSource.path)
   }
 

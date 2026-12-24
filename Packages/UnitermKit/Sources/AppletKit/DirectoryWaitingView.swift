@@ -43,6 +43,18 @@ public final class DirectoryWaitingView: NSView {
 
   public var onStartInHome: (() -> Void)?
 
+  /// Adds a way out above the button that goes home. It follows that button's rule, so no key
+  /// presses it. The caller keeps the button to enable and disable it.
+  public func addAction(
+    title: String, identifier: String, action: @escaping () -> Void
+  ) -> NSButton {
+    let added = PaneActionButton(title: title, identifier: identifier, action: action)
+
+    stack.insertArrangedSubview(added, at: stack.arrangedSubviews.firstIndex(of: button) ?? 0)
+
+    return added
+  }
+
   /// The folder the pane waits on, bounded and cleaned as the status bar cleans program-chosen text.
   public var folder = "" {
     didSet {
@@ -102,11 +114,20 @@ public final class DirectoryWaitingView: NSView {
     leading.priority = .init(999)
     trailing.priority = .init(999)
 
+    // A host that scrolls the view grows it by these to the stack's height. One that sizes it by its
+    // frame keeps that size, and they yield.
+    let top = stack.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: 8)
+    let bottom = stack.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -8)
+    top.priority = .init(999)
+    bottom.priority = .init(999)
+
     NSLayoutConstraint.activate([
       stack.centerXAnchor.constraint(equalTo: centerXAnchor),
       stack.centerYAnchor.constraint(equalTo: centerYAnchor),
       leading,
       trailing,
+      top,
+      bottom,
     ])
 
     setAccessibilityElement(true)

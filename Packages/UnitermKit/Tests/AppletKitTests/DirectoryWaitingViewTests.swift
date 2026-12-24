@@ -28,6 +28,30 @@ final class DirectoryWaitingViewTests: XCTestCase {
     XCTAssertEqual(view.accessibilityIdentifier(), "waiting-view")
   }
 
+  /// Catches a way out an applet adds that a key can press or that does nothing, and one that shows
+  /// in a view whose applet added none.
+  func testAnAddedWayOutSitsAboveHomeAndNoKeyPressesIt() throws {
+    let view = DirectoryWaitingView(labels: labels)
+    var presses = 0
+    let plain = view.startButton.superview?.subviews.compactMap { $0 as? NSButton }
+    XCTAssertEqual(plain, [view.startButton])
+
+    let added = view.addAction(title: "Back", identifier: "waiting-back") { presses += 1 }
+
+    XCTAssertEqual(
+      (view.startButton.superview as? NSStackView)?.arrangedSubviews.compactMap {
+        ($0 as? NSButton)?.title
+      }, ["Back", "Go Home"])
+    XCTAssertTrue(added.refusesFirstResponder)
+    XCTAssertEqual(added.keyEquivalent, "")
+
+    view.keyDown(with: try keyEvent("\r", keyCode: 36))
+    XCTAssertEqual(presses, 0)
+
+    added.performClick(nil)
+    XCTAssertEqual(presses, 1)
+  }
+
   /// Catches a waiting view that refuses the keyboard, which would leave typed keys to reach the
   /// shell of whatever pane held it before.
   func testTheViewAcceptsFirstResponderButNeverJoinsTheKeyLoop() {

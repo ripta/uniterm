@@ -4,10 +4,13 @@ import XCTest
 ///
 /// What only the real app shows: the launcher's File Explorer row, the pane taking the directory of
 /// the shell it was split from, the listing's rows as the accessibility tree has them, a shell split
-/// from it starting there, and a relaunch bringing the folder back. The package tests prove the
-/// states of the folder, what each row holds, and the read-scope rules.
+/// from it starting there, a relaunch bringing the folder back, and a browse by the keys, the menu,
+/// and the path bar. The package tests prove the states of the folder, what each row holds, what
+/// each pick opens, and the read-scope rules.
 @MainActor
 final class FileExplorerUITests: UnitermUITestCase {
+  private static let look = "file-explorer-path-bar-and-message"
+
   private func makeFolder() throws -> URL {
     let folder = URL(fileURLWithPath: NSTemporaryDirectory())
       .appendingPathComponent("uniterm-explorer-\(UUID().uuidString.prefix(8))", isDirectory: true)
@@ -114,5 +117,134 @@ final class FileExplorerUITests: UnitermUITestCase {
       "the relaunch lost the folder. The pane holds \(restored.value ?? "nothing")")
 
     keepElementScreenshot(mainWindow(in: relaunched), named: "file-explorer-relaunched")
+  }
+
+  /// Catches type-select, Return, Cmd-Up, or a double-click that never reaches the table, a Back
+  /// missing from the File Explorer menu, a path bar or a message button that cannot be clicked, a
+  /// picked row lost on the way back, and a file that opens in no pane. It keeps the path bar, wide
+  /// and narrow, and the message in Light and Dark, for a person to judge.
+  func testAnExplorerMovesBetweenFoldersByKeysMenuAndPathBarAndOpensAFile() throws {
+    let folder = try makeFolder()
+    let alpha = folder.appendingPathComponent("alpha-reports-for-the-year", isDirectory: true)
+    let locked = folder.appendingPathComponent("locked", isDirectory: true)
+
+    for made in [alpha, locked] {
+      try FileManager.default.createDirectory(at: made, withIntermediateDirectories: false)
+    }
+
+    try Data("region,amount\neast,3\n".utf8).write(to: alpha.appendingPathComponent("sales.csv"))
+    try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: locked.path)
+    addTeardownBlock {
+      try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: locked.path)
+    }
+
+    try plantLayout(
+      """
+      {"version":1,"windows":[{"frame":{"x":100,"y":100,"width":1000,"height":600},
+      "highWaterMark":1,"tree":{"kind":"pane","id":1,"applet":{"type":"file-explorer",
+      "version":1,"payload":{"tabs":[{"folder":"\(folder.path)"}],"selected":0}}}}]}
+      """)
+
+    let app = launchApp(
+      arguments: ["-NSQuitAlwaysKeepsWindows", "NO"], settings: ["appearance": "light"])
+    let window = mainWindow(in: app)
+    let explorer = window.descendants(matching: .any)["file-explorer-view"]
+    XCTAssertTrue(explorer.appears(timeout: 20), "no File Explorer pane")
+    XCTAssertTrue(waitForForeground(app, activating: true), "the app never became frontmost")
+
+    let status = explorer.staticTexts["file-explorer-status"]
+    let current = explorer.staticTexts["file-explorer-current-folder"]
+    let table = explorer.tables["file-explorer-table"]
+
+    func row(_ name: String) -> XCUIElement {
+      table.tableRows.containing(NSPredicate(format: "value == %@", name)).firstMatch
+    }
+
+    // A row itself is not hittable, so a double-click goes to its name.
+    func doubleClick(_ name: String) {
+      row(name).staticTexts[name].doubleClick()
+    }
+
+    func assertShows(_ shown: URL, _ step: String) {
+      XCTAssertTrue(
+        waitFor(explorer, timeout: 10) { $0 == shown.path },
+        "\(step): the explorer holds \(explorer.value ?? "nothing")")
+    }
+
+    func assertPicked(_ name: String, _ step: String) {
+      XCTAssertTrue(row(name).appears(timeout: 10), "\(step): no row \(name)")
+      XCTAssertTrue(row(name).isSelected, "\(step): \(name) is not picked")
+    }
+
+    XCTAssertTrue(waitFor(status, timeout: 10) { $0.hasPrefix("2 items") })
+    // The click lands below the last row, and must leave the keyboard on the listing.
+    explorer.click()
+
+    app.typeText("al")
+    assertPicked(alpha.lastPathComponent, "type-select")
+    app.typeKey(.return, modifierFlags: [])
+    assertShows(alpha, "Return")
+    XCTAssertTrue(waitFor(current, timeout: 5) { $0 == alpha.lastPathComponent })
+
+    app.menuBars.menuBarItems["File Explorer"].click()
+    app.menuBars.menuBarItems["File Explorer"].menuItems["Back"].click()
+    assertShows(folder, "Back in the menu")
+    assertPicked(alpha.lastPathComponent, "Back")
+
+    app.typeKey(.return, modifierFlags: [])
+    assertShows(alpha, "Return after Back")
+    app.typeKey(.upArrow, modifierFlags: .command)
+    assertShows(folder, "Cmd-Up")
+    assertPicked(alpha.lastPathComponent, "Cmd-Up")
+
+    doubleClick(alpha.lastPathComponent)
+    assertShows(alpha, "a double-click")
+
+    let crumbs = explorer.buttons.matching(identifier: "file-explorer-crumb")
+    let last = crumbs.element(boundBy: crumbs.count - 1)
+    XCTAssertTrue(waitUntilHittable(last), "no crumb of the enclosing folder")
+    keepForReview(window, check: Self.look, name: "light-path-bar-wide")
+    last.click()
+    assertShows(folder, "a breadcrumb")
+
+    doubleClick("locked")
+    assertShows(locked, "the unreadable folder")
+    let message = explorer.staticTexts["file-explorer-message"]
+    XCTAssertTrue(
+      waitFor(message, timeout: 10) { $0.hasSuffix("could not be read: Permission denied.") },
+      "the message reads \(message.value ?? "nothing")")
+    settleForScreenshot()
+    keepForReview(window, check: Self.look, name: "light-message")
+
+    chooseAppearance("Dark", in: app)
+    settleForScreenshot()
+    keepForReview(window, check: Self.look, name: "dark-message")
+
+    explorer.buttons["file-explorer-message-enclosing-button"].click()
+    assertShows(folder, "the message's Enclosing Folder")
+    assertPicked("locked", "the message's Enclosing Folder")
+
+    doubleClick(alpha.lastPathComponent)
+    assertShows(alpha, "into the folder of the file")
+    XCTAssertTrue(row("sales.csv").appears(timeout: 10))
+    doubleClick("sales.csv")
+
+    XCTAssertTrue(
+      window.descendants(matching: .any)["data-viewer"].appears(timeout: 20),
+      "the file opened in no data viewer")
+
+    // The data viewer opened beside the explorer, which is the narrow pane now.
+    settleForScreenshot()
+    keepForReview(window, check: Self.look, name: "dark-path-bar-split")
+
+    resize(window, toWidth: 400)
+    settleForScreenshot()
+    keepForReview(window, check: Self.look, name: "dark-path-bar-narrow")
+    XCTAssertTrue(explorer.buttons["file-explorer-more-folders"].appears(timeout: 5))
+    XCTAssertTrue(current.isHittable, "the narrow bar lost the current folder")
+
+    chooseAppearance("Light", in: app)
+    settleForScreenshot()
+    keepForReview(window, check: Self.look, name: "light-path-bar-narrow")
   }
 }

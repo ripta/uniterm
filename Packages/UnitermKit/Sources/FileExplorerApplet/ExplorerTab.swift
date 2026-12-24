@@ -1,14 +1,25 @@
 import AppletKit
 import DirectoryResolution
 
-/// One tab of the explorer: its folder, what was listed there, and the requests under way for it.
-/// It has no AppKit.
+/// A folder the tab left, and the names that were picked in it.
+struct ExplorerPlace: Equatable {
+  var path: String
+  var picked: Set<[UInt8]>
+}
+
+/// One tab of the explorer: its folder, what was listed there, the rows picked in it, the folders it
+/// came through, and the requests under way for it. It has no AppKit.
+///
+/// Every move between folders goes through `move`, which checks no directory first. The listing's own
+/// open says that a folder is gone or refused, so a move never falls back to another folder.
 ///
 /// The folder's check, its listing, and the resolve of its real path all run off the main thread.
 /// The entries and the real path a program's read scope is checked against come from one open of
 /// the folder, and they are taken together.
 @MainActor
 final class ExplorerTab {
+  static let historyLimit = 100
+
   let id = AppletTabID.make()
 
   private(set) var folder: FileExplorerFolder
@@ -19,6 +30,16 @@ final class ExplorerTab {
   /// True while the folder is listed again and `listing` still holds what the listing before it
   /// found. The pane says so, since a listing can wait for as long as a dead mount does.
   private(set) var isReadingAgain = false
+
+  /// The picked entries, by the bytes of their names. A name may be picked before its row has
+  /// arrived. It is dropped once a complete listing does not hold it.
+  private(set) var picked: Set<[UInt8]> = []
+
+  /// The folders Back returns to, the latest last.
+  private(set) var history: [ExplorerPlace] = []
+
+  /// Moves with each move between folders, so the table tells a new folder from a changed one.
+  private(set) var visit = 0
 
   /// Runs when the folder or what was listed there changes. It gets the path the tab held before.
   var onChange: ((_ oldPath: String) -> Void)?
@@ -109,13 +130,90 @@ final class ExplorerTab {
     show(found.path)
   }
 
-  /// Shows the home folder in place of a folder that has not answered. Only the waiting view's
-  /// button does this.
+  /// The listed entries that are picked, in the listing's order.
+  var pickedEntries: [FolderEntry] {
+    guard folder.state == .shown, let listing, !picked.isEmpty else { return [] }
+
+    return listing.entries.filter { picked.contains(Array($0.name.utf8)) }
+  }
+
+  func pick(_ names: Set<[UInt8]>) {
+    picked = names
+  }
+
+  var canGoBack: Bool { !history.isEmpty }
+
+  /// Where the folder stands, or nil when its path does not say. See `FolderPath.standing`.
+  var standing: FolderPath? {
+    FolderPath.standing(at: folder.path, realPath: folder.realPath)
+  }
+
+  var enclosingPath: String? { standing?.enclosing }
+
+  func enter(_ entry: FolderEntry) {
+    move(to: FolderPath.appending(entry.name, to: folder.path), picking: [], records: true)
+  }
+
+  func goToEnclosing() {
+    if let enclosingPath { go(to: enclosingPath) }
+  }
+
+  /// Goes to a folder of the path bar. One that holds the current folder has the way back to it
+  /// picked.
+  func go(to path: String) {
+    let child = standing?.child(of: path)
+
+    move(to: path, picking: child.map { [Array($0.utf8)] } ?? [], records: true)
+  }
+
   func goHome() {
-    guard !closed, isWaiting else { return }
+    move(to: directories.home.path, picking: [], records: true)
+  }
+
+  func goBack() {
+    guard !closed, let place = history.popLast() else { return }
+
+    move(to: place.path, picking: place.picked, records: false)
+  }
+
+  private func move(to path: String, picking names: Set<[UInt8]>, records: Bool) {
+    // A check that has not answered gives way even to the folder it asks about, and so does a
+    // listing that failed.
+    guard !closed, !(hasListing && FolderPath.same(path, folder.path)) else { return }
+
+    if records { recordPlace() }
 
     pendingCheck?.cancel()
-    show(directories.home.path)
+    pendingRealPath?.cancel()
+    resolvingGeneration = nil
+
+    // Back to the folder that shows would do nothing, as after a folder that never listed.
+    while let last = history.last, FolderPath.same(last.path, path) { history.removeLast() }
+
+    picked = names
+    visit += 1
+    show(path)
+  }
+
+  /// True while the folder shows and its listing has not failed.
+  private var hasListing: Bool {
+    guard folder.state == .shown else { return false }
+
+    if case .failed = listing?.state { return false }
+
+    return true
+  }
+
+  /// Keeps the folder for Back, but only one that showed rows or listed to the end. Back from a
+  /// folder that could not be read goes to the last one that could.
+  private func recordPlace() {
+    guard folder.state == .shown, let listing,
+      listing.state == .complete || !listing.entries.isEmpty
+    else { return }
+
+    history.append(ExplorerPlace(path: folder.path, picked: picked))
+
+    if history.count > Self.historyLimit { history.removeFirst() }
   }
 
   private func show(_ path: String) {
@@ -164,6 +262,10 @@ final class ExplorerTab {
     if snapshot.state != .reading {
       isListing = false
       isReadingAgain = false
+    }
+
+    if snapshot.state == .complete, !picked.isEmpty {
+      picked = Set(snapshot.entries.lazy.map { Array($0.name.utf8) }.filter(picked.contains))
     }
 
     listing = snapshot

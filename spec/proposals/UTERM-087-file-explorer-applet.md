@@ -2,7 +2,7 @@
 
 **Status:** accepted
 **Created:** 2026-12-22
-**Updated:** 2026-12-23
+**Updated:** 2026-12-24
 
 ## Dependencies
 
@@ -776,7 +776,7 @@ An explorer pane exists, opens from the launcher, and comes back after a relaunc
   that has not answered is what a stalled mount looks like, so no timer tells the two apart. The terminal now shares
   that view, and keeps its own words.
 - A new pane whose folder is gone starts in the home folder, as a terminal does. A restored pane keeps the folder and
-  says it cannot be found. That message offers no way out until M4.
+  says it cannot be found. M4 gave that message its other ways out.
 - A folder that is found is not known to be readable. M3 and M4 take the refusal from the listing, as M1 found.
 - The real path is resolved off the main thread when a folder is shown, and again each time the pane takes focus. A
   click moves the keyboard into the pane without a call to its `focus()`, so the pane's view reports taking the keyboard.
@@ -836,11 +836,11 @@ An explorer pane exists, opens from the launcher, and comes back after a relaunc
 - The check's own wait shows nothing. On a mount that does not answer, the rows stay as they were.
 - The picked rows stay picked by name over a new listing.
 - The explorer lists folders on a queue of its own, at most 8 at a time. A listing that waits for a slot is withdrawn
-  when the pane closes or Go to Home Folder replaces it. One already in the kernel stops at its next entry.
+  when the pane closes or a move replaces it. One already in the kernel stops at its next entry.
 - The pane shows the waiting view until the first entries arrive, and Go to Home Folder works for that whole time.
   With all 8 slots held by listings that do not return, it changes the folder, but home's listing waits too. A large
   folder shows as it arrives, and the status line ends "so far" until it is all read. A listing that stalls
-  after its first entries keeps those rows, and has no way out until M4.
+  after its first entries keeps those rows. M4 adds the ways out.
 - A listing that fails, at the open or part way, shows no rows. The pane says the folder could not be read, with the
   system's reason. M4 adds the permission message and the ways out.
 - A link's time is its own, and so is its size, but a link to a folder is a folder and shows none. Its target says
@@ -851,13 +851,13 @@ An explorer pane exists, opens from the launcher, and comes back after a relaunc
 - VoiceOver reads a row from its cells: the name, the kind from the icon's description, the modified time as shown,
   and the size. The full time is the cell's tooltip.
 - The name column takes the width the other two leave, so the columns are not resized by hand. Several rows can be
-  picked, and nothing acts on them yet.
+  picked, and M4 opens them.
 - The name order moved to `AppletKit`, where the image viewer's listing reads it too.
 - The full package suite and the UI class `FileExplorerUITests` were run in the VM.
 
 ### M4: Moving through folders and opening files
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - Opening a folder replaces the listing with its entries, and Back returns to the folder before it with its picked row
 - The path bar shows the path as breadcrumbs with the current folder last, and a click on a breadcrumb goes to that
@@ -867,11 +867,50 @@ An explorer pane exists, opens from the launcher, and comes back after a relaunc
   checked against uniterm's reserved keys
 - The arrow keys move the picked row, and typing a name's first letters picks the matching row
 - A folder that cannot be listed shows what "A folder that cannot be listed says so, and the pane stays" says, with its
-  ways out. A refusal by macOS shows the permission message M1's As built block describes. Amended 2026-12-23; see
-  Decision Log
+  ways out. A refusal by macOS shows the permission message M1's As built block describes, and names the same setting
+  for anything under Desktop, Documents, or Downloads
 - Entering a linked folder does what "The path bar keeps a link's own path" says
-- Back is in the menu and the palette under the title the browser uses, and it is unavailable with no history
+- Back is in the menu and the palette under the title the browser uses, and it is unavailable with no history.
+  Enclosing Folder and Go to Home Folder are in the menu and the palette beside it
 - `currentDirectory` follows the shown folder
+
+Amended 2026-12-24; see Decision Log.
+
+**As built:**
+
+- The File Explorer menu holds Back, Enclosing Folder, and Go to Home Folder. Only Enclosing Folder has a key, Cmd-Up.
+- The listing handles Return and Enter itself, so no command takes them from another pane. With Command, Option, or
+  Control held they do nothing, and a held key opens once.
+- A double-click picks the row under the pointer alone and opens it. With Command or Shift held, it opens the picked
+  rows when that row is one of them, and otherwise nothing.
+- Every way of moving withdraws a folder check or listing that still waits for a slot, not only Go to Home Folder.
+  Moving to the folder already shown does nothing while it lists or shows rows. Once its listing has failed, or while
+  its check has not answered, the move lists it again, as Go to Home Folder does when home itself failed. A refusal by
+  macOS then fails again at once. The message offers no Retry.
+- Back returns only to folders that showed rows or were read to the end, and picks the rows picked there. The history
+  holds 100 folders, and is not saved. Enclosing Folder and a breadcrumb pick the folder the pane came up from.
+- `currentDirectory` changes as soon as a move starts, before the new listing arrives.
+- Each move shows the waiting view until the first entries arrive. It offers Back and Enclosing Folder above Go to Home
+  Folder. A listing that stalls after its first entries keeps those rows, and the path bar and the menu lead out.
+- The message has three forms: the folder cannot be found, macOS has not allowed it, and the system's reason. A refusal
+  names the Files and Folders setting for Desktop, Documents, and Downloads, for anything under them, and for a volume
+  that is not local. Nothing under the user's Library names it, even on a volume that is not local. M1 probed only the
+  three folders themselves and a network share.
+- When the path bar has no room, the folders nearest the root move into a "More folders" menu. No button of the bar
+  takes the keyboard. Enclosing Folder is the keyboard's way up.
+- A path holding `.` or `..` shows the breadcrumbs of its real path once that is known. Until then there is no
+  enclosing folder to go to.
+- In a pane too small for them, the message and the waiting view scroll under the path bar. The terminal's waiting view
+  does not scroll.
+- With several rows picked, opening opens the files and enters no folder. A notice says to open one folder at a time,
+  until M5 opens each folder in a tab.
+- A click below the last row gave the keyboard to the pane, where no key of the listing worked. The UI test found it,
+  and it is fixed.
+- A row has no Open action of its own for VoiceOver, and none of this was tried with VoiceOver.
+- No real macOS refusal was seen. A package test injects one, and the UI test uses a folder with no permissions, which
+  reads as "Permission denied".
+- The full package suite and the UI classes `FileExplorerUITests`, `DirectoryWaitUITests`, and
+  `ShortcutOwnershipUITests` were run in the VM.
 
 ### M5: Tabs
 
@@ -889,6 +928,10 @@ An explorer pane exists, opens from the launcher, and comes back after a relaunc
 - A tab's identity is never reused within a launch
 - `list-panes` reports each tab and the held directory to a program whose read scope holds the tab's folder, and
   withholds the title and the directory otherwise, by each folder's resolved path
+- Opening several picked folders opens each in a tab of its own, as "Several rows can be picked" says. With files picked
+  too, the files open through the host and each folder opens in a tab. No notice asks for one folder at a time
+
+Amended 2026-12-24; see Decision Log.
 
 ### M6: The listing refreshes
 
@@ -1259,6 +1302,25 @@ Amended 2026-12-23; see Decision Log.
 - 2026-12-23 (run best guess, for the user to rule on): M3 adds an ADR-07 deviation under "ADR Deviations", which held
   no entry for ADR-07. At most 8 listings run at once, shared by every explorer pane, so 8 that never return make every
   later one wait.
+- 2026-12-24 (run best guess, addition): M4 adds Enclosing Folder and Go to Home Folder to the File Explorer menu and
+  the palette. M4's check said "Back is in the menu and the palette under the title the browser uses, and it is
+  unavailable with no history". It now adds that the two others are beside it. Enclosing Folder carries Cmd-Up, which
+  "Return opens, and Cmd-Delete moves to the Trash" already gave it. Go to Home Folder is the addition, since "A folder
+  that cannot be listed says so, and the pane stays" asked only for a way out to the home folder. A button alone would be
+  gone as soon as the listing shows.
+- 2026-12-24 (run best guess): M4's check on a refusal said "A refusal by macOS shows the permission message M1's As
+  built block describes". The message now names the same setting for anything under Desktop, Documents, or Downloads,
+  since macOS asks for those folders' contents. M1 probed only the folders themselves.
+- 2026-12-24 (run best guess): opening several picked rows with a folder among them opens the files, enters no folder,
+  and posts a notice. "Several rows can be picked" opens each folder in a tab, which arrives with M5.
+- 2026-12-24 (run best guess): Back returns only to a folder that showed rows or was read to the end, so a folder the
+  user only passed through while it loaded or failed is not a step. The history holds 100 folders.
+- 2026-12-24 (run best guess): M5 gains a check that opening several picked folders opens each in a tab of its own. "Several
+  rows can be picked" says so, and no M5 check carried it. It replaces the notice M4 shows.
+- 2026-12-24 (run best guess): a move to the folder already shown lists it again once its listing has failed. Without
+  this, Go to Home Folder did nothing when home itself could not be read. The message still offers no Retry.
+- 2026-12-24 (run best guess): a double-click with Command or Shift held builds a pick, so it opens the pick only when
+  the row under the pointer is in it.
 
 ## References
 

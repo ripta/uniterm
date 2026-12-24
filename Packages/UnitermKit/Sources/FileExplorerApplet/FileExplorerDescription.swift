@@ -58,7 +58,7 @@ enum FileExplorerDescription {
       throw AppletRestoreError.corrupt("file explorer description has a tab with no folder")
     }
 
-    guard folder.hasPrefix("/") else {
+    guard folder.utf8.first == UInt8(ascii: "/") else {
       throw AppletRestoreError.corrupt("file explorer description names a relative folder")
     }
 

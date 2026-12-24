@@ -1,3 +1,4 @@
+import Darwin
 import Dispatch
 import Synchronization
 
@@ -19,6 +20,9 @@ struct FolderSnapshot: Sendable, Equatable {
   var realPath: String?
 
   var entries: [FolderEntry]
+
+  /// True when a refused folder is one that System Settings has a switch for.
+  var settingApplies = false
 }
 
 /// One listing under way.
@@ -45,6 +49,9 @@ public final class FolderLister: Sendable {
       _ path: String, _ isCancelled: () -> Bool, _ report: (FolderReadEvent) -> Void
     ) -> Int32
 
+  /// Says whether System Settings has a switch for a folder macOS refused.
+  typealias SettingApplies = @Sendable (_ path: String) -> Bool
+
   public static let defaultMaximumInFlight = 8
 
   private final class Request: Sendable {
@@ -64,6 +71,7 @@ public final class FolderLister: Sendable {
   }
 
   private let read: Read
+  private let settingApplies: SettingApplies
   private let maximumInFlight: Int
   private let queue = DispatchQueue(
     label: "dev.uniterm.file-explorer.listing", qos: .userInitiated, attributes: .concurrent)
@@ -75,8 +83,12 @@ public final class FolderLister: Sendable {
     })
   }
 
-  init(read: @escaping Read, maximumInFlight: Int = FolderLister.defaultMaximumInFlight) {
+  init(
+    read: @escaping Read, maximumInFlight: Int = FolderLister.defaultMaximumInFlight,
+    settingApplies: @escaping SettingApplies = { FilesAndFolders.holds($0) }
+  ) {
     self.read = read
+    self.settingApplies = settingApplies
     self.maximumInFlight = max(1, maximumInFlight)
   }
 
@@ -145,10 +157,14 @@ public final class FolderLister: Sendable {
       }
     }
 
-    request.continuation.yield(
+    var last =
       failure == 0
-        ? FolderSnapshot(state: .complete, realPath: realPath, entries: entries)
-        : FolderSnapshot(state: .failed(failure), realPath: nil, entries: []))
+      ? FolderSnapshot(state: .complete, realPath: realPath, entries: entries)
+      : FolderSnapshot(state: .failed(failure), realPath: nil, entries: [])
+
+    if failure == EPERM { last.settingApplies = settingApplies(realPath ?? request.path) }
+
+    request.continuation.yield(last)
     request.continuation.finish()
   }
 

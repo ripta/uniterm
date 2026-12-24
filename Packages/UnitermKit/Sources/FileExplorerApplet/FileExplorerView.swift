@@ -3,8 +3,9 @@ import AppletKit
 import StatusKit
 import Theme
 
-/// The explorer's pane: the listing over a status line. The waiting view stands in for both until
-/// the folder answers, and a message when it cannot be found or read.
+/// The explorer's pane: the path bar, then the listing over a status line. The waiting view stands in
+/// for both until the folder answers, and a message when it cannot be found or read. The path bar
+/// shows above all of them, so there is a way out of a listing that stalls after its first rows.
 ///
 /// Its accessibility value is the folder's path, so VoiceOver can say which folder the pane holds.
 @MainActor
@@ -16,17 +17,48 @@ final class FileExplorerView: NSView {
 
   private static let statusHeight: CGFloat = 22
 
+  let pathBar = PathBarView()
   let waitingView = DirectoryWaitingView(labels: FileExplorerView.waitingLabels)
+  private(set) var waitingBack = NSButton()
+  private(set) var waitingEnclosing = NSButton()
+  private(set) var problemBack = NSButton()
+  private(set) var problemEnclosing = NSButton()
+  private(set) var problemHome = NSButton()
+
+  /// The message and its ways out.
+  private let problemStack = NSStackView()
+  private let problemBody = ProblemBody()
+
+  /// What scrolls the message and the waiting view in a pane too small for them.
+  private let problemScroll: FittingScrollView
+  private let waitingScroll: FittingScrollView
   let message = NSTextField(wrappingLabelWithString: "")
   let listing: FolderTableView
   let status = NSTextField(labelWithString: "")
 
   override var isFlipped: Bool { true }
 
-  override var acceptsFirstResponder: Bool { true }
+  /// The pane takes the keyboard only while neither the listing nor the waiting view shows. A click
+  /// below the listing's last row would otherwise hand it to this view, where no key of the listing
+  /// works.
+  override var acceptsFirstResponder: Bool { listing.isHidden && waitingView.isHidden }
 
   /// Runs each time the user or the applet puts the keyboard here, in the table or in the pane.
   var onTakeKeyboard: (() -> Void)?
+
+  /// The ways out the path bar, the waiting view, and the message offer.
+  var onBack: (() -> Void)?
+  var onEnclosing: (() -> Void)?
+  var onHome: (() -> Void)?
+
+  /// Asks VoiceOver to read a failure as it appears. A test reads what would be said.
+  var postAnnouncement: (String) -> Void = { text in
+    NSAccessibility.post(
+      element: NSApp as Any, notification: .announcementRequested,
+      userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+  }
+
+  private var announced: String?
 
   /// True while the pane moves the keyboard it holds from one of its views to another.
   private var isMovingKeyboard = false
@@ -45,6 +77,8 @@ final class FileExplorerView: NSView {
 
   init(times: ExplorerTimes, subscribe: TimeChangeObserver.Subscribe) {
     listing = FolderTableView(times: times, subscribe: subscribe)
+    problemScroll = FittingScrollView(content: problemBody)
+    waitingScroll = FittingScrollView(content: waitingView)
 
     super.init(frame: .zero)
 
@@ -63,34 +97,86 @@ final class FileExplorerView: NSView {
     status.setAccessibilityIdentifier("file-explorer-status")
     addSubview(status)
 
-    waitingView.autoresizingMask = [.width, .height]
-    waitingView.frame = bounds
+    pathBar.translatesAutoresizingMaskIntoConstraints = false
+    pathBar.onBack = { [weak self] in self?.onBack?() }
+    addSubview(pathBar)
+
+    waitingBack = waitingView.addAction(
+      title: "Back", identifier: "file-explorer-waiting-back-button"
+    ) { [weak self] in self?.onBack?() }
+    waitingEnclosing = waitingView.addAction(
+      title: "Enclosing Folder", identifier: "file-explorer-waiting-enclosing-button"
+    ) { [weak self] in self?.onEnclosing?() }
     waitingView.isHidden = true
-    addSubview(waitingView)
+    waitingScroll.isHidden = true
+    waitingScroll.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(waitingScroll)
 
     message.font = .preferredFont(forTextStyle: .callout)
     message.alignment = .center
     message.isHidden = true
     message.translatesAutoresizingMaskIntoConstraints = false
     message.setAccessibilityIdentifier("file-explorer-message")
-    addSubview(message)
+    message.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-    // The margins and the status line's height yield when the view is smaller than them, as it is
-    // before its first layout.
+    problemBack = PaneActionButton(
+      title: "Back", identifier: "file-explorer-message-back-button"
+    ) { [weak self] in self?.onBack?() }
+    problemEnclosing = PaneActionButton(
+      title: "Enclosing Folder", identifier: "file-explorer-message-enclosing-button"
+    ) { [weak self] in self?.onEnclosing?() }
+    problemHome = PaneActionButton(
+      title: "Go to Home Folder", identifier: "file-explorer-message-home-button"
+    ) { [weak self] in self?.onHome?() }
+
+    problemStack.orientation = .vertical
+    problemStack.alignment = .centerX
+    problemStack.spacing = 10
+    problemStack.translatesAutoresizingMaskIntoConstraints = false
+
+    for view in [message, problemBack, problemEnclosing, problemHome] {
+      problemStack.addArrangedSubview(view)
+    }
+
+    problemStack.isHidden = true
+    problemBody.addSubview(problemStack)
+
+    problemScroll.isHidden = true
+    problemScroll.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(problemScroll)
+
+    // The margins and the fixed heights yield when the view is smaller than them, as it is before
+    // its first layout.
     let yielding = [
-      message.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
-      message.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+      message.widthAnchor.constraint(equalTo: problemBody.widthAnchor, constant: -32),
+      problemStack.leadingAnchor.constraint(equalTo: problemBody.leadingAnchor, constant: 16),
+      problemStack.trailingAnchor.constraint(equalTo: problemBody.trailingAnchor, constant: -16),
+      problemStack.topAnchor.constraint(greaterThanOrEqualTo: problemBody.topAnchor, constant: 8),
+      problemStack.bottomAnchor.constraint(
+        lessThanOrEqualTo: problemBody.bottomAnchor, constant: -8),
       status.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
       status.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
       listing.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Self.statusHeight),
+      pathBar.heightAnchor.constraint(equalToConstant: PathBarView.height),
+      waitingScroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+      problemScroll.bottomAnchor.constraint(equalTo: bottomAnchor),
     ]
 
     for constraint in yielding { constraint.priority = .init(999) }
 
     NSLayoutConstraint.activate(
       yielding + [
-        message.centerYAnchor.constraint(equalTo: centerYAnchor),
-        listing.topAnchor.constraint(equalTo: topAnchor),
+        pathBar.topAnchor.constraint(equalTo: topAnchor),
+        pathBar.leadingAnchor.constraint(equalTo: leadingAnchor),
+        pathBar.trailingAnchor.constraint(equalTo: trailingAnchor),
+        problemScroll.topAnchor.constraint(equalTo: pathBar.bottomAnchor),
+        problemScroll.leadingAnchor.constraint(equalTo: leadingAnchor),
+        problemScroll.trailingAnchor.constraint(equalTo: trailingAnchor),
+        problemStack.centerYAnchor.constraint(equalTo: problemBody.centerYAnchor),
+        waitingScroll.topAnchor.constraint(equalTo: pathBar.bottomAnchor),
+        waitingScroll.leadingAnchor.constraint(equalTo: leadingAnchor),
+        waitingScroll.trailingAnchor.constraint(equalTo: trailingAnchor),
+        listing.topAnchor.constraint(equalTo: pathBar.bottomAnchor),
         listing.leadingAnchor.constraint(equalTo: leadingAnchor),
         listing.trailingAnchor.constraint(equalTo: trailingAnchor),
         status.centerYAnchor.constraint(
@@ -117,25 +203,46 @@ final class FileExplorerView: NSView {
     let path = StatusText.bounded(
       folder.path, maximumBytes: DirectoryWaitingView.maximumFolderBytes)
 
-    let failure: String? =
+    let problem: FolderProblem? =
       switch (folder.state, tab.listing?.state) {
-      case (.missing, _): "\u{201C}\(path)\u{201D} cannot be found."
+      case (.missing, _): .missing
       case (.shown, .failed(let code)):
-        "\u{201C}\(path)\u{201D} could not be read: \(String(cString: strerror(code)))."
+        FolderProblem(failure: code, settingApplies: tab.listing?.settingApplies ?? false)
       default: nil
       }
+    let failure = problem?.message(folder: path)
 
     let waiting = tab.isWaiting
     let listed = folder.state == .shown && !waiting && failure == nil ? tab.listing : nil
 
+    let crumbs =
+      tab.standing?.crumbs ?? [FolderPath.Crumb(name: folder.title, path: folder.path)]
+    pathBar.show(crumbs, canGoBack: tab.canGoBack)
+
+    for button in [waitingBack, problemBack] { button.isEnabled = tab.canGoBack }
+
+    for button in [waitingEnclosing, problemEnclosing] {
+      button.isEnabled = tab.enclosingPath != nil
+    }
+
+    // What appears starts at its top, however far the last one was scrolled.
+    if waiting, waitingScroll.isHidden { waitingView.scroll(.zero) }
+    if failure != nil, problemScroll.isHidden { problemBody.scroll(.zero) }
+
     waitingView.folder = folder.path
     waitingView.isHidden = !waiting
+    waitingScroll.isHidden = !waiting
 
     message.stringValue = failure ?? ""
     message.isHidden = failure == nil
+    problemStack.isHidden = failure == nil
+    problemScroll.isHidden = failure == nil
 
-    listing.show(listed?.entries ?? [])
+    listing.show(listed?.entries ?? [], picked: tab.picked, visit: tab.visit)
     listing.isHidden = listed == nil
+    listing.tableView.setAccessibilityLabel(
+      "Contents of \(StatusText.bounded(folder.title, maximumBytes: DirectoryWaitingView.maximumFolderBytes))"
+    )
 
     let line = Self.statusLine(listed, in: folder.title, isReadingAgain: tab.isReadingAgain)
 
@@ -149,6 +256,11 @@ final class FileExplorerView: NSView {
       takeKeyboard()
       isMovingKeyboard = false
     }
+
+    // A failure in a pane the user is not in waits to be read there.
+    if let failure, failure != announced, held { postAnnouncement(failure) }
+
+    announced = failure
   }
 
   /// What the status line reads, or nil when it has nothing to say. A folder read again after a
@@ -193,8 +305,14 @@ final class FileExplorerView: NSView {
     appearance = NSAppearance(named: palette.flavor.isDark ? .darkAqua : .aqua)
     layer?.backgroundColor = palette[.base].cgColor
     message.textColor = palette[.subtext1].nsColor
+    pathBar.apply(palette)
     status.textColor = palette[.subtext1].nsColor
     waitingView.apply(palette)
     listing.apply(palette)
   }
+}
+
+/// What the message's scroll view scrolls.
+private final class ProblemBody: NSView {
+  override var isFlipped: Bool { true }
 }

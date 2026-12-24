@@ -92,6 +92,12 @@ public final class FileExplorerApplet: Applet {
     tab.onChange = { [weak self] old in self?.tabDidChange(from: old) }
     tab.onSourceChange = { [weak self] in self?.sourceDidChange() }
     explorer.waitingView.onStartInHome = { [weak self] in self?.tab.goHome() }
+    explorer.onBack = { [weak self] in self?.tab.goBack() }
+    explorer.onEnclosing = { [weak self] in self?.tab.goToEnclosing() }
+    explorer.onHome = { [weak self] in self?.tab.goHome() }
+    explorer.pathBar.onGo = { [weak self] path in self?.tab.go(to: path) }
+    explorer.listing.onPick = { [weak self] names in self?.tab.pick(names) }
+    explorer.listing.onOpen = { [weak self] in self?.openPicked() }
     explorer.onTakeKeyboard = { [weak self] in self?.tab.refreshRealPath() }
     explorer.show(tab)
   }
@@ -112,6 +118,34 @@ public final class FileExplorerApplet: Applet {
 
     started = true
     tab.start()
+  }
+
+  /// Opens what is picked. One folder is entered here, since a routed folder would open a terminal.
+  /// Files go to the host, which finds the pane for each and asks before a large batch. Folders
+  /// picked with anything else are not entered, since a pane shows one folder.
+  func openPicked() {
+    let picked = tab.pickedEntries
+
+    if picked.count == 1, let only = picked.first, only.isFolder {
+      tab.enter(only)
+      return
+    }
+
+    let files = picked.filter { !$0.isFolder }.map {
+      // Told that it is no directory, the URL reads nothing from disk as it is made.
+      URL(
+        fileURLWithPath: FolderPath.appending($0.name, to: folder.path), isDirectory: false)
+    }
+
+    if files.count < picked.count {
+      host?.applet(self, post: .info, text: "Open one folder at a time.")
+    }
+
+    if files.count == 1 {
+      host?.applet(self, open: files[0])
+    } else if !files.isEmpty {
+      host?.applet(self, openFiles: files)
+    }
   }
 
   private func tabDidChange(from old: String) {

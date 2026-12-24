@@ -3,8 +3,8 @@ import Theme
 
 /// The listing as a table of three columns: Name, Modified, and Size.
 ///
-/// It keeps the picked rows and the scroll position by entry, so entries merged above them move
-/// neither.
+/// It draws the pick its tab holds and reports the changes the user makes to it. It keeps the pick
+/// and the scroll position by entry, so entries merged above them move neither.
 @MainActor
 final class FolderTableView: NSView, NSTableViewDataSource, NSTableViewDelegate {
   /// Each icon's description is the row's kind, which VoiceOver reads after the name.
@@ -31,6 +31,21 @@ final class FolderTableView: NSView, NSTableViewDataSource, NSTableViewDelegate 
 
   private(set) var entries: [FolderEntry] = []
 
+  /// Runs when the user changes the picked rows, with the names picked now.
+  var onPick: ((Set<[UInt8]>) -> Void)?
+
+  /// Runs when the user asks to open what is picked.
+  var onOpen: (() -> Void)?
+
+  /// The folder the rows belong to, as the tab counts its moves.
+  private var visit = 0
+
+  /// True while the pick of a new folder has no row to scroll to yet.
+  private var revealsPick = false
+
+  /// True while the pick is drawn, so what the table reports then is not taken for the user's.
+  private var isDrawingPick = false
+
   private let times: ExplorerTimes
   private var modifiedText: ModifiedText
   private var timeChanges: AnyObject?
@@ -54,6 +69,9 @@ final class FolderTableView: NSView, NSTableViewDataSource, NSTableViewDelegate 
     tableView.allowsColumnResizing = false
     tableView.setAccessibilityIdentifier("file-explorer-table")
     tableView.setAccessibilityLabel("Folder contents")
+    tableView.target = self
+    tableView.doubleAction = #selector(doubleClicked(_:))
+    tableView.onOpen = { [weak self] in self?.onOpen?() }
 
     for column in Column.allCases {
       tableView.addTableColumn(tableColumn(column))
@@ -121,35 +139,68 @@ final class FolderTableView: NSView, NSTableViewDataSource, NSTableViewDelegate 
     return tableColumn
   }
 
-  func show(_ next: [FolderEntry]) {
-    guard next != entries else { return }
+  /// Draws `next` with `picked` picked. A new `visit` is another folder, which starts at the top, or
+  /// at its pick once that arrives.
+  func show(_ next: [FolderEntry], picked: Set<[UInt8]>, visit: Int) {
+    let moved = visit != self.visit
 
-    // The pick is a set of names, since a new listing may move an entry and every row can be
-    // picked. A name is compared by its bytes, so two that only look alike stay apart.
-    let picked = Set(tableView.selectedRowIndexes.map { Array(entries[$0].name.utf8) })
+    guard moved || next != entries else { return }
+
+    self.visit = visit
+
+    if moved { revealsPick = !picked.isEmpty }
 
     // A list at its top stays there, so the first entries of a growing folder stay in view.
     let top = tableView.rows(in: tableView.visibleRect).location
     let anchor: (entry: FolderEntry, y: CGFloat)? =
-      tableView.visibleRect.minY > 0 && entries.indices.contains(top)
+      !moved && tableView.visibleRect.minY > 0 && entries.indices.contains(top)
       ? (entries[top], tableView.rect(ofRow: top).minY) : nil
+
+    isDrawingPick = true
+    defer { isDrawingPick = false }
 
     entries = next
     tableView.reloadData()
 
+    // The pick is a set of names, since a new listing may move an entry and every row can be
+    // picked. A name is compared by its bytes, so two that only look alike stay apart.
     let rows =
       picked.isEmpty
       ? [] : entries.indices.filter { picked.contains(Array(entries[$0].name.utf8)) }
     tableView.selectRowIndexes(IndexSet(rows), byExtendingSelection: false)
 
-    if let anchor, let row = FolderOrder.index(of: anchor.entry, in: entries) {
+    if let anchor {
+      guard let row = FolderOrder.index(of: anchor.entry, in: entries) else { return }
+
       let clip = scrollView.contentView
       var origin = clip.bounds.origin
       origin.y += tableView.rect(ofRow: row).minY - anchor.y
 
       clip.scroll(to: origin)
       scrollView.reflectScrolledClipView(clip)
+    } else if revealsPick, let first = rows.first {
+      tableView.scrollRowToVisible(first)
+      revealsPick = false
     }
+  }
+
+  @objc private func doubleClicked(_ sender: Any?) {
+    openClicked(row: tableView.clickedRow, modifiers: NSApp.currentEvent?.modifierFlags ?? [])
+  }
+
+  /// Picks the row under the pointer alone and opens it. A click with Command or Shift builds a
+  /// pick, so such a double-click opens the pick only when the row is in it. A double-click on the
+  /// header or below the last row clicks no row, and opens nothing.
+  func openClicked(row: Int, modifiers: NSEvent.ModifierFlags = []) {
+    guard entries.indices.contains(row) else { return }
+
+    if modifiers.isDisjoint(with: [.command, .shift]) {
+      tableView.selectRowIndexes([row], byExtendingSelection: false)
+    } else if !tableView.isRowSelected(row) {
+      return
+    }
+
+    onOpen?()
   }
 
   private func timesChanged() {
@@ -173,6 +224,24 @@ final class FolderTableView: NSView, NSTableViewDataSource, NSTableViewDelegate 
   }
 
   // MARK: Table
+
+  func tableViewSelectionDidChange(_ notification: Notification) {
+    guard !isDrawingPick else { return }
+
+    revealsPick = false
+    onPick?(Set(tableView.selectedRowIndexes.map { Array(entries[$0].name.utf8) }))
+  }
+
+  /// Typing a name's first letters picks the matching row. A time or a size is no name.
+  func tableView(
+    _ tableView: NSTableView, typeSelectStringFor tableColumn: NSTableColumn?, row: Int
+  ) -> String? {
+    guard entries.indices.contains(row), tableColumn?.identifier == Column.name.identifier else {
+      return nil
+    }
+
+    return entries[row].name
+  }
 
   func numberOfRows(in tableView: NSTableView) -> Int {
     entries.count
@@ -211,8 +280,25 @@ final class FolderTableView: NSView, NSTableViewDataSource, NSTableViewDelegate 
 
 /// A table that tells when it takes the keyboard. A click puts it here without a call to the
 /// applet's `focus()`, since AppKit moves the keyboard before the pane's frame sees the press.
+///
+/// Return and Enter open what is picked. The arrow keys and type-select stay the table's own.
 final class KeyboardTableView: NSTableView {
   var onTakeKeyboard: (() -> Void)?
+  var onOpen: (() -> Void)?
+
+  private static let openKeyCodes: Set<UInt16> = [36, 76]
+
+  override func keyDown(with event: NSEvent) {
+    guard Self.openKeyCodes.contains(event.keyCode),
+      event.modifierFlags.isDisjoint(with: [.command, .option, .control])
+    else {
+      super.keyDown(with: event)
+      return
+    }
+
+    // A held Return would walk down through folder after folder.
+    if !event.isARepeat { onOpen?() }
+  }
 
   override func becomeFirstResponder() -> Bool {
     guard super.becomeFirstResponder() else { return false }
