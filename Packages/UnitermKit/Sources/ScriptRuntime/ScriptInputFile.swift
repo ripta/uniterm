@@ -125,7 +125,9 @@ struct InputFile: Equatable {
   /// The argument is resolved first, so a link or a hard link reaches the file it stands for. The
   /// resolved path is then opened, and the descriptor must be that path's own file and be named by
   /// it. The folder is the parent of the path the descriptor names, or the folder itself.
-  static func read(_ argument: String, limit: Int = maxBytes) throws -> InputFile {
+  static func read(
+    _ argument: String, limit: Int = maxBytes, reading: RealPath.Reader = RealPath.system
+  ) throws -> InputFile {
     if argument.hasPrefix("-") {
       throw Refusal(
         text:
@@ -137,9 +139,16 @@ struct InputFile: Equatable {
 
     if isUnderDev(argument) { throw underDev(argument) }
 
-    guard let resolved = resolve(argument) else {
-      let code = errno
+    let resolved: String
 
+    switch RealPath.of(argument, reading: reading) {
+    case .path(let found):
+      resolved = found
+
+    case .notUTF8:
+      throw notUTF8(argument)
+
+    case .failed(let code):
       throw Refusal(
         text: code == ENOENT
           ? "cannot find the input file \(argument)"
@@ -339,7 +348,7 @@ struct InputFile: Equatable {
       var info = stat()
 
       guard fstat(file, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
-        let real = descriptorPath(file), let names = PathComparison.plainComponents(of: real),
+        let real = DescriptorPath.read(file), let names = PathComparison.plainComponents(of: real),
         names.count > folderNames.count, comparison.isInside(names, folderNames),
         protected.place(holding: names, strictlyInside: folderNames) == nil
       else { continue }
@@ -372,15 +381,6 @@ struct InputFile: Equatable {
     guard String(validating: bytes, as: UTF8.self) == text else { return false }
 
     return !text.unicodeScalars.contains { $0.properties.generalCategory == .control }
-  }
-
-  private static func descriptorPath(_ descriptor: Int32) -> String? {
-    var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
-
-    guard fcntl(descriptor, F_GETPATH, &buffer) == 0 else { return nil }
-
-    return String(
-      decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
   }
 
   /// Orders names the way a person counts: runs of digits by value, other text without regard to
@@ -437,15 +437,6 @@ struct InputFile: Equatable {
     return left.lexicographicallyPrecedes(right)
   }
 
-  /// The path with every link resolved, or nil with `errno` set.
-  private static func resolve(_ path: String) -> String? {
-    guard let pointer = realpath(path, nil) else { return nil }
-
-    defer { free(pointer) }
-
-    return String(cString: pointer)
-  }
-
   /// A path under `/dev` names a device or a descriptor of this process. A descriptor of a regular
   /// file would pass the type check, and the folder the text came from would be no folder at all.
   private static func isUnderDev(_ path: String) -> Bool {
@@ -457,6 +448,14 @@ struct InputFile: Equatable {
       text:
         "\(argument) is under /dev, which names devices and descriptors and not a file in a "
         + "folder. Name a regular file.",
+      status: ScriptHelperMain.Exit.dataError)
+  }
+
+  private static func notUTF8(_ argument: String) -> Refusal {
+    Refusal(
+      text:
+        "\(argument) leads to a path that is not valid UTF-8, so uniterm cannot name the file. "
+        + "Rename the part of the path that is not.",
       status: ScriptHelperMain.Exit.dataError)
   }
 
@@ -472,9 +471,18 @@ struct InputFile: Equatable {
   private static func namedPath(
     of descriptor: Int32, expected: String, info: stat, argument: String
   ) throws -> String {
-    guard let named = descriptorPath(descriptor) else {
+    let named: String
+
+    switch DescriptorPath.lookUp(descriptor) {
+    case .path(let found):
+      named = found
+
+    case .notUTF8:
+      throw notUTF8(argument)
+
+    case .failed(let code):
       throw Refusal(
-        text: "cannot tell which file \(argument) opened: \(String(cString: strerror(errno)))",
+        text: "cannot tell which file \(argument) opened: \(String(cString: strerror(code)))",
         status: ScriptHelperMain.Exit.noInput)
     }
 

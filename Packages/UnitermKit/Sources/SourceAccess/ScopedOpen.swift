@@ -119,8 +119,9 @@ public final class OpenedPath: @unchecked Sendable, Equatable {
     return open >= 0 && ScopedOpen.holds(descriptor: open, roots: roots, protected: protected)
   }
 
-  /// The names of a folder's members, sorted, at most `limit`. A file has none. The listing reads
-  /// the disk off the calling actor, since a folder can sit on a slow volume.
+  /// The names of a folder's members, sorted, at most `limit`. A file has none. A member whose
+  /// name is not valid UTF-8 has no name to give and is left out. The listing reads the disk off
+  /// the calling actor, since a folder can sit on a slow volume.
   @concurrent
   public func memberNames(limit: Int = 10_000) async -> [String] {
     listMembers(limit: limit)
@@ -159,14 +160,18 @@ public final class OpenedPath: @unchecked Sendable, Equatable {
     var names: [String] = []
 
     while let entry = readdir(directory), names.count < limit {
-      let name = withUnsafePointer(to: &entry.pointee.d_name) {
-        $0.withMemoryRebound(to: CChar.self, capacity: Int(NAME_MAX) + 1) { String(cString: $0) }
-      }
-
-      if name != "." && name != ".." { names.append(name) }
+      if let name = Self.memberName(entry), name != ".", name != ".." { names.append(name) }
     }
 
     return names.sorted()
+  }
+
+  static func memberName(_ entry: UnsafeMutablePointer<dirent>) -> String? {
+    let bytes = withUnsafeBytes(of: &entry.pointee.d_name) {
+      Array($0.prefix(Int(entry.pointee.d_namlen)))
+    }
+
+    return DescriptorPath.decoded(bytes)
   }
 
   func openMemberNow(named name: String) -> Result<OpenedPath, ScopedOpenError> {
@@ -264,12 +269,8 @@ public enum ScopedOpen {
       !name.isEmpty, !name.hasPrefix("/"), !name.utf8.contains(0),
       !relative.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." || $0.contains("/") }),
       let scope = try? ReadScope(approved: [folder]),
-      let pointer = realpath(folder, nil)
+      RealPath.of(folder) == .path(folder)
     else { return .failure(.unavailable) }
-
-    defer { free(pointer) }
-
-    guard String(cString: pointer) == folder else { return .failure(.unavailable) }
 
     afterCheck?()
 
@@ -350,10 +351,11 @@ public enum ScopedOpen {
 
         guard length > 0 else { return .failure(.unsupported) }
 
-        let target = String(
-          decoding: buffer[0..<length].map { UInt8(bitPattern: $0) }, as: UTF8.self)
+        let bytes = buffer[0..<length].map { UInt8(bitPattern: $0) }
 
-        guard !target.utf8.contains(0) else { return .failure(.unavailable) }
+        guard let target = DescriptorPath.decoded(bytes), !target.utf8.contains(0) else {
+          return .failure(.unavailable)
+        }
 
         let spliced = names(of: target)
 
@@ -466,16 +468,13 @@ public enum ScopedOpen {
     }
   }
 
-  /// The scope's directories that exist, with their links resolved and their volumes asked.
-  private static func roots(of scope: ReadScope) -> [Root] {
+  /// The scope's directories that exist, with their links resolved and their volumes asked. One
+  /// whose real path is not valid UTF-8 is left out, so it grants nothing.
+  static func roots(of scope: ReadScope, reading: RealPath.Reader = RealPath.system) -> [Root] {
     scope.directories.compactMap { directory in
       guard let written = PathComparison.plainComponents(of: directory),
-        let pointer = realpath(directory, nil)
+        let resolvedPath = RealPath.of(directory, reading: reading).value
       else { return nil }
-
-      defer { free(pointer) }
-
-      let resolvedPath = String(cString: pointer)
 
       guard let resolved = PathComparison.plainComponents(of: resolvedPath) else { return nil }
 

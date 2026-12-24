@@ -114,23 +114,25 @@ public struct ReadScope: Hashable, Sendable {
   }
 
   /// Each directory with every link in it resolved, by the directory as written. A directory that
-  /// is not there is left out. This reads the disk, so it is not for the main thread.
+  /// is not there, or whose real path is not valid UTF-8, is left out. This reads the disk, so it is not for the main thread.
   public func resolvedDirectories() -> [String: String] {
     Self.resolve(directories)
   }
 
   /// Each of `directories` with every link in it resolved, by the directory as written. A
-  /// directory that is not there is left out. This reads the disk, so it is not for the main
+  /// directory that is not there, or whose real path is not valid UTF-8, is left out. This reads the disk, so it is not for the main
   /// thread.
   public static func resolve(_ directories: some Sequence<String>) -> [String: String] {
+    resolve(directories, reading: RealPath.system)
+  }
+
+  static func resolve(_ directories: some Sequence<String>, reading: RealPath.Reader)
+    -> [String: String]
+  {
     var resolved: [String: String] = [:]
 
     for directory in directories {
-      guard let pointer = realpath(directory, nil) else { continue }
-
-      defer { free(pointer) }
-
-      resolved[directory] = String(cString: pointer)
+      resolved[directory] = RealPath.of(directory, reading: reading).value
     }
 
     return resolved

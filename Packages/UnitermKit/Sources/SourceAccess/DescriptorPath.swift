@@ -1,6 +1,41 @@
 import Darwin
 import Foundation
 
+/// What asking the system for a path's real path found.
+///
+/// A path that is not valid UTF-8 is told apart and never repaired, since the repaired text can
+/// name another file or folder, which a scope check would then judge and a caller open.
+public enum RealPath: Equatable, Sendable {
+  case path(String)
+  case notUTF8
+  case failed(Int32)
+
+  /// The bytes of a path with every link in it resolved, or nil with `errno` set.
+  public typealias Reader = @Sendable (String) -> [UInt8]?
+
+  public static let system: Reader = { path in
+    guard let pointer = realpath(path, nil) else { return nil }
+
+    defer { free(pointer) }
+
+    return Array(UnsafeRawBufferPointer(start: pointer, count: strlen(pointer)))
+  }
+
+  public static func of(_ path: String, reading: Reader = system) -> RealPath {
+    guard let bytes = reading(path) else { return .failed(errno) }
+
+    return decoding(bytes)
+  }
+
+  static func decoding(_ bytes: [UInt8]) -> RealPath {
+    DescriptorPath.decoded(bytes).map(RealPath.path) ?? .notUTF8
+  }
+
+  public var value: String? {
+    if case .path(let path) = self { path } else { nil }
+  }
+}
+
 /// The one reader of an open descriptor's real path.
 ///
 /// Two checks lean on it with different meanings. A scoped open asks whether the path lies inside
@@ -10,15 +45,19 @@ public enum DescriptorPath {
   /// The real path of an open descriptor, as the system reports it. Nil when the system gives none,
   /// or one that no `String` holds as it is.
   public static func read(_ descriptor: Int32) -> String? {
-    var buffer = [CChar](repeating: 0, count: Int(PATH_MAX) + 1)
-
-    guard fcntl(descriptor, F_GETPATH, &buffer) == 0 else { return nil }
-
-    return decoded(buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) })
+    lookUp(descriptor).value
   }
 
-  /// Nil for bytes that are not UTF-8. Repaired, they would name another file or folder, which a
-  /// scope check would then judge and a caller open.
+  /// The same answer, for a caller that says why it got no path.
+  public static func lookUp(_ descriptor: Int32) -> RealPath {
+    var buffer = [CChar](repeating: 0, count: Int(PATH_MAX) + 1)
+
+    guard fcntl(descriptor, F_GETPATH, &buffer) == 0 else { return .failed(errno) }
+
+    return .decoding(buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) })
+  }
+
+  /// Nil for bytes that are not UTF-8. See `RealPath`.
   static func decoded(_ bytes: [UInt8]) -> String? {
     String(validating: bytes, as: UTF8.self)
   }
