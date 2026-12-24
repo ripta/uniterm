@@ -187,3 +187,4 @@
 | [20261224-the-data-viewers-filter-row-overlaps-in-a-narrow-pane](20261224-the-data-viewers-filter-row-overlaps-in-a-narrow-pane.md) | The data viewer's filter row overlaps itself in a narrow pane | open |
 | [20261224-a-repaired-file-name-shares-its-pick-with-a-real-one](20261224-a-repaired-file-name-shares-its-pick-with-a-real-one.md) | A repaired file name shares its pick with a real one (not confirmed) | open |
 | [20261224-names-that-are-not-valid-utf-8-are-repaired-outside-the-read-scope](20261224-names-that-are-not-valid-utf-8-are-repaired-outside-the-read-scope.md) | Names that are not valid UTF-8 are repaired outside the read scope (not confirmed) | open |
+| [20261224-opening-files-on-a-dead-mount-can-park-every-shared-thread](20261224-opening-files-on-a-dead-mount-can-park-every-shared-thread.md) | Opening files on a dead mount can park every shared thread (traced, not run) | open |
