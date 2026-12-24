@@ -195,3 +195,4 @@
 | [20261224-a-path-clicked-in-a-terminal-is-opened-again-after-its-check](20261224-a-path-clicked-in-a-terminal-is-opened-again-after-its-check.md) | A path clicked in a terminal is checked, then opened again by path, so another file can open (traced, not run) | open |
 | [20261224-removing-a-block-list-selects-the-next-one](20261224-removing-a-block-list-selects-the-next-one.md) | Removing a block list selects the next one, and a second click on Remove removes it too (traced, not run) | open |
 | [20261224-a-double-click-in-the-data-viewer-can-open-another-cell](20261224-a-double-click-in-the-data-viewer-can-open-another-cell.md) | A double-click in the data viewer can open a cell other than the one first clicked (traced, not run) | open |
+| [20261224-a-crash-as-a-download-starts-reopens-the-tab-on-the-download](20261224-a-crash-as-a-download-starts-reopens-the-tab-on-the-download.md) | A crash as a download starts reopens the tab on the download | open |
