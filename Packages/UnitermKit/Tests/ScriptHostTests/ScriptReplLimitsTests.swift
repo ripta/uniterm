@@ -96,12 +96,12 @@ final class ScriptReplLimitsTests: XCTestCase {
   /// not a leader. The channel's session root is the wrapper, as the terminal reports it.
   private func start(
     _ channel: ScriptReplChannel, arguments: [String] = [], wrapped: Bool = false,
-    errorLag: Duration? = nil
+    errorLag: Duration? = nil, countsInput: Bool = false
   ) throws -> ReplProcess {
     let process = try ReplProcess(
       address: channel.launch.address,
       environment: [ScriptProtocol.replTokenVariable: channel.launch.token], arguments: arguments,
-      wrapped: wrapped, errorLag: errorLag)
+      wrapped: wrapped, errorLag: errorLag, countsInput: countsInput)
 
     processes.append(process)
     handles.add(process.process)
@@ -118,6 +118,25 @@ final class ScriptReplLimitsTests: XCTestCase {
     }
 
     return process
+  }
+
+  /// A form that prints `reading`, waits a moment, and then reads two bytes from standard input in
+  /// one call. The read is one C call that Janet's interrupt flag never reaches.
+  ///
+  /// The wait comes first on purpose. A main thread blocked in it looks just like one blocked in
+  /// the read, so a test that waited for a blocked thread would interrupt too early, and fail.
+  private static let stuckInAReadForm =
+    "(do (print \"reading\") (flush) (os/sleep 0.2) (file/read stdin 2))\n"
+
+  /// Writes one byte for `stuckInAReadForm` and waits until the helper took it. The helper is then
+  /// inside the read, waiting for the second byte, so an interrupt can land only inside the call.
+  ///
+  /// The form must have printed `reading` first. The line reader takes input only between forms,
+  /// so once the form runs, its read is the only one that can take the byte.
+  private func formBeganItsRead(_ repl: ReplProcess) async -> Bool {
+    repl.write("x")
+
+    return await waitUntil(timeout: .seconds(20)) { repl.unreadInput == 0 }
   }
 
   private func attached(_ events: ReplEvents) async -> Bool {
@@ -547,15 +566,15 @@ final class ScriptReplLimitsTests: XCTestCase {
     let host = try makeHost(clock: clock, killed: killed)
     let channel = openTestRepl(host: host, history: [])
     let events = ReplEvents(channel)
-    let repl = try start(channel, wrapped: true)
+    let repl = try start(channel, wrapped: true, countsInput: true)
 
     expect(await attached(events))
 
-    repl.write("(do (print \"reading\") (flush) (file/read stdin 1))\n")
+    repl.write(Self.stuckInAReadForm)
 
     expect(await waitUntil { events.lastEvaluating == true })
     expect(await repl.waitForOutput("reading"), repl.standardOutput)
-    expect(await waitUntilBlocked(repl.helperPid), "the form never blocked in the read")
+    expect(await formBeganItsRead(repl), "the form never began its read")
 
     channel.suspend()
 
@@ -869,28 +888,25 @@ final class ScriptReplLimitsTests: XCTestCase {
 
   // MARK: Stuck in C
 
-  /// Catches a helper stuck in a C call that nothing can end. The form reads standard input, which
-  /// the test never writes to. The first Ctrl-C asks the helper to stop, and the call never reads
-  /// the flag, so the form keeps running. A second after the gap kills the helper, and the pane
-  /// learns the user did it.
+  /// Catches a helper stuck in a C call that nothing can end. The form reads two bytes of standard
+  /// input, and the test writes only one. The first Ctrl-C asks the helper to stop, and the call
+  /// never reads the flag, so the form keeps running. A second after the gap kills the helper, and
+  /// the pane learns the user did it.
   func testASecondCtrlCEndsAFormStuckInACallTheInterruptNeverReaches() async throws {
     let clock = ManualClock()
     let killed = KilledPIDs()
     let host = try makeHost(clock: clock, killed: killed)
     let channel = openTestRepl(host: host, history: [])
     let events = ReplEvents(channel)
-    let repl = try start(channel)
+    let repl = try start(channel, countsInput: true)
 
     expect(await attached(events))
 
-    repl.write("(do (print \"reading\") (flush) (file/read stdin 1))\n")
+    repl.write(Self.stuckInAReadForm)
 
     expect(await waitUntil { events.lastEvaluating == true })
     expect(await repl.waitForOutput("reading"), repl.standardOutput)
-
-    // The helper prints just before the read. An interrupt that lands before the read begins would
-    // stop the form at the call, so the first press waits until the main thread is blocked.
-    expect(await waitUntilBlocked(repl.pid), "the form never blocked in the read")
+    expect(await formBeganItsRead(repl), "the form never began its read")
 
     XCTAssertEqual(channel.interruptPressed(), .stop)
 

@@ -16,6 +16,7 @@ final class ReplProcess: @unchecked Sendable {
   let process: HelperHandle
 
   private let input = Pipe()
+  private let countsInput: Bool
   private let output = Pipe()
   private let error = Pipe()
   private let lock = NSLock()
@@ -35,11 +36,17 @@ final class ReplProcess: @unchecked Sendable {
   /// `errorLag` holds each chunk of standard error back that long before the test can read it.
   /// Standard output and standard error are separate pipes, and a loaded machine can deliver output
   /// first. A test sets the lag to force that order every time.
+  ///
+  /// `countsInput` keeps this process's read end of the input pipe open, so `unreadInput` can say
+  /// when the helper took what the test wrote. A write to a helper that has gone then no longer
+  /// fails, so only a test that needs the count asks for it.
   init(
     address: String, environment: [String: String], arguments: [String] = [], shell: Bool = false,
     session: Bool = false, login: Bool = false, direct: Bool = false, prelude: String = "",
-    wrapped: Bool = false, errorLag: Duration? = nil
+    wrapped: Bool = false, errorLag: Duration? = nil, countsInput: Bool = false
   ) throws {
+    self.countsInput = countsInput
+
     let words = ["repl", "--socket", address] + arguments
     let helper = ScriptFixtures.helper().path
     let executable: URL
@@ -95,7 +102,8 @@ final class ReplProcess: @unchecked Sendable {
       deadlines: [HelperDeadline(after: .seconds(90), signal: SIGKILL)])
 
     // The helper holds its own copies. Without these closes the readers never see the pipes end.
-    try? input.fileHandleForReading.close()
+    if !countsInput { try? input.fileHandleForReading.close() }
+
     try? output.fileHandleForWriting.close()
     try? error.fileHandleForWriting.close()
 
@@ -134,6 +142,7 @@ final class ReplProcess: @unchecked Sendable {
   /// Starts the helper with `terminal` as its standard streams, so Janet's line editor runs in its
   /// full mode.
   init(address: String, environment: [String: String], terminal: PseudoTerminal) throws {
+    countsInput = false
     process = try HelperHandle.spawn(
       executable: ScriptFixtures.helper(), arguments: ["repl", "--socket", address],
       environment: environment, standardInput: .file(terminal.child),
@@ -194,6 +203,10 @@ final class ReplProcess: @unchecked Sendable {
   func write(_ line: String) {
     try? input.fileHandleForWriting.write(contentsOf: Data(line.utf8))
   }
+
+  /// The bytes written to the helper's standard input that nothing has read yet, or -1 when the
+  /// count cannot be read. Only a process started with `countsInput` can read it.
+  var unreadInput: Int32 { countsInput ? unreadBytes(in: input) : -1 }
 
   func closeInput() {
     try? input.fileHandleForWriting.close()
