@@ -172,3 +172,4 @@
 | [20261222-a-string-question-lets-text-replacement-rewrite-what-is-typed](20261222-a-string-question-lets-text-replacement-rewrite-what-is-typed.md) | A `string` question's field lets text replacement rewrite what the user types | open |
 | [20261223-vm-setup-stops-when-homebrew-does-not-trust-tarts-dependency](20261223-vm-setup-stops-when-homebrew-does-not-trust-tarts-dependency.md) | `make ui-test-setup UI_TEST_RUNNER=vm` stops when Homebrew does not trust Tart's `softnet` dependency | open |
 | [20261223-vm-setup-cannot-install-tart-beside-the-pinned-xcode](20261223-vm-setup-cannot-install-tart-beside-the-pinned-xcode.md) | `make ui-test-setup UI_TEST_RUNNER=vm` cannot install Tart with Homebrew on a Mac that holds the pinned Xcode 26.6 | open |
+| [20261223-a-data-pane-with-one-row-says-1-rows](20261223-a-data-pane-with-one-row-says-1-rows.md) | A data pane with one row says "1 rows" in the status bar | open |
