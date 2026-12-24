@@ -460,6 +460,9 @@ final class MapViewerUITests: UnitermUITestCase {
   /// were not running, and a Quit and Stop Saving that lets the write reach the file. The write is
   /// held open. Cmd-Q waits for it, Cancel keeps the app, and a second Cmd-Q stops the save and
   /// quits with the file as it was.
+  ///
+  /// It judges nothing about the sheet's look. A person reads that in the screenshot it keeps under
+  /// the review id `uterm-083-m1-save-wait-sheet-look`.
   func testQuitWaitsForAHeldSaveAndCanStopIt() throws {
     let file = try makeGeoJSON()
     try plantMap(
@@ -506,10 +509,7 @@ final class MapViewerUITests: UnitermUITestCase {
     app.typeKey("q", modifierFlags: .command)
     XCTAssertTrue(waiting.appears(timeout: 10), "the second quit did not wait")
 
-    let capture = XCTAttachment(screenshot: window.screenshot())
-    capture.name = "quit-waits-for-a-save"
-    capture.lifetime = .keepAlways
-    add(capture)
+    keepForReview(window, check: "uterm-083-m1-save-wait-sheet-look", name: "quit-waits-for-a-save")
 
     window.sheets.firstMatch.buttons["Quit and Stop Saving"].click()
 

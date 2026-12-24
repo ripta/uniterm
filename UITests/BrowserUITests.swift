@@ -316,9 +316,22 @@ final class BrowserUITests: UnitermUITestCase {
 
   /// Catches a browser pane that hides which profile it uses. Every pane shows a profile button at
   /// the end of its toolbar. Clicking it shows a popover that names the default profile, and Escape
-  /// dismisses it. The user confirms where the button sits in a hands-on review.
-  func testEveryBrowserPaneShowsItsProfile() {
-    let app = launchApp()
+  /// dismisses it.
+  ///
+  /// It judges nothing about where the button sits. A person reads that in the screenshots it keeps
+  /// under the review id `uterm-005-m5-profile-button-place`.
+  func testEveryBrowserPaneShowsItsProfile() throws {
+    try showProfile(in: "light")
+  }
+
+  /// As `testEveryBrowserPaneShowsItsProfile`, in dark.
+  func testEveryBrowserPaneShowsItsProfileDark() throws {
+    try showProfile(in: "dark")
+  }
+
+  private func showProfile(in appearance: String) throws {
+    let check = "uterm-005-m5-profile-button-place"
+    let app = launchApp(settings: ["appearance": appearance])
     let window = openBrowser(in: app)
     let button = window.descendants(matching: .any)["browser-profile"]
     let name = app.descendants(matching: .any)["browser-profile-name"]
@@ -327,10 +340,22 @@ final class BrowserUITests: UnitermUITestCase {
     XCTAssertEqual(button.label, "Profile: Default Profile")
     XCTAssertFalse(name.exists, "the profile popover shows before the click")
 
+    settleForScreenshot()
+    keepForReview(window, check: check, name: "\(appearance)-toolbar")
+
     button.click()
 
     XCTAssertTrue(name.appears(timeout: 5), "the click shows no profile name")
     XCTAssertEqual(name.value as? String, "Default Profile")
+
+    // The popover reaches past the window's edge, so the screenshot takes both. The note is the
+    // popover's widest line.
+    let note = app.descendants(matching: .any)["browser-profile-note"]
+
+    XCTAssertTrue(note.appears(timeout: 5), "the popover shows no note")
+    settleForScreenshot()
+    try keepForReview(
+      window, withPopoverAround: note, margin: 64, check: check, name: "\(appearance)-popover")
 
     app.typeKey(.escape, modifierFlags: [])
 

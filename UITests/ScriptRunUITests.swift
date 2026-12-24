@@ -447,12 +447,14 @@ final class ScriptRunUITests: UnitermUITestCase {
   /// loopback page in a tab of its own, then waits until the test has seen the page load. It captures its own tab, the page's
   /// tab, and the map's tab, each by its handle, and writes the three PNGs one after another to its
   /// standard output. Each PNG must be its view's size at the screen's scale, and not one flat
-  /// color. The test cannot prove the images show the right pixels.
+  /// color. The test cannot prove the images show the right pixels. A person reads that in the
+  /// window's screenshot and the three captures it keeps under the review id `uterm-054-m5-program-captures`.
   ///
   /// A map whose tiles failed to load refuses its capture by design, with `tiles-unavailable`. The
   /// test then skips once the terminal's and the page's images have passed, since the machine has no
   /// map to capture.
   func testAScriptCapturesARealTerminalPageAndMap() throws {
+    let capturesCheck = "uterm-054-m5-program-captures"
     let app = launchApp()
     let window = mainWindow(in: app)
     let server = BrowserFixtureServer(scratch: scratch)
@@ -525,6 +527,12 @@ final class ScriptRunUITests: UnitermUITestCase {
         + ((try? String(contentsOfFile: run.errors, encoding: .utf8)) ?? "none"))
     XCTAssertTrue(mapView.appears(timeout: 20), "the script's map pane never showed")
 
+    XCTAssertTrue(
+      waitForForeground(app, activating: true),
+      "uniterm was not frontmost, so no screenshot was taken")
+    settleForScreenshot()
+    keepForReview(window, check: capturesCheck, name: "window")
+
     try write("go\n", to: release)
 
     let result = try XCTUnwrap(waitForFile(run.status), "the shell never finished the script")
@@ -557,6 +565,14 @@ final class ScriptRunUITests: UnitermUITestCase {
       XCTAssertEqual(Array(bytes.prefix(8)), Self.pngSignature, "\(name)'s capture is not a PNG")
       try bytes.write(to: file)
       offset += count
+
+      // The capture is the script's own image, not a screenshot the test takes, so it is kept as
+      // data under the name a review screenshot carries.
+      let kept = XCTAttachment(data: bytes, uniformTypeIdentifier: "public.png")
+
+      kept.name = "review--\(capturesCheck)--\(name)-capture"
+      kept.lifetime = .keepAlways
+      add(kept)
 
       return file
     }

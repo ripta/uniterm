@@ -357,7 +357,8 @@ final class DataViewerUITests: UnitermUITestCase {
         #","filter":"x","sort":{"column":{"segments":["amount"],"occurrence":0},"ascending":false}"#
     )
 
-    let app = launchApp(environment: quitSavesOnly, arguments: closeWindowsOnQuit)
+    let app = launchApp(
+      environment: quitSavesOnly, arguments: closeWindowsOnQuit, settings: ["appearance": "light"])
     let window = mainWindow(in: app)
 
     XCTAssertTrue(window.tables["data-viewer-table"].appears(timeout: 20), "no table")
@@ -365,6 +366,8 @@ final class DataViewerUITests: UnitermUITestCase {
 
     let first = window.tables["data-viewer-table"].cells.element(boundBy: 0)
     XCTAssertTrue(first.staticTexts["dx"].appears(timeout: 5), "the sort did not apply")
+
+    keepLightAndDark(window, check: "uterm-009-m1-table-look", in: app)
 
     app.typeKey("q", modifierFlags: .command)
     XCTAssertTrue(app.wait(for: .notRunning, timeout: 15))
@@ -392,7 +395,7 @@ final class DataViewerUITests: UnitermUITestCase {
 
     try plantViewer(path: file.path)
 
-    let app = launchApp()
+    let app = launchApp(settings: ["appearance": "light"])
     let window = mainWindow(in: app)
     let table = window.tables["data-viewer-table"]
 
@@ -410,6 +413,23 @@ final class DataViewerUITests: UnitermUITestCase {
     XCTAssertTrue(nested.appears(timeout: 10), "the nested table never opened")
     XCTAssertTrue(nested.staticTexts["alpha"].appears(timeout: 5), "no nested row")
     XCTAssertTrue(nested.staticTexts["beta"].exists, "no second nested row")
+
+    let check = "uterm-009-m2-nested-cell-popover"
+
+    // The popover reaches past the window's edge, so the screenshot takes both.
+    settleForScreenshot()
+    try keepForReview(window, withPopoverAround: nested, margin: 48, check: check, name: "light")
+
+    // Settings takes the key window, which may close the popover, so the cell opens again in Dark.
+    chooseAppearance("Dark", in: app)
+
+    if !nested.exists {
+      nestedCell.doubleClick()
+    }
+
+    XCTAssertTrue(nested.staticTexts["beta"].appears(timeout: 10), "no nested table in Dark")
+    settleForScreenshot()
+    try keepForReview(window, withPopoverAround: nested, margin: 48, check: check, name: "dark")
   }
 
   /// Catches a long text cell that cannot be read past the column's edge. A double click opens the
@@ -585,7 +605,7 @@ final class DataViewerUITests: UnitermUITestCase {
   /// choosing Costs shows its one row.
   func testCommandOOpensAWorkbookAndTheSheetPickerSwitchesSheets() throws {
     let file = try makeWorkbook()
-    let app = launchApp()
+    let app = launchApp(settings: ["appearance": "light"])
     let window = mainWindow(in: app)
     _ = waitForTerminal(in: app)
 
@@ -605,6 +625,20 @@ final class DataViewerUITests: UnitermUITestCase {
     XCTAssertTrue(
       window.tables["data-viewer-table"].staticTexts["rent"].appears(timeout: 5),
       "the second sheet's row is not shown")
+
+    keepLightAndDark(window, check: "uterm-009-m4-sheet-picker", in: app)
+  }
+
+  /// Keeps the window in Light, then in Dark, under a review id. The test must have launched in
+  /// Light. It leaves the app in Dark, so it comes last in a test, or before steps that read no
+  /// color.
+  private func keepLightAndDark(_ window: XCUIElement, check: String, in app: XCUIApplication) {
+    settleForScreenshot()
+    keepForReview(window, check: check, name: "light")
+
+    chooseAppearance("Dark", in: app)
+    settleForScreenshot()
+    keepForReview(window, check: check, name: "dark")
   }
 
   /// Catches a relaunch that shows the first sheet again. The saved pane stores the sheet name and
@@ -638,7 +672,7 @@ final class DataViewerUITests: UnitermUITestCase {
 
     try plantViewer(path: file.path)
 
-    let app = launchApp()
+    let app = launchApp(settings: ["appearance": "light"])
     let window = mainWindow(in: app)
 
     XCTAssertTrue(window.tables["data-viewer-table"].appears(timeout: 20), "no table")
@@ -755,6 +789,8 @@ final class DataViewerUITests: UnitermUITestCase {
     let count = findCount(in: window)
     XCTAssertTrue(waitFor(count, timeout: 10) { $0.hasPrefix("1 of 2 matches") })
     XCTAssertTrue(window.staticTexts["data-viewer-find-caption"].exists, "no FIND caption")
+
+    keepLightAndDark(window, check: "uterm-009-m3-filter-and-find-tints", in: app)
 
     window.buttons["data-viewer-find-next"].click()
     XCTAssertTrue(waitFor(count, timeout: 5) { $0.hasPrefix("2 of 2 matches") })

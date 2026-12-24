@@ -249,7 +249,7 @@ final class LayoutUITests: UnitermUITestCase {
       {"weight":0.5,"node":{"kind":"pane","id":2,"applet":\(program)}}]}}]}
       """)
 
-    let app = launchApp()
+    let app = launchApp(settings: ["appearance": "light"])
     let window = mainWindow(in: app)
     let prompt = window.descendants(matching: .any)
       .matching(identifier: "terminal-run-prompt").firstMatch
@@ -257,10 +257,15 @@ final class LayoutUITests: UnitermUITestCase {
     XCTAssertTrue(prompt.appears(timeout: 20), "the Run prompt never showed")
     XCTAssertEqual(paneGroups(in: window).count, 2)
 
-    let shot = XCTAttachment(screenshot: prompt.screenshot())
-    shot.name = "run-prompt-with-close"
-    shot.lifetime = .keepAlways
-    add(shot)
+    // A person judges the prompt's look in these two screenshots.
+    let check = "uterm-001-m7-run-prompt-look"
+
+    settleForScreenshot()
+    keepForReview(window, check: check, name: "light-run-prompt")
+
+    chooseAppearance("Dark", in: app)
+    settleForScreenshot()
+    keepForReview(window, check: check, name: "dark-run-prompt")
 
     window.buttons.matching(identifier: "terminal-run-close-button").firstMatch.click()
 

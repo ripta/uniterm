@@ -637,6 +637,10 @@ final class ScreenshotReviewUITests: UnitermUITestCase {
       (terminal.value as? String ?? "").contains("colors.sh"),
       "the screen still shows the typed path, so the capture is not kept")
 
+    // The colors alone are a review of their own, apart from the capture's.
+    settleForScreenshot()
+    keepForReview(window, check: "uterm-001-m9-terminal-colors", name: "terminal-\(appearance)")
+
     try keepCapture(
       named: "terminal-\(appearance)", of: window.groups["pane-1"], content: terminal, in: app,
       window: window)

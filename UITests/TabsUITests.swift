@@ -39,7 +39,7 @@ final class TabsUITests: UnitermUITestCase {
   /// Cmd-T adds a second tab and shows the bar. Each tab reports its own terminal device, and
   /// Cmd-1 and Cmd-2 switch between them.
   func testNewTabsShowTheBarAndEachRunsItsOwnShell() throws {
-    let app = launchApp()
+    let app = launchApp(settings: ["appearance": "light"])
     let terminal = waitForTerminal(in: app)
     XCTAssertFalse(tab(0, in: app).exists, "a single tab showed the bar")
 
@@ -69,6 +69,17 @@ final class TabsUITests: UnitermUITestCase {
 
     app.typeKey("2", modifierFlags: .command)
     XCTAssertTrue(waitForValue("selected", of: tab(1, in: app)))
+
+    // A person judges the tab bar's look in these two screenshots.
+    let check = "uterm-001-m5-tab-bar-look"
+    let window = app.windows["main-window"]
+
+    settleForScreenshot()
+    keepForReview(window, check: check, name: "light-two-tabs")
+
+    chooseAppearance("Dark", in: app)
+    settleForScreenshot()
+    keepForReview(window, check: check, name: "dark-two-tabs")
   }
 
   /// Catches a hidden tab whose shell keeps its old size through a window resize, so its program
