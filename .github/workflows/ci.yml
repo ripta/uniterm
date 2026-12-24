@@ -222,6 +222,9 @@ jobs:
     #
     # A step stopped at its own limit fails, and the steps after it still run. Only the job limit
     # cancels them, and with them the upload of the test results and the kept log.
+    #
+    # A step's limit ends its shell, not what the shell started. So the test step gives its tests a
+    # deadline under its limit, and the runner script ends them there.
     timeout-minutes: 70
     strategy:
       fail-fast: false
@@ -259,7 +262,12 @@ jobs:
         timeout-minutes: 38
         env:
           GIT_ALLOW_PROTOCOL: file
-        run: make test-app-shard SHARD=${{ strategy.job-index }} SHARDS=${{ strategy.job-total }}
+        run: |
+          # The runner script ends the tests at this deadline, keeps the log, and fails. The step's
+          # own timeout ends only its shell, and the tests would run on under the steps below. The 3
+          # minutes between the two are for ending the run, the kept log, and the list of reaches.
+          export UNITERM_UI_DEADLINE=$(( $(date +%s) + 35 * 60 ))
+          make test-app-shard SHARD=${{ strategy.job-index }} SHARDS=${{ strategy.job-total }}
 
       # Reports each process outside the build that this shard reached, from the test step's list.
       #
@@ -298,9 +306,9 @@ jobs:
         if: always() && ((steps.test.outcome != 'success' && steps.test.outcome != 'skipped') || steps.reaches.outcome == 'failure')
         timeout-minutes: 2
         run: |
-          # A test step that failed already collected its log. A step its timeout stopped has none, and
-          # neither has a shard whose tests passed and whose reach check failed. Its gesture records
-          # name the cause of a reach.
+          # A test step that failed already collected its log, and so did one whose tests reached their
+          # deadline. A step its own timeout stopped has none, and neither has a shard whose tests
+          # passed and whose reach check failed. Its gesture records name the cause of a reach.
           if [[ -f ".build/DerivedData-test/ui-test-kept-log-shard-${{ strategy.job-index }}.txt.gz" ]]; then
             echo "The test step already kept its log, skipping kept log collection"
             exit 0

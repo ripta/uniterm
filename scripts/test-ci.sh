@@ -2068,8 +2068,9 @@ expect_start_failure "a declined Touch ID prompt is named as one" \
 expect_start_failure "a run that is not authorized still names the Accessibility permission" \
   "Not authorized for performing UI testing actions." "Grant Accessibility permission" "Touch ID"
 
-# SIGTERM reaches the runner while its test command still runs. Two fifos hold the fake command until
-# the signal has landed, so the test needs no sleep.
+# A signal reaches the runner while its test command still runs. Two fifos hold the fake command, so
+# the test needs no sleep. SIGTERM ends the command with the runner, so only the SIGKILL case, which
+# runs no trap, releases it.
 mkfifo "$scratch/runner-ready" "$scratch/runner-release"
 cat >"$scratch/runner-wait" <<'FAKE'
 #!/usr/bin/env bash
@@ -2164,7 +2165,6 @@ PATH="$runner_bin:$PATH" UNITERM_UI_LOCK_HELD=1 UNITERM_UI_LOCK_FILE="$scratch/r
 runner_pid=$!
 read -r _ <"$scratch/runner-ready"
 kill -TERM "$runner_pid"
-echo release >"$scratch/runner-release"
 status=0
 wait "$runner_pid" || status=$?
 expect_runner "a run ended by SIGTERM still lists its reaches" 143 "$status" "com.google.Chrome, pid 4023"
@@ -2511,6 +2511,160 @@ HOME="$fake_home" PATH="$runner_bin:$PATH" UNITERM_UI_LOCK_HELD=1 UNITERM_UI_REC
   bash "$root/scripts/run-ui-tests.sh" false >"$scratch/runner-stdout" 2>"$scratch/runner-stderr" || status=$?
 expect_runner "a failing run whose record cannot be read still fails" 1 "$status" \
   "warning: this run goes on, and the apps it reaches are not recorded."
+
+# A stop must end the test command with the runner. A shell holds a signal until its foreground
+# command ends, so a runner that waited on its command in the foreground left the tests running after
+# a CI step's timeout. This command is never released, and it leaves a child of its own behind.
+cat >"$scratch/runner-family" <<'FAKE'
+#!/usr/bin/env bash
+sleep 300 &
+echo "$$ $!" >"$1"
+wait
+FAKE
+chmod +x "$scratch/runner-family"
+
+# Starts the runner around the unreleased command, in the background, and waits for the command's
+# pids. Arguments: any environment assignments for the runner.
+start_held_runner() {
+  rm -rf "$UNITERM_UI_RECORD_DIR"
+  rm -f "$scratch/runner-pids"
+  env PATH="$runner_bin:$PATH" UNITERM_UI_LOCK_HELD=1 UNITERM_UI_LOCK_FILE="$scratch/runner.lock" \
+    UNITERM_UI_PRODUCTS="$reach_products" UNITERM_UI_RUN_GRACE=5 "$@" \
+    bash "$root/scripts/run-ui-tests.sh" "$scratch/runner-family" "$scratch/runner-pids" \
+    >"$scratch/runner-stdout" 2>"$scratch/runner-stderr" &
+  runner_pid=$!
+
+  local waited=0
+  while [[ ! -s "$scratch/runner-pids" ]] && ((waited < 100)); do
+    sleep 0.2
+    waited=$((waited + 1))
+  done
+  read -r held_pid held_child <"$scratch/runner-pids"
+}
+
+# Waits up to 30 s for the held runner to end, and checks its status, its stderr, and that the
+# command and its child are gone. A runner that is still there is killed, with its command.
+expect_held_runner_ends() {
+  local name="$1" want="$2" expected="$3" waited=0 status=0
+
+  while kill -0 "$runner_pid" 2>/dev/null && ((waited < 150)); do
+    sleep 0.2
+    waited=$((waited + 1))
+  done
+
+  if kill -0 "$runner_pid" 2>/dev/null; then
+    kill -KILL "$runner_pid" "$held_pid" "$held_child" 2>/dev/null || true
+    wait "$runner_pid" 2>/dev/null || true
+    echo "FAIL: $name: the runner still ran after 30 s" >&2
+    cat "$scratch/runner-stderr" >&2
+    exit 1
+  fi
+
+  wait "$runner_pid" || status=$?
+
+  if [[ "$status" != "$want" ]] || ! grep -qF -- "$expected" "$scratch/runner-stderr"; then
+    kill -KILL "$held_pid" "$held_child" 2>/dev/null || true
+    echo "FAIL: $name: expected exit $want and \"$expected\" on stderr; got exit $status" >&2
+    cat "$scratch/runner-stderr" >&2
+    exit 1
+  fi
+
+  if kill -0 "$held_pid" 2>/dev/null || kill -0 "$held_child" 2>/dev/null; then
+    kill -KILL "$held_pid" "$held_child" 2>/dev/null || true
+    echo "FAIL: $name: the test command or its child outlived the runner" >&2
+    cat "$scratch/runner-stderr" >&2
+    exit 1
+  fi
+
+  echo "PASS: $name"
+}
+
+start_held_runner RUNNER_LOG_FIXTURE="$scratch/runner-reaches"
+kill -TERM "$runner_pid"
+expect_held_runner_ends "a runner ended by SIGTERM ends its test command and what it started" 143 \
+  "com.google.Chrome, pid 4023"
+
+# The UI test runner app is started by the system, not by the test command, so it is no child of it.
+# It is told by the products folder it runs from. A copy of `sleep` there stands in for it, signed
+# again as the watchdog's copy is.
+sweep_products="$scratch/sweep-products"
+mkdir -p "$sweep_products/Debug"
+cp /bin/sleep "$sweep_products/Debug/UITests-Runner"
+codesign --force --sign - "$sweep_products/Debug/UITests-Runner" 2>/dev/null
+"$sweep_products/Debug/UITests-Runner" 300 &
+sweep_pid=$!
+
+start_held_runner UNITERM_UI_PRODUCTS="$sweep_products"
+kill -TERM "$runner_pid"
+expect_held_runner_ends "a runner that ends its run names each process of the build it ends" 143 \
+  "ending process $sweep_pid, which runs from the build's products"
+
+if kill -0 "$sweep_pid" 2>/dev/null; then
+  kill -KILL "$sweep_pid" 2>/dev/null || true
+  echo "FAIL: a process that runs from the build's products outlived the runner" >&2
+  exit 1
+fi
+{
+  wait "$sweep_pid" || true
+} 2>/dev/null
+echo "PASS: a runner that ends its run ends the processes that run from the build's products"
+
+# The runner owns the end of a run that reaches its deadline, so a CI step's own timeout never has to.
+start_held_runner UNITERM_UI_DEADLINE="$(($(date +%s) + 2))"
+expect_held_runner_ends "a run that reaches its deadline is ended, and fails" 1 \
+  "error: the UI test run reached its deadline"
+
+rm -f "$scratch/runner-began"
+status="$(UNITERM_UI_PRODUCTS="$reach_products" UNITERM_UI_DEADLINE="$(($(date +%s) - 1))" \
+  run_runner touch "$scratch/runner-began")"
+expect_runner "a run whose deadline has passed fails" 1 "$status" "error: the UI test run reached its deadline"
+if [[ -e "$scratch/runner-began" ]]; then
+  echo "FAIL: a run whose deadline had passed still started its test command" >&2
+  exit 1
+fi
+echo "PASS: a run whose deadline has passed starts no test command"
+
+status="$(UNITERM_UI_PRODUCTS="$reach_products" UNITERM_UI_DEADLINE="$(($(date +%s) + 3600))" run_runner true)"
+expect_runner "a run that ends before its deadline passes" 0 "$status" ""
+
+# The command's output passes through a writer of the runner's own. A run whose output was lost must
+# not pass, as it did not while the command and the writer were one pipeline.
+#
+# The reader of the runner's output is gone before the command writes its line.
+cat >"$scratch/runner-late-line" <<'FAKE'
+#!/usr/bin/env bash
+sleep 1
+echo "a line of output"
+FAKE
+chmod +x "$scratch/runner-late-line"
+
+set +e
+PATH="$runner_bin:$PATH" UNITERM_UI_LOCK_HELD=1 UNITERM_UI_LOCK_FILE="$scratch/runner.lock" \
+  UNITERM_UI_PRODUCTS="$reach_products" \
+  bash "$root/scripts/run-ui-tests.sh" "$scratch/runner-late-line" 2>"$scratch/runner-stderr" | true
+status="${PIPESTATUS[0]}"
+set -e
+if [[ "$status" -eq 0 ]]; then
+  echo "FAIL: a run whose output could not be written passed" >&2
+  cat "$scratch/runner-stderr" >&2
+  exit 1
+fi
+echo "PASS: a run whose output cannot be written fails"
+
+status="$(UNITERM_UI_PRODUCTS="$reach_products" UNITERM_UI_DEADLINE=soon run_runner true)"
+expect_runner "a deadline that is not a time fails the run" 64 "$status" "UNITERM_UI_DEADLINE"
+
+# The shard's test step sets the deadline, and its own timeout must leave the runner time to end the
+# run, keep the log, and list the reaches. At a tie the step's timeout would win, and leave the tests
+# running.
+shard_step="$(awk '/- name: Shard / { found = 1; next } found && /^      - / { exit } found' "$root/.github/workflows/ci.yml")"
+shard_limit="$(sed -n 's/^        timeout-minutes: \([0-9]*\)$/\1/p' <<<"$shard_step")"
+shard_deadline="$(sed -n 's/.*UNITERM_UI_DEADLINE=.*+ \([0-9]*\) \* 60.*/\1/p' <<<"$shard_step")"
+if [[ -z "$shard_limit" || -z "$shard_deadline" ]] || ((shard_limit - shard_deadline < 3)); then
+  echo "FAIL: the shard's deadline of \"$shard_deadline\" min is not 3 min under its step limit of \"$shard_limit\" min" >&2
+  exit 1
+fi
+echo "PASS: the shard's deadline leaves 3 minutes of its step limit"
 
 # A new worktree must find the main checkout's Ghostty cache. A worktree with its own empty cache
 # rebuilds Ghostty and fetches its packages, which fails while a package host is down.

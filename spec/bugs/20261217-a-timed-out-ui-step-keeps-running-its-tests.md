@@ -1,7 +1,8 @@
 # A UI Test Step Stopped by Its Timeout Keeps Running Its Tests
 
-**Status:** open
-**Estimate:** small; one design call
+**Status:** fixed 2026-12-23
+**Fixed:** 2026-12-23. See "Resolution".
+**Estimate:** medium; no open design decisions
 
 ## Observed
 
@@ -50,3 +51,35 @@ This needs a design call.
 ## Found by
 
 UTERM-060 M7, which read this run as the proof that the evidence uploads at the test step's time limit.
+
+## Resolution
+
+Triage run on 2026-12-23. The cause is reproduced away from CI, and fixed with the third option.
+
+- Reproduced: `scripts/run-ui-tests.sh` ran a command that sleeps for 40 s. A SIGTERM or a SIGINT to the script left
+  the script and the command running 4 s later. A SIGTERM to the `lockf` that wraps the script ended `lockf` alone.
+  The script trapped both signals, and a shell holds a signal until its foreground command ends.
+- The third option is the complete one. Between a CI step and `xcodebuild` sit a shell, two `make` runs, two scripts,
+  and `lockf`, and none passes a signal on. So only the script that starts the run can end it. The package tests'
+  `scripts/run-swift-tests.sh` owns its run's end the same way.
+- Fix: `UNITERM_UI_DEADLINE` names a time at which the script ends its run, keeps the log, lists the reaches, and
+  fails. The shard's test step in `ci.yml` sets it 35 minutes ahead, under the step's limit of 38. A run that starts
+  past its deadline starts no test command.
+- The script now runs its command in the background and waits on it. A SIGINT or a SIGTERM to the script ends the run
+  the same way a deadline does.
+- Ending the run ends the command, each process that was under it, and each process that runs from the build's
+  products folder. The system starts the UI test runner and the app under test, so neither is under `xcodebuild`.
+- Proof on a real run, in the VM: `BrowserFullscreenUITests` with a deadline 120 s ahead stopped in its third test.
+  `xcodebuild` printed `BUILD INTERRUPTED`. Three processes from the products folder still ran, and were ended. The
+  kept log was written, the reaches were listed, and the run failed. No crash report was left.
+- Fixtures in `scripts/test-ci.sh` cover a SIGTERM, a deadline reached, a deadline already past, a deadline far
+  ahead, a value that is no time, a process from the products folder, and output that cannot be written. The SIGTERM
+  one failed first, with the script still running after 30 s. A check holds the shard's deadline 3 minutes under its
+  step limit.
+- The older SIGTERM fixture no longer releases its command after the signal. The script now ends that command, and a
+  release written after it would wait for a reader that is gone.
+- Files: `scripts/run-ui-tests.sh`, `scripts/test-ci.sh`, and `.github/workflows/ci.yml`.
+- Checks: `make test-ci`, 274 passes, and `make lint`. `RequestLogServerUITests` passes in the VM through the
+  changed script. The script also ends a held command under macOS's bash 3.2, by SIGTERM and by a deadline.
+- Not covered: the shard's `build-for-testing` runs outside the script. See
+  [20261223-a-ui-build-outlives-its-ci-step-timeout](20261223-a-ui-build-outlives-its-ci-step-timeout.md).

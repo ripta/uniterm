@@ -5,6 +5,12 @@
 # UI tests drive the app through Launch Services and the Accessibility API. Without a GUI session
 # the run cannot start. Without Accessibility permission it fails while enabling automation. This
 # script names those causes instead of leaving a bare xcodebuild failure.
+#
+# The script owns the end of the run it starts. UNITERM_UI_DEADLINE names a time, in seconds since
+# 1970, at which the run is ended and fails. A CI step sets it under its own timeout. That timeout
+# ends only the step's shell, and the tests would run on under the steps that keep the log and the
+# results. A SIGINT or a SIGTERM to this script ends the run the same way. With no deadline named,
+# only a signal ends a run early.
 
 set -euo pipefail
 
@@ -22,6 +28,15 @@ if [[ -z "${UNITERM_UI_LOCK_HELD:-}" ]]; then
 
   UNITERM_UI_LOCK_HELD=1 exec lockf -k "$lock" "$0" "$@"
 fi
+
+deadline="${UNITERM_UI_DEADLINE:-}"
+if [[ -n "$deadline" && ! "$deadline" =~ ^[1-9][0-9]*$ ]]; then
+  echo "error: UNITERM_UI_DEADLINE is \"$deadline\", and must be a time in seconds since 1970." >&2
+  exit 64
+fi
+
+# How long a test command may outlive the signal that ends it.
+grace="${UNITERM_UI_RUN_GRACE:-20}"
 
 printf 'pid %s, started %s, in %s\n' "$$" "$(date '+%H:%M:%S')" "$PWD" >"$holder"
 
@@ -72,6 +87,10 @@ if [[ -n "${UNITERM_UI_KEPT_LOG:-}" ]]; then
 fi
 
 log="$(mktemp "${TMPDIR:-/tmp}/uniterm-ui-tests.XXXXXX")"
+pipe="$log.pipe"
+family="$log.family"
+run=""
+reader=""
 
 # After every run, passing, failing, or interrupted, list each process outside the build that the
 # run opened an automation session into. Under a later testmanagerd, the next run that reaches such a
@@ -109,17 +128,158 @@ on_exit() {
     echo "warning: this run's reaches could not be written to the record of reached apps." >&2
   fi
 
-  rm -f "$log" "$holder"
+  # A stop leaves before the reader has seen the pipe's end, and a process that still holds the pipe
+  # would keep the reader for good.
+  if [[ -n "$reader" ]]; then
+    kill "$reader" 2>/dev/null || true
+  fi
+
+  rm -f "$log" "$pipe" "$family" "$holder"
   exit "$status"
 }
 
-# Ctrl-C and SIGTERM exit through on_exit too, with the status a shell gives each signal.
-trap on_exit EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+descendants() {
+  local child
 
-if "$@" 2>&1 | tee "$log"; then
+  for child in $(pgrep -P "$1" 2>/dev/null); do
+    echo "$child"
+    descendants "$child"
+  done
+}
+
+# Prints when a process started, with its spacing evened out. The fixtures replace `ps` on the path
+# with the record's process table, so this names the system's own.
+started_at() {
+  local started
+
+  started="$(/bin/ps -o lstart= -p "$1" 2>/dev/null)" || return 0
+  # shellcheck disable=SC2086
+  echo $started
+}
+
+# Ends the test command, and every process that was under it. A process the command started can
+# outlive it with launchd as its parent, and would go on driving the screen. Its start time must
+# still match, so a later process that took the pid is left alone.
+end_run() {
+  local child started waited=0
+
+  [[ -n "$run" ]] && kill -0 "$run" 2>/dev/null || return 0
+
+  : >"$family"
+  for child in $(descendants "$run"); do
+    echo "$child $(started_at "$child")" >>"$family"
+  done
+
+  echo "run-ui-tests: ending the test run, pid $run" >&2
+  kill -TERM "$run" 2>/dev/null || true
+
+  while kill -0 "$run" 2>/dev/null && ((waited < grace * 5)); do
+    sleep 0.2
+    waited=$((waited + 1))
+  done
+
+  if kill -0 "$run" 2>/dev/null; then
+    echo "run-ui-tests: the test run outlived the signal by $grace s, so it is killed" >&2
+    kill -KILL "$run" 2>/dev/null || true
+  fi
+
+  while read -r child started; do
+    [[ -n "$started" && "$(started_at "$child")" == "$started" ]] || continue
+
+    echo "run-ui-tests: ending process $child, which the test run left behind" >&2
+    kill -KILL "$child" 2>/dev/null || true
+  done <"$family"
+
+  end_build_processes
+}
+
+# The system starts the UI test runner and the app under test, so neither is under the test command.
+# Each is told by the products folder its executable runs from, the way the after-run list tells the
+# build's own processes. Only a UI run starts anything from that folder.
+end_build_processes() {
+  local pid executable
+
+  while read -r pid executable; do
+    [[ "$executable" == "$UNITERM_UI_PRODUCTS"/* ]] || continue
+
+    echo "run-ui-tests: ending process $pid, which runs from the build's products" >&2
+    kill -TERM "$pid" 2>/dev/null || true
+  done < <(/bin/ps -axo pid=,comm=)
+}
+
+# Ctrl-C and SIGTERM end the run, then exit through on_exit, with the status a shell gives each
+# signal.
+trap on_exit EXIT
+trap 'end_run; exit 130' INT
+trap 'end_run; exit 143' TERM
+
+# The command runs in the background, and the script waits on it. A shell holds a signal until its
+# foreground command ends, so a command in the foreground would run on after a SIGTERM to this script.
+#
+# The command's output goes through a named pipe to `tee`, so `$!` is the command itself and not a
+# pipeline's last member. The command keeps this script's standard input.
+mkfifo "$pipe"
+tee "$log" <"$pipe" &
+reader=$!
+
+reached_deadline=""
+
+if [[ -n "$deadline" ]] && (($(date +%s) >= deadline)); then
+  reached_deadline=1
+  : >"$pipe"
+  status=1
+else
+  "$@" <&0 >"$pipe" 2>&1 &
+  run=$!
+
+  while kill -0 "$run" 2>/dev/null; do
+    if [[ -n "$deadline" ]] && (($(date +%s) >= deadline)); then
+      reached_deadline=1
+      end_run
+      break
+    fi
+
+    sleep 0.5
+  done
+
+  status=0
+  wait "$run" || status=$?
+fi
+
+# A process the command left behind can hold the pipe open. The reader then never sees the pipe's
+# end, so it gets a moment to drain and is then ended.
+waited=0
+
+while kill -0 "$reader" 2>/dev/null && ((waited < 50)); do
+  sleep 0.2
+  waited=$((waited + 1))
+done
+
+# A reader that ended by itself and failed lost some of the output, so a passing run fails. Only a
+# reader that is still there is ended here, and its status says nothing.
+#
+# bash 3.2 prints a "Terminated" notice when it reaps a killed job before `wait` runs. The notice goes
+# to the stream that is open at that moment, so the kill and the wait share one redirection.
+if kill -0 "$reader" 2>/dev/null; then
+  {
+    kill "$reader" || true
+    wait "$reader" || true
+  } 2>/dev/null
+elif ! wait "$reader"; then
+  echo "error: the run's output could not be written in full, so this run fails." >&2
+  if [[ "$status" -eq 0 ]]; then
+    status=1
+  fi
+fi
+reader=""
+
+if [[ "$status" -eq 0 && -z "$reached_deadline" ]]; then
   exit 0
+fi
+
+if [[ -n "$reached_deadline" ]]; then
+  deadline_time="$(date -r "$deadline" '+%H:%M:%S' 2>/dev/null || echo "$deadline")"
+  echo "error: the UI test run reached its deadline, $deadline_time, so it was ended and fails." >&2
 fi
 
 # A cancel or a timeout comes from the Touch ID prompt for Automation Mode, not from a missing
