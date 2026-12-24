@@ -42,6 +42,28 @@ The table sorts paths by these rough rules. A UI test class is `UITests/<Name>UI
 `scripts/`, and the `Makefile`. The rules are good enough to count with. They are not good enough to select with, as
 "Tests reach files by path" shows.
 
+### What the last 60 runs show
+
+Read from GitHub on 2026-12-23, over every attempt of the last 60 runs of `ci`: 35 on pull requests and 25 on `main`.
+
+- 91 macOS jobs were cancelled with "The job was not acquired by Runner of type hosted even after multiple attempts".
+  Each sat queued for about 15 minutes first. 87 were on pull requests and 4 on `main`.
+- On pull requests, about a fifth of package and UI jobs ended that way, and 11 of 73 for each of `swiftpm` and
+  `ghostty-offline`.
+- 14 of the 35 pull request runs were rerun, 44 times in all. 43 of those 44 reruns followed a job no runner took. One
+  followed a test failure. One run needed 11 attempts.
+- A job that a runner did take started at once. The median wait was 0.1 minutes.
+- A passing pull request run took a median of 38.6 minutes from its start to its last macOS job. The 90th percentile
+  was 167 minutes, and the longest was 335.
+- No run on `main` was rerun. Its 4 jobs that no runner took never ran.
+- A UI shard runs for 26 to 32 minutes, and a package job for 23 to 27. `swiftpm` and `ghostty-offline` each run for
+  a median of 0.2 minutes.
+- The 49 UI classes sum to 77.7 minutes of test time in `scripts/ui-test-class-times.txt`.
+
+So the wait is not a queue. It is the chance that a job gets no runner, paid once per macOS job, at 15 minutes and a
+rerun each time. Each job a run does not start removes one such chance. `swiftpm` gates the package and UI jobs, so a
+run whose `swiftpm` gets no runner loses 15 minutes before any test starts.
+
 ### An earlier measurement of package test selection
 
 `spec/reports/20261220-ci-first-try-third-measurement.md` asked whether running only the package test targets a change
