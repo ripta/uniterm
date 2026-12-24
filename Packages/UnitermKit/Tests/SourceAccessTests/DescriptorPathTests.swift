@@ -31,6 +31,13 @@ final class DescriptorPathTests: XCTestCase {
     XCTAssertNil(DescriptorPath.read(-1))
   }
 
+  /// Catches bytes that are not UTF-8 repaired into the path of another file, which a scope check
+  /// would then judge and a viewer open. No volume a test can make holds such a name.
+  func testAPathThatIsNotUTF8IsNoPath() {
+    XCTAssertNil(DescriptorPath.decoded(Array("/s/a".utf8) + [0xFF, 0x2F, 0x62]))
+    XCTAssertEqual(DescriptorPath.decoded(Array("/s/a\u{FFFD}".utf8)), "/s/a\u{FFFD}")
+  }
+
   func testANonASCIIPathDecodes() throws {
     let scratch = try Scratch(self)
 
