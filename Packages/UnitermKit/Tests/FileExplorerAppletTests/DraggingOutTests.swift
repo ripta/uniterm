@@ -694,3 +694,39 @@ final class DraggingOutTests: XCTestCase {
     XCTAssertEqual(pane.applet.userFileSource, "/synthetic/two")
   }
 }
+
+extension DraggingOutTests {
+  /// Catches a pick of a repaired row that also picks the entry which really has that name, and
+  /// then opens it.
+  func testARepairedRowDoesNotPickTheEntryThatReallyHasItsName() async throws {
+    var repaired = FolderEntry.file("a\u{FFFD}")
+    repaired.hasExactName = false
+    let pane = pane(lister: watched(FakeFolders(["/s": [repaired, .file("a\u{FFFD}")]])))
+    await pane.open()
+
+    let row = try XCTUnwrap(pane.view.listing.entries.firstIndex { !$0.hasExactName })
+    pane.table.selectRowIndexes([row], byExtendingSelection: false)
+
+    XCTAssertEqual(pane.tab.pickedEntries, [repaired])
+
+    try await pane.pressReturn()
+
+    XCTAssertTrue(pane.host.openedFiles.isEmpty, "\(pane.host.openedFiles)")
+  }
+
+  /// Catches a pick of one repaired row that also picks another whose name repairs to the same text.
+  func testTwoRowsRepairedToOneTextArePickedApart() async throws {
+    var first = FolderEntry.file("a\u{FFFD}")
+    first.hasExactName = false
+    first.repairedFrom = [UInt8(ascii: "a"), 0xFF]
+    var second = first
+    second.repairedFrom = [UInt8(ascii: "a"), 0xFE]
+
+    let pane = pane(lister: watched(FakeFolders(["/s": [first, second]])))
+    await pane.open()
+
+    pane.table.selectRowIndexes([0], byExtendingSelection: false)
+
+    XCTAssertEqual(pane.tab.pickedEntries.count, 1)
+  }
+}

@@ -206,7 +206,7 @@ public final class FolderLister: Sendable {
       ? FolderSnapshot(state: .complete, realPath: realPath, entries: entries)
       : FolderSnapshot(state: .failed(failure), realPath: nil, entries: [])
 
-    if failure == 0 { last.names = Set(entries.lazy.map { Array($0.name.utf8) }) }
+    if failure == 0 { last.names = Set(entries.lazy.map(\.rowKey)) }
     if failure == EPERM { last.settingApplies = settingApplies(realPath ?? request.path) }
 
     request.continuation.yield(last)

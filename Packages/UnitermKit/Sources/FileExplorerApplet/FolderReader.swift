@@ -105,13 +105,17 @@ enum FolderReader {
 
         guard name != ".", name != ".." else { return nil }
 
+        let repairedFrom =
+          isExact ? nil : UnsafeRawBufferPointer(start: raw, count: length).map { $0 }
+
         var info = stat()
 
         guard status(descriptor, raw, &info, AT_SYMLINK_NOFOLLOW) == 0 else {
           guard errno != ENOENT else { return nil }
 
           return FolderEntry(
-            name: name, isFolder: type == DT_DIR, modified: nil, size: nil, hasExactName: isExact)
+            name: name, isFolder: type == DT_DIR, modified: nil, size: nil, hasExactName: isExact,
+            repairedFrom: repairedFrom)
         }
 
         let mode = info.st_mode & S_IFMT
@@ -137,7 +141,7 @@ enum FolderReader {
           isFolder: isFolder,
           modified: Double(time.tv_sec) + Double(time.tv_nsec) / 1_000_000_000,
           size: isDirectory ? nil : Int64(info.st_size),
-          hasExactName: isExact)
+          hasExactName: isExact, repairedFrom: repairedFrom)
       }
     }
   }

@@ -11,7 +11,7 @@ struct ExplorerNotice: Equatable {
   private let id = UUID()
 }
 
-/// A folder the tab left, and the names that were picked in it.
+/// A folder the tab left, and the rows that were picked in it, by their row keys.
 struct ExplorerPlace: Equatable {
   var path: String
   var picked: Set<[UInt8]>
@@ -85,8 +85,8 @@ final class ExplorerTab: ViewerTab {
   /// dead mount does.
   private(set) var isReadingAgain = false
 
-  /// The picked entries, by the bytes of their names. A name may be picked before its row has
-  /// arrived. It is dropped once a complete listing does not hold it.
+  /// The picked entries, by their row keys. A key may be picked before its row has arrived. It is
+  /// dropped once a complete listing does not hold it.
   private(set) var picked: Set<[UInt8]> = []
 
   /// The folders Back returns to, the latest last.
@@ -211,7 +211,7 @@ final class ExplorerTab: ViewerTab {
   var pickedEntries: [FolderEntry] {
     guard folder.state == .shown, let listing, !picked.isEmpty else { return [] }
 
-    return listing.entries.filter { picked.contains(Array($0.name.utf8)) }
+    return listing.entries.filter { picked.contains($0.rowKey) }
   }
 
   func pick(_ names: Set<[UInt8]>) {

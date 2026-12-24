@@ -228,7 +228,7 @@ final class FolderTableView: NSView, NSTableViewDataSource, NSTableViewDelegate 
     // picked. A name is compared by its bytes, so two that only look alike stay apart.
     let rows =
       picked.isEmpty
-      ? [] : entries.indices.filter { picked.contains(Array(entries[$0].name.utf8)) }
+      ? [] : entries.indices.filter { picked.contains(entries[$0].rowKey) }
     tableView.selectRowIndexes(IndexSet(rows), byExtendingSelection: false)
 
     if !anchors.isEmpty {
@@ -251,7 +251,7 @@ final class FolderTableView: NSView, NSTableViewDataSource, NSTableViewDelegate 
   }
 
   private static func namesMatch(_ old: [FolderEntry], _ new: [FolderEntry]) -> Bool {
-    old.count == new.count && zip(old, new).allSatisfy { $0.name.utf8.elementsEqual($1.name.utf8) }
+    old.count == new.count && zip(old, new).allSatisfy { $0.rowKey == $1.rowKey }
   }
 
   func hold(_ reason: RowHold) {
@@ -266,7 +266,7 @@ final class FolderTableView: NSView, NSTableViewDataSource, NSTableViewDelegate 
     guard holds.removeValue(forKey: reason) != nil else { return }
 
     if !holds.values.contains(visit), let heldEntries {
-      let picked = Set(tableView.selectedRowIndexes.map { Array(entries[$0].name.utf8) })
+      let picked = Set(tableView.selectedRowIndexes.map { entries[$0].rowKey })
       show(heldEntries, picked: picked, visit: visit)
     }
 
@@ -282,7 +282,7 @@ final class FolderTableView: NSView, NSTableViewDataSource, NSTableViewDelegate 
     holds[.drag] = nil
 
     if clicks == 1 {
-      firstPressed = entries.indices.contains(row) ? Array(entries[row].name.utf8) : []
+      firstPressed = entries.indices.contains(row) ? entries[row].rowKey : []
     }
 
     let picked = tableView.selectedRowIndexes
@@ -336,7 +336,7 @@ final class FolderTableView: NSView, NSTableViewDataSource, NSTableViewDelegate 
   /// opens only the entry the first click was on.
   func openClicked(row: Int, modifiers: NSEvent.ModifierFlags = []) {
     guard entries.indices.contains(row),
-      firstPressed.map({ entries[row].name.utf8.elementsEqual($0) }) ?? true
+      firstPressed.map({ entries[row].rowKey == $0 }) ?? true
     else { return }
 
     if modifiers.isDisjoint(with: [.command, .shift]) {
@@ -425,7 +425,7 @@ final class FolderTableView: NSView, NSTableViewDataSource, NSTableViewDelegate 
     guard !isDrawingPick else { return }
 
     revealsPick = false
-    onPick?(Set(tableView.selectedRowIndexes.map { Array(entries[$0].name.utf8) }))
+    onPick?(Set(tableView.selectedRowIndexes.map { entries[$0].rowKey }))
   }
 
   /// Typing a name's first letters picks the matching row. A time or a size is no name.

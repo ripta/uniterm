@@ -20,6 +20,14 @@ struct FolderEntry: Sendable, Equatable {
   /// False when the name on disk is not valid UTF-8, so `name` is a repair that may name no file,
   /// or another one.
   var hasExactName = true
+
+  /// The name's bytes on disk when `name` is a repair of them. It tells the row from another, and
+  /// nothing opens or names a file by it.
+  var repairedFrom: [UInt8]?
+
+  /// What tells one row from another when rows are picked. It is the name's bytes on disk. A repaired
+  /// name's are marked with a zero byte, which no name holds, so they never meet an exact name's.
+  var rowKey: [UInt8] { hasExactName ? Array(name.utf8) : [0] + (repairedFrom ?? Array(name.utf8)) }
 }
 
 /// The listing's order: folders first, then files, each by name.
