@@ -377,7 +377,7 @@ let package = Package(
     .target(
       name: "QuestionsApplet",
       dependencies: ["AppletKit", "QuestionForm", "StatusKit", "Theme"]),
-    // The File Explorer applet: a pane that holds a folder. It reads the folder's real path through
+    // The File Explorer applet: a pane that lists a folder. It reads the folder's real path through
     // SourceAccess, so a program's read scope is checked against it.
     .target(
       name: "FileExplorerApplet",

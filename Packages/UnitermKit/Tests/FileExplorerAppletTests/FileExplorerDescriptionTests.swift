@@ -10,7 +10,8 @@ import XCTest
 final class FileExplorerDescriptionTests: XCTestCase {
   private let restorers = AppletRestorers([
     FileExplorerApplet.restoration(
-      directories: .testing(), realPaths: FolderRealPaths(resolve: { _ in nil }))
+      directories: .testing(), realPaths: FolderRealPaths(resolve: { _ in nil }), lister: .testing()
+    )
   ])
 
   private func description(
@@ -36,7 +37,7 @@ final class FileExplorerDescriptionTests: XCTestCase {
   func testANewPaneSavesItsFolderAsPayloadVersionOne() {
     let applet = FileExplorerApplet(
       start: .resolved(.testing("/synthetic/project")), directories: .testing(),
-      realPaths: FolderRealPaths(resolve: { _ in nil }))
+      realPaths: FolderRealPaths(resolve: { _ in nil }), lister: .testing())
 
     XCTAssertEqual(applet.describe(), description(tabs: [tab("/synthetic/project")]))
   }
@@ -61,14 +62,14 @@ final class FileExplorerDescriptionTests: XCTestCase {
 
     let applet = FileExplorerApplet(
       restoring: try FileExplorerDescription.restore(saved), directories: gate.resolver(),
-      realPaths: FolderRealPaths(resolve: { _ in nil }))
+      realPaths: FolderRealPaths(resolve: { _ in nil }), lister: .testing())
 
     XCTAssertEqual(applet.title, "two")
     XCTAssertEqual(applet.publishedTabs.count, 1)
     XCTAssertEqual(applet.describe(), saved)
 
     applet.start(origin: .restore)
-    applet.goHome()
+    applet.tab.goHome()
     gate.openAll()
     await applet.settle()
 

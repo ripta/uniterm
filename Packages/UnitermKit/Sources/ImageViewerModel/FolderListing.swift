@@ -1,3 +1,4 @@
+import AppletKit
 import Darwin
 import Foundation
 import SourceAccess
@@ -30,22 +31,14 @@ public enum FolderListing {
     images.sorted { lhs, rhs in
       switch sort {
       case .name:
-        return nameOrder(lhs.name, rhs.name) == .orderedAscending
+        return NameOrder.compare(lhs.name, rhs.name) == .orderedAscending
 
       case .dateModified:
         if lhs.modified != rhs.modified { return lhs.modified > rhs.modified }
 
-        return nameOrder(lhs.name, rhs.name) == .orderedAscending
+        return NameOrder.compare(lhs.name, rhs.name) == .orderedAscending
       }
     }
-  }
-
-  public static func nameOrder(_ lhs: String, _ rhs: String) -> ComparisonResult {
-    let order = lhs.localizedStandardCompare(rhs)
-
-    guard order == .orderedSame else { return order }
-
-    return lhs.compare(rhs, options: .literal)
   }
 
   /// The index to land on when the image named `name`, last modified at `modified`, is wanted. The
@@ -70,12 +63,12 @@ public enum FolderListing {
   private static func isBefore(_ lhs: ListedImage, _ rhs: ListedImage, sort: ImageSort) -> Bool {
     switch sort {
     case .name:
-      return nameOrder(lhs.name, rhs.name) == .orderedAscending
+      return NameOrder.compare(lhs.name, rhs.name) == .orderedAscending
 
     case .dateModified:
       if lhs.modified != rhs.modified { return lhs.modified > rhs.modified }
 
-      return nameOrder(lhs.name, rhs.name) == .orderedAscending
+      return NameOrder.compare(lhs.name, rhs.name) == .orderedAscending
     }
   }
 }

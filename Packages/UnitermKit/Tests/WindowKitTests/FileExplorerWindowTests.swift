@@ -18,7 +18,9 @@ final class FileExplorerWindowTests: XCTestCase {
   private var folders: [String: String] = [:]
   private var explorers: [FileExplorerApplet] = []
 
-  private func makeFixture(realPaths: FolderRealPaths = FolderRealPaths()) -> ScriptingFixture {
+  private func makeFixture(
+    realPaths: FolderRealPaths = FolderRealPaths(), lister: FolderLister = FolderLister()
+  ) -> ScriptingFixture {
     let fixture = ScriptingFixture(
       declarations: ScriptingFixture.declarations + [FileExplorerApplet.typeDeclaration])
     let directories = fixture.directories
@@ -28,7 +30,7 @@ final class FileExplorerWindowTests: XCTestCase {
 
       let applet = FileExplorerApplet(
         start: fixture.requestedStarts.last ?? nil, directories: directories,
-        realPaths: realPaths)
+        realPaths: realPaths, lister: lister)
       explorers.append(applet)
 
       return applet
@@ -156,6 +158,9 @@ final class FileExplorerWindowTests: XCTestCase {
   /// again. The frame calls `focus()` only for a press that leaves the keyboard outside the pane,
   /// and AppKit has moved it in before the press reaches the frame.
   func testAClickIntoAnExplorerResolvesItsFolderAgain() async throws {
+    let folder = try makeRealFolder()
+    XCTAssertTrue(FileManager.default.createFile(atPath: folder + "/entry", contents: nil))
+
     let asked = Mutex<[String]>([])
     let fixture = makeFixture(
       realPaths: FolderRealPaths(resolve: { path in
@@ -165,7 +170,7 @@ final class FileExplorerWindowTests: XCTestCase {
     let (controller, pane) = try fixture.openWindow()
 
     _ = try await fixture.openPane(
-      kind: "file-explorer", beside: pane, axis: nil, directory: "/synthetic/project",
+      kind: "file-explorer", beside: pane, axis: nil, directory: folder,
       access: .remoteControlled)
 
     let explorer = try XCTUnwrap(explorers.first)
@@ -184,14 +189,21 @@ final class FileExplorerWindowTests: XCTestCase {
       NSPoint(x: explorer.view.bounds.midX, y: explorer.view.bounds.midY), to: nil)
     let hit = try XCTUnwrap(content.hitTest(content.superview?.convert(point, from: nil) ?? point))
 
-    XCTAssertTrue(hit === explorer.view)
-    XCTAssertTrue(window.makeFirstResponder(hit))
-    hit.mouseDown(
-      with: try XCTUnwrap(
+    let table = explorer.explorer.listing.tableView
+    XCTAssertTrue(hit.isDescendant(of: table), "the click landed on \(hit)")
+    XCTAssertTrue(window.makeFirstResponder(table))
+
+    let press = { (type: NSEvent.EventType) in
+      try XCTUnwrap(
         NSEvent.mouseEvent(
-          with: .leftMouseDown, location: point, modifierFlags: [], timestamp: 0,
+          with: type, location: point, modifierFlags: [], timestamp: 0,
           windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
-          pressure: 1)))
+          pressure: 1))
+    }
+
+    // A table tracks a press until its release, so the release is queued first.
+    NSApplication.shared.postEvent(try press(.leftMouseUp), atStart: false)
+    table.mouseDown(with: try press(.leftMouseDown))
 
     await explorer.settle()
 
@@ -209,16 +221,20 @@ final class FileExplorerWindowTests: XCTestCase {
     let released = DispatchSemaphore(value: 0)
     defer { released.signal() }
 
-    let pending = FolderRealPaths(resolve: { path in
+    let pending = FolderLister(read: { path, _, report in
       _ = released.wait(timeout: .now() + 10)
-      return path
+      report(.opened(realPath: path))
+      return 0
     })
-    let failed = FolderRealPaths(resolve: { _ in nil })
+    let failed = FolderLister(read: { _, _, report in
+      report(.opened(realPath: nil))
+      return 0
+    })
 
-    for (realPaths, state) in [(pending, "pending"), (failed, "failed")] {
+    for (lister, state) in [(pending, "pending"), (failed, "failed")] {
       explorers = []
 
-      let fixture = makeFixture(realPaths: realPaths)
+      let fixture = makeFixture(lister: lister)
       let (controller, pane) = try fixture.openWindow()
       let created = try record(
         try await fixture.openPane(
@@ -250,7 +266,8 @@ final class FileExplorerWindowTests: XCTestCase {
   func testARefusedDescriptionKeepsItsExactBytes() throws {
     let restorers = AppletRestorers([
       FileExplorerApplet.restoration(
-        directories: .testing(), realPaths: FolderRealPaths(resolve: { _ in nil }))
+        directories: .testing(), realPaths: FolderRealPaths(resolve: { _ in nil }),
+        lister: FolderLister())
     ])
 
     for (raw, version, payload) in [

@@ -682,6 +682,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let directories = self.directories
     let explorerDirectories = self.explorerDirectories
     let folderRealPaths = FolderRealPaths()
+    let folderLister = FolderLister()
     let canvasExportPicker = canvasSavePicker()
 
     // Canvases keep their scenes beside the layout file. The layout's persistence turns the store's
@@ -705,7 +706,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       QuestionsApplet.restoration(),
       CanvasApplet.restoration(sidecars: canvasSidecars, savePicker: canvasExportPicker),
       FileExplorerApplet.restoration(
-        directories: explorerDirectories, realPaths: folderRealPaths),
+        directories: explorerDirectories, realPaths: folderRealPaths, lister: folderLister),
     ]
 
     #if DEBUG
@@ -758,7 +759,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
       case .fileExplorer:
         return FileExplorerApplet(
-          start: directory, directories: explorerDirectories, realPaths: folderRealPaths)
+          start: directory, directories: explorerDirectories, realPaths: folderRealPaths,
+          lister: folderLister)
 
       case .hosted(let typeID):
         #if DEBUG

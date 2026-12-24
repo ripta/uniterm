@@ -3,8 +3,8 @@ import AppletKit
 import StatusKit
 import Theme
 
-/// The explorer's pane. It shows no listing yet: the waiting view while the folder is checked, a
-/// message when a restored folder cannot be found, and otherwise nothing.
+/// The explorer's pane: the listing over a status line. The waiting view stands in for both until
+/// the folder answers, and a message when it cannot be found or read.
 ///
 /// Its accessibility value is the folder's path, so VoiceOver can say which folder the pane holds.
 @MainActor
@@ -14,29 +14,54 @@ final class FileExplorerView: NSView {
     folderIdentifier: "file-explorer-waiting-folder",
     buttonIdentifier: "file-explorer-waiting-home-button")
 
+  private static let statusHeight: CGFloat = 22
+
   let waitingView = DirectoryWaitingView(labels: FileExplorerView.waitingLabels)
   let message = NSTextField(wrappingLabelWithString: "")
+  let listing: FolderTableView
+  let status = NSTextField(labelWithString: "")
 
   override var isFlipped: Bool { true }
 
   override var acceptsFirstResponder: Bool { true }
 
-  /// Runs each time the view takes the keyboard. A click puts it here without a call to the
-  /// applet's `focus()`, since AppKit moves the keyboard before the pane's frame sees the press.
+  /// Runs each time the user or the applet puts the keyboard here, in the table or in the pane.
   var onTakeKeyboard: (() -> Void)?
+
+  /// True while the pane moves the keyboard it holds from one of its views to another.
+  private var isMovingKeyboard = false
 
   override func becomeFirstResponder() -> Bool {
     guard super.becomeFirstResponder() else { return false }
 
-    onTakeKeyboard?()
+    tookKeyboard()
 
     return true
   }
 
-  override init(frame frameRect: NSRect) {
-    super.init(frame: frameRect)
+  private func tookKeyboard() {
+    if !isMovingKeyboard { onTakeKeyboard?() }
+  }
+
+  init(times: ExplorerTimes, subscribe: TimeChangeObserver.Subscribe) {
+    listing = FolderTableView(times: times, subscribe: subscribe)
+
+    super.init(frame: .zero)
 
     wantsLayer = true
+
+    listing.isHidden = true
+    listing.tableView.onTakeKeyboard = { [weak self] in self?.tookKeyboard() }
+    listing.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(listing)
+
+    status.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+    status.lineBreakMode = .byTruncatingMiddle
+    status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    status.isHidden = true
+    status.translatesAutoresizingMaskIntoConstraints = false
+    status.setAccessibilityIdentifier("file-explorer-status")
+    addSubview(status)
 
     waitingView.autoresizingMask = [.width, .height]
     waitingView.frame = bounds
@@ -50,15 +75,27 @@ final class FileExplorerView: NSView {
     message.setAccessibilityIdentifier("file-explorer-message")
     addSubview(message)
 
-    // The margins yield when the view is narrower than them, as it is before its first layout.
-    let leading = message.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16)
-    let trailing = message.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16)
-    leading.priority = .init(999)
-    trailing.priority = .init(999)
+    // The margins and the status line's height yield when the view is smaller than them, as it is
+    // before its first layout.
+    let yielding = [
+      message.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+      message.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+      status.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+      status.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+      listing.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Self.statusHeight),
+    ]
 
-    NSLayoutConstraint.activate([
-      message.centerYAnchor.constraint(equalTo: centerYAnchor), leading, trailing,
-    ])
+    for constraint in yielding { constraint.priority = .init(999) }
+
+    NSLayoutConstraint.activate(
+      yielding + [
+        message.centerYAnchor.constraint(equalTo: centerYAnchor),
+        listing.topAnchor.constraint(equalTo: topAnchor),
+        listing.leadingAnchor.constraint(equalTo: leadingAnchor),
+        listing.trailingAnchor.constraint(equalTo: trailingAnchor),
+        status.centerYAnchor.constraint(
+          equalTo: bottomAnchor, constant: -Self.statusHeight / 2),
+      ])
 
     setAccessibilityElement(true)
     setAccessibilityRole(.group)
@@ -72,34 +109,92 @@ final class FileExplorerView: NSView {
     fatalError("init(coder:) is not supported")
   }
 
-  /// Draws the folder's state. The keyboard follows the waiting view in and out, since AppKit
-  /// leaves a hidden first responder in place.
-  func show(_ folder: FileExplorerFolder) {
-    let checking = folder.state == .checking
-    let responder = window?.firstResponder
-    let movesKeyboard = responder === (checking ? self : waitingView)
-
-    waitingView.folder = folder.path
-    waitingView.isHidden = !checking
-
+  /// Draws the tab. The keyboard follows what shows, since AppKit leaves a hidden first responder
+  /// in place.
+  func show(_ tab: ExplorerTab) {
+    let held = holdsKeyboard
+    let folder = tab.folder
     let path = StatusText.bounded(
       folder.path, maximumBytes: DirectoryWaitingView.maximumFolderBytes)
 
-    message.stringValue = folder.state == .missing ? "\u{201C}\(path)\u{201D} cannot be found." : ""
-    message.isHidden = folder.state != .missing
+    let failure: String? =
+      switch (folder.state, tab.listing?.state) {
+      case (.missing, _): "\u{201C}\(path)\u{201D} cannot be found."
+      case (.shown, .failed(let code)):
+        "\u{201C}\(path)\u{201D} could not be read: \(String(cString: strerror(code)))."
+      default: nil
+      }
+
+    let waiting = tab.isWaiting
+    let listed = folder.state == .shown && !waiting && failure == nil ? tab.listing : nil
+
+    waitingView.folder = folder.path
+    waitingView.isHidden = !waiting
+
+    message.stringValue = failure ?? ""
+    message.isHidden = failure == nil
+
+    listing.show(listed?.entries ?? [])
+    listing.isHidden = listed == nil
+
+    let line = Self.statusLine(listed, in: folder.title, isReadingAgain: tab.isReadingAgain)
+
+    status.stringValue = line ?? ""
+    status.isHidden = line == nil
+
     setAccessibilityValue(path)
 
-    if movesKeyboard { takeKeyboard() }
+    if held, window?.firstResponder !== keyboardTarget {
+      isMovingKeyboard = true
+      takeKeyboard()
+      isMovingKeyboard = false
+    }
   }
 
-  /// Takes the keyboard. The waiting view holds it while it shows.
+  /// What the status line reads, or nil when it has nothing to say. A folder read again after a
+  /// failure has no rows to count.
+  private static func statusLine(
+    _ listed: FolderSnapshot?, in folder: String, isReadingAgain: Bool
+  ) -> String? {
+    let name = StatusText.bounded(folder, maximumBytes: DirectoryWaitingView.maximumFolderBytes)
+
+    guard let listed else { return isReadingAgain ? "Reading \(name) again" : nil }
+
+    let line = count(listed, in: name)
+
+    return isReadingAgain ? "\(line), reading again" : line
+  }
+
+  private static func count(_ snapshot: FolderSnapshot, in name: String) -> String {
+    let noun = snapshot.entries.count == 1 ? "item" : "items"
+    let line = "\(snapshot.entries.count.formatted()) \(noun) in \(name)"
+
+    return snapshot.state == .reading ? "\(line) so far" : line
+  }
+
+  private var holdsKeyboard: Bool {
+    let responder = window?.firstResponder
+
+    return responder === self || responder === waitingView || responder === listing.tableView
+  }
+
+  private var keyboardTarget: NSView {
+    if !waitingView.isHidden { return waitingView }
+
+    return listing.isHidden ? self : listing.tableView
+  }
+
+  /// Takes the keyboard. The waiting view holds it while it shows, and the table while it does.
   func takeKeyboard() {
-    window?.makeFirstResponder(waitingView.isHidden ? self : waitingView)
+    window?.makeFirstResponder(keyboardTarget)
   }
 
   func apply(_ palette: ThemePalette) {
+    appearance = NSAppearance(named: palette.flavor.isDark ? .darkAqua : .aqua)
     layer?.backgroundColor = palette[.base].cgColor
     message.textColor = palette[.subtext1].nsColor
+    status.textColor = palette[.subtext1].nsColor
     waitingView.apply(palette)
+    listing.apply(palette)
   }
 }

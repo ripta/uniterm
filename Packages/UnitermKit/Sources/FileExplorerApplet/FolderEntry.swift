@@ -1,0 +1,76 @@
+import AppletKit
+
+/// One entry of a folder, as one listing saw it.
+struct FolderEntry: Sendable, Equatable {
+  var name: String
+
+  /// True for what the catalog takes for a folder, a link to one included. A package is not one.
+  var isFolder: Bool
+
+  /// The modification time in seconds since the epoch, or nil when the entry could not be read. A
+  /// link's is its own.
+  var modified: Double?
+
+  /// The size of the entry itself in bytes, or nil for a folder and for an entry that could not be
+  /// read. A package shows the size of its directory entry, and a link to anything but a folder the
+  /// size of the link.
+  var size: Int64?
+}
+
+/// The listing's order: folders first, then files, each by name.
+enum FolderOrder {
+  static func precedes(_ lhs: FolderEntry, _ rhs: FolderEntry) -> Bool {
+    if lhs.isFolder != rhs.isFolder { return lhs.isFolder }
+
+    return NameOrder.compare(lhs.name, rhs.name) == .orderedAscending
+  }
+
+  /// `sorted` with `batch` merged into it. Each new entry is placed by a binary search, so a large
+  /// folder costs few name comparisons for each batch.
+  static func merging(_ sorted: [FolderEntry], _ batch: [FolderEntry]) -> [FolderEntry] {
+    var result: [FolderEntry] = []
+    result.reserveCapacity(sorted.count + batch.count)
+
+    var taken = 0
+
+    for entry in batch.sorted(by: precedes) {
+      let next = place(of: entry, in: sorted, from: taken)
+
+      result.append(contentsOf: sorted[taken..<next])
+      result.append(entry)
+      taken = next
+    }
+
+    result.append(contentsOf: sorted[taken...])
+
+    return result
+  }
+
+  /// Where `entry` stands in `sorted`, or nil when it is not there.
+  static func index(of entry: FolderEntry, in sorted: [FolderEntry]) -> Int? {
+    let index = place(of: entry, in: sorted, from: 0)
+
+    guard index < sorted.count, sorted[index].name == entry.name else { return nil }
+
+    return index
+  }
+
+  /// The first index at or after `start` whose entry does not precede `entry`.
+  private static func place(of entry: FolderEntry, in sorted: [FolderEntry], from start: Int) -> Int
+  {
+    var low = start
+    var high = sorted.count
+
+    while low < high {
+      let middle = (low + high) / 2
+
+      if precedes(sorted[middle], entry) {
+        low = middle + 1
+      } else {
+        high = middle
+      }
+    }
+
+    return low
+  }
+}

@@ -1,8 +1,7 @@
 import Dispatch
-import SourceAccess
 import Synchronization
 
-/// Resolves every link in a folder's path, off the main thread, on a queue of the explorer's own.
+/// Finds a folder's real path, off the main thread, on a queue of the explorer's own.
 ///
 /// A resolve can park its thread for as long as a dead network mount takes to answer. Requests for
 /// one path share one resolve in flight, and at most `maximumInFlight` distinct paths are resolved
@@ -33,11 +32,11 @@ public final class FolderRealPaths: Sendable {
   private let queue: DispatchQueue
   private let state = Mutex(State())
 
+  /// With no `resolve`, a folder's path is the one its listing would report.
   public init(
-    resolve: @escaping Resolve = { ReadScope.resolve([$0])[$0] },
-    maximumInFlight: Int = FolderRealPaths.defaultMaximumInFlight
+    resolve: Resolve? = nil, maximumInFlight: Int = FolderRealPaths.defaultMaximumInFlight
   ) {
-    self.resolve = resolve
+    self.resolve = resolve ?? { FolderReader.realPath(of: $0) }
     self.maximumInFlight = max(1, maximumInFlight)
     self.queue = DispatchQueue(
       label: "dev.uniterm.file-explorer.real-path", qos: .userInitiated, attributes: .concurrent)

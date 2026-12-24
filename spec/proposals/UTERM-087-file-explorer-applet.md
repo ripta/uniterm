@@ -40,6 +40,9 @@
   at a time. The terminal's check of a directory behaves the same way for a call in the kernel. An explorer request
   still waiting for a slot is withdrawn at the close and never starts, as is a folder check that Go to Home Folder
   replaces. Amended 2026-12-23; see Decision Log.
+- ADR-07, no carve-out: eight explorer listings parked at once make every later explorer listing wait, in every explorer
+  pane, until one returns. No other applet is affected. A helper process that uniterm can end would remove this, and
+  `spec/ideas.md` holds that idea under "File explorer: run folder calls in a helper process".
 
 ## Summary
 
@@ -81,6 +84,9 @@ Rationale: the list shows the details beside each name, and it fits a narrow pan
 pushes deep paths to the right. Columns keep the whole path in view but need a wide pane.
 
 **Decided by:** user, 2026-12-22
+**Pending override:** show no size for a package. A package is listed as a file, and the only size a single read gives
+for one is that of its directory entry, which says nothing about what the package holds. Keeping the text as written
+means an app shows a size of a few hundred bytes or less. Recommended by the UTERM-087 M3 implementer.
 
 ### The Modified column shows a time today and a date otherwise
 
@@ -793,10 +799,11 @@ An explorer pane exists, opens from the launcher, and comes back after a relaunc
 
 ### M3: The listing
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - The pane lists every entry of its folder, hidden files included, folders first, then files, each sorted by name
-- Each row shows an icon, the name, the modified time, and the size, and a folder shows no size
+- Each row shows an icon, the name, the modified time, and the size, and a folder shows no size. An entry that cannot
+  be read is listed with no time and no size. Amended 2026-12-23; see Decision Log
 - A folder's icon is filled and a file's icon is an outline
 - A package is listed as a file
 - Names sort by the comparison the image viewer's listing uses, so `file2` comes before `file10`
@@ -812,6 +819,41 @@ An explorer pane exists, opens from the launcher, and comes back after a relaunc
 - VoiceOver reads each row's name, kind, modified time, and size
 - A listing that macOS refuses shows that the folder could not be read, and never shows an empty folder. Amended
   2026-12-23; see Decision Log
+
+**As built:**
+
+- One open of the folder gives a listing its entries and its real path, and both reach the pane together. A program's
+  read scope is checked against that path. Until the first entries are in, and after a listing fails, no read scope
+  holds the folder.
+- Taking the keyboard still resolves the folder's path again. When it leads elsewhere than the listing did, as after a
+  link was pointed at another folder, the folder is listed again. The old rows and the old path stay until the new
+  listing is complete. Meanwhile the status line ends "reading again", or reads "Reading <folder> again" under a failure
+  message. A path that no longer opens is withheld from read scopes at once. Nothing else lists a folder again until
+  M6, which can use the same state for its refreshes.
+- That check opens the folder as the listing does and asks the descriptor for its path, not `realpath`. The two spell
+  some folders differently, such as one named through `/System/Volumes/Data`, which would then be listed again at every
+  focus. So would a folder that cannot be opened. It is listed again once it opens.
+- The check's own wait shows nothing. On a mount that does not answer, the rows stay as they were.
+- The picked rows stay picked by name over a new listing.
+- The explorer lists folders on a queue of its own, at most 8 at a time. A listing that waits for a slot is withdrawn
+  when the pane closes or Go to Home Folder replaces it. One already in the kernel stops at its next entry.
+- The pane shows the waiting view until the first entries arrive, and Go to Home Folder works for that whole time.
+  With all 8 slots held by listings that do not return, it changes the folder, but home's listing waits too. A large
+  folder shows as it arrives, and the status line ends "so far" until it is all read. A listing that stalls
+  after its first entries keeps those rows, and has no way out until M4.
+- A listing that fails, at the open or part way, shows no rows. The pane says the folder could not be read, with the
+  system's reason. M4 adds the permission message and the ways out.
+- A link's time is its own, and so is its size, but a link to a folder is a folder and shows none. Its target says
+  only whether it is a folder. A dangling link is listed as a file.
+- A package is listed as a file, so it shows the size of its directory entry. See the Pending override on "One view: a
+  list of one folder".
+- A date after today shows as a date, since a time alone would read as today.
+- VoiceOver reads a row from its cells: the name, the kind from the icon's description, the modified time as shown,
+  and the size. The full time is the cell's tooltip.
+- The name column takes the width the other two leave, so the columns are not resized by hand. Several rows can be
+  picked, and nothing acts on them yet.
+- The name order moved to `AppletKit`, where the image viewer's listing reads it too.
+- The full package suite and the UI class `FileExplorerUITests` were run in the VM.
 
 ### M4: Moving through folders and opening files
 
@@ -1206,6 +1248,17 @@ Amended 2026-12-23; see Decision Log.
 - 2026-12-23: The user accepted the ADR-05 P4 deviation for a folder check or real-path resolve parked in the kernel
   when the pane closes, which the M2 run had added as a best guess. The user also widened it to a listing. The entry
   said only "a folder check or a real-path resolve", and gave no count of the calls that can be parked.
+
+- 2026-12-23 (M3 implementer, override pending): a package shows the size of its directory entry, as "One view: a list
+  of one folder" says, since only a folder shows none there. That size says nothing about what the package holds. A
+  Pending override on the decision recommends no size for a package.
+- 2026-12-23 (run best guess): M3's check said "Each row shows an icon, the name, the modified time, and the size, and
+  a folder shows no size". It now adds that an entry that cannot be read shows no time and no size, since there is
+  nothing to show. A folder that can be listed but not searched gives names only, and its entries are listed that way,
+  so it never looks empty.
+- 2026-12-23 (run best guess, for the user to rule on): M3 adds an ADR-07 deviation under "ADR Deviations", which held
+  no entry for ADR-07. At most 8 listings run at once, shared by every explorer pane, so 8 that never return make every
+  later one wait.
 
 ## References
 
