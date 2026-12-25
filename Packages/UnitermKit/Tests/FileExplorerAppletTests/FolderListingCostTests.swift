@@ -158,7 +158,7 @@ final class FolderListingCostTests: XCTestCase {
   private func sample(_ lister: FolderLister, _ folder: Folder) async -> Sample {
     var sample = Sample()
     let heartbeat = Heartbeat()
-    let watch = lister.makeWatch {}
+    let watch = lister.makeWatch { _ in }
     let (changes, changed) = AsyncStream.makeStream(of: Void.self)
     let links = lister.makeLinks { changed.yield() }
     var entries: [FolderEntry] = []
@@ -187,7 +187,7 @@ final class FolderListingCostTests: XCTestCase {
 
     sample.kinds = milliseconds(since: start)
     sample.gap = heartbeat.stop()
-    watch?.stop()
+    watch.stop()
     links.stop()
 
     return sample

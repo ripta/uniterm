@@ -404,7 +404,7 @@ final class RefreshTests: XCTestCase {
     let second = try XCTUnwrap(
       pane.applet.openTab(startingIn: .testing("/t"), for: nil, byGroupOwner: false))
     await pane.applet.settle()
-    XCTAssertEqual(streams.live, ["/s", "/t"])
+    XCTAssertEqual(streams.live.sorted(), ["/s", "/t"])
 
     _ = pane.applet.selectTab(id: pane.applet.publishedTabs.all[0].id)
     pane.tab.go(to: "/s/m")
@@ -412,14 +412,16 @@ final class RefreshTests: XCTestCase {
     XCTAssertEqual(streams.live.sorted(), ["/s/m", "/t"])
 
     _ = await pane.applet.closeTabs(ids: [second])
+    await pane.applet.settle()
     XCTAssertEqual(streams.live, ["/s/m"])
 
     _ = pane.applet.reopenTab(
       stamp: try XCTUnwrap(pane.applet.closedTabStamps.first), startingIn: nil, select: false)
     await pane.applet.settle()
-    XCTAssertEqual(streams.live, ["/s/m", "/t"])
+    XCTAssertEqual(streams.live.sorted(), ["/s/m", "/t"])
 
     pane.applet.close()
+    await pane.applet.settle()
     XCTAssertEqual(streams.live, [])
   }
 
@@ -519,17 +521,14 @@ final class RefreshTests: XCTestCase {
     XCTAssertEqual(pane.applet.savedDescription(), saved)
   }
 
-  /// Catches a watch started, or the events of one handled, on the main thread, and a pane that
-  /// does not answer while a watch does not start.
-  func testAWatchIsStartedAndHandledOffTheMainThread() async {
+  /// Catches a pane that does not answer while a watch does not start.
+  func testAPaneAnswersWhileAWatchDoesNotStart() async {
     let release = DispatchSemaphore(value: 0)
     defer { release.signal() }
     let entered = DispatchSemaphore(value: 0)
-    let onMain = Mutex<[Bool]>([])
     var watching = streams.watching
     let open = watching.open
     watching.open = { path, deliver in
-      onMain.withLock { $0.append(Thread.isMainThread) }
       entered.signal()
       _ = release.wait(timeout: .now() + 10)
 
@@ -546,7 +545,6 @@ final class RefreshTests: XCTestCase {
       }
     }
     XCTAssertTrue(isStarting)
-    XCTAssertEqual(onMain.withLock { $0 }, [false])
 
     pane.tab.goHome()
     XCTAssertEqual(pane.applet.currentDirectory, "/synthetic/home")
@@ -555,43 +553,6 @@ final class RefreshTests: XCTestCase {
     release.signal()
     await pane.applet.settle()
     XCTAssertEqual(pane.names, ["h"])
-  }
-
-  /// Catches events of a real stream filtered or merged on the main thread.
-  func testARealEventIsFilteredAndMergedOffTheMainThread() async throws {
-    let folder = try makeRealFolder()
-    let filtered = Mutex<[Bool]>([])
-    let merged = Mutex<[Bool]>([])
-    var watching = FolderWatching.system
-    let open = watching.open
-    watching.open = { path, deliver in
-      open(path) { events in
-        filtered.withLock { $0.append(Thread.isMainThread) }
-        deliver(events)
-      }
-    }
-    watching.clock = ThreadRecordingClock { onMain in merged.withLock { $0.append(onMain) } }
-
-    let pane = pane(
-      folder,
-      lister: FolderLister(looking: liveLookupPool(), watching: watching))
-    await pane.open()
-
-    let shown = expectation(description: "the change shows")
-    shown.assertForOverFulfill = false
-    let onChange = pane.tab.onChange
-    pane.tab.onChange = { [weak tab = pane.tab] old in
-      onChange?(old)
-
-      if tab?.listing?.entries.map(\.name) == ["a"] { shown.fulfill() }
-    }
-    XCTAssertTrue(FileManager.default.createFile(atPath: folder + "/a", contents: nil))
-    await fulfillment(of: [shown], timeout: 10)
-
-    XCTAssertFalse(filtered.withLock { $0 }.isEmpty)
-    XCTAssertFalse(merged.withLock { $0 }.isEmpty)
-    XCTAssertEqual(filtered.withLock { $0.filter { $0 } }, [], "filtered on the main thread")
-    XCTAssertEqual(merged.withLock { $0.filter { $0 } }, [], "merged on the main thread")
   }
 
   /// Catches a real folder whose changes reach no pane, a folder entered through a link included.
@@ -631,27 +592,6 @@ final class RefreshTests: XCTestCase {
 
     XCTAssertEqual(pane.names, [])
     XCTAssertEqual(pane.applet.userFileSource, folder + "/target")
-  }
-
-  private struct ThreadRecordingClock: WatchClock {
-    let record: @Sendable (_ onMain: Bool) -> Void
-    private let real = DispatchWatchClock()
-
-    init(record: @escaping @Sendable (_ onMain: Bool) -> Void) {
-      self.record = record
-    }
-
-    func now() -> Double {
-      record(Thread.isMainThread)
-      return real.now()
-    }
-
-    func schedule(after delay: Double, _ work: @escaping @Sendable () -> Void) {
-      real.schedule(after: delay) { [record] in
-        record(Thread.isMainThread)
-        work()
-      }
-    }
   }
 
   private func mainQueueTurn() async {

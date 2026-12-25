@@ -8,11 +8,15 @@ public enum LookupAppMessage: Equatable, Sendable {
 
   /// Lists a folder through one open of it. `folder` comes first, then the names in batches, and
   /// `listed` ends them.
-  case list(request: UInt64, listing: LookupListing, path: LookupPath)
+  ///
+  /// With a `watch` other than 0, the open folder is watched under that number before a name is
+  /// read. A later listing that names the number keeps the stream, unless the folder has moved.
+  case list(request: UInt64, watch: UInt64, path: LookupPath)
 
   /// Watches until `stop` names the same request. `watching` or `failed` answers the setup.
   case watch(request: UInt64, target: LookupWatchTarget, path: LookupPath)
 
+  /// Ends the watch a `watch` request set up, or the folder watch of the number a listing gave.
   case stop(request: UInt64)
   case makeBookmark(request: UInt64, path: LookupPath)
   case resolveBookmark(request: UInt64, bookmark: Data)
@@ -23,9 +27,6 @@ public enum LookupAppMessage: Equatable, Sendable {
   /// Nobody wants the request's answer any more. A request not yet answered is then answered
   /// `withdrawn`, once its call has returned, and one already answered is left alone.
   case withdraw(request: UInt64)
-
-  /// A held listing may read its entries.
-  case proceed(request: UInt64)
 
   var wireType: UInt8 {
     switch self {
@@ -38,7 +39,6 @@ public enum LookupAppMessage: Equatable, Sendable {
     case .resolveBookmark: return 7
     case .open: return 8
     case .withdraw: return 9
-    case .proceed: return 10
     }
   }
 
@@ -49,9 +49,9 @@ public enum LookupAppMessage: Equatable, Sendable {
     case .hello(let version):
       body.put(version)
 
-    case .list(let request, let listing, let path):
+    case .list(let request, let watch, let path):
       body.put(request)
-      body.put(listing.rawValue)
+      body.put(watch)
       body.put(path: path)
 
     case .info(let request, let path), .makeBookmark(let request, let path),
@@ -64,7 +64,7 @@ public enum LookupAppMessage: Equatable, Sendable {
       body.put(target.rawValue)
       body.put(path: path)
 
-    case .stop(let request), .withdraw(let request), .proceed(let request):
+    case .stop(let request), .withdraw(let request):
       body.put(request)
 
     case .resolveBookmark(let request, let bookmark):
@@ -99,13 +99,7 @@ public enum LookupAppMessage: Equatable, Sendable {
       message = .info(request: try reader.u64(), path: try reader.path())
 
     case 3:
-      let request = try reader.u64()
-
-      guard let listing = LookupListing(rawValue: try reader.u8()) else {
-        throw WireError.badValue("an unknown kind of listing")
-      }
-
-      message = .list(request: request, listing: listing, path: try reader.path())
+      message = .list(request: try reader.u64(), watch: try reader.u64(), path: try reader.path())
 
     case 4:
       let request = try reader.u64()
@@ -132,9 +126,6 @@ public enum LookupAppMessage: Equatable, Sendable {
 
     case 9:
       message = .withdraw(request: try reader.u64())
-
-    case 10:
-      message = .proceed(request: try reader.u64())
 
     default:
       throw WireError.unknownType(type)

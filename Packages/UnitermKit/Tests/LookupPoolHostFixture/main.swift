@@ -8,6 +8,9 @@ import LookupWire
 //
 //   ask <tag> terminal|pane|nopane info|list <path>
 //   withdraw <tag>
+//   watch <tag> <path>
+//   relist <tag> <path>
+//   stop <tag>
 //   helpers
 //   quit
 //
@@ -93,7 +96,7 @@ struct SpokenLink: LookupHelperLink {
 
 func describe(_ event: LookupEvent) -> String {
   switch event {
-  case .opened: return "opened"
+  case .opened(_, let isWatched): return isWatched ? "opened watched" : "opened"
   case .entries(let entries): return "entries \(entries.count)"
   case .restarted: return "restarted"
   case .watching: return "watching"
@@ -114,6 +117,16 @@ let pool = LookupPool(
     real: LookupHelperStarter(
       location: HelperLocation(url: URL(fileURLWithPath: CommandLine.arguments[1])))))
 var tickets: [String: LookupTicket] = [:]
+var watches: [String: LookupWatchHandle] = [:]
+
+/// Lists a folder under the tag's watch, which the listing starts.
+@MainActor
+func list(_ tag: String, _ path: LookupPath) {
+  say("asked \(tag)")
+  tickets[tag] = pool.start(.list(path, watch: watches[tag]), for: .pane) {
+    say("event \(tag) \(describe($0))")
+  }
+}
 
 say("ready \(getpid())")
 
@@ -132,10 +145,30 @@ while let line = readLine() {
       continue
     }
 
-    let lookup: Lookup = words[3] == "list" ? .list(path, .plain) : .info(path, followsLink: true)
+    let lookup: Lookup =
+      words[3] == "list" ? .list(path, watch: nil) : .info(path, followsLink: true)
 
     say("asked \(tag)")
     tickets[tag] = pool.start(lookup, for: asker) { say("event \(tag) \(describe($0))") }
+
+  case "watch" where words.count >= 3, "relist" where words.count >= 3:
+    let tag = words[1]
+    let text = line.split(separator: " ", maxSplits: 2).map(String.init)[2]
+
+    guard let path = LookupPath(text) else {
+      say("bad \(line)")
+      continue
+    }
+
+    if words[0] == "watch" {
+      watches[tag] = pool.makeFolderWatch { say("watch \(tag) \($0)") }
+    }
+
+    list(tag, path)
+
+  case "stop" where words.count == 2:
+    say("stop \(words[1])")
+    watches[words[1]]?.stop()
 
   case "withdraw" where words.count == 2:
     say("withdraw \(words[1])")

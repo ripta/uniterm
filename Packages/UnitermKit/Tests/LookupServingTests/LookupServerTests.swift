@@ -13,6 +13,9 @@ private struct ScriptedLookups: LookupOperations {
   var onList: @Sendable (LookupPath) -> [LookupEntry] = { _ in [] }
   var listing: (@Sendable (() -> Bool, ([LookupEntry]) -> Void) -> Void)?
   var onWatch: @Sendable (@escaping @Sendable () -> Void) -> LookupWatch = { _ in LookupWatch {} }
+  var onFolderWatch: @Sendable (@escaping @Sendable () -> Void) -> LookupFolderWatch = { _ in
+    LookupFolderWatch(arm: { _ in true }, stop: {})
+  }
 
   func info(_ path: LookupPath) -> Result<LookupInfo, LookupFailure> { onInfo(path) }
 
@@ -37,6 +40,10 @@ private struct ScriptedLookups: LookupOperations {
     .success(onWatch(changed))
   }
 
+  func folderWatch(changed: @escaping @Sendable () -> Void) -> LookupFolderWatch {
+    onFolderWatch(changed)
+  }
+
   func makeBookmark(_ path: LookupPath) -> Result<Data, LookupFailure> { .success(path.bytes) }
 
   func resolveBookmark(_ bookmark: Data)
@@ -48,6 +55,30 @@ private struct ScriptedLookups: LookupOperations {
   }
 
   func open(_ path: LookupPath) -> Result<Int32, LookupFailure> { .failure(.posix(ENOENT)) }
+}
+
+private final class Steps: @unchecked Sendable {
+  private let lock = NSLock()
+  private var steps: [String] = []
+
+  var all: [String] { lock.withLock { steps } }
+
+  func add(_ step: String) {
+    lock.withLock { steps.append(step) }
+  }
+}
+
+private final class Changes: @unchecked Sendable {
+  private let lock = NSLock()
+  private var changed: (@Sendable () -> Void)?
+
+  func set(_ body: @escaping @Sendable () -> Void) {
+    lock.withLock { changed = body }
+  }
+
+  func report() {
+    lock.withLock { changed }?()
+  }
 }
 
 /// The server in this process, on one end of a socketpair.
@@ -111,9 +142,10 @@ final class LookupServerTests: XCTestCase {
         [LookupEntry(name: asked.bytes == raw ? name : Data("wrong".utf8), kind: .folder)]
       }))
 
-    try channel.send(.list(request: 1, listing: .plain, path: path))
+    try channel.send(.list(request: 1, watch: 0, path: path))
 
-    XCTAssertEqual(try channel.receive().message, .folder(request: 1, realPath: path))
+    XCTAssertEqual(
+      try channel.receive().message, .folder(request: 1, realPath: path, isWatched: false))
     XCTAssertEqual(
       try channel.receive().message,
       .entries(request: 1, entries: [LookupEntry(name: name, kind: .folder)]))
@@ -134,7 +166,7 @@ final class LookupServerTests: XCTestCase {
         return LookupWatch {}
       }))
 
-    try channel.send(.watch(request: 1, target: .folder, path: try XCTUnwrap(LookupPath("/a"))))
+    try channel.send(.watch(request: 1, target: .file, path: try XCTUnwrap(LookupPath("/a"))))
 
     XCTAssertEqual(try channel.receive().message, .watching(request: 1))
     XCTAssertEqual(try channel.receive().message, .changed(request: 1))
@@ -157,7 +189,7 @@ final class LookupServerTests: XCTestCase {
 
     let path = try XCTUnwrap(LookupPath("/a"))
 
-    try channel.send(.watch(request: 1, target: .folder, path: path))
+    try channel.send(.watch(request: 1, target: .file, path: path))
     XCTAssertEqual(started.wait(timeout: .now() + 30), .success)
 
     try channel.send(.stop(request: 1))
@@ -266,8 +298,9 @@ final class LookupServerTests: XCTestCase {
 
     let path = try XCTUnwrap(LookupPath("/a"))
 
-    try channel.send(.list(request: 1, listing: .plain, path: path))
-    XCTAssertEqual(try channel.receive().message, .folder(request: 1, realPath: path))
+    try channel.send(.list(request: 1, watch: 0, path: path))
+    XCTAssertEqual(
+      try channel.receive().message, .folder(request: 1, realPath: path, isWatched: false))
     XCTAssertEqual(
       try channel.receive().message,
       .entries(request: 1, entries: [LookupEntry(name: Data("a".utf8), kind: .folder)]))
@@ -283,34 +316,98 @@ final class LookupServerTests: XCTestCase {
     XCTAssertEqual(try channel.receive().message, .withdrawn(request: 1))
   }
 
-  /// Catches a held listing that reads its names before uniterm says to, so a change between the
-  /// read and the watch is missed, and one that never ends once it is withdrawn instead.
-  func testAHeldListingReadsNoNameUntilItMayProceed() throws {
-    let read = DispatchSemaphore(value: 0)
+  /// Catches a watch armed after a name is read, so a change between the two is missed.
+  func testTheFolderIsWatchedBeforeItsFirstNameIsRead() throws {
+    let steps = Steps()
     let channel = try serve(
-      ScriptedLookups(listing: { _, batch in
-        read.signal()
-        batch([LookupEntry(name: Data("a".utf8), kind: .folder)])
-      }))
+      ScriptedLookups(
+        listing: { _, batch in
+          steps.add("read")
+          batch([LookupEntry(name: Data("a".utf8), kind: .folder)])
+        },
+        onFolderWatch: { _ in
+          LookupFolderWatch(
+            arm: { path in
+              steps.add("arm \(path.text ?? "?")")
+              return true
+            }, stop: {})
+        }))
+    let path = try XCTUnwrap(LookupPath("/a"))
+
+    try channel.send(.list(request: 1, watch: 5, path: path))
+
+    XCTAssertEqual(
+      try channel.receive().message, .folder(request: 1, realPath: path, isWatched: true))
+    _ = try channel.receive()
+    XCTAssertEqual(try channel.receive().message, .listed(request: 1))
+    XCTAssertEqual(steps.all, ["arm /a", "read"])
+  }
+
+  /// Catches a second listing of a watch that opens a second watch, a change reported under another
+  /// number, a stop that leaves the watch running, and a number used again that finds the old one.
+  func testListingsOfOneWatchShareItUntilItIsStopped() throws {
+    let steps = Steps()
+    let changes = Changes()
+    let channel = try serve(
+      ScriptedLookups(
+        listing: { _, _ in },
+        onFolderWatch: { changed in
+          steps.add("made")
+          changes.set(changed)
+
+          return LookupFolderWatch(arm: { _ in false }, stop: { steps.add("stopped") })
+        }))
     let path = try XCTUnwrap(LookupPath("/a"))
 
     for request in [UInt64(1), 2] {
-      try channel.send(.list(request: request, listing: .held, path: path))
-      XCTAssertEqual(try channel.receive().message, .folder(request: request, realPath: path))
+      try channel.send(.list(request: request, watch: 5, path: path))
+      XCTAssertEqual(
+        try channel.receive().message,
+        .folder(request: request, realPath: path, isWatched: false))
+      XCTAssertEqual(try channel.receive().message, .listed(request: request))
     }
 
-    XCTAssertEqual(read.wait(timeout: .now() + 0.2), .timedOut)
+    XCTAssertEqual(steps.all, ["made"])
 
-    try channel.send(.proceed(request: 1))
-    XCTAssertEqual(
-      try channel.receive().message,
-      .entries(request: 1, entries: [LookupEntry(name: Data("a".utf8), kind: .folder)]))
-    XCTAssertEqual(try channel.receive().message, .listed(request: 1))
+    changes.report()
+    XCTAssertEqual(try channel.receive().message, .changed(request: 5))
 
-    try channel.send(.withdraw(request: 2))
-    XCTAssertEqual(try channel.receive().message, .withdrawn(request: 2))
-    XCTAssertEqual(read.wait(timeout: .now()), .success)
-    XCTAssertEqual(read.wait(timeout: .now()), .timedOut, "the withdrawn listing was read")
+    try channel.send(.stop(request: 5))
+    try channel.send(.list(request: 3, watch: 5, path: path))
+    _ = try channel.receive()
+    _ = try channel.receive()
+
+    XCTAssertEqual(steps.all, ["made", "stopped", "made"])
+  }
+
+  /// Catches a stop that waits for the start of its watch, which can block for as long as a mount
+  /// does not answer.
+  func testAWatchThatIsStillStartingIsStoppedWithoutWaiting() throws {
+    let release = DispatchSemaphore(value: 0)
+    let started = DispatchSemaphore(value: 0)
+    let stopped = DispatchSemaphore(value: 0)
+    let channel = try serve(
+      ScriptedLookups(onFolderWatch: { _ in
+        LookupFolderWatch(
+          arm: { _ in
+            started.signal()
+            release.wait()
+
+            return false
+          }, stop: { stopped.signal() })
+      }))
+
+    defer { release.signal() }
+
+    let path = try XCTUnwrap(LookupPath("/a"))
+
+    try channel.send(.list(request: 1, watch: 5, path: path))
+    XCTAssertEqual(started.wait(timeout: .now() + 30), .success)
+
+    try channel.send(.stop(request: 5))
+
+    XCTAssertEqual(stopped.wait(timeout: .now() + 30), .success)
+    release.signal()
   }
 
   /// Catches a second request under a number that is still out, whose replies uniterm could not
@@ -348,7 +445,7 @@ final class LookupServerTests: XCTestCase {
     let path = try XCTUnwrap(LookupPath("/a"))
 
     for request in 1...UInt64(count) {
-      try channel.send(.watch(request: request, target: .folder, path: path))
+      try channel.send(.watch(request: request, target: .file, path: path))
       XCTAssertEqual(try channel.receive().message, .watching(request: request))
     }
 

@@ -49,7 +49,6 @@ final class LookupOperationsTests: XCTestCase {
       operations.list(linkedFolder, opened: { _ in true }, wanted: { true }) { _ in }, loop)
     XCTAssertEqual(operations.open(linkedFile).failure, loop)
     XCTAssertEqual(operations.open(through).failure, loop)
-    XCTAssertEqual(operations.watch(.folder, linkedFolder) {}.failure, loop)
     XCTAssertEqual(operations.watch(.file, linkedFile) {}.failure, loop)
     XCTAssertEqual(operations.makeBookmark(through).failure, loop)
   }

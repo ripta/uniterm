@@ -83,16 +83,6 @@ public struct LookupEntry: Equatable, Sendable {
   }
 }
 
-/// How a folder is listed.
-public enum LookupListing: UInt8, Sendable, Equatable {
-  /// The entries follow the folder's path at once.
-  case plain = 0
-
-  /// The entries wait until uniterm says to go on, so it can watch the folder before the first is
-  /// read. The call keeps its place meanwhile.
-  case held = 1
-}
-
 /// Why a lookup gave no answer of its own.
 public enum LookupFailure: Error, Equatable, Sendable {
   /// A call failed with this `errno`.
@@ -102,11 +92,8 @@ public enum LookupFailure: Error, Equatable, Sendable {
   case notRegularFile(LookupKind)
 }
 
-/// What a watch follows.
+/// What a `watch` request follows. A folder is watched by the listing of it instead.
 public enum LookupWatchTarget: UInt8, Sendable, Equatable {
-  /// A folder and everything under it, through FSEvents.
-  case folder = 1
-
   /// One file, through its descriptor.
   case file = 2
 }

@@ -78,6 +78,12 @@ public final class FileExplorerApplet: Applet {
   /// The question that waits for the user's answer, if one does. A test waits for it.
   private var pendingQuestion: Task<Void, Never>?
 
+  /// The look at whether the keyboard has left the pane. A test waits for it.
+  private var pendingFocusCheck: Task<Void, Never>?
+
+  /// Whether a window is the key one. A test supplies its own, since its windows are never key.
+  var windowIsKey: (NSWindow) -> Bool = { $0.isKeyWindow }
+
   /// A pane in `start`. A resolved directory shows at once, a held one is checked when the pane
   /// starts, and none shows the home folder.
   public convenience init(
@@ -211,6 +217,31 @@ public final class FileExplorerApplet: Applet {
     tab.onChange = { [weak self, weak tab] old in
       if let tab { self?.tabDidChange(tab, from: old) }
     }
+    tab.isFocused = { [weak self, weak tab] in
+      guard let self, let tab else { return false }
+
+      return self.tab === tab && isPaneFocused
+    }
+  }
+
+  /// True while the user is in the pane: it holds the keyboard, and its window is key.
+  private var isPaneFocused: Bool {
+    hasFocus && container.window.map(windowIsKey) == true
+  }
+
+  /// Judged on the main actor's next turn, so a move of the keyboard inside the pane is not a loss.
+  private func focusMayHaveLeft() {
+    guard !closed, pendingFocusCheck == nil else { return }
+
+    pendingFocusCheck = Task { [weak self] in
+      guard let self else { return }
+
+      pendingFocusCheck = nil
+
+      if !closed, !isPaneFocused {
+        for tab in tabs { tab.focusLeft() }
+      }
+    }
   }
 
   private func view(of tab: ExplorerTab) -> FileExplorerView {
@@ -228,6 +259,7 @@ public final class FileExplorerApplet: Applet {
       if let tab { self?.openPicked(in: tab) }
     }
     view.onTakeFocus = { [weak tab] in tab?.refreshForFocus() }
+    view.onLoseFocus = { [weak self] in self?.focusMayHaveLeft() }
     view.listing.onHoldChange = { [weak tab] held in tab?.setHeld(held) }
     view.listing.pathForDrag = { [weak tab] entry in tab?.dragPath(of: entry) }
     view.listing.refusesDrag = { [weak tab] entries in tab?.refuseDrag(of: entries) }
@@ -543,6 +575,7 @@ public final class FileExplorerApplet: Applet {
   /// Waits for what the tabs read now, and for an open question. Tests use it. The app never waits.
   func settle() async {
     await pendingQuestion?.value
+    await pendingFocusCheck?.value
 
     for tab in tabs { await tab.settle() }
   }

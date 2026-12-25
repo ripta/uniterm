@@ -144,49 +144,6 @@ final class LookupPoolListingTests: XCTestCase {
     XCTAssertEqual(listing.all.last, "yes listed /Users/a")
   }
 
-  /// Catches a held listing told to go on before its watch is set up, and one never told.
-  func testAHeldListingGoesOnOnlyWhenItIsReleased() {
-    let rig = Rig()
-    let listing = rig.list("/Users/a", .held)
-    let local = rig.greeted(0)
-    let sent = rig.sent(local)
-
-    local.folder(sent[0].request)
-    rig.pool.settle()
-
-    XCTAssertEqual(listing.all, ["opened"])
-    XCTAssertEqual(rig.sent(local), [])
-
-    listing.holds[0].release()
-    XCTAssertEqual(rig.sent(local), [.proceed(request: sent[0].request)])
-  }
-
-  /// Catches the hold of a listing lost to a crash letting its second send go on before the watch
-  /// of that one is set up.
-  func testTheHoldOfAnEarlierSendDoesNothing() {
-    let rig = Rig()
-    let listing = rig.list("/Users/a", .held)
-    let first = rig.greeted(0)
-
-    first.folder(rig.sent(first)[0].request)
-    rig.pool.settle()
-    first.exit()
-
-    let second = rig.greeted(1)
-    let again = rig.sent(second)
-
-    second.folder(again[0].request)
-    rig.pool.settle()
-
-    XCTAssertEqual(listing.all, ["opened", "opened"])
-
-    listing.holds[0].release()
-    XCTAssertEqual(rig.sent(second), [])
-
-    listing.holds[1].release()
-    XCTAssertEqual(rig.sent(second), [.proceed(request: again[0].request)])
-  }
-
   /// Catches entries taken before the folder they were read from is known, whose real path a read
   /// scope is checked against, and a folder that is named twice.
   func testEntriesWithNoFolderAndASecondFolderDoNotFit() {

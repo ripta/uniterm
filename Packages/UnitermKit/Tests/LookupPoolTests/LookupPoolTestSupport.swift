@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import HelperHost
+import LookupTestSupport
 import LookupWire
 import XCTest
 
@@ -60,8 +61,8 @@ final class FakeHelper: LookupHelperLink, @unchecked Sendable {
   }
 
   /// What a listing says before its entries.
-  func folder(_ request: UInt64, at path: String = "/synthetic") {
-    reply(.folder(request: request, realPath: LookupPath(path)))
+  func folder(_ request: UInt64, at path: String = "/synthetic", isWatched: Bool = false) {
+    reply(.folder(request: request, realPath: LookupPath(path), isWatched: isWatched))
   }
 
   func greet(version: UInt16 = LookupProtocol.version) {
@@ -107,51 +108,6 @@ final class FakeStarter: LookupHelperStarting, @unchecked Sendable {
   }
 }
 
-/// Time that moves only when a test moves it.
-final class FakeClock: @unchecked Sendable {
-  private struct Timer {
-    let id: Int
-    let due: Duration
-    let body: @Sendable () -> Void
-  }
-
-  private let lock = NSLock()
-  private var now = Duration.zero
-  private var timers: [Timer] = []
-  private var counter = 0
-
-  var schedule: LookupSchedule {
-    { delay, body in
-      let id = self.lock.withLock {
-        self.counter += 1
-        self.timers.append(Timer(id: self.counter, due: self.now + delay, body: body))
-
-        return self.counter
-      }
-
-      return { self.lock.withLock { self.timers.removeAll { $0.id == id } } }
-    }
-  }
-
-  func advance(_ step: Duration) {
-    let end = lock.withLock { now + step }
-
-    while let timer = lock.withLock({ () -> Timer? in
-      guard let next = timers.filter({ $0.due <= end }).min(by: { $0.due < $1.due }) else {
-        now = end
-        return nil
-      }
-
-      now = next.due
-      timers.removeAll { $0.id == next.id }
-
-      return next
-    }) {
-      timer.body()
-    }
-  }
-}
-
 final class FakeMounts: @unchecked Sendable {
   private let lock = NSLock()
   private var volumes: [MountedVolume]?
@@ -189,13 +145,6 @@ final class Recorder: @unchecked Sendable {
 
   func add(_ event: LookupEvent) {
     lock.withLock { events.append(event) }
-  }
-
-  /// The hold of each `opened` event, in order.
-  var holds: [LookupHold] {
-    lock.withLock {
-      events.compactMap { if case .opened(_, let hold) = $0 { hold } else { nil } }
-    }
   }
 
   var all: [String] {
@@ -244,7 +193,7 @@ extension LookupAppMessage {
     case .hello: return 0
     case .info(let request, _), .list(let request, _, _), .watch(let request, _, _),
       .stop(let request), .makeBookmark(let request, _), .resolveBookmark(let request, _),
-      .open(let request, _), .withdraw(let request), .proceed(let request):
+      .open(let request, _), .withdraw(let request):
       return request
     }
   }
@@ -263,7 +212,6 @@ extension LookupAppMessage {
     case .resolveBookmark: return "resolveBookmark"
     case .open(_, let path): return "open \(text(path))"
     case .withdraw: return "withdraw"
-    case .proceed: return "proceed"
     }
   }
 }
@@ -297,13 +245,13 @@ final class Rig {
   }
 
   func list(
-    _ path: String, _ listing: LookupListing = .plain, priority: LookupPriority = .normal
+    _ path: String, watch: LookupWatchHandle? = nil, priority: LookupPriority = .normal
   ) -> Recorder {
-    ask(.list(LookupPath(path)!, listing), priority: priority)
+    ask(.list(LookupPath(path)!, watch: watch), priority: priority)
   }
 
   func list(_ path: String, for asker: LookupAsker) -> Recorder {
-    ask(.list(LookupPath(path)!, .plain), for: asker)
+    ask(.list(LookupPath(path)!, watch: nil), for: asker)
   }
 
   var helpers: [FakeHelper] {

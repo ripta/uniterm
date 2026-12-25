@@ -47,6 +47,72 @@ public final class LookupTicket: @unchecked Sendable {
   }
 }
 
+/// The watch of the folder one tab shows. Every listing of the folder names it, so the helper keeps
+/// one stream across them. A running watch holds no helper alive.
+public final class LookupWatchHandle: @unchecked Sendable {
+  private let lock = NSLock()
+  private var stopped = false
+  private weak var pool: LookupPool?
+  let number: UInt64
+  private let deliver: @Sendable (LookupWatchEvent) -> Void
+
+  // Everything below is guarded by the pool's lock.
+
+  /// The drive whose helper watches the folder now.
+  fileprivate var upOn: LookupDriveKey?
+
+  /// The helper crashes that no lookup explained while the watch was up, since the user last asked.
+  fileprivate var crashes = 0
+
+  /// Those of them since the watch last ran for the trial.
+  fileprivate var recentCrashes = 0
+
+  /// Set when the listing that sets the watch up again takes a turn of its own, and whether it goes
+  /// ahead of the others that wait for one.
+  fileprivate var takesTurn = false
+  fileprivate var goesFirst = false
+
+  fileprivate var cancelTrial: (@Sendable () -> Void)?
+  fileprivate var trial = 0
+
+  fileprivate init(
+    number: UInt64, pool: LookupPool, deliver: @escaping @Sendable (LookupWatchEvent) -> Void
+  ) {
+    self.number = number
+    self.pool = pool
+    self.deliver = deliver
+  }
+
+  var isStopped: Bool {
+    lock.lock()
+    defer { lock.unlock() }
+
+    return stopped
+  }
+
+  /// Ends the watch for good, and returns at once. A listing that still names it starts none. Safe
+  /// to call more than once.
+  public func stop() {
+    lock.lock()
+
+    let first = !stopped
+    stopped = true
+
+    lock.unlock()
+
+    if first { pool?.stop(self) }
+  }
+
+  /// The user asked for the folder, so the crashes so far no longer count against the watch.
+  public func renew() {
+    pool?.renew(self)
+  }
+
+  fileprivate func report(_ event: LookupWatchEvent) {
+    if !isStopped { deliver(event) }
+  }
+}
+
 /// The lookup helpers, one for each drive, and every lookup that waits for one.
 ///
 /// A lookup stuck in the kernel holds only its drive's helper. Once nobody waits on the drive and a
@@ -110,6 +176,19 @@ public final class LookupPool: @unchecked Sendable {
     guard let volumes = mounts() else { return nil }
 
     return LookupRouting.volume(of: path, in: volumes)
+  }
+
+  /// A folder watch that nothing runs yet. A listing that names it starts it. `deliver` gets its
+  /// events as a lookup's does.
+  public func makeFolderWatch(
+    deliver: @escaping @Sendable (LookupWatchEvent) -> Void
+  ) -> LookupWatchHandle {
+    lock.lock()
+    defer { lock.unlock() }
+
+    numbers += 1
+
+    return LookupWatchHandle(number: numbers, pool: self, deliver: deliver)
   }
 
   /// Starts a lookup.
@@ -179,6 +258,10 @@ public final class LookupPool: @unchecked Sendable {
       drive.out = [:]
       drive.watches = [:]
 
+      for watch in drive.folderWatches.values { endTrial(watch) }
+
+      drive.folderWatches = [:]
+
       if let helper = drive.helper {
         helper.isRetired = true
         helper.link?.kill()
@@ -195,8 +278,8 @@ public final class LookupPool: @unchecked Sendable {
     return processes.values.compactMap { $0.link?.processID }.sorted()
   }
 
-  /// Returns once every send and every event queued so far is done.
-  func settle() {
+  /// Returns once every send and every event queued so far is done. Tests use it.
+  public func settle() {
     lock.lock()
 
     let helpers = Array(processes.values) + drives.values.compactMap(\.helper)
@@ -368,7 +451,18 @@ public final class LookupPool: @unchecked Sendable {
     let call = Call(number: numbers, request: request, purpose: purpose, path: path, drive: drive)
 
     request.call = call
-    drive.queue.append(call)
+
+    if let watch = call.watch, watch.takesTurn, !watch.isStopped {
+      call.keepsTurn = true
+
+      // The turns stay behind what is sent again after a crash.
+      let firstTurn = drive.line.firstIndex(where: \.keepsTurn) ?? drive.line.endIndex
+      drive.line.insert(call, at: watch.goesFirst ? firstTurn : drive.line.endIndex)
+      watch.goesFirst = false
+    } else {
+      drive.queue.append(call)
+    }
+
     pump(drive)
     reconsider(drive)
   }
@@ -379,8 +473,9 @@ public final class LookupPool: @unchecked Sendable {
 
     for drive in drives.values
     where !mounted.contains(drive.key) && !drive.isStartupDisk && !drive.isAwaited
-      && drive.out.isEmpty && drive.watches.isEmpty
+      && drive.out.isEmpty
     {
+      loseWatches(of: drive, .ended)
       retire(drive)
 
       if drive.ended == nil { drives[drive.key] = nil }
@@ -432,15 +527,177 @@ public final class LookupPool: @unchecked Sendable {
     pump(call.drive)
   }
 
-  private func proceed(_ request: UInt64, send sends: Int) {
+  // MARK: Folder watches
+
+  fileprivate func stop(_ watch: LookupWatchHandle) {
     lock.lock()
     defer { lock.unlock() }
 
-    guard let call = requests[request]?.call, call.sends == sends,
-      call.drive.out[call.number] === call
+    endTrial(watch)
+    watch.upOn = nil
+
+    for drive in drives.values { drop(watch, from: drive) }
+  }
+
+  fileprivate func renew(_ watch: LookupWatchHandle) {
+    lock.lock()
+    defer { lock.unlock() }
+
+    watch.crashes = 0
+    watch.recentCrashes = 0
+    watch.takesTurn = false
+    watch.goesFirst = false
+
+    // The user waits for it now, so it goes with what else was asked for.
+    for drive in drives.values {
+      let waiting = drive.line.filter { $0.keepsTurn && $0.watch === watch }
+      guard !waiting.isEmpty else { continue }
+
+      drive.line.removeAll { call in waiting.contains { $0 === call } }
+
+      for call in waiting {
+        call.keepsTurn = false
+        drive.queue.insert(call)
+      }
+
+      pump(drive)
+    }
+  }
+
+  private func drop(_ watch: LookupWatchHandle, from drive: Drive) {
+    if drive.folderWatches.removeValue(forKey: watch.number) != nil {
+      send(.stop(request: watch.number), to: drive)
+    }
+  }
+
+  private func report(_ watch: LookupWatchHandle, _ event: LookupWatchEvent) {
+    delivery.async { watch.report(event) }
+  }
+
+  /// A listing's folder is open, on the drive whose helper read it, so the folder is watched there
+  /// or nowhere.
+  private func armed(_ watch: LookupWatchHandle, on drive: Drive, isWatched: Bool) {
+    for other in drives.values where other !== drive { drop(watch, from: other) }
+
+    watch.takesTurn = false
+
+    guard isWatched else {
+      endTrial(watch)
+      watch.upOn = nil
+      drop(watch, from: drive)
+      return
+    }
+
+    guard watch.upOn != drive.key else { return }
+
+    watch.upOn = drive.key
+    endTrial(watch)
+
+    guard watch.crashes > 0 else { return }
+
+    if watch.recentCrashes > 0 {
+      after(limits.watchTrial, watch) { pool, watch in pool.trialElapsed(watch) }
+    } else {
+      after(limits.watchQuiet, watch) { _, watch in watch.crashes = 0 }
+    }
+  }
+
+  /// Runs `body` under the pool's lock after `delay`, unless the watch is lost or set up elsewhere
+  /// before then.
+  private func after(
+    _ delay: Duration, _ watch: LookupWatchHandle,
+    _ body: @escaping @Sendable (LookupPool, LookupWatchHandle) -> Void
+  ) {
+    let trial = watch.trial
+
+    watch.cancelTrial = schedule(delay) { [weak self, weak watch] in
+      guard let self, let watch else { return }
+
+      lock.lock()
+      defer { lock.unlock() }
+
+      if watch.trial == trial { body(self, watch) }
+    }
+  }
+
+  private func endTrial(_ watch: LookupWatchHandle) {
+    watch.cancelTrial?()
+    watch.cancelTrial = nil
+    watch.trial += 1
+  }
+
+  /// The watch ran through its trial, and its quiet time goes on.
+  private func trialElapsed(_ watch: LookupWatchHandle) {
+    watch.recentCrashes = 0
+
+    let rest = max(limits.watchQuiet - limits.watchTrial, .zero)
+
+    after(rest, watch) { _, watch in watch.crashes = 0 }
+  }
+
+  /// A listing that ended with no watch of its own up leaves none behind in the helper.
+  private func dropUnarmed(_ call: Call, on drive: Drive) {
+    guard let watch = call.watch, watch.upOn != drive.key,
+      !drive.out.values.contains(where: { $0.watch === watch })
     else { return }
 
-    send(.proceed(request: call.number), to: call.drive)
+    drop(watch, from: drive)
+  }
+
+  /// The watches whose own listing is not finished, which sets each up again.
+  private func pendingWatches() -> Set<UInt64> {
+    Set(requests.values.compactMap { $0.watch?.number })
+  }
+
+  /// What a helper's crash does to the folder watches that were up on it. A watch whose listing is
+  /// not finished says nothing, since the listing is sent again.
+  ///
+  /// A crash that no lookup explains counts against every watch that was up, and which of them ended
+  /// the helper is not told. So from the second on, each is set up again in a turn of its own, the one
+  /// whose turn it was first. A watch is given up when the helper ends with it alone on it and that
+  /// is not its first crash since its last trial, or after the most crashes it may be counted for.
+  private func loseWatchesToCrash(
+    of drive: Drive, explained: Bool, lookupsOut: Bool, pending: Set<UInt64>,
+    turn: LookupWatchHandle?
+  ) {
+    let isAlone = drive.folderWatches.count == 1 && !lookupsOut
+    let lost = drive.folderWatches.values.sorted {
+      ($0 === turn ? 0 : 1, $0.number) < ($1 === turn ? 0 : 1, $1.number)
+    }
+
+    drive.folderWatches = [:]
+
+    for watch in lost {
+      endTrial(watch)
+      watch.upOn = nil
+
+      guard !pending.contains(watch.number) else { continue }
+
+      if !explained {
+        watch.crashes += 1
+        watch.recentCrashes += 1
+      }
+
+      let isFound = !explained && isAlone && watch.recentCrashes >= 2
+
+      guard !isFound, watch.crashes < limits.crashesBeside else {
+        // The one that ends a helper alone is found, so the crashes before it say nothing more
+        // about those that wait for their turns.
+        if isFound {
+          for waiting in drive.line.compactMap(\.watch) {
+            waiting.crashes = min(waiting.crashes, 1)
+            waiting.recentCrashes = min(waiting.recentCrashes, 1)
+          }
+        }
+
+        report(watch, .lost(.crashedAgain))
+        continue
+      }
+
+      watch.takesTurn = watch.recentCrashes >= 2
+      watch.goesFirst = watch === turn
+      report(watch, .lost(.crashed))
+    }
   }
 
   // MARK: Sending
@@ -496,7 +753,9 @@ public final class LookupPool: @unchecked Sendable {
 
     guard helper.isGreeted else { return }
 
-    if drive.current == nil, let next = drive.line.first, hasPlace(next, on: drive) {
+    if drive.current == nil, let next = drive.line.first, !holdsTurn(next, on: drive),
+      hasPlace(next, on: drive), !isKeptOut(next, of: drive)
+    {
       drive.line.removeFirst()
       drive.current = next
       dispatch(next, on: drive)
@@ -514,14 +773,99 @@ public final class LookupPool: @unchecked Sendable {
     let othersJoin = drive.current == nil && drive.line.isEmpty
 
     while let next = drive.queue.take(
-      terminalsOnly: !othersJoin, hasPlace: { hasPlace($0, on: drive) })
+      othersJoin ? .all : .terminalChecks, hasPlace: { hasPlace($0, on: drive) },
+      where: { !isKeptOut($0, of: drive) })
     {
       dispatch(next, on: drive)
     }
   }
 
+  /// Whether a call waits because it would set a watch up beside a lookup that is being sent again.
+  private func isKeptOut(_ call: Call, of drive: Drive) -> Bool {
+    call.startsWatch && drive.isKeptFromWatches
+  }
+
+  /// A lookup sent again after a crash may be the one that ended the helper, and only a helper with
+  /// no watch can show that. So no watch is set up until it has answered, or for as long as the
+  /// longest step when it is slower than that.
+  private func keepWatchesOut(for call: Call, on drive: Drive) {
+    call.watchHold += 1
+    call.keepsWatchesOut = call.crashes > 0
+
+    guard call.keepsWatchesOut else { return }
+
+    let hold = call.watchHold
+
+    _ = schedule(limits.longestResendStep) {
+      [weak self, key = drive.key, number = call.number] in
+      self?.watchHoldElapsed(key, number: number, hold: hold)
+    }
+  }
+
+  private func watchHoldElapsed(_ key: LookupDriveKey, number: UInt64, hold: Int) {
+    lock.lock()
+    defer { lock.unlock() }
+
+    guard let drive = drives[key], let call = drive.out[number], call.watchHold == hold else {
+      return
+    }
+
+    call.keepsWatchesOut = false
+    pump(drive)
+  }
+
+  /// Lets what a user asked for go ahead of a watch's turn, and holds the turn until that is back,
+  /// so a watch that ends the helper is still alone on it. The hold lasts one step at most, since a
+  /// lookup may never return.
+  private func holdsTurn(_ next: Call, on drive: Drive) -> Bool {
+    guard next.keepsTurn, !drive.isHoldOver else { return false }
+
+    // A watch with a crash against it is being set up again, which nobody asked for, and one more
+    // watch in the helper would keep the turn's from being alone.
+    while let asked = drive.queue.take(
+      .asked, hasPlace: { hasPlace($0, on: drive) },
+      where: { ($0.watch?.crashes ?? 0) == 0 && !isKeptOut($0, of: drive) })
+    {
+      dispatch(asked, on: drive)
+      asked.wentAhead = true
+    }
+
+    guard drive.out.values.contains(where: { $0.wentAhead && !$0.isWithdrawn }) else {
+      return false
+    }
+
+    if drive.cancelHoldTimer == nil {
+      let timer = drive.holdTimer
+
+      drive.cancelHoldTimer = schedule(limits.resendStep) { [weak self, key = drive.key] in
+        self?.holdElapsed(key, timer: timer)
+      }
+    }
+
+    return true
+  }
+
+  private func holdElapsed(_ key: LookupDriveKey, timer: Int) {
+    lock.lock()
+    defer { lock.unlock() }
+
+    guard let drive = drives[key], drive.holdTimer == timer else { return }
+
+    drive.isHoldOver = true
+    pump(drive)
+  }
+
+  /// The next turn may be held again.
+  private func endHold(_ drive: Drive) {
+    drive.cancelHoldTimer?()
+    drive.cancelHoldTimer = nil
+    drive.holdTimer += 1
+    drive.isHoldOver = false
+  }
+
   private func resendStep(for call: Call) -> Duration {
-    let doublings = min(max(call.crashes - 1, 0), 16)
+    let watchCrashes = call.keepsTurn ? (call.watch?.recentCrashes ?? 0) - 1 : 0
+    let doublings = min(max(max(call.crashes, watchCrashes) - 1, 0), 16)
 
     return min(limits.resendStep * (1 << doublings), limits.longestResendStep)
   }
@@ -547,9 +891,14 @@ public final class LookupPool: @unchecked Sendable {
   }
 
   private func dispatch(_ call: Call, on drive: Drive) {
-    call.sends += 1
     call.sawFolder = false
+    call.wentAhead = false
     drive.out[call.number] = call
+
+    if let watch = call.watch, !watch.isStopped { drive.folderWatches[watch.number] = watch }
+
+    keepWatchesOut(for: call, on: drive)
+
     send(call.message, to: drive)
   }
 
@@ -569,6 +918,7 @@ public final class LookupPool: @unchecked Sendable {
     drive.cancelStepTimer?()
     drive.cancelStepTimer = nil
     drive.stepTimer += 1
+    endHold(drive)
   }
 
   // MARK: Helpers
@@ -648,7 +998,20 @@ public final class LookupPool: @unchecked Sendable {
     }
   }
 
+  /// Tells every watch of a helper that is gone. After a crash the folder watches were told before,
+  /// so only the file watches are left.
   private func loseWatches(of drive: Drive, _ loss: LookupWatchLoss) {
+    let pending = pendingWatches()
+
+    for watch in drive.folderWatches.values.sorted(by: { $0.number < $1.number }) {
+      endTrial(watch)
+      watch.upOn = nil
+
+      if !pending.contains(watch.number) { report(watch, .lost(loss)) }
+    }
+
+    drive.folderWatches = [:]
+
     let lost = drive.watches.values.sorted { $0.number < $1.number }
 
     drive.watches = [:]
@@ -673,17 +1036,27 @@ public final class LookupPool: @unchecked Sendable {
     }
 
     let sent = drive.out.values.sorted { $0.number < $1.number }
-    let alone = sent.count == 1
+
+    // A watch can end a helper as a lookup can. So a crash is laid to a lookup only when it was the
+    // one call out and no watch but its own was running or being set up.
+    let alone =
+      sent.count == 1 && drive.watches.isEmpty
+      && drive.folderWatches.values.allSatisfy { $0 === sent[0].watch }
     let current = drive.current
     var suspects: [Call] = []
+    var explained = false
+
+    // Read before any of them fails, since a listing that fails says so itself.
+    let pending = pendingWatches()
 
     for call in sent where !call.isWithdrawn {
       call.crashes += 1
 
-      // With others out, which call ended the helper cannot be told. So only a crash with one
-      // call out fails it, short of the limit that ends a round with no end.
+      // With another call out or a watch up, what ended the helper cannot be told. So only a crash
+      // with the call alone fails it, short of the limit that ends a round with no end.
       if alone && call.crashes >= 2 || call.crashes >= limits.crashesBeside {
         finish(call.request, .unchecked(.crashedAgain))
+        explained = true
 
         // The call that ends a helper alone is found, so the crashes before it say nothing more
         // about those that wait to be sent again.
@@ -702,14 +1075,22 @@ public final class LookupPool: @unchecked Sendable {
 
     // The one that was sent last goes first, and alone, whoever asked it. It is how one that
     // crashes its helper gets to do so alone, once its step is long enough. A terminal's check
-    // goes ahead of the others, and those that had stuck go last among their kind.
+    // goes ahead of the others, those that had stuck go last among their kind, and the watches'
+    // turns go after all of them.
     let first = suspects.filter { $0 === current }
     let rest = drive.line + suspects.filter { $0 !== current }
 
-    drive.line = first + rest.filter(\.isTerminalCheck) + rest.filter { !$0.isTerminalCheck }
+    let others = rest.filter { !$0.isTerminalCheck }
+
+    drive.line =
+      first + rest.filter(\.isTerminalCheck) + others.filter { !$0.keepsTurn }
+      + others.filter(\.keepsTurn)
 
     drive.out = [:]
     stepDone(drive)
+    loseWatchesToCrash(
+      of: drive, explained: explained, lookupsOut: sent.contains { !$0.isWithdrawn },
+      pending: pending, turn: current?.keepsTurn == true ? current?.watch : nil)
     loseWatches(of: drive, .crashed)
     retire(drive)
     pump(drive)
@@ -828,11 +1209,15 @@ public final class LookupPool: @unchecked Sendable {
 
     // A change can cross the `stop` that ended its watch.
     case .changed(let request):
-      if let watch = drive.watches[request] { report(watch.request, .changed) }
+      if let watch = drive.folderWatches[request] {
+        report(watch, .changed)
+      } else if let watch = drive.watches[request] {
+        report(watch.request, .changed)
+      }
 
       return
 
-    case .info(let request, _), .folder(let request, _), .entries(let request, _),
+    case .info(let request, _), .folder(let request, _, _), .entries(let request, _),
       .listed(let request),
       .watching(let request), .bookmark(let request, _), .resolved(let request, _, _),
       .opened(let request), .failed(let request, _), .withdrawn(let request):
@@ -844,17 +1229,15 @@ public final class LookupPool: @unchecked Sendable {
       return
     }
 
-    if case .folder(_, let realPath) = incoming.message {
+    if case .folder(_, let realPath, let isWatched) = incoming.message {
       call.sawFolder = true
 
-      if !call.isWithdrawn {
-        let hold = LookupHold {
-          [weak self, number = call.request.handle.number, sends = call.sends]
-          in
-          self?.proceed(number, send: sends)
-        }
+      if let watch = call.watch, drive.folderWatches[watch.number] === watch {
+        armed(watch, on: drive, isWatched: isWatched)
+      }
 
-        report(call.request, .opened(realPath: realPath, hold))
+      if !call.isWithdrawn {
+        report(call.request, .opened(realPath: realPath, isWatched: isWatched))
       }
 
       return
@@ -870,8 +1253,11 @@ public final class LookupPool: @unchecked Sendable {
     }
 
     drive.out[number] = nil
+    dropUnarmed(call, on: drive)
 
-    if drive.current === call { stepDone(drive) }
+    let keepsTurn = call.keepsTurn && call.watch?.upOn == drive.key
+
+    if drive.current === call, !keepsTurn { stepDone(drive) }
 
     if !call.isWithdrawn {
       complete(call, incoming)

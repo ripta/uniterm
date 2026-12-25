@@ -1,4 +1,5 @@
 import Darwin
+import FileWatching
 import Foundation
 import HelperHost
 import LookupPool
@@ -33,15 +34,31 @@ public typealias FakeInfo =
 public final class FakeLookups: LookupHelperStarting, @unchecked Sendable {
   private let list: FakeListing
   private let info: FakeInfo
+  private let watching: FolderWatching?
+  private let lock = NSLock()
+  private var links: [Link] = []
 
+  /// With no `watching`, no folder is watched.
   public init(
     list: @escaping FakeListing,
     info: @escaping FakeInfo = { path, _ in
       .success(FakeLookups.folder(path))
-    }
+    }, watching: FolderWatching? = nil
   ) {
     self.list = list
     self.info = info
+    self.watching = watching
+  }
+
+  /// How many helpers the pool has started.
+  public var started: Int { lock.withLock { links.count } }
+
+  /// How many of them are gone.
+  public var ended: Int { lock.withLock { links }.filter(\.isGone).count }
+
+  /// Ends every helper that runs, as a crash does. It returns once the pool has been told.
+  public func crash() {
+    for link in lock.withLock({ links }) { link.crash() }
   }
 
   /// A folder that is there.
@@ -62,8 +79,9 @@ public final class FakeLookups: LookupHelperStarting, @unchecked Sendable {
   public func start(
     events: @escaping @Sendable (HelperRead<LookupIncoming>) -> Void
   ) throws -> any LookupHelperLink {
-    let link = Link(list: list, info: info, events: events)
+    let link = Link(list: list, info: info, watching: watching, events: events)
 
+    lock.withLock { links.append(link) }
     link.reply(.hello(version: LookupProtocol.version))
 
     return link
@@ -72,13 +90,11 @@ public final class FakeLookups: LookupHelperStarting, @unchecked Sendable {
   private final class Call: @unchecked Sendable {
     private let lock = NSLock()
     private var withdrawn = false
-    let proceeds = DispatchSemaphore(value: 0)
 
     var isWithdrawn: Bool { lock.withLock { withdrawn } }
 
     func withdraw() {
       lock.withLock { withdrawn = true }
-      proceeds.signal()
     }
   }
 
@@ -89,20 +105,25 @@ public final class FakeLookups: LookupHelperStarting, @unchecked Sendable {
     private let events: @Sendable (HelperRead<LookupIncoming>) -> Void
     private let lock = NSLock()
     private var calls: [UInt64: Call] = [:]
+    private let watching: FolderWatching?
+    private var watchers: [UInt64: FolderWatcher] = [:]
 
-    /// Only `replies` reads and writes it.
+    /// Only `replies` writes it, and `isGone` reads it under the lock.
     private var isDead = false
+
+    var isGone: Bool { lock.withLock { isDead } }
 
     private let replies = DispatchQueue(label: "uniterm.test.fake-lookups.replies")
     private let work = DispatchQueue(
       label: "uniterm.test.fake-lookups.work", qos: .userInitiated, attributes: .concurrent)
 
     init(
-      list: @escaping FakeListing, info: @escaping FakeInfo,
+      list: @escaping FakeListing, info: @escaping FakeInfo, watching: FolderWatching?,
       events: @escaping @Sendable (HelperRead<LookupIncoming>) -> Void
     ) {
       self.list = list
       self.info = info
+      self.watching = watching
       self.events = events
     }
 
@@ -114,8 +135,10 @@ public final class FakeLookups: LookupHelperStarting, @unchecked Sendable {
 
     func send(_ message: LookupAppMessage) {
       switch message {
-      case .list(let request, let listing, let path):
-        run(request) { call in self.answer(request, listing, Self.text(path), call) }
+      case .list(let request, let watch, let path):
+        let watcher = watch == 0 ? nil : watcher(watch)
+
+        run(request) { call in self.answer(request, watcher, Self.text(path), call) }
 
       case .info(let request, let path):
         run(request) { _ in
@@ -125,24 +148,60 @@ public final class FakeLookups: LookupHelperStarting, @unchecked Sendable {
           }
         }
 
-      case .proceed(let request):
-        lock.withLock { calls[request] }?.proceeds.signal()
+      case .stop(let request):
+        lock.withLock { watchers.removeValue(forKey: request) }?.stop()
 
       case .withdraw(let request):
         lock.withLock { calls[request] }?.withdraw()
 
-      case .hello, .watch, .stop, .makeBookmark, .resolveBookmark, .open:
+      case .hello, .watch, .makeBookmark, .resolveBookmark, .open:
         break
       }
     }
 
     func kill() {
-      replies.async {
-        guard !self.isDead else { return }
+      replies.async { self.end() }
+    }
 
-        self.isDead = true
-        self.events(.closed)
-        self.events(.exited(SIGKILL))
+    func crash() {
+      replies.sync { end() }
+    }
+
+    /// Only `replies` runs it. A process that is gone watches nothing.
+    private func end() {
+      guard !isDead else { return }
+
+      let running = lock.withLock {
+        isDead = true
+
+        defer { watchers = [:] }
+
+        return Array(watchers.values)
+      }
+
+      for watcher in running { watcher.stop() }
+
+      events(.closed)
+      events(.exited(SIGKILL))
+    }
+
+    private func watcher(_ number: UInt64) -> FolderWatcher? {
+      guard let watching else { return nil }
+
+      return lock.withLock {
+        if let watcher = watchers[number] { return watcher }
+
+        // Handed on before it returns, so a test that advanced the watch's clock finds it sent.
+        let watcher = FolderWatcher(watching) { [weak self] in
+          guard let self else { return }
+
+          replies.sync {
+            if !isDead { events(.message(LookupIncoming(message: .changed(request: number)))) }
+          }
+        }
+        watchers[number] = watcher
+
+        return watcher
       }
     }
 
@@ -166,7 +225,7 @@ public final class FakeLookups: LookupHelperStarting, @unchecked Sendable {
     }
 
     private func answer(
-      _ request: UInt64, _ listing: LookupListing, _ path: String, _ call: Call
+      _ request: UInt64, _ watcher: FolderWatcher?, _ path: String, _ call: Call
     ) -> LookupHelperMessage {
       var isOpen = false
       let isCancelled: @Sendable () -> Bool = { call.isWithdrawn }
@@ -174,9 +233,12 @@ public final class FakeLookups: LookupHelperStarting, @unchecked Sendable {
         switch event {
         case .opened(let realPath):
           isOpen = true
-          reply(.folder(request: request, realPath: realPath.flatMap { LookupPath($0) }))
+          let isWatched = realPath.map { watcher?.arm($0) ?? false } ?? false
 
-          if listing == .held { _ = call.proceeds.wait(timeout: .now() + 30) }
+          reply(
+            .folder(
+              request: request, realPath: realPath.flatMap { LookupPath($0) },
+              isWatched: isWatched))
 
         case .entries(let entries):
           if !call.isWithdrawn { reply(.entries(request: request, entries: entries)) }
@@ -190,7 +252,11 @@ public final class FakeLookups: LookupHelperStarting, @unchecked Sendable {
       guard failure == 0 else { return .failed(request: request, failure: .posix(failure)) }
 
       // A real listing always names its folder first.
-      if !isOpen { reply(.folder(request: request, realPath: LookupPath(path))) }
+      if !isOpen {
+        reply(
+          .folder(
+            request: request, realPath: LookupPath(path), isWatched: watcher?.arm(path) ?? false))
+      }
 
       return .listed(request: request)
     }
@@ -198,20 +264,23 @@ public final class FakeLookups: LookupHelperStarting, @unchecked Sendable {
 }
 
 extension LookupPool {
-  /// A pool whose one drive is answered by `helper`. It is never found stuck within a test.
+  /// A pool whose one drive is answered by `helper`. It is never found stuck within a test, unless
+  /// the test moves a clock of its own by `stuckAfter`.
   public static func fake(
-    _ helper: FakeLookups, calls: Int = 8, isLocal: Bool = true
+    _ helper: FakeLookups, calls: Int = 8, isLocal: Bool = true,
+    stuckAfter: Duration = .seconds(60),
+    schedule: @escaping LookupSchedule = LookupPool.systemSchedule
   ) -> LookupPool {
     var limits = LookupPoolLimits()
     limits.callsPerDrive = calls
     limits.keptForTerminals = 0
-    limits.stuckAfter = .seconds(60)
+    limits.stuckAfter = stuckAfter
 
     let root = MountedVolume(
       mountPoint: Data("/".utf8), source: Data("/dev/fake".utf8), fileSystemType: "apfs",
       identifier: 1, isLocal: isLocal)
 
-    return LookupPool(starter: helper, mounts: { [root] }, limits: limits)
+    return LookupPool(starter: helper, mounts: { [root] }, limits: limits, schedule: schedule)
   }
 
 }

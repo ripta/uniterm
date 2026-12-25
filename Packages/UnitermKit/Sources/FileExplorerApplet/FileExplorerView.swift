@@ -52,6 +52,12 @@ final class FileExplorerView: NSView {
   /// window becomes key while the keyboard is here.
   var onTakeFocus: (() -> Void)?
 
+  /// Runs when the pane may have lost focus: the keyboard moved, the window stopped being key, or
+  /// the view left it. The keyboard may only have moved inside the pane.
+  var onLoseFocus: (() -> Void)?
+
+  private var responderWatch: NSKeyValueObservation?
+
   /// The ways out the path bar, the waiting view, and the message offer.
   var onBack: (() -> Void)?
   var onEnclosing: (() -> Void)?
@@ -91,12 +97,26 @@ final class FileExplorerView: NSView {
 
     let center = NotificationCenter.default
     center.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: nil)
+    center.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
+    responderWatch = nil
 
     if let window {
       center.addObserver(
         self, selector: #selector(windowBecameKey), name: NSWindow.didBecomeKeyNotification,
         object: window)
+      center.addObserver(
+        self, selector: #selector(windowResignedKey), name: NSWindow.didResignKeyNotification,
+        object: window)
+      responderWatch = window.observe(\.firstResponder) { [weak self] _, _ in
+        MainActor.assumeIsolated { self?.onLoseFocus?() }
+      }
+    } else {
+      onLoseFocus?()
     }
+  }
+
+  @objc private func windowResignedKey() {
+    onLoseFocus?()
   }
 
   @objc private func windowBecameKey() {

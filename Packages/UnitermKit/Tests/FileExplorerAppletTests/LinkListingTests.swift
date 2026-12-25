@@ -91,6 +91,14 @@ private final class RecordedLooking: FolderLooking {
 
   init(_ pool: LookupPool) { self.pool = pool }
 
+  func makeFolderWatch(
+    deliver: @escaping @Sendable (LookupWatchEvent) -> Void
+  ) -> LookupWatchHandle {
+    pool.makeFolderWatch(deliver: deliver)
+  }
+
+  func settle() { pool.settle() }
+
   /// The bytes of each path that an `info` lookup asked about.
   var infoPaths: [[UInt8]] {
     asked.withLock { asked in

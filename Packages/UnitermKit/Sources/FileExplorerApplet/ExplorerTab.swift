@@ -2,6 +2,7 @@ import AppletKit
 import DirectoryResolution
 import FileWatching
 import Foundation
+import LookupPool
 import StatusKit
 
 /// Why something the user asked for was not done. Each attempt makes one of its own, so a second
@@ -23,16 +24,20 @@ struct ExplorerPlace: Equatable {
 /// Every move between folders goes through `move`, which checks no directory first. The listing's own
 /// open says that a folder is gone or refused, so a move never falls back to another folder.
 ///
-/// The folder's check and its listing run in the lookup helpers, and its watch starts off the main
-/// thread. The entries and the real path a program's read scope is checked against come from one
-/// open of the folder, and they are taken together. A link in the listing takes its kind when its
-/// drive answers, and then moves to its place.
+/// The folder's check, its listing, and its watch run in the lookup helpers. The entries and the
+/// real path a program's read scope is checked against come from one open of the folder, and they
+/// are taken together. A link in the listing takes its kind when its drive answers, and then moves
+/// to its place.
 ///
 /// A folder that could not be checked stays, and says so. Only one that is not there sends a new tab
 /// home.
 ///
 /// The folder is listed again when its watch reports a change and when the pane gains focus. One
 /// listing runs at a time, and a refresh replaces the rows only once it is complete.
+///
+/// A watch lost to a crash is set up again at once. One lost because its helper was ended is not,
+/// since it could stick the next helper. Only the tab of the focused pane sets it up again by
+/// itself, and no more often than every `recoveryRenewal` seconds. The others wait for the user.
 @MainActor
 final class ExplorerTab: ViewerTab {
   static let historyLimit = 100
@@ -58,6 +63,10 @@ final class ExplorerTab: ViewerTab {
   /// How long a refresh runs before the pane says that it reads. A folder that changes all the time
   /// is read every few seconds, and a word that came and went each time would only flicker.
   static let slowRefresh = 0.5
+
+  /// How long after a tab set a lost watch up by itself before it may do so again, so a drive that
+  /// sticks each time never has helpers ended and started in a loop.
+  static let recoveryRenewal = 60.0
 
   /// Why a folder is listed again.
   enum RefreshReason {
@@ -152,7 +161,22 @@ final class ExplorerTab: ViewerTab {
   private var slowNote: (any ScheduledWork)?
 
   /// The watch of the folder of this visit. A refresh keeps it.
-  private var watch: FolderWatcher?
+  private var watch: LookupWatchHandle?
+
+  /// Moves with each watch made, so an event of one that was replaced is told apart and dropped.
+  private var watchGeneration = 0
+
+  /// True while the watch was lost with its helper and nothing has set it up since.
+  private var watchIsLost = false
+
+  /// Set from an automatic recovery until another may be made.
+  private var recoveryWait: (any ScheduledWork)?
+
+  /// True while the listing that runs was started to recover a lost watch, with nobody asking.
+  private var isRecovering = false
+
+  /// Whether this is the selected tab of the pane the user is in.
+  var isFocused: () -> Bool = { false }
 
   /// What the links of this visit's folder lead to. A refresh keeps it.
   private var links: FolderLinks?
@@ -397,6 +421,7 @@ final class ExplorerTab: ViewerTab {
     if records { recordPlace() }
 
     pendingCheck?.cancel()
+    userAsked()
 
     // Back to the folder that shows would do nothing, as after a folder that never listed.
     while let last = history.last, FolderPath.same(last.path, path) { history.removeLast() }
@@ -421,6 +446,8 @@ final class ExplorerTab: ViewerTab {
   /// the folder of the tab whatever that finds.
   func reload() {
     guard !closed, folder.state == .shown else { return }
+
+    userAsked()
 
     if hasListing {
       refresh(.event)
@@ -472,9 +499,18 @@ final class ExplorerTab: ViewerTab {
       }
     }
 
-    watch = lister.makeWatch { [weak self] in
+    watchIsLost = false
+    watch = makeWatch()
+  }
+
+  private func makeWatch() -> LookupWatchHandle {
+    watchGeneration += 1
+
+    let generation = watchGeneration
+
+    return lister.makeWatch { [weak self] event in
       DispatchQueue.main.async {
-        MainActor.assumeIsolated { self?.watchReported(in: visit) }
+        MainActor.assumeIsolated { self?.watchReported(event, generation: generation) }
       }
     }
   }
@@ -519,8 +555,77 @@ final class ExplorerTab: ViewerTab {
     placeLinks()
   }
 
-  private func watchReported(in reported: Int) {
-    if reported == visit { refresh(.event) }
+  private func watchReported(_ event: LookupWatchEvent, generation: Int) {
+    guard !closed, generation == watchGeneration else { return }
+
+    switch event {
+    case .changed, .lost(.crashed):
+      refresh(.event)
+
+    case .lost(.ended):
+      watchIsLost = true
+      recoverIfDue()
+
+    case .lost(.crashedAgain):
+      giveUpWatch()
+    }
+  }
+
+  /// Sets a lost watch up again, when this tab may do so by itself.
+  private func recoverIfDue() {
+    guard !closed, watchIsLost, recoveryWait == nil, folder.state == .shown, listing != nil,
+      isFocused()
+    else { return }
+
+    watchIsLost = false
+    recoveryWait = scheduler.schedule(after: Self.recoveryRenewal) { [weak self] in
+      self?.recoveryWait = nil
+      self?.recoverIfDue()
+    }
+
+    read(showingAsItArrives: false)
+    isRecovering = true
+  }
+
+  /// The pane lost the keyboard. A listing that nobody asked for is withdrawn, so the pane lets go
+  /// of its drive, and the watch waits for the user as an unfocused pane's does.
+  func focusLeft() {
+    guard !closed, isRecovering else { return }
+
+    endListing()
+    watch?.stop()
+    watch = makeWatch()
+    watchIsLost = true
+    onChange?(folder.path)
+  }
+
+  /// The watch's helper kept crashing, so the folder is left unwatched until the user asks.
+  private func giveUpWatch() {
+    guard folder.state == .shown, listing != nil else { return }
+
+    endListing()
+    listing = FolderSnapshot(state: .unchecked(.watchKeptStopping), realPath: nil, entries: [])
+    folder.setRealPath(nil)
+    onChange?(folder.path)
+  }
+
+  /// Drops the listing that runs, if one does, and keeps what was last taken.
+  private func endListing() {
+    stopListing()
+    listingGeneration += 1
+    isListing = false
+    isRecovering = false
+    isReadingAgain = false
+    listsAgain = false
+  }
+
+  /// The user asked for the folder, so a lost watch is no longer held back.
+  private func userAsked() {
+    watchIsLost = false
+    isRecovering = false
+    recoveryWait?.cancel()
+    recoveryWait = nil
+    watch?.renew()
   }
 
   /// Lists the folder again, and keeps its rows until the new listing is complete.
@@ -547,6 +652,7 @@ final class ExplorerTab: ViewerTab {
 
     pendingFocus = Task { [weak self] in
       self?.pendingFocus = nil
+      self?.userAsked()
       self?.refresh(.focus)
     }
   }
@@ -558,6 +664,7 @@ final class ExplorerTab: ViewerTab {
     listingGeneration += 1
     isListing = true
     isFirstListing = showingAsItArrives
+    isRecovering = false
     listsAgain = false
 
     let generation = listingGeneration
@@ -616,9 +723,13 @@ final class ExplorerTab: ViewerTab {
       return
     }
 
+    // A listing that follows a recovery is one nobody asked for too, unless the user asked meanwhile.
+    let followsRecovery = isRecovering && snapshot.state != .reading
+
     if snapshot.state != .reading {
       slowNote?.cancel()
       isListing = false
+      isRecovering = false
 
       if !listsAgain { isReadingAgain = false }
     }
@@ -636,7 +747,10 @@ final class ExplorerTab: ViewerTab {
     // A link can have answered since the snapshot was made.
     placeLinks()
 
-    if !isListing, listsAgain { read(showingAsItArrives: false) }
+    if !isListing, listsAgain {
+      read(showingAsItArrives: false)
+      isRecovering = followsRecovery
+    }
   }
 
   /// Ends the watch and withdraws every lookup. A call already in the kernel cannot be ended, and
@@ -645,6 +759,8 @@ final class ExplorerTab: ViewerTab {
     closed = true
     watch?.stop()
     watch = nil
+    recoveryWait?.cancel()
+    recoveryWait = nil
     links?.stop()
     links = nil
     pendingCheck?.cancel()
@@ -656,6 +772,8 @@ final class ExplorerTab: ViewerTab {
   /// Waits until no request runs. Tests use it. The app never waits.
   func settle() async {
     while true {
+      lister.settle()
+
       // What a watch reported is handed over through the main queue, so it is taken in first.
       await withCheckedContinuation { continuation in
         DispatchQueue.main.async { continuation.resume() }

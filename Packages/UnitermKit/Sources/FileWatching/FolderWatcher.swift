@@ -48,17 +48,21 @@ public final class FolderWatcher: Sendable {
   ///
   /// It can block for as long as the folder's mount takes to answer, so never call it on the main
   /// thread. No lock is held meanwhile, and `stop` returns at once.
-  public func arm(_ realPath: String) {
-    let generation = state.withLock { state -> Int? in
-      guard !state.stopped, state.stale || state.path != realPath else { return nil }
+  ///
+  /// False when no stream could be started, or the watcher was stopped.
+  @discardableResult
+  public func arm(_ realPath: String) -> Bool {
+    let (generation, watches) = state.withLock { state -> (Int?, Bool) in
+      guard !state.stopped else { return (nil, false) }
+      guard state.stale || state.path != realPath else { return (nil, true) }
 
       state.stale = false
       state.generation += 1
 
-      return state.generation
+      return (state.generation, false)
     }
 
-    guard let generation else { return }
+    guard let generation else { return watches }
 
     let base = FolderEventFilter.base(of: realPath)
     let stream = watching.open(realPath) { [weak self] events in
@@ -80,6 +84,8 @@ public final class FolderWatcher: Sendable {
     }
 
     retire(unused)
+
+    return state.withLock { !$0.stopped && $0.path == realPath }
   }
 
   /// Ends the watch for good. It returns at once.

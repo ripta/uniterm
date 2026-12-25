@@ -29,10 +29,9 @@ final class LookupProtocolTests: XCTestCase {
     let path = try path()
     let requests: [LookupAppMessage] = [
       .hello(version: LookupProtocol.version), .info(request: 1 << 40, path: path),
-      .list(request: 2, listing: .plain, path: path),
-      .list(request: 2, listing: .held, path: path), .proceed(request: 2),
-      .watch(request: 3, target: .file, path: path),
-      .watch(request: 3, target: .folder, path: path), .stop(request: 3),
+      .list(request: 2, watch: 0, path: path),
+      .list(request: 2, watch: 1 << 40, path: path),
+      .watch(request: 3, target: .file, path: path), .stop(request: 3),
       .makeBookmark(request: 4, path: path),
       .resolveBookmark(request: 5, bookmark: Data([1, 0, 2])), .open(request: 6, path: path),
       .withdraw(request: 9),
@@ -55,8 +54,9 @@ final class LookupProtocolTests: XCTestCase {
     ]
     let replies: [LookupHelperMessage] = [
       .hello(version: LookupProtocol.version), .refused(text: "no"),
-      .info(request: 1, info: info), .folder(request: 2, realPath: path),
-      .folder(request: 2, realPath: nil), .entries(request: 2, entries: entries),
+      .info(request: 1, info: info), .folder(request: 2, realPath: path, isWatched: true),
+      .folder(request: 2, realPath: nil, isWatched: false),
+      .entries(request: 2, entries: entries),
       .listed(request: 2), .watching(request: 3), .changed(request: 3),
       .bookmark(request: 4, bookmark: Data([9])),
       .resolved(request: 5, path: path, isStale: true), .opened(request: 6),

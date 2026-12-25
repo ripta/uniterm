@@ -12,7 +12,7 @@ drive, so a drive that stops answering cannot hold back the others. This report 
 | UTERM-089 M1 | DONE |
 | UTERM-089 M2 | DONE |
 | UTERM-089 M3 | DONE |
-| UTERM-089 M4 | QUEUED |
+| UTERM-089 M4 | DONE |
 | UTERM-089 M5 | QUEUED |
 | UTERM-089 M6 | QUEUED |
 | UTERM-089 M7 | QUEUED |
@@ -43,22 +43,29 @@ then pile up on the local disk until the prompt is answered.
 
 1. **The helper ships under the sandbox profile with folder permissions unproven.** The user decided that it ships under
    the profile when M1 shows that folder permissions still work under it. The test VM never asked for a permission, so
-   M1 could not show it. The run keeps the profile on, as a pending override. M10 proves it on a real Mac, and the helper
-   ships without the profile if permissions fail there.
+   M1 could not show it. The run keeps the profile on, as a pending override. M10 proves it on a real Mac, and the
+   helper ships without the profile if permissions fail there.
 
-2. **A lookup can fail although it did no harm, in one rare case.** The user decided that a lookup which crashes its helper
-   again fails alone. That holds unless a lookup crashes its helper 8 seconds or more after it is sent, with another
-   lookup still out beside it, 8 times in a row. The lookups that were out then fail. The other choice is no limit, and
-   uniterm would then start and crash helpers without end. The run set the limit, as a pending override.
+2. **A lookup can fail although it did no harm, in one rare case.** The user decided that a lookup which crashes its
+   helper again fails alone. That holds unless a lookup crashes its helper 8 seconds or more after it is sent, with
+   another lookup or a folder watch beside it, 8 times in a row. The lookups that were out then fail. The other choice
+   is no limit, and uniterm would then start and crash helpers without end. The run set the limit, as a pending
+   override.
 
-3. **Two deviations in UTERM-087 that the user accepted no longer describe the code.** They cover folder checks and
-   listings, and eight parked calls. Their text stays, with a pending override beside each. A stuck listing no longer
-   holds back other drives. On the stuck drive itself, listings, folder checks, and link lookups now share 6 places, where
-   listings and checks had 8 each. Six panes that wait on a stuck watch start fill them. M4 moves the watch start into the
-   helper, which is planned to remove that part.
+3. **Three deviations in UTERM-087 that the user accepted no longer describe the code.** They cover folder checks and
+   listings, eight parked calls, and the end of a watch. Their text stays, with a pending override beside each. A stuck
+   listing no longer holds back other drives, and uniterm keeps no thread for a watch. On the stuck drive itself,
+   listings, folder checks, and link lookups now share 6 places, where listings and checks had 8 each. Six stuck ones
+   block every later explorer lookup on that drive.
 
-4. **A link of unknown kind sorts among the files.** UTERM-087 says that folders come first. The user's later decision on
-   links in UTERM-089 leads to this, so the older text has a pending override.
+4. **A link of unknown kind sorts among the files.** UTERM-087 says that folders come first. The user's later decision
+   on links in UTERM-089 leads to this, so the older text has a pending override.
+
+5. **Folder watches differ from the user's decision on how panes recover, in four ways.** The pending override lists
+   them. From a second crash in quick succession, watches are set up one at a time. A watch is given up when it is found
+   to crash the helper, or after 8 crashes that nothing explains, which can take healthy watches with it. The focused
+   pane recovers by itself, at most once in 60 seconds. New watches wait up to 8 seconds behind a lookup that is sent
+   again.
 
 ## Best guesses from the plan
 
@@ -124,8 +131,8 @@ All ran on the final files. Builds and tests ran in the `uniterm-ui` VM.
 
 ### Best guesses
 
-- The real permission prompt moved to M10 with the NAS check. The VM showed no prompt. Its System Integrity Protection is
-  off, which is the likely cause and is not confirmed.
+- The real permission prompt moved to M10 with the NAS check. The VM showed no prompt. Its System Integrity Protection
+  is off, which is the likely cause and is not confirmed.
 - Core Services' daemon stays reachable from the profile. Without it, a bookmark to another volume cannot be followed.
   What else it would do for the helper was not surveyed.
 - A mismatched version gets a message that says it was refused.
@@ -153,7 +160,8 @@ it anything yet.
 | `proposals.py check` | The two pending overrides above, and seven on other proposals from before the run |
 
 - **Scope:** as planned. The reach check found a changed wire format and sandbox boundary, which the package, fuzz, and
-  sandbox tests cover, and no UI class to add. The UI classes ran before the review fixes, which changed no code they reach.
+  sandbox tests cover, and no UI class to add. The UI classes ran before the review fixes, which changed no code they
+  reach.
 - **Crash reports:** every one is a test's own injected fault. None was uniterm's.
 - **Test cost:** the project has no `test-cost` target.
 
@@ -164,8 +172,8 @@ helper was killed 2 seconds after its lookup was withdrawn. On NFS it was gone a
 until the server answered. uniterm's test host could quit in the meantime.
 
 The first set of these results was dropped. It ran in a VM that another session's UI run was using, because the
-implementer did not check that it held the VM's lock. Two UI tests of that session froze. The checks were run again under
-the lock, and the script now confirms that it holds the lock.
+implementer did not check that it held the VM's lock. Two UI tests of that session froze. The checks were run again
+under the lock, and the script now confirms that it holds the lock.
 
 ### Review findings
 
@@ -183,22 +191,23 @@ the lock, and the script now confirms that it holds the lock.
 
 - "The local disk" is the startup disk. An external disk is limited as a share is.
 - uniterm walks links itself, and the helper has no message for that.
-- A lookup that waits for a place counts as waiting, so it keeps a stuck helper from being ended. That follows the user's
-  text. On the local disk, a fresh helper would have served it sooner.
+- A lookup that waits for a place counts as waiting, so it keeps a stuck helper from being ended. That follows the
+  user's text. On the local disk, a fresh helper would have served it sooner.
 
 ### Left open
 
 - For M3: a priority for the selected tab, and a listing that waits until its watch is set up.
 - For M6: the pool follows links by itself. A read scope needs a way to approve each step.
-- A possible ADR: a check that could not be done is never treated as a "no". It is a weak candidate, for the user to weigh.
+- A possible ADR: a check that could not be done is never treated as a "no". It is a weak candidate, for the user to
+  weigh.
 - The new test with a disk image has not run on a CI runner.
 
 ## M3: explorer listings and folder checks
 
 ### What landed
 
-One commit, "List folders for the File Explorer in the lookup helpers". The File Explorer lists and checks folders through
-the pool. Watches still start in uniterm.
+One commit, "List folders for the File Explorer in the lookup helpers". The File Explorer lists and checks folders
+through the pool. Watches still start in uniterm.
 
 ### Checks
 
@@ -217,8 +226,8 @@ All ran on the final files, except as noted.
   tests cover.
 - **First full package run:** 4 failures, all from this change, and fixed. One test did not expect the new command. The
   others came from test helpers that outlived their tests.
-- **Crash reports:** every one is a test's own injected fault. None was uniterm's. One is stamped before the last package
-  run began, and which run left it is not known.
+- **Crash reports:** every one is a test's own injected fault. None was uniterm's. One is stamped before the last
+  package run began, and which run left it is not known.
 - **Test cost:** the project has no `test-cost` target.
 
 ### Measurements
@@ -233,15 +242,15 @@ Medians in milliseconds, before and after, from a debug build in the VM.
 | Every kind known among 1,000 links | 22.0 | 108.3 |
 | Main thread held on leaving a folder with 10,000 waiting lookups, before and after the review fix | 266.8 | 4.3 |
 
-With 40,000 files and 10,000 links, the main thread still has a gap of about 12 milliseconds. Moving the placing of links
-off it did not change that much, and the cause of the rest was not found.
+With 40,000 files and 10,000 links, the main thread still has a gap of about 12 milliseconds. Moving the placing of
+links off it did not change that much, and the cause of the rest was not found.
 
 ### Checks with frozen servers
 
-These ran in the VM on loopback NFS and SMB, through explorer panes in a test host. A folder that holds both mount points
-and a link to each share listed in 33 milliseconds. With 8 panes stuck on one share, a local folder listed in under 25.
-The test clicked Try Again before the stuck panes listed. The review traced that they recover with no click, and no check
-with a frozen server has shown it.
+These ran in the VM on loopback NFS and SMB, through explorer panes in a test host. A folder that holds both mount
+points and a link to each share listed in 33 milliseconds. With 8 panes stuck on one share, a local folder listed in
+under 25. The test clicked Try Again before the stuck panes listed. The review traced that they recover with no click,
+and no check with a frozen server has shown it.
 
 ### Review findings
 
@@ -272,4 +281,64 @@ with a frozen server has shown it.
 
 - For M4: "Impacts" in UTERM-089 says that the UTERM-087 entries get narrower, which is not wholly true after M3.
 - An ADR candidate is in the Decision Log: a lookup that could not be completed is neither a yes nor a no.
-- The Image Viewer's Reload Folder has no key. `spec/bugs/20261224-the-image-viewers-reload-has-no-key.md` already says so.
+- The Image Viewer's Reload Folder has no key. `spec/bugs/20261224-the-image-viewers-reload-has-no-key.md` already says
+  so.
+
+## M4: folder watches
+
+### What landed
+
+One commit, "Watch folders for the File Explorer in the lookup helpers". A folder's watch starts in the helper, as part
+of its listing. uniterm starts and ends none itself. Panes recover after a crash or after uniterm ends a helper.
+
+### Checks
+
+| Check | Result |
+|---|---|
+| `make fmt`, `lint`, `check` | Pass |
+| `make test-package` | 8,558 tests, 48 skipped, 0 failures |
+| `make test-helper-sandbox`, `make fuzz` | 31 and 37 tests, 0 failures. They ran before the review fixes, which changed nothing they cover |
+| `FileExplorerUITests`, `DirectoryWaitUITests`, `FileOpenUITests` | 29 tests, 0 failures. No session opened outside the build |
+| `proposals.py check` | Pending overrides only |
+
+- **Scope:** as planned, with `FileOpenUITests` kept from M3. The reach check found a changed wire format, which the
+  package, fuzz, and sandbox tests cover, and no UI class to add. No UI class tests a recovery that depends on focus.
+  The package tests cover it, with a stand-in for the key window.
+- **Crash reports:** every one is a test's own injected fault. None was uniterm's.
+- **Test cost:** the project has no `test-cost` target.
+- **Listing cost:** unchanged from M3. Slower numbers appeared once after the review fixes. Four runs of each version,
+  taken in turn, did not repeat them.
+
+### Checks with frozen servers
+
+These ran in the VM on loopback NFS and SMB, through panes in a test host.
+
+- A stuck pane showed the waiting view, and recovered with no click once the server answered. M3 could not show that.
+- With every tab closed, no thread of the test host waited in a file call or a watch.
+- An SMB helper that was ended stayed until the server answered. It was gone 13 seconds after a freeze of about 70
+  seconds ended, and 3 seconds after one of about 30. The cause is not known.
+
+### Review findings
+
+| Finding | Disposition |
+|---|---|
+| Healthy panes lost their watches after 8 unrelated crashes, however far apart | Fixed. 10 quiet minutes forget them |
+| A healthy lookup could fail at its second crash because of a bad watch | Reproduced, and fixed |
+| The user's own lookups waited up to 8 seconds for each watched tab after repeated crashes | Fixed. They wait for one turn at most |
+| Leaving a pane did not let go of its helper during a follow-up listing | Fixed |
+| Two test loops had no bound, and two cases had no test | Fixed |
+| The run had reworded accepted M4 checks | Restored. As built lists where the build differs |
+| Several statements in both proposals did not match the code | Fixed |
+
+### Best guesses
+
+- "Leaving the pane" means that it loses the keyboard, or its window stops being key.
+- A running watch does not keep a stuck helper alive.
+- A drive is told apart by its mount, not its path.
+- A watch on an unmounted drive is lost, and its helper ends. This is recorded as a correctness fix.
+
+### Left open
+
+- For M8: a file watch reports a crash with no count, so a viewer that watches again at once would loop without end.
+- After an eject, a folder below the volume's root keeps its rows until a focus or another lookup.
+- A bad watch is found later if the user keeps opening new folders on its drive. The limit of 8 still holds.

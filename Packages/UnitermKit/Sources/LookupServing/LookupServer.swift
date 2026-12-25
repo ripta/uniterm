@@ -25,19 +25,19 @@ public final class LookupServer: @unchecked Sendable {
   private let version: UInt16
   private let workers = OperationQueue()
 
-  /// Ends watches, which can block on a mount that no longer answers. A blocked end holds its
+  /// Ends file watches, which can block on a mount that no longer answers. A blocked end holds its
   /// thread, so at most 8 run at once, and the rest wait. Without the bound they could take every
   /// thread the lookups run on.
   private let ending = OperationQueue()
 
-  /// Guards the requests, and wakes a held listing.
-  private let lock = NSCondition()
+  /// Guards the requests and the folder watches.
+  private let lock = NSLock()
 
-  /// Set once the connection is over, so no held listing waits for it.
-  private var isClosed = false
-
-  /// The requests not yet answered, and the watches that run.
+  /// The requests not yet answered, and the file watches that run.
   private var requests: [UInt64: Request] = [:]
+
+  /// The folder watches, by the number uniterm gave each.
+  private var folderWatches: [UInt64: LookupFolderWatch] = [:]
 
   public init(
     socket: FramedSocket, operations: any LookupOperations = SystemLookups(),
@@ -54,14 +54,7 @@ public final class LookupServer: @unchecked Sendable {
 
   /// Reads until the socket closes. Returns the process exit status.
   public func run() -> Int32 {
-    defer {
-      lock.lock()
-      isClosed = true
-      lock.broadcast()
-      lock.unlock()
-
-      socket.shutdownAndClose()
-    }
+    defer { socket.shutdownAndClose() }
 
     guard (try? socket.send(LookupHelperMessage.hello(version: version).frame())) != nil else {
       return LookupServerEnd.writeFailed
@@ -121,7 +114,10 @@ public final class LookupServer: @unchecked Sendable {
         }
       }
 
-    case .list(let request, let listing, let path):
+    case .list(let request, let watch, let path):
+      // Made on the reading thread, so a `stop` that follows always finds it.
+      let watching = watch == 0 ? nil : folderWatch(watch)
+
       return answer(request) { [self] entry in
         let wanted = { !self.isWithdrawn(entry) }
         let failure = operations.list(
@@ -129,9 +125,14 @@ public final class LookupServer: @unchecked Sendable {
           opened: { realPath in
             guard wanted() else { return false }
 
-            reply(.folder(request: request, realPath: realPath))
+            // Armed before a name is read, so no change falls between the two.
+            var isWatched = false
 
-            return listing == .plain || mayProceed(entry)
+            if let watching, let realPath { isWatched = watching.arm(realPath) }
+
+            reply(.folder(request: request, realPath: realPath, isWatched: isWatched))
+
+            return true
           }, wanted: wanted
         ) {
           if wanted() { reply(.entries(request: request, entries: $0)) }
@@ -150,9 +151,6 @@ public final class LookupServer: @unchecked Sendable {
 
     case .withdraw(let request):
       withdraw(request: request)
-
-    case .proceed(let request):
-      proceed(request: request)
 
     case .makeBookmark(let request, let path):
       return answer(request) { [self] _ in
@@ -294,22 +292,18 @@ public final class LookupServer: @unchecked Sendable {
     return entry.withdrawn
   }
 
-  private func proceed(request: UInt64) {
+  private func folderWatch(_ number: UInt64) -> LookupFolderWatch {
     lock.lock()
     defer { lock.unlock() }
 
-    requests[request]?.proceeds = true
-    lock.broadcast()
-  }
+    if let watch = folderWatches[number] { return watch }
 
-  /// Holds a listing's worker until uniterm says to go on. False once nobody wants the entries.
-  private func mayProceed(_ entry: Request) -> Bool {
-    lock.lock()
-    defer { lock.unlock() }
+    let watch = operations.folderWatch { [weak self] in
+      self?.reply(.changed(request: number))
+    }
+    folderWatches[number] = watch
 
-    while !entry.proceeds && !entry.withdrawn && !isClosed { lock.wait() }
-
-    return !entry.withdrawn && !isClosed
+    return watch
   }
 
   private func withdraw(request: UInt64) {
@@ -322,7 +316,6 @@ public final class LookupServer: @unchecked Sendable {
     }
 
     entry.withdrawn = true
-    lock.broadcast()
 
     let waiting = !entry.started
 
@@ -335,6 +328,12 @@ public final class LookupServer: @unchecked Sendable {
 
   private func stop(request: UInt64) {
     lock.lock()
+
+    if let folder = folderWatches.removeValue(forKey: request) {
+      lock.unlock()
+      folder.stop()
+      return
+    }
 
     let running = requests[request]?.running
 
@@ -373,7 +372,6 @@ public final class LookupServer: @unchecked Sendable {
     /// Guarded by the server's lock.
     var started = false
     var withdrawn = false
-    var proceeds = false
     var running: LookupWatch?
 
     private let order = NSLock()

@@ -293,12 +293,14 @@ let package = Package(
       path: "Tests/LookupPoolHostFixture"),
     // Lookup pools for the tests of what asks them.
     .target(
-      name: "LookupTestSupport", dependencies: ["HelperHost", "LookupPool", "LookupWire"],
+      name: "LookupTestSupport",
+      dependencies: ["FileWatching", "HelperHost", "LookupPool", "LookupWire"],
       path: "Tests/LookupTestSupport"),
     .testTarget(
       name: "LookupPoolTests",
       dependencies: [
-        "HelperHost", "LookupHelper", "LookupPool", "LookupPoolHostFixture", "LookupWire",
+        "HelperHost", "LookupHelper", "LookupPool", "LookupPoolHostFixture", "LookupTestSupport",
+        "LookupWire",
       ]),
     .testTarget(name: "LookupWireTests", dependencies: ["LookupWire", "TableTestSupport"]),
     .testTarget(

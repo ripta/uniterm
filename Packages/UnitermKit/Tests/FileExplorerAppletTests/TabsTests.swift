@@ -607,6 +607,14 @@ private final class SplitLooking: FolderLooking {
 
   func volume(of path: LookupPath) -> MountedVolume? { lists.volume(of: path) }
 
+  func makeFolderWatch(
+    deliver: @escaping @Sendable (LookupWatchEvent) -> Void
+  ) -> LookupWatchHandle {
+    lists.makeFolderWatch(deliver: deliver)
+  }
+
+  func settle() { lists.settle() }
+
   /// Returns once that many of each kind have been asked, or after ten seconds.
   func asked(checks: Int = 0, lists: Int = 0) async {
     let timeout = Task { [changed] in

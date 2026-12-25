@@ -42,33 +42,41 @@
   terminal's check of a directory behaves the same way for a call in the kernel. An explorer request still waiting for a
   slot is withdrawn at the close and never starts, as is a folder check that a later move replaces. Amended
   2026-12-24; see Decision Log.
-  **Pending override:** UTERM-089 M3 changed what this entry describes, and the user has not accepted the change. Folder
-  checks and listings run in the lookup helpers of that proposal, so a call that does not answer parks in a helper, and
-  that proposal's "ADR Deviations" covers it. The start of a folder's watch still runs in uniterm. A start parked in the
-  kernel when the pane closes may return after the close, or never, including one behind a macOS permission prompt.
-  uniterm cannot end it, so it is neither bounded nor visible. At most 8 starts can be parked for each mount point, with
-  no total, where the entry above says at most 8 calls of each kind. M4 of that proposal moves the watch start into the
-  helper, which is planned to remove this. Recommended by work-queue (UTERM-089 M3).
+  **Pending override:** UTERM-089 M3 and M4 changed what this entry describes, and the user has not accepted the change.
+  The explorer's folder checks, listings, and the start of a folder's watch run in the lookup helpers of that proposal.
+  A call that does not answer parks in a helper, and that proposal's "ADR Deviations" covers it. The terminal's check of
+  a directory still runs in uniterm, with its own limit of 8, until M7 of that proposal. Narrower: uniterm keeps no
+  thread for an explorer's call, and a helper that nobody waits on is ended. Wider: the explorer's bound of 8 calls of
+  each kind is gone. Each drive's helper holds at most 8 calls of every kind, 6 of them the explorer's, with no total
+  across drives. A call that a closed pane left stays while another lookup waits on its drive. A helper that uniterm has
+  ended can stay until an SMB server answers, and can outlive uniterm. An ended helper of the startup disk that has not
+  exited is not counted, so there is no limit on those. Recommended by work-queue (UTERM-089 M4).
 - ADR-05 P4, no carve-out: the end of a folder's watch runs after its pane has closed, and nothing waits for it or shows
   it. At most 8 ends run at once. Should 8 hang, later ends wait, and their streams stay open with their events ignored.
   No end was seen to hang: the probes ended streams on a dead NFS mount at once. No other kind of mount that stops
   answering was probed. ADR-07 is met, since nothing waits on an end. The accepted entry above does not cover this.
   Accepted by the user for now, 2026-12-24. Amended 2026-12-24; see Decision Log.
+  **Pending override:** UTERM-089 M4 changed what this entry describes, and the user has not accepted the change. A
+  watch's end runs in the lookup helper that watched it. Narrower: a hung end holds no thread in uniterm. Ending the
+  helper ends it only where a kill ends a stuck process, and the probes say that one stuck on SMB stays until the server
+  answers. Wider: the limit of 8 ends at once is for each drive's helper and not for the app. A hung end does not
+  make a helper stuck, so it can stay in a live helper until uniterm quits. Recommended by work-queue (UTERM-089 M4).
 - ADR-07, no carve-out: eight explorer listings parked at once make every later explorer listing wait, in every explorer
   pane, until one returns. The explorer's folder checks have the same bound, so eight parked ones, as from the tabs of a
   restored pane on a mount that does not answer, make every later explorer folder check wait. No other applet is
   affected. A helper process that uniterm can end would remove this, and `spec/ideas.md` holds that idea under "File
   explorer: run folder calls in a helper process". Accepted by the user for now, 2026-12-24. Amended 2026-12-24; see
   Decision Log.
-  **Pending override:** UTERM-089 M3 changed what this entry describes, and the user has not accepted the change. A
-  stuck listing or folder check no longer holds back other drives. Watch starts still run in uniterm, at most 8 for each
-  mount point, with no total, where before at most 8 listings were parked in the whole app. Listings, folder checks, and
-  link lookups on one drive share 6 of its 8 places, where listings and checks had 8 each. So 6 panes or tabs whose
-  listings wait on a stuck watch start hold those places while they still want the listing. That blocks every later
-  explorer lookup on that drive, the startup disk included, and will block other applets' lookups there once they use
-  the lookup helpers. The other 2 places are kept for terminals' folder checks, which use the helpers from M7 of that
-  proposal. M4 moves the watch start into the helper, which is planned to remove the part about watches. Recommended by
-  work-queue (UTERM-089 M3).
+  **Pending override:** UTERM-089 M3 and M4 changed what this entry describes, and the user has not accepted the change.
+  Narrower: a stuck listing or folder check no longer holds back other drives, and no watch starts in uniterm. Wider:
+  listings, folder checks, and link lookups on one drive share 6 of its helper's 8 places, where listings and checks had
+  8 each. A watch's start is part of its listing, so 6 stuck ones block every later explorer lookup on that drive, the
+  startup disk included. A withdrawn call keeps its place until it returns or its helper is ended, and a waiting lookup
+  keeps the helper from being ended. So the places can stay blocked after the panes that filled them are gone. Other
+  applets' lookups there will be blocked too once they use the lookup helpers. The other 2 places are kept for
+  terminals' folder checks, which use the helpers from M7 of that proposal. A crash of a drive's helper also reaches
+  every pane that watches on the drive, and one folder can end with the others' watches given up, as that proposal's
+  "ADR Deviations" says. Recommended by work-queue (UTERM-089 M4).
 - ADR-07 and ADR-08, no carve-out: a drag waits on the main thread, and AppKit then reads the dragged files there. A
   drag carries at most 500 rows. It starts only once the folder and each file have answered a `stat` off the main
   thread. The main thread waits up to 0.5 seconds for that check, which is itself a wait under this ADR, on work uniterm
@@ -1082,12 +1090,14 @@ folder's path.
 
 What shipped:
 
-- A listing starts the watch once it has opened the folder, before it reads an entry. Starting can block as the open
-  does, so it takes the listing's slot, and the "ADR Deviations" entry for a parked listing covers it. A move ends the
+- A listing starts the watch once it has opened the folder, before it reads an entry. Both happen in the lookup helper
+  of UTERM-089 M4. Starting can block as the open does, so it takes the listing's place, and the "ADR Deviations" entry
+  for a parked listing covers it. Amended 2026-12-25; see Decision Log. A move ends the
   watch and makes another. A refresh keeps it, and starts its stream again when the real path changed, or the folder's
   root or mount did.
-- Ending a stream is waited for by nothing, on a queue that ends at most 8 at a time. The pane's close therefore does not
-  wait, and a stream that did not end would hold one of those threads. See "ADR Deviations".
+- Ending a stream is waited for by nothing, on a queue of the watch's helper that ends at most 8 at a time. The pane's
+  close therefore does not wait, and a stream that did not end would hold one of those threads. See "ADR Deviations".
+  Amended 2026-12-25; see Decision Log.
 - An event lists the folder again when it is on the folder or a direct child, or says that events were dropped or the
   root changed, or names a path that is not under the folder. For a folder under `/System/Volumes/Data`, paths are
   compared without that prefix. A change deeper down does not, so a subfolder's Modified
@@ -1107,7 +1117,8 @@ What shipped:
   another real path while the mouse button is down on the table is taken whole at the release, so a program's read scope
   is never judged on a folder other than the one whose rows show.
 - An ejected volume leaves the old rows of a folder inside it, since the watch is told nothing. The next focus lists the
-  folder and shows the failure.
+  folder and shows the failure. A lookup that finds the drive gone before then ends its helper, and a focused pane lists
+  again at once, or once 60 seconds have passed since it last did so by itself. Amended 2026-12-25; see Decision Log.
 - A picked entry that is renamed loses its pick. When the top row in view goes, the next one stays where it was.
 - Rows that arrive while the mouse button is down on the table wait for its release. A double-click opens only when both
   clicks landed on the same name.
@@ -1751,6 +1762,12 @@ Amended 2026-12-24; see Decision Log.
 - 2026-12-25 (run best guess): "What the ADRs require of the explorer" said of ADR-07 that "file work runs on queues of
   the explorer's own, so a call that hangs on a stalled mount cannot starve another applet". Listings, folder checks,
   and link lookups now run in the lookup helpers, where the applets on one drive share its places.
+- 2026-12-25: UTERM-089 M4 moved each folder watch into the lookup helpers. Three M6 as-built lines changed. They said
+  that uniterm started a watch in the listing's slot, that streams ended "on a queue that ends at most 8 at a time",
+  and that only the next focus lists a folder on an ejected volume.
+- 2026-12-25 (run best guess, override pending): in "ADR Deviations", the Pending override lines on a parked check or
+  listing and on eight parked listings now say what M4 changed. The entry on the end of a watch gained one. The accepted
+  text of each is unchanged.
 
 ## References
 

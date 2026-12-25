@@ -16,8 +16,16 @@ protocol FolderLooking: Sendable {
     deliver: @escaping @Sendable (LookupEvent) -> Void
   ) -> any FolderTicket
 
+  /// A folder watch that a listing given it starts. It returns at once and looks at nothing.
+  func makeFolderWatch(
+    deliver: @escaping @Sendable (LookupWatchEvent) -> Void
+  ) -> LookupWatchHandle
+
   /// The volume that holds a path, read from the mount table alone.
   func volume(of path: LookupPath) -> MountedVolume?
+
+  /// Returns once what was asked so far is sent and what has arrived is handed on. Tests use it.
+  func settle()
 }
 
 extension FolderLooking {

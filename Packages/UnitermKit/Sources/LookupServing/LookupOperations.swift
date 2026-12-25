@@ -15,6 +15,22 @@ public struct LookupWatch: Sendable {
   }
 }
 
+/// The watch of the folder a tab shows. Its stream is started by `arm`, and one stream is kept
+/// across listings of the same folder.
+public struct LookupFolderWatch: Sendable {
+  /// Watches the open folder at this real path. False when no stream could start. It can block for
+  /// as long as the folder's mount takes to answer.
+  public let arm: @Sendable (LookupPath) -> Bool
+
+  /// Ends it for good. It returns at once.
+  public let stop: @Sendable () -> Void
+
+  public init(arm: @escaping @Sendable (LookupPath) -> Bool, stop: @escaping @Sendable () -> Void) {
+    self.arm = arm
+    self.stop = stop
+  }
+}
+
 /// The calls that look at the file system. Every one can block for as long as a server takes to
 /// answer. A test supplies its own, to record what was asked or to hold an answer back.
 public protocol LookupOperations: Sendable {
@@ -31,6 +47,9 @@ public protocol LookupOperations: Sendable {
   func watch(
     _ target: LookupWatchTarget, _ path: LookupPath, changed: @escaping @Sendable () -> Void
   ) -> Result<LookupWatch, LookupFailure>
+
+  /// A folder watch that has no stream yet. It looks at nothing.
+  func folderWatch(changed: @escaping @Sendable () -> Void) -> LookupFolderWatch
 
   func makeBookmark(_ path: LookupPath) -> Result<Data, LookupFailure>
 
@@ -229,9 +248,21 @@ public struct SystemLookups: LookupOperations {
     _ target: LookupWatchTarget, _ path: LookupPath, changed: @escaping @Sendable () -> Void
   ) -> Result<LookupWatch, LookupFailure> {
     switch target {
-    case .folder: return watchFolder(path, changed: changed)
     case .file: return watchFile(path, changed: changed)
     }
+  }
+
+  /// The stream follows by its nature. The path it is given is that of a folder already open with no
+  /// link followed. Events are filtered and merged here, so only a change that matters is reported.
+  public func folderWatch(changed: @escaping @Sendable () -> Void) -> LookupFolderWatch {
+    let watcher = FolderWatcher(.system, onChange: changed)
+
+    return LookupFolderWatch(
+      arm: { path in
+        guard let text = path.text else { return false }
+
+        return watcher.arm(text)
+      }, stop: { watcher.stop() })
   }
 
   /// The system's bookmark calls look a name up in its decomposed form, which on a volume that
@@ -415,30 +446,6 @@ public struct SystemLookups: LookupOperations {
     else { return nil }
 
     return identifier
-  }
-
-  /// The stream itself follows by its nature. The path is checked to have no link first.
-  private func watchFolder(_ path: LookupPath, changed: @escaping @Sendable () -> Void)
-    -> Result<LookupWatch, LookupFailure>
-  {
-    var found = stat()
-
-    // FSEvents starts a stream on a path that is not there, so the folder is looked at first.
-    if let failure = Self.look(path, into: &found) { return .failure(failure) }
-
-    switch found.st_mode & S_IFMT {
-    case S_IFDIR: break
-    case S_IFLNK: return .failure(.posix(ELOOP))
-    default: return .failure(.posix(ENOTDIR))
-    }
-
-    guard let text = path.text else { return .failure(.posix(EILSEQ)) }
-
-    guard let stream = FolderWatching.system.open(text, { _ in changed() }) else {
-      return .failure(.posix(EIO))
-    }
-
-    return .success(LookupWatch(end: stream.end))
   }
 
   private func watchFile(_ path: LookupPath, changed: @escaping @Sendable () -> Void)

@@ -83,7 +83,7 @@ final class LookupPoolTests: XCTestCase {
     let rig = Rig()
     let bytes = Data("/Volumes/share/".utf8) + Data([0xFF, 0xFE])
 
-    _ = rig.ask(.list(LookupPath(bytes: bytes)!, .plain))
+    _ = rig.ask(.list(LookupPath(bytes: bytes)!, watch: nil))
 
     let share = rig.greeted(0)
 
@@ -838,10 +838,10 @@ final class LookupPoolTests: XCTestCase {
     XCTAssertEqual(found.all, [])
   }
 
-  // MARK: Watches
+  // MARK: File watches
 
   private func watch(_ rig: Rig, _ path: String) -> Recorder {
-    rig.ask(.watch(LookupPath(path)!, target: .folder))
+    rig.ask(.watch(LookupPath(path)!, target: .file))
   }
 
   /// Catches a watch that runs keeping a stuck helper alive, a lost watch that says nothing or the

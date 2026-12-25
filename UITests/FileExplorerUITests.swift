@@ -590,6 +590,83 @@ final class FileExplorerUITests: UnitermUITestCase {
       "the removed folder shows no message")
   }
 
+  /// Catches a listing that stops following its folder once the helper that watched it is gone.
+  /// Nothing clicks or types after the helper is ended.
+  func testAnExplorersListingFollowsItsFolderAfterItsHelperDies() throws {
+    let folder = try makeFolder()
+    try plantExplorer(on: folder)
+
+    let app = launchApp(arguments: ["-NSQuitAlwaysKeepsWindows", "NO"])
+    let explorer = mainWindow(in: app).descendants(matching: .any)["file-explorer-view"]
+    XCTAssertTrue(explorer.appears(timeout: 20), "no File Explorer pane")
+    XCTAssertTrue(waitForForeground(app, activating: true), "the app never became frontmost")
+
+    let status = explorer.staticTexts["file-explorer-status"]
+    let name = folder.lastPathComponent
+
+    func assertStatus(_ count: String, _ step: String) {
+      XCTAssertTrue(
+        waitFor(status, timeout: 20) { $0 == "\(count) in \(name)" },
+        "\(step): the status line reads \(status.value ?? "nothing")")
+    }
+
+    assertStatus("0 items", "at launch")
+    try Data().write(to: folder.appendingPathComponent("first"))
+    assertStatus("1 item", "an added file")
+
+    let helpers = lookupHelpersOfTheAppUnderTest()
+    XCTAssertEqual(helpers.count, 1, "the app's lookup helpers")
+    let helper = try XCTUnwrap(helpers.first)
+
+    XCTAssertEqual(kill(helper, SIGKILL), 0, "errno \(errno)")
+    try Data().write(to: folder.appendingPathComponent("second"))
+    assertStatus("2 items", "a file added as the helper died")
+
+    try Data().write(to: folder.appendingPathComponent("third"))
+    assertStatus("3 items", "a file added under the new helper")
+    XCTAssertFalse(lookupHelpersOfTheAppUnderTest().contains(helper))
+  }
+
+  /// The lookup helpers that are children of the app this run built. No other app's helper can
+  /// match, so a test may signal these. The runner's sandbox lets it read the process table this
+  /// way, and not by the path of each process.
+  private func lookupHelpersOfTheAppUnderTest() -> [pid_t] {
+    var products = Bundle(for: Self.self).bundleURL
+
+    while products.pathComponents.count > 1, products.pathExtension != "app" {
+      products.deleteLastPathComponent()
+    }
+
+    products.deleteLastPathComponent()
+
+    let built = products.appendingPathComponent("uniterm.app").resolvingSymlinksInPath().path
+    let apps = NSWorkspace.shared.runningApplications
+      .filter { $0.bundleURL?.resolvingSymlinksInPath().path == built }
+      .map(\.processIdentifier)
+
+    var table: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_ALL]
+    var length = 0
+
+    guard sysctl(&table, 3, nil, &length, nil, 0) == 0 else { return [] }
+
+    let stride = MemoryLayout<kinfo_proc>.stride
+    var processes = [kinfo_proc](repeating: kinfo_proc(), count: length / stride + 16)
+    length = processes.count * stride
+
+    guard sysctl(&table, 3, &processes, &length, nil, 0) == 0 else { return [] }
+
+    return processes.prefix(length / stride).compactMap { process in
+      var process = process
+      let name = withUnsafeBytes(of: &process.kp_proc.p_comm) {
+        String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self)
+      }
+
+      guard name == "LookupHelper", apps.contains(process.kp_eproc.e_ppid) else { return nil }
+
+      return process.kp_proc.p_pid
+    }
+  }
+
   private func plantExplorer(on folder: URL) throws {
     try plantLayout(
       """

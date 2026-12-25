@@ -12,9 +12,11 @@
 
 ## Impacts
 
-- UTERM-087 "ADR Deviations" — the entries on folder checks and listings, on the end of a watch, on eight stuck calls,
-  and on stuck drag checks get narrower. The entries on moves and renames, and on the drag's wait on the main thread,
-  stay. The ADR-07 entry says "No other applet is affected". That stops being true for one drive. See "ADR Deviations".
+- UTERM-087 "ADR Deviations" — M3 and M4 change the entries on folder checks and listings, on the end of a watch, and
+  on eight stuck calls. Each gets narrower in one way and wider in another, and carries a Pending override line that
+  says how. M5 is planned to change the entry on stuck drag checks. The entries on moves and renames, and on the drag's
+  wait on the main thread, stay. The ADR-07 entry says "No other applet is affected". That stops being true for one
+  drive. See "ADR Deviations". Amended 2026-12-25; see Decision Log.
 - UTERM-050 "Design Decisions (Settled)" — the directory check moves out of the app's process. What the user sees does
   not change.
 
@@ -77,6 +79,22 @@ on uniterm. A helper takes that call out of uniterm, for the lookups it does.
   ends when nobody is waiting". The call keeps one of its drive's places, so the places bound how many there can be.
   Nothing bounds how long it lasts, and nothing shows it. Once nobody waits on the drive, the helper is ended as stuck.
   Run best guess, 2026-12-25, which the user has not ruled on.
+- ADR-05 P4: the end of a folder's watch runs in its helper after the pane has closed, and nothing waits for it or
+  shows it. At most 8 ends run at once in one helper. Should 8 hang, later ends on that drive wait, and their streams
+  stay open with their changes dropped, until the helper ends. A hung end does not make a helper stuck, so it can stay
+  in a live helper until uniterm quits. No end was seen to hang. A watch's start is part of its listing's call, so the
+  entries on a stuck call cover it. Run best guess, 2026-12-25, which the user has not ruled on.
+- ADR-07 P1: a folder whose watch ends its drive's helper takes the other watches on that drive with it each time. They
+  are set up again. A watch that ends the helper more than about 8 seconds after each setup cannot be told from the
+  others. A faster one is not told apart either while any other lookup on that drive is out at each crash. After 8
+  crashes with no request from the user, and no 10 minutes of running without one, every watch on that drive is given
+  up, healthy ones too, and each pane says so and offers Try Again. Without a limit, uniterm would start and crash
+  helpers without end. The crashes count against healthy lookups that are out each time too. A crash is laid to a
+  lookup only when no other call is out and no watch but its own runs or is being set up. While a lookup sent again is
+  unanswered, no new watch is set up in its helper for up to 8 seconds, so those watches and listings wait. A healthy
+  lookup that answers within that time is not failed for a watch that ends the helper. One that takes longer can have
+  watches beside it at each crash, and then fails at its eighth. Run best guess, 2026-12-25, which the user has not
+  ruled on.
 
 ## Design Decisions (Settled)
 
@@ -99,10 +117,10 @@ keeps running. A pane left open keeps waiting, and shows its ways out as it does
 Amended 2026-12-25; see Decision Log.
 
 **Decided by:** user, 2026-12-25
-**Correctness fix:** the helper of a drive that is no longer mounted is ended at the next lookup, when it has no work
-and no watch, although "A helper with no work keeps running". No path leads to that drive again, since a share that is
-mounted again is another drive. Each unmount would otherwise leave one more process running until uniterm quits. A VM
-check saw NFS and SMB shares get a new identity at every mount. Applied by work-queue, 2026-12-25.
+**Correctness fix:** the helper of a drive that is no longer mounted is ended at the next lookup, when it has no work,
+and its watches are then lost, although "A helper with no work keeps running". No path leads to that drive again, since
+a share that is mounted again is another drive. Each unmount would otherwise leave one more process running until
+uniterm quits. A VM check saw NFS and SMB shares get a new identity at every mount. Applied by work-queue, 2026-12-25.
 
 ### Each drive has its own helper, and a link is looked up by the drive it leads to
 
@@ -162,10 +180,18 @@ local pane. Keeping watches in uniterm, since the start of a watch can block the
 Amended 2026-12-25; see Decision Log.
 
 **Decided by:** user, 2026-12-25
-**Pending override:** fail a lookup that was out for 8 crashes without being the only one out, although it may have done
-no harm. It happens when a lookup crashes its helper 8 seconds or more after it is sent, while another lookup is still
-out beside it each time. Without a limit, uniterm would start and crash helpers without end. Recommended by work-queue
-(run best guess).
+**Pending override:** fail a lookup that was out for 8 crashes, each with another lookup or a watch beside it, although
+it may have done no harm. It happens when such a company is still there each time the helper ends, such as 8 seconds or
+more after the lookup is sent. Without a limit, uniterm would start and crash helpers without end. Recommended by
+work-queue (run best guess).
+**Pending override:** four parts of this differ from the decision. After a watch's second crash without 10 seconds of
+running in between, set the folder watches up one at a time and not all at once, so the one that ends the helper can be
+found. Give a watch up, with a message, when its helper ends with it alone on it on such a second or later crash, or
+after 8 crashes that no lookup explains, which takes healthy watches with a slow crasher rather than it failing alone.
+Set the focused pane's watch up again by itself after uniterm ends a helper, at once or 60 seconds after it last did so,
+and not only when the pane is next focused. While a lookup sent again after a crash is unanswered, set up no new watch
+in its helper for up to 8 seconds, so a watch cannot end the helper and have the lookup fail in its place. Recommended
+by work-queue (UTERM-089 M4, run best guess).
 
 ### A listing shows its rows at once, and a link takes its kind when its drive answers
 
@@ -484,7 +510,7 @@ Amended 2026-12-24; see Decision Log.
 
 ### M4: Folder watches
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - A watch starts before the first entry is read, so no change is missed.
 - After a crash, the helper's watched folders are watched and listed again at once. After uniterm ends a helper, a pane
@@ -495,6 +521,58 @@ Amended 2026-12-24; see Decision Log.
   the user leaves and returns.
 - A folder whose watch or repeat listing crashes the helper again fails alone, with a message.
 - Closing a tab on a dead drive leaves no thread waiting in uniterm.
+
+**As built:**
+
+- A listing and its folder's watch are one request. The helper watches the folder it opened before it reads a name, and
+  says whether the watch runs. The message version is 4. A listing is no longer held, and uniterm starts no folder
+  watch.
+- A tab has one watch, which every listing of its folder names. A running watch holds no helper alive. A tab that is
+  closed or moves stops its watch without waiting.
+- The checks above stand as accepted. The build falls short of or differs from them in these ways.
+  - "Watched and listed again at once" holds for a watch's first crash. A watch with a second crash, with less than 10
+    seconds of running between the two, takes a turn of its own, with a longer wait each time. A folder is also not
+    listed again at once while a lookup sent again is unanswered. It waits for at most 8 seconds.
+  - "Watches again at once" holds for a focused pane only when it has not recovered by itself in the last 60 seconds.
+    Otherwise it waits until those 60 seconds are over, and recovers then if it is still focused.
+  - "Fails alone" does not hold for every watch. One that ends its helper more than about 8 seconds after each setup
+    cannot be told from the others. After 8 such crashes, every watch on the drive is given up, healthy ones too.
+- A watch is given up when its helper ends with it alone on it, with no other watch and no lookup out, and that is its
+  second or later crash without 10 seconds of running in between. It is also given up after 8 crashes that no lookup
+  explains. The count of 8 starts over when the user asks for the folder, or once the watch has run for 10 minutes
+  without a crash. The pane then says the folder could not be watched or checked, and offers Try Again.
+- A crash is laid to a lookup only when it was the one call out, and no watch but its own ran or was being set up. No
+  new watch is set up beside a lookup sent again until it answers, or for 8 seconds. New listings that watch wait too.
+  A lookup that ends its own helper beside healthy watches fails at its second crash, and the watches stay. It fails at
+  its third when a listing was sent again ahead of it and that listing's watch then ran beside it. One that takes 8
+  seconds or more to end the helper can have watches beside it each time, and fails at its eighth.
+- While watches take turns, what a user asked for goes ahead of the next turn, and so waits for one turn at most. The
+  turn waits for it, for half a second at most. A terminal's folder check does not wait.
+- After uniterm ends a helper, the focused pane lists again, at most once in 60 seconds by itself. Another pane does so
+  when it is next focused or asks. A recovering listing, and one that follows it for a change that came meanwhile, is
+  withdrawn when its pane loses the keyboard.
+- A watch of a drive that is no longer mounted is lost, and its helper ends. A folder below a volume's root gets no
+  event from an eject, so its pane keeps its rows until it is focused or any pane's lookup finds the drive gone. It then
+  says the folder cannot be found.
+- A UI test ends the app's own lookup helper and expects a new file to show with no click or key.
+- Listing cost in the VM, under one hold of its lock. Four runs of the final tree alternated with four of the tree
+  before the review fixes, and each run gives a median. With 50,000 files the listing ended after 180 to 184
+  milliseconds on the final tree and 178 to 187 before the fixes. With 45,000 files and 5,000 folders it ended after 189
+  to 192, against 189 to 208. First rows showed after about 3 to 4 milliseconds in both. M3 recorded 184 and 191. Three
+  earlier runs of the tree with the review fixes had read 191 to 195 and 211 to 226. The alternating runs did not repeat
+  them, so they are taken as noise in the VM.
+- Checked in the macOS 26.6.2 VM with loopback NFS and SMB servers frozen, through explorer panes in a test host and not
+  the app. A new pane on a frozen share showed the waiting view. The focused NFS pane listed again by itself about 2.7
+  seconds after it was closed, and said it was reading again. After the thaw it finished, and showed a file added
+  then, with no click. The focused SMB pane said the same. Its ended helper had not exited, so no new one started until
+  the server answered. It then recovered with no click. The other pane listed again only when focused.
+- In the same VM, leaving the pane on NFS let its helper go, and on SMB left only the ended helper that the kernel held.
+  With every tab closed, a sample of the test process showed no thread in a file call or a watch. An eject of a watched
+  disk image succeeded without force.
+- A real server, NFSv4, AFP, and macOS 27 were not tried in these frozen checks.
+- In the same VM, an ended helper stuck on a frozen SMB share was polled until it was gone. After a freeze of about 70
+  seconds it was gone 13 seconds after the thaw, both with no lookup after the thaw and with an `ls` on the share, which
+  returned at the same time. After a freeze of about 30 seconds it was gone 3 seconds after the thaw, in both cases.
 
 ### M5: Drag checks
 
@@ -666,6 +744,44 @@ Amended 2026-12-24; see Decision Log.
   in a helper that another lookup still waits on.
 - 2026-12-25: ADR candidate (cuts across the system): a lookup that could not be completed is neither a yes nor a no,
   and uniterm concludes nothing from it. M6, M7, and M8 follow it. Undecided. Found in UTERM-089 M3.
+- 2026-12-25 (run best guess): a focused pane waits out 60 seconds since it last recovered by itself, so a drive that
+  sticks each time cannot end and start helpers in a tight loop. The recovery is delayed, never dropped. It runs only if
+  the pane is still focused then. M4's check says such a pane "watches again at once". The check's text stands, and the
+  As built block says where the build differs.
+- 2026-12-25 (run best guess): "leaving the pane that holds it" means the pane losing the keyboard, or its window
+  ceasing to be key. Only a listing that recovers a lost watch is withdrawn then. A listing the user asked for stays.
+- 2026-12-25 (run best guess, override pending): on "Panes recover by themselves when a helper goes away", a first crash
+  sets every watch up again at once. A watch with a second crash, with less than 10 seconds of running between the two,
+  is set up in a turn of its own, as lookups are sent again. A watch is given up when its helper ends with it alone on
+  it, and that is its second or later crash without 10 seconds of running in between. It is also given up after 8
+  crashes that no lookup explains. The focused pane also sets its watch up again by itself after uniterm ends a helper.
+  The decision's text is unchanged.
+- 2026-12-25 (run best guess): the count of 8 is forgotten when the user asks for the folder, or once the watch has run
+  for 10 minutes without a crash. 10 seconds of running forgets only the crashes counted toward a turn. Without the 10
+  minutes, unrelated crashes days apart would give a healthy watch up. A watch that crashes less often than that costs
+  at most one helper each 10 minutes.
+- 2026-12-25 (run best guess): while watches take turns, what a user asked for goes ahead of the next turn, and the turn
+  waits for it for half a second at most. It so stays alone when it ends its helper. A watch that is being set up again
+  by itself does not go ahead, since one more watch in the helper would keep the bad one from being found.
+- 2026-12-25 (run best guess): M4's last two checks on crashes say nothing of a watch that crashes slowly. "Fails alone"
+  holds only when the watch ends its helper within about 8 seconds of its setup. A crash during a turn is not laid to
+  that turn's watch, since a slower crasher would then take a healthy watch's name. The checks' text stands.
+- 2026-12-25 (run best guess): a crash beside a watch is laid to no lookup, since the watch can have ended the helper.
+  So that a lookup that does end it is still found, no new watch is set up beside a lookup sent again for up to 8
+  seconds, the longest wait between two sends. Without it, watches set up again at once would be beside every retry. A
+  healthy lookup had failed at its second crash, when it was slower than half a second and a bad watch ran beside it.
+- 2026-12-25 (run best guess): a running watch does not keep its drive's helper from being ended as stuck, and it does
+  not count as a pane waiting on the drive.
+- 2026-12-25 (run best guess): a watch and its listing are one request. The helper watches the folder it opened before
+  it reads a name, and replies whether it watches. The message version is 4.
+- 2026-12-25 (run best guess): a drive is told apart by its mount, not its path, so a share mounted again at the same
+  path gets a fresh helper and watch.
+- 2026-12-25 (run best guess, correctness fix): on "A stuck helper ends when nobody is waiting", a watch of a drive that
+  is no longer mounted is lost, and the drive's helper is ended, once a lookup next finds the drive gone. M3 ended such
+  a helper only when it held no watch. The decision's text is unchanged.
+- 2026-12-25 (run best guess): "Impacts" said the UTERM-087 entries "get narrower". After M4 each is narrower in one way
+  and wider in another. "ADR Deviations" gained entries for ADR-05 P4, on the end of a watch in a helper, and ADR-07 P1,
+  on a watch that ends its helper.
 
 ## References
 

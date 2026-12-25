@@ -199,6 +199,14 @@ private struct Volume: FolderLooking {
     pool.look(up: lookup, priority: priority, deliver: deliver)
   }
 
+  func makeFolderWatch(
+    deliver: @escaping @Sendable (LookupWatchEvent) -> Void
+  ) -> LookupWatchHandle {
+    pool.makeFolderWatch(deliver: deliver)
+  }
+
+  func settle() { pool.settle() }
+
   func volume(of path: LookupPath) -> MountedVolume? {
     isLocal.map {
       MountedVolume(

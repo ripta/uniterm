@@ -44,9 +44,10 @@ final class LookupHelperSandboxTests: XCTestCase {
   func testAFolderIsListed() throws {
     var entries: [LookupEntry] = []
 
-    try helper.channel.send(.list(request: 1, listing: .plain, path: try path(folder)))
+    try helper.channel.send(.list(request: 1, watch: 0, path: try path(folder)))
     XCTAssertEqual(
-      try helper.channel.receive().message, .folder(request: 1, realPath: try path(folder)))
+      try helper.channel.receive().message,
+      .folder(request: 1, realPath: try path(folder), isWatched: false))
 
     while true {
       switch try helper.channel.receive().message {
@@ -83,7 +84,7 @@ final class LookupHelperSandboxTests: XCTestCase {
     var names: [Data] = []
     var batches = 0
 
-    try helper.channel.send(.list(request: 1, listing: .plain, path: try path(many)))
+    try helper.channel.send(.list(request: 1, watch: 0, path: try path(many)))
     _ = try helper.channel.receive()
 
     while case .entries(_, let batch) = try helper.channel.receive().message {
@@ -122,7 +123,7 @@ final class LookupHelperSandboxTests: XCTestCase {
 
     XCTAssertEqual(made.withCString { mkdir($0, 0o700) }, 0)
 
-    try assertWatchSees(.folder, made) {
+    try assertFolderWatchSees(made) {
       try Data("x".utf8).write(to: URL(fileURLWithPath: folder + "/\u{e9}/new"))
     }
   }
@@ -134,7 +135,7 @@ final class LookupHelperSandboxTests: XCTestCase {
 
     XCTAssertEqual(made.withCString { mkdir($0, 0o700) }, 0)
     try helper.channel.send(
-      .list(request: 1, listing: .plain, path: try path(folder + "/inner")))
+      .list(request: 1, watch: 0, path: try path(folder + "/inner")))
     _ = try helper.channel.receive()
 
     guard case .entries(_, let entries) = try helper.channel.receive().message else {
@@ -144,30 +145,41 @@ final class LookupHelperSandboxTests: XCTestCase {
     XCTAssertEqual(entries.map(\.name), [name])
   }
 
-  private func assertWatchSees(
-    _ target: LookupWatchTarget, _ watched: String, change: () throws -> Void
-  ) throws {
+  /// A listing that is given a watch number sets the watch up.
+  private func assertFolderWatchSees(_ watched: String, change: () throws -> Void) throws {
     XCTAssertEqual(
-      try ask(.watch(request: 7, target: target, path: try path(watched))).message,
-      .watching(request: 7))
+      try ask(.list(request: 7, watch: 9, path: try path(watched))).message,
+      .folder(request: 7, realPath: try path(watched), isWatched: true))
+
+    listing: while true {
+      switch try helper.channel.receive().message {
+      case .entries: continue
+      case .listed: break listing
+      case let other: return XCTFail("\(other)")
+      }
+    }
 
     try change()
 
-    XCTAssertEqual(try helper.channel.receive().message, .changed(request: 7))
+    XCTAssertEqual(try helper.channel.receive().message, .changed(request: 9))
   }
 
   /// Catches a profile that stops FSEvents.
   func testAFolderWatchSeesAChange() throws {
-    try assertWatchSees(.folder, folder) {
+    try assertFolderWatchSees(folder) {
       try Data("x".utf8).write(to: URL(fileURLWithPath: folder + "/inner/new"))
     }
   }
 
   /// Catches a profile that stops a watch on one file.
   func testAFileWatchSeesAChange() throws {
-    try assertWatchSees(.file, folder + "/notes.txt") {
-      try Data("more".utf8).write(to: URL(fileURLWithPath: folder + "/notes.txt"))
-    }
+    XCTAssertEqual(
+      try ask(.watch(request: 7, target: .file, path: try path(folder + "/notes.txt"))).message,
+      .watching(request: 7))
+
+    try Data("more".utf8).write(to: URL(fileURLWithPath: folder + "/notes.txt"))
+
+    XCTAssertEqual(try helper.channel.receive().message, .changed(request: 7))
   }
 
   /// Catches a profile that stops a bookmark from being made or followed.

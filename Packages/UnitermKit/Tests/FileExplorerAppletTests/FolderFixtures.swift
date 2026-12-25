@@ -63,11 +63,12 @@ extension FolderLister {
       }
     }
     let helper =
-      info.map { FakeLookups(list: list, info: $0) } ?? FakeLookups(list: list)
+      info.map { FakeLookups(list: list, info: $0, watching: watching) }
+      ?? FakeLookups(list: list, watching: watching)
 
     self.init(
       looking: LookupPool.fake(helper, calls: maximumInFlight), settingApplies: settingApplies,
-      watching: watching, dragPatience: dragPatience, schedule: schedule, placing: placing)
+      dragPatience: dragPatience, schedule: schedule, placing: placing)
   }
 
   /// A lister that finds every folder empty, at the real path `realPath` gives it.

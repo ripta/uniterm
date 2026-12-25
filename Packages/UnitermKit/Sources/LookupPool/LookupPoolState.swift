@@ -24,9 +24,20 @@ public struct LookupPoolLimits: Sendable {
 
   public var longestResendStep: Duration = .seconds(8)
 
-  /// The most crashes a lookup is out for beside others. Which one ends the helper is then never
-  /// told, so the lookup fails rather than start and crash helpers without end.
+  /// The most crashes a lookup is out for beside other calls or watches. Which one ends the helper is
+  /// then never told, so the lookup fails rather than start and crash helpers without end.
+  ///
+  /// It is also the most crashes no lookup explains that a folder watch is set up for, since the
+  /// user last asked for its folder or it last ran for `watchQuiet`.
   public var crashesBeside = 8
+
+  /// How long a folder watch that was set up again after a crash runs before the crashes so far stop
+  /// counting toward giving it a turn of its own, or giving it up as the one found alone.
+  public var watchTrial: Duration = .seconds(10)
+
+  /// How long a folder watch runs without a crash before all the crashes counted against it are
+  /// forgotten. One that crashes less often than this costs at most one helper each such time.
+  public var watchQuiet: Duration = .seconds(600)
 
   /// The most links one path is followed through.
   public var links = 32
@@ -54,6 +65,12 @@ extension LookupPool {
     var links = 0
     var sentEntries = false
     var isDone = false
+
+    var watch: LookupWatchHandle? {
+      if case .list(_, let watch) = lookup { return watch }
+
+      return nil
+    }
 
     init(lookup: Lookup, asker: LookupAsker, handle: LookupTicket) {
       self.lookup = lookup
@@ -91,11 +108,27 @@ extension LookupPool {
     var crashes = 0
     var isWithdrawn = false
 
+    /// Set on a listing that sets a watch up again in its turn of the line. It keeps the turn for
+    /// the whole step, although its listing may end sooner.
+    var keepsTurn = false
+
+    /// Set on a call that was let ahead of a watch's turn, which waits for it.
+    var wentAhead = false
+
+    /// Set while a call sent again after a crash keeps new watches out of its helper, and the number
+    /// of the send that set it.
+    var keepsWatchesOut = false
+    var watchHold = 0
+
+    /// Whether this call starts a watch in the helper.
+    var startsWatch: Bool {
+      if purpose == .answer, case .watch = request.lookup { return true }
+
+      return watch.map { !$0.isStopped } ?? false
+    }
+
     /// The class of its drive's queue that it waits in. Only the queue writes it.
     var queuedIn: Int?
-
-    /// Moves with each send, so a hold of an earlier one is told apart.
-    var sends = 0
 
     /// Whether the folder of a listing's last send has been reported.
     var sawFolder = false
@@ -112,6 +145,9 @@ extension LookupPool {
 
     var isBackground: Bool { !isTerminalCheck && request.priority == .background }
 
+    /// The watch this call sets up, which only the listing itself does, and no step on its way.
+    var watch: LookupWatchHandle? { purpose == .answer ? request.watch : nil }
+
     var message: LookupAppMessage {
       // Only a bookmark is routed with no path, and it needs none.
       let at = path ?? LookupPath("/")!
@@ -120,7 +156,9 @@ extension LookupPool {
 
       switch request.lookup {
       case .info: return .info(request: number, path: at)
-      case .list(_, let listing): return .list(request: number, listing: listing, path: at)
+      case .list(_, let watch):
+        return .list(
+          request: number, watch: watch.map { $0.isStopped ? 0 : $0.number } ?? 0, path: at)
       case .watch(_, let target): return .watch(request: number, target: target, path: at)
       case .makeBookmark: return .makeBookmark(request: number, path: at)
       case .resolveBookmark(let data, _): return .resolveBookmark(request: number, bookmark: data)
@@ -159,7 +197,12 @@ extension LookupPool {
     /// Calls sent and not yet finally answered, withdrawn ones included.
     var out: [UInt64: Call] = [:]
 
+    /// The file watches that run.
     var watches: [UInt64: Call] = [:]
+
+    /// The folder watches the helper has been told of, by their numbers. A watch is one from the
+    /// moment its listing is sent, so a change that comes before the listing's folder is delivered.
+    var folderWatches: [UInt64: LookupWatchHandle] = [:]
 
     /// An ended helper that has not exited. The startup disk never keeps one.
     var ended: Helper?
@@ -171,12 +214,22 @@ extension LookupPool {
     var stuckTimer = 0
     var cancelStepTimer: (@Sendable () -> Void)?
     var stepTimer = 0
+    var cancelHoldTimer: (@Sendable () -> Void)?
+    var holdTimer = 0
+
+    /// Set once a turn has waited long enough for what went ahead of it.
+    var isHoldOver = false
 
     init(key: LookupDriveKey) {
       self.key = key
     }
 
     var isStartupDisk: Bool { key == .startupDisk }
+
+    /// Whether a call sent again is out that no new watch may join.
+    var isKeptFromWatches: Bool {
+      out.values.contains { $0.keepsWatchesOut && !$0.isWithdrawn }
+    }
 
     /// Whether anybody still waits for an answer from this drive. A watch that runs does not count.
     var isAwaited: Bool {
@@ -185,8 +238,9 @@ extension LookupPool {
   }
 
   /// The calls of one drive that wait to be sent: terminal checks, then each priority, each in the
-  /// order they arrived. Every call of one of these has a place or none has, so only the first of
-  /// each is ever looked at, however many wait.
+  /// order they arrived. Every call of one of these has a place or none has, so only one call of
+  /// each is ever offered a place, however many wait. A take with a condition reads past the calls
+  /// it does not want, and only the classes a user waits for are read so.
   ///
   /// A folder can have thousands of links waiting, and all are withdrawn when it is left. So a call
   /// leaves a class without the others moving: its slot stays, marked, until enough are marked.
@@ -221,10 +275,10 @@ extension LookupPool {
         count += 1
       }
 
-      mutating func first() -> Call? {
+      mutating func first(where isWanted: (Call) -> Bool) -> Call? {
         while head < slots.count, !waits(slots[head]) { head += 1 }
 
-        return head < slots.count ? slots[head] : nil
+        return slots[head...].first { waits($0) && isWanted($0) }
       }
 
       /// Forgets a call that the caller has marked as no longer waiting here.
@@ -239,12 +293,6 @@ extension LookupPool {
 
         slots.remove(at: found)
         count -= 1
-      }
-
-      mutating func removeFirst() {
-        head += 1
-        count -= 1
-        compact()
       }
 
       /// Keeps the marked slots to a share of all, so each leaves at a cost that does not grow.
@@ -291,14 +339,39 @@ extension LookupPool {
       classes[next].insert(call)
     }
 
-    /// The next call with a place. With `terminalsOnly`, only a terminal's check is taken.
-    mutating func take(terminalsOnly: Bool, hasPlace: (Call) -> Bool) -> Call? {
-      for index in classes.indices where !terminalsOnly || index == 0 {
-        if let first = classes[index].first(), hasPlace(first) {
-          first.queuedIn = nil
-          classes[index].removeFirst()
+    /// Puts a call that waited elsewhere among the others by its age.
+    mutating func insert(_ call: Call) {
+      classes[Self.index(of: call)].insert(call)
+    }
 
-          return first
+    /// The classes a call is taken from.
+    enum Taken {
+      case terminalChecks
+
+      /// What a user asked for, which is all but what runs in the background.
+      case asked
+
+      case all
+
+      fileprivate var classes: Range<Int> {
+        switch self {
+        case .terminalChecks: return 0..<1
+        case .asked: return 0..<3
+        case .all: return 0..<4
+        }
+      }
+    }
+
+    /// The next call with a place among those taken and wanted.
+    mutating func take(
+      _ taken: Taken, hasPlace: (Call) -> Bool, where isWanted: (Call) -> Bool = { _ in true }
+    ) -> Call? {
+      for index in taken.classes {
+        if let next = classes[index].first(where: isWanted), hasPlace(next) {
+          next.queuedIn = nil
+          classes[index].dropped()
+
+          return next
         }
       }
 

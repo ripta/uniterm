@@ -1,5 +1,4 @@
 import Darwin
-import FileWatching
 import Foundation
 import LookupPool
 import LookupWire
@@ -110,9 +109,8 @@ typealias FolderPlacing = @Sendable (@escaping @Sendable () -> Void) -> Void
 /// drive that stops answering holds up only its own listings. Each drive's helper bounds how many
 /// run at once, and those marked first, as the selected tab's is, go before the others that wait.
 ///
-/// A listing also starts the watch of the folder, before the helper reads an entry, so no change
-/// falls between the two. The helper holds the open folder until then. Starting a watch can block
-/// as an open does, so it runs on threads of its own, a bounded number for each volume.
+/// A listing given a watch has the helper start it before it reads an entry, so no change falls
+/// between the two. The watch runs in the helper, so starting and ending it block nothing here.
 public final class FolderLister: Sendable {
   /// Says whether System Settings has a switch for a folder macOS refused.
   typealias SettingApplies = @Sendable (_ path: String) async -> Bool
@@ -124,15 +122,11 @@ public final class FolderLister: Sendable {
   /// home folder on a drive that does not answer cannot hold the message back.
   static let settingBound: Duration = .seconds(1)
 
-  /// The most watches that start at once for one volume.
-  static let armsPerVolume = 8
-
   /// The wait of a drag from any folder this lists. Only a UI test gives the app another.
   let dragPatience: TimeInterval
 
   private let looking: any FolderLooking
   private let settingApplies: SettingApplies
-  private let watching: FolderWatching?
   private let schedule: LookupSchedule
 
   /// Runs the placing of a pane's links among its rows, off the main thread.
@@ -142,27 +136,22 @@ public final class FolderLister: Sendable {
   private let starting = DispatchQueue(
     label: "dev.uniterm.file-explorer.lookups", qos: .userInitiated)
 
-  private let arming = Mutex<[Data: OperationQueue]>([:])
-
   /// Holds what every listing still has to take in.
   private let taking = DispatchGroup()
 
   public convenience init(
     looking: LookupPool, dragPatience: TimeInterval = FolderLister.defaultDragPatience
   ) {
-    self.init(looking: looking as any FolderLooking, watching: .system, dragPatience: dragPatience)
+    self.init(looking: looking as any FolderLooking, dragPatience: dragPatience)
   }
 
-  /// With no `watching`, no folder is watched.
   init(
     looking: any FolderLooking, settingApplies: SettingApplies? = nil,
-    watching: FolderWatching? = nil,
     dragPatience: TimeInterval = FolderLister.defaultDragPatience,
     schedule: @escaping LookupSchedule = LookupPool.systemSchedule,
     placing: @escaping FolderPlacing = FolderLister.placeInBackground
   ) {
     self.looking = looking
-    self.watching = watching
     self.dragPatience = dragPatience
     self.schedule = schedule
     self.placing = placing
@@ -178,10 +167,12 @@ public final class FolderLister: Sendable {
     DispatchQueue.global(qos: .userInitiated).async(execute: work)
   }
 
-  /// A watch for one folder, which a listing that is given it starts. `onChange` runs off the main
+  /// A watch for one folder, which a listing that is given it starts. `onEvent` runs off the main
   /// thread.
-  func makeWatch(onChange: @escaping @Sendable () -> Void) -> FolderWatcher? {
-    watching.map { FolderWatcher($0, onChange: onChange) }
+  func makeWatch(
+    onEvent: @escaping @Sendable (LookupWatchEvent) -> Void
+  ) -> LookupWatchHandle {
+    looking.makeFolderWatch(deliver: onEvent)
   }
 
   /// What the links of one folder lead to, which each listing that is given it asks.
@@ -240,7 +231,7 @@ public final class FolderLister: Sendable {
   }
 
   func list(
-    _ path: String, first: Bool = true, watch: FolderWatcher? = nil, links: FolderLinks? = nil
+    _ path: String, first: Bool = true, watch: LookupWatchHandle? = nil, links: FolderLinks? = nil
   ) -> FolderListingRequest {
     let (stream, continuation) = AsyncStream.makeStream(
       of: FolderSnapshot.self, bufferingPolicy: .bufferingNewest(1))
@@ -263,24 +254,11 @@ public final class FolderLister: Sendable {
   }
 
   /// Returns once every listing and check asked for so far has started its lookup, and what has
-  /// reached a listing is taken in. Tests use it.
+  /// reached a listing or a watch is handed on. Tests use it.
   func settle() {
     starting.sync {}
+    looking.settle()
     taking.wait()
-  }
-
-  private func armingQueue(for volume: Data) -> OperationQueue {
-    arming.withLock { queues in
-      if let queue = queues[volume] { return queue }
-
-      let queue = OperationQueue()
-      queue.name = "dev.uniterm.file-explorer.watch-start"
-      queue.qualityOfService = .userInitiated
-      queue.maxConcurrentOperationCount = Self.armsPerVolume
-      queues[volume] = queue
-
-      return queue
-    }
   }
 
   private func settingApplies(within path: String) async -> Bool {
@@ -334,7 +312,7 @@ public final class FolderLister: Sendable {
     }
 
     private let lister: FolderLister
-    private let watch: FolderWatcher?
+    private let watch: LookupWatchHandle?
     private let links: FolderLinks?
     private let continuation: AsyncStream<FolderSnapshot>.Continuation
     private let control: Mutex<Control>
@@ -345,7 +323,7 @@ public final class FolderLister: Sendable {
       label: "dev.uniterm.file-explorer.listing", qos: .userInitiated)
 
     init(
-      lister: FolderLister, first: Bool, watch: FolderWatcher?, links: FolderLinks?,
+      lister: FolderLister, first: Bool, watch: LookupWatchHandle?, links: FolderLinks?,
       continuation: AsyncStream<FolderSnapshot>.Continuation
     ) {
       self.lister = lister
@@ -367,7 +345,7 @@ public final class FolderLister: Sendable {
       guard !cancelled else { return }
 
       let ticket = lister.looking.look(
-        up: .list(path, .held), priority: first ? .first : .normal
+        up: .list(path, watch: watch), priority: first ? .first : .normal
       ) { event in
         self.queue.async(group: self.lister.taking) { self.take(event) }
       }
@@ -407,8 +385,8 @@ public final class FolderLister: Sendable {
       guard !isCancelled else { return }
 
       switch event {
-      case .opened(let realPath, let hold):
-        open(realPath, hold)
+      case .opened(let realPath, _):
+        open(realPath)
 
       case .restarted:
         collected.withLock { $0.entries = [] }
@@ -424,26 +402,13 @@ public final class FolderLister: Sendable {
       }
     }
 
-    private func open(_ realPath: LookupPath?, _ hold: LookupHold) {
+    private func open(_ realPath: LookupPath?) {
       collected.withLock { collected in
         // A second one follows a crash, and the listing starts over.
         if collected.isOpen { collected.entries = [] }
 
         collected.isOpen = true
         collected.realPath = realPath
-      }
-
-      guard let watch, let realPath, let text = realPath.text else {
-        hold.release()
-        return
-      }
-
-      let volume = lister.looking.volume(of: realPath)?.mountPoint ?? Data()
-
-      lister.armingQueue(for: volume).addOperation {
-        if !self.isCancelled { watch.arm(text) }
-
-        hold.release()
       }
     }
 

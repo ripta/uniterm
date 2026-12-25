@@ -21,8 +21,11 @@ public enum Lookup: Sendable {
   /// What is at a path. With `followsLink`, a link at the end is followed too.
   case info(LookupPath, followsLink: Bool)
 
-  /// A held listing reads no entry until the `LookupHold` of its `opened` event is released.
-  case list(LookupPath, LookupListing)
+  /// With a `watch`, the folder is watched before its first entry is read, and the watch reports
+  /// from then on.
+  case list(LookupPath, watch: LookupWatchHandle?)
+
+  /// Watches one file. A folder is watched by the listing of it.
   case watch(LookupPath, target: LookupWatchTarget)
   case makeBookmark(LookupPath)
 
@@ -79,6 +82,10 @@ public enum LookupUnchecked: Sendable, Equatable {
   case driveNotAnswering
 
   case crashedAgain
+
+  /// The helper kept crashing while a folder was watched, so the watch was given up.
+  case watchKeptStopping
+
   case cannotStart
   case versionMismatch
   case mountTableUnreadable
@@ -100,6 +107,9 @@ public enum LookupUnchecked: Sendable, Equatable {
 
     case .crashedAgain:
       return "The lookup helper stopped again while looking this up."
+
+    case .watchKeptStopping:
+      return "The lookup helper kept stopping, so this folder could not be watched or checked."
 
     case .cannotStart:
       return "The lookup helper could not start. Relaunch uniterm."
@@ -134,8 +144,20 @@ public enum LookupWatchLoss: Sendable, Equatable {
   /// Its helper crashed. It is safe to watch again at once.
   case crashed
 
-  /// Its helper was ended because it was stuck. A watch set up at once could stick the next one.
+  /// Its helper was ended because it was stuck, or its drive is no longer mounted. A watch set up at
+  /// once could stick the next helper.
   case ended
+
+  /// Its helper crashed again and again, so the watch is not to be set up again unasked.
+  case crashedAgain
+}
+
+/// What a folder's watch reports, in order.
+public enum LookupWatchEvent: Sendable {
+  case changed
+
+  /// The watch is gone. A later listing that names it sets it up again.
+  case lost(LookupWatchLoss)
 }
 
 /// Which waiting lookup of a drive goes first. A terminal's folder check goes before all of these.
@@ -150,25 +172,12 @@ public enum LookupPriority: Int, Sendable {
   case first
 }
 
-/// Lets a held listing go on. It may be released from any thread, and more than once. One of a
-/// listing that was withdrawn or sent again does nothing.
-public struct LookupHold: Sendable {
-  private let body: @Sendable () -> Void
-
-  public init(_ body: @escaping @Sendable () -> Void) {
-    self.body = body
-  }
-
-  public func release() {
-    body()
-  }
-}
-
 /// What a lookup reports, in order.
 public enum LookupEvent: Sendable {
   /// A listing's folder is open, and its entries follow. `realPath` is the path of the open folder.
-  /// A second one starts the listing over, after a crash.
-  case opened(realPath: LookupPath?, LookupHold)
+  /// A second one starts the listing over, after a crash. `isWatched` is true when the listing's
+  /// watch runs on this folder.
+  case opened(realPath: LookupPath?, isWatched: Bool)
 
   /// A batch of a listing.
   case entries([LookupEntry])

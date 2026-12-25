@@ -4,6 +4,8 @@ import Foundation
 ///
 /// Every request gets exactly one final reply. For a watch that reply is `watching`, or one that says
 /// it was not set up.
+///
+/// `changed` carries the number of a `watch` request, or the watch number a listing gave.
 public enum LookupHelperMessage: Equatable, Sendable {
   case hello(version: UInt16)
 
@@ -13,8 +15,9 @@ public enum LookupHelperMessage: Equatable, Sendable {
   case info(request: UInt64, info: LookupInfo)
 
   /// A listing's folder is open. `realPath` is the path of the open folder, which the entries are
-  /// read from, or nil when the system gives none. It comes once, before any entry.
-  case folder(request: UInt64, realPath: LookupPath?)
+  /// read from, or nil when the system gives none. It comes once, before any entry. `isWatched` is
+  /// true when the folder is watched under the listing's watch number.
+  case folder(request: UInt64, realPath: LookupPath?, isWatched: Bool)
 
   case entries(request: UInt64, entries: [LookupEntry])
   case listed(request: UInt64)
@@ -75,8 +78,9 @@ public enum LookupHelperMessage: Equatable, Sendable {
         body.put(entry: entry)
       }
 
-    case .folder(let request, let realPath):
+    case .folder(let request, let realPath, let isWatched):
       body.put(request)
+      body.put(UInt8(isWatched ? 1 : 0))
       body.put(UInt8(realPath == nil ? 0 : 1))
 
       if let realPath { body.put(path: realPath) }
@@ -194,8 +198,12 @@ public enum LookupHelperMessage: Equatable, Sendable {
       message = .withdrawn(request: try reader.u64())
 
     case 13:
+      let request = try reader.u64()
+      let isWatched = try reader.flag()
+
       message = .folder(
-        request: try reader.u64(), realPath: try reader.flag() ? try reader.path() : nil)
+        request: request, realPath: try reader.flag() ? try reader.path() : nil,
+        isWatched: isWatched)
 
     default:
       throw WireError.unknownType(type)
