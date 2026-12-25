@@ -59,6 +59,9 @@ test, measured over 485 tests on 2026-12-17. Run it only when the change calls f
 - For a small or local fix, run the regression test and the UI test classes the change reaches, with
   `make test-app-select UI_TESTS='...'`. Run the package tests with `make test-package-select` or `make test-package`.
 - Do not rerun the full `make test-app` suite after every fix.
+- Before pushing a branch, run the UI classes its change reaches on the final tree. An owed class holds the push, not
+  the commit.
+- A change to where panes or tabs open also runs `ScreenshotReviewUITests`.
 - A milestone, a row review, and a final review run the UI classes whose tests check the changed behavior. Being a
   milestone or a review is not a reason for a full run.
 - A change that every UI test passes through is not a reason for a full run either. The launch path and command

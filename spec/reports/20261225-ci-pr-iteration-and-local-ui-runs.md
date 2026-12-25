@@ -216,7 +216,7 @@ repeat these figures.
 
 Analysis only. No code, test, or CI setting changed. Two practices were accepted on 2026-12-25: finish the owed UI
 classes on the final tree before pushing, and add `ScreenshotReviewUITests` when a change affects where panes or tabs
-open. Neither is written into `CLAUDE.md` yet. The open questions above are unanswered.
+open. Both are in `CLAUDE.md` "Test Scope". The open questions above are unanswered.
 
 ## Appendix: scripts
 
