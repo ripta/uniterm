@@ -127,4 +127,4 @@ None.
 - UTERM-008: the map viewer and its program commands
 - UTERM-037: a controller's browser commands act as the user's
 - [ADR-12](../adr/ADR-12-unchosen-changes-never-move-focus-or-arm-input.md): retracted
-- [ADR-15](../adr/ADR-15-a-programs-operation-is-the-users.md): proposed
+- [ADR-15](../adr/ADR-15-program-actions.md): proposed

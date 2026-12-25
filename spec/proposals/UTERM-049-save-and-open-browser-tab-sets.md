@@ -993,7 +993,7 @@ Starts after UTERM-018 M5, which builds the script file open.
 - [ADR-13](../adr/ADR-13-outside-wires-stay-compatible-across-versions.md): the program call's wire versions
 - [ADR-14](../adr/ADR-14-a-controller-controls-what-it-opened.md): P7 grants, P8 separate powers, P15 bounded reach,
   C1 effects that need no grant
-- [ADR-15](../adr/ADR-15-a-programs-operation-is-the-users.md) (proposed): a program's save and open behave as the
+- [ADR-15](../adr/ADR-15-program-actions.md) (proposed): a program's save and open behave as the
   user's
 - RFC 2483, `text/uri-list`: https://datatracker.ietf.org/doc/html/rfc2483
 - IANA `text/uri-list`: https://www.iana.org/assignments/media-types/text/uri-list

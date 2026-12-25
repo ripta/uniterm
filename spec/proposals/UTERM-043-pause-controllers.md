@@ -675,4 +675,4 @@ landed waits for it.
   version 1. At version 0 a change lands in place. Amended 2026-11-27; see Decision Log.
 - UTERM-063: external versions stay at 0 until declared stable
 - [ADR-14](../adr/ADR-14-a-controller-controls-what-it-opened.md): grants and revocation
-- [ADR-15](../adr/ADR-15-a-programs-operation-is-the-users.md): a program's operation is the user's
+- [ADR-15](../adr/ADR-15-program-actions.md): a program's operation is the user's

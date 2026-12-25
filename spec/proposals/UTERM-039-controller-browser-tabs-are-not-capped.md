@@ -185,5 +185,5 @@ is needed.
 - UTERM-005: the browser applet and its remote commands
 - UTERM-037: a controller's browser commands act as the user's
 - [ADR-14](../adr/ADR-14-a-controller-controls-what-it-opened.md): authority, which this proposal leaves unchanged
-- [ADR-15](../adr/ADR-15-a-programs-operation-is-the-users.md): "No cap" rests on the rule that a program's operation
+- [ADR-15](../adr/ADR-15-program-actions.md): "No cap" rests on the rule that a program's operation
   is the user's. "What stays" rests on its authority carve-out

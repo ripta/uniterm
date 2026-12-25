@@ -843,7 +843,7 @@ Log, 2026-12-05.
 
 - [ADR-14](../adr/ADR-14-a-controller-controls-what-it-opened.md): P8, separate powers; P11 and P12, authority tied to
   the live binding; P15, a program's reach is always bounded; C1, show and ask effects need no grant
-- [ADR-15](../adr/ADR-15-a-programs-operation-is-the-users.md) (proposed): a permitted action is not weakened,
+- [ADR-15](../adr/ADR-15-program-actions.md) (proposed): a permitted action is not weakened,
   delayed, or hidden
 - [ADR-11](../adr/ADR-11-deferred-replies.md): a failure means nothing ran
 - [ADR-13](../adr/ADR-13-outside-wires-stay-compatible-across-versions.md): C1, a change at version 0 lands in place
