@@ -6,23 +6,29 @@
 
 ## Observed
 
-A map tab with no unsaved edits reads its file again when the file changes. When the file is removed or cannot be read,
-that read fails. The pins and the undo history are dropped before the read. A tab with unsaved edits keeps them.
+A map tab holds its document, its pins, and its undo history in memory. A tab with no unsaved edits reads its file again
+when the file changes. When the file was removed, cannot be read, or is no longer a valid map, that read fails, and the
+tab has already dropped all three. uniterm then holds no copy of the map. The tab also stops watching the file, so the
+map does not come back when the file does.
+
+A tab with unsaved edits keeps them.
 
 ## Cause
 
-`applyDiskChange` in `Packages/UnitermKit/Sources/MapViewerApplet/MapViewerApplet.swift` calls `open` with nothing
-checked first. `open` forgets the document, then reads the file. Revert had the same fault, and now reads first.
+`applyDiskChange` in `Packages/UnitermKit/Sources/MapViewerApplet/MapViewerApplet.swift` calls `open`. `open` runs
+`resetFileState` and `forgetDocument`, which also stops the watch, and only then reads the file. Revert had the same
+fault, and now reads first.
 
 ## Repro
 
-Not run. Open a map, add a pin, save, and delete the file from a shell. Expected: at least the undo history survives, so
-the pins can be saved again.
+Not run. Open a map, add a pin, save, and delete the file from a shell. Expected: the pins and the undo history stay,
+and the map can be saved again. Actual, by the trace: both are gone.
 
 ## Fix
 
-It needs a design call.
+- Read the file before anything is dropped, as Revert does. When the read fails, keep the document, the pins, and the
+  undo history, and say why.
+- Count the map as unsaved then, so a close asks and Save can write it again.
+- Keep watching the path, so the tab notices when the file comes back.
 
-1. Keep the pins and the undo history, say that the file is gone, and treat the map as unsaved. The user can save it
-   again.
-2. Show that the file is gone, as today, and keep the history for when the file comes back.
+A reload that succeeds clears the undo history too. Whether an undo should reach back past it is a separate question.
