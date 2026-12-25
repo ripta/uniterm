@@ -983,7 +983,7 @@ Starts after UTERM-018 M5, which builds the script file open.
 
 ## References
 
-- [ADR-03](../adr/ADR-03-restored-state-never-runs-a-program.md): an opened file only makes tabs, and loads lazily
+- [ADR-03](../adr/ADR-03-restored-state.md): an opened file only makes tabs, and loads lazily
 - [ADR-04](../adr/ADR-04-uniterm-owns-key-bindings-and-terminal-config.md): an applet binds keys only for its own
   actions
 - [ADR-05](../adr/ADR-05-applet-lifecycle-events-and-applet-responses.md): the applet owns its tabs

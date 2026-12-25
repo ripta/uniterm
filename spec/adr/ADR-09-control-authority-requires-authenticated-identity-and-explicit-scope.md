@@ -74,4 +74,4 @@ particular package format, signature representation, or pane-tree implementation
 - [UTERM-004](../proposals/UTERM-004-control-and-trust.md): originating proposal; controller trust, permission scopes,
   verified run binding, ownership, and saved layouts
 - [ADR-02](ADR-02-pane-tree-nodes-have-stable-ids.md): stable node identity
-- [ADR-03](ADR-03-restored-state-never-runs-a-program.md): inert restored state
+- [ADR-03](ADR-03-restored-state.md): inert restored state
