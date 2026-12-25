@@ -26,7 +26,8 @@
 #   tmp/                   scratch space for builds in progress
 #   lock/                  held while a build runs, so concurrent builds serialize
 #
-# The key is the Ghostty commit, the Zig version, the Xcode and SDK versions, and the zig build options.
+# The key is the Ghostty commit, the Zig version, the Xcode and SDK versions, the zig build options,
+# and the patches.
 
 set -euo pipefail
 
