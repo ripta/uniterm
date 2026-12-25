@@ -989,7 +989,7 @@ Starts after UTERM-018 M5, which builds the script file open.
 - [ADR-05](../adr/ADR-05-applet-lifecycle-events-and-applet-responses.md): the applet owns its tabs
 - [ADR-06](../adr/ADR-06-saved-state-ownership.md): the version pattern this format follows
 - [ADR-08](../adr/ADR-08-ui-responsiveness.md): the save's write runs off the main thread
-- [ADR-11](../adr/ADR-11-deferred-applet-replies-never-hide-effects.md): `save-tabs` replies with a handle
+- [ADR-11](../adr/ADR-11-deferred-replies.md): `save-tabs` replies with a handle
 - [ADR-13](../adr/ADR-13-outside-wires-stay-compatible-across-versions.md): the program call's wire versions
 - [ADR-14](../adr/ADR-14-a-controller-controls-what-it-opened.md): P7 grants, P8 separate powers, P15 bounded reach,
   C1 effects that need no grant

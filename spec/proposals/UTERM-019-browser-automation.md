@@ -2103,7 +2103,7 @@ Amended 2026-11-27; see Decision Log.
 - [ADR-08](../adr/ADR-08-ui-responsiveness.md): no main-thread wait on a script or WebKit
 - [ADR-09](../adr/ADR-09-control-authority-requires-authenticated-identity-and-explicit-scope.md): each power is its
   own permission
-- [ADR-11](../adr/ADR-11-deferred-applet-replies-never-hide-effects.md): a deferred applet reply never hides an
+- [ADR-11](../adr/ADR-11-deferred-replies.md): a deferred applet reply never hides an
   effect
 - [ADR-14](../adr/ADR-14-a-controller-controls-what-it-opened.md): a controller controls what it opened
 - [ADR-15](../adr/ADR-15-a-programs-operation-is-the-users.md): a program's operation is the user's; authority and

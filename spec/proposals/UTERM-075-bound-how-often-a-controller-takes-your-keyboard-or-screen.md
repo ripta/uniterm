@@ -845,7 +845,7 @@ Log, 2026-12-05.
   the live binding; P15, a program's reach is always bounded; C1, show and ask effects need no grant
 - [ADR-15](../adr/ADR-15-a-programs-operation-is-the-users.md) (proposed): a permitted action is not weakened,
   delayed, or hidden
-- [ADR-11](../adr/ADR-11-deferred-applet-replies-never-hide-effects.md): a failure means nothing ran
+- [ADR-11](../adr/ADR-11-deferred-replies.md): a failure means nothing ran
 - [ADR-13](../adr/ADR-13-outside-wires-stay-compatible-across-versions.md): C1, a change at version 0 lands in place
 - [ADR-08](../adr/ADR-08-ui-responsiveness.md): the main thread never waits
 - [ADR-18](../adr/ADR-18-saved-data-across-builds.md): stored data an older build cannot read
