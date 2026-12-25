@@ -61,6 +61,8 @@ controller or a driver sends and receives, and each applet's commands and events
 reference for authors. This section is for whoever adds to those interfaces.
 
 - One thing has one word. A word the user sees on screen means the same thing in a script.
+- A power is one kind of thing a program may do. A permission is the user's approval of a power. A capability is a
+  feature a browser has. None of the three words stands in for another, on screen or in a message.
 - A script and a driver use the same words for the same thing. A driver's message is not a second vocabulary.
 - A place is named `window-id`, `pane-id`, or `tab-id` in every message, in both directions. The short forms
   `window`, `pane`, and `tab` are retired as keys for a place.
