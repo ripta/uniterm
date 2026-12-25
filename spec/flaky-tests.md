@@ -137,6 +137,18 @@ fixed ones.
 - N: none. The one sighting is local.
 - Status: fixed. With no CI failure it stays under Potential.
 
+### `MovingTests.testALinkedFolderKeepsTheLinksPath`, Return before the link's kind arrived
+
+- Seen: 2026-12-25, once, in a local package run of four test targets in the VM. A run of its class alone passed. It did
+  not run in CI, so it adds nothing to N.
+- Evidence: the pane still showed the folder's two entries where the link's target was expected.
+- Cause: a listing follows no link, so a link's row is a folder only once its drive has answered. The test pressed
+  Return without waiting for that.
+- Reproduced in the VM: with the answer held for 0.5 s, the old test failed, and the fixed test passed.
+- Fix: "Wait for a linked folder's kind before a test opens it".
+- N: none. The one sighting is local.
+- Status: fixed. With no CI failure it stays under Potential.
+
 ### `BrowserFullscreenUITests.testAPageThatClosesInFullscreenWhileTheAppIsHiddenCrashesNothing`, the app's state read after it is shown again
 
 - Seen: 2026-12-25, once, in CI `app (0)` attempt 2 of #310, run 51704081272. #310 does not touch the browser. The

@@ -424,6 +424,16 @@ final class MovingTests: XCTestCase {
     let pane = pane(folder, lister: liveLister())
     await pane.open()
 
+    // The listing follows no link, so the row opens as a folder only once its drive has answered.
+    let deadline = ContinuousClock.now + .seconds(10)
+
+    while pane.view.listing.entries.first(where: { $0.name == "link" })?.isFolder != true {
+      guard ContinuousClock.now < deadline else { return XCTFail("the link was never looked up") }
+
+      try await Task.sleep(for: .milliseconds(1))
+      await pane.applet.settle()
+    }
+
     pane.pick("link")
     try await pane.pressReturn()
 
