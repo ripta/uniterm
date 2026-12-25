@@ -236,11 +236,11 @@ final class DraggingOutTests: XCTestCase {
 
     XCTAssertEqual(pane.applet.currentDirectory, "/s")
     XCTAssertEqual(pane.names, ["d\u{FFFD}"])
-    XCTAssertEqual(status(pane), "Not opened, since the name is not valid UTF-8: d\u{FFFD}")
+    XCTAssertEqual(status(pane), "Not opened, since the name has invalid characters: d\u{FFFD}")
 
     pane.tab.refresh(.event)
     await pane.applet.settle()
-    XCTAssertEqual(status(pane), "Not opened, since the name is not valid UTF-8: d\u{FFFD}")
+    XCTAssertEqual(status(pane), "Not opened, since the name has invalid characters: d\u{FFFD}")
 
     pane.pick()
     XCTAssertEqual(status(pane), "1 item in s")
@@ -265,24 +265,7 @@ final class DraggingOutTests: XCTestCase {
     XCTAssertEqual(pane.host.openedFiles.map(\.path), ["/s/g"])
 
     XCTAssertEqual(
-      status(pane), "Not opened, since the names are not valid UTF-8: d\u{FFFD}, f\u{FFFD}")
-  }
-
-  /// Catches rows that stay behind a drag without a word.
-  func testADragNamesTheRowsItLeavesBehind() async {
-    let folders = FakeFolders(["/s": [repaired(.file("a\u{FFFD}")), .file("b")]])
-    let pane = pane(lister: watched(folders))
-    await pane.open()
-
-    pane.pick("a\u{FFFD}", "b")
-
-    XCTAssertTrue(drag(pane))
-    XCTAssertEqual(status(pane), "Not dragged, since the name is not valid UTF-8: a\u{FFFD}")
-
-    pane.pick("a\u{FFFD}")
-    pane.view.listing.pressBegan(row: 0, clicks: 1)
-    XCTAssertFalse(drag(pane))
-    XCTAssertEqual(status(pane), "Not dragged, since the name is not valid UTF-8: a\u{FFFD}")
+      status(pane), "Not opened, since the names have invalid characters: d\u{FFFD}, f\u{FFFD}")
   }
 
   /// Catches a drag from a folder whose real path is not known that does nothing without a word.
@@ -393,7 +376,7 @@ final class DraggingOutTests: XCTestCase {
       pane.view.listing.pressEnded()
     }
 
-    let open = "Not opened, since the name is not valid UTF-8: a\u{FFFD}"
+    let open = "Not opened, since the name has invalid characters: a\u{FFFD}"
     let dragged = "Nothing was dragged, since the real path of s is not known"
     XCTAssertEqual(said, [open, open, dragged, dragged])
   }

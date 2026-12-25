@@ -43,18 +43,25 @@ final class FolderTableView: NSView, NSTableViewDataSource, NSTableViewDelegate 
   /// The folder the rows belong to, as the tab counts its moves.
   private var visit = 0
 
-  /// The path a drag of an entry carries, or nil for an entry that stays behind.
+  /// The path a drag of an entry carries, or nil for an entry that cannot travel.
   var pathForDrag: ((FolderEntry) -> String?)?
 
-  /// Asked once as a drag starts, with every row it would carry. Unset, every drag may start.
-  var allowsDrag: (([FolderEntry]) -> Bool)?
+  /// Asked once as a drag starts, with every row it would carry, for why none of them may travel.
+  /// Unset, every drag may start.
+  var refusesDrag: (([FolderEntry]) -> DragRefusal?)?
 
-  /// What `allowsDrag` said of the rows of the drag that starts, by those rows.
+  /// What `refusesDrag` said of the rows of the drag that starts, by those rows.
   private var allowed: (rows: IndexSet, answer: Bool)?
+
+  /// The row key under the latest press, which a refusal points at.
+  private var pressedKey: [UInt8]?
 
   /// True from a drag refused until the next press or its release. AppKit takes the rest of such a
   /// press for a sweep over the rows, which would change the pick.
   private var refusedDrag = false
+
+  /// Says why the last drag was refused, while that popover shows.
+  private(set) var refusalPopover: DragRefusalPopover?
 
   /// The row a plain click picks alone at its release, unless the press becomes a drag.
   private var narrowsTo: Int?
@@ -108,6 +115,8 @@ final class FolderTableView: NSView, NSTableViewDataSource, NSTableViewDelegate 
     tableView.target = self
     tableView.doubleAction = #selector(doubleClicked(_:))
     tableView.onOpen = { [weak self] in self?.onOpen?() }
+    tableView.onPopoverEscape = { [weak self] in self?.escapeRefusal() ?? false }
+    tableView.onPopoverReturn = { [weak self] in self?.returnOnRefusal() ?? false }
     tableView.onPressBegan = { [weak self] row, clicks, modifiers in
       self?.pressBegan(row: row, clicks: clicks, modifiers: modifiers)
     }
@@ -193,6 +202,13 @@ final class FolderTableView: NSView, NSTableViewDataSource, NSTableViewDelegate 
 
     heldEntries = nil
 
+    if let refusalPopover, moved || !stillHolds(refusalPopover.refusal, in: next) {
+      closeRefusal()
+    }
+
+    // A row the popover points at moves with the rows above it.
+    defer { pointRefusal() }
+
     guard moved || next != entries else { return }
 
     self.visit = visit
@@ -277,6 +293,9 @@ final class FolderTableView: NSView, NSTableViewDataSource, NSTableViewDelegate 
   func pressBegan(row: Int, clicks: Int, modifiers: NSEvent.ModifierFlags = []) {
     hold(.press)
 
+    closeRefusal()
+    pressedKey = entries.indices.contains(row) ? entries[row].rowKey : nil
+
     // No press can begin during a drag, so a drag still held here ended untold. The press's own
     // hold keeps its rows where they are.
     holds[.drag] = nil
@@ -317,11 +336,122 @@ final class FolderTableView: NSView, NSTableViewDataSource, NSTableViewDelegate 
 
     if let allowed, allowed.rows == rows { return allowed.answer }
 
-    let answer = allowsDrag?(rows.map { entries[$0] }) ?? true
+    closeRefusal()
+
+    let refusal = refusesDrag?(rows.map { entries[$0] })
+    let answer = refusal == nil
     allowed = (rows, answer)
     refusedDrag = !answer
 
+    if let refusal { show(refusal, asked: row) }
+
     return answer
+  }
+
+  // MARK: Refused drags
+
+  /// Shows why nothing was dragged, beside the row the user pressed. AppKit asks about the first
+  /// picked row first, which may be another one.
+  private func show(_ refusal: DragRefusal, asked: Int) {
+    guard window != nil else { return }
+
+    let popover = DragRefusalPopover(refusal)
+    popover.apply(palette)
+    popover.onClose = { [weak self, weak popover] in
+      if let self, popover === refusalPopover { refusalPopover = nil }
+    }
+    popover.onDeselect = { [weak self] in self?.deselectRefused() }
+    refusalPopover = popover
+
+    let pressed = entries.firstIndex { $0.rowKey == pressedKey } ?? asked
+    popover.present(relativeTo: anchor(row: pressed), of: tableView)
+  }
+
+  /// The icon and the name of `row`, so the popover stands beside them and not at the far edge of
+  /// the pane.
+  private func anchor(row: Int) -> NSRect {
+    var rect = tableView.rect(ofRow: row)
+    let name = (entries[row].name as NSString).size(withAttributes: [.font: FolderCell.font])
+    rect.size.width = min(name.width.rounded(.up) + 28, tableView.tableColumns[0].width)
+
+    return rect
+  }
+
+  private func pointRefusal() {
+    guard let refusalPopover,
+      let row = entries.firstIndex(where: { $0.rowKey == pressedKey })
+    else { return }
+
+    refusalPopover.popover.positioningRect = anchor(row: row)
+  }
+
+  /// False once `next` no longer holds what `refusal` speaks of: a row of the drag is gone, or the
+  /// real path it did not know is known.
+  private func stillHolds(_ refusal: DragRefusal, in next: [FolderEntry]) -> Bool {
+    let listed = Set(next.map(\.rowKey))
+
+    guard refusal.dragged.allSatisfy({ listed.contains($0.rowKey) }) else { return false }
+
+    if case .unknownPath = refusal.cause {
+      return !refusal.dragged.contains { pathForDrag?($0) != nil }
+    }
+
+    return true
+  }
+
+  func closeRefusal() {
+    let popover = refusalPopover
+    refusalPopover = nil
+    popover?.close()
+  }
+
+  /// Closes the popover at the user's word, and puts the keyboard back on the table.
+  private func dismissRefusal() {
+    closeRefusal()
+    window?.makeKey()
+    window?.makeFirstResponder(tableView)
+  }
+
+  private func escapeRefusal() -> Bool {
+    guard refusalPopover != nil else { return false }
+
+    dismissRefusal()
+
+    return true
+  }
+
+  /// Return presses the popover's button. With no button it stays the listing's own.
+  private func returnOnRefusal() -> Bool {
+    guard refusalPopover?.deselectButton != nil else { return false }
+
+    deselectRefused()
+
+    return true
+  }
+
+  /// Takes the entries the popover named out of the pick, found by their row keys wherever they
+  /// stand now.
+  private func deselectRefused() {
+    guard let named = refusalPopover?.refusal.deselects else { return }
+
+    dismissRefusal()
+
+    let kept = tableView.selectedRowIndexes.filter { !named.contains(entries[$0].rowKey) }
+    tableView.selectRowIndexes(IndexSet(kept), byExtendingSelection: false)
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+
+    // A tab that is left, and a pane that goes, take their views out of the window.
+    if window == nil { closeRefusal() }
+  }
+
+  /// A zoom of another pane hides this one and leaves it in the window.
+  override func viewDidHide() {
+    super.viewDidHide()
+
+    closeRefusal()
   }
 
   @objc private func doubleClicked(_ sender: Any?) {
@@ -365,6 +495,7 @@ final class FolderTableView: NSView, NSTableViewDataSource, NSTableViewDelegate 
     self.palette = palette
     tableView.backgroundColor = palette[.base].nsColor
     scrollView.backgroundColor = palette[.base].nsColor
+    refusalPopover?.apply(palette)
     redraw()
   }
 
@@ -408,6 +539,7 @@ final class FolderTableView: NSView, NSTableViewDataSource, NSTableViewDelegate 
   }
 
   func dragBegan() {
+    closeRefusal()
     hold(.drag)
   }
 
@@ -424,6 +556,8 @@ final class FolderTableView: NSView, NSTableViewDataSource, NSTableViewDelegate 
   func tableViewSelectionDidChange(_ notification: Notification) {
     guard !isDrawingPick else { return }
 
+    // It counts the pick it was made on.
+    closeRefusal()
     revealsPick = false
     onPick?(Set(tableView.selectedRowIndexes.map { entries[$0].rowKey }))
   }
@@ -485,7 +619,12 @@ final class KeyboardTableView: NSTableView {
   var onPressBegan: ((_ row: Int, _ clicks: Int, _ modifiers: NSEvent.ModifierFlags) -> Void)?
   var onPressEnded: (() -> Void)?
 
+  /// Escape and Return for a popover that shows. Each says whether it took the key.
+  var onPopoverEscape: (() -> Bool)?
+  var onPopoverReturn: (() -> Bool)?
+
   private static let openKeyCodes: Set<UInt16> = [36, 76]
+  private static let escapeKeyCode: UInt16 = 53
 
   /// What a drop may do with a dragged file. Another app may move or copy it. Inside uniterm it is
   /// only copied. Delete is never offered.
@@ -500,15 +639,17 @@ final class KeyboardTableView: NSTableView {
   }
 
   override func keyDown(with event: NSEvent) {
-    guard Self.openKeyCodes.contains(event.keyCode),
-      event.modifierFlags.isDisjoint(with: [.command, .option, .control])
-    else {
+    let isPlain = event.modifierFlags.isDisjoint(with: [.command, .option, .control])
+
+    if isPlain, event.keyCode == Self.escapeKeyCode, onPopoverEscape?() == true { return }
+
+    guard isPlain, Self.openKeyCodes.contains(event.keyCode) else {
       super.keyDown(with: event)
       return
     }
 
     // A held Return would walk down through folder after folder.
-    if !event.isARepeat { onOpen?() }
+    if !event.isARepeat, onPopoverReturn?() != true { onOpen?() }
   }
 
   override func mouseDown(with event: NSEvent) {
