@@ -680,6 +680,217 @@ final class MapKeptFileTests: XCTestCase {
     XCTAssertFalse(reopened.isDirty)
   }
 
+  /// Brings a closed tab back and reads its file, as the pane does once the tab is shown.
+  private func reopen(_ description: AppletDescription) async throws -> (
+    MapViewerApplet, RecordingHost
+  ) {
+    let applet = try MapViewerApplet(
+      restoring: description, directories: DirectoryResolver.testing())
+    let host = RecordingHost()
+
+    applet.host = host
+    addTeardownBlock { @MainActor in applet.close() }
+    applet.start(origin: .user)
+    await applet.selected.untilSettled()
+    await applet.selected.editing?.value
+
+    return (applet, host)
+  }
+
+  private func assertCameBackKept(
+    _ applet: MapViewerApplet, holding pins: Data?, _ context: String
+  ) {
+    let tab = applet.selected
+
+    XCTAssertEqual(tab.document, pins, context)
+    XCTAssertTrue(applet.isDirty, context)
+    XCTAssertEqual(tab.unsavedWork?.label, tab.displayName, context)
+    XCTAssertEqual(tab.closedRecord.unsaved?.document, pins, context)
+    XCTAssertTrue(
+      tab.statusNotices.contains { $0.text.contains("was not read again") },
+      "\(context): \(tab.statusNotices.map(\.text))")
+  }
+
+  /// Catches a reopen that drops the pins a closed tab carried because its file does not read, and
+  /// a Save at the next close that then reports success.
+  func testAReopenedTabWhoseFileCannotBeReadComesBackWithItsPins() async throws {
+    for trouble in Trouble.allCases {
+      for isEdited in [false, true] {
+        let rig = try await isEdited ? editedRig() : rig()
+        let context = "\(trouble), edited: \(isEdited)"
+
+        rig.tab.watcher?.stop()
+
+        // A map with no edit is carried across a close only once it is a kept one.
+        if !isEdited {
+          try trouble.strike(rig.file)
+          await change(rig.tab)
+        }
+
+        let pins = rig.tab.document
+        let description = rig.applet.describe()
+
+        if isEdited { try trouble.strike(rig.file) }
+
+        let (reopened, host) = try await reopen(description)
+
+        assertCameBackKept(reopened, holding: pins, context)
+        XCTAssertEqual(reopened.filePinsShown.count, isEdited ? 3 : 2, context)
+        XCTAssertEqual(host.posts.filter { $0.level == .error }.map(\.text), [], context)
+
+        // A second close before the file reads carries the same pins.
+        let (again, _) = try await reopen(reopened.describe())
+
+        assertCameBackKept(again, holding: pins, "\(context), again")
+
+        var asked = 0
+
+        again.resolveConflict = { _, _ in
+          asked += 1
+          return .cancel
+        }
+        again.resolveRemoved = { _, _ in
+          asked += 1
+          return .cancel
+        }
+
+        let saved = await again.saveUnsavedWork(again.unsavedWork)
+
+        XCTAssertFalse(saved, context)
+        XCTAssertEqual(asked, 1, context)
+        XCTAssertEqual(again.selected.document, pins, context)
+      }
+    }
+  }
+
+  /// Catches a Save at a close, made before the reopened tab read its file, that reports success
+  /// without writing, or writes over a removed file without asking.
+  func testASaveAtACloseOfAnUnreadTabAsksBeforeItWritesARemovedFile() async throws {
+    let rig = try await editedRig()
+    let pins = try XCTUnwrap(rig.tab.document)
+    let description = rig.applet.describe()
+
+    rig.tab.watcher?.stop()
+    try Trouble.removed.strike(rig.file)
+
+    let reopened = try MapViewerApplet(
+      restoring: description, directories: DirectoryResolver.testing())
+    let host = RecordingHost()
+    var asked = 0
+
+    reopened.host = host
+    reopened.resolveRemoved = { _, _ in
+      asked += 1
+      return .overwrite
+    }
+    addTeardownBlock { @MainActor in reopened.close() }
+
+    let saved = await reopened.saveUnsavedWork(reopened.unsavedWork)
+
+    XCTAssertTrue(saved)
+    XCTAssertEqual(asked, 1)
+    XCTAssertEqual(try? Data(contentsOf: rig.file), pins)
+    XCTAssertFalse(reopened.isDirty)
+  }
+
+  /// Catches a Save that reports success while the tab still waits to read the pins it holds.
+  func testASaveBeforeTheReopenedTabReadsItsFileDoesNotReportSuccess() async throws {
+    let rig = try await editedRig()
+    let reopened = try MapViewerApplet(
+      restoring: rig.applet.describe(), directories: DirectoryResolver.testing())
+    addTeardownBlock { @MainActor in reopened.close() }
+
+    let saved = await reopened.selected.save()
+
+    XCTAssertFalse(saved)
+    XCTAssertTrue(reopened.selected.hasUnsavedWork)
+  }
+
+  /// Catches a Save at a close that reports success after the carried pins were let go, as pins
+  /// that name another file are, and lost pins reported as a warning, which clears in seconds.
+  func testASaveAtACloseThatDropsTheCarriedPinsDoesNotReportSuccess() async throws {
+    let rig = try await rig()
+    let plain = try MapViewerDescription(path: rig.file.path).appletDescription()
+    let other = rig.scratch.url.appendingPathComponent("other.geojson").path
+    let pins = Data(Self.collection("Unsaved").utf8)
+    let description = AppletDescription(
+      type: plain.type, version: plain.version, payload: plain.payload,
+      undoState: AppletUndoState(
+        MapViewerPane.undoPart(
+          closed: [], unsaved: [0: UnsavedPins(document: pins, base: rig.saved, path: other)])))
+    let reopened = try MapViewerApplet(
+      restoring: description, directories: DirectoryResolver.testing())
+    let host = RecordingHost()
+
+    reopened.host = host
+    addTeardownBlock { @MainActor in reopened.close() }
+
+    let saved = await reopened.saveUnsavedWork(reopened.unsavedWork)
+
+    XCTAssertFalse(saved)
+    XCTAssertEqual(host.posts.filter { $0.level == .error }.count, 1, "\(host.sent)")
+  }
+
+  /// Catches a tab that came back kept and then does not settle against the file once it reads.
+  func testAReopenedKeptMapSettlesOnceItsFileReads() async throws {
+    for isSame in [false, true] {
+      let rig = try await rig()
+      let context = isSame ? "its own bytes" : "another map"
+
+      rig.tab.watcher?.stop()
+      try Trouble.removed.strike(rig.file)
+      await change(rig.tab)
+
+      let (reopened, _) = try await reopen(rig.applet.describe())
+      let tab = reopened.selected
+
+      tab.watcher?.stop()
+
+      if isSame {
+        try rig.saved.write(to: rig.file, options: .atomic)
+      } else {
+        try write("Back", to: rig.file)
+      }
+
+      await change(tab)
+
+      XCTAssertEqual(tab.document, rig.saved, context)
+      XCTAssertEqual(tab.isDirty, !isSame, context)
+      XCTAssertEqual(segments(tab).contains("Changed on disk"), !isSame, context)
+      XCTAssertFalse(
+        tab.statusNotices.contains { $0.text.contains("was not read again") }, context)
+    }
+  }
+
+  /// Catches the pins of a closed tab dropped because its file moved and does not read where it
+  /// is found.
+  func testAReopenedTabKeepsItsPinsWhenItsMovedFileCannotBeRead() async throws {
+    let scratch = try GeoScratch(self)
+    let file = try scratch.write("a.geojson", Self.collection("A"))
+    let moved = scratch.url.appendingPathComponent("moved.geojson")
+    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+
+    applet.replaceSource(with: file, startDirectory: scratch.url.path)
+    await applet.opening?.value
+    applet.addPin(at: GeoCoordinate(latitude: 5, longitude: 5))
+    await applet.editing?.value
+    addTeardownBlock { @MainActor in applet.close() }
+
+    let pins = applet.selected.document
+    let description = applet.describe()
+
+    applet.selected.watcher?.stop()
+    XCTAssertEqual(rename(file.path, moved.path), 0)
+    // Written in place, so the file stays the one the tab's bookmark names.
+    try Data("not a map".utf8).write(to: moved)
+
+    let (reopened, host) = try await reopen(description)
+
+    assertCameBackKept(reopened, holding: pins, "moved")
+    XCTAssertEqual(reopened.selected.displayName, "moved.geojson")
+    XCTAssertEqual(host.posts.filter { $0.level == .error }.map(\.text), [])
+  }
+
   /// Makes the tab's first read of its file take the bytes and then wait, so it holds what the
   /// file held when it started. Later reads pass.
   private func holdFirstRead(_ tab: MapTab) -> HeldStep {

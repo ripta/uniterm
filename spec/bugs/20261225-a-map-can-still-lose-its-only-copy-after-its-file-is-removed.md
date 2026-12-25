@@ -2,13 +2,13 @@
 
 **Status:** open
 **Observed:** 2026-12-25
-**Validation:** cases 1 and 4 reproduced by package tests run on the old code, and fixed. Cases 2 and 3 traced through
-the code, not run. See Fixed.
+**Validation:** cases 1, 2, and 4 reproduced by package tests run on the old code, and fixed. Case 3 traced through the
+code, not run. See Fixed.
 
 ## Observed
 
-A map whose file was removed is kept in memory and counts as unsaved. Four paths could still let that copy go. The
-first and the fourth are fixed. See Fixed.
+A map whose file was removed is kept in memory and counts as unsaved. Four paths could still let that copy go. All but
+the third are fixed. See Fixed.
 
 1. A map with unsaved edits whose file is removed. Undo back to the saved state, and the tab counts as saved. A close
    drops it without asking.
@@ -24,8 +24,8 @@ first and the fourth are fixed. See Fixed.
 In `Packages/UnitermKit/Sources/MapViewerApplet/MapViewerApplet.swift`:
 
 - `isDirty` compared the document with the bytes last saved. A tab with edits was not marked as kept when its file went.
-- A reopen that cannot read its file lets its unsaved pins go. `saveForClose` reaches `guard let document else { return
-  true }`.
+- A reopen that could not read its file let its unsaved pins go. `saveForClose` then reached `guard let document else {
+  return true }`.
 - `load` drops the pins of a reopened tab before the new file is read.
 - A file that came back with other content was read again unless the tab held an undo or a redo.
 
@@ -58,3 +58,16 @@ changed, and by a reopen over a changed file. A Revert or a Save can find a chan
 comes back with those bytes, or with the tab's pins, counts as saved and no longer reads as changed.
 
 The new tests for this case in `MapKeptFileTests` failed on the code before it.
+
+Case 2. A reopened tab whose file does not read takes the pins it was closed with as its map. It is kept, says why the
+file was not read, and watches the path. That covers a file that is missing, unreadable, not a map, or moved and not a
+map where it is found. No error drops the pins. A Save at a close asks about the file as it does for any kept map.
+
+A trace and a test confirmed the false success: `saveUnsavedWork` returned true for a removed file, with nothing
+asked and nothing written. A Save now reports failure while the carried pins are not the map yet, and a save for a close
+reports failure when they were let go during it. Pins that name another file than the tab's are still let go, with an
+error.
+
+The new tests for this case failed on the code before it. `testUnsavedPinsThatCannotComeBackPostAnError` pinned the
+old error and is removed, and `testARestoreOriginErrorTakesATurn` became
+`testARestoreThatCannotReadItsFileKeepsThePinsAndRaisesNoError`.

@@ -216,6 +216,9 @@ final class MapTab: ViewerTab {
   /// file's bytes the edits were made over, and the file's path. They apply only to that file.
   private var unsavedFromUndo: UnsavedPins?
 
+  /// Counts the times those pins were let go, so a save for a close can tell.
+  private var restoredPinsDropped = 0
+
   /// The origin a tab the user brought back starts with, whatever the pane started with.
   var userStartOrigin: StartOrigin?
 
@@ -660,7 +663,7 @@ final class MapTab: ViewerTab {
 
     openingFile = nil
 
-    adopt(read, index: index, from: source, path: file.path, fitsPins: true, origin: .user)
+    adopt(read, index: index, from: source, fitsPins: true, origin: .user)
   }
 
   private func load(_ file: URL, startDirectory: String) {
@@ -690,8 +693,7 @@ final class MapTab: ViewerTab {
 
       switch resolved {
       case .failure(let error):
-        self.dropUnsavedFromUndo()
-        self.finishOpen(failure: error.errorDescription, origin: origin)
+        self.failOpen(error.errorDescription, at: URL(fileURLWithPath: path), origin: origin)
 
       case .success(let source):
         self.follow(source)
@@ -704,17 +706,14 @@ final class MapTab: ViewerTab {
 
         switch result {
         case .failure(let error):
-          self.dropUnsavedFromUndo()
-          self.finishOpen(failure: error.errorDescription, origin: origin)
+          self.failOpen(error.errorDescription, at: source.file, origin: origin)
 
         case .success(let read):
           let index = await Self.addressIndex(of: read.bytes)
 
           guard generation == self.openGeneration, !self.closed else { return }
 
-          self.adopt(
-            read, index: index, from: source, path: path, fitsPins: fitsPins,
-            origin: origin)
+          self.adopt(read, index: index, from: source, fitsPins: fitsPins, origin: origin)
         }
       }
     }
@@ -763,7 +762,7 @@ final class MapTab: ViewerTab {
   /// Takes a parsed file as the document and shows its pins.
   private func adopt(
     _ read: (layer: GeoFileLayer, bytes: Data), index: PinAddressIndex, from source: ResolvedSource,
-    path: String, fitsPins: Bool, origin: LoadOrigin
+    fitsPins: Bool, origin: LoadOrigin
   ) {
     document = read.bytes
     savedDocument = read.bytes
@@ -775,7 +774,7 @@ final class MapTab: ViewerTab {
 
     // The edits were made over the file as it was at close. Save compares with those bytes, so a
     // file changed since then asks before it is overwritten.
-    if let unsaved = unsavedFromUndo, unsaved.path == path {
+    if let unsaved = unsavedFromUndo, unsaved.path == record.path {
       unsavedFromUndo = nil
 
       // The file holds exactly the pins the tab was closed with, as when a write landed after the
@@ -799,6 +798,34 @@ final class MapTab: ViewerTab {
     fileNoticeOrigin = origin
     fileFailure = failure ?? "The file could not be opened."
     refresh()
+  }
+
+  /// Settles a load whose file did not read. Pins a closed tab carried become the map, kept,
+  /// since nothing else may hold them. `url` is where the file was looked for, and is watched.
+  private func failOpen(_ reason: String?, at url: URL, origin: LoadOrigin) {
+    guard let unsaved = unsavedFromUndo, unsaved.path == record.path else {
+      dropUnsavedFromUndo()
+      finishOpen(failure: reason, origin: origin)
+
+      return
+    }
+
+    unsavedFromUndo = nil
+    opening = nil
+    fileNoticeOrigin = origin
+    savedDocument = unsaved.base
+    isKept = true
+    changedOnDisk = true
+    changedOnDiskOrigin = origin
+    keptReason = keptNotice(reason)
+    keptCount += 1
+    watch(url)
+    replaceDocument(with: unsaved.document, registeringUndo: false, origin: origin)
+  }
+
+  private func keptNotice(_ reason: String?) -> String {
+    "\u{201C}\(displayName)\u{201D} was not read again, so the map is kept as unsaved. "
+      + (reason ?? "The file could not be opened.")
   }
 
   private func finishOpen(layer: GeoFileLayer, fitsPins: Bool, origin: LoadOrigin) {
@@ -1637,10 +1664,12 @@ extension MapTab {
     if let running = runningSave { return await running.value() }
 
     return await runSave(isSaveAs: false) { tab, run in
+      let dropped = tab.restoredPinsDropped
+
       await tab.loadForSave(origin: origin)
 
       guard !tab.closed else { return true }
-      guard !run.ticket.isStopped else { return false }
+      guard !run.ticket.isStopped, dropped == tab.restoredPinsDropped else { return false }
 
       return await tab.performSave(run)
     }
@@ -1742,7 +1771,8 @@ extension MapTab {
 
     guard let path = record.path else { return await performSaveAs(run) }
 
-    guard let document else { return true }
+    // Pins a closed tab carried that are not the map yet are not on disk.
+    guard let document else { return unsavedFromUndo == nil }
 
     let revision = revision
 
@@ -2225,8 +2255,7 @@ extension MapTab {
 
     follow(reread.source)
     adopt(
-      reread.read, index: reread.index, from: reread.source, path: reread.path, fitsPins: false,
-      origin: .reload)
+      reread.read, index: reread.index, from: reread.source, fitsPins: false, origin: .reload)
   }
 
   /// Takes the bookmark a read resolved, and the file's new path when the bookmark found it moved.
@@ -2234,6 +2263,12 @@ extension MapTab {
     record.bookmark = source.bookmark
 
     guard source.movedFrom != nil else { return }
+
+    // Pins a closed tab carried go with their file, under whatever name it has now.
+    if let unsaved = unsavedFromUndo, unsaved.path == record.path {
+      unsavedFromUndo = UnsavedPins(
+        document: unsaved.document, base: unsaved.base, path: source.file.path)
+    }
 
     record.path = source.file.path
     resolvedNotice = "Moved. Found at \(source.file.path)."
@@ -2439,9 +2474,7 @@ extension MapTab {
     changedOnDiskOrigin = .reload
     fileNoticeOrigin = .reload
 
-    let notice =
-      "\u{201C}\(displayName)\u{201D} was not read again, so the map is kept as unsaved. "
-      + (reason ?? "The file could not be opened.")
+    let notice = keptNotice(reason)
 
     isKept = true
 
@@ -2483,6 +2516,7 @@ extension MapTab {
     guard unsavedFromUndo != nil else { return }
 
     unsavedFromUndo = nil
+    restoredPinsDropped += 1
     post(
       AppletNotice(
         .error,
