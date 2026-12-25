@@ -46,3 +46,12 @@ It needs design calls:
 
 Both must be settled before uniterm's version 1, when ADR-18 C3 stops covering this. `docs/saved-state.md` describes
 today's behavior.
+
+## Chosen fix
+
+Chosen 2026-12-24:
+
+- A newer build that finds its own kept copy offers it to the user. It restores the copy only when the user agrees. This
+  is the first call's option to offer it.
+- The layout version rises only for a change an older build cannot safely read around. A small addition is kept unread,
+  as a new kind of node already is. This is the second call's first option.

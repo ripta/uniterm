@@ -48,3 +48,12 @@ more.
 
 It needs one design call: whether the data viewer gains Use Selection for Find. The options are to add it, so the
 find commands are the same in both viewers, or to leave it to the text viewer alone.
+
+## Chosen fix
+
+Chosen 2026-12-24: one shared find bar, which both viewers use.
+
+- The shared bar is plain.
+- The data viewer adds its FIND caption to the shared bar. Its filter field sits beside the find field, and the two need
+  telling apart.
+- The design call is settled: the data viewer gains Use Selection for Find on Cmd-E.

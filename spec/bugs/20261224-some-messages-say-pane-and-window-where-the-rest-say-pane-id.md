@@ -70,3 +70,13 @@ No fix has been chosen. It needs these design calls:
 
 The scripting and driver interfaces are external wires at version 0. Under ADR-13, carve-out C1, a rename may land
 in place, without a new version.
+
+## Chosen fix
+
+Chosen 2026-12-24: every message uses `pane-id`, `window-id`, and `tab-id`. This is the first call's first option, the
+names replies use.
+
+Command events, the driver's `invocation` and `capture` frames, and `open-file` change to match.
+
+The other two design calls are not settled here: what happens to the short name in each message, and whether the places
+change together.

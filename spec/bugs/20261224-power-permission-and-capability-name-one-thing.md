@@ -65,3 +65,34 @@ No fix has been chosen. It needs these design calls:
 
 The scripting and driver interfaces are external wires at version 0. Under ADR-13, carve-out C1, a rename may land
 in place, without a new version.
+
+## Chosen fix
+
+Chosen 2026-12-24: the messages use the one word that uniterm's own screens show the user for this thing.
+
+The screens do not use one word today. They use three, so the word is still to be chosen. Paths are under
+`Packages/UnitermKit/Sources/WindowKit/`.
+
+"Power" is the most common:
+
+- `ControllersWindowController.swift`, line 102: the table's column is titled "Powers". Lines 558, 589, and 594 show
+  "Powers:" and "Powers it asked for:".
+- `LaunchApprovalText.swift`, lines 85-89: "Declared powers: none" and "Declared powers. The driver may ask for these."
+  Line 106 says "Trust This Version remembers the declared powers".
+- `ControllerReviewText.swift`, lines 474-475: "each later use of a power asks again" and "gives this run these powers
+  until it ends".
+
+"Permission" names the window, and shows in two more places:
+
+- `ControllersWindowController.swift`, line 57: the window's title is "Controllers & Permissions".
+  `Commands/StandardCommands.swift`, lines 232-233, gives the command and the menu item the same title.
+- `PendingRequestsWindowController.swift`, line 142: the heading ends "and permissions programs asked for:".
+- `ControllerReviewText.swift`, lines 531-532: "A program that declares its permissions with the declaration message is
+  reviewable."
+
+"Capability" shows once:
+
+- `ControllerReviewText.swift`, line 523: the review of an undeclared script file shows "no --allow capabilities".
+
+The first design call therefore stays open, and it now covers the screens as well as the messages. The other two calls
+wait on it.

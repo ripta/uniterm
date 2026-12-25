@@ -59,3 +59,12 @@ No fix has been chosen. It needs these design calls:
 
 The scripting and driver interfaces are external wires at version 0. Under ADR-13, carve-out C1, a rename may land
 in place, without a new version.
+
+## Chosen fix
+
+Chosen 2026-12-24: both interfaces use the script's words. The driver side changes.
+
+- The selected tab's content is `tab` in both. The whole applet view stays `pane`, and the whole document stays
+  `full-page`.
+- Reading a chunk is `read-capture` in both, and freeing the handle is `discard-capture`.
+- `of` has a default in both. A capture that names nothing captures the tab.

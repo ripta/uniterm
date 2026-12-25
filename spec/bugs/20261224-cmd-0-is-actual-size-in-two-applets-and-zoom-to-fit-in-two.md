@@ -54,3 +54,18 @@ It needs two design calls:
   for this reason (`ImageViewerCommands.swift`, line 37). Its Select Last Tab then stays in the menu without a key,
   and the palette lists it (`AppletKit/ViewerTabCommands.swift`, lines 65-66). The options are for the map to do
   the same, or for the map's Zoom to Fit Pins to take another key. The canvas has no tabs, so Cmd-9 is free there.
+
+## Chosen fix
+
+Chosen 2026-12-24: Actual Size is Cmd-0 and Zoom to Fit is Cmd-9, as in Preview. Preview's View menu has Actual Size on
+Cmd-0, Zoom to Fit on Cmd-9, Zoom In on Cmd-Plus, and Zoom Out on Cmd-Minus.
+
+Both design calls are settled:
+
+- The canvas moves Zoom to Fit to Cmd-9. It gains an Actual Size command on Cmd-0, which shows the canvas at 100%.
+- The map moves Zoom to Fit Pins to Cmd-9. Select Last Tab loses Cmd-9 in the map. It stays in the menu and the palette,
+  as in the image viewer.
+- The map gains a Default Zoom command on Cmd-0, and no Actual Size command. Apple Maps is the reference for the map.
+  There, Cmd-0 is Default Zoom, and Cmd-9 is unused.
+
+Which zoom Default Zoom returns to is not defined yet. It is defined when the command is built.

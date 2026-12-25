@@ -65,3 +65,10 @@ No fix has been chosen. It needs these design calls:
 
 The scripting and driver interfaces are external wires at version 0. Under ADR-13, carve-out C1, a rename may land
 in place, without a new version.
+
+## Chosen fix
+
+Chosen 2026-12-24: the two readers take one shape.
+
+The shape itself is not chosen yet. It is to be written up as a short design and approved before anything is built. The
+design calls in the Fix section stay open until then.

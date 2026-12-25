@@ -52,3 +52,8 @@ It needs no design call. The copies keep Select Tab 1 to 8 and Select Last Tab o
 `listedInPalette: false`. The shared set does the same for every number whose key is on, and lists a number only
 when its key is off (`ViewerTabCommands.swift`, lines 65-66). None of the three turns a key off, so the palette
 stays as it is.
+
+## Chosen fix
+
+Chosen 2026-12-24: the terminal, the browser, and the Questions pane use the shared tab commands, as the Fix section
+describes. Their own copies go.
