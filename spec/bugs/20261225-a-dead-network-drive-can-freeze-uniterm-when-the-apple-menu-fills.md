@@ -29,9 +29,8 @@ getattrlist                                     libsystem_kernel
 smbfs_vnop_getattr, smbnode_lock                smbfs
 ```
 
-The read waited for a lock inside the SMB file system. A lookup helper that had already been killed was still in a call on
-the same share, waiting for the server. The landing session that captured the spindumps reports that the helper held the
-lock.
+The read waited for a lock inside the SMB file system. A lookup helper that had already been killed was still in a call
+on the same share, waiting for the server. The session that captured the spindumps reports that the helper held the lock.
 
 It is not known whether the frozen share had to hold a recent item, or whether any mounted share is enough. It is also
 not known whether other apps freeze the same way.
@@ -51,7 +50,7 @@ Run the same steps on another AppKit app. If it freezes too, the fault is in mac
 
 ## Fix
 
-Not known. Find out first whether a user's click or VoiceOver reaches this path, and whether another app freezes too. The
-calls are Apple's, and uniterm sets only the main menu, in
+Not known. Find out first whether a user's click or VoiceOver reaches this path, and whether another app freezes too.
+The calls are Apple's, and uniterm sets only the main menu, in
 `Packages/UnitermKit/Sources/WindowKit/Menu/CommandMenu.swift`. If the fault is in macOS, the choice is between a report
 to Apple and a way to keep Recent Items out of uniterm's Apple menu. Whether AppKit allows the second was not checked.
