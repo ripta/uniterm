@@ -20,11 +20,10 @@ public struct WatchPolicy: Sendable, Equatable {
   /// Seconds between the first looks at a path that cannot be watched.
   public var retryInterval: Double
 
-  /// The map viewer's watch: the file alone, every event at once, and ten looks for a file that is
-  /// gone, half a second apart. An editor that deletes the file before writing the new one puts it
-  /// back within that time.
-  public static let fileOnly = WatchPolicy(
-    settle: 0, ceiling: 0, watchesFolder: false, retryLimit: 10, retryInterval: 0.5)
+  /// The map viewer's watch: the file and its folder, and every event at once. A file that is
+  /// removed is seen when it comes back, however long that takes.
+  public static let map = WatchPolicy(
+    settle: 0, ceiling: 0, watchesFolder: true, retryLimit: nil, retryInterval: 0.5)
 
   /// The document viewer's watch: the file and its folder, bursts merged, and a look at a missing
   /// path for as long as the pane lives.
@@ -46,9 +45,10 @@ public struct WatchPolicy: Sendable, Equatable {
 ///
 /// An editor that saves by writing a new file and renaming it over the old one replaces the
 /// watched file, so the watch moves to whatever file is at the path after each change. With
-/// `watchesFolder`, the folder is watched too. A change in the folder counts only when it changes
-/// what the path holds, so a neighbor's change delivers nothing. When the path or its folder is
-/// gone, the watcher looks again on a timer and delivers when the path is back.
+/// `watchesFolder`, the folder is watched too, and so is the folder of the file a link names when
+/// that is another one. A change in a folder counts only when it changes what the path holds, so a
+/// neighbor's change delivers nothing. When the path or a watched folder is gone, the watcher looks
+/// again on a timer and delivers when the path is back.
 ///
 /// The callback gets the path's signature at delivery, which says whether a file is there.
 ///
@@ -69,7 +69,7 @@ public final class FileWatcher {
   private var stopped = false
 
   public init(
-    url: URL, policy: WatchPolicy = .fileOnly, scheduler: (any WatchScheduler)? = nil,
+    url: URL, policy: WatchPolicy = .map, scheduler: (any WatchScheduler)? = nil,
     onChange: @escaping @MainActor (FileSignature) -> Void
   ) {
     self.url = url
@@ -146,6 +146,8 @@ private final class WatchWorker: @unchecked Sendable {
   private let policy: WatchPolicy
   private var fileSource: (any DispatchSourceFileSystemObject)?
   private var folderSource: (any DispatchSourceFileSystemObject)?
+  private var targetFolder: String?
+  private var targetSource: (any DispatchSourceFileSystemObject)?
   private var observed = FileSignature.missing
   private var retries = 0
   private var retryItem: DispatchWorkItem?
@@ -173,6 +175,8 @@ private final class WatchWorker: @unchecked Sendable {
       self.fileSource = nil
       self.folderSource?.cancel()
       self.folderSource = nil
+      self.targetSource?.cancel()
+      self.targetSource = nil
     }
   }
 
@@ -192,10 +196,12 @@ private final class WatchWorker: @unchecked Sendable {
 
   // MARK: Arming
 
-  /// Whether the watch has what it needs. The folder is the anchor when it is watched, since it
-  /// sees the file come back. Otherwise the file is.
+  /// Whether the watch has what it needs. The folders are the anchor when they are watched, since
+  /// they see the file come back. Otherwise the file is.
   private var isArmed: Bool {
-    policy.watchesFolder ? folderSource != nil : fileSource != nil
+    guard policy.watchesFolder else { return fileSource != nil }
+
+    return folderSource != nil && (targetFolder == nil || targetSource != nil)
   }
 
   private func arm() {
@@ -216,6 +222,34 @@ private final class WatchWorker: @unchecked Sendable {
   private func armFolder() {
     folderSource?.cancel()
     folderSource = makeSource(path: folder) { [weak self] flags in self?.folderEvent(flags) }
+
+    targetSource?.cancel()
+    targetFolder = linkedFolder()
+    targetSource = targetFolder.flatMap {
+      makeSource(path: $0) { [weak self] flags in self?.folderEvent(flags) }
+    }
+  }
+
+  /// The folder of the file the path links to, when the path is a link into another folder. The
+  /// link's own folder sees nothing of a file that is removed there and made again. The target
+  /// need not exist.
+  private func linkedFolder() -> String? {
+    var current = path
+
+    // The bound ends a loop of links.
+    for _ in 0..<32 {
+      guard let next = try? FileManager.default.destinationOfSymbolicLink(atPath: current) else {
+        break
+      }
+
+      current =
+        next.hasPrefix("/")
+        ? next : (current as NSString).deletingLastPathComponent + "/" + next
+    }
+
+    let parent = (current as NSString).deletingLastPathComponent
+
+    return current == path || parent == folder ? nil : parent
   }
 
   private func makeSource(
@@ -263,11 +297,16 @@ private final class WatchWorker: @unchecked Sendable {
       return
     }
 
+    // A link pointed from one missing file to another keeps the same signature, so the folder it
+    // names is compared on its own.
+    if linkedFolder() != targetFolder { arm() }
+
     let current = FileSignature.of(path: path)
 
     guard current != observed else { return }
 
-    if !current.isSameFile(as: observed) { rearmFile() }
+    // A link may name another folder now, so every source is made again.
+    if !current.isSameFile(as: observed) { arm() }
 
     observed = current
     signal()

@@ -11,15 +11,21 @@ final class FileWatcherTests: XCTestCase {
   private static let policy = WatchPolicy(
     settle: 0.05, ceiling: 0.5, watchesFolder: true, retryLimit: nil, retryInterval: 0.05)
 
+  private static let fileAlone = WatchPolicy(
+    settle: 0, ceiling: 0, watchesFolder: false, retryLimit: 0, retryInterval: 0.05)
+
   private final class Log {
     var signatures: [FileSignature] = []
     var waiter: XCTestExpectation?
     var target = 0
+    var wanted: Bool?
 
     /// Fulfills the wait once, at the target. A later delivery before the next wait finds no
     /// waiter, since one write can raise two deliveries.
     func record(_ signature: FileSignature) {
       signatures.append(signature)
+
+      if let wanted, signature.exists != wanted { return }
 
       guard signatures.count >= target, let waiter else { return }
 
@@ -164,6 +170,106 @@ final class FileWatcherTests: XCTestCase {
     XCTAssertEqual(log.signatures.last?.exists, true)
   }
 
+  /// Waits for a delivery that says whether the file is there. One change can raise two
+  /// deliveries, so a count alone could take the second one for the next change.
+  private func report(_ log: Log, exists: Bool, _ action: () throws -> Void) async throws {
+    log.wanted = exists
+    try await next(log, count: 0, action)
+    log.wanted = nil
+  }
+
+  /// Catches a map watch that needs a look on a timer to see its file come back. The looks are set
+  /// an hour apart, so only an event can report the file.
+  func testTheMapPolicySeesARemovedFileComeBackWithoutALook() async throws {
+    let file = try scratch().appendingPathComponent("a.txt")
+    try Data("one".utf8).write(to: file)
+    var policy = WatchPolicy.map
+    policy.retryInterval = 3600
+    let (_, log) = await watch(file, policy: policy)
+
+    try await report(log, exists: false) { try FileManager.default.removeItem(at: file) }
+    try await report(log, exists: true) { try Data("back".utf8).write(to: file) }
+  }
+
+  /// Catches a watch through a link that loses a target removed from another folder, since the
+  /// link's own folder never sees it come back. The looks are set an hour apart.
+  func testALinkedFileRemovedFromAnotherFolderReportsItBack() async throws {
+    let root = try scratch()
+    let folder = root.appendingPathComponent("target")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+    let target = folder.appendingPathComponent("a.txt")
+    let link = root.appendingPathComponent("link.txt")
+    try Data("one".utf8).write(to: target)
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+    var policy = Self.policy
+    policy.retryInterval = 3600
+    let (_, log) = await watch(link, policy: policy)
+
+    try await report(log, exists: false) { try FileManager.default.removeItem(at: target) }
+    try await report(log, exists: true) { try Data("back".utf8).write(to: target) }
+  }
+
+  /// Points `link`, whose target is missing, at `target`, and returns once `watcher` has handled the
+  /// change. Neither target is there, so nothing is delivered. A second watch on a neighbor file
+  /// says the change has reached this process.
+  private func repoint(_ link: URL, to target: URL, seenBy watcher: FileWatcher) async throws {
+    let folder = link.deletingLastPathComponent()
+    let neighbor = folder.appendingPathComponent("neighbor.txt")
+    let next = folder.appendingPathComponent("next.txt")
+    try Data("one".utf8).write(to: neighbor)
+    let (_, log) = await watch(neighbor, policy: Self.fileAlone)
+
+    try FileManager.default.createSymbolicLink(at: next, withDestinationURL: target)
+    XCTAssertEqual(rename(next.path, link.path), 0)
+    try await self.next(log, count: 1) { try Data("two, longer".utf8).write(to: neighbor) }
+    await watcher.whenArmed()
+  }
+
+  /// A link in `root` to a missing file in a folder that is there.
+  private func danglingLink(in root: URL) throws -> URL {
+    let folder = root.appendingPathComponent("first")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+    let link = root.appendingPathComponent("link.txt")
+    try FileManager.default.createSymbolicLink(
+      at: link, withDestinationURL: folder.appendingPathComponent("a.txt"))
+
+    return link
+  }
+
+  /// Catches a watch that stays on the old target's folder when a link with a missing target is
+  /// pointed at a missing file in another folder. The looks are set an hour apart.
+  func testADanglingLinkPointedAtAnotherFolderReportsTheNewTarget() async throws {
+    let root = try scratch()
+    let link = try danglingLink(in: root)
+    let second = root.appendingPathComponent("second")
+    try FileManager.default.createDirectory(at: second, withIntermediateDirectories: false)
+    var policy = Self.policy
+    policy.retryInterval = 3600
+    let (watcher, log) = await watch(link, policy: policy)
+
+    try await repoint(link, to: second.appendingPathComponent("a.txt"), seenBy: watcher)
+
+    try await report(log, exists: true) {
+      try Data("there".utf8).write(to: second.appendingPathComponent("a.txt"))
+    }
+  }
+
+  /// Catches the text viewer's watch never looking for a link's new target, whose folder is not
+  /// there yet.
+  func testTheDocumentPolicyFindsALinksTargetInAFolderMadeLater() async throws {
+    let root = try scratch()
+    let link = try danglingLink(in: root)
+    let later = root.appendingPathComponent("later")
+    let (watcher, log) = await watch(link, policy: .document)
+
+    try await repoint(link, to: later.appendingPathComponent("a.txt"), seenBy: watcher)
+
+    try await report(log, exists: true) {
+      try FileManager.default.createDirectory(at: later, withIntermediateDirectories: false)
+      try Data("there".utf8).write(to: later.appendingPathComponent("a.txt"))
+    }
+  }
+
   /// Catches a stopped watch that still calls back. A second watcher on the same file is the
   /// sentinel: once it has delivered the write, the stopped one had every chance to.
   func testAStoppedWatchDeliversNothing() async throws {
@@ -179,12 +285,11 @@ final class FileWatcherTests: XCTestCase {
     XCTAssertEqual(stoppedLog.signatures.count, 0)
   }
 
-  /// Catches a map watch that changed: with the file-only policy, a neighbor's change in the
-  /// folder is not watched, and the file's own write arrives at once.
-  func testTheFileOnlyPolicyDeliversAWriteWithoutCoalescing() async throws {
+  /// Catches a map watch that waits for a burst to end: the file's own write arrives at once.
+  func testTheMapPolicyDeliversAWriteWithoutCoalescing() async throws {
     let file = try scratch().appendingPathComponent("a.txt")
     try Data("one".utf8).write(to: file)
-    let (_, log) = await watch(file, policy: .fileOnly)
+    let (_, log) = await watch(file, policy: .map)
 
     try await next(log, count: 1) { try Data("two two".utf8).write(to: file) }
   }

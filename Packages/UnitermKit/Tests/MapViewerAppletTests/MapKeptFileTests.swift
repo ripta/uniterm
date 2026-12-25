@@ -1,0 +1,663 @@
+import AppletKit
+import AppletTestSupport
+import DirectoryTestSupport
+import Foundation
+import GeoData
+import XCTest
+import os
+
+@testable import MapViewerApplet
+
+/// A tab whose file changes on disk and cannot be read again. The tab holds the only copy of the
+/// map then, so it keeps the pins and the undo history until the map is in a file.
+///
+/// Most changes are delivered by hand. One test waits for the shipped watcher.
+@MainActor
+final class MapKeptFileTests: XCTestCase {
+  private struct Rig {
+    let applet: MapViewerApplet
+    let host: RecordingHost
+    let scratch: GeoScratch
+    let file: URL
+    let saved: Data
+
+    @MainActor var tab: MapTab { applet.selected }
+    @MainActor var labels: [String?] { tab.filePinsShown.map(\.label) }
+  }
+
+  private enum Trouble: CaseIterable {
+    case removed
+    case locked
+    case notGeoJSON
+
+    func strike(_ file: URL) throws {
+      switch self {
+      case .removed:
+        try FileManager.default.removeItem(at: file)
+      case .locked:
+        // A change of permissions alone raises no event, so a new locked file replaces it.
+        let locked = file.appendingPathExtension("locked")
+        try Data("{}".utf8).write(to: locked)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: locked.path)
+        _ = rename(locked.path, file.path)
+      case .notGeoJSON:
+        try Data("not a map".utf8).write(to: file, options: .atomic)
+      }
+    }
+  }
+
+  /// A tab on a saved map of two pins, the second added here, so one undo step stands.
+  private func rig() async throws -> Rig {
+    let scratch = try GeoScratch(self)
+    let file = try scratch.write("a.geojson", Self.collection("A"))
+    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+    let host = RecordingHost()
+
+    applet.host = host
+    applet.replaceSource(with: file, startDirectory: scratch.url.path)
+    await applet.opening?.value
+    applet.addPin(at: GeoCoordinate(latitude: 5, longitude: 5))
+    await applet.editing?.value
+
+    let saved = await applet.save()
+    XCTAssertTrue(saved)
+    addTeardownBlock { @MainActor in applet.close() }
+
+    return Rig(
+      applet: applet, host: host, scratch: scratch, file: file,
+      saved: try Data(contentsOf: file))
+  }
+
+  private nonisolated static func collection(_ name: String) -> String {
+    GeoFixtures.collection([GeoFixtures.point(name, 1, 1)])
+  }
+
+  private func change(_ tab: MapTab) async {
+    tab.fileChangedOnDisk()
+    await tab.checkingDisk?.value
+    await tab.untilSettled()
+    await tab.editing?.value
+  }
+
+  private func segments(_ tab: MapTab) -> [String] {
+    tab.segments.compactMap(\.text)
+  }
+
+  private func keptWarnings(_ host: RecordingHost) -> [String] {
+    host.posts.filter { $0.text.contains("was not read again") }.map(\.text)
+  }
+
+  /// Catches a reload that drops the pins and the undo history before it finds there is nothing
+  /// to read, and a map that then counts as saved, so a close drops it without asking.
+  func testAFileThatCannotBeReadAgainKeepsTheMapAsUnsaved() async throws {
+    for trouble in Trouble.allCases {
+      let rig = try await rig()
+      let tab = rig.tab
+
+      try trouble.strike(rig.file)
+      await change(tab)
+
+      XCTAssertEqual(tab.document, rig.saved, "\(trouble)")
+      XCTAssertEqual(rig.labels.count, 2, "\(trouble)")
+      XCTAssertTrue(tab.isDirty, "\(trouble)")
+      XCTAssertTrue(tab.canSave, "\(trouble)")
+      XCTAssertEqual(tab.unsavedWork?.label, "a.geojson", "\(trouble)")
+      XCTAssertEqual(tab.title, "a.geojson \u{2014} Edited", "\(trouble)")
+      XCTAssertTrue(segments(tab).contains("Edited"), "\(trouble)")
+      XCTAssertTrue(segments(tab).contains("Changed on disk"), "\(trouble)")
+      XCTAssertEqual(keptWarnings(rig.host).count, 1, "\(trouble): \(rig.host.sent)")
+      XCTAssertEqual(tab.closedRecord.unsaved?.document, rig.saved, "\(trouble)")
+      XCTAssertEqual(tab.closedRecord.unsaved?.base, rig.saved, "\(trouble)")
+
+      // A second delivery for the same trouble says nothing more.
+      await change(tab)
+      XCTAssertEqual(keptWarnings(rig.host).count, 1, "\(trouble): \(rig.host.sent)")
+
+      tab.undoManager.undo()
+      await tab.editing?.value
+      XCTAssertEqual(rig.labels, ["A"], "\(trouble)")
+      XCTAssertTrue(tab.isDirty, "\(trouble)")
+
+      tab.undoManager.redo()
+      await tab.editing?.value
+      XCTAssertEqual(tab.document, rig.saved, "\(trouble)")
+      XCTAssertTrue(tab.isDirty, "\(trouble): no file holds the map after redo")
+    }
+  }
+
+  /// Catches a removed file that Save writes without asking, asks about as a changed one, or
+  /// cannot write, and a tab that stays unsaved once it has.
+  func testSaveAsksAboutTheRemovedFileAndWritesItAgain() async throws {
+    let rig = try await rig()
+    let tab = rig.tab
+    var changed = 0
+    var removed = 0
+
+    rig.applet.resolveConflict = { _, _ in
+      changed += 1
+      return .cancel
+    }
+    rig.applet.resolveRemoved = { _, _ in
+      removed += 1
+      return .overwrite
+    }
+
+    try Trouble.removed.strike(rig.file)
+    await change(tab)
+
+    let saved = await tab.save()
+
+    XCTAssertTrue(saved)
+    XCTAssertEqual([changed, removed], [0, 1])
+    XCTAssertEqual(try Data(contentsOf: rig.file), rig.saved)
+    XCTAssertFalse(tab.isDirty)
+    XCTAssertFalse(segments(tab).contains("Edited"))
+    XCTAssertFalse(segments(tab).contains("Changed on disk"))
+    XCTAssertTrue(tab.undoManager.canUndo)
+  }
+
+  /// Catches a kept map that stays unsaved after Save As gave it a file.
+  func testSaveAsGivesAKeptMapAFile() async throws {
+    let rig = try await rig()
+    let tab = rig.tab
+    let target = rig.scratch.url.appendingPathComponent("b.geojson")
+
+    rig.applet.chooseSaveLocation = { _, _ in target }
+    try Trouble.removed.strike(rig.file)
+    await change(tab)
+
+    let saved = await tab.saveAs()
+
+    XCTAssertTrue(saved)
+    XCTAssertEqual(try Data(contentsOf: target), rig.saved)
+    XCTAssertFalse(tab.isDirty)
+    XCTAssertFalse(segments(tab).contains("Changed on disk"))
+  }
+
+  /// Catches a tab that keeps the old pins, or stays unsaved, after its file comes back with
+  /// other content and the tab has no edit of its own.
+  func testAFileThatComesBackChangedIsReadAgain() async throws {
+    let rig = try await rig()
+    let tab = rig.tab
+
+    try Trouble.removed.strike(rig.file)
+    await change(tab)
+    XCTAssertEqual(rig.labels.count, 2)
+
+    try Data(Self.collection("Back").utf8).write(to: rig.file, options: .atomic)
+    await change(tab)
+
+    XCTAssertEqual(rig.labels, ["Back"])
+    XCTAssertFalse(tab.isDirty)
+    XCTAssertFalse(tab.undoManager.canUndo)
+    XCTAssertFalse(segments(tab).contains("Changed on disk"))
+  }
+
+  /// Catches a file that comes back with the map's own bytes and still leaves the tab unsaved, or
+  /// is loaded again and takes the undo history.
+  func testAFileThatComesBackTheSameCountsAsSaved() async throws {
+    let rig = try await rig()
+    let tab = rig.tab
+
+    try Trouble.removed.strike(rig.file)
+    await change(tab)
+    try rig.saved.write(to: rig.file, options: .atomic)
+    await change(tab)
+
+    XCTAssertFalse(tab.isDirty)
+    XCTAssertFalse(segments(tab).contains("Edited"))
+    XCTAssertFalse(segments(tab).contains("Changed on disk"))
+    XCTAssertTrue(tab.undoManager.canUndo)
+  }
+
+  /// Catches a change to a kept map's file that drops an undo the user made while it was gone.
+  func testAKeptMapWithAnEditIsNotReplacedWhenTheFileComesBack() async throws {
+    let rig = try await rig()
+    let tab = rig.tab
+
+    try Trouble.removed.strike(rig.file)
+    await change(tab)
+    tab.undoManager.undo()
+    await tab.editing?.value
+    try Data(Self.collection("Back").utf8).write(to: rig.file, options: .atomic)
+    await change(tab)
+
+    XCTAssertEqual(rig.labels, ["A"])
+    XCTAssertTrue(tab.isDirty)
+    XCTAssertTrue(tab.undoManager.canRedo)
+    XCTAssertTrue(segments(tab).contains("Changed on disk"))
+  }
+
+  /// Catches a tab with unsaved edits that now behaves as a kept map does.
+  func testATabWithUnsavedEditsOnlyWarnsWhenItsFileIsRemoved() async throws {
+    let rig = try await rig()
+    let tab = rig.tab
+
+    tab.addPin(at: GeoCoordinate(latitude: 6, longitude: 6))
+    await tab.editing?.value
+    try Trouble.removed.strike(rig.file)
+    await change(tab)
+
+    XCTAssertEqual(rig.labels.count, 3)
+    XCTAssertTrue(tab.isDirty)
+    XCTAssertEqual(keptWarnings(rig.host), [])
+    XCTAssertTrue(
+      tab.statusNotices.contains { $0.text.hasPrefix("The file changed on disk") })
+  }
+
+  /// Catches a reload that replaces the map after an undo made while it was reading.
+  func testAnUndoMadeWhileTheFileIsReadAgainIsKept() async throws {
+    let rig = try await rig()
+    let tab = rig.tab
+    let script = ReadScript()
+    let (started, starts) = AsyncStream.makeStream(of: Void.self)
+    let hold = script.hold("a.geojson")
+
+    script.notifyOnStart { _ in starts.yield() }
+    tab.readDocument = { await script.read($0, $1) }
+    // The test delivers each change itself, so one read is held and no other starts.
+    tab.watcher?.stop()
+    try Data(Self.collection("Theirs").utf8).write(to: rig.file, options: .atomic)
+    tab.fileChangedOnDisk()
+
+    var turns = started.makeAsyncIterator()
+    _ = await turns.next()
+
+    tab.undoManager.undo()
+    await hold.open()
+    await tab.untilSettled()
+    await tab.editing?.value
+
+    XCTAssertEqual(rig.labels, ["A"])
+    XCTAssertTrue(tab.isDirty)
+    XCTAssertTrue(tab.undoManager.canRedo)
+    XCTAssertTrue(segments(tab).contains("Changed on disk"))
+  }
+
+  /// Catches a reload still running when the file takes back the map's own bytes, which then
+  /// drops the undo history for nothing.
+  func testAFileThatChangesBackWhileItIsReadAgainKeepsTheHistory() async throws {
+    let rig = try await rig()
+    let tab = rig.tab
+    let script = ReadScript()
+    let (started, starts) = AsyncStream.makeStream(of: Void.self)
+    let hold = script.hold("a.geojson")
+
+    script.notifyOnStart { _ in starts.yield() }
+    tab.readDocument = { await script.read($0, $1) }
+    tab.watcher?.stop()
+    try Data(Self.collection("Theirs").utf8).write(to: rig.file, options: .atomic)
+    tab.fileChangedOnDisk()
+
+    var turns = started.makeAsyncIterator()
+    _ = await turns.next()
+
+    try rig.saved.write(to: rig.file, options: .atomic)
+    tab.fileChangedOnDisk()
+    await tab.checkingDisk?.value
+    await hold.open()
+    await tab.untilSettled()
+
+    XCTAssertEqual(tab.document, rig.saved)
+    XCTAssertFalse(tab.isDirty)
+    XCTAssertTrue(tab.undoManager.canUndo)
+  }
+
+  /// Catches a reload that replaces the map while a save is under way, and a change met during a
+  /// save that is never read once the save ends.
+  func testAChangeDuringASaveIsReadOnceTheSaveEnds() async throws {
+    let rig = try await rig()
+    let tab = rig.tab
+    let panel = HeldStep()
+    let theirs = Data(Self.collection("Theirs").utf8)
+
+    rig.applet.chooseSaveLocation = { _, _ in
+      await panel.wait()
+      return nil
+    }
+    tab.watcher?.stop()
+
+    let saving = Task { await tab.saveAs() }
+    await panel.entered()
+    try theirs.write(to: rig.file, options: .atomic)
+    await change(tab)
+
+    XCTAssertEqual(tab.document, rig.saved)
+
+    let read = expectation(description: "the change was checked again")
+    checks(tab, fulfill: read) { $0 == theirs }
+    await panel.open()
+    _ = await saving.value
+    await fulfillment(of: [read], timeout: 5)
+    await tab.checkingDisk?.value
+    await tab.untilSettled()
+
+    XCTAssertEqual(rig.labels, ["Theirs"])
+  }
+
+  /// Catches a Revert that lands after Save As moved the tab to another file, and puts the old
+  /// file's pins under the new file's name.
+  func testARevertThatSaveAsOvertakesChangesNothing() async throws {
+    let rig = try await rig()
+    let tab = rig.tab
+    let target = rig.scratch.url.appendingPathComponent("b.geojson")
+    let script = ReadScript()
+    let (started, starts) = AsyncStream.makeStream(of: Void.self)
+    let hold = script.hold("a.geojson")
+
+    tab.addPin(at: GeoCoordinate(latitude: 6, longitude: 6))
+    await tab.editing?.value
+    let edited = tab.document
+
+    rig.applet.chooseSaveLocation = { _, _ in target }
+    script.notifyOnStart { _ in starts.yield() }
+    tab.readDocument = { await script.read($0, $1) }
+    tab.revert()
+
+    var turns = started.makeAsyncIterator()
+    _ = await turns.next()
+
+    let saved = await tab.saveAs()
+    await hold.open()
+    await tab.untilSettled()
+
+    XCTAssertTrue(saved)
+    XCTAssertEqual(tab.document, edited)
+    XCTAssertEqual(tab.displayName, "b.geojson")
+    XCTAssertFalse(tab.isDirty)
+  }
+
+  /// Catches a reopened tab that shows a kept map's old pins as saved, over a file that has
+  /// since come back with other content.
+  func testAReopenedKeptMapWithNoEditTakesTheFileThatCameBack() async throws {
+    let rig = try await rig()
+
+    try Trouble.removed.strike(rig.file)
+    await change(rig.tab)
+
+    let description = rig.applet.describe()
+
+    try Data(Self.collection("Back").utf8).write(to: rig.file, options: .atomic)
+
+    let reopened = try MapViewerApplet(
+      restoring: description, directories: DirectoryResolver.testing())
+    addTeardownBlock { @MainActor in reopened.close() }
+    reopened.start(origin: .user)
+    await reopened.selected.untilSettled()
+
+    XCTAssertEqual(reopened.filePinsShown.map(\.label), ["Back"])
+    XCTAssertFalse(reopened.isDirty)
+    XCTAssertFalse(reopened.segments.map(\.text).contains("Changed on disk"))
+  }
+
+  /// Makes the tab's first read of its file take the bytes and then wait, so it holds what the
+  /// file held when it started. Later reads pass.
+  private func holdFirstRead(_ tab: MapTab) -> HeldStep {
+    let step = HeldStep()
+    let taken = OSAllocatedUnfairLock(initialState: false)
+
+    tab.readDocument = { url, limits in
+      let read = await GeoJSONFileReader.readDocument(url, limits: limits)
+      let isFirst = taken.withLock { taken in
+        defer { taken = true }
+        return !taken
+      }
+
+      if isFirst { await step.wait() }
+
+      return read
+    }
+
+    return step
+  }
+
+  private func write(_ name: String, to url: URL) throws {
+    try Data(Self.collection(name).utf8).write(to: url, options: .atomic)
+  }
+
+  private func changedWarnings(_ host: RecordingHost) -> [String] {
+    host.posts.filter { $0.text.hasPrefix("The file changed on disk") }.map(\.text)
+  }
+
+  private func assertSaysTheFileChanged(_ rig: Rig, _ context: String) {
+    let notices = rig.tab.statusNotices.map(\.text)
+
+    XCTAssertTrue(
+      notices.contains { $0.hasPrefix("The file changed on disk") }, "\(context): \(notices)")
+    XCTAssertFalse(
+      notices.contains { $0.contains("was not read again") }, "\(context): \(notices)")
+    XCTAssertEqual(changedWarnings(rig.host).count, 1, "\(context): \(rig.host.sent)")
+    XCTAssertTrue(rig.tab.isDirty, context)
+  }
+
+  /// Catches a kept map's warning that still says the file could not be read once the file is
+  /// back with other content, and hides that it changed.
+  func testAKeptMapWithAnUndoSaysItsFileChanged() async throws {
+    let rig = try await rig()
+    let tab = rig.tab
+
+    try Trouble.removed.strike(rig.file)
+    await change(tab)
+    tab.undoManager.undo()
+    await tab.editing?.value
+    try write("Back", to: rig.file)
+    await change(tab)
+
+    assertSaysTheFileChanged(rig, "undo, then the file")
+
+    // No file holds these pins, though they are the ones the tab last read.
+    tab.undoManager.redo()
+    await tab.editing?.value
+    XCTAssertTrue(tab.isDirty)
+  }
+
+  /// The same, for an undo made while the file that came back was being read.
+  func testAKeptMapUndoneDuringTheReadSaysItsFileChanged() async throws {
+    let rig = try await rig()
+    let tab = rig.tab
+
+    try Trouble.removed.strike(rig.file)
+    await change(tab)
+    tab.watcher?.stop()
+    let read = holdFirstRead(tab)
+    try write("Back", to: rig.file)
+    tab.fileChangedOnDisk()
+    await read.entered()
+
+    tab.undoManager.undo()
+    await read.open()
+    await tab.untilSettled()
+    await tab.editing?.value
+
+    assertSaysTheFileChanged(rig, "undo during the read")
+  }
+
+  /// Catches a kept map that still says its file is gone once another file is there that cannot
+  /// be read.
+  func testAKeptMapSaysWhyTheFileThatCameBackWasNotRead() async throws {
+    let rig = try await rig()
+    let tab = rig.tab
+
+    try Trouble.removed.strike(rig.file)
+    await change(tab)
+    try Trouble.locked.strike(rig.file)
+    await change(tab)
+
+    let warnings = keptWarnings(rig.host)
+
+    XCTAssertEqual(warnings.count, 2, "\(rig.host.sent)")
+    XCTAssertNotEqual(warnings.first, warnings.last)
+  }
+
+  /// Catches a check that drops a change because a reload or a Revert finished while it read the
+  /// file, and leaves the older content showing as saved.
+  func testACheckThatALoadOvertookReadsAgain() async throws {
+    for reverts in [false, true] {
+      let rig = try await rig()
+      let tab = rig.tab
+      let context = reverts ? "revert" : "reload"
+
+      if reverts {
+        tab.addPin(at: GeoCoordinate(latitude: 6, longitude: 6))
+        await tab.editing?.value
+      }
+
+      tab.watcher?.stop()
+      let read = holdFirstRead(tab)
+      try write("Second", to: rig.file)
+
+      if reverts { tab.revert() } else { tab.fileChangedOnDisk() }
+
+      await read.entered()
+      await tab.checkingDisk?.value
+
+      let check = HeldStep()
+      tab.readOnDisk = { path in
+        await check.wait()
+        return await MapTab.readSavedFile(at: path)
+      }
+      try write("Third", to: rig.file)
+      tab.fileChangedOnDisk()
+      await check.entered()
+      let checking = tab.checkingDisk
+
+      await read.open()
+      await tab.untilSettled()
+      XCTAssertEqual(rig.labels, ["Second"], context)
+
+      await check.open()
+      await checking?.value
+      await tab.untilSettled()
+
+      XCTAssertEqual(rig.labels, ["Third"], context)
+      XCTAssertFalse(tab.isDirty, context)
+    }
+  }
+
+  /// Catches a second change during a reload that leaves the tab on the first one.
+  func testASecondChangeDuringAReloadIsRead() async throws {
+    let rig = try await rig()
+    let tab = rig.tab
+
+    tab.watcher?.stop()
+    let read = holdFirstRead(tab)
+    try write("Second", to: rig.file)
+    tab.fileChangedOnDisk()
+    await read.entered()
+
+    try write("Third", to: rig.file)
+    tab.fileChangedOnDisk()
+    await tab.checkingDisk?.value
+    await read.open()
+    await tab.untilSettled()
+
+    XCTAssertEqual(rig.labels, ["Third"])
+    XCTAssertFalse(tab.isDirty)
+  }
+
+  /// Catches a reload that takes what it read before a save replaced the file.
+  func testAReloadThatASaveRanPastIsNotTaken() async throws {
+    let rig = try await rig()
+    let tab = rig.tab
+
+    rig.applet.resolveConflict = { _, _ in .overwrite }
+    tab.watcher?.stop()
+    let read = holdFirstRead(tab)
+    try write("Second", to: rig.file)
+    tab.fileChangedOnDisk()
+    await read.entered()
+    await tab.checkingDisk?.value
+
+    let saved = await tab.save()
+    await read.open()
+    await tab.untilSettled()
+
+    XCTAssertTrue(saved)
+    XCTAssertEqual(tab.document, rig.saved)
+    XCTAssertEqual(try Data(contentsOf: rig.file), rig.saved)
+    XCTAssertFalse(tab.isDirty)
+  }
+
+  /// Catches a reload, read or failed, that lands while a save is under way, and one that is
+  /// never made again once the save ends.
+  func testAReloadThatEndsDuringASaveWaitsForTheSave() async throws {
+    for fails in [false, true] {
+      let rig = try await rig()
+      let tab = rig.tab
+      let panel = HeldStep()
+      let theirs = Data((fails ? "not a map" : Self.collection("Theirs")).utf8)
+      let context = "fails: \(fails)"
+
+      rig.applet.chooseSaveLocation = { _, _ in
+        await panel.wait()
+        return nil
+      }
+      tab.watcher?.stop()
+      let read = holdFirstRead(tab)
+      try theirs.write(to: rig.file, options: .atomic)
+      tab.fileChangedOnDisk()
+      await read.entered()
+      await tab.checkingDisk?.value
+
+      let saving = Task { await tab.saveAs() }
+      await panel.entered()
+      await read.open()
+      await tab.untilSettled()
+
+      XCTAssertEqual(tab.document, rig.saved, context)
+      XCTAssertFalse(tab.isDirty, context)
+      XCTAssertEqual(keptWarnings(rig.host), [], context)
+
+      let again = expectation(description: "the change was checked again, \(context)")
+      checks(tab, fulfill: again) { $0 == theirs }
+      await panel.open()
+      _ = await saving.value
+      await fulfillment(of: [again], timeout: 5)
+      await tab.checkingDisk?.value
+      await tab.untilSettled()
+
+      XCTAssertEqual(rig.labels.count, fails ? 2 : 1, context)
+      XCTAssertEqual(keptWarnings(rig.host).count, fails ? 1 : 0, context)
+    }
+  }
+
+  /// Catches a watch that ends with the failed reload, so a file that comes back is never seen.
+  /// The shipped watcher drives this one.
+  func testTheWatchOutlivesAFailedReload() async throws {
+    let rig = try await rig()
+    let tab = rig.tab
+    let back = Data(Self.collection("Back").utf8)
+
+    await tab.watcher?.whenArmed()
+
+    let gone = expectation(description: "the removal was checked")
+    checks(tab, fulfill: gone) { $0 == nil }
+    try Trouble.removed.strike(rig.file)
+    await fulfillment(of: [gone], timeout: 5)
+    await tab.checkingDisk?.value
+    await tab.untilSettled()
+
+    let returned = expectation(description: "the file that came back was checked")
+    checks(tab, fulfill: returned) { $0 == back }
+    try back.write(to: rig.file, options: .atomic)
+    await fulfillment(of: [returned], timeout: 5)
+    await tab.checkingDisk?.value
+    await tab.untilSettled()
+
+    XCTAssertEqual(rig.labels, ["Back"])
+  }
+
+  private func checks(
+    _ tab: MapTab, fulfill expectation: XCTestExpectation,
+    when matches: @escaping @Sendable (Data?) -> Bool
+  ) {
+    expectation.assertForOverFulfill = false
+    tab.readOnDisk = { path in
+      let read = await MapTab.readSavedFile(at: path)
+
+      if matches(read.bytes) { expectation.fulfill() }
+
+      return read
+    }
+  }
+}

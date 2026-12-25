@@ -198,7 +198,7 @@
 | [20261224-a-crash-as-a-download-starts-reopens-the-tab-on-the-download](20261224-a-crash-as-a-download-starts-reopens-the-tab-on-the-download.md) | A crash as a download starts reopens the tab on the download | open |
 | [20261224-a-download-to-an-exfat-drive-cannot-finish](20261224-a-download-to-an-exfat-drive-cannot-finish.md) | A download to an ExFAT drive cannot finish (traced, not run) | open |
 | [20261224-saving-over-a-link-fails-as-if-the-file-were-missing](20261224-saving-over-a-link-fails-as-if-the-file-were-missing.md) | Saving over a link fails as if the file were missing (not confirmed in the app) | open |
-| [20261224-a-removed-map-file-takes-the-undo-history-with-it](20261224-a-removed-map-file-takes-the-undo-history-with-it.md) | A map file that is removed takes the undo history of its tab with it (traced, not run) | open |
+| [20261224-a-removed-map-file-takes-the-undo-history-with-it](20261224-a-removed-map-file-takes-the-undo-history-with-it.md) | A map file that is removed takes the undo history of its tab with it | fixed |
 | [20261224-cmd-0-is-actual-size-in-two-applets-and-zoom-to-fit-in-two](20261224-cmd-0-is-actual-size-in-two-applets-and-zoom-to-fit-in-two.md) | Cmd-0 is Actual Size in two applets and Zoom to Fit in two others (traced, not run) | open |
 | [20261224-the-image-viewers-reload-has-no-key](20261224-the-image-viewers-reload-has-no-key.md) | The image viewer's Reload has no key, while Reload is Cmd-R in the browser and the text viewer (traced, not run) | open |
 | [20261224-three-applets-declare-their-own-tab-commands](20261224-three-applets-declare-their-own-tab-commands.md) | The terminal, the browser, and the Questions pane each declare their own copy of the tab commands (traced, not run) | open |
