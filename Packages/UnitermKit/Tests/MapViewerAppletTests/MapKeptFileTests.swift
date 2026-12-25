@@ -174,23 +174,144 @@ final class MapKeptFileTests: XCTestCase {
     XCTAssertFalse(segments(tab).contains("Changed on disk"))
   }
 
-  /// Catches a tab that keeps the old pins, or stays unsaved, after its file comes back with
-  /// other content and the tab has no edit of its own.
-  func testAFileThatComesBackChangedIsReadAgain() async throws {
+  /// Catches a kept map that another program's file replaces without a question, with its pins
+  /// and undo history, and a Save that writes over that file without asking.
+  func testAFileThatComesBackChangedIsNotReadOverAKeptMap() async throws {
     let rig = try await rig()
     let tab = rig.tab
+    let theirs = Data(Self.collection("Back").utf8)
+    var changed = 0
+    var removed = 0
+
+    rig.applet.resolveConflict = { _, _ in
+      changed += 1
+      return .cancel
+    }
+    rig.applet.resolveRemoved = { _, _ in
+      removed += 1
+      return .cancel
+    }
 
     try Trouble.removed.strike(rig.file)
     await change(tab)
-    XCTAssertEqual(rig.labels.count, 2)
-
-    try Data(Self.collection("Back").utf8).write(to: rig.file, options: .atomic)
+    try theirs.write(to: rig.file, options: .atomic)
     await change(tab)
+
+    XCTAssertEqual(tab.document, rig.saved)
+    XCTAssertEqual(rig.labels.count, 2)
+    XCTAssertTrue(tab.undoManager.canUndo)
+    XCTAssertTrue(segments(tab).contains("Changed on disk"))
+    assertSaysTheFileChanged(rig, "removed, then another file")
+
+    let saved = await tab.save()
+
+    XCTAssertFalse(saved)
+    XCTAssertEqual([changed, removed], [1, 0])
+    XCTAssertEqual(try Data(contentsOf: rig.file), theirs)
+
+    // A second delivery of the same file says nothing more.
+    await change(tab)
+    assertSaysTheFileChanged(rig, "the same file again")
+
+    tab.revert()
+    await tab.untilSettled()
 
     XCTAssertEqual(rig.labels, ["Back"])
     XCTAssertFalse(tab.isDirty)
-    XCTAssertFalse(tab.undoManager.canUndo)
     XCTAssertFalse(segments(tab).contains("Changed on disk"))
+  }
+
+  /// Catches a map kept because its file could not be read, replaced once another map can be read
+  /// there.
+  func testAKeptMapThatCouldNotBeReadIsNotReplacedByAReadableFile() async throws {
+    for trouble in [Trouble.locked, .notGeoJSON] {
+      let rig = try await rig()
+      let tab = rig.tab
+
+      try trouble.strike(rig.file)
+      await change(tab)
+      try write("Back", to: rig.file)
+      // An atomic write keeps the permissions of the file it replaces.
+      try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: rig.file.path)
+      await change(tab)
+
+      XCTAssertEqual(tab.document, rig.saved, "\(trouble)")
+      XCTAssertEqual(rig.labels.count, 2, "\(trouble)")
+      XCTAssertTrue(tab.undoManager.canUndo, "\(trouble)")
+
+      let notices = tab.statusNotices.map(\.text)
+
+      XCTAssertTrue(
+        notices.contains { $0.hasPrefix("The file changed on disk") }, "\(trouble): \(notices)")
+      XCTAssertFalse(
+        notices.contains { $0.contains("was not read again") }, "\(trouble): \(notices)")
+      XCTAssertTrue(tab.isDirty, "\(trouble)")
+    }
+  }
+
+  /// Catches a kept map replaced by a file that was not there when the change was checked and is
+  /// by the time it is read, and one that loses its history to a read of its own bytes.
+  func testAFileThatAppearsAsAKeptMapIsReadAgainDoesNotReplaceIt() async throws {
+    for isOwn in [false, true] {
+      let rig = try await rig()
+      let tab = rig.tab
+      let context = isOwn ? "its own bytes" : "another map"
+
+      try Trouble.removed.strike(rig.file)
+      await change(tab)
+      tab.watcher?.stop()
+
+      if isOwn {
+        try rig.saved.write(to: rig.file, options: .atomic)
+      } else {
+        try write("Back", to: rig.file)
+      }
+
+      tab.readOnDisk = { path in (URL(fileURLWithPath: path), nil) }
+      await change(tab)
+
+      XCTAssertEqual(tab.document, rig.saved, context)
+      XCTAssertTrue(tab.undoManager.canUndo, context)
+      XCTAssertEqual(tab.isDirty, !isOwn, context)
+      XCTAssertEqual(segments(tab).contains("Changed on disk"), !isOwn, context)
+    }
+  }
+
+  /// Catches a kept map replaced by its own file, found under a new name with other content, and a
+  /// tab that does not follow the file there.
+  func testAKeptMapFollowsItsMovedFileWithoutReadingItOverTheMap() async throws {
+    for isOwn in [false, true] {
+      let scratch = try GeoScratch(self)
+      let file = try scratch.write("a.geojson", Self.collection("A"))
+      let moved = scratch.url.appendingPathComponent("moved.geojson")
+      let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+      let host = RecordingHost()
+      let context = isOwn ? "its own bytes" : "another map"
+
+      applet.host = host
+      applet.replaceSource(with: file, startDirectory: scratch.url.path)
+      await applet.opening?.value
+      addTeardownBlock { @MainActor in applet.close() }
+
+      let tab = applet.selected
+      let saved = try Data(contentsOf: file)
+
+      tab.watcher?.stop()
+      XCTAssertEqual(rename(file.path, moved.path), 0, context)
+      try Trouble.notGeoJSON.strike(file)
+      await change(tab)
+
+      // Written in place, so the file stays the one the tab's bookmark names.
+      if !isOwn { try Data(Self.collection("Back").utf8).write(to: moved) }
+
+      try Trouble.removed.strike(file)
+      await change(tab)
+
+      XCTAssertEqual(tab.document, saved, context)
+      XCTAssertEqual(tab.displayName, "moved.geojson", context)
+      XCTAssertEqual(tab.isDirty, !isOwn, context)
+      XCTAssertEqual(segments(tab).contains("Changed on disk"), !isOwn, context)
+    }
   }
 
   /// Catches a file that comes back with the map's own bytes and still leaves the tab unsaved, or
@@ -367,9 +488,9 @@ final class MapKeptFileTests: XCTestCase {
     XCTAssertFalse(tab.isDirty)
   }
 
-  /// Catches a reopened tab that shows a kept map's old pins as saved, over a file that has
-  /// since come back with other content.
-  func testAReopenedKeptMapWithNoEditTakesTheFileThatCameBack() async throws {
+  /// Catches a reopened tab that drops a kept map's pins for the file that has since come back with
+  /// other content, or shows them as saved over it.
+  func testAReopenedKeptMapKeepsItsPinsWhenTheFileThatCameBackDiffers() async throws {
     let rig = try await rig()
 
     try Trouble.removed.strike(rig.file)
@@ -377,17 +498,28 @@ final class MapKeptFileTests: XCTestCase {
 
     let description = rig.applet.describe()
 
-    try Data(Self.collection("Back").utf8).write(to: rig.file, options: .atomic)
+    try write("Back", to: rig.file)
 
     let reopened = try MapViewerApplet(
       restoring: description, directories: DirectoryResolver.testing())
     addTeardownBlock { @MainActor in reopened.close() }
     reopened.start(origin: .user)
-    await reopened.selected.untilSettled()
+
+    let tab = reopened.selected
+
+    await tab.untilSettled()
+    await tab.editing?.value
+
+    XCTAssertEqual(tab.document, rig.saved)
+    XCTAssertEqual(reopened.filePinsShown.count, 2)
+    XCTAssertTrue(reopened.isDirty)
+    XCTAssertTrue(reopened.segments.map(\.text).contains("Changed on disk"))
+
+    tab.revert()
+    await tab.untilSettled()
 
     XCTAssertEqual(reopened.filePinsShown.map(\.label), ["Back"])
     XCTAssertFalse(reopened.isDirty)
-    XCTAssertFalse(reopened.segments.map(\.text).contains("Changed on disk"))
   }
 
   /// Makes the tab's first read of its file take the bytes and then wait, so it holds what the
@@ -644,7 +776,8 @@ final class MapKeptFileTests: XCTestCase {
     await tab.checkingDisk?.value
     await tab.untilSettled()
 
-    XCTAssertEqual(rig.labels, ["Back"])
+    XCTAssertEqual(rig.labels.count, 2)
+    assertSaysTheFileChanged(rig, "the shipped watcher")
   }
 
   private func checks(

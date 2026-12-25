@@ -196,11 +196,12 @@ final class MapTab: ViewerTab {
   private var changedOnDisk = false
 
   /// True once the file could not be read back into the tab. No file holds the map for certain
-  /// then, so it counts as unsaved until a file is read or written again.
+  /// then, so it counts as unsaved, and no file replaces it on its own. It ends when the file holds
+  /// the map again, or with a Save, a Save As, or a Revert.
   private var isKept = false
 
   /// Why a kept map's file was not read, as the status bar says it. Nil once the file has changed
-  /// again under an edit, since the tab has not read what is there now.
+  /// again and the tab keeps its map over it, since the reason no longer is what is true.
   private var keptReason: String?
   private var keptCount = 0
 
@@ -689,12 +690,7 @@ final class MapTab: ViewerTab {
         self.finishOpen(failure: error.errorDescription, origin: origin)
 
       case .success(let source):
-        self.record.bookmark = source.bookmark
-
-        if source.movedFrom != nil {
-          self.record.path = source.file.path
-          self.resolvedNotice = "Moved. Found at \(source.file.path)."
-        }
+        self.follow(source)
 
         let gated = await self.readThroughGate(
           source.file, using: read, limits: limits,
@@ -779,10 +775,11 @@ final class MapTab: ViewerTab {
       unsavedFromUndo = nil
 
       // The file holds exactly the pins the tab was closed with, as when a write landed after the
-      // close. They are saved. Pins that are the ones the file held hold no edit, so the tab takes
-      // the file as it is now.
-      guard unsaved.document != read.bytes, unsaved.document != unsaved.base else { return }
+      // close. They are saved.
+      guard unsaved.document != read.bytes else { return }
 
+      // Pins with no edit are carried only for a kept map, which stays one.
+      isKept = unsaved.document == unsaved.base
       savedDocument = unsaved.base ?? read.bytes
       changedOnDisk = savedDocument != read.bytes
       changedOnDiskOrigin = origin
@@ -2214,16 +2211,20 @@ extension MapTab {
     resetFileState()
     forgetDocument()
 
-    record.bookmark = reread.source.bookmark
-
-    if reread.source.movedFrom != nil {
-      record.path = reread.source.file.path
-      resolvedNotice = "Moved. Found at \(reread.source.file.path)."
-    }
-
+    follow(reread.source)
     adopt(
       reread.read, index: reread.index, from: reread.source, path: reread.path, fitsPins: false,
       origin: .reload)
+  }
+
+  /// Takes the bookmark a read resolved, and the file's new path when the bookmark found it moved.
+  private func follow(_ source: ResolvedSource) {
+    record.bookmark = source.bookmark
+
+    guard source.movedFrom != nil else { return }
+
+    record.path = source.file.path
+    resolvedNotice = "Moved. Found at \(source.file.path)."
   }
 
   // MARK: The file on disk
@@ -2236,8 +2237,9 @@ extension MapTab {
   }
 
   /// The file on disk changed. A pane with no edits reads it again. A pane with edits keeps them
-  /// and says so, and Save asks before it overwrites the change. A change that only repeats what
-  /// the map last saved or read, as its own save does, is not a change.
+  /// and says so, and Save asks before it overwrites the change. A kept map is kept the same way.
+  /// A change that only repeats what the map last saved or read, as its own save does, is not a
+  /// change.
   ///
   /// The read runs off the main thread, since the file's mount may never answer. A change during
   /// the read asks for one more read instead of a second one beside it.
@@ -2365,8 +2367,8 @@ extension MapTab {
     }
   }
 
-  /// Says the file changed under edits, so the tab did not take it. That is what is true now, and
-  /// an earlier reason a kept map's file was not read no longer is.
+  /// Says the file changed and the tab did not take it, since it holds edits or a kept map. That
+  /// is what is true now, and an earlier reason a kept map's file was not read no longer is.
   private func noteUnreadChange() {
     changedOnDisk = true
     changedOnDiskOrigin = .reload
@@ -2377,6 +2379,12 @@ extension MapTab {
   private func commitReload(_ reread: Reread, since saves: Int) {
     guard !reloadOvertaken(since: saves) else { return }
 
+    // A kept map may be the only copy, so no file replaces it. Only Revert does.
+    if isKept {
+      keepMap(over: reread)
+      return
+    }
+
     // An undo or a redo made during the read stays, as one made before it would. Every other edit
     // waits for the read.
     guard document == savedDocument else {
@@ -2386,6 +2394,26 @@ extension MapTab {
     }
 
     commitReread(reread)
+  }
+
+  /// Settles a kept map against a file that reads. Its own bytes there mean it is saved. So does
+  /// the file it was edited from, which leaves only the edits unsaved. Anything else is a change
+  /// the tab does not take.
+  private func keepMap(over reread: Reread) {
+    opening = nil
+
+    // A bookmark may have found the file under a new name. The tab goes on with it there.
+    follow(reread.source)
+
+    if reread.source.movedFrom != nil { watch(reread.source.file) }
+
+    let bytes = reread.read.bytes
+
+    if bytes == document || bytes == savedDocument {
+      applyDiskChange(bytes, at: reread.path)
+    } else {
+      noteUnreadChange()
+    }
   }
 
   /// Keeps the pins and the undo history when the changed file cannot be read, since the tab may
