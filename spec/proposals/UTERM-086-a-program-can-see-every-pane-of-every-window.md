@@ -615,7 +615,7 @@ None.
 - ADR-08: work on the main thread is bounded
 - ADR-11: a deferred reply never hides an effect
 - ADR-13: outside wires stay compatible, and a wire at version 0 changes in place
-- ADR-18 (proposed): stored data a build cannot read is kept and never acted on
+- ADR-18: saved data a build cannot read is kept and never acted on
 - UTERM-004: "Trust follows the pane tree"
 - UTERM-048: "One snapshot, and scripts see a fixed subset"
 - UTERM-064: "One error for 'not open' and 'not yours'"
