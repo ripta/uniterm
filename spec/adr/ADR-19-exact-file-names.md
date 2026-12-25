@@ -21,14 +21,15 @@ This ADR covers which name uniterm acts on. It does not say when two names count
 
 - **P1**: When uniterm acts on a file by name, it uses the exact name it was given. If any part of the name was lost or
   replaced on the way, uniterm refuses. The changed name may belong to another file, and nothing would show that the
-  wrong one was used. Writing a name another way without losing anything, such as as a full path, is not a change.
+  wrong one was used. Writing a name another way without losing anything, such as a full path, is not a change.
 - **P2**: When a name is changed so that people can read it, the changed version is only for reading. uniterm never uses
   it to find a file. The file can then still be shown, and showing it cannot lead to the wrong one.
 
 ## Carve-outs
 
-- **C1** (relaxes P1 and P2): only a changed version of the name is left, and uniterm has no way to get the original.
-  uniterm cannot be sure the name was changed, since a file can really have that name.
+- **C1** (relaxes P1 and P2): the name was changed before it reached uniterm, and uniterm has no way to get the
+  original. uniterm cannot be sure the name was changed, since a file can really have that name. A part of uniterm that
+  loses the original itself is not covered.
 
 ## Consequences
 
