@@ -1,4 +1,4 @@
-# ADR-17: One Thing Is the Same Everywhere
+# ADR-17: Interface Consistency
 
 **Status:** proposed
 **Date:** 2026-11-26
@@ -94,6 +94,8 @@ palette only, and some in a right-click menu only. This ADR does not decide that
   show one action under different words in different places."
 - 2026-12-24: Added C2, which relaxes P1 for a surface that shows internal state as it is. P1's reason is a user who
   learns one name for a thing. A reader of raw state is after the internal word itself, and takes it for nothing else.
+- 2026-12-24: Retitled to "Interface Consistency". The rule covers look and behavior as well as wording, and a plain
+  name says that.
 
 ## References
 

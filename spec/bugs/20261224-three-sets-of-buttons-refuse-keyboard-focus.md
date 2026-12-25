@@ -7,7 +7,7 @@
 ## Observed
 
 Found by a survey of the built-in applets against ADR-17, principle P1. The ADR is
-`spec/adr/ADR-17-one-thing-reads-the-same-everywhere.md`, and its status is proposed.
+`spec/adr/ADR-17-interface-consistency.md`, and its status is proposed.
 
 With keyboard navigation turned on in macOS, Tab moves to each control in turn. Three sets of buttons are skipped:
 

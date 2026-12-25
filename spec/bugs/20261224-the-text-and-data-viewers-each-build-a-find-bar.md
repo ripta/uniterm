@@ -7,7 +7,7 @@
 ## Observed
 
 Found by a survey of the built-in applets against ADR-17, principle P2. The ADR is
-`spec/adr/ADR-17-one-thing-reads-the-same-everywhere.md`, and its status is proposed.
+`spec/adr/ADR-17-interface-consistency.md`, and its status is proposed.
 
 Both viewers show a find bar with a query field, a match count, previous and next buttons, and a "Done" button. Both
 declare "Find…" on Cmd-F, "Find Next" on Cmd-G, and "Find Previous" on Shift-Cmd-G. Each bar is built by its own

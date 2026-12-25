@@ -7,7 +7,7 @@
 ## Observed
 
 Found by a survey of the built-in applets against ADR-17, principle P1. The ADR is
-`spec/adr/ADR-17-one-thing-reads-the-same-everywhere.md`, and its status is proposed.
+`spec/adr/ADR-17-interface-consistency.md`, and its status is proposed.
 
 The browser and the text viewer each have "Reload" on Cmd-R. The image viewer has "Reload Folder" with no key. Cmd-R
 does nothing while an image viewer has focus.
