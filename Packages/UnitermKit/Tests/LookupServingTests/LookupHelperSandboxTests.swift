@@ -166,8 +166,9 @@ final class LookupHelperSandboxTests: XCTestCase {
 
   /// Catches a profile that stops FSEvents.
   func testAFolderWatchSeesAChange() throws {
+    // An entry of the watched folder itself. Nothing deeper is told of.
     try assertFolderWatchSees(folder) {
-      try Data("x".utf8).write(to: URL(fileURLWithPath: folder + "/inner/new"))
+      try Data("x".utf8).write(to: URL(fileURLWithPath: folder + "/new"))
     }
   }
 

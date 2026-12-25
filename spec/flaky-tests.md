@@ -110,6 +110,21 @@ fixed ones.
   the UI tests", N 7.
 - Status: likely fixed, awaiting clean CI runs.
 
+### `LookupHelperSandboxTests.testAFolderWatchSeesAChange`, a change the watch never tells of
+
+- Seen: 2026-12-25, once, in a full local package run in the VM. A full run earlier that day passed. It did not run in
+  CI, so it adds nothing to N.
+- Evidence: the test threw `io(35)` after 30 s, the read limit of its connection to the helper. The listing's replies
+  had all arrived, and the watch's change never did.
+- Cause: the test added its file one folder below the watched one, and a folder watch tells only of the folder and of
+  its own entries. The test passed only when the events of its own setup reached the new stream late.
+- Reproduced in the VM: with 2 s between the setup and the watch, the old test failed. The test of a precomposed name,
+  which adds an entry of the watched folder, passed.
+- Fix: "Change a file the folder watch test can hear". The test adds its file to the watched folder. With the same 2 s,
+  it passed.
+- N: none. The one sighting is local.
+- Status: fixed. With no CI failure it stays under Potential.
+
 ### `BrowserFullscreenUITests.testAPageThatClosesInFullscreenWhileTheAppIsHiddenCrashesNothing`, the app's state read after it is shown again
 
 - Seen: 2026-12-25, once, in CI `app (0)` attempt 2 of #310, run 51704081272. #310 does not touch the browser. The
