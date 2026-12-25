@@ -70,5 +70,5 @@ action lands on, or what the user and uniterm act on.
 - [ADR-02](ADR-02-pane-tree-nodes-have-stable-ids.md): stable, retired identity for pane-tree nodes
 - [ADR-14](ADR-14-a-controller-controls-what-it-opened.md): P7 and P11, whether a program may act, judged at the effect
 - [ADR-16](ADR-16-a-program-can-name-what-it-made.md): P1 and P3, how a program and the user designate a place
-- [ADR-18](ADR-18-unreadable-stored-data-is-kept-and-never-acted-on.md): stored data a build cannot read is never acted
+- [ADR-18](ADR-18-saved-data-across-builds.md): stored data a build cannot read is never acted
   on
