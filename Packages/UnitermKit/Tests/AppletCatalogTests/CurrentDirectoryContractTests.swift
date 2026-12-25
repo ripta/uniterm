@@ -5,6 +5,7 @@ import BrowserApplet
 import CanvasApplet
 import DataViewerApplet
 import DirectoryTestSupport
+import FileExplorerApplet
 import ImageViewerApplet
 import MapViewerApplet
 import QuestionsApplet
@@ -100,6 +101,25 @@ final class CurrentDirectoryContractTests: XCTestCase {
       },
       "questions": Entry(expected: nil) { _ in [QuestionsApplet()] },
       "canvas": Entry(expected: nil) { _ in [CanvasApplet()] },
+      "file-explorer": Entry(expected: gone) { _ in
+        let realPaths = FolderRealPaths(resolve: { _ in nil })
+        let shown = FileExplorerApplet(
+          start: .resolved(.testing(gone)), directories: .testing(), realPaths: realPaths)
+        let held = FileExplorerApplet(
+          start: .held(gone), directories: .testing(exists: { _ in false }), realPaths: realPaths)
+        let restored = try AppletRestorers([
+          FileExplorerApplet.restoration(
+            directories: .testing(exists: { _ in false }), realPaths: realPaths)
+        ]).prepare(
+          AppletDescription(
+            type: "file-explorer", version: 1,
+            payload: .object([
+              "tabs": .array([.object(["folder": .string(gone)])]), "selected": .number(0),
+            ]))
+        ).build()
+
+        return [shown, held, restored]
+      },
     ]
   }
 

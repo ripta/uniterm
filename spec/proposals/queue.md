@@ -2,7 +2,6 @@
 
 | Milestones | Depends on | Note |
 |------------|------------|------|
-| UTERM-087 M1-M2 | None | Probes and the empty applet. Split so the probe results are read before the listing is built. The network share probes need a share, and the folder permission probe may need someone to see a prompt |
 | UTERM-087 M3-M6 | UTERM-087 M2 | A browsing explorer: listing, navigation, tabs, and refresh. Nothing in it changes a file |
 | UTERM-087 M7-M8 | UTERM-087 M6 | Folder routing and dragging out. Split from the rows that write files |
 | UTERM-087 M9 | UTERM-087 M8 | Moves, the first change to a user's files, so it gets a review of its own |

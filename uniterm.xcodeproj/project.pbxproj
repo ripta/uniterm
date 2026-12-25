@@ -25,6 +25,7 @@
 		7A000000000000000000004C /* ImageDecoding in Frameworks */ = {isa = PBXBuildFile; productRef = 7A000000000000000000004D /* ImageDecoding */; };
 		7A000000000000000000004E /* ImageViewerApplet in Frameworks */ = {isa = PBXBuildFile; productRef = 7A000000000000000000004F /* ImageViewerApplet */; };
 		7A00000000000000000000C0 /* CanvasApplet in Frameworks */ = {isa = PBXBuildFile; productRef = 7A00000000000000000000C1 /* CanvasApplet */; };
+		7A00000000000000000000DA /* FileExplorerApplet in Frameworks */ = {isa = PBXBuildFile; productRef = 7A00000000000000000000DB /* FileExplorerApplet */; };
 		7A000000000000000000005C /* ImageDecoder in Embed helpers */ = {isa = PBXBuildFile; fileRef = 7A0000000000000000000050 /* ImageDecoder */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
 		7A0000000000000000000060 /* DocumentDecoding in Frameworks */ = {isa = PBXBuildFile; productRef = 7A0000000000000000000061 /* DocumentDecoding */; };
 		7A0000000000000000000062 /* DocumentDecoder in Embed helpers */ = {isa = PBXBuildFile; fileRef = 7A0000000000000000000063 /* DocumentDecoder */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
@@ -263,6 +264,7 @@
 				7A000000000000000000004A /* BrowserApplet in Frameworks */,
 				7A000000000000000000004E /* ImageViewerApplet in Frameworks */,
 				7A00000000000000000000C0 /* CanvasApplet in Frameworks */,
+				7A00000000000000000000DA /* FileExplorerApplet in Frameworks */,
 				7A0000000000000000000064 /* TextViewerApplet in Frameworks */,
 				7A000000000000000000007D /* ScriptHost in Frameworks */,
 				7A000000000000000000007F /* ReplApplet in Frameworks */,
@@ -400,6 +402,7 @@
 				7A000000000000000000004B /* BrowserApplet */,
 				7A000000000000000000004F /* ImageViewerApplet */,
 				7A00000000000000000000C1 /* CanvasApplet */,
+				7A00000000000000000000DB /* FileExplorerApplet */,
 				7A0000000000000000000065 /* TextViewerApplet */,
 				7A000000000000000000007E /* ScriptHost */,
 				7A0000000000000000000080 /* ReplApplet */,
@@ -1278,6 +1281,10 @@
 		7A00000000000000000000C1 /* CanvasApplet */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = CanvasApplet;
+		};
+		7A00000000000000000000DB /* FileExplorerApplet */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = FileExplorerApplet;
 		};
 		7A0000000000000000000061 /* DocumentDecoding */ = {
 			isa = XCSwiftPackageProductDependency;

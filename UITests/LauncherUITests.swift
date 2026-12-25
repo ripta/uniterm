@@ -192,7 +192,7 @@ final class LauncherUITests: UnitermUITestCase {
     Thread.sleep(forTimeInterval: 0.5)
     attach(window, named: "launcher-quarter-height")
 
-    let last = pane.buttons["launcher-canvas"]
+    let last = pane.buttons["launcher-file-explorer"]
     let list = pane.scrollViews.firstMatch
 
     XCTAssertFalse(
@@ -230,7 +230,7 @@ final class LauncherUITests: UnitermUITestCase {
     Thread.sleep(forTimeInterval: 0.5)
     attach(window, named: "launcher-quarter-height-wheel")
 
-    for _ in 1..<9 {
+    for _ in 1..<10 {
       app.typeKey(.downArrow, modifierFlags: [])
     }
 

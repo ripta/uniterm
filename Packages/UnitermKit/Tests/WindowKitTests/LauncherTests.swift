@@ -33,7 +33,7 @@ final class LauncherModelTests: XCTestCase {
       model.visible.map(\.kind),
       [
         .terminal, .program, .dataViewer, .mapViewer, .browser, .imageViewer, .textViewer, .repl,
-        .canvas,
+        .canvas, .fileExplorer,
       ])
 
     model.filter = "RUNNING"
@@ -94,10 +94,13 @@ final class LauncherModelTests: XCTestCase {
     XCTAssertEqual(model.selection?.kind, .canvas)
 
     model.move(by: 1)
+    XCTAssertEqual(model.selection?.kind, .fileExplorer)
+
+    model.move(by: 1)
     XCTAssertEqual(model.selection?.kind, .terminal)
 
     model.move(by: -1)
-    XCTAssertEqual(model.selection?.kind, .canvas)
+    XCTAssertEqual(model.selection?.kind, .fileExplorer)
 
     model.filter = "zzz"
     model.move(by: 1)
@@ -452,8 +455,14 @@ final class LauncherTests: XCTestCase {
     XCTAssertEqual(view.model.selection?.kind, .canvas)
 
     send(#selector(NSResponder.moveDown(_:)), from: view.filterField, in: view)
+    XCTAssertEqual(view.model.selection?.kind, .fileExplorer)
+
+    send(#selector(NSResponder.moveDown(_:)), from: view.filterField, in: view)
     XCTAssertEqual(view.model.selection?.kind, .terminal)
     XCTAssertTrue(view.isFocused(view.filterField))
+
+    send(#selector(NSResponder.moveUp(_:)), from: view.filterField, in: view)
+    XCTAssertEqual(view.model.selection?.kind, .fileExplorer)
 
     send(#selector(NSResponder.moveUp(_:)), from: view.filterField, in: view)
     XCTAssertEqual(view.model.selection?.kind, .canvas)

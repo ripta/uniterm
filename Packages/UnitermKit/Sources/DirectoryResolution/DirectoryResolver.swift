@@ -61,7 +61,8 @@ public enum PanelStart: Sendable, Equatable {
 public typealias PanelWait = @Sendable () async -> Void
 
 /// The one place the app checks a directory. Every directory a terminal starts in, every start folder
-/// of an open or save panel, and every directory a script or layout names comes through it.
+/// of an open or save panel, and every directory a script or layout names comes through it. File
+/// Explorer panes check through a second instance, so their parked paths take no slot from those.
 ///
 /// A check can park its thread for as long as a dead network mount takes to time out, and a hard
 /// mount may never answer. A check therefore runs on a dispatch queue, never on the main thread
@@ -71,6 +72,9 @@ public typealias PanelWait = @Sendable () async -> Void
 /// up every thread. A check beyond the bound waits in the order it arrived for a slot to free. It is
 /// never refused, since a refusal would send a shell to home without the user's press. A live local
 /// folder still answers while up to `maximumChecksInFlight - 1` other paths are parked.
+///
+/// A waiting check stays in line when its task is cancelled. Only `checkUnlessCancelled` withdraws
+/// one, for a caller that cancels when nothing wants the answer.
 public final class DirectoryResolver: Sendable {
   public typealias Exists = @Sendable (String) -> Bool
 
@@ -91,8 +95,12 @@ public final class DirectoryResolver: Sendable {
 
   public let maximumChecksInFlight: Int
 
+  /// Names one waiting caller, so its wait can be withdrawn and no other's.
+  private final class Waiter: Sendable {}
+
   private struct Parked {
     var path: String
+    var waiter: Waiter
     var continuation: CheckedContinuation<Bool, Never>
   }
 
@@ -141,9 +149,26 @@ public final class DirectoryResolver: Sendable {
   public func check(_ path: String?) async -> ResolvedDirectory? {
     guard let path, path.hasPrefix("/") else { return nil }
 
-    guard await isDirectory(path) else { return nil }
+    guard await isDirectory(path, waiter: Waiter()) else { return nil }
 
     return ResolvedDirectory(path: path)
+  }
+
+  /// `check`, for a caller that cancels its task once nothing wants the answer. A cancelled call
+  /// that has not started never starts, and returns nil at once. A check already running cannot be
+  /// ended, so its caller waits for it as before. Other callers waiting on the same path keep their
+  /// places.
+  public func checkUnlessCancelled(_ path: String) async -> ResolvedDirectory? {
+    guard path.hasPrefix("/") else { return nil }
+
+    let waiter = Waiter()
+    let found = await withTaskCancellationHandler {
+      await isDirectory(path, waiter: waiter, unlessCancelled: true)
+    } onCancel: {
+      withdraw(waiter)
+    }
+
+    return found ? ResolvedDirectory(path: path) : nil
   }
 
   /// Where a panel starts. The folder answers within `wait`, or the panel starts in home. A folder
@@ -173,16 +198,24 @@ public final class DirectoryResolver: Sendable {
     }
   }
 
-  private func isDirectory(_ path: String) async -> Bool {
+  private func isDirectory(
+    _ path: String, waiter: Waiter, unlessCancelled: Bool = false
+  ) async -> Bool {
     await withCheckedContinuation { continuation in
       let start = state.withLock { state -> Bool in
+        // A cancel that came before this lock found nothing to withdraw, so it is seen here.
+        if unlessCancelled, Task.isCancelled {
+          continuation.resume(returning: false)
+          return false
+        }
+
         if state.running[path] != nil {
           state.running[path]?.append(continuation)
           return false
         }
 
         if state.running.count >= maximumChecksInFlight {
-          state.queued.append(Parked(path: path, continuation: continuation))
+          state.queued.append(Parked(path: path, waiter: waiter, continuation: continuation))
           return false
         }
 
@@ -192,6 +225,16 @@ public final class DirectoryResolver: Sendable {
 
       if start { launch(path) }
     }
+  }
+
+  private func withdraw(_ waiter: Waiter) {
+    let withdrawn = state.withLock { state -> CheckedContinuation<Bool, Never>? in
+      guard let index = state.queued.firstIndex(where: { $0.waiter === waiter }) else { return nil }
+
+      return state.queued.remove(at: index).continuation
+    }
+
+    withdrawn?.resume(returning: false)
   }
 
   private func launch(_ path: String) {

@@ -6,6 +6,7 @@ import CanvasApplet
 import ChildGuard
 import DataViewerApplet
 import DirectoryResolution
+import FileExplorerApplet
 import FileRouting
 import ImageViewerApplet
 import MapViewerApplet
@@ -32,9 +33,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private let settings: SettingsStore
   private let defaults: UserDefaults
 
-  /// The one resolver of directories. Every terminal start, panel start folder, script, layout,
+  /// The app's resolver of directories. Every terminal start, panel start folder, script, layout,
   /// and reopen checks a directory through it, off the main thread.
   private let directories: DirectoryResolver
+
+  /// The resolver only File Explorer panes check through, with its own queue and bound. An explorer
+  /// folder parked on a dead mount therefore holds back no terminal's check.
+  private let explorerDirectories: DirectoryResolver
   private var appearance: AppearanceController?
   private var appearanceToken: UUID?
   private var paletteSync: TerminalPaletteSync?
@@ -91,6 +96,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     self.defaults = defaults
     self.settings = SettingsStore(defaults: defaults)
     self.directories = Self.makeDirectoryResolver(debugEnvironment)
+    self.explorerDirectories = Self.makeDirectoryResolver(debugEnvironment)
     super.init()
 
     #if DEBUG
@@ -160,7 +166,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
   #endif
 
-  /// The app's resolver. UI tests set `UNITERM_TEST_STALLED_DIRECTORY` to a folder whose checks
+  /// One of the app's two resolvers. UI tests set `UNITERM_TEST_STALLED_DIRECTORY` to a folder whose checks
   /// never answer, as a dead network mount's would. Only debug builds honor it.
   private static func makeDirectoryResolver(_ environment: [String: String]) -> DirectoryResolver {
     #if DEBUG
@@ -674,6 +680,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     let directories = self.directories
+    let explorerDirectories = self.explorerDirectories
+    let folderRealPaths = FolderRealPaths()
     let canvasExportPicker = canvasSavePicker()
 
     // Canvases keep their scenes beside the layout file. The layout's persistence turns the store's
@@ -696,6 +704,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       ReplApplet.restoration(engine: engine, services: replServices, directories: directories),
       QuestionsApplet.restoration(),
       CanvasApplet.restoration(sidecars: canvasSidecars, savePicker: canvasExportPicker),
+      FileExplorerApplet.restoration(
+        directories: explorerDirectories, realPaths: folderRealPaths),
     ]
 
     #if DEBUG
@@ -745,6 +755,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
       case .canvas:
         return CanvasApplet(savePicker: canvasExportPicker, sidecars: canvasSidecars)
+
+      case .fileExplorer:
+        return FileExplorerApplet(
+          start: directory, directories: explorerDirectories, realPaths: folderRealPaths)
 
       case .hosted(let typeID):
         #if DEBUG

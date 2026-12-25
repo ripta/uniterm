@@ -2,11 +2,15 @@ import AppKit
 import DirectoryTestSupport
 import XCTest
 
-@testable import TerminalApplet
+@testable import AppletKit
 
-/// The view a tab shows while its folder is checked. It keeps the keyboard and drops every key.
+/// The view a pane shows while its folder is checked. It keeps the keyboard and drops every key.
 @MainActor
-final class TerminalWaitingViewTests: XCTestCase {
+final class DirectoryWaitingViewTests: XCTestCase {
+  private let labels = DirectoryWaitingView.Labels(
+    buttonTitle: "Go Home", viewIdentifier: "waiting-view", folderIdentifier: "waiting-folder",
+    buttonIdentifier: "waiting-button")
+
   private func keyEvent(_ characters: String, keyCode: UInt16) throws -> NSEvent {
     try XCTUnwrap(
       NSEvent.keyEvent(
@@ -15,10 +19,19 @@ final class TerminalWaitingViewTests: XCTestCase {
         isARepeat: false, keyCode: keyCode))
   }
 
+  /// Catches a shared view that shows one applet's words or identifiers in another.
+  func testTheViewShowsTheLabelsItIsGiven() {
+    let view = DirectoryWaitingView(labels: labels)
+
+    XCTAssertEqual(view.startButton.title, "Go Home")
+    XCTAssertEqual(view.startButton.accessibilityIdentifier(), "waiting-button")
+    XCTAssertEqual(view.accessibilityIdentifier(), "waiting-view")
+  }
+
   /// Catches a waiting view that refuses the keyboard, which would leave typed keys to reach the
   /// shell of whatever pane held it before.
   func testTheViewAcceptsFirstResponderButNeverJoinsTheKeyLoop() {
-    let view = TerminalWaitingView()
+    let view = DirectoryWaitingView(labels: labels)
 
     XCTAssertTrue(view.acceptsFirstResponder)
     XCTAssertFalse(view.canBecomeKeyView, "AppKit could pick the waiting view as a window's first")
@@ -27,7 +40,7 @@ final class TerminalWaitingViewTests: XCTestCase {
   /// Catches a folder label that shows program-chosen text as it is. The path comes from OSC 7, so
   /// control characters are cleaned and a long path is cut.
   func testTheFolderIsBoundedAndCleaned() {
-    let view = TerminalWaitingView()
+    let view = DirectoryWaitingView(labels: labels)
 
     view.folder = "/Volumes/share\u{1B}[31m\nfake line\u{202E}"
     XCTAssertFalse(view.shownFolder.contains("\u{1B}"))
@@ -36,13 +49,13 @@ final class TerminalWaitingViewTests: XCTestCase {
     XCTAssertTrue(view.shownFolder.hasPrefix("/Volumes/share"))
 
     view.folder = "/" + String(repeating: "a", count: 5_000)
-    XCTAssertLessThanOrEqual(view.shownFolder.utf8.count, TerminalWaitingView.maximumFolderBytes)
+    XCTAssertLessThanOrEqual(view.shownFolder.utf8.count, DirectoryWaitingView.maximumFolderBytes)
   }
 
   /// Catches a key that presses the button. Space and Return, and every other key, are dropped, and
   /// the button never takes the keyboard. Only an explicit press starts the shell in home.
   func testOnlyAnExplicitPressStartsInHome() throws {
-    let view = TerminalWaitingView()
+    let view = DirectoryWaitingView(labels: labels)
     var presses = 0
     view.onStartInHome = { presses += 1 }
 

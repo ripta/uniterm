@@ -422,7 +422,7 @@ check-async-continue-after-failure: ## Fail when a test file holds an async test
 	scripts/check-async-continue-after-failure.sh
 
 .PHONY: check-resolved-directory
-check-resolved-directory: ## Fail when a raw path could reach a terminal session start, or a second resolver is built
+check-resolved-directory: ## Fail when a raw path could reach a terminal session start, or a resolver is built past the app's two
 	scripts/check-resolved-directory.sh --self-test
 	scripts/check-resolved-directory.sh
 
