@@ -1994,4 +1994,4 @@ and `next-raw-events`. The measurements and the best guesses are in the Decision
 - [ADR-08](../adr/ADR-08-ui-responsiveness.md): no main-thread wait
 - [ADR-14](../adr/ADR-14-a-controller-controls-what-it-opened.md): each power is its own permission, for an explicit
   scope
-- [ADR-10](../adr/ADR-10-app-unsandboxed-helpers-sandboxed.md): no new helper
+- [ADR-10](../adr/ADR-10-sandboxing.md): no new helper
