@@ -1,4 +1,4 @@
-# ADR-19: uniterm Acts on Exactly What Was Meant, or on Nothing
+# ADR-19: Target Identity
 
 **Status:** proposed
 **Date:** 2026-12-24
@@ -9,11 +9,11 @@ The user, a program, and uniterm itself all point at things to act on: a file, a
 on screen. The thing can change between the moment it is pointed at and the moment uniterm acts. Its name can also stand
 for more than one thing. An action can then land on something that nobody chose.
 
-The plain tools allow both. Swift calls two names equal when their bytes differ only in Unicode form. Decoding bytes that
-are not valid UTF-8 can turn two names into one text. A table keeps its selected row number when other content moves into
-that row. A path that was checked can lead to another file when it is opened.
+The plain tools allow both. Two names that differ only in form can compare as equal. Decoding a name can turn two
+names into one text. A list can keep a position when other content moves into it. A path that was checked can lead to
+another file when it is opened.
 
-This cuts across terminal links, file opening, the File Explorer, the viewers, saves, and consent. ADR-02 and ADR-16 give
+This cuts across every part of uniterm that acts on a file, a row, or other content. ADR-02 and ADR-16 give
 panes and tabs an identity. ADR-14 decides whether a program may act. None of them covers which file, row, or content an
 action lands on, or what the user and uniterm act on.
 
@@ -34,11 +34,9 @@ action lands on, or what the user and uniterm act on.
 
 ## Carve-outs
 
-- **C1** (relaxes P1 and P3): text already drawn on screen with U+FFFD in place of bytes that are not text. The screen no
-  longer holds the bytes, so uniterm cannot tell the repair from a real name. It holds until the bug in References is
-  fixed.
-- **C2** (relaxes P1): a path that the system repaired before uniterm saw it. uniterm receives only the repaired text. It
-  holds until the bug in References is fixed.
+- **C1** (relaxes P1 and P3): text that reached the screen already repaired. The screen no longer holds the original
+  bytes, so uniterm cannot tell the repair from a real name.
+- **C2** (relaxes P1): a path that the system repaired before uniterm saw it. uniterm receives only the repaired text.
 
 ## Consequences
 
@@ -56,11 +54,24 @@ action lands on, or what the user and uniterm act on.
 ## Alternatives Considered
 
 - **Cover only repaired names.** It is a smaller rule. The same wrong action also comes from a reused position, a changed
-  file, and names that Swift calls equal.
+  file, and names that compare as equal.
 - **Act on the nearest match.** An action seldom fails, and a selection never goes empty. The user finds out only
   afterward that it landed elsewhere, or never does.
 - **Carry raw bytes everywhere.** Files with unreadable names would stay usable. Every applet contract, stored record,
   and wire that carries a path as text would have to carry bytes instead.
+
+## Amendments
+
+- 2026-12-24: Retitled from "uniterm Acts on Exactly What Was Meant, or on Nothing". Context no longer names one
+  language's behavior or the parts of uniterm the rule touches, and C1 and C2 state their conditions without tracking a
+  bug. No principle changed. Removed from Context: "The plain tools allow both. Swift calls two names equal when their
+  bytes differ only in Unicode form. Decoding bytes that are not valid UTF-8 can turn two names into one text. A table
+  keeps its selected row number when other content moves into that row. A path that was checked can lead to another file
+  when it is opened." and "This cuts across terminal links, file opening, the File Explorer, the viewers, saves, and
+  consent." Removed from C1: "text already drawn on screen with U+FFFD in place of bytes that are not text. The screen
+  no longer holds the bytes, so uniterm cannot tell the repair from a real name. It holds until the bug in References is
+  fixed." Removed from C2: "a path that the system repaired before uniterm saw it. uniterm receives only the repaired
+  text. It holds until the bug in References is fixed." Removed from Alternatives: "names that Swift calls equal".
 
 ## References
 
