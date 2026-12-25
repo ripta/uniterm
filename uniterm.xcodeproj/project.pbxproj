@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		7A00000000000000000000E1 /* LookupHelper in Embed helpers */ = {isa = PBXBuildFile; fileRef = 7A00000000000000000000E0 /* LookupHelper */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
+		7A00000000000000000000E2 /* LookupServing in Frameworks */ = {isa = PBXBuildFile; productRef = 7A00000000000000000000E3 /* LookupServing */; };
 		7A000000000000000000001F /* Preferences in Frameworks */ = {isa = PBXBuildFile; productRef = 7A000000000000000000001B /* Preferences */; };
 		7A0000000000000000000020 /* SettingsKit in Frameworks */ = {isa = PBXBuildFile; productRef = 7A000000000000000000001C /* SettingsKit */; };
 		7A0000000000000000000021 /* TerminalSurface in Frameworks */ = {isa = PBXBuildFile; productRef = 7A000000000000000000001D /* TerminalSurface */; };
@@ -79,6 +81,13 @@
 			remoteGlobalIDString = 7A00000000000000000000A4;
 			remoteInfo = ChildGuard;
 		};
+		7A00000000000000000000EC /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 7A0000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 7A00000000000000000000E5;
+			remoteInfo = LookupHelper;
+		};
 		7A00000000000000000000B3 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 7A0000000000000000000001 /* Project object */;
@@ -107,6 +116,7 @@
 				7A00000000000000000000B0 /* ListConverter in Embed helpers */,
 				7A0000000000000000000072 /* uniterm in Embed helpers */,
 				7A00000000000000000000A1 /* ChildGuard in Embed helpers */,
+				7A00000000000000000000E1 /* LookupHelper in Embed helpers */,
 			);
 			name = "Embed helpers";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -120,6 +130,7 @@
 		7A0000000000000000000063 /* DocumentDecoder */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = DocumentDecoder; sourceTree = BUILT_PRODUCTS_DIR; };
 		7A0000000000000000000073 /* uniterm */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = uniterm; sourceTree = BUILT_PRODUCTS_DIR; };
 		7A00000000000000000000A0 /* ChildGuard */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = ChildGuard; sourceTree = BUILT_PRODUCTS_DIR; };
+		7A00000000000000000000E0 /* LookupHelper */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = LookupHelper; sourceTree = BUILT_PRODUCTS_DIR; };
 		7A00000000000000000000B2 /* ListConverter */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = ListConverter; sourceTree = BUILT_PRODUCTS_DIR; };
 		7A00000000000000000000D1 /* UITestOtherApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = UITestOtherApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
@@ -142,6 +153,8 @@
 				ImageDecoder/ImageDecoder.entitlements,
 				ListConverter/ListConverter.entitlements,
 				ListConverter/main.swift,
+				LookupHelper/LookupHelper.entitlements,
+				LookupHelper/main.swift,
 				UnitermCLI/UnitermCLI.entitlements,
 				UnitermCLI/main.swift,
 			);
@@ -157,6 +170,8 @@
 				ImageDecoder/main.swift,
 				ListConverter/ListConverter.entitlements,
 				ListConverter/main.swift,
+				LookupHelper/LookupHelper.entitlements,
+				LookupHelper/main.swift,
 				UnitermCLI/UnitermCLI.entitlements,
 				UnitermCLI/main.swift,
 			);
@@ -173,6 +188,8 @@
 				ImageDecoder/main.swift,
 				ListConverter/ListConverter.entitlements,
 				ListConverter/main.swift,
+				LookupHelper/LookupHelper.entitlements,
+				LookupHelper/main.swift,
 				UnitermCLI/UnitermCLI.entitlements,
 			);
 			target = 7A0000000000000000000077 /* UnitermCLI */;
@@ -187,6 +204,8 @@
 				ImageDecoder/main.swift,
 				ListConverter/ListConverter.entitlements,
 				ListConverter/main.swift,
+				LookupHelper/LookupHelper.entitlements,
+				LookupHelper/main.swift,
 				UnitermCLI/UnitermCLI.entitlements,
 				UnitermCLI/main.swift,
 			);
@@ -202,10 +221,29 @@
 				ImageDecoder/ImageDecoder.entitlements,
 				ImageDecoder/main.swift,
 				ListConverter/ListConverter.entitlements,
+				LookupHelper/LookupHelper.entitlements,
+				LookupHelper/main.swift,
 				UnitermCLI/UnitermCLI.entitlements,
 				UnitermCLI/main.swift,
 			);
 			target = 7A00000000000000000000B5 /* ListConverter */;
+		};
+		7A00000000000000000000E4 /* Exceptions for "Helpers" folder in "LookupHelper" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				ChildGuard/ChildGuard.entitlements,
+				ChildGuard/main.swift,
+				DocumentDecoder/DocumentDecoder.entitlements,
+				DocumentDecoder/main.swift,
+				ImageDecoder/ImageDecoder.entitlements,
+				ImageDecoder/main.swift,
+				ListConverter/ListConverter.entitlements,
+				ListConverter/main.swift,
+				LookupHelper/LookupHelper.entitlements,
+				UnitermCLI/UnitermCLI.entitlements,
+				UnitermCLI/main.swift,
+			);
+			target = 7A00000000000000000000E5 /* LookupHelper */;
 		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
@@ -231,6 +269,7 @@
 				7A0000000000000000000075 /* Exceptions for "Helpers" folder in "UnitermCLI" target */,
 				7A00000000000000000000AC /* Exceptions for "Helpers" folder in "ChildGuard" target */,
 				7A00000000000000000000B4 /* Exceptions for "Helpers" folder in "ListConverter" target */,
+				7A00000000000000000000E4 /* Exceptions for "Helpers" folder in "LookupHelper" target */,
 			);
 			path = Helpers;
 			sourceTree = "<group>";
@@ -321,6 +360,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		7A00000000000000000000E6 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				7A00000000000000000000E2 /* LookupServing in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		7A00000000000000000000D4 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -352,6 +399,7 @@
 				7A00000000000000000000B2 /* ListConverter */,
 				7A0000000000000000000073 /* uniterm */,
 				7A00000000000000000000A0 /* ChildGuard */,
+				7A00000000000000000000E0 /* LookupHelper */,
 				7A00000000000000000000D1 /* UITestOtherApp.app */,
 			);
 			name = Products;
@@ -379,6 +427,7 @@
 				7A00000000000000000000BB /* PBXTargetDependency */,
 				7A000000000000000000007C /* PBXTargetDependency */,
 				7A00000000000000000000AA /* PBXTargetDependency */,
+				7A00000000000000000000EB /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				7A0000000000000000000004 /* App */,
@@ -548,6 +597,28 @@
 			productReference = 7A00000000000000000000A0 /* ChildGuard */;
 			productType = "com.apple.product-type.tool";
 		};
+		7A00000000000000000000E5 /* LookupHelper */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 7A00000000000000000000E8 /* Build configuration list for PBXNativeTarget "LookupHelper" */;
+			buildPhases = (
+				7A00000000000000000000E7 /* Sources */,
+				7A00000000000000000000E6 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				7A0000000000000000000051 /* Helpers */,
+			);
+			name = LookupHelper;
+			packageProductDependencies = (
+				7A00000000000000000000E3 /* LookupServing */,
+			);
+			productName = LookupHelper;
+			productReference = 7A00000000000000000000E0 /* LookupHelper */;
+			productType = "com.apple.product-type.tool";
+		};
 		7A00000000000000000000D0 /* UITestOtherApp */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 7A00000000000000000000D7 /* Build configuration list for PBXNativeTarget "UITestOtherApp" */;
@@ -601,6 +672,9 @@
 					7A00000000000000000000A4 = {
 						CreatedOnToolsVersion = 26.0;
 					};
+					7A00000000000000000000E5 = {
+						CreatedOnToolsVersion = 26.0;
+					};
 					7A00000000000000000000D0 = {
 						CreatedOnToolsVersion = 26.0;
 					};
@@ -630,6 +704,7 @@
 				7A00000000000000000000B5 /* ListConverter */,
 				7A0000000000000000000077 /* UnitermCLI */,
 				7A00000000000000000000A4 /* ChildGuard */,
+				7A00000000000000000000E5 /* LookupHelper */,
 				7A00000000000000000000D0 /* UITestOtherApp */,
 			);
 		};
@@ -750,6 +825,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		7A00000000000000000000E7 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		7A00000000000000000000D3 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -784,6 +866,11 @@
 			isa = PBXTargetDependency;
 			target = 7A00000000000000000000A4 /* ChildGuard */;
 			targetProxy = 7A00000000000000000000AB /* PBXContainerItemProxy */;
+		};
+		7A00000000000000000000EB /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 7A00000000000000000000E5 /* LookupHelper */;
+			targetProxy = 7A00000000000000000000EC /* PBXContainerItemProxy */;
 		};
 		7A00000000000000000000BB /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
@@ -1037,6 +1124,25 @@
 			};
 			name = Debug;
 		};
+		7A00000000000000000000E9 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Helpers/LookupHelper/LookupHelper.entitlements;
+				CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO;
+				CODE_SIGN_STYLE = Automatic;
+				CREATE_INFOPLIST_SECTION_IN_BINARY = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 0.1.0;
+				OTHER_CODE_SIGN_FLAGS = "--options=runtime";
+				PRODUCT_BUNDLE_IDENTIFIER = dev.uniterm.app.LookupHelper;
+				PRODUCT_MODULE_NAME = LookupHelperTool;
+				PRODUCT_NAME = LookupHelper;
+				SKIP_INSTALL = YES;
+			};
+			name = Debug;
+		};
 		7A00000000000000000000A9 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -1052,6 +1158,25 @@
 				PRODUCT_BUNDLE_IDENTIFIER = dev.uniterm.app.ChildGuard;
 				PRODUCT_MODULE_NAME = ChildGuardTool;
 				PRODUCT_NAME = ChildGuard;
+				SKIP_INSTALL = YES;
+			};
+			name = Release;
+		};
+		7A00000000000000000000EA /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Helpers/LookupHelper/LookupHelper.entitlements;
+				CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO;
+				CODE_SIGN_STYLE = Automatic;
+				CREATE_INFOPLIST_SECTION_IN_BINARY = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 0.1.0;
+				OTHER_CODE_SIGN_FLAGS = "--options=runtime";
+				PRODUCT_BUNDLE_IDENTIFIER = dev.uniterm.app.LookupHelper;
+				PRODUCT_MODULE_NAME = LookupHelperTool;
+				PRODUCT_NAME = LookupHelper;
 				SKIP_INSTALL = YES;
 			};
 			name = Release;
@@ -1178,6 +1303,15 @@
 			buildConfigurations = (
 				7A00000000000000000000A8 /* Debug */,
 				7A00000000000000000000A9 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		7A00000000000000000000E8 /* Build configuration list for PBXNativeTarget "LookupHelper" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7A00000000000000000000E9 /* Debug */,
+				7A00000000000000000000EA /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
@@ -1321,6 +1455,10 @@
 		7A00000000000000000000A3 /* ChildGuardRuntime */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = ChildGuardRuntime;
+		};
+		7A00000000000000000000E3 /* LookupServing */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = LookupServing;
 		};
 		7A00000000000000000000AE /* ChildGuard */ = {
 			isa = XCSwiftPackageProductDependency;

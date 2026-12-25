@@ -2,7 +2,8 @@
 
 | Milestones | Depends on | Note |
 |------------|------------|------|
-| UTERM-089 M1-M9 | None | |
+| UTERM-089 M1-M9 | None | Every milestone an agent can build. M10 is a row of its own, since it needs the user |
+| UTERM-089 M10 | UTERM-089 M9 | The user's own check of a real NAS and a real permission prompt. It advances when the user reports the check |
 | UTERM-087 M9 | UTERM-087 M8 | Moves, the first change to a user's files, so it gets a review of its own |
 | UTERM-087 M10-M12 | UTERM-087 M9 | Copies, progress, and the close that waits. Kept together, since M10 alone would let a close or quit cut a copy off with no wait |
 | UTERM-087 M13-M15 | UTERM-087 M12 | File promises, rename, Trash, Undo, and docs. Undo covers the moves and copies of earlier rows |

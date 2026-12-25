@@ -213,6 +213,10 @@ Rejected: the App Sandbox with each folder passed in open, since uniterm would t
 stuck.
 
 **Decided by:** user, 2026-12-25
+**Pending override:** ship the helper under the profile now, with folder permissions under it still unproven, and let M10
+prove them. The profile waits on M1 showing that folder permissions work under it. M1 did not show that, since the test
+VM raised no permission check, so as written the helper would ship with the first bound alone. Recommended by
+work-queue (run best guess).
 
 ### uniterm checks each step of a path that a read scope limits
 
@@ -257,13 +261,15 @@ None.
   one call, holds no lock of uniterm's, and exits when the server answers. Mitigation: "At most
   one ended helper remains for each drive" sets its limit.
 - **macOS shows a permission prompt under the helper's name, or refuses the helper** — likelihood: low, impact: high.
-  System logs show that uniterm is held responsible. No prompt was seen. Mitigation: M1 checks a real prompt before
-  other work builds on it.
+  System logs show that uniterm is held responsible, and the running system names uniterm as the
+  responsible process of the shipped helper. No prompt was seen, so folder permissions under the sandbox profile are
+  unproven, and M2 to M9 build on a helper that runs under it. Mitigation: M10 has the user check a real prompt under the
+  shipped profile, and the helper ships without the profile if permissions fail under it.
 - **Real servers behave differently from the probes** — likelihood: medium, impact: high. The probes used loopback
   servers on macOS 26.6.2. A real NAS, AFP, NFSv4, and macOS 27 were not tried. The answer can change how much a helper
-  is worth. Mitigation: M1 tries a real NAS on macOS 27 before later work builds on it.
+  is worth. Mitigation: M10 has the user try a real NAS on macOS 27. Until then, later work builds on the probes.
 - **A helper stuck behind a permission prompt cannot be ended** — likelihood: unknown, impact: medium. It was not
-  probed. Mitigation: M1 probes it.
+  probed, since the test VM shows no folder prompt. Mitigation: M10 has the user probe it.
 - **A viewer on a dead drive still waits on its own file** — likelihood: medium on a dead drive, impact: low. Reading a
   file stays in the viewers. Mitigation: M9 gives reads a limit for each drive, so no other drive's viewers wait.
 - **uniterm still cannot quit while a call of its own is stuck on SMB** — likelihood: unknown, impact: high. Viewer
@@ -275,8 +281,8 @@ None.
   its button, where today it starts. Mitigation: the two sides compare the version of their messages, not the build, so
   a helper from a newer build that speaks the same messages still serves.
 - **Ended helpers pile up on the local disk** — likelihood: unknown, impact: medium. "The local disk is never held back"
-  sets no limit there. Mitigation: M1 probes whether a helper behind a permission prompt can be ended. A finding that
-  it cannot goes to the user before M2 builds on it.
+  sets no limit there. The user accepted this on 2026-12-24, also for a helper that cannot be ended behind a
+  permission prompt. M10 records whether it can be.
 - **Every lookup gets slower** — likelihood: medium, impact: medium. Each one crosses a socket, and a folder of 50,000
   entries sends all of them. Mitigation: M3 measures a large folder before and after.
 - **A path is changed while it crosses to the helper** — likelihood: low, impact: high. A repaired name can lead to
@@ -293,20 +299,61 @@ that is replaced while it runs can start a helper from the newer build, so both 
 
 ### M1: The helper and its messages
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - The app bundle holds the helper. The build fails when it is missing, and the sandbox check names it with its reason.
 - Both sides compare the version of their messages when they connect, and a mismatch is refused with a message. A
   helper from another build with the same message version serves.
 - A name that is not valid text crosses in both directions with its bytes unchanged.
 - A malformed message from either side ends the connection and crashes neither.
-- A lookup in Desktop, Documents, or Downloads prompts under uniterm's name, or uses the access that uniterm already
-  has. A helper stuck behind that prompt is ended, or the finding is recorded.
+- macOS holds uniterm responsible for the helper's file access, as read from the running system.
 - Reading the mount table returns at once while a mounted server does not answer.
 - Under a sandbox profile that allows only reading, the helper lists Desktop, Documents, Downloads, and a network
   share, reads file types, starts a folder watch and a file watch, resolves and makes a bookmark, and passes an open
   file. The helper ships under it, or the finding is recorded and it ships without.
-- With a real NAS on macOS 27, unplugged, the time that a stuck call lasts and what SIGKILL does are recorded.
+
+Amended 2026-12-24; see Decision Log.
+
+**As built:**
+
+- The helper ships under the sandbox profile. **Folder permissions under it are unproven**, since the test VM raised no
+  permission check. M2 to M9 build on a helper whose access to Desktop, Documents, and Downloads under the profile has
+  not been shown on a Mac that asks. See the pending override on "The helper only looks things up, under a read-only
+  sandbox if one works".
+- The profile allows by default. It denies writing files and preferences, the network, starting programs, opening apps
+  and documents, Apple events, launchd jobs, signals to other processes, and looking up any system service except the
+  file events daemon, Launch Services' type database, and Core Services' daemon. Without the preference denial,
+  `defaults write` succeeded from inside the sandbox.
+- Core Services' daemon is allowed because without it the helper could not follow a bookmark to a network share, a disk
+  image, or any other volume than the data volume. What else it would do for the helper was not surveyed.
+- What stays reachable: reading every file and preference file the user can read, the three services, the traffic the
+  kernel does for a network share, signals to the helper itself, and each operation the profile does not name, such as
+  opening an IOKit driver, shared memory, and asking about other processes.
+- The denials of opening apps, Apple events, and launchd jobs are tested by asking the kernel what it would answer.
+  Nothing attempts them, since an attempt would open an app, ask for consent, or leave a job behind.
+- Every operation in the profile check worked under it in a macOS 26.6.2 VM, on loopback NFS and SMB shares too. A helper
+  that had not made a bookmark followed it there, on the shares and on a disk image.
+- No lookup follows a link. A link is reported as itself, with the bytes it holds, and a link on the way to a path fails
+  the lookup with `ELOOP`. So uniterm gives the helper paths with their links already followed, `/tmp`, `/var`, and
+  `/etc` included. Two things follow by their nature: resolving a bookmark, and a folder watch's stream, whose path is
+  checked first.
+- The system's bookmark calls decompose a name. A resolved bookmark's name is read back from the file as it is stored,
+  and a bookmark that does not lead back to its file is not given out. No volume that tells the two forms apart was
+  tried.
+- The test VM has System Integrity Protection off. The debug app started a probe in its child guard's place, and the
+  probe started the shipped helper, under the profile before it denied service lookups. The helper listed Desktop,
+  Documents, and Downloads with no prompt, and no folder request reached TCC. `launchctl procinfo` named uniterm as the
+  helper's responsible process.
+- With loopback NFS and SMB servers frozen, a read of the mount table returned in under 1 ms, while `stat` and `ls` on
+  those mounts did not return.
+- SIGKILL ended a helper stuck in a listing on the frozen NFS share within 2 seconds.
+- At most 8 watches end at once, so ends stuck on a dead mount leave threads for lookups.
+- APFS refuses a name that is not valid UTF-8, so those names are tested through the messages and a stand-in for the
+  filesystem, not through a real folder.
+- For a path that is not valid UTF-8, no file type is looked up, and a folder watch and the making of a bookmark fail
+  with `EILSEQ`.
+- No message withdraws a lookup yet.
+- Nothing in the app starts the helper yet.
 
 ### M2: Starting, ending, and leaving helpers
 
@@ -417,6 +464,16 @@ that is replaced while it runs can start a helper from the newer build, so both 
 - A saved tab file's read takes its turn here too.
 - Whether uniterm quits with a read stuck on a frozen SMB share is recorded.
 
+### M10: The user's check
+
+**Status:** NOT STARTED
+
+- With a real NAS on macOS 27, unplugged, the time that a stuck call lasts and what SIGKILL does are recorded.
+- On a Mac with System Integrity Protection on, and under the sandbox profile that the helper ships under, a lookup in
+  Desktop, Documents, or Downloads prompts under uniterm's name, or uses the access that uniterm already has. A helper
+  stuck behind that prompt is ended, or the finding is recorded. When folder permissions fail under the profile, the
+  helper ships without it.
+
 ## Decision Log
 
 - 2026-12-24: Created from the idea "File explorer: run folder calls in a helper process" and its probes.
@@ -458,6 +515,20 @@ that is replaced while it runs can start a helper from the newer build, so both 
 - 2026-12-25: The user accepted the proposal, with the places kept for a terminal's folder check in each drive's
   helper.
 - 2026-12-24: Scheduled as UTERM-089 M1-M9 in queue.md.
+- 2026-12-24: The user confirmed that the local disk is never held back, even if a helper stuck behind a permission
+  prompt cannot be ended, and accepted that stuck helpers may pile up there.
+- 2026-12-24 (run best guess): M1's last check, "With a real NAS on macOS 27, unplugged, the time that a stuck call
+  lasts and what SIGKILL does are recorded", moved unchanged to a new M10, since it needs a person with the hardware.
+  M10 has its own queue row after M1-M9, as the user's own check.
+- 2026-12-24 (run best guess): M1's check said "A lookup in Desktop, Documents, or Downloads prompts under uniterm's
+  name, or uses the access that uniterm already has. A helper stuck behind that prompt is ended, or the finding is
+  recorded." The test VM has System Integrity Protection off and raised no folder prompt. M1 now checks which process
+  macOS holds responsible, and the check with a real prompt moved to M10.
+- 2026-12-25 (run best guess, override pending): on "The helper only looks things up, under a read-only sandbox if one
+  works", the run recommends shipping under the profile with folder permissions under it unproven, until M10 proves
+  them. The decision's text is unchanged.
+- 2026-12-25 (run best guess): M10's permission check now runs under the profile the helper ships under, and says that the
+  helper ships without the profile when permissions fail under it. It said neither before.
 
 ## References
 

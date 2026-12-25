@@ -1,0 +1,85 @@
+import Foundation
+
+extension ByteWriter {
+  mutating func put(path: LookupPath) {
+    put(bytes: path.bytes)
+  }
+
+  mutating func put(info: LookupInfo) {
+    put(info.kind.rawValue)
+    put(bytes: info.linkTarget ?? Data())
+    put(info.size)
+    put(info.device)
+    put(info.inode)
+    put(UInt64(bitPattern: info.modifiedSeconds))
+    put(info.modifiedNanoseconds)
+    put(bytes: Data((info.contentType ?? "").utf8))
+  }
+}
+
+extension ByteReader {
+  mutating func path() throws -> LookupPath {
+    guard let path = LookupPath(bytes: try bytes(limit: LookupProtocol.maxPathBytes)) else {
+      throw WireError.badValue("a path that is not absolute, or holds a zero byte")
+    }
+
+    return path
+  }
+
+  mutating func kind() throws -> LookupKind {
+    guard let kind = LookupKind(rawValue: try u8()) else {
+      throw WireError.badValue("an unknown file kind")
+    }
+
+    return kind
+  }
+
+  mutating func flag() throws -> Bool {
+    switch try u8() {
+    case 0: return false
+    case 1: return true
+    default: throw WireError.badValue("a flag that is neither 0 nor 1")
+    }
+  }
+
+  mutating func text(limit: Int) throws -> String {
+    guard let text = String(data: try bytes(limit: limit), encoding: .utf8) else {
+      throw WireError.badValue("a string is not UTF-8")
+    }
+
+    return text
+  }
+
+  mutating func info() throws -> LookupInfo {
+    let kind = try kind()
+    let target = try bytes(limit: LookupProtocol.maxPathBytes)
+
+    guard target.isEmpty == (kind != .link), !target.contains(0) else {
+      throw WireError.badValue("a link target that does not fit what was found")
+    }
+    let size = try u64()
+    let device = try u64()
+    let inode = try u64()
+    let seconds = Int64(bitPattern: try u64())
+    let nanoseconds = try u32()
+    let type = try text(limit: LookupProtocol.maxTypeBytes)
+
+    return LookupInfo(
+      kind: kind, linkTarget: target.isEmpty ? nil : target, size: size, device: device,
+      inode: inode,
+      modifiedSeconds: seconds, modifiedNanoseconds: nanoseconds,
+      contentType: type.isEmpty ? nil : type)
+  }
+
+  mutating func entry() throws -> LookupEntry {
+    let name = try bytes(limit: LookupProtocol.maxNameBytes)
+
+    guard !name.isEmpty, !name.contains(0), !name.contains(UInt8(ascii: "/")),
+      name != Data(".".utf8), name != Data("..".utf8)
+    else {
+      throw WireError.badValue("a listed name that is no entry of a folder")
+    }
+
+    return LookupEntry(name: name, kind: try kind())
+  }
+}

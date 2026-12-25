@@ -202,29 +202,32 @@ test-webkit-smoke: ghostty ## Run the WebKit smoke tests against real web views 
 #
 # Run it outside an agent sandbox, where the helpers can start.
 .PHONY: test-helper-sandbox
-test-helper-sandbox: build ## Run each helper's sandbox probe and samples, the list converter's included, the command's hardened runtime check, and the pane command folder's check, against the built app
+test-helper-sandbox: build ## Run each helper's sandbox probe and samples, the list converter's and the lookup helper's included, the sandbox-off check, the command's hardened runtime check, and the pane command folder's check, against the built app
 	scripts/check-pane-command-folder.sh "$(abspath $(DERIVED_DATA))/Build/Products/$(CONFIGURATION)/uniterm.app"
 	test -x "$(abspath $(DERIVED_DATA))/Build/Products/$(CONFIGURATION)/uniterm.app/Contents/Helpers/ImageDecoder"
 	test -x "$(abspath $(DERIVED_DATA))/Build/Products/$(CONFIGURATION)/uniterm.app/Contents/Helpers/DocumentDecoder"
 	test -x "$(abspath $(DERIVED_DATA))/Build/Products/$(CONFIGURATION)/uniterm.app/Contents/Helpers/ListConverter"
 	test -x "$(abspath $(DERIVED_DATA))/Build/Products/$(CONFIGURATION)/uniterm.app/Contents/Helpers/uniterm"
 	test -x "$(abspath $(DERIVED_DATA))/Build/Products/$(CONFIGURATION)/uniterm.app/Contents/Helpers/ChildGuard"
+	test -x "$(abspath $(DERIVED_DATA))/Build/Products/$(CONFIGURATION)/uniterm.app/Contents/Helpers/LookupHelper"
+	scripts/check-sandbox-off.sh "$(abspath $(DERIVED_DATA))/Build/Products/$(CONFIGURATION)/uniterm.app"
 	cd $(PACKAGE_DIR) && \
 		UNITERM_IMAGE_HELPER="$(abspath $(DERIVED_DATA))/Build/Products/$(CONFIGURATION)/uniterm.app/Contents/Helpers/ImageDecoder" \
 		UNITERM_DOCUMENT_HELPER="$(abspath $(DERIVED_DATA))/Build/Products/$(CONFIGURATION)/uniterm.app/Contents/Helpers/DocumentDecoder" \
 		UNITERM_LIST_HELPER="$(abspath $(DERIVED_DATA))/Build/Products/$(CONFIGURATION)/uniterm.app/Contents/Helpers/ListConverter" \
 		UNITERM_COMMAND_HELPER="$(abspath $(DERIVED_DATA))/Build/Products/$(CONFIGURATION)/uniterm.app/Contents/Helpers/uniterm" \
+		UNITERM_LOOKUP_HELPER="$(abspath $(DERIVED_DATA))/Build/Products/$(CONFIGURATION)/uniterm.app/Contents/Helpers/LookupHelper" \
 		$(keep_test_hangs) ../../scripts/run-swift-tests.sh $(TEST_TIME_LIMIT) \
 		swift test --scratch-path ../../$(SWIFTPM_SCRATCH) $(swiftpm_ci_flags) --filter HelperSandboxTests
 
 .PHONY: fuzz
-fuzz: ghostty ## Fuzz the table, GeoJSON reader, GeoJSON patcher, wire, list wire, exec frame, controller, policy, declaration, form spec, and PDF readers under ASan. Slow, so make ci skips it
+fuzz: ghostty ## Fuzz the table, GeoJSON reader, GeoJSON patcher, wire, list wire, exec frame, lookup wire, controller, policy, declaration, form spec, and PDF readers under ASan. Slow, so make ci skips it
 	cd $(PACKAGE_DIR) && UNITERM_FUZZ_ITERATIONS=$(FUZZ_ITERATIONS) \
 		swift test --sanitize=address --scratch-path ../../$(FUZZ_SCRATCH) \
 		--filter TableFuzzTests --filter GeoJSONFuzzTests --filter GeoJSONPatcherFuzzTests --filter ImageWireFuzzTests \
 		--filter DocumentWireFuzzTests --filter PDFFuzzTests --filter ScriptWireFuzzTests \
 		--filter ExecFrameFuzzTests --filter ControllerFormatFuzzTests --filter ControllerPolicyFuzzTests \
-		--filter DeclaredScriptFuzzTests --filter FormSpecFuzzTests --filter ListWireFuzzTests
+		--filter DeclaredScriptFuzzTests --filter FormSpecFuzzTests --filter ListWireFuzzTests --filter LookupWireFuzzTests
 
 # An unoptimized build patches a map document about 40 times slower than an optimized one, so the map's
 # byte bound rests on this run. It builds the package tests with -O, since the test fixtures need the

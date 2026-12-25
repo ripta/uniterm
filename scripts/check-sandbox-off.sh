@@ -21,7 +21,7 @@
 # a sandboxed decoder.
 #
 # The child guard is the second helper that is deliberately not sandboxed, and it is named in
-# GUARDS. It ends the app's children when the app dies, so it signals processes of the user's own
+# UNSANDBOXED. It ends the app's children when the app dies, so it signals processes of the user's own
 # that the app started. A probe signed with only `com.apple.security.app-sandbox` and run against a
 # sibling process read that process's start time with `proc_pidinfo` and `sysctl KERN_PROC`. It
 # found `proc_listallpids` empty, and `kill` with SIGCONT, SIGHUP, and SIGKILL failed each with
@@ -30,6 +30,25 @@
 # no socket by path, and it takes its one socket from the app. It holds no entitlement at all, so it
 # gets no exception, and the check insists on an empty entitlements file, the hardened runtime, and
 # no get-task-allow, in the source and in a built app.
+#
+# The lookup helper is the third, also named in UNSANDBOXED. It looks up folders and files for the
+# app, so that a call stuck on a network drive is stuck in a process the app can end. It must read
+# any folder the user can, and the App Sandbox would give it only the folders that uniterm passed
+# in open, which uniterm would then have to open itself. That open is a call that can get stuck. So
+# it holds no entitlement at all. What bounds it: it takes requests only from uniterm, over its
+# private socket, its messages ask for lookups only, and before it reads the first one it applies a
+# sandbox profile of its own. That profile denies writing files and preferences, the network,
+# starting programs, opening apps, Apple events, launchd jobs, signalling other processes, and
+# asking any system service but three.
+#
+# What stays reachable: every file and preference file the user can read, the file events daemon,
+# Launch Services' type database, Core Services' daemon, the traffic the kernel does for a network share, signals to the
+# helper itself, and each operation the profile does not name, such as opening an IOKit driver,
+# shared memory, and asking about other processes. Folder permissions under the profile are not
+# proven, since that takes a Mac that asks for them.
+#
+# `make test-helper-sandbox` proves the profile against the built helper. The check here insists on
+# the same things as for the child guard.
 #
 # The command holds exactly one entitlement, for unsigned executable memory, so that
 # `--allow ffi-jit` code can run under the hardened runtime. Its entitlements file must hold that
@@ -59,7 +78,7 @@ status=0
 
 HELPERS="ImageDecoder DocumentDecoder ListConverter"
 COMMANDS="uniterm"
-GUARDS="ChildGuard"
+UNSANDBOXED="ChildGuard LookupHelper"
 FIXTURES="UITestOtherApp"
 COMMAND_ENTITLEMENTS="Helpers/UnitermCLI/UnitermCLI.entitlements"
 COMMAND_ALLOWED="com.apple.security.cs.allow-unsigned-executable-memory"
@@ -188,7 +207,7 @@ fi
 while IFS= read -r problem; do
   fail "$problem"
 done < <(
-  python3 -I - "$PROJECT" "$COMMAND_ENTITLEMENTS" $HELPERS $GUARDS <<'PY'
+  python3 -I - "$PROJECT" "$COMMAND_ENTITLEMENTS" $HELPERS $UNSANDBOXED <<'PY'
 import re
 import sys
 
@@ -353,7 +372,7 @@ fi
 while IFS= read -r problem; do
   fail "$problem"
 done < <(
-  python3 -I - "$PROJECT" $GUARDS <<'PY'
+  python3 -I - "$PROJECT" $UNSANDBOXED <<'PY'
 import re
 import sys
 
@@ -386,13 +405,13 @@ for name in sys.argv[2:]:
 PY
 )
 
-for guard_name in $GUARDS; do
-  guard_entitlements="$ROOT/Helpers/$guard_name/$guard_name.entitlements"
+for plain_name in $UNSANDBOXED; do
+  plain_entitlements="$ROOT/Helpers/$plain_name/$plain_name.entitlements"
 
   while IFS= read -r problem; do
     fail "$problem"
   done < <(
-    python3 -I - "$guard_entitlements" <<'PY'
+    python3 -I - "$plain_entitlements" <<'PY'
 import plistlib
 import sys
 
@@ -406,29 +425,29 @@ except (OSError, plistlib.InvalidFileException, ValueError) as error:
     sys.exit(0)
 
 if entitlements != {}:
-    print(f"{path} holds entitlements. The child guard may hold none.")
+    print(f"{path} holds entitlements. It may hold none.")
 PY
   )
 done
 
 if [ "$#" -ge 1 ]; then
-  for guard_name in $GUARDS; do
-    guard_path="$1/Contents/Helpers/$guard_name"
-    if [ ! -x "$guard_path" ]; then
-      fail "$guard_path is missing from the built app."
+  for plain_name in $UNSANDBOXED; do
+    plain_path="$1/Contents/Helpers/$plain_name"
+    if [ ! -x "$plain_path" ]; then
+      fail "$plain_path is missing from the built app."
     else
-      if ! codesign --verify "$guard_path" 2>/dev/null; then
-        fail "the built $guard_name is unsigned or its signature does not verify."
+      if ! codesign --verify "$plain_path" 2>/dev/null; then
+        fail "the built $plain_name is unsigned or its signature does not verify."
       fi
 
-      details="$(codesign -dv "$guard_path" 2>&1 || true)"
+      details="$(codesign -dv "$plain_path" 2>&1 || true)"
       if ! printf '%s\n' "$details" | grep -Eq '^CodeDirectory .*flags=0x[0-9a-f]*\([^)]*runtime'; then
-        fail "the built $guard_name does not carry the hardened runtime."
+        fail "the built $plain_name does not carry the hardened runtime."
       fi
 
-      signed="$(codesign -d --entitlements - "$guard_path" 2>/dev/null || true)"
+      signed="$(codesign -d --entitlements - "$plain_path" 2>/dev/null || true)"
       if printf '%s\n' "$signed" | grep -q 'com.apple.'; then
-        fail "the built $guard_name carries an entitlement. It may hold none."
+        fail "the built $plain_name carries an entitlement. It may hold none."
       fi
     fi
   done

@@ -56,6 +56,19 @@ public struct ByteWriter {
     bytes.append(contentsOf: utf8)
   }
 
+  public mutating func put(_ value: UInt64) {
+    put(UInt32(truncatingIfNeeded: value >> 32))
+    put(UInt32(truncatingIfNeeded: value))
+  }
+
+  /// Bytes as they are, behind a 32-bit length. Nothing is cut and no encoding is assumed, so a
+  /// file name crosses unchanged. The reader refuses a field past its limit, so the writer's caller
+  /// bounds what it passes.
+  public mutating func put(bytes field: Data) {
+    put(UInt32(clamping: field.count))
+    bytes.append(field)
+  }
+
   public mutating func put(raw: Data) {
     bytes.append(raw)
   }
@@ -95,6 +108,28 @@ public struct ByteReader {
     }
 
     return value
+  }
+
+  public mutating func u64() throws -> UInt64 {
+    let high = UInt64(try u32())
+    let low = UInt64(try u32())
+
+    return high << 32 | low
+  }
+
+  /// A field that `ByteWriter.put(bytes:)` wrote, refused before it is copied when it declares more
+  /// than `limit`.
+  public mutating func bytes(limit: Int) throws -> Data {
+    let count = Int(try u32())
+
+    guard count <= limit else { throw WireError.tooLong(declared: count, limit: limit) }
+
+    guard remaining >= count else { throw WireError.truncated }
+
+    let start = bytes.startIndex + offset
+    offset += count
+
+    return Data(bytes[start..<start + count])
   }
 
   public mutating func string(limit: Int) throws -> String {

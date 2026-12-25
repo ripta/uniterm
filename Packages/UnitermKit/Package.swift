@@ -49,6 +49,8 @@ let package = Package(
     .library(name: "DirectoryResolution", targets: ["DirectoryResolution"]),
     .library(name: "HelperWire", targets: ["HelperWire"]),
     .library(name: "HelperHost", targets: ["HelperHost"]),
+    .library(name: "LookupWire", targets: ["LookupWire"]),
+    .library(name: "LookupServing", targets: ["LookupServing"]),
     .library(name: "ChildGuardWire", targets: ["ChildGuardWire"]),
     .library(name: "ChildGuardRuntime", targets: ["ChildGuardRuntime"]),
     .library(name: "ChildGuard", targets: ["ChildGuard"]),
@@ -269,6 +271,21 @@ let package = Package(
     // What the app shares in supervising any helper: where the executable is, spawning and reaping
     // it, reading its footprint, and the rules that tell a hung helper from a slow one.
     .target(name: "HelperHost", dependencies: ["HelperWire"]),
+    // The messages between uniterm and its lookup helper, uniterm's end of the connection, and the
+    // mount table both sides read without asking a server. It has no AppKit.
+    .target(name: "LookupWire", dependencies: ["HelperWire"]),
+    // The one call Swift's Darwin module leaves out: applying a sandbox profile.
+    .target(name: "CLookupSandbox"),
+    // The helper side of a lookup: the server, the file-system calls, and the read-only profile.
+    // The shipped helper is the Xcode target LookupHelper, and the executable target of the same
+    // name is the build that the package's tests start. Both run under the profile.
+    .target(
+      name: "LookupServing", dependencies: ["CLookupSandbox", "FileWatching", "LookupWire"]),
+    .executableTarget(name: "LookupHelper", dependencies: ["LookupServing"]),
+    .testTarget(name: "LookupWireTests", dependencies: ["LookupWire", "TableTestSupport"]),
+    .testTarget(
+      name: "LookupServingTests",
+      dependencies: ["HelperHost", "LookupHelper", "LookupServing", "LookupWire"]),
     // What the spawn sites share to have the app's children ended when the app dies: the kinds of
     // child, the registrar protocol a site is handed, and the wire between the app and the guard.
     // It has no AppKit and starts no process.
