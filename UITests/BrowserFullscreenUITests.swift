@@ -1284,6 +1284,12 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
         XCTAssertTrue(waitFor("closed-pages-watched: 0", timeout: 40), "\(describe())")
         XCTAssertEqual(fullscreenDo("unhide"), "done")
         app.activate()
+
+        // XCTest's own record of the app can trail the app, and reads as in the background until it
+        // catches up.
+        XCTAssertTrue(waitFor("app-active: true"), "\(moment): the app did not come back")
+        XCTAssertTrue(
+          waitForForeground(app), "\(moment): XCTest never saw the app in front. \(describe())")
       }
 
       checkNothingIsLeft(app, moment)
