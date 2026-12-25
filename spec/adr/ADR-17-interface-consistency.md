@@ -12,8 +12,7 @@ interfaces to programs as well as to people, and those can drift the same way.
 When they drift, the user has to learn the same thing again in each place. A tab that closes one way in one applet
 and another way in the next cannot be predicted in a third.
 
-Wording is one case. uniterm names the same action or object in several places. The main menu, the command palette,
-right-click menus, pop-up menus, and markers such as badges and outlines can each show it.
+Wording is one case. uniterm names the same action or object in several places.
 
 When the wording drifts, the user has to learn two names for one thing. A search in the palette for the word the menu
 uses finds nothing. An App Shortcuts remap matches a menu item by its title, so it cannot follow a command whose title
@@ -23,16 +22,16 @@ The rule governs what is built into uniterm or bundled with it. A script, a cont
 written by its author. Its titles, its look, and its behavior are the author's, and uniterm does not hold them to this
 rule.
 
-A rule about where an action may appear is a separate question. Some actions belong in the menu only, some in the
-palette only, and some in a right-click menu only. This ADR does not decide that.
+A rule about where an action may appear is a separate question. Some actions belong in one place only. This ADR does
+not decide that.
 
 ## Principles
 
 - **P1**: The same kind of thing looks, reads, and behaves the same wherever uniterm or a built-in applet shows it. A
-  tab is the same tab in the terminal, the browser, and the viewers. The same holds for a button, a palette item, a
-  menu item, an action, and a marker. The user then learns each thing once, and can predict it in an applet they have
-  never used. What a thing reads as is part of this. One thing has one name to learn, to search for, and to remap, in
-  the main menu, the palette, right-click menus, pop-up menus, and markers.
+  tab is the same tab in every applet that has one. The same holds for a button, a palette item, a menu item, an
+  action, and a marker. The user then learns each thing once, and can predict it in an applet they have never used.
+  What a thing reads as is part of this. One thing has one name to learn, to search for, and to remap, wherever it
+  shows.
 - **P2**: A built-in applet that needs something the app already has gets the standard one. It adds to the standard
   where its content needs more, and never replaces it with its own version. A second version would behave a little
   differently, and the user could not tell which they were looking at.
@@ -56,13 +55,13 @@ palette only, and some in a right-click menu only. This ADR does not decide that
 
 - An action shown in several places takes its words from one source, or every place must be checked against the others.
   The same holds for how a tab, a button, or a marker looks and behaves.
-- Existing titles that differ between places need a review. Each one either changes to match, or names the context C1
-  lets it add. Existing places that differ in look or behavior need the same review.
 - Renaming an action renames it everywhere at once. An App Shortcuts remap of the old title stops matching in every
   place, not in one.
 - A change to a standard thing reaches every applet at once. No applet keeps the old behavior for itself.
 - A new built-in applet starts from the standard tab, button, and action. A need the standard does not meet is met by
   adding to the standard, which costs more than a version of the applet's own.
+- A rename on screen is a rename in every interface. For an interface that programs rely on, that is a breaking
+  change, and ADR-13 governs when it may land.
 - Nothing here requires an action to appear in more than one place.
 
 ## Alternatives Considered
@@ -101,6 +100,14 @@ palette only, and some in a right-click menu only. This ADR does not decide that
   learns one name for a thing. A reader of raw state is after the internal word itself, and takes it for nothing else.
 - 2026-12-24: Added P3, which holds every interface uniterm offers to the rule, the ones a script or a program uses
   included. The reason is the same as for the screen: whoever learns a thing once can rely on it everywhere.
+- 2026-12-24: Took the names of applets and places out of P1 and Context, since the rule holds for whatever exists.
+  Removed from P1: "A tab is the same tab in the terminal, the browser, and the viewers." and "in the main menu, the
+  palette, right-click menus, pop-up menus, and markers." Removed from Context: "The main menu, the command palette,
+  right-click menus, pop-up menus, and markers such as badges and outlines can each show it." and "Some actions belong
+  in the menu only, some in the palette only, and some in a right-click menu only."
+- 2026-12-24: Removed a consequence that tracked work to do: "Existing titles that differ between places need a
+  review. Each one either changes to match, or names the context C1 lets it add. Existing places that differ in look
+  or behavior need the same review." Added the consequence that a rename reaches every interface.
 - 2026-12-24: Retitled to "Interface Consistency". The rule covers look and behavior as well as wording, and a plain
   name says that.
 
@@ -109,3 +116,6 @@ palette only, and some in a right-click menu only. This ADR does not decide that
 - `spec/bugs/20261126-file-menu-shows-two-open-items-for-viewers.md`, whose fix raised this rule
 - [ADR-15](ADR-15-a-programs-operation-is-the-users.md): an action means one thing whoever starts it, as it does here
   wherever it shows
+- [ADR-13](ADR-13-outside-wires-stay-compatible-across-versions.md): when a rename may land in an interface that
+  programs rely on
+- `docs/interface-guidelines.md`, which says what the standard things are
