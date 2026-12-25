@@ -37,6 +37,11 @@ combination is proven here.
   applet uses.
 - When a review settles a new standard for the interface, add it to that page in the same change.
 
+## Saved State
+
+- Read [docs/saved-state.md](docs/saved-state.md) before changing what uniterm or an applet saves. It says when a
+  version is bumped and what a build keeps when it cannot read saved data.
+
 ## UI Feedback
 
 uniterm is UI-heavy, so the user's hands-on reviews produce a steady stream of tweaks.
