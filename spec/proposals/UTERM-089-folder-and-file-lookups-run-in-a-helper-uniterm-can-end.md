@@ -1,6 +1,6 @@
 # UTERM-089: Folder and File Lookups Run in a Helper That uniterm Can End
 
-**Status:** draft
+**Status:** accepted
 **Created:** 2026-12-24
 **Updated:** 2026-12-25
 
@@ -455,6 +455,8 @@ that is replaced while it runs can start a helper from the newer build, so both 
 - 2026-12-25: After the same critique, "ADR Deviations" gained entries for ADR-05 P4 and ADR-07, Risks gained three
   entries, and the milestones gained checks for promises that had none. Clicked terminal paths, saved tab files, read
   scopes, and launch folders are named in M6, M7, and M9, since the settled scope covers them.
+- 2026-12-25: The user accepted the proposal, with the places kept for a terminal's folder check in each drive's
+  helper.
 
 ## References
 
