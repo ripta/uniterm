@@ -116,6 +116,6 @@ not decide that.
 - `spec/bugs/20261126-file-menu-shows-two-open-items-for-viewers.md`, whose fix raised this rule
 - [ADR-15](ADR-15-program-actions.md): an action means one thing whoever starts it, as it does here
   wherever it shows
-- [ADR-13](ADR-13-outside-wires-stay-compatible-across-versions.md): when a rename may land in an interface that
+- [ADR-13](ADR-13-wire-compatibility.md): when a rename may land in an interface that
   programs rely on
 - `docs/interface-guidelines.md`, which says what the standard things are

@@ -871,7 +871,7 @@ Left to the user, or open:
 ## References
 
 - [ADR-08](../adr/ADR-08-ui-responsiveness.md): the budget never waits on the main thread
-- [ADR-13](../adr/ADR-13-outside-wires-stay-compatible-across-versions.md): C1, a change to a wire at version 0 lands
+- [ADR-13](../adr/ADR-13-wire-compatibility.md): C1, a change to a wire at version 0 lands
   in place, and an older program's message is read with its old meaning or refused
 - [ADR-14](../adr/ADR-14-controller-authority.md): P13, the requester scope matches what the
   transport established; P15, a program's reach is always bounded; C1, a status line needs no grant

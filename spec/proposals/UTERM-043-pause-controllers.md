@@ -671,7 +671,7 @@ landed waits for it.
 - UTERM-041: the markers
 - UTERM-042: tab actions, per-controller badge items, and palette commands
 - [ADR-04](../adr/ADR-04-configuration-and-key-ownership.md): key bindings
-- [ADR-13](../adr/ADR-13-outside-wires-stay-compatible-across-versions.md): external wires stay compatible from
+- [ADR-13](../adr/ADR-13-wire-compatibility.md): external wires stay compatible from
   version 1. At version 0 a change lands in place. Amended 2026-11-27; see Decision Log.
 - UTERM-063: external versions stay at 0 until declared stable
 - [ADR-14](../adr/ADR-14-controller-authority.md): grants and revocation
