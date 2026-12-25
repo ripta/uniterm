@@ -322,7 +322,8 @@ that is replaced while it runs can start a helper from the newer build, so both 
 - No helper on a healthy drive remains after uniterm quits or crashes. A helper stuck on NFS when uniterm crashes is
   gone once its call returns.
 - An ended helper that has not exited holds no thread in uniterm.
-- A lookup that crashes its helper twice fails alone, with a message, and the other lookups finish.
+- A lookup that crashes its helper twice fails alone, with a message, and the other lookups finish. A lookup that
+  sticks while lookups are sent again holds back none of the others.
 - While an ended helper remains for a drive, a pane that asks waits, and a request with no pane is refused with the
   message. A share that is mounted again starts fresh.
 - Listings, drag checks, and opens never take the last places of a terminal's folder check on the same drive.
@@ -348,8 +349,12 @@ that is replaced while it runs can start a helper from the newer build, so both 
 
 - A watch starts before the first entry is read, so no change is missed.
 - After a crash, the helper's watched folders are watched and listed again at once. After uniterm ends a helper, a pane
-  that only showed a listing watches and lists again when it is next focused or asks for something. Neither keeps a
-  helper on a dead drive alive, and neither ends and starts helpers in a loop.
+  that only showed a listing watches and lists again when it is next focused or asks for something.
+- After uniterm ends a helper, a pane that nobody returned to never holds a helper. At most one live helper is held for
+  the drive, and closing or leaving the pane that holds it lets it go. Helpers never end and start in a loop.
+- A pane that has the focus when uniterm ends its drive's helper watches again at once, and does not stay stale until
+  the user leaves and returns.
+- A folder whose watch or repeat listing crashes the helper again fails alone, with a message.
 - Closing a tab on a dead drive leaves no thread waiting in uniterm.
 
 ### M5: Drag checks
@@ -395,7 +400,9 @@ that is replaced while it runs can start a helper from the newer build, so both 
 **Status:** NOT STARTED
 
 - A viewer's watch on a file on a dead drive holds no thread in uniterm, and its stop does not wait.
-- After a helper goes away, a viewer's watch on its file returns, and a change made meanwhile is noticed.
+- After a crash, a viewer's watch on its file returns at once. After uniterm ends a helper, it returns when the pane is
+  next focused or asks for something, as a folder watch does. A change made meanwhile is noticed then.
+- Viewers' watches, bookmark lookups, and folder listings never take the places kept for a terminal's folder check.
 - A moved file is still found through its bookmark, and a map still tells a file in the Trash from one moved elsewhere.
 - The image viewer steps through a folder's images as before, and a dead drive delays no other folder's.
 
@@ -442,6 +449,9 @@ that is replaced while it runs can start a helper from the newer build, so both 
   said uniterm "sets up each folder watch again, and lists those folders again" whenever a helper goes away. The user
   chose the override: after uniterm ends a helper on purpose, a pane sets its watch up again when it is next focused or
   asks for something. After a crash it does so at once.
+- 2026-12-25 (run best guess, addition): each drive's helper keeps places for a terminal's folder check, so listings,
+  drag checks, and opens on that drive cannot take them all. It stands in for the separate resolver the explorer has
+  today. "ADR Deviations" and M2 carry it.
 - 2026-12-25: After the same critique, "ADR Deviations" gained entries for ADR-05 P4 and ADR-07, Risks gained three
   entries, and the milestones gained checks for promises that had none. Clicked terminal paths, saved tab files, read
   scopes, and launch folders are named in M6, M7, and M9, since the settled scope covers them.
