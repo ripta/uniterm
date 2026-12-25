@@ -112,6 +112,70 @@ final class FramedSocketTests: XCTestCase {
   }
 }
 
+/// Sends one byte with `count` copies of `descriptor` in a single control message, as no sender of
+/// ours does.
+private func send(_ frame: Data, copies count: Int, of descriptor: Int32, to socket: Int32) {
+  let header = MemoryLayout<cmsghdr>.size
+  let length = header + count * MemoryLayout<Int32>.size
+  var control = [UInt8](repeating: 0, count: length)
+  var bytes = frame
+
+  let sent = control.withUnsafeMutableBytes { raw in
+    raw.storeBytes(
+      of: cmsghdr(
+        cmsg_len: socklen_t(length), cmsg_level: SOL_SOCKET,
+        cmsg_type: SCM_RIGHTS), as: cmsghdr.self)
+
+    for index in 0..<count {
+      raw.storeBytes(of: descriptor, toByteOffset: header + index * 4, as: Int32.self)
+    }
+
+    return bytes.withUnsafeMutableBytes { body in
+      var iov = iovec(iov_base: body.baseAddress, iov_len: body.count)
+
+      return withUnsafeMutablePointer(to: &iov) { iov in
+        var message = msghdr()
+        message.msg_iov = iov
+        message.msg_iovlen = 1
+        message.msg_control = raw.baseAddress
+        message.msg_controllen = socklen_t(length)
+
+        return sendmsg(socket, &message, 0)
+      }
+    }
+  }
+
+  XCTAssertEqual(sent, frame.count)
+}
+
+final class PassedDescriptorTests: XCTestCase {
+  /// Catches descriptors that the reader's control buffer cannot hold staying open with nothing
+  /// that knows of them. A pipe reads as ended only once every copy of its write end is closed.
+  func testNoDescriptorOfALargeMessageStaysOpen() throws {
+    for count in [5, 8, 253] {
+      let (left, right) = try FramedSocket.pair()
+      var ends: [Int32] = [0, 0]
+
+      XCTAssertEqual(pipe(&ends), 0)
+      XCTAssertEqual(fcntl(ends[0], F_SETFL, O_NONBLOCK), 0)
+
+      defer { close(ends[0]) }
+
+      send(AppMessage.ping(nonce: 1).frame(), copies: count, of: ends[1], to: left.rawDescriptor)
+      close(ends[1])
+      _ = try right.readFrame { _ in 64 }
+
+      for descriptor in right.drainDescriptors() {
+        close(descriptor)
+      }
+
+      var byte: UInt8 = 0
+
+      XCTAssertEqual(read(ends[0], &byte, 1), 0, "\(count) sent, and a copy is still open")
+    }
+  }
+}
+
 final class PageBufferTests: XCTestCase {
   /// Catches a page buffer that is not zero filled or not the size asked for. A bitmap drawn into it
   /// relies on the transparent background, and a message body is read into it by length.

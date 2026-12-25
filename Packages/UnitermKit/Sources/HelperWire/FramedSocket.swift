@@ -16,6 +16,11 @@ public final class FramedSocket: @unchecked Sendable {
   /// The most descriptors that may wait unclaimed before the extras are closed.
   private static let maxWaiting = 4
 
+  /// The control buffer of a read. The kernel opens every descriptor a peer passes, also one the
+  /// buffer has no room to name, and nothing could close that one. A control message holds at most
+  /// `MCLBYTES`, 2048 bytes, so this has room for all of any message.
+  private static let controlSpace = 4096
+
   public init(descriptor: Int32) {
     self.descriptor = descriptor
 
@@ -191,13 +196,15 @@ public final class FramedSocket: @unchecked Sendable {
   }
 
   private func readOnce(into pointer: UnsafeMutableRawPointer, count: Int) throws -> Int {
-    let space = Int(controlMessageSpace(MemoryLayout<Int32>.size * Self.maxWaiting))
+    let space = Self.controlSpace
     var control = [UInt8](repeating: 0, count: space)
 
     while true {
       var iov = iovec(iov_base: pointer, iov_len: count)
 
-      let result: (count: Int, controlLength: Int) = withUnsafeMutablePointer(to: &iov) {
+      let result: (count: Int, controlLength: Int, flags: Int32) = withUnsafeMutablePointer(
+        to: &iov
+      ) {
         iovPointer in
         control.withUnsafeMutableBytes { buffer in
           var message = msghdr()
@@ -208,7 +215,7 @@ public final class FramedSocket: @unchecked Sendable {
 
           let got = recvmsg(descriptor, &message, 0)
 
-          return (got, Int(message.msg_controllen))
+          return (got, Int(message.msg_controllen), message.msg_flags)
         }
       }
 
@@ -219,6 +226,13 @@ public final class FramedSocket: @unchecked Sendable {
       }
 
       collectDescriptors(from: control, length: result.controlLength)
+
+      // A descriptor was dropped from the list, so what did arrive cannot be matched to its
+      // frames. The connection is over, and ending it closes what was collected.
+      guard result.flags & MSG_CTRUNC == 0 else {
+        shutdownAndClose()
+        throw WireError.badValue("descriptors were cut off a message")
+      }
 
       return result.count
     }
