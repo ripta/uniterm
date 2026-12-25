@@ -94,5 +94,10 @@ The screens do not use one word today. They use three, so the word is still to b
 
 - `ControllerReviewText.swift`, line 523: the review of an undeclared script file shows "no --allow capabilities".
 
-The first design call therefore stays open, and it now covers the screens as well as the messages. The other two calls
-wait on it.
+The first design call is settled, for the screens and the messages alike:
+
+- A power is one kind of thing a program may do. "Power" is the word for it.
+- A permission is the user's approval of a power. "Permission" is the word for that, and the window keeps its title
+  "Controllers & Permissions".
+- "Capability" is kept only for a browser feature. Where it names a power today, it becomes "power".
+- Each string that uses one of the words for the other's meaning changes to match.
