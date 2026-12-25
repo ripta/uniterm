@@ -166,6 +166,59 @@ and its helper stuck until the drive answers.
 
 **Decided by:** user, 2026-12-25
 
+### The helper passes an opened file to uniterm already open
+
+The lookup before a file opens checks the file. The helper then opens it and passes the open file itself to uniterm, for
+the user's opens and for a program's alike. The viewer reads from it, so it reads the file that was checked, and the
+open cannot block in uniterm. A later read or close there still can. The socket code keeps at most 4 passed files
+unclaimed, so a large batch is paced.
+
+Rejected: passing the open file only for reads that a scope limits, which leaves the user's own opens to block in
+uniterm. No change, which lets a file swapped after the check be shown.
+
+**Decided by:** user, 2026-12-25
+
+### The helper only looks things up, under a read-only sandbox if one works
+
+ADR-10 asks a helper with its own file access to say why, and what bounds it. This helper must read any folder that the
+user can. It takes requests only from uniterm, over its private socket. It offers only the lookups named here, and never
+writes, moves, or runs anything. `scripts/check-sandbox-off.sh` names the helper and the reason.
+
+It also runs under a sandbox profile that allows reading and denies writing, network access, and starting programs,
+when M1 shows that folder permissions and file-type lookups still work under it. When they do not, the helper ships
+with the first bound alone, and M1's As built block says what failed.
+
+Rejected: the App Sandbox with each folder passed in open, since uniterm would then make the open call that can get
+stuck.
+
+**Decided by:** user, 2026-12-25
+
+### uniterm checks each step of a path that a read scope limits
+
+A program can be limited to some folders. uniterm approves each name on the way to a file before any helper looks it
+up, as it does today in its own process. Nothing outside the allowed folders is touched, by a helper or by uniterm. The
+decision stays in uniterm, and each step goes to the helper of the volume it leads to. A deep path takes one message for
+each step.
+
+Rejected: a walk inside the helper that uniterm checks again, since the check would then live in two places, and a path
+that crosses volumes would be handed from helper to helper.
+
+**Decided by:** user, 2026-12-25
+
+### Viewers' lookups move too, and their reads get a limit for each drive
+
+A viewer's watch on its file, its lookup of a saved bookmark, and the image viewer's listing of a folder move to the
+helper. Reading a file's contents stays in the viewers. Those reads move off Swift's shared threads to a queue of their
+own in uniterm, with a limit for each drive, so stuck reads on a dead drive stall no viewer on another drive. A viewer on
+the dead drive can still wait on its own file.
+
+Copies, moves, and renames change files, so they stay with UTERM-087.
+
+Rejected: moving the lookups and leaving reads alone, since enough stuck reads can still stall every pane. Leaving the
+viewers alone.
+
+**Decided by:** user, 2026-12-25
+
 ## Design Decisions (Open)
 
 ### Whether uniterm says that a helper remains after it quits
@@ -174,60 +227,6 @@ On SMB, one ended helper for a drive can stay after uniterm quits, until the ser
 
 - Say nothing. The process does no work and exits by itself.
 - As an addition, say it once when uniterm quits or next starts, and name the drive.
-
-### How the helper returns an opened file
-
-A lookup before a file opens checks the file. ADR-19, still proposed, asks that the viewer then open the file that was
-checked. For a read that a scope limits, uniterm already passes the open file on. For an ordinary open, the viewer opens
-the path again.
-
-- The helper opens the file and passes the open file itself to uniterm. The viewer reads from it. The open no longer
-  blocks in uniterm. A later read or close there still can. The socket code keeps at most 4 passed files unclaimed, so a
-  large batch needs pacing.
-- The helper passes the open file only for reads that a scope limits. An ordinary open returns the file's identity, and
-  the viewer opens the path and refuses on a mismatch. That open can block in uniterm.
-- The helper returns an identity for every file. The open blocks in uniterm. A scoped read then opens by path again, and
-  loses the guarantee that nothing outside the scope is looked up.
-- No change for ordinary opens. A file swapped after the check can be shown, as today.
-
-### What bounds a helper that is not sandboxed
-
-ADR-10 sandboxes each helper that needs no file or network access. A helper that needs its own access says why, and what
-bounds it. This one must read any folder that the user can.
-
-- The helper takes requests only from uniterm, over its private socket. It offers only the lookups named here, and never
-  writes, moves, or runs anything. `scripts/check-sandbox-off.sh` names the helper and the reason.
-- The same, and the helper also runs under a sandbox profile that allows reading and denies writing, network, and
-  starting programs. M1 would probe whether folder permissions and file-type lookups still work under it.
-- The helper is sandboxed as the others are, and uniterm passes it each folder already open. uniterm then makes the open
-  call itself, and that call can get stuck.
-
-### Where the read-scope check runs
-
-A program can be limited to some folders. Today each name on the way to a file is checked before it is looked up, so
-nothing outside those folders is ever touched. A helper that looks first and lets uniterm check afterward would lose
-that.
-
-- The whole walk runs in the helper, with the allowed folders in the request. uniterm checks the answer again.
-- uniterm directs each step, and the helper looks up one name at a time. The decision stays in uniterm. A deep path
-  takes more messages.
-- Reads that a scope limits stay in uniterm, and only the user's own opens move. A program's read can then still get
-  stuck in uniterm. The user chose every lookup, so the user would have to change that.
-
-### Which other calls move
-
-The settled scope says every folder and file lookup, and names a list. Some calls that can get stuck are not on it: a
-viewer's watch on its file, its lookup of a saved bookmark, and its reads. The image viewer also lists a folder and
-looks at each image in it, to step through them. Many viewer loads run on Swift's shared threads, so enough stuck ones
-can stall every pane. UTERM-087 also has work ahead on drops, copies, and renames.
-
-- The viewers' watches, bookmark lookups, and folder listings move to the helper. The viewers' reads move to a queue of
-  their own in uniterm, with a limit for each drive. That last part is an addition.
-- The same lookups move, and nothing is done about reads. Stuck reads can still stall every
-  pane.
-- Only the named list moves. The viewers' watches, bookmark lookups, and folder listings can still get stuck in uniterm.
-
-Copies, moves, and renames change files, so they stay with UTERM-087 under each option.
 
 ## Risks
 
@@ -242,8 +241,8 @@ Copies, moves, and renames change files, so they stay with UTERM-087 under each 
   is worth. Mitigation: M1 tries a real NAS on macOS 27 before later work builds on it.
 - **A helper stuck behind a permission prompt cannot be ended** — likelihood: unknown, impact: medium. It was not
   probed. Mitigation: M1 probes it.
-- **Stuck viewer reads still stall every pane** — likelihood: low, impact: high. Reading a file stays in the viewers, by
-  the settled scope. "Which other calls move" settles what is done about it.
+- **A viewer on a dead drive still waits on its own file** — likelihood: medium on a dead drive, impact: low. Reading a
+  file stays in the viewers. Mitigation: M9 gives reads a limit for each drive, so no other drive's viewers wait.
 - **Every lookup gets slower** — likelihood: medium, impact: medium. Each one crosses a socket, and a folder of 50,000
   entries sends all of them. Mitigation: M3 measures a large folder before and after.
 - **A path is changed while it crosses to the helper** — likelihood: low, impact: high. A repaired name can lead to
@@ -269,6 +268,8 @@ that is replaced while it runs can start a helper from the newer build, so both 
 - A lookup in Desktop, Documents, or Downloads prompts under uniterm's name, or uses the access that uniterm already
   has. A helper stuck behind that prompt is ended, or the finding is recorded.
 - Reading the mount table returns at once while a mounted server does not answer.
+- Under a sandbox profile that allows only reading, the helper lists Desktop, Documents, Downloads, and a network
+  share, and reads file types. The helper ships under it, or the finding is recorded and it ships without.
 - With a real NAS on macOS 27, unplugged, the time that a stuck call lasts and what SIGKILL does are recorded.
 
 ### M2: Starting, ending, and leaving helpers
@@ -335,6 +336,22 @@ that is replaced while it runs can start a helper from the newer build, so both 
 - Closing a waiting terminal withdraws its check, and so does a panel that stopped waiting.
 - The check that only a resolver can produce a launch folder still holds.
 
+### M8: Viewers' watches, bookmarks, and folder listings
+
+**Status:** NOT STARTED
+
+- A viewer's watch on a file on a dead drive holds no thread in uniterm, and its stop does not wait.
+- A moved file is still found through its bookmark, and a map still tells a file in the Trash from one moved elsewhere.
+- The image viewer steps through a folder's images as before, and a dead drive delays no other folder's.
+
+### M9: Viewers' reads take turns for each drive
+
+**Status:** NOT STARTED
+
+- With reads stuck on a dead drive, a viewer opens a file from another drive at once.
+- No viewer's read runs on Swift's shared threads.
+- A read that is cancelled or whose tab closes gives its place back.
+
 ## Decision Log
 
 - 2026-12-24: Created from the idea "File explorer: run folder calls in a helper process" and its probes.
@@ -351,6 +368,10 @@ that is replaced while it runs can start a helper from the newer build, so both 
 - 2026-12-25 (addition): a listing shows its rows at once, and a link takes its kind when its drive answers. The
   explorer waits for each link today, with or without a helper.
 - 2026-12-25 (addition): a file open that waits shows a notice with Cancel. Today it shows nothing.
+- 2026-12-25: The user settled four more questions. The helper passes an opened file to uniterm already open. The helper
+  only looks things up, under a read-only sandbox when M1 shows that one works. uniterm checks each step of a path that
+  a read scope limits. Viewers' watches, bookmark lookups, and folder listings move to the helper.
+- 2026-12-25 (addition): viewers' reads move to a queue of their own, with a limit for each drive.
 
 ## References
 
