@@ -13,7 +13,7 @@ drive, so a drive that stops answering cannot hold back the others. This report 
 | UTERM-089 M2 | DONE |
 | UTERM-089 M3 | DONE |
 | UTERM-089 M4 | DONE |
-| UTERM-089 M5 | QUEUED |
+| UTERM-089 M5 | IN PROGRESS |
 | UTERM-089 M6 | QUEUED |
 | UTERM-089 M7 | QUEUED |
 | UTERM-089 M8 | QUEUED |
@@ -33,6 +33,10 @@ first-try measurement stood at 22 of 50.
   macOS made the cache again. It held 0.70 GB at 11:01 UTC on 2026-12-25, and 1.63 GB at 12:17.
 - "File the freeze on a dead network drive when the Apple menu fills" files a possible bug. macOS read a dead share on
   uniterm's main thread while it filled Recent Items. It is not confirmed for a user's own click.
+- On 2026-12-25 the user asked for a rebase, and `develop` was rebased onto `upstream/main`. The run still starts from
+  the snip marker that follows "Schedule UTERM-089". No run commit changed its content. The tree gained only upstream's
+  own fixes to two UI tests and their notes. Commits that had already landed dropped out, with two redundant snip
+  markers.
 
 ## The user's decision at the start
 
@@ -41,16 +45,12 @@ then pile up on the local disk until the prompt is answered.
 
 ## Awaiting the user's ruling
 
-1. **The helper ships under the sandbox profile with folder permissions unproven.** The user decided that it ships under
-   the profile when M1 shows that folder permissions still work under it. The test VM never asked for a permission, so
-   M1 could not show it. The run keeps the profile on, as a pending override. M10 proves it on a real Mac, and the
-   helper ships without the profile if permissions fail there.
+1. **Answered 2026-12-25: the helper keeps its sandbox profile.** It stays on until tests show that it breaks a lookup.
+   M10 tests folder permissions on a real Mac.
 
-2. **A lookup can fail although it did no harm, in one rare case.** The user decided that a lookup which crashes its
-   helper again fails alone. That holds unless a lookup crashes its helper 8 seconds or more after it is sent, with
-   another lookup or a folder watch beside it, 8 times in a row. The lookups that were out then fail. The other choice
-   is no limit, and uniterm would then start and crash helpers without end. The run set the limit, as a pending
-   override.
+2. **Answered 2026-12-25: a lookup fails after 8 crashes, even when it may have done no harm.** The user also
+   recommended an exponential wait between retries. After M4 a new helper starts at once after a crash. The wait is
+   built after M5, in a commit of its own.
 
 3. **Three deviations in UTERM-087 that the user accepted no longer describe the code.** They cover folder checks and
    listings, eight parked calls, and the end of a watch. Their text stays, with a pending override beside each. A stuck

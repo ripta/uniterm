@@ -169,6 +169,10 @@ lookup again.
 After a crash, it sets up each folder watch again at once, and lists those folders again. The lookups are sent again one
 at a time, so one that crashes the helper again fails alone, with a message.
 
+Retries have a limit. A lookup that was out for 8 crashes fails, even when another lookup or a watch was beside it each
+time and it may have done no harm. Without a limit, uniterm would start and crash helpers without end. uniterm also
+waits between retries, and the wait grows exponentially with each further crash.
+
 After uniterm ends a helper on purpose, a pane that only showed a finished listing sets its watch up again when it is
 next focused or asks for something, and lists again then. Until then it does not notice changes in its folder. A watch
 set up at once on a dead drive would stick in the fresh helper, and its pane would then hold that helper for as long as
@@ -180,10 +184,6 @@ local pane. Keeping watches in uniterm, since the start of a watch can block the
 Amended 2026-12-25; see Decision Log.
 
 **Decided by:** user, 2026-12-25
-**Pending override:** fail a lookup that was out for 8 crashes, each with another lookup or a watch beside it, although
-it may have done no harm. It happens when such a company is still there each time the helper ends, such as 8 seconds or
-more after the lookup is sent. Without a limit, uniterm would start and crash helpers without end. Recommended by
-work-queue (run best guess).
 **Pending override:** four parts of this differ from the decision. After a watch's second crash without 10 seconds of
 running in between, set the folder watches up one at a time and not all at once, so the one that ends the helper can be
 found. Give a watch up, with a message, when its helper ends with it alone on it on such a second or later crash, or
@@ -247,18 +247,16 @@ ADR-10 asks a helper with its own file access to say why, and what bounds it. Th
 user can. It takes requests only from uniterm, over its private socket. It offers only the lookups named here, and never
 writes, moves, or runs anything. `scripts/check-sandbox-off.sh` names the helper and the reason.
 
-It also runs under a sandbox profile that allows reading and denies writing, network access, and starting programs,
-when M1 shows that folder permissions and file-type lookups still work under it. When they do not, the helper ships
-with the first bound alone, and M1's As built block says what failed.
+It also runs under a sandbox profile that allows reading and denies writing, network access, and starting programs. The
+profile stays on until a test shows that folder permissions or file-type lookups fail under it. M10 tests folder
+permissions on a real Mac. When they fail there, the helper ships with the first bound alone.
 
 Rejected: the App Sandbox with each folder passed in open, since uniterm would then make the open call that can get
 stuck.
 
+Amended 2026-12-25; see Decision Log.
+
 **Decided by:** user, 2026-12-25
-**Pending override:** ship the helper under the profile now, with folder permissions under it still unproven, and let M10
-prove them. The profile waits on M1 showing that folder permissions work under it. M1 did not show that, since the test
-VM raised no permission check, so as written the helper would ship with the first bound alone. Recommended by
-work-queue (run best guess).
 
 ### uniterm checks each step of a path that a read scope limits
 
@@ -276,8 +274,8 @@ that crosses volumes would be handed from helper to helper.
 
 A viewer's watch on its file, its lookup of a saved bookmark, and the image viewer's listing of a folder move to the
 helper. Reading a file's contents stays in the viewers. Those reads move off Swift's shared threads to a queue of their
-own in uniterm, with a limit for each drive, so stuck reads on a dead drive stall no viewer on another drive. A viewer on
-the dead drive can still wait on its own file.
+own in uniterm, with a limit for each drive, so stuck reads on a dead drive stall no viewer on another drive. A viewer
+on the dead drive can still wait on its own file.
 
 Copies, moves, and renames change files, so they stay with UTERM-087.
 
@@ -303,10 +301,10 @@ None.
   one call, holds no lock of uniterm's, and exits when the server answers. Mitigation: "At most
   one ended helper remains for each drive" sets its limit.
 - **macOS shows a permission prompt under the helper's name, or refuses the helper** — likelihood: low, impact: high.
-  System logs show that uniterm is held responsible, and the running system names uniterm as the
-  responsible process of the shipped helper. No prompt was seen, so folder permissions under the sandbox profile are
-  unproven, and M2 to M9 build on a helper that runs under it. Mitigation: M10 has the user check a real prompt under the
-  shipped profile, and the helper ships without the profile if permissions fail under it.
+  System logs show that uniterm is held responsible, and the running system names uniterm as the responsible process of
+  the shipped helper. No prompt was seen, so folder permissions under the sandbox profile are unproven, and M2 to M9
+  build on a helper that runs under it. Mitigation: M10 has the user check a real prompt under the shipped profile, and
+  the helper ships without the profile if permissions fail under it.
 - **Real servers behave differently from the probes** — likelihood: medium, impact: high. The probes used loopback
   servers on macOS 26.6.2. A real NAS, AFP, NFSv4, and macOS 27 were not tried. The answer can change how much a helper
   is worth. Mitigation: M10 has the user try a real NAS on macOS 27. Until then, later work builds on the probes.
@@ -360,8 +358,8 @@ Amended 2026-12-24; see Decision Log.
 
 - The helper ships under the sandbox profile. **Folder permissions under it are unproven**, since the test VM raised no
   permission check. M2 to M9 build on a helper whose access to Desktop, Documents, and Downloads under the profile has
-  not been shown on a Mac that asks. See the pending override on "The helper only looks things up, under a read-only
-  sandbox if one works".
+  not been shown on a Mac that asks. M10 tests it. See "The helper only looks things up, under a read-only sandbox if
+  one works".
 - The profile allows by default. It denies writing files and preferences, the network, starting programs, opening apps
   and documents, Apple events, launchd jobs, signals to other processes, and looking up any system service except the
   file events daemon, Launch Services' type database, and Core Services' daemon. Without the preference denial,
@@ -373,8 +371,8 @@ Amended 2026-12-24; see Decision Log.
   opening an IOKit driver, shared memory, and asking about other processes.
 - The denials of opening apps, Apple events, and launchd jobs are tested by asking the kernel what it would answer.
   Nothing attempts them, since an attempt would open an app, ask for consent, or leave a job behind.
-- Every operation in the profile check worked under it in a macOS 26.6.2 VM, on loopback NFS and SMB shares too. A helper
-  that had not made a bookmark followed it there, on the shares and on a disk image.
+- Every operation in the profile check worked under it in a macOS 26.6.2 VM, on loopback NFS and SMB shares too. A
+  helper that had not made a bookmark followed it there, on the shares and on a disk image.
 - No lookup follows a link. A link is reported as itself, with the bytes it holds, and a link on the way to a path fails
   the lookup with `ELOOP`. So uniterm gives the helper paths with their links already followed, `/tmp`, `/var`, and
   `/etc` included. Two things follow by their nature: resolving a bookmark, and a folder watch's stream, whose path is
@@ -436,8 +434,8 @@ Amended 2026-12-24; see Decision Log.
 - The lookup sent last before a crash goes first. A terminal's check goes right after it, and a new terminal's check
   joins at once, so neither waits behind the rest.
 - Once a lookup fails for crashing its helper alone, the crashes before it no longer count against those that wait.
-- A lookup that was out for 8 crashes and was never alone fails. See the pending override on "Panes recover by
-  themselves when a helper goes away".
+- A lookup that was out for 8 crashes and was never alone fails. See "Panes recover by themselves when a helper goes
+  away".
 - A helper that stops before its first reply answers every lookup with "cannot start", and is not sent them again.
 - A lookup that waits counts as waiting even before it has a place. A new lookup behind stuck calls so keeps the helper
   from being ended, as "A stuck helper ends when nobody is waiting" says.
@@ -576,7 +574,7 @@ Amended 2026-12-24; see Decision Log.
 
 ### M5: Drag checks
 
-**Status:** NOT STARTED
+**Status:** IN PROGRESS
 
 - A drag waits no longer than it does today.
 - Stuck drag checks on one drive do not refuse a drag from another.
@@ -596,6 +594,10 @@ Amended 2026-12-24; see Decision Log.
 - A saved tab file is prepared from the file that was checked, not from its path, and its lookup runs in the helper.
 - An open that could not be checked shows a message with a way to try again, and names a relaunch when no helper can
   start.
+- After a drive's helper crashes again and again, the wait before each new helper grows exponentially, up to a stated
+  longest wait. Other drives do not wait.
+
+Amended 2026-12-25; see Decision Log.
 
 ### M7: Folder checks for terminals and other applets
 
@@ -697,8 +699,8 @@ Amended 2026-12-24; see Decision Log.
 - 2026-12-25 (run best guess, override pending): on "The helper only looks things up, under a read-only sandbox if one
   works", the run recommends shipping under the profile with folder permissions under it unproven, until M10 proves
   them. The decision's text is unchanged.
-- 2026-12-25 (run best guess): M10's permission check now runs under the profile the helper ships under, and says that the
-  helper ships without the profile when permissions fail under it. It said neither before.
+- 2026-12-25 (run best guess): M10's permission check now runs under the profile the helper ships under, and says that
+  the helper ships without the profile when permissions fail under it. It said neither before.
 
 - 2026-12-25 (run best guess, correctness fix): on "A stuck helper ends when nobody is waiting", the helper of a drive
   that is no longer mounted is ended once it is idle. The decision's text is unchanged.
@@ -782,6 +784,17 @@ Amended 2026-12-24; see Decision Log.
 - 2026-12-25 (run best guess): "Impacts" said the UTERM-087 entries "get narrower". After M4 each is narrower in one way
   and wider in another. "ADR Deviations" gained entries for ADR-05 P4, on the end of a watch in a helper, and ADR-07 P1,
   on a watch that ends its helper.
+- 2026-12-25: Pending override answered by the user, on "The helper only looks things up, under a read-only sandbox if
+  one works". The profile stays on until tests show that it breaks a lookup, and M10 tests folder permissions. The text
+  said that the helper runs under the profile "when M1 shows that folder permissions and file-type lookups still work
+  under it", and ships without it otherwise. The test VM never asked for a permission, so M1 could not show it.
+- 2026-12-25: Pending override answered by the user, on "Panes recover by themselves when a helper goes away". Retries
+  have an upper limit, so a lookup fails after 8 crashes even when it may have done no harm. The text set no limit. The
+  override on folder watches still waits for an answer.
+- 2026-12-25 (addition): the user recommended an exponential wait between retries, and the decision now says so. After
+  M4 a new helper starts at once after a crash. Only the time that a lookup sent again has the helper to itself doubles.
+- 2026-12-25 (run best guess): M6 gained the check on the wait, since M2 and M4 are finished. It lands before the rest
+  of M6, in a commit of its own.
 
 ## References
 
