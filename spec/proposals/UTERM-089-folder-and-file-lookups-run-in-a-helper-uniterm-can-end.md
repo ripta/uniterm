@@ -219,14 +219,16 @@ viewers alone.
 
 **Decided by:** user, 2026-12-25
 
+### uniterm says nothing about a helper that remains after it quits
+
+On SMB, one ended helper for a drive can stay after uniterm quits, until the server answers. It does no work and exits
+by itself, and the user could do nothing about a message. So uniterm shows none.
+
+**Decided by:** user, 2026-12-25
+
 ## Design Decisions (Open)
 
-### Whether uniterm says that a helper remains after it quits
-
-On SMB, one ended helper for a drive can stay after uniterm quits, until the server answers.
-
-- Say nothing. The process does no work and exits by itself.
-- As an addition, say it once when uniterm quits or next starts, and name the drive.
+None.
 
 ## Risks
 
@@ -371,6 +373,7 @@ that is replaced while it runs can start a helper from the newer build, so both 
   only looks things up, under a read-only sandbox when M1 shows that one works. uniterm checks each step of a path that
   a read scope limits. Viewers' watches, bookmark lookups, and folder listings move to the helper.
 - 2026-12-25 (addition): viewers' reads move to a queue of their own, with a limit for each drive.
+- 2026-12-25: The user chose that uniterm says nothing about a helper that remains after it quits.
 
 ## References
 
