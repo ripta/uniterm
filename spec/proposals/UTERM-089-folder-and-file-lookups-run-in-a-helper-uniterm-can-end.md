@@ -795,6 +795,9 @@ Amended 2026-12-25; see Decision Log.
   M4 a new helper starts at once after a crash. Only the time that a lookup sent again has the helper to itself doubles.
 - 2026-12-25 (run best guess): M6 gained the check on the wait, since M2 and M4 are finished. It lands before the rest
   of M6, in a commit of its own.
+- 2026-12-25 (run best guess): the wait's numbers, for each drive. The first crash has no wait. The second waits 0.5
+  seconds, and each further crash in a row doubles that, up to 8 seconds. The count starts again once a helper has run for
+  10 seconds without a crash. There is no random part, since uniterm is the only client.
 
 ## References
 
