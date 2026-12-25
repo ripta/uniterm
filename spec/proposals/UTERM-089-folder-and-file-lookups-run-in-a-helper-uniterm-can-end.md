@@ -2,7 +2,7 @@
 
 **Status:** accepted
 **Created:** 2026-12-24
-**Updated:** 2026-12-25
+**Updated:** 2026-12-24
 
 ## Dependencies
 
@@ -457,6 +457,7 @@ that is replaced while it runs can start a helper from the newer build, so both 
   scopes, and launch folders are named in M6, M7, and M9, since the settled scope covers them.
 - 2026-12-25: The user accepted the proposal, with the places kept for a terminal's folder check in each drive's
   helper.
+- 2026-12-24: Scheduled as UTERM-089 M1-M9 in queue.md.
 
 ## References
 
