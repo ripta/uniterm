@@ -248,6 +248,9 @@ final class FolderListingTests: XCTestCase {
     streams.append(later.snapshots)
     streams.append(lister.list("/selected", first: true).snapshots)
 
+    // Each is started on the lister's own queue, so all of them wait before one place is freed.
+    lister.settle()
+
     for expected in ["/selected", "/selected-later", "/hidden"] {
       parked.releaseOne()
       let next = await parked.waitUntilParked()

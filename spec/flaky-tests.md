@@ -125,6 +125,18 @@ fixed ones.
 - N: none. The one sighting is local.
 - Status: fixed. With no CI failure it stays under Potential.
 
+### `FolderListingTests.testAListingMarkedFirstGoesAheadOfThoseWaiting`, a place freed before the listings waited
+
+- Seen: 2026-12-25, once, in a full local package run in the VM. It did not run in CI, so it adds nothing to N.
+- Evidence: the hidden tab's listing was read where the selected one's was expected, and the two changed places.
+- Cause: a lister starts each listing on a queue of its own. The test freed the drive's one place without waiting for
+  that, so the listing marked first could be started too late to go first.
+- Reproduced in the VM: with the start of the listing marked first held for 0.5 s, the old test failed, and the fixed
+  test passed.
+- Fix: "Wait for each listing to start before a test frees a place".
+- N: none. The one sighting is local.
+- Status: fixed. With no CI failure it stays under Potential.
+
 ### `BrowserFullscreenUITests.testAPageThatClosesInFullscreenWhileTheAppIsHiddenCrashesNothing`, the app's state read after it is shown again
 
 - Seen: 2026-12-25, once, in CI `app (0)` attempt 2 of #310, run 51704081272. #310 does not touch the browser. The
