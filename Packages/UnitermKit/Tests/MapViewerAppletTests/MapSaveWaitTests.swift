@@ -74,10 +74,11 @@ final class MapSaveWaitTests: XCTestCase {
     let step = HeldStep()
     let written = HeldStep()
 
-    tab.writeFile = { bytes, url, mayReplace in
+    tab.writeFile = { bytes, url, expected, mayReplace in
       if phase == .write { await step.wait() }
 
-      let result = await FileReplacement.write(bytes, to: url, replacingIf: mayReplace)
+      let result = await FileReplacement.write(
+        bytes, to: url, over: expected, replacingIf: mayReplace)
 
       await written.open()
       return result
@@ -207,11 +208,11 @@ final class MapSaveWaitTests: XCTestCase {
     let tab = rig.tab
     let step = HeldStep()
 
-    tab.writeFile = { bytes, url, mayReplace in
+    tab.writeFile = { bytes, url, expected, mayReplace in
       let allowed = mayReplace()
       await step.wait()
 
-      return await FileReplacement.write(bytes, to: url, replacingIf: { allowed })
+      return await FileReplacement.write(bytes, to: url, over: expected, replacingIf: { allowed })
     }
 
     let saving = Task { await tab.save() }
@@ -253,11 +254,11 @@ final class MapSaveWaitTests: XCTestCase {
     let tab = rig.tab
     let step = HeldStep()
 
-    tab.writeFile = { bytes, url, mayReplace in
+    tab.writeFile = { bytes, url, expected, mayReplace in
       let allowed = mayReplace()
       await step.wait()
 
-      return await FileReplacement.write(bytes, to: url, replacingIf: { allowed })
+      return await FileReplacement.write(bytes, to: url, over: expected, replacingIf: { allowed })
     }
 
     let saving = Task { await tab.save() }
@@ -293,8 +294,8 @@ final class MapSaveWaitTests: XCTestCase {
       let reached = AsyncStream.makeStream(of: Void.self)
       let go = DispatchSemaphore(value: 0)
 
-      tab.writeFile = { bytes, url, mayReplace in
-        await FileReplacement.write(bytes, to: url) {
+      tab.writeFile = { bytes, url, expected, mayReplace in
+        await FileReplacement.write(bytes, to: url, over: expected) {
           let early = stopFirst ? nil : mayReplace()
 
           reached.continuation.yield()
@@ -334,7 +335,7 @@ final class MapSaveWaitTests: XCTestCase {
     let parked = HeldStep()
     addTeardownBlock { await parked.open() }
 
-    tab.writeFile = { _, _, _ in
+    tab.writeFile = { _, _, _, _ in
       await parked.wait()
       return .failure(CocoaError(.fileWriteUnknown))
     }
@@ -351,7 +352,7 @@ final class MapSaveWaitTests: XCTestCase {
     XCTAssertFalse(stopped)
     XCTAssertTrue(tab.isDirty)
 
-    tab.writeFile = { await FileReplacement.write($0, to: $1, replacingIf: $2) }
+    tab.writeFile = { await FileReplacement.write($0, to: $1, over: $2, replacingIf: $3) }
     let saved = await tab.save()
     XCTAssertTrue(saved, "a new Save joined the parked one")
 
@@ -445,7 +446,7 @@ final class MapSaveWaitTests: XCTestCase {
     _ = await saving.value
     XCTAssertEqual(try Data(contentsOf: rig.files[0]), rig.originals[0])
 
-    tab.writeFile = { await FileReplacement.write($0, to: $1, replacingIf: $2) }
+    tab.writeFile = { await FileReplacement.write($0, to: $1, over: $2, replacingIf: $3) }
     let saved = await tab.save()
     XCTAssertTrue(saved)
   }

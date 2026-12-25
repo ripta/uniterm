@@ -56,7 +56,7 @@ final class LateSaveOutcomeTests: XCTestCase {
 
     _ = try controller.paneArea.split(first, .row, adding: browser)
 
-    browser.tabSaving.write = { _, _ in
+    browser.tabSaving.write = { _, _, _ in
       started.yield()
 
       for await _ in release { break }

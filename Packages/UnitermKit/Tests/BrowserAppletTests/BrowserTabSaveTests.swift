@@ -325,7 +325,7 @@ final class BrowserTabSaveTests: XCTestCase {
         url: URL(fileURLWithPath: "/nonexistent/held.uniterm-tabs"),
         contentType: TabSetFormat.tabSet.contentType)
     }
-    applet.tabSaving.write = { _, _ in
+    applet.tabSaving.write = { _, _, _ in
       startedSignal.yield()
 
       for await _ in release { break }
@@ -361,7 +361,7 @@ final class BrowserTabSaveTests: XCTestCase {
     let (started, startedSignal) = AsyncStream.makeStream(of: Void.self)
     let (release, releaseSignal) = AsyncStream.makeStream(of: Void.self)
 
-    applet.tabSaving.write = { _, _ in
+    applet.tabSaving.write = { _, _, _ in
       startedSignal.yield()
 
       for await _ in release { break }
@@ -388,6 +388,50 @@ final class BrowserTabSaveTests: XCTestCase {
     XCTAssertTrue(
       posts(host).last?.text.contains("\u{201C}orphan.uniterm-tabs\u{201D}") ?? false,
       posts(host).last?.text ?? "")
+  }
+
+  /// Catches a tab save that replaces a file which appeared at its new name after the panel closed.
+  /// The tabs are encoded after the panel closes and before the write.
+  func testAFileThatAppearsAtTheNewNameIsKeptAndTheErrorSaysSo() async throws {
+    let (applet, host) = try restored([("https://example.com/", "Ex")], selected: 0)
+    let folder = folder()
+
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+
+    let target = folder.appendingPathComponent("Tabs.uris")
+
+    answer(applet, with: target, as: .uriList)
+    applet.tabSaving.onEncode = {
+      try? Data("another program's".utf8).write(to: target)
+    }
+
+    await applet.saveTabsAs()
+
+    XCTAssertEqual(try Data(contentsOf: target), Data("another program's".utf8))
+    XCTAssertEqual(posts(host).map(\.level), [.error])
+    XCTAssertEqual(
+      posts(host).map(\.text),
+      [
+        "\u{201C}Tabs.uris\u{201D} was not saved. A file appeared there, so nothing was replaced. "
+          + "Save again."
+      ])
+  }
+
+  /// Catches a tab save that no longer replaces the file the panel already asked about.
+  func testTheFileThePanelAgreedToReplaceIsReplaced() async throws {
+    let (applet, _) = try restored([("https://example.com/", "Ex")], selected: 0)
+    let folder = folder()
+
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+
+    let target = folder.appendingPathComponent("Tabs.uris")
+
+    try Data("earlier".utf8).write(to: target)
+    answer(applet, with: target, as: .uriList)
+
+    await applet.saveTabsAs()
+
+    XCTAssertNotEqual(try Data(contentsOf: target), Data("earlier".utf8))
   }
 
   /// Catches a save that writes after its pane closed while the panel was up. The user's pick

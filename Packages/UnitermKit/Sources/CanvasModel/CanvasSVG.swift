@@ -13,6 +13,10 @@ public enum CanvasSVGError: Error, Equatable, Sendable {
   /// The output could not take the bytes, as when a disk is full. The text says why.
   case writeFailed(String)
 
+  /// The file at the target was not the one the writer expected, so it was left as it was. The
+  /// text says what was found.
+  case targetChanged(String)
+
   /// A sentence tail a reply or a notice carries as it is. It names the bound.
   public var message: String {
     switch self {
@@ -25,6 +29,9 @@ public enum CanvasSVGError: Error, Equatable, Sendable {
 
     case .writeFailed(let reason):
       return "the file could not be written: \(reason). Nothing was exported"
+
+    case .targetChanged(let found):
+      return found
     }
   }
 }

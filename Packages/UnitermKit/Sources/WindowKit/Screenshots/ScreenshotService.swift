@@ -115,7 +115,10 @@ public final class ScreenshotService {
     ?? FileManager.default.homeDirectoryForCurrentUser
   var timeZone = TimeZone.current
   var encode: @Sendable (CapturedImage) -> Data? = PNGEncoding.encode
-  var writeFile: @Sendable (Data, URL) async -> Result<Void, any Error> = FileReplacement.write
+  var writeFile: @Sendable (Data, URL, FileReplacement.Expected) async -> Result<Void, any Error> =
+    {
+      await FileReplacement.write($0, to: $1, over: $2)
+    }
 
   /// Tells the user a save failed, naming the file. A test replaces it, and the default raises an
   /// alert, since the user chose the file.
@@ -327,17 +330,26 @@ public final class ScreenshotService {
   }
 
   /// Asks where to save, then writes the PNG off the main thread. A failed write raises an alert
-  /// that names the file, and the earlier file stays. Returns the saved file, or nil when the user
-  /// cancelled or the write failed.
+  /// that names the file, and the earlier file stays. So does a write that finds a file the panel
+  /// did not ask about. Returns the saved file, or nil when the user cancelled or the write failed.
   @discardableResult
   func save(
     _ png: Data, request: ScreenshotSaveRequest, over window: NSWindow?
   ) async -> URL? {
     guard let url = await savePicker(request, window) else { return nil }
 
-    switch await writeFile(png, url) {
+    let expected = await FileReplacement.seen(at: url)
+
+    switch await writeFile(png, url, expected) {
     case .success:
       return url
+
+    case .failure(let error) where error is FileReplacement.TargetChanged:
+      alertWriteFailure(
+        "\u{201C}\(url.lastPathComponent)\u{201D} was not saved.",
+        "\(error.localizedDescription) Save again.", window)
+
+      return nil
 
     case .failure(let error):
       alertWriteFailure(

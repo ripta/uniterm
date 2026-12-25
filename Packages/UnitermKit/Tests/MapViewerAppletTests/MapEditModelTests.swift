@@ -415,10 +415,10 @@ final class MapEditModelTests: XCTestCase {
 
     let snapshot = try XCTUnwrap(applet.document)
 
-    applet.writeFile = { [applet] bytes, url, _ in
+    applet.writeFile = { [applet] bytes, url, expected, _ in
       await MainActor.run { applet.addPin(at: GeoCoordinate(latitude: 6, longitude: 6)) }
 
-      return await FileReplacement.write(bytes, to: url)
+      return await FileReplacement.write(bytes, to: url, over: expected)
     }
 
     let saved = await applet.save()

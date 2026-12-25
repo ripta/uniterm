@@ -127,6 +127,16 @@ public final class MapViewerApplet: Applet, SourceReplacing, TabAdding, ViewerTa
   var resolveConflict: @MainActor (String, NSWindow?) async -> SaveConflictChoice =
     MapTab.runConflictAlert
 
+  /// Asks what Save As does when another program wrote its target after the panel closed. It
+  /// never answers revert. Tests replace it.
+  var resolveTaken: @MainActor (String, NSWindow?) async -> SaveConflictChoice =
+    MapTab.runTakenAlert
+
+  /// Asks what Save does when the file was removed since it was read. There is nothing to revert
+  /// to, so it never answers revert. Tests replace it.
+  var resolveRemoved: @MainActor (String, NSWindow?) async -> SaveConflictChoice =
+    MapTab.runRemovedAlert
+
   #if DEBUG
     /// A UI test sets this to hold each map write until it lets it go. A pane takes it as it is
     /// built.
@@ -141,10 +151,11 @@ public final class MapViewerApplet: Applet, SourceReplacing, TabAdding, ViewerTa
       if let hold = holdWrites {
         let note = noteHeldWrite
 
-        return { bytes, url, mayReplace in
+        return { bytes, url, expected, mayReplace in
           await hold()
 
-          let result = await FileReplacement.write(bytes, to: url, replacingIf: mayReplace)
+          let result = await FileReplacement.write(
+            bytes, to: url, over: expected, replacingIf: mayReplace)
 
           note?()
           return result
@@ -152,7 +163,7 @@ public final class MapViewerApplet: Applet, SourceReplacing, TabAdding, ViewerTa
       }
     #endif
 
-    return { await FileReplacement.write($0, to: $1, replacingIf: $2) }
+    return { await FileReplacement.write($0, to: $1, over: $2, replacingIf: $3) }
   }
 
   /// The hooks below reach every tab, now and when one is added. Tests replace them.

@@ -162,13 +162,13 @@ final class MapPinEditingTests: XCTestCase {
     applet.addPin(at: GeoCoordinate(latitude: 1, longitude: 1))
     await settle(applet)
 
-    applet.writeFile = { [applet] bytes, url, _ in
+    applet.writeFile = { [applet] bytes, url, expected, _ in
       await MainActor.run {
         applet.addPin(at: GeoCoordinate(latitude: 2, longitude: 2))
       }
       await applet.editing?.value
 
-      return await FileReplacement.write(bytes, to: url)
+      return await FileReplacement.write(bytes, to: url, over: expected)
     }
 
     let saved = await applet.saveAs()
@@ -1043,7 +1043,7 @@ final class PinEditSafetyTests: XCTestCase {
     let (started, startedSignal) = AsyncStream.makeStream(of: Void.self)
     let (release, releaseSignal) = AsyncStream.makeStream(of: Void.self)
 
-    applet.writeFile = { _, _, _ in
+    applet.writeFile = { _, _, _, _ in
       startedSignal.yield()
 
       for await _ in release { break }
@@ -1081,7 +1081,7 @@ final class PinEditSafetyTests: XCTestCase {
     let (started, startedSignal) = AsyncStream.makeStream(of: Void.self)
     let (release, releaseSignal) = AsyncStream.makeStream(of: Void.self)
 
-    applet.writeFile = { _, _, _ in
+    applet.writeFile = { _, _, _, _ in
       startedSignal.yield()
 
       for await _ in release { break }
@@ -1122,7 +1122,7 @@ final class PinEditSafetyTests: XCTestCase {
     let (release, releaseSignal) = AsyncStream.makeStream(of: Void.self)
 
     applet.chooseSaveLocation = { _, _ in target }
-    applet.writeFile = { _, _, _ in
+    applet.writeFile = { _, _, _, _ in
       startedSignal.yield()
 
       for await _ in release { break }

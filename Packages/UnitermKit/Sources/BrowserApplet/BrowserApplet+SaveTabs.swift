@@ -17,7 +17,9 @@ struct TabSaving {
   var choose: SavePicker = SystemSavePanel.pick
 
   /// Writes the file beside its target and swaps it in, off the main thread.
-  var write: @Sendable (Data, URL) async -> Result<Void, any Error> = FileReplacement.write
+  var write: @Sendable (Data, URL, FileReplacement.Expected) async -> Result<Void, any Error> = {
+    await FileReplacement.write($0, to: $1, over: $2)
+  }
 
   /// The largest file a save writes.
   var limit = TabSet.maximumFileBytes
@@ -128,6 +130,9 @@ extension BrowserApplet {
     let onEncode = tabSaving.onEncode
     let route = host?.outcomeRoute()
 
+    // The panel has just closed, so what is there now is what its Replace question covered.
+    let expected = await FileReplacement.seen(at: choice.url)
+
     let encoded = await Task.detached(priority: .userInitiated) {
       () -> Result<Data, TabSet.EncodeFailure> in
       onEncode?()
@@ -156,7 +161,7 @@ extension BrowserApplet {
           + "the limit for a tab file.")
 
     case .success(let bytes):
-      switch await tabSaving.write(bytes, choice.url) {
+      switch await tabSaving.write(bytes, choice.url, expected) {
       case .success:
         tellTabSave(route, .info, "Saved the tabs as \(name).")
 
@@ -164,8 +169,10 @@ extension BrowserApplet {
 
       case .failure(let error):
         let text =
-          "\(name) could not be saved: \(error.localizedDescription) "
-          + "Any earlier file of that name is unchanged."
+          error is FileReplacement.TargetChanged
+          ? "\(name) was not saved. \(error.localizedDescription) Save again."
+          : "\(name) could not be saved: \(error.localizedDescription) "
+            + "Any earlier file of that name is unchanged."
 
         tellTabSave(route, .error, text)
 

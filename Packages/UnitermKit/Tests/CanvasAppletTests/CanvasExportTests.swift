@@ -168,6 +168,47 @@ final class CanvasExportTests: XCTestCase {
     return try Data(contentsOf: target)
   }
 
+  /// Catches an export that replaces a file which appeared at its new name after the panel closed.
+  /// The measure is made on the writing thread before the file is streamed, so it stands in for the
+  /// other program.
+  func testAFileThatAppearsAtTheExportsNewNameIsKept() async throws {
+    let canvas = harness()
+    let target = temporaryFile("appeared.svg")
+
+    let host = RecordingHost()
+
+    canvas.applet.host = host
+    draw(canvas)
+    canvas.applet.exporting.choose = { _, _ in SavePanelChoice(url: target, contentType: .svg) }
+    canvas.applet.exporting.measure = {
+      try? Data("another program's".utf8).write(to: target)
+
+      return CanvasFonts()
+    }
+
+    await canvas.applet.exportSVG()
+
+    XCTAssertEqual(try Data(contentsOf: target), Data("another program's".utf8))
+    XCTAssertEqual(
+      host.posts.last?.text,
+      "\u{201C}\(target.lastPathComponent)\u{201D} was not exported. A file appeared there, so "
+        + "nothing was replaced. Export again.")
+  }
+
+  /// Catches an export that no longer replaces the file the panel already asked about.
+  func testTheExportReplacesTheFileThePanelAgreedTo() async throws {
+    let canvas = harness()
+    let target = temporaryFile("taken.svg")
+
+    try Data("earlier".utf8).write(to: target)
+    draw(canvas)
+    canvas.applet.exporting.choose = { _, _ in SavePanelChoice(url: target, contentType: .svg) }
+
+    await canvas.applet.exportSVG()
+
+    XCTAssertTrue(try String(contentsOf: target, encoding: .utf8).contains("<svg"))
+  }
+
   // MARK: A program's export
 
   /// Catches a program's export that differs from the user's file, and chunks whose offsets do not
