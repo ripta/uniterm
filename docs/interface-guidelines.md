@@ -8,7 +8,8 @@ They cover uniterm and its built-in applets. Read them before adding or changing
 
 ## Standard Keys
 
-When an Apple app has the same action, use its title and its key. Preview is the reference for viewing.
+When an Apple app has the same action, use its title and its key. Preview is the reference for viewing. Apple Maps is
+the reference for the map.
 
 | Action | Key |
 |--------|-----|
@@ -17,6 +18,10 @@ When an Apple app has the same action, use its title and its key. Preview is the
 | Zoom In | Cmd-Plus |
 | Zoom Out | Cmd-Minus |
 | Reload | Cmd-R |
+| Default Zoom, in the map | Cmd-0 |
+
+A map has no actual size. In the map, Cmd-0 is Default Zoom, as in Apple Maps. Zoom to Fit Pins is the map's Zoom to
+Fit, and takes Cmd-9.
 
 - An action keeps its key in every applet that has it. A key means one action across applets.
 - An applet may add words to a title that say what the action applies to, such as "Reload Folder". The key stays.
