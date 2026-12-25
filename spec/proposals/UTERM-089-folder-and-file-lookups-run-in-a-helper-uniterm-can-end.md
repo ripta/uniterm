@@ -127,9 +127,14 @@ uniterm quits. A VM check saw NFS and SMB shares get a new identity at every mou
 ### Each drive has its own helper, and a link is looked up by the drive it leads to
 
 Each mounted volume gets a helper of its own, with a stated number of calls at once. uniterm picks the helper from the
-system's mount table, which it reads without asking any server. A link is resolved one step at a time, and each step
-goes to the helper of the volume it leads to. A mount point inside a folder is found in the mount table first, since
-even a look at it asks the mounted server. A dead drive then ties up only its own helper, and never the local disk's.
+system's mount table, which it reads without asking any server. A mount point inside a folder is found in the mount
+table first, since even a look at it asks the mounted server. A dead drive then ties up only its own helper, and never
+the local disk's.
+
+A link's target goes whole, with what follows it, to the helper of the drive that the mount table says holds it. That
+helper follows no link. A link on the way sends uniterm back to one step at a time, and each step goes to the helper of
+the volume it leads to. A target that passes through a mount inside another mount, or under an automount, is always
+stepped.
 
 A path's walk can so pass from one helper to the next. "uniterm checks each step of a path that a read scope limits"
 fits that.
@@ -138,12 +143,9 @@ Rejected: following links inside a volume's helper, since a link on the local di
 local helper. One helper for each pane, since a pane's healthy lookups would wait behind its stuck one. One helper that
 is replaced when stuck, since each new try on a dead drive could leave one more stuck helper.
 
+Amended 2026-12-25; see Decision Log.
+
 **Decided by:** user, 2026-12-25
-**Pending override:** a link's target is not resolved one step at a time when one helper can be asked about all of it.
-The whole target, with what follows it, goes to the helper of the drive the mount table says holds it. That helper
-follows no link, and a link on the way sends uniterm back to one step at a time. A target that passes through a mount
-inside another mount, or under an automount, is still stepped. So the drives that hold the folders on the way are no
-longer asked first, each through its own helper. Recommended by work-queue (UTERM-089 M5, run best guess).
 
 ### A pane waits on a drive while one of its lookups is pending
 
@@ -583,13 +585,11 @@ Amended 2026-12-24; see Decision Log.
 
 **Status:** DONE
 
-- A drag waits no longer than it does today.
+- A drag waits half a second at most, as it does today. A healthy drag of many links may take longer than it does today,
+  since a helper looks each link up before the drag starts.
 - Stuck drag checks on one drive do not refuse a drag from another.
 
-**Pending override:** the first check is met for the half-second limit, but not for a healthy drag of many links. A
-helper now looks each link up before the drag starts, so that a link to a dead drive cannot hold the main thread. 500
-links take about 55 milliseconds to a sibling, about 60 to targets 12 names deep, and about 270 where the target's path
-goes through a link 8 names deep, against under 1 before. Recommended by work-queue (UTERM-089 M5).
+Amended 2026-12-25; see Decision Log.
 
 **As built:**
 
@@ -611,8 +611,7 @@ goes through a link 8 names deep, against under 1 before. Recommended by work-qu
   check beside another call is laid to neither.
 - A refusal names the folder, or the first row that did not answer and how many more. A drag whose files cannot be
   checked is refused, and the popover says why.
-- The first check is not fully met. The half-second limit is unchanged, but a healthy drag of many links takes longer
-  than it did, since a helper looks each link up. 500 links to a sibling took under 1 millisecond before and take about
+- The half-second limit is unchanged, but a healthy drag of many links takes longer than it did, since a helper looks each link up. 500 links to a sibling took under 1 millisecond before and take about
   55 now. 500 links to targets 12 names deep, in one folder or each in its own, take about 60, and about 73 with every
   core busy. Where the target's path goes through a link 8 names deep, they take about 270, and with every core busy 1
   or 2 drags in 50 passed half a second. Such a drag is refused where it started before. That cost grows with how deep
@@ -639,7 +638,7 @@ goes through a link 8 names deep, against under 1 before. Recommended by work-qu
 
 ### M6: Opening files
 
-**Status:** NOT STARTED
+**Status:** IN PROGRESS
 
 - Looking up files on a dead drive does not delay a file from another drive, and holds none of Swift's shared threads.
   The viewers' own reads are not covered here.
@@ -891,6 +890,12 @@ Amended 2026-12-25; see Decision Log.
 - 2026-12-25 (run best guess): a target whose path goes through another link still costs more lookups the deeper that
   link is. M6 fixes it and not M5, since M6 changes the helper's messages and its scoped opens need the same walk. M6
   gained a check for it.
+- 2026-12-25: Pending override answered by the user, on "Each drive has its own helper, and a link is looked up by the
+  drive it leads to". A link's target goes whole to the drive that holds it. The text said "A link is resolved one step
+  at a time, and each step goes to the helper of the volume it leads to."
+- 2026-12-25: Pending override answered by the user, on M5's first check. It said "A drag waits no longer than it does
+  today." The user accepted that a healthy drag of many links takes longer. A drag of 500 links takes about 55
+  milliseconds. M6 still has the check on a target whose path goes through another link.
 
 ## References
 

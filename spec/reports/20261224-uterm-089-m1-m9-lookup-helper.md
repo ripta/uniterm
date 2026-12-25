@@ -14,7 +14,7 @@ drive, so a drive that stops answering cannot hold back the others. This report 
 | UTERM-089 M3 | DONE |
 | UTERM-089 M4 | DONE |
 | UTERM-089 M5 | DONE |
-| UTERM-089 M6 | QUEUED |
+| UTERM-089 M6 | IN PROGRESS |
 | UTERM-089 M7 | QUEUED |
 | UTERM-089 M8 | QUEUED |
 | UTERM-089 M9 | QUEUED |
@@ -67,17 +67,15 @@ then pile up on the local disk until the prompt is answered.
    pane recovers by itself, at most once in 60 seconds. New watches wait up to 8 seconds behind a lookup that is sent
    again.
 
-6. **A drag of many links takes longer than it did.** M5's first check says that a drag waits no longer than it does
-   today. The half-second limit is unchanged, and a drag of files takes about a millisecond. A drag of 500 links takes
-   about 55 milliseconds, where it took under 1. Where the targets go through another link 8 names deep, it takes about
-   270, and on a busy Mac 1 or 2 drags in 50 were refused. M6 has a check that removes that last case.
+6. **Answered 2026-12-25: a drag of many links may take longer than it did.** The half-second limit stays. M6 has a check
+   on the one case that was still refused at times, a target whose path goes through another link.
 
-7. **Stuck drag checks differ from three texts in UTERM-087 that the user accepted or decided.** The limit of 4 is now
-   for each drive. A drag is also refused when its files cannot be checked at all, such as on a read error. It started
-   before.
+7. **Answered 2026-12-25: the limit of 4 stuck drag checks is for each drive, and a drag whose files cannot be checked is
+   refused.** Three smaller effects are still pending in UTERM-087. A repeat drag starts a second check. Drag checks
+   share places with other lookups on their drive. A stuck drag check can end its drive's helper, and the folder watches
+   there with it.
 
-8. **A link's target is looked up whole, not one step at a time.** The user decided on steps. The helper still follows
-   no link. Targets under an automount, or inside a mount that is inside another, are still stepped.
+8. **Answered 2026-12-25: a link's target is looked up whole.** The helper still follows no link.
 
 ## Best guesses from the plan
 

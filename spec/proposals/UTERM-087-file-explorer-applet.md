@@ -97,14 +97,14 @@
   app unaffected. The checks run on a queue of their own, but a queue draws on the threads the whole app shares, so the
   queue alone would not. They take none of the places of listings or folder checks. Accepted by the user for now,
   2026-12-24. Amended 2026-12-24; see Decision Log.
-  **Pending override:** UTERM-089 M5 changed what this entry describes, and the user has not accepted the change. Drag
-  checks run in the lookup helpers. Narrower: a stuck check holds no thread in uniterm and refuses no drag from another
-  drive. Its helper is ended once nobody waits on the drive. Wider: the limit of 4 stuck checks is for each drive, with
-  no total. A repeat drag of the same files starts a second check. The 4 places are shared with the lookups of link
-  kinds, and drag checks now take places that listings and folder checks use. A stuck check can end its drive's helper,
-  and the folder watches there with it. A drag is also refused when its files cannot be checked at all, such as on an
-  input or output error, a stale file handle, or a helper that cannot start. Such a drag started before. Recommended by
-  work-queue (UTERM-089 M5).
+  UTERM-089 M5 moved the checks into the lookup helpers. A stuck check holds no thread in uniterm. The limit of 4 is for
+  each drive, so it refuses no drag from another drive. A drag is also refused when its files cannot be checked at all,
+  such as on an input or output error, a stale file handle, or a helper that cannot start. Accepted by the user,
+  2026-12-25.
+  **Pending override:** UTERM-089 M5 also changed these parts, which the user has not been asked about. A repeat drag of
+  the same files starts a second check. The 4 places are shared with the lookups of link kinds, and drag checks now take
+  places that listings and folder checks use. A stuck check's helper is ended once nobody waits on the drive, and the
+  folder watches there end with it. Recommended by work-queue (UTERM-089 M5).
 
 ## Summary
 
@@ -458,24 +458,16 @@ Decision: the user picks several rows, with Shift and Cmd clicks as in any macOS
   and names it in the status line.
 - A drag is all or nothing. When any row it would carry cannot go, nothing is dragged, and a popover beside the row the
   user tried to drag says why. Names with invalid characters are shown in it, with a Deselect Them button.
-- A drag of more than 500 rows, one whose files do not answer in time, one made while four checks of dragged files are
-  stuck, and one from a folder whose real path is not known use the same popover, with no button. The status line and
-  VoiceOver still say it.
+- A drag of more than 500 rows, one whose files do not answer in time or cannot be checked, one made while four checks
+  of dragged files are stuck on the same drive, and one from a folder whose real path is not known use the same popover,
+  with no button. The status line and VoiceOver still say it.
 - Opening several files goes through the host's batch open, which asks before a large batch. Opening several folders
   opens each in a tab of its own.
 - Rename is available with exactly one row picked.
 
 Rationale: with one row, clearing ten files takes ten steps. A drag that carried part of a pick would look like a
 whole one. A name shown repaired may be another file's, and AppKit's look at each dragged file holds the main thread
-for as long as there are files, or for as long as their mount does not answer. A stuck check holds a thread the whole
-app shares. See "ADR Deviations".
-
-Amended 2026-12-24; see Decision Log.
-
-**Pending override:** UTERM-089 M5 changed what this decision describes, and the user has not accepted the change. "Four
-checks of dragged files are stuck" now means four on the same drive, so a drag from another drive starts. A drag is also
-refused, with the same popover, when its files cannot be checked. A stuck check holds no thread in uniterm. See "ADR
-Deviations". Recommended by work-queue (UTERM-089 M5).
+for as long as there are files, or for as long as their mount does not answer. See "ADR Deviations".
 
 Amended 2026-12-25; see Decision Log.
 
@@ -1193,14 +1185,10 @@ What shipped:
   UTF-8, and one from a folder whose real path is not known carry nothing. A popover beside the pressed row says why,
   and for bad names offers to take them out of the pick
 - Starting a drag runs no file-system call of uniterm's own on the main thread. AppKit asks the disk about each dragged
-  file there, so a drag starts only once the files have answered a look off that thread, and at most 4 such looks are
-  out at once in the app. See "ADR Deviations"
+  file there, so a drag starts only once the files have answered a look in the lookup helpers, and at most 4 such looks
+  are out at once for each drive. See "ADR Deviations"
 
-**Pending override:** UTERM-089 M5 changed what the last check describes, and the user has not accepted the change. The
-look runs in the lookup helpers, and at most 4 stuck ones are out for each drive, with no total for the app.
-Recommended by work-queue (UTERM-089 M5).
-
-Amended 2026-12-24; see Decision Log.
+Amended 2026-12-25; see Decision Log.
 
 **As built:**
 
@@ -1788,6 +1776,11 @@ Amended 2026-12-24; see Decision Log.
   text of each is unchanged.
 - 2026-12-25: UTERM-089 M5 moved the check of dragged files into the lookup helpers. An M8 as-built line now says so.
   The entry on a stuck drag check, "Several rows can be picked", and an M8 check each gained a Pending override line.
+- 2026-12-25: Pending override answered by the user, on "Several rows can be picked", an M8 check, and part of the "ADR
+  Deviations" entry on a stuck drag check. The limit of 4 stuck checks is for each drive, and a drag whose files cannot
+  be checked is refused. The decision said "one made while four checks of dragged files are stuck". It also said that a
+  stuck check "holds a thread the whole app shares". The M8 check said "a look off that thread, and at most 4 such looks
+  are out at once in the app". The entry keeps a Pending override on the parts the user has not been asked about.
 
 ## References
 
