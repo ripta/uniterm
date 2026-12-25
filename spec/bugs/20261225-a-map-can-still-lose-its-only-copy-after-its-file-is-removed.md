@@ -1,14 +1,13 @@
 # A map can still lose its only copy after its file is removed
 
-**Status:** open
+**Status:** fixed
 **Observed:** 2026-12-25
-**Validation:** cases 1, 2, and 4 reproduced by package tests run on the old code, and fixed. Case 3 traced through the
-code, not run. See Fixed.
+**Validation:** all four cases reproduced by package tests run on the old code. Not run by hand in the app. See Fixed.
 
 ## Observed
 
-A map whose file was removed is kept in memory and counts as unsaved. Four paths could still let that copy go. All but
-the third are fixed. See Fixed.
+A map whose file was removed is kept in memory and counts as unsaved. Four paths could still let that copy go. All
+four are fixed. See Fixed.
 
 1. A map with unsaved edits whose file is removed. Undo back to the saved state, and the tab counts as saved. A close
    drops it without asking.
@@ -26,7 +25,8 @@ In `Packages/UnitermKit/Sources/MapViewerApplet/MapViewerApplet.swift`:
 - `isDirty` compared the document with the bytes last saved. A tab with edits was not marked as kept when its file went.
 - A reopen that could not read its file let its unsaved pins go. `saveForClose` then reached `guard let document else {
   return true }`.
-- `load` drops the pins of a reopened tab before the new file is read.
+- Opening a file into a reopened tab that had not read its own dropped its pins with no question, since the discard
+  question looked only at a document.
 - A file that came back with other content was read again unless the tab held an undo or a redo.
 
 ## Fix
@@ -71,3 +71,13 @@ error.
 The new tests for this case failed on the code before it. `testUnsavedPinsThatCannotComeBackPostAnError` pinned the
 old error and is removed, and `testARestoreOriginErrorTakesATurn` became
 `testARestoreThatCannotReadItsFileKeepsThePinsAndRaisesNoError`.
+
+Case 3. A file opened into a reopened tab that has not read its own now asks the discard question a tab with edits asks.
+A decline keeps the pins, and a discard drops them with no error. Clear File Pins had the same gap and asks too. `load`
+is unchanged. It asks no tab anything, and the app calls it only on a new tab.
+
+A save for a close whose tab closed while the file was still being read returned true with nothing written. The close
+and the quit that asked for the save act on that answer, and a quit would have lost the pins the closed record carries.
+It now returns false while the closed tab holds unsaved pins.
+
+The new tests for these failed on the code before them.

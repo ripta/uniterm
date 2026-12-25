@@ -891,6 +891,102 @@ final class MapKeptFileTests: XCTestCase {
     XCTAssertEqual(host.posts.filter { $0.level == .error }.map(\.text), [])
   }
 
+  /// A closed tab with a third pin that its file does not hold, brought back and not yet read.
+  private func unreadReopened() async throws -> (
+    Rig, MapViewerApplet, RecordingHost, pins: Data?
+  ) {
+    let rig = try await editedRig()
+    let reopened = try MapViewerApplet(
+      restoring: rig.applet.describe(), directories: DirectoryResolver.testing())
+    let host = RecordingHost()
+
+    reopened.host = host
+    addTeardownBlock { @MainActor in reopened.close() }
+
+    return (rig, reopened, host, rig.tab.document)
+  }
+
+  /// Catches a file opened into a reopened tab that has not read its own, or is still reading it,
+  /// that drops the tab's unsaved pins without the question a tab with edits asks, or reports
+  /// them lost after the user agreed to discard them.
+  func testAFileOpenedIntoAnUnreadReopenedTabAsksBeforeItDropsThePins() async throws {
+    for isReading in [false, true] {
+      for discards in [false, true] {
+        let (rig, reopened, host, pins) = try await unreadReopened()
+        let other = try rig.scratch.write("other.geojson", Self.collection("Other"))
+        let context = "reading: \(isReading), discards: \(discards)"
+        let tab = reopened.selected
+        var own: HeldStep?
+
+        if isReading {
+          own = holdFirstRead(tab)
+          reopened.start(origin: .user)
+          await own?.entered()
+        }
+
+        host.answer = discards
+
+        let load = reopened.beginAsideLoad(of: other, startDirectory: rig.scratch.url.path)
+        let result = await load.result
+
+        XCTAssertEqual(host.confirmations.count, 1, context)
+
+        await own?.open()
+        reopened.start(origin: .user)
+        await tab.untilSettled()
+        await tab.editing?.value
+
+        if discards {
+          XCTAssertNoThrow(try result.get(), context)
+          XCTAssertEqual(reopened.filePinsShown.map(\.label), ["Other"], context)
+          XCTAssertFalse(tab.hasUnsavedWork, context)
+        } else {
+          XCTAssertThrowsError(try result.get(), context)
+          XCTAssertEqual(tab.document, pins, context)
+          XCTAssertTrue(tab.hasUnsavedWork, context)
+        }
+
+        XCTAssertEqual(host.posts.filter { $0.level == .error }.map(\.text), [], context)
+      }
+    }
+  }
+
+  /// Catches Clear File Pins dropping the pins of a reopened tab that has not read its file, with
+  /// no question first.
+  func testClearingAnUnreadReopenedTabAsksBeforeItDropsThePins() async throws {
+    for discards in [false, true] {
+      let (_, reopened, host, _) = try await unreadReopened()
+      let context = "discards: \(discards)"
+
+      host.answer = discards
+      reopened.clearFile()
+      await reopened.asking?.value
+
+      XCTAssertEqual(host.confirmations.count, 1, context)
+      XCTAssertEqual(reopened.selected.hasUnsavedWork, !discards, context)
+      XCTAssertEqual(reopened.selected.displayName == "a.geojson", !discards, context)
+      XCTAssertEqual(host.posts.filter { $0.level == .error }.map(\.text), [], context)
+    }
+  }
+
+  /// Catches a save for a close that reports success when its tab closed while the file was still
+  /// being read. Nothing was written, and a quit that went on would lose the pins.
+  func testASaveAtACloseOfATabThatClosesWhileItReadsDoesNotReportSuccess() async throws {
+    let (rig, reopened, _, _) = try await unreadReopened()
+    let read = holdFirstRead(reopened.selected)
+    let listed = reopened.unsavedWork
+    let saving = Task { await reopened.saveUnsavedWork(listed) }
+
+    await read.entered()
+    reopened.close()
+    await read.open()
+
+    let saved = await saving.value
+
+    XCTAssertFalse(saved)
+    XCTAssertEqual(try Data(contentsOf: rig.file), rig.saved)
+  }
+
   /// Makes the tab's first read of its file take the bytes and then wait, so it holds what the
   /// file held when it started. Later reads pass.
   private func holdFirstRead(_ tab: MapTab) -> HeldStep {

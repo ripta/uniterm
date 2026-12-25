@@ -510,7 +510,7 @@ final class MapTab: ViewerTab {
 
   /// Loads `file` beside the map. The old pins, the document, its edits, and its undo steps stay
   /// until the file has parsed. The discard question is asked then, when the tab has unsaved
-  /// edits, and a later choice makes its answer do nothing. A failure throws and changes nothing.
+  /// work, and a later choice makes its answer do nothing. A failure throws and changes nothing.
   func beginAsideLoad(of file: URL, startDirectory: String) -> AsideLoad {
     aside?.cancel()
     endQuestion()
@@ -617,7 +617,7 @@ final class MapTab: ViewerTab {
 
     var stale = savesStarted != saves
 
-    if !stale, isDirty {
+    if !stale, hasUnsavedWork {
       let asked = edits
       let confirmed =
         await pane?.confirm(
@@ -644,7 +644,8 @@ final class MapTab: ViewerTab {
     _ file: URL, startDirectory: String, source: ResolvedSource,
     read: (layer: GeoFileLayer, bytes: Data), index: PinAddressIndex
   ) {
-    dropUnsavedFromUndo()
+    // The user was asked about any pins a closed tab carried, so they go in silence.
+    unsavedFromUndo = nil
     opening?.cancel()
     opening = nil
     openGeneration += 1
@@ -938,7 +939,7 @@ final class MapTab: ViewerTab {
   /// The layer keeps its default accent. Unsaved edits are asked about first, since the clear
   /// cannot be undone.
   func clearFile() {
-    guard isDirty || isSaving else {
+    guard hasUnsavedWork || isSaving else {
       clearFileNow()
       return
     }
@@ -961,7 +962,7 @@ final class MapTab: ViewerTab {
   private func mayClear(lifetime: LinkLifetime) async -> Bool {
     while true {
       guard await waitOutSaves(lifetime: lifetime) else { return false }
-      guard isDirty else { return true }
+      guard hasUnsavedWork else { return true }
 
       let asked = edits
       let request = AppletConfirmation(
@@ -977,7 +978,7 @@ final class MapTab: ViewerTab {
 
   private func clearFileNow() {
     supersedeAside()
-    dropUnsavedFromUndo()
+    unsavedFromUndo = nil
     opening?.cancel()
     opening = nil
     openGeneration += 1
@@ -1668,7 +1669,9 @@ extension MapTab {
 
       await tab.loadForSave(origin: origin)
 
-      guard !tab.closed else { return true }
+      // A tab that closed during the read wrote nothing. A quit that went on as if it had saved
+      // would lose the pins its closed record carries.
+      guard !tab.closed else { return !tab.hasUnsavedWork }
       guard !run.ticket.isStopped, dropped == tab.restoredPinsDropped else { return false }
 
       return await tab.performSave(run)
