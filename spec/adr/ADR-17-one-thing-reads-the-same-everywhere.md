@@ -5,14 +5,11 @@
 
 ## Context
 
-uniterm shows the same kinds of thing in many places. The app itself has windows, panes, the main menu, the command
-palette, and right-click and pop-up menus. Each built-in applet has its own content: the terminal, the browser, the
-canvas, the REPL, the Questions pane, the file explorer, and the data, text, image, and map viewers. Tabs, buttons,
-palette items, menu items, actions, and markers appear across them. Each place is built by its own code, so each can
-drift to its own look, its own wording, and its own behavior.
+uniterm shows the same kinds of thing in many places, in the app itself and in each built-in applet. Each place is
+built by its own code, so each can drift to its own look, its own wording, and its own behavior.
 
-When they drift, the user has to learn the same thing again in each place. A tab that closes one way in the terminal
-and another way in a viewer cannot be predicted in a third applet.
+When they drift, the user has to learn the same thing again in each place. A tab that closes one way in one applet
+and another way in the next cannot be predicted in a third.
 
 Wording is one case. uniterm names the same action or object in several places. The main menu, the command palette,
 right-click menus, pop-up menus, and markers such as badges and outlines can each show it.
