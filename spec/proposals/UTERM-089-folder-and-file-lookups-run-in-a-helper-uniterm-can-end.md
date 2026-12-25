@@ -319,8 +319,7 @@ that is replaced while it runs can start a helper from the newer build, so both 
 - Looking up files on a dead drive does not delay a file from another drive, and holds none of Swift's shared threads.
   The viewers' own reads are not covered here.
 - An open whose lookup has not answered shows a notice with Cancel, and Cancel withdraws the lookup.
-- A file swapped between the check and the open is refused, for each kind of open that "How the helper returns an opened
-  file" covers.
+- A viewer reads the file that the helper checked and opened, also when another file takes its path in between.
 - A name outside a read scope is never looked up, by the helper or by uniterm. A test records each lookup.
 
 ### M7: Folder checks for terminals and other applets
