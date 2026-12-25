@@ -7,7 +7,7 @@
 ## Observed
 
 Found by a survey of the built-in applets against ADR-17, principle P2. The ADR is
-`spec/adr/ADR-17-interface-consistency.md`, and its status is proposed.
+`spec/adr/ADR-17-interface-consistency.md`, and its status is accepted.
 
 The tab commands are New Tab, Select Next Tab, Select Previous Tab, Select Tab 1 to 8, and Select Last Tab. The app
 has one shared set. The data, text, image, and map viewers use it, and so does the file explorer. The terminal, the
