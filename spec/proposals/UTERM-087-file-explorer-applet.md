@@ -1703,6 +1703,11 @@ Amended 2026-12-24; see Decision Log.
   Trash, and an open act on every picked row." The override left a row whose name is not valid UTF-8 out of an open,
   opened the rest, and named it in the status line. The user chose the override. An open changes no file, so a row left
   out does no harm, and one bad name does not hold back the others.
+- 2026-12-25: Evidence that ADR-19 cuts across the system. A review traced the places that refuse or mark a name they
+  cannot keep exactly: the explorer's open and drag, reads that a scope limits, the image viewer's folder listing,
+  images in Markdown documents, the `uniterm` command and script input files, controller packages, the paths of
+  running programs, and inherited search paths. UTERM-089 plans one more, for names sent to its helper. Not every place
+  that acts on a file by name was listed and checked.
 - 2026-12-25: ADR candidate (cuts across the system): when the file, row, or other item that was chosen has changed or
   gone by the time uniterm acts, uniterm stops or asks again, and does not act on what took its place. It was part of
   ADR-19 until the user had that cut back. Undecided: it must first say what counts as the same file, and three open
