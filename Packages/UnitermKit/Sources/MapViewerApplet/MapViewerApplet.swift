@@ -195,9 +195,13 @@ final class MapTab: ViewerTab {
   private(set) var watcher: FileWatcher?
   private var changedOnDisk = false
 
-  /// True once the file could not be read back into the tab. No file holds the map for certain
-  /// then, so it counts as unsaved, and no file replaces it on its own. It ends when the file holds
-  /// the map again, or with a Save, a Save As, or a Revert.
+  /// True once the tab has found that its file no longer holds what the tab last read or saved:
+  /// the file is gone, cannot be read, or holds something else. The tab may hold the only copy of
+  /// that map then. So it counts as unsaved even when undo takes every edit back, and no file
+  /// replaces it on its own.
+  ///
+  /// It ends when the file holds those bytes or the tab's pins again, or with a Save, a Save As, or
+  /// a Revert.
   private var isKept = false
 
   /// Why a kept map's file was not read, as the status bar says it. Nil once the file has changed
@@ -778,10 +782,11 @@ final class MapTab: ViewerTab {
       // close. They are saved.
       guard unsaved.document != read.bytes else { return }
 
-      // Pins with no edit are carried only for a kept map, which stays one.
-      isKept = unsaved.document == unsaved.base
+      // A file changed since the close no longer holds what the pins were edited from, so the map
+      // is a kept one.
       savedDocument = unsaved.base ?? read.bytes
       changedOnDisk = savedDocument != read.bytes
+      isKept = changedOnDisk
       changedOnDiskOrigin = origin
       replaceDocument(with: unsaved.document, registeringUndo: false, origin: origin)
     } else {
@@ -1197,7 +1202,7 @@ extension MapTab {
   nonisolated static let unsavedKey = "unsavedDocument"
 
   /// True when the pins differ from the file on disk, when a tab with no file holds pins, or when
-  /// the file could not be read again.
+  /// the map is a kept one.
   var isDirty: Bool { document != nil && (document != savedDocument || isKept) }
 
   /// The file's name, or what an unsaved map is called.
@@ -1772,6 +1777,12 @@ extension MapTab {
       }
 
       if onDisk != savedDocument {
+        // Some drives report no change, so a save may be what finds it.
+        if onDisk != document {
+          isKept = true
+          refresh()
+        }
+
         guard let pane else { return false }
 
         pane.select(self)
@@ -2125,6 +2136,7 @@ extension MapTab {
 
   private func keepEdits(because reason: String?) {
     opening = nil
+    isKept = true
     alert(
       .warning,
       "\u{201C}\(displayName)\u{201D} was not read again, so your edits are kept. "
@@ -2370,6 +2382,7 @@ extension MapTab {
   /// Says the file changed and the tab did not take it, since it holds edits or a kept map. That
   /// is what is true now, and an earlier reason a kept map's file was not read no longer is.
   private func noteUnreadChange() {
+    isKept = true
     changedOnDisk = true
     changedOnDiskOrigin = .reload
     keptReason = nil

@@ -2,13 +2,13 @@
 
 **Status:** open
 **Observed:** 2026-12-25
-**Validation:** case 4 reproduced by package tests run on the old code, and fixed. Cases 1 to 3 traced through the code,
-not run. See Fixed.
+**Validation:** cases 1 and 4 reproduced by package tests run on the old code, and fixed. Cases 2 and 3 traced through
+the code, not run. See Fixed.
 
 ## Observed
 
 A map whose file was removed is kept in memory and counts as unsaved. Four paths could still let that copy go. The
-fourth is fixed. See Fixed.
+first and the fourth are fixed. See Fixed.
 
 1. A map with unsaved edits whose file is removed. Undo back to the saved state, and the tab counts as saved. A close
    drops it without asking.
@@ -23,7 +23,7 @@ fourth is fixed. See Fixed.
 
 In `Packages/UnitermKit/Sources/MapViewerApplet/MapViewerApplet.swift`:
 
-- `isDirty` compares the document with the bytes last saved. A tab with edits is not marked as kept when its file goes.
+- `isDirty` compared the document with the bytes last saved. A tab with edits was not marked as kept when its file went.
 - A reopen that cannot read its file lets its unsaved pins go. `saveForClose` reaches `guard let document else { return
   true }`.
 - `load` drops the pins of a reopened tab before the new file is read.
@@ -50,3 +50,11 @@ A kept map that is closed and reopened over another file keeps its pins the same
 under a new name, with other content, goes on with that name and keeps its pins.
 
 The new and changed tests in `MapKeptFileTests` failed on the old code.
+
+Case 1. A tab with unsaved edits is now kept once it finds that its file no longer holds what it last read or saved. The
+file may be removed, unreadable, no longer a valid map, or hold another map. Undo back to the saved pins then leaves the
+tab unsaved, so a close asks. The mark is also set by a Revert that cannot read the file, by a Save that finds the file
+changed, and by a reopen over a changed file. A Revert or a Save can find a change that no event reported. The file that
+comes back with those bytes, or with the tab's pins, counts as saved and no longer reads as changed.
+
+The new tests for this case in `MapKeptFileTests` failed on the code before it.
