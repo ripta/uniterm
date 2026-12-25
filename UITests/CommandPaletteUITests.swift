@@ -792,6 +792,9 @@ final class CommandPaletteUITests: UnitermUITestCase {
   /// row that is not the first, then typing sorts the list afresh under it. The row there is not the
   /// selected one, so a click on it only selects it and runs nothing. The test never runs a row.
   ///
+  /// A click selects only a row that can run. "s" and then "sp" keep such a row in the second place in
+  /// a window with one terminal. The test checks that before it clicks.
+  ///
   /// This layout has no web view on purpose. In earlier runs with a browser or a loaded text viewer
   /// in the window, the pointer's move events went to a `SPRoundedWindow` from
   /// `SafariPlatformSupport.framework` at level 101, and the palette's list never saw them. It is
@@ -801,7 +804,7 @@ final class CommandPaletteUITests: UnitermUITestCase {
     _ = waitForTerminal(in: app)
 
     showPalette(in: app)
-    app.typeText("c")
+    app.typeText("s")
     XCTAssertTrue(pollUntil(timeout: 5) { enabledRows(in: app).count >= 3 })
 
     let target = enabledRows(in: app).element(boundBy: 1)
@@ -813,7 +816,7 @@ final class CommandPaletteUITests: UnitermUITestCase {
       pollUntil(timeout: 5) { enabledRows(in: app).element(boundBy: 1).isSelected },
       "the pointer did not select the row under it")
 
-    app.typeText("l")
+    app.typeText("p")
     XCTAssertTrue(
       pollUntil(timeout: 5) { enabledRows(in: app).element(boundBy: 0).isSelected },
       "typing did not select the first choice")
@@ -822,6 +825,9 @@ final class CommandPaletteUITests: UnitermUITestCase {
 
     XCTAssertNotNil(under, "no row sits under the pointer")
     XCTAssertFalse(under?.isSelected ?? true, "the row under the pointer is the selected one")
+    XCTAssertTrue(
+      (under?.value as? String ?? "").hasSuffix(", enabled"),
+      "the row under the pointer cannot run, so a click on it selects nothing")
 
     resting.click()
 
