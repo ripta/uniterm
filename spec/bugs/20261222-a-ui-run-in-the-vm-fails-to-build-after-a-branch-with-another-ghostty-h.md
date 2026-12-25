@@ -1,7 +1,7 @@
 # A UI run in the VM fails to build after a run of a branch with another `ghostty.h`
 
 **Status:** open
-**Observed:** 2026-12-22, while two sessions shared the `uniterm-ui` VM, and again on 2026-12-25
+**Observed:** 2026-12-22, and again on 2026-12-25, each time while two sessions shared the `uniterm-ui` VM
 
 ## Observed
 
@@ -39,3 +39,9 @@ design call: how it tells.
 
 Delete `GhosttyKit-*.pcm` from that folder in the VM, then run again. Hold `/tmp/uniterm-ui-vm-<uid>.lock` across both
 steps, or another session's run can put its own module back in between.
+
+## Seen again
+
+On 2026-12-25 two UI runs in a row failed to build this way, and no test ran. Another session had just run UI tests
+for a worktree branch in the VM. Deleting the three `GhosttyKit-*.pcm` cache files in the VM, with the VM lock held,
+let the third run build and pass.
