@@ -193,6 +193,9 @@ final class MapTab: ViewerTab {
     let revision: Int
   }
   private(set) var watcher: FileWatcher?
+
+  /// The latest renewal of the record's bookmark.
+  private(set) var bookmarking: Task<Void, Never>?
   private var changedOnDisk = false
 
   /// True once the tab has found that its file no longer holds what the tab last read or saved:
@@ -688,7 +691,7 @@ final class MapTab: ViewerTab {
     let read = readDocument
 
     opening = Task { [weak self] in
-      let resolved = await SourceResolver.resolve(path: path, bookmark: bookmark)
+      let resolved = await SourceResolver.resolveOutsideTrash(path: path, bookmark: bookmark)
 
       guard let self, generation == self.openGeneration, !self.closed else { return }
 
@@ -1978,6 +1981,7 @@ extension MapTab {
     isKept = false
     keptReason = nil
     watch(url)
+    renewBookmark()
     refresh()
 
     return true
@@ -2061,6 +2065,7 @@ extension MapTab {
         savedDocument = bytes
         isKept = false
         keptReason = nil
+        renewBookmark()
       }
 
       changedOnDisk = false
@@ -2206,7 +2211,7 @@ extension MapTab {
     let read = readDocument
 
     opening = Task { [weak self] in
-      let resolved = await SourceResolver.resolve(path: path, bookmark: bookmark)
+      let resolved = await SourceResolver.resolveOutsideTrash(path: path, bookmark: bookmark)
 
       guard let self, generation == self.openGeneration, !self.closed else { return }
 
@@ -2315,6 +2320,15 @@ extension MapTab {
 
       let generation = openGeneration
       let (_, onDisk) = await readOnDisk(path)
+      var trashed: SourceAccessError?
+
+      // Only the bookmark says where a file that left its path went.
+      if onDisk == nil, let bookmark = record.bookmark,
+        case .failure(let error) = await SourceResolver.resolveOutsideTrash(
+          path: path, bookmark: bookmark), case .trashed = error
+      {
+        trashed = error
+      }
 
       // Another file opened, the file was cleared, or the pane closed while the read ran. The
       // bytes describe a file the pane no longer shows.
@@ -2325,8 +2339,41 @@ extension MapTab {
         continue
       }
 
-      applyDiskChange(onDisk, at: path)
+      if let trashed, document != nil {
+        keepTrashedMap(because: trashed.errorDescription)
+      } else {
+        applyDiskChange(onDisk, at: path)
+      }
+
+      // The bookmark follows the file that holds the map, which a save or an editor replaces.
+      if let onDisk, onDisk == document || onDisk == savedDocument { renewBookmark() }
     } while diskChangedDuringCheck
+  }
+
+  /// Names the file now at the tab's path in the record's bookmark, so a later move of that file
+  /// is known. A replaced file leaves the old bookmark naming nothing.
+  private func renewBookmark() {
+    guard let path = record.path else { return }
+
+    let stored = record.bookmark
+
+    bookmarking = Task { [weak self] in
+      let resolved = await SourceResolver.resolveOutsideTrash(path: path, bookmark: stored)
+
+      guard case .success(let source) = resolved, source.movedFrom == nil, let self, !self.closed,
+        path == self.record.path, source.bookmark != self.record.bookmark
+      else { return }
+
+      self.record.bookmark = source.bookmark
+      self.refresh()
+    }
+  }
+
+  /// A file in the Trash counts as removed, whatever the tab holds. Nothing is read from there.
+  private func keepTrashedMap(because reason: String?) {
+    if opening != nil, diskReload == openGeneration { cancelReload() }
+
+    keepMap(because: reason)
   }
 
   private func applyDiskChange(_ onDisk: Data?, at path: String) {
@@ -2473,6 +2520,11 @@ extension MapTab {
     guard !reloadOvertaken(since: saves) else { return }
 
     opening = nil
+    keepMap(because: reason)
+  }
+
+  /// Keeps the map as unsaved, and says why its file was not read.
+  private func keepMap(because reason: String?) {
     changedOnDisk = true
     changedOnDiskOrigin = .reload
     fileNoticeOrigin = .reload

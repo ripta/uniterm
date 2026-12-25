@@ -26,6 +26,10 @@ public struct ResolvedSource: Sendable, Equatable {
 /// file at the same path. The bookmark is used only when the path is missing, and it never mounts a
 /// volume or asks the user anything. The bookmark is made again whenever it does not name the file
 /// that opened, or when the system reports it stale.
+///
+/// A caller may refuse to follow a file into the Trash. A file moved there from elsewhere is then
+/// reported as trashed. A path that already named a file in the Trash is the user's choice, and is
+/// followed as any other.
 public enum SourceResolver {
   @concurrent
   public static func resolve(path: String, bookmark: Data?) async -> Result<
@@ -34,9 +38,22 @@ public enum SourceResolver {
     resolveBlocking(path: path, bookmark: bookmark)
   }
 
-  public static func resolveBlocking(path: String, bookmark: Data?) -> Result<
+  /// As `resolve`, for a caller that does not follow a file into the Trash. The disk work runs on a
+  /// thread of its own, off Swift's shared pool, since a mount may never answer.
+  public static func resolveOutsideTrash(path: String, bookmark: Data?) async -> Result<
     ResolvedSource, SourceAccessError
   > {
+    await withCheckedContinuation { continuation in
+      DispatchQueue.global(qos: .userInitiated).async {
+        continuation.resume(
+          returning: resolveBlocking(path: path, bookmark: bookmark, followsIntoTrash: false))
+      }
+    }
+  }
+
+  public static func resolveBlocking(path: String, bookmark: Data?, followsIntoTrash: Bool = true)
+    -> Result<ResolvedSource, SourceAccessError>
+  {
     var info = stat()
 
     if stat(path, &info) == 0 {
@@ -58,11 +75,20 @@ public enum SourceResolver {
     guard
       let moved = try? URL(
         resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting], relativeTo: nil,
-        bookmarkDataIsStale: &stale),
-      stat(moved.path, &info) == 0
+        bookmarkDataIsStale: &stale)
     else {
       return .failure(.missing(path: path))
     }
+
+    // Asked before the file is looked at, since the system may not let the process look into a
+    // Trash.
+    if !followsIntoTrash, TrashLocation.holds(moved),
+      !TrashLocation.holds(URL(fileURLWithPath: path))
+    {
+      return .failure(.trashed(path: path))
+    }
+
+    guard stat(moved.path, &info) == 0 else { return .failure(.missing(path: path)) }
 
     return .success(
       ResolvedSource(

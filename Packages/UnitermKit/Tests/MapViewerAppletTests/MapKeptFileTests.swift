@@ -987,6 +987,259 @@ final class MapKeptFileTests: XCTestCase {
     XCTAssertEqual(try Data(contentsOf: rig.file), rig.saved)
   }
 
+  /// Moves a file into a Trash folder of the test's own, which the rule knows by its name. It is
+  /// a rename, as the system's move on one volume is.
+  @discardableResult
+  private func trash(_ file: URL, in scratch: GeoScratch) throws -> URL {
+    let folder = scratch.url.appendingPathComponent(".Trash")
+
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+
+    let target = folder.appendingPathComponent(file.lastPathComponent)
+
+    XCTAssertEqual(rename(file.path, target.path), 0)
+
+    return target
+  }
+
+  /// A tab that has only opened its file, so its bookmark names the file as it is.
+  private func opened(_ name: String = "a.geojson") async throws -> (
+    MapViewerApplet, GeoScratch, URL
+  ) {
+    let scratch = try GeoScratch(self)
+    let file = try scratch.write(name, Self.collection("A"))
+    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+
+    applet.replaceSource(with: file, startDirectory: scratch.url.path)
+    await applet.opening?.value
+    addTeardownBlock { @MainActor in applet.close() }
+
+    return (applet, scratch, file)
+  }
+
+  private func saysTrashed(_ tab: MapTab, _ context: String) {
+    XCTAssertTrue(
+      tab.statusNotices.contains { $0.text.contains("was moved to the Trash") },
+      "\(context): \(tab.statusNotices.map(\.text))")
+  }
+
+  /// Saves over a removed file, and checks that the file in the Trash was left alone.
+  private func assertSaveAsksAsForARemovedFile(
+    _ applet: MapViewerApplet, writing file: URL, leaving trashed: URL, _ context: String
+  ) async throws {
+    let left = try Data(contentsOf: trashed)
+    let pins = applet.selected.document
+    var asked = (removed: 0, changed: 0)
+
+    applet.resolveRemoved = { _, _ in
+      asked.removed += 1
+      return .overwrite
+    }
+    applet.resolveConflict = { _, _ in
+      asked.changed += 1
+      return .cancel
+    }
+
+    let saved = await applet.selected.save()
+
+    XCTAssertTrue(saved, context)
+    XCTAssertEqual([asked.removed, asked.changed], [1, 0], context)
+    XCTAssertEqual(try Data(contentsOf: file), pins, context)
+    XCTAssertEqual(try Data(contentsOf: trashed), left, context)
+    XCTAssertFalse(applet.selected.isDirty, context)
+  }
+
+  /// Catches a map that follows its file into the Trash, drops its history, shows as saved, and
+  /// then saves into the Trash.
+  func testAFileMovedToTheTrashCountsAsRemoved() async throws {
+    for saves in [false, true] {
+      let (applet, scratch, file) = try await opened()
+      let tab = applet.selected
+      let context = "saved first: \(saves)"
+
+      tab.watcher?.stop()
+
+      if saves {
+        applet.addPin(at: GeoCoordinate(latitude: 5, longitude: 5))
+        await tab.editing?.value
+
+        let saved = await tab.save()
+        XCTAssertTrue(saved, context)
+
+        // No change is delivered for the save, as on a drive that reports none.
+        await tab.bookmarking?.value
+      }
+
+      let pins = tab.document
+      let trashed = try trash(file, in: scratch)
+
+      await change(tab)
+
+      XCTAssertEqual(tab.document, pins, context)
+      XCTAssertEqual(tab.displayName, "a.geojson", context)
+      XCTAssertEqual(tab.closedRecord.record.path, file.path, context)
+      XCTAssertEqual(tab.undoManager.canUndo, saves, context)
+      XCTAssertTrue(tab.isDirty, context)
+      saysTrashed(tab, context)
+
+      try await assertSaveAsksAsForARemovedFile(
+        applet, writing: file, leaving: trashed, context)
+    }
+  }
+
+  /// Catches a map with unsaved edits that says only that its file changed, or counts as saved
+  /// after undo takes the edits back.
+  func testAnEditedMapSaysItsFileWasMovedToTheTrash() async throws {
+    let (applet, scratch, file) = try await opened()
+    let tab = applet.selected
+
+    tab.watcher?.stop()
+    applet.addPin(at: GeoCoordinate(latitude: 5, longitude: 5))
+    await tab.editing?.value
+    try trash(file, in: scratch)
+    await change(tab)
+
+    saysTrashed(tab, "edited")
+
+    await undo(tab)
+    XCTAssertTrue(tab.isDirty)
+  }
+
+  /// Catches a Revert that reads the file in the Trash over the map.
+  func testARevertDoesNotReadTheFileInTheTrash() async throws {
+    let (applet, scratch, file) = try await opened()
+    let tab = applet.selected
+
+    tab.watcher?.stop()
+    applet.addPin(at: GeoCoordinate(latitude: 5, longitude: 5))
+    await tab.editing?.value
+
+    let pins = tab.document
+
+    try trash(file, in: scratch)
+    tab.revert()
+    await tab.untilSettled()
+
+    XCTAssertEqual(tab.document, pins)
+    XCTAssertEqual(tab.closedRecord.record.path, file.path)
+    XCTAssertTrue(tab.isDirty)
+    XCTAssertTrue(
+      tab.statusNotices.allSatisfy { !$0.text.hasPrefix("Moved. Found at") },
+      "\(tab.statusNotices.map(\.text))")
+  }
+
+  /// Catches a restore or a reopen that follows a file into the Trash, with or without pins that
+  /// only the closed tab holds.
+  func testAReopenDoesNotFollowTheFileIntoTheTrash() async throws {
+    for hasPins in [false, true] {
+      let (applet, scratch, file) = try await opened()
+      let context = "unsaved pins: \(hasPins)"
+
+      applet.selected.watcher?.stop()
+
+      if hasPins {
+        applet.addPin(at: GeoCoordinate(latitude: 5, longitude: 5))
+        await applet.selected.editing?.value
+      }
+
+      let pins = hasPins ? applet.selected.document : nil
+      let description = applet.describe()
+
+      try trash(file, in: scratch)
+
+      let (reopened, _) = try await reopen(description)
+      let tab = reopened.selected
+
+      XCTAssertEqual(tab.document, pins, context)
+      XCTAssertEqual(tab.closedRecord.record.path, file.path, context)
+      XCTAssertEqual(tab.isDirty, hasPins, context)
+      saysTrashed(tab, context)
+    }
+  }
+
+  /// Catches a file given a new name by Save As that is then not known to go to the Trash, and one
+  /// renamed elsewhere after a save that is not followed.
+  func testAFileSavedUnderANewNameIsTrackedToTheTrashAndElsewhere() async throws {
+    for isTrashed in [false, true] {
+      let (applet, scratch, _) = try await opened()
+      let tab = applet.selected
+      let target = scratch.url.appendingPathComponent("b.geojson")
+      let context = "trashed: \(isTrashed)"
+
+      applet.chooseSaveLocation = { _, _ in target }
+
+      let saved = await tab.saveAs()
+
+      XCTAssertTrue(saved, context)
+      tab.watcher?.stop()
+      await tab.bookmarking?.value
+
+      if isTrashed {
+        try trash(target, in: scratch)
+      } else {
+        XCTAssertEqual(
+          rename(target.path, scratch.url.appendingPathComponent("c.geojson").path), 0)
+      }
+
+      await change(tab)
+
+      XCTAssertEqual(tab.displayName, isTrashed ? "b.geojson" : "c.geojson", context)
+      XCTAssertEqual(tab.isDirty, isTrashed, context)
+
+      if isTrashed { saysTrashed(tab, context) }
+    }
+  }
+
+  /// Catches a map the user opened from the Trash that is then treated as removed.
+  func testAMapOpenedFromTheTrashOpensAsUsualAndIsFollowedThere() async throws {
+    let scratch = try GeoScratch(self)
+    let outside = try scratch.write("a.geojson", Self.collection("A"))
+    let file = try trash(outside, in: scratch)
+    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+
+    applet.replaceSource(with: file, startDirectory: scratch.url.path)
+    await applet.opening?.value
+    addTeardownBlock { @MainActor in applet.close() }
+
+    let tab = applet.selected
+
+    XCTAssertEqual(applet.filePinsShown.map(\.label), ["A"])
+    XCTAssertFalse(tab.isDirty)
+
+    tab.watcher?.stop()
+    XCTAssertEqual(
+      rename(file.path, file.deletingLastPathComponent().appendingPathComponent("b.geojson").path),
+      0)
+    await change(tab)
+
+    XCTAssertEqual(tab.displayName, "b.geojson")
+    XCTAssertFalse(tab.isDirty)
+  }
+
+  /// The system's own move to the Trash, which a host may refuse a test.
+  func testAFileTheSystemMovesToTheTrashCountsAsRemoved() async throws {
+    let (applet, _, file) = try await opened("uniterm-\(UUID().uuidString).geojson")
+    let tab = applet.selected
+    var moved: NSURL?
+
+    tab.watcher?.stop()
+
+    do {
+      try FileManager.default.trashItem(at: file, resultingItemURL: &moved)
+    } catch {
+      throw XCTSkip("this host moves nothing to the Trash for a test: \(error)")
+    }
+
+    let trashed = try XCTUnwrap(moved as URL?)
+    addTeardownBlock { try? FileManager.default.removeItem(at: trashed) }
+
+    await change(tab)
+
+    XCTAssertEqual(tab.closedRecord.record.path, file.path)
+    XCTAssertTrue(tab.isDirty, trashed.path)
+    saysTrashed(tab, trashed.path)
+  }
+
   /// Makes the tab's first read of its file take the bytes and then wait, so it holds what the
   /// file held when it started. Later reads pass.
   private func holdFirstRead(_ tab: MapTab) -> HeldStep {
