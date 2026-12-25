@@ -414,7 +414,9 @@ changes" unmet for writes.
 
 Decision: the user picks several rows, with Shift and Cmd clicks as in any macOS list.
 
-- A drag, Move to Trash, and an open act on every picked row.
+- A drag and Move to Trash act on every picked row.
+- An open acts on every picked row whose name is valid UTF-8. It leaves out a row whose name is not, opens the rest,
+  and names it in the status line.
 - A drag is all or nothing. When any row it would carry cannot go, nothing is dragged, and a popover beside the row the
   user tried to drag says why. Names with invalid characters are shown in it, with a Deselect Them button.
 - A drag of more than 500 rows, one whose files do not answer in time, one made while four checks of dragged files are
@@ -431,10 +433,9 @@ app shares. See "ADR Deviations".
 
 Amended 2026-12-24; see Decision Log.
 
-**Decided by:** user, 2026-12-24
-**Pending override:** leave out of an open a row whose name is not valid UTF-8, open the rest, and name it in the status
-line. A name shown repaired may be another file's. This ships now. Recommended by the implementer of M8 (run best
-guess).
+Amended 2026-12-25; see Decision Log.
+
+**Decided by:** user, 2026-12-25
 
 ### Undo reverses a move, copy, rename, or Move to Trash
 
@@ -1697,6 +1698,10 @@ Amended 2026-12-24; see Decision Log.
   the others. An open words such a name as one with invalid characters too. M8's As built block records these.
 - 2026-12-24 (run best guess, override pending): the override's part on an open was not part of that answer, so it
   stays under "Several rows can be picked". An open still leaves such a row out, opens the rest, and names it.
+- 2026-12-25: Pending override answered by the user, on "Several rows can be picked". The text said "A drag, Move to
+  Trash, and an open act on every picked row." The override left a row whose name is not valid UTF-8 out of an open,
+  opened the rest, and named it in the status line. The user chose the override. An open changes no file, so a row left
+  out does no harm, and one bad name does not hold back the others.
 
 ## References
 

@@ -362,6 +362,8 @@ that is replaced while it runs can start a helper from the newer build, so both 
 - 2026-12-24: The user chose the scope, every folder and file lookup. It is wider than the idea, which covered the
   explorer only.
 - 2026-12-24: The user chose that a stuck helper ends when nobody is waiting, with no time limit.
+- 2026-12-25: The user kept the helper over limits for each drive inside uniterm, with the probe times for calls that
+  end by themselves in view. Those limits would leave the stuck calls in uniterm.
 
 ## References
 
