@@ -30,6 +30,13 @@ combination is proven here.
 - Whenever implicit inheritance or hidden state flow turns up, raise it with the user as an explicit decision, either
   way. Do not silently keep it or silently replace it.
 
+## Interface Guidelines
+
+- Read [docs/interface-guidelines.md](docs/interface-guidelines.md) before adding or changing a command, a key, or
+  a control. It says which key an action gets, when a button may refuse keyboard focus, and which shared piece an
+  applet uses.
+- When a review settles a new standard for the interface, add it to that page in the same change.
+
 ## UI Feedback
 
 uniterm is UI-heavy, so the user's hands-on reviews produce a steady stream of tweaks.
