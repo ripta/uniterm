@@ -15,9 +15,8 @@ might have caught 4 more.
 
 | Takeaway | Status |
 | --- | --- |
-| Keep scoped local UI runs, not a full run on every PR | Recommendation, not decided |
-| Run the owed UI classes on the final tree before pushing | Recommendation, not decided |
-| Add `ScreenshotReviewUITests` when a change affects where panes or tabs open | Recommendation, not decided |
+| Keep scoped local UI runs, and run the owed classes on the final tree before pushing | Accepted 2026-12-25 |
+| Add `ScreenshotReviewUITests` when a change affects where panes or tabs open | Accepted 2026-12-25 |
 | Make the UI test VM's display match CI's width | Already true, at 1024x768. The pixel scale is unchecked |
 
 ## Scope and terms
@@ -215,8 +214,9 @@ repeat these figures.
 
 ## Status
 
-Analysis only. No code, test, or CI setting changed. The recommendations are undecided. The open questions above are
-unanswered.
+Analysis only. No code, test, or CI setting changed. Two practices were accepted on 2026-12-25: finish the owed UI
+classes on the final tree before pushing, and add `ScreenshotReviewUITests` when a change affects where panes or tabs
+open. Neither is written into `CLAUDE.md` yet. The open questions above are unanswered.
 
 ## Appendix: scripts
 
