@@ -1707,7 +1707,9 @@ Amended 2026-12-24; see Decision Log.
 
 - ADR-03: restored state never runs a program
 - ADR-05: P4, work kept alive after close is bounded and visible
-- ADR-06: P1, P6, and P7, on an applet's payload and its version
+- ADR-06: P1, an applet owns its saved state
+- ADR-18: P2, saved state a build cannot read is kept as written
+- `docs/saved-state.md`: when an applet's saved state takes a new version
 - ADR-07: a failure in one part ends at most that part
 - ADR-08: the main thread never waits on work whose duration uniterm does not bound
 - ADR-14: P8, one granted power never silently grants another
