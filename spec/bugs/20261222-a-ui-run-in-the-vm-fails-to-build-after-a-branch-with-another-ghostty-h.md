@@ -1,7 +1,7 @@
 # A UI run in the VM fails to build after a run of a branch with another `ghostty.h`
 
 **Status:** open
-**Observed:** 2026-12-22, once, while two sessions shared the `uniterm-ui` VM
+**Observed:** 2026-12-22, while two sessions shared the `uniterm-ui` VM, and again on 2026-12-25
 
 ## Observed
 
@@ -23,8 +23,8 @@ missed the change is not known.
 2. Run it again from a branch without those patches.
 
 Expected: the second run builds and tests. Actual: it fails to build `TerminalSurface` with the error above. The failure
-was seen once. Deleting the `GhosttyKit-*.pcm` files just before the run, with the VM lock held, let the same commit
-build and pass 48 tests.
+was seen twice, the second time after three runs of a branch with other Ghostty patches. Both times, deleting the
+`GhosttyKit-*.pcm` files just before the run, with the VM lock held, let the same tree build and pass its tests.
 
 ## Fix
 

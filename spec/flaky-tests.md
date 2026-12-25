@@ -73,6 +73,35 @@ fixed ones.
 
 ## Potential
 
+### `BrowserFullscreenUITests.testAPageThatClosesInFullscreenWhileTheAppIsHiddenCrashesNothing`, the app's state read after it is shown again
+
+- Seen: 2026-12-25, once, in CI `app (0)` attempt 2 of #310, run 51704081272. #310 does not touch the browser. The
+  test was not first in its shard. The shard's selection was `BrowserBlockingUITests`, `BrowserFullscreenUITests`,
+  `BrowserPageUITests`, `BrowserRemoteUITests`, `BrowserUITests`, `CanvasUITests`, `CommandMarksUITests`,
+  `CommandPaletteUITests`.
+- Evidence: `BrowserFullscreenUITests.swift:1238`. The app's state read `runningBackground`, where the test expects
+  `runningForeground`. The message says the app is gone, but its process still answered the test, and every check
+  before that one passed.
+- Evidence: the kept log `ui-test-kept-log-shard-0.txt.gz`. uniterm logged `app_became_active` at 02:25:19.827 and no
+  loss of the front after it. `testmanagerd` logged uniterm as "running foreground" at 02:25:19.890 and 02:25:19.911.
+  The failure came at 02:25:20.918.
+- Cause: the test shows the hidden app again, activates it, and then reads XCTest's state for it once. That state can
+  trail the app. The entry for `WindowsUITests.testCommandWClosesOnlyTheKeyWindow` has the same cause. Why it trailed
+  by about a second here is not known, and the failure was not reproduced. In the VM the test passed once without the
+  fix and 3 times with it.
+- Fix: "Wait for XCTest to see the app in front after it is shown again". The test now waits for the app to say it is
+  active, and then for XCTest to agree, before the checks that end it. An app that crashed or stayed in the back still
+  fails.
+- Next sighting: "the app did not come back" means uniterm never became active. "XCTest never saw the app in front"
+  means uniterm was active and XCTest did not follow. The message then lists what the app says about itself. The kept
+  log's "running foreground" lines from `testmanagerd` say whether the daemon knew.
+- N: 1 failure in 14 CI attempts that ran the test from 2026-12-21 to 2026-12-25, counted from the jobs' logs. Three
+  failures on 2026-12-21 are left out. They failed at another line, "the page is not fullscreen", before the test
+  landed on main.
+- Count: `BrowserFullscreenUITests.testAPageThatClosesInFullscreenWhileTheAppIsHiddenCrashesNothing` since "Wait for
+  XCTest to see the app in front after it is shown again", N 14.
+- Status: likely fixed, awaiting clean CI runs.
+
 ### `BrowserPageWaitTests.testAProgramsClickAndScrollOnAWaitingPageArriveAfterTheAnswerAndItsKeysAreRefused`, a held click's mouseup with activation
 
 - Seen: 2026-12-22, once, in a full local `make test-package` run in the VM. It was the local check of a land-branch
