@@ -1678,7 +1678,8 @@ Amended 2026-12-24; see Decision Log.
 - 2026-12-24: ADR candidate (cuts across the system): uniterm never repairs a name or path and then judges or acts on
   the repaired text. It holds for the read scope, script input files, and the explorer's open and drag, and it replaces
   repair that had shipped. Written as ADR-19 on 2026-12-24, proposed, as part of a wider rule: uniterm acts on exactly
-  what was meant, or on nothing. Found in UTERM-087 M8.
+  what was meant, or on nothing. On 2026-12-25 the user had ADR-19 cut back to this candidate alone, as "Exact File
+  Names", after a review found the wider rule unsound. Found in UTERM-087 M8.
 - 2026-12-24: The user accepted the ADR-07 and ADR-08 deviation for a drag, with the hang that is left when a mount dies
   after the check.
 - 2026-12-24: The user approved new words in the accepted ADR-05 P4 entry on folder checks and listings. It said that a
@@ -1702,6 +1703,10 @@ Amended 2026-12-24; see Decision Log.
   Trash, and an open act on every picked row." The override left a row whose name is not valid UTF-8 out of an open,
   opened the rest, and named it in the status line. The user chose the override. An open changes no file, so a row left
   out does no harm, and one bad name does not hold back the others.
+- 2026-12-25: ADR candidate (cuts across the system): when the file, row, or other item that was chosen has changed or
+  gone by the time uniterm acts, uniterm stops or asks again, and does not act on what took its place. It was part of
+  ADR-19 until the user had that cut back. Undecided: it must first say what counts as the same file, and three open
+  bugs that need a design call bear on it.
 
 ## References
 
@@ -1714,7 +1719,7 @@ Amended 2026-12-24; see Decision Log.
 - ADR-08: the main thread never waits on work whose duration uniterm does not bound
 - ADR-14: P8, one granted power never silently grants another
 - ADR-17: P1, the same action reads the same everywhere
-- ADR-19: uniterm acts on exactly what was meant, or on nothing
+- ADR-19: uniterm acts on a file by the exact name it was given, or refuses
 - UTERM-050 "Motivation": the stalled-mount hazard a directory check carries
 - UTERM-062: the tab store and the closed-tab record the viewers share
 - UTERM-083 "The applet contract for saves under way": the contract this proposal widens

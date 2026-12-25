@@ -468,4 +468,4 @@ that is replaced while it runs can start a helper from the newer build, so both 
 - [Browsing explorer report](../reports/20261223-uterm-087-m3-m6-browsing-explorer.md): the probes of a watch on a dead
   mount
 - ADR-14: P7 and P11, a program's reach is judged at the effect
-- ADR-19: uniterm acts on exactly what was meant, or on nothing
+- ADR-19: uniterm acts on a file by the exact name it was given, or refuses
