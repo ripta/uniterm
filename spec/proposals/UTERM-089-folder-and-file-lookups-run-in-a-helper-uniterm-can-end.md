@@ -2,7 +2,7 @@
 
 **Status:** draft
 **Created:** 2026-12-24
-**Updated:** 2026-12-24
+**Updated:** 2026-12-25
 
 ## Dependencies
 
@@ -80,64 +80,52 @@ drive that is only slow is never cut off. A pane left open keeps waiting, and sh
 
 **Decided by:** user, 2026-12-24
 
+### Each drive has its own helper, and a link is looked up by the drive it leads to
+
+Each mounted volume gets a helper of its own, with a stated number of calls at once. uniterm picks the helper from the
+system's mount table, which it reads without asking any server. A link is resolved one step at a time, and each step
+goes to the helper of the volume it leads to. A mount point inside a folder is found in the mount table first, since
+even a look at it asks the mounted server. A dead drive then ties up only its own helper, and never the local disk's.
+
+A path's walk can so pass from one helper to the next. "Where the read-scope check runs" must fit that.
+
+Rejected: following links inside a volume's helper, since a link on the local disk to a dead drive would tie up the
+local helper. One helper for each pane, since a pane's healthy lookups would wait behind its stuck one. One helper that
+is replaced when stuck, since each new try on a dead drive could leave one more stuck helper.
+
+**Decided by:** user, 2026-12-25
+
+### A pane waits on a drive while one of its lookups is pending
+
+A helper is ended once no pane, script call, or open request still waits for an answer from it. Hidden tabs and windows
+count. A folder watch counts only while it is being set up. A pane that shows a finished listing on that drive does not
+hold the helper. Its watch is lost when the helper ends, and a fresh helper sets it up again. "How other panes recover
+when a helper goes away" settles how.
+
+Rejected: counting every watch, since a stuck helper would stay for as long as any pane shows a folder on that drive.
+
+**Decided by:** user, 2026-12-25
+
+### At most one ended helper remains for each drive
+
+On SMB, an ended helper can remain until the server answers. At most one remains for each drive. A drive is told apart
+by its mount, not by its path, so a share that is mounted again starts fresh. While one remains, a pane that asks for
+that drive waits for it, with its ways out. A request with no pane, such as a file open or a script call, is refused
+with a message that the drive is not answering. The local disk is never held back.
+
+Rejected: a small limit for each drive that refuses panes too, one limit for the whole app, which would refuse healthy
+network drives, and no limit.
+
+**Decided by:** user, 2026-12-25
+
 ## Design Decisions (Open)
 
-### How work is divided among helpers
+### Whether uniterm says that a helper remains after it quits
 
-One stuck call must not hold back work on a healthy drive. uniterm must also choose a helper without making a call that
-can get stuck itself. A link in a healthy folder can lead to a dead drive, so a path alone does not always say which
-drive a call will touch. A call can also be stuck behind a macOS permission prompt, on a drive that is healthy.
+On SMB, one ended helper for a drive can stay after uniterm quits, until the server answers.
 
-- One helper for each mounted volume, with a stated number of calls at once. A link is resolved one step at a time, and
-  each step goes to the helper of the volume it leads to. A mount point is found in the mount table first, since even a
-  look at it asks the mounted server. A dead drive then sticks only its own helper. It needs a message for each step.
-- One helper for each mounted volume, and links are followed inside it. A link to a dead drive sticks the helper of the
-  volume that holds the link. Ending that one drops every lookup and watch on that volume, which can be the local disk.
-- One helper for each pane, plus one for work that belongs to no pane. No mount table is needed. A pane's own lookups on
-  a healthy drive can wait behind its stuck one. The number of processes grows with the number of panes.
-- One helper for all lookups, with several threads. When it is ended, every other lookup in it is lost and sent again.
-  The stuck calls share a limit with the healthy ones until then.
-- One helper at a time takes new work. When a call in it has not answered for a short time, new work goes to a fresh
-  helper, and the old one keeps only what it already had. It needs no mount table, and it covers links and prompts. It
-  cannot tell drives apart. Each new lookup on the dead drive can make one more stuck helper.
-
-The first option splits a path's walk among helpers. It then does not fit a read-scope check that keeps the whole walk
-in one helper, unless the walk is handed over at each volume. The options with one helper for each volume read the
-system's mount table. The `getfsstat` manual says that `MNT_NOWAIT` does not wait on a file system. M1 probes it.
-
-### What counts as waiting on a drive
-
-The settled rule ends a stuck helper when nobody is waiting, and never cuts off a drive that is only slow. Once nobody
-waits, a slow call and a stuck one look the same. A pane can also show a finished listing whose watch lives in the
-helper, while another pane's lookup is stuck there. The answer must say what happens to that watch.
-
-- Any lookup that a pane, a script call, or an open request has not withdrawn. Hidden tabs and windows count. A watch
-  counts only while it is being set up. Ending the helper drops the finished watches of panes that are still open, so
-  recovery must set them up again.
-- The same, and every watch counts too. No open pane is disturbed. A stuck lookup stays after its own pane closes, for
-  as long as any pane shows a folder on that drive.
-- Only lookups that something on screen shows as pending. A hidden tab's lookup is withdrawn and sent again when the tab
-  is shown. The settled rule says that a pane left open keeps waiting, so the user would have to change that.
-
-### What happens to helpers that cannot be ended
-
-On SMB, an ended helper can remain. Each new try on the dead drive can leave another. A drive is told apart by its
-mount, not by its path, or a share mounted again would inherit the old one's limit.
-
-- At most one ended helper remains for each drive. A pane that asks again waits for the drive, with its ways out. A
-  request with no pane is refused with a message. The local disk is never held back.
-- Start no second helper for a drive while an ended one remains, for any request. File opens and script calls then wait
-  with no way out. When links are followed inside a volume's helper, a dead share can hold back the local disk.
-- Limit the number that remain for each drive. At the limit, a new lookup on that drive is refused with a message.
-- Limit the number that remain across the app. At the limit, a new lookup on any network drive is refused, healthy ones
-  included.
-- Set no limit, and show the number in the app. Processes can pile up until the server answers.
-
-A limit for each drive needs helpers that each serve one drive. When links are followed inside a volume's helper, an
-ended one can belong to the local disk, though a dead share holds it.
-
-Whether anything tells the user that such a process remains after uniterm quits is part of this question. Such a notice
-would be an addition.
+- Say nothing. The process does no work and exits by itself.
+- As an addition, say it once when uniterm quits or next starts, and name the drive.
 
 ### How other panes recover when a helper goes away
 
@@ -364,6 +352,9 @@ that is replaced while it runs can start a helper from the newer build, so both 
 - 2026-12-24: The user chose that a stuck helper ends when nobody is waiting, with no time limit.
 - 2026-12-25: The user kept the helper over limits for each drive inside uniterm, with the probe times for calls that
   end by themselves in view. Those limits would leave the stuck calls in uniterm.
+- 2026-12-25: The user settled three questions. Each drive has its own helper, and a link is looked up by the helper of
+  the drive it leads to. A pane waits on a drive while one of its lookups is pending. At most one ended helper remains
+  for each drive, and a request with no pane is then refused.
 
 ## References
 
