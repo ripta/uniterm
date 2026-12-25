@@ -118,6 +118,54 @@ network drives, and no limit.
 
 **Decided by:** user, 2026-12-25
 
+### Panes recover by themselves when a helper goes away
+
+A helper can crash, or be ended. uniterm then starts a fresh helper, sends each waiting lookup again, sets up each
+folder watch again, and lists those folders again. After a crash, the lookups are sent again one at a time, so one that
+crashes the helper again fails alone, with a message. Setting a watch up again on a dead drive is a new lookup on that
+drive, and follows "At most one ended helper remains for each drive".
+
+Rejected: an error with a way to try again in each pane, since one crash of the local disk's helper would mark every
+local pane. Keeping watches in uniterm, since the start of a watch can block there.
+
+**Decided by:** user, 2026-12-25
+
+### A listing shows its rows at once, and a link takes its kind when its drive answers
+
+The explorer sends a folder's rows without waiting for what its links lead to. A link shows as a link until the helper
+of its drive answers. It then takes its kind, folder or file, and its place among folders or files. A row can move after
+it is shown. A mount point is listed from the mount table, and never waits for its server. A folder that holds a link to
+a dead drive, or its mount point, then lists like any other.
+
+Rejected: a link that never moves, which leaves a link to a folder among the files. Never following links in a listing,
+which changes how every link looks. No change, which leaves such a folder with no rows at all.
+
+**Decided by:** user, 2026-12-25
+
+### A lookup that could not be done says so, and nothing guesses
+
+A lookup has a third answer beside yes and no: it could not be checked. A limit, a crash, a helper that cannot start,
+and versions that do not match all give it. A terminal that gets it keeps waiting, with its Start in Home Folder button,
+and never starts in the home folder by itself. The explorer and a file open show a message with a way to try again. When
+no helper can start at all, as after the app was replaced while it ran, each pane says so and names a relaunch as the
+fix.
+
+Rejected: doing the lookup in uniterm when no helper can start, since a dead drive could then tie up uniterm again, and
+the old code path would have to be kept and tested. A spare helper started at launch, which only delays the same case.
+
+**Decided by:** user, 2026-12-25
+
+### A file open that waits shows a notice with Cancel
+
+An open looks at its file before any pane exists. When the lookup has not answered after a short wait, a notice names
+the file and offers Cancel. Cancel withdraws the lookup, so its helper can be ended under "A pane waits on a drive while
+one of its lookups is pending".
+
+Rejected: a waiting pane, which takes space before the file's applet is known. No notice, which leaves the open unseen
+and its helper stuck until the drive answers.
+
+**Decided by:** user, 2026-12-25
+
 ## Design Decisions (Open)
 
 ### Whether uniterm says that a helper remains after it quits
@@ -126,23 +174,6 @@ On SMB, one ended helper for a drive can stay after uniterm quits, until the ser
 
 - Say nothing. The process does no work and exits by itself.
 - As an addition, say it once when uniterm quits or next starts, and name the drive.
-
-### How other panes recover when a helper goes away
-
-A helper can crash, or be ended. Its lookups and its folder watches are lost.
-
-- uniterm starts a fresh helper, sends each waiting lookup again, sets up each watch again, and lists those folders
-  again. After a crash, the lookups are sent again one at a time, so the one that crashes the helper again fails alone,
-  with a message. When a helper serves several drives, one that does not answer must be passed over, or the healthy ones
-  wait behind it.
-- The same, with all lookups sent again together, once. When one of them crashes the helper again, all of them fail.
-- Each affected pane shows that its folder stopped responding, with a way to try again. One crash of the local disk's
-  helper marks every local pane.
-- Watches stay in uniterm, and only lookups move. UTERM-087's probes saw the start of a watch block for over 20 seconds
-  on a dead NFS mount, so a thread in uniterm can still get stuck. The settled scope names watches as helper work, so
-  the user would have to change that.
-
-Setting a watch up again on a dead drive makes a new stuck lookup, which counts toward the limit in the question above.
 
 ### How the helper returns an opened file
 
@@ -171,22 +202,6 @@ bounds it. This one must read any folder that the user can.
 - The helper is sandboxed as the others are, and uniterm passes it each folder already open. uniterm then makes the open
   call itself, and that call can get stuck.
 
-### How a listing treats an entry that leads to another drive
-
-The explorer looks at every entry in a folder, and follows each link to learn whether it leads to a folder. Even a look
-at a mount point asks the mounted server, as in `/Volumes`. Rows are sent in groups of 512. A home folder that holds one
-link to a dead drive among its first 512 entries then shows no rows at all. It does so today, and the helper alone does
-not change it. Any option but the last is an addition. A mount point is listed from the mount table under each of the
-first three.
-
-- The rows are sent without waiting for what links lead to. A link shows as a link until its answer comes, then takes
-  its kind and its place among folders or files. A row can move after it is shown.
-- The rows are sent without waiting, and a link on another drive never moves. It stays among the files until the next
-  listing.
-- Links are never followed in a listing. A link to a folder is listed as a file, and is looked up only when it is
-  opened. This changes what the explorer shows for every link.
-- No change. A folder with a link to a dead drive waits for that drive.
-
 ### Where the read-scope check runs
 
 A program can be limited to some folders. Today each name on the way to a file is checked before it is looked up, so
@@ -198,32 +213,6 @@ that.
   takes more messages.
 - Reads that a scope limits stay in uniterm, and only the user's own opens move. A program's read can then still get
   stuck in uniterm. The user chose every lookup, so the user would have to change that.
-
-### What a lookup answers when it could not be done
-
-Today a folder check says yes or no, and a no sends a new terminal to the home folder. That is right for a folder that
-is gone. For one that has not answered, UTERM-050 lets only the user's press do that. A helper adds new ways to have no
-answer: a limit, a crash, a missing helper, or versions that do not match because the app was replaced while it ran.
-
-- A third answer, "could not be checked". A terminal keeps waiting, with its button. The explorer and file opens show a
-  message with a way to try again. When no helper can start, every pane says so, and names a relaunch as the fix.
-- As an addition, the same, and uniterm does the lookup in its own process when no helper can start. The app keeps
-  working after it is replaced. A dead drive can then stick uniterm again, and the old code path has to be kept and
-  tested.
-- As an addition, uniterm starts one spare helper at launch and keeps it, so a replaced app still has one. A spare that
-  is used up leaves the first case.
-
-### What a file open shows while it waits
-
-An open looks at its file before any pane exists. On a dead drive nothing appears, and there is no pane to close, so the
-rule for ending a helper never applies to it. Any of the first three is an addition.
-
-- A notice with a Cancel button appears after a short wait. Cancel withdraws the lookup.
-- A pane appears after a short wait, and shows the file's name with its ways out. Closing it withdraws the lookup. Its
-  applet is not known yet.
-- The open gives up after a fixed time, with a message. It cuts off a slow drive for this one case. The settled rule has
-  no time limit, so the user would have to change that.
-- No addition. The open waits unseen, and its helper stays until the drive answers or uniterm quits.
 
 ### Which other calls move
 
@@ -303,7 +292,8 @@ that is replaced while it runs can start a helper from the newer build, so both 
 - A listing still arrives in batches, can be cancelled, and lets the selected tab go first.
 - A folder of 50,000 entries lists without a visible delay added, by a recorded measurement.
 - No change is missed between the listing and its watch, while the watch still runs in uniterm.
-- A folder that holds a link to a dead share, or its mount point, lists as settled.
+- A folder that holds a link to a dead share, or its mount point, lists its rows at once. The link takes its kind and
+  its place once its drive answers.
 - Eight stuck folders on one drive no longer hold back a listing on another.
 
 ### M4: Folder watches
@@ -327,6 +317,7 @@ that is replaced while it runs can start a helper from the newer build, so both 
 
 - Looking up files on a dead drive does not delay a file from another drive, and holds none of Swift's shared threads.
   The viewers' own reads are not covered here.
+- An open whose lookup has not answered shows a notice with Cancel, and Cancel withdraws the lookup.
 - A file swapped between the check and the open is refused, for each kind of open that "How the helper returns an opened
   file" covers.
 - A name outside a read scope is never looked up, by the helper or by uniterm. A test records each lookup.
@@ -355,6 +346,11 @@ that is replaced while it runs can start a helper from the newer build, so both 
 - 2026-12-25: The user settled three questions. Each drive has its own helper, and a link is looked up by the helper of
   the drive it leads to. A pane waits on a drive while one of its lookups is pending. At most one ended helper remains
   for each drive, and a request with no pane is then refused.
+- 2026-12-25: The user settled four more questions. Panes recover by themselves when a helper goes away. A lookup that
+  could not be done says so, and a terminal never starts in the home folder for it.
+- 2026-12-25 (addition): a listing shows its rows at once, and a link takes its kind when its drive answers. The
+  explorer waits for each link today, with or without a helper.
+- 2026-12-25 (addition): a file open that waits shows a notice with Cancel. Today it shows nothing.
 
 ## References
 
