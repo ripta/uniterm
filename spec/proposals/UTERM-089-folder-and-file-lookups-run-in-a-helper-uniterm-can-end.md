@@ -83,16 +83,14 @@ Reading a file's contents stays in the viewers. A viewer can still get stuck on 
 
 ### A stuck helper ends when nobody is waiting
 
-uniterm ends a stuck helper once the last pane waiting on that drive closes or moves away. No time limit ends one, so a
-drive that is only slow is never cut off. A pane left open keeps waiting, and shows its ways out as it does today.
+A helper is stuck when a lookup that was withdrawn has not returned after a short stated wait. uniterm ends a stuck
+helper once nobody waits on it: the last pane waiting on that drive has closed or moved away. The wait starts only then.
+No time limit ends a helper that somebody waits on, so a drive that is only slow is never cut off. A helper with no work
+keeps running. A pane left open keeps waiting, and shows its ways out as it does today.
 
-**Decided by:** user, 2026-12-24
-**Pending override:** say what stuck means. A helper is ended only when a lookup that was withdrawn has not returned
-after a short stated wait, and nobody waits on that helper. A helper with no work is left running. Without this, the
-text can be read to end a healthy helper after every listing, which loses its watches and lists again without end.
-Leaving a slow folder part way through a listing would also end that drive's helper for every other pane. The wait
-starts only once nobody waits, so a slow drive that somebody waits on is still never cut off. Recommended by the
-critique of the settled design.
+Amended 2026-12-25; see Decision Log.
+
+**Decided by:** user, 2026-12-25
 
 ### Each drive has its own helper, and a link is looked up by the drive it leads to
 
@@ -101,7 +99,8 @@ system's mount table, which it reads without asking any server. A link is resolv
 goes to the helper of the volume it leads to. A mount point inside a folder is found in the mount table first, since
 even a look at it asks the mounted server. A dead drive then ties up only its own helper, and never the local disk's.
 
-A path's walk can so pass from one helper to the next. "uniterm checks each step of a path that a read scope limits" fits that.
+A path's walk can so pass from one helper to the next. "uniterm checks each step of a path that a read scope limits"
+fits that.
 
 Rejected: following links inside a volume's helper, since a link on the local disk to a dead drive would tie up the
 local helper. One helper for each pane, since a pane's healthy lookups would wait behind its stuck one. One helper that
@@ -113,7 +112,8 @@ is replaced when stuck, since each new try on a dead drive could leave one more 
 
 A helper is ended once no pane, script call, or open request still waits for an answer from it. Hidden tabs and windows
 count. A folder watch counts only while it is being set up. A pane that shows a finished listing on that drive does not
-hold the helper. Its watch is lost when the helper ends, and a fresh helper sets it up again. "Panes recover by themselves when a helper goes away" settles how.
+hold the helper. Its watch is lost when the helper ends, and a fresh helper sets it up again. "Panes recover by
+themselves when a helper goes away" settles when.
 
 Rejected: counting every watch, since a stuck helper would stay for as long as any pane shows a folder on that drive.
 
@@ -133,20 +133,23 @@ network drives, and no limit.
 
 ### Panes recover by themselves when a helper goes away
 
-A helper can crash, or be ended. uniterm then starts a fresh helper, sends each waiting lookup again, sets up each
-folder watch again, and lists those folders again. After a crash, the lookups are sent again one at a time, so one that
-crashes the helper again fails alone, with a message. Setting a watch up again on a dead drive is a new lookup on that
-drive, and follows "At most one ended helper remains for each drive".
+A helper can crash, or be ended. uniterm then starts a fresh helper when one is next needed, and sends each waiting
+lookup again.
+
+After a crash, it sets up each folder watch again at once, and lists those folders again. The lookups are sent again one
+at a time, so one that crashes the helper again fails alone, with a message.
+
+After uniterm ends a helper on purpose, a pane that only showed a finished listing sets its watch up again when it is
+next focused or asks for something, and lists again then. Until then it does not notice changes in its folder. A watch
+set up at once on a dead drive would stick in the fresh helper, and its pane would then hold that helper for as long as
+it showed the folder.
 
 Rejected: an error with a way to try again in each pane, since one crash of the local disk's helper would mark every
 local pane. Keeping watches in uniterm, since the start of a watch can block there.
 
+Amended 2026-12-25; see Decision Log.
+
 **Decided by:** user, 2026-12-25
-**Pending override:** after uniterm ends a helper on purpose, a lost watch is set up again only when its pane is next
-focused or asks for something. After a crash, watches are set up at once, as written. On a dead drive, a watch that is
-set up at once sticks in the fresh helper. Its pane then counts as waiting, so that helper stays for as long as the pane
-shows the folder, which "A pane waits on a drive while one of its lookups is pending" rejected. Not counting it would
-end and start helpers without end. Recommended by the critique of the settled design.
 
 ### A listing shows its rows at once, and a link takes its kind when its drive answers
 
@@ -310,8 +313,10 @@ that is replaced while it runs can start a helper from the newer build, so both 
 **Status:** NOT STARTED
 
 - A stuck lookup on one drive does not delay a lookup on another.
-- When the last waiting pane closes, uniterm ends the stuck helper. A slow lookup that somebody still waits on is never
-  ended.
+- When the last waiting pane closes and a withdrawn lookup has not returned after the stated wait, uniterm ends the
+  helper. A slow lookup that somebody still waits on is never ended.
+- A helper with no work keeps running, and so does one whose withdrawn lookup returns within the wait. Leaving a slow
+  folder part way through a listing disturbs no other pane on that drive.
 - When an ended helper does not exit, uniterm goes on, stays within the settled limit, and can quit.
 - When a helper crashes, each lookup it held is answered or sent again.
 - No helper on a healthy drive remains after uniterm quits or crashes. A helper stuck on NFS when uniterm crashes is
@@ -342,8 +347,9 @@ that is replaced while it runs can start a helper from the newer build, so both 
 **Status:** NOT STARTED
 
 - A watch starts before the first entry is read, so no change is missed.
-- After a helper goes away, its watched folders are watched and listed again as settled. Doing so never keeps a helper
-  on a dead drive alive, and never ends and starts helpers in a loop.
+- After a crash, the helper's watched folders are watched and listed again at once. After uniterm ends a helper, a pane
+  that only showed a listing watches and lists again when it is next focused or asks for something. Neither keeps a
+  helper on a dead drive alive, and neither ends and starts helpers in a loop.
 - Closing a tab on a dead drive leaves no thread waiting in uniterm.
 
 ### M5: Drag checks
@@ -428,6 +434,14 @@ that is replaced while it runs can start a helper from the newer build, so both 
 - 2026-12-25 (override pending): a critique of the settled design found that "A stuck helper ends when nobody is
   waiting" does not say what stuck means, and that setting watches up again at once undoes "A pane waits on a drive
   while one of its lookups is pending". Each decision carries a pending override.
+- 2026-12-25: Pending override answered by the user, on "A stuck helper ends when nobody is waiting". The text said
+  "uniterm ends a stuck helper once the last pane waiting on that drive closes or moves away." The user chose the
+  override: a helper is stuck when a withdrawn lookup has not returned after a short stated wait, and a helper with no
+  work keeps running.
+- 2026-12-25: Pending override answered by the user, on "Panes recover by themselves when a helper goes away". The text
+  said uniterm "sets up each folder watch again, and lists those folders again" whenever a helper goes away. The user
+  chose the override: after uniterm ends a helper on purpose, a pane sets its watch up again when it is next focused or
+  asks for something. After a crash it does so at once.
 - 2026-12-25: After the same critique, "ADR Deviations" gained entries for ADR-05 P4 and ADR-07, Risks gained three
   entries, and the milestones gained checks for promises that had none. Clicked terminal paths, saved tab files, read
   scopes, and launch folders are named in M6, M7, and M9, since the settled scope covers them.
