@@ -1369,7 +1369,7 @@ Added 2026-11-01 by amendment. It can run before or after the user records M9.
 
 ## References
 
-- [ADR-01](../adr/ADR-01-libghostty-behind-terminal-surface-protocol.md): libghostty is reached only through the
+- [ADR-01](../adr/ADR-01-terminal-engine-boundary.md): libghostty is reached only through the
   terminal surface protocol
 - [ADR-02](../adr/ADR-02-pane-tree-nodes-have-stable-ids.md): pane tree nodes are addressed by stable ID
 - [ADR-03](../adr/ADR-03-restored-state-never-runs-a-program.md): restored state never runs a program unasked

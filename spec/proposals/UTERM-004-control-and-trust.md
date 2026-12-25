@@ -1792,7 +1792,7 @@ Superseded in part by UTERM-033; see Decision Log.
 - [ADR-14](../adr/ADR-14-a-controller-controls-what-it-opened.md): supersedes ADR-09; a controller controls what its
   run opened, across the windows it opened
 
-- [ADR-01](../adr/ADR-01-libghostty-behind-terminal-surface-protocol.md): terminal-engine boundary
+- [ADR-01](../adr/ADR-01-terminal-engine-boundary.md): terminal-engine boundary
 - [ADR-02](../adr/ADR-02-pane-tree-nodes-have-stable-ids.md): stable node identities
 - [ADR-03](../adr/ADR-03-restored-state-never-runs-a-program.md): inert restored state
 - [ADR-04](../adr/ADR-04-uniterm-owns-key-bindings-and-terminal-config.md): window shortcut ownership
