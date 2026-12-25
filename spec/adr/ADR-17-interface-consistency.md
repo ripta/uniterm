@@ -6,7 +6,8 @@
 ## Context
 
 uniterm shows the same kinds of thing in many places, in the app itself and in each built-in applet. Each place is
-built by its own code, so each can drift to its own look, its own wording, and its own behavior.
+built by its own code, so each can drift to its own look, its own wording, and its own behavior. uniterm offers
+interfaces to programs as well as to people, and those can drift the same way.
 
 When they drift, the user has to learn the same thing again in each place. A tab that closes one way in one applet
 and another way in the next cannot be predicted in a third.
@@ -35,6 +36,10 @@ palette only, and some in a right-click menu only. This ADR does not decide that
 - **P2**: A built-in applet that needs something the app already has gets the standard one. It adds to the standard
   where its content needs more, and never replaces it with its own version. A second version would behave a little
   differently, and the user could not tell which they were looking at.
+- **P3**: The rule holds for every interface uniterm offers, not only the one on screen. An interface that a script
+  or a program uses names the same thing by the same word and handles it the same way throughout. One thing also
+  keeps one name across interfaces, so a word the user sees on screen means the same thing in a script. An author
+  then learns each thing once, as a user does.
 
 ## Carve-outs
 
@@ -94,6 +99,8 @@ palette only, and some in a right-click menu only. This ADR does not decide that
   show one action under different words in different places."
 - 2026-12-24: Added C2, which relaxes P1 for a surface that shows internal state as it is. P1's reason is a user who
   learns one name for a thing. A reader of raw state is after the internal word itself, and takes it for nothing else.
+- 2026-12-24: Added P3, which holds every interface uniterm offers to the rule, the ones a script or a program uses
+  included. The reason is the same as for the screen: whoever learns a thing once can rely on it everywhere.
 - 2026-12-24: Retitled to "Interface Consistency". The rule covers look and behavior as well as wording, and a plain
   name says that.
 
