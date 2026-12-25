@@ -14,7 +14,7 @@
 
 - UTERM-087 "ADR Deviations" — the entries on folder checks and listings, on the end of a watch, on eight stuck calls,
   and on stuck drag checks get narrower. The entries on moves and renames, and on the drag's wait on the main thread,
-  stay.
+  stay. The ADR-07 entry says "No other applet is affected". That stops being true for one drive. See "ADR Deviations".
 - UTERM-050 "Design Decisions (Settled)" — the directory check moves out of the app's process. What the user sees does
   not change.
 
@@ -60,7 +60,15 @@ on uniterm. A helper takes that call out of uniterm, for the lookups it does.
 
 - ADR-05 P4: on SMB, a helper that uniterm has ended can stay after its pane closes, and after uniterm quits. The kernel
   holds it until the server answers, and no call ends it sooner. The process does no more work once the call returns.
-  When uniterm crashes, nothing sends the kill, so a stuck helper on any drive can stay until its call returns.
+  When uniterm crashes, nothing sends the kill, so a stuck helper on any drive may stay until its call returns. M2
+  tests whether it does. Nothing shows the user such a helper, by "uniterm says nothing about a helper that remains
+  after it quits", so it is neither bounded nor visible.
+- ADR-05 P4: a viewer's read that is stuck in the kernel returns after its tab has closed, or never, with nothing that
+  shows it. It keeps its place in its drive's limit until it returns.
+- ADR-07: on one drive, listings, folder checks, drag checks, and opens share one helper's calls, for every applet.
+  Today the explorer's stuck checks take no place from a terminal's. Stuck calls on a drive, as behind one permission
+  prompt on the local disk, can so hold back a new terminal on that drive. M2 keeps places for a terminal's folder
+  check, which narrows this and does not remove it.
 
 ## Design Decisions (Settled)
 
@@ -79,6 +87,12 @@ uniterm ends a stuck helper once the last pane waiting on that drive closes or m
 drive that is only slow is never cut off. A pane left open keeps waiting, and shows its ways out as it does today.
 
 **Decided by:** user, 2026-12-24
+**Pending override:** say what stuck means. A helper is ended only when a lookup that was withdrawn has not returned
+after a short stated wait, and nobody waits on that helper. A helper with no work is left running. Without this, the
+text can be read to end a healthy helper after every listing, which loses its watches and lists again without end.
+Leaving a slow folder part way through a listing would also end that drive's helper for every other pane. The wait
+starts only once nobody waits, so a slow drive that somebody waits on is still never cut off. Recommended by the
+critique of the settled design.
 
 ### Each drive has its own helper, and a link is looked up by the drive it leads to
 
@@ -87,7 +101,7 @@ system's mount table, which it reads without asking any server. A link is resolv
 goes to the helper of the volume it leads to. A mount point inside a folder is found in the mount table first, since
 even a look at it asks the mounted server. A dead drive then ties up only its own helper, and never the local disk's.
 
-A path's walk can so pass from one helper to the next. "Where the read-scope check runs" must fit that.
+A path's walk can so pass from one helper to the next. "uniterm checks each step of a path that a read scope limits" fits that.
 
 Rejected: following links inside a volume's helper, since a link on the local disk to a dead drive would tie up the
 local helper. One helper for each pane, since a pane's healthy lookups would wait behind its stuck one. One helper that
@@ -99,8 +113,7 @@ is replaced when stuck, since each new try on a dead drive could leave one more 
 
 A helper is ended once no pane, script call, or open request still waits for an answer from it. Hidden tabs and windows
 count. A folder watch counts only while it is being set up. A pane that shows a finished listing on that drive does not
-hold the helper. Its watch is lost when the helper ends, and a fresh helper sets it up again. "How other panes recover
-when a helper goes away" settles how.
+hold the helper. Its watch is lost when the helper ends, and a fresh helper sets it up again. "Panes recover by themselves when a helper goes away" settles how.
 
 Rejected: counting every watch, since a stuck helper would stay for as long as any pane shows a folder on that drive.
 
@@ -129,6 +142,11 @@ Rejected: an error with a way to try again in each pane, since one crash of the 
 local pane. Keeping watches in uniterm, since the start of a watch can block there.
 
 **Decided by:** user, 2026-12-25
+**Pending override:** after uniterm ends a helper on purpose, a lost watch is set up again only when its pane is next
+focused or asks for something. After a crash, watches are set up at once, as written. On a dead drive, a watch that is
+set up at once sticks in the fresh helper. Its pane then counts as waiting, so that helper stays for as long as the pane
+shows the folder, which "A pane waits on a drive while one of its lookups is pending" rejected. Not counting it would
+end and start helpers without end. Recommended by the critique of the settled design.
 
 ### A listing shows its rows at once, and a link takes its kind when its drive answers
 
@@ -233,8 +251,8 @@ None.
 ## Risks
 
 - **An ended SMB helper outlives uniterm** — likelihood: high on a dead SMB server, impact: low. The process is stuck in
-  one call, holds no lock of uniterm's, and exits when the server answers. Mitigation: "What
-  happens to helpers that cannot be ended" settles its limit.
+  one call, holds no lock of uniterm's, and exits when the server answers. Mitigation: "At most
+  one ended helper remains for each drive" sets its limit.
 - **macOS shows a permission prompt under the helper's name, or refuses the helper** — likelihood: low, impact: high.
   System logs show that uniterm is held responsible. No prompt was seen. Mitigation: M1 checks a real prompt before
   other work builds on it.
@@ -245,6 +263,17 @@ None.
   probed. Mitigation: M1 probes it.
 - **A viewer on a dead drive still waits on its own file** — likelihood: medium on a dead drive, impact: low. Reading a
   file stays in the viewers. Mitigation: M9 gives reads a limit for each drive, so no other drive's viewers wait.
+- **uniterm still cannot quit while a call of its own is stuck on SMB** — likelihood: unknown, impact: high. Viewer
+  reads, copies, moves, and AppKit's drag lookups stay in uniterm. The probe saw a small process that SIGKILL could not
+  end, not uniterm. Mitigation: M9 records whether uniterm quits with a read stuck on a frozen SMB share. A finding
+  that it cannot goes to the user.
+- **An app replaced while it runs gets no new helper** — likelihood: medium, at each update in place, impact: medium. A
+  drive that needs a fresh helper then gets "could not be checked" until a relaunch. A new terminal there waits with
+  its button, where today it starts. Mitigation: the two sides compare the version of their messages, not the build, so
+  a helper from a newer build that speaks the same messages still serves.
+- **Ended helpers pile up on the local disk** — likelihood: unknown, impact: medium. "The local disk is never held back"
+  sets no limit there. Mitigation: M1 probes whether a helper behind a permission prompt can be ended. A finding that
+  it cannot goes to the user before M2 builds on it.
 - **Every lookup gets slower** — likelihood: medium, impact: medium. Each one crosses a socket, and a folder of 50,000
   entries sends all of them. Mitigation: M3 measures a large folder before and after.
 - **A path is changed while it crosses to the helper** — likelihood: low, impact: high. A repaired name can lead to
@@ -264,14 +293,16 @@ that is replaced while it runs can start a helper from the newer build, so both 
 **Status:** NOT STARTED
 
 - The app bundle holds the helper. The build fails when it is missing, and the sandbox check names it with its reason.
-- Both sides compare versions when they connect, and a mismatch is refused with a message.
+- Both sides compare the version of their messages when they connect, and a mismatch is refused with a message. A
+  helper from another build with the same message version serves.
 - A name that is not valid text crosses in both directions with its bytes unchanged.
 - A malformed message from either side ends the connection and crashes neither.
 - A lookup in Desktop, Documents, or Downloads prompts under uniterm's name, or uses the access that uniterm already
   has. A helper stuck behind that prompt is ended, or the finding is recorded.
 - Reading the mount table returns at once while a mounted server does not answer.
 - Under a sandbox profile that allows only reading, the helper lists Desktop, Documents, Downloads, and a network
-  share, and reads file types. The helper ships under it, or the finding is recorded and it ships without.
+  share, reads file types, starts a folder watch and a file watch, resolves and makes a bookmark, and passes an open
+  file. The helper ships under it, or the finding is recorded and it ships without.
 - With a real NAS on macOS 27, unplugged, the time that a stuck call lasts and what SIGKILL does are recorded.
 
 ### M2: Starting, ending, and leaving helpers
@@ -286,6 +317,11 @@ that is replaced while it runs can start a helper from the newer build, so both 
 - No helper on a healthy drive remains after uniterm quits or crashes. A helper stuck on NFS when uniterm crashes is
   gone once its call returns.
 - An ended helper that has not exited holds no thread in uniterm.
+- A lookup that crashes its helper twice fails alone, with a message, and the other lookups finish.
+- While an ended helper remains for a drive, a pane that asks waits, and a request with no pane is refused with the
+  message. A share that is mounted again starts fresh.
+- Listings, drag checks, and opens never take the last places of a terminal's folder check on the same drive.
+- Whether a helper stuck on NFS exits when uniterm crashes is tested, and the ADR-05 entry is corrected to the result.
 
 ### M3: Explorer listings and folder checks
 
@@ -298,13 +334,16 @@ that is replaced while it runs can start a helper from the newer build, so both 
 - A folder that holds a link to a dead share, or its mount point, lists its rows at once. The link takes its kind and
   its place once its drive answers.
 - Eight stuck folders on one drive no longer hold back a listing on another.
+- A listing that could not be done shows a message with a way to try again. When no helper can start, the pane says so
+  and names a relaunch.
 
 ### M4: Folder watches
 
 **Status:** NOT STARTED
 
 - A watch starts before the first entry is read, so no change is missed.
-- After a helper goes away, its watched folders are watched and listed again as settled.
+- After a helper goes away, its watched folders are watched and listed again as settled. Doing so never keeps a helper
+  on a dead drive alive, and never ends and starts helpers in a loop.
 - Closing a tab on a dead drive leaves no thread waiting in uniterm.
 
 ### M5: Drag checks
@@ -322,7 +361,13 @@ that is replaced while it runs can start a helper from the newer build, so both 
   The viewers' own reads are not covered here.
 - An open whose lookup has not answered shows a notice with Cancel, and Cancel withdraws the lookup.
 - A viewer reads the file that the helper checked and opened, also when another file takes its path in between.
-- A name outside a read scope is never looked up, by the helper or by uniterm. A test records each lookup.
+- A name outside a read scope is never looked up, by the helper or by uniterm. A test records each lookup. A folder
+  swapped for a link between two steps leads no lookup outside the scope, also where the path crosses to another
+  volume.
+- A path clicked in a terminal is checked through the helper, shows the same notice, and parks no thread in uniterm.
+- A saved tab file is prepared from the file that was checked, not from its path, and its lookup runs in the helper.
+- An open that could not be checked shows a message with a way to try again, and names a relaunch when no helper can
+  start.
 
 ### M7: Folder checks for terminals and other applets
 
@@ -336,12 +381,15 @@ that is replaced while it runs can start a helper from the newer build, so both 
   folder.
 - Closing a waiting terminal withdraws its check, and so does a panel that stopped waiting.
 - The check that only a resolver can produce a launch folder still holds.
+- A read scope and a launch folder that a program names are resolved through the helper.
+- When no helper can start, a waiting terminal says so and names a relaunch.
 
 ### M8: Viewers' watches, bookmarks, and folder listings
 
 **Status:** NOT STARTED
 
 - A viewer's watch on a file on a dead drive holds no thread in uniterm, and its stop does not wait.
+- After a helper goes away, a viewer's watch on its file returns, and a change made meanwhile is noticed.
 - A moved file is still found through its bookmark, and a map still tells a file in the Trash from one moved elsewhere.
 - The image viewer steps through a folder's images as before, and a dead drive delays no other folder's.
 
@@ -351,7 +399,10 @@ that is replaced while it runs can start a helper from the newer build, so both 
 
 - With reads stuck on a dead drive, a viewer opens a file from another drive at once.
 - No viewer's read runs on Swift's shared threads.
-- A read that is cancelled or whose tab closes gives its place back.
+- A waiting read that is cancelled, or whose tab closes, leaves the line at once. A running one keeps its place until
+  its call returns, so closing and opening tabs on a dead drive never passes the limit.
+- A saved tab file's read takes its turn here too.
+- Whether uniterm quits with a read stuck on a frozen SMB share is recorded.
 
 ## Decision Log
 
@@ -374,6 +425,12 @@ that is replaced while it runs can start a helper from the newer build, so both 
   a read scope limits. Viewers' watches, bookmark lookups, and folder listings move to the helper.
 - 2026-12-25 (addition): viewers' reads move to a queue of their own, with a limit for each drive.
 - 2026-12-25: The user chose that uniterm says nothing about a helper that remains after it quits.
+- 2026-12-25 (override pending): a critique of the settled design found that "A stuck helper ends when nobody is
+  waiting" does not say what stuck means, and that setting watches up again at once undoes "A pane waits on a drive
+  while one of its lookups is pending". Each decision carries a pending override.
+- 2026-12-25: After the same critique, "ADR Deviations" gained entries for ADR-05 P4 and ADR-07, Risks gained three
+  entries, and the milestones gained checks for promises that had none. Clicked terminal paths, saved tab files, read
+  scopes, and launch folders are named in M6, M7, and M9, since the settled scope covers them.
 
 ## References
 
