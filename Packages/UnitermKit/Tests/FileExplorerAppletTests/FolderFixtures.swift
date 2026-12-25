@@ -51,7 +51,9 @@ extension FolderLister {
     settingApplies: SettingApplies? = nil, watching: FolderWatching? = nil,
     dragPatience: TimeInterval = FolderLister.defaultDragPatience,
     schedule: @escaping LookupSchedule = LookupPool.systemSchedule,
-    placing: @escaping FolderPlacing = FolderLister.placeInBackground
+    placing: @escaping FolderPlacing = FolderLister.placeInBackground,
+    reach: FakeReach? = nil, shares: [String] = [],
+    dragWaiting: @escaping DragWaiting = DragCheck.systemWaiting
   ) {
     let list: FakeListing = { path, isCancelled, report in
       read(path, isCancelled) { event in
@@ -63,12 +65,13 @@ extension FolderLister {
       }
     }
     let helper =
-      info.map { FakeLookups(list: list, info: $0, watching: watching) }
-      ?? FakeLookups(list: list, watching: watching)
+      info.map { FakeLookups(list: list, info: $0, watching: watching, reach: reach) }
+      ?? FakeLookups(list: list, watching: watching, reach: reach)
 
     self.init(
-      looking: LookupPool.fake(helper, calls: maximumInFlight), settingApplies: settingApplies,
-      dragPatience: dragPatience, schedule: schedule, placing: placing)
+      looking: LookupPool.fake(helper, calls: maximumInFlight, shares: shares),
+      settingApplies: settingApplies, dragPatience: dragPatience, schedule: schedule,
+      placing: placing, dragWaiting: dragWaiting)
   }
 
   /// A lister that finds every folder empty, at the real path `realPath` gives it.
@@ -106,6 +109,70 @@ extension DirectoryGate {
       _ = check(path)
       return .success(FakeLookups.folder(path))
     }
+  }
+}
+
+/// A `reach` that parks while the folder is one that `sticks`, and the wait of a drag that goes with
+/// it: the deadline of a stuck drag passes once its lookup is parked, and that of any other once
+/// the drag is answered. So no test depends on how fast the machine is.
+final class StuckReach: Sendable {
+  private struct State {
+    var folders: [String] = []
+    var parks = true
+  }
+
+  private let state = Mutex(State())
+  private let entered = DispatchSemaphore(value: 0)
+  private let released = DispatchSemaphore(value: 0)
+  private let sticks: @Sendable (String) -> Bool
+
+  /// True for a drag whose lookup is to be found parked.
+  private let expectsStuck = Mutex(true)
+
+  init(_ sticks: @escaping @Sendable (String) -> Bool = { _ in true }) {
+    self.sticks = sticks
+  }
+
+  /// The folder of every `reach` that began.
+  var folders: [String] { state.withLock { $0.folders } }
+
+  var reach: FakeReach {
+    { [self] folder, _ in
+      let parks = state.withLock { state in
+        state.folders.append(folder)
+
+        return state.parks && sticks(folder)
+      }
+
+      if parks {
+        entered.signal()
+        _ = released.wait(timeout: .now() + 30)
+      }
+
+      return .success([])
+    }
+  }
+
+  var waiting: DragWaiting {
+    { [self] done, _ in
+      if expectsStuck.withLock({ $0 }) {
+        XCTAssertEqual(entered.wait(timeout: .now() + 10), .success, "no lookup parked")
+      } else {
+        XCTAssertEqual(done.wait(timeout: .now() + 10), .success, "the drag was not answered")
+      }
+    }
+  }
+
+  /// The drags from here on are answered, and not found stuck.
+  func expectAnswers() {
+    expectsStuck.withLock { $0 = false }
+  }
+
+  func release() {
+    expectAnswers()
+    state.withLock { $0.parks = false }
+
+    for _ in 0..<32 { released.signal() }
   }
 }
 
@@ -160,6 +227,11 @@ final class ParkedRead: Sendable {
       report(.opened(realPath: path))
       return 0
     }
+  }
+
+  /// Blocks until a read is parked, for a caller that cannot wait as a task does.
+  func waitUntilParkedHere() -> DispatchTimeoutResult {
+    entered.wait(timeout: .now() + 10)
   }
 
   /// Parks the calling thread, for a read of the test's own.

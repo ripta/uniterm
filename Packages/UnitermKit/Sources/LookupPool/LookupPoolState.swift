@@ -10,7 +10,8 @@ public struct LookupPoolLimits: Sendable {
   /// How many of those only a terminal's folder check may take.
   public var keptForTerminals = 2
 
-  /// The most calls of `background` priority out to one drive's helper at once.
+  /// The most calls of `background` and `drag` priority, taken together, out to one drive's helper
+  /// at once.
   public var backgroundCalls = 4
 
   /// How long after nobody waits on a drive a withdrawn lookup that has not returned makes its
@@ -79,10 +80,14 @@ extension LookupPool {
     }
   }
 
-  /// A path being followed a name at a time.
+  /// A path uniterm follows itself: a name at a time up to a link, and then what is left whole
+  /// where one helper may be asked about it.
   struct Walk {
     var resolved: [Data] = []
     var remaining: [Data]
+
+    /// Set once a link's target has joined what remains, until the whole of it has been refused.
+    var triesWhole = false
   }
 
   /// One message to one drive's helper, and the reply it waits for.
@@ -93,6 +98,10 @@ extension LookupPool {
 
       /// Asks what the caller asked.
       case answer
+
+      /// Asks what the caller asked about all that is left of a walk. A link on the way sends the
+      /// walk on a name at a time.
+      case whole
     }
 
     let number: UInt64
@@ -122,7 +131,7 @@ extension LookupPool {
 
     /// Whether this call starts a watch in the helper.
     var startsWatch: Bool {
-      if purpose == .answer, case .watch = request.lookup { return true }
+      if purpose != .step, case .watch = request.lookup { return true }
 
       return watch.map { !$0.isStopped } ?? false
     }
@@ -143,10 +152,15 @@ extension LookupPool {
 
     var isTerminalCheck: Bool { request.asker == .terminalCheck }
 
-    var isBackground: Bool { !isTerminalCheck && request.priority == .background }
+    var isDragCheck: Bool { !isTerminalCheck && request.priority == .drag }
+
+    /// Whether this call is one of the few that may not take every place.
+    var isCapped: Bool {
+      isDragCheck || !isTerminalCheck && request.priority == .background
+    }
 
     /// The watch this call sets up, which only the listing itself does, and no step on its way.
-    var watch: LookupWatchHandle? { purpose == .answer ? request.watch : nil }
+    var watch: LookupWatchHandle? { purpose == .step ? nil : request.watch }
 
     var message: LookupAppMessage {
       // Only a bookmark is routed with no path, and it needs none.
@@ -163,6 +177,7 @@ extension LookupPool {
       case .makeBookmark: return .makeBookmark(request: number, path: at)
       case .resolveBookmark(let data, _): return .resolveBookmark(request: number, bookmark: data)
       case .open: return .open(request: number, path: at)
+      case .reach(_, let names): return .reach(request: number, folder: at, names: names)
       }
     }
   }
@@ -307,10 +322,10 @@ extension LookupPool {
       }
     }
 
-    private var classes = (0..<4).map { Class($0) }
+    private var classes = (0..<5).map { Class($0) }
 
     private static func index(of call: Call) -> Int {
-      call.isTerminalCheck ? 0 : 3 - call.request.priority.rawValue
+      call.isTerminalCheck ? 0 : 4 - call.request.priority.rawValue
     }
 
     var isEmpty: Bool { classes.allSatisfy { $0.count == 0 } }
@@ -346,7 +361,8 @@ extension LookupPool {
 
     /// The classes a call is taken from.
     enum Taken {
-      case terminalChecks
+      /// Terminal checks and drag checks.
+      case urgent
 
       /// What a user asked for, which is all but what runs in the background.
       case asked
@@ -355,9 +371,9 @@ extension LookupPool {
 
       fileprivate var classes: Range<Int> {
         switch self {
-        case .terminalChecks: return 0..<1
-        case .asked: return 0..<3
-        case .all: return 0..<4
+        case .urgent: return 0..<2
+        case .asked: return 0..<4
+        case .all: return 0..<5
         }
       }
     }

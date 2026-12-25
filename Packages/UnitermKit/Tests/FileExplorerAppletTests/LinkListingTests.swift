@@ -107,12 +107,12 @@ private final class RecordedLooking: FolderLooking {
   }
 
   func look(
-    up lookup: Lookup, priority: LookupPriority,
+    up lookup: Lookup, for asker: LookupAsker, priority: LookupPriority,
     deliver: @escaping @Sendable (LookupEvent) -> Void
   ) -> any FolderTicket {
     asked.withLock { $0.append(lookup) }
 
-    return pool.look(up: lookup, priority: priority, deliver: deliver)
+    return pool.look(up: lookup, for: asker, priority: priority, deliver: deliver)
   }
 
   func volume(of path: LookupPath) -> MountedVolume? { pool.volume(of: path) }

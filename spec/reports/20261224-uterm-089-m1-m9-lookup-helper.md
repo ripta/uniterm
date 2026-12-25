@@ -13,7 +13,7 @@ drive, so a drive that stops answering cannot hold back the others. This report 
 | UTERM-089 M2 | DONE |
 | UTERM-089 M3 | DONE |
 | UTERM-089 M4 | DONE |
-| UTERM-089 M5 | IN PROGRESS |
+| UTERM-089 M5 | DONE |
 | UTERM-089 M6 | QUEUED |
 | UTERM-089 M7 | QUEUED |
 | UTERM-089 M8 | QUEUED |
@@ -66,6 +66,18 @@ then pile up on the local disk until the prompt is answered.
    to crash the helper, or after 8 crashes that nothing explains, which can take healthy watches with it. The focused
    pane recovers by itself, at most once in 60 seconds. New watches wait up to 8 seconds behind a lookup that is sent
    again.
+
+6. **A drag of many links takes longer than it did.** M5's first check says that a drag waits no longer than it does
+   today. The half-second limit is unchanged, and a drag of files takes about a millisecond. A drag of 500 links takes
+   about 55 milliseconds, where it took under 1. Where the targets go through another link 8 names deep, it takes about
+   270, and on a busy Mac 1 or 2 drags in 50 were refused. M6 has a check that removes that last case.
+
+7. **Stuck drag checks differ from three texts in UTERM-087 that the user accepted or decided.** The limit of 4 is now
+   for each drive. A drag is also refused when its files cannot be checked at all, such as on a read error. It started
+   before.
+
+8. **A link's target is looked up whole, not one step at a time.** The user decided on steps. The helper still follows
+   no link. Targets under an automount, or inside a mount that is inside another, are still stepped.
 
 ## Best guesses from the plan
 
@@ -342,3 +354,62 @@ These ran in the VM on loopback NFS and SMB, through panes in a test host.
 - For M8: a file watch reports a crash with no count, so a viewer that watches again at once would loop without end.
 - After an eject, a folder below the volume's root keeps its rows until a focus or another lookup.
 - A bad watch is found later if the user keeps opening new folders on its drive. The limit of 8 still holds.
+
+## M5: drag checks
+
+### What landed
+
+Four commits. "Look at dragged files in the lookup helpers" holds the milestone. A drag from a healthy drive starts
+while drags from a dead one are stuck. Three commits before it fix tests that failed now and then: "Change a file the
+folder watch test can hear", "Wait for each listing to start before a test frees a place", and "Wait for a linked
+folder's kind before a test opens it".
+
+### Checks
+
+| Check | Result |
+|---|---|
+| `make fmt`, `lint`, `check` | Pass |
+| `make test-package` | 8,600 tests, 49 skipped, 0 failures |
+| `make test-helper-sandbox` | 32 tests, 0 failures |
+| `make fuzz` | 37 tests, 0 failures. It ran before the last round of fixes, which changed nothing it covers |
+| `FileExplorerUITests` | 12 tests, 0 failures. No session opened outside the build |
+| `CommandPaletteUITests`, `BrowserFullscreenUITests` | 48 tests, 0 failures, after the rebase and before M5 |
+| `proposals.py check` | Pending overrides only |
+
+- **Scope:** as planned. The reach check found nothing to add. The two extra classes ran because the rebase changed
+  them.
+- **Crash reports:** in the VM, each is a test's own injected fault. On this Mac, three reports named `xctest` date from
+  14:58 on 2026-12-25. A shell script had aborted each process, and none holds `XCTAutomationSupport`, so they do not
+  count. They look like the watchdog tests in `scripts/test-ci.sh`. Who ran them is not known. One more,
+  `unitermkit-manifest`, came from a `swift test` that the implementer ran on this Mac by mistake.
+- **Test cost:** the project has no `test-cost` target.
+
+### Failures on the way
+
+Two full package runs each failed one test. Neither came from M5's code. Both were test races, and a third turned up in
+a smaller run. Each was reproduced with an added delay, fixed at its cause, and entered in `spec/flaky-tests.md`.
+
+### Review findings
+
+| Finding | Disposition |
+|---|---|
+| A drag of 500 links with deep targets could be refused | Confirmed: 17 of 100 on a busy Mac. Fixed. None is refused now |
+| M5's first check was not met, and only As built said so | Fixed, with a pending override |
+| A removed test was the only one for a returned check giving its place back | Fixed |
+| A read error on one file blamed the whole folder | Fixed. The popover names the row |
+| The popover and the pane worded the same failure differently (ADR-17) | Fixed |
+| A target under an automount could reach a new share through the wrong helper | Fixed, also for paths with no link |
+| Entries under "ADR Deviations" and two comments did not match the code | Fixed |
+
+### Best guesses
+
+- A drag names all its files in one message, and only links and mount points are looked up one by one.
+- Drags share the 4 background places of a drive. A fifth stuck drag is refused at once.
+- A drag goes ahead of lookups that are sent again, and of watches that take turns.
+- A repeat drag looks again, and a refused drag has no Try Again button.
+
+### Left open
+
+- For M6: the slow case in item 6 above.
+- The one lookup that mounts an automounted share still runs in the automount's own helper. No real automount was tried.
+- On NFS, an ended helper stays until the server answers. Drags on that share are refused until then.

@@ -42,7 +42,9 @@ final class FakeFolders: Sendable {
   var lister: FolderLister { lister(settingApplies: false) }
 
   func lister(
-    settingApplies: Bool, watching: FolderWatching? = nil, info: FakeInfo? = nil
+    settingApplies: Bool, watching: FolderWatching? = nil, info: FakeInfo? = nil,
+    reach: FakeReach? = nil, shares: [String] = [],
+    dragWaiting: @escaping DragWaiting = DragCheck.systemWaiting
   ) -> FolderLister {
     FolderLister(
       read: { [self] path, _, report in
@@ -60,7 +62,8 @@ final class FakeFolders: Sendable {
 
         return 0
       },
-      info: info, settingApplies: { _ in settingApplies }, watching: watching)
+      info: info, settingApplies: { _ in settingApplies }, watching: watching, reach: reach,
+      shares: shares, dragWaiting: dragWaiting)
   }
 }
 

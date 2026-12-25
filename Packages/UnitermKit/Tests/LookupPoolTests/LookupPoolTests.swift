@@ -98,21 +98,15 @@ final class LookupPoolTests: XCTestCase {
     let rig = Rig()
     let found = rig.info("/Users/a/link")
     let local = rig.greeted(0)
-    var asked = rig.sent(local)
+    let asked = rig.sent(local)
 
     local.reply(
       .info(request: asked[0].request, info: .fake(.link, target: "/Volumes/share/inner")))
-    asked = rig.sent(local)
-    XCTAssertEqual(asked.map(\.summary), ["info /Volumes"])
-
-    local.reply(.info(request: asked[0].request, info: .fake()))
+    XCTAssertEqual(rig.sent(local), [])
 
     let share = rig.greeted(1)
-    var shared = rig.sent(share)
+    let shared = rig.sent(share)
 
-    XCTAssertEqual(shared.map(\.summary), ["info /Volumes/share"])
-    share.reply(.info(request: shared[0].request, info: .fake()))
-    shared = rig.sent(share)
     XCTAssertEqual(shared.map(\.summary), ["info /Volumes/share/inner"])
     share.reply(.info(request: shared[0].request, info: .fake()))
     rig.pool.settle()
@@ -133,7 +127,6 @@ final class LookupPoolTests: XCTestCase {
 
     for (path, info) in [
       ("info /a", LookupInfo.fake()), ("info /a/link", .fake(.link, target: "b")),
-      ("info /a/b", .fake()), ("info /a/b/c", .fake()),
     ] {
       asked = rig.sent(local)
       XCTAssertEqual(asked.map(\.summary), [path])
@@ -169,6 +162,143 @@ final class LookupPoolTests: XCTestCase {
     rig.pool.settle()
 
     XCTAssertEqual(found.all, ["yes folder /x/c"])
+  }
+
+  /// Catches a link whose cost grows with the depth of its target. A drag waits half a second, and
+  /// may carry hundreds of links to deep targets.
+  func testADeepAbsoluteTargetTakesOneCall() throws {
+    let rig = Rig()
+    let found = rig.info("/Users/a/link")
+    let local = rig.greeted(0)
+    let target = "/b/c/d/e/f/g/h/i/j/k/l/m"
+    var asked = rig.sent(local)
+
+    local.reply(
+      .info(request: try XCTUnwrap(asked.first).request, info: .fake(.link, target: target)))
+    asked = rig.sent(local)
+    XCTAssertEqual(asked.map(\.summary), ["info \(target)"])
+
+    local.reply(.info(request: try XCTUnwrap(asked.first).request, info: .fake(.regularFile)))
+    rig.pool.settle()
+
+    XCTAssertEqual(rig.sent(local), [])
+    XCTAssertEqual(found.all, ["yes regularFile \(target)"])
+  }
+
+  /// Catches a target with a link on its way, such as one under /tmp, walked to its end once that
+  /// link is read. The refused first try is not a link followed.
+  func testALinkOnTheWayOfATargetCostsNoMoreForADeeperOne() throws {
+    var limits = LookupPoolLimits()
+    limits.links = 2
+
+    let rig = Rig(limits: limits)
+    let found = rig.info("/Users/a/link")
+    let local = rig.greeted(0)
+    var asked = rig.sent(local)
+
+    local.reply(
+      .info(request: try XCTUnwrap(asked.first).request, info: .fake(.link, target: "/tmp/b/c/d")))
+    asked = rig.sent(local)
+    XCTAssertEqual(asked.map(\.summary), ["info /tmp/b/c/d"])
+    local.reply(.failed(request: try XCTUnwrap(asked.first).request, failure: .posix(ELOOP)))
+
+    asked = rig.sent(local)
+    XCTAssertEqual(asked.map(\.summary), ["info /tmp"])
+    local.reply(
+      .info(request: try XCTUnwrap(asked.first).request, info: .fake(.link, target: "private/tmp")))
+
+    asked = rig.sent(local)
+    XCTAssertEqual(asked.map(\.summary), ["info /private/tmp/b/c/d"])
+    local.reply(.info(request: try XCTUnwrap(asked.first).request, info: .fake()))
+    rig.pool.settle()
+
+    XCTAssertEqual(found.all, ["yes folder /private/tmp/b/c/d"])
+  }
+
+  /// Catches a target on a share mounted inside another share sent whole, which would take the
+  /// inner share's helper through the outer one before the outer one has answered.
+  func testATargetInsideAMountInsideAnotherIsWalked() throws {
+    let rig = Rig()
+
+    rig.mounts.table = [
+      .root, .data, .share, .fake("/Volumes/share/nested", identifier: 7),
+    ]
+
+    let found = rig.info("/Users/a/link")
+    let local = rig.greeted(0)
+    let asked = rig.sent(local)
+
+    local.reply(
+      .info(
+        request: try XCTUnwrap(asked.first).request,
+        info: .fake(.link, target: "/Volumes/share/nested/x")))
+
+    XCTAssertEqual(rig.sent(local).map(\.summary), ["info /Volumes"])
+    XCTAssertEqual(rig.helpers.count, 1)
+    XCTAssertEqual(found.all, [])
+  }
+
+  /// Catches a link's target under an automount sent whole, which would take the automount's helper
+  /// into the share it mounts.
+  func testATargetUnderAnAutomountIsWalked() throws {
+    let rig = Rig()
+    rig.mounts.table = [.root, .data, .automount]
+
+    let found = rig.info("/Users/a/link")
+    let local = rig.greeted(0)
+    let asked = rig.sent(local)
+
+    local.reply(
+      .info(
+        request: try XCTUnwrap(asked.first).request,
+        info: .fake(.link, target: "/home/u/a/b")))
+
+    XCTAssertEqual(rig.sent(local).map(\.summary), [])
+    XCTAssertEqual(rig.sent(rig.greeted(1)).map(\.summary), ["info /home"])
+    XCTAssertEqual(found.all, [])
+  }
+
+  /// Catches a path under an automount sent whole before its share is mounted, so that a share that
+  /// does not answer holds the automount's helper beyond the one name that mounts it.
+  func testAPathUnderAnAutomountMovesToItsSharesHelper() throws {
+    let rig = Rig()
+    rig.mounts.table = [.root, .data, .automount]
+
+    let found = rig.info("/home/u/a/b")
+    let outer = rig.greeted(0)
+
+    for name in ["info /home", "info /home/u"] {
+      let asked = rig.sent(outer)
+      XCTAssertEqual(asked.map(\.summary), [name])
+
+      if name == "info /home/u" { rig.mounts.table?.append(.automounted) }
+
+      outer.reply(.info(request: try XCTUnwrap(asked.first).request, info: .fake()))
+    }
+
+    XCTAssertEqual(rig.sent(outer).map(\.summary), [])
+
+    let share = rig.greeted(1)
+
+    for name in ["info /home/u/a", "info /home/u/a/b"] {
+      let asked = rig.sent(share)
+      XCTAssertEqual(asked.map(\.summary), [name])
+      share.reply(.info(request: try XCTUnwrap(asked.first).request, info: .fake()))
+    }
+
+    rig.pool.settle()
+
+    XCTAssertEqual(found.all, ["yes folder /home/u/a/b"])
+  }
+
+  /// Catches a share that is already mounted stepped to, only because an automount mounted it.
+  func testAPathInAMountedAutomountedShareGoesWhole() {
+    let rig = Rig()
+    rig.mounts.table = [.root, .data, .automount, .automounted]
+
+    _ = rig.info("/home/u/a/b")
+
+    XCTAssertEqual(rig.sent(rig.greeted(0)).map(\.summary), ["info /home/u/a/b"])
   }
 
   /// Catches links that lead to each other followed without end.

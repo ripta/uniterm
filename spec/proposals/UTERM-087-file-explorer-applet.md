@@ -69,12 +69,12 @@
   Decision Log.
   **Pending override:** UTERM-089 M3 and M4 changed what this entry describes, and the user has not accepted the change.
   Narrower: a stuck listing or folder check no longer holds back other drives, and no watch starts in uniterm. Wider:
-  listings, folder checks, and link lookups on one drive share 6 of its helper's 8 places, where listings and checks had
-  8 each. A watch's start is part of its listing, so 6 stuck ones block every later explorer lookup on that drive, the
-  startup disk included. A withdrawn call keeps its place until it returns or its helper is ended, and a waiting lookup
-  keeps the helper from being ended. So the places can stay blocked after the panes that filled them are gone. Other
-  applets' lookups there will be blocked too once they use the lookup helpers. The other 2 places are kept for
-  terminals' folder checks, which use the helpers from M7 of that proposal. A crash of a drive's helper also reaches
+  listings, folder checks, link lookups, and drag checks on one drive share 6 of its helper's 8 places, where listings
+  and checks had 8 each. A watch's start is part of its listing, so 6 stuck ones block every later explorer lookup on
+  that drive, the startup disk included. A withdrawn call keeps its place until it returns or its helper is ended, and a
+  waiting lookup keeps the helper from being ended. So the places can stay blocked after the panes that filled them are
+  gone. Other applets' lookups there will be blocked too once they use the lookup helpers. The other 2 places are kept
+  for terminals' folder checks, which use the helpers from M7 of that proposal. A crash of a drive's helper also reaches
   every pane that watches on the drive, and one folder can end with the others' watches given up, as that proposal's
   "ADR Deviations" says. Recommended by work-queue (UTERM-089 M4).
 - ADR-07 and ADR-08, no carve-out: a drag waits on the main thread, and AppKit then reads the dragged files there. A
@@ -97,6 +97,14 @@
   app unaffected. The checks run on a queue of their own, but a queue draws on the threads the whole app shares, so the
   queue alone would not. They take none of the places of listings or folder checks. Accepted by the user for now,
   2026-12-24. Amended 2026-12-24; see Decision Log.
+  **Pending override:** UTERM-089 M5 changed what this entry describes, and the user has not accepted the change. Drag
+  checks run in the lookup helpers. Narrower: a stuck check holds no thread in uniterm and refuses no drag from another
+  drive. Its helper is ended once nobody waits on the drive. Wider: the limit of 4 stuck checks is for each drive, with
+  no total. A repeat drag of the same files starts a second check. The 4 places are shared with the lookups of link
+  kinds, and drag checks now take places that listings and folder checks use. A stuck check can end its drive's helper,
+  and the folder watches there with it. A drag is also refused when its files cannot be checked at all, such as on an
+  input or output error, a stale file handle, or a helper that cannot start. Such a drag started before. Recommended by
+  work-queue (UTERM-089 M5).
 
 ## Summary
 
@@ -463,6 +471,11 @@ for as long as there are files, or for as long as their mount does not answer. A
 app shares. See "ADR Deviations".
 
 Amended 2026-12-24; see Decision Log.
+
+**Pending override:** UTERM-089 M5 changed what this decision describes, and the user has not accepted the change. "Four
+checks of dragged files are stuck" now means four on the same drive, so a drag from another drive starts. A drag is also
+refused, with the same popover, when its files cannot be checked. A stuck check holds no thread in uniterm. See "ADR
+Deviations". Recommended by work-queue (UTERM-089 M5).
 
 Amended 2026-12-25; see Decision Log.
 
@@ -1183,6 +1196,10 @@ What shipped:
   file there, so a drag starts only once the files have answered a look off that thread, and at most 4 such looks are
   out at once in the app. See "ADR Deviations"
 
+**Pending override:** UTERM-089 M5 changed what the last check describes, and the user has not accepted the change. The
+look runs in the lookup helpers, and at most 4 stuck ones are out for each drive, with no total for the app.
+Recommended by work-queue (UTERM-089 M5).
+
 Amended 2026-12-24; see Decision Log.
 
 **As built:**
@@ -1225,7 +1242,8 @@ Amended 2026-12-24; see Decision Log.
 - The looks run on a queue of the explorer's own, and at most 4 are out at once in the app. A drag of the same paths
   as a look still out, from any tab, waits on that one and starts no other. At that number a drag that needs a new look
   is refused at once, and the line says that earlier drags still wait for files that do not answer. A look that returns
-  gives its place back.
+  gives its place back. UTERM-089 M5 replaced this. The lookup helpers make the look, the limit is for each drive, and
+  each drag starts a look of its own.
 - The lister that every explorer pane shares holds the 0.5 second wait. A debug build raises it from
   `UNITERM_TEST_DRAG_PATIENCE`, so the UI test of 500 rows does not depend on how fast the files answer.
 - A new attempt clears the line of the one before, and VoiceOver reads each refusal, also one in the same words. A
@@ -1768,6 +1786,8 @@ Amended 2026-12-24; see Decision Log.
 - 2026-12-25 (run best guess, override pending): in "ADR Deviations", the Pending override lines on a parked check or
   listing and on eight parked listings now say what M4 changed. The entry on the end of a watch gained one. The accepted
   text of each is unchanged.
+- 2026-12-25: UTERM-089 M5 moved the check of dragged files into the lookup helpers. An M8 as-built line now says so.
+  The entry on a stuck drag check, "Several rows can be picked", and an M8 check each gained a Pending override line.
 
 ## References
 

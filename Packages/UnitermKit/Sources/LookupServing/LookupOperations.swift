@@ -57,6 +57,12 @@ public protocol LookupOperations: Sendable {
 
   /// Opens a regular file for reading. The caller owns the descriptor.
   func open(_ path: LookupPath) -> Result<Int32, LookupFailure>
+
+  /// Looks at a folder and then at each of `names` in it, following nothing. Each must answer, and
+  /// a name that is gone or refused has. It returns where the links and mount points stand in
+  /// `names`, in rising order. It stops between two names once `wanted` says no.
+  func reach(_ folder: LookupPath, names: [Data], wanted: () -> Bool)
+    -> Result<[Int], LookupReachFailure>
 }
 
 /// The file system itself. Every path reaches it as its own bytes.
@@ -64,7 +70,7 @@ public protocol LookupOperations: Sendable {
 /// No lookup follows a link, at the end of a path or on the way to it, since a link can lead to a
 /// drive that no longer answers. A link on the way fails the lookup with `ELOOP`, and a link at
 /// the end is reported as itself by `info` and fails the others the same way. uniterm follows a
-/// link one step at a time. Bookmarks are the exception, as each says.
+/// link itself. Bookmarks are the exception, as each says.
 public struct SystemLookups: LookupOperations {
   private static let events = DispatchQueue(label: "uniterm.lookup.file-events")
 
@@ -395,6 +401,57 @@ public struct SystemLookups: LookupOperations {
     }
 
     return .success(descriptor)
+  }
+
+  /// The folder is not opened, since one that can be searched and not read would fail to.
+  public func reach(_ folder: LookupPath, names: [Data], wanted: () -> Bool)
+    -> Result<[Int], LookupReachFailure>
+  {
+    var found = stat()
+
+    if let failure = Self.look(folder, into: &found) {
+      return .failure(LookupReachFailure(failure: failure))
+    }
+
+    switch Self.kind(mode: found.st_mode) {
+    case .folder: break
+    case .link: return .failure(LookupReachFailure(failure: .posix(ELOOP)))
+    default: return .failure(LookupReachFailure(failure: .posix(ENOTDIR)))
+    }
+
+    // Even a look at a mount point asks the mounted server, so nothing touches one.
+    let mounted = mountNames(in: folder)
+    var elsewhere: [Int] = []
+
+    for (index, name) in names.enumerated() {
+      guard wanted() else { break }
+
+      if mounted.contains(where: { MountPaths.sameName($0, name) }) {
+        elsewhere.append(index)
+        continue
+      }
+
+      guard let path = LookupPath(bytes: folder.bytes + Data("/".utf8) + name) else {
+        return .failure(LookupReachFailure(row: index, failure: .posix(EINVAL)))
+      }
+
+      let failed = path.withCString {
+        status(AT_FDCWD, $0, &found, AT_SYMLINK_NOFOLLOW | AT_SYMLINK_NOFOLLOW_ANY)
+      }
+
+      if failed == 0 {
+        if Self.kind(mode: found.st_mode) == .link { elsewhere.append(index) }
+      } else {
+        // A loop here is a link that has come onto the folder's path, which uniterm follows.
+        let failure = LookupFailure.posix(errno)
+
+        if errno == ELOOP { return .failure(LookupReachFailure(failure: failure)) }
+
+        if !failure.isAnswer { return .failure(LookupReachFailure(row: index, failure: failure)) }
+      }
+    }
+
+    return .success(elsewhere)
   }
 
   /// What is at a path, with no link followed.

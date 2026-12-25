@@ -115,7 +115,7 @@ public final class FolderLister: Sendable {
   /// Says whether System Settings has a switch for a folder macOS refused.
   typealias SettingApplies = @Sendable (_ path: String) async -> Bool
 
-  /// How long a drag waits for its files to answer. See `ExplorerTab.allowsDrag`.
+  /// How long a drag waits for its files to answer. See `ExplorerTab.refuseDrag`.
   public static let defaultDragPatience: TimeInterval = 0.5
 
   /// How long a refusal waits to learn whether to name a setting. It names none past this, so a
@@ -128,6 +128,7 @@ public final class FolderLister: Sendable {
   private let looking: any FolderLooking
   private let settingApplies: SettingApplies
   private let schedule: LookupSchedule
+  private let dragWaiting: DragWaiting
 
   /// Runs the placing of a pane's links among its rows, off the main thread.
   private let placing: FolderPlacing
@@ -149,11 +150,13 @@ public final class FolderLister: Sendable {
     looking: any FolderLooking, settingApplies: SettingApplies? = nil,
     dragPatience: TimeInterval = FolderLister.defaultDragPatience,
     schedule: @escaping LookupSchedule = LookupPool.systemSchedule,
-    placing: @escaping FolderPlacing = FolderLister.placeInBackground
+    placing: @escaping FolderPlacing = FolderLister.placeInBackground,
+    dragWaiting: @escaping DragWaiting = DragCheck.systemWaiting
   ) {
     self.looking = looking
     self.dragPatience = dragPatience
     self.schedule = schedule
+    self.dragWaiting = dragWaiting
     self.placing = placing
     self.settingApplies =
       settingApplies ?? { path in
@@ -192,6 +195,14 @@ public final class FolderLister: Sendable {
           returning: PlacedRows(rows: placed == rows ? nil : placed, linksVersion: version))
       }
     }
+  }
+
+  /// Whether a folder and these names in it answer within `patience`. It blocks the caller until
+  /// then at the latest, and needs nothing from the main thread, which calls it. See `DragCheck`.
+  func checkDrag(folder: LookupPath, names: [Data], patience: TimeInterval) -> DragCheck.Result {
+    DragCheck(
+      looking: looking, folder: folder, names: names, patience: patience, waiting: dragWaiting
+    ).wait()
   }
 
   /// What is at a path, as a folder to show. A cancelled task withdraws the check.

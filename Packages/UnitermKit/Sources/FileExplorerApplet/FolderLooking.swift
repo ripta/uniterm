@@ -9,10 +9,10 @@ protocol FolderTicket: Sendable {
 
 /// What the explorer asks of the lookup helpers. A test supplies its own.
 protocol FolderLooking: Sendable {
-  /// Starts a lookup that a pane waits for. It returns at once, and reads the mount table, so it is
-  /// not called on the main thread.
+  /// Starts a lookup. It returns at once, and reads the mount table, so it is not called on the
+  /// main thread.
   func look(
-    up lookup: Lookup, priority: LookupPriority,
+    up lookup: Lookup, for asker: LookupAsker, priority: LookupPriority,
     deliver: @escaping @Sendable (LookupEvent) -> Void
   ) -> any FolderTicket
 
@@ -29,6 +29,14 @@ protocol FolderLooking: Sendable {
 }
 
 extension FolderLooking {
+  /// Starts a lookup that a pane waits for.
+  func look(
+    up lookup: Lookup, priority: LookupPriority,
+    deliver: @escaping @Sendable (LookupEvent) -> Void
+  ) -> any FolderTicket {
+    look(up: lookup, for: .pane, priority: priority, deliver: deliver)
+  }
+
   /// One answer, for a lookup that has one. A cancelled task withdraws it.
   func answer(_ lookup: Lookup, priority: LookupPriority = .normal) async -> LookupAnswer {
     let waiting = LookupWaiting()
@@ -53,9 +61,9 @@ extension LookupTicket: FolderTicket {}
 
 extension LookupPool: FolderLooking {
   func look(
-    up lookup: Lookup, priority: LookupPriority,
+    up lookup: Lookup, for asker: LookupAsker, priority: LookupPriority,
     deliver: @escaping @Sendable (LookupEvent) -> Void
   ) -> any FolderTicket {
-    start(lookup, for: .pane, priority: priority, deliver: deliver)
+    start(lookup, for: asker, priority: priority, deliver: deliver)
   }
 }

@@ -15,8 +15,8 @@ public enum LookupAsker: Sendable, Equatable {
   case noPane
 }
 
-/// What to look up. Each path is followed one step at a time, so a link is looked up by the helper
-/// of the drive it leads to.
+/// What to look up. A path goes whole to the helper of the drive that holds it. A link on it is
+/// followed by uniterm, so what it leads to is looked up by the helper of that drive.
 public enum Lookup: Sendable {
   /// What is at a path. With `followsLink`, a link at the end is followed too.
   case info(LookupPath, followsLink: Bool)
@@ -34,6 +34,10 @@ public enum Lookup: Sendable {
   case resolveBookmark(Data, hint: LookupPath?)
 
   case open(LookupPath)
+
+  /// Whether a folder, and each of these names in it, still answers. No link or mount point among
+  /// them is looked past, since each may lead to another drive.
+  case reach(in: LookupPath, names: [Data])
 }
 
 /// What a lookup found. `at` is the path with every link on it followed.
@@ -46,6 +50,13 @@ public enum LookupValue: Sendable {
   case bookmark(Data)
   case resolved(LookupPath, isStale: Bool)
   case opened(LookupFile, at: LookupPath)
+
+  /// `elsewhere` holds, in rising order, where in the names asked about stand the links and mount
+  /// points.
+  case reached(at: LookupPath, elsewhere: [Int])
+
+  /// The folder of a `reach` answered, and the name that stands at `row` could not be looked at.
+  case unreached(row: Int, code: Int32)
 }
 
 /// The three answers to a lookup.
@@ -61,17 +72,10 @@ public enum LookupAnswer: Sendable {
   /// A failure the helper reported. Only what a file system says about a path it really looked at
   /// is a no. Anything else, a server that did not answer included, leaves the path unchecked.
   public init(failure: LookupFailure) {
-    guard case .posix(let code) = failure else {
-      self = .no(failure)
-      return
-    }
-
-    switch code {
-    case ENOENT, ENOTDIR, ELOOP, EACCES, EPERM, ENAMETOOLONG, EILSEQ, ENOTSUP, E2BIG:
-      self = .no(failure)
-
-    default:
+    if case .posix(let code) = failure, !failure.isAnswer {
       self = .unchecked(.failed(code))
+    } else {
+      self = .no(failure)
     }
   }
 }
@@ -89,6 +93,9 @@ public enum LookupUnchecked: Sendable, Equatable {
   case cannotStart
   case versionMismatch
   case mountTableUnreadable
+
+  /// Every place a drive has for drag checks is held by one that has not returned.
+  case placesTaken
 
   /// A call failed in a way that says nothing about the path.
   case failed(Int32)
@@ -119,6 +126,9 @@ public enum LookupUnchecked: Sendable, Equatable {
 
     case .mountTableUnreadable:
       return "The list of drives could not be read."
+
+    case .placesTaken:
+      return "Earlier drags still wait for files that do not answer."
 
     case .failed(let code):
       switch code {
@@ -161,6 +171,8 @@ public enum LookupWatchEvent: Sendable {
 }
 
 /// Which waiting lookup of a drive goes first. A terminal's folder check goes before all of these.
+///
+/// `background` and `drag` calls share a cap, so neither ever takes every place.
 public enum LookupPriority: Int, Sendable {
   /// Such as what a listed link leads to. These never take every place, so they leave room for a
   /// listing.
@@ -170,6 +182,11 @@ public enum LookupPriority: Int, Sendable {
 
   /// Such as the listing of the selected tab.
   case first
+
+  /// A check of dragged files, which the main thread waits for. It does not wait behind calls sent
+  /// again after a crash, and is refused at once when its drive's places for drags are all held by
+  /// checks that did not return.
+  case drag
 }
 
 /// What a lookup reports, in order.

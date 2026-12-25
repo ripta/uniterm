@@ -38,6 +38,14 @@ public enum LookupHelperMessage: Equatable, Sendable {
   /// The request's last message when it was withdrawn first. Its call has returned.
   case withdrawn(request: UInt64)
 
+  /// The folder and names of a `reach` have answered. `elsewhere` holds, in rising order, where in
+  /// its names stand the links and mount points, which were not looked past.
+  case reached(request: UInt64, elsewhere: [UInt16])
+
+  /// The last message of a `reach` whose folder answered and one of whose names could not be looked
+  /// at. `row` is where that name stands among them.
+  case unreached(request: UInt64, row: UInt16, failure: LookupFailure)
+
   var wireType: UInt8 {
     switch self {
     case .hello: return 1
@@ -53,6 +61,8 @@ public enum LookupHelperMessage: Equatable, Sendable {
     case .failed: return 11
     case .withdrawn: return 12
     case .folder: return 13
+    case .reached: return 14
+    case .unreached: return 15
     }
   }
 
@@ -93,6 +103,14 @@ public enum LookupHelperMessage: Equatable, Sendable {
       body.put(request)
       body.put(bytes: bookmark)
 
+    case .reached(let request, let elsewhere):
+      body.put(request)
+      body.put(UInt16(elsewhere.count))
+
+      for index in elsewhere {
+        body.put(index)
+      }
+
     case .resolved(let request, let path, let isStale):
       body.put(request)
       body.put(path: path)
@@ -100,16 +118,12 @@ public enum LookupHelperMessage: Equatable, Sendable {
 
     case .failed(let request, let failure):
       body.put(request)
+      body.put(failure: failure)
 
-      switch failure {
-      case .posix(let code):
-        body.put(UInt8(1))
-        body.put(UInt32(bitPattern: code))
-
-      case .notRegularFile(let kind):
-        body.put(UInt8(2))
-        body.put(UInt32(kind.rawValue))
-      }
+    case .unreached(let request, let row, let failure):
+      body.put(request)
+      body.put(row)
+      body.put(failure: failure)
     }
 
     return FrameHeader.frame(type: wireType, body: body.bytes)
@@ -175,24 +189,7 @@ public enum LookupHelperMessage: Equatable, Sendable {
       message = .opened(request: try reader.u64())
 
     case 11:
-      let request = try reader.u64()
-      let failure: LookupFailure
-
-      switch try reader.u8() {
-      case 1:
-        failure = .posix(Int32(bitPattern: try reader.u32()))
-
-      case 2:
-        guard let value = UInt8(exactly: try reader.u32()), let kind = LookupKind(rawValue: value)
-        else { throw WireError.badValue("an unknown file kind") }
-
-        failure = .notRegularFile(kind)
-
-      default:
-        throw WireError.badValue("an unknown failure")
-      }
-
-      message = .failed(request: request, failure: failure)
+      message = .failed(request: try reader.u64(), failure: try reader.failure())
 
     case 12:
       message = .withdrawn(request: try reader.u64())
@@ -204,6 +201,32 @@ public enum LookupHelperMessage: Equatable, Sendable {
       message = .folder(
         request: request, realPath: try reader.flag() ? try reader.path() : nil,
         isWatched: isWatched)
+
+    case 14:
+      let request = try reader.u64()
+      let count = Int(try reader.u16())
+
+      guard count <= LookupProtocol.maxReachNames else {
+        throw WireError.tooLong(declared: count, limit: LookupProtocol.maxReachNames)
+      }
+
+      var elsewhere: [UInt16] = []
+
+      for _ in 0..<count {
+        elsewhere.append(try reader.u16())
+      }
+
+      message = .reached(request: request, elsewhere: elsewhere)
+
+    case 15:
+      let request = try reader.u64()
+      let row = try reader.u16()
+
+      guard row < LookupProtocol.maxReachNames else {
+        throw WireError.badValue("a row past the most names")
+      }
+
+      message = .unreached(request: request, row: row, failure: try reader.failure())
 
     default:
       throw WireError.unknownType(type)

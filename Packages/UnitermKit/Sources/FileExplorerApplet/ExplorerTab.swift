@@ -3,6 +3,7 @@ import DirectoryResolution
 import FileWatching
 import Foundation
 import LookupPool
+import LookupWire
 import StatusKit
 
 /// Why something the user asked for was not done. Each attempt makes one of its own, so a second
@@ -49,12 +50,6 @@ final class ExplorerTab: ViewerTab {
   /// How long after a look at a drag's files began the drag still waits for its answer. It is the
   /// lister's `dragPatience`.
   var patience: TimeInterval
-
-  /// Asks the disk about one path of a drag. See `DragCheck`.
-  var reachProbe = DragCheck.system
-
-  /// Where a look at a drag's files is made and takes its place. Every tab of the app shares one.
-  var dragSlots = DragCheckSlots.app
 
   /// Why something the user asked for was not done. It stands in the status line until the pick or
   /// the folder changes.
@@ -354,23 +349,44 @@ final class ExplorerTab: ViewerTab {
   }
 
   private func dragRefusalCause(of entries: [FolderEntry]) -> DragRefusal.Cause? {
-    let name = StatusText.bounded(
-      folder.title, maximumBytes: DirectoryWaitingView.maximumFolderBytes)
+    let name = bounded(folder.title)
 
     guard entries.count <= Self.dragLimit else { return .tooMany }
-    guard let realPath = folder.realPath else { return .unknownPath(folder: name) }
-    guard entries.allSatisfy(\.hasExactName) else { return .names }
-    guard let answered = answered([realPath] + entries.compactMap(dragPath)) else {
-      return .noPlace
+
+    guard let realPath = folder.realPath, let path = LookupPath(realPath) else {
+      return .unknownPath(folder: name)
     }
 
-    return answered ? nil : .noAnswer(folder: name)
+    guard entries.allSatisfy(\.hasExactName) else { return .names }
+
+    let names = entries.map { Data($0.nameBytes) }
+
+    /// The name to blame, and how many of the drag's rows share the blame with it.
+    func blamed(_ asked: DragCheck.Asked) -> (what: String, others: Int) {
+      guard case .rows(let rows) = asked, let first = rows.first else { return (name, 0) }
+
+      return (bounded(entries[first].name), rows.count - 1)
+    }
+
+    switch lister.checkDrag(folder: path, names: names, patience: patience) {
+    case .answered:
+      return nil
+
+    case .late(let asked):
+      let (what, others) = blamed(asked)
+
+      return .noAnswer(what: what, others: others)
+
+    case .unchecked(.placesTaken, _):
+      return .noPlace
+
+    case .unchecked(let reason, let asked):
+      return .notChecked(reason, what: blamed(asked).what)
+    }
   }
 
-  /// True once `paths` have answered. A look at them that is still out is waited for and not
-  /// started again. Nil at once, with nothing started, when the app has no place for another look.
-  private func answered(_ paths: [String]) -> Bool? {
-    dragSlots.look(at: paths, answers: reachProbe)?.allAnswered(within: patience)
+  private func bounded(_ name: String) -> String {
+    StatusText.bounded(name, maximumBytes: DirectoryWaitingView.maximumFolderBytes)
   }
 
   var canGoBack: Bool { !history.isEmpty }

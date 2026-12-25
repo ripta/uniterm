@@ -215,6 +215,129 @@ extension LookupOperationsTests {
         XCTFail("a batch was given")
       })
   }
+
+  private func reach(
+    _ text: String, _ names: [String], with operations: SystemLookups = SystemLookups(),
+    wanted: () -> Bool = { true }
+  ) throws -> Result<[Int], LookupReachFailure> {
+    operations.reach(try path(text), names: names.map { Data($0.utf8) }, wanted: wanted)
+  }
+
+  /// Catches a link followed, which can be on a drive that no longer answers, and a name that is
+  /// gone or refused read as one that did not answer.
+  func testAReachNamesTheLinksAndLooksPastNone() throws {
+    XCTAssertEqual(try reach(folder, ["inner", "to-file", "gone", "to-folder"]).get(), [1, 3])
+  }
+
+  /// Catches a folder that can be searched and not read refused, whose files AppKit can read.
+  func testAReachNeedsNoRightToReadTheFolder() throws {
+    XCTAssertEqual(chmod(folder, 0o100), 0)
+    addTeardownBlock { [folder] in _ = chmod(folder, 0o700) }
+
+    XCTAssertEqual(try reach(folder, ["inner", "to-file"]).get(), [1])
+
+    // With no right to search it either, each name is refused, which is an answer.
+    XCTAssertEqual(chmod(folder, 0), 0)
+    XCTAssertEqual(try reach(folder, ["inner", "to-file"]).get(), [])
+  }
+
+  /// Catches a mount point or a link looked past, which asks the server it leads to. The folder is
+  /// looked at, and its names by their whole paths, so what is looked at is recorded.
+  func testAReachNeverTouchesAMountPointAndFollowsNoLink() throws {
+    var operations = SystemLookups()
+    let looked = Mutex<[(path: String, follows: Bool)]>([])
+    let mounted = Data((folder + "/inner").utf8)
+
+    operations.mounts = {
+      [
+        MountedVolume(
+          mountPoint: mounted, source: Data("server:/x".utf8), fileSystemType: "nfs",
+          identifier: 9, isLocal: false)
+      ]
+    }
+    operations.status = { descriptor, name, found, flags in
+      let follows = flags & AT_SYMLINK_NOFOLLOW == 0 || flags & AT_SYMLINK_NOFOLLOW_ANY == 0
+      looked.withLock { $0.append((String(cString: name), follows)) }
+
+      return fstatat(descriptor, name, found, flags)
+    }
+
+    XCTAssertEqual(try reach(folder, ["inner", "to-folder"], with: operations).get(), [0, 1])
+    XCTAssertEqual(looked.withLock { $0.map(\.path) }, [folder + "/to-folder"])
+    XCTAssertEqual(looked.withLock { $0.map(\.follows) }, [false])
+  }
+
+  /// Catches a folder that is now a link looked into, and a folder that is gone or a file passing
+  /// for one whose names answered.
+  func testAReachLooksAtTheFolderFirst() throws {
+    for (path, name, code) in [
+      ("/to-folder", "notes.txt", ELOOP), ("/inner/notes.txt", "a", ENOTDIR),
+      ("/gone", "a", ENOENT),
+      ("/to-folder/x", "a", ELOOP),
+    ] {
+      XCTAssertEqual(
+        try reach(folder + path, [name]).failure, LookupReachFailure(failure: .posix(code)), path)
+    }
+  }
+
+  /// Catches a file whose drive did not answer passing for one that did.
+  func testAReachStopsAtAFailureThatSaysNothingAboutTheFile() throws {
+    for code in [EIO, ESTALE, ETIMEDOUT, ELOOP] {
+      var operations = SystemLookups()
+      let looks = Mutex(0)
+
+      operations.status = { _, _, _, _ in
+        looks.withLock { $0 += 1 }
+        errno = code
+
+        return -1
+      }
+
+      // A loop is a link on the folder's path, so it says nothing of the name.
+      XCTAssertEqual(
+        try reach(folder, ["inner", "to-file"], with: operations).failure,
+        LookupReachFailure(row: code == ELOOP ? nil : 0, failure: .posix(code)), "\(code)")
+      XCTAssertEqual(looks.withLock { $0 }, 1, "\(code)")
+    }
+  }
+
+  /// Catches the failure of a later name laid to the folder or to the first name.
+  func testAReachSaysWhichNameFailed() throws {
+    var operations = SystemLookups()
+
+    operations.status = { descriptor, name, found, flags in
+      guard String(cString: name).hasSuffix("/to-file") else {
+        return fstatat(descriptor, name, found, flags)
+      }
+
+      errno = EIO
+
+      return -1
+    }
+
+    XCTAssertEqual(
+      try reach(folder, ["inner", "to-file"], with: operations).failure,
+      LookupReachFailure(row: 1, failure: .posix(EIO)))
+  }
+
+  /// Catches a check nobody waits for that goes on, and so holds its place for a whole slow drag.
+  func testAReachStopsBetweenTwoNamesOnceUnwanted() throws {
+    var operations = SystemLookups()
+    let looks = Mutex(0)
+
+    operations.status = { descriptor, name, found, flags in
+      looks.withLock { $0 += 1 }
+
+      return fstatat(descriptor, name, found, flags)
+    }
+
+    _ = try reach(folder, ["inner", "to-file", "to-folder"], with: operations) {
+      looks.withLock { $0 < 1 }
+    }
+
+    XCTAssertEqual(looks.withLock { $0 }, 1)
+  }
+
   /// Catches a file that is gone read as anything but not there, and a failure that says nothing
   /// about a file read as not there.
   func testOnlyAMissingFileIsNotThere() throws {

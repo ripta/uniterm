@@ -29,25 +29,60 @@ public typealias FakeInfo =
     LookupInfo, LookupFailure
   >
 
+/// One `reach` of a fake helper: where the links and mount points stand among the names. It may
+/// block too.
+public typealias FakeReach =
+  @Sendable (_ folder: String, _ names: [Data]) -> Result<[Int], LookupReachFailure>
+
 /// A lookup helper that answers from closures, so a test says what each folder holds. The pool in
 /// front of it is the real one, with its places, priorities, and withdrawals.
 public final class FakeLookups: LookupHelperStarting, @unchecked Sendable {
   private let list: FakeListing
   private let info: FakeInfo
+  private let reach: FakeReach
   private let watching: FolderWatching?
   private let lock = NSLock()
   private var links: [Link] = []
 
-  /// With no `watching`, no folder is watched.
+  /// With no `watching`, no folder is watched. With no `reach`, `info` is asked about the folder
+  /// and each name, and the names it calls links are those not looked past.
   public init(
     list: @escaping FakeListing,
     info: @escaping FakeInfo = { path, _ in
       .success(FakeLookups.folder(path))
-    }, watching: FolderWatching? = nil
+    }, watching: FolderWatching? = nil, reach: FakeReach? = nil
   ) {
     self.list = list
     self.info = info
     self.watching = watching
+    self.reach = reach ?? FakeLookups.reaching(info)
+  }
+
+  private static func reaching(_ info: @escaping FakeInfo) -> FakeReach {
+    { folder, names in
+      if case .failure(let failure) = info(folder, false) {
+        return .failure(LookupReachFailure(failure: failure))
+      }
+
+      var elsewhere: [Int] = []
+
+      for (index, name) in names.enumerated() {
+        let path = (folder as NSString).appendingPathComponent(
+          String(decoding: name, as: UTF8.self))
+
+        switch info(path, false) {
+        case .success(let found):
+          if found.kind == .link { elsewhere.append(index) }
+
+        case .failure(let failure):
+          if !failure.isAnswer {
+            return .failure(LookupReachFailure(row: index, failure: failure))
+          }
+        }
+      }
+
+      return .success(elsewhere)
+    }
   }
 
   /// How many helpers the pool has started.
@@ -79,7 +114,7 @@ public final class FakeLookups: LookupHelperStarting, @unchecked Sendable {
   public func start(
     events: @escaping @Sendable (HelperRead<LookupIncoming>) -> Void
   ) throws -> any LookupHelperLink {
-    let link = Link(list: list, info: info, watching: watching, events: events)
+    let link = Link(list: list, info: info, reach: reach, watching: watching, events: events)
 
     lock.withLock { links.append(link) }
     link.reply(.hello(version: LookupProtocol.version))
@@ -102,6 +137,7 @@ public final class FakeLookups: LookupHelperStarting, @unchecked Sendable {
     let processID: pid_t = 999
     private let list: FakeListing
     private let info: FakeInfo
+    private let reach: FakeReach
     private let events: @Sendable (HelperRead<LookupIncoming>) -> Void
     private let lock = NSLock()
     private var calls: [UInt64: Call] = [:]
@@ -118,11 +154,13 @@ public final class FakeLookups: LookupHelperStarting, @unchecked Sendable {
       label: "uniterm.test.fake-lookups.work", qos: .userInitiated, attributes: .concurrent)
 
     init(
-      list: @escaping FakeListing, info: @escaping FakeInfo, watching: FolderWatching?,
+      list: @escaping FakeListing, info: @escaping FakeInfo, reach: @escaping FakeReach,
+      watching: FolderWatching?,
       events: @escaping @Sendable (HelperRead<LookupIncoming>) -> Void
     ) {
       self.list = list
       self.info = info
+      self.reach = reach
       self.watching = watching
       self.events = events
     }
@@ -145,6 +183,21 @@ public final class FakeLookups: LookupHelperStarting, @unchecked Sendable {
           switch self.info(Self.text(path), true) {
           case .success(let info): return .info(request: request, info: info)
           case .failure(let failure): return .failed(request: request, failure: failure)
+          }
+        }
+
+      case .reach(let request, let folder, let names):
+        run(request) { _ in
+          switch self.reach(Self.text(folder), names) {
+          case .success(let elsewhere):
+            return .reached(request: request, elsewhere: elsewhere.map { UInt16($0) })
+
+          case .failure(let unreached):
+            guard let row = unreached.row else {
+              return .failed(request: request, failure: unreached.failure)
+            }
+
+            return .unreached(request: request, row: UInt16(row), failure: unreached.failure)
           }
         }
 
@@ -266,10 +319,12 @@ public final class FakeLookups: LookupHelperStarting, @unchecked Sendable {
 extension LookupPool {
   /// A pool whose one drive is answered by `helper`. It is never found stuck within a test, unless
   /// the test moves a clock of its own by `stuckAfter`.
+  ///
+  /// Each of `shares` is a drive of its own, mounted there, which `helper` answers too.
   public static func fake(
     _ helper: FakeLookups, calls: Int = 8, isLocal: Bool = true,
     stuckAfter: Duration = .seconds(60),
-    schedule: @escaping LookupSchedule = LookupPool.systemSchedule
+    schedule: @escaping LookupSchedule = LookupPool.systemSchedule, shares: [String] = []
   ) -> LookupPool {
     var limits = LookupPoolLimits()
     limits.callsPerDrive = calls
@@ -279,8 +334,14 @@ extension LookupPool {
     let root = MountedVolume(
       mountPoint: Data("/".utf8), source: Data("/dev/fake".utf8), fileSystemType: "apfs",
       identifier: 1, isLocal: isLocal)
+    let mounted = shares.enumerated().map { number, mountPoint in
+      MountedVolume(
+        mountPoint: Data(mountPoint.utf8), source: Data("server:\(mountPoint)".utf8),
+        fileSystemType: "nfs", identifier: UInt64(number + 2), isLocal: false)
+    }
+    let volumes = [root] + mounted
 
-    return LookupPool(starter: helper, mounts: { [root] }, limits: limits, schedule: schedule)
+    return LookupPool(starter: helper, mounts: { volumes }, limits: limits, schedule: schedule)
   }
 
 }

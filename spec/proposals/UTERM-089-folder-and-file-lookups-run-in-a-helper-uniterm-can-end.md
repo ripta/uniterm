@@ -14,9 +14,10 @@
 
 - UTERM-087 "ADR Deviations" — M3 and M4 change the entries on folder checks and listings, on the end of a watch, and
   on eight stuck calls. Each gets narrower in one way and wider in another, and carries a Pending override line that
-  says how. M5 is planned to change the entry on stuck drag checks. The entries on moves and renames, and on the drag's
-  wait on the main thread, stay. The ADR-07 entry says "No other applet is affected". That stops being true for one
-  drive. See "ADR Deviations". Amended 2026-12-25; see Decision Log.
+  says how. M5 changes the entry on stuck drag checks, the decision on picking several rows, and a check of its drag
+  milestone. Each carries a Pending override line. The entries on moves and renames, and on the drag's wait on the main
+  thread, stay. The ADR-07 entry says "No other applet is affected". That stops being true for one drive. See "ADR
+  Deviations". Amended 2026-12-25; see Decision Log.
 - UTERM-050 "Design Decisions (Settled)" — the directory check moves out of the app's process. What the user sees does
   not change.
 
@@ -70,15 +71,16 @@ on uniterm. A helper takes that call out of uniterm, for the lookups it does.
   visible.
 - ADR-05 P4: a viewer's read that is stuck in the kernel returns after its tab has closed, or never, with nothing that
   shows it. It keeps its place in its drive's limit until it returns.
-- ADR-07: on one drive, listings, folder checks, drag checks, and opens share one helper's calls, for every applet.
-  Today the explorer's stuck checks take no place from a terminal's. Stuck calls on a drive, as behind one permission
-  prompt on the local disk, can so hold back a new terminal on that drive. M2 keeps places for a terminal's folder
-  check, which narrows this and does not remove it.
+- ADR-07 P1, no carve-out: on one drive, listings, folder checks, drag checks, and opens share one helper's calls, for
+  every applet. Today the explorer's stuck checks take no place from a terminal's. Stuck calls on a drive, as behind one
+  permission prompt on the local disk, can so hold back a new terminal on that drive. M2 keeps places for a terminal's
+  folder check, which narrows this and does not remove it.
 - ADR-05 P4: a call that a closed pane leaves stuck in a helper stays there while another lookup waits on that drive,
-  since such a helper is not ended. The user decided that a helper somebody waits on is never ended, by "A stuck helper
-  ends when nobody is waiting". The call keeps one of its drive's places, so the places bound how many there can be.
-  Nothing bounds how long it lasts, and nothing shows it. Once nobody waits on the drive, the helper is ended as stuck.
-  Run best guess, 2026-12-25, which the user has not ruled on.
+  since such a helper is not ended. A drag check that runs out of time leaves such a call too, while its pane is still
+  open. The user decided that a helper somebody waits on is never ended, by "A stuck helper ends when nobody is
+  waiting". The call keeps one of its drive's places, so the places bound how many there can be. Nothing bounds how long
+  it lasts, and nothing shows it. Once nobody waits on the drive, the helper is ended as stuck. Run best guess,
+  2026-12-25, which the user has not ruled on.
 - ADR-05 P4: the end of a folder's watch runs in its helper after the pane has closed, and nothing waits for it or
   shows it. At most 8 ends run at once in one helper. Should 8 hang, later ends on that drive wait, and their streams
   stay open with their changes dropped, until the helper ends. A hung end does not make a helper stuck, so it can stay
@@ -91,10 +93,10 @@ on uniterm. A helper takes that call out of uniterm, for the lookups it does.
   up, healthy ones too, and each pane says so and offers Try Again. Without a limit, uniterm would start and crash
   helpers without end. The crashes count against healthy lookups that are out each time too. A crash is laid to a
   lookup only when no other call is out and no watch but its own runs or is being set up. While a lookup sent again is
-  unanswered, no new watch is set up in its helper for up to 8 seconds, so those watches and listings wait. A healthy
-  lookup that answers within that time is not failed for a watch that ends the helper. One that takes longer can have
-  watches beside it at each crash, and then fails at its eighth. Run best guess, 2026-12-25, which the user has not
-  ruled on.
+  unanswered, no new watch is set up in its helper for up to 8 seconds, so those watches and listings wait. A drag check
+  sent again keeps no watch out. A healthy lookup that answers within that time is not failed for a watch that ends the
+  helper. One that takes longer can have watches beside it at each crash, and then fails at its eighth. Run best guess,
+  2026-12-25, which the user has not ruled on.
 
 ## Design Decisions (Settled)
 
@@ -137,6 +139,11 @@ local helper. One helper for each pane, since a pane's healthy lookups would wai
 is replaced when stuck, since each new try on a dead drive could leave one more stuck helper.
 
 **Decided by:** user, 2026-12-25
+**Pending override:** a link's target is not resolved one step at a time when one helper can be asked about all of it.
+The whole target, with what follows it, goes to the helper of the drive the mount table says holds it. That helper
+follows no link, and a link on the way sends uniterm back to one step at a time. A target that passes through a mount
+inside another mount, or under an automount, is still stepped. So the drives that hold the folders on the way are no
+longer asked first, each through its own helper. Recommended by work-queue (UTERM-089 M5, run best guess).
 
 ### A pane waits on a drive while one of its lookups is pending
 
@@ -422,7 +429,7 @@ Amended 2026-12-24; see Decision Log.
 - A drive is a mount. The volumes of the startup disk count as one drive, and only that one is the local disk that is
   never held back. An external disk or a disk image is a drive like a share.
 - uniterm follows links and `..` itself, one lookup for each step, so each step goes to the drive it leads to. No new
-  message reports a link.
+  message reports a link. M5 has since sent a link's target whole where one helper can be asked about it.
 - A message withdraws a lookup, and every lookup gets exactly one final reply. A listing stops between two names when it
   is withdrawn. The message version is 2.
 - The wait before a helper counts as stuck is 2 seconds. A drive's helper has 8 calls at once, 2 of them kept for a
@@ -574,10 +581,61 @@ Amended 2026-12-24; see Decision Log.
 
 ### M5: Drag checks
 
-**Status:** IN PROGRESS
+**Status:** DONE
 
 - A drag waits no longer than it does today.
 - Stuck drag checks on one drive do not refuse a drag from another.
+
+**Pending override:** the first check is met for the half-second limit, but not for a healthy drag of many links. A
+helper now looks each link up before the drag starts, so that a link to a dead drive cannot hold the main thread. 500
+links take about 55 milliseconds to a sibling, about 60 to targets 12 names deep, and about 270 where the target's path
+goes through a link 8 names deep, against under 1 before. Recommended by work-queue (UTERM-089 M5).
+
+**As built:**
+
+- The folder and the dragged names go to the helper of the folder's drive in one new message, and the message version is
+  5. The helper looks at the folder and then at each name. It follows no link and touches no mount point. It answers
+  which rows are links or mount points, and uniterm looks each of those up on the drive it leads to. A name it cannot
+  look at is told apart in its reply, and the popover names that row.
+- A link's target goes whole, with what follows it, to the helper of the drive that holds it, so a deep target costs no
+  more lookups than a shallow one. A link on the way sends uniterm back to one step at a time, up to that link. A target
+  inside a mount that is inside another mount, or under an automount, is stepped all the way. Listings and folder checks
+  follow links the same way.
+- A path under an automount whose share is not mounted yet is stepped too, also when it has no link. The automount's
+  drive is asked about one name in the share, which mounts it, and the share's own helper is asked from then on.
+- One deadline is fixed before the first lookup starts, and the main thread waits once. A drive already known not to
+  answer refuses the drag at once.
+- Drag checks share each drive's 4 places for background calls and go ahead of them. With 4 stuck checks on a drive, a
+  further drag there is refused at once. A drag from another drive starts.
+- A drag does not wait while lookups are sent again after a crash, or while watches take turns. A crash with a drag
+  check beside another call is laid to neither.
+- A refusal names the folder, or the first row that did not answer and how many more. A drag whose files cannot be
+  checked is refused, and the popover says why.
+- The first check is not fully met. The half-second limit is unchanged, but a healthy drag of many links takes longer
+  than it did, since a helper looks each link up. 500 links to a sibling took under 1 millisecond before and take about
+  55 now. 500 links to targets 12 names deep, in one folder or each in its own, take about 60, and about 73 with every
+  core busy. Where the target's path goes through a link 8 names deep, they take about 270, and with every core busy 1
+  or 2 drags in 50 passed half a second. Such a drag is refused where it started before. That cost grows with how deep
+  the link on the way is. A target under `/tmp` has its link at the first name, and was not measured. Only links to a
+  sibling were measured before M5.
+- The wait is on a dispatch group. A dispatch semaphore's timed wait ran up to 84 milliseconds past the deadline in the
+  VM.
+- Measured in the VM, 50 drags each, median and worst, before and after. 1 file: 0.0 and 0.0 milliseconds, then 0.1 and
+  0.3. 500 files: 0.4 and 0.6, then 1.0 and 1.1. 500 links to a sibling: 0.5 and 0.9, then 55 and 66. With every core
+  busy, the worst runs of those three were 17, 0.6, and 0.8, then 32, 1.5, and 62, and none passed half a second. A
+  first drag with no helper running took 11 milliseconds.
+- Checked in the macOS 26.6.2 VM with loopback NFS and SMB servers frozen, through explorer panes in a test host and not
+  the app. A drag on the frozen share was refused after 503 to 512 milliseconds, against 504 to 512 before. On NFS, a
+  fifth drag was refused at once and a drag from the local disk then started. Before, that local drag was refused. On
+  NFS, the ended helper stayed until the thaw, and drags on the share were refused at once until it exited. A repeat
+  drag after the thaw started on both.
+- On SMB, drags in the first seconds of a freeze started, from the client's cache, as they did before. AppKit then reads
+  the same files on the main thread.
+- A real server, NFSv4, AFP, and macOS 27 were not tried.
+- A UI test stops the app's own lookup helper, sees the drag refused, and sees the next drag start once the helper has
+  been replaced.
+- A test of a linked folder pressed Return before the link's kind had arrived, and failed once in a package run. It now
+  waits for the kind.
 
 ### M6: Opening files
 
@@ -596,6 +654,8 @@ Amended 2026-12-24; see Decision Log.
   start.
 - After a drive's helper crashes again and again, the wait before each new helper grows exponentially, up to a stated
   longest wait. Other drives do not wait.
+- Following a link takes no more helper calls when its target lies deeper, also when the target's path goes through
+  another link.
 
 Amended 2026-12-25; see Decision Log.
 
@@ -798,6 +858,39 @@ Amended 2026-12-25; see Decision Log.
 - 2026-12-25 (run best guess): the wait's numbers, for each drive. The first crash has no wait. The second waits 0.5
   seconds, and each further crash in a row doubles that, up to 8 seconds. The count starts again once a helper has run for
   10 seconds without a crash. There is no random part, since uniterm is the only client.
+- 2026-12-25 (run best guess): a drag check is one message with the folder and its names, and only links and mount
+  points are looked up on their own. A lookup for each of 500 files would take every place of a drive.
+- 2026-12-25 (run best guess): drag checks share the 4 places of a drive's background calls, and a stuck check counts
+  until its helper has answered or gone. A fifth stuck drag is refused at once, so it never waits in a queue past its
+  half second.
+- 2026-12-25 (run best guess): a drag check is sent while lookups are sent again after a crash, and ahead of a watch's
+  turn. A drag has half a second, and a turn can take longer. A crash with a drag check beside another call is laid to
+  neither, so finding a watch that ends its helper can take one crash more.
+- 2026-12-25 (run best guess): an input or output error, a stale file handle, and any other failure that says nothing
+  about the file now refuse a drag that started before. The popover says what happened. A file that is gone or refused
+  still counts as answered.
+- 2026-12-25 (run best guess): a drag that runs out of time withdraws its lookups, and a repeat drag looks again. It
+  does not join the check still out, as it did before.
+- 2026-12-25 (run best guess): the check "A drag waits no longer than it does today" is not fully met, and its words
+  stay. The half-second limit is unchanged. A healthy drag of many links takes longer than it did: measured with links
+  to a sibling, to absolute targets 12 names deep, and to such targets through a link.
+- 2026-12-25 (run best guess, override pending): a link's target goes whole to the helper of the drive that holds it,
+  against "A link is resolved one step at a time". One step for each name made 500 links to targets 12 names deep take
+  about 320 milliseconds, and past 500 with every core busy in 17 of 100 drags. A target that passes through a mount
+  inside another is still stepped, so no helper reaches a drive through another's. A later lookup limited by a read
+  scope must still go a step at a time.
+- 2026-12-25 (run best guess): a name a drag check cannot look at gets a reply of its own, so the popover names the row
+  and not the folder. A refusal for it is worded as a pane words the same failure.
+- 2026-12-25 (run best guess): a refused drag has no Try Again button. The user drags again, and the interface rule on
+  Try Again is for a view that could not be checked.
+- 2026-12-25 (run best guess): "Impacts" said that M5 "is planned to change the entry on stuck drag checks". It now says
+  which texts of UTERM-087 M5 changed.
+- 2026-12-25 (run best guess): a path under an automount is stepped until the table lists its share, whether it came
+  from a link or not. Sent whole, it would take the automount's helper into the share, and a share that does not answer
+  would hold up other lookups there.
+- 2026-12-25 (run best guess): a target whose path goes through another link still costs more lookups the deeper that
+  link is. M6 fixes it and not M5, since M6 changes the helper's messages and its scoped opens need the same walk. M6
+  gained a check for it.
 
 ## References
 

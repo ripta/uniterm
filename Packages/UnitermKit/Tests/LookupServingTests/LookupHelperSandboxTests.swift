@@ -97,6 +97,15 @@ final class LookupHelperSandboxTests: XCTestCase {
     XCTAssertEqual(batches, 3)
   }
 
+  /// Catches a profile that stops the look at a drag's files.
+  func testADragsFilesAreLookedAt() throws {
+    let names = ["inner", "link", "notes.txt", "gone"].map { Data($0.utf8) }
+
+    XCTAssertEqual(
+      try ask(.reach(request: 1, folder: try path(folder), names: names)).message,
+      .reached(request: 1, elsewhere: [1]))
+  }
+
   /// Catches a profile that hides file types, which come from the system's type database.
   func testFileTypesAreRead() throws {
     let file = try info(folder + "/notes.txt")

@@ -593,11 +593,12 @@ private final class SplitLooking: FolderLooking {
   }
 
   func look(
-    up lookup: Lookup, priority: LookupPriority,
+    up lookup: Lookup, for asker: LookupAsker, priority: LookupPriority,
     deliver: @escaping @Sendable (LookupEvent) -> Void
   ) -> any FolderTicket {
     let isList = if case .list = lookup { true } else { false }
-    let ticket = (isList ? lists : checks).look(up: lookup, priority: priority, deliver: deliver)
+    let ticket = (isList ? lists : checks).look(
+      up: lookup, for: asker, priority: priority, deliver: deliver)
 
     counts.withLock { if isList { $0.lists += 1 } else { $0.checks += 1 } }
     changed.yield()

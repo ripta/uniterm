@@ -323,6 +323,42 @@ final class LookupPoolWatchTests: XCTestCase {
     XCTAssertEqual(tabs[1].heard.last, "lost crashed")
   }
 
+  /// Catches a drag that waits for a watch's turn, which can take seconds, or for the step the turn
+  /// keeps once its listing is done.
+  func testADragDoesNotWaitForAWatchsTurn() {
+    let rig = Rig()
+    let tabs = [Tab(rig, "/a"), Tab(rig, "/b")]
+    let helper = turns(rig, tabs)
+    let first = rig.sent(helper)
+    XCTAssertEqual(first.map(\.watch), [tabs[0].number])
+
+    func drag(_ path: String) -> [String] {
+      _ = rig.ask(
+        .reach(in: LookupPath(path)!, names: []), for: .noPane, priority: .drag)
+      let sent = rig.sent(helper)
+
+      for message in sent {
+        helper.reply(.reached(request: message.request, elsewhere: []))
+      }
+
+      return sent.map(\.summary)
+    }
+
+    XCTAssertEqual(drag("/while-listing"), ["reach /while-listing 0"])
+    helper.finish(first[0], "/a")
+    XCTAssertEqual(rig.sent(helper), [], "the turn keeps its step")
+    XCTAssertEqual(drag("/while-held"), ["reach /while-held 0"])
+
+    // The turn's watch is still found when it ends the helper with no drag out.
+    rig.advance(LookupPoolLimits().resendStep)
+    let second = rig.sent(helper)
+    XCTAssertEqual(second.map(\.watch), [tabs[1].number])
+    helper.finish(second[0], "/b")
+    helper.exit()
+    rig.pool.settle()
+    XCTAssertEqual(tabs[1].heard.last, "lost crashed")
+  }
+
   /// Catches a lookup that went ahead and never returns holding the watches' turns without end.
   func testALookupThatNeverReturnsHoldsATurnForOneStepOnly() {
     let rig = Rig()

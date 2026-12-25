@@ -90,6 +90,30 @@ public enum LookupFailure: Error, Equatable, Sendable {
 
   /// An open was asked of something that holds no data to read, such as a folder or a FIFO.
   case notRegularFile(LookupKind)
+
+  /// True for what a file system says of a path it really looked at. Anything else, such as a
+  /// server that did not answer, says nothing about the path.
+  public var isAnswer: Bool {
+    guard case .posix(let code) = self else { return true }
+
+    switch code {
+    case ENOENT, ENOTDIR, ELOOP, EACCES, EPERM, ENAMETOOLONG, EILSEQ, ENOTSUP, E2BIG: return true
+    default: return false
+    }
+  }
+}
+
+/// Why a `reach` has no answer: the folder could not be looked at, or one of its names.
+public struct LookupReachFailure: Error, Equatable, Sendable {
+  /// Where the name stands among those asked about, or nil for the folder.
+  public var row: Int?
+
+  public var failure: LookupFailure
+
+  public init(row: Int? = nil, failure: LookupFailure) {
+    self.row = row
+    self.failure = failure
+  }
 }
 
 /// What a `watch` request follows. A folder is watched by the listing of it instead.

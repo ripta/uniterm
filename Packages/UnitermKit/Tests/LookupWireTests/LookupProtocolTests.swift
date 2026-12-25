@@ -35,6 +35,8 @@ final class LookupProtocolTests: XCTestCase {
       .makeBookmark(request: 4, path: path),
       .resolveBookmark(request: 5, bookmark: Data([1, 0, 2])), .open(request: 6, path: path),
       .withdraw(request: 9),
+      .reach(request: 10, folder: path, names: [Data("a".utf8), Data([0xFF, 0xC0, 0x80])]),
+      .reach(request: 1 << 40, folder: path, names: []),
     ]
 
     for message in requests {
@@ -62,6 +64,9 @@ final class LookupProtocolTests: XCTestCase {
       .resolved(request: 5, path: path, isStale: true), .opened(request: 6),
       .failed(request: 7, failure: .posix(EACCES)),
       .failed(request: 8, failure: .notRegularFile(.fifo)), .withdrawn(request: 9),
+      .reached(request: 10, elsewhere: [0, 511]), .reached(request: 11, elsewhere: []),
+      .unreached(request: 10, row: 511, failure: .posix(EIO)),
+      .unreached(request: 11, row: 0, failure: .notRegularFile(.folder)),
     ]
 
     for message in replies {
@@ -94,6 +99,21 @@ final class LookupProtocolTests: XCTestCase {
     else { return XCTFail("not a listing") }
 
     XCTAssertEqual(entries.map(\.name), [name])
+  }
+
+  /// Catches a drag of many long names that the bound on every other request would refuse, which
+  /// ends the helper.
+  func testADragOfTheMostLongNamesCrosses() throws {
+    let names = (0..<LookupProtocol.maxReachNames).map { number in
+      Data(String(repeating: "n", count: 1000).utf8) + Data("\(number)".utf8)
+    }
+    let message = LookupAppMessage.reach(request: 1, folder: try path(), names: names)
+    let frame = try split(message.frame())
+
+    XCTAssertGreaterThan(frame.body.count, LookupProtocol.maxRequestBody)
+    XCTAssertLessThanOrEqual(frame.body.count, LookupAppMessage.bodyLimit(type: frame.type))
+    XCTAssertEqual(try LookupAppMessage.decode(type: frame.type, body: frame.body), message)
+    XCTAssertEqual(LookupAppMessage.bodyLimit(type: 2), LookupProtocol.maxRequestBody)
   }
 
   /// Catches a long name cut to a 16-bit length, which would name another file.
@@ -172,7 +192,24 @@ final class LookupProtocolTests: XCTestCase {
       ),
     ]
 
-    for (type, bytes) in requests {
+    func reach(_ names: [String], count: UInt16? = nil) -> Data {
+      body {
+        $0.put(UInt64(1))
+        $0.put(bytes: Data("/a".utf8))
+        $0.put(count ?? UInt16(names.count))
+
+        for name in names { $0.put(bytes: Data(name.utf8)) }
+      }
+    }
+
+    // A name that leads out of the folder would be looked at wherever it leads.
+    let reaches = [
+      reach([""]), reach(["."]), reach([".."]), reach(["a/b"]), reach(["a\0b"]),
+      reach(["a"], count: 2),
+      reach(Array(repeating: "a", count: LookupProtocol.maxReachNames + 1)),
+    ]
+
+    for (type, bytes) in requests + reaches.map({ (UInt8(10), $0) }) {
       XCTAssertThrowsError(try LookupAppMessage.decode(type: type, body: bytes), "\(type)")
     }
 
@@ -234,7 +271,41 @@ final class LookupProtocolTests: XCTestCase {
       (3, found(.link, target: "a\0b")),
     ]
 
-    for (type, bytes) in replies + targets.map({ (UInt8($0.0), $0.1) }) {
+    let reached = [
+      body {
+        $0.put(UInt64(1))
+        $0.put(UInt16(LookupProtocol.maxReachNames + 1))
+
+        for index in 0...LookupProtocol.maxReachNames { $0.put(UInt16(index)) }
+      },
+      body {
+        $0.put(UInt64(1))
+        $0.put(UInt16(1))
+      },
+    ]
+
+    let unreached = [
+      body {
+        $0.put(UInt64(1))
+        $0.put(UInt16(LookupProtocol.maxReachNames))
+        $0.put(UInt8(1))
+        $0.put(UInt32(EIO))
+      },
+      body {
+        $0.put(UInt64(1))
+        $0.put(UInt16(0))
+        $0.put(UInt8(3))
+        $0.put(UInt32(EIO))
+      },
+      body {
+        $0.put(UInt64(1))
+        $0.put(UInt16(0))
+      },
+    ]
+
+    for (type, bytes) in replies + targets.map({ (UInt8($0.0), $0.1) })
+      + reached.map({ (UInt8(14), $0) }) + unreached.map({ (UInt8(15), $0) })
+    {
       XCTAssertThrowsError(try LookupHelperMessage.decode(type: type, body: bytes), "\(type)")
     }
   }

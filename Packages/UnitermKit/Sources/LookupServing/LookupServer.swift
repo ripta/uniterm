@@ -181,6 +181,25 @@ public final class LookupServer: @unchecked Sendable {
           return Reply(.failed(request: request, failure: failure))
         }
       }
+
+    case .reach(let request, let folder, let names):
+      return answer(request) { [self] entry in
+        switch operations.reach(folder, names: names, wanted: { !isWithdrawn(entry) }) {
+        case .success(let elsewhere):
+          let indexes = elsewhere.map { UInt16(truncatingIfNeeded: $0) }
+
+          return Reply(.reached(request: request, elsewhere: indexes))
+
+        case .failure(let unreached):
+          guard let row = unreached.row else {
+            return Reply(.failed(request: request, failure: unreached.failure))
+          }
+
+          return Reply(
+            .unreached(
+              request: request, row: UInt16(truncatingIfNeeded: row), failure: unreached.failure))
+        }
+      }
     }
 
     return true

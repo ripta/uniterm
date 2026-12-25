@@ -8,7 +8,7 @@ import Foundation
 /// change to a message's layout or meaning raises the version.
 public enum LookupProtocol {
   /// uniterm's own pairing with the helper in its bundle, and no program's contract.
-  public static let version: UInt16 = 4
+  public static let version: UInt16 = 5
 
   public static let mismatchText =
     "The lookup helper and uniterm come from different versions. Relaunch uniterm."
@@ -32,5 +32,10 @@ public enum LookupProtocol {
   public static let maxBatchNameBytes = 128 * 1024
 
   public static let maxRequestBody = 128 * 1024
+
+  /// The most names one `reach` asks about, and the most bytes of its message, which holds them
+  /// all.
+  public static let maxReachNames = 512
+  public static let maxReachBody = 1024 * 1024
   public static let maxReplyBody = 256 * 1024
 }

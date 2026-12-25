@@ -316,6 +316,9 @@ public final class LookupPool: @unchecked Sendable {
 
     case .resolveBookmark(_, let hint):
       return hint
+
+    case .reach(let folder, _):
+      return folder
     }
   }
 
@@ -326,6 +329,18 @@ public final class LookupPool: @unchecked Sendable {
   }
 
   private func begin(_ request: Request) {
+    // The helper would refuse the message and end, and with it every other lookup it holds.
+    if case .reach(let folder, let names) = request.lookup {
+      let size = names.reduce(folder.bytes.count) { $0 + $1.count + 4 }
+
+      if names.count > LookupProtocol.maxReachNames || size > LookupProtocol.maxReachBody - 16
+        || names.contains(where: { $0.count > LookupProtocol.maxNameBytes })
+      {
+        finish(request, .unchecked(.failed(E2BIG)))
+        return
+      }
+    }
+
     let asked = path(of: request.lookup)
 
     guard let asked else {
@@ -343,6 +358,10 @@ public final class LookupPool: @unchecked Sendable {
     switch request.lookup {
     case .makeBookmark, .resolveBookmark: walksFirst = true
     default: break
+    }
+
+    if let volumes = mounts(), LookupRouting.awaitsAutomount(asked, in: volumes) {
+      walksFirst = true
     }
 
     if walksFirst {
@@ -368,6 +387,16 @@ public final class LookupPool: @unchecked Sendable {
     // The last name of a lookup that reports a link needs no look of its own.
     let isDone =
       walk.remaining.isEmpty || walk.remaining.count == 1 && !followsLast(request.lookup)
+
+    // What is left after a link goes whole to the drive that holds it, so a deep target costs no
+    // more than a shallow one.
+    if !isDone, walk.remaining.count > 1, walk.triesWhole,
+      let whole = wholePath(of: walk, for: request.lookup)
+    {
+      place(request, .whole, at: whole)
+      return
+    }
+
     let names = walk.resolved + (isDone ? walk.remaining : [walk.remaining[0]])
 
     guard let next = LookupRouting.path(names) else {
@@ -376,6 +405,25 @@ public final class LookupPool: @unchecked Sendable {
     }
 
     place(request, isDone ? .answer : .step, at: next)
+  }
+
+  /// All of a walk as one path, when one helper may be asked about it. A `..` that is left depends
+  /// on what the names before it are. A mount inside another would take the inner drive's helper
+  /// through the outer drive, and an automount would take its own helper into the share. A
+  /// bookmark's calls can look past a link, so its hint is walked.
+  private func wholePath(of walk: Walk, for lookup: Lookup) -> LookupPath? {
+    switch lookup {
+    case .makeBookmark, .resolveBookmark: return nil
+    default: break
+    }
+
+    guard !walk.remaining.contains(Data("..".utf8)),
+      let path = LookupRouting.path(walk.resolved + walk.remaining), let volumes = mounts(),
+      !LookupRouting.passesNestedMounts(path, in: volumes),
+      !LookupRouting.passesAutomount(path, in: volumes)
+    else { return nil }
+
+    return path
   }
 
   /// What a step of a walk found.
@@ -395,6 +443,7 @@ public final class LookupPool: @unchecked Sendable {
       if target.first == UInt8(ascii: "/") { walk.resolved = [] }
 
       walk.remaining = MountPaths.components(target) + walk.remaining
+      walk.triesWhole = true
     } else {
       guard walk.remaining.isEmpty || info.kind == .folder else {
         walkFailed(request, .no(.posix(ENOTDIR)))
@@ -443,6 +492,16 @@ public final class LookupPool: @unchecked Sendable {
 
     if request.asker == .noPane, drive.ended != nil, drive.isEndedDelayed {
       finish(request, .unchecked(.driveNotAnswering))
+      return
+    }
+
+    // A drag does not wait for a place. A withdrawn check that holds one is stuck, or all but, and
+    // waiting for it is what the drag cannot afford. Nothing is queued, so the wait after which the
+    // drive's helper counts as stuck goes on.
+    if request.priority == .drag,
+      drive.out.values.filter({ $0.isDragCheck && $0.isWithdrawn }).count >= limits.backgroundCalls
+    {
+      finish(request, .unchecked(.placesTaken))
       return
     }
 
@@ -726,9 +785,7 @@ public final class LookupPool: @unchecked Sendable {
 
     if call.isTerminalCheck { return true }
 
-    if call.isBackground,
-      drive.out.values.filter(\.isBackground).count >= limits.backgroundCalls
-    {
+    if call.isCapped, drive.out.values.filter(\.isCapped).count >= limits.backgroundCalls {
       return false
     }
 
@@ -769,11 +826,12 @@ public final class LookupPool: @unchecked Sendable {
       }
     }
 
-    // While calls are sent again, only a terminal's check joins them, since places are kept for it.
+    // While calls are sent again, only a terminal's check and a drag's join them. Places are kept
+    // for the one, and the main thread waits half a second for the other.
     let othersJoin = drive.current == nil && drive.line.isEmpty
 
     while let next = drive.queue.take(
-      othersJoin ? .all : .terminalChecks, hasPlace: { hasPlace($0, on: drive) },
+      othersJoin ? .all : .urgent, hasPlace: { hasPlace($0, on: drive) },
       where: { !isKeptOut($0, of: drive) })
     {
       dispatch(next, on: drive)
@@ -790,7 +848,7 @@ public final class LookupPool: @unchecked Sendable {
   /// longest step when it is slower than that.
   private func keepWatchesOut(for call: Call, on drive: Drive) {
     call.watchHold += 1
-    call.keepsWatchesOut = call.crashes > 0
+    call.keepsWatchesOut = call.crashes > 0 && !call.isDragCheck
 
     guard call.keepsWatchesOut else { return }
 
@@ -1043,6 +1101,10 @@ public final class LookupPool: @unchecked Sendable {
       sent.count == 1 && drive.watches.isEmpty
       && drive.folderWatches.values.allSatisfy { $0 === sent[0].watch }
     let current = drive.current
+
+    // A drag's check waits in no line, which could outlast the half second its drag has. It goes
+    // back to the queue, which it joins the next helper from at once.
+    var drags: [Call] = []
     var suspects: [Call] = []
     var explained = false
 
@@ -1063,6 +1125,8 @@ public final class LookupPool: @unchecked Sendable {
         if alone {
           for waiting in drive.line { waiting.crashes = min(waiting.crashes, 1) }
         }
+      } else if call.isDragCheck {
+        drags.append(call)
       } else {
         suspects.append(call)
 
@@ -1085,6 +1149,8 @@ public final class LookupPool: @unchecked Sendable {
     drive.line =
       first + rest.filter(\.isTerminalCheck) + others.filter { !$0.keepsTurn }
       + others.filter(\.keepsTurn)
+
+    for call in drags { drive.queue.insert(call) }
 
     drive.out = [:]
     stepDone(drive)
@@ -1217,7 +1283,9 @@ public final class LookupPool: @unchecked Sendable {
 
       return
 
-    case .info(let request, _), .folder(let request, _, _), .entries(let request, _),
+    case .info(let request, _), .reached(let request, _), .unreached(let request, _, _),
+      .folder(let request, _, _),
+      .entries(let request, _),
       .listed(let request),
       .watching(let request), .bookmark(let request, _), .resolved(let request, _, _),
       .opened(let request), .failed(let request, _), .withdrawn(let request):
@@ -1301,6 +1369,14 @@ public final class LookupPool: @unchecked Sendable {
       (.makeBookmark, .bookmark), (.resolveBookmark, .resolved), (.open, .opened):
       return true
 
+    case (.reach(_, let names), .reached(_, let elsewhere)):
+      // Each names one of what was asked about, once, so no lookup follows one that was not.
+      return zip(elsewhere, elsewhere.dropFirst()).allSatisfy(<)
+        && elsewhere.allSatisfy { $0 < names.count }
+
+    case (.reach(_, let names), .unreached(_, let row, .posix(let code))):
+      return row < names.count && !LookupFailure.posix(code).isAnswer
+
     default:
       return false
     }
@@ -1347,8 +1423,24 @@ public final class LookupPool: @unchecked Sendable {
         finish(request, .yes(.opened(file, at: at)))
       }
 
+    case .reached(_, let elsewhere):
+      if let at = call.path {
+        finish(request, .yes(.reached(at: at, elsewhere: elsewhere.map { Int($0) })))
+      }
+
+    case .unreached(_, let row, .posix(let code)):
+      finish(request, .yes(.unreached(row: Int(row), code: code)))
+
+    case .unreached:
+      break
+
     case .failed(_, let failure) where call.purpose == .step:
       walkFailed(request, LookupAnswer(failure: failure))
+
+    case .failed(_, .posix(ELOOP)) where call.purpose == .whole:
+      // Another link is on the way. It is looked for a name at a time, from what is already known.
+      request.walk?.triesWhole = false
+      advance(request)
 
     case .failed(_, let failure):
       // A path is sent as it is first. A link on it, or at its end, is what fails with a loop,

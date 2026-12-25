@@ -135,6 +135,8 @@ extension MountedVolume {
   static let data = fake("/System/Volumes/Data", identifier: 2, type: "apfs", isLocal: true)
   static let share = fake("/Volumes/share", identifier: 3)
   static let other = fake("/Volumes/other", identifier: 4)
+  static let automount = fake("/System/Volumes/Data/home", identifier: 5, type: "autofs")
+  static let automounted = fake("/System/Volumes/Data/home/u", identifier: 6)
 }
 
 /// What one lookup reported.
@@ -172,6 +174,9 @@ final class Recorder: @unchecked Sendable {
     case .yes(.bookmark): return "yes bookmark"
     case .yes(.resolved): return "yes resolved"
     case .yes(.opened): return "yes opened"
+    case .yes(.reached(let at, let elsewhere)):
+      return "yes reached \(at.text ?? "?") \(elsewhere)"
+    case .yes(.unreached(let row, let code)): return "yes unreached \(row) \(code)"
     case .no(.posix(let code)): return "no \(code)"
     case .no(.notRegularFile(let kind)): return "no \(kind)"
     case .unchecked(let reason): return "unchecked \(reason)"
@@ -193,7 +198,7 @@ extension LookupAppMessage {
     case .hello: return 0
     case .info(let request, _), .list(let request, _, _), .watch(let request, _, _),
       .stop(let request), .makeBookmark(let request, _), .resolveBookmark(let request, _),
-      .open(let request, _), .withdraw(let request):
+      .open(let request, _), .withdraw(let request), .reach(let request, _, _):
       return request
     }
   }
@@ -212,6 +217,7 @@ extension LookupAppMessage {
     case .resolveBookmark: return "resolveBookmark"
     case .open(_, let path): return "open \(text(path))"
     case .withdraw: return "withdraw"
+    case .reach(_, let folder, let names): return "reach \(text(folder)) \(names.count)"
     }
   }
 }

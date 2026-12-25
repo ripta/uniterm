@@ -1,5 +1,6 @@
 import AppKit
 import AppletKit
+import LookupPool
 import StatusKit
 
 /// Why a drag was refused. A drag goes whole or not at all, so nothing of a refused one travels.
@@ -17,8 +18,14 @@ struct DragRefusal: Equatable {
   enum Cause: Equatable {
     case tooMany
     case unknownPath(folder: String)
-    case noAnswer(folder: String)
+    /// `what` is the folder or the first row that did not answer, and `others` counts the further
+    /// rows that did not.
+    case noAnswer(what: String, others: Int)
+
     case noPlace
+
+    /// `what` is the folder or the row that could not be looked at.
+    case notChecked(LookupUnchecked, what: String)
 
     /// Some names are repaired for display. A repaired name could be another file's.
     case names
@@ -57,11 +64,20 @@ struct DragRefusal: Equatable {
     case .unknownPath(let folder):
       return "the real path of \(folder) is not known"
 
-    case .noAnswer(let folder):
-      return "\(folder) has not answered in time"
+    case .noAnswer(let what, 0):
+      return "\(what) has not answered in time"
+
+    case .noAnswer(let what, let others):
+      let noun = others == 1 ? "item" : "items"
+
+      return "\(what) and \(others.formatted()) other \(noun) have not answered in time"
 
     case .noPlace:
       return "earlier drags still wait for files that do not answer"
+
+    case .notChecked(let reason, let what):
+      // As a pane words it, so one failure reads the same in both places.
+      return "\(what) could not be checked. \(reason.message)"
 
     case .names:
       guard dragged.count > 1 else { return "the name has invalid characters" }
@@ -74,11 +90,22 @@ struct DragRefusal: Equatable {
     }
   }
 
-  /// The reason as a sentence of its own. A folder's name keeps its own case.
-  var sentence: String {
-    if case .noAnswer = cause { return "\(reason)." }
+  /// True when the reason is in words of its own, which are whole sentences already.
+  private var isWorded: Bool {
+    switch cause {
+    case .notChecked: true
+    default: false
+    }
+  }
 
-    return "\(reason.prefix(1).uppercased())\(reason.dropFirst())."
+  /// The reason as a sentence of its own. A name keeps its own case.
+  var sentence: String {
+    if isWorded { return reason }
+
+    switch cause {
+    case .noAnswer: return "\(reason)."
+    default: return "\(reason.prefix(1).uppercased())\(reason.dropFirst())."
+    }
   }
 
   var statusText: String {
@@ -92,7 +119,7 @@ struct DragRefusal: Equatable {
       return "\(Self.title), since \(reason): \(listedNames.joined(separator: ", "))\(more)"
 
     default:
-      return "\(Self.title), since \(reason)"
+      return isWorded ? "\(Self.title). \(sentence)" : "\(Self.title), since \(reason)"
     }
   }
 }

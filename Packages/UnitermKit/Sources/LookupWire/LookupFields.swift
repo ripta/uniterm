@@ -19,6 +19,18 @@ extension ByteWriter {
     put(bytes: Data((entry.contentType ?? "").utf8))
   }
 
+  mutating func put(failure: LookupFailure) {
+    switch failure {
+    case .posix(let code):
+      put(UInt8(1))
+      put(UInt32(bitPattern: code))
+
+    case .notRegularFile(let kind):
+      put(UInt8(2))
+      put(UInt32(kind.rawValue))
+    }
+  }
+
   mutating func put(info: LookupInfo) {
     put(info.kind.rawValue)
     put(bytes: info.linkTarget ?? Data())
@@ -64,6 +76,22 @@ extension ByteReader {
     return text
   }
 
+  mutating func failure() throws -> LookupFailure {
+    switch try u8() {
+    case 1:
+      return .posix(Int32(bitPattern: try u32()))
+
+    case 2:
+      guard let value = UInt8(exactly: try u32()), let kind = LookupKind(rawValue: value)
+      else { throw WireError.badValue("an unknown file kind") }
+
+      return .notRegularFile(kind)
+
+    default:
+      throw WireError.badValue("an unknown failure")
+    }
+  }
+
   mutating func info() throws -> LookupInfo {
     let kind = try kind()
     let target = try bytes(limit: LookupProtocol.maxPathBytes)
@@ -85,15 +113,21 @@ extension ByteReader {
       contentType: type.isEmpty ? nil : type)
   }
 
-  mutating func entry() throws -> LookupEntry {
+  /// The bytes of one name in a folder, which can name nothing outside it.
+  mutating func entryName() throws -> Data {
     let name = try bytes(limit: LookupProtocol.maxNameBytes)
 
     guard !name.isEmpty, !name.contains(0), !name.contains(UInt8(ascii: "/")),
       name != Data(".".utf8), name != Data("..".utf8)
     else {
-      throw WireError.badValue("a listed name that is no entry of a folder")
+      throw WireError.badValue("a name that is no entry of a folder")
     }
 
+    return name
+  }
+
+  mutating func entry() throws -> LookupEntry {
+    let name = try entryName()
     let found = try kind()
     let details =
       try flag()

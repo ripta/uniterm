@@ -17,7 +17,17 @@ private struct ScriptedLookups: LookupOperations {
     LookupFolderWatch(arm: { _ in true }, stop: {})
   }
 
+  var onReach: @Sendable (LookupPath, [Data], () -> Bool) -> Result<[Int], LookupReachFailure> = {
+    _, _, _ in .success([])
+  }
+
   func info(_ path: LookupPath) -> Result<LookupInfo, LookupFailure> { onInfo(path) }
+
+  func reach(_ folder: LookupPath, names: [Data], wanted: () -> Bool)
+    -> Result<[Int], LookupReachFailure>
+  {
+    onReach(folder, names, wanted)
+  }
 
   func list(
     _ path: LookupPath, opened: (LookupPath?) -> Bool, wanted: () -> Bool,
@@ -154,6 +164,67 @@ final class LookupServerTests: XCTestCase {
     try channel.send(.makeBookmark(request: 2, path: path))
 
     XCTAssertEqual(try channel.receive().message, .bookmark(request: 2, bookmark: raw))
+  }
+
+  /// Catches a name of a drag repaired or cut on its way to the file-system call.
+  func testAReachCarriesItsNamesAsBytes() throws {
+    let folder = try XCTUnwrap(LookupPath("/a"))
+    let names = [Data([0xC0, 0x80, 0x42]), Data("b".utf8)]
+    let channel = try serve(
+      ScriptedLookups(onReach: { asked, found, _ in
+        asked == folder && found == names
+          ? .success([1]) : .failure(LookupReachFailure(failure: .posix(EBADF)))
+      }))
+
+    try channel.send(.reach(request: 1, folder: folder, names: names))
+
+    XCTAssertEqual(try channel.receive().message, .reached(request: 1, elsewhere: [1]))
+  }
+
+  /// Catches a name that could not be looked at answered as if the whole folder could not.
+  func testAReachSaysWhichNameCouldNotBeLookedAt() throws {
+    let folder = try XCTUnwrap(LookupPath("/a"))
+    let channel = try serve(
+      ScriptedLookups(onReach: { _, _, _ in
+        .failure(LookupReachFailure(row: 1, failure: .posix(EIO)))
+      }))
+
+    try channel.send(.reach(request: 1, folder: folder, names: [Data("b".utf8), Data("c".utf8)]))
+
+    XCTAssertEqual(
+      try channel.receive().message, .unreached(request: 1, row: 1, failure: .posix(EIO)))
+  }
+
+  /// Catches a withdrawn reach that is not told to stop, or is answered as if it were still wanted.
+  func testAWithdrawnReachIsToldToStop() throws {
+    let started = DispatchSemaphore(value: 0)
+    let release = DispatchSemaphore(value: 0)
+    let folder = try XCTUnwrap(LookupPath("/a"))
+    let stopped = Steps()
+    let channel = try serve(
+      ScriptedLookups(onReach: { _, _, wanted in
+        started.signal()
+        _ = release.wait(timeout: .now() + 30)
+        stopped.add(wanted() ? "wanted" : "unwanted")
+
+        return .success([])
+      }))
+
+    defer { release.signal() }
+
+    try channel.send(.reach(request: 1, folder: folder, names: [Data("b".utf8)]))
+    XCTAssertEqual(started.wait(timeout: .now() + 30), .success)
+    try channel.send(.withdraw(request: 1))
+
+    // The next reply shows the withdrawal was read, since the server reads in order.
+    try channel.send(.info(request: 2, path: folder))
+    XCTAssertEqual(
+      try channel.receive().message, .failed(request: 2, failure: .posix(ENOENT)))
+
+    release.signal()
+
+    XCTAssertEqual(try channel.receive().message, .withdrawn(request: 1))
+    XCTAssertEqual(stopped.all, ["unwanted"])
   }
 
   /// Catches a change reported while the watch was still starting being lost, or sent before the

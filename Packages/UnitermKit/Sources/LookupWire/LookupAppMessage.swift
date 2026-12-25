@@ -28,6 +28,11 @@ public enum LookupAppMessage: Equatable, Sendable {
   /// `withdrawn`, once its call has returned, and one already answered is left alone.
   case withdraw(request: UInt64)
 
+  /// Looks at a folder and then at each of `names` in it, following nothing, as a drag of them
+  /// asks. `reached` answers once each has answered, and `unreached` when one of the names could not be
+  /// looked at.
+  case reach(request: UInt64, folder: LookupPath, names: [Data])
+
   var wireType: UInt8 {
     switch self {
     case .hello: return 1
@@ -39,6 +44,7 @@ public enum LookupAppMessage: Equatable, Sendable {
     case .resolveBookmark: return 7
     case .open: return 8
     case .withdraw: return 9
+    case .reach: return 10
     }
   }
 
@@ -70,6 +76,15 @@ public enum LookupAppMessage: Equatable, Sendable {
     case .resolveBookmark(let request, let bookmark):
       body.put(request)
       body.put(bytes: bookmark)
+
+    case .reach(let request, let folder, let names):
+      body.put(request)
+      body.put(path: folder)
+      body.put(UInt16(names.count))
+
+      for name in names {
+        body.put(bytes: name)
+      }
     }
 
     return FrameHeader.frame(type: wireType, body: body.bytes)
@@ -78,7 +93,7 @@ public enum LookupAppMessage: Equatable, Sendable {
   /// The most body bytes a frame of `type` may declare. The helper checks this before it allocates
   /// the body.
   public static func bodyLimit(type: UInt8) -> Int {
-    LookupProtocol.maxRequestBody
+    type == 10 ? LookupProtocol.maxReachBody : LookupProtocol.maxRequestBody
   }
 
   public static func decode(type: UInt8, body: Data) throws -> LookupAppMessage {
@@ -126,6 +141,23 @@ public enum LookupAppMessage: Equatable, Sendable {
 
     case 9:
       message = .withdraw(request: try reader.u64())
+
+    case 10:
+      let request = try reader.u64()
+      let folder = try reader.path()
+      let count = Int(try reader.u16())
+
+      guard count <= LookupProtocol.maxReachNames else {
+        throw WireError.tooLong(declared: count, limit: LookupProtocol.maxReachNames)
+      }
+
+      var names: [Data] = []
+
+      for _ in 0..<count {
+        names.append(try reader.entryName())
+      }
+
+      message = .reach(request: request, folder: folder, names: names)
 
     default:
       throw WireError.unknownType(type)

@@ -443,6 +443,105 @@ final class FileExplorerUITests: UnitermUITestCase {
       "the listing stayed as it was, or the app is gone: \(app.state.rawValue)")
   }
 
+  /// Catches a drag that starts while the drive of its files does not answer, or that holds the app
+  /// until it does, one refused with no reason, and a drag still refused once the helper that was
+  /// stuck has been ended. The app's own lookup helper is stopped to stand in for the drive.
+  func testADragWhoseHelperDoesNotAnswerIsRefusedAndTheNextOneStarts() throws {
+    let folder = try makeFolder()
+    let listed = folder.appendingPathComponent("listed", isDirectory: true)
+    try FileManager.default.createDirectory(at: listed, withIntermediateDirectories: false)
+
+    let first = folder.appendingPathComponent("first.csv")
+
+    for file in [first, listed.appendingPathComponent("a.csv")] {
+      try Data("region,amount\neast,3\n".utf8).write(to: file)
+    }
+
+    try plantLayout(
+      """
+      {"version":1,"windows":[{"frame":{"x":100,"y":100,"width":900,"height":500},
+      "highWaterMark":3,"focusedPane":1,"tree":{"kind":"split","id":3,"axis":"row","children":[
+      {"weight":0.5,"node":{"kind":"pane","id":1,"applet":{"type":"file-explorer","version":1,
+      "payload":{"tabs":[{"folder":"\(listed.path)"}],"selected":0}}}},
+      {"weight":0.5,"node":{"kind":"pane","id":2,"applet":{"type":"data-viewer","version":1,
+      "payload":{"startDirectory":"\(folder.path)","path":"\(first.path)"}}}}]}}]}
+      """)
+
+    // Long enough that a loaded machine does not refuse the drag that is expected to start.
+    let app = launchApp(
+      environment: ["UNITERM_TEST_DRAG_PATIENCE": "3"],
+      arguments: ["-NSQuitAlwaysKeepsWindows", "NO"])
+    let window = mainWindow(in: app)
+    let explorer = window.descendants(matching: .any)["file-explorer-view"]
+    XCTAssertTrue(explorer.appears(timeout: 20), "no File Explorer pane")
+    XCTAssertTrue(waitForForeground(app, activating: true), "the app never became frontmost")
+
+    let row = explorer.tables["file-explorer-table"].staticTexts["a.csv"]
+    XCTAssertTrue(row.appears(timeout: 20), "no listing")
+
+    let viewer = window.groups["pane-2"]
+    let middle = CGVector(dx: 0.5, dy: 0.5)
+
+    func dragToTheViewer() {
+      row.coordinate(withNormalizedOffset: middle)
+        .click(forDuration: 0.2, thenDragTo: viewer.coordinate(withNormalizedOffset: middle))
+    }
+
+    let helpers = lookupHelpersOfTheAppUnderTest()
+    XCTAssertEqual(helpers.count, 1, "the app's lookup helpers")
+    let helper = try XCTUnwrap(helpers.first)
+    let started = try XCTUnwrap(startOfProcess(helper))
+
+    // Registered before the helper is stopped, and signalling only the process that was stopped.
+    addTeardownBlock { [self] in
+      if startOfProcess(helper) == started { _ = kill(helper, SIGKILL) }
+    }
+    XCTAssertEqual(kill(helper, SIGSTOP), 0, "errno \(errno)")
+
+    dragToTheViewer()
+
+    let reason = app.staticTexts["file-explorer-drag-refusal-reason"]
+    XCTAssertTrue(reason.appears(timeout: 20), "the drag was not refused")
+    XCTAssertEqual(reason.value as? String, "listed has not answered in time.")
+    XCTAssertFalse(app.buttons["file-explorer-drag-refusal-deselect"].exists)
+    XCTAssertEqual(
+      explorer.staticTexts["file-explorer-status"].value as? String,
+      "Nothing was dragged, since listed has not answered in time")
+    XCTAssertFalse(viewer.descendants(matching: .any)["tab-1"].exists, "the drag started")
+
+    settleForScreenshot()
+    try keepForReview(
+      window, withPopoverAround: reason, margin: 60, check: "file-explorer-drag-refusal",
+      name: "unanswered")
+    app.typeKey(.escape, modifierFlags: [])
+    XCTAssertTrue(waitUntilGone(reason, timeout: 5), "Escape left the popover")
+
+    // Nobody waits on the stopped helper any more, so the app ends it and starts another for the
+    // folder's watch.
+    XCTAssertTrue(
+      pollUntil(timeout: 30) {
+        let helpers = lookupHelpersOfTheAppUnderTest()
+        return !helpers.isEmpty && !helpers.contains(helper)
+      },
+      "the stopped helper was not replaced")
+
+    dragToTheViewer()
+    XCTAssertTrue(
+      viewer.descendants(matching: .any)["tab-1"].appears(timeout: 20),
+      "the next drag never started")
+  }
+
+  /// When a process that still runs was started, or nil when none has the number.
+  private func startOfProcess(_ process: pid_t) -> Int? {
+    var query: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, process]
+    var found = kinfo_proc()
+    var length = MemoryLayout<kinfo_proc>.stride
+
+    guard sysctl(&query, 4, &found, &length, nil, 0) == 0, length > 0 else { return nil }
+
+    return found.kp_proc.p_starttime.tv_sec &* 1_000_000 + Int(found.kp_proc.p_starttime.tv_usec)
+  }
+
   /// Catches a refused drag with no popover, or one that goes as the button is released, that
   /// Escape does not close, that loses the pick, or that leaves the keyboard off the listing. It is
   /// kept for a person to judge. The drag is one of too many files, the refusal a real disk allows.

@@ -193,10 +193,10 @@ private struct Volume: FolderLooking {
   let pool: LookupPool
 
   func look(
-    up lookup: Lookup, priority: LookupPriority,
+    up lookup: Lookup, for asker: LookupAsker, priority: LookupPriority,
     deliver: @escaping @Sendable (LookupEvent) -> Void
   ) -> any FolderTicket {
-    pool.look(up: lookup, priority: priority, deliver: deliver)
+    pool.look(up: lookup, for: asker, priority: priority, deliver: deliver)
   }
 
   func makeFolderWatch(
