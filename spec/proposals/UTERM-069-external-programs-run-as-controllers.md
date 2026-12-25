@@ -770,7 +770,7 @@ None.
 ## References
 
 - [ADR-14](../adr/ADR-14-a-controller-controls-what-it-opened.md): a controller controls what it opened
-- [ADR-16](../adr/ADR-16-a-program-can-name-what-it-made.md) (proposed): a program can name what it made
+- [ADR-16](../adr/ADR-16-place-identity.md) (proposed): a program can name what it made
 - UTERM-004: "How uniterm knows which pane a program runs in"
 - UTERM-015: "Where a routed pane goes"
 - UTERM-064: "The own-tab alias for a caller with no source tab"
