@@ -1,6 +1,6 @@
 # ADR-19: Exact File Names
 
-**Status:** proposed
+**Status:** accepted
 **Date:** 2026-12-24
 
 ## Context
@@ -36,7 +36,6 @@ This ADR covers which name uniterm acts on. It does not say when two names count
 - A file whose name uniterm cannot keep exactly may be shown, and uniterm refuses its own actions on it until the file
   is renamed. That is the cost of P1. Programs the user runs, such as a shell, can still use the file.
 - Any part of uniterm that may change a name must make sure the changed version cannot be acted on later.
-- A refusal is reported to whoever asked, as any failure is. An action that silently left a file out would look done.
 - Where C1 applies, an action can reach the wrong file, and uniterm cannot be sure that it did not.
 
 ## Alternatives Considered

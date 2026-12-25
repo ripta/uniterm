@@ -1679,7 +1679,7 @@ Amended 2026-12-24; see Decision Log.
   the repaired text. It holds for the read scope, script input files, and the explorer's open and drag, and it replaces
   repair that had shipped. Written as ADR-19 on 2026-12-24, proposed, as part of a wider rule: uniterm acts on exactly
   what was meant, or on nothing. On 2026-12-25 the user had ADR-19 cut back to this candidate alone, as "Exact File
-  Names", after a review found the wider rule unsound. Found in UTERM-087 M8.
+  Names", after a review found the wider rule unsound, and accepted it. Found in UTERM-087 M8.
 - 2026-12-24: The user accepted the ADR-07 and ADR-08 deviation for a drag, with the hang that is left when a mount dies
   after the check.
 - 2026-12-24: The user approved new words in the accepted ADR-05 P4 entry on folder checks and listings. It said that a
