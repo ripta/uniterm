@@ -1375,7 +1375,7 @@ Added 2026-11-01 by amendment. It can run before or after the user records M9.
 - [ADR-03](../adr/ADR-03-restored-state.md): restored state never runs a program unasked
 - [ADR-04](../adr/ADR-04-configuration-and-key-ownership.md): uniterm owns every key binding and its
   terminal config
-- [ADR-05](../adr/ADR-05-applet-lifecycle-events-and-applet-responses.md): uniterm owns the applet lifecycle events,
+- [ADR-05](../adr/ADR-05-applet-lifecycle.md): uniterm owns the applet lifecycle events,
   and each applet owns its response
 - [ADR-06](../adr/ADR-06-saved-state-ownership.md): the layout file is versioned in two layers,
   each with one owner

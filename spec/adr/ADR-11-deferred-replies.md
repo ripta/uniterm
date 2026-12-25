@@ -79,7 +79,7 @@ reply. If the pending command had an effect, the failure would claim that nothin
 
 - [UTERM-019](../proposals/UTERM-019-browser-automation.md): "Commands that wait", "Large results"
 - [UTERM-001](../proposals/UTERM-001-foundation.md): the applet contract
-- [ADR-05](ADR-05-applet-lifecycle-events-and-applet-responses.md): applet responses, which this extends with a
+- [ADR-05](ADR-05-applet-lifecycle.md): applet responses, which this extends with a
   pending reply
 - [ADR-08](ADR-08-ui-responsiveness.md): a late answer arrives as a later event, never as a main-thread wait
 - [ADR-09](ADR-09-control-authority-requires-authenticated-identity-and-explicit-scope.md): revocation fails pending

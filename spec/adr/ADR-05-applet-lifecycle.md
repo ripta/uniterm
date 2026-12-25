@@ -1,4 +1,4 @@
-# ADR-05: uniterm Owns the Applet Lifecycle Events, and Each Applet Owns Its Response
+# ADR-05: Applet Lifecycle
 
 **Status:** accepted
 **Date:** 2026-11-01
@@ -6,8 +6,7 @@
 ## Context
 
 Each pane runs one applet. uniterm decides when an applet starts and when it ends. Only the applet knows what those
-moments mean for its own content. A terminal, a browser, and a media
-viewer each have different work in flight.
+moments mean for its own content. Each applet has different work in flight.
 
 Undo close reopens a pane in the same place with the same applet. It is not a snapshot of a running process. An applet
 that wants an undo to bring back more than its description can carry is free to do so. That is its own concern.
@@ -24,28 +23,27 @@ every change, but such state only needs saving once, as the app quits. Only the 
 
 ## Principles
 
-- **P1**: uniterm defines the applet lifecycle and sends its events. Each applet decides how it responds. The events are
-  start, willQuit, and close. Close means the host is done with it.
+- **P1**: uniterm defines the applet lifecycle and sends its events. Each applet decides how it responds. Only the
+  applet knows what those moments mean for its content.
 - **P2**: uniterm sends each event when it happens, and does nothing else on the applet's behalf. It never keeps an
   applet alive after closing it, and it never stops or signals the applet's work itself.
 - **P3**: Struck on 2026-11-27; see Amendments.
 - **P4**: What an applet does after close is its own choice. It may end at once, finish its work after a delay, or save
   more state into its description. Any work it keeps alive after close must be bounded in time and visible to the user.
 - **P5**: Undo reopens a closed pane from its description, in the same place, with the same applet type.
-- **P6**: willQuit means the app is quitting and the layout is saved next. An applet may put into its description then
-  what is too costly to keep there all the time. Only the instance that saves the layout sends it, so an applet never
-  saves for a layout that is not written.
+- **P6**: uniterm tells applets before the layout is saved for the last time, as the app quits. An applet may save
+  then what is too costly to keep saved all the time. uniterm sends this only when that save will happen, so an applet
+  never saves for a layout that is not written.
 
 ## Consequences
 
 - Hiding a view is not a lifecycle event. An applet in a hidden, minimized, or covered window keeps running, and so does
   one in a pane uniterm hides. Sound it plays carries on, and its alerts go out when they happen.
 - What an applet does with its own content that is off screen, such as a tab that is not selected, is its own choice.
-- An undo restores what the applet's description carries, and no more. A terminal's undo gives a fresh shell in the
-  same directory.
+- An undo restores what the applet's description carries, and no more.
 - Since undo cannot restore a running session on its own, a close that would end running work asks the user first.
 - An applet that keeps work alive after close owns its bound and its indicator.
-- State saved only at willQuit is lost after a crash or a force quit.
+- State saved only at the last save is lost after a crash or a force quit.
 
 ## Alternatives Considered
 
@@ -75,6 +73,14 @@ every change, but such state only needs saving once, as the app quits. Only the 
   applet with nothing perceptible to pause has nothing to do on detach." Removed from Alternatives Considered: "**The
   host defines events only, with no duties for applets.** This is simpler, but nothing would stop an applet from
   playing audio from a pane the user cannot see."
+- 2026-12-24: Retitled from "uniterm Owns the Applet Lifecycle Events, and Each Applet Owns Its Response". P1 and P6
+  no longer name the events, since the set of events changes with the applet contract and the rule does not. Removed
+  from P1: "The events are start, willQuit, and close. Close means the host is done with it." Removed from P6:
+  "willQuit means the app is quitting and the layout is saved next. An applet may put into its description then what
+  is too costly to keep there all the time. Only the instance that saves the layout sends it, so an applet never saves
+  for a layout that is not written." Removed from Context: "A terminal, a browser, and a media viewer each have
+  different work in flight." Removed from Consequences: "A terminal's undo gives a fresh shell in the same directory."
+  and "State saved only at willQuit is lost after a crash or a force quit."
 
 ## References
 
