@@ -196,3 +196,6 @@
 | [20261224-removing-a-block-list-selects-the-next-one](20261224-removing-a-block-list-selects-the-next-one.md) | Removing a block list selects the next one, and a second click on Remove removes it too (traced, not run) | open |
 | [20261224-a-double-click-in-the-data-viewer-can-open-another-cell](20261224-a-double-click-in-the-data-viewer-can-open-another-cell.md) | A double-click in the data viewer can open a cell other than the one first clicked (traced, not run) | open |
 | [20261224-a-crash-as-a-download-starts-reopens-the-tab-on-the-download](20261224-a-crash-as-a-download-starts-reopens-the-tab-on-the-download.md) | A crash as a download starts reopens the tab on the download | open |
+| [20261224-a-download-to-an-exfat-drive-cannot-finish](20261224-a-download-to-an-exfat-drive-cannot-finish.md) | A download to an ExFAT drive cannot finish (traced, not run) | open |
+| [20261224-saving-over-a-link-fails-as-if-the-file-were-missing](20261224-saving-over-a-link-fails-as-if-the-file-were-missing.md) | Saving over a link fails as if the file were missing (not confirmed in the app) | open |
+| [20261224-a-removed-map-file-takes-the-undo-history-with-it](20261224-a-removed-map-file-takes-the-undo-history-with-it.md) | A map file that is removed takes the undo history of its tab with it (traced, not run) | open |
