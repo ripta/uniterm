@@ -1789,7 +1789,7 @@ Superseded in part by UTERM-033; see Decision Log.
 
 - [ADR-09](../adr/ADR-09-control-authority-requires-authenticated-identity-and-explicit-scope.md): authenticated
   requester, explicit scope, and verified reuse of remembered approval
-- [ADR-14](../adr/ADR-14-a-controller-controls-what-it-opened.md): supersedes ADR-09; a controller controls what its
+- [ADR-14](../adr/ADR-14-controller-authority.md): supersedes ADR-09; a controller controls what its
   run opened, across the windows it opened
 
 - [ADR-01](../adr/ADR-01-terminal-engine-boundary.md): terminal-engine boundary

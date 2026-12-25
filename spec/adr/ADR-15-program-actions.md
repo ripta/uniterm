@@ -82,5 +82,5 @@ action it takes traces back to that choice.
 ## References
 
 - [ADR-12](ADR-12-unchosen-changes-never-move-focus-or-arm-input.md): retracted, replaced in principle by this ADR
-- [ADR-14](ADR-14-a-controller-controls-what-it-opened.md): authority, the one thing kept apart
+- [ADR-14](ADR-14-controller-authority.md): authority, the one thing kept apart
 - UTERM-036, UTERM-037, UTERM-038: work that applies this principle

@@ -2105,6 +2105,6 @@ Amended 2026-11-27; see Decision Log.
   own permission
 - [ADR-11](../adr/ADR-11-deferred-replies.md): a deferred applet reply never hides an
   effect
-- [ADR-14](../adr/ADR-14-a-controller-controls-what-it-opened.md): a controller controls what it opened
+- [ADR-14](../adr/ADR-14-controller-authority.md): a controller controls what it opened
 - [ADR-15](../adr/ADR-15-program-actions.md): a program's operation is the user's; authority and
   uniterm's own run-end work are its carve-outs

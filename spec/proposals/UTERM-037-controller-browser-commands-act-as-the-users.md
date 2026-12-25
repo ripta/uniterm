@@ -158,5 +158,5 @@ None.
 - UTERM-005: the browser applet and its remote commands
 - UTERM-036: a program's opens and layouts take focus as the user's do
 - [ADR-12](../adr/ADR-12-unchosen-changes-never-move-focus-or-arm-input.md): retracted
-- [ADR-14](../adr/ADR-14-a-controller-controls-what-it-opened.md): authority, which this proposal leaves unchanged
+- [ADR-14](../adr/ADR-14-controller-authority.md): authority, which this proposal leaves unchanged
 - [ADR-15](../adr/ADR-15-program-actions.md): "What stays" rests on its authority carve-out

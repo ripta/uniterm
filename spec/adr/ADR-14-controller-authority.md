@@ -1,4 +1,4 @@
-# ADR-14: A Controller Controls What It Opened, Within Authenticated Identity and Explicit Scope
+# ADR-14: Controller Authority
 
 **Status:** accepted
 **Date:** 2026-11-17
@@ -14,23 +14,17 @@ interruptions, but a saved approval must identify the controller it applies to. 
 executable does not establish which controller code is running. Layout restoration also creates new processes and
 pane identities, so it cannot restore a former connection's authority.
 
-ADR-09 limited a grant to one authorized window. A presenter view needs a controller's panes in two windows: the
-slides with the demo on the projector, and the speaker notes on the laptop. The notes window is one the controller
-opened itself, and it holds only panes the controller opened. What the controller may reach there follows from who
-opened it, not from which window it sits in.
-
 What a controller opened holds nothing the user placed there, so controlling it widens no access to the user's own
 panes or windows. Keying default control to ownership keeps everything the user made out of reach unless the user hands
-it over. ADR-09's one-window rule protected the user's other windows. Ownership protects them the same way, and also
-admits a window the controller opened for itself.
+it over.
 
 Separating identity from permission makes remembered trust useful without turning it into blanket authority.
 Separating policy from the live binding lets approval survive legitimate restarts while rejecting stale ownership
 and impersonation. Checking the current scope at the effect boundary prevents queued requests from escaping
 revocation.
 
-An accidental close of a notes window must not end the talk in the other window, so a close ends only that window's
-share. A run that could reopen a window after the user closed it would override the user's choice.
+An accidental close of one window a controller opened must not end its work in another, so a close ends only that
+window's share. A run that could reopen a window after the user closed it would override the user's choice.
 
 These rules apply across control transports, applets, persistence, and process hosting. They do not depend on a
 particular package format, signature representation, or pane-tree implementation.
@@ -54,8 +48,7 @@ guarantee the behavior of approved code.
 - **P6**: Revocation ends the grant in every window it reaches.
 - **P7**: Every programmatic control effect requires an authenticated requester and an explicit, revocable grant
   covering the operation and its current targets. Identity alone grants no permission.
-- **P8**: Pane control, clipboard reads, clipboard writes, runtime capabilities, host-side program execution, and
-  opening a window are separate powers. Ownership or one granted power never silently grants another.
+- **P8**: Each kind of effect is a separate power. Ownership or one granted power never silently grants another.
 - **P9**: A remembered approval is a policy for a verified controller version or identity. Each run establishes a fresh
   authenticated binding to the actual controller and its current target scope. Claimed names, paths, digests, and the
   identity of a shared interpreter are insufficient proof of script identity.
@@ -82,16 +75,12 @@ guarantee the behavior of approved code.
   needs no grant. It may open its own pane or tab beside the requester and move focus only as the user's own open would.
   It changes nothing else of the user's. It still needs an authenticated requester, and P15 bounds it. What the
   requester does with an answer is a separate effect, and P7 governs it.
-- **C2** (relaxes P9): A script run by a shared interpreter may hold a remembered approval when uniterm itself snapshots
-  and verifies the script and every file its package declares, and starts the interpreter the user chose with a command
-  line those verified files fix. Only the user chooses the interpreter, never a program or a declaration. No argument
-  from outside the verified files comes before the script, and no environment key the interpreter or the loader reads as
-  a hook comes from outside the verified files. Settings that change where the interpreter finds its startup files, such
-  as `HOME`, are outside what uniterm verifies, and the user is told so. The proof of identity is uniterm's own
-  verification, not a name, path, or digest the script or its runner claims. The approval covers only the verified files
-  and the access they declare. The interpreter, its install, and whatever the script loads beyond its package are
-  outside it, and the user is told so. Verifying files cannot isolate a program from the system it runs on, so the
-  approval states its boundary rather than claim one it cannot hold.
+- **C2** (relaxes P9): A script run by a shared interpreter may hold a remembered approval when uniterm itself verifies
+  the script and every file its package declares, and starts the interpreter in a way those verified files fix. Only
+  the user chooses the interpreter, never a program or a declaration. Nothing from outside the verified files may run
+  before the script or change how it starts. The proof of identity is uniterm's own verification, not a name, path, or
+  digest the script or its runner claims. The approval covers only the verified files and the access they declare, and
+  the user is told what lies outside it.
 - **C3** (relaxes P2, P12, P13, P14): A read that changes nothing may reach every open window and pane, whenever each
   came to be there. That includes a pane the user disconnected and a window restored from a former run. The read gives
   no control of any pane, tab, or window, and no target for any other power. A program makes it under a power the user
@@ -153,6 +142,26 @@ guarantee the behavior of approved code.
   powers between runs. C3 said before: "input the user types into a REPL pane", "and the grant ends with the run", and
   "A caller outside uniterm makes it only by one-use consent". The last now names a caller that declares nothing,
   since a declared program is granted the power whatever started it.
+- 2026-12-24: Retitled from "A Controller Controls What It Opened, Within Authenticated Identity and Explicit Scope". P8
+  no longer lists the powers, and C2 no longer spells out how an interpreter is started, since both change with the code
+  and the rules do not. No rule changed. Removed from P8: "Pane control, clipboard reads, clipboard writes, runtime
+  capabilities, host-side program execution, and opening a window are separate powers. Ownership or one granted power
+  never silently grants another." Removed from C2: "A script run by a shared interpreter may hold a remembered approval
+  when uniterm itself snapshots and verifies the script and every file its package declares, and starts the interpreter
+  the user chose with a command line those verified files fix. Only the user chooses the interpreter, never a program or
+  a declaration. No argument from outside the verified files comes before the script, and no environment key the
+  interpreter or the loader reads as a hook comes from outside the verified files. Settings that change where the
+  interpreter finds its startup files, such as `HOME`, are outside what uniterm verifies, and the user is told so. The
+  proof of identity is uniterm's own verification, not a name, path, or digest the script or its runner claims. The
+  approval covers only the verified files and the access they declare. The interpreter, its install, and whatever the
+  script loads beyond its package are outside it, and the user is told so. Verifying files cannot isolate a program from
+  the system it runs on, so the approval states its boundary rather than claim one it cannot hold." Removed from
+  Context: "ADR-09 limited a grant to one authorized window. A presenter view needs a controller's panes in two windows:
+  the slides with the demo on the projector, and the speaker notes on the laptop. The notes window is one the controller
+  opened itself, and it holds only panes the controller opened. What the controller may reach there follows from who
+  opened it, not from which window it sits in." and "ADR-09's one-window rule protected the user's other windows.
+  Ownership protects them the same way, and also admits a window the controller opened for itself." and "An accidental
+  close of a notes window must not end the talk in the other window, so a close ends only that window's share."
 
 ## References
 

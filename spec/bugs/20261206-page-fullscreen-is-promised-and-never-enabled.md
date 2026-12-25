@@ -48,7 +48,7 @@ A design critic checked the triage estimate on 2026-12-07. It agreed that enabli
 since four shipped texts and UTERM-019 state it. It disputed the estimate.
 
 - A controller could take the screen with no bound. ADR-14 P15 says every effect a program can use carries a bound
-  (`spec/adr/ADR-14-a-controller-controls-what-it-opened.md` near lines 74 and 106). UTERM-075 says a path added later
+  (`spec/adr/ADR-14-controller-authority.md` near lines 74 and 106). UTERM-075 says a path added later
   takes the kind of its effect. `run-gesture-script` spends no budget, and neither does a `click` on a tab that holds
   the keyboard. A controller could loop `requestFullscreen()` and retake the screen after each Esc. A controller's
   `place-window` pays an Opening turn before it goes full screen (`WindowScripting.swift` near line 397).

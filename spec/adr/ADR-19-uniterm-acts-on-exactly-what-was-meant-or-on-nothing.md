@@ -68,7 +68,7 @@ action lands on, or what the user and uniterm act on.
   the bug behind C1 and C2
 - [UTERM-087](../proposals/UTERM-087-file-explorer-applet.md): where the rule was first raised, for repaired names
 - [ADR-02](ADR-02-pane-tree-nodes-have-stable-ids.md): stable, retired identity for pane-tree nodes
-- [ADR-14](ADR-14-a-controller-controls-what-it-opened.md): P7 and P11, whether a program may act, judged at the effect
+- [ADR-14](ADR-14-controller-authority.md): P7 and P11, whether a program may act, judged at the effect
 - [ADR-16](ADR-16-place-identity.md): P1 and P3, how a program and the user designate a place
 - [ADR-18](ADR-18-saved-data-across-builds.md): stored data a build cannot read is never acted
   on

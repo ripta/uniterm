@@ -841,7 +841,7 @@ Log, 2026-12-05.
 
 ## References
 
-- [ADR-14](../adr/ADR-14-a-controller-controls-what-it-opened.md): P8, separate powers; P11 and P12, authority tied to
+- [ADR-14](../adr/ADR-14-controller-authority.md): P8, separate powers; P11 and P12, authority tied to
   the live binding; P15, a program's reach is always bounded; C1, show and ask effects need no grant
 - [ADR-15](../adr/ADR-15-program-actions.md) (proposed): a permitted action is not weakened,
   delayed, or hidden

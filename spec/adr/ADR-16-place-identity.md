@@ -77,5 +77,5 @@ so any guess can land on the wrong place.
 - [ADR-02](ADR-02-pane-tree-nodes-have-stable-ids.md): stable, retired identity for pane-tree nodes
 - [ADR-11](ADR-11-deferred-replies.md): a command with an effect answers at once
 - [ADR-13](ADR-13-outside-wires-stay-compatible-across-versions.md): each version keeps one fixed meaning
-- [ADR-14](ADR-14-a-controller-controls-what-it-opened.md): what a program opened defines its reach
+- [ADR-14](ADR-14-controller-authority.md): what a program opened defines its reach
 - [ADR-15](ADR-15-program-actions.md): a program's operation is the user's

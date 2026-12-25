@@ -95,4 +95,4 @@ on a meaning nobody gave it.
 - [ADR-03](ADR-03-restored-state.md): restored state never runs a program unasked
 - [ADR-06](ADR-06-saved-state-ownership.md): the layout file
 - [ADR-13](ADR-13-outside-wires-stay-compatible-across-versions.md): external wires
-- [ADR-14](ADR-14-a-controller-controls-what-it-opened.md): remembered approvals and their scope
+- [ADR-14](ADR-14-controller-authority.md): remembered approvals and their scope
