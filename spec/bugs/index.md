@@ -207,3 +207,4 @@
 | [20261225-a-map-can-still-lose-its-only-copy-after-its-file-is-removed](20261225-a-map-can-still-lose-its-only-copy-after-its-file-is-removed.md) | A map can still lose its only copy after its file is removed | fixed |
 | [20261225-a-map-follows-its-file-into-the-trash](20261225-a-map-follows-its-file-into-the-trash.md) | A map follows its file into the Trash | fixed |
 | [20261225-a-change-of-permissions-alone-is-not-noticed-by-a-file-watch](20261225-a-change-of-permissions-alone-is-not-noticed-by-a-file-watch.md) | A change of permissions alone is not noticed by a file watch (traced, not run) | open |
+| [20261224-a-newer-builds-layout-is-set-aside-and-never-read-back](20261224-a-newer-builds-layout-is-set-aside-and-never-read-back.md) | A layout from a newer build is set aside whole, and the newer build never gets it back (traced, not run) | open |
