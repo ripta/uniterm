@@ -1,6 +1,6 @@
 # ADR-18: Saved Data Across Builds
 
-**Status:** proposed
+**Status:** accepted
 **Date:** 2026-11-26
 
 ## Context
