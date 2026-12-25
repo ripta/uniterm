@@ -15,8 +15,9 @@ import AppletKit
 /// user's remap of an item in System Settings > Keyboard > App Shortcuts applies. A remap onto a
 /// Control or Option chord therefore wins over a terminal that would take the key as input.
 ///
-/// One thing goes before the menu: a key of the command palette, such as Control-K, while the
-/// palette's field holds the keyboard.
+/// Two things go before the menu while the command palette's field holds the keyboard: a key of the
+/// palette, such as Control-K, and Command-Up or Command-Down where an applet's default key is on
+/// them, which move the caret as in any text field.
 ///
 /// A controller's key goes last. The order is uniterm's keys, the user's remaps, the applet's keys,
 /// then the controller's, then the view. The window decides a controller's key at two points, since
@@ -98,6 +99,11 @@ public final class MainWindow: NSWindow {
       return true
     }
 
+    if paletteFieldKeeps(event) {
+      firstResponder?.keyDown(with: event)
+      return true
+    }
+
     let target = controller?.controllerKeyTarget(for: event)
 
     if event.type == .keyDown { controller?.decidedKeyEvent = event }
@@ -110,12 +116,43 @@ public final class MainWindow: NSWindow {
     case .appletHolds(let item):
       report(target, lostTo: item)
 
+    case .passedOn(let item):
+      report(target, lostTo: item)
+
+      // AppKit offers a key the window declines to the menu, where another item on it would run.
+      if !super.performKeyEquivalent(with: event) { firstResponder?.keyDown(with: event) }
+
+      return true
+
     case .none:
       if let target, controller?.deliverControllerKey(target) == true { return true }
     }
 
     return super.performKeyEquivalent(with: event)
   }
+
+  /// An applet's default on Command-Up or Command-Down would act on the pane behind the open
+  /// palette, and take from its field the keys that move the caret to either end. A user's remap and
+  /// uniterm's own keys keep the palette's rules for a command.
+  private func paletteFieldKeeps(_ event: NSEvent) -> Bool {
+    guard event.type == .keyDown, let controller = windowController as? MainWindowController,
+      controller.contentController.commandPalette.holdsKeyboard,
+      [Self.commandUp, Self.commandDown].contains(
+        KeyChord(event.charactersIgnoringModifiers ?? "", event.modifierFlags)),
+      let menu = NSApp.mainMenu
+    else { return false }
+
+    controller.commands.menu?.sync()
+
+    guard let item = MenuKeyMatch.items(for: event, in: menu).first as? CommandMenuItem else {
+      return false
+    }
+
+    return item.isAppletItem && !MenuKeyMatch.isRemapped(item)
+  }
+
+  private static let commandUp = KeyChord("\u{F700}")
+  private static let commandDown = KeyChord("\u{F701}")
 
   private func report(_ target: ControllerKeyTarget?, lostTo item: NSMenuItem) {
     guard let target, let controller = windowController as? MainWindowController else { return }
@@ -138,12 +175,17 @@ public final class MainWindow: NSWindow {
     /// An enabled item ran.
     case ran(NSMenuItem)
 
-    /// A disabled item that is a remap or one of uniterm's own took the key, and nothing ran.
+    /// A disabled item took the key, and nothing ran: a remap, one of uniterm's own, or a command
+    /// that says why it cannot run.
     case consumed(NSMenuItem)
 
     /// A disabled item of the pane's applet matched. The key goes on, but a controller does not
     /// get it.
     case appletHolds(NSMenuItem)
+
+    /// A command says the key is the view's while it cannot run. No item on the key runs, and a
+    /// controller does not get it.
+    case passedOn(NSMenuItem)
 
     case none
   }
@@ -157,6 +199,11 @@ public final class MainWindow: NSWindow {
   /// the view never gets a key that is reserved. A disabled item of an applet lets the key go on,
   /// since an applet's key is not reserved, and the route says so, since a controller's key stays
   /// dropped there.
+  ///
+  /// A command that gives a reason for being unavailable decides for itself, remapped or not. Its
+  /// key stops there and the reason is posted once, however long the key is held, or the key goes to
+  /// the view with nothing said. No item behind it gets a turn, since a user's remap wins over every
+  /// default on its key.
   private func routeToMenu(_ event: NSEvent) -> MenuRoute {
     guard event.type == .keyDown, let menu = NSApp.mainMenu else { return .none }
 
@@ -172,6 +219,24 @@ public final class MainWindow: NSWindow {
       if item.isEnabled {
         parent.performActionForItem(at: parent.index(of: item))
         return .ran(item)
+      }
+
+      if let controller = windowController as? MainWindowController,
+        let command = item as? CommandMenuItem,
+        let unavailable = controller.commands.unavailability(
+          of: command.commandID, in: controller.commandContext())
+      {
+        switch unavailable.key {
+        case .consumed:
+          if !event.isARepeat {
+            controller.postCommandUnavailable(command.commandID, reason: unavailable.reason)
+          }
+
+          return .consumed(item)
+
+        case .passedOn:
+          return .passedOn(item)
+        }
       }
 
       if MenuKeyMatch.consumesWhenDisabled(item) {
@@ -225,7 +290,7 @@ public final class MainWindow: NSWindow {
       report(target, lostTo: item)
       return true
 
-    case .appletHolds(let item):
+    case .appletHolds(let item), .passedOn(let item):
       report(target, lostTo: item)
       return false
 

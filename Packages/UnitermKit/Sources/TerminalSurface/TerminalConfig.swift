@@ -16,13 +16,19 @@ public struct TerminalConfig: Sendable, Equatable {
   /// The only keys uniterm writes. `confirm-close-surface` is here for `true` only. The inherit keys
   /// are here for `false` only, and `working-directory` for `home` only. The link keys are here for
   /// `true` only, since a click needs the link match and the hover that shows its target.
+  /// `window-padding-balance` is here for `false` only, since a balanced padding moves the grid.
   static let allowedKeys: Set<String> = [
     "background", "foreground", "cursor-color", "cursor-text", "selection-background",
     "selection-foreground", "palette", "keybind", "shell-integration",
     "shell-integration-features", "clipboard-read", "clipboard-write", "confirm-close-surface",
     "working-directory", "window-inherit-working-directory", "tab-inherit-working-directory",
     "split-inherit-working-directory", "link-url", "link-osc8", "link-previews",
+    "window-padding-x", "window-padding-y", "window-padding-balance",
   ]
+
+  /// The space in points between a surface's edge and its grid, on the left and on the top. The
+  /// command stripes are placed by it, so libghostty's default is not relied on.
+  static let windowPadding: CGFloat = 2
 
   private static let requiredValues: [String: String] = [
     "confirm-close-surface": "true",
@@ -33,6 +39,7 @@ public struct TerminalConfig: Sendable, Equatable {
     "link-url": "true",
     "link-osc8": "true",
     "link-previews": "true",
+    "window-padding-balance": "false",
   ]
 
   private static let safeValueScalars: CharacterSet = {
@@ -101,6 +108,11 @@ public struct TerminalConfig: Sendable, Equatable {
     try config.set("link-url", "true")
     try config.set("link-osc8", "true")
     try config.set("link-previews", "true")
+
+    // A balanced padding would move the grid with the view's size.
+    try config.set("window-padding-x", "\(Int(windowPadding))")
+    try config.set("window-padding-y", "\(Int(windowPadding))")
+    try config.set("window-padding-balance", "false")
 
     // Writes ask so that libghostty sends a Kitty write to the confirm callback, which denies it.
     // OSC 52 writes still go through without a prompt.

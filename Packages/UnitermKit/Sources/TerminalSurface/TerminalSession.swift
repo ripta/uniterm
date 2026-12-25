@@ -29,15 +29,16 @@ public struct TerminalLaunch: Sendable, Equatable {
   /// still inherits `GHOSTTY_SHELL_FEATURES`, which libghostty sets for every child.
   public var program: [String]?
 
-  /// Plain text the terminal shows before the login shell starts, such as a closed tab's earlier
-  /// output. A program launch ignores it. See `ScrollbackText.prepared`.
-  public var replay: String?
+  /// Output the terminal shows before the login shell starts, such as a closed tab's earlier
+  /// output, with the commands it marks again. A program launch ignores it. See
+  /// `ScrollbackText.prepared`.
+  public var replay: TerminalScrollback?
 
   /// Starts the user's default login shell, from `$SHELL` or the passwd entry. The launch reports
   /// uniterm as the terminal program. A variable in `environment` replaces that.
   public static func loginShell(
     workingDirectory: ResolvedDirectory, fallbackDirectory: ResolvedDirectory,
-    environment: [String: String] = [:], replay: String? = nil,
+    environment: [String: String] = [:], replay: TerminalScrollback? = nil,
     version: String = TerminalIdentity.bundleVersion
   ) -> TerminalLaunch {
     TerminalLaunch(
@@ -86,6 +87,24 @@ public struct TerminalGridSize: Sendable, Equatable {
   public init(columns: Int, rows: Int) {
     self.columns = columns
     self.rows = rows
+  }
+}
+
+/// Where a session draws its grid inside its view, in points.
+public struct TerminalGridGeometry: Sendable, Equatable {
+  public let cellSize: CGSize
+
+  /// The top left corner of the first cell, measured from the top left of the view.
+  public let origin: CGPoint
+
+  public init(cellSize: CGSize, origin: CGPoint) {
+    self.cellSize = cellSize
+    self.origin = origin
+  }
+
+  /// The top of a row, counted from the top of the view.
+  public func top(ofRow row: Int) -> CGFloat {
+    origin.y + CGFloat(row) * cellSize.height
   }
 }
 
@@ -207,7 +226,8 @@ public enum TerminalEvent: Sendable {
 
   /// The commands in view, or their results, may have changed. `commands()` gives them as they are
   /// by then. A program that takes the alternate screen causes one, and one more when it gives the
-  /// screen back. What it does in between causes none.
+  /// screen back. What it does in between causes none. A change of the text size causes one too,
+  /// since every row then moves.
   case commandsChanged
 
   /// With Command held, the pointer moved onto a link, or off it. The text is the link's target for
@@ -252,6 +272,9 @@ public protocol TerminalSession: AnyObject {
   var workingDirectory: String? { get }
   var gridSize: TerminalGridSize { get }
 
+  /// Where the grid is drawn in the view. Nil when the session cannot tell, or is closed.
+  var gridGeometry: TerminalGridGeometry? { get }
+
   /// True unless the cursor sits at an idle shell prompt. Shell integration marks the prompt with
   /// OSC 133. A shell without those marks always reads as running.
   var isRunningSomething: Bool { get }
@@ -267,6 +290,10 @@ public protocol TerminalSession: AnyObject {
   var acceptsInput: Bool { get set }
 
   func perform(_ action: TerminalAction)
+
+  /// Takes a mouse or wheel event that a view beside this one received, such as a click on the
+  /// gutter. A pointer left of the view counts as one at its left edge.
+  func forwardMouse(_ event: NSEvent)
 
   /// Sets the view's size in points. The child sees the new grid size.
   func resize(to size: CGSize)
@@ -286,22 +313,56 @@ public protocol TerminalSession: AnyObject {
 
   /// The screen and its scrollback as plain text, prepared by `ScrollbackText.prepared`. Colors and
   /// other attributes are lost. While a program such as vim uses the alternate screen, this is that
-  /// screen. Nil when there is no text.
+  /// screen. While the session's replay is still being shown, it is the replay. Nil when there is no
+  /// text.
+  ///
+  /// The app saves through `scrollbackWithCommands`, and nothing in it calls this. Tests read a
+  /// session's text here, and measure what the text alone costs.
   func scrollbackText() -> String?
+
+  /// `scrollbackText` with where each command is in it, read under one lock. No commands come with
+  /// the alternate screen's text. It walks the whole scrollback.
+  func scrollbackWithCommands() -> TerminalScrollback?
 
   /// The shell commands in view and their results. It reads only the rows in view, so its cost does
   /// not grow with the scrollback. Nil when the session cannot tell, or is closed.
   func commands() -> TerminalCommands?
 
+  /// Scrolls to the nearest prompt that way and returns its command. It starts from the command
+  /// `from` while that one still has rows, and otherwise from the top of the view. From a view at
+  /// the bottom with no such command, a jump back lands on the newest command that ran or runs, and
+  /// a jump forward goes nowhere.
+  ///
+  /// Nil when no prompt lies that way, the shell has marked none, or a program holds the alternate
+  /// screen.
+  ///
+  /// Only the view moves. Nothing is written to the child, and the selection stays.
+  func jumpToCommand(_ direction: TerminalCommandJump, from: TerminalCommandNumber?)
+    -> TerminalCommandNumber?
+
   /// Reads a command's line, or the next `maxRows` rows of its output, from the primary screen. It
   /// works while a program holds the alternate screen too.
   ///
   /// An output can be as large as the scrollback, so it comes in pieces and the terminal runs on in
-  /// between. Pass nil for the first piece, then each piece's `next`.
+  /// between. Pass nil for the first piece, then each piece's `next`. `maxRows` applies to output
+  /// only. A line comes whole.
   func readCommand(
     _ number: TerminalCommandNumber, part: TerminalCommandPart,
     from position: TerminalCommandReadPosition?, maxRows: Int
   ) throws(TerminalCommandReadError) -> TerminalCommandText
+
+  /// Copies a command's line, or its whole output, to the clipboard. Blank lines at the end are left
+  /// out. The output is read off the main thread in pieces, so a large one never holds the main
+  /// thread, and the output of a running command ends where it stood when the copy began.
+  ///
+  /// Nothing is written when another write reached the clipboard after this call, or when a newer
+  /// copy began or the session closed first.
+  func copyCommand(_ number: TerminalCommandNumber, part: TerminalCommandPart)
+    -> Task<TerminalCommandCopyOutcome, Never>
+
+  /// Asked for a right-click that the program in the terminal does not take. A handler that answers
+  /// true has shown a menu, and the click goes no further.
+  var onContextMenu: (@MainActor (NSEvent) -> Bool)? { get set }
 
   /// Draws the session's current frame and hands it back. It returns before the frame is done. The
   /// completion runs once on the main actor.
@@ -325,7 +386,31 @@ public protocol TerminalSession: AnyObject {
 extension TerminalSession {
   public func reportNotificationDrops() {}
 
+  /// A session that knows no commands keeps its text.
+  public func scrollbackWithCommands() -> TerminalScrollback? {
+    scrollbackText().map { TerminalScrollback(text: $0) }
+  }
+
   public func commands() -> TerminalCommands? { nil }
+
+  public func jumpToCommand(_ direction: TerminalCommandJump, from: TerminalCommandNumber?)
+    -> TerminalCommandNumber?
+  { nil }
+
+  public var gridGeometry: TerminalGridGeometry? { nil }
+
+  public var onContextMenu: (@MainActor (NSEvent) -> Bool)? {
+    get { nil }
+    set {}
+  }
+
+  public func copyCommand(_ number: TerminalCommandNumber, part: TerminalCommandPart)
+    -> Task<TerminalCommandCopyOutcome, Never>
+  {
+    Task { .gone }
+  }
+
+  public func forwardMouse(_ event: NSEvent) {}
 
   public func readCommand(
     _ number: TerminalCommandNumber, part: TerminalCommandPart,

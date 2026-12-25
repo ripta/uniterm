@@ -2,7 +2,7 @@ diff --git i/src/terminal/Commands.zig w/src/terminal/Commands.zig
 new file mode 100644
 --- /dev/null
 +++ w/src/terminal/Commands.zig
-@@ -0,0 +1,2270 @@
+@@ -0,0 +1,3392 @@
 +//! The shell commands in a terminal, as shell integration marks them with
 +//! OSC 133.
 +//!
@@ -119,21 +119,72 @@ new file mode 100644
 +/// script runs. From then on, a mark without it comes from somewhere else.
 +/// Until then every mark is taken, since the shell may have an integration of
 +/// its own that knows no token.
++///
++/// A host that shows saved output again writes the commands back with marks of
++/// its own, which carry a nonce. Those never count as the shell's, so they
++/// leave a shell without a token as it was. The nonce is forgotten at the end
++/// of the replay, or at the first mark without it.
 +pub const Filter = struct {
 +    /// Hex, so the token passes through a shell's prompt expansion unchanged.
 +    token: ?[token_len]u8 = null,
 +    seen: bool = false,
 +
++    /// The nonce on the replay's marks, while the replay is not over.
++    replay: ?[token_len]u8 = null,
++
 +    pub const token_len = 32;
 +
-+    pub fn accepts(self: *Filter, cmd: osc.Command.SemanticPrompt) bool {
-+        const token = self.token orelse return true;
-+        const matches = if (cmd.readOption(.token)) |v|
-+            std.mem.eql(u8, v, &token)
-+        else
-+            false;
-+        if (matches) self.seen = true;
-+        return matches or !self.seen;
++    pub const Verdict = enum {
++        /// The mark is not for the terminal.
++        drop,
++        shell,
++        replay,
++
++        /// The replay is over. See detach.
++        replay_done,
++
++        /// What the replay writes next belongs to no command. See detach.
++        replay_detach,
++    };
++
++    /// A nonce as the host passes it, or null when it is not one.
++    pub fn parseNonce(value: ?[]const u8) ?[token_len]u8 {
++        const v = value orelse return null;
++        if (v.len != token_len) return null;
++        for (v) |c| switch (c) {
++            '0'...'9', 'a'...'f' => {},
++            else => return null,
++        };
++        return v[0..token_len].*;
++    }
++
++    pub fn accepts(self: *Filter, cmd: osc.Command.SemanticPrompt) Verdict {
++        if (self.replay) |nonce| {
++            if (cmd.readOption(.replay)) |v| {
++                if (std.mem.eql(u8, v, &nonce)) return .replay;
++            }
++            if (cmd.readOption(.replay_detach)) |v| {
++                if (std.mem.eql(u8, v, &nonce)) return .replay_detach;
++            }
++            if (cmd.readOption(.replay_done)) |v| {
++                if (std.mem.eql(u8, v, &nonce)) {
++                    self.replay = null;
++                    return .replay_done;
++                }
++            }
++        }
++
++        if (self.token) |token| {
++            const matches = if (cmd.readOption(.token)) |v|
++                std.mem.eql(u8, v, &token)
++            else
++                false;
++            if (matches) self.seen = true;
++            if (!matches and self.seen) return .drop;
++        }
++
++        self.replay = null;
++        return .shell;
 +    }
 +};
 +
@@ -152,6 +203,14 @@ new file mode 100644
 +
 +/// Advances when something about a command changes that its rows do not show.
 +version: u64 = 0,
++
++/// How many commands have started, so a caller can tell that one did since it
++/// last looked, wherever its rows are.
++started: u64 = 0,
++
++/// True while a mark of a replay is applied. Only such a mark says how long its
++/// command ran.
++replaying: bool = false,
 +
 +/// What `changed` saw last. See `changed`.
 +seen: std.ArrayList(RowState) = .empty,
@@ -175,6 +234,9 @@ new file mode 100644
 +
 +    /// The next cell to read, tracked in the primary screen.
 +    pin: *Pin,
++
++    /// Where the output ended when the read began, tracked too.
++    stop: *Pin,
 +};
 +
 +/// The screens must still be alive.
@@ -217,7 +279,7 @@ new file mode 100644
 +        .none, .running, .ended => {
 +            // The shell is back at a prompt, so whatever ran is over. Its end
 +            // mark was lost, and its exit code with it.
-+            if (self.phase == .running) self.finish(t, null);
++            if (self.phase == .running) self.finish(t, null, null);
 +
 +            self.phase = .prompt;
 +            self.newest = self.newest +| 1;
@@ -242,6 +304,7 @@ new file mode 100644
 +    if (self.phase != .prompt) return;
 +    self.phase = .running;
 +    self.version +%= 1;
++    self.started +%= 1;
 +    if (self.newest == exhausted) return;
 +
 +    const alloc = t.gpa();
@@ -274,11 +337,16 @@ new file mode 100644
 +/// It is the one mark that counts on the alternate screen. A full-screen
 +/// program that dies there leaves the screen up, and its shell reports the
 +/// result before anything switches back.
-+pub fn markEnd(self: *Commands, t: *Terminal, exit_code: ?i32) void {
++pub fn markEnd(
++    self: *Commands,
++    t: *Terminal,
++    exit_code: ?i32,
++    duration: ?u64,
++) void {
 +    switch (self.phase) {
 +        .none, .ended => return,
 +        .prompt => if (t.screens.active_key != .primary) return,
-+        .running => self.finish(t, exit_code),
++        .running => self.finish(t, exit_code, duration),
 +    }
 +    self.phase = .ended;
 +
@@ -296,7 +364,7 @@ new file mode 100644
 +    }
 +}
 +
-+fn finish(self: *Commands, t: *Terminal, exit_code: ?i32) void {
++fn finish(self: *Commands, t: *Terminal, exit_code: ?i32, duration: ?u64) void {
 +    self.version +%= 1;
 +
 +    if (self.entries.items.len == 0) return;
@@ -304,6 +372,7 @@ new file mode 100644
 +    if (entry.number != self.newest) return;
 +
 +    const end = now(t);
++    if (duration) |d| entry.start = end -| (std.math.cast(i64, d) orelse std.math.maxInt(i64));
 +    entry.end = end;
 +    entry.exit_code = exit_code;
 +    self.last_finished = .{
@@ -311,6 +380,16 @@ new file mode 100644
 +        .exit_code = exit_code,
 +        .duration = entry.duration(end),
 +    };
++}
++
++/// What is written from here on belongs to none of the commands before it, until the next prompt.
++/// A replay calls this where saved text belonged to no command, and at its end, since the rows of
++/// a shell that marks nothing would otherwise stay with the last command. The rows take a number of
++/// their own, which has no prompt and no result.
++pub fn detach(self: *Commands, t: *Terminal) void {
++    if (self.phase != .ended or self.newest == exhausted) return;
++    self.newest += 1;
++    primary(t).command = .{ .number = self.newest, .tail = true };
 +}
 +
 +//-------------------------------------------------------------------
@@ -741,6 +820,113 @@ new file mode 100644
 +}
 +
 +//-------------------------------------------------------------------
++// Jumping
++
++pub const Direction = enum { previous, next };
++
++/// What came of a jump.
++pub const Jump = union(enum) {
++    /// The view moved to the prompt of this command.
++    landed: Number,
++
++    /// No prompt lies that way.
++    none,
++
++    /// The shell has marked no prompt.
++    no_marks,
++
++    /// A program holds the alternate screen, which has no commands.
++    alternate,
++};
++
++/// Scroll the primary screen to the nearest prompt above or below a row, and
++/// say which command it belongs to. A prompt already in the active area leaves
++/// the view at the bottom.
++///
++/// The search starts from the row the command `from` starts on. When no row
++/// carries that number, it starts from the top of the view. A view at the bottom
++/// is the exception, since its top is only how far the screen reaches up: a
++/// jump back then lands on the newest command that ran or runs, and a jump
++/// forward goes nowhere.
++///
++/// Only a row marked as a prompt is a stop, so a command whose prompt was
++/// trimmed is none.
++///
++/// Its cost does not grow with the outputs between the two prompts.
++pub fn jump(
++    self: *const Commands,
++    t: *Terminal,
++    direction: Direction,
++    from: Number,
++) Jump {
++    if (t.screens.active_key != .primary) return .alternate;
++    if (self.newest == 0) return .no_marks;
++
++    const screen = t.screens.active;
++    const pages = &screen.pages;
++    const target = self.find(t, from);
++    const at_bottom = pages.getTopLeft(.viewport).eql(pages.getTopLeft(.active));
++    const start = target orelse pages.getTopLeft(.viewport);
++    const found: ?Found = found: switch (direction) {
++        .previous => {
++            if (target == null and at_bottom) break :found self.newestStarted(t);
++
++            var it = self.iterator(t, .left_up, start.up(1) orelse break :found null);
++            while (it.next()) |v| {
++                if (isPrompt(v.pin)) break :found v;
++            }
++            break :found null;
++        },
++
++        .next => {
++            if (target == null and at_bottom) break :found null;
++
++            var it = self.iterator(t, .right_down, self.numberedFrom(t, start) orelse
++                break :found null);
++            while (it.next()) |v| {
++                // The first one found is the one that covers the start.
++                if (start.before(v.pin) and isPrompt(v.pin)) break :found v;
++            }
++            break :found null;
++        },
++    };
++
++    const v = found orelse return .none;
++    screen.scroll(.{ .pin = v.pin });
++    return .{ .landed = v.number };
++}
++
++/// The newest command with an entry and a prompt. The idle prompt has no
++/// entry, and neither has one that was left empty.
++fn newestStarted(self: *const Commands, t: *Terminal) ?Found {
++    const bottom = primary(t).pages.getBottomRight(.active).?;
++    var it = self.iterator(t, .left_up, bottom);
++    while (it.next()) |v| {
++        if (isPrompt(v.pin) and self.get(v.number) != null) return v;
++    }
++    return null;
++}
++
++fn isPrompt(pin: Pin) bool {
++    return pin.rowAndCell().row.semantic_prompt == .prompt;
++}
++
++/// Where a walk down from a row meets its first command.
++///
++/// Rows have no number when they were written before the first prompt, or
++/// cleared, which is never more than a screen of them. So a longer run can only
++/// be what came before the first command. It may be most of the scrollback, and
++/// is skipped without making its pages resident.
++fn numberedFrom(self: *const Commands, t: *Terminal, start: Pin) ?Pin {
++    var rows = start.rowIterator(.right_down, null);
++    for (0..reach(&primary(t).pages)) |_| {
++        const pin = rows.next() orelse return null;
++        if (pin.rowAndCell().row.command.number != 0) return pin;
++    }
++    return self.after(t, 0);
++}
++
++//-------------------------------------------------------------------
 +// The commands in view
 +
 +fn startsAt(self: *const Commands, t: *Terminal, number: Number, pin: Pin) bool {
@@ -1027,6 +1213,220 @@ new file mode 100644
 +}
 +
 +//-------------------------------------------------------------------
++// Saving
++
++/// Where one command sits in the saved text. Every offset counts bytes of UTF-8
++/// from the start of the text. One past its end means the line that would
++/// follow it.
++pub const SavedCommand = struct {
++    /// The start of the line its prompt starts on.
++    prompt: usize,
++
++    /// Where typed text starts and where it stops, in turn, up to the output.
++    input: []const usize = &.{},
++
++    /// Whether the command ran. A prompt whose line was left empty, or that is
++    /// still waiting, did not.
++    started: bool = false,
++
++    /// Where the output starts. It is the end for a command with no output.
++    output: usize = 0,
++
++    /// Where the output ends.
++    end: usize = 0,
++
++    /// Where rows that belong to no command start, after its own, or null when its rows run to
++    /// the next prompt. A replay leaves such rows.
++    release: ?usize = null,
++
++    /// Null while it runs, and when the shell reported no code.
++    exit_code: ?i32 = null,
++
++    /// Nanoseconds it ran, or had run when saved.
++    duration: u64 = 0,
++
++    /// The command line as the shell sent it, or null.
++    line: ?[]const u8 = null,
++};
++
++pub const Saved = struct {
++    text: []const u8,
++
++    /// In the order of the text, and no two overlap.
++    commands: []const SavedCommand,
++};
++
++/// The primary screen and its scrollback as text, with where each command is in
++/// it. The text is what a selection of the whole screen reads, so it is the same
++/// as without commands. Null when the shell marked no prompt, or a program holds
++/// the alternate screen.
++///
++/// A command is left out when its prompt is gone, or starts in the middle of a
++/// line, since a replay cannot mark it there. All memory comes from the arena.
++///
++/// It walks the whole screen once.
++pub fn saved(self: *const Commands, t: *Terminal, arena: Allocator) Allocator.Error!?Saved {
++    if (self.newest == 0 or t.screens.active_key != .primary) return null;
++
++    const now_ns = now(t);
++    var writer: std.Io.Writer.Allocating = .init(arena);
++    var list: std.ArrayList(SavedCommand) = .empty;
++    var input: std.ArrayList(usize) = .empty;
++
++    // The command whose rows are being passed, and what is known of it so far.
++    var open: ?struct {
++        number: Number,
++        prompt: usize,
++        started: bool,
++        output: ?usize = null,
++        end: ?usize = null,
++        release: ?usize = null,
++
++        /// The first of the blank rows that may begin the output.
++        blank: ?usize = null,
++        typing: bool = false,
++    } = null;
++
++    // The highest number whose prompt was passed. A shell may mark a prompt
++    // again further down, and that starts nothing.
++    var last: Number = 0;
++
++    var blank_rows: usize = 0;
++    var blank_cells: usize = 0;
++    var it = primary(t).pages.rowIterator(.right_down, .{ .screen = .{} }, null);
++    while (true) {
++        const next_row = it.next();
++
++        // Where the line of this row starts, and whether it starts one at all.
++        const at = writer.written().len + blank_rows;
++        const starts_line = blank_rows > 0 or writer.written().len == 0;
++
++        const number: Number = if (next_row) |pin| pin.rowAndCell().row.command.number else 0;
++        const is_prompt = if (next_row) |pin| number > last and number != exhausted and
++            pin.rowAndCell().row.semantic_prompt == .prompt else false;
++
++        if (is_prompt or next_row == null) {
++            if (open) |v| {
++                const end = v.end orelse at;
++                const entry = self.get(v.number);
++                try list.append(arena, .{
++                    .prompt = v.prompt,
++                    .input = try input.toOwnedSlice(arena),
++                    .started = v.started,
++                    .output = if (v.started) v.output orelse end else end,
++                    .end = end,
++                    // A prompt that starts in the middle of a line gets no mark, so what follows
++                    // it is nobody's.
++                    .release = v.release orelse if (is_prompt and !starts_line) at else null,
++                    .exit_code = if (entry) |e| e.exit_code else null,
++                    .duration = if (entry) |e| e.duration(now_ns) else 0,
++                    .line = if (entry) |e|
++                        if (e.line) |line| try arena.dupe(u8, line) else null
++                    else
++                        null,
++                });
++                open = null;
++            }
++        }
++
++        const pin = next_row orelse break;
++        const row = pin.rowAndCell().row;
++        if (is_prompt) {
++            last = number;
++            input.clearRetainingCapacity();
++            if (starts_line) open = .{
++                .number = number,
++                .prompt = at,
++                .started = self.get(number) != null,
++            };
++        }
++
++        // Whether this row's cells can say where typed text starts and stops.
++        var typed = false;
++        // A tail row with a newer number and no prompt follows a replay. It is no command's, and it
++        // can stand where the command's own tail row was, when something wrote there.
++        if (open) |*v| if (v.release == null and row.command.tail and number > v.number) {
++            v.release = at;
++            if (v.end == null) v.end = at;
++        };
++
++        if (open) |*v| if (v.end == null and (number == v.number or number == 0)) {
++            if (number == v.number and row.command.tail) {
++                v.end = at;
++            } else if (v.output == null) {
++                typed = number == v.number;
++                if (v.started) switch (content(pin)) {
++                    .prompt, .input => v.blank = null,
++
++                    // A blank row is output unless more of the prompt follows.
++                    .blank => if (v.blank == null) {
++                        v.blank = at;
++                    },
++                    .output => {
++                        v.output = v.blank orelse at;
++                        typed = false;
++                    },
++                };
++            }
++        };
++
++        // The text, as the formatter writes it: blank rows and blank cells are
++        // written once text follows them.
++        const cells = pin.cells(.all);
++        if (!Cell.hasTextAny(cells)) {
++            blank_rows += 1;
++            continue;
++        }
++
++        if (blank_rows > 0) try writeByteNTimes(&writer.writer, '\n', blank_rows);
++        blank_rows = 0;
++        if (!row.wrap) blank_rows += 1;
++        if (!row.wrap_continuation) blank_cells = 0;
++
++        const page = pin.node.page();
++        for (cells) |*cell| {
++            if (cell.wide == .spacer_tail or cell.wide == .spacer_head) continue;
++            if (!cell.hasText()) {
++                blank_cells += 1;
++                continue;
++            }
++
++            if (typed) {
++                const v = &open.?;
++                const is_input = cell.semantic_content == .input;
++                if (is_input != v.typing and cell.semantic_content != .output) {
++                    v.typing = is_input;
++                    try input.append(arena, writer.written().len + blank_cells);
++                }
++            }
++
++            if (blank_cells > 0) try writeByteNTimes(&writer.writer, ' ', blank_cells);
++            blank_cells = 0;
++            try writeCodepoint(&writer.writer, cell.codepoint());
++            if (cell.hasGrapheme()) {
++                for (page.lookupGrapheme(cell).?) |cp| try writeCodepoint(&writer.writer, cp);
++            }
++        }
++    }
++
++    return .{
++        .text = try writer.toOwnedSlice(),
++        .commands = try list.toOwnedSlice(arena),
++    };
++}
++
++/// ASCII is nearly all of a scrollback, so it skips the formatting that any other codepoint takes.
++fn writeCodepoint(writer: *std.Io.Writer, cp: u21) Allocator.Error!void {
++    if (cp < 0x80) return writer.writeByte(@intCast(cp)) catch error.OutOfMemory;
++    writer.print("{u}", .{cp}) catch return error.OutOfMemory;
++}
++
++/// An allocating writer only fails for lack of memory.
++fn writeByteNTimes(writer: *std.Io.Writer, byte: u8, n: usize) Allocator.Error!void {
++    writer.splatByteAll(byte, n) catch return error.OutOfMemory;
++}
++
++//-------------------------------------------------------------------
 +// Reading text
 +
 +pub const Part = enum { line, output };
@@ -1059,8 +1459,12 @@ new file mode 100644
 +/// An output is read in chunks of about the given number of rows, so that the
 +/// caller can let go of the terminal in between. Pass zero for the first
 +/// chunk, then the value each one returned. The place is kept through output,
-+/// a resize, and trimming. There is one read at a time: a new one ends the one
-+/// before, whose next chunk reports the command gone.
++/// a resize, and trimming. Only one place is kept. A newer output read of several chunks takes it,
++/// and the older read's next chunk then reports the command gone. Other reads leave it.
++///
++/// A read ends where the output stood when it began, so it ends even for a
++/// command that prints faster than it can be read. Once the scrollback drops
++/// everything that was there, the next chunk reports the command gone.
 +///
 +/// Rows that wrap are joined. Blank cells at the end of a line are left out,
 +/// and blank lines are not.
@@ -1132,24 +1536,48 @@ new file mode 100644
 +        .blank, .output => true,
 +    };
 +
-+    const start = start: {
-+        if (from == 0) break :start null;
++    // Both pins of a read that goes on. This call owns the second until it
++    // hands it to the read it leaves behind.
++    var resume_pin: ?Pin = null;
++    var stop: ?*Pin = null;
++    defer if (stop) |v| pages.untrackPin(v);
++    if (from != 0) {
 +        const reading = self.reading orelse return error.CommandGone;
 +        if (reading.id != from or reading.number != number) return error.CommandGone;
-+        const pin = reading.pin.*;
-+        self.endRead(t);
-+        if (pin.garbage) {
++        resume_pin = reading.pin.*;
++        stop = reading.stop;
++        self.reading = null;
++        pages.untrackPin(reading.pin);
++
++        // Every row that was there when the read began is gone.
++        if (stop.?.garbage) return error.CommandGone;
++    }
++
++    const start = start: {
++        if (resume_pin) |pin| {
++            if (!pin.garbage) {
++                trimmed = false;
++                break :start pin;
++            }
 +            trimmed = true;
-+            break :start null;
 +        }
-+        trimmed = false;
-+        break :start pin;
-+    } orelse outputStart(t, first, number) orelse return .{ .trimmed = trimmed };
++        break :start outputStart(t, first, number) orelse return .{ .trimmed = trimmed };
++    };
++    const end = if (stop) |v| v.* else lastText(t);
++
++    // An output that had no text when the read began starts below the row the
++    // read ends on.
++    var end_row = end;
++    end_row.x = 0;
++    var start_row = start;
++    start_row.x = 0;
++    if (end_row.before(start_row)) return .{ .trimmed = trimmed };
 +
 +    var writer: std.Io.Writer.Allocating = .init(alloc);
 +    defer writer.deinit();
 +    var count: usize = 0;
 +    var rows: RowsOf = .init(t, start, number);
++    rows.stop = end;
 +    const next: ?Pin = while (rows.next()) |pin| {
 +        if (pin.rowAndCell().row.command.tail) break null;
 +        if (count == max_rows) break pin;
@@ -1167,11 +1595,17 @@ new file mode 100644
 +        // A read that was given up on part way.
 +        self.endRead(t);
 +
++        const ends = stop orelse try pages.trackPin(end);
++        stop = ends;
++        const resumes = try pages.trackPin(.{ .node = pin.node, .y = pin.y });
++        stop = null;
++
 +        self.last_read_id += 1;
 +        self.reading = .{
 +            .id = self.last_read_id,
 +            .number = number,
-+            .pin = try pages.trackPin(.{ .node = pin.node, .y = pin.y }),
++            .pin = resumes,
++            .stop = ends,
 +        };
 +        return .{ .text = text, .next = self.last_read_id, .trimmed = trimmed };
 +    }
@@ -1183,6 +1617,22 @@ new file mode 100644
 +    const reading = self.reading orelse return;
 +    self.reading = null;
 +    primary(t).pages.untrackPin(reading.pin);
++    primary(t).pages.untrackPin(reading.stop);
++}
++
++/// The last cell with text on the lowest row of the screen that has any, or the
++/// top row of the screen when none does. A pin on that cell stays with its text
++/// when a resize splits the row.
++fn lastText(t: *Terminal) Pin {
++    const pages = &primary(t).pages;
++    const top = pages.getTopLeft(.active);
++    var pin = pages.getBottomRight(.active).?;
++    pin.x = 0;
++    while (content(pin) == .blank and (pin.node != top.node or pin.y != top.y)) {
++        pin = pin.up(1) orelse break;
++    }
++    pin.x = textEnd(pin) -| 1;
++    return pin;
 +}
 +
 +/// The first row of a command's output, or null when it has none.
@@ -1213,6 +1663,10 @@ new file mode 100644
 +    held_rows: PageList.RowIterator,
 +    resume_at: ?Pin = null,
 +
++    /// The row no later one is read after.
++    stop: ?Pin = null,
++    stopped: bool = false,
++
 +    fn init(t: *Terminal, from: Pin, number: Number) RowsOf {
 +        var at = from;
 +        at.x = 0;
@@ -1238,7 +1692,13 @@ new file mode 100644
 +        self.held_rows = self.rows;
 +        var blank: usize = 0;
 +        for (0..self.limit) |_| {
++            if (self.stopped) return null;
 +            const pin = self.rows.next() orelse return null;
++
++            // Checked on every row scanned, since the row to stop on may be one
++            // that this command does not give out.
++            if (self.stop) |v| self.stopped = pin.node == v.node and pin.y == v.y;
++
 +            const other = pin.rowAndCell().row.command.number;
 +            if (other == self.number) {
 +                if (blank == 0) return pin;
@@ -1645,17 +2105,17 @@ new file mode 100644
 +    const token: [Filter.token_len]u8 = @splat('a');
 +
 +    var filter: Filter = .{ .token = token };
-+    try testing.expect(filter.accepts(mark(.fresh_line_new_prompt, "")));
-+    try testing.expect(filter.accepts(mark(.end_command, "0;token=bb")));
-+    try testing.expect(filter.accepts(mark(.end_command, "3;token=" ++ &token)));
-+    try testing.expect(!filter.accepts(mark(.fresh_line_new_prompt, "")));
-+    try testing.expect(!filter.accepts(mark(.end_command, "0;token=bb")));
-+    try testing.expect(!filter.accepts(mark(.end_command, "0;token=")));
-+    try testing.expect(filter.accepts(mark(.end_input_start_output, "token=" ++ &token)));
++    try testing.expectEqual(.shell, filter.accepts(mark(.fresh_line_new_prompt, "")));
++    try testing.expectEqual(.shell, filter.accepts(mark(.end_command, "0;token=bb")));
++    try testing.expectEqual(.shell, filter.accepts(mark(.end_command, "3;token=" ++ &token)));
++    try testing.expectEqual(.drop, filter.accepts(mark(.fresh_line_new_prompt, "")));
++    try testing.expectEqual(.drop, filter.accepts(mark(.end_command, "0;token=bb")));
++    try testing.expectEqual(.drop, filter.accepts(mark(.end_command, "0;token=")));
++    try testing.expectEqual(.shell, filter.accepts(mark(.end_input_start_output, "token=" ++ &token)));
 +
 +    var none: Filter = .{};
-+    try testing.expect(none.accepts(mark(.end_input_start_output, "token=" ++ &token)));
-+    try testing.expect(none.accepts(mark(.end_input_start_output, "")));
++    try testing.expectEqual(.shell, none.accepts(mark(.end_input_start_output, "token=" ++ &token)));
++    try testing.expectEqual(.shell, none.accepts(mark(.end_input_start_output, "")));
 +}
 +
 +test "Commands numbers run out without being used again" {
@@ -2052,6 +2512,158 @@ new file mode 100644
 +    }
 +}
 +
++test "Commands a read ends where the output stood when it began" {
++    var tt: TestTerminal = undefined;
++    try tt.init(.{ .cols = 10, .rows = 4, .max_scrollback_bytes = 1_000_000 });
++    defer tt.deinit();
++    const c = &tt.t.commands;
++    const alloc = testing.allocator;
++
++    tt.feed("\x1b]133;A\x07$ \x1b]133;B\x07x\r\n\x1b]133;C\x07");
++    tt.feed("one\r\ntwo\r\nabcdefghij\r\n");
++
++    var from: u64 = 0;
++    var all: std.ArrayList(u8) = .empty;
++    defer all.deinit(alloc);
++    for (0..100) |i| {
++        const chunk = try c.read(&tt.t, alloc, 1, .output, from, 1);
++        defer alloc.free(chunk.text);
++        try all.appendSlice(alloc, chunk.text);
++        from = chunk.next;
++        if (from == 0) break;
++
++        // The command goes on printing, and a narrower screen splits the line
++        // the output ended on.
++        if (i == 0) {
++            tt.feed("later\r\nlater\r\n");
++            try tt.t.resize(alloc, .{ .cols = 4, .rows = 4 });
++        }
++        tt.feed("more\r\n");
++    }
++    try testing.expectEqual(@as(u64, 0), from);
++    try testing.expectEqualStrings("one\ntwo\nabcdefghij\n", all.items);
++}
++
++test "Commands a read overtaken by the scrollback gives the command up" {
++    var tt: TestTerminal = undefined;
++    try tt.init(.{ .cols = 10, .rows = 4, .max_scrollback_bytes = 1_000 });
++    defer tt.deinit();
++    const c = &tt.t.commands;
++    const alloc = testing.allocator;
++
++    tt.feed("\x1b]133;A\x07$ \x1b]133;B\x07x\r\n\x1b]133;C\x07");
++    for (0..20) |_| tt.feed("line\r\n");
++
++    const one = try c.read(&tt.t, alloc, 1, .output, 0, 1);
++    defer alloc.free(one.text);
++    try testing.expect(one.next != 0);
++
++    // Everything that was there is trimmed, while the command still prints.
++    for (0..100_000) |_| tt.feed("later\r\n");
++    try testing.expectError(error.CommandGone, c.read(&tt.t, alloc, 1, .output, one.next, 100));
++}
++
++/// Feeds plain lines until the cursor sits on the last row of the first page,
++/// so that what follows runs into the next one.
++fn fillFirstPage(tt: *TestTerminal, opts: Terminal.Options) !void {
++    var probe: TestTerminal = undefined;
++    try probe.init(opts);
++    defer probe.deinit();
++    const pages = &probe.t.screens.active.pages;
++    while (pages.pages.first == pages.pages.last) probe.feed("l\r\n");
++    const rows = pages.pages.first.?.rows();
++
++    const own = &tt.t.screens.active.pages;
++    while (true) {
++        const cursor = tt.t.screens.active.cursor.page_pin.*;
++        if (cursor.node == own.pages.first.? and cursor.y == rows - 1) return;
++        tt.feed("l\r\n");
++    }
++}
++
++/// Reads the rest of an output, and fails when it goes on for too long.
++fn rest(tt: *TestTerminal, all: *std.ArrayList(u8), first: Commands.Read) !void {
++    var from = first.next;
++    for (0..1_000) |_| {
++        if (from == 0) return;
++        // Longer than what is written in between, so a read with an end gets to
++        // it.
++        const chunk = try tt.t.commands.read(&tt.t, testing.allocator, 1, .output, from, 100);
++        defer testing.allocator.free(chunk.text);
++        try all.appendSlice(testing.allocator, chunk.text);
++        from = chunk.next;
++        tt.feed("yyyyyyyyyyyyyyyyyyyy");
++    }
++    return error.TestReadNeverEnds;
++}
++
++test "Commands a read ends on a line that goes on with no newline" {
++    var tt: TestTerminal = undefined;
++    try tt.init(.{ .cols = 10, .rows = 4, .max_scrollback_bytes = 1_000_000 });
++    defer tt.deinit();
++    const alloc = testing.allocator;
++
++    tt.feed("\x1b]133;A\x07$ \x1b]133;B\x07x\r\n\x1b]133;C\x07");
++    tt.feed("one\r\nend");
++
++    var all: std.ArrayList(u8) = .empty;
++    defer all.deinit(alloc);
++    const one = try tt.t.commands.read(&tt.t, alloc, 1, .output, 0, 1);
++    defer alloc.free(one.text);
++    try all.appendSlice(alloc, one.text);
++
++    const more: [100]u8 = @splat('x');
++    tt.feed(&more);
++    try rest(&tt, &all, one);
++    try testing.expectEqualStrings("one\nendxxxxxxx", all.items);
++}
++
++test "Commands a read ends when the line it ended on wraps into the next page" {
++    const opts: Terminal.Options = .{ .cols = 10, .rows = 4, .max_scrollback_bytes = 1_000_000 };
++    var tt: TestTerminal = undefined;
++    try tt.init(opts);
++    defer tt.deinit();
++    const alloc = testing.allocator;
++
++    tt.feed("\x1b]133;A\x07$ \x1b]133;B\x07x\r\n\x1b]133;C\x07");
++    try fillFirstPage(&tt, opts);
++    tt.feed("end");
++
++    var all: std.ArrayList(u8) = .empty;
++    defer all.deinit(alloc);
++    const one = try tt.t.commands.read(&tt.t, alloc, 1, .output, 0, 1);
++    defer alloc.free(one.text);
++    try all.appendSlice(alloc, one.text);
++
++    const more: [50]u8 = @splat('x');
++    tt.feed(&more);
++    tt.feed("\r\nmore\r\n");
++    try rest(&tt, &all, one);
++    try testing.expect(std.mem.endsWith(u8, all.items, "endxxxxxxx"));
++}
++
++test "Commands a read of an output with no text yet does not chase it" {
++    const opts: Terminal.Options = .{ .cols = 10, .rows = 10, .max_scrollback_bytes = 1_000_000 };
++    var tt: TestTerminal = undefined;
++    try tt.init(opts);
++    defer tt.deinit();
++    const alloc = testing.allocator;
++
++    // The typed line is the last text, on the last row of a page.
++    try fillFirstPage(&tt, opts);
++    tt.feed("\x1b]133;A\x07$ \x1b]133;B\x07x\r\n\x1b]133;C\x07\r\n\r\n\r\n");
++
++    const one = try tt.t.commands.read(&tt.t, alloc, 1, .output, 0, 1);
++    defer alloc.free(one.text);
++    tt.feed("later\r\n");
++
++    var all: std.ArrayList(u8) = .empty;
++    defer all.deinit(alloc);
++    try all.appendSlice(alloc, one.text);
++    try rest(&tt, &all, one);
++    try testing.expectEqualStrings("", std.mem.trimEnd(u8, all.items, "\n"));
++}
++
 +test "Commands an iterator steps over outputs of any size" {
 +    var tt: TestTerminal = undefined;
 +    try tt.init(.{ .cols = 20, .rows = 10, .max_scrollback_bytes = 10_000_000 });
@@ -2273,6 +2885,516 @@ new file mode 100644
 +        }
 +    }
 +}
++
++/// The row the view starts on, counted from the top of the scrollback.
++fn viewTop(t: *Terminal) u32 {
++    const pages = &t.screens.active.pages;
++    return pages.pointFromPin(.screen, pages.getTopLeft(.viewport)).?.screen.y;
++}
++
++test "Commands a jump goes to the nearest prompt each way" {
++    var tt: TestTerminal = undefined;
++    try tt.init(.{ .cols = 20, .rows = 5, .max_scrollback_bytes = 1_000_000 });
++    defer tt.deinit();
++    const c = &tt.t.commands;
++    const t = &tt.t;
++
++    // Each command takes its prompt row and three rows of output, so they
++    // start on rows 0, 4, 8, and 12, and the prompt at the bottom is on 16.
++    for (0..4) |_| tt.run("c", "1\r\n2\r\n3\r\n", ";0");
++    tt.feed("\x1b]133;A\x07$ ");
++    try testing.expectEqual(12, viewTop(t));
++
++    // At the bottom with nothing to go from, the newest command that ran, and
++    // nothing below it.
++    try testing.expectEqual(Jump.none, c.jump(t, .next, 0));
++    try testing.expectEqual(Jump{ .landed = 4 }, c.jump(t, .previous, 0));
++    try testing.expectEqual(12, viewTop(t));
++    try testing.expectEqual(Jump{ .landed = 3 }, c.jump(t, .previous, 4));
++    try testing.expectEqual(8, viewTop(t));
++
++    // From the middle of an output, the nearest prompt above is its own.
++    t.screens.active.scroll(.{ .row = 6 });
++    try testing.expectEqual(Jump{ .landed = 2 }, c.jump(t, .previous, 0));
++    try testing.expectEqual(4, viewTop(t));
++
++    t.screens.active.scroll(.{ .row = 6 });
++    try testing.expectEqual(Jump{ .landed = 3 }, c.jump(t, .next, 0));
++    try testing.expectEqual(8, viewTop(t));
++
++    // A jump leaves the selection alone.
++    const screen = t.screens.active;
++    try screen.select(.init(
++        screen.pages.getTopLeft(.screen),
++        screen.pages.getTopLeft(.screen).down(1).?,
++        false,
++    ));
++    const selection = screen.selection.?;
++    try testing.expectEqual(Jump{ .landed = 3 }, c.jump(t, .previous, 4));
++    try testing.expect(screen.selection.?.eql(selection));
++
++    // Past the first and the last there is nothing, and the view stays.
++    t.screens.active.scroll(.{ .row = 0 });
++    try testing.expectEqual(Jump.none, c.jump(t, .previous, 0));
++    try testing.expectEqual(0, viewTop(t));
++    try testing.expectEqual(Jump.none, c.jump(t, .next, 5));
++    try testing.expectEqual(0, viewTop(t));
++}
++
++test "Commands a jump from a command goes past it when the view did not move" {
++    var tt: TestTerminal = undefined;
++    try tt.init(.{ .cols = 20, .rows = 24, .max_scrollback_bytes = 1_000_000 });
++    defer tt.deinit();
++    const c = &tt.t.commands;
++    const t = &tt.t;
++
++    // Everything is on the screen, so no jump between these moves the view.
++    for (0..3) |_| tt.run("c", "out\r\n", ";0");
++    tt.feed("\x1b]133;A\x07$ ");
++
++    try testing.expectEqual(Jump.none, c.jump(t, .next, 0));
++    try testing.expectEqual(Jump{ .landed = 3 }, c.jump(t, .previous, 0));
++    try testing.expectEqual(Jump{ .landed = 2 }, c.jump(t, .previous, 3));
++    try testing.expectEqual(Jump{ .landed = 3 }, c.jump(t, .next, 2));
++    try testing.expectEqual(Jump{ .landed = 4 }, c.jump(t, .next, 3));
++    try testing.expectEqual(Jump.none, c.jump(t, .next, 4));
++    try testing.expectEqual(0, viewTop(t));
++}
++
++test "Commands a jump from the bottom finds a command that still runs" {
++    var tt: TestTerminal = undefined;
++    try tt.init(.{ .cols = 20, .rows = 24, .max_scrollback_bytes = 1_000_000 });
++    defer tt.deinit();
++    const c = &tt.t.commands;
++    const t = &tt.t;
++
++    // A lone prompt has run nothing.
++    tt.feed("\x1b]133;A\x07$ \x1b]133;B\x07");
++    try testing.expectEqual(Jump.none, c.jump(t, .previous, 0));
++
++    // A prompt left empty is no command, and is passed over.
++    tt.feed("\r\n\x1b]133;D\x07");
++    tt.run("a", "x\r\n", ";0");
++    tt.feed("\x1b]133;A\x07$ \x1b]133;B\x07\r\n\x1b]133;D\x07");
++    tt.feed("\x1b]133;A\x07$ ");
++    try testing.expectEqual(Jump{ .landed = 2 }, c.jump(t, .previous, 0));
++
++    tt.feed("\x1b]133;B\x07b\r\n\x1b]133;C\x07out\r\n");
++    try testing.expectEqual(Jump{ .landed = 4 }, c.jump(t, .previous, 0));
++}
++
++test "Commands a count of the commands started" {
++    var tt: TestTerminal = undefined;
++    try tt.init(.{ .cols = 20, .rows = 24, .max_scrollback_bytes = 1_000_000 });
++    defer tt.deinit();
++    const c = &tt.t.commands;
++
++    tt.feed("\x1b]133;A\x07$ \x1b]133;B\x07\r\n\x1b]133;D\x07");
++    tt.feed("\x1b]133;A\x07$ ");
++    try testing.expectEqual(0, c.started);
++
++    tt.run("a", "x\r\n", ";0");
++    tt.run("b", "y\r\n", ";0");
++    try testing.expectEqual(2, c.started);
++
++    // A reset takes the commands, and the count does not go back.
++    tt.t.fullReset();
++    try testing.expectEqual(2, c.started);
++}
++
++test "Commands a jump lands nowhere with no marks or on the alternate screen" {
++    var tt: TestTerminal = undefined;
++    try tt.init(.{ .cols = 20, .rows = 5, .max_scrollback_bytes = 1_000_000 });
++    defer tt.deinit();
++    const c = &tt.t.commands;
++    const t = &tt.t;
++
++    for (0..20) |_| tt.feed("text\r\n");
++    const bottom = viewTop(t);
++    try testing.expectEqual(Jump.no_marks, c.jump(t, .previous, 0));
++    try testing.expectEqual(Jump.no_marks, c.jump(t, .next, 0));
++    try testing.expectEqual(bottom, viewTop(t));
++
++    for (0..3) |_| tt.run("c", "1\r\n2\r\n3\r\n", ";0");
++    const before = viewTop(t);
++    tt.feed("\x1b[?1049h");
++    try testing.expectEqual(Jump.alternate, c.jump(t, .previous, 0));
++    try testing.expectEqual(Jump.alternate, c.jump(t, .next, 1));
++    tt.feed("\x1b[?1049l");
++    try testing.expectEqual(before, viewTop(t));
++}
++
++test "Commands a jump steps over an output of any size" {
++    var tt: TestTerminal = undefined;
++    try tt.init(.{ .cols = 20, .rows = 10, .max_scrollback_bytes = 10_000_000 });
++    defer tt.deinit();
++    const c = &tt.t.commands;
++    const t = &tt.t;
++
++    tt.run("a", "x\r\n", ";0");
++    tt.feed("\x1b]133;A\x07$ \x1b]133;B\x07b\r\n\x1b]133;C\x07");
++    for (0..5000) |_| tt.feed("line\r\n");
++    tt.feed("\x1b]133;D;0\x07");
++    tt.feed("\x1b]133;A\x07$ ");
++
++    try testing.expectEqual(Jump{ .landed = 2 }, c.jump(t, .previous, 0));
++    try testing.expectEqual(2, viewTop(t));
++    try testing.expectEqual(Jump{ .landed = 1 }, c.jump(t, .previous, 2));
++    try testing.expectEqual(0, viewTop(t));
++    try testing.expectEqual(Jump{ .landed = 2 }, c.jump(t, .next, 1));
++    try testing.expectEqual(2, viewTop(t));
++    try testing.expectEqual(Jump{ .landed = 3 }, c.jump(t, .next, 2));
++    try testing.expect(t.screens.active.pages.viewport == .active);
++}
++
++test "Commands a jump from a number with no rows starts at the top of the view" {
++    var tt: TestTerminal = undefined;
++    try tt.init(.{ .cols = 20, .rows = 5, .max_scrollback_bytes = 1_000_000 });
++    defer tt.deinit();
++    const c = &tt.t.commands;
++    const t = &tt.t;
++
++    for (0..3) |_| tt.run("c", "1\r\n2\r\n3\r\n", ";0");
++    tt.feed("\x1b]133;A\x07$ ");
++    t.fullReset();
++    for (0..2) |_| tt.run("c", "1\r\n2\r\n3\r\n", ";0");
++    tt.feed("\x1b]133;A\x07$ ");
++
++    // Number 2 was a command before the reset. The view's top is in the output
++    // of the first one after it.
++    t.screens.active.scroll(.{ .row = 2 });
++    try testing.expectEqual(null, c.find(t, 2));
++    try testing.expectEqual(Jump{ .landed = 5 }, c.jump(t, .next, 2));
++}
++
++test "Commands a jump skips the text above the first prompt" {
++    var tt: TestTerminal = undefined;
++    try tt.init(.{ .cols = 20, .rows = 10, .max_scrollback_bytes = 10_000_000 });
++    defer tt.deinit();
++    const c = &tt.t.commands;
++    const t = &tt.t;
++    // Far more text before the first prompt than a screen holds.
++    for (0..3000) |_| tt.feed("restored\r\n");
++    tt.feed("\x1b]133;A\x07$ \r\n");
++    for (0..20) |_| tt.feed("output\r\n");
++
++    t.screens.active.scroll(.{ .row = 0 });
++    try testing.expectEqual(Jump.none, c.jump(t, .previous, 0));
++    try testing.expectEqual(0, viewTop(t));
++
++    try testing.expectEqual(Jump{ .landed = 1 }, c.jump(t, .next, 0));
++    try testing.expectEqual(3000, viewTop(t));
++    try testing.expectEqual(Jump.none, c.jump(t, .next, 1));
++}
++
++/// Writes saved text into a terminal with the marks a host replays, and feeds them as a replay's.
++fn replayInto(tt: *TestTerminal, saved_text: Commands.Saved) !void {
++    var out: std.Io.Writer.Allocating = .init(testing.allocator);
++    defer out.deinit();
++    const w = &out.writer;
++
++    const Mark = struct { at: usize, body: []const u8 };
++    var marks: std.ArrayList(Mark) = .empty;
++    defer marks.deinit(testing.allocator);
++    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
++    defer arena.deinit();
++    const a = arena.allocator();
++
++    for (saved_text.commands) |c| {
++        try marks.append(testing.allocator, .{ .at = c.prompt, .body = "A" });
++        for (c.input, 0..) |at, i| try marks.append(testing.allocator, .{
++            .at = at,
++            .body = if (i % 2 == 0) "B" else "P;k=s",
++        });
++        if (c.started) try marks.append(testing.allocator, .{
++            .at = c.output,
++            .body = if (c.line) |line|
++                try std.mem.concat(a, u8, &.{ "C;cmdline_url=", line })
++            else
++                "C",
++        });
++        try marks.append(testing.allocator, .{
++            .at = c.end,
++            .body = if (c.exit_code) |code|
++                try std.fmt.allocPrint(a, "D;{d};duration={d}", .{ code, c.duration })
++            else
++                try std.fmt.allocPrint(a, "D;duration={d}", .{c.duration}),
++        });
++    }
++
++    tt.t.commands.replaying = true;
++    defer tt.t.commands.replaying = false;
++
++    // The test's stream has no filter, so what a detach mark does is called where it would stand.
++    var next: usize = 0;
++    for (0..saved_text.text.len + 1) |i| {
++        while (next < marks.items.len and @min(marks.items[next].at, saved_text.text.len) == i) {
++            try w.print("\x1b]133;{s}\x07", .{marks.items[next].body});
++            next += 1;
++        }
++        for (saved_text.commands) |c| {
++            if (c.release == null or @min(c.release.?, saved_text.text.len) != i) continue;
++            tt.feed(out.written());
++            out.clearRetainingCapacity();
++            tt.t.commands.detach(&tt.t);
++        }
++        if (i == saved_text.text.len) break;
++        if (saved_text.text[i] == '\n') try w.writeByte('\r');
++        try w.writeByte(saved_text.text[i]);
++    }
++    tt.feed(out.written());
++}
++
++fn wholeText(t: *Terminal) ![:0]const u8 {
++    const screen = t.screens.active;
++    const sel: @import("Selection.zig") = .init(
++        screen.pages.getTopLeft(.screen),
++        screen.pages.getBottomRight(.screen).?,
++        false,
++    );
++    return try screen.selectionString(testing.allocator, .{ .sel = sel, .trim = false });
++}
++
++test "Commands saved text is what a selection reads" {
++    var tt: TestTerminal = undefined;
++    try tt.init(.{ .cols = 10, .rows = 5 });
++    defer tt.deinit();
++
++    tt.feed("plain  \r\n\r\n\r\n");
++    tt.run("a", "0123456789abcdef  g\r\n\r\n  e\u{301} \u{4F60}\u{597D}\r\n123456789\u{4F60}x\r\n", ";0");
++    tt.feed("\x1b]133;A\x07$ \x1b]133;B\x07\x1b[3Cgap\r\n\r\n\r\n");
++
++    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
++    defer arena.deinit();
++    const got = (try tt.t.commands.saved(&tt.t, arena.allocator())).?;
++
++    const want = try wholeText(&tt.t);
++    defer testing.allocator.free(want);
++    try testing.expectEqualStrings(want, got.text);
++}
++
++test "Commands saved places replay into the same commands" {
++    var tt: TestTerminal = undefined;
++    try tt.init(.{ .cols = 40, .rows = 6 });
++    defer tt.deinit();
++
++    tt.feed("earlier\r\n");
++    tt.run("echo one two", "one two\r\nthree\r\n\r\nfive\r\n", ";0");
++    tt.run("false", "", ";3");
++
++    // An empty line has no result, and a multiline line keeps its continuation apart.
++    tt.feed("\x1b]133;A\x07$ \x1b]133;B\x07\r\n\x1b]133;D\x07");
++    tt.feed("\x1b]133;A\x07$ \x1b]133;B\x07for x\r\n\x1b]133;P;k=s\x07> \x1b]133;B\x07done\r\n");
++    tt.feed("\x1b]133;C\x07loop\r\n\x1b]133;D\x07");
++    tt.feed("\x1b]133;A\x07$ \x1b]133;B\x07sleep\r\n\x1b]133;C\x07running\r\n");
++
++    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
++    defer arena.deinit();
++    const got = (try tt.t.commands.saved(&tt.t, arena.allocator())).?;
++    try testing.expectEqual(@as(usize, 5), got.commands.len);
++    try testing.expect(!got.commands[2].started);
++    try testing.expect(got.commands[4].started);
++    try testing.expectEqual(null, got.commands[4].exit_code);
++    for (got.commands, 0..) |c, i| {
++        var prior = c.prompt;
++        for (c.input) |at| {
++            try testing.expect(at >= prior);
++            prior = at;
++        }
++        try testing.expect(c.output >= prior and c.end >= c.output);
++        if (i > 0) try testing.expect(c.prompt >= got.commands[i - 1].end);
++    }
++
++    for ([_]u16{ 40, 7 }) |cols| {
++        var again: TestTerminal = undefined;
++        try again.init(.{ .cols = cols, .rows = 6 });
++        defer again.deinit();
++        try replayInto(&again, got);
++
++        for ([_]Number{ 1, 2, 4, 5 }) |n| {
++            const was = tt.t.commands.get(n).?;
++            // The empty line is numbered too, so the numbers line up.
++            const is = again.t.commands.get(n).?;
++            try testing.expectEqual(was.exit_code, is.exit_code);
++
++            const before = try tt.output(n, 100);
++            defer testing.allocator.free(before);
++            const after_replay = try again.output(n, 100);
++            defer testing.allocator.free(after_replay);
++            try testing.expectEqualStrings(
++                std.mem.trimEnd(u8, before, "\n"),
++                std.mem.trimEnd(u8, after_replay, "\n"),
++            );
++
++            const line = try tt.t.commands.read(&tt.t, testing.allocator, n, .line, 0, 100);
++            defer testing.allocator.free(line.text);
++            const replayed = try again.t.commands.read(
++                &again.t,
++                testing.allocator,
++                n,
++                .line,
++                0,
++                100,
++            );
++            defer testing.allocator.free(replayed.text);
++            try testing.expectEqualStrings(line.text, replayed.text);
++        }
++        try testing.expectEqual(null, again.t.commands.get(3));
++        try testing.expectEqual(@as(?i32, null), again.t.commands.last_finished.?.exit_code);
++        const last = again.t.commands.get(5).?;
++        try testing.expectEqual(@as(i64, @intCast(got.commands[4].duration)), last.end.? - last.start);
++    }
++}
++
++test "Commands saved leaves out what it cannot place" {
++    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
++    defer arena.deinit();
++
++    var tt: TestTerminal = undefined;
++    try tt.init(.{ .cols = 10, .rows = 4, .max_scrollback_bytes = 0 });
++    defer tt.deinit();
++    try testing.expectEqual(null, try tt.t.commands.saved(&tt.t, arena.allocator()));
++
++    // Its prompt scrolls out of a terminal with no scrollback.
++    tt.run("a", "1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n", ";0");
++    tt.feed("\x1b]133;A\x07$ ");
++    const got = (try tt.t.commands.saved(&tt.t, arena.allocator())).?;
++    for (got.commands) |c| try testing.expect(!c.started);
++
++    tt.feed("\x1b[?1049h");
++    try testing.expectEqual(null, try tt.t.commands.saved(&tt.t, arena.allocator()));
++}
++
++test "Commands filter takes replay marks only before the shell's" {
++    const token: [Filter.token_len]u8 = "0123456789abcdef0123456789abcdef".*;
++    const nonce: [Filter.token_len]u8 = "fedcba9876543210fedcba9876543210".*;
++    const Parse = struct {
++        fn mark(options: []const u8) osc.Command.SemanticPrompt {
++            var cmd: osc.Command.SemanticPrompt = .init(.end_command);
++            cmd.options_unvalidated = options;
++            return cmd;
++        }
++    };
++    const replay = "replay=fedcba9876543210fedcba9876543210";
++    const done = "replay_done=fedcba9876543210fedcba9876543210";
++    const tokened = "token=0123456789abcdef0123456789abcdef";
++
++    // A replay's marks are taken and never switch the token filter on.
++    var f: Filter = .{ .token = token, .replay = nonce };
++    try testing.expectEqual(.replay, f.accepts(Parse.mark(replay)));
++    try testing.expect(!f.seen);
++    try testing.expectEqual(.replay, f.accepts(Parse.mark("3;duration=5;" ++ replay)));
++    try testing.expectEqual(.replay_detach, f.accepts(Parse.mark("replay_detach=fedcba9876543210fedcba9876543210")));
++    try testing.expectEqual(.replay_done, f.accepts(Parse.mark(done)));
++    try testing.expectEqual(null, f.replay);
++    try testing.expectEqual(.shell, f.accepts(Parse.mark(replay)));
++
++    // The first mark without the nonce ends the replay, with or without a token.
++    f = .{ .token = token, .replay = nonce };
++    try testing.expectEqual(.shell, f.accepts(Parse.mark("")));
++    try testing.expectEqual(null, f.replay);
++    f = .{ .token = token, .replay = nonce };
++    try testing.expectEqual(.shell, f.accepts(Parse.mark("replay=00000000000000000000000000000000")));
++    try testing.expectEqual(null, f.replay);
++    f = .{ .replay = nonce };
++    try testing.expectEqual(.shell, f.accepts(Parse.mark("")));
++    try testing.expectEqual(null, f.replay);
++
++    // Once the shell's own mark came, a replay's mark is not the shell's.
++    f = .{ .token = token, .replay = nonce };
++    try testing.expectEqual(.shell, f.accepts(Parse.mark(tokened)));
++    try testing.expectEqual(.drop, f.accepts(Parse.mark(replay)));
++
++    try testing.expectEqual(null, Filter.parseNonce("xyz"));
++    try testing.expectEqual(null, Filter.parseNonce("GGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGG"));
++    try testing.expectEqual(nonce, Filter.parseNonce(&nonce).?);
++}
++
++test "Commands what follows a replay belongs to none of its commands" {
++    var tt: TestTerminal = undefined;
++    try tt.init(.{ .cols = 20, .rows = 12 });
++    defer tt.deinit();
++    const c = &tt.t.commands;
++
++    // A replay with no command leaves the terminal with no marks.
++    tt.feed("plain\r\n");
++    c.detach(&tt.t);
++    try testing.expectEqual(@as(Number, 0), c.newest);
++
++    tt.run("a", "one\r\n", ";0");
++    c.detach(&tt.t);
++    tt.feed("$ echo from a shell with no marks\r\nfrom a shell\r\n");
++
++    const commands = try c.visible(&tt.t, testing.allocator);
++    defer testing.allocator.free(commands);
++    try testing.expectEqual(@as(usize, 2), commands.len);
++    try testing.expectEqual(@as(size.CellCountInt, 3), commands[0].rows.end);
++    try testing.expectEqual(Visible.State.prompt, commands[1].state);
++    try testing.expectEqual(@as(?i32, 0), c.last_finished.?.exit_code);
++
++    const out = try tt.output(commands[0].number, 100);
++    defer testing.allocator.free(out);
++    try testing.expectEqualStrings("one\n", out);
++
++    // The next prompt goes on as ever.
++    tt.run("b", "two\r\n", ";1");
++    try testing.expectEqual(@as(?i32, 1), c.last_finished.?.exit_code);
++}
++
++test "Commands saved ends a replayed command where what follows its replay begins" {
++    var tt: TestTerminal = undefined;
++    try tt.init(.{ .cols = 40, .rows = 12 });
++    defer tt.deinit();
++    const c = &tt.t.commands;
++
++    // A command still running at the save comes back closed, and then the new shell writes before
++    // it marks a prompt, on the row the command ended on.
++    tt.feed("\x1b]133;A\x07$ \x1b]133;B\x07sleep\r\n\x1b]133;C\x07begun\r\n\x1b]133;D\x07");
++    c.detach(&tt.t);
++    tt.feed("greeting\r\nmore\r\n");
++
++    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
++    defer arena.deinit();
++    const got = (try c.saved(&tt.t, arena.allocator())).?;
++    try testing.expectEqual(@as(usize, 1), got.commands.len);
++    try testing.expectEqualStrings("$ sleep\nbegun\n", got.text[0..got.commands[0].end]);
++    try testing.expectEqual(got.commands[0].end, got.commands[0].release.?);
++
++    // Replayed again, what followed the command still is not its own.
++    var again: TestTerminal = undefined;
++    try again.init(.{ .cols = 40, .rows = 12 });
++    defer again.deinit();
++    try replayInto(&again, got);
++    const commands = try again.t.commands.visible(&again.t, testing.allocator);
++    defer testing.allocator.free(commands);
++    try testing.expectEqual(@as(size.CellCountInt, 2), commands[0].rows.end);
++
++    // The next prompt is recorded as ever.
++    tt.run("a", "one\r\n", ";0");
++    const then = (try c.saved(&tt.t, arena.allocator())).?;
++    try testing.expectEqual(@as(usize, 2), then.commands.len);
++    try testing.expectEqualStrings("$ sleep\nbegun\n", then.text[0..then.commands[0].end]);
++}
++
++test "Commands a replayed end mark says how long its command ran" {
++    var tt: TestTerminal = undefined;
++    try tt.init(.{ .cols = 20, .rows = 6 });
++    defer tt.deinit();
++    const c = &tt.t.commands;
++
++    tt.t.commands.replaying = true;
++    tt.run("a", "", ";7;duration=90000000000");
++    try testing.expectEqual(@as(u64, 90000000000), c.last_finished.?.duration);
++    try testing.expectEqual(@as(?i32, 7), c.last_finished.?.exit_code);
++    tt.run("b", "", ";duration=3");
++    try testing.expectEqual(@as(?i32, null), c.last_finished.?.exit_code);
++    try testing.expectEqual(@as(u64, 3), c.last_finished.?.duration);
++    tt.t.commands.replaying = false;
++
++    // A program's end mark says nothing about how long.
++    tt.run("c", "", ";0;duration=90000000000");
++    try testing.expect(c.last_finished.?.duration < 90000000000);
++}
 diff --git i/src/terminal/PageList.zig w/src/terminal/PageList.zig
 --- i/src/terminal/PageList.zig
 +++ w/src/terminal/PageList.zig
@@ -2410,16 +3532,20 @@ diff --git i/src/terminal/Terminal.zig w/src/terminal/Terminal.zig
          },
  
          .end_command => {
-@@ -2269,6 +2281,8 @@ pub fn semanticPrompt(
+@@ -2269,6 +2281,12 @@ pub fn semanticPrompt(
              // its reasonable at this point to reset our semantic content
              // state but the spec doesn't really say what to do.
              self.screens.active.cursorSetSemanticContent(.output);
 +
-+            self.commands.markEnd(self, cmd.readOption(.exit_code));
++            self.commands.markEnd(
++                self,
++                cmd.readOption(.exit_code),
++                if (self.commands.replaying) cmd.readOption(.duration) else null,
++            );
          },
      }
  }
-@@ -2392,6 +2406,10 @@ pub fn index(self: *Terminal) !void {
+@@ -2392,6 +2410,10 @@ pub fn index(self: *Terminal) !void {
      // Unset pending wrap state
      screen.cursor.pending_wrap = false;
  
@@ -2430,7 +3556,7 @@ diff --git i/src/terminal/Terminal.zig w/src/terminal/Terminal.zig
      // We handle our cursor semantic prompt state AFTER doing the
      // scrolling, because we may need to apply to new rows.
      defer if (screen.cursor.semantic_content != .output) {
-@@ -2838,7 +2856,10 @@ pub fn scrollUp(self: *Terminal, count: usize) !void {
+@@ -2838,7 +2860,10 @@ pub fn scrollUp(self: *Terminal, count: usize) !void {
          // Move our cursor to the bottom of the scroll region so we can
          // use the cursorScrollAbove function to create scrollback
          self.screens.active.cursorAbsolute(0, self.scrolling_region.bottom);
@@ -2442,7 +3568,7 @@ diff --git i/src/terminal/Terminal.zig w/src/terminal/Terminal.zig
          return;
      }
  
-@@ -3213,7 +3234,10 @@ pub fn insertLines(self: *Terminal, count: usize) void {
+@@ -3213,7 +3238,10 @@ pub fn insertLines(self: *Terminal, count: usize) void {
              // storage it recycles. With left/right margins the row
              // keeps content outside the margins so the metadata is
              // preserved, matching the shift case above.
@@ -2454,7 +3580,7 @@ diff --git i/src/terminal/Terminal.zig w/src/terminal/Terminal.zig
          }
  
          // Mark the row as dirty
-@@ -3381,7 +3405,10 @@ pub fn deleteLines(self: *Terminal, count: usize) void {
+@@ -3381,7 +3409,10 @@ pub fn deleteLines(self: *Terminal, count: usize) void {
              // storage it recycles. With left/right margins the row
              // keeps content outside the margins so the metadata is
              // preserved, matching the shift case above.
@@ -2466,7 +3592,7 @@ diff --git i/src/terminal/Terminal.zig w/src/terminal/Terminal.zig
          }
  
          // Mark the row as dirty
-@@ -3699,6 +3726,8 @@ pub fn eraseDisplay(
+@@ -3699,6 +3730,8 @@ pub fn eraseDisplay(
      // not currently set.
      const protected = self.screens.active.protected_mode == .iso or protected_req;
  
@@ -2475,7 +3601,7 @@ diff --git i/src/terminal/Terminal.zig w/src/terminal/Terminal.zig
      switch (mode) {
          .scroll_complete => {
              self.screens.active.scrollClear() catch |err| {
-@@ -3707,6 +3736,8 @@ pub fn eraseDisplay(
+@@ -3707,6 +3740,8 @@ pub fn eraseDisplay(
                  return;
              };
  
@@ -2484,7 +3610,7 @@ diff --git i/src/terminal/Terminal.zig w/src/terminal/Terminal.zig
              // Unsets pending wrap state
              self.screens.active.cursor.pending_wrap = false;
  
-@@ -3762,6 +3793,7 @@ pub fn eraseDisplay(
+@@ -3762,6 +3797,7 @@ pub fn eraseDisplay(
                      // If we fail, we just fall back to doing a normal clear
                      // so we don't worry about the error.
                  };
@@ -2492,7 +3618,7 @@ diff --git i/src/terminal/Terminal.zig w/src/terminal/Terminal.zig
              }
  
              // All active area
-@@ -5113,6 +5145,7 @@ pub fn fullReset(self: *Terminal) void {
+@@ -5113,6 +5149,7 @@ pub fn fullReset(self: *Terminal) void {
  
      // Reset primary screen
      self.screens.active.reset();
@@ -2514,7 +3640,7 @@ diff --git i/src/terminal/main.zig w/src/terminal/main.zig
 diff --git i/src/terminal/osc/parsers/semantic_prompt.zig w/src/terminal/osc/parsers/semantic_prompt.zig
 --- i/src/terminal/osc/parsers/semantic_prompt.zig
 +++ w/src/terminal/osc/parsers/semantic_prompt.zig
-@@ -103,6 +103,10 @@ pub const Option = enum {
+@@ -103,6 +103,19 @@ pub const Option = enum {
      // See: https://sw.kovidgoyal.net/kitty/shell-integration/#notes-for-shell-developers
      click_events,
  
@@ -2522,30 +3648,51 @@ diff --git i/src/terminal/osc/parsers/semantic_prompt.zig w/src/terminal/osc/par
 +    // whose output holds one. See Commands.Filter.
 +    token,
 +
++    // Says that the host wrote the mark around output it saved from an earlier
++    // session, and that it is over. See Commands.Filter.
++    replay,
++    replay_done,
++    replay_detach,
++
++    // How many nanoseconds the command ran, on the end mark of a replay.
++    duration,
++
      // Not technically an option that can be set with k=v and only
      // present currently with command 'D' but its easier to just
      // parse it into our options.
-@@ -119,6 +123,7 @@ pub const Option = enum {
+@@ -119,6 +132,11 @@ pub const Option = enum {
              .click_events => ClickEvents,
              .cmdline => []const u8,
              .cmdline_url => []const u8,
 +            .token => []const u8,
++            .replay => []const u8,
++            .replay_done => []const u8,
++            .replay_detach => []const u8,
++            .duration => u64,
              .exit_code => i32,
          };
      }
-@@ -134,6 +139,7 @@ pub const Option = enum {
+@@ -134,6 +152,11 @@ pub const Option = enum {
              .click_events => "click_events",
              .cmdline => "cmdline",
              .cmdline_url => "cmdline_url",
 +            .token => "token",
++            .replay => "replay",
++            .replay_done => "replay_done",
++            .replay_detach => "replay_detach",
++            .duration => "duration",
  
              // special case, handled before ever calling key
              .exit_code => unreachable,
-@@ -226,6 +232,7 @@ pub const Option = enum {
+@@ -226,6 +249,11 @@ pub const Option = enum {
                  } else null,
                  .cmdline => value,
                  .cmdline_url => value,
 +                .token => value,
++                .replay => value,
++                .replay_done => value,
++                .replay_detach => value,
++                .duration => lib.parseInt(u64, value, 10) catch null,
                  // Handled above
                  .exit_code => unreachable,
              };

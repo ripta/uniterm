@@ -76,9 +76,9 @@ final class LayoutUITests: UnitermUITestCase {
       "the shell did not start in /usr/bin")
   }
 
-  /// Catches a relaunch that loses a terminal's output, or leaves it on disk. The shell prints a
-  /// marker before Cmd-Q. After the relaunch the marker sits above a fresh prompt, and the saved
-  /// file is gone.
+  /// Catches a relaunch that loses a terminal's output or its command stripes, or leaves either on
+  /// disk. The shell prints a marker and fails a command before Cmd-Q. After the relaunch the marker
+  /// sits above a fresh prompt, both stripes are back, and the saved files are gone.
   func testATerminalShowsItsEarlierOutputAfterARelaunch() throws {
     let app = launchApp(arguments: closeWindowsOnQuit)
     let terminal = waitForTerminal(in: app)
@@ -87,19 +87,33 @@ final class LayoutUITests: UnitermUITestCase {
     app.typeText("echo \"SB:$((6*7)):relaunch\"\n")
     XCTAssertTrue(waitFor(terminal, timeout: 20) { $0.contains("SB:42:relaunch") })
 
+    app.typeText("sh -c \"exit 7\"\n")
+
+    let stripesAreThere = { (window: XCUIElement) in
+      let labels = window.descendants(matching: .any)
+        .matching(identifier: "terminal-command-stripe").allElementsBoundByIndex.map(\.label)
+
+      return labels.contains { $0.hasPrefix("echo \"SB:$((6*7)):relaunch\", exit code 0") }
+        && labels.contains { $0.hasPrefix("sh -c \"exit 7\", exit code 7") }
+    }
+    XCTAssertTrue(pollUntil(timeout: 20) { stripesAreThere(self.mainWindow(in: app)) })
+
     app.typeKey("q", modifierFlags: .command)
     XCTAssertTrue(app.wait(for: .notRunning, timeout: 15))
 
     let saved = URL(fileURLWithPath: scratch + "-terminal/scrollback")
-    XCTAssertEqual(
-      try FileManager.default.contentsOfDirectory(atPath: saved.path).count, 1,
-      "the quit saved no scrollback")
+    let files = try FileManager.default.contentsOfDirectory(atPath: saved.path)
+    XCTAssertEqual(files.count, 2, "the quit saved no scrollback and marks: \(files)")
+    XCTAssertEqual(files.filter { $0.hasSuffix(".marks.txt") }.count, 1, "\(files)")
 
     let relaunched = launchApp(arguments: closeWindowsOnQuit)
     let restored = waitForTerminal(in: relaunched)
     XCTAssertTrue(
       waitFor(restored, timeout: 40) { self.promptFollows("SB:42:relaunch", in: $0) },
       "the restored tab lost its output: \(restored.value as? String ?? "")")
+    XCTAssertTrue(
+      pollUntil(timeout: 20) { stripesAreThere(self.mainWindow(in: relaunched)) },
+      "the restored tab lost its stripes")
 
     XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: saved.path), [])
   }

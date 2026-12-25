@@ -23,6 +23,15 @@ final class TabsUITests: UnitermUITestCase {
     waitFor(element, timeout: 10) { $0 == value }
   }
 
+  /// Waits for the stripe of `sh -c "exit 7"` in the tab on screen.
+  private func waitForFailedStripe(in app: XCUIApplication) -> Bool {
+    pollUntil(timeout: 20) {
+      app.windows["main-window"].descendants(matching: .any)
+        .matching(identifier: "terminal-command-stripe").allElementsBoundByIndex
+        .contains { $0.label.hasPrefix("sh -c \"exit 7\", exit code 7") }
+    }
+  }
+
   /// Opens a tab and waits for its shell to show a prompt.
   private func openTab(in app: XCUIApplication) -> XCUIElement {
     let window = app.windows["main-window"]
@@ -165,8 +174,9 @@ final class TabsUITests: UnitermUITestCase {
     XCTAssertEqual(app.state, .runningForeground)
   }
 
-  /// Catches a reopened tab that comes back empty. The second tab prints a marker and closes.
-  /// Cmd-Shift-T brings it back with the marker above a fresh prompt.
+  /// Catches a reopened tab that comes back empty, or without its command stripes. The second tab
+  /// prints a marker, fails a command, and closes. Cmd-Shift-T brings it back with the marker above
+  /// a fresh prompt and the stripe beside the failed command.
   func testAReopenedTabShowsItsEarlierOutput() {
     let app = launchApp()
     _ = waitForTerminal(in: app)
@@ -174,6 +184,9 @@ final class TabsUITests: UnitermUITestCase {
 
     app.typeText("echo \"RT:$((6*7)):reopen\"\n")
     XCTAssertTrue(waitFor(second, timeout: 20) { $0.contains("RT:42:reopen") })
+
+    app.typeText("sh -c \"exit 7\"\n")
+    XCTAssertTrue(waitForFailedStripe(in: app), "no stripe before the close")
 
     app.typeKey("w", modifierFlags: .command)
     XCTAssertTrue(waitForGone(tab(1, in: app)), "Cmd-W left the second tab")
@@ -185,6 +198,49 @@ final class TabsUITests: UnitermUITestCase {
     XCTAssertTrue(
       waitFor(reopened, timeout: 40) { self.promptFollows("RT:42:reopen", in: $0) },
       "the reopened tab lost its output: \(reopened.value as? String ?? "")")
+    XCTAssertTrue(waitForFailedStripe(in: app), "the reopened tab lost its stripes")
+  }
+
+  /// Catches a restored tab that loses its output or its stripes when it is closed before it was
+  /// ever shown. The second tab is saved in the background, and after the relaunch it closes from
+  /// the tab menu and comes back.
+  func testARestoredTabClosedUnselectedReopensWithItsOutputAndStripes() {
+    let app = launchApp()
+    _ = waitForTerminal(in: app)
+    let second = openTab(in: app)
+
+    app.typeText("echo \"BG:$((6*7)):restored\"\n")
+    XCTAssertTrue(waitFor(second, timeout: 20) { $0.contains("BG:42:restored") })
+    app.typeText("sh -c \"exit 7\"\n")
+    XCTAssertTrue(waitForFailedStripe(in: app))
+
+    app.typeKey("1", modifierFlags: .command)
+    XCTAssertTrue(waitForValue("selected", of: tab(0, in: app)))
+    app.typeKey("q", modifierFlags: .command)
+    XCTAssertTrue(app.wait(for: .notRunning, timeout: 15))
+
+    let relaunched = launchApp()
+    let window = relaunched.windows["main-window"]
+    _ = waitForTerminal(in: relaunched)
+    XCTAssertTrue(tab(1, in: relaunched).appears(timeout: 10))
+
+    tab(1, in: relaunched).rightClick()
+    XCTAssertTrue(relaunched.menuItems["Close Tab"].appears(timeout: 5))
+    relaunched.menuItems["Close Tab"].click()
+
+    // A shell that has not drawn its first prompt reads as running something, and the close asks.
+    let sheet = window.sheets.firstMatch
+    if sheet.appears(timeout: 2) { sheet.buttons["Close Tab"].click() }
+    XCTAssertTrue(waitForGone(tab(1, in: relaunched)))
+
+    relaunched.typeKey("t", modifierFlags: [.command, .shift])
+    XCTAssertTrue(tab(1, in: relaunched).appears(timeout: 10))
+
+    let reopened = window.textViews["terminal"]
+    XCTAssertTrue(
+      waitFor(reopened, timeout: 40) { self.promptFollows("BG:42:restored", in: $0) },
+      "the reopened tab lost its output: \(reopened.value as? String ?? "")")
+    XCTAssertTrue(waitForFailedStripe(in: relaunched), "the reopened tab lost its stripes")
   }
 
   /// Catches a tab close that ends a running program without asking. `cat` is running something.

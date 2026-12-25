@@ -620,9 +620,9 @@ final class NetworkBodyTests: XCTestCase {
     await finish(rig)
   }
 
-  /// Catches a request table that survives a swap of the page target. After a cross-site
-  /// navigation the frontend holds none of the old page's requests, so a read of one is expired and
-  /// no command is sent.
+  /// Catches a request table that survives a swap of the page target. Once the frontend has
+  /// replaced the target after a cross-site navigation, it holds none of the old page's requests, so
+  /// a read of one is expired and no command is sent.
   func testARequestOfAnOldTargetIsExpiredAfterACrossSiteSwap() async throws {
     let rig = try await rig { _ in
       FixtureServer.Response(
@@ -631,24 +631,26 @@ final class NetworkBodyTests: XCTestCase {
 
     let id = try await load("/old", in: rig)
     let other = URL(string: "http://localhost:\(rig.server.url("/").port ?? 0)/other")!
+    let connection = try XCTUnwrap(rig.session.live)
+    let old = try XCTUnwrap(connection.targetID)
 
     await rig.fixture.load(url: other)
 
-    var outcome: NetworkBodyError?
-
-    _ = await until {
-      guard let connection = rig.session.live else { return false }
-
-      do { _ = try await connection.fetchBody(requestID: id) } catch let error as NetworkBodyError {
-        outcome = error
-
-        return error != .bridgeEnded
-      } catch { return false }
-
-      return true
+    // The navigation finishes before the frontend hears that the page target was replaced. A read
+    // in that gap still finds the old request and sends its command to the old target.
+    let replaced = await until {
+      connection.state == .ready && connection.targetID != nil && connection.targetID != old
     }
 
-    XCTAssertEqual(outcome, .expired)
+    XCTAssertTrue(replaced, "the new page target was never validated: \(connection.state)")
+
+    do {
+      _ = try await connection.fetchBody(requestID: id)
+
+      XCTFail("the old page's body was read after its target was replaced")
+    } catch let error as NetworkBodyError {
+      XCTAssertEqual(error, .expired)
+    }
 
     let sent = try await bodiesSent(rig)
 

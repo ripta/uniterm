@@ -217,6 +217,7 @@ Decision: the reserved set has three parts, and the window enforces it before an
   applet's. The first enabled item runs. A disabled remap or uniterm item consumes the key. A disabled applet item lets
   the key go on to the view, since an applet's key is not reserved. Two remaps onto one key resolve by that order, then
   by position in the menu bar.
+  Superseded in part by UTERM-085; see Decision Log.
 - The reserved keys are read from the live menu when the menu installs, when the user defaults change, when the app
   becomes active, and before each Command-key press that the window routes.
 
@@ -610,6 +611,9 @@ pane's usual start error.
   the 2026-11-02 amendment above, which let the field's own undo title replace "Undo". App Shortcuts match a menu item
   by its title. A retitled item stopped a user's remap of Undo or Redo from matching once the Edit menu had been shown,
   against "A user's remap always wins". The menu no longer says what the undo will do.
+- 2026-12-22: Superseded in part by UTERM-085. A disabled remap consumed the key, and a disabled applet item let it go
+  on to the view. An applet command that gives a reason for being unavailable now decides for itself whether its key is
+  consumed or goes to the view, remapped or not.
 
 ## References
 

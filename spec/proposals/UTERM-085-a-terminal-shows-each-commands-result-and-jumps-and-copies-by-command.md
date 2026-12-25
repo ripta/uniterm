@@ -1,8 +1,8 @@
 # UTERM-085: A Terminal Shows Each Command's Result, and Jumps and Copies by Command
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-12-21
-**Updated:** 2026-12-22
+**Updated:** 2026-12-23
 
 ## Dependencies
 
@@ -20,12 +20,34 @@
   with marks that are wrong" narrows it: a remote shell reached from a tab whose shell has its token no longer shows
   its failed exit codes there. UTERM-001 is implemented and frozen, so it gets a "Superseded in part by UTERM-085"
   marker once this proposal is accepted.
+- UTERM-001 — the scrollback restore it gained on 2026-11-26: "Each shell tab now saves its scrollback as plain text at
+  quit", narrowed. "Whether marks survive a restore" also saves a marks file beside the text, replays marks and command
+  lines with it, and saves a replay that is not yet shown. UTERM-001 gets the marker on that decision too.
+- UTERM-067 — its store inventory, "Each file stands alone and holds plain text" for terminal scrollback, narrowed. A
+  tab with commands has a marks file beside its text, which is read only with that text. UTERM-067 is implemented and
+  frozen, so it gets a "Superseded in part by UTERM-085" marker.
 - UTERM-002 — the command palette. "What a command without marks shows, or with marks that are wrong" gives the
   command registry a reason for an unavailable command, which the palette row shows for any applet's command.
+- UTERM-013 — "A disabled remap or uniterm item consumes the key. A disabled applet item lets the key go on to the
+  view, since an applet's key is not reserved.", narrowed. A command that gives a reason for being unavailable decides
+  for itself what its key does, remapped or not. "What a command without marks shows, or with marks that are wrong" says
+  which.
+- UTERM-061 — "Applet commands declare no reason text", narrowed. Such a command now may, and its row shows the reason
+  also when the walked pane's own check is what dims it.
 
 ## ADR Deviations
 
-None.
+- ADR-08, no carve-out, left to the user: a quit saves every shell tab on the main thread. Each tab's work has a named
+  bound, the scrollback limit for the walk and 1 MiB and 8 MiB for the writes. The number of tabs has none, so the
+  wait at quit has none. This proposal adds the walk for the marks and the marks file, which take a tab with 29,042
+  commands from about 6 ms to about 70 ms. The wait at quit predates it, and is filed as
+  `bugs/20261210-quit-writes-every-tabs-scrollback-on-main-thread.md`. That bug's fix is the user's call.
+- ADR-18 (proposed), P1 and P2, advisory: data a build cannot read costs no readable data, and is kept as written. A
+  marks file gives no commands when it is unreadable, of another version, over 8 MiB, for a text of another length, or
+  does not fit its text. The restore then removes it with its text, so this build deletes it. One command that does not
+  fit drops every command in the file, against P1. An older build never opens a marks file, and its sweep of old files
+  removes it unread. The marks describe a text that the restore consumes, so marks kept past it would describe nothing.
+  ADR-18 is not accepted, and its guarantee starts at version 1 of uniterm, so it does not bind yet.
 
 ## Summary
 
@@ -204,6 +226,12 @@ end alone has no place when the command line fills the row. A gutter whose detai
 glance should give. In the open upstream discussion of command blocks, a Ghostty maintainer prefers the same minimal
 success and failure line, as Konsole draws. Converged in one pass of critique.
 
+Where the mockups did not say, M2 settled these. Amended 2026-12-22; see Decision Log. A failed command's details read
+as a cross mark, the code, and the duration, such as `✗ 2 · 48s`, and leave the duration out under the threshold. A
+duration shows tenths under ten seconds and whole seconds from there, so `4.2s` and `48s`, and is cut, never rounded.
+The details start two cells past the row's last text. The label says the command line, or "Command" when the shell gave
+none, and a running command's says how long it has run, since it has no code yet.
+
 **Decided by:** proposal-reviewer (autonomous), 2026-12-21
 
 ### Which keys and names the commands take
@@ -302,13 +330,26 @@ bottom, not with that prompt at the top (`src/terminal/PageList.zig`, `scrollPro
   and a key act on the command the last jump landed on while the view stays there, and on the last finished command
   otherwise. The jump's target is marked while it stands.
 
-**Decision:** a context menu for the pointer, and the jump's target for the keys. Right-clicking a command's rows, or
-its stripe in the gutter, opens a menu with Copy Command Line and Copy Command Output for that command. The palette,
-the menu bar, and a key act on the command the last jump landed on, while the view stays on it. Otherwise they act on
-the last finished command. The jump's target is marked in the gutter while it stands, so a key never acts on a jump
-target the user cannot see. With no target, a key acts on the last finished command, as a "last command" copy does
-in other terminals. The jumps move from the target when there is one, and from the top of the view when there
-is none.
+**Decision:** a context menu for the pointer, and the jump's target for the keys. A right-click beside a command, on its
+stripe in the gutter or on its rows in the terminal, opens a menu with Copy Command Line and Copy Command Output for
+that command. On the rows, a program that reports the mouse takes the click instead. A prompt that has run nothing has
+no menu. The palette, the menu bar, and a key act on the command the last jump landed on, while the view stays on it.
+Otherwise they act on the last finished command. The jump's target is marked in the gutter while it stands, so a key
+never acts on a jump target the user cannot see. With no target, a key acts on the last finished command, as a "last
+command" copy does in other terminals. The jumps move from the target when there is one. With none, they move from the
+top of a view that is scrolled up. From a view at the bottom, a jump back lands on the newest command that ran or runs,
+past the idle prompt, and a jump forward does nothing.
+
+The view stays on the target while the command's first row is in view. Once that row leaves the view, a program takes
+the alternate screen, or a command starts in the tab, the target ends and does not return. A jump with no prompt further
+that way does nothing, and keeps the target and the view as they are. The idle prompt is a stop like any other, and is
+marked though it has no stripe. A command whose prompt was trimmed from scrollback is no stop.
+
+The gutter is uniterm's own, so its right-click opens the menu under a program that reports the mouse too. A row no
+command holds has no menu, and the click there does what it did before. Control-click stays a left press. Ghostty
+selects the word under the pointer before the menu opens, as it does in Ghostty's own app. AppKit's AutoFill and
+Services items are kept out of the menu. No VoiceOver action opens it, so the palette and the menu bar are the keyboard
+path. Amended 2026-12-23; see Decision Log.
 
 So the jump goes through the patch's command iterator, which reports the command it landed on. Ghostty's
 `jump_to_prompt` reports nothing. "Nearest the top of the view" picks the wrong command after a jump to a prompt
@@ -385,7 +426,10 @@ on screen changed, or when the table did. That covers which command holds each r
 line, or output, whether a command's first row is in view, and how far the text on that row reaches once the command
 has started. A change of the column count counts by itself. It leaves out how far a line reaches while it is typed at a
 prompt, and a running command's duration. When a program takes the alternate screen it sends one action, and one more
-when the program gives it back. In between it sends none. uniterm asks again at most once a frame.
+when the program gives it back. In between it sends none. uniterm also asks again at two signals of its own. One is a
+change of the cell size, which moves every row and may leave each with the command it had. The other is Ghostty's
+finished action, since a command that ends on the alternate screen sends no action of the patch's. uniterm asks again
+at most once a frame.
 
 A list of the operations that move rows would need checking at every pin bump, and it already missed the reflow a
 resize does on Ghostty's IO thread after uniterm's own resize call returns. Ghostty's render action never comes on
@@ -441,10 +485,15 @@ The decision below settles both: on the alternate screen, and for a command with
 
 - A tab with no marks shows no stripe. The jump and copy commands are unavailable there. uniterm's command registry
   gains a reason for an unavailable command. The palette row shows it, and a key pressed on the command posts it, except
-  while the alternate screen is up, when the key reaches the program. An example: "This shell sends no prompt marks.
-  zsh, fish, and a bash newer than macOS's own send them." Today a key on an unavailable applet command passes through
-  to the pane (`WindowKit/MainWindow.swift:274`), and the palette says only that it "is not available now"
-  (`WindowKit/MainWindowController+Commands.swift:51`). This reaches every applet's commands.
+  while the alternate screen is up, when the key reaches the program. A held key posts it once. A key the user remapped
+  follows the same rule, and no other item on that key runs. A command held back by something outside its applet, such
+  as a sheet, gives no reason, and its key does what it did before. In the open palette, Cmd-Up and Cmd-Down stay with
+  the search field, which moves its caret. An example: "This shell has sent no prompt marks. zsh, fish, and a bash newer
+  than macOS's own send them." A tab that runs a program says that it runs a program, not a shell. A shell that has not
+  drawn its first prompt yet cannot be told from one that never will, so the shell's reason says only what has happened.
+  Today a key on an unavailable applet command passes through to the pane (`WindowKit/MainWindow.swift:274`), and the
+  palette says only that it "is not available now" (`WindowKit/MainWindowController+Commands.swift:51`). This reaches
+  every applet's commands.
 - Marks from a program's output are dropped where the shell's integration runs, through a token per session. The patch
   gives each shell a random token at launch, in that session's own environment, and only once Ghostty has set up the
   shell's integration. So a program tab, `/bin/bash`, and nushell never get one. Ghostty's shell
@@ -459,8 +508,10 @@ The decision below settles both: on the alternate screen, and for a command with
   marks without a token are taken as today. A shell with no token, such as nushell or a prompt framework that writes its
   own marks, keeps today's behavior and its exposure.
 - While the alternate screen is up, the jumps and the copies are unavailable, and say why. So Cmd-Up reaches the
-  program, and no copy acts on a command the user cannot see. Amended 2026-12-22; see Decision Log.
+  program, and no copy acts on a command the user cannot see.
 - A copy whose command has no rows to copy writes nothing to the clipboard, and says why.
+- With marks, but no jump target and no command that has finished, the copies are unavailable, and say so. Amended
+  2026-12-23; see Decision Log.
 
 Leaves undone: a remote shell, reached through `ssh` from a tab whose shell has the token, sends marks without it.
 They are dropped, so that shell gets no badges, and the status bar segment no longer shows its failed exit codes, as it
@@ -486,12 +537,19 @@ the question is whether the user is told. The user's own copy never asks, per th
 - The same text, read on the main thread under one lock and capped at a fixed size, copying the last part past the cap.
 - The same text with nothing trimmed.
 
-**Decision:** the plain text of the output, with soft-wrapped lines joined and trailing blank lines trimmed, read off
-the main thread in chunks. Each chunk takes the terminal's lock, finds the command again by its number, and resumes
-where the last chunk ended. A command trimmed during the read is found gone. An output partly trimmed before or during
-the read copies what is left, and uniterm says so. There is no cap beyond the scrollback. The output runs to the line
-before the next prompt, as Ghostty's own selection of an output does. If M1 finds that a shell prints job notices after
-its end mark, the patch also records the end mark's row, and the output ends there.
+**Decision:** the plain text of the output, with soft-wrapped lines joined, trailing blank lines trimmed, and no final
+newline, read off the main thread in chunks. Each chunk takes the terminal's lock, finds the command again by its
+number, and resumes where the last chunk ended. A command trimmed during the read is found gone. An output partly
+trimmed before or during the read copies what is left, and uniterm says so. There is no cap beyond the scrollback. The
+output runs to the line before the next prompt, as Ghostty's own selection of an output does. If M1 finds that a shell
+prints job notices after its end mark, the patch also records the end mark's row, and the output ends there.
+
+A read also ends where the output stood when the copy began, at the lowest row of the screen that had text. Without
+that, a copy of a command that prints faster than it is read never ends, and what it gathers grows without bound. A
+command that prints on during a copy therefore copies what it had printed when the copy was asked for, though a row
+that is still being written can gain text before it is read. Once the scrollback drops every row the copy had to read,
+the command reads as gone. A copy that a newer one replaced, or whose tab closed, writes nothing and says nothing.
+Amended 2026-12-23; see Decision Log.
 
 A read under one lock on the main thread stalls the app for an output as large as the scrollback, and a cap copies a
 truncated output by design. Keeping trailing blank lines copies the blank line a prompt framework prints before each
@@ -521,21 +579,41 @@ new prompt.
   launcher prints a mark for each, carrying the saved code and duration as options, around the saved text, whose
   filter is unchanged. The patch takes the duration from the mark when it has one. No seeding call and no hold-back.
 
-**Decision:** the restore brings the commands back, through marks uniterm writes into the replay, kept in a file
-beside the saved text. Amended 2026-12-21; see Decision Log. At quit, the save writes, beside each tab's saved text in
-the scrollback store and under the same ID, a marks file with its own format version. It holds, for each command,
-where its prompt, its command line, and its output start in the prepared text, with its exit code and its duration. It
-reads the marks under the same lock as the text, so output arriving between them shifts nothing. The terminal's saved
-payload does not change. The marks also travel with a restored tab that was never selected, and with a closed tab's
-undo entry, as its text does.
+**Decision:** the restore brings the commands back, through marks uniterm writes into the replay, kept in a file beside
+the saved text. Amended 2026-12-23; see Decision Log. At quit, the save writes, beside each tab's saved text in the
+scrollback store and under the same ID, a marks file with its own format version, `<ID>.marks.txt`, only for a tab with
+commands. It holds the text's length, and for each command where its prompt, its typed text, and its output start and
+end in the prepared text, with its exit code, its duration, and the command line its shell sent. The line is there
+because fish and elvish mark no start of the typed text, so nothing else gives Copy Command Line their line after a
+restore. The same lines are already in the saved text. Where rows of no command follow a command, such as what a later
+session wrote before its first prompt, the file also holds where they start. The save reads the marks under the same
+lock as the text, so output arriving between them shifts nothing. A command whose prompt is gone, or starts in the
+middle of a line, is left out. That walk runs on the main thread over the whole primary screen, and the 1 MiB and 8 MiB
+caps limit only what it gives back. Its bound is Ghostty's scrollback limit, which uniterm does not set, so the pinned
+default of 50 MB of pages applies to each terminal. A quit pays it once for each tab, and so does closing a tab. A
+restored session's start pays on the main thread too, before its shell starts, to prepare the text, mark it, and write
+the replay file. That was about 75 ms with 29,042 commands. At launch, the 1 MiB and 8 MiB caps of a save bound it, and
+the restore step has already read and decoded the marks file off the main thread. The file is at most 8 MiB, and a save
+that would pass that drops the oldest commands. A marks file that is unreadable, of
+another version, over the size, for a text of another length, or with a command that does not fit the text gives no
+commands, and the text replays plain. The terminal's saved payload does not change. The marks also travel with a
+restored tab that was never selected, and with a closed tab's undo entry, as its text does.
 
-On restore, uniterm writes a mark for each command into the replay file, around the saved text, carrying the saved code
-and duration as options. The patch takes a mark's duration from it when it has one. The marks carry a nonce of the
-replay's own, not the session's token. The patch takes marks with that nonce, and they never switch the token filter on.
-Only the shell's own token does. So a replay changes nothing for a shell that will not send the token. Amended
-2026-12-21; see Decision Log. The text's filter does not change. The replay's contract narrows from "the saved text can
-never act as an escape sequence" to "only marks uniterm generates from the saved marks file can act". So a restored tab
-has its stripes, its jumps, and its copies back.
+On restore, uniterm writes a mark for each command into the replay file, around the saved text, carrying the saved code,
+duration, and line as options. A command line whose mark would pass libghostty's 2048-byte limit is left out. The patch
+takes a duration only from a mark of the replay. The marks carry a nonce of the replay's own, not the session's token.
+The nonce reaches the patch in the surface's configuration, so no environment holds it, and only the replay file, which
+the launcher deletes before the shell starts, carries it. The patch takes marks with that nonce, and they never switch
+the token filter on. Only the shell's own token does. So a replay changes nothing for a shell that will not send the
+token. A replayed command starts no timer and reports no finish. The patch forgets the nonce at the replay's end, or at
+the first mark without it. The text's filter does not change. The replay's contract narrows from "the saved text can
+never act as an escape sequence" to "only marks uniterm generates from the saved marks file, and the mark that ends the
+replay, can act". So a restored tab has its stripes, its jumps, and its copies back.
+
+The replay ends with a mark of its own, also when there are no commands. What is written after it belongs to none of the
+replayed commands, so a shell that marks nothing does not leave its output under the last one's stripe. Such rows stay
+nobody's at later restores, through a mark of the replay where they start. Until the terminal has taken that mark, the
+session's scrollback is the replay it was given, so a quit or a close right after a launch keeps the text and the marks.
 
 An older build never opens the marks file and replays plain text, as today, and a new build that finds no marks file
 does the same. A version step in the terminal's payload would instead make an older build refuse every shell pane
@@ -621,9 +699,9 @@ None.
   measures output throughput with and without it.
 - **A long copy holds up output.** Each chunk of Copy Command Output takes the terminal's lock. Likelihood: low,
   impact: low. Mitigation: the chunks are bounded, and the read runs off the main thread.
-- **The marks file and its text disagree.** A save that writes the text and fails on the marks, or a text cut to its
-  size limit, can leave marks that do not fit. Likelihood: low, impact: low. Mitigation: marks are offsets in the
-  prepared text, a mark past the text's end is dropped, and a missing marks file replays plain text.
+- **The marks file and its text disagree.** A save that writes the text and fails on the marks, or a file changed by
+  hand, can leave marks that do not fit. Likelihood: low, impact: low. Mitigation: marks are offsets in the prepared
+  text, a command cut by the text's size limit is left out, and any misfit or a missing marks file replays plain text.
 
 ## Milestones
 
@@ -728,14 +806,17 @@ Amended 2026-12-22; see Decision Log.
 
 ### M2: A badge shows a command's exit code and duration
 
-**Status:** NOT STARTED
+**Status:** DONE
+
+Amended 2026-12-23; see Decision Log.
 
 - A mockup of the gutter, the stripe, and the badge is shown to the user before the build
 - A finished command shows its stripe, and its details when its first row has room, as "Where a badge sits, and which
   commands get one" settles
 - A command line that fills its first row shows only the stripe, and no badge ever covers text
 - The gutter, the stripes, and the badges pass clicks and drags through to the terminal, except the right-click that
-  opens a command's context menu
+  opens a command's context menu. A click or a drag from the gutter carries no Command, so it opens no link there, and
+  a Command-triple-click there selects a line
 - The gutter's width never changes the grid's column count when marks first arrive
 - The stripe stays on its command's rows through scrolling, a resize, a text size change, and scrollback trimming
 - A command whose shell reported no exit code shows no code, and never reads as a failure
@@ -749,9 +830,34 @@ Amended 2026-12-22; see Decision Log.
 - VoiceOver reads a stripe's command, exit code, and duration
 - A screenshot of a pane shows the gutter and the stripes as the pane does
 
+**As built:**
+
+- The mockups were shown to the user and answered before the build. "How the stripe, the details, and the jump's target
+  look" records the answers.
+- The change check needed no patch work here. M1 already reports a one-row scroll and the alternate screen each way.
+  It reports nothing for a command that ends while the alternate screen is up. uniterm asks again at the finished
+  action for that.
+- An exit code of 256 is tested with a fake session on the applet side. The patch's own test stores 256.
+- Commands are asked for at most once a frame. Under 10 s of constant output that added a command every few
+  milliseconds, 20 stripes on screen, asking and redrawing took 0.99 ms at the median, 1.9 ms at the 99th percentile,
+  and 2.2 ms at most, in the VM. Constant output inside one command sends no report after the first.
+- VoiceOver is checked only as far as the accessibility tree. Each stripe is an element whose label says the command
+  line, the exit code, and the duration. Nobody has listened to it, so that is left to the user.
+- A gutter press sends the pointer's position first. The surface's own press handlers send none, and a press from
+  beside the view would otherwise land where the pointer was last seen.
+- A failed code's details, a right-click on the gutter, and the window padding follow the Decision Log's entries of
+  2026-12-22.
+- A click, a drag, and a wheel from beside the view are pinned against a real session.
+- A click or a drag from the gutter carries no Command. It lands in the first column, where a Command-click opened a
+  link at once, with its target never shown. So it opens no link, and a Command-triple-click there selects a line, not
+  a command's output.
+- A drag that starts on the gutter in a mouse-reporting program is covered only by the forwarding itself.
+- A stripe after scrollback trimming, and after a prompt is redrawn in place, rests on M1's session tests. A stripe is
+  drawn from the rows those tests read, and M2 adds no test of its own for either.
+
 ### M3: Jump to the previous and the next prompt
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - Two terminal commands scroll to the previous and to the next prompt, from the palette, the menu, Cmd-Up, and Cmd-Down
 - uniterm's command registry carries a reason for an unavailable command. The palette row shows it, and a key pressed
@@ -764,12 +870,38 @@ Amended 2026-12-22; see Decision Log.
 - A jump lands only on numbered prompts, never on a prompt a mark without the token drew
 - A jump in a tab with no marks does not walk the whole scrollback
 - The jump never writes to the shell, and never moves the keyboard focus
-- A jump reports the command it landed on, which stays marked as the target until the view moves off it
+- A jump reports the command it landed on, which stays marked as the target until the view moves off it or a command
+  starts
 - A jump to a prompt already on the screen moves from that prompt on the next jump, not from the top of the view
+
+Amended 2026-12-22; see Decision Log.
+
+**As built:**
+
+- The jump is a call in the patch's core iterator part and one in its C API part. It moves the view under the
+  terminal's lock, runs the change check, and leaves the selection alone.
+- A jump's cost on the main thread, in the VM: under 20 µs over a full scrollback with its prompts at the bottom, and
+  0.2 to 0.3 ms from the top of the scrollback across 200,000 lines printed before the first prompt. Such a run is
+  skipped by searching pages, so the walk down never reads it row by row.
+- With no marks, the patch answers before it reads a row. The test pins the answer, and the early return is checked only
+  by reading.
+- From a view at the bottom with no target, Cmd-Up reaches a command already on the screen.
+- The patch counts the commands started, and uniterm ends the target when the count moves. So a target ends also when
+  the command that started is out of view.
+- A full screen program gets Cmd-Up and Cmd-Down only when it asks for the kitty keyboard protocol. A program that does
+  not reads nothing from a Command key, as before.
+- A key remapped through App Shortcuts onto a jump reaches such a program on the alternate screen, and posts the reason
+  off it in a tab with no marks. One remapped onto a key of uniterm's runs nothing of uniterm's there. Declining the key
+  was not enough, since AppKit then offers it to the menu, so the window hands it to the view itself.
+- A new tab's shell reads as one with no marks until its first prompt. Nothing the session reports tells the two apart.
+- The reason for a shell tab with no marks names zsh, fish, and a newer bash, as the settled example does. elvish marks
+  its prompts too, when its `rc.elv` loads Ghostty's module.
+- The arrowhead is drawn in the pane, so a screenshot holds it, and VoiceOver reads it as the jump target. Nobody has
+  listened to it, so that is left to the user.
 
 ### M4: Copy a command, and copy its output
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - A mockup of the context menu and of the jump target's mark is shown to the user before the build
 - Copy Command Line and Copy Command Output act on the command the context menu was opened on, or from the palette,
@@ -794,22 +926,60 @@ Amended 2026-12-22; see Decision Log.
 - Each copy is unavailable in a tab with no marks, and says why
 - While the alternate screen is up, the copies are unavailable, and say why
 
+**As built:**
+
+- The mockups of the context menu and the target's mark were shown to the user and answered before M2's build, and "How
+  the stripe, the details, and the jump's target look" records the answers. No new mockup was shown.
+- A copy reads through a gate that holds the surface. `close` shuts the gate, which waits for the piece being read,
+  before it frees the surface. A piece takes the terminal's lock for itself only and sends the app no message, so
+  `close` never waits on the main thread's own work. The filed hang on closing a flooded tab is unchanged.
+- A copy reads in pieces of 512 rows off the main thread. One read runs at a time, since the patch keeps the place of
+  one.
+- The patch changed too. A read ends where the output stood when it began, which it tracks on the last cell with text on
+  the lowest row then. Without that, a copy of a flooding command chases it. A wrapped line that goes on, and a line a
+  resize splits into another page, end there too, and an output with no text yet reads as empty.
+- The copier lets go of a finished copy's text, which can be as large as the scrollback.
+- A very large output, in the VM, with `seq 400000` and the 57,996 rows that scrollback keeps (406 KB): 114 pieces, the
+  slowest of which held the main thread 63 to 68 µs when read from it, 4.3 to 5.0 ms for the whole copy, a longest
+  main-thread gap of 0.25 to 0.37 ms while it ran, and 0.12 to 0.19 ms to write the clipboard on the main thread.
+- The row count does not bound the first piece of an output of only blank lines, which walks every row to find where the
+  output starts, or a command line, which is read whole. In the VM, the first took 1.5 to 1.9 ms over a scrollback of
+  blank lines, and a line of 400,000 characters read in 1.0 ms.
+- A stripe's tooltip and accessibility label read the command line the same way, on the main thread, each time one is
+  asked for. The line is read whole, so only Ghostty's scrollback limit bounds the read. The applet then cleans the
+  whole line before it cuts it to 200 characters. That step was not measured.
+- The bash script marks a line break that `PS1` holds as it is. The test types a command under a two-line `PS1` after a
+  resize, and read `ready> /bin/echo again` before the change. starship itself was not run again, since the VM no longer
+  has it.
+- AppKit added AutoFill to the context menu. The menu takes no context menu plug-ins, which leaves the two copies.
+- A key a user gives a copy through App Shortcuts follows the jumps' rule under a full screen program, since both use
+  one reason. No test presses such a key.
+- UI tests write a private pasteboard, which a debug build takes from `UNITERM_TEST_TERMINAL_PASTEBOARD`.
+- Real-session tests drive a right-click and a Control-click under a program that reports the mouse, and both reach the
+  program.
+- The test of a very large output is a measurement. Its bounds catch only a gross stall, since the whole copy takes a
+  few milliseconds. A test of the copier proves that every piece is read off the main thread.
+
 ### M5: A restored tab keeps its commands
 
-**Status:** NOT STARTED
+**Status:** DONE
+
+Amended 2026-12-23; see Decision Log.
 
 - At quit, a marks file beside each tab's saved text holds each command's place in the prepared text, its exit code,
-  and its duration, read under the same lock as the text
+  its duration, and the command line its shell sent, read under the same lock as the text
 - The terminal's saved payload does not change, and an older build restores every terminal pane as it does today
 - No marks are saved when the saved text comes from the alternate screen
 - A command cut off by the saved text's size limit comes back as unnumbered rows, and a command still running at quit,
   or the prompt at quit, is closed with no exit code
-- The marks travel with a restored tab that was never selected, and with a closed tab's undo entry
+- The marks travel with a restored tab that was never selected, and with a closed tab's undo entry, as does the replay
+  of a session that has not shown it yet
 - The marks file is removed wherever its text is removed, and its name matches the store's sweep in this build and in
   older ones
-- A marks file with a newer format version, or one that cannot be read, gives a plain-text replay
-- The replay prints only marks uniterm generates from the marks file, written into the replay file, and the saved
-  text's filter is unchanged
+- A marks file with a newer format version, or one that cannot be read or does not fit its text, gives a plain-text
+  replay
+- The replay prints only marks uniterm generates, those of the marks file and the one that ends the replay, written into
+  the replay file, and the saved text's filter is unchanged
 - The replay's marks carry the replay's own nonce, and never switch the token filter on. A tab whose shell sends no
   token, such as one whose `.zshrc` runs `exec fish`, keeps taking its shell's marks after a restore
 - A restored tab shows each restored command's stripe with its saved exit code and duration, and the jumps and the
@@ -817,9 +987,39 @@ Amended 2026-12-22; see Decision Log.
 - A replayed command changes nothing the status bar segment shows except through the table, and the segment shows the
   restored tab's last failed exit code
 
+**As built:**
+
+- The patches' core part builds the saved text itself, and records each command's places as it goes. A test pins that
+  the text is what a selection of the whole screen reads. A tab with no marks, or with the alternate screen up, is saved
+  through the read it used before.
+- The C API gained the save call, a query for whether a replay is still coming, and a surface setting for the nonce.
+- Fixed here: a tab closed before its session started lost its output, though a quit kept it. A quit or a close before
+  the launcher had printed the replay lost it too. Each has a test that failed first.
+- What a later session writes after a restored command, before its first prompt, stays no command's at every later
+  restore. The first build gave those rows back to the command at the second restore. A review found it, and a test that
+  failed first pins it.
+- A command whose prompt was trimmed from scrollback, or cut by the saved text's size limit, comes back as rows of no
+  command. So does a prompt with nothing drawn on it, such as one saved the instant before fish draws its prompt.
+- An old idle prompt comes back as a numbered prompt with no stripe, and a jump stops on it.
+- If the launcher finds its replay file gone and the shell sends no marks, the session keeps saving the replay as its
+  scrollback. uniterm writes the file just before the launch, so nothing is known to cause this.
+- The save's cost on the main thread for each tab, at quit and at a tab's close, in the VM, with a debug build of the
+  Swift side and a release build of libghostty. It is the session's read, then the store's encoding of the marks and its
+  two writes, measured apart. A quit pays both. A tab's close pays only the read, since it keeps the text and the marks
+  in memory for a reopen and writes nothing. Over 58,000 rows with one command (406 KB), a quit took about 12 ms: the
+  read is the same as the text read alone, and the writes take under 1 ms. Over the same scrollback with 29,042
+  commands, a quit took about 70 ms at the median: 30 ms for the read, against 6 ms for the text alone, and 40 ms for a
+  3.1 MB marks file and the text.
+- A restored session's start pays on the main thread to prepare the text, mark it, and write the replay file, before
+  the shell starts. That is about 10 ms over the one-command scrollback, and about 75 ms with 29,042 commands, of which
+  marking takes 54 ms. At launch, the marks file is read and decoded before that, in the restore step, which runs off
+  the main thread.
+
 ### M6: The user's checks
 
-**Status:** NOT STARTED
+**Status:** DONE
+
+Amended 2026-12-23; see Decision Log.
 
 Checks that only a person can judge.
 
@@ -828,6 +1028,28 @@ Checks that only a person can judge.
 - The user runs the jump and the copy commands in the shells and prompt themes they use, and confirms each acts on the
   command they expect. A tab running macOS's `/bin/bash` shows what a tab with no marks should
 - The user relaunches uniterm and confirms a restored tab's commands look and act as they did before
+- The user reviews screenshots of the stripes, the details, the jump's target, the context menu, and a restored tab, in
+  light and dark
+- The user hears VoiceOver read a stripe
+- The user hears VoiceOver read the jump target's arrowhead
+- The user runs Copy Command Line under their own starship prompt in bash, after a resize
+
+**As built:**
+
+- The milestone changes no product code.
+- Two UI tests keep twelve screenshots, six states in light and dark, under the review id
+  `uterm-085-m6-command-results-look`: the stripes and their details, the context menu, the target on a running command
+  and on a failed one, a restored tab, and a restored tab with a command running, which holds all four stripe colors.
+  The tests check that each state is present and judge nothing about the look. The drawn codes and durations are hidden
+  from accessibility, so no assertion sees one. Only someone looking at the pictures does.
+- Each is a capture of the window. The gray stripe is the command that was still running at the quit.
+- The files are in `.build/reviews/uterm-085-m6-command-results-look/`, which git does not track. A later run of the
+  tests keeps new ones in its result bundle.
+- The steps for each check are in the session report.
+- Still waiting for the user: the review of those screenshots, the look at rest and in motion, both VoiceOver checks,
+  the jumps and the copies in their shells and prompt themes, Copy Command Line under starship in bash, a `/bin/bash`
+  tab, and the relaunch. No one has confirmed the look.
+- The hand-check bundle was not regenerated.
 
 ## Decision Log
 
@@ -977,6 +1199,105 @@ Checks that only a person can judge.
   inside an exported prompt. The script now takes that export away, over leaving such a prompt without marks. A token in
   the shell's arguments or in a file would be easier to read than one in its environment. The exposure is a program that
   already runs as the user writing marks into its own tab. (work-queue, best guess)
+- 2026-12-22: Amended "Where a badge sits, and which commands get one". The mockups gave the duration's forms and the
+  colors, and not how the code reads, how a duration between ten seconds and a minute reads, or what a label says for a
+  running command, which has no code. The settled text now says each. (work-queue, best guess)
+- 2026-12-22: The gutter holds the stripes 1 point from its left edge, with 1 point left below each, so two neighbors
+  of one color read apart. uniterm now sets Ghostty's window padding itself, at Ghostty's defaults of 2 points and
+  unbalanced, since the stripes are placed by it. A change of the text size reports the commands as changed, since the
+  rows move with no change in which command holds each. A click, a drag, and a right-click on the gutter go to the
+  terminal as they came, until M4 takes the right-click for the menu. (work-queue, best guess)
+- 2026-12-22: Amended "How the patch hands over positions". It named the patch's own check as the only trigger. A change
+  of the text size moves rows with no change the check sees. A command that ends while a program holds the alternate
+  screen sends no action either, so the status bar and the inspector kept the old exit code. uniterm now asks again at
+  both, with no change to the patch. (work-queue, best guess)
+- 2026-12-22: A click or a drag on the gutter is sent to the terminal without its Command key. The gutter's press lands
+  in the first column, so a Command-click beside a link there opened it in one gesture, which the rule that a click opens
+  only a shown target forbids. (work-queue, best guess)
+- 2026-12-22: Amended "Which command the copy commands and the jump act on". It said the palette, the menu, and a key
+  act on the jump's target "while the view stays on it", and that the jumps move from the target when there is one. It
+  did not say when the view stops staying, what a jump with nowhere to go does, or whether the idle prompt and a trimmed
+  command are stops. The text now says each. The target ends with its first row, so that a copy never acts on a command
+  whose start the user cannot see. (work-queue, best guess)
+- 2026-12-22: Amended "What a command without marks shows, or with marks that are wrong". It did not say what a held
+  key, a remapped key, a sheet, or the open palette does. A remapped key follows the default key's rule, over keeping
+  uniterm's rule that a remap consumes its key, since that rule would take Command keys from a full screen program.
+  The palette rule covers an applet's default key on Cmd-Up and Cmd-Down only. A remap and uniterm's own keys keep the
+  palette's rules. (work-queue, best guess)
+- 2026-12-22: The jumps sit in the Terminal menu, apart from Clear Screen by a separator. A tab with no session leaves
+  them unavailable with no reason, as it does Clear Screen. The arrowhead's accent is the theme's blue, the color of
+  uniterm's selection and of the focused pane's border, which is also a running stripe's color. The shapes and widths
+  tell the two apart. (work-queue, best guess)
+- 2026-12-22: Amended "Which command the copy commands and the jump act on". It said: "The jumps move from the target
+  when there is one, and from the top of the view when there is none." With every prompt on the screen and the view at
+  the bottom, the top of the view is above them all, so Cmd-Up did nothing. The same text already rejects the top of the
+  view for copies, since it picks an old command there. A jump back from the bottom now lands on the newest command that
+  ran or runs. (work-queue, best guess)
+- 2026-12-22: Amended "Which command the copy commands and the jump act on" and M3. The target lasted while its prompt
+  was in view, also after newer commands ran below it, so a keyed copy would have acted on the older marked command over
+  the last finished one. A command that starts in the tab now ends the target. (work-queue, best guess)
+- 2026-12-22: Amended "What a command without marks shows, or with marks that are wrong". Its example said "This shell
+  sends no prompt marks.", which blames a shell before its first prompt, and a tab that runs a program has no shell. A
+  shell tab now says it has sent none, and a program tab has its own wording. A remapped key on the alternate screen now
+  runs no other item on the same key, since ADR-04 has a user's remap win over every default. (work-queue, best guess)
+- 2026-12-23: Amended "What copy output copies". It set no end for the read of a running command. A command that prints
+  faster than the copy reads would never end, and the text gathered would grow without bound. A read now ends where
+  the output stood when the copy began, which the patch tracks, over a fixed cap on the text gathered, which cuts a
+  large finished output too. (work-queue, best guess)
+- 2026-12-23: Amended "Which command the copy commands and the jump act on". It said a right-click on a command's rows
+  or stripe opens the menu, and did not say what happens under a program that reports the mouse, on a prompt that has
+  run nothing, or with AppKit's own menu items. The click goes to the program in the terminal and opens the menu on the
+  gutter. AppKit added AutoFill to the menu, which the choice that it holds the two copies only rules out.
+  (work-queue, best guess)
+- 2026-12-23: Amended "What a command without marks shows, or with marks that are wrong". It did not say what the copies
+  do in a tab with marks and no finished command. They are unavailable with a reason, over running and then saying why,
+  so the menu item dims and the palette row says so. (work-queue, best guess)
+- 2026-12-23: With starship in bash, a command line typed after a resize read back with the prompt's last line in front.
+  The bash script now marks a line break that `PS1` holds as it is, when `PS1` holds no `$(...)`, `${...}`, or backquote
+  to break. Sending the line on the start mark, as zsh does, was not taken. bash's preexec hook reads the line from its
+  history, which can hold an earlier line under `HISTCONTROL`, and would then copy the wrong command. (work-queue, best
+  guess)
+- 2026-12-23: Amended "What copy output copies". It did not say whether the copied text ends with a newline, and it
+  does not. A pasted final newline would run the last line in a shell without bracketed paste, and the copy of a command
+  line has none either. (work-queue, best guess)
+- 2026-12-23: Amended "What copy output copies". It did not say what a copy says when a newer copy replaces it or its
+  tab closes. It says nothing. The newer copy reports for itself, and a closed tab has nothing left to report on.
+  (work-queue, best guess)
+- 2026-12-23: Amended "Whether marks survive a restore". It said the marks file holds where each command's prompt,
+  command line, and output start, with its code and duration, and that the replay prints only marks generated from that
+  file. It now also holds where each ends and the command line the shell sent, since fish and elvish give a restored
+  command no other source for Copy Command Line. It said the patch takes a mark's duration when it has one. It takes it
+  only from a replay's mark, since nothing else writes one. It did not say how the nonce reaches the patch. It goes in
+  the surface's configuration, as patch 010's size does, over an environment variable the patch would have to remove
+  before the spawn. It did not say what happens at the replay's end. A closing mark forgets the nonce and gives what
+  follows a number of its own, since a shell that marks nothing would otherwise write its output under the last restored
+  command's stripe. The marks file also holds where such rows start, since a save after the restore would otherwise give
+  them back to that command, and the next restore would put them under its stripe and, for a command closed by no row of
+  its own, into its copied output. The walk's bound and the ADR-18 note were added too. It did not say what a quit saves
+  before the replay is shown. The launcher had not printed it, so a quit or a close right after a launch kept nothing of
+  the earlier output. That was traced with a test that failed first. It did not bound the file. (work-queue, best guess)
+- 2026-12-23: Amended M5. Its checks named the place, code, and duration in the marks file, marks from that file alone
+  in the replay, and a plain replay only for an unreadable or newer file. They now name the command line, the closing
+  mark, a file that does not fit its text, and the replay of a session that has not shown it yet. A command still
+  running at quit comes back with no code, so the status bar segment then shows none, as after any command whose shell
+  reported none. (work-queue, best guess)
+- 2026-12-23: Amended M6. Its checks now also name the review of the screenshots, both VoiceOver checks, and Copy
+  Command Line under starship in bash. M2 and M3 left the VoiceOver checks to the user, and M4 left the copy under
+  starship. The screenshot review comes from M6 itself, as in UTERM-084 M4. The last milestone now lists every check
+  that waits. (work-queue, best guess)
+- 2026-12-23: Amended M2. Its check said: "The gutter, the stripes, and the badges pass clicks and drags through to the
+  terminal, except the right-click that opens a command's context menu". The gutter drops the Command key, as the entry
+  of 2026-12-22 on that key says, and the check now names what that leaves out. (work-queue, best guess)
+- 2026-12-23: Amended "Whether marks survive a restore". It named the main thread's cost of a save and said nothing of
+  a restored session's start, which also works on the main thread. The text now states that cost and what bounds it.
+  (work-queue, best guess)
+- 2026-12-23: Widened the ADR Deviations. The ADR-18 entry said only: "A marks file of a newer version is read as no
+  commands, and the restore then removes it with its text". Other doubts, a misfit command, and an older build's sweep
+  lose data the same way. An ADR-08 entry records the wait at quit, left to the user. Impacts gained UTERM-001's
+  scrollback restore and UTERM-067's store inventory. (work-queue)
+- 2026-12-23: ADR candidate (cuts across the system): a copy that finishes later never overwrites what reached the
+  clipboard after the user asked for it. Undecided. The inspector copy and the command copy follow it. By its code the
+  screenshot copy does not, filed as `bugs/20261223-a-slow-screenshot-copy-may-overwrite-a-newer-clipboard.md`.
 
 ## References
 

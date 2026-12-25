@@ -90,15 +90,122 @@ public struct TerminalCommands: Sendable, Equatable {
   /// True while a program such as vim holds the alternate screen.
   public let isAlternateScreen: Bool
 
+  /// How many commands the shell has started. It only grows, so a change means one started, even
+  /// one that is nowhere in view.
+  public let startedCount: UInt64
+
   public init(
     visible: [TerminalCommand], lastFinished: TerminalCommandResult?, hasMarks: Bool,
-    isAlternateScreen: Bool
+    isAlternateScreen: Bool, startedCount: UInt64 = 0
   ) {
+    self.startedCount = startedCount
     self.visible = visible
     self.lastFinished = lastFinished
     self.hasMarks = hasMarks
     self.isAlternateScreen = isAlternateScreen
   }
+}
+
+/// Where one command sits in saved output, so a later session can mark it again. Every offset counts
+/// bytes of the text's UTF-8 from its start.
+public struct TerminalSavedCommand: Sendable, Equatable, Codable {
+  /// The start of the line its prompt starts on.
+  public var prompt: Int
+
+  /// Where typed text starts and where it stops, in turn, between the prompt and the output.
+  public var input: [Int]
+
+  /// Where the output starts. Nil for a prompt that ran nothing.
+  public var output: Int?
+
+  /// Where the output ends.
+  public var end: Int
+
+  /// Where rows that belong to no command start, after this one's, such as what a later session
+  /// wrote before its first prompt. Nil when the command's rows run to the next prompt.
+  public var release: Int?
+
+  /// Nil when the shell reported no code, such as for a command still running at the save.
+  public var exitCode: Int?
+
+  /// How long it ran, or had run at the save.
+  public var nanoseconds: UInt64
+
+  /// The command line the shell sent, or nil when it sent none.
+  public var line: String?
+
+  public init(
+    prompt: Int, input: [Int] = [], output: Int? = nil, end: Int, release: Int? = nil,
+    exitCode: Int? = nil, nanoseconds: UInt64 = 0, line: String? = nil
+  ) {
+    self.prompt = prompt
+    self.input = input
+    self.output = output
+    self.end = end
+    self.release = release
+    self.exitCode = exitCode
+    self.nanoseconds = nanoseconds
+    self.line = line
+  }
+}
+
+/// A terminal's output as plain text, with where each command is in it.
+public struct TerminalScrollback: Sendable, Equatable {
+  public var text: String
+
+  /// In the order of the text. Empty for output with no marks, which shows as plain text.
+  public var commands: [TerminalSavedCommand]
+
+  public init(text: String, commands: [TerminalSavedCommand] = []) {
+    self.text = text
+    self.commands = commands
+  }
+
+  /// True when the commands fit the text: in order, not overlapping, each offset inside the text
+  /// and between two characters, and each prompt at the start of a line. A replay marks nothing
+  /// otherwise, since a mark in a wrong place gives a wrong result.
+  public var commandsFitText: Bool { fits(pastEnd: false) }
+
+  /// `pastEnd` lets an offset point past the text, as the terminal does for the line after its
+  /// last one.
+  func fits(pastEnd: Bool) -> Bool {
+    let bytes = Array(text.utf8)
+    let count = bytes.count
+    var previous = 0
+
+    // Each offset in turn, without a list built for each command, since a save checks them all.
+    func follows(_ offset: Int) -> Bool {
+      guard offset >= previous, pastEnd || offset <= count else { return false }
+
+      previous = offset
+
+      // A byte that continues a character starts with the bits 10.
+      return offset >= count || bytes[offset] & 0xC0 != 0x80
+    }
+
+    for command in commands {
+      guard follows(command.prompt), command.input.allSatisfy(follows),
+        command.output.map(follows) ?? true, follows(command.end),
+        command.release.map(follows) ?? true
+      else { return false }
+
+      if command.prompt > 0, command.prompt <= count,
+        bytes[command.prompt - 1] != UInt8(ascii: "\n")
+      {
+        return false
+      }
+
+      if let code = command.exitCode, Int32(exactly: code) == nil { return false }
+    }
+
+    return true
+  }
+}
+
+/// Which way a jump goes from where it starts.
+public enum TerminalCommandJump: Sendable, Equatable {
+  case previous
+  case next
 }
 
 public enum TerminalCommandPart: Sendable, Equatable {
@@ -109,8 +216,8 @@ public enum TerminalCommandPart: Sendable, Equatable {
   case output
 }
 
-/// Where a read of a command goes on. Only the session that made it can use it, and a newer read
-/// ends it.
+/// Where a read of a command goes on. Only the session that made it can use it. The session keeps
+/// one, so a newer output read that comes in more than one piece ends it.
 public struct TerminalCommandReadPosition: Sendable, Equatable {
   let rawValue: UInt64
 }
@@ -124,6 +231,34 @@ public struct TerminalCommandText: Sendable, Equatable {
 
   /// True when scrollback no longer holds the start of the text.
   public let isTrimmed: Bool
+}
+
+/// How a copy of a command's line or output to the clipboard went. Only `copied` wrote it.
+public enum TerminalCommandCopyOutcome: Sendable, Equatable {
+  /// `trimmed` says that scrollback no longer held the start of the text, so what was left of it
+  /// was copied.
+  case copied(trimmed: Bool)
+
+  /// A newer copy took its place.
+  case superseded
+
+  /// Something else wrote the clipboard after the copy began.
+  case clipboardChanged
+
+  /// No row holds the command.
+  case gone
+
+  /// The command printed nothing.
+  case nothingToCopy
+
+  /// The prompt ran nothing, or its shell never told what the line was.
+  case lineUnknown
+
+  /// The session closed.
+  case closed
+
+  /// The text could not be read, or the clipboard did not take it.
+  case failed
 }
 
 /// Why a command could not be read.

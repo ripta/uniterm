@@ -183,12 +183,18 @@ struct Command {
   let listedInPalette: Bool
 
   let isAvailable: @MainActor (CommandContext) -> Bool
+
+  /// The command's own reason for not running. Nil for a command that gives none.
+  let unavailability: @MainActor (CommandContext) -> AppletCommandUnavailable?
+
   let run: @MainActor (CommandContext) -> Void
 
   init(
     _ id: CommandID, _ title: String, scope: CommandScope, owner: CommandOwner = .uniterm,
     key: KeyChord? = nil, menu: MenuPlacement? = nil, listedInPalette: Bool = true,
     isAvailable: @escaping @MainActor (CommandContext) -> Bool = { _ in true },
+    unavailability: @escaping @MainActor (CommandContext) -> AppletCommandUnavailable? = { _ in nil
+    },
     run: @escaping @MainActor (CommandContext) -> Void
   ) {
     self.id = id
@@ -199,6 +205,7 @@ struct Command {
     self.menu = menu
     self.listedInPalette = listedInPalette
     self.isAvailable = isAvailable
+    self.unavailability = unavailability
     self.run = run
   }
 }

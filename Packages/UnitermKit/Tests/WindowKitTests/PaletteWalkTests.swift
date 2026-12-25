@@ -15,6 +15,7 @@ extension FakeApplet {
       AppletCommand(
         name: "clear", title: "Clear Screen", home: .applet,
         isAvailable: { ($0 as? FakeApplet)?.canPerformText == true },
+        unavailable: { ($0 as? FakeApplet)?.commandReason },
         run: { applet in
           guard let fake = applet as? FakeApplet else { return }
 
@@ -340,6 +341,18 @@ final class PaletteWalkTests: XCTestCase {
     XCTAssertEqual(fixture.center.history.count, posted + 1)
     XCTAssertEqual(
       lastMessage, "\u{201C}Clear Screen\u{201D} did not run, because it is not available now.")
+  }
+
+  /// Catches a walked row that shows no reason of its command's own.
+  func testAForeignRowShowsItsCommandsReason() throws {
+    let target = try open("other", from: controller.focusedPane)
+    try applet(target).commandReason = AppletCommandUnavailable(
+      reason: "Nothing to clear.", key: .consumed)
+
+    controller.showCommandPalette()
+
+    XCTAssertEqual(entry(.otherClear)?.isEnabled, false)
+    XCTAssertEqual(entry(.otherClear)?.reason, "Nothing to clear.")
   }
 
   /// Catches a command that runs in a pane other than the one shown outlined. The target the row

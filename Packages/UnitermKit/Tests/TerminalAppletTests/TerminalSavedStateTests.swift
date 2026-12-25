@@ -226,7 +226,14 @@ final class TerminalSavedStateTests: XCTestCase {
 
     try quiet("title", .titleChanged("building"))
     try quiet("link hover", .linkHovered("https://example.com"))
-    try quiet("failed command", .commandFinished(exitCode: 2, duration: .seconds(1)))
+    let failing = try XCTUnwrap(applet.tabs[applet.selectedTabIndex].session as? FakeSession)
+    failing.commandsAnswer = TerminalCommands(
+      visible: [],
+      lastFinished: TerminalCommandResult(
+        number: TerminalCommandNumber(rawValue: 1), exitCode: 2, duration: .seconds(1)),
+      hasMarks: true, isAlternateScreen: false)
+    try quiet("failed command", .commandsChanged)
+    XCTAssertEqual(applet.tabs[applet.selectedTabIndex].failedExitCode, 2)
     try quiet("remote host", .remoteHostReported("example.com"))
 
     var revision = applet.savedStateRevision

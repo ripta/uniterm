@@ -433,10 +433,17 @@ final class CommandPaletteView: NSView, NSTextFieldDelegate, NSTableViewDataSour
     KeyChord("k", .control): .kind,
   ]
 
+  /// True while the palette is active and its field takes what is typed.
+  var holdsKeyboard: Bool {
+    guard isActive, let editor = field.currentEditor() else { return false }
+
+    return window?.firstResponder === editor
+  }
+
   /// Takes a key that belongs to the palette while its field holds the keyboard. The window asks
   /// before any view, so a terminal that takes Control chords as input never sees it.
   func handleKey(_ event: NSEvent) -> Bool {
-    guard isActive, let editor = field.currentEditor(), window?.firstResponder === editor,
+    guard holdsKeyboard,
       let category = Self.keywordKeys[
         KeyChord(event.charactersIgnoringModifiers ?? "", event.modifierFlags)]
     else { return false }

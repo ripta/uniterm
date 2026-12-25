@@ -37,6 +37,8 @@ final class ReplFakeSession: TerminalSession {
   var workingDirectory: String?
   var gridSize = TerminalGridSize(columns: 80, rows: 24)
 
+  var onContextMenu: (@MainActor (NSEvent) -> Bool)?
+
   /// What libghostty reports for any program with no prompt marks: always running. The REPL must
   /// never read it.
   var isRunningSomething = true
@@ -191,6 +193,13 @@ final class ReplAppletTests: XCTestCase {
     applet.authorityDidChange(.none)
 
     XCTAssertTrue(applet.publishedTabs.first.markers.isEmpty)
+  }
+
+  /// Catches a REPL that offers the terminal's command menu, though it marks no commands.
+  func testTheReplOffersNoCommandMenu() {
+    let applet = makeApplet()
+
+    XCTAssertNil(engine.sessions[0].onContextMenu, "\(applet.publishedTabs.first.title)")
   }
 
   /// Catches a helper that starts on a grid its pane does not have. A restart matters most, since the

@@ -283,6 +283,80 @@ final class CommandPaletteTests: XCTestCase {
       "\u{201C}Clear Screen\u{201D} did not run, because it is not available now.")
   }
 
+  /// Catches a row that dims with no word why, one that loses its reason once chosen, and a choice
+  /// refused without the command's own reason.
+  func testAReasonedCommandShowsItsReasonAndPostsItWhenChosen() throws {
+    let why = AppletCommandUnavailable(reason: "Nothing to clear.", key: .consumed)
+    controller.showCommandPalette()
+    type("clear screen")
+
+    let chosen = try XCTUnwrap(entry(.fakeClear))
+    try applet(controller.focusedPane).commandReason = why
+    let posted = fixture.center.history.count
+
+    palette.onChoose?(chosen)
+
+    XCTAssertFalse(palette.isHidden)
+    XCTAssertEqual(entry(.fakeClear)?.isEnabled, false)
+    XCTAssertEqual(entry(.fakeClear)?.reason, "Nothing to clear.")
+    XCTAssertTrue(rowValues().contains { $0?.contains("Nothing to clear.") == true })
+    XCTAssertEqual(fixture.center.history.count, posted + 1)
+    XCTAssertEqual(
+      fixture.center.history.last?.text,
+      "\u{201C}Clear Screen\u{201D} did not run. Nothing to clear.")
+    XCTAssertEqual(try applet(controller.focusedPane).textActions, [])
+  }
+
+  /// Command-Up, as the keyboard sends it.
+  private func commandUp() throws -> NSEvent {
+    try XCTUnwrap(
+      NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: [.command, .numericPad, .function],
+        timestamp: 0, windowNumber: controller.window?.windowNumber ?? 0, context: nil,
+        characters: "\u{F700}", charactersIgnoringModifiers: "\u{F700}", isARepeat: false,
+        keyCode: 126))
+  }
+
+  /// Catches an applet's Command-Up that acts on the pane behind the open palette, or that leaves
+  /// the field's caret where it was.
+  func testCommandUpStaysWithTheFieldOfTheOpenPalette() throws {
+    installMenu()
+    let fake = try applet(controller.focusedPane)
+    let window = try XCTUnwrap(controller.window)
+
+    controller.showCommandPalette()
+    type("clear")
+    let editor = try XCTUnwrap(palette.field.currentEditor())
+    editor.selectedRange = NSRange(location: 5, length: 0)
+
+    XCTAssertTrue(window.performKeyEquivalent(with: try commandUp()))
+
+    XCTAssertEqual(fake.jumps, 0)
+    XCTAssertFalse(palette.isHidden)
+    XCTAssertEqual(editor.selectedRange.location, 0)
+
+    controller.hideCommandPalette(restoringFocus: true)
+
+    XCTAssertTrue(window.performKeyEquivalent(with: try commandUp()))
+    XCTAssertEqual(fake.jumps, 1)
+  }
+
+  /// Catches the field keeping a key the user put on a command, which every other remap dismisses
+  /// the palette to run.
+  func testARemappedKeyOnCommandUpStillRunsFromTheOpenPalette() throws {
+    installMenu()
+    MenuKeyMatch.isRemapped = { ($0 as? CommandMenuItem)?.commandID == .fakeJumpUp }
+    defer { MenuKeyMatch.isRemapped = MenuKeyMatch.hasUserKeyEquivalent }
+
+    controller.showCommandPalette()
+
+    let window = try XCTUnwrap(controller.window)
+    XCTAssertTrue(window.performKeyEquivalent(with: try commandUp()))
+
+    XCTAssertTrue(palette.isHidden)
+    XCTAssertEqual(try applet(controller.focusedPane).jumps, 1)
+  }
+
   /// Catches a pane-gone row chosen in the palette that says so twice, or that stays up. The
   /// palette hides and the gone-pane message is the only one posted.
   func testChoosingACommandWhosePaneClosedHidesAndPostsOneMessage() throws {

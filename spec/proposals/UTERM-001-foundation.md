@@ -375,6 +375,7 @@ restore nothing after Cmd-Q. Saving on quit only loses the layout on a crash or 
 it back. A property list is as correct, but harder to read and diff. Scrollback is a scope addition. It would write
 terminal output, which often holds secrets, to disk. Replaying it would also open an escape-sequence injection path.
 Changed by the user on 2026-11-26; see Decision Log.
+Superseded in part by UTERM-085; see Decision Log.
 
 ### Guarding a close that would kill running processes
 
@@ -1362,6 +1363,9 @@ Added 2026-11-01 by amendment. It can run before or after the user records M9.
 - 2026-12-21: Superseded in part by UTERM-085. The terminal's exit code segment showed a failed code from any shell's
   marks. UTERM-085 takes marks only from the tab's own shell, so a remote shell reached from such a tab no longer shows
   its failed exit codes there.
+- 2026-12-23: Superseded in part by UTERM-085. The scrollback restore of 2026-11-26 had a quit save each tab's
+  scrollback as plain text, and a launch show that text. A tab with commands now has a marks file beside the text, the
+  launch replays marks and command lines with it, and a replay not yet shown is saved again.
 
 ## References
 

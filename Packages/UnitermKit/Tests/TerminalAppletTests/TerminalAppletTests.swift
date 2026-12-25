@@ -39,6 +39,77 @@ final class FakeSession: TerminalSession {
   var title = ""
   var workingDirectory: String?
   var gridSize = TerminalGridSize(columns: 80, rows: 24)
+
+  /// Where the fake says its grid is drawn, for the applet's stripes and details.
+  var gridGeometry: TerminalGridGeometry? = TerminalGridGeometry(
+    cellSize: CGSize(width: 8, height: 16), origin: CGPoint(x: 2, y: 2))
+
+  /// What `commands` answers, and how many times it was asked.
+  var commandsAnswer: TerminalCommands?
+  var commandQueries = 0
+
+  func commands() -> TerminalCommands? {
+    commandQueries += 1
+    return commandsAnswer
+  }
+
+  /// The command lines `readCommand` answers with.
+  var commandLines: [TerminalCommandNumber: String] = [:]
+
+  func readCommand(
+    _ number: TerminalCommandNumber, part: TerminalCommandPart,
+    from position: TerminalCommandReadPosition?, maxRows: Int
+  ) throws(TerminalCommandReadError) -> TerminalCommandText {
+    guard let line = commandLines[number] else { throw .lineUnknown }
+
+    return TerminalCommandText(text: line, next: nil, isTrimmed: false)
+  }
+
+  /// What each jump asked for, the command it answers with, and what moving there does.
+  var jumps: [(direction: TerminalCommandJump, from: TerminalCommandNumber?)] = []
+  var jumpAnswer: TerminalCommandNumber?
+  var onJump: (@MainActor () -> Void)?
+
+  func jumpToCommand(_ direction: TerminalCommandJump, from: TerminalCommandNumber?)
+    -> TerminalCommandNumber?
+  {
+    jumps.append((direction, from))
+    onJump?()
+
+    return jumpAnswer
+  }
+
+  /// Every copy asked for, and how it goes. A test sets `copyAnswer`.
+  var copies: [(number: TerminalCommandNumber, part: TerminalCommandPart)] = []
+  var copyAnswer: TerminalCommandCopyOutcome = .copied(trimmed: false)
+  var onContextMenu: (@MainActor (NSEvent) -> Bool)?
+
+  func copyCommand(_ number: TerminalCommandNumber, part: TerminalCommandPart)
+    -> Task<TerminalCommandCopyOutcome, Never>
+  {
+    copies.append((number, part))
+
+    let answer = copyAnswer
+    return Task { answer }
+  }
+
+  /// The text the applet sent to the child.
+  var sent: [String] = []
+
+  var forwarded: [NSEvent.EventType] = []
+
+  func forwardMouse(_ event: NSEvent) { forwarded.append(event.type) }
+
+  /// Reports a command that ended, as the engine does once the command's end mark is read.
+  func finishCommand(exitCode: Int?) {
+    commandsAnswer = TerminalCommands(
+      visible: [],
+      lastFinished: TerminalCommandResult(
+        number: TerminalCommandNumber(rawValue: 1), exitCode: exitCode, duration: .seconds(1)),
+      hasMarks: true, isAlternateScreen: false)
+    onEvent?(.commandsChanged)
+  }
+
   var isRunningSomething = false
   var hasExited = false
   var closed = false
@@ -47,7 +118,7 @@ final class FakeSession: TerminalSession {
 
   init(launch: TerminalLaunch) { self.launch = launch }
 
-  func send(text: String) {}
+  func send(text: String) { sent.append(text) }
   var acceptsInput = true
   func perform(_ action: TerminalAction) {}
   func resize(to size: CGSize) {}
@@ -70,6 +141,13 @@ final class FakeSession: TerminalSession {
   /// What `scrollbackText` answers.
   var scrollback: String?
   func scrollbackText() -> String? { scrollback }
+
+  /// The commands that come with `scrollback`.
+  var savedCommands: [TerminalSavedCommand] = []
+
+  func scrollbackWithCommands() -> TerminalScrollback? {
+    scrollback.map { TerminalScrollback(text: $0, commands: savedCommands) }
+  }
 
   /// What `captureFrame` gives, and how many times it was asked. A test sets `holdsFrames` to
   /// finish the requests itself, in any order.
@@ -152,7 +230,8 @@ final class TerminalAppletTests: XCTestCase {
   /// Catches a shell that starts on a grid its pane does not have. Each way a tab starts must pass
   /// the size its view then gets: the first tab, a second tab, whose start brings the tab bar into
   /// view, and a tab reopened beside one other. A shell started 28 points too tall would be resized
-  /// after it drew.
+  /// after it drew. The command gutter takes 8 points of the width from the start, so a shell never
+  /// starts wider than its terminal.
   func testEachTabStartsAtTheSizeItsViewGets() async throws {
     let engine = FakeEngine()
     let applet = TerminalApplet(engine: engine, directories: .testing(home: NSHomeDirectory()))
@@ -163,13 +242,13 @@ final class TerminalAppletTests: XCTestCase {
 
     applet.start(origin: .user)
 
-    XCTAssertEqual(engine.areas.map(\.size), [CGSize(width: 500, height: 300)])
+    XCTAssertEqual(engine.areas.map(\.size), [CGSize(width: 492, height: 300)])
     XCTAssertEqual(engine.sessions[0].view.frame.size, engine.areas[0].size)
 
     let second = try XCTUnwrap(applet.openResolvedTab())
 
     XCTAssertEqual(
-      engine.areas.last?.size, CGSize(width: 500, height: 300 - AppletTabBar.height))
+      engine.areas.last?.size, CGSize(width: 492, height: 300 - AppletTabBar.height))
     XCTAssertEqual(engine.sessions[1].view.frame.size, engine.areas[1].size)
 
     _ = await applet.closeTabs(ids: [second])
@@ -178,7 +257,7 @@ final class TerminalAppletTests: XCTestCase {
 
     XCTAssertEqual(engine.areas.count, 3)
     XCTAssertEqual(
-      engine.areas.last?.size, CGSize(width: 500, height: 300 - AppletTabBar.height))
+      engine.areas.last?.size, CGSize(width: 492, height: 300 - AppletTabBar.height))
     XCTAssertEqual(engine.sessions.last?.view.frame.size, engine.areas.last?.size)
   }
 
@@ -583,7 +662,8 @@ final class TerminalAppletTests: XCTestCase {
     XCTAssertEqual(applet.segments, [AppletSegment(symbolName: "folder", text: "tmp")])
     XCTAssertEqual(host.changes, 1)
 
-    session.onEvent?(.commandFinished(exitCode: 2, duration: .seconds(1)))
+    session.finishCommand(exitCode: 2)
+    applet.commandRefresh.flushNow()
     XCTAssertEqual(
       applet.segments,
       [
@@ -592,7 +672,8 @@ final class TerminalAppletTests: XCTestCase {
       ])
     XCTAssertEqual(host.changes, 2)
 
-    session.onEvent?(.commandFinished(exitCode: 0, duration: .seconds(1)))
+    session.finishCommand(exitCode: 0)
+    applet.commandRefresh.flushNow()
     XCTAssertEqual(applet.segments, [AppletSegment(symbolName: "folder", text: "tmp")])
     XCTAssertEqual(host.changes, 3)
   }
@@ -1010,7 +1091,8 @@ final class TerminalAppletTests: XCTestCase {
 
   /// Catches a terminal that draws under the tab bar. The bar is 28 points. A 300 point applet gives
   /// 272 to the terminal while there are two tabs and all 300 with one. A hidden tab's terminal
-  /// keeps the pane's size too, so its program never draws at a stale width.
+  /// keeps the pane's size too, so its program never draws at a stale width. The command gutter
+  /// takes 8 points at the left.
   func testTheTerminalFillsWhatTheBarLeaves() async throws {
     let (applet, engine, _, _) = makeApplet()
 
@@ -1019,19 +1101,19 @@ final class TerminalAppletTests: XCTestCase {
     }
 
     applet.view.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
-    XCTAssertEqual(frame(of: engine.sessions[0]), NSRect(x: 0, y: 0, width: 400, height: 300))
+    XCTAssertEqual(frame(of: engine.sessions[0]), NSRect(x: 8, y: 0, width: 392, height: 300))
 
     applet.openResolvedTab()
-    XCTAssertEqual(frame(of: engine.sessions[1]), NSRect(x: 0, y: 28, width: 400, height: 272))
-    XCTAssertEqual(frame(of: engine.sessions[0]), NSRect(x: 0, y: 28, width: 400, height: 272))
+    XCTAssertEqual(frame(of: engine.sessions[1]), NSRect(x: 8, y: 28, width: 392, height: 272))
+    XCTAssertEqual(frame(of: engine.sessions[0]), NSRect(x: 8, y: 28, width: 392, height: 272))
 
     applet.view.frame = NSRect(x: 0, y: 0, width: 500, height: 200)
-    XCTAssertEqual(frame(of: engine.sessions[1]), NSRect(x: 0, y: 28, width: 500, height: 172))
-    XCTAssertEqual(frame(of: engine.sessions[0]), NSRect(x: 0, y: 28, width: 500, height: 172))
+    XCTAssertEqual(frame(of: engine.sessions[1]), NSRect(x: 8, y: 28, width: 492, height: 172))
+    XCTAssertEqual(frame(of: engine.sessions[0]), NSRect(x: 8, y: 28, width: 492, height: 172))
 
     let closed = await applet.closeCurrentTab()
     XCTAssertEqual(closed, .closed)
-    XCTAssertEqual(frame(of: engine.sessions[0]), NSRect(x: 0, y: 0, width: 500, height: 200))
+    XCTAssertEqual(frame(of: engine.sessions[0]), NSRect(x: 8, y: 0, width: 492, height: 200))
   }
 
   /// Catches a new tab that starts elsewhere than the tab it was opened from, or lands at the end.
@@ -1570,7 +1652,7 @@ final class TerminalAppletTests: XCTestCase {
   func testSegmentsReflectTheSelectedTab() {
     let (applet, engine, host, first) = makeApplet()
     first.onEvent?(.workingDirectoryChanged("/var/tmp"))
-    first.onEvent?(.commandFinished(exitCode: 2, duration: .seconds(1)))
+    first.finishCommand(exitCode: 2)
 
     applet.openResolvedTab(in: "/var/tmp")
     XCTAssertEqual(applet.segments, [AppletSegment(symbolName: "folder", text: "tmp")])

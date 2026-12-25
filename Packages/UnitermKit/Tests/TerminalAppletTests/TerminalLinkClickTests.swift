@@ -240,7 +240,8 @@ final class TerminalLinkClickTests: XCTestCase {
     let label = try XCTUnwrap(
       find(TerminalLinkPreview.labelIdentifier, in: applet.view) as? NSTextField)
 
-    applet.view.frame = NSRect(x: 0, y: 0, width: 420, height: 400)
+    // The preview sits right of the command gutter, so it has 420 points of a 428 point pane.
+    applet.view.frame = NSRect(x: 0, y: 0, width: 428, height: 400)
     hover(session, address)
 
     XCTAssertTrue(label.stringValue.hasPrefix(head + "/"), label.stringValue)
@@ -250,7 +251,7 @@ final class TerminalLinkClickTests: XCTestCase {
     XCTAssertGreaterThanOrEqual(
       label.frame.width, ceil(neededSize(of: label).width), "AppKit cuts the text it was given")
 
-    applet.view.frame = NSRect(x: 0, y: 0, width: 160, height: 400)
+    applet.view.frame = NSRect(x: 0, y: 0, width: 168, height: 400)
     hover(session, nil)
     hover(session, address)
 

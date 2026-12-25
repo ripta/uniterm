@@ -265,6 +265,7 @@ matches, so "No Terminal pane in this window" would show Clear Screen for a quer
 
 This leaves undone: a row dimmed because the walked pane's own check fails shows no reason, as a dimmed row of the
 focused pane's type shows none today. Applet commands declare no reason text.
+Superseded in part by UTERM-085; see Decision Log.
 
 ### Titles shared across applet types
 
@@ -624,6 +625,8 @@ it, "Title the viewers' pane-local Open 'Open in This Pane…'". The checks mean
 - 2026-12-05: The user confirmed the removal of the query-time focused-type tier. Typing "open" selects uniterm's Open
   File or Folder first, and a focused viewer's Open in This Pane lists below it on an equal match. The empty-query
   order still lists the focused pane's commands first.
+- 2026-12-22: Superseded in part by UTERM-085. A dimmed row showed a reason only from uniterm. An applet command may now
+  declare its own, which its row shows also when the walked pane's check is what dims it.
 
 ## References
 

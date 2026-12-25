@@ -216,14 +216,18 @@ extension MainWindowController {
       switch walk {
       case .own:
         entry.isEnabled = commands.isAvailable(command.id, in: context)
+        entry.reason = commands.unavailability(of: command.id, in: context)?.reason
         distance = 0
 
       case .originGone:
         entry.isEnabled = commands.isAvailable(command.id, in: context)
+        entry.reason = commands.unavailability(of: command.id, in: context)?.reason
 
       case .walked(let pane, let edges):
-        entry.isEnabled = commands.isAvailable(
-          command.id, in: CommandContext(controller: self, pane: pane))
+        let walked = CommandContext(controller: self, pane: pane)
+
+        entry.isEnabled = commands.isAvailable(command.id, in: walked)
+        entry.reason = commands.unavailability(of: command.id, in: walked)?.reason
         entry.walkTarget = pane
         entry.targetName = layoutName(of: pane)
         distance = edges
@@ -440,7 +444,7 @@ extension MainWindowController {
 
       guard commands.isAvailable(id, in: context) else {
         updateCommandPaletteInPlace()
-        postCommandUnavailable(for: entry.title)
+        postCommandUnavailable(for: entry.title, of: id, in: context)
         return
       }
 
@@ -449,7 +453,7 @@ extension MainWindowController {
       // Giving the keyboard back moves focus, which a command's check may read. A refusal here is
       // rare, but it is never silent.
       if commands.attempt(id, in: context) == .unavailable {
-        postCommandUnavailable(for: entry.title)
+        postCommandUnavailable(for: entry.title, of: id, in: context)
       }
 
     case .originGone:
@@ -476,7 +480,7 @@ extension MainWindowController {
 
       guard commands.isAvailable(id, in: context) else {
         updateCommandPaletteInPlace()
-        postCommandUnavailable(for: entry.title)
+        postCommandUnavailable(for: entry.title, of: id, in: context)
         return
       }
 
@@ -484,7 +488,7 @@ extension MainWindowController {
       paneArea.focus(pane)
 
       if commands.attempt(id, in: context) == .unavailable {
-        postCommandUnavailable(for: entry.title)
+        postCommandUnavailable(for: entry.title, of: id, in: context)
       }
     }
   }
