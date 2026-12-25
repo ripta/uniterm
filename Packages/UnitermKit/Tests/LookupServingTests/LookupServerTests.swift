@@ -17,8 +17,11 @@ private struct ScriptedLookups: LookupOperations {
   func info(_ path: LookupPath) -> Result<LookupInfo, LookupFailure> { onInfo(path) }
 
   func list(
-    _ path: LookupPath, wanted: () -> Bool, batch: ([LookupEntry]) -> Void
+    _ path: LookupPath, opened: (LookupPath?) -> Bool, wanted: () -> Bool,
+    batch: ([LookupEntry]) -> Void
   ) -> LookupFailure? {
+    guard opened(path) else { return nil }
+
     if let listing {
       listing(wanted, batch)
     } else {
@@ -108,8 +111,9 @@ final class LookupServerTests: XCTestCase {
         [LookupEntry(name: asked.bytes == raw ? name : Data("wrong".utf8), kind: .folder)]
       }))
 
-    try channel.send(.list(request: 1, path: path))
+    try channel.send(.list(request: 1, listing: .plain, path: path))
 
+    XCTAssertEqual(try channel.receive().message, .folder(request: 1, realPath: path))
     XCTAssertEqual(
       try channel.receive().message,
       .entries(request: 1, entries: [LookupEntry(name: name, kind: .folder)]))
@@ -262,7 +266,8 @@ final class LookupServerTests: XCTestCase {
 
     let path = try XCTUnwrap(LookupPath("/a"))
 
-    try channel.send(.list(request: 1, path: path))
+    try channel.send(.list(request: 1, listing: .plain, path: path))
+    XCTAssertEqual(try channel.receive().message, .folder(request: 1, realPath: path))
     XCTAssertEqual(
       try channel.receive().message,
       .entries(request: 1, entries: [LookupEntry(name: Data("a".utf8), kind: .folder)]))
@@ -276,6 +281,36 @@ final class LookupServerTests: XCTestCase {
     release.signal()
 
     XCTAssertEqual(try channel.receive().message, .withdrawn(request: 1))
+  }
+
+  /// Catches a held listing that reads its names before uniterm says to, so a change between the
+  /// read and the watch is missed, and one that never ends once it is withdrawn instead.
+  func testAHeldListingReadsNoNameUntilItMayProceed() throws {
+    let read = DispatchSemaphore(value: 0)
+    let channel = try serve(
+      ScriptedLookups(listing: { _, batch in
+        read.signal()
+        batch([LookupEntry(name: Data("a".utf8), kind: .folder)])
+      }))
+    let path = try XCTUnwrap(LookupPath("/a"))
+
+    for request in [UInt64(1), 2] {
+      try channel.send(.list(request: request, listing: .held, path: path))
+      XCTAssertEqual(try channel.receive().message, .folder(request: request, realPath: path))
+    }
+
+    XCTAssertEqual(read.wait(timeout: .now() + 0.2), .timedOut)
+
+    try channel.send(.proceed(request: 1))
+    XCTAssertEqual(
+      try channel.receive().message,
+      .entries(request: 1, entries: [LookupEntry(name: Data("a".utf8), kind: .folder)]))
+    XCTAssertEqual(try channel.receive().message, .listed(request: 1))
+
+    try channel.send(.withdraw(request: 2))
+    XCTAssertEqual(try channel.receive().message, .withdrawn(request: 2))
+    XCTAssertEqual(read.wait(timeout: .now()), .success)
+    XCTAssertEqual(read.wait(timeout: .now()), .timedOut, "the withdrawn listing was read")
   }
 
   /// Catches a second request under a number that is still out, whose replies uniterm could not

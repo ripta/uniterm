@@ -2,7 +2,7 @@
 
 **Status:** accepted
 **Created:** 2026-12-22
-**Updated:** 2026-12-24
+**Updated:** 2026-12-25
 
 ## Dependencies
 
@@ -17,9 +17,11 @@
 
 ## Impacts
 
-- UTERM-050 — its rule that the app has one directory resolver. The explorer checks its folders through a second, so
-  its paths parked on a dead mount delay no other check. UTERM-050 is implemented, so its text stays as the record of
-  what shipped. "How an applet meets the rule" and its M2 carry a "Superseded in part by UTERM-087" marker.
+- UTERM-050 — its rule that the app has one directory resolver. The explorer checked its folders through a second, so
+  its paths parked on a dead mount delayed no other check. It now checks them through the lookup helpers of UTERM-089,
+  and the app has one resolver again. UTERM-050 is implemented, so its text stays as the record of what shipped. "How an
+  applet meets the rule" and its M2 carry a "Superseded in part by UTERM-087" marker. Amended 2026-12-25; see Decision
+  Log.
 - UTERM-015 — its catalog rule that no two applets claim one type at one rank. "Several applets may offer one type below
   its owner" relaxes it to one owner per type. UTERM-015 is implemented, so its text stays as the record of what
   shipped. It has its "Superseded in part by UTERM-087" marker, added when M7 changed the rule.
@@ -40,6 +42,13 @@
   terminal's check of a directory behaves the same way for a call in the kernel. An explorer request still waiting for a
   slot is withdrawn at the close and never starts, as is a folder check that a later move replaces. Amended
   2026-12-24; see Decision Log.
+  **Pending override:** UTERM-089 M3 changed what this entry describes, and the user has not accepted the change. Folder
+  checks and listings run in the lookup helpers of that proposal, so a call that does not answer parks in a helper, and
+  that proposal's "ADR Deviations" covers it. The start of a folder's watch still runs in uniterm. A start parked in the
+  kernel when the pane closes may return after the close, or never, including one behind a macOS permission prompt.
+  uniterm cannot end it, so it is neither bounded nor visible. At most 8 starts can be parked for each mount point, with
+  no total, where the entry above says at most 8 calls of each kind. M4 of that proposal moves the watch start into the
+  helper, which is planned to remove this. Recommended by work-queue (UTERM-089 M3).
 - ADR-05 P4, no carve-out: the end of a folder's watch runs after its pane has closed, and nothing waits for it or shows
   it. At most 8 ends run at once. Should 8 hang, later ends wait, and their streams stay open with their events ignored.
   No end was seen to hang: the probes ended streams on a dead NFS mount at once. No other kind of mount that stops
@@ -51,6 +60,15 @@
   affected. A helper process that uniterm can end would remove this, and `spec/ideas.md` holds that idea under "File
   explorer: run folder calls in a helper process". Accepted by the user for now, 2026-12-24. Amended 2026-12-24; see
   Decision Log.
+  **Pending override:** UTERM-089 M3 changed what this entry describes, and the user has not accepted the change. A
+  stuck listing or folder check no longer holds back other drives. Watch starts still run in uniterm, at most 8 for each
+  mount point, with no total, where before at most 8 listings were parked in the whole app. Listings, folder checks, and
+  link lookups on one drive share 6 of its 8 places, where listings and checks had 8 each. So 6 panes or tabs whose
+  listings wait on a stuck watch start hold those places while they still want the listing. That blocks every later
+  explorer lookup on that drive, the startup disk included, and will block other applets' lookups there once they use
+  the lookup helpers. The other 2 places are kept for terminals' folder checks, which use the helpers from M7 of that
+  proposal. M4 moves the watch start into the helper, which is planned to remove the part about watches. Recommended by
+  work-queue (UTERM-089 M3).
 - ADR-07 and ADR-08, no carve-out: a drag waits on the main thread, and AppKit then reads the dragged files there. A
   drag carries at most 500 rows. It starts only once the folder and each file have answered a `stat` off the main
   thread. The main thread waits up to 0.5 seconds for that check, which is itself a wait under this ADR, on work uniterm
@@ -135,6 +153,11 @@ sorted by name. There is no other sort order and no filter.
 Rationale: the explorer starts simple. One order and no filter leave nothing to configure.
 
 **Decided by:** user, 2026-12-22
+**Pending override:** a link whose kind is not known yet sorts among the files, and takes its place among the folders
+once its drive answers that it leads to one. The user decided that for UTERM-089 on 2026-12-25, by "A listing shows its
+rows at once, and a link takes its kind when its drive answers", and its M3 builds it. Keeping the text as written means
+a listing waits for the drive of every link, so one link to a dead share holds back the whole folder. Recommended by
+work-queue (UTERM-089 M3).
 
 ### One folder per tab
 
@@ -596,9 +619,11 @@ Decision: the explorer meets these requirements, which follow from accepted ADRs
 - ADR-08: no file-system call runs on the main thread. That covers listing, stat, icon lookup, watch setup, drop
   handling, copy, move, rename, and Trash. `currentDirectory` returns a held string. Each state that waits shows that
   it waits, a refresh of rows already shown only once it has run for 0.5 seconds, and a copy or move under way shows in the pane with what it is working on.
-- ADR-07: file work runs on queues of the explorer's own, so a call that hangs on a stalled mount cannot starve
-  another applet. A very large folder is listed in batches. Only the batches in flight are bounded: every entry of a
-  listing is kept, for every tab.
+- ADR-07: folder listings, folder checks, and link lookups run in the lookup helper of their drive, and the explorer's
+  other file work runs on queues of its own. A call that hangs on a stalled mount holds back no work on another drive. A
+  lookup stuck in a helper takes one of the places that the lookups of every applet on that drive share, as "ADR
+  Deviations" of UTERM-089 says. A very large folder is listed in batches. Only the batches in flight are bounded: every
+  entry of a listing is kept, for every tab.
 - ADR-03: restoring a pane lists and watches its folders. It opens no file, and it never resumes a copy or move that a
   quit cut short.
 - ADR-06: the saved description is payload version 1, with each tab's folder and the selected tab. A later change that
@@ -616,7 +641,7 @@ Decision: the explorer meets these requirements, which follow from accepted ADRs
 - ADR-17: "New Tab", "Back", "Enclosing Folder", "Go to Home Folder", "Rename", and "Move to Trash" read the same in
   the menu, the palette, and a row's menu.
 
-Amended 2026-12-24; see Decision Log.
+Amended 2026-12-25; see Decision Log.
 
 **Decided by:** new-proposal (adr-impact), 2026-12-22
 
@@ -1712,6 +1737,20 @@ Amended 2026-12-24; see Decision Log.
   gone by the time uniterm acts, uniterm stops or asks again, and does not act on what took its place. It was part of
   ADR-19 until the user had that cut back. Undecided: it must first say what counts as the same file, and three open
   bugs that need a design call bear on it.
+- 2026-12-25 (run best guess, override pending): UTERM-089 M3 moved the explorer's folder checks and listings to the
+  lookup helpers. "Impacts" said of UTERM-050 that "The explorer checks its folders through a second" resolver, and now
+  says that the app has one resolver again. The ADR-05 P4 entry on folder checks and listings, and the ADR-07 entry on
+  eight parked calls, no longer describe what happens. The user had accepted the first on 2026-12-23 and 2026-12-24, and
+  the second for now on 2026-12-24. Their text stays, and a Pending override line beside each says what M3 changed. Part
+  of that is narrower and part is wider. A stuck listing or check no longer holds back other drives. Watch starts can
+  park 8 for each mount point with no total. The listings, checks, and link lookups of one drive share 6 places, where
+  listings and checks had 8 each.
+- 2026-12-25 (run best guess, override pending): on "Every entry is listed, folders first, sorted by name", a link whose
+  kind is not known yet sorts among the files and moves once its drive answers. The text stays, since the user decided
+  it on 2026-12-22.
+- 2026-12-25 (run best guess): "What the ADRs require of the explorer" said of ADR-07 that "file work runs on queues of
+  the explorer's own, so a call that hangs on a stalled mount cannot starve another applet". Listings, folder checks,
+  and link lookups now run in the lookup helpers, where the applets on one drive share its places.
 
 ## References
 

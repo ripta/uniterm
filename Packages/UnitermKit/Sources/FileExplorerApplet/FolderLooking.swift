@@ -1,0 +1,53 @@
+import LookupPool
+import LookupWire
+
+/// One lookup of the explorer's under way.
+protocol FolderTicket: Sendable {
+  func withdraw()
+  func setPriority(_ priority: LookupPriority)
+}
+
+/// What the explorer asks of the lookup helpers. A test supplies its own.
+protocol FolderLooking: Sendable {
+  /// Starts a lookup that a pane waits for. It returns at once, and reads the mount table, so it is
+  /// not called on the main thread.
+  func look(
+    up lookup: Lookup, priority: LookupPriority,
+    deliver: @escaping @Sendable (LookupEvent) -> Void
+  ) -> any FolderTicket
+
+  /// The volume that holds a path, read from the mount table alone.
+  func volume(of path: LookupPath) -> MountedVolume?
+}
+
+extension FolderLooking {
+  /// One answer, for a lookup that has one. A cancelled task withdraws it.
+  func answer(_ lookup: Lookup, priority: LookupPriority = .normal) async -> LookupAnswer {
+    let waiting = LookupWaiting()
+
+    return await withTaskCancellationHandler {
+      await withCheckedContinuation { continuation in
+        waiting.set(continuation)
+
+        let ticket = look(up: lookup, priority: priority) { event in
+          if case .finished(let answer) = event { waiting.resume(answer) }
+        }
+
+        waiting.set { ticket.withdraw() }
+      }
+    } onCancel: {
+      waiting.cancel()
+    }
+  }
+}
+
+extension LookupTicket: FolderTicket {}
+
+extension LookupPool: FolderLooking {
+  func look(
+    up lookup: Lookup, priority: LookupPriority,
+    deliver: @escaping @Sendable (LookupEvent) -> Void
+  ) -> any FolderTicket {
+    start(lookup, for: .pane, priority: priority, deliver: deliver)
+  }
+}

@@ -11,7 +11,7 @@ drive, so a drive that stops answering cannot hold back the others. This report 
 |---|---|
 | UTERM-089 M1 | DONE |
 | UTERM-089 M2 | DONE |
-| UTERM-089 M3 | QUEUED |
+| UTERM-089 M3 | DONE |
 | UTERM-089 M4 | QUEUED |
 | UTERM-089 M5 | QUEUED |
 | UTERM-089 M6 | QUEUED |
@@ -50,6 +50,15 @@ then pile up on the local disk until the prompt is answered.
    again fails alone. That holds unless a lookup crashes its helper 8 seconds or more after it is sent, with another
    lookup still out beside it, 8 times in a row. The lookups that were out then fail. The other choice is no limit, and
    uniterm would then start and crash helpers without end. The run set the limit, as a pending override.
+
+3. **Two deviations in UTERM-087 that the user accepted no longer describe the code.** They cover folder checks and
+   listings, and eight parked calls. Their text stays, with a pending override beside each. A stuck listing no longer
+   holds back other drives. On the stuck drive itself, listings, folder checks, and link lookups now share 6 places, where
+   listings and checks had 8 each. Six panes that wait on a stuck watch start fill them. M4 moves the watch start into the
+   helper, which is planned to remove that part.
+
+4. **A link of unknown kind sorts among the files.** UTERM-087 says that folders come first. The user's later decision on
+   links in UTERM-089 leads to this, so the older text has a pending override.
 
 ## Best guesses from the plan
 
@@ -183,3 +192,84 @@ the lock, and the script now confirms that it holds the lock.
 - For M6: the pool follows links by itself. A read scope needs a way to approve each step.
 - A possible ADR: a check that could not be done is never treated as a "no". It is a weak candidate, for the user to weigh.
 - The new test with a disk image has not run on a CI runner.
+
+## M3: explorer listings and folder checks
+
+### What landed
+
+One commit, "List folders for the File Explorer in the lookup helpers". The File Explorer lists and checks folders through
+the pool. Watches still start in uniterm.
+
+### Checks
+
+All ran on the final files, except as noted.
+
+| Check | Result |
+|---|---|
+| `make fmt`, `lint`, `check` | Pass |
+| `make test-package` | 8,523 tests, 48 skipped, 0 failures |
+| `make test-helper-sandbox`, `make fuzz` | Pass, before the review fixes, which changed nothing they cover |
+| `FileExplorerUITests`, `DirectoryWaitUITests`, `FileOpenUITests` | 28 tests, 0 failures. No session opened outside the build |
+| `proposals.py check` | Pending overrides only. One is new, on the order of rows in UTERM-087 |
+
+- **Scope:** wider than the plan by `FileOpenUITests`. The reach check found that it opens a folder in the File Explorer
+  through Open With. The change also reaches a wire format and a sandbox boundary, which the package, fuzz, and sandbox
+  tests cover.
+- **First full package run:** 4 failures, all from this change, and fixed. One test did not expect the new command. The
+  others came from test helpers that outlived their tests.
+- **Crash reports:** every one is a test's own injected fault. None was uniterm's. One is stamped before the last package
+  run began, and which run left it is not known.
+- **Test cost:** the project has no `test-cost` target.
+
+### Measurements
+
+Medians in milliseconds, before and after, from a debug build in the VM.
+
+| Case | Before | After |
+|---|---|---|
+| 50,000 files listed | 241.8 | 184.1 |
+| 45,000 files and 5,000 folders listed | 309.5 | 191.1 |
+| 1,000 links listed | 22.0 | 33.4 |
+| Every kind known among 1,000 links | 22.0 | 108.3 |
+| Main thread held on leaving a folder with 10,000 waiting lookups, before and after the review fix | 266.8 | 4.3 |
+
+With 40,000 files and 10,000 links, the main thread still has a gap of about 12 milliseconds. Moving the placing of links
+off it did not change that much, and the cause of the rest was not found.
+
+### Checks with frozen servers
+
+These ran in the VM on loopback NFS and SMB, through explorer panes in a test host. A folder that holds both mount points
+and a link to each share listed in 33 milliseconds. With 8 panes stuck on one share, a local folder listed in under 25.
+The test clicked Try Again before the stuck panes listed. The review traced that they recover with no click, and no check
+with a frozen server has shown it.
+
+### Review findings
+
+| Finding | Disposition |
+|---|---|
+| Links were placed among the rows on the main thread | Fixed |
+| Leaving a folder with many waiting links took quadratic time on the main thread | Confirmed by measurement, and fixed |
+| A link pointed elsewhere kept its old kind | Fixed |
+| Two tests no longer proved that the selected tab lists first | Fixed, and shown to fail without the priority |
+| Those tests could flake | Fixed |
+| Three behaviors had no test | Tests added, each shown to fail under a deliberate fault |
+| Two As built statements were false, and UTERM-087 had outdated text | Fixed |
+| The run had replaced two entries that the user accepted (ADR-05, ADR-07) | Restored, with pending overrides, as above |
+| A call that a closed pane leaves in a helper others wait on was not listed (ADR-05) | Entry added, as a best guess |
+| Watch starts are counted by mount point, not by mount | Left, since M4 removes them |
+
+### Best guesses
+
+- One open folder is answered in several messages.
+- A mount point shows no modified time.
+- Opening a link of unknown kind is refused with a message.
+- Reload Folder on Cmd-R is an addition.
+- The interface guidelines have a new rule that binds every applet: a view that could not check something says so, and
+  offers Try Again with a Reload command.
+- After a crash, rows are replaced once the new listing holds more of them.
+
+### Left open
+
+- For M4: "Impacts" in UTERM-089 says that the UTERM-087 entries get narrower, which is not wholly true after M3.
+- An ADR candidate is in the Decision Log: a lookup that could not be completed is neither a yes nor a no.
+- The Image Viewer's Reload Folder has no key. `spec/bugs/20261224-the-image-viewers-reload-has-no-key.md` already says so.

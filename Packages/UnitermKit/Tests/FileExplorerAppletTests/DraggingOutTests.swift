@@ -98,7 +98,7 @@ final class DraggingOutTests: XCTestCase {
         atPath: folder + "/" + link, withDestinationPath: folder + "/" + target)
     }
 
-    let pane = pane(folder, lister: FolderLister())
+    let pane = pane(folder, lister: liveLister())
     await pane.open()
     let names = files + ["sub", "Thing.app", "to-file", "to-folder", "dangling"]
     XCTAssertEqual(pane.names.count, names.count)
@@ -121,7 +121,7 @@ final class DraggingOutTests: XCTestCase {
     try manager.createSymbolicLink(
       atPath: folder + "/link", withDestinationPath: folder + "/target")
 
-    let pane = pane(folder + "/link", lister: FolderLister())
+    let pane = pane(folder + "/link", lister: liveLister())
     await pane.open()
 
     XCTAssertEqual(pane.applet.currentDirectory, folder + "/link")
@@ -144,8 +144,7 @@ final class DraggingOutTests: XCTestCase {
 
   /// Catches a row with a repaired name that travels, whose URL names no file or another one.
   func testARowWhoseNameIsNotItsBytesStaysBehind() async throws {
-    var repaired = FolderEntry.file("a\u{FFFD}")
-    repaired.hasExactName = false
+    let repaired = FolderEntry.file("a\u{FFFD}").repaired()
     let pane = pane(lister: watched(FakeFolders(["/s": [repaired, .file("b")]])))
     await pane.open()
 
@@ -157,7 +156,7 @@ final class DraggingOutTests: XCTestCase {
   func testANameThatIsNotUTF8IsNotExact() {
     func read(_ bytes: [UInt8]) -> (text: String, isExact: Bool) {
       (bytes + [0]).map { CChar(bitPattern: $0) }.withUnsafeBufferPointer {
-        FolderReader.name($0.baseAddress!)
+        FolderEntry.text(of: $0.dropLast().map { UInt8(bitPattern: $0) })
       }
     }
 
@@ -208,10 +207,7 @@ final class DraggingOutTests: XCTestCase {
   // MARK: What a drag or an open leaves behind
 
   private func repaired(_ entry: FolderEntry) -> FolderEntry {
-    var entry = entry
-    entry.hasExactName = false
-
-    return entry
+    entry.repaired()
   }
 
   /// Starts a drag of the picked rows as AppKit does, asking for each. True when any row travels.
@@ -463,10 +459,10 @@ final class DraggingOutTests: XCTestCase {
   /// Catches a tab that waits another time than its lister was made with, as when the hook by which
   /// a UI test raises the wait no longer reaches the drag.
   func testATabWaitsForItsDragAsLongAsItsListerSays() {
-    XCTAssertEqual(FolderLister().dragPatience, 0.5, "the app's own wait")
+    XCTAssertEqual(liveLister().dragPatience, 0.5, "the app's own wait")
 
     let lister = FolderLister(read: { _, _, _ in 0 }, dragPatience: 7)
-    let applet = FileExplorerApplet(showing: "/s", directories: .testing(), lister: lister)
+    let applet = FileExplorerApplet(showing: "/s", home: testHome, lister: lister)
     defer { applet.close() }
 
     XCTAssertEqual(applet.tab.patience, 7)
@@ -682,8 +678,7 @@ extension DraggingOutTests {
   /// Catches a pick of a repaired row that also picks the entry which really has that name, and
   /// then opens it.
   func testARepairedRowDoesNotPickTheEntryThatReallyHasItsName() async throws {
-    var repaired = FolderEntry.file("a\u{FFFD}")
-    repaired.hasExactName = false
+    let repaired = FolderEntry.file("a\u{FFFD}").repaired()
     let pane = pane(lister: watched(FakeFolders(["/s": [repaired, .file("a\u{FFFD}")]])))
     await pane.open()
 
@@ -699,11 +694,8 @@ extension DraggingOutTests {
 
   /// Catches a pick of one repaired row that also picks another whose name repairs to the same text.
   func testTwoRowsRepairedToOneTextArePickedApart() async throws {
-    var first = FolderEntry.file("a\u{FFFD}")
-    first.hasExactName = false
-    first.repairedFrom = [UInt8(ascii: "a"), 0xFF]
-    var second = first
-    second.repairedFrom = [UInt8(ascii: "a"), 0xFE]
+    let first = FolderEntry.file("a\u{FFFD}").repaired(0xFF)
+    let second = FolderEntry.file("a\u{FFFD}").repaired(0xFE)
 
     let pane = pane(lister: watched(FakeFolders(["/s": [first, second]])))
     await pane.open()

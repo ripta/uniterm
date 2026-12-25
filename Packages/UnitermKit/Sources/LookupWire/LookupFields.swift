@@ -5,6 +5,20 @@ extension ByteWriter {
     put(bytes: path.bytes)
   }
 
+  mutating func put(entry: LookupEntry) {
+    put(bytes: entry.name)
+    put(entry.kind.rawValue)
+    put(UInt8(entry.details == nil ? 0 : 1))
+
+    if let details = entry.details {
+      put(details.size)
+      put(UInt64(bitPattern: details.modifiedSeconds))
+      put(details.modifiedNanoseconds)
+    }
+
+    put(bytes: Data((entry.contentType ?? "").utf8))
+  }
+
   mutating func put(info: LookupInfo) {
     put(info.kind.rawValue)
     put(bytes: info.linkTarget ?? Data())
@@ -80,6 +94,15 @@ extension ByteReader {
       throw WireError.badValue("a listed name that is no entry of a folder")
     }
 
-    return LookupEntry(name: name, kind: try kind())
+    let found = try kind()
+    let details =
+      try flag()
+      ? LookupEntryDetails(
+        size: try u64(), modifiedSeconds: Int64(bitPattern: try u64()),
+        modifiedNanoseconds: try u32()) : nil
+    let type = try text(limit: LookupProtocol.maxTypeBytes)
+
+    return LookupEntry(
+      name: name, kind: found, details: details, contentType: type.isEmpty ? nil : type)
   }
 }

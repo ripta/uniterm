@@ -20,10 +20,12 @@ public struct LookupWatch: Sendable {
 public protocol LookupOperations: Sendable {
   func info(_ path: LookupPath) -> Result<LookupInfo, LookupFailure>
 
-  /// Gives the folder's names in batches, and returns nil once every one was given. It stops
-  /// between two names once `wanted` says no, and returns nil then too.
+  /// Opens the folder, gives the open folder's real path to `opened`, then its entries in batches,
+  /// and returns nil once every one was given. It reads no name when `opened` says no, and stops
+  /// between two names once `wanted` does, and returns nil then too.
   func list(
-    _ path: LookupPath, wanted: () -> Bool, batch: ([LookupEntry]) -> Void
+    _ path: LookupPath, opened: (LookupPath?) -> Bool, wanted: () -> Bool,
+    batch: ([LookupEntry]) -> Void
   ) -> LookupFailure?
 
   func watch(
@@ -49,6 +51,17 @@ public struct SystemLookups: LookupOperations {
 
   /// The mount table, read without asking any server. A test supplies its own.
   var mounts: @Sendable () -> [MountedVolume]? = { MountTable.read() }
+
+  /// `readdir`, which a test replaces to fail part way.
+  var nextEntry: @Sendable (UnsafeMutablePointer<DIR>) -> UnsafeMutablePointer<dirent>? = {
+    readdir($0)
+  }
+
+  /// `fstatat` in a listed folder, which a test replaces to record what was looked at.
+  var status: @Sendable (Int32, UnsafePointer<CChar>, UnsafeMutablePointer<stat>, Int32) -> Int32 =
+    {
+      fstatat($0, $1, $2, $3)
+    }
 
   public init() {}
 
@@ -78,7 +91,8 @@ public struct SystemLookups: LookupOperations {
   }
 
   public func list(
-    _ path: LookupPath, wanted: () -> Bool, batch: ([LookupEntry]) -> Void
+    _ path: LookupPath, opened: (LookupPath?) -> Bool, wanted: () -> Bool,
+    batch: ([LookupEntry]) -> Void
   ) -> LookupFailure? {
     let descriptor = path.withCString {
       Darwin.open($0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_NONBLOCK | O_CLOEXEC)
@@ -95,15 +109,21 @@ public struct SystemLookups: LookupOperations {
 
     defer { closedir(stream) }
 
+    let realPath = Self.path(of: descriptor)
+
+    guard opened(realPath) else { return nil }
+
+    let folder = realPath ?? path
+    var mounted = mountNames(in: folder)
     var entries: [LookupEntry] = []
-    var nameBytes = 0
+    var batchBytes = 0
 
     while true {
       guard wanted() else { return nil }
 
       errno = 0
 
-      guard let next = readdir(stream) else {
+      guard let next = nextEntry(stream) else {
         let code = errno
 
         if code != 0 { return .posix(code) }
@@ -120,36 +140,89 @@ public struct SystemLookups: LookupOperations {
       // file, so the listing fails instead.
       guard name.count <= LookupProtocol.maxNameBytes else { return .posix(ENAMETOOLONG) }
 
+      // Even a look at a mount point asks the mounted server, so nothing touches one.
+      let isMountPoint = mounted.contains { MountPaths.sameName($0, name) }
+      let entry: LookupEntry?
+
+      if isMountPoint {
+        entry = LookupEntry(name: name, kind: .folder)
+      } else {
+        entry = self.entry(
+          name, type: Int32(next.pointee.d_type), in: descriptor, folder: folder)
+      }
+
+      guard let entry else { continue }
+
+      let size = name.count + (entry.contentType?.utf8.count ?? 0)
       let isFull =
         entries.count >= LookupProtocol.maxBatchEntries
-        || nameBytes + name.count > LookupProtocol.maxBatchNameBytes
+        || batchBytes + size > LookupProtocol.maxBatchNameBytes
 
       if isFull {
         batch(entries)
         entries = []
-        nameBytes = 0
+        batchBytes = 0
+
+        // A drive can be mounted while a large folder is read.
+        mounted = mountNames(in: folder)
       }
 
-      var kind = Self.kind(entryType: Int32(next.pointee.d_type))
-
-      if kind == .unknown {
-        var found = stat()
-        let status = withUnsafeBytes(of: &next.pointee.d_name) {
-          fstatat(
-            descriptor, $0.baseAddress!.assumingMemoryBound(to: CChar.self), &found,
-            AT_SYMLINK_NOFOLLOW)
-        }
-
-        if status == 0 { kind = Self.kind(mode: found.st_mode) }
-      }
-
-      entries.append(LookupEntry(name: name, kind: kind))
-      nameBytes += name.count
+      entries.append(entry)
+      batchBytes += size
     }
 
     if !entries.isEmpty { batch(entries) }
 
     return nil
+  }
+
+  private func mountNames(in folder: LookupPath) -> [Data] {
+    MountPaths.names(mountedIn: folder.bytes, volumes: mounts() ?? [])
+  }
+
+  /// What a listed name is, with no link followed. Nil for a name removed since the folder named
+  /// it. One that cannot be looked at is still listed, with the kind the folder gave and no details,
+  /// so a folder that can be listed but not searched never looks empty.
+  private func entry(
+    _ name: Data, type: Int32, in descriptor: Int32, folder: LookupPath
+  ) -> LookupEntry? {
+    var terminated = name.map { CChar(bitPattern: $0) }
+    terminated.append(0)
+
+    var found = stat()
+    let failed = terminated.withUnsafeBufferPointer {
+      status(descriptor, $0.baseAddress!, &found, AT_SYMLINK_NOFOLLOW)
+    }
+
+    guard failed == 0 else {
+      guard errno != ENOENT else { return nil }
+
+      return LookupEntry(name: name, kind: Self.kind(entryType: type))
+    }
+
+    let kind = Self.kind(mode: found.st_mode)
+    var contentType: String?
+
+    if kind == .folder, let child = LookupPath(bytes: folder.bytes + Data("/".utf8) + name) {
+      contentType = self.contentType(of: child, isFolder: true)
+    }
+
+    return LookupEntry(
+      name: name, kind: kind,
+      details: LookupEntryDetails(
+        size: UInt64(clamping: found.st_size), modifiedSeconds: Int64(found.st_mtimespec.tv_sec),
+        modifiedNanoseconds: UInt32(clamping: found.st_mtimespec.tv_nsec)),
+      contentType: contentType)
+  }
+
+  /// The path the system gives for an open file.
+  private static func path(of descriptor: Int32) -> LookupPath? {
+    var stored = [UInt8](repeating: 0, count: Int(PATH_MAX))
+
+    guard stored.withUnsafeMutableBytes({ fcntl(descriptor, F_GETPATH, $0.baseAddress!) }) == 0
+    else { return nil }
+
+    return LookupPath(bytes: Data(stored.prefix { $0 != 0 }))
   }
 
   public func watch(
@@ -237,12 +310,7 @@ public struct SystemLookups: LookupOperations {
 
     defer { Darwin.close(descriptor) }
 
-    var stored = [UInt8](repeating: 0, count: Int(PATH_MAX))
-
-    guard stored.withUnsafeMutableBytes({ fcntl(descriptor, F_GETPATH, $0.baseAddress!) }) == 0
-    else { return .failure(.posix(errno)) }
-
-    guard let path = LookupPath(bytes: Data(stored.prefix { $0 != 0 })) else {
+    guard let path = Self.path(of: descriptor) else {
       return .failure(.posix(ENOENT))
     }
 

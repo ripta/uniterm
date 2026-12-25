@@ -2,6 +2,9 @@ import AppKit
 import AppletKit
 import AppletTestSupport
 import DirectoryTestSupport
+import LookupPool
+import LookupTestSupport
+import LookupWire
 import SourceAccess
 import Synchronization
 import XCTest
@@ -24,10 +27,10 @@ final class MovingTests: XCTestCase {
   }
 
   private func pane(
-    _ folder: String = "/s", lister: FolderLister, directories: DirectoryResolver = .testing(),
+    _ folder: String = "/s", lister: FolderLister,
     width: CGFloat = 500
   ) -> ExplorerPane {
-    let pane = ExplorerPane(folder, lister: lister, directories: directories, width: width)
+    let pane = ExplorerPane(folder, lister: lister, width: width)
     panes.append(pane)
 
     return pane
@@ -231,7 +234,9 @@ final class MovingTests: XCTestCase {
       (ENOENT, "\u{201C}/s/beta\u{201D} cannot be found."),
       (EPERM, "macOS has not allowed uniterm to read \u{201C}/s/beta\u{201D}."),
       (EACCES, "\u{201C}/s/beta\u{201D} could not be read: Permission denied."),
-      (EIO, "\u{201C}/s/beta\u{201D} could not be read: Input/output error."),
+      (
+        EIO, "\u{201C}/s/beta\u{201D} could not be checked. The drive is not answering."
+      ),
     ] {
       let folders = tree()
       folders.fail("/s/beta", with: code)
@@ -320,8 +325,9 @@ final class MovingTests: XCTestCase {
         trees: [FileExplorerDescription.tree(folder: "/s/gone")], selected: 0)
       let applet = FileExplorerApplet(
         restoring: try FileExplorerDescription.restore(description),
-        directories: .testing(exists: { $0 != "/s/gone" }),
-        lister: tree().lister)
+        home: testHome,
+        lister: tree().lister(
+          settingApplies: false, info: fakeInfo(exists: { $0 != "/s/gone" })))
       defer { applet.close() }
 
       applet.start(origin: .restore)
@@ -415,7 +421,7 @@ final class MovingTests: XCTestCase {
     try manager.createSymbolicLink(
       atPath: folder + "/link", withDestinationPath: folder + "/far/target")
 
-    let pane = pane(folder, lister: FolderLister())
+    let pane = pane(folder, lister: liveLister())
     await pane.open()
 
     pane.pick("link")

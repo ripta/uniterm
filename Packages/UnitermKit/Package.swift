@@ -291,6 +291,10 @@ let package = Package(
     .executableTarget(
       name: "LookupPoolHostFixture", dependencies: ["HelperHost", "LookupPool", "LookupWire"],
       path: "Tests/LookupPoolHostFixture"),
+    // Lookup pools for the tests of what asks them.
+    .target(
+      name: "LookupTestSupport", dependencies: ["HelperHost", "LookupPool", "LookupWire"],
+      path: "Tests/LookupTestSupport"),
     .testTarget(
       name: "LookupPoolTests",
       dependencies: [
@@ -420,13 +424,15 @@ let package = Package(
     .target(
       name: "FileExplorerApplet",
       dependencies: [
-        "AppletKit", "DirectoryResolution", "FileWatching", "SourceAccess", "StatusKit", "Theme",
+        "AppletKit", "DirectoryResolution", "FileWatching", "LookupPool", "LookupWire",
+        "SourceAccess", "StatusKit", "Theme",
       ]),
     .testTarget(
       name: "FileExplorerAppletTests",
       dependencies: [
         "DirectoryTestSupport", "FileExplorerApplet", "AppletKit", "AppletTestSupport",
-        "FileWatching", "FileWatchingTestSupport", "SourceAccess",
+        "FileWatching", "FileWatchingTestSupport", "LookupHelper", "LookupPool",
+        "LookupTestSupport", "LookupWire", "SourceAccess",
       ]),
     .target(
       name: "AppletCatalog",
@@ -441,7 +447,7 @@ let package = Package(
     .testTarget(
       name: "AppletCatalogTests",
       dependencies: [
-        "DirectoryTestSupport",
+        "DirectoryTestSupport", "LookupHelper", "LookupPool", "LookupTestSupport", "LookupWire",
         "AppletCatalog", "FileRouting", "AppletKit", "WindowKit", "BrowserApplet", "BrowserModel",
         "Preferences", "BrowserTestSupport", "TerminalApplet", "ReplApplet", "DataViewerApplet",
         "MapViewerApplet", "CanvasApplet", "FileExplorerApplet",
@@ -710,7 +716,7 @@ let package = Package(
     .testTarget(
       name: "WindowKitTests",
       dependencies: [
-        "DirectoryTestSupport",
+        "DirectoryTestSupport", "LookupHelper", "LookupPool", "LookupTestSupport", "LookupWire",
         "WindowKit", "Theme", "Preferences", "StatusKit", "AppletKit", "PaneModel", "LayoutKit",
         "FileRouting", "GeoData", "PlaceSearch", "ScriptHost", "ScriptWire", "ScriptTestSupport",
         "AppletFixtures", "ExecDriver", "ExecTestSupport", "ScriptHelper", "ControllerPackage",

@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
-import SourceAccess
+import LookupPool
+import LookupWire
 
 /// Why the pane shows a message in place of its folder's listing.
 enum FolderProblem: Equatable {
@@ -12,6 +13,9 @@ enum FolderProblem: Equatable {
 
   /// Any other failure, by its `errno`.
   case unreadable(Int32)
+
+  /// The folder could not be checked, so nothing is known of it.
+  case unchecked(LookupUnchecked)
 
   init(failure: Int32, settingApplies: Bool) {
     switch failure {
@@ -38,6 +42,9 @@ enum FolderProblem: Equatable {
 
     case .unreadable(let code):
       return "\(folder) could not be read: \(String(cString: strerror(code)))."
+
+    case .unchecked(let reason):
+      return "\(folder) could not be checked. \(reason.message)"
     }
   }
 }
@@ -47,63 +54,84 @@ enum FolderProblem: Equatable {
 /// have no switch there, so its message names no setting. That covers everything under the user's
 /// Library, even when the home folder is on a network volume.
 ///
-/// Every call here can block, so it runs on the listing's thread. It relies on `stat`, which still
-/// answers for a folder macOS has refused.
+/// Every look goes through a lookup helper, which still answers for a folder macOS has refused. Once
+/// one of them cannot be checked, no setting is named.
 enum FilesAndFolders {
   static func holds(
-    _ path: String, home: String = NSHomeDirectory(),
-    isLocal: (String) -> Bool = FilesAndFolders.isOnLocalVolume,
-    reading: RealPath.Reader = RealPath.system
-  ) -> Bool {
-    let real = resolved(path, reading: reading)
+    _ path: LookupPath, home: String = NSHomeDirectory(), looking: any FolderLooking
+  ) async -> Bool {
+    let real: LookupPath
 
-    if isAtOrUnder(real, ["\(home)/Library"]) { return false }
+    switch await looking.answer(.info(path, followsLink: true)) {
+    case .yes(.info(_, let at)): real = at
+    case .yes, .no: real = path
+    case .unchecked: return false
+    }
 
-    if !isLocal(path) { return true }
+    guard let underLibrary = await isAtOrUnder(real, ["\(home)/Library"], looking: looking),
+      !underLibrary
+    else { return false }
 
-    return isAtOrUnder(real, ["Desktop", "Documents", "Downloads"].map { "\(home)/\($0)" })
+    // A volume that the mount table does not have counts as local, so no setting is named on a
+    // guess.
+    if looking.volume(of: real)?.isLocal == false { return true }
+
+    let protected = ["Desktop", "Documents", "Downloads"].map { "\(home)/\($0)" }
+
+    return await isAtOrUnder(real, protected, looking: looking) ?? false
   }
 
   /// The folders are matched by what they are, so another spelling of one, such as another letter
-  /// case or a link into it, still counts.
-  private static func isAtOrUnder(_ path: String, _ folders: [String]) -> Bool {
-    let sought = folders.compactMap(identity(of:))
-    var current = path
+  /// case or a link into it, still counts. Nil once one could not be checked.
+  private static func isAtOrUnder(
+    _ path: LookupPath, _ folders: [String], looking: any FolderLooking
+  ) async -> Bool? {
+    var sought: [Identity] = []
+
+    for folder in folders {
+      guard let folder = LookupPath(folder) else { continue }
+
+      switch await looking.answer(.info(folder, followsLink: true)) {
+      case .yes(.info(let info, _)): sought.append(Identity(info))
+      case .yes, .no: break
+      case .unchecked: return nil
+      }
+    }
+
+    guard !sought.isEmpty else { return false }
+
+    var names = MountPaths.components(path.bytes)
 
     while true {
-      if let found = identity(of: current), sought.contains(found) { return true }
+      var bytes = Data()
 
-      let above = (current as NSString).deletingLastPathComponent
+      for name in names { bytes += Data("/".utf8) + name }
 
-      guard above != current, !above.isEmpty else { return false }
+      guard let current = LookupPath(bytes: bytes.isEmpty ? Data("/".utf8) : bytes) else {
+        return false
+      }
 
-      current = above
+      switch await looking.answer(.info(current, followsLink: true)) {
+      case .yes(.info(let info, _)):
+        if sought.contains(Identity(info)) { return true }
+
+      case .yes, .no: break
+      case .unchecked: return nil
+      }
+
+      guard !names.isEmpty else { return false }
+
+      names.removeLast()
     }
   }
 
   private struct Identity: Equatable {
-    var device: dev_t
-    var file: ino_t
-  }
+    var device: UInt64
+    var file: UInt64
 
-  private static func identity(of path: String) -> Identity? {
-    var info = stat()
-
-    guard stat(path, &info) == 0 else { return nil }
-
-    return Identity(device: info.st_dev, file: info.st_ino)
-  }
-
-  private static func resolved(_ path: String, reading: RealPath.Reader) -> String {
-    RealPath.of(path, reading: reading).value ?? path
-  }
-
-  /// A volume that cannot be asked counts as local, so no setting is named on a guess.
-  static func isOnLocalVolume(_ path: String) -> Bool {
-    var volume = statfs()
-
-    guard statfs(path, &volume) == 0 else { return true }
-
-    return volume.f_flags & UInt32(MNT_LOCAL) != 0
+    init(_ info: LookupInfo) {
+      device = info.device
+      file = info.inode
+    }
   }
 }

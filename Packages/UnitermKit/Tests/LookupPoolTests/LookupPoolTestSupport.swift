@@ -59,6 +59,11 @@ final class FakeHelper: LookupHelperLink, @unchecked Sendable {
     events(.message(LookupIncoming(message: message)))
   }
 
+  /// What a listing says before its entries.
+  func folder(_ request: UInt64, at path: String = "/synthetic") {
+    reply(.folder(request: request, realPath: LookupPath(path)))
+  }
+
   func greet(version: UInt16 = LookupProtocol.version) {
     reply(.hello(version: version))
   }
@@ -186,12 +191,20 @@ final class Recorder: @unchecked Sendable {
     lock.withLock { events.append(event) }
   }
 
+  /// The hold of each `opened` event, in order.
+  var holds: [LookupHold] {
+    lock.withLock {
+      events.compactMap { if case .opened(_, let hold) = $0 { hold } else { nil } }
+    }
+  }
+
   var all: [String] {
     lock.withLock { events.map(Recorder.describe) }
   }
 
   static func describe(_ event: LookupEvent) -> String {
     switch event {
+    case .opened: return "opened"
     case .entries(let entries):
       return
         "entries \(entries.map { String(decoding: $0.name, as: UTF8.self) }.joined(separator: ","))"
@@ -229,9 +242,9 @@ extension LookupAppMessage {
   var request: UInt64 {
     switch self {
     case .hello: return 0
-    case .info(let request, _), .list(let request, _), .watch(let request, _, _),
+    case .info(let request, _), .list(let request, _, _), .watch(let request, _, _),
       .stop(let request), .makeBookmark(let request, _), .resolveBookmark(let request, _),
-      .open(let request, _), .withdraw(let request):
+      .open(let request, _), .withdraw(let request), .proceed(let request):
       return request
     }
   }
@@ -243,13 +256,14 @@ extension LookupAppMessage {
     switch self {
     case .hello: return "hello"
     case .info(_, let path): return "info \(text(path))"
-    case .list(_, let path): return "list \(text(path))"
+    case .list(_, _, let path): return "list \(text(path))"
     case .watch(_, _, let path): return "watch \(text(path))"
     case .stop: return "stop"
     case .makeBookmark(_, let path): return "makeBookmark \(text(path))"
     case .resolveBookmark: return "resolveBookmark"
     case .open(_, let path): return "open \(text(path))"
     case .withdraw: return "withdraw"
+    case .proceed: return "proceed"
     }
   }
 }
@@ -261,15 +275,18 @@ final class Rig {
   let mounts = FakeMounts([.root, .data, .share, .other])
   let pool: LookupPool
 
-  init() {
+  init(limits: LookupPoolLimits = LookupPoolLimits()) {
     pool = LookupPool(
-      starter: starter, mounts: { [mounts] in mounts.table }, schedule: clock.schedule)
+      starter: starter, mounts: { [mounts] in mounts.table }, limits: limits,
+      schedule: clock.schedule)
   }
 
-  func ask(_ lookup: Lookup, for asker: LookupAsker = .pane) -> Recorder {
+  func ask(
+    _ lookup: Lookup, for asker: LookupAsker = .pane, priority: LookupPriority = .normal
+  ) -> Recorder {
     let recorder = Recorder()
 
-    recorder.ticket = pool.start(lookup, for: asker) { recorder.add($0) }
+    recorder.ticket = pool.start(lookup, for: asker, priority: priority) { recorder.add($0) }
     pool.settle()
 
     return recorder
@@ -279,8 +296,14 @@ final class Rig {
     ask(.info(LookupPath(path)!, followsLink: true), for: asker)
   }
 
-  func list(_ path: String, for asker: LookupAsker = .pane) -> Recorder {
-    ask(.list(LookupPath(path)!), for: asker)
+  func list(
+    _ path: String, _ listing: LookupListing = .plain, priority: LookupPriority = .normal
+  ) -> Recorder {
+    ask(.list(LookupPath(path)!, listing), priority: priority)
+  }
+
+  func list(_ path: String, for asker: LookupAsker) -> Recorder {
+    ask(.list(LookupPath(path)!, .plain), for: asker)
   }
 
   var helpers: [FakeHelper] {

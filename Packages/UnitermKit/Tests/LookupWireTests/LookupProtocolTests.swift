@@ -29,7 +29,9 @@ final class LookupProtocolTests: XCTestCase {
     let path = try path()
     let requests: [LookupAppMessage] = [
       .hello(version: LookupProtocol.version), .info(request: 1 << 40, path: path),
-      .list(request: 2, path: path), .watch(request: 3, target: .file, path: path),
+      .list(request: 2, listing: .plain, path: path),
+      .list(request: 2, listing: .held, path: path), .proceed(request: 2),
+      .watch(request: 3, target: .file, path: path),
       .watch(request: 3, target: .folder, path: path), .stop(request: 3),
       .makeBookmark(request: 4, path: path),
       .resolveBookmark(request: 5, bookmark: Data([1, 0, 2])), .open(request: 6, path: path),
@@ -42,13 +44,19 @@ final class LookupProtocolTests: XCTestCase {
       XCTAssertEqual(try LookupAppMessage.decode(type: frame.type, body: frame.body), message)
     }
 
+    let details = LookupEntryDetails(
+      size: 1 << 40, modifiedSeconds: -5, modifiedNanoseconds: 999)
     let entries = [
+      LookupEntry(
+        name: Data("b".utf8), kind: .folder, details: details, contentType: "public.folder"),
+      LookupEntry(name: Data("c".utf8), kind: .regularFile, details: details),
       LookupEntry(name: Data("a".utf8), kind: .folder),
       LookupEntry(name: Data([0xFF]), kind: .link),
     ]
     let replies: [LookupHelperMessage] = [
       .hello(version: LookupProtocol.version), .refused(text: "no"),
-      .info(request: 1, info: info), .entries(request: 2, entries: entries),
+      .info(request: 1, info: info), .folder(request: 2, realPath: path),
+      .folder(request: 2, realPath: nil), .entries(request: 2, entries: entries),
       .listed(request: 2), .watching(request: 3), .changed(request: 3),
       .bookmark(request: 4, bookmark: Data([9])),
       .resolved(request: 5, path: path, isStale: true), .opened(request: 6),

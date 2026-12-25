@@ -2,6 +2,9 @@ import AppKit
 import AppletKit
 import AppletTestSupport
 import DirectoryTestSupport
+import LookupPool
+import LookupTestSupport
+import LookupWire
 import Synchronization
 import XCTest
 
@@ -23,9 +26,10 @@ final class TabsTests: XCTestCase {
   }
 
   private func pane(
-    _ folder: String = "/s", folders: FakeFolders, directories: DirectoryResolver = .testing()
+    _ folder: String = "/s", folders: FakeFolders, info: FakeInfo? = nil
   ) async -> ExplorerPane {
-    let pane = ExplorerPane(folder, lister: folders.lister, directories: directories)
+    let pane = ExplorerPane(
+      folder, lister: folders.lister(settingApplies: false, info: info))
     panes.append(pane)
     await pane.open()
 
@@ -82,8 +86,7 @@ final class TabsTests: XCTestCase {
 
   /// Catches a new tab whose folder is gone that stays there, as only a restored tab does.
   func testANewTabWhoseFolderIsGoneStartsInHome() async throws {
-    let gone = DirectoryResolver.testing(exists: { $0 != "/s" })
-    let pane = await pane(folders: tree(), directories: gone)
+    let pane = await pane(folders: tree(), info: fakeInfo(exists: { $0 != "/s" }))
 
     try await newTab(pane)
 
@@ -243,8 +246,7 @@ final class TabsTests: XCTestCase {
 
   /// Catches a reopened tab that falls back to home, or one not selected that takes the selection.
   func testAReopenedTabKeepsAFolderThatIsGone() async throws {
-    let gone = DirectoryResolver.testing(exists: { $0 != "/s/alpha" })
-    let pane = await pane(folders: tree(), directories: gone)
+    let pane = await pane(folders: tree(), info: fakeInfo(exists: { $0 != "/s/alpha" }))
     let first = pane.tab.id
     let second = try await newTab(pane)
     pane.tab.go(to: "/s/alpha")
@@ -302,7 +304,7 @@ final class TabsTests: XCTestCase {
       restoring: .init(
         trees: ["/a", "/b", "/c"].map { FileExplorerDescription.tree(folder: $0) }, selected: 1,
         folders: ["/a", "/b", "/c"]),
-      directories: .testing(), lister: lister)
+      home: testHome, lister: lister)
 
     XCTAssertEqual(applet.currentDirectory, "/b")
     XCTAssertEqual(listed.withLock { $0 }, [])
@@ -316,101 +318,93 @@ final class TabsTests: XCTestCase {
     applet.close()
   }
 
-  /// A restored pane with tabs on `/a`, `/b`, and `/c`, whose listings all wait behind one that holds
-  /// the only slot. The check of `lastChecked` answers after the others, so its listing is asked for
-  /// last and goes ahead only when the pane puts it there.
-  private func paneWithWaitingListings(
-    selected: Int, lastChecked: Int, parked: ParkedRead
-  ) async -> (FileExplorerApplet, FolderListingRequest) {
+  /// A restored pane of `/a`, `/b`, and `/c`, with `selected` the tab that shows.
+  private func restored(_ lister: FolderLister, selected: Int) -> FileExplorerApplet {
     let paths = ["/a", "/b", "/c"]
-    let held = paths[lastChecked]
-    let gate = DirectoryGate(parking: { $0 == held })
-    let lister = FolderLister(read: parked.read(parking: { $0 == "/blocker" }), maximumInFlight: 1)
-    let blocker = lister.list("/blocker")
-    let isParked = await parked.waitUntilParked()
-    XCTAssertTrue(isParked)
 
-    let applet = FileExplorerApplet(
+    return FileExplorerApplet(
       restoring: .init(
         trees: paths.map { FileExplorerDescription.tree(folder: $0) }, selected: selected,
         folders: paths),
-      directories: gate.resolver(), lister: lister)
+      home: testHome, lister: lister)
+  }
 
-    let shown = applet.tabs.map { tab in
-      let expectation = expectation(description: "\(tab.folder.path) asked for its listing")
-      expectation.assertForOverFulfill = false
-      let onChange = tab.onChange
-      tab.onChange = { [weak tab] old in
-        onChange?(old)
+  /// Catches a restored pane whose selected tab's check waits behind the hidden ones, and a newly
+  /// selected tab whose check keeps its place behind those that wait.
+  func testTheSelectedTabsFolderIsCheckedFirst() async {
+    for (selected, chosen, first) in [(1, nil, "/b"), (0, 2, "/c")] {
+      // A check of the test's own holds the only place until every tab's check waits behind it.
+      let parked = DirectoryGate(parking: { $0 == "/blocker" })
+      defer { parked.openAll() }
 
-        if tab?.folder.state == .shown { expectation.fulfill() }
+      let checked = Mutex<[String]>([])
+      let looking = SplitLooking(
+        checks: FakeLookups(
+          list: { _, _, _ in 0 },
+          info: { path, _ in
+            checked.withLock { $0.append(path) }
+            _ = parked.check(path)
+            return .success(FakeLookups.folder(path))
+          }), checkPlaces: 1)
+      let lister = FolderLister(looking: looking)
+      let blocker = Task { await lister.check("/blocker", place: FolderCheckPlace(first: false)) }
+      await looking.asked(checks: 1)
+
+      let applet = restored(lister, selected: selected)
+      defer { applet.close() }
+
+      applet.start(origin: .restore)
+      await looking.asked(checks: 4)
+
+      if let chosen {
+        XCTAssertTrue(applet.selectTab(id: applet.publishedTabs.all[chosen].id))
       }
 
-      return expectation
+      parked.openAll()
+      await applet.settle()
+      _ = await blocker.value
+
+      XCTAssertEqual(checked.withLock { Array($0.prefix(2)) }, ["/blocker", first])
     }
-
-    applet.start(origin: .restore)
-    await fulfillment(of: shown.indices.filter { $0 != lastChecked }.map { shown[$0] }, timeout: 10)
-    gate.openAll()
-    await fulfillment(of: [shown[lastChecked]], timeout: 10)
-
-    return (applet, blocker)
   }
 
-  /// Catches a restored pane whose selected tab's listing waits behind the hidden ones.
-  func testARestoredPaneListsTheSelectedTabFirst() async {
-    let parked = ParkedRead()
-    defer { parked.release() }
+  /// Catches a restored pane whose selected tab's listing waits behind the hidden ones, and a newly
+  /// selected tab whose listing keeps its place behind those that wait.
+  func testTheSelectedTabsFolderIsListedFirst() async {
+    for (selected, chosen, first) in [(1, nil, "/b"), (0, 2, "/c")] {
+      let parked = ParkedRead()
+      defer { parked.release() }
 
-    let (applet, blocker) = await paneWithWaitingListings(
-      selected: 1, lastChecked: 1, parked: parked)
-    defer { applet.close() }
+      // Checks have places of their own, so every one answers while a read holds the only place a
+      // listing has.
+      let read = parked.read(parking: { $0 == "/blocker" })
+      let looking = SplitLooking(
+        lists: FakeLookups(list: { path, isCancelled, report in
+          read(path, isCancelled) { event in
+            if case .opened(let realPath) = event { report(.opened(realPath: realPath)) }
+          }
+        }), listPlaces: 1)
+      let lister = FolderLister(looking: looking)
+      let blocker = lister.list("/blocker")
+      let isParked = await parked.waitUntilParked()
+      XCTAssertTrue(isParked)
 
-    parked.release()
-    await applet.settle()
-    for await _ in blocker.snapshots {}
+      let applet = restored(lister, selected: selected)
+      defer { applet.close() }
 
-    XCTAssertEqual(parked.calls.prefix(2), ["/blocker", "/b"])
-  }
+      applet.start(origin: .restore)
+      await looking.asked(lists: 4)
 
-  /// Catches a restored pane that checks its tabs in their order, so the selected tab's folder waits
-  /// behind the hidden ones for a slot.
-  func testARestoredPaneChecksTheSelectedTabsFolderFirst() async {
-    let paths = ["/a", "/b", "/c"]
-    let gate = DirectoryGate()
-    let applet = FileExplorerApplet(
-      restoring: .init(
-        trees: paths.map { FileExplorerDescription.tree(folder: $0) }, selected: 1, folders: paths),
-      directories: DirectoryResolver(
-        exists: gate.check, home: "/synthetic/home", maximumChecksInFlight: 1),
-      lister: FolderLister(read: { _, _, _ in 0 }))
-    defer { applet.close() }
+      if let chosen {
+        XCTAssertTrue(applet.selectTab(id: applet.publishedTabs.all[chosen].id))
+      }
 
-    applet.start(origin: .restore)
-    let isWaiting = await gate.waitForCheck()
-    XCTAssertTrue(isWaiting)
-    XCTAssertEqual(gate.checkedPaths, ["/b"])
+      parked.release()
+      await applet.settle()
+      for await _ in blocker.snapshots {}
 
-    gate.openAll()
-    await applet.settle()
-  }
-
-  /// Catches a newly selected tab whose listing keeps its place behind those that wait.
-  func testSelectingATabMovesItsListingAheadOfThoseWaiting() async {
-    let parked = ParkedRead()
-    defer { parked.release() }
-
-    let (applet, blocker) = await paneWithWaitingListings(
-      selected: 0, lastChecked: 2, parked: parked)
-    defer { applet.close() }
-
-    XCTAssertTrue(applet.selectTab(id: applet.publishedTabs.all[2].id))
-
-    parked.release()
-    await applet.settle()
-    for await _ in blocker.snapshots {}
-
-    XCTAssertEqual(parked.calls.prefix(2), ["/blocker", "/c"])
+      XCTAssertEqual(Array(parked.calls.prefix(2)), ["/blocker", first])
+    }
   }
 
   /// Catches a program's tab that the program does not own, that keeps its owner past a change of
@@ -579,5 +573,52 @@ final class TabsTests: XCTestCase {
 
     _ = pane.applet.container.tabBar.onMenu?(first)
     XCTAssertEqual(pane.host.menuRequests, [first])
+  }
+}
+
+/// Checks and listings asked of pools of their own, so a test holds the places of one kind while
+/// the other goes on. It tells when a pool holds what was asked.
+private final class SplitLooking: FolderLooking {
+  private let checks: LookupPool
+  private let lists: LookupPool
+  private let counts = Mutex<(checks: Int, lists: Int)>((0, 0))
+  private let (changes, changed) = AsyncStream.makeStream(of: Void.self)
+
+  init(
+    checks: FakeLookups = FakeLookups(list: { _, _, _ in 0 }), checkPlaces: Int = 8,
+    lists: FakeLookups = FakeLookups(list: { _, _, _ in 0 }), listPlaces: Int = 8
+  ) {
+    self.checks = LookupPool.fake(checks, calls: checkPlaces)
+    self.lists = LookupPool.fake(lists, calls: listPlaces)
+  }
+
+  func look(
+    up lookup: Lookup, priority: LookupPriority,
+    deliver: @escaping @Sendable (LookupEvent) -> Void
+  ) -> any FolderTicket {
+    let isList = if case .list = lookup { true } else { false }
+    let ticket = (isList ? lists : checks).look(up: lookup, priority: priority, deliver: deliver)
+
+    counts.withLock { if isList { $0.lists += 1 } else { $0.checks += 1 } }
+    changed.yield()
+
+    return ticket
+  }
+
+  func volume(of path: LookupPath) -> MountedVolume? { lists.volume(of: path) }
+
+  /// Returns once that many of each kind have been asked, or after ten seconds.
+  func asked(checks: Int = 0, lists: Int = 0) async {
+    let timeout = Task { [changed] in
+      try await Task.sleep(for: .seconds(10))
+      changed.finish()
+    }
+    defer { timeout.cancel() }
+
+    var changes = changes.makeAsyncIterator()
+
+    while counts.withLock({ $0.checks < checks || $0.lists < lists }) {
+      guard await changes.next() != nil else { return XCTFail("the lookups were never asked") }
+    }
   }
 }

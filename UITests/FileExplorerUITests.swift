@@ -590,6 +590,82 @@ final class FileExplorerUITests: UnitermUITestCase {
       "the removed folder shows no message")
   }
 
+  private func plantExplorer(on folder: URL) throws {
+    try plantLayout(
+      """
+      {"version":1,"windows":[{"frame":{"x":100,"y":100,"width":900,"height":500},
+      "highWaterMark":1,"tree":{"kind":"pane","id":1,"applet":{"type":"file-explorer",
+      "version":1,"payload":{"tabs":[{"folder":"\(folder.path)"}],"selected":0}}}}]}
+      """)
+  }
+
+  /// Catches an app whose helper is missing from its bundle or cannot be reached, so a link never
+  /// takes its kind, and one that does not exit while a helper it used still runs.
+  func testALinkTakesItsKindFromALookupHelperAndTheAppStillQuits() throws {
+    let folder = try makeFolder()
+    try FileManager.default.createDirectory(
+      at: folder.appendingPathComponent("sub"), withIntermediateDirectories: false)
+    try Data(count: 10).write(to: folder.appendingPathComponent("notes"))
+    try FileManager.default.createSymbolicLink(
+      atPath: folder.appendingPathComponent("zlink").path, withDestinationPath: "sub")
+    try plantExplorer(on: folder)
+
+    let app = launchApp(arguments: ["-NSQuitAlwaysKeepsWindows", "NO"])
+    let explorer = mainWindow(in: app).descendants(matching: .any)["file-explorer-view"]
+    XCTAssertTrue(explorer.appears(timeout: 20), "no File Explorer pane")
+
+    // The link moves up among the folders once it is known to lead to one.
+    let rows = explorer.tables["file-explorer-table"].tableRows
+    let second = rows.element(boundBy: 1)
+    XCTAssertTrue(
+      second.staticTexts.matching(NSPredicate(format: "value == %@", "zlink")).firstMatch
+        .appears(timeout: 20), "the link never moved among the folders")
+    XCTAssertEqual(second.images.firstMatch.label, "folder")
+
+    XCTAssertTrue(waitForForeground(app, activating: true), "the app never became frontmost")
+    app.typeKey("q", modifierFlags: .command)
+    XCTAssertTrue(app.wait(for: .notRunning, timeout: 15), "the app did not quit")
+  }
+
+  /// Catches a pane that shows an empty folder, or home, when no lookup helper can start, and one
+  /// that offers no way to try again. It keeps the message for a person to judge.
+  func testAnExplorerWithNoHelperSaysSoAndOffersAnotherTry() throws {
+    let folder = try makeFolder()
+    try plantExplorer(on: folder)
+
+    let app = launchApp(
+      environment: ["UNITERM_LOOKUP_HELPER": folder.appendingPathComponent("none").path],
+      arguments: ["-NSQuitAlwaysKeepsWindows", "NO"])
+    let window = mainWindow(in: app)
+    let explorer = window.descendants(matching: .any)["file-explorer-view"]
+    XCTAssertTrue(explorer.appears(timeout: 20), "no File Explorer pane")
+
+    let message = explorer.staticTexts["file-explorer-message"]
+    XCTAssertTrue(
+      waitFor(message, timeout: 10) { $0.contains("could not start. Relaunch uniterm.") },
+      "the message reads \(message.value ?? "nothing")")
+    XCTAssertEqual(explorer.value as? String, folder.path, "the pane left its folder")
+
+    let retry = explorer.buttons["file-explorer-message-retry-button"]
+    XCTAssertTrue(retry.appears(timeout: 5), "no Try Again button")
+
+    settleForScreenshot()
+    keepForReview(window, check: "file-explorer-could-not-be-checked", name: "no-helper")
+
+    XCTAssertTrue(waitForForeground(app, activating: true), "the app never became frontmost")
+    retry.click()
+    XCTAssertTrue(
+      waitFor(message, timeout: 10) { $0.contains("could not start. Relaunch uniterm.") },
+      "the message went away")
+
+    let view = app.menuBars.menuBarItems["View"]
+    view.click()
+    let reload = view.menuItems["Reload Folder"]
+    XCTAssertTrue(reload.appears(timeout: 5), "the View menu has no Reload Folder")
+    XCTAssertTrue(reload.isEnabled)
+    app.typeKey(.escape, modifierFlags: [])
+  }
+
   /// Catches two folders of one name that read alike in the tab bar, a New Tab, Select Tab, tab
   /// menu, or Reopen Closed Tab that never reaches the explorer, picked folders that open in no
   /// tabs, and a relaunch that loses a tab or the selection. It keeps the tab bar, wide and narrow,

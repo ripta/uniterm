@@ -262,6 +262,17 @@ palette-cost: ghostty ## Measure the palette's main-thread send and apply, the w
 		swift test -Xswiftc -O --scratch-path ../../$(MAP_COST_SCRATCH) \
 		--filter PaletteCostTests
 
+# Each row of a listing crosses a socket from a lookup helper, so a large folder's cost rests on this
+# run. It builds folders of 50,000 files, of 45,000 files with 5,000 folders, of 1,000 links, and of
+# 20 files, and prints the time to the first rows, to the end of the listing, and to every link's
+# kind, with the longest main-thread gap, each as min/median/max over seven runs. It builds the
+# package tests with -O, so the helper is optimized too.
+.PHONY: folder-listing-cost
+folder-listing-cost: ghostty ## Measure the time to list large folders in an optimized build. Prints numbers, asserts counts
+	cd $(PACKAGE_DIR) && UNITERM_FOLDER_LISTING_COST=1 \
+		swift test -Xswiftc -O --scratch-path ../../$(MAP_COST_SCRATCH) \
+		--filter FolderListingCostTests
+
 # The diagram module's layered layout runs in a script's Janet VM. This lays out a 200-node, 300-edge
 # graph in the shim against a stand-in canvas, and prints min/median/max over five runs of the wall
 # time, the script's own time, and the peak bytes the VM held, beside the same graph drawn with no
@@ -426,7 +437,7 @@ check-async-continue-after-failure: ## Fail when a test file holds an async test
 	scripts/check-async-continue-after-failure.sh
 
 .PHONY: check-resolved-directory
-check-resolved-directory: ## Fail when a raw path could reach a terminal session start, or a resolver is built past the app's two
+check-resolved-directory: ## Fail when a raw path could reach a terminal session start, or a resolver is built past the app's one
 	scripts/check-resolved-directory.sh --self-test
 	scripts/check-resolved-directory.sh
 

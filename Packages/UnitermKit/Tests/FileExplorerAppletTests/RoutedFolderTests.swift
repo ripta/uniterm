@@ -1,6 +1,9 @@
 import AppKit
 import AppletKit
 import DirectoryTestSupport
+import LookupPool
+import LookupTestSupport
+import LookupWire
 import XCTest
 
 @testable import FileExplorerApplet
@@ -19,10 +22,11 @@ final class RoutedFolderTests: XCTestCase {
     panes = []
   }
 
-  private func pane(_ folders: FakeFolders, directories: DirectoryResolver = .testing()) async
+  private func pane(_ folders: FakeFolders, info: FakeInfo? = nil) async
     -> ExplorerPane
   {
-    let pane = ExplorerPane("/s", lister: folders.lister, directories: directories)
+    let pane = ExplorerPane(
+      "/s", lister: folders.lister(settingApplies: false, info: info))
     panes.append(pane)
     await pane.open()
 
@@ -80,7 +84,7 @@ final class RoutedFolderTests: XCTestCase {
 
   /// Catches a routed folder that is gone and opens home in its place, or shows an empty folder.
   func testARoutedFolderThatIsGoneSaysSo() async throws {
-    let pane = await pane(tree(), directories: .testing(exists: { $0 != "/s/gone" }))
+    let pane = await pane(tree(), info: fakeInfo(exists: { $0 != "/s/gone" }))
 
     pane.applet.addTab(opening: folder("/s/gone"), startDirectory: "/s/gone", for: nil)
     await pane.applet.settle()
@@ -94,8 +98,8 @@ final class RoutedFolderTests: XCTestCase {
   /// Catches a pane made for a routed folder that shows home for a folder that is gone.
   func testAPaneMadeForARoutedFolderThatIsGoneSaysSo() async throws {
     let applet = FileExplorerApplet(
-      showing: "/s/gone", directories: .testing(exists: { $0 != "/s/gone" }),
-      lister: tree().lister)
+      showing: "/s/gone", home: testHome,
+      lister: tree().lister(settingApplies: false, info: fakeInfo(exists: { $0 != "/s/gone" })))
     addTeardownBlock { @MainActor in applet.close() }
 
     applet.start(origin: .user)

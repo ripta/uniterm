@@ -3,6 +3,9 @@ import AppletKit
 import AppletTestSupport
 import DirectoryTestSupport
 import FileWatchingTestSupport
+import LookupPool
+import LookupTestSupport
+import LookupWire
 import SourceAccess
 import Synchronization
 import XCTest
@@ -72,7 +75,7 @@ final class ListingPaneTests: XCTestCase {
     width: CGFloat = 500
   ) -> FileExplorerApplet {
     let applet = FileExplorerApplet(
-      start: .resolved(.testing(folder)), directories: .testing(), lister: lister,
+      start: .resolved(.testing(folder)), home: testHome, lister: lister,
       times: clock.times, subscribe: clock.subscribe, scheduler: scheduler)
 
     let window = NSWindow(
@@ -375,7 +378,7 @@ final class ListingPaneTests: XCTestCase {
           for number in numbers {
             batch.append(.file("file\(number)"))
 
-            if batch.count == FolderReader.batchSize {
+            if batch.count == LookupProtocol.maxBatchEntries {
               report(.entries(batch))
               batch = []
             }
@@ -592,11 +595,10 @@ final class ListingPaneTests: XCTestCase {
       let reads = Mutex(0)
       let applet = pane(
         named,
-        lister: FolderLister(read: { path, isCancelled, report in
-          reads.withLock { $0 += 1 }
-
-          return FolderReader.read(path, isCancelled: isCancelled, report: report)
-        }))
+        lister: FolderLister(
+          looking: liveLookupPool(sent: { message in
+            if case .list = message { reads.withLock { $0 += 1 } }
+          })))
       applet.start(origin: .user)
       await applet.settle()
       XCTAssertEqual(applet.userFileSource, source, named)

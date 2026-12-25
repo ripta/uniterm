@@ -45,15 +45,52 @@ public struct LookupInfo: Equatable, Sendable {
   }
 }
 
+/// What the file system says of a listed name itself. A link's are the link's own.
+public struct LookupEntryDetails: Equatable, Sendable {
+  public var size: UInt64
+  public var modifiedSeconds: Int64
+  public var modifiedNanoseconds: UInt32
+
+  public init(size: UInt64, modifiedSeconds: Int64, modifiedNanoseconds: UInt32) {
+    self.size = size
+    self.modifiedSeconds = modifiedSeconds
+    self.modifiedNanoseconds = modifiedNanoseconds
+  }
+}
+
 /// One name in a listed folder.
 public struct LookupEntry: Equatable, Sendable {
   public var name: Data
+
+  /// What the name is. A link is `link`, since a listing follows none. A mount point is `folder`,
+  /// read from the mount table.
   public var kind: LookupKind
 
-  public init(name: Data, kind: LookupKind) {
+  /// Nil for a mount point, which is not looked at, and for a name that could not be looked at.
+  public var details: LookupEntryDetails?
+
+  /// The content type identifier of a folder that was looked at, which tells a package apart. Nil
+  /// for anything else, and for a name that is not valid text.
+  public var contentType: String?
+
+  public init(
+    name: Data, kind: LookupKind, details: LookupEntryDetails? = nil, contentType: String? = nil
+  ) {
     self.name = name
     self.kind = kind
+    self.details = details
+    self.contentType = contentType
   }
+}
+
+/// How a folder is listed.
+public enum LookupListing: UInt8, Sendable, Equatable {
+  /// The entries follow the folder's path at once.
+  case plain = 0
+
+  /// The entries wait until uniterm says to go on, so it can watch the folder before the first is
+  /// read. The call keeps its place meanwhile.
+  case held = 1
 }
 
 /// Why a lookup gave no answer of its own.

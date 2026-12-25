@@ -93,6 +93,7 @@ struct SpokenLink: LookupHelperLink {
 
 func describe(_ event: LookupEvent) -> String {
   switch event {
+  case .opened: return "opened"
   case .entries(let entries): return "entries \(entries.count)"
   case .restarted: return "restarted"
   case .watching: return "watching"
@@ -131,7 +132,7 @@ while let line = readLine() {
       continue
     }
 
-    let lookup: Lookup = words[3] == "list" ? .list(path) : .info(path, followsLink: true)
+    let lookup: Lookup = words[3] == "list" ? .list(path, .plain) : .info(path, followsLink: true)
 
     say("asked \(tag)")
     tickets[tag] = pool.start(lookup, for: asker) { say("event \(tag) \(describe($0))") }

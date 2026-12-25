@@ -21,7 +21,8 @@ public enum Lookup: Sendable {
   /// What is at a path. With `followsLink`, a link at the end is followed too.
   case info(LookupPath, followsLink: Bool)
 
-  case list(LookupPath)
+  /// A held listing reads no entry until the `LookupHold` of its `opened` event is released.
+  case list(LookupPath, LookupListing)
   case watch(LookupPath, target: LookupWatchTarget)
   case makeBookmark(LookupPath)
 
@@ -56,7 +57,7 @@ public enum LookupAnswer: Sendable {
 
   /// A failure the helper reported. Only what a file system says about a path it really looked at
   /// is a no. Anything else, a server that did not answer included, leaves the path unchecked.
-  init(failure: LookupFailure) {
+  public init(failure: LookupFailure) {
     guard case .posix(let code) = failure else {
       self = .no(failure)
       return
@@ -137,8 +138,38 @@ public enum LookupWatchLoss: Sendable, Equatable {
   case ended
 }
 
+/// Which waiting lookup of a drive goes first. A terminal's folder check goes before all of these.
+public enum LookupPriority: Int, Sendable {
+  /// Such as what a listed link leads to. These never take every place, so they leave room for a
+  /// listing.
+  case background
+
+  case normal
+
+  /// Such as the listing of the selected tab.
+  case first
+}
+
+/// Lets a held listing go on. It may be released from any thread, and more than once. One of a
+/// listing that was withdrawn or sent again does nothing.
+public struct LookupHold: Sendable {
+  private let body: @Sendable () -> Void
+
+  public init(_ body: @escaping @Sendable () -> Void) {
+    self.body = body
+  }
+
+  public func release() {
+    body()
+  }
+}
+
 /// What a lookup reports, in order.
 public enum LookupEvent: Sendable {
+  /// A listing's folder is open, and its entries follow. `realPath` is the path of the open folder.
+  /// A second one starts the listing over, after a crash.
+  case opened(realPath: LookupPath?, LookupHold)
+
   /// A batch of a listing.
   case entries([LookupEntry])
 

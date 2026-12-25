@@ -141,7 +141,7 @@ final class ProgramCallSweepTests: XCTestCase {
         payment: .turn(program), resolved: { _ in })
 
     case .openFile:
-      let rig = try FileOpenRig(on: run.fixture)
+      let rig = try FileOpenRig(on: run.fixture, in: self)
       let folder = try rig.subfolder("project")
 
       defer { rig.cleanUp() }

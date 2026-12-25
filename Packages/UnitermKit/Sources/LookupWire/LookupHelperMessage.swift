@@ -11,6 +11,11 @@ public enum LookupHelperMessage: Equatable, Sendable {
   case refused(text: String)
 
   case info(request: UInt64, info: LookupInfo)
+
+  /// A listing's folder is open. `realPath` is the path of the open folder, which the entries are
+  /// read from, or nil when the system gives none. It comes once, before any entry.
+  case folder(request: UInt64, realPath: LookupPath?)
+
   case entries(request: UInt64, entries: [LookupEntry])
   case listed(request: UInt64)
 
@@ -44,6 +49,7 @@ public enum LookupHelperMessage: Equatable, Sendable {
     case .opened: return 10
     case .failed: return 11
     case .withdrawn: return 12
+    case .folder: return 13
     }
   }
 
@@ -66,9 +72,14 @@ public enum LookupHelperMessage: Equatable, Sendable {
       body.put(UInt16(entries.count))
 
       for entry in entries {
-        body.put(bytes: entry.name)
-        body.put(entry.kind.rawValue)
+        body.put(entry: entry)
       }
+
+    case .folder(let request, let realPath):
+      body.put(request)
+      body.put(UInt8(realPath == nil ? 0 : 1))
+
+      if let realPath { body.put(path: realPath) }
 
     case .listed(let request), .watching(let request), .changed(let request),
       .opened(let request), .withdrawn(let request):
@@ -181,6 +192,10 @@ public enum LookupHelperMessage: Equatable, Sendable {
 
     case 12:
       message = .withdrawn(request: try reader.u64())
+
+    case 13:
+      message = .folder(
+        request: try reader.u64(), realPath: try reader.flag() ? try reader.path() : nil)
 
     default:
       throw WireError.unknownType(type)

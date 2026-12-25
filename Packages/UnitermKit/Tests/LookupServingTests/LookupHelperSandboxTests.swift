@@ -44,7 +44,9 @@ final class LookupHelperSandboxTests: XCTestCase {
   func testAFolderIsListed() throws {
     var entries: [LookupEntry] = []
 
-    try helper.channel.send(.list(request: 1, path: try path(folder)))
+    try helper.channel.send(.list(request: 1, listing: .plain, path: try path(folder)))
+    XCTAssertEqual(
+      try helper.channel.receive().message, .folder(request: 1, realPath: try path(folder)))
 
     while true {
       switch try helper.channel.receive().message {
@@ -52,13 +54,12 @@ final class LookupHelperSandboxTests: XCTestCase {
         entries += batch
 
       case .listed:
-        XCTAssertEqual(
-          entries.sorted { $0.name.lexicographicallyPrecedes($1.name) },
-          [
-            LookupEntry(name: Data("inner".utf8), kind: .folder),
-            LookupEntry(name: Data("link".utf8), kind: .link),
-            LookupEntry(name: Data("notes.txt".utf8), kind: .regularFile),
-          ])
+        let sorted = entries.sorted { $0.name.lexicographicallyPrecedes($1.name) }
+
+        XCTAssertEqual(sorted.map(\.name), ["inner", "link", "notes.txt"].map { Data($0.utf8) })
+        XCTAssertEqual(sorted.map(\.kind), [.folder, .link, .regularFile])
+        XCTAssertEqual(sorted.map(\.contentType), ["public.folder", nil, nil])
+        XCTAssertEqual(sorted.last?.details?.size, 5)
         return
 
       case let other:
@@ -82,7 +83,8 @@ final class LookupHelperSandboxTests: XCTestCase {
     var names: [Data] = []
     var batches = 0
 
-    try helper.channel.send(.list(request: 1, path: try path(many)))
+    try helper.channel.send(.list(request: 1, listing: .plain, path: try path(many)))
+    _ = try helper.channel.receive()
 
     while case .entries(_, let batch) = try helper.channel.receive().message {
       names += batch.map(\.name)
@@ -131,11 +133,15 @@ final class LookupHelperSandboxTests: XCTestCase {
     let made = try XCTUnwrap(LookupPath(bytes: Data("\(folder)/inner/".utf8) + name))
 
     XCTAssertEqual(made.withCString { mkdir($0, 0o700) }, 0)
-    try helper.channel.send(.list(request: 1, path: try path(folder + "/inner")))
+    try helper.channel.send(
+      .list(request: 1, listing: .plain, path: try path(folder + "/inner")))
+    _ = try helper.channel.receive()
 
-    XCTAssertEqual(
-      try helper.channel.receive().message,
-      .entries(request: 1, entries: [LookupEntry(name: name, kind: .folder)]))
+    guard case .entries(_, let entries) = try helper.channel.receive().message else {
+      return XCTFail("no entries")
+    }
+
+    XCTAssertEqual(entries.map(\.name), [name])
   }
 
   private func assertWatchSees(

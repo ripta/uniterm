@@ -83,11 +83,11 @@ final class LookupPoolTests: XCTestCase {
     let rig = Rig()
     let bytes = Data("/Volumes/share/".utf8) + Data([0xFF, 0xFE])
 
-    _ = rig.ask(.list(LookupPath(bytes: bytes)!))
+    _ = rig.ask(.list(LookupPath(bytes: bytes)!, .plain))
 
     let share = rig.greeted(0)
 
-    guard case .list(_, let path) = rig.sent(share)[0] else { return XCTFail() }
+    guard case .list(_, _, let path) = rig.sent(share)[0] else { return XCTFail() }
 
     XCTAssertEqual(path.bytes, bytes)
   }
@@ -142,10 +142,11 @@ final class LookupPoolTests: XCTestCase {
 
     asked = rig.sent(local)
     XCTAssertEqual(asked.map(\.summary), ["list /a/b/c"])
+    local.folder(asked[0].request)
     local.reply(.listed(request: asked[0].request))
     rig.pool.settle()
 
-    XCTAssertEqual(found.all, ["yes listed /a/b/c"])
+    XCTAssertEqual(found.all, ["opened", "yes listed /a/b/c"])
   }
 
   /// Catches `..` dropped from the text, which after a link names another folder, and which can
@@ -446,6 +447,21 @@ final class LookupPoolTests: XCTestCase {
     XCTAssertEqual(rig.sent(share).map(\.summary), ["info /Volumes/share/7"])
   }
 
+  /// Catches a lookup withdrawn before it was sent still counted as one somebody waits on, which
+  /// would keep a stuck helper for good.
+  func testLookupsWithdrawnBeforeTheyWereSentNoLongerKeepAStuckHelper() {
+    let rig = Rig()
+    let all = (0..<200).map { rig.info("/Volumes/share/\($0)") }
+    let share = rig.greeted(0)
+
+    XCTAssertEqual(rig.sent(share).count, 6)
+
+    for recorder in all.reversed() { rig.withdraw(recorder) }
+
+    rig.advance(wait)
+    XCTAssertTrue(share.isKilled)
+  }
+
   // MARK: Crashes
 
   private struct Scripted {
@@ -630,6 +646,7 @@ final class LookupPoolTests: XCTestCase {
     let share = rig.greeted(0)
     let sent = rig.sent(share)
 
+    share.folder(sent[0].request)
     share.reply(
       .entries(
         request: sent[0].request, entries: [LookupEntry(name: Data("x".utf8), kind: .folder)]))
@@ -710,6 +727,7 @@ final class LookupPoolTests: XCTestCase {
     let sent = rig.sent(first)
     let list = sent.first { $0.summary.hasPrefix("list") }!
 
+    first.folder(list.request)
     first.reply(
       .entries(
         request: list.request, entries: [LookupEntry(name: Data("x".utf8), kind: .folder)]))
@@ -728,9 +746,12 @@ final class LookupPoolTests: XCTestCase {
     let next = rig.sent(second)
 
     XCTAssertEqual(next.map(\.summary), ["list /Volumes/share/list"])
+    second.folder(next[0].request)
     second.reply(.listed(request: next[0].request))
     XCTAssertEqual(rig.sent(second).map(\.summary), ["info /Volumes/share/new"])
-    XCTAssertEqual(listing.all, ["entries x", "restarted", "yes listed /Volumes/share/list"])
+    XCTAssertEqual(
+      listing.all,
+      ["opened", "entries x", "restarted", "opened", "yes listed /Volumes/share/list"])
   }
 
   /// Catches a terminal's check, sent again or new, waiting behind the others that are sent again

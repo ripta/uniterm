@@ -4,6 +4,9 @@ import CoreServices
 import DirectoryTestSupport
 import FileWatching
 import FileWatchingTestSupport
+import LookupPool
+import LookupTestSupport
+import LookupWire
 import Synchronization
 import XCTest
 
@@ -26,18 +29,18 @@ final class RefreshTests: XCTestCase {
   }
 
   private func pane(
-    _ folder: String = "/s", lister: FolderLister, directories: DirectoryResolver = .testing(),
+    _ folder: String = "/s", lister: FolderLister,
     height: CGFloat = 300
   ) -> ExplorerPane {
     let pane = ExplorerPane(
-      folder, lister: lister, directories: directories, scheduler: scheduler, height: height)
+      folder, lister: lister, scheduler: scheduler, height: height)
     panes.append(pane)
 
     return pane
   }
 
-  private func watched(_ folders: FakeFolders) -> FolderLister {
-    folders.lister(settingApplies: false, watching: streams.watching)
+  private func watched(_ folders: FakeFolders, info: FakeInfo? = nil) -> FolderLister {
+    folders.lister(settingApplies: false, watching: streams.watching, info: info)
   }
 
   private func text(_ pane: ExplorerPane, column: Int, row: Int) throws -> String {
@@ -476,11 +479,11 @@ final class RefreshTests: XCTestCase {
   /// mounted.
   func testFocusListsARestoredTabWhoseFolderWasGone() async {
     let folders = FakeFolders(["/s": [.file("back")]])
-    let directories = DirectoryResolver.testing(exists: { _ in false })
     let applet = FileExplorerApplet(
       restoring: .init(
         trees: [FileExplorerDescription.tree(folder: "/s")], selected: 0, folders: ["/s"]),
-      directories: directories, lister: watched(folders), scheduler: scheduler)
+      home: testHome, lister: watched(folders, info: fakeInfo(exists: { _ in false })),
+      scheduler: scheduler)
     applet.start(origin: .restore)
     await applet.settle()
     XCTAssertFalse(applet.explorer.message.isHidden)
@@ -571,10 +574,7 @@ final class RefreshTests: XCTestCase {
 
     let pane = pane(
       folder,
-      lister: FolderLister(
-        read: { path, isCancelled, report in
-          FolderReader.read(path, isCancelled: isCancelled, report: report)
-        }, watching: watching))
+      lister: FolderLister(looking: liveLookupPool(), watching: watching))
     await pane.open()
 
     let shown = expectation(description: "the change shows")
@@ -603,7 +603,7 @@ final class RefreshTests: XCTestCase {
     try manager.createSymbolicLink(
       atPath: folder + "/link", withDestinationPath: folder + "/target")
 
-    let pane = pane(folder + "/link", lister: FolderLister())
+    let pane = pane(folder + "/link", lister: liveLister())
     await pane.open()
 
     func shows(_ names: [String], after change: () throws -> Void) async throws {

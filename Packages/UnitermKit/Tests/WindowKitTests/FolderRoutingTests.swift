@@ -1,5 +1,7 @@
 import AppKit
 import AppletKit
+import LookupPool
+import LookupTestSupport
 import PaneModel
 import ScriptHost
 import ScriptWire
@@ -19,7 +21,7 @@ final class FolderRoutingTests: XCTestCase {
   private func makeRig() throws -> FileOpenRig {
     let fixture = ScriptingFixture(
       declarations: ScriptingFixture.declarations + [FileExplorerApplet.typeDeclaration])
-    let rig = try FileOpenRig(on: fixture)
+    let rig = try FileOpenRig(on: fixture, in: self)
 
     addTeardownBlock { @MainActor in
       fixture.cleanUp()
@@ -199,10 +201,12 @@ final class FolderRoutingTests: XCTestCase {
     let (controller, source) = try rig.fixture.openWindow()
     let folder = try rig.subfolder("b")
 
-    rig.explorerLister = FolderLister(read: { path, _, report in
-      report(.opened(realPath: path == folder.path ? "/synthetic/outside" : path))
-      return 0
-    })
+    rig.explorerLister = FolderLister(
+      looking: LookupPool.fake(
+        FakeLookups(list: { path, _, report in
+          report(.opened(realPath: path == folder.path ? "/synthetic/outside" : path))
+          return 0
+        })))
     let (pane, _) = try await rig.ownedExplorer(showing: try rig.subfolder("a"), beside: source)
 
     rig.saveExplorerForFolders()

@@ -113,8 +113,7 @@ final class PathBarTests: XCTestCase {
   func testThePathKeepsClearOfTheHostsBadge() async {
     let folder = "/synthetic/" + String(repeating: "long-folder-name-", count: 4)
     let applet = FileExplorerApplet(
-      start: .resolved(.testing(folder)), directories: .testing(),
-      lister: .testing())
+      start: .resolved(.testing(folder)), home: testHome, lister: .testing())
     defer { applet.close() }
 
     // A pane's frame sets the applet's view by its frame, as here.

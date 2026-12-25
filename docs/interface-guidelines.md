@@ -53,6 +53,8 @@ An applet that needs something the app already has uses the shared one. It adds 
 - New Tab, Select Next Tab, Select Previous Tab, and Select Tab 1 to 9 come from the shared tab commands in
   `AppletKit/ViewerTabCommands.swift`. An applet does not declare its own copies.
 - Find uses one find bar, with the titles Find…, Find Next, and Find Previous on Cmd-F, Cmd-G, and Shift-Cmd-G.
+- A view whose folder or file could not be checked says so, gives the reason, and offers Try Again. It never shows the
+  place as empty or gone. The button's action is also a Reload command in the View menu.
 
 ## Script and Program Interfaces
 

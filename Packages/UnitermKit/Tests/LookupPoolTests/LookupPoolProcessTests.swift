@@ -116,7 +116,7 @@ final class LookupPoolProcessTests: XCTestCase {
     let began = expectation(description: "rows arrive")
     began.assertForOverFulfill = false
 
-    let ticket = pool.start(.list(try path(many)), for: .pane) { event in
+    let ticket = pool.start(.list(try path(many), .plain), for: .pane) { event in
       if case .entries = event { began.fulfill() }
     }
 

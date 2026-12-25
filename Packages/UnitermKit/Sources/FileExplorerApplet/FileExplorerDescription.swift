@@ -78,14 +78,14 @@ enum FileExplorerDescription {
 
 extension FileExplorerApplet {
   public nonisolated static func restoration(
-    directories: DirectoryResolver, lister: FolderLister
+    home: ResolvedDirectory, lister: FolderLister
   ) -> AppletRestoration {
     AppletRestoration(
       typeID: FileExplorerDescription.typeID,
       step: { try FileExplorerDescription.restore($0) },
       build: { restore in
         FileExplorerApplet(
-          restoring: restore, directories: directories, lister: lister)
+          restoring: restore, home: home, lister: lister)
       })
   }
 }

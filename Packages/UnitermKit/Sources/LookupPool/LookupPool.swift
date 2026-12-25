@@ -33,6 +33,11 @@ public final class LookupTicket: @unchecked Sendable {
     if first { pool?.withdraw(number) }
   }
 
+  /// Moves a lookup that waits, and every call it makes from now on.
+  public func setPriority(_ priority: LookupPriority) {
+    pool?.setPriority(number, to: priority)
+  }
+
   fileprivate func report(_ event: LookupEvent) {
     lock.lock()
     let gone = withdrawn
@@ -100,10 +105,17 @@ public final class LookupPool: @unchecked Sendable {
     let timer: any DispatchSourceTimer
   }
 
+  /// The volume that holds a path, read from the mount table alone.
+  public func volume(of path: LookupPath) -> MountedVolume? {
+    guard let volumes = mounts() else { return nil }
+
+    return LookupRouting.volume(of: path, in: volumes)
+  }
+
   /// Starts a lookup.
   @discardableResult
   public func start(
-    _ lookup: Lookup, for asker: LookupAsker,
+    _ lookup: Lookup, for asker: LookupAsker, priority: LookupPriority = .normal,
     deliver: @escaping @Sendable (LookupEvent) -> Void
   ) -> LookupTicket {
     lock.lock()
@@ -113,6 +125,8 @@ public final class LookupPool: @unchecked Sendable {
 
     let ticket = LookupTicket(number: numbers, pool: self, deliver: deliver)
     let request = Request(lookup: lookup, asker: asker, handle: ticket)
+
+    request.priority = priority
 
     requests[ticket.number] = request
 
@@ -128,7 +142,7 @@ public final class LookupPool: @unchecked Sendable {
   /// One answer, for a lookup that has one. A cancelled task withdraws it. A listing's entries and
   /// a watch's changes need `start`.
   public func answer(_ lookup: Lookup, for asker: LookupAsker) async -> LookupAnswer {
-    let waiting = Waiting()
+    let waiting = LookupWaiting()
 
     return await withTaskCancellationHandler {
       await withCheckedContinuation { continuation in
@@ -138,7 +152,7 @@ public final class LookupPool: @unchecked Sendable {
           if case .finished(let answer) = event { waiting.resume(answer) }
         }
 
-        waiting.set(ticket)
+        waiting.set { ticket.withdraw() }
       }
     } onCancel: {
       waiting.cancel()
@@ -159,7 +173,7 @@ public final class LookupPool: @unchecked Sendable {
 
     for drive in drives.values {
       cancelTimers(drive)
-      drive.queue = []
+      drive.queue = Queue()
       drive.line = []
       drive.current = nil
       drive.out = [:]
@@ -213,7 +227,7 @@ public final class LookupPool: @unchecked Sendable {
 
   private func path(of lookup: Lookup) -> LookupPath? {
     switch lookup {
-    case .info(let path, _), .list(let path), .watch(let path, _), .makeBookmark(let path),
+    case .info(let path, _), .list(let path, _), .watch(let path, _), .makeBookmark(let path),
       .open(let path):
       return path
 
@@ -236,7 +250,7 @@ public final class LookupPool: @unchecked Sendable {
       return
     }
 
-    let names = LookupRouting.components(asked.bytes)
+    let names = MountPaths.components(asked.bytes)
 
     // A `..` after a link means the link's target's parent, so the names before it are followed
     // first. A bookmark's calls can look past a link at the end, so its path is followed first too.
@@ -297,7 +311,7 @@ public final class LookupPool: @unchecked Sendable {
 
       if target.first == UInt8(ascii: "/") { walk.resolved = [] }
 
-      walk.remaining = LookupRouting.components(target) + walk.remaining
+      walk.remaining = MountPaths.components(target) + walk.remaining
     } else {
       guard walk.remaining.isEmpty || info.kind == .folder else {
         walkFailed(request, .no(.posix(ENOTDIR)))
@@ -396,12 +410,37 @@ public final class LookupPool: @unchecked Sendable {
       // It keeps its place until it returns, and the line goes on without it.
       if drive.current === call { stepDone(drive) }
     } else {
-      drive.queue.removeAll { $0 === call }
+      drive.queue.remove(call)
       drive.line.removeAll { $0 === call }
     }
 
     pump(drive)
     reconsider(drive)
+  }
+
+  fileprivate func setPriority(_ number: UInt64, to priority: LookupPriority) {
+    lock.lock()
+    defer { lock.unlock() }
+
+    guard let request = requests[number], request.priority != priority else { return }
+
+    request.priority = priority
+
+    guard let call = request.call else { return }
+
+    call.drive.queue.reorder(call)
+    pump(call.drive)
+  }
+
+  private func proceed(_ request: UInt64, send sends: Int) {
+    lock.lock()
+    defer { lock.unlock() }
+
+    guard let call = requests[request]?.call, call.sends == sends,
+      call.drive.out[call.number] === call
+    else { return }
+
+    send(.proceed(request: call.number), to: call.drive)
   }
 
   // MARK: Sending
@@ -428,9 +467,16 @@ public final class LookupPool: @unchecked Sendable {
   private func hasPlace(_ call: Call, on drive: Drive) -> Bool {
     guard drive.out.count < limits.callsPerDrive else { return false }
 
-    return call.isTerminalCheck
-      || drive.out.values.filter { !$0.isTerminalCheck }.count
-        < limits.callsPerDrive - limits.keptForTerminals
+    if call.isTerminalCheck { return true }
+
+    if call.isBackground,
+      drive.out.values.filter(\.isBackground).count >= limits.backgroundCalls
+    {
+      return false
+    }
+
+    return drive.out.values.filter { !$0.isTerminalCheck }.count
+      < limits.callsPerDrive - limits.keptForTerminals
   }
 
   private func pump(_ drive: Drive) {
@@ -467,12 +513,10 @@ public final class LookupPool: @unchecked Sendable {
     // While calls are sent again, only a terminal's check joins them, since places are kept for it.
     let othersJoin = drive.current == nil && drive.line.isEmpty
 
-    while let index = drive.queue.firstIndex(where: {
-      $0.isTerminalCheck && hasPlace($0, on: drive)
-    })
-      ?? (othersJoin ? drive.queue.firstIndex { hasPlace($0, on: drive) } : nil)
+    while let next = drive.queue.take(
+      terminalsOnly: !othersJoin, hasPlace: { hasPlace($0, on: drive) })
     {
-      dispatch(drive.queue.remove(at: index), on: drive)
+      dispatch(next, on: drive)
     }
   }
 
@@ -491,10 +535,10 @@ public final class LookupPool: @unchecked Sendable {
   /// What waited for a drive that is gone is routed again, so a share that was mounted again is
   /// asked through a helper of its own.
   private func reroute(_ drive: Drive) {
-    let waiting = drive.line + drive.queue
+    let waiting = drive.line + drive.queue.all
 
     drive.line = []
-    drive.queue = []
+    drive.queue = Queue()
 
     for call in waiting {
       call.request.call = nil
@@ -503,6 +547,8 @@ public final class LookupPool: @unchecked Sendable {
   }
 
   private func dispatch(_ call: Call, on drive: Drive) {
+    call.sends += 1
+    call.sawFolder = false
     drive.out[call.number] = call
     send(call.message, to: drive)
   }
@@ -571,10 +617,10 @@ public final class LookupPool: @unchecked Sendable {
 
     guard drive.helper === helper else { return }
 
-    let waiting = (drive.line + drive.queue).map(\.request)
+    let waiting = (drive.line + drive.queue.all).map(\.request)
 
     drive.line = []
-    drive.queue = []
+    drive.queue = Queue()
     stepDone(drive)
     retire(drive)
 
@@ -746,10 +792,10 @@ public final class LookupPool: @unchecked Sendable {
 
       drive.isEndedDelayed = true
 
-      let refused = (drive.line + drive.queue).filter { $0.request.asker == .noPane }
+      let refused = (drive.line + drive.queue.all).filter { $0.request.asker == .noPane }
 
       drive.line.removeAll { $0.request.asker == .noPane }
-      drive.queue.removeAll { $0.request.asker == .noPane }
+      for call in refused { drive.queue.remove(call) }
 
       for call in refused { finish(call.request, .unchecked(.driveNotAnswering)) }
 
@@ -786,7 +832,8 @@ public final class LookupPool: @unchecked Sendable {
 
       return
 
-    case .info(let request, _), .entries(let request, _), .listed(let request),
+    case .info(let request, _), .folder(let request, _), .entries(let request, _),
+      .listed(let request),
       .watching(let request), .bookmark(let request, _), .resolved(let request, _, _),
       .opened(let request), .failed(let request, _), .withdrawn(let request):
       number = request
@@ -794,6 +841,22 @@ public final class LookupPool: @unchecked Sendable {
 
     guard let call = drive.out[number], fits(incoming.message, call) else {
       crashed(drive)
+      return
+    }
+
+    if case .folder(_, let realPath) = incoming.message {
+      call.sawFolder = true
+
+      if !call.isWithdrawn {
+        let hold = LookupHold {
+          [weak self, number = call.request.handle.number, sends = call.sends]
+          in
+          self?.proceed(number, send: sends)
+        }
+
+        report(call.request, .opened(realPath: realPath, hold))
+      }
+
       return
     }
 
@@ -833,6 +896,20 @@ public final class LookupPool: @unchecked Sendable {
       return false
     }
 
+    // The folder of a listing is named once, before any of its entries.
+    switch message {
+    case .folder:
+      if case .list = call.request.lookup { return !call.sawFolder }
+
+      return false
+
+    case .entries, .listed:
+      guard call.sawFolder else { return false }
+
+    default:
+      break
+    }
+
     switch (call.request.lookup, message) {
     case (.info, .info), (.list, .entries), (.list, .listed), (.watch, .watching),
       (.makeBookmark, .bookmark), (.resolveBookmark, .resolved), (.open, .opened):
@@ -860,7 +937,7 @@ public final class LookupPool: @unchecked Sendable {
         stepped(request, info)
       } else if info.kind == .link, followsLast(request.lookup), let at = call.path {
         // No name before the link is one, so the walk starts with what was found at it.
-        var names = LookupRouting.components(at.bytes)
+        var names = MountPaths.components(at.bytes)
 
         guard let last = names.popLast() else { return }
 
@@ -901,13 +978,13 @@ public final class LookupPool: @unchecked Sendable {
         // A link that appears after its walk is counted, so a path that keeps changing ends.
         if request.walk != nil { request.links += 1 }
 
-        request.walk = Walk(remaining: LookupRouting.components(at.bytes))
+        request.walk = Walk(remaining: MountPaths.components(at.bytes))
         advance(request)
       } else {
         finish(request, LookupAnswer(failure: failure))
       }
 
-    case .hello, .refused, .entries, .watching, .changed, .withdrawn:
+    case .hello, .refused, .folder, .entries, .watching, .changed, .withdrawn:
       break
     }
   }
@@ -939,14 +1016,16 @@ public final class LookupPool: @unchecked Sendable {
   }
 }
 
-/// One caller of `answer`, resumed once.
-private final class Waiting: @unchecked Sendable {
+/// One caller that waits for one answer, resumed once.
+public final class LookupWaiting: @unchecked Sendable {
   private let lock = NSLock()
   private var continuation: CheckedContinuation<LookupAnswer, Never>?
-  private var ticket: LookupTicket?
+  private var withdraw: (@Sendable () -> Void)?
   private var isCancelled = false
 
-  func set(_ continuation: CheckedContinuation<LookupAnswer, Never>) {
+  public init() {}
+
+  public func set(_ continuation: CheckedContinuation<LookupAnswer, Never>) {
     lock.lock()
 
     let cancelled = isCancelled
@@ -958,19 +1037,20 @@ private final class Waiting: @unchecked Sendable {
     if cancelled { continuation.resume(returning: .unchecked(.withdrawn)) }
   }
 
-  func set(_ ticket: LookupTicket) {
+  /// What withdraws the lookup, which runs at once when the caller was already cancelled.
+  public func set(_ withdraw: @escaping @Sendable () -> Void) {
     lock.lock()
 
     let cancelled = isCancelled
 
-    if !cancelled { self.ticket = ticket }
+    if !cancelled { self.withdraw = withdraw }
 
     lock.unlock()
 
-    if cancelled { ticket.withdraw() }
+    if cancelled { withdraw() }
   }
 
-  func resume(_ answer: LookupAnswer) {
+  public func resume(_ answer: LookupAnswer) {
     lock.lock()
 
     let waiting = continuation
@@ -981,16 +1061,16 @@ private final class Waiting: @unchecked Sendable {
     waiting?.resume(returning: answer)
   }
 
-  func cancel() {
+  public func cancel() {
     lock.lock()
 
     isCancelled = true
 
-    let running = ticket
+    let running = withdraw
 
     lock.unlock()
 
-    running?.withdraw()
+    running?()
     resume(.unchecked(.withdrawn))
   }
 }

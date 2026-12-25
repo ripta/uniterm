@@ -4,11 +4,14 @@ import ControllerPackage
 import FileExplorerApplet
 import FileRouting
 import Foundation
+import LookupPool
+import LookupTestSupport
 import PaneModel
 import ScriptHost
 import ScriptWire
 import SourceAccess
 import StatusKit
+import XCTest
 
 @testable import WindowKit
 
@@ -106,7 +109,7 @@ final class FileOpenRig {
 
   /// The File Explorer panes the router made, and how each explorer made from here on lists.
   private(set) var explorers: [FileExplorerApplet] = []
-  var explorerLister = FolderLister()
+  var explorerLister: FolderLister
 
   /// What the tab file's preparation asks, and how many times it read a file and completed one.
   let tabFile = TabFileScript()
@@ -143,8 +146,9 @@ final class FileOpenRig {
     FileExplorerApplet.typeDeclaration,
   ]
 
-  init(on fixture: ScriptingFixture) throws {
+  init(on fixture: ScriptingFixture, in test: XCTestCase) throws {
     self.fixture = fixture
+    explorerLister = FolderLister(looking: test.liveLookupPool())
 
     folder = URL(fileURLWithPath: NSTemporaryDirectory())
       .appendingPathComponent("uniterm-file-open-\(UUID().uuidString)", isDirectory: true)
@@ -226,7 +230,7 @@ final class FileOpenRig {
   /// A real explorer in `folder`, listed by `explorerLister`.
   func explorer(showing folder: String) -> FileExplorerApplet {
     let applet = FileExplorerApplet(
-      showing: folder, directories: fixture.directories, lister: explorerLister)
+      showing: folder, home: fixture.directories.home, lister: explorerLister)
     explorers.append(applet)
 
     return applet

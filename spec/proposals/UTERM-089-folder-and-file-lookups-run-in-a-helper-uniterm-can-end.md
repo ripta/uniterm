@@ -72,6 +72,11 @@ on uniterm. A helper takes that call out of uniterm, for the lookups it does.
   Today the explorer's stuck checks take no place from a terminal's. Stuck calls on a drive, as behind one permission
   prompt on the local disk, can so hold back a new terminal on that drive. M2 keeps places for a terminal's folder
   check, which narrows this and does not remove it.
+- ADR-05 P4: a call that a closed pane leaves stuck in a helper stays there while another lookup waits on that drive,
+  since such a helper is not ended. The user decided that a helper somebody waits on is never ended, by "A stuck helper
+  ends when nobody is waiting". The call keeps one of its drive's places, so the places bound how many there can be.
+  Nothing bounds how long it lasts, and nothing shows it. Once nobody waits on the drive, the helper is ended as stuck.
+  Run best guess, 2026-12-25, which the user has not ruled on.
 
 ## Design Decisions (Settled)
 
@@ -433,9 +438,10 @@ Amended 2026-12-24; see Decision Log.
 
 ### M3: Explorer listings and folder checks
 
-**Status:** NOT STARTED
+**Status:** DONE
 
-- A folder's entries and its real path come from one open folder, in one reply.
+- A folder's entries and its real path come from one open folder. The real path is sent first, and the entries follow in
+  batches. Amended 2026-12-25; see Decision Log.
 - A listing still arrives in batches, can be cancelled, and lets the selected tab go first.
 - A folder of 50,000 entries lists without a visible delay added, by a recorded measurement.
 - No change is missed between the listing and its watch, while the watch still runs in uniterm.
@@ -444,6 +450,37 @@ Amended 2026-12-24; see Decision Log.
 - Eight stuck folders on one drive no longer hold back a listing on another.
 - A listing that could not be done shows a message with a way to try again. When no helper can start, the pane says so
   and names a relaunch.
+
+**As built:**
+
+- The File Explorer's listings, folder checks, link kinds, and permission hint go through the lookup pool. The explorer
+  has no directory resolver of its own, and reads no folder in uniterm. The message version is 3.
+- A listing is held after its real path until the watch is set up. uniterm still starts each watch, on at most 8 threads
+  for each volume. A watch start that sticks keeps its thread until it returns. Its listing keeps one of its drive's
+  calls only while the listing is still wanted.
+- The selected tab's folder check goes ahead too, and selecting another tab moves a check or listing that waits.
+- A mount point shows no modified time. A link that has not answered shows as a link, and opening it is refused with a
+  message.
+- A folder that could not be checked keeps its tab, says why, and offers Try Again. The View menu has Reload Folder on
+  Cmd-R. A new pane still starts in the home folder when its folder is found to be gone.
+- A link that was changed since its drive answered shows as a link until the drive answers again. A change is told by
+  the link's own modified time and size.
+- Links that have answered take their places among the rows off the main thread. Leaving a folder with many lookups
+  waiting takes each out of its queue without moving the others.
+- A listing read again after a crash shows nothing new until it holds more rows than the pane already shows.
+- A read that fails with an input or output error, among others, now reads as "could not be checked", not as a folder
+  that cannot be read.
+- The explorer's rule in `check-resolved-directory.sh` is gone with its resolver. The explorer's module still depends on
+  `DirectoryResolution`, for the type of the home folder, so the compiler would let it build a resolver. Check 4 of that
+  script is what prevents it.
+- Listing cost, measured before and after, is in the Decision Log. No first row came more than 7 milliseconds later.
+  Every link's kind among 1,000 links is known after about 110 milliseconds, where the whole listing took 22.
+- Checked in the macOS 26.6.2 VM with loopback NFS and SMB servers frozen, through explorer panes in a test host and not
+  the app. A folder holding both mount points and a link to each share listed in 33 milliseconds. Both links stayed
+  links while the servers were frozen, and took their kind 1.8 seconds after they answered. With 8 panes stuck on one
+  share, a local folder of 200 entries listed in 24 milliseconds on SMB and 15 on NFS. The stuck panes kept their
+  folders, and listed once the server answered. No helper remained afterwards.
+- A real server, NFSv4, AFP, and macOS 27 were not tried.
 
 ### M4: Folder watches
 
@@ -593,6 +630,42 @@ Amended 2026-12-24; see Decision Log.
 - 2026-12-25: "ADR Deviations" said of a crash of uniterm that "nothing sends the kill, so a stuck helper on any drive
   may stay until its call returns. M2 tests whether it does." M2's VM check showed that a helper stuck on NFS exits by
   itself, and one stuck on SMB stays until the server answers.
+- 2026-12-25 (run best guess): M3's check said "A folder's entries and its real path come from one open folder, in one
+  reply." One open folder is now answered in several messages, since a listing also arrives in batches, and its watch
+  has to be set up between the real path and the first entry.
+- 2026-12-25 (run best guess): a mount point shows no modified time, since reading one asks the server mounted there.
+- 2026-12-25 (run best guess): opening a link whose kind is not known yet is refused with a message. It may lead to a
+  folder, which would open in a tab, or to a file, which would open in another pane.
+- 2026-12-25 (run best guess, addition): the File Explorer has a Reload Folder command on Cmd-R, the menu form of Try
+  Again that the interface guidelines ask for. The browser and the text viewer use Cmd-R for the same action, and no
+  command uses it for another.
+- 2026-12-25 (run best guess, addition): `docs/interface-guidelines.md` gained a rule that binds every applet. A view
+  whose folder or file could not be checked says why and offers Try Again, whose action is also a Reload command in the
+  View menu. The user has not ruled on it.
+- 2026-12-25 (run best guess): the explorer's directory resolver is removed now, and the terminal's stays until M7.
+- 2026-12-25 (run best guess): the permission hint names no System Settings switch when its lookups cannot be done, or
+  take more than a second.
+- 2026-12-25 (run best guess): a listing read again after a crash is shown once it holds more rows than the pane shows,
+  or is complete, so the rows on screen do not shrink and grow back.
+- 2026-12-25: M3's listing cost, medians of repeated listings in a debug build in the VM, in milliseconds, before and
+  after the change.
+
+  | Folder | First rows | Listing end | Link kinds known | Longest main thread gap |
+  |---|---|---|---|---|
+  | 50,000 files | 2.0, 2.8 | 241.8, 184.1 | 241.8, 185.0 | 3.3, 2.9 |
+  | 45,000 files and 5,000 folders | 2.7, 3.4 | 309.5, 191.1 | 309.5, 192.0 | 4.1, 3.4 |
+  | 1,000 links | 11.0, 17.5 | 22.0, 33.4 | 22.0, 108.3 | 7.1, 5.7 |
+  | 20 entries | 0.2, 0.4 | 0.2, 0.4 | 0.2, 0.4 | 0.2, 0.4 |
+- 2026-12-25: A review of M3 found two costs of links that the table does not show. Medians in the VM, before and after
+  the fix. In a pane listing 40,000 files and 10,000 links, the first rows came after 19.4 and 18.8 milliseconds, and
+  every kind was placed after 1,086 and 1,064. The longest main thread gap was 14.0 and 12.3 milliseconds, at most 24.0
+  and 14.7, and 5.5 and 5.3 on a refresh. Placing the links among 50,000 rows took 1 to 3 milliseconds by a probe, and
+  is now done off the main thread. Leaving a folder with 10,000 lookups waiting held the main thread for 266.8 and 4.3
+  milliseconds.
+- 2026-12-25 (run best guess): "ADR Deviations" gained an entry for ADR-05 P4, on a call that a closed pane leaves stuck
+  in a helper that another lookup still waits on.
+- 2026-12-25: ADR candidate (cuts across the system): a lookup that could not be completed is neither a yes nor a no,
+  and uniterm concludes nothing from it. M6, M7, and M8 follow it. Undecided. Found in UTERM-089 M3.
 
 ## References
 

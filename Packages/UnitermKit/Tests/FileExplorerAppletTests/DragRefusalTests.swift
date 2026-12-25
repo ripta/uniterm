@@ -50,11 +50,7 @@ final class DragRefusalTests: XCTestCase {
   }
 
   private func repaired(_ name: String, _ byte: UInt8 = 0xFF) -> FolderEntry {
-    var entry = FolderEntry.file(name)
-    entry.hasExactName = false
-    entry.repairedFrom = Array(name.utf8) + [byte]
-
-    return entry
+    FolderEntry.file(name).repaired(byte)
   }
 
   private func row(_ pane: ExplorerPane, _ name: String, exact: Bool = true) throws -> Int {
