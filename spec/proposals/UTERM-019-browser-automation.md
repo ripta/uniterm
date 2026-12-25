@@ -2098,7 +2098,7 @@ Amended 2026-11-27; see Decision Log.
 - Findings note: `spec/reports/20261111-wkwebview-automation-vs-cdp.md`
 - [ADR-02](../adr/ADR-02-pane-tree-nodes-have-stable-ids.md): no addressing by index
 - [ADR-03](../adr/ADR-03-restored-state.md): restore never runs a controller's scripts
-- [ADR-04](../adr/ADR-04-uniterm-owns-key-bindings-and-terminal-config.md): synthesized keys never reach window keys
+- [ADR-04](../adr/ADR-04-configuration-and-key-ownership.md): synthesized keys never reach window keys
 - [ADR-05](../adr/ADR-05-applet-lifecycle-events-and-applet-responses.md): applet lifecycle events
 - [ADR-08](../adr/ADR-08-ui-responsiveness.md): no main-thread wait on a script or WebKit
 - [ADR-09](../adr/ADR-09-control-authority-requires-authenticated-identity-and-explicit-scope.md): each power is its
