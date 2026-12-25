@@ -30,7 +30,8 @@ smbfs_vnop_getattr, smbnode_lock                smbfs
 ```
 
 The read waited for a lock inside the SMB file system. A lookup helper that had already been killed was still in a call
-on the same share, waiting for the server. The session that captured the spindumps reports that the helper held the lock.
+on the same share, waiting for the server. The session that captured the spindumps reports that the helper held the
+lock.
 
 It is not known whether the frozen share had to hold a recent item, or whether any mounted share is enough. It is also
 not known whether other apps freeze the same way.
