@@ -986,7 +986,7 @@ UTERM-040`, and UTERM-016 becomes `implemented`. UTERM-008 carries the markers f
 - UTERM-008: the map viewer and its program commands
 - UTERM-016: map pin editing, whose document, Save, and undo this proposal reuses
 - UTERM-015: the path-reading power
-- [ADR-06](../adr/ADR-06-layout-file-versioning-and-schema-ownership.md): the payload's own version
+- [ADR-06](../adr/ADR-06-saved-state-ownership.md): the payload's own version
 - [ADR-13](../adr/ADR-13-outside-wires-stay-compatible-across-versions.md): wire compatibility for drivers
 - [ADR-14](../adr/ADR-14-a-controller-controls-what-it-opened.md): authority
 - [ADR-15](../adr/ADR-15-a-programs-operation-is-the-users.md): the decisions above rest on its rule that a program's

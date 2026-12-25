@@ -1377,7 +1377,7 @@ Added 2026-11-01 by amendment. It can run before or after the user records M9.
   terminal config
 - [ADR-05](../adr/ADR-05-applet-lifecycle-events-and-applet-responses.md): uniterm owns the applet lifecycle events,
   and each applet owns its response
-- [ADR-06](../adr/ADR-06-layout-file-versioning-and-schema-ownership.md): the layout file is versioned in two layers,
+- [ADR-06](../adr/ADR-06-saved-state-ownership.md): the layout file is versioned in two layers,
   each with one owner
 
 - Original write-up: `~/projects/private_specs/uniterm/spec/research/original-writeup.md`

@@ -84,4 +84,4 @@ update.
 - [UTERM-004](../proposals/UTERM-004-control-and-trust.md): "Exec wire format", whose exact-match rule this departs from
   for the exec wire
 - [UTERM-024](../proposals/UTERM-024-controller-input-channel.md): "Version skew", ScriptWire's exact-match rule
-- [ADR-06](ADR-06-layout-file-versioning-and-schema-ownership.md): versioning for stored layout files
+- [ADR-06](ADR-06-saved-state-ownership.md): versioning for stored layout files

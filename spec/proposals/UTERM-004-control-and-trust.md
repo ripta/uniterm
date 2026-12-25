@@ -1797,7 +1797,7 @@ Superseded in part by UTERM-033; see Decision Log.
 - [ADR-03](../adr/ADR-03-restored-state-never-runs-a-program.md): inert restored state
 - [ADR-04](../adr/ADR-04-uniterm-owns-key-bindings-and-terminal-config.md): window shortcut ownership
 - [ADR-05](../adr/ADR-05-applet-lifecycle-events-and-applet-responses.md): applet lifecycle ownership
-- [ADR-06](../adr/ADR-06-layout-file-versioning-and-schema-ownership.md): envelope and applet versioning
+- [ADR-06](../adr/ADR-06-saved-state-ownership.md): envelope and applet versioning
 - [Apple's Unix socket definitions](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/un.h):
   peer identity
 - [Apple's process identity structures](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/proc_info.h):
