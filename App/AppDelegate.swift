@@ -9,6 +9,7 @@ import DirectoryResolution
 import FileExplorerApplet
 import FileRouting
 import ImageViewerApplet
+import LookupPool
 import MapViewerApplet
 import OSLog
 import PlaceSearch
@@ -47,6 +48,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   /// Ends the app's children if the app dies without cleaning up. An orderly quit stands it down.
   private var childGuard: ChildGuardClient?
+
+  /// The one owner of the lookup helpers. A helper starts with the first lookup on its drive.
+  private let lookupPool = LookupPool()
   private var windowSet: WindowSet?
   private var routedOpener: RoutedOpener?
   private var launchOpens: LaunchOpenCoordinator?
@@ -1098,6 +1102,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     scriptHost?.stop()
     layoutPersistence?.saveForQuit()
     terminalEngine?.removeConfigFile()
+    lookupPool.endAll()
 
     // Last, so the guard sweeps nothing of an app that ended in order. After a crash it does what an
     // orderly quit does to a terminal: it continues and hangs up the session, then ends the login.

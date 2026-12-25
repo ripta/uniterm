@@ -15,6 +15,16 @@ public struct MountedVolume: Equatable, Sendable {
   public let identifier: UInt64
 
   public let isLocal: Bool
+
+  public init(
+    mountPoint: Data, source: Data, fileSystemType: String, identifier: UInt64, isLocal: Bool
+  ) {
+    self.mountPoint = mountPoint
+    self.source = source
+    self.fileSystemType = fileSystemType
+    self.identifier = identifier
+    self.isLocal = isLocal
+  }
 }
 
 /// The record `getfsstat` fills. The C library gives a function the same name, which the array

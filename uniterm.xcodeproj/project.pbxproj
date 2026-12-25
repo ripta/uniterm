@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		7A00000000000000000000E1 /* LookupHelper in Embed helpers */ = {isa = PBXBuildFile; fileRef = 7A00000000000000000000E0 /* LookupHelper */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
 		7A00000000000000000000E2 /* LookupServing in Frameworks */ = {isa = PBXBuildFile; productRef = 7A00000000000000000000E3 /* LookupServing */; };
+		7A00000000000000000000ED /* LookupPool in Frameworks */ = {isa = PBXBuildFile; productRef = 7A00000000000000000000EE /* LookupPool */; };
 		7A000000000000000000001F /* Preferences in Frameworks */ = {isa = PBXBuildFile; productRef = 7A000000000000000000001B /* Preferences */; };
 		7A0000000000000000000020 /* SettingsKit in Frameworks */ = {isa = PBXBuildFile; productRef = 7A000000000000000000001C /* SettingsKit */; };
 		7A0000000000000000000021 /* TerminalSurface in Frameworks */ = {isa = PBXBuildFile; productRef = 7A000000000000000000001D /* TerminalSurface */; };
@@ -302,6 +303,7 @@
 				7A0000000000000000000048 /* PlaceSearch in Frameworks */,
 				7A000000000000000000004A /* BrowserApplet in Frameworks */,
 				7A000000000000000000004E /* ImageViewerApplet in Frameworks */,
+				7A00000000000000000000ED /* LookupPool in Frameworks */,
 				7A00000000000000000000C0 /* CanvasApplet in Frameworks */,
 				7A00000000000000000000DA /* FileExplorerApplet in Frameworks */,
 				7A0000000000000000000064 /* TextViewerApplet in Frameworks */,
@@ -450,6 +452,7 @@
 				7A0000000000000000000049 /* PlaceSearch */,
 				7A000000000000000000004B /* BrowserApplet */,
 				7A000000000000000000004F /* ImageViewerApplet */,
+				7A00000000000000000000EE /* LookupPool */,
 				7A00000000000000000000C1 /* CanvasApplet */,
 				7A00000000000000000000DB /* FileExplorerApplet */,
 				7A0000000000000000000065 /* TextViewerApplet */,
@@ -1459,6 +1462,10 @@
 		7A00000000000000000000E3 /* LookupServing */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = LookupServing;
+		};
+		7A00000000000000000000EE /* LookupPool */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = LookupPool;
 		};
 		7A00000000000000000000AE /* ChildGuard */ = {
 			isa = XCSwiftPackageProductDependency;

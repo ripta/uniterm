@@ -1,6 +1,9 @@
 import Foundation
 
 /// A message from the lookup helper. uniterm validates each one and trusts none of them.
+///
+/// Every request gets exactly one final reply. For a watch that reply is `watching`, or one that says
+/// it was not set up.
 public enum LookupHelperMessage: Equatable, Sendable {
   case hello(version: UInt16)
 
@@ -24,6 +27,9 @@ public enum LookupHelperMessage: Equatable, Sendable {
   /// The request's last message when it could not be answered.
   case failed(request: UInt64, failure: LookupFailure)
 
+  /// The request's last message when it was withdrawn first. Its call has returned.
+  case withdrawn(request: UInt64)
+
   var wireType: UInt8 {
     switch self {
     case .hello: return 1
@@ -37,6 +43,7 @@ public enum LookupHelperMessage: Equatable, Sendable {
     case .resolved: return 9
     case .opened: return 10
     case .failed: return 11
+    case .withdrawn: return 12
     }
   }
 
@@ -64,7 +71,7 @@ public enum LookupHelperMessage: Equatable, Sendable {
       }
 
     case .listed(let request), .watching(let request), .changed(let request),
-      .opened(let request):
+      .opened(let request), .withdrawn(let request):
       body.put(request)
 
     case .bookmark(let request, let bookmark):
@@ -171,6 +178,9 @@ public enum LookupHelperMessage: Equatable, Sendable {
       }
 
       message = .failed(request: request, failure: failure)
+
+    case 12:
+      message = .withdrawn(request: try reader.u64())
 
     default:
       throw WireError.unknownType(type)

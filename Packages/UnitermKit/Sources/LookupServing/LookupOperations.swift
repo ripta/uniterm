@@ -20,8 +20,11 @@ public struct LookupWatch: Sendable {
 public protocol LookupOperations: Sendable {
   func info(_ path: LookupPath) -> Result<LookupInfo, LookupFailure>
 
-  /// Gives the folder's names in batches, and returns nil once every one was given.
-  func list(_ path: LookupPath, batch: ([LookupEntry]) -> Void) -> LookupFailure?
+  /// Gives the folder's names in batches, and returns nil once every one was given. It stops
+  /// between two names once `wanted` says no, and returns nil then too.
+  func list(
+    _ path: LookupPath, wanted: () -> Bool, batch: ([LookupEntry]) -> Void
+  ) -> LookupFailure?
 
   func watch(
     _ target: LookupWatchTarget, _ path: LookupPath, changed: @escaping @Sendable () -> Void
@@ -43,6 +46,9 @@ public protocol LookupOperations: Sendable {
 /// link one step at a time. Bookmarks are the exception, as each says.
 public struct SystemLookups: LookupOperations {
   private static let events = DispatchQueue(label: "uniterm.lookup.file-events")
+
+  /// The mount table, read without asking any server. A test supplies its own.
+  var mounts: @Sendable () -> [MountedVolume]? = { MountTable.read() }
 
   public init() {}
 
@@ -71,7 +77,9 @@ public struct SystemLookups: LookupOperations {
           ? contentType(of: path, isFolder: kind == .folder) : nil))
   }
 
-  public func list(_ path: LookupPath, batch: ([LookupEntry]) -> Void) -> LookupFailure? {
+  public func list(
+    _ path: LookupPath, wanted: () -> Bool, batch: ([LookupEntry]) -> Void
+  ) -> LookupFailure? {
     let descriptor = path.withCString {
       Darwin.open($0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_NONBLOCK | O_CLOEXEC)
     }
@@ -91,6 +99,8 @@ public struct SystemLookups: LookupOperations {
     var nameBytes = 0
 
     while true {
+      guard wanted() else { return nil }
+
       errno = 0
 
       guard let next = readdir(stream) else {
@@ -203,12 +213,19 @@ public struct SystemLookups: LookupOperations {
   {
     var isStale = false
 
-    guard
-      let url = try? URL(
+    let url: URL
+
+    do {
+      url = try URL(
         resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting], relativeTo: nil,
         bookmarkDataIsStale: &isStale)
-    else {
-      return .failure(.posix(ENOENT))
+    } catch {
+      // The volume's path is read from the bookmark itself, which asks no file system.
+      let stored = URL.resourceValues(forKeys: [.volumeURLKey], fromBookmarkData: bookmark)
+
+      return .failure(
+        Self.bookmarkFailure(
+          error as NSError, volume: stored?.volume?.path, mounts: mounts()))
     }
 
     // Opened for events only, which needs no read access. A link is opened as itself.
@@ -230,6 +247,29 @@ public struct SystemLookups: LookupOperations {
     }
 
     return .success((path, isStale))
+  }
+
+  /// What a bookmark that was not followed says about its file. Only "no such file" says that the
+  /// file is not there, and not when its volume is not mounted, which the system reports the same
+  /// way. `EFTYPE` stands for a failure that says nothing about the file.
+  static func bookmarkFailure(
+    _ error: NSError, volume: String?, mounts: [MountedVolume]?
+  ) -> LookupFailure {
+    if let under = error.userInfo[NSUnderlyingErrorKey] as? NSError,
+      under.domain == NSPOSIXErrorDomain
+    {
+      return .posix(Int32(under.code))
+    }
+
+    guard error.domain == NSCocoaErrorDomain,
+      error.code == NSFileNoSuchFileError || error.code == NSFileReadNoSuchFileError
+    else { return .posix(EFTYPE) }
+
+    if let volume, let mounts, !mounts.contains(where: { $0.mountPoint == Data(volume.utf8) }) {
+      return .posix(ENXIO)
+    }
+
+    return .posix(ENOENT)
   }
 
   public func open(_ path: LookupPath) -> Result<Int32, LookupFailure> {

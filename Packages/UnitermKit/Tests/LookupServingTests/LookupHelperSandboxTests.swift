@@ -204,6 +204,41 @@ final class LookupHelperSandboxTests: XCTestCase {
     XCTAssertEqual(resolved, try path(file))
   }
 
+  /// Catches a file on a detached disk called gone, and a profile under which the helper cannot
+  /// tell that its volume is not mounted.
+  func testABookmarkOnADetachedDiskCouldNotBeChecked() throws {
+    let image = folder + "/disk.dmg"
+    let mountPoint = folder + "/disk"
+
+    try Self.hdiutil(
+      "create", "-quiet", "-size", "4m", "-fs", "HFS+", "-volname", "Detached", image)
+    XCTAssertEqual(mkdir(mountPoint, 0o700), 0)
+    try Self.hdiutil("attach", "-quiet", "-nobrowse", "-mountpoint", mountPoint, image)
+    addTeardownBlock { try? Self.hdiutil("detach", "-quiet", "-force", mountPoint) }
+
+    try Data("x".utf8).write(to: URL(fileURLWithPath: mountPoint + "/file"))
+
+    let bookmark = try URL(fileURLWithPath: mountPoint + "/file").bookmarkData()
+
+    try Self.hdiutil("detach", "-quiet", "-force", mountPoint)
+
+    XCTAssertEqual(
+      try ask(.resolveBookmark(request: 2, bookmark: bookmark)).message,
+      .failed(request: 2, failure: .posix(ENXIO)))
+  }
+
+  private static func hdiutil(_ arguments: String...) throws {
+    let process = Process()
+
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
+    process.arguments = arguments
+    process.standardError = FileHandle.nullDevice
+    try process.run()
+    process.waitUntilExit()
+
+    guard process.terminationStatus == 0 else { throw POSIXError(.EIO) }
+  }
+
   /// Catches a profile that stops an open, and a file that does not reach uniterm open.
   func testAFileIsPassedOpen() throws {
     let opened = try ask(.open(request: 3, path: try path(folder + "/notes.txt")))

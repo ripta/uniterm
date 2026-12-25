@@ -28,12 +28,13 @@ final class LookupWireFuzzTests: XCTestCase {
       modifiedNanoseconds: 5, contentType: "public.folder")
 
     return [
-      LookupAppMessage.hello(version: 1).frame(),
+      LookupAppMessage.hello(version: LookupProtocol.version).frame(),
       LookupAppMessage.info(request: 1, path: path).frame(),
       LookupAppMessage.watch(request: 2, target: .folder, path: path).frame(),
       LookupAppMessage.stop(request: 2).frame(),
+      LookupAppMessage.withdraw(request: 2).frame(),
       LookupAppMessage.resolveBookmark(request: 3, bookmark: Data([1, 2, 3])).frame(),
-      LookupHelperMessage.hello(version: 1).frame(),
+      LookupHelperMessage.hello(version: LookupProtocol.version).frame(),
       LookupHelperMessage.refused(text: "no").frame(),
       LookupHelperMessage.info(request: 1, info: info).frame(),
       LookupHelperMessage.entries(
@@ -45,6 +46,7 @@ final class LookupWireFuzzTests: XCTestCase {
       ).frame(),
       LookupHelperMessage.resolved(request: 3, path: path, isStale: false).frame(),
       LookupHelperMessage.failed(request: 4, failure: .posix(2)).frame(),
+      LookupHelperMessage.withdrawn(request: 5).frame(),
     ]
   }
 

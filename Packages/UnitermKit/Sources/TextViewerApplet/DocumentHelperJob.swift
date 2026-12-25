@@ -59,6 +59,7 @@ extension HelperLocation {
 /// Tuning for one decode. Tests shorten the times and the cap to reach each limit.
 struct DocumentHelperSettings: Sendable {
   var location: HelperLocation
+  var reaping = HelperReaping.system
   var limits = TextViewerLimits.standard
   var probeInterval: Duration = .milliseconds(250)
   var pongGrace: Duration = .seconds(3)
@@ -199,7 +200,7 @@ final class DocumentHelperJob {
     let spawned: HelperProcess
 
     do {
-      spawned = try HelperProcess.spawn(executable: url)
+      spawned = try HelperProcess.spawn(executable: url, reaping: settings.reaping)
     } catch {
       return .failure(.helper(.unavailable("The document reader could not start (\(error)).")))
     }
@@ -217,7 +218,10 @@ final class DocumentHelperJob {
       deliver: { event in
         stream.continuation.yield(event)
 
-        if case .exited = event { stream.continuation.finish() }
+        switch event {
+        case .exitDelayed, .exited: stream.continuation.finish()
+        case .message, .violation, .closed: break
+        }
       })
 
     var sawHello = false
@@ -246,6 +250,15 @@ final class DocumentHelperJob {
       switch event {
       case .violation(let text):
         return .failure(.helper(.misbehaved(text)))
+
+      // A helper that was cancelled or timed out has returned above, with no wait for its exit.
+      // Otherwise the exit says how it ended.
+      case .closed:
+        watchdog?.cancel()
+        continue
+
+      case .exitDelayed:
+        return .failure(.helper(.crashed("The document reader stopped.")))
 
       case .exited(let status):
         let text = "The document reader \(HelperProcess.describe(status: status))."

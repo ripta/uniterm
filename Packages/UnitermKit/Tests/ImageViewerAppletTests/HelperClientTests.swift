@@ -373,6 +373,32 @@ final class HelperClientTests: XCTestCase {
     await expectEventually("the event task outlived a closed pane") { client.activePumps == 0 }
   }
 
+  /// Catches a helper that is gone but not reaped leaving its pane with no word, and its event task
+  /// waiting for good.
+  func testAHelperWhoseExitIsSlowIsReportedAsCrashed() async throws {
+    var settings = Harness.settings()
+
+    settings.reaping = HelperReaping(reap: { _ in nil }, exitDelay: .milliseconds(1))
+
+    let (client, log) = makeClient(settings)
+    client.open(try openedFile(ImageFixtures.fault("crash"), named: "crash.png", in: folder))
+    await expectEventually { log.opened != nil }
+
+    let pid = try XCTUnwrap(client.processID)
+
+    addTeardownBlock {
+      var status: Int32 = 0
+
+      waitpid(pid, &status, 0)
+    }
+    client.decode(maxPixel: 0, frame: 0, kind: .still)
+
+    await expectEventually { log.ended != nil }
+
+    XCTAssertEqual(log.ended, .crashed("The image decoder stopped."))
+    await expectEventually("the event task waited for an exit") { client.activePumps == 0 }
+  }
+
   /// Catches a stopped helper being waited on forever. A helper that stops answering pings is ended
   /// as unresponsive, which offers a retry.
   func testAHelperThatStopsAnsweringIsEndedAsUnresponsive() async throws {
@@ -436,8 +462,8 @@ final class HelperClientTests: XCTestCase {
     XCTAssertEqual(status, 0, "a clean exit, not a signal")
   }
 
-  /// Pins the fix for a signal reaching a reused pid. The reader waits without reaping, marks the
-  /// process gone under the lock, and only then reaps, and a kill signals only under that lock. The
+  /// Pins the fix for a signal reaching a reused pid. The reap and the mark that the process is
+  /// gone happen in one hold of the lock, and a kill signals only under that lock. The
   /// race is a few instructions wide and cannot be reproduced on demand, so this test pins the
   /// fix, not the bug: once the exit is reported, a kill signals nothing.
   func testAKillAfterTheExitIsReportedSignalsNothing() async throws {

@@ -67,6 +67,7 @@ extension HelperLocation {
 /// Tuning for one client. Tests shorten the times and the cap to reach each limit.
 struct HelperSettings: Sendable {
   var location: HelperLocation
+  var reaping = HelperReaping.system
   var timeBound: Duration = ImageHelperPolicy.decodeTimeBound
 
   /// How often a request in flight is probed and its footprint read.

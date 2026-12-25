@@ -44,7 +44,7 @@ final class LookupOperationsTests: XCTestCase {
     let loop = LookupFailure.posix(ELOOP)
 
     XCTAssertEqual(operations.info(through).failure, loop)
-    XCTAssertEqual(operations.list(linkedFolder) { _ in }, loop)
+    XCTAssertEqual(operations.list(linkedFolder, wanted: { true }) { _ in }, loop)
     XCTAssertEqual(operations.open(linkedFile).failure, loop)
     XCTAssertEqual(operations.open(through).failure, loop)
     XCTAssertEqual(operations.watch(.folder, linkedFolder) {}.failure, loop)
@@ -65,6 +65,42 @@ final class LookupOperationsTests: XCTestCase {
       XCTAssertEqual(
         try operations.resolveBookmark(bookmark).get().path.bytes, Data(made.utf8), name)
     }
+  }
+}
+
+extension LookupOperationsTests {
+  /// Catches a file that is gone read as anything but not there, and a failure that says nothing
+  /// about a file read as not there.
+  func testOnlyAMissingFileIsNotThere() throws {
+    let made = folder + "/inner/notes.txt"
+    let bookmark = try operations.makeBookmark(path(made)).get()
+
+    XCTAssertEqual(unlink(made), 0)
+    XCTAssertEqual(operations.resolveBookmark(bookmark).failure, .posix(ENOENT))
+    XCTAssertEqual(operations.resolveBookmark(Data("junk".utf8)).failure, .posix(EFTYPE))
+  }
+
+  /// Catches a file on a volume that is not mounted read as gone, since the system reports both
+  /// the same way.
+  func testAFileOnAVolumeThatIsNotMountedIsNotCalledGone() throws {
+    let made = folder + "/inner/notes.txt"
+    let bookmark = try operations.makeBookmark(path(made)).get()
+    var elsewhere = operations
+
+    elsewhere.mounts = { [] }
+    XCTAssertEqual(unlink(made), 0)
+    XCTAssertEqual(elsewhere.resolveBookmark(bookmark).failure, .posix(ENXIO))
+  }
+
+  /// Catches a code the system gave under its own error being replaced.
+  func testAPOSIXCodeUnderAnErrorIsPassedOn() {
+    let under = NSError(domain: NSPOSIXErrorDomain, code: Int(ETIMEDOUT))
+    let error = NSError(
+      domain: NSCocoaErrorDomain, code: NSFileNoSuchFileError,
+      userInfo: [NSUnderlyingErrorKey: under])
+
+    XCTAssertEqual(
+      SystemLookups.bookmarkFailure(error, volume: "/", mounts: []), .posix(ETIMEDOUT))
   }
 }
 

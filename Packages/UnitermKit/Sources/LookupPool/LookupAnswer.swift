@@ -1,0 +1,156 @@
+import Darwin
+import Foundation
+import LookupWire
+
+/// Who asks, which settles the places a lookup may take and whether it waits for a drive.
+public enum LookupAsker: Sendable, Equatable {
+  /// A terminal's check of the folder it starts in. Some places are kept for these.
+  case terminalCheck
+
+  /// Anything else a pane waits for.
+  case pane
+
+  /// A request that no pane shows, such as a file open or a script call. It is refused, rather
+  /// than kept waiting, while an ended helper remains for its drive.
+  case noPane
+}
+
+/// What to look up. Each path is followed one step at a time, so a link is looked up by the helper
+/// of the drive it leads to.
+public enum Lookup: Sendable {
+  /// What is at a path. With `followsLink`, a link at the end is followed too.
+  case info(LookupPath, followsLink: Bool)
+
+  case list(LookupPath)
+  case watch(LookupPath, target: LookupWatchTarget)
+  case makeBookmark(LookupPath)
+
+  /// The system finds the file wherever it now is, so only the caller can say which drive's helper
+  /// should ask. `hint` is where the file was, and nil asks the startup disk's helper.
+  case resolveBookmark(Data, hint: LookupPath?)
+
+  case open(LookupPath)
+}
+
+/// What a lookup found. `at` is the path with every link on it followed.
+public enum LookupValue: Sendable {
+  case info(LookupInfo, at: LookupPath)
+
+  /// The folder's entries all came before this.
+  case listed(at: LookupPath)
+
+  case bookmark(Data)
+  case resolved(LookupPath, isStale: Bool)
+  case opened(LookupFile, at: LookupPath)
+}
+
+/// The three answers to a lookup.
+public enum LookupAnswer: Sendable {
+  case yes(LookupValue)
+
+  /// The file system's own refusal, such as a name that is not there.
+  case no(LookupFailure)
+
+  /// It could not be checked, so nothing may be concluded about the path.
+  case unchecked(LookupUnchecked)
+
+  /// A failure the helper reported. Only what a file system says about a path it really looked at
+  /// is a no. Anything else, a server that did not answer included, leaves the path unchecked.
+  init(failure: LookupFailure) {
+    guard case .posix(let code) = failure else {
+      self = .no(failure)
+      return
+    }
+
+    switch code {
+    case ENOENT, ENOTDIR, ELOOP, EACCES, EPERM, ENAMETOOLONG, EILSEQ, ENOTSUP, E2BIG:
+      self = .no(failure)
+
+    default:
+      self = .unchecked(.failed(code))
+    }
+  }
+}
+
+/// Why a lookup could not be done.
+public enum LookupUnchecked: Sendable, Equatable {
+  /// A helper that was ended for this drive is still held by the system.
+  case driveNotAnswering
+
+  case crashedAgain
+  case cannotStart
+  case versionMismatch
+  case mountTableUnreadable
+
+  /// A call failed in a way that says nothing about the path.
+  case failed(Int32)
+
+  /// The caller withdrew the lookup.
+  case withdrawn
+
+  /// uniterm is quitting.
+  case quitting
+
+  /// What to show a user.
+  public var message: String {
+    switch self {
+    case .driveNotAnswering:
+      return "The drive is not answering."
+
+    case .crashedAgain:
+      return "The lookup helper stopped again while looking this up."
+
+    case .cannotStart:
+      return "The lookup helper could not start. Relaunch uniterm."
+
+    case .versionMismatch:
+      return LookupProtocol.mismatchText
+
+    case .mountTableUnreadable:
+      return "The list of drives could not be read."
+
+    case .failed(let code):
+      switch code {
+      case ETIMEDOUT, EIO, ESTALE, ENXIO, ENOTCONN, ECONNRESET, EHOSTDOWN, EHOSTUNREACH, ENETDOWN,
+        ENETUNREACH:
+        return "The drive is not answering."
+
+      default:
+        return "The lookup failed: \(String(cString: strerror(code)))."
+      }
+
+    case .withdrawn:
+      return "The lookup was cancelled."
+
+    case .quitting:
+      return "uniterm is quitting."
+    }
+  }
+}
+
+/// Why a watch that was set up is gone.
+public enum LookupWatchLoss: Sendable, Equatable {
+  /// Its helper crashed. It is safe to watch again at once.
+  case crashed
+
+  /// Its helper was ended because it was stuck. A watch set up at once could stick the next one.
+  case ended
+}
+
+/// What a lookup reports, in order.
+public enum LookupEvent: Sendable {
+  /// A batch of a listing.
+  case entries([LookupEntry])
+
+  /// The listing starts over, so the entries so far are to be dropped.
+  case restarted
+
+  /// The watch is set up. `changed` follows for each change, and `watchLost` when it ends.
+  case watching
+
+  case changed
+  case watchLost(LookupWatchLoss)
+
+  /// The last event of a lookup, except a watch that was set up.
+  case finished(LookupAnswer)
+}

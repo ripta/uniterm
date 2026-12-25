@@ -33,6 +33,7 @@ final class LookupProtocolTests: XCTestCase {
       .watch(request: 3, target: .folder, path: path), .stop(request: 3),
       .makeBookmark(request: 4, path: path),
       .resolveBookmark(request: 5, bookmark: Data([1, 0, 2])), .open(request: 6, path: path),
+      .withdraw(request: 9),
     ]
 
     for message in requests {
@@ -52,7 +53,7 @@ final class LookupProtocolTests: XCTestCase {
       .bookmark(request: 4, bookmark: Data([9])),
       .resolved(request: 5, path: path, isStale: true), .opened(request: 6),
       .failed(request: 7, failure: .posix(EACCES)),
-      .failed(request: 8, failure: .notRegularFile(.fifo)),
+      .failed(request: 8, failure: .notRegularFile(.fifo)), .withdrawn(request: 9),
     ]
 
     for message in replies {
@@ -250,8 +251,11 @@ final class LookupProtocolTests: XCTestCase {
     var writer = ByteWriter()
     writer.put(LookupProtocol.version)
 
-    XCTAssertEqual(try split(LookupHelperMessage.hello(version: 1).frame()).body, writer.bytes)
-    XCTAssertEqual(try split(LookupAppMessage.hello(version: 1).frame()).body, writer.bytes)
+    let version = LookupProtocol.version
+
+    XCTAssertEqual(
+      try split(LookupHelperMessage.hello(version: version).frame()).body, writer.bytes)
+    XCTAssertEqual(try split(LookupAppMessage.hello(version: version).frame()).body, writer.bytes)
   }
 }
 

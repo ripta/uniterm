@@ -2,7 +2,7 @@
 
 **Status:** accepted
 **Created:** 2026-12-24
-**Updated:** 2026-12-24
+**Updated:** 2026-12-25
 
 ## Dependencies
 
@@ -58,11 +58,14 @@ on uniterm. A helper takes that call out of uniterm, for the lookups it does.
 
 ## ADR Deviations
 
-- ADR-05 P4: on SMB, a helper that uniterm has ended can stay after its pane closes, and after uniterm quits. The kernel
-  holds it until the server answers, and no call ends it sooner. The process does no more work once the call returns.
-  When uniterm crashes, nothing sends the kill, so a stuck helper on any drive may stay until its call returns. M2
-  tests whether it does. Nothing shows the user such a helper, by "uniterm says nothing about a helper that remains
-  after it quits", so it is neither bounded nor visible.
+- ADR-05 P4: on SMB, a helper that uniterm has ended can stay after its pane closes, and after uniterm quits. The
+  kernel holds it until the server answers, and no call ends it sooner. The process does no more work once the call
+  returns. When uniterm crashes, nothing sends the kill. Each helper then finds its socket closed, and exits. In
+  the VM that ended a helper stuck on NFS in about 2 seconds, while the server still did not answer. A helper stuck
+  on SMB stayed until the server answered, as after a kill. A helper of the local disk that does not exit is not
+  limited, and a fresh one can start beside it, which the user accepted on 2026-12-24. Nothing shows the user such
+  a helper, by "uniterm says nothing about a helper that remains after it quits", so it is neither bounded nor
+  visible.
 - ADR-05 P4: a viewer's read that is stuck in the kernel returns after its tab has closed, or never, with nothing that
   shows it. It keeps its place in its drive's limit until it returns.
 - ADR-07: on one drive, listings, folder checks, drag checks, and opens share one helper's calls, for every applet.
@@ -91,6 +94,10 @@ keeps running. A pane left open keeps waiting, and shows its ways out as it does
 Amended 2026-12-25; see Decision Log.
 
 **Decided by:** user, 2026-12-25
+**Correctness fix:** the helper of a drive that is no longer mounted is ended at the next lookup, when it has no work
+and no watch, although "A helper with no work keeps running". No path leads to that drive again, since a share that is
+mounted again is another drive. Each unmount would otherwise leave one more process running until uniterm quits. A VM
+check saw NFS and SMB shares get a new identity at every mount. Applied by work-queue, 2026-12-25.
 
 ### Each drive has its own helper, and a link is looked up by the drive it leads to
 
@@ -150,6 +157,10 @@ local pane. Keeping watches in uniterm, since the start of a watch can block the
 Amended 2026-12-25; see Decision Log.
 
 **Decided by:** user, 2026-12-25
+**Pending override:** fail a lookup that was out for 8 crashes without being the only one out, although it may have done
+no harm. It happens when a lookup crashes its helper 8 seconds or more after it is sent, while another lookup is still
+out beside it each time. Without a limit, uniterm would start and crash helpers without end. Recommended by work-queue
+(run best guess).
 
 ### A listing shows its rows at once, and a link takes its kind when its drive answers
 
@@ -357,7 +368,7 @@ Amended 2026-12-24; see Decision Log.
 
 ### M2: Starting, ending, and leaving helpers
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - A stuck lookup on one drive does not delay a lookup on another.
 - When the last waiting pane closes and a withdrawn lookup has not returned after the stated wait, uniterm ends the
@@ -375,6 +386,50 @@ Amended 2026-12-24; see Decision Log.
   message. A share that is mounted again starts fresh.
 - Listings, drag checks, and opens never take the last places of a terminal's folder check on the same drive.
 - Whether a helper stuck on NFS exits when uniterm crashes is tested, and the ADR-05 entry is corrected to the result.
+
+**As built:**
+
+- uniterm owns one pool of lookup helpers. No applet asks it anything yet.
+- A drive is a mount. The volumes of the startup disk count as one drive, and only that one is the local disk that is
+  never held back. An external disk or a disk image is a drive like a share.
+- uniterm follows links and `..` itself, one lookup for each step, so each step goes to the drive it leads to. No new
+  message reports a link.
+- A message withdraws a lookup, and every lookup gets exactly one final reply. A listing stops between two names when it
+  is withdrawn. The message version is 2.
+- The wait before a helper counts as stuck is 2 seconds. A drive's helper has 8 calls at once, 2 of them kept for a
+  terminal's folder check.
+- After a crash, only a crash with one lookup out is laid to that lookup. A lookup sent again has the helper to itself
+  for half a second, and the time doubles with each further crash it was out for, up to 8 seconds. So a lookup that
+  crashes its helper slowly can crash it more than twice before it does so alone. A lookup that sticks holds the next
+  one back for that long at most.
+- The lookup sent last before a crash goes first. A terminal's check goes right after it, and a new terminal's check
+  joins at once, so neither waits behind the rest.
+- Once a lookup fails for crashing its helper alone, the crashes before it no longer count against those that wait.
+- A lookup that was out for 8 crashes and was never alone fails. See the pending override on "Panes recover by
+  themselves when a helper goes away".
+- A helper that stops before its first reply answers every lookup with "cannot start", and is not sent them again.
+- A lookup that waits counts as waiting even before it has a place. A new lookup behind stuck calls so keeps the helper
+  from being ended, as "A stuck helper ends when nobody is waiting" says.
+- A bookmark is resolved by the helper of the drive its hint leads to, with the hint's links followed. Where a name is
+  missing, the drive the walk had reached is asked. With no hint, or for a file that has since moved to a share, the
+  call can still go to a helper of another drive than the file's, and stick there.
+- A bookmark is "not there" only when the system says that there is no such file and its volume is mounted. In the VM
+  the system said the same for a deleted file, an unmounted share, a detached disk image, and a folder with no
+  permission, so the last still reads as not there. On a frozen share the system answered from its cache on SMB and on a
+  soft NFS mount, and did not answer on a hard NFS mount.
+- A helper whose exit is not reported in 2 seconds counts as one that did not exit. From then on a request with no pane
+  is refused.
+- A watch that loses its helper says whether the helper crashed or was ended. Setting it up again is M4.
+- uniterm reports a helper's closed socket apart from its exit, and waits for the exit with no thread held. The image,
+  document, and list converter helpers use the same code.
+- Checked in the macOS 26.6.2 VM with loopback NFS and SMB servers frozen, through a test host that drives the pool. A
+  lookup on the local disk answered at once. A withdrawn lookup's helper was killed 2 seconds later. It exited on NFS
+  about 2 seconds after that. On SMB it did not exit until the server answered, and meanwhile a pane waited, a request
+  with no pane was refused, and no second helper started. uniterm quit with such a helper left. It was gone 4 to 8
+  seconds after the server answered. After SIGKILL of the host, a helper stuck on NFS was gone in 2 seconds with the
+  server still frozen, and one stuck on SMB 2 to 4 seconds after the server answered. NFS and SMB shares got a new
+  identity at every mount.
+- A real server, NFSv4, AFP, and macOS 27 were not tried.
 
 ### M3: Explorer listings and folder checks
 
@@ -529,6 +584,15 @@ Amended 2026-12-24; see Decision Log.
   them. The decision's text is unchanged.
 - 2026-12-25 (run best guess): M10's permission check now runs under the profile the helper ships under, and says that the
   helper ships without the profile when permissions fail under it. It said neither before.
+
+- 2026-12-25 (run best guess, correctness fix): on "A stuck helper ends when nobody is waiting", the helper of a drive
+  that is no longer mounted is ended once it is idle. The decision's text is unchanged.
+- 2026-12-25 (run best guess, override pending): on "Panes recover by themselves when a helper goes away", the run
+  recommends failing a lookup after 8 crashes it was never alone for, since one that crashes its helper very slowly
+  beside another lookup would otherwise go round without end. The decision's text is unchanged.
+- 2026-12-25: "ADR Deviations" said of a crash of uniterm that "nothing sends the kill, so a stuck helper on any drive
+  may stay until its call returns. M2 tests whether it does." M2's VM check showed that a helper stuck on NFS exits by
+  itself, and one stuck on SMB stays until the server answers.
 
 ## References
 

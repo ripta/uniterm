@@ -31,7 +31,9 @@ public final class LookupServer: @unchecked Sendable {
   private let ending = OperationQueue()
 
   private let lock = NSLock()
-  private var watches: [UInt64: Watch] = [:]
+
+  /// The requests not yet answered, and the watches that run.
+  private var requests: [UInt64: Request] = [:]
 
   public init(
     socket: FramedSocket, operations: any LookupOperations = SystemLookups(),
@@ -101,22 +103,23 @@ public final class LookupServer: @unchecked Sendable {
       return false
 
     case .info(let request, let path):
-      workers.addOperation { [self] in
+      return answer(request) { [self] _ in
         switch operations.info(path) {
-        case .success(let info): reply(.info(request: request, info: info))
-        case .failure(let failure): reply(.failed(request: request, failure: failure))
+        case .success(let info): return Reply(.info(request: request, info: info))
+        case .failure(let failure): return Reply(.failed(request: request, failure: failure))
         }
       }
 
     case .list(let request, let path):
-      workers.addOperation { [self] in
-        let failure = operations.list(path) { reply(.entries(request: request, entries: $0)) }
-
-        if let failure {
-          reply(.failed(request: request, failure: failure))
-        } else {
-          reply(.listed(request: request))
+      return answer(request) { [self] entry in
+        let wanted = { !self.isWithdrawn(entry) }
+        let failure = operations.list(path, wanted: wanted) {
+          if wanted() { reply(.entries(request: request, entries: $0)) }
         }
+
+        if let failure { return Reply(.failed(request: request, failure: failure)) }
+
+        return Reply(.listed(request: request))
       }
 
     case .watch(let request, let target, let path):
@@ -125,114 +128,183 @@ public final class LookupServer: @unchecked Sendable {
     case .stop(let request):
       stop(request: request)
 
+    case .withdraw(let request):
+      withdraw(request: request)
+
     case .makeBookmark(let request, let path):
-      workers.addOperation { [self] in
+      return answer(request) { [self] _ in
         switch operations.makeBookmark(path) {
-        case .success(let data): reply(.bookmark(request: request, bookmark: data))
-        case .failure(let failure): reply(.failed(request: request, failure: failure))
+        case .success(let data): return Reply(.bookmark(request: request, bookmark: data))
+        case .failure(let failure): return Reply(.failed(request: request, failure: failure))
         }
       }
 
     case .resolveBookmark(let request, let bookmark):
-      workers.addOperation { [self] in
+      return answer(request) { [self] _ in
         switch operations.resolveBookmark(bookmark) {
         case .success(let found):
-          reply(.resolved(request: request, path: found.path, isStale: found.isStale))
+          return Reply(.resolved(request: request, path: found.path, isStale: found.isStale))
 
         case .failure(let failure):
-          reply(.failed(request: request, failure: failure))
+          return Reply(.failed(request: request, failure: failure))
         }
       }
 
     case .open(let request, let path):
-      workers.addOperation { [self] in
+      return answer(request) { [self] _ in
         switch operations.open(path) {
         case .success(let descriptor):
-          _ = try? socket.send(
-            LookupHelperMessage.opened(request: request).frame(), descriptor: descriptor)
-          Darwin.close(descriptor)
+          return Reply(.opened(request: request), descriptor: descriptor)
 
         case .failure(let failure):
-          reply(.failed(request: request, failure: failure))
+          return Reply(.failed(request: request, failure: failure))
         }
       }
+    }
+
+    return true
+  }
+
+  /// Runs one lookup on a worker and sends its one reply. A request withdrawn while its call ran is
+  /// answered `withdrawn` instead. False for a number that another request still holds.
+  private func answer(
+    _ request: UInt64, _ call: @escaping @Sendable (Request) -> Reply
+  ) -> Bool {
+    guard let entry = claim(request) else { return false }
+
+    workers.addOperation { [self] in
+      guard begin(entry, request: request) else { return }
+
+      let found = call(entry)
+
+      lock.lock()
+      requests[request] = nil
+
+      let withdrawn = entry.withdrawn
+
+      lock.unlock()
+
+      if withdrawn {
+        reply(.withdrawn(request: request))
+      } else {
+        _ = try? socket.send(found.message.frame(), descriptor: found.descriptor)
+      }
+
+      if let descriptor = found.descriptor { Darwin.close(descriptor) }
     }
 
     return true
   }
 
   private func watch(request: UInt64, target: LookupWatchTarget, path: LookupPath) -> Bool {
-    let watch = Watch()
-
-    lock.lock()
-
-    let isNew = watches[request] == nil
-
-    if isNew { watches[request] = watch }
-
-    lock.unlock()
-
-    guard isNew else { return false }
+    guard let entry = claim(request) else { return false }
 
     workers.addOperation { [self] in
-      // A stop may have arrived while this waited for a worker.
-      guard holds(watch, request: request) else { return }
+      guard begin(entry, request: request) else { return }
 
       let started = operations.watch(target, path) { [weak self] in
-        watch.changed { self?.reply(.changed(request: request)) }
+        entry.changed { self?.reply(.changed(request: request)) }
       }
 
+      lock.lock()
+
+      let withdrawn = entry.withdrawn
+
+      if case .success(let running) = started, !withdrawn {
+        entry.running = running
+      } else {
+        requests[request] = nil
+      }
+
+      lock.unlock()
+
       switch started {
-      case .success(let running):
-        lock.lock()
+      case .success(let running) where withdrawn:
+        end(running)
+        reply(.withdrawn(request: request))
 
-        let wanted = watches[request] === watch
-
-        if wanted { watch.running = running }
-
-        lock.unlock()
-
-        if wanted {
-          watch.announce {
-            reply(.watching(request: request))
-          } changed: {
-            reply(.changed(request: request))
-          }
-        } else {
-          end(running)
+      case .success:
+        entry.announce {
+          reply(.watching(request: request))
+        } changed: {
+          reply(.changed(request: request))
         }
 
       case .failure(let failure):
-        lock.lock()
-
-        let wanted = watches[request] === watch
-
-        if wanted { watches[request] = nil }
-
-        lock.unlock()
-
-        if wanted { reply(.failed(request: request, failure: failure)) }
+        reply(
+          withdrawn
+            ? .withdrawn(request: request) : .failed(request: request, failure: failure))
       }
     }
 
     return true
   }
 
-  private func stop(request: UInt64) {
-    lock.lock()
-
-    let running = watches.removeValue(forKey: request)?.running
-
-    lock.unlock()
-
-    if let running { end(running) }
-  }
-
-  private func holds(_ watch: Watch, request: UInt64) -> Bool {
+  private func claim(_ request: UInt64) -> Request? {
     lock.lock()
     defer { lock.unlock() }
 
-    return watches[request] === watch
+    guard requests[request] == nil else { return nil }
+
+    let entry = Request()
+    requests[request] = entry
+
+    return entry
+  }
+
+  /// False for a request withdrawn while it waited for a worker, which was answered then.
+  private func begin(_ entry: Request, request: UInt64) -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
+
+    guard !entry.withdrawn else { return false }
+
+    entry.started = true
+
+    return true
+  }
+
+  private func isWithdrawn(_ entry: Request) -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
+
+    return entry.withdrawn
+  }
+
+  private func withdraw(request: UInt64) {
+    lock.lock()
+
+    // A watch that runs was answered already, so only `stop` ends it.
+    guard let entry = requests[request], entry.running == nil else {
+      lock.unlock()
+      return
+    }
+
+    entry.withdrawn = true
+
+    let waiting = !entry.started
+
+    if waiting { requests[request] = nil }
+
+    lock.unlock()
+
+    if waiting { reply(.withdrawn(request: request)) }
+  }
+
+  private func stop(request: UInt64) {
+    lock.lock()
+
+    let running = requests[request]?.running
+
+    if running != nil { requests[request] = nil }
+
+    lock.unlock()
+
+    if let running {
+      end(running)
+    } else {
+      withdraw(request: request)
+    }
   }
 
   private func end(_ watch: LookupWatch) {
@@ -243,10 +315,22 @@ public final class LookupServer: @unchecked Sendable {
     _ = try? socket.send(message.frame())
   }
 
-  /// One watch request. A change can be reported before the call that started the watch returns, so
-  /// it is held until `watching` has gone.
-  private final class Watch: @unchecked Sendable {
+  private struct Reply {
+    let message: LookupHelperMessage
+    var descriptor: Int32?
+
+    init(_ message: LookupHelperMessage, descriptor: Int32? = nil) {
+      self.message = message
+      self.descriptor = descriptor
+    }
+  }
+
+  /// One request. A change of a watch can be reported before the call that started it returns, so it
+  /// is held until `watching` has gone.
+  private final class Request: @unchecked Sendable {
     /// Guarded by the server's lock.
+    var started = false
+    var withdrawn = false
     var running: LookupWatch?
 
     private let order = NSLock()

@@ -9,7 +9,7 @@ public enum LookupAppMessage: Equatable, Sendable {
   /// Lists a folder. The names come in batches, and `listed` ends them.
   case list(request: UInt64, path: LookupPath)
 
-  /// Watches until `stop` names the same request.
+  /// Watches until `stop` names the same request. `watching` or `failed` answers the setup.
   case watch(request: UInt64, target: LookupWatchTarget, path: LookupPath)
 
   case stop(request: UInt64)
@@ -18,6 +18,10 @@ public enum LookupAppMessage: Equatable, Sendable {
 
   /// Opens a regular file for reading. The reply passes the open file.
   case open(request: UInt64, path: LookupPath)
+
+  /// Nobody wants the request's answer any more. A request not yet answered is then answered
+  /// `withdrawn`, once its call has returned, and one already answered is left alone.
+  case withdraw(request: UInt64)
 
   var wireType: UInt8 {
     switch self {
@@ -29,6 +33,7 @@ public enum LookupAppMessage: Equatable, Sendable {
     case .makeBookmark: return 6
     case .resolveBookmark: return 7
     case .open: return 8
+    case .withdraw: return 9
     }
   }
 
@@ -49,7 +54,7 @@ public enum LookupAppMessage: Equatable, Sendable {
       body.put(target.rawValue)
       body.put(path: path)
 
-    case .stop(let request):
+    case .stop(let request), .withdraw(let request):
       body.put(request)
 
     case .resolveBookmark(let request, let bookmark):
@@ -108,6 +113,9 @@ public enum LookupAppMessage: Equatable, Sendable {
 
     case 8:
       message = .open(request: try reader.u64(), path: try reader.path())
+
+    case 9:
+      message = .withdraw(request: try reader.u64())
 
     default:
       throw WireError.unknownType(type)

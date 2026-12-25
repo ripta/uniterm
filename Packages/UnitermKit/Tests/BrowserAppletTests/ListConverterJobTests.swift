@@ -4,6 +4,7 @@ import Foundation
 import HelperHost
 import ListWire
 import XCTest
+import os
 
 @testable import BrowserApplet
 
@@ -155,6 +156,56 @@ final class ListConverterJobTests: XCTestCase, ScaleMeasuring {
     guard case .helper(.unavailable) = failure(of: result) else {
       return XCTFail("\(result)")
     }
+  }
+
+  /// Catches a cancel that waits for a helper to exit, which one stuck in the kernel never does.
+  func testACancelReturnsThoughTheHelperNeverExits() async throws {
+    var never = settings(try script("exec /bin/sleep 30"))
+
+    never.reaping = HelperReaping(reap: { _ in nil })
+
+    let job = ListConverterJob(settings: never, scheduler: silent)
+    let finished = Task { @MainActor in await job.run(text: Self.sample) }
+
+    while job.processID == nil { await Task.yield() }
+
+    let pid = try XCTUnwrap(job.processID)
+
+    addTeardownBlock {
+      var status: Int32 = 0
+
+      waitpid(pid, &status, 0)
+    }
+    job.cancel()
+
+    let result = await finished.value
+
+    XCTAssertEqual(failure(of: result), .cancelled)
+  }
+
+  /// Catches a helper that is gone but not reaped leaving the conversion to wait for good.
+  func testAHelperWhoseExitIsSlowEndsTheConversion() async throws {
+    var slow = settings(try script("exit 0"))
+    let held = OSAllocatedUnfairLock<pid_t?>(initialState: nil)
+
+    slow.reaping = HelperReaping(
+      reap: { pid in
+        held.withLock { $0 = pid }
+
+        return nil
+      }, exitDelay: .milliseconds(1))
+
+    // A child left unreaped would fail a later test that counts the process's children.
+    addTeardownBlock {
+      var status: Int32 = 0
+
+      if let pid = held.withLock({ $0 }) { waitpid(pid, &status, 0) }
+    }
+
+    let job = ListConverterJob(settings: slow, scheduler: silent)
+    let result = await job.run(text: Self.sample)
+
+    XCTAssertEqual(failure(of: result), .helper(.crashed("The list converter stopped.")))
   }
 
   func testACrashingHelperEndsTheConversionWithoutTakingTheAppDown() async {

@@ -10,7 +10,7 @@ drive, so a drive that stops answering cannot hold back the others. This report 
 | Milestone | Run status |
 |---|---|
 | UTERM-089 M1 | DONE |
-| UTERM-089 M2 | QUEUED |
+| UTERM-089 M2 | DONE |
 | UTERM-089 M3 | QUEUED |
 | UTERM-089 M4 | QUEUED |
 | UTERM-089 M5 | QUEUED |
@@ -25,6 +25,15 @@ marker that follows "Schedule UTERM-089". The specs live in this repo, so the co
 `make ci-waiting-evidence` ran once at the start. Nothing it watches had fired. The pull request runs toward the next
 first-try measurement stood at 22 of 50.
 
+## Other work during the run
+
+- The user approved deleting the `uniterm-ui` VM's symbolication cache, and a script change that keeps it small. "Delete
+  the UI test VM's symbolication cache when it grows past 5 GB" holds the change. Its first run deleted a 40 GB cache,
+  and the VM's disk image on the host went from 89 GB to 51 GB. It is not part of UTERM-089.
+  macOS made the cache again. It held 0.70 GB at 11:01 UTC on 2026-12-25, and 1.63 GB at 12:17.
+- "File the freeze on a dead network drive when the Apple menu fills" files a possible bug. macOS read a dead share on
+  uniterm's main thread while it filled Recent Items. It is not confirmed for a user's own click.
+
 ## The user's decision at the start
 
 The local disk is never held back, even if a helper stuck behind a permission prompt cannot be ended. Stuck helpers may
@@ -36,6 +45,11 @@ then pile up on the local disk until the prompt is answered.
    the profile when M1 shows that folder permissions still work under it. The test VM never asked for a permission, so
    M1 could not show it. The run keeps the profile on, as a pending override. M10 proves it on a real Mac, and the helper
    ships without the profile if permissions fail there.
+
+2. **A lookup can fail although it did no harm, in one rare case.** The user decided that a lookup which crashes its helper
+   again fails alone. That holds unless a lookup crashes its helper 8 seconds or more after it is sent, with another
+   lookup still out beside it, 8 times in a row. The lookups that were out then fail. The other choice is no limit, and
+   uniterm would then start and crash helpers without end. The run set the limit, as a pending override.
 
 ## Best guesses from the plan
 
@@ -111,3 +125,61 @@ All ran on the final files. Builds and tests ran in the `uniterm-ui` VM.
 
 - A file watch closes its file on a serial queue, which might block on a dead mount. For M4 or M8.
 - No test reaches the branch for a control message that was cut off.
+
+## M2: starting, ending, and leaving helpers
+
+### What landed
+
+One commit, "Keep a helper for each drive and end one that is stuck". uniterm owns a pool of helpers, and no applet asks
+it anything yet.
+
+### Checks
+
+| Check | Result |
+|---|---|
+| `make fmt`, `lint`, `check` | Pass |
+| `make test-package` | 8,496 tests, 45 skipped, 0 failures |
+| `make test-helper-sandbox`, `make fuzz` | Pass |
+| `ImageViewerUITests`, `TextViewerUITests`, `BrowserBlockingUITests` | 67 tests, 0 failures. No session opened outside the build |
+| `proposals.py check` | The two pending overrides above, and seven on other proposals from before the run |
+
+- **Scope:** as planned. The reach check found a changed wire format and sandbox boundary, which the package, fuzz, and
+  sandbox tests cover, and no UI class to add. The UI classes ran before the review fixes, which changed no code they reach.
+- **Crash reports:** every one is a test's own injected fault. None was uniterm's.
+- **Test cost:** the project has no `test-cost` target.
+
+### Checks with frozen servers
+
+These ran in the VM on loopback NFS and SMB. A lookup on the local disk answered at once beside a frozen share. A stuck
+helper was killed 2 seconds after its lookup was withdrawn. On NFS it was gone about 2 seconds later. On SMB it stayed
+until the server answered. uniterm's test host could quit in the meantime.
+
+The first set of these results was dropped. It ran in a VM that another session's UI run was using, because the
+implementer did not check that it held the VM's lock. Two UI tests of that session froze. The checks were run again under
+the lock, and the script now confirms that it holds the lock.
+
+### Review findings
+
+| Finding | Disposition |
+|---|---|
+| A healthy lookup could fail beside one that crashes the helper slowly | Fixed, except for the rare case above |
+| Every bookmark failure read as "the file is gone" | Fixed, for an unmounted volume too |
+| A bookmark hint through a link could stick the local disk's helper | Fixed. No hint, or a file since moved to a share, stays open for M8 |
+| A test could not fail for part of its claim | Fixed |
+| A terminal's folder check could wait behind others after a crash | It did not lack a place, but it did wait. Fixed |
+| The ADR-05 entry left out the local disk | Added |
+| The idle helper of an unmounted drive is ended | Kept, as a correctness fix |
+
+### Best guesses
+
+- "The local disk" is the startup disk. An external disk is limited as a share is.
+- uniterm walks links itself, and the helper has no message for that.
+- A lookup that waits for a place counts as waiting, so it keeps a stuck helper from being ended. That follows the user's
+  text. On the local disk, a fresh helper would have served it sooner.
+
+### Left open
+
+- For M3: a priority for the selected tab, and a listing that waits until its watch is set up.
+- For M6: the pool follows links by itself. A read scope needs a way to approve each step.
+- A possible ADR: a check that could not be done is never treated as a "no". It is a weak candidate, for the user to weigh.
+- The new test with a disk image has not run on a CI runner.

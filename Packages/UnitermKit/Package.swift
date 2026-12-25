@@ -51,6 +51,7 @@ let package = Package(
     .library(name: "HelperHost", targets: ["HelperHost"]),
     .library(name: "LookupWire", targets: ["LookupWire"]),
     .library(name: "LookupServing", targets: ["LookupServing"]),
+    .library(name: "LookupPool", targets: ["LookupPool"]),
     .library(name: "ChildGuardWire", targets: ["ChildGuardWire"]),
     .library(name: "ChildGuardRuntime", targets: ["ChildGuardRuntime"]),
     .library(name: "ChildGuard", targets: ["ChildGuard"]),
@@ -282,6 +283,19 @@ let package = Package(
     .target(
       name: "LookupServing", dependencies: ["CLookupSandbox", "FileWatching", "LookupWire"]),
     .executableTarget(name: "LookupHelper", dependencies: ["LookupServing"]),
+    // uniterm's side of the lookups: one helper for each drive, when each is started and ended, and
+    // what waits for one. It has no AppKit.
+    .target(name: "LookupPool", dependencies: ["HelperHost", "LookupWire"]),
+    // A stand-in for the app in the pool's tests and checks. It asks what it is told to, says which
+    // helpers run, and waits to quit or to be killed.
+    .executableTarget(
+      name: "LookupPoolHostFixture", dependencies: ["HelperHost", "LookupPool", "LookupWire"],
+      path: "Tests/LookupPoolHostFixture"),
+    .testTarget(
+      name: "LookupPoolTests",
+      dependencies: [
+        "HelperHost", "LookupHelper", "LookupPool", "LookupPoolHostFixture", "LookupWire",
+      ]),
     .testTarget(name: "LookupWireTests", dependencies: ["LookupWire", "TableTestSupport"]),
     .testTarget(
       name: "LookupServingTests",

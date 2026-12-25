@@ -11,12 +11,19 @@ private struct ScriptedLookups: LookupOperations {
     .failure(.posix(ENOENT))
   }
   var onList: @Sendable (LookupPath) -> [LookupEntry] = { _ in [] }
+  var listing: (@Sendable (() -> Bool, ([LookupEntry]) -> Void) -> Void)?
   var onWatch: @Sendable (@escaping @Sendable () -> Void) -> LookupWatch = { _ in LookupWatch {} }
 
   func info(_ path: LookupPath) -> Result<LookupInfo, LookupFailure> { onInfo(path) }
 
-  func list(_ path: LookupPath, batch: ([LookupEntry]) -> Void) -> LookupFailure? {
-    batch(onList(path))
+  func list(
+    _ path: LookupPath, wanted: () -> Bool, batch: ([LookupEntry]) -> Void
+  ) -> LookupFailure? {
+    if let listing {
+      listing(wanted, batch)
+    } else {
+      batch(onList(path))
+    }
 
     return nil
   }
@@ -159,6 +166,137 @@ final class LookupServerTests: XCTestCase {
     release.signal()
 
     XCTAssertEqual(ended.wait(timeout: .now() + 30), .success)
+    XCTAssertEqual(try channel.receive().message, .withdrawn(request: 1))
+  }
+
+  /// Catches a withdrawn lookup answered before its call returns, which would free its place while a
+  /// worker is still stuck, answered with what it found, or not answered at all.
+  func testAWithdrawnLookupIsAnsweredOnceItsCallReturns() throws {
+    let release = DispatchSemaphore(value: 0)
+    let started = DispatchSemaphore(value: 0)
+    let stuck = try XCTUnwrap(LookupPath("/stuck"))
+    let channel = try serve(
+      ScriptedLookups(onInfo: { path in
+        if path == stuck {
+          started.signal()
+          release.wait()
+        }
+
+        return .failure(.posix(ENOENT))
+      }))
+
+    defer { release.signal() }
+
+    try channel.send(.info(request: 1, path: stuck))
+    XCTAssertEqual(started.wait(timeout: .now() + 30), .success)
+
+    try channel.send(.withdraw(request: 1))
+    try channel.send(.info(request: 2, path: try XCTUnwrap(LookupPath("/a"))))
+    XCTAssertEqual(
+      try channel.receive().message, .failed(request: 2, failure: .posix(ENOENT)))
+
+    release.signal()
+
+    XCTAssertEqual(try channel.receive().message, .withdrawn(request: 1))
+  }
+
+  /// Catches a lookup that waits for a worker being left unanswered, or made after it was withdrawn.
+  func testAWithdrawnLookupThatWaitsForAWorkerIsAnsweredAtOnceAndNeverMade() throws {
+    let release = DispatchSemaphore(value: 0)
+    let started = DispatchSemaphore(value: 0)
+    let made = DispatchSemaphore(value: 0)
+    let count = LookupProtocol.maxConcurrentLookups
+    let queued = try XCTUnwrap(LookupPath("/queued"))
+    let channel = try serve(
+      ScriptedLookups(onInfo: { path in
+        if path == queued {
+          made.signal()
+        } else {
+          started.signal()
+          release.wait()
+        }
+
+        return .failure(.posix(ENOENT))
+      }))
+
+    defer {
+      for _ in 0..<count { release.signal() }
+    }
+
+    for request in 1...count {
+      try channel.send(.info(request: UInt64(request), path: try XCTUnwrap(LookupPath("/a"))))
+    }
+
+    for _ in 1...count {
+      XCTAssertEqual(started.wait(timeout: .now() + 30), .success)
+    }
+
+    try channel.send(.info(request: 100, path: queued))
+    try channel.send(.withdraw(request: 100))
+
+    XCTAssertEqual(try channel.receive().message, .withdrawn(request: 100))
+
+    for _ in 0..<count { release.signal() }
+
+    for _ in 1...count { _ = try channel.receive() }
+
+    XCTAssertEqual(made.wait(timeout: .now()), .timedOut)
+  }
+
+  /// Catches a listing that reads on after nobody wants it.
+  func testAWithdrawnListingStops() throws {
+    let listing = DispatchSemaphore(value: 0)
+    let release = DispatchSemaphore(value: 0)
+    let channel = try serve(
+      ScriptedLookups(listing: { wanted, batch in
+        batch([LookupEntry(name: Data("a".utf8), kind: .folder)])
+        listing.signal()
+        release.wait()
+
+        // The withdraw has been read once the barrier's reply arrived.
+        XCTAssertFalse(wanted())
+        batch([LookupEntry(name: Data("b".utf8), kind: .folder)])
+      }))
+
+    defer { release.signal() }
+
+    let path = try XCTUnwrap(LookupPath("/a"))
+
+    try channel.send(.list(request: 1, path: path))
+    XCTAssertEqual(
+      try channel.receive().message,
+      .entries(request: 1, entries: [LookupEntry(name: Data("a".utf8), kind: .folder)]))
+    XCTAssertEqual(listing.wait(timeout: .now() + 30), .success)
+
+    try channel.send(.withdraw(request: 1))
+    try channel.send(.info(request: 2, path: path))
+    XCTAssertEqual(
+      try channel.receive().message, .failed(request: 2, failure: .posix(ENOENT)))
+
+    release.signal()
+
+    XCTAssertEqual(try channel.receive().message, .withdrawn(request: 1))
+  }
+
+  /// Catches a second request under a number that is still out, whose replies uniterm could not
+  /// tell apart.
+  func testANumberStillInUseEndsTheConnection() throws {
+    let release = DispatchSemaphore(value: 0)
+    let channel = try serve(
+      ScriptedLookups(onInfo: { _ in
+        release.wait()
+
+        return .failure(.posix(ENOENT))
+      }))
+
+    defer { release.signal() }
+
+    let path = try XCTUnwrap(LookupPath("/a"))
+
+    try channel.send(.info(request: 1, path: path))
+    try channel.send(.info(request: 1, path: path))
+
+    XCTAssertThrowsError(try channel.receive())
   }
 
   /// Catches ends of watches on a dead mount taking every thread the lookups run on.

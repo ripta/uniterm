@@ -31,6 +31,11 @@ public struct LookupIncoming: Sendable {
 
   /// Set for `opened`, and for no other message.
   public let file: LookupFile?
+
+  public init(message: LookupHelperMessage, file: LookupFile? = nil) {
+    self.message = message
+    self.file = file
+  }
 }
 
 /// uniterm's end of the connection to a lookup helper. One thread receives, and any thread sends.

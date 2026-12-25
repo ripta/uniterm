@@ -22,6 +22,7 @@ extension HelperLocation {
 /// proposal's decision log.
 struct ListConverterSettings: Sendable {
   var location: HelperLocation
+  var reaping = HelperReaping.system
   var timeBound: Duration = .seconds(60)
   var pongGrace: Duration = .seconds(5)
   var footprintCap: Int = 512 << 20
@@ -167,7 +168,7 @@ final class ListConverterJob {
     let spawned: HelperProcess
 
     do {
-      spawned = try HelperProcess.spawn(executable: url)
+      spawned = try HelperProcess.spawn(executable: url, reaping: settings.reaping)
     } catch {
       return .failure(.helper(.unavailable("The list converter could not start (\(error)).")))
     }
@@ -184,7 +185,10 @@ final class ListConverterJob {
       deliver: { event in
         stream.continuation.yield(event)
 
-        if case .exited = event { stream.continuation.finish() }
+        switch event {
+        case .exitDelayed, .exited: stream.continuation.finish()
+        case .message, .violation, .closed: break
+        }
       })
 
     let request: UInt32 = 1
@@ -223,6 +227,15 @@ final class ListConverterJob {
       switch event {
       case .violation(let text):
         return .failure(.helper(.misbehaved(text)))
+
+      // A helper that was cancelled or timed out has returned above, with no wait for its exit.
+      // Otherwise the exit says how it ended.
+      case .closed:
+        cancelTimer?()
+        continue
+
+      case .exitDelayed:
+        return .failure(.helper(.crashed("The list converter stopped.")))
 
       case .exited(let status):
         let text = "The list converter \(HelperProcess.describe(status: status))."
