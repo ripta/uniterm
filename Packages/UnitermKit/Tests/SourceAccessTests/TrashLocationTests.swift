@@ -69,6 +69,60 @@ final class TrashLocationTests: XCTestCase {
     XCTAssertEqual(within.file.resolvingSymlinksInPath().path, renamed.path)
   }
 
+  /// Catches a file opened from a Trash through a link to its folder, and renamed there, that is
+  /// reported as moved to the Trash.
+  func testAFileOpenedFromATrashThroughALinkWasNotMovedThere() throws {
+    let scratch = try Scratch(self)
+    let folder = scratch.url.appendingPathComponent(".Trash")
+    let link = scratch.url.appendingPathComponent("folder")
+
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: folder)
+
+    let file = folder.appendingPathComponent("a.csv")
+    let path = link.appendingPathComponent("a.csv").path
+
+    try Data("a\n".utf8).write(to: file)
+
+    let stored = try XCTUnwrap(
+      try SourceResolver.resolveBlocking(path: path, bookmark: nil).get().bookmark)
+    let renamed = folder.appendingPathComponent("b.csv")
+
+    try FileManager.default.moveItem(at: file, to: renamed)
+
+    let found = try SourceResolver.resolveBlocking(
+      path: path, bookmark: stored, followsIntoTrash: false
+    ).get()
+
+    XCTAssertEqual(found.file.resolvingSymlinksInPath().path, renamed.path)
+  }
+
+  /// Catches a link to a file in a Trash that is reported as moved there once the file is renamed.
+  /// The bookmark of such a link names the link, so the file reads as missing.
+  func testALinkToAFileRenamedWithinATrashIsNotReportedAsMovedThere() throws {
+    let scratch = try Scratch(self)
+    let folder = scratch.url.appendingPathComponent(".Trash")
+    let file = folder.appendingPathComponent("a.csv")
+    let link = scratch.url.appendingPathComponent("link.csv")
+
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+    try Data("a\n".utf8).write(to: file)
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: file)
+
+    let stored = try XCTUnwrap(
+      try SourceResolver.resolveBlocking(path: link.path, bookmark: nil).get().bookmark)
+
+    try FileManager.default.moveItem(at: file, to: folder.appendingPathComponent("b.csv"))
+
+    XCTAssertThrowsError(
+      try SourceResolver.resolveBlocking(
+        path: link.path, bookmark: stored, followsIntoTrash: false
+      ).get()
+    ) { error in
+      XCTAssertEqual(error as? SourceAccessError, .missing(path: link.path))
+    }
+  }
+
   /// Moves `file` to the Trash the system picks for it, and checks what becomes of a bookmark of it.
   /// Skips where the host moves nothing to a Trash for a test.
   private func assertTheSystemsMoveIsKnown(_ file: URL) throws {
@@ -82,7 +136,8 @@ final class TrashLocationTests: XCTestCase {
     }
 
     let trashed = try XCTUnwrap(moved as URL?)
-    addTeardownBlock { try? FileManager.default.removeItem(at: trashed) }
+    // Only the one file this test put there, and a failure to take it out fails the test.
+    addTeardownBlock { try FileManager.default.removeItem(at: trashed) }
 
     XCTAssertTrue(TrashLocation.holds(trashed), trashed.path)
     XCTAssertThrowsError(
@@ -94,7 +149,19 @@ final class TrashLocationTests: XCTestCase {
     }
   }
 
+  /// Runs only where the process may read the user's Trash, since it could not take its file out
+  /// again otherwise.
   func testTheSystemsMoveToTheUsersTrashIsKnown() throws {
+    let trash = try FileManager.default.url(
+      for: .trashDirectory, in: .userDomainMask, appropriateFor: nil, create: false)
+
+    do {
+      _ = try FileManager.default.contentsOfDirectory(atPath: trash.path)
+    } catch {
+      throw XCTSkip(
+        "this process may not read the user's Trash, so it puts nothing there: \(error)")
+    }
+
     let scratch = try Scratch(self)
 
     try assertTheSystemsMoveIsKnown(

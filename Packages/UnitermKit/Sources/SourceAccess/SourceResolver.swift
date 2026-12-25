@@ -82,9 +82,7 @@ public enum SourceResolver {
 
     // Asked before the file is looked at, since the system may not let the process look into a
     // Trash.
-    if !followsIntoTrash, TrashLocation.holds(moved),
-      !TrashLocation.holds(URL(fileURLWithPath: path))
-    {
+    if !followsIntoTrash, TrashLocation.holds(moved), !TrashLocation.holds(namedBy: path) {
       return .failure(.trashed(path: path))
     }
 

@@ -972,7 +972,7 @@ final class MapKeptFileTests: XCTestCase {
   /// Catches a save for a close that reports success when its tab closed while the file was still
   /// being read. Nothing was written, and a quit that went on would lose the pins.
   func testASaveAtACloseOfATabThatClosesWhileItReadsDoesNotReportSuccess() async throws {
-    let (rig, reopened, _, _) = try await unreadReopened()
+    let (rig, reopened, host, _) = try await unreadReopened()
     let read = holdFirstRead(reopened.selected)
     let listed = reopened.unsavedWork
     let saving = Task { await reopened.saveUnsavedWork(listed) }
@@ -985,6 +985,11 @@ final class MapKeptFileTests: XCTestCase {
 
     XCTAssertFalse(saved)
     XCTAssertEqual(try Data(contentsOf: rig.file), rig.saved)
+
+    // The pane is gone, so no Reopen Closed Tab of its own holds the tab, and it says none does.
+    XCTAssertEqual(
+      host.sent.filter { $0.text.contains("was not saved") }.map(\.text),
+      ["\u{201C}a.geojson\u{201D} was not saved, since it closed while its file was being read."])
   }
 
   /// Moves a file into a Trash folder of the test's own, which the rule knows by its name. It is
@@ -1216,11 +1221,23 @@ final class MapKeptFileTests: XCTestCase {
     XCTAssertFalse(tab.isDirty)
   }
 
-  /// The system's own move to the Trash, which a host may refuse a test.
+  /// The system's own move to a Trash. The volume is a disk image of the test's own, so nothing is
+  /// put in the user's Trash, and the file goes away with the image.
   func testAFileTheSystemMovesToTheTrashCountsAsRemoved() async throws {
-    let (applet, _, file) = try await opened("uniterm-\(UUID().uuidString).geojson")
-    let tab = applet.selected
+    let scratch = try GeoScratch(self)
+    let mount = try volume(in: scratch)
+    let file = mount.appendingPathComponent("a.geojson")
+
+    try Data(Self.collection("A").utf8).write(to: file)
+
+    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
     var moved: NSURL?
+
+    applet.replaceSource(with: file, startDirectory: mount.path)
+    await applet.opening?.value
+    addTeardownBlock { @MainActor in applet.close() }
+
+    let tab = applet.selected
 
     tab.watcher?.stop()
 
@@ -1231,13 +1248,170 @@ final class MapKeptFileTests: XCTestCase {
     }
 
     let trashed = try XCTUnwrap(moved as URL?)
-    addTeardownBlock { try? FileManager.default.removeItem(at: trashed) }
 
+    XCTAssertTrue(trashed.path.contains("/.Trashes/"), trashed.path)
     await change(tab)
 
     XCTAssertEqual(tab.closedRecord.record.path, file.path)
     XCTAssertTrue(tab.isDirty, trashed.path)
     saysTrashed(tab, trashed.path)
+  }
+
+  /// A small volume of the test's own, detached when the test ends.
+  private func volume(in scratch: GeoScratch) throws -> URL {
+    let image = scratch.url.appendingPathComponent("trash.dmg").path
+    let mount = scratch.url.appendingPathComponent("mnt")
+    let mounted = mount.path
+
+    try FileManager.default.createDirectory(at: mount, withIntermediateDirectories: false)
+    try Self.hdiutil(["create", "-size", "8m", "-fs", "APFS", "-volname", "umap", image])
+    try Self.hdiutil(["attach", "-nobrowse", "-mountpoint", mounted, image])
+    addTeardownBlock { try? Self.hdiutil(["detach", "-force", mounted]) }
+
+    return mount
+  }
+
+  private nonisolated static func hdiutil(_ arguments: [String]) throws {
+    let process = Process()
+
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
+    process.arguments = arguments
+    process.standardOutput = FileHandle.nullDevice
+    process.standardError = FileHandle.nullDevice
+
+    do {
+      try process.run()
+    } catch {
+      throw XCTSkip("hdiutil could not run: \(error)")
+    }
+
+    process.waitUntilExit()
+
+    guard process.terminationStatus == 0 else {
+      throw XCTSkip("hdiutil \(arguments[0]) failed with \(process.terminationStatus)")
+    }
+  }
+
+  /// Catches a Revert that a later write cancels without a word, or that ends on a file older
+  /// than the one there now.
+  func testARevertEndsOnTheNewestFileWhenItIsWrittenAgainDuringTheRead() async throws {
+    for isKept in [true, false] {
+      let rig = try await isKept ? rig() : editedRig()
+      let tab = rig.tab
+      let context = "kept: \(isKept)"
+
+      tab.watcher?.stop()
+
+      if isKept {
+        try Trouble.removed.strike(rig.file)
+        await change(tab)
+      }
+
+      try write("Second", to: rig.file)
+
+      if isKept { await change(tab) }
+
+      let read = holdFirstRead(tab)
+
+      tab.revert()
+      await read.entered()
+
+      try write("Third", to: rig.file)
+      tab.fileChangedOnDisk()
+      await tab.checkingDisk?.value
+      await read.open()
+      await tab.untilSettled()
+      await tab.checkingDisk?.value
+      await tab.untilSettled()
+
+      XCTAssertEqual(rig.labels, ["Third"], context)
+      XCTAssertFalse(tab.isDirty, context)
+      XCTAssertFalse(segments(tab).contains("Changed on disk"), context)
+    }
+  }
+
+  /// Catches Go Back after a reader refused the pins a closed tab carried that leaves no map, so
+  /// a close no longer asks.
+  func testGoBackOverRefusedCarriedPinsKeepsAMapThatACloseAsksAbout() async throws {
+    let rig = try await editedRig()
+    let pins = try XCTUnwrap(rig.tab.document)
+    let description = rig.applet.describe()
+
+    rig.tab.watcher?.stop()
+    try Trouble.removed.strike(rig.file)
+
+    let reopened = try MapViewerApplet(
+      restoring: description, directories: DirectoryResolver.testing())
+    addTeardownBlock { @MainActor in reopened.close() }
+
+    let tab = reopened.selected
+
+    tab.readLayer = { bytes, path in
+      guard bytes != pins else {
+        return .failure(.invalid(path: path, reason: "refused for the test."))
+      }
+
+      return await GeoJSONFileReader.layer(of: bytes, path: path)
+    }
+
+    reopened.start(origin: .user)
+    await tab.untilSettled()
+
+    XCTAssertNotNil(tab.readRefusal)
+
+    tab.goBackToLastReadableMap()
+    await tab.untilSettled()
+
+    XCTAssertEqual(tab.document, rig.saved)
+    XCTAssertTrue(tab.isDirty)
+    XCTAssertEqual(tab.unsavedWork?.label, "a.geojson")
+
+    await undo(tab)
+    XCTAssertEqual(tab.document, pins)
+  }
+
+  /// Catches a slow renewal of the bookmark that ends after a later one, and leaves the record
+  /// naming a file that was replaced.
+  func testALaterRenewalOfTheBookmarkWins() async throws {
+    let (applet, scratch, file) = try await opened()
+    let tab = applet.selected
+    let step = HeldStep()
+    let taken = OSAllocatedUnfairLock(initialState: false)
+    let resolve = tab.renewalResolver
+
+    tab.watcher?.stop()
+    tab.renewalResolver = { path, bookmark in
+      let resolved = await resolve(path, bookmark)
+      let isFirst = taken.withLock { taken in
+        defer { taken = true }
+        return !taken
+      }
+
+      if isFirst { await step.wait() }
+
+      return resolved
+    }
+
+    // Each atomic write puts another file at the path, with the bytes the map holds.
+    let bytes = try Data(contentsOf: file)
+
+    try bytes.write(to: file, options: .atomic)
+    await change(tab)
+    await step.entered()
+
+    let first = tab.bookmarking
+
+    try bytes.write(to: file, options: .atomic)
+    await change(tab)
+    await tab.bookmarking?.value
+    await step.open()
+    await first?.value
+
+    XCTAssertEqual(rename(file.path, scratch.url.appendingPathComponent("b.geojson").path), 0)
+    await change(tab)
+
+    XCTAssertEqual(tab.displayName, "b.geojson")
+    XCTAssertFalse(tab.isDirty)
   }
 
   /// Makes the tab's first read of its file take the bytes and then wait, so it holds what the

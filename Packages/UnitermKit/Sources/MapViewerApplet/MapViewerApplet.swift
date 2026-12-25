@@ -196,6 +196,13 @@ final class MapTab: ViewerTab {
 
   /// The latest renewal of the record's bookmark.
   private(set) var bookmarking: Task<Void, Never>?
+
+  /// How a renewal finds the file at the tab's path. A test holds one open.
+  var renewalResolver:
+    @Sendable (String, Data?) async -> Result<ResolvedSource, SourceAccessError> = {
+      await SourceResolver.resolveOutsideTrash(path: $0, bookmark: $1)
+    }
+
   private var changedOnDisk = false
 
   /// True once the tab has found that its file no longer holds what the tab last read or saved:
@@ -214,6 +221,9 @@ final class MapTab: ViewerTab {
 
   /// The load that a change on disk started, while it is the latest one.
   private var diskReload: Int?
+
+  /// True once the file changed while a Revert was reading it, so it is looked at again after.
+  private var changedDuringRevert = false
 
   /// Unsaved pins a closed pane carried, waiting for its file to load: the edited bytes, the
   /// file's bytes the edits were made over, and the file's path. They apply only to that file.
@@ -818,6 +828,11 @@ final class MapTab: ViewerTab {
     opening = nil
     fileNoticeOrigin = origin
     savedDocument = unsaved.base
+
+    // Go Back returns here when a read refuses the pins. No map at all would hold nothing to ask
+    // about at a close.
+    accepted = AcceptedBytes(
+      bytes: unsaved.base ?? GeoJSONPatcher.emptyDocument, revision: revision)
     isKept = true
     changedOnDisk = true
     changedOnDiskOrigin = origin
@@ -1669,12 +1684,21 @@ extension MapTab {
 
     return await runSave(isSaveAs: false) { tab, run in
       let dropped = tab.restoredPinsDropped
+      let route = tab.pane?.host?.outcomeRoute()
 
       await tab.loadForSave(origin: origin)
 
       // A tab that closed during the read wrote nothing. A quit that went on as if it had saved
       // would lose the pins its closed record carries.
-      guard !tab.closed else { return !tab.hasUnsavedWork }
+      guard !tab.closed else {
+        guard tab.hasUnsavedWork else { return true }
+
+        // A save the user stopped is one they were already asked about.
+        if !run.ticket.isStopped { tab.reportClosedUnsaved(through: route) }
+
+        return false
+      }
+
       guard !run.ticket.isStopped, dropped == tab.restoredPinsDropped else { return false }
 
       return await tab.performSave(run)
@@ -2131,6 +2155,17 @@ extension MapTab {
       through: refused.route)
   }
 
+  /// Says why a save for a close wrote nothing. A tab the pane closed is in no list of closed
+  /// tabs, so nothing is said of bringing it back.
+  private func reportClosedUnsaved(through route: (any AppletOutcomeRoute)?) {
+    report(
+      AppletNotice(
+        .warning,
+        "\u{201C}\(displayName)\u{201D} was not saved, since it closed while its file was being read."
+      ),
+      through: route)
+  }
+
   private func report(_ notice: AppletNotice, through route: (any AppletOutcomeRoute)?) {
     if let pane {
       pane.postSaveOutcome(notice, from: self, through: route)
@@ -2204,6 +2239,7 @@ extension MapTab {
   ) {
     opening?.cancel()
     openGeneration += 1
+    changedDuringRevert = false
 
     let generation = openGeneration
     let bookmark = record.bookmark
@@ -2249,7 +2285,12 @@ extension MapTab {
         return
       }
 
+      let changed = self.changedDuringRevert
+
       if let reread { commit(self, reread) } else { keep(self, failure) }
+
+      // What was read may be older than what is there now.
+      if changed { self.fileChangedOnDisk() }
     }
 
     refresh()
@@ -2268,6 +2309,7 @@ extension MapTab {
 
   /// Takes the bookmark a read resolved, and the file's new path when the bookmark found it moved.
   private func follow(_ source: ResolvedSource) {
+    bookmarking?.cancel()
     record.bookmark = source.bookmark
 
     guard source.movedFrom != nil else { return }
@@ -2357,10 +2399,15 @@ extension MapTab {
 
     let stored = record.bookmark
 
-    bookmarking = Task { [weak self] in
-      let resolved = await SourceResolver.resolveOutsideTrash(path: path, bookmark: stored)
+    let resolve = renewalResolver
 
-      guard case .success(let source) = resolved, source.movedFrom == nil, let self, !self.closed,
+    // A renewal that ends late describes a file an earlier look found.
+    bookmarking?.cancel()
+    bookmarking = Task { [weak self] in
+      let resolved = await resolve(path, stored)
+
+      guard !Task.isCancelled, case .success(let source) = resolved, source.movedFrom == nil,
+        let self, !self.closed,
         path == self.record.path, source.bookmark != self.record.bookmark
       else { return }
 
@@ -2378,6 +2425,12 @@ extension MapTab {
 
   private func applyDiskChange(_ onDisk: Data?, at path: String) {
     let reloading = opening != nil && diskReload == openGeneration
+
+    // A read that is not a change's own is a Revert. No change starts a read over it, which would
+    // drop what the user asked for, and the file is looked at again once it ends.
+    let reverting = opening != nil && !reloading && document != nil
+
+    if reverting { changedDuringRevert = true }
 
     // A file that holds exactly the tab's pins is saved, as when a write lands after the tab read
     // the file without it, or when a removed file comes back as it was. A reload still running has
@@ -2420,7 +2473,7 @@ extension MapTab {
     } else if isSaving {
       // A read started now would end the save. The check runs again once the save has.
       recheckAfterSaves()
-    } else {
+    } else if !reverting {
       reload(path)
     }
   }

@@ -81,3 +81,7 @@ and the quit that asked for the save act on that answer, and a quit would have l
 It now returns false while the closed tab holds unsaved pins.
 
 The new tests for these failed on the code before them.
+
+A review of the fixes found three gaps, fixed with tests that failed first. A write during a Revert of a kept map started a
+reload over it, so the Revert did nothing. Go Back after a reader refused carried pins left no map, so a close did not
+ask. A close or quit stopped by a tab closing mid-read said nothing. It now warns that the map was not saved.

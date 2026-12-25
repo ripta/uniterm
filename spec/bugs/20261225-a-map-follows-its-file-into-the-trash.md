@@ -48,3 +48,10 @@ The text, data, and image viewers still follow a file into the Trash. None of th
 
 The new tests in `MapKeptFileTests` for the Trash failed on the old code, except the one for a map opened from the
 Trash, which holds behavior that stays.
+
+A review found two more faults, fixed with tests that failed first. A file opened from a Trash through a link to its
+folder, and renamed there, was reported as moved to the Trash. A slow renewal of the bookmark could end after a later
+one and store the bookmark of a replaced file.
+
+The system's move to the user's Trash is now tried only where the test can take its file out again. The map's test uses
+the Trash of a disk image volume of its own.

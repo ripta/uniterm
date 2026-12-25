@@ -6,6 +6,18 @@ public enum TrashLocation {
   /// and `.Trashes` is every other volume's.
   private static let names: Set<String> = [".Trash", ".Trashes"]
 
+  /// Whether the file `path` names is in a Trash, through a link to its folder. The file need not
+  /// be there.
+  public static func holds(namedBy path: String) -> Bool {
+    let url = URL(fileURLWithPath: path)
+
+    if holds(url) { return true }
+
+    return holds(
+      url.deletingLastPathComponent().resolvingSymlinksInPath()
+        .appendingPathComponent(url.lastPathComponent))
+  }
+
   /// Whether `url` is inside a Trash. It touches the disk, so callers run it off the main thread.
   ///
   /// The name is looked at first. It answers for a Trash the process may not read, and for a file
