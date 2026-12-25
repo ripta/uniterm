@@ -32,9 +32,10 @@ combination is proven here.
 
 ## Interface Guidelines
 
-- Read [docs/interface-guidelines.md](docs/interface-guidelines.md) before adding or changing a command, a key, or
-  a control. It says which key an action gets, when a button may refuse keyboard focus, and which shared piece an
-  applet uses.
+- Read [docs/interface-guidelines.md](docs/interface-guidelines.md) before adding or changing a command, a key, a
+  control, or anything a script or a program calls or receives. It says which key an action gets, when a button may
+  refuse keyboard focus, which shared piece an applet uses, and how script-facing places, handles, and events are
+  named.
 - When a review settles a new standard for the interface, add it to that page in the same change.
 
 ## Saved State
