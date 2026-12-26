@@ -90,8 +90,7 @@ final class LayoutUITests: UnitermUITestCase {
     app.typeText("sh -c \"exit 7\"\n")
 
     let stripesAreThere = { (window: XCUIElement) in
-      let labels = window.descendants(matching: .any)
-        .matching(identifier: "terminal-command-stripe").allElementsBoundByIndex.map(\.label)
+      let labels = commandStripeLabels(in: window) ?? []
 
       return labels.contains { $0.hasPrefix("echo \"SB:$((6*7)):relaunch\", exit code 0") }
         && labels.contains { $0.hasPrefix("sh -c \"exit 7\", exit code 7") }

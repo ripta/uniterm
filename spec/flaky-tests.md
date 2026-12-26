@@ -73,6 +73,28 @@ fixed ones.
 
 ## Potential
 
+### `CommandMarksUITests`, a stripe that scrolled away while the labels were read
+
+- Seen: 2026-12-26, in CI `app (0)` attempt 1 of a push to `main`, job 160557870005, in
+  `testTheJumpsMoveFromPromptToPrompt`.
+- Seen: 2026-12-26, in CI `app (0)` attempt 2 of #324, job 160787180560, in `testAStripeFollowsItsCommand` and
+  `testTheJumpsMoveFromPromptToPrompt`. #324 did not touch the terminal.
+- No failed test was first in its shard. Each shard's selection was `BrowserBlockingUITests BrowserFullscreenUITests BrowserPageUITests
+  BrowserRemoteUITests BrowserUITests CanvasUITests CommandMarksUITests CommandPaletteUITests`.
+- Evidence: every time, `CommandMarksUITests.swift:631` failed with "No matches found" for `terminal-command-stripe`, at
+  index 1. The test had typed `seq 100` or `seq 200` under 0.5 s before, and was waiting for that command's stripe. No numbered event is involved.
+- Cause: the test's `labels(in:)` counted the stripes, then found each one again by its index to read its label. The output
+  of `seq` scrolled a stripe out of view between the two. XCTest fails a test that reads an element that is gone.
+- Fix: "Read a window's command stripes from one snapshot in the UI tests". `LayoutUITests` and `TabsUITests` read the
+  stripes the same way, and now share the fix. A snapshot that cannot be taken counts as unread, never as no stripes.
+- The failure was not reproduced. The runs in the VM show that the fixed read works, not that the failure is gone.
+- N: 2 failed attempts in the 13 CI attempts that ran the tests from 2026-12-25 to 2026-12-26, counted from the jobs'
+  logs.
+- Count: `CommandMarksUITests.testAStripeFollowsItsCommand`,
+  `CommandMarksUITests.testTheJumpsMoveFromPromptToPrompt` since "Read a window's command stripes from one snapshot in
+  the UI tests", N 7.
+- Status: likely fixed, awaiting clean CI runs.
+
 ### `BrowserFullscreenUITests.testAPageThatClosesInFullscreenWhileTheAppIsHiddenCrashesNothing`, the app's state read after it is shown again
 
 - Seen: 2026-12-25, once, in CI `app (0)` attempt 2 of #310, run 51704081272. #310 does not touch the browser. The
