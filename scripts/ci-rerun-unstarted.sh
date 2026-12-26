@@ -44,11 +44,12 @@ if [[ "$status" != completed || "$current" != "$attempt" ]]; then
 fi
 
 if [[ "$event" == pull_request ]]; then
-  if ! open="$("$gh" api "repos/$repo/commits/$head/pulls" \
-    --jq "[.[] | select(.state == \"open\" and .head.sha == \"$head\")] | length")"; then
-    leave "could not read the PRs of $head."
+  # GitHub's list of a commit's PRs leaves out an open PR from a fork, so this searches the open PRs.
+  if ! open="$("$gh" api "repos/$repo/pulls?state=open&per_page=100" \
+    --jq ".[] | select(.head.sha == \"$head\") | .number" --paginate)"; then
+    leave "could not read the open PRs."
   fi
-  if [[ "$open" == 0 ]]; then
+  if [[ -z "$open" ]]; then
     leave "no open PR has $head as its head."
   fi
 else

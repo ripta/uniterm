@@ -277,7 +277,9 @@ fi
 [[ "$1" == api && "$3" == --jq ]] || exit 2
 case "$2" in
   */actions/runs/7) body="$FAKE_RUN" ;;
-  */commits/*/pulls) body="$FAKE_PULLS" ;;
+  # GitHub names no PR for a commit while its PR is open from a fork.
+  */commits/*/pulls) body='[]' ;;
+  */pulls\?state=open\&per_page=100) body="$FAKE_PULLS" ;;
   */commits/main) body="$FAKE_BRANCH" ;;
   */actions/runs/7/attempts/*/jobs\?per_page=100) body="$FAKE_JOBS" ;;
   */check-runs/*/annotations) body="$FAKE_NOTES" ;;
@@ -338,7 +340,7 @@ expect_rerun "a failure of ci alone is not rerun" no 1 "$pr_run" "$open_pr" fail
   "{\"jobs\":[$passed_job,$ci_job]}" "$no_runner"
 expect_rerun "an old head of a PR is not rerun" no 1 "$pr_run" '[{"state":"open","head":{"sha":"def"}}]' fail \
   "$unstarted_jobs" "$no_runner"
-expect_rerun "a closed PR is not rerun" no 1 "$pr_run" '[{"state":"closed","head":{"sha":"abc"}}]' fail \
+expect_rerun "a closed PR is not rerun" no 1 "$pr_run" '[]' fail \
   "$unstarted_jobs" "$no_runner"
 expect_rerun "an old head of main is not rerun" no 1 "$push_run" fail '{"sha":"def"}' "$unstarted_jobs" "$no_runner"
 expect_rerun "a run already rerun is left alone" no 1 "$(rerun_run queued 2 pull_request)" "$open_pr" fail \
