@@ -8,9 +8,14 @@ public struct LookupIncoming: Sendable {
   /// Set for the `opened` of a regular file, and for no other message.
   public let file: LookupFile?
 
-  public init(message: LookupHelperMessage, file: LookupFile? = nil) {
+  /// True for an `opened` whose file was let go with no check, since too many checks of its device
+  /// waited already. Nothing is known of the path then.
+  public let isUnchecked: Bool
+
+  public init(message: LookupHelperMessage, file: LookupFile? = nil, isUnchecked: Bool = false) {
     self.message = message
     self.file = file
+    self.isUnchecked = isUnchecked
   }
 }
 
@@ -81,13 +86,13 @@ public final class LookupChannel: Sendable {
 
     guard let facts else { return incoming }
 
-    checks.later(device: facts.device) { [self] in
+    let queued = checks.later(device: facts.device) { [self] in
       guard (try? check(incoming, is: facts)) != nil else { return }
 
       later(incoming)
     }
 
-    return nil
+    return queued ? nil : LookupIncoming(message: incoming.message, isUnchecked: true)
   }
 
   /// Reads one message and claims its descriptor. A file comes back with the facts it has yet to be

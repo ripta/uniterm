@@ -1,6 +1,7 @@
 import Darwin
 import Dispatch
 import Foundation
+import Synchronization
 
 /// A serial queue for each device, so that a call that hangs on one device holds back that device's
 /// work and no other's.
@@ -54,22 +55,44 @@ public final class LookupFileCloser: Sendable {
 
 /// Holds a passed descriptor to what its message says of it. The look at the descriptor can block on
 /// a mount that stopped answering, so a reader that must go on reading runs it on the device's queue
-/// here. A dead mount then holds one thread, and later files of that device wait behind it.
+/// here. A dead mount then holds one thread, and later files of that device wait behind it. Only so
+/// many wait, each with its file open, and a file past them is let go unchecked.
 public final class LookupFileChecks: Sendable {
   public static let shared = LookupFileChecks()
 
   private let status: @Sendable (Int32, UnsafeMutablePointer<stat>) -> Int32
+  private let backlog: Int
+  private let waiting = Mutex<[UInt64: Int]>([:])
   private let queues = DeviceQueues(label: "uniterm.lookup.checking", qos: .userInitiated)
 
   /// A test supplies its own `status`, to hold a check back as a dead mount would.
   public init(
+    backlog: Int = 32,
     status: @escaping @Sendable (Int32, UnsafeMutablePointer<stat>) -> Int32 = { fstat($0, $1) }
   ) {
+    self.backlog = backlog
     self.status = status
   }
 
-  func later(device: UInt64, _ body: @escaping @Sendable () -> Void) {
-    queues.queue(for: device).async(execute: body)
+  /// Runs `body` on the device's queue. False when too many of its checks wait already, and then
+  /// `body` never runs.
+  func later(device: UInt64, _ body: @escaping @Sendable () -> Void) -> Bool {
+    let admitted = waiting.withLock { waiting in
+      let held = waiting[device, default: 0]
+
+      if held < backlog { waiting[device] = held + 1 }
+
+      return held < backlog
+    }
+
+    guard admitted else { return false }
+
+    queues.queue(for: device).async { [self] in
+      body()
+      waiting.withLock { $0[device, default: 1] -= 1 }
+    }
+
+    return true
   }
 
   /// A regular file, and the one the message describes. Its size and date are not compared, since a

@@ -130,6 +130,7 @@ final class WalkFixture {
 
     opener = RoutedOpener(
       windows: windows, declarations: declarations, factories: [:],
+      look: testLook(pathKind: pathKind), patience: patient,
       store: SavedChoiceStore(defaults: defaults), pathKind: pathKind, handoff: handoff,
       confirmHandoff: { question, _, lifetime in
         box.asked.append(question)

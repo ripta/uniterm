@@ -15,6 +15,17 @@ extension DataViewerApplet {
   public func addTab(opening file: URL, startDirectory: String, for caller: AppletCaller?)
     -> AppletTabID
   {
+    insertTab(file, startDirectory: startDirectory, for: caller, selecting: true)
+  }
+
+  @discardableResult
+  public func addTab(behind file: URL, startDirectory: String) -> AppletTabID {
+    insertTab(file, startDirectory: startDirectory, for: nil, selecting: false)
+  }
+
+  private func insertTab(
+    _ file: URL, startDirectory: String, for caller: AppletCaller?, selecting: Bool
+  ) -> AppletTabID {
     let tab = DataTab(
       record: DataViewerDescription(startDirectory: startDirectory, path: file.path),
       session: TableSession(budget: budget, pageTarget: pageTarget))
@@ -30,21 +41,27 @@ extension DataViewerApplet {
     let hadFocus = hasFocus
     let leaving = selected
 
-    if let placeholder = placeholder {
-      splice(removing: [placeholder.entry.position], inserting: [tab], at: 0, selecting: tab)
-      shutDown(placeholder)
-    } else {
+    let replaced = selecting || !hadFocus ? placeholder : nil
+    let shows = selecting || replaced != nil
+
+    if let replaced {
+      splice(removing: [replaced.entry.position], inserting: [tab], at: 0, selecting: tab)
+      shutDown(replaced)
+    } else if selecting {
       splice(inserting: [tab], at: tabs.count, selecting: tab)
       leaving.closePopovers()
+    } else {
+      splice(inserting: [tab], at: tabs.count, selecting: leaving)
     }
 
     tabOwners.set(caller, for: tab.id)
     publish(tab)
 
-    showSelected()
+    if shows { showSelected() }
+
     open(tab, path: file.path, bookmark: nil, restoring: nil, sheet: nil, origin: .user)
 
-    if hadFocus { focus() }
+    if hadFocus, shows { focus() }
 
     return tab.id
   }

@@ -334,6 +334,11 @@ public final class WindowSet {
 
   /// The window that menu actions and new windows follow: the key window, else the main one, else
   /// the one opened last.
+  /// The frame a new window is placed from, without the room `window` grew for its banner.
+  private func restingFrame(of window: NSWindow) -> NSRect {
+    controllers.first { $0.window === window }?.restingFrame ?? window.frame
+  }
+
   public var activeController: MainWindowController? {
     controllers.last { $0.window?.isKeyWindow == true }
       ?? controllers.last { $0.window?.isMainWindow == true }
@@ -402,7 +407,7 @@ public final class WindowSet {
 
     if let anchor, let window = controller.window {
       let corner = WindowCascade.topLeft(
-        after: anchor.frame, size: window.frame.size, in: visibleFrame(anchor))
+        after: restingFrame(of: anchor), size: window.frame.size, in: visibleFrame(anchor))
       window.setFrameTopLeftPoint(corner)
     }
 
@@ -431,7 +436,7 @@ public final class WindowSet {
 
     if let anchor, let window = controller.window {
       let corner = WindowCascade.topLeft(
-        after: anchor.frame, size: window.frame.size, in: visibleFrame(anchor))
+        after: restingFrame(of: anchor), size: window.frame.size, in: visibleFrame(anchor))
       window.setFrameTopLeftPoint(corner)
     }
 
@@ -457,7 +462,7 @@ public final class WindowSet {
 
     if let anchor = source.window, let window = destination.window {
       let corner = WindowCascade.topLeft(
-        after: anchor.frame, size: window.frame.size, in: visibleFrame(anchor))
+        after: restingFrame(of: anchor), size: window.frame.size, in: visibleFrame(anchor))
       window.setFrameTopLeftPoint(corner)
     }
 
@@ -539,7 +544,7 @@ public final class WindowSet {
       let window = controller.window
     {
       let corner = WindowCascade.topLeft(
-        after: anchor.frame, size: window.frame.size, in: visibleFrame(anchor))
+        after: restingFrame(of: anchor), size: window.frame.size, in: visibleFrame(anchor))
       window.setFrameTopLeftPoint(corner)
     }
 

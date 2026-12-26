@@ -205,7 +205,8 @@ public final class LookupPool: @unchecked Sendable {
   @discardableResult
   public func start(
     _ lookup: Lookup, for asker: LookupAsker, priority: LookupPriority = .normal,
-    links: LookupLinks = .follow, deliver: @escaping @Sendable (LookupEvent) -> Void
+    links: LookupLinks = .follow, skippingRestartWait: Bool = false,
+    deliver: @escaping @Sendable (LookupEvent) -> Void
   ) -> LookupTicket {
     lock.lock()
     defer { lock.unlock() }
@@ -217,6 +218,7 @@ public final class LookupPool: @unchecked Sendable {
 
     request.priority = priority
     request.linkRule = links
+    request.skipsRestartWait = skippingRestartWait
 
     requests[ticket.number] = request
 
@@ -232,7 +234,8 @@ public final class LookupPool: @unchecked Sendable {
   /// One answer, for a lookup that has one. A cancelled task withdraws it. A listing's entries and
   /// a watch's changes need `start`.
   public func answer(
-    _ lookup: Lookup, for asker: LookupAsker, links: LookupLinks = .follow
+    _ lookup: Lookup, for asker: LookupAsker, links: LookupLinks = .follow,
+    skippingRestartWait: Bool = false
   ) async -> LookupAnswer {
     let waiting = LookupWaiting()
 
@@ -240,7 +243,9 @@ public final class LookupPool: @unchecked Sendable {
       await withCheckedContinuation { continuation in
         waiting.set(continuation)
 
-        let ticket = start(lookup, for: asker, links: links) { event in
+        let ticket = start(
+          lookup, for: asker, links: links, skippingRestartWait: skippingRestartWait
+        ) { event in
           if case .finished(let answer) = event { waiting.resume(answer) }
         }
 
@@ -1575,7 +1580,7 @@ public final class LookupPool: @unchecked Sendable {
       return true
 
     case (.open, .opened(_, let facts)):
-      return (facts.info.kind == .regularFile) == (incoming.file != nil)
+      return (facts.info.kind == .regularFile && !incoming.isUnchecked) == (incoming.file != nil)
 
     case (.reach(_, let names), .reached(_, let elsewhere)):
       // Each names one of what was asked about, once, so no lookup follows one that was not.
@@ -1627,7 +1632,9 @@ public final class LookupPool: @unchecked Sendable {
       finish(request, .yes(.resolved(path, isStale: isStale)))
 
     case .opened(_, let facts):
-      if let at = call.path {
+      if incoming.isUnchecked {
+        finish(request, .unchecked(.driveNotAnswering))
+      } else if let at = call.path {
         let opened = LookupOpened(info: facts.info, realPath: facts.realPath, file: incoming.file)
 
         finish(request, .yes(.opened(opened, at: at)))

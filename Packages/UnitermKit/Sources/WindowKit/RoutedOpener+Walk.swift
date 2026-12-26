@@ -55,40 +55,136 @@ extension RoutedOpener {
   ///
   /// A file the router refused is posted whether or not the user confirms, since the refusal does
   /// not depend on the answer.
+  ///
+  /// Every file is looked at once, and the ones that answer in time open together. One that takes
+  /// longer waits in the window's banner and opens when it answers, on its own walk, so it holds
+  /// back no other. The confirmation counts it, and it is not asked about again.
   @discardableResult
-  public func openNearest(_ files: [URL], from anchor: RouteAnchor?) async -> RoutedOpenReport {
+  public func openNearest(
+    _ files: [URL], from anchor: RouteAnchor?, again: Bool = false
+  ) async -> RoutedOpenReport {
+    await openNearest(files, from: anchor, again: again, repeating: nil)
+  }
+
+  private func openNearest(
+    _ files: [URL], from anchor: RouteAnchor?, again: Bool, repeating: OpenRequest?
+  ) async -> RoutedOpenReport {
     var report = RoutedOpenReport()
+    let request = repeating ?? OpenRequest(isBatch: false)
+    let context = context(for: anchor, request: request)
+    context.retry = RetryGroup(order: files) { [weak self] failed in
+      Task {
+        _ = await self?.openNearest(failed, from: anchor, again: true, repeating: request)
+      }
+    }
+    let pending = looks(at: files, again: again)
 
-    let groups = await groups(of: files, report: &report)
-    let opening = groups.reduce(0) { $0 + $1.files.count }
+    await settle(pending)
 
-    if opening > Self.confirmationThreshold {
+    let early = pending.filter { $0.result != nil }
+    let held = hold(pending.filter { $0.result == nil }, for: context)
+    let groups = await groups(of: early, context: context, report: &report)
+    let opening = groups.reduce(0) { $0 + $1.files.count } + held.count
+    let batch = request.isBatch || opening + context.unchecked.count > 1
+    request.isBatch = batch
+    showUnchecked(for: context)
+
+    if opening > Self.confirmationThreshold, !request.isApproved {
       let origin = OpenWalk.origin(for: anchor, in: windows, caller: .user)
       let window = origin?.controller.window
-      let question = Self.batchQuestion(count: opening, plan: plan(groups, from: origin))
+      let question = Self.batchQuestion(
+        count: opening, plan: plan(groups, from: origin), waiting: held.count)
 
-      guard await confirmBatch(question, window) else {
+      let untouched = isUntouched(context)
+      let agreed = await confirmBatch(question, window)
+      answered(context, wasUntouched: untouched)
+
+      guard agreed else {
+        drop(held, for: context)
+
         let live = OpenWalk.origin(for: anchor, in: windows, caller: .user)
         summarize(report.failures, total: files.count, anchor: live)
 
         return report
       }
 
+      request.isApproved = true
       await Self.waitForSheetToDetach(from: window, sleeper: sheetSleeper)
     }
 
-    let ready = await prepared(groups, over: anchor, report: &report)
+    let ready = await prepared(
+      groups, over: anchor, report: &report,
+      gate: gates(for: context, batch: batch))
     let origin = OpenWalk.origin(for: anchor, in: windows, caller: .user)
 
-    await deliver(ready, from: origin, batch: opening > 1, report: &report)
+    await deliver(
+      ready, from: origin, batch: batch, context: context,
+      focus: mayFocusAtOnce(context), report: &report)
+    context.landed = !report.opened.isEmpty
     summarize(report.failures, total: files.count, anchor: origin)
+
+    report.waiting = follow(held, for: context) { [weak self] item in
+      await self?.openNearestLate(item, batch: batch, total: files.count, context: context)
+    }
 
     return report
   }
 
+  /// Opens one of the user's files that waited.
+  private func openNearestLate(
+    _ item: PendingLook, batch: Bool, total: Int, context: OpenContext
+  ) async {
+    var report = RoutedOpenReport()
+    let groups = await groups(of: [item], context: context, report: &report)
+    showUnchecked(for: context)
+
+    let ready = await prepared(
+      groups, over: lateAnchor(context), report: &report,
+      gate: gates(for: context, batch: batch))
+
+    // A window closed on a question leaves the file to the window that was key last.
+    let origin = lateAnchor(context) ?? windows.launchAnchor()
+
+    await deliver(
+      ready, from: origin, batch: batch, context: context, focus: mayFocus(context),
+      report: &report)
+    context.landed = context.landed || !report.opened.isEmpty
+    summarizeLate(report.failures, total: total, anchor: origin, for: context)
+  }
+
+  /// How the questions of one of the user's opens are asked.
+  private func gates(
+    for context: OpenContext, batch: Bool
+  ) -> (String, WalkItem) -> QuestionGate {
+    { typeID, item in
+      QuestionGate(context: context) { [weak self] source in
+        self?.offerQuestion(about: item.file, source, typeID: typeID, for: context) { prepared in
+          await self?.openAsked(
+            item, typeID: typeID, prepared: prepared, batch: batch, context: context)
+        }
+      }
+    }
+  }
+
+  /// Places one of the user's files whose question they asked for from the banner.
+  private func openAsked(
+    _ item: WalkItem, typeID: String, prepared: PreparedSource, batch: Bool, context: OpenContext
+  ) async {
+    var item = item
+    item.prepared = prepared
+
+    var report = RoutedOpenReport()
+    let origin = lateAnchor(context) ?? windows.launchAnchor()
+
+    await deliver(
+      [WalkGroup(appletTypeID: typeID, files: [item])], from: origin, batch: batch,
+      context: context, report: &report)
+    summarize(report.failures, total: 1, anchor: origin)
+  }
+
   /// The batch confirmation. It says how many files open as tabs in panes already open, and how
   /// many new panes the rest make.
-  static func batchQuestion(count: Int, plan: WalkPlan) -> CloseConfirmation {
+  static func batchQuestion(count: Int, plan: WalkPlan, waiting: Int = 0) -> CloseConfirmation {
     var sentences: [String] = []
 
     if plan.tabs == 1 {
@@ -103,16 +199,24 @@ extension RoutedOpener {
       sentences.append("\(plan.newPaneFiles) \(verb) in \(panes).")
     }
 
+    if waiting == 1 {
+      sentences.append("1 more is still being checked.")
+    } else if waiting > 1 {
+      sentences.append("\(waiting) more are still being checked.")
+    }
+
     return CloseConfirmation(
       title: "Open \(count) files?", detail: sentences.joined(separator: " "),
       confirmTitle: "Open", cancelTitle: "Cancel")
   }
 
-  /// Resolves every file's applet, asks the chooser once for each type several applets claim
-  /// equally, and groups the files by applet. A refused file becomes a failure. A type whose
-  /// chooser the user cancelled opens none of its files.
-  func groups(of files: [URL], report: inout RoutedOpenReport) async -> [WalkGroup] {
-    var picks: [String: String?] = [:]
+  /// Resolves the applet of every file that has answered, asks the chooser once for each type
+  /// several applets claim equally, and groups the files by applet. A refused file becomes a
+  /// failure, and so does one that could not be checked, which the banner also offers to try
+  /// again. A type whose chooser the user cancelled opens none of its files.
+  private func groups(
+    of looks: [PendingLook], context: OpenContext, report: inout RoutedOpenReport
+  ) async -> [WalkGroup] {
     var groups: [WalkGroup] = []
 
     func add(_ file: URL, _ start: String, _ type: String, to typeID: String) {
@@ -125,7 +229,27 @@ extension RoutedOpener {
       }
     }
 
-    for decision in await fileRouter().decisions(for: files) {
+    let router = fileRouter()
+
+    for item in looks {
+      let file = item.file
+      let decision: RouteDecision
+
+      switch item.result {
+      case nil:
+        continue
+
+      case .refused(let refusal):
+        decision = .refused(file: file, refusal)
+
+      case .unchecked(let reason):
+        report.failures.append(couldNotCheck(file, reason: reason, for: context))
+        continue
+
+      case .found(let facts):
+        decision = router.decide(file, facts: facts)
+      }
+
       switch decision {
       case .refused(let file, let refusal):
         report.failures.append(refusal.message(for: file))
@@ -141,11 +265,13 @@ extension RoutedOpener {
 
         let picked: String?
 
-        if let earlier = picks[type] {
+        if let earlier = context.picks[type] {
           picked = earlier
         } else {
+          let untouched = isUntouched(context)
           picked = await chooser(RouteChoice(file: file, type: type, candidates: candidates))
-          picks[type] = .some(picked)
+          answered(context, wasUntouched: untouched)
+          context.picks[type] = .some(picked)
         }
 
         if let picked { add(file, start, type, to: picked) }
@@ -184,14 +310,16 @@ extension RoutedOpener {
 
   /// Opens each group where the walk sends it, and returns once every tab is in its pane's list.
   func deliver(
-    _ groups: [WalkGroup], from origin: RouteAnchor?, batch: Bool, report: inout RoutedOpenReport
+    _ groups: [WalkGroup], from origin: RouteAnchor?, batch: Bool, context: OpenContext? = nil,
+    focus: Bool = true, report: inout RoutedOpenReport
   ) async {
     var adds: [Task<Void, Never>] = []
-    var overflow: MainWindowController?
+    var overflow = context?.request.overflow.flatMap { windows.holds($0) ? $0 : nil }
 
     for group in groups {
       if let origin, let pane = tabbedDestination(of: group, from: origin),
-        let added = origin.controller.addRoutedTabs(group.files.map(\.file), to: pane)
+        let added = origin.controller.addRoutedTabs(
+          group.files.map(\.file), to: pane, focus: focus)
       {
         adds += added
 
@@ -204,8 +332,13 @@ extension RoutedOpener {
       }
 
       openInNewPanes(
-        group, origin: origin, batch: batch, overflow: &overflow, adds: &adds, report: &report)
+        group, origin: origin, batch: batch, focus: focus, overflow: &overflow, adds: &adds,
+        report: &report)
     }
+
+    context?.request.overflow = overflow
+
+    for pane in report.opened { releaseHolding(pane.controller) }
 
     for add in adds { await add.value }
   }
@@ -214,7 +347,7 @@ extension RoutedOpener {
   /// and the rest join it as tabs when the applet holds a tab for each file. Otherwise each file
   /// makes a pane of its own.
   private func openInNewPanes(
-    _ group: WalkGroup, origin: RouteAnchor?, batch: Bool,
+    _ group: WalkGroup, origin: RouteAnchor?, batch: Bool, focus: Bool,
     overflow: inout MainWindowController?, adds: inout [Task<Void, Never>],
     report: inout RoutedOpenReport
   ) {
@@ -236,7 +369,7 @@ extension RoutedOpener {
 
       guard let made = ready.first,
         let placed = placeNewPane(
-          made, origin: origin, batch: batch, overflow: &overflow, report: &report)
+          made, origin: origin, batch: batch, focus: focus, overflow: &overflow, report: &report)
       else { continue }
 
       report.opened.append(placed)
@@ -250,20 +383,24 @@ extension RoutedOpener {
   /// Places a new pane in the origin's window, or in the window an earlier pane of the batch
   /// overflowed to, or else in a new window.
   private func placeNewPane(
-    _ item: Ready, origin: RouteAnchor?, batch: Bool, overflow: inout MainWindowController?,
-    report: inout RoutedOpenReport
+    _ item: Ready, origin: RouteAnchor?, batch: Bool, focus: Bool,
+    overflow: inout MainWindowController?, report: inout RoutedOpenReport
   ) -> RoutedPane? {
     if let origin {
       let placed =
-        batch ? placeInLargest(item, in: origin.controller) : placeBeside(item, anchor: origin)
+        batch
+        ? placeInLargest(item, in: origin.controller, focus: focus)
+        : placeBeside(item, anchor: origin, focus: focus)
 
       if let placed { return placed }
     }
 
-    if let overflow, let placed = placeInLargest(item, in: overflow) { return placed }
+    if let overflow, let placed = placeInLargest(item, in: overflow, focus: focus) {
+      return placed
+    }
 
     do {
-      let controller = try windows.open(routing: item.applet)
+      let controller = try openWindow(routing: item.applet, for: item.file, focus: focus)
       overflow = controller
 
       guard let pane = controller.paneIDs.first else { return nil }

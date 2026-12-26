@@ -23,6 +23,17 @@ enum PrepareOutcome {
 
   /// The user cancelled the question. Nothing is made and nothing is posted.
   case cancelled
+
+  /// The user moved on while the file was read, so the question waits in the banner.
+  case deferred
+}
+
+/// Keeps an open's question from coming up over a user who moved on.
+struct QuestionGate {
+  let context: OpenContext
+
+  /// Keeps what was read until the user asks for the question.
+  let later: @MainActor (PreparedSource) -> Void
 }
 
 extension RoutedOpener {
@@ -35,9 +46,14 @@ extension RoutedOpener {
   /// a sheet on `window`, or app-modal when there is none. Every answer waits for the sheet to
   /// leave, so the pane placed next sees a window with no sheet.
   ///
+  /// With a `gate`, whether the user moved on is decided after the read, as the sheet would go up. A
+  /// key press or a move of the pane, field, or window since the open was asked for holds the
+  /// question back. The answer to a question that was shown does not count as moving on, and nothing
+  /// else is exempt.
+  ///
   /// Only an open that goes ahead runs the preparation's `complete` step, off the main thread.
   func prepare(
-    _ file: URL, type: String, typeID: String, over window: NSWindow?
+    _ file: URL, type: String, typeID: String, over window: NSWindow?, gate: QuestionGate? = nil
   ) async -> PrepareOutcome {
     let prepared: PreparedSource
 
@@ -46,8 +62,20 @@ extension RoutedOpener {
     case .success(let source): prepared = source
     }
 
+    gate?.context.didRead = true
+
     if let question = prepared.question {
-      guard await ask(question, about: file, over: window) else { return .cancelled }
+      if let gate, !isUntouched(gate.context) {
+        gate.later(prepared)
+
+        return .deferred
+      }
+
+      let confirmed = await ask(question, about: file, over: window)
+
+      if let gate { answered(gate.context, wasUntouched: true) }
+
+      guard confirmed else { return .cancelled }
     }
 
     return .ready(await complete(prepared, typeID: typeID))
@@ -100,7 +128,8 @@ extension RoutedOpener {
   /// A refused file becomes a failure, and a cancelled one leaves the open with no message. A group
   /// left with no file is dropped.
   func prepared(
-    _ groups: [WalkGroup], over anchor: RouteAnchor?, report: inout RoutedOpenReport
+    _ groups: [WalkGroup], over anchor: RouteAnchor?, report: inout RoutedOpenReport,
+    gate: ((_ typeID: String, _ item: WalkItem) -> QuestionGate)? = nil
   ) async -> [WalkGroup] {
     var kept: [WalkGroup] = []
 
@@ -116,7 +145,8 @@ extension RoutedOpener {
         let window = OpenWalk.origin(for: anchor, in: windows, caller: .user)?.controller.window
 
         switch await prepare(
-          item.file, type: item.type, typeID: group.appletTypeID, over: window)
+          item.file, type: item.type, typeID: group.appletTypeID, over: window,
+          gate: gate?(group.appletTypeID, item))
         {
         case .ready(let prepared):
           item.prepared = prepared
@@ -125,7 +155,7 @@ extension RoutedOpener {
         case .refused(let message):
           report.failures.append(message)
 
-        case .cancelled:
+        case .cancelled, .deferred:
           break
         }
       }

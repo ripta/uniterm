@@ -159,7 +159,8 @@ final class RoutingFixture {
 
     opener = RoutedOpener(
       windows: windows, declarations: declarations, factories: factories,
-      preparations: preparations, store: SavedChoiceStore(defaults: defaults),
+      look: testLook(pathKind: pathKind), patience: patient, preparations: preparations,
+      store: SavedChoiceStore(defaults: defaults),
       confirmBatch: { question, _ in
         box.asked.append(question.title)
         return box.approve
@@ -522,6 +523,7 @@ final class RoutedOpenerTests: XCTestCase {
     let opener = RoutedOpener(
       windows: fixture.windows, declarations: tied,
       factories: ["one": { _, _ in FakeApplet() }, "two": { _, _ in FakeApplet() }],
+      look: testLook(), patience: patient,
       store: SavedChoiceStore(defaults: fixture.defaults))
 
     let report = await opener.open([try fixture.textFile("a.txt")], from: nil)

@@ -104,6 +104,16 @@ import SourceAccess
       return id
     }
 
+    public func addTab(behind file: URL, startDirectory: String) -> AppletTabID {
+      let selected = store.selected
+      let id = insertTab(file: file.path, id: .make())
+
+      store.selected = selected
+      report()
+
+      return id
+    }
+
     @discardableResult
     private func insertTab(file: String, id: AppletTabID) -> AppletTabID {
       let entry = AppletTabEntry(id: id, title: (file as NSString).lastPathComponent)

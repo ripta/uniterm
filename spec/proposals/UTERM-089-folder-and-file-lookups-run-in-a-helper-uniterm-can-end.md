@@ -672,9 +672,65 @@ Amended 2026-12-25; see Decision Log.
 
 **As built:**
 
-- So far the wait before a new helper is built, and the groundwork for opening files in the helper, its messages, and
-  the pool. No applet calls the groundwork yet. The wait meets the check on repeated crashes, and the groundwork meets
-  the check on a link reached through another link. No other check is met.
+- So far the wait before a new helper is built, the groundwork for opening files in the helper, and routing: the lookup
+  that picks a file's applet, batches, and the waiting notice. The wait meets the check on repeated crashes, and the
+  groundwork meets the check on a link reached through another link. Routing meets the check on an open that could not
+  be checked, and the check on a notice with Cancel for the opens it covers. It meets the check on a dead drive only for
+  opens that no read scope limits and no click in a terminal makes. No other check is met.
+- Routing looks through the helper for the File Explorer, a drop on a window, File > Open, Open With, Launch Services,
+  and `uniterm open`. Three ways still look at a path from uniterm: a program's `open-file`, a path clicked in a
+  terminal, and a saved tab file. Every program `open-file` is limited by a read scope, so none was moved. So two ways
+  to route a file remain until those move.
+- The viewers still open each file by its path. The helper's open file is let go as soon as routing has read its facts,
+  so a batch holds no descriptor. A file that takes the path between the look and the viewer's open is shown.
+- A file dropped on a viewer's pane, and a viewer's Open in This Pane, still check the path from uniterm on Swift's
+  shared threads.
+- The looks of a batch run at once. Files that answer within half a second open in the order asked. A later file opens
+  when it answers, so later files open in the order their answers arrive, one at a time. A file that does not answer
+  delays no other.
+- The question about a batch over 10 files counts the files still being looked at, and says how many there are. A No
+  cancels their looks, and a Yes is not asked again as they answer.
+- The user has moved on once a key was pressed, or the pane, field, or window with the keyboard is another one, since
+  the open was asked for. All of that is recorded as the open is asked for. A pane that replaces its own view counts
+  too, so a doubt goes toward leaving the keyboard alone. The answer to a question that was shown does not count.
+- A file that opens late takes the focus only when nothing of its open had opened and the user has not moved on. A file
+  that is read before its pane opens takes none once the user moved on, however quickly its look answered. A file that
+  answers within half a second and needs no read takes the focus as any open does.
+- A late file that does not take the focus leaves the first responder where it is. It joins a viewer or the File
+  Explorer as a tab that is not selected, or opens in a new pane, or in a new window behind the key one. A window closed
+  while a file was looked at gets nothing, and the file goes where an open made then would go.
+- A late Open With does not show its chooser to a user who moved on. The banner says the file is ready and offers Open
+  With.
+- A prepared file's question, such as a saved tab file's, is not shown to a user who moved on. It is decided after the
+  file is read. The banner says the file is ready and offers Open, which asks the question.
+- A window that opens behind the one being typed in is named in that window's status bar.
+- A window too short for both the banner and its panes grows while the banner shows, as far as the screen allows. It
+  grows downward, and upward where the screen ends below it. Once the banner goes it takes its old frame again. A window
+  the user only moved keeps its top edge where they put it and gets its old height back. A resized window is left as it
+  is. A saved layout and the place of a new window use the frame without the added room. A full-screen window, or one
+  already as tall as the screen, cannot grow, so its panes overflow by the banner's height until it goes.
+- A look that has not answered after half a second shows in a banner above the panes of the window that would take the
+  file. The banner has space of its own, so it hides nothing, and a terminal is resized once when it appears and once
+  when it goes. One banner and one Cancel cover every waiting file of the window. Closing the window cancels them. A
+  batch's files join it as one change, with one VoiceOver announcement. With no window, one opens with a launcher to
+  hold the banner. The launcher is closed when the file's pane lands beside it, and the window is closed when its files
+  are canceled or dismissed, unless the user typed in the launcher or moved or resized the window. A layout saved while
+  it waits holds that window.
+- A file that could not be checked stays in the banner with the reason, Try Again, and Dismiss. Try Again repeats the
+  open that failed: the failed files of a batch as one batch, with the same placement and the same rule on focus, and
+  Open With with its chooser. Failures of files that waited and that arrive within half a second post one status
+  message. Try Again does not wait for a new helper. When no helper can start, the reason asks for a relaunch. A file
+  that may not be read is still
+  routed by its facts, and its viewer says why it cannot show it, as before.
+- A program's open of files with no prompt counts against the queue's limit of waiting opens while any of its files is
+  still being looked at. `uniterm open` already answers when its open is queued, so no caller waits for a canceled one.
+- A question that follows the user's own Open With choice is asked once the file is read, however long that takes. The
+  chooser between applets that claim a type equally can also come up over what the user types. The app does not pass one
+  to routing today.
+- The regression test for the dead drive could not run on the old code, since the types it uses did not exist. So it
+  pins the fix.
+- Each drive runs 8 lookups at a time, and further ones wait their turn in the pool. At most 32 checks of passed files
+  wait for a drive. A file past that is let go unchecked, and its open says the drive is not answering.
 - Each drive counts the crashes of its helpers. The first has no wait. The second waits 0.5 seconds, and each further one
   doubles that, up to 8 seconds. The count starts again once a helper has run for 10 seconds after its first reply
   without a crash. So a lookup that fails at its eighth crash has waited 23.5 seconds in all for new helpers, when the
@@ -710,7 +766,6 @@ Amended 2026-12-25; see Decision Log.
 - The check runs on a queue of the drive's own, and not on the thread that reads the helper's replies. A reply with a
   file is delivered once its file passes, so it can follow replies sent after it. A check that hangs holds back the
   later replies that pass a file of the same drive. It holds back no other reply, nor the helper's end.
-- For the later parts: checks that wait behind a hung one have no limit yet, and each holds an open file.
 - A passed file closes on a queue that only closes use, one for each drive. A refused file closes on the queue of the
   drive its reply names. A descriptor that no reply names a drive for goes to one shared queue. Such a descriptor comes
   from a helper that misbehaves, or from a connection that ends before its reply is read. So a drive that stops
@@ -997,6 +1052,39 @@ Amended 2026-12-25; see Decision Log.
 - 2026-12-25 (run best guess): a lookup that follows no link treats every name of the path it was given as approved. A
   link's place is always within that path, so finding it looks at nothing unapproved. `..` would take a name lexically
   past one that nothing looked at, and the system follows links while it resolves a bookmark, so both are refused.
+- 2026-12-25 (run best guess): files that answer within half a second open in the order asked, and later ones in the
+  order they answer. Holding later files for a stuck one would let one dead drive delay a healthy file.
+- 2026-12-25 (run best guess): the question about a large batch counts the files still being looked at. Asking again as
+  each answers would ask many times for one open.
+- 2026-12-25 (run best guess): a late file takes the focus only when the user did nothing since asking. Taking it from
+  someone typing would send their keys to another pane.
+- 2026-12-25 (run best guess): a window has one banner with one Cancel, however many files wait. It has space of its own
+  above the panes. A first choice laid it over them, to avoid resizing a terminal twice. Review showed that it then hid
+  a fresh terminal's prompt, tab bars, and a pane's own banner with its buttons for as long as a drive was dead. Hiding
+  a prompt or a button is worse than a resize, which any change to the window's size causes.
+- 2026-12-25 (run best guess): a late file that may not take the focus joins a pane as a tab that is not selected. A
+  selected one would replace what the user looks at or types in.
+- 2026-12-25 (run best guess): a late Open With waits in the banner for a user who moved on. A sheet would come up over
+  their typing, and Return would answer it.
+- 2026-12-25 (run best guess): one rule decides that the user moved on, for a late file and for one that had to be
+  read: a key press, or another pane, field, or window. A read has no time limit, and Return would answer a sheet.
+- 2026-12-25 (run best guess): a window too short for the banner grows while it shows. Laying the banner over the panes
+  would hide a prompt, and leaving the window would cut off the last pane.
+- 2026-12-25 (run best guess): a grown window the user only moved gets its height back where it is. Keeping it tall
+  would leave a change the user did not make, and the old frame would undo their move.
+- 2026-12-25 (run best guess): a window opened behind the key one is named in the key window's status bar. Nothing else
+  shows that it opened.
+- 2026-12-25 (run best guess): a file whose window closed goes where an open made then would go, or into a new window
+  for a program's `open-file`. Dropping it would lose an open the user asked for.
+- 2026-12-25 (run best guess): with no window, one opens with a launcher to hold the banner. The launcher goes when the
+  file's pane lands, and the window goes when its files are canceled or dismissed. Either stays once the user typed in
+  the launcher or moved or resized the window.
+- 2026-12-25 (run best guess): a file that may not be read is routed by the facts of its path, so its viewer says why,
+  as before the helper.
+- 2026-12-25 (run best guess): routing lets the helper's open file go at once. No viewer reads it yet, and keeping it
+  would hold a descriptor for each file of a batch.
+- 2026-12-25 (run best guess): at most 32 checks of passed files wait for a drive, and a file past that is let go
+  unchecked. With no limit, each file that waits behind a hung check holds a descriptor.
 
 ## References
 

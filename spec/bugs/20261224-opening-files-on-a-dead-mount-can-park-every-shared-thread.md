@@ -30,3 +30,17 @@ many times as the machine has cores. Then open a local image. Expected: the imag
 Do the disk work of those two entry points on a queue of their own, with a fixed number in flight, as
 `FileExplorerApplet/FolderLister.swift` does. With every place taken, refuse the open with a message. One change there
 covers every way in.
+
+## Fixed So Far
+
+Still open. UTERM-089 moves the look that picks a file's applet into the lookup helper, for the File Explorer, a drop on
+a window, File > Open, Open With, Launch Services, and `uniterm open`. Opens stuck on a dead drive no longer delay a
+file of another drive. `StuckOpenTests` covers that with more stuck files than there are shared threads. It fails when
+routing reads a stuck path through its path reader before the looks. It cannot catch a direct system call added to the
+looker, since no test can hang one. That the looker only asks the lookup pool rests on its code.
+
+Still open:
+
+- A program's `open-file`, a path clicked in a terminal, and a saved tab file still look at the path from uniterm.
+- A file dropped on a viewer's pane, and a viewer's Open in This Pane, still check the path on a shared thread.
+- Each viewer still opens and reads its file by path from uniterm.

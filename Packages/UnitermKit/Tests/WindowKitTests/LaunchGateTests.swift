@@ -161,7 +161,7 @@ private final class GateFixture {
 
     let opener = RoutedOpener(
       windows: windows, declarations: declarations, factories: factories,
-      store: SavedChoiceStore(defaults: testDefaults.defaults),
+      look: testLook(), patience: patient, store: SavedChoiceStore(defaults: testDefaults.defaults),
       confirmBatch: { _, _ in true })
 
     coordinator = LaunchOpenCoordinator(

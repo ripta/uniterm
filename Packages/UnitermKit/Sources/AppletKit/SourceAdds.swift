@@ -89,6 +89,11 @@ public protocol TabAdding: TabAddressing {
   /// returns. `caller` owns it, or the user does when it is nil.
   @discardableResult
   func addTab(opening file: URL, startDirectory: String, for caller: AppletCaller?) -> AppletTabID
+
+  /// Adds a tab for the user's `file` without selecting it, and starts its load. The keyboard does
+  /// not move. An empty placeholder tab is replaced only when the pane does not hold the keyboard.
+  @discardableResult
+  func addTab(behind file: URL, startDirectory: String) -> AppletTabID
 }
 
 extension TabAdding where Self: SourceReplacing {
@@ -129,11 +134,15 @@ extension FirstFileAsking {
 
 extension TabAdding {
   /// Adds a tab for a file the user picked or dropped, once its start directory is known. Several
-  /// calls add several tabs, in the order of the calls.
+  /// calls add several tabs, in the order of the calls. With `behind`, the tab is not selected.
   @discardableResult
-  public func addTab(chosen file: URL) -> Task<Void, Never> {
+  public func addTab(chosen file: URL, behind: Bool = false) -> Task<Void, Never> {
     sourceAdds.enqueue(file) { [weak self] file, directory in
-      self?.addTab(opening: file, startDirectory: directory, for: nil)
+      if behind {
+        self?.addTab(behind: file, startDirectory: directory)
+      } else {
+        self?.addTab(opening: file, startDirectory: directory, for: nil)
+      }
     }
   }
 

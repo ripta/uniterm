@@ -105,6 +105,11 @@ public final class LaunchOpenCoordinator {
   /// on a question the router asks, such as a tab file's.
   private var runningProgram = false
 
+  /// The program opens that have left the queue and still wait for a file to answer.
+  private var lingeringPrograms: [UInt64: Task<Void, Never>] = [:]
+  private var lingeringUsers: [UInt64: Task<Void, Never>] = [:]
+  private var lastLingering: UInt64 = 0
+
   /// The most program opens that may wait here at once, counting the one that runs.
   ///
   /// Each may raise a question of its own, such as a tab file's, and they are asked one at a time.
@@ -114,9 +119,10 @@ public final class LaunchOpenCoordinator {
   /// since it waited on the user's own answer.
   public static let programOpenBound = PermissionRequests.maxRowsPerRequester
 
-  /// How many program opens wait or run now.
+  /// How many program opens wait or run now. One whose file has not answered still counts, so a
+  /// program cannot pile up looks on a drive that stopped answering.
   public var programOpensWaiting: Int {
-    queue.filter(\.isProgram).count + (runningProgram ? 1 : 0)
+    queue.filter(\.isProgram).count + (runningProgram ? 1 : 0) + lingeringPrograms.count
   }
 
   /// False once `programOpenBound` program opens wait or run. A caller checks it before it spends
@@ -308,8 +314,10 @@ public final class LaunchOpenCoordinator {
         let request = self.queue.removeFirst()
 
         self.runningProgram = request.isProgram
-        await self.run(request)
+        let waiting = await self.run(request)
         self.runningProgram = false
+
+        if let waiting { self.linger(waiting, program: request.isProgram) }
       }
 
       self.drain = nil
@@ -317,13 +325,40 @@ public final class LaunchOpenCoordinator {
     }
   }
 
-  /// Returns once no drain is running. Routing runs off the main thread, so yielding the main actor
-  /// does not wait for it, and this does. An open that waits for layout restore or for the user's
-  /// answer to a sender's question has not started a drain, so it does not hold this. A drain that
-  /// waits on a question the router asks does.
+  /// Keeps count of an open whose files still wait. The drain goes on without them.
+  private func linger(_ waiting: Task<Void, Never>, program: Bool) {
+    lastLingering += 1
+    let number = lastLingering
+
+    let ended = Task { @MainActor [weak self] in
+      await waiting.value
+
+      self?.lingeringPrograms[number] = nil
+      self?.lingeringUsers[number] = nil
+    }
+
+    if program {
+      lingeringPrograms[number] = ended
+    } else {
+      lingeringUsers[number] = ended
+    }
+  }
+
+  /// Returns once no drain is running and no open still waits for its files. Routing runs off the
+  /// main thread, so yielding the main actor does not wait for it, and this does.
+  ///
+  /// An open that waits for layout restore or for the user's answer to a sender's question has not
+  /// started a drain, so it does not hold this. A drain that waits on a question the router asks
+  /// does, and so does a file that has not answered, until it lands or is canceled.
   func idle() async {
-    while let drain {
-      await drain.value
+    while true {
+      if let drain {
+        await drain.value
+      } else if let waiting = lingeringPrograms.values.first ?? lingeringUsers.values.first {
+        await waiting.value
+      } else {
+        return
+      }
     }
   }
 
@@ -337,7 +372,8 @@ public final class LaunchOpenCoordinator {
     openFallbackWindow()
   }
 
-  private func run(_ request: Request) async {
+  /// Runs one request, and returns the wait for any file of it that has not answered.
+  private func run(_ request: Request) async -> Task<Void, Never>? {
     let files = request.files.filter(\.isFileURL)
 
     if files.count < request.files.count {
@@ -349,14 +385,14 @@ public final class LaunchOpenCoordinator {
       )
     }
 
-    guard !files.isEmpty else { return }
+    guard !files.isEmpty else { return nil }
 
     switch request.origin {
     case .launchServices:
       let anchor = windows.launchAnchor()
 
       bringForward(anchor)
-      await opener.openNearest(files, from: anchor)
+      return await opener.openNearest(files, from: anchor).waiting
 
     case .program(let programAnchor, let approval):
       let anchor = programAnchor() ?? windows.launchAnchor()
@@ -365,8 +401,10 @@ public final class LaunchOpenCoordinator {
 
       // A program's open never walks to a pane the user made. Each file opens in a new pane.
       switch approval {
-      case .namedRequest: await opener.open(files, from: anchor, options: .approvedProgram)
-      case .standingGrant: await opener.open(files, from: anchor)
+      case .namedRequest:
+        return await opener.open(files, from: anchor, options: .approvedProgram).waiting
+
+      case .standingGrant: return await opener.open(files, from: anchor).waiting
       }
     }
   }

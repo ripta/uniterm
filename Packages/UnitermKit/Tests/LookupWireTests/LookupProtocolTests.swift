@@ -612,6 +612,46 @@ final class LookupChannelTests: XCTestCase {
     XCTAssertEqual(delivered.withLock { $0 }, ["0 file 0", "1 file 1"])
   }
 
+  /// Catches checks that pile up behind one that hangs, each holding its file open. Past the bound a
+  /// reply is handed back unchecked, with no file, and the connection goes on.
+  func testChecksPastTheBacklogOfADeviceAreRefusedWithNoFile() throws {
+    let release = DispatchSemaphore(value: 0)
+    let checks = LookupFileChecks(
+      backlog: 2,
+      status: { descriptor, found in
+        _ = release.wait(timeout: .now() + 30)
+
+        return fstat(descriptor, found)
+      })
+    let (app, helper) = try FramedSocket.pair()
+    let reading = LookupChannel(socket: app, checks: checks)
+    let both = expectation(description: "both files within the bound are delivered")
+    both.expectedFulfillmentCount = 2
+
+    for number in 0..<3 {
+      let file = try openedFile("file \(number)")
+
+      try helper.send(
+        LookupHelperMessage.opened(request: UInt64(number), facts: file.facts).frame(),
+        descriptor: file.descriptor)
+      close(file.descriptor)
+    }
+
+    let later: @Sendable (LookupIncoming) -> Void = { _ in both.fulfill() }
+
+    XCTAssertNil(try reading.receive(later: later))
+    XCTAssertNil(try reading.receive(later: later))
+
+    let refused = try XCTUnwrap(reading.receive(later: later))
+
+    XCTAssertTrue(refused.isUnchecked)
+    XCTAssertNil(refused.file)
+
+    release.signal()
+    release.signal()
+    wait(for: [both], timeout: 30)
+  }
+
   /// Catches a file that fails its check delivered all the same, or a connection that goes on.
   func testAFileThatFailsItsCheckLaterEndsTheConnection() throws {
     let file = try openedFile("a")

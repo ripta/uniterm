@@ -120,7 +120,8 @@ private final class OpenFixture {
 
     let opener = RoutedOpener(
       windows: windows, declarations: declarations, factories: factories,
-      preparations: preparations, types: types, store: SavedChoiceStore(defaults: defaults),
+      look: testLook(types: types), patience: patient, preparations: preparations, types: types,
+      store: SavedChoiceStore(defaults: defaults),
       confirmPrepared: { _, _ in
         holder.asked?.resume()
         holder.asked = nil

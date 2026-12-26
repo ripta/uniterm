@@ -468,3 +468,38 @@ next. Scoped opens, terminal links, and saved tab files come last.
 - **Open for the next part:** checks that wait behind a hung one have no limit, and each holds an open file. The soft
   limit on open files is 256 by default. Whether opening a file that is only in the cloud starts its download is not
   known.
+
+### Routing, batches, and the waiting notice
+
+"Open files without waiting for a stuck drive" is the third part of M6. It turned out too large to review with the
+viewers, so M6 now has five parts. Viewers reading the checked file come next. Scoped opens, terminal links, and saved
+tab files come last.
+
+| Check | Result |
+|---|---|
+| `make fmt`, `lint`, `check` | Pass |
+| `make test-package`, on the final code | 8,694 tests, 49 skipped, 0 failures |
+| `make test-helper-sandbox` | 33 tests, 0 failures, before the review fixes, which change nothing it covers |
+| 21 UI classes, after the first review | 252 tests, 1 failure, in a new test. It opened `.txt` files, which no viewer opened |
+| 5 UI classes, after the second review | 78 tests, 0 failures |
+| `FileOpenUITests`, `WindowsUITests`, `WindowChromeUITests`, `LayoutUITests`, on the final code | 46 tests, 0 failures |
+
+- **Scope:** the plan's classes, plus `TabsUITests`, `TerminalUITests`, `PaneTreeUITests`, `PaneCommandUITests`,
+  `WindowsUITests`, `LayoutUITests`, and `WindowChromeUITests`, since focus and layout changed.
+- **Reach and crash reports:** no UI run opened a session outside the build, and none left a crash report. The package
+  runs list only aborts of the build's own decoder and converter helpers. Not every one was read.
+- **First review:** 11 findings, all fixed. The worst let a late file take the keyboard from a user who was typing, and
+  opened a file in a window that was already closed. Four tests passed with their behavior broken, and were made
+  stronger.
+- **Second review:** one more way to lose the keyboard, during the read of a saved tab file, and one wrong sentence in
+  the guidelines. One note, on layout before placing, did not hold, and its test was kept.
+- **Third review:** the window that grows for the banner saved its grown size, and could jump back after a move. Both
+  are fixed. The fixes were tested and not reviewed again.
+- **Changed choice:** the banner first lay over the panes. It now has space of its own, since it hid terminal prompts
+  and the buttons of other banners for as long as a drive was dead.
+- **Best guesses:** late files open in the order they answer. One banner and one Cancel serve a window. A window grows
+  for the banner when its panes would not fit. A question waits in the banner once the user has moved on. Each is in the
+  Decision Log.
+- **Gaps left:** a question that follows an Open With choice is asked at once, even after a slow read. A full-screen
+  window can still cut off a very cramped layout while the banner shows. VoiceOver was not tried by hand.
+- **Regression test:** it could not run on the old code, since the types it uses did not exist. It pins the fix.

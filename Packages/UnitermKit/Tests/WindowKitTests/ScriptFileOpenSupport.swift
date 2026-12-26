@@ -38,6 +38,10 @@ final class FileTabApplet: FakeApplet, TabAdding {
 
     return tab
   }
+
+  func addTab(behind file: URL, startDirectory: String) -> AppletTabID {
+    addTab(opening: file, startDirectory: startDirectory, for: nil)
+  }
 }
 
 /// How many times the scoped open ran. It runs off the main thread.
@@ -189,7 +193,7 @@ final class FileOpenRig {
 
     opener = RoutedOpener(
       windows: fixture.windows, declarations: Self.declarations, factories: factories,
-      preparations: preparations,
+      look: testLook(), patience: patient, preparations: preparations,
       tabbedTypes: ["viewer", "table", "sheet", explorerType],
       pageLoadingTypes: ["page", "tabfile"],
       store: SavedChoiceStore(defaults: fixture.defaults),

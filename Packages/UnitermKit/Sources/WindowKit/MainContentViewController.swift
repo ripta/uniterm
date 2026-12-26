@@ -46,6 +46,7 @@ final class MainContentViewController: NSViewController {
   private let initialPalette: PalettePlacement.Value
   private var paletteConstraints: [NSLayoutConstraint] = []
 
+  let openWaitBanner = OpenWaitBanner()
   let statusBar = StatusBarView()
   let history = HistoryPanelView()
   let commandPalette = CommandPaletteView()
@@ -62,6 +63,16 @@ final class MainContentViewController: NSViewController {
   /// does not count.
   var chromeHeight: CGFloat {
     chrome.safeAreaInsets.top + docked.reduce(0) { $0 + $1.thickness }
+      + (openWaitBanner.isHidden ? 0 : openWaitBanner.frame.height)
+  }
+
+  /// Shows what `waits` holds. The banner takes its space from the pane area only while it shows.
+  func showOpenWaits(_ waits: OpenWaits) {
+    let wasHidden = openWaitBanner.isHidden
+
+    openWaitBanner.show(waits)
+
+    if openWaitBanner.isHidden != wasHidden { layoutRegions() }
   }
 
   init(paneView: NSView, statusBarEdge: DockEdge, palette: PalettePlacement.Value) {
@@ -85,6 +96,8 @@ final class MainContentViewController: NSViewController {
     paneView.translatesAutoresizingMaskIntoConstraints = false
     chrome.addSubview(paneView)
 
+    openWaitBanner.translatesAutoresizingMaskIntoConstraints = false
+    chrome.addSubview(openWaitBanner)
     history.translatesAutoresizingMaskIntoConstraints = false
     chrome.addSubview(history)
 
@@ -255,6 +268,7 @@ final class MainContentViewController: NSViewController {
 
   func apply(_ palette: ThemePalette) {
     chrome.apply(palette)
+    openWaitBanner.apply(palette)
     statusBar.apply(palette)
     history.apply(palette)
     commandPalette.apply(palette)
@@ -322,7 +336,11 @@ final class MainContentViewController: NSViewController {
     }
 
     regionConstraints += [
-      paneView.topAnchor.constraint(equalTo: topAnchor),
+      openWaitBanner.topAnchor.constraint(equalTo: topAnchor),
+      openWaitBanner.leadingAnchor.constraint(equalTo: guide.leadingAnchor),
+      openWaitBanner.trailingAnchor.constraint(equalTo: guide.trailingAnchor),
+      paneView.topAnchor.constraint(
+        equalTo: openWaitBanner.isHidden ? topAnchor : openWaitBanner.bottomAnchor),
       paneView.bottomAnchor.constraint(equalTo: bottomAnchor),
       paneView.leadingAnchor.constraint(equalTo: guide.leadingAnchor),
       paneView.trailingAnchor.constraint(equalTo: guide.trailingAnchor),

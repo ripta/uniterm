@@ -45,6 +45,9 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// else starts with the user origin.
   private var launchRestored = Set<ObjectIdentifier>()
   private var panesClosed = false
+
+  /// The files that wait to open in this window, which its banner shows.
+  let openWaits = OpenWaits()
   private(set) var historyVisible = false
 
   /// The ID scripts name this window by. The set that opened the window assigns it.
@@ -660,6 +663,12 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
       self?.commands.menu?.sync()
     }
     contentController.onLayout = { [weak self] in self?.updateMinimumSize() }
+    openWaits.onChange = { [weak self] in
+      guard let self else { return }
+
+      contentController.showOpenWaits(openWaits)
+      fitOpenWaitBanner()
+    }
     contentController.statusBar.onActivate = { [weak self] in self?.dispatch(.toggleMessageHistory)
     }
     contentController.statusBar.onDismiss = { [weak self] in self?.dispatch(.dismissMessage) }
@@ -875,6 +884,90 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
 
   func refreshMinimumSize() {
     updateMinimumSize()
+  }
+
+  /// Tells whether the window is in full screen. Tests replace it.
+  var isFullScreen: @MainActor (NSWindow) -> Bool = { $0.styleMask.contains(.fullScreen) }
+
+  /// The window's frame before and after it grew to make room for the banner of files that wait.
+  private var grownForBanner: (before: NSRect, after: NSRect)?
+
+  /// The window's frame without the room it grew for the banner. A saved layout holds it, and new
+  /// windows are placed from it.
+  var restingFrame: NSRect {
+    guard let window else { return .zero }
+
+    return frameBeforeBanner(window) ?? window.frame
+  }
+
+  /// The frame a grown window goes back to. A window the user only moved keeps its top edge where
+  /// they put it, and gets its height back. Nil when the window did not grow, when the user resized
+  /// it, or when its panes now need the room.
+  private func frameBeforeBanner(_ window: NSWindow) -> NSRect? {
+    guard let grown = grownForBanner, window.frame.size == grown.after.size else { return nil }
+
+    var frame = grown.before
+
+    if window.frame != grown.after {
+      frame.origin = NSPoint(x: window.frame.minX, y: window.frame.maxY - frame.height)
+    }
+
+    let banner = contentController.openWaitBanner
+    let freed = banner.isHidden ? 0 : banner.frame.height
+    let taken = window.frame.height - frame.height
+
+    guard paneArea.frame.height + freed - taken >= paneArea.minimumSize.height - 0.5 else {
+      return nil
+    }
+
+    return frame
+  }
+
+  /// Grows a window too short to hold both the banner and its panes, so that no pane is cut off
+  /// while the banner shows. It goes back once the banner does.
+  private func fitOpenWaitBanner() {
+    guard let window, !isFullScreen(window) else { return }
+
+    contentController.view.layoutSubtreeIfNeeded()
+
+    guard !contentController.openWaitBanner.isHidden else {
+      if let frame = frameBeforeBanner(window) {
+        window.setFrame(frame, display: true)
+        contentController.view.layoutSubtreeIfNeeded()
+      }
+
+      grownForBanner = nil
+      updateMinimumSize()
+
+      return
+    }
+
+    let short = paneArea.minimumSize.height - paneArea.frame.height
+
+    guard short > 0 else { return }
+
+    var frame = window.frame
+    frame.origin.y -= short
+    frame.size.height += short
+
+    if let visible = visibleFrameProvider(window) {
+      frame.size.height = min(frame.height, max(visible.height, window.frame.height))
+      frame.origin.y = max(frame.origin.y, min(visible.minY, window.frame.minY))
+    }
+
+    guard frame != window.frame else { return }
+
+    let before = restingFrame
+    window.setFrame(frame, display: true)
+    contentController.view.layoutSubtreeIfNeeded()
+    grownForBanner = (before, window.frame)
+    updateMinimumSize()
+  }
+
+  /// The banner may have come or gone while the window was in full screen, where it cannot grow.
+  /// Full screen gives the window back the frame it had, so it is settled here.
+  public func windowDidExitFullScreen(_ notification: Notification) {
+    fitOpenWaitBanner()
   }
 
   /// The window never shrinks below what the tree needs. The tree's minimum is for the pane area
@@ -1102,13 +1195,16 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     return axes.first { paneArea.canSplit(pane, $0) }
   }
 
-  /// Splits `pane` and puts a routed applet in the new pane, which takes focus. The new pane is
+  /// Splits `pane` and puts a routed applet in the new pane, which takes focus unless `focus` is
+  /// false, as for a file that answered after the user moved on. The new pane is
   /// disconnected: it joins no group a controller owns, and no pane's source is replaced.
   ///
   /// Returns nil, and leaves the applet untouched for the caller, when the window has a sheet, the
   /// pane is not here, or there is no room in either direction.
   @discardableResult
-  public func placeRouted(_ applet: any Applet, beside pane: NodeID) -> NodeID? {
+  public func placeRouted(_ applet: any Applet, beside pane: NodeID, focus: Bool = true)
+    -> NodeID?
+  {
     guard paneActionsEnabled, contains(pane: pane) else { return nil }
 
     contentController.view.layoutSubtreeIfNeeded()
@@ -1121,6 +1217,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     adopt(applet)
 
+    let previous = paneArea.focusedPane
     let created: NodeID
     do {
       created = try paneArea.split(pane, axis, adding: applet)
@@ -1132,22 +1229,29 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     startPendingApplets()
 
-    paneArea.focus(created)
+    if focus {
+      paneArea.focus(created)
+    } else {
+      // Only the mark goes back. Asking the pane for the keyboard would move it inside the pane, as
+      // from a browser's address bar to its page.
+      paneArea.focus(previous, keyboard: false)
+    }
 
     return created
   }
 
   /// Adds a tab for each routed file to the pane the walk chose, in order, and moves focus there.
   /// The pane's applet adds them as it adds the user's own picks, so the last file ends selected.
+  /// Without `focus`, the tabs join behind the selected one and nothing moves.
   /// Returns the adds, or nil when the pane is gone or holds no tabs, and nothing was added.
-  func addRoutedTabs(_ files: [URL], to pane: NodeID) -> [Task<Void, Never>]? {
+  func addRoutedTabs(_ files: [URL], to pane: NodeID, focus: Bool = true) -> [Task<Void, Never>]? {
     guard contains(pane: pane), let adding = paneArea.applet(for: pane) as? any TabAdding else {
       return nil
     }
 
-    let adds = files.map { adding.addTab(chosen: $0) }
+    let adds = files.map { adding.addTab(chosen: $0, behind: !focus) }
 
-    paneArea.focus(pane, keyboard: !isPaletteVisible)
+    if focus { paneArea.focus(pane, keyboard: !isPaletteVisible) }
 
     return adds
   }
@@ -1179,10 +1283,10 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// new pane. A nil return means the window refused: it has a sheet, or the largest pane has no
   /// room to split. The applet is untouched then, and the caller keeps it.
   @discardableResult
-  public func placeRoutedInLargestPane(_ applet: any Applet) -> NodeID? {
+  public func placeRoutedInLargestPane(_ applet: any Applet, focus: Bool = true) -> NodeID? {
     guard let pane = largestPane() else { return nil }
 
-    return placeRouted(applet, beside: pane)
+    return placeRouted(applet, beside: pane, focus: focus)
   }
 
   /// Splits `pane` and puts a launcher in the new one, which takes the keyboard. The launcher
@@ -2147,7 +2251,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     savedMarks = marks
 
     return SavedWindow(
-      frame: window.frame, screen: window.screen?.frame, tree: tree,
+      frame: restingFrame, screen: window.screen?.frame, tree: tree,
       focusedPane: savedFocus(), highWaterMark: paneArea.tree.highWaterMark)
   }
 
@@ -2269,6 +2373,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     panesClosed = true
     closeLifetime.end()
     endPaletteWork()
+    openWaits.windowClosed()
 
     for applet in paneArea.applets { applet.paneWillClose() }
 

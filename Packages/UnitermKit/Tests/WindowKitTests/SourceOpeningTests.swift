@@ -69,6 +69,10 @@ final class AddingFakeApplet: FakeApplet, TabAdding {
 
     return publishedTabs.selected
   }
+
+  func addTab(behind file: URL, startDirectory: String) -> AppletTabID {
+    addTab(opening: file, startDirectory: startDirectory, for: nil)
+  }
 }
 
 private struct Unreadable: LocalizedError {

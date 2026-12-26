@@ -221,6 +221,22 @@ final class LookupPoolLinkTests: XCTestCase {
     XCTAssertEqual(found.all, [])
   }
 
+  /// Catches a file let go unchecked that ends the helper, or is taken for a file that opened.
+  func testAFileLetGoUncheckedSaysTheDriveIsNotAnswering() throws {
+    let rig = Rig()
+    let found = rig.ask(.open(try XCTUnwrap(LookupPath("/a"))))
+    let local = rig.greeted(0)
+    let request = rig.sent(local)[0].request
+
+    let opened = LookupHelperMessage.opened(
+      request: request, facts: LookupOpenedFacts(info: .fake(.regularFile), realPath: nil))
+    local.emit(.message(LookupIncoming(message: opened, isUnchecked: true)))
+    rig.pool.settle()
+
+    XCTAssertFalse(local.isKilled)
+    XCTAssertEqual(found.all, ["unchecked driveNotAnswering"])
+  }
+
   /// Catches the fake helper that other targets test with losing a file, or its facts.
   func testAFakeHelperOpensAFile() async throws {
     let path = base + "/notes"

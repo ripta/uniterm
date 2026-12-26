@@ -26,7 +26,9 @@ extension MapViewerApplet {
   /// inherits the placeholder's owner. The new tab keeps the style and the region the placeholder
   /// showed, which the user chose. A tab beside others inherits nothing from the tab before it.
   @discardableResult
-  func insertEmptyTab(startDirectory: String?, for caller: AppletCaller?) -> MapTab {
+  func insertEmptyTab(startDirectory: String?, for caller: AppletCaller?, selecting: Bool = true)
+    -> MapTab
+  {
     let held = placeholder
 
     let tab = MapTab(
@@ -43,21 +45,27 @@ extension MapViewerApplet {
     let hadFocus = hasFocus
     let leaving = selected
 
-    if let held {
-      splice(removing: [held.entry.position], inserting: [tab], at: 0, selecting: tab)
-      held.shutDown()
-    } else {
+    let replaced = selecting || !hadFocus ? held : nil
+    let shows = selecting || replaced != nil
+
+    if let replaced {
+      splice(removing: [replaced.entry.position], inserting: [tab], at: 0, selecting: tab)
+      replaced.shutDown()
+    } else if selecting {
       _ = leaving.syncSaved()
       leaving.leaveScreen()
       splice(inserting: [tab], at: tabs.count, selecting: tab)
+    } else {
+      splice(inserting: [tab], at: tabs.count, selecting: leaving)
+      tab.leaveScreen()
     }
 
     tabOwners.set(caller, for: tab.id)
     publish(tab)
 
-    showSelected()
+    if shows { showSelected() }
 
-    if hadFocus { focus() }
+    if hadFocus, shows { focus() }
 
     return tab
   }
@@ -69,6 +77,15 @@ extension MapViewerApplet {
     -> AppletTabID
   {
     let tab = insertEmptyTab(startDirectory: startDirectory, for: caller)
+
+    if !tab.closed { tab.replace(with: file, startDirectory: startDirectory) }
+
+    return tab.id
+  }
+
+  @discardableResult
+  public func addTab(behind file: URL, startDirectory: String) -> AppletTabID {
+    let tab = insertEmptyTab(startDirectory: startDirectory, for: nil, selecting: false)
 
     if !tab.closed { tab.replace(with: file, startDirectory: startDirectory) }
 

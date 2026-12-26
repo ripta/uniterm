@@ -26,6 +26,23 @@ extension FileExplorerApplet: TabAdding {
   }
 }
 
+extension FileExplorerApplet {
+  @discardableResult
+  public func addTab(behind file: URL, startDirectory: String) -> AppletTabID {
+    let new = makeTab(
+      folder: FileExplorerFolder(path: file.path, state: .shown), keepsMissingFolder: false)
+
+    guard !closed else {
+      new.close()
+      return new.id
+    }
+
+    insert([new], at: publishedTabs.count, selecting: nil, takingKeyboard: false)
+
+    return new.id
+  }
+}
+
 extension FileExplorerApplet: GroupMarkedTabAdding {
   public func markTabOpenedByGroupOwner(_ tab: AppletTabID) {
     list.byID[tab]?.openedByGroupOwner = true
