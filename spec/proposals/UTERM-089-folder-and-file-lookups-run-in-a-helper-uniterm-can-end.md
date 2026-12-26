@@ -441,7 +441,8 @@ Amended 2026-12-24; see Decision Log.
   crashes its helper slowly can crash it more than twice before it does so alone. A lookup that sticks holds the next
   one back for that long at most.
 - The lookup sent last before a crash goes first. A terminal's check goes right after it, and a new terminal's check
-  joins at once, so neither waits behind the rest.
+  joins at once, so neither waits behind the rest. While a new helper waits to be started after repeated crashes, the
+  terminal's check waits with them.
 - Once a lookup fails for crashing its helper alone, the crashes before it no longer count against those that wait.
 - A lookup that was out for 8 crashes and was never alone fails. See "Panes recover by themselves when a helper goes
   away".
@@ -537,9 +538,10 @@ Amended 2026-12-24; see Decision Log.
 - A tab has one watch, which every listing of its folder names. A running watch holds no helper alive. A tab that is
   closed or moves stops its watch without waiting.
 - The checks above stand as accepted. The build falls short of or differs from them in these ways.
-  - "Watched and listed again at once" holds for a watch's first crash. A watch with a second crash, with less than 10
-    seconds of running between the two, takes a turn of its own, with a longer wait each time. A folder is also not
-    listed again at once while a lookup sent again is unanswered. It waits for at most 8 seconds.
+  - "Watched and listed again at once" holds for a watch's first crash, when it is also its drive's first in a row. A
+    later crash in a row is followed by a wait for the new helper, as M6 built it. A watch with a second crash, with
+    less than 10 seconds of running between the two, takes a turn of its own, with a longer wait each time. A folder is
+    also not listed again at once while a lookup sent again is unanswered. It waits for at most 8 seconds.
   - "Watches again at once" holds for a focused pane only when it has not recovered by itself in the last 60 seconds.
     Otherwise it waits until those 60 seconds are over, and recovers then if it is still focused.
   - "Fails alone" does not hold for every watch. One that ends its helper more than about 8 seconds after each setup
@@ -608,15 +610,16 @@ Amended 2026-12-25; see Decision Log.
 - Drag checks share each drive's 4 places for background calls and go ahead of them. With 4 stuck checks on a drive, a
   further drag there is refused at once. A drag from another drive starts.
 - A drag does not wait while lookups are sent again after a crash, or while watches take turns. A crash with a drag
-  check beside another call is laid to neither.
+  check beside another call is laid to neither. While a new helper waits to be started after repeated crashes, a drag on
+  that drive is refused, as M6 built it.
 - A refusal names the folder, or the first row that did not answer and how many more. A drag whose files cannot be
   checked is refused, and the popover says why.
-- The half-second limit is unchanged, but a healthy drag of many links takes longer than it did, since a helper looks each link up. 500 links to a sibling took under 1 millisecond before and take about
-  55 now. 500 links to targets 12 names deep, in one folder or each in its own, take about 60, and about 73 with every
-  core busy. Where the target's path goes through a link 8 names deep, they take about 270, and with every core busy 1
-  or 2 drags in 50 passed half a second. Such a drag is refused where it started before. That cost grows with how deep
-  the link on the way is. A target under `/tmp` has its link at the first name, and was not measured. Only links to a
-  sibling were measured before M5.
+- The half-second limit is unchanged, but a healthy drag of many links takes longer than it did, since a helper looks
+  each link up. 500 links to a sibling took under 1 millisecond before and take about 55 now. 500 links to targets 12
+  names deep, in one folder or each in its own, take about 60, and about 73 with every core busy. Where the target's
+  path goes through a link 8 names deep, they take about 270, and with every core busy 1 or 2 drags in 50 passed half a
+  second. Such a drag is refused where it started before. That cost grows with how deep the link on the way is. A target
+  under `/tmp` has its link at the first name, and was not measured. Only links to a sibling were measured before M5.
 - The wait is on a dispatch group. A dispatch semaphore's timed wait ran up to 84 milliseconds past the deadline in the
   VM.
 - Measured in the VM, 50 drags each, median and worst, before and after. 1 file: 0.0 and 0.0 milliseconds, then 0.1 and
@@ -657,6 +660,32 @@ Amended 2026-12-25; see Decision Log.
   another link.
 
 Amended 2026-12-25; see Decision Log.
+
+**As built:**
+
+- So far only the wait before a new helper is built. Its check is the one on repeated crashes. No other check is met.
+- Each drive counts the crashes of its helpers. The first has no wait. The second waits 0.5 seconds, and each further one
+  doubles that, up to 8 seconds. The count starts again once a helper has run for 10 seconds after its first reply
+  without a crash. So a lookup that fails at its eighth crash has waited 23.5 seconds in all for new helpers, when the
+  drive's count was zero at the lookup's first crash and no helper ran for 10 seconds in between. With a count that was
+  already high, it can have waited up to 56 seconds. This follows the project's rules on retries in `CLAUDE.md`.
+- The wait runs from the crash. A new helper starts only once the wait is over and the old one has exited, and only when
+  something waits for the drive.
+- Only a crash of a helper that had answered its greeting counts. A helper that uniterm ends, as stuck or for a drive
+  that is gone, starts no wait and leaves the count as it was. A drive that is gone usually drops its count with it.
+- The local disk waits too. It is still never held back by an ended helper that has not exited, which is what "At most
+  one ended helper remains for each drive" says of it.
+- A pane's lookup, a terminal's check, and a request with no pane all wait, and none is refused for the wait. A lookup
+  that is withdrawn and asked again waits the same.
+- A drag does not wait. From the second crash in a row it is refused at once, with a message that the lookup helper is
+  restarting, and so is a drag that was already out or waiting for a place. After a first crash it is sent again.
+- Reload Folder and Try Again start the helper at once, and the count stays, so the next crash waits longer still. What
+  else waits for that drive goes to that helper too. A focus or a move to another folder does not end the wait.
+- A drive that is unmounted during a wait holds nothing back. Nothing watches for unmounts, so what waited for it is
+  routed again when another lookup is next placed, or at the latest when the wait ends.
+- A helper that runs for 10 seconds or more before each crash starts the count again every time, so it never waits. That
+  costs at most one helper process every 10 seconds for such a drive. The limit of 8 crashes still ends the lookup or
+  the watch that causes it, but nothing slows a crash that no lookup or watch causes.
 
 ### M7: Folder checks for terminals and other applets
 
@@ -890,6 +919,14 @@ Amended 2026-12-25; see Decision Log.
 - 2026-12-25 (run best guess): a target whose path goes through another link still costs more lookups the deeper that
   link is. M6 fixes it and not M5, since M6 changes the helper's messages and its scoped opens need the same walk. M6
   gained a check for it.
+- 2026-12-25 (run best guess): a drag is refused during a wait for a new helper, also a drag that was out when the wait
+  began. Every wait is at least the half second a drag may take, so keeping the drag would hold the main thread for
+  nothing. After a first crash, which has no wait, drags are sent again as before.
+- 2026-12-25 (run best guess): the user's own Reload Folder and Try Again end the wait in force and keep the count. The
+  project's rule in `CLAUDE.md` says that a user's own Try Again starts at once. A focus does not end the wait, since
+  nobody asked for anything.
+- 2026-12-25 (run best guess): the local disk waits as every drive does. The wait is set for each drive. The user's
+  decision that the local disk is never held back is about ended helpers that have not exited.
 - 2026-12-25: Pending override answered by the user, on "Each drive has its own helper, and a link is looked up by the
   drive it leads to". A link's target goes whole to the drive that holds it. The text said "A link is resolved one step
   at a time, and each step goes to the helper of the volume it leads to."

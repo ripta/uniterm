@@ -92,6 +92,10 @@ struct FolderListingRequest: Sendable {
   /// Moves a listing that waits for its drive ahead of those that are not first, or back among
   /// them.
   let setFirst: @Sendable (Bool) -> Void
+
+  /// Starts the drive's helper at once, where it waits to be started again. Only the user's own
+  /// Reload and Try Again call it.
+  let skipRestartWait: @Sendable () -> Void
 }
 
 /// Rows with the links placed among them, and how much the links had answered by then.
@@ -261,7 +265,8 @@ public final class FolderLister: Sendable {
     }
 
     return FolderListingRequest(
-      snapshots: stream, cancel: { listing.cancel() }, setFirst: { listing.setFirst($0) })
+      snapshots: stream, cancel: { listing.cancel() }, setFirst: { listing.setFirst($0) },
+      skipRestartWait: { listing.skipRestartWait() })
   }
 
   /// Returns once every listing and check asked for so far has started its lookup, and what has
@@ -303,6 +308,8 @@ public final class FolderLister: Sendable {
       var ticket: (any FolderTicket)?
       var isCancelled = false
       var first: Bool
+
+      var skipsRestartWait = false
 
       /// The path the listing was asked for.
       var asked: String?
@@ -364,11 +371,12 @@ public final class FolderLister: Sendable {
       let after = control.withLock { control in
         control.ticket = ticket
 
-        return (control.isCancelled, control.first)
+        return (control.isCancelled, control.first, control.skipsRestartWait)
       }
 
       if after.0 { ticket.withdraw() }
       if after.1 != first { ticket.setPriority(after.1 ? .first : .normal) }
+      if after.2 { ticket.skipRestartWait() }
     }
 
     func cancel() {
@@ -390,6 +398,16 @@ public final class FolderLister: Sendable {
       }
 
       ticket?.setPriority(first ? .first : .normal)
+    }
+
+    func skipRestartWait() {
+      let ticket = control.withLock { control in
+        control.skipsRestartWait = true
+
+        return control.ticket
+      }
+
+      ticket?.skipRestartWait()
     }
 
     private func take(_ event: LookupEvent) {

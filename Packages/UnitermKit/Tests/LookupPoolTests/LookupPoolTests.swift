@@ -906,6 +906,7 @@ final class LookupPoolTests: XCTestCase {
     XCTAssertEqual(rig.sent(second).map(\.summary), ["info /Volumes/share/new"])
 
     second.exit()
+    rig.advance(.milliseconds(500))
 
     // The one sent last still goes first, and the terminal's check right after it.
     let third = rig.greeted(2)

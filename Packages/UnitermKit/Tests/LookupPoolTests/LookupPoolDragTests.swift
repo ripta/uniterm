@@ -132,28 +132,35 @@ final class LookupPoolDragTests: XCTestCase {
     let second = rig.info("/b")
     let one = rig.greeted(0)
     XCTAssertEqual(rig.sent(one).count, 2)
+    let dragged = drag(rig)
+    XCTAssertEqual(rig.sent(one).map(\.summary), ["reach /d 1"])
     one.exit()
 
+    // The drag's check goes to the next helper at once, and not behind the line.
     let two = rig.greeted(1)
-    let again = rig.sent(two)
+    let resent = rig.sent(two)
+    XCTAssertEqual(resent.count, 2)
+
+    let again = resent.filter { $0.summary != "reach /d 1" }
     XCTAssertEqual(again.count, 1)
 
-    let dragged = drag(rig)
+    let reach = try XCTUnwrap(resent.first { $0.summary == "reach /d 1" })
+    two.reply(.reached(request: reach.request, elsewhere: []))
+    rig.pool.settle()
+    XCTAssertEqual(dragged.all, ["yes reached /d []"])
+
+    let beside = drag(rig)
     XCTAssertEqual(rig.sent(two).map(\.summary), ["reach /d 1"])
     two.exit()
     rig.pool.settle()
 
-    XCTAssertEqual(first.all + second.all + dragged.all, [], "one of them was blamed")
+    // A second crash in a row has a wait, which no drag sits through.
+    XCTAssertEqual(first.all + second.all, [], "one of them was blamed")
+    XCTAssertEqual(beside.all, ["unchecked restarting"])
 
-    // The drag's check goes to the next helper at once, and not behind the line.
+    rig.advance(.milliseconds(500))
     let three = rig.greeted(2)
-    let resent = rig.sent(three)
-    XCTAssertEqual(Set(resent.map(\.summary)), [again[0].summary, "reach /d 1"])
-
-    let reach = try XCTUnwrap(resent.first { $0.summary == "reach /d 1" })
-    three.reply(.reached(request: reach.request, elsewhere: []))
-    rig.pool.settle()
-    XCTAssertEqual(dragged.all, ["yes reached /d []"])
+    XCTAssertEqual(rig.sent(three).map(\.summary), [again[0].summary])
 
     // Alone on its helper now, the one that ends it is found.
     three.exit()

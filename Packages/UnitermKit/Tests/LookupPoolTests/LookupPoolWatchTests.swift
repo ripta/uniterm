@@ -191,6 +191,7 @@ final class LookupPoolWatchTests: XCTestCase {
     rig.pool.settle()
     for tab in tabs { tab.list() }
 
+    rig.advance(.milliseconds(500))
     let third = rig.greeted(2)
     let first = rig.sent(third)
     XCTAssertEqual(first.map(\.watch), [tabs[0].number])
@@ -252,6 +253,8 @@ final class LookupPoolWatchTests: XCTestCase {
         helper.exit()
         rig.pool.settle()
         tab.list()
+        // Past the longest wait these crashes reach, when they are in a row.
+        rig.advance(.seconds(1))
         helper = rig.greeted(round)
         helper.finish(rig.sent(helper)[0], "/a")
       }
@@ -401,6 +404,7 @@ final class LookupPoolWatchTests: XCTestCase {
     rig.pool.settle()
     for tab in tabs { tab.list() }
 
+    rig.advance(.seconds(1))
     XCTAssertEqual(rig.sent(rig.greeted(3)).map(\.summary), ["info /terminal"])
   }
 
@@ -540,6 +544,7 @@ final class LookupPoolWatchTests: XCTestCase {
 
       XCTAssertEqual(bad.all, ["unchecked crashedAgain"], "\(delay)")
 
+      rig.advance(.milliseconds(500))
       helper = rig.greeted(2)
       XCTAssertEqual(
         rig.sent(helper).map(\.watch), (tabs + [late]).map(\.number), "\(delay)")
@@ -573,6 +578,7 @@ final class LookupPoolWatchTests: XCTestCase {
     XCTAssertEqual(bad.all, [])
     for tab in [running, pending] { tab.list() }
 
+    rig.advance(.milliseconds(500))
     helper = rig.greeted(2)
     XCTAssertEqual(rig.sent(helper).map(\.summary), ["info /bad"])
     helper.exit()
@@ -629,6 +635,7 @@ final class LookupPoolWatchTests: XCTestCase {
     second.exit()
     rig.pool.settle()
     for tab in tabs { tab.list() }
+    rig.advance(.milliseconds(500))
 
     return rig.greeted(2)
   }

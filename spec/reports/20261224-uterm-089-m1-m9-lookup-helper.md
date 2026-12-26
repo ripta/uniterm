@@ -67,11 +67,11 @@ then pile up on the local disk until the prompt is answered.
    pane recovers by itself, at most once in 60 seconds. New watches wait up to 8 seconds behind a lookup that is sent
    again.
 
-6. **Answered 2026-12-25: a drag of many links may take longer than it did.** The half-second limit stays. M6 has a check
-   on the one case that was still refused at times, a target whose path goes through another link.
+6. **Answered 2026-12-25: a drag of many links may take longer than it did.** The half-second limit stays. M6 has a
+   check on the one case that was still refused at times, a target whose path goes through another link.
 
-7. **Answered 2026-12-25: the limit of 4 stuck drag checks is for each drive, and a drag whose files cannot be checked is
-   refused.** Three smaller effects are still pending in UTERM-087. A repeat drag starts a second check. Drag checks
+7. **Answered 2026-12-25: the limit of 4 stuck drag checks is for each drive, and a drag whose files cannot be checked
+   is refused.** Three smaller effects are still pending in UTERM-087. A repeat drag starts a second check. Drag checks
    share places with other lookups on their drive. A stuck drag check can end its drive's helper, and the folder watches
    there with it.
 
@@ -411,3 +411,28 @@ a smaller run. Each was reproduced with an added delay, fixed at its cause, and 
 - For M6: the slow case in item 6 above.
 - The one lookup that mounts an automounted share still runs in the automount's own helper. No real automount was tried.
 - On NFS, an ended helper stays until the server answers. Drags on that share are refused until then.
+
+## M6: opening files
+
+### The wait before a new helper
+
+"Wait longer before each new lookup helper after repeated crashes" landed first. It is the exponential wait that the
+user asked for. The first crash in a row has no wait. The second waits 0.5 seconds, and each further one doubles that,
+up to 8 seconds. The count starts again after 10 seconds of healthy running.
+
+| Check | Result |
+|---|---|
+| `make fmt`, `lint`, `check` | Pass |
+| `make test-package` | 8,614 tests, 49 skipped, 1 failure, in a browser test this work does not touch |
+| `BrowserPageWaitTests`, after its fix | 20 tests, 0 failures |
+| `FileExplorerUITests`, `DirectoryWaitUITests` | 14 tests, 0 failures. No session opened outside the build |
+
+- **The failure:** a known flaky test, seen once before. Its tracing showed the cause, and "Read a held click only after
+  it arrives" fixes it. The full package run was not repeated after that fix, which changes only that test.
+- **Crash reports:** three, from the image, document, and list helpers. Tests abort those helpers on purpose. Which
+  tests made these three was not checked.
+- **Review:** no defect. Four pieces of wording were corrected.
+- **Best guesses:** a drag during a wait is refused at once. Reload Folder and Try Again end the wait, and keep the
+  count. The local disk waits too.
+- **Limits:** a lookup that starts on a drive that is already crashing can wait up to 56 seconds in all before it fails.
+  A helper that runs for 10 seconds or more before each crash never waits.

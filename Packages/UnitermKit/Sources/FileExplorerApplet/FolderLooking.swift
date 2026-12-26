@@ -5,6 +5,9 @@ import LookupWire
 protocol FolderTicket: Sendable {
   func withdraw()
   func setPriority(_ priority: LookupPriority)
+
+  /// The user asked for this by name, so it does not wait for a helper that is started again.
+  func skipRestartWait()
 }
 
 /// What the explorer asks of the lookup helpers. A test supplies its own.

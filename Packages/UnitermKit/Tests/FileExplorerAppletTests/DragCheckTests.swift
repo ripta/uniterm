@@ -121,6 +121,7 @@ private final class ScriptedLooking: FolderLooking, @unchecked Sendable {
 
     func withdraw() { onWithdraw() }
     func setPriority(_ priority: LookupPriority) {}
+    func skipRestartWait() {}
   }
 
   private let script: @Sendable (Lookup) -> LookupAnswer?

@@ -139,6 +139,7 @@ final class ExplorerTab: ViewerTab {
 
   /// Moves the listing that `pendingListing` reads within the line it waits in.
   private var moveListing: ((Bool) -> Void)?
+  private var skipListingWait: (() -> Void)?
 
   /// True from the start of a listing until it ends.
   private var isListing = false
@@ -470,6 +471,9 @@ final class ExplorerTab: ViewerTab {
     } else {
       list()
     }
+
+    // The listing that answers this may be one that already waits, so it is told either way.
+    skipListingWait?()
   }
 
   /// Keeps the folder for Back, but only one that showed rows or listed to the end. Back from a
@@ -696,6 +700,7 @@ final class ExplorerTab: ViewerTab {
 
     cancelListing = request.cancel
     moveListing = request.setFirst
+    skipListingWait = request.skipRestartWait
     pendingListing = Task { [weak self] in
       for await snapshot in request.snapshots {
         guard showingAsItArrives || snapshot.state != .reading else { continue }

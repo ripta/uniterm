@@ -284,6 +284,31 @@ final class WatchRecoveryTests: XCTestCase {
     XCTAssertEqual(streams.live, ["/s"])
   }
 
+  /// Catches a focus that gets around the wait for a helper started again, and a Try Again or Reload
+  /// that is held by it.
+  func testAReloadDuringAWaitStartsTheHelperAtOnceAndAFocusDoesNot() async throws {
+    let pane = await open("/s")
+    let tab = try XCTUnwrap(pane.applet.tabs.first)
+
+    helpers.crash()
+    await settle()
+    helpers.crash()
+    await settle()
+    XCTAssertEqual(helpers.started, 2)
+
+    tab.refreshForFocus()
+    await Task { @MainActor in }.value
+    lister.settle()
+    XCTAssertEqual(helpers.started, 2, "a focus ended the wait")
+
+    tab.reload()
+    lister.settle()
+    XCTAssertEqual(helpers.started, 3)
+
+    await settle()
+    XCTAssertEqual(pane.names, ["s"])
+  }
+
   /// Catches a tab, shown or hidden, in the focused pane or another, that a helper's crash leaves
   /// unlisted or unwatched.
   func testEveryTabIsListedAndWatchedAgainAfterARealHelperDies() async throws {

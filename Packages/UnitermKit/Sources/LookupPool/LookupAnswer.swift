@@ -87,6 +87,9 @@ public enum LookupUnchecked: Sendable, Equatable {
 
   case crashedAgain
 
+  /// The drive's helper is not started again yet after repeated crashes, and the request cannot wait.
+  case restarting
+
   /// The helper kept crashing while a folder was watched, so the watch was given up.
   case watchKeptStopping
 
@@ -114,6 +117,9 @@ public enum LookupUnchecked: Sendable, Equatable {
 
     case .crashedAgain:
       return "The lookup helper stopped again while looking this up."
+
+    case .restarting:
+      return "The lookup helper is restarting. Try again in a moment."
 
     case .watchKeptStopping:
       return "The lookup helper kept stopping, so this folder could not be watched or checked."

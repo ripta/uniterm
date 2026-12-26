@@ -40,6 +40,16 @@ public struct LookupPoolLimits: Sendable {
   /// forgotten. One that crashes less often than this costs at most one helper each such time.
   public var watchQuiet: Duration = .seconds(600)
 
+  /// How long after its second crash in a row a drive's helper is not started again. The first has no
+  /// wait, and each further one doubles it, up to `longestRestartWait`.
+  public var restartWait: Duration = .milliseconds(500)
+
+  /// The longest wait before a new helper. A user is waiting, so it stays a few seconds.
+  public var longestRestartWait: Duration = .seconds(8)
+
+  /// How long a helper runs without a crash before its drive's crashes are no longer in a row.
+  public var restartReset: Duration = .seconds(10)
+
   /// The most links one path is followed through.
   public var links = 32
 
@@ -62,6 +72,10 @@ extension LookupPool {
     var call: Call?
 
     var priority = LookupPriority.normal
+
+    /// Set once the user asked for this by name, so no drive it is placed on waits to start a helper.
+    var skipsRestartWait = false
+
     var walk: Walk?
     var links = 0
     var sentEntries = false
@@ -194,6 +208,13 @@ extension LookupPool {
     var isRetired = false
   }
 
+  /// A timer of one drive. Its number is one the pool never hands out again, so a timer that fires
+  /// after it was cancelled matches none, also on a drive made anew under the same key.
+  struct DriveTimer {
+    let number: UInt64
+    let cancel: @Sendable () -> Void
+  }
+
   /// One drive and its helper.
   final class Drive {
     let key: LookupDriveKey
@@ -234,6 +255,15 @@ extension LookupPool {
 
     /// Set once a turn has waited long enough for what went ahead of it.
     var isHoldOver = false
+
+    /// The crashes of this drive's helpers with no long enough run between two of them.
+    var crashesInARow = 0
+
+    /// Runs while a new helper may not yet be started.
+    var restartWait: DriveTimer?
+
+    /// Runs while the helper has not yet run for long enough to end the crashes in a row.
+    var steadyRun: DriveTimer?
 
     init(key: LookupDriveKey) {
       self.key = key

@@ -33,6 +33,13 @@ public final class LookupTicket: @unchecked Sendable {
     if first { pool?.withdraw(number) }
   }
 
+  /// The user asked for this by name, so it does not wait for a helper that is started again. The
+  /// drive's crashes still count, so the next one waits longer. It holds for every call the lookup
+  /// makes from now on.
+  public func skipRestartWait() {
+    pool?.skipRestartWait(number)
+  }
+
   /// Moves a lookup that waits, and every call it makes from now on.
   public func setPriority(_ priority: LookupPriority) {
     pool?.setPriority(number, to: priority)
@@ -118,6 +125,9 @@ public final class LookupWatchHandle: @unchecked Sendable {
 /// A lookup stuck in the kernel holds only its drive's helper. Once nobody waits on the drive and a
 /// withdrawn lookup has not returned for the stated wait, the helper is stuck, and it is ended. A
 /// helper that somebody waits on is never ended by a time limit, and an idle one stays.
+///
+/// A drive whose helpers crash one after another is given a new one only after a wait, which grows
+/// with each crash. No other drive waits.
 ///
 /// Every method returns at once and may be called from any thread. Events arrive in order on a queue
 /// of the pool's own, never on the caller's, so a caller may wait for one on the main thread. A
@@ -495,6 +505,14 @@ public final class LookupPool: @unchecked Sendable {
       return
     }
 
+    if request.skipsRestartWait { endRestartWait(drive) }
+
+    // The main thread waits for a drag, and every wait for a helper is at least as long as a drag may.
+    if request.priority == .drag, drive.restartWait != nil {
+      finish(request, .unchecked(.restarting))
+      return
+    }
+
     // A drag does not wait for a place. A withdrawn check that holds one is stuck, or all but, and
     // waiting for it is what the drag cannot afford. Nothing is queued, so the wait after which the
     // drive's helper counts as stuck goes on.
@@ -531,13 +549,19 @@ public final class LookupPool: @unchecked Sendable {
     let mounted = Set(volumes.map { LookupDriveKey(volume: $0) })
 
     for drive in drives.values
-    where !mounted.contains(drive.key) && !drive.isStartupDisk && !drive.isAwaited
-      && drive.out.isEmpty
-    {
+    where !mounted.contains(drive.key) && !drive.isStartupDisk && drive.out.isEmpty {
+      // What a wait for a new helper holds back has nothing to wait for now.
+      if drive.helper == nil, drive.isAwaited { pump(drive) }
+
+      guard !drive.isAwaited else { continue }
+
       loseWatches(of: drive, .ended)
       retire(drive)
 
-      if drive.ended == nil { drives[drive.key] = nil }
+      if drive.ended == nil {
+        endRestartWait(drive)
+        drives[drive.key] = nil
+      }
     }
   }
 
@@ -584,6 +608,86 @@ public final class LookupPool: @unchecked Sendable {
 
     call.drive.queue.reorder(call)
     pump(call.drive)
+  }
+
+  // MARK: Waiting for a new helper
+
+  /// No wait after the first crash in a row. Each further one waits twice as long as the one before,
+  /// up to the longest wait.
+  private func wait(after crashes: Int) -> Duration {
+    guard crashes >= 2 else { return .zero }
+
+    return min(limits.restartWait * (1 << min(crashes - 2, 16)), limits.longestRestartWait)
+  }
+
+  private func startRestartWait(_ delay: Duration, on drive: Drive) {
+    endRestartWait(drive)
+    numbers += 1
+
+    let number = numbers
+    let cancel = schedule(delay) { [weak self, key = drive.key] in
+      self?.restartWaitElapsed(key, number: number)
+    }
+
+    drive.restartWait = DriveTimer(number: number, cancel: cancel)
+  }
+
+  private func endRestartWait(_ drive: Drive) {
+    drive.restartWait?.cancel()
+    drive.restartWait = nil
+  }
+
+  private func restartWaitElapsed(_ key: LookupDriveKey, number: UInt64) {
+    lock.lock()
+    defer { lock.unlock() }
+
+    guard let drive = drives[key], drive.restartWait?.number == number else { return }
+
+    drive.restartWait = nil
+    pump(drive)
+    reconsider(drive)
+  }
+
+  private func startSteadyRun(_ drive: Drive) {
+    endSteadyRun(drive)
+    numbers += 1
+
+    let number = numbers
+    let cancel = schedule(limits.restartReset) { [weak self, key = drive.key] in
+      self?.steadyRunElapsed(key, number: number)
+    }
+
+    drive.steadyRun = DriveTimer(number: number, cancel: cancel)
+  }
+
+  private func endSteadyRun(_ drive: Drive) {
+    drive.steadyRun?.cancel()
+    drive.steadyRun = nil
+  }
+
+  private func steadyRunElapsed(_ key: LookupDriveKey, number: UInt64) {
+    lock.lock()
+    defer { lock.unlock() }
+
+    guard let drive = drives[key], drive.steadyRun?.number == number else { return }
+
+    drive.steadyRun = nil
+    drive.crashesInARow = 0
+  }
+
+  fileprivate func skipRestartWait(_ number: UInt64) {
+    lock.lock()
+    defer { lock.unlock() }
+
+    guard let request = requests[number] else { return }
+
+    request.skipsRestartWait = true
+
+    guard let drive = request.call?.drive, drive.restartWait != nil else { return }
+
+    endRestartWait(drive)
+    pump(drive)
+    reconsider(drive)
   }
 
   // MARK: Folder watches
@@ -799,10 +903,11 @@ public final class LookupPool: @unchecked Sendable {
     guard let helper = drive.helper else {
       guard drive.ended == nil, !drive.queue.isEmpty || !drive.line.isEmpty else { return }
 
-      if isMounted(drive.key) {
-        startHelper(drive)
-      } else {
+      // A drive that is gone holds nothing back, so this comes before the wait.
+      if !isMounted(drive.key) {
         reroute(drive)
+      } else if drive.restartWait == nil {
+        startHelper(drive)
       }
 
       return
@@ -1040,6 +1145,7 @@ public final class LookupPool: @unchecked Sendable {
 
   /// Ends the drive's helper, which then counts as ended until it exits.
   private func retire(_ drive: Drive) {
+    endSteadyRun(drive)
     drive.cancelStuckTimer?()
     drive.cancelStuckTimer = nil
     drive.stuckTimer += 1
@@ -1102,6 +1208,12 @@ public final class LookupPool: @unchecked Sendable {
       && drive.folderWatches.values.allSatisfy { $0 === sent[0].watch }
     let current = drive.current
 
+    drive.crashesInARow += 1
+
+    let delay = wait(after: drive.crashesInARow)
+
+    if delay > .zero { startRestartWait(delay, on: drive) }
+
     // A drag's check waits in no line, which could outlast the half second its drag has. It goes
     // back to the queue, which it joins the next helper from at once.
     var drags: [Call] = []
@@ -1125,6 +1237,8 @@ public final class LookupPool: @unchecked Sendable {
         if alone {
           for waiting in drive.line { waiting.crashes = min(waiting.crashes, 1) }
         }
+      } else if call.isDragCheck, delay > .zero {
+        finish(call.request, .unchecked(.restarting))
       } else if call.isDragCheck {
         drags.append(call)
       } else {
@@ -1151,6 +1265,14 @@ public final class LookupPool: @unchecked Sendable {
       + others.filter(\.keepsTurn)
 
     for call in drags { drive.queue.insert(call) }
+
+    // Those that waited for a place are refused too, since no drag waits out a wait.
+    if delay > .zero {
+      for call in drive.queue.all where call.isDragCheck {
+        drive.queue.remove(call)
+        finish(call.request, .unchecked(.restarting))
+      }
+    }
 
     drive.out = [:]
     stepDone(drive)
@@ -1205,6 +1327,8 @@ public final class LookupPool: @unchecked Sendable {
     drive.cancelStuckTimer = nil
     drive.stuckTimer += 1
     stepDone(drive)
+    endRestartWait(drive)
+    endSteadyRun(drive)
   }
 
   // MARK: Receiving
@@ -1472,6 +1596,9 @@ public final class LookupPool: @unchecked Sendable {
     case .hello(let version) where version == LookupProtocol.version:
       send(.hello(version: LookupProtocol.version), to: drive)
       helper.isGreeted = true
+
+      if drive.crashesInARow > 0 { startSteadyRun(drive) }
+
       pump(drive)
 
     case .hello, .refused:
