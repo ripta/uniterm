@@ -81,6 +81,68 @@ final class MapUnreadSaveTests: XCTestCase {
     }
   }
 
+  /// Catches a Save that offers to overwrite a folder that has the map's name, or one that deletes
+  /// it, both for a map read from the file that was there and for one that never read a file.
+  func testAFolderAtTheMapsNameIsSaidAndLeftAlone() async throws {
+    for wasRead in [true, false] {
+      let scratch = try GeoScratch(self)
+      let url = scratch.url.appendingPathComponent("trip.geojson")
+      let inside = url.appendingPathComponent("inside")
+
+      func makeFolder() throws {
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+        try Data("kept".utf8).write(to: inside)
+      }
+
+      if wasRead {
+        _ = try scratch.write(
+          "trip.geojson", GeoFixtures.collection([GeoFixtures.point("A", 1, 1)]))
+      } else {
+        try makeFolder()
+      }
+
+      let host = RecordingHost()
+      let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+      addTeardownBlock { @MainActor in applet.close() }
+      var questions = 0
+      applet.host = host
+      applet.resolveConflict = { _, _ in
+        questions += 1
+        return .overwrite
+      }
+      applet.resolveRemoved = applet.resolveConflict
+      applet.start(origin: .user)
+      applet.selected.replace(with: .init(url), startDirectory: scratch.url.path)
+      await applet.opening?.value
+      applet.addPin(at: GeoCoordinate(latitude: 3, longitude: 3))
+      await applet.editing?.value
+
+      if wasRead {
+        try FileManager.default.removeItem(at: url)
+        try makeFolder()
+      }
+
+      let saved = await applet.save()
+
+      XCTAssertFalse(saved, "read \(wasRead)")
+      XCTAssertEqual(questions, 0, "read \(wasRead)")
+      XCTAssertEqual(try? Data(contentsOf: inside), Data("kept".utf8), "read \(wasRead)")
+      XCTAssertTrue(applet.isDirty, "read \(wasRead)")
+      XCTAssertTrue(
+        host.posts.contains { $0.level == .error && $0.text.contains("A folder with that name") },
+        "read \(wasRead): \(host.posts)")
+
+      let other = scratch.url.appendingPathComponent("other.geojson")
+      applet.chooseSaveLocation = { _, _ in other }
+
+      let savedAs = await applet.saveAs()
+
+      XCTAssertTrue(savedAs, "read \(wasRead)")
+      XCTAssertFalse(applet.isDirty, "read \(wasRead)")
+      XCTAssertEqual(try? Data(contentsOf: other), applet.document, "read \(wasRead)")
+    }
+  }
+
   private func rig() async throws -> Rig {
     let rig = try await Rig(self)
     addTeardownBlock { @MainActor in rig.applet.close() }

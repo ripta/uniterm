@@ -1951,9 +1951,18 @@ extension MapTab {
       // A file that is there and does not read may be one the map never read, which has no saved
       // bytes to differ from.
       var isUnread = false
-      if case .unreadable = expected { isUnread = true }
+      var isFolder = false
 
-      if onDisk != savedDocument || isUnread {
+      if case .unreadable(let stamp) = expected {
+        isUnread = true
+        isFolder = stamp.isFolder
+      }
+
+      // No answer lets a write take a folder's place, so nothing is asked. The write says why.
+      if isFolder {
+        isKept = true
+        refresh()
+      } else if onDisk != savedDocument || isUnread {
         // Some drives report no change, so a save may be what finds it.
         if onDisk != document {
           isKept = true
