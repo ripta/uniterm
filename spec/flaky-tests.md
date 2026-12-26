@@ -613,8 +613,14 @@ fixed ones.
 - Fix: "Give a cold GhosttyKit build its own step and limit in the macOS jobs". The build runs as its own step with a
   15-minute limit, so the 38 minutes cover only the app build and the tests. Without the GhosttyKit build, the cut-off
   step needed about 31 to 32 minutes.
-- No N: a step timeout names no test, so it has no Count line. A UI shard stopped by its test step's limit after the
-  fix moves this entry back into question.
+- Seen again: 2026-12-26, twice in CI, with no GhosttyKit build and no test failed. `app (1)` of a push to `main`, job
+  160557870009, and `app (2)` of PR #324, job 160574695054, each ended at the 35-minute deadline. The second had run
+  216 of its 226 tests.
+- Cause: "End a UI test run at its deadline, or when its runner is stopped" ends the tests at 35 minutes, where the step
+  had allowed 38. A shard had already passed in 36.7 minutes on 2026-12-25, in `app (2)`, job 160099356170.
+- Fix: "Give a slow UI shard 42 minutes before its run is ended". The step's limit is 45 minutes and the job's is 77.
+- No N: a step timeout names no test, so it has no Count line. A UI shard stopped by its deadline or its test step's
+  limit after the fix moves this entry back into question.
 - Status: fixed. Stays under Potential until CI runs are clean.
 
 ### `MarkerUITests.testTheControllerSectionsOfATabMenuForReview`, the Revoke item fell outside the menu found
