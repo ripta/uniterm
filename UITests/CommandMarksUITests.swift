@@ -628,7 +628,7 @@ final class CommandMarksUITests: UnitermUITestCase {
   }
 
   private func labels(in window: XCUIElement) -> [String] {
-    stripes(in: window).allElementsBoundByIndex.map(\.label)
+    commandStripeLabels(in: window) ?? []
   }
 
   private func waitForStripe(
@@ -640,7 +640,9 @@ final class CommandMarksUITests: UnitermUITestCase {
   private func waitForNoStripe(
     in window: XCUIElement, _ matches: @escaping (String) -> Bool
   ) -> Bool {
-    pollUntil(timeout: 20) { !self.labels(in: window).contains(where: matches) }
+    pollUntil(timeout: 20) {
+      commandStripeLabels(in: window).map { !$0.contains(where: matches) } ?? false
+    }
   }
 
   /// Wheels far enough to reach the top or the bottom of the scrollback. Which way a wheel moves

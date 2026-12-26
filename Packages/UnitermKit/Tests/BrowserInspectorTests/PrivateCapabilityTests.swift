@@ -40,7 +40,7 @@ final class PrivateCapabilityTests: XCTestCase {
     _ = WKWebView.self
 
     return PrivateCapabilityProbe(
-      build: build, revision: revision, record: .success(Record(entries: entries)),
+      record: .success(Record(entries: entries)),
       relayAllowed: relayAllowed, classNamed: classNamed)
   }
 
@@ -58,7 +58,7 @@ final class PrivateCapabilityTests: XCTestCase {
 
   // MARK: The probe
 
-  func testADirectCapabilityIsAvailableOnlyForAPassingEntryOfTheExactTuple() {
+  func testADirectCapabilityIsAvailableForAPassingEntry() {
     let report = probe([entry()]).report()
 
     for capability in direct {
@@ -66,7 +66,10 @@ final class PrivateCapabilityTests: XCTestCase {
     }
   }
 
-  func testAnUnknownBuildKeepsEveryCapabilityOff() {
+  /// Catches a capability that turns off because of the macOS build, the WebKit version, or the
+  /// architecture the app runs on. A pass recorded on any build counts on every build, so a point
+  /// release the smoke tests never ran on keeps what it had.
+  func testAPassRecordedOnAnotherBuildKeepsTheCapabilityOn() {
     var other = build
 
     other.macOSBuild = "11A111"
@@ -79,21 +82,47 @@ final class PrivateCapabilityTests: XCTestCase {
       let report = probe([entry(build: stranger)]).report()
 
       for capability in direct {
-        guard case .unknownBuild? = reason(report, capability) else {
-          return XCTFail("\(capability): \(String(describing: reason(report, capability)))")
-        }
+        XCTAssertEqual(report.availability(of: capability), .available, "\(capability)")
       }
     }
 
-    XCTAssertTrue(probe([]).report().available.isEmpty)
+    XCTAssertTrue(probe([]).report().available.isEmpty, "a capability with no result at all")
   }
 
-  func testAStaleAdapterRevisionKeepsEveryCapabilityOff() {
+  /// Catches a change to the adapter's sources that turns every capability off until the smoke
+  /// tests run again on each recorded build.
+  func testAPassRecordedAtAnotherAdapterRevisionKeepsTheCapabilityOn() {
     let report = probe([entry(revision: "rev-old")]).report()
 
     for capability in direct {
-      XCTAssertEqual(
-        reason(report, capability), .staleRevision(recorded: ["rev-old"], current: revision))
+      XCTAssertEqual(report.availability(of: capability), .available, "\(capability)")
+    }
+  }
+
+  /// Catches a capability that one build's failure turns off everywhere, and one that no build
+  /// passes turning on. A capability is off only when no recorded build passes it.
+  func testACapabilityIsOffOnlyWhenNoRecordedBuildPassesIt() {
+    var other = build
+
+    other.macOSBuild = "11A111"
+
+    let passing = Dictionary(uniqueKeysWithValues: direct.map { ($0, Record.Outcome.pass) })
+    var mixed = passing
+
+    mixed[.resourceLoads] = .fail
+    mixed[.timezone] = .fail
+
+    var alsoFailing = passing
+
+    alsoFailing[.timezone] = .fail
+
+    let report = probe([entry(mixed), entry(alsoFailing, build: other)]).report()
+
+    XCTAssertEqual(
+      report.availability(of: .resourceLoads), .available, "one build passes it, one fails it")
+
+    guard case .notPassed? = reason(report, .timezone) else {
+      return XCTFail("no build passes it: \(String(describing: reason(report, .timezone)))")
     }
   }
 
@@ -250,7 +279,7 @@ final class PrivateCapabilityTests: XCTestCase {
     _ = WKWebView.self
 
     let broken = PrivateCapabilityProbe(
-      build: build, revision: revision, record: .failure(.missing),
+      record: .failure(.missing),
       relayAllowed: Set(PrivateCapability.allCases),
       classNamed: { NSClassFromString($0) })
     let report = broken.report()
@@ -442,7 +471,7 @@ final class PrivateCapabilityTests: XCTestCase {
   func testARecordSurvivesAWriteAndRead() throws {
     var record = Record(entries: [])
 
-    record.record(entry(revision: "abc"), current: "abc")
+    record.record(entry(revision: "abc"))
 
     let again = try Record.parse(try record.encoded())
 
@@ -450,7 +479,7 @@ final class PrivateCapabilityTests: XCTestCase {
     XCTAssertEqual(try again.encoded(), try record.encoded(), "a rewrite changes no byte")
   }
 
-  func testRecordingReplacesTheSameTupleAndDropsOlderRevisions() {
+  func testRecordingReplacesTheSameTupleAndKeepsEveryOtherBuild() {
     var other = build
 
     other.macOSBuild = "10A100"
@@ -459,11 +488,12 @@ final class PrivateCapabilityTests: XCTestCase {
       entry(revision: "old", build: other), entry(revision: "abc"),
     ])
 
-    let dropped = record.record(entry(revision: "abc"), current: "abc")
+    record.record(entry(revision: "new"))
 
-    XCTAssertEqual(record.entries.count, 1, "the same tuple is replaced, the old revision dropped")
-    XCTAssertEqual(dropped.count, 1)
-    XCTAssertTrue(dropped[0].contains("10A100"))
+    XCTAssertEqual(
+      record.entries.map(\.macOSBuild), ["10A100", build.macOSBuild],
+      "another build's entry was dropped, or the same tuple was not replaced")
+    XCTAssertEqual(record.entries.map(\.adapterRevision), ["old", "new"])
   }
 
   func testAMissingBundleIsAFailureNotATrap() {
@@ -473,14 +503,13 @@ final class PrivateCapabilityTests: XCTestCase {
       .failure(.missing))
   }
 
-  func testTheShippedRecordLoadsAndEveryEntryNamesTheCurrentAdapterRevision() throws {
+  /// An entry may name an older adapter revision. A change to the adapter's sources does not make the
+  /// record stale, so no entry is checked against the current one.
+  func testTheShippedRecordLoadsAndEveryEntryNamesItsBuild() throws {
     let record = try Record.bundled().get()
 
     for entry in record.entries {
-      XCTAssertEqual(
-        entry.adapterRevision, AdapterRevision.current,
-        "the adapter changed since the record was made. Run `make test-webkit-smoke` and commit the record"
-      )
+      XCTAssertFalse(entry.adapterRevision.isEmpty)
       XCTAssertFalse(entry.macOSBuild.isEmpty)
       XCTAssertTrue(["arm64", "x86_64"].contains(entry.architecture), entry.architecture)
     }
@@ -598,7 +627,7 @@ final class PrivateCapabilityTests: XCTestCase {
 
     XCTAssertEqual(
       try digestInSwift(), committed,
-      "the module's sources changed. Run `make update-adapter-digest` and `make test-webkit-smoke`")
+      "the module's sources changed. Run `make update-adapter-digest`")
     XCTAssertEqual(AdapterRevision.sourceDigest, committed, "the bundle holds a stale digest")
   }
 
@@ -623,6 +652,29 @@ final class PrivateCapabilityTests: XCTestCase {
     XCTAssertEqual(
       String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines),
       try digestInSwift())
+  }
+
+  /// Catches a signature report whose tables fell behind the code. The script stands alone, so it
+  /// carries copies of the selector table and the class names, and a method the code gained or
+  /// changed must be in both.
+  func testTheSignatureReportListsEverySelectorAndClassTheModuleNames() throws {
+    let root = moduleDirectory.deletingLastPathComponent().deletingLastPathComponent()
+      .deletingLastPathComponent().deletingLastPathComponent()
+    let script = try String(
+      contentsOf: root.appendingPathComponent("scripts/private-webkit-signatures.sh"),
+      encoding: .utf8)
+
+    func table(_ name: String) throws -> [String] {
+      let start = try XCTUnwrap(script.range(of: "<<'\(name)'\n"), "no \(name) table")
+      let end = try XCTUnwrap(
+        script.range(of: "\n\(name)\n", range: start.upperBound..<script.endIndex))
+
+      return script[start.upperBound..<end.lowerBound].split(separator: "\n").map(String.init)
+    }
+
+    XCTAssertEqual(try table("SELECTORS"), PrivateSelector.all.map(\.descriptor))
+    XCTAssertEqual(
+      try table("CLASSES"), Set(PrivateCapability.allCases.flatMap(\.classes)).sorted())
   }
 
   // MARK: Where the record is read from

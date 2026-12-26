@@ -10,8 +10,8 @@ enum PrivateRoute: String, Sendable {
 }
 
 /// One thing the private module can offer, with everything it needs before it may run. A
-/// capability is available only when every item here holds on this build and the compatibility
-/// record names a passing result for it.
+/// capability is available only when every item here holds on this build and some build in the
+/// compatibility record passed it.
 public enum PrivateCapability: String, CaseIterable, Sendable {
   case resourceLoads
   case userGestureScript

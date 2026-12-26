@@ -26,9 +26,8 @@ final class TabsUITests: UnitermUITestCase {
   /// Waits for the stripe of `sh -c "exit 7"` in the tab on screen.
   private func waitForFailedStripe(in app: XCUIApplication) -> Bool {
     pollUntil(timeout: 20) {
-      app.windows["main-window"].descendants(matching: .any)
-        .matching(identifier: "terminal-command-stripe").allElementsBoundByIndex
-        .contains { $0.label.hasPrefix("sh -c \"exit 7\", exit code 7") }
+      (commandStripeLabels(in: app.windows["main-window"]) ?? [])
+        .contains { $0.hasPrefix("sh -c \"exit 7\", exit code 7") }
     }
   }
 

@@ -1616,8 +1616,8 @@ whose capability is missing is refused with `unsupported`, and the message names
   tried.
 - Nothing set by these commands reaches the saved layout. Each ends with the run, a revoked grant, or the tab leaving
   the controller.
-- `run-script` gives the page no user activation, so it adds no power that input grants. Where the compatibility record
-  does not cover the running WebKit, uniterm cannot run a script without activation. There `run-script` also needs
+- `run-script` gives the page no user activation, so it adds no power that input grants. Where the running WebKit lacks
+  the private method for that, uniterm cannot run a script without activation. There `run-script` also needs
   `browser-input`, and a caller without it is refused with `permission-missing` and an error that names browser input.
 
 ## Canvas Diagrams

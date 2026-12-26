@@ -215,17 +215,17 @@ jobs:
     if: needs.changes.outputs.build_required == 'true' && needs.changes.outputs.tested != 'true'
     runs-on: macos-26
     # Job timeout accounts for: setup up to 5 min, then the GhosttyKit step up to 15 min, then the
-    # shard-start mark up to 1 min, then the test step, app build included, up to 38 min, then the reach
+    # shard-start mark up to 1 min, then the test step, app build included, up to 45 min, then the reach
     # check up to 1 min, then the crash report step up to 1 min and its upload up to 2 min, then
-    # collection up to 2 min and the results upload up to 5 min, for 70 min. Each budget after setup is
-    # its step's own limit. So only setup can carry the job past 70 min.
+    # collection up to 2 min and the results upload up to 5 min, for 77 min. Each budget after setup is
+    # its step's own limit. So only setup can carry the job past 77 min.
     #
     # A step stopped at its own limit fails, and the steps after it still run. Only the job limit
     # cancels them, and with them the upload of the test results and the kept log.
     #
     # A step's limit ends its shell, not what the shell started. So the test step gives its tests a
     # deadline under its limit, and the runner script ends them there.
-    timeout-minutes: 70
+    timeout-minutes: 77
     strategy:
       fail-fast: false
       matrix:
@@ -241,7 +241,7 @@ jobs:
           cache-hit: ${{ needs.swiftpm.outputs.cache-hit }}
 
       # A cold Ghostty cache builds GhosttyKit from source, about 9 minutes. Inside the test step that
-      # build ate the margin of the 38 minutes, and run 48966876233's shard 0 was cut off in its last
+      # build ate the margin of a 38-minute limit, and run 48966876233's shard 0 was cut off in its last
       # class with no test failed. On a warm cache this step only links the artifact.
       - name: Build GhosttyKit when the cache missed
         timeout-minutes: 15
@@ -259,14 +259,16 @@ jobs:
 
       - name: Shard ${{ strategy.job-index }} of ${{ strategy.job-total }}
         id: test
-        timeout-minutes: 38
+        timeout-minutes: 45
         env:
           GIT_ALLOW_PROTOCOL: file
         run: |
           # The runner script ends the tests at this deadline, keeps the log, and fails. The step's
           # own timeout ends only its shell, and the tests would run on under the steps below. The 3
           # minutes between the two are for ending the run, the kept log, and the list of reaches.
-          export UNITERM_UI_DEADLINE=$(( $(date +%s) + 35 * 60 ))
+          #
+          # A slow runner has taken 36.7 minutes to pass a shard, so the deadline must sit well above that.
+          export UNITERM_UI_DEADLINE=$(( $(date +%s) + 42 * 60 ))
           make test-app-shard SHARD=${{ strategy.job-index }} SHARDS=${{ strategy.job-total }}
 
       # Reports each process outside the build that this shard reached, from the test step's list.

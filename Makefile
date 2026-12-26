@@ -186,9 +186,10 @@ test-package-select: ghostty ## Run only the named package tests, e.g. make test
 		swift test --scratch-path ../../$(SWIFTPM_SCRATCH) $(foreach t,$(value PACKAGE_TESTS),--filter $(call shell_quote,$(t)))
 
 # The smoke tests drive real web views against the private WebKit module, and the run records which
-# capabilities passed on this macOS build in the compatibility record the app ships. Run it on each
-# new macOS beta and point release, and whenever a unit test reports the record stale. A run in a
-# sandbox cannot start WebKit.
+# capabilities passed on this macOS build in the compatibility record the app ships. A capability is
+# on when any recorded build passes it, so no run is owed on other builds, and a change to the
+# module's sources makes no entry stale. Run it when a capability or its smoke driver changes. A run
+# in a sandbox cannot start WebKit.
 .PHONY: test-webkit-smoke
 test-webkit-smoke: ghostty ## Run the WebKit smoke tests against real web views and rewrite this build's entry in the compatibility record (commit the result)
 	cd $(PACKAGE_DIR) && UNITERM_WEBKIT_RECORD="$(WEBKIT_RECORD)" $(keep_test_hangs) ../../scripts/run-swift-tests.sh $(TEST_TIME_LIMIT) \
@@ -431,8 +432,12 @@ check-ghosttykit-imports: ## Fail when any module but TerminalSurface can reach 
 	scripts/check-ghosttykit-imports.sh
 
 .PHONY: update-adapter-digest
-update-adapter-digest: ## Rewrite the digest of the BrowserInspector sources that the adapter revision reads (commit the result, then run make test-webkit-smoke)
+update-adapter-digest: ## Rewrite the digest of the BrowserInspector sources that the adapter revision reads (commit the result)
 	scripts/adapter-digest.sh --write
+
+.PHONY: private-webkit-signatures
+private-webkit-signatures: ## Report whether this Mac's WebKit has each private method uniterm calls with the expected signature, and its macOS and WebKit versions. The script also runs alone on a Mac with no checkout
+	scripts/private-webkit-signatures.sh
 
 .PHONY: check-private-webkit
 check-private-webkit: ## Fail when any module but BrowserInspector reaches private WebKit API

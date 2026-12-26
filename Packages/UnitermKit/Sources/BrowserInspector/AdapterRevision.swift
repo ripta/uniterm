@@ -1,8 +1,9 @@
 import CryptoKit
 import Foundation
 
-/// The identity of the adapter code a build ships. The compatibility record names a passing smoke
-/// run by this revision, so a record only counts for the adapter it exercised.
+/// The identity of the adapter code a build ships. Each entry of the compatibility record names the
+/// revision its smoke run exercised, as a note of when the result was seen. A result made at
+/// another revision still counts.
 ///
 /// The revision hashes a manifest built at run time from the same statics the calls use, so it
 /// cannot drift from them. The manifest holds the selector table with encodings, each capability's

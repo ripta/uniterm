@@ -169,7 +169,7 @@ public enum PrivateWebKit {
 
   /// The content process behind `view`, or nil when this macOS does not report it. The read checks
   /// the selector's name and encoding first. It does not wait on the compatibility record, since
-  /// hang recovery must still end a spinning page on a build the smoke tests have not passed. The
+  /// hang recovery must still end a spinning page whatever the record holds. The
   /// read has no side effect, and an id at or below 1 is never a content process.
   @MainActor
   public static func contentProcessIdentifier(of view: WKWebView) -> pid_t? {
