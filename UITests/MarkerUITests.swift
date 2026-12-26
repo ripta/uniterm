@@ -341,11 +341,22 @@ final class MarkerUITests: UnitermUITestCase {
 
     func tab(_ index: Int) -> XCUIElement { element("tab-\(index)", in: window) }
 
+    // A scrolled-out tab keeps its place in the bar, so its frame can lie past the window's edge.
+    // `isHittable` asks the system what sits at that place on screen. On a wide screen that is
+    // Finder's desktop, and XCUI then opens an automation session into Finder.
+    func isInReach(_ index: Int) -> Bool {
+      guard tab(index).exists else { return false }
+
+      let frame = tab(index).frame
+
+      return window.frame.contains(CGPoint(x: frame.midX, y: frame.midY)) && tab(index).isHittable
+    }
+
     let newTab = element("new-tab", in: window)
 
     XCTAssertTrue(tab(0).appears(timeout: 15), "the first tab never showed")
-    XCTAssertFalse(
-      tab(13).exists && tab(13).isHittable, "the last tab was within reach with no scrolling")
+    XCTAssertTrue(tab(13).exists, "the last tab is missing from the bar")
+    XCTAssertFalse(isInReach(13), "the last tab was within reach with no scrolling")
 
     keepElementScreenshot(
       window, named: "Overflowed tab bar at its start, with the fade on the right")
@@ -366,7 +377,8 @@ final class MarkerUITests: UnitermUITestCase {
     app.typeKey("2", modifierFlags: .command)
 
     XCTAssertTrue(waitFor(tab(1), timeout: 10) { $0 == "selected" })
-    XCTAssertTrue(waitUntilHittable(tab(1)), "the selected second tab stayed out of view")
+    XCTAssertTrue(
+      pollUntil(timeout: 5) { isInReach(1) }, "the selected second tab stayed out of view")
 
     app.typeKey("1", modifierFlags: .command)
 
@@ -388,7 +400,8 @@ final class MarkerUITests: UnitermUITestCase {
     app.typeKey("9", modifierFlags: .command)
 
     XCTAssertTrue(waitFor(tab(13), timeout: 10) { $0 == "selected" })
-    XCTAssertTrue(waitUntilHittable(tab(13)), "the selected last tab stayed out of view")
+    XCTAssertTrue(
+      pollUntil(timeout: 5) { isInReach(13) }, "the selected last tab stayed out of view")
     XCTAssertLessThanOrEqual(
       tab(13).frame.maxX, newTab.frame.minX + 1, "the selected tab runs under the new-tab button")
     XCTAssertGreaterThanOrEqual(tab(13).frame.minX, window.frame.minX)
@@ -396,7 +409,7 @@ final class MarkerUITests: UnitermUITestCase {
     func scrolledAway(by deltaX: CGFloat) -> Bool {
       sendWheel(deltaX: deltaX, deltaY: 0, at: tab(13), in: window)
 
-      return pollUntil(timeout: 3) { !tab(13).isHittable }
+      return pollUntil(timeout: 3) { !isInReach(13) }
     }
 
     XCTAssertTrue(
@@ -406,7 +419,8 @@ final class MarkerUITests: UnitermUITestCase {
     app.typeKey("9", modifierFlags: .command)
 
     XCTAssertTrue(
-      waitUntilHittable(tab(13)), "selecting the already selected tab left it out of view")
+      pollUntil(timeout: 5) { isInReach(13) },
+      "selecting the already selected tab left it out of view")
     XCTAssertLessThanOrEqual(
       tab(13).frame.maxX, newTab.frame.minX + 1, "the reselected tab runs under the new-tab button")
 

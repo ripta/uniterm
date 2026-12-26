@@ -207,6 +207,19 @@ fixed ones.
 - N: none. No CI attempt has failed this way.
 - Status: fixed. Stays under Potential, since an entry with no CI failure has no N.
 
+### `MarkerUITests.testAnOverflowedTabBarScrollsByTrackpadAndShiftAndKeepsTheSelectedTabInView`, a reach into Finder
+
+- Seen: 2026-12-26, twice, in UI shard 1 on GetMac's paid Macs, in runs 51876751585 and 51924086909. The test passed, and
+  the reach into Finder failed the shard.
+- Cause: the test asked whether the last tab was hittable while it was scrolled out of view. Its frame then starts at
+  x 1172, and the window ends at x 1000. XCUI asks the system what sits at that place on screen. On a screen wide enough
+  to hold it, that is Finder's desktop. On a screen 1024 points wide, the place is off the screen.
+- Reproduced: 6 of 6 runs of the test alone in the UI test VM with a 1600x900 screen, and 0 of 13 at 1024x768.
+- Fix: "Ask whether a tab can be clicked only once it lies in the window". With the fix, 8 of 8 runs at 1600x900 reached
+  nothing.
+- N: none. No run on GitHub's own Macs is known to have failed this way.
+- Status: fixed. Stays under Potential, since an entry with no such failure has no N.
+
 ### `BrowserProgramSaveTests.testSaveTabsShowsTheUsersPanelAndWritesWhatTheUsersSaveWrites`, a save before the title
 
 - Seen: 2026-12-19, once, in a full `make test-package` run in the UI test VM. Line 169 failed: ("130 bytes") is not equal
