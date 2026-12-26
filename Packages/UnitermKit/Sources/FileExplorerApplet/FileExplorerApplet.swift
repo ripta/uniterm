@@ -21,8 +21,8 @@ public final class FileExplorerApplet: Applet {
   public weak var host: (any AppletHost)?
   public internal(set) var publishedTabs: AppletTabList
 
-  /// The adds of routed folders. A folder starts in itself, so none waits on a `stat`.
-  public let sourceAdds = SourceAdds(startDirectory: { $0.path })
+  /// The adds of routed folders. A folder starts in itself, so none waits on a lookup.
+  public let sourceAdds = SourceAdds()
 
   /// The pane's view: the tab bar and the selected tab's view.
   let container = ViewerTabContainerView()
@@ -412,7 +412,7 @@ public final class FileExplorerApplet: Applet {
 
   /// Brings the tab back at its former place, with a new ID and no owner. Its folder is checked
   /// by a lookup helper, and one that is gone stays and says so.
-  public func reopenTab(stamp: UInt64, startingIn directory: ResolvedDirectory?, select: Bool)
+  public func reopenTab(stamp: UInt64, startingIn folder: ReopenFolder, select: Bool)
     -> TabReopenResult
   {
     guard !closed, let entry = closedTabs.entry(stamp: stamp),

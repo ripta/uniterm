@@ -264,7 +264,8 @@ final class TerminalTabReportTests: XCTestCase {
     host.forgetReports()
 
     let stamp = try XCTUnwrap(applet.closedTabStamps.first)
-    let result = applet.reopenTab(stamp: stamp, startingIn: .testing("/tmp"), select: false)
+    let result = applet.reopenTab(
+      stamp: stamp, startingIn: .resolved(.testing("/tmp")), select: false)
 
     guard case .reopened = result else { return XCTFail("\(result)") }
 

@@ -52,7 +52,8 @@ import SourceAccess
 
     public let sourceAdds = SourceAdds()
     public let sourceSwap = SourceSwap()
-    public let directoryResolver = DirectoryResolver(exists: { _ in true }, home: "/synthetic/home")
+    public let directoryResolver = DirectoryResolver(
+      look: { _ in .folder }, home: "/synthetic/home")
     public let openPicker: OpenPicker = { _, _ in [] }
 
     /// What each tab's last send was told, so a test sees which tab a send reached.

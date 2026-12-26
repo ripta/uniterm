@@ -1,6 +1,7 @@
 # A closed terminal tab's waiting directory check still starts once a slot frees
 
-**Status:** open
+**Status:** fixed 2026-12-26
+**Fixed:** 2026-12-26
 **Validation:** not confirmed by a run; traced through the code. The same pattern failed a test in File Explorer, which
 now withdraws its waiting checks.
 **Observed:** 2026-12-23
@@ -40,3 +41,10 @@ Keep the task, cancel it when the tab closes, the pane closes, or the button rep
 ends at home, so the reply must still be dropped for a closed tab or a replaced generation, as `finishCheck` does today.
 
 No design call.
+
+## Fix note
+
+The resolver keeps no line and no bound, so no check waits to start. A terminal cancels its check when the tab or pane
+closes, when "Start in Home Folder" replaces it, and when Try Again replaces it. A cancelled check is withdrawn from the
+lookup helper once nothing else waits on it. `panelStart` withdraws its lookup when its caller is cancelled and when it
+stops waiting. The tests in `TerminalUncheckedTests` and `DirectoryResolverTests` pin this.

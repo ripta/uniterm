@@ -314,15 +314,8 @@ public final class WindowScripting: ScriptWindowAPI {
       throw ScriptCallError.badArgument(String(describing: error))
     }
 
-    var resolved: [String: ResolvedDirectory] = [:]
-
-    for directory in request.panes.compactMap(\.directory) where resolved[directory] == nil {
-      guard let found = await directories.check(directory) else {
-        throw ScriptCallError.badArgument("the directory \(directory) does not exist")
-      }
-
-      resolved[directory] = found
-    }
+    let resolved = try await directories.named(
+      request.panes.compactMap(\.directory), stillAllowed: stillAllowed)
 
     try stillAllowed()
     guard try window(of: caller) === source else { throw Self.noSuchPlace }
@@ -641,7 +634,7 @@ public final class WindowScripting: ScriptWindowAPI {
         throw ScriptCallError.badArgument("a browser has no directory")
       }
 
-      named = try await checkDirectory(directory)
+      named = try await checkDirectory(directory, stillAllowed: stillAllowed)
     }
 
     try stillAllowed()
@@ -872,7 +865,7 @@ public final class WindowScripting: ScriptWindowAPI {
   ) async throws -> ScriptValue {
     var start: ResolvedDirectory?
 
-    if let directory { start = try await checkDirectory(directory) }
+    if let directory { start = try await checkDirectory(directory, stillAllowed: stillAllowed) }
 
     try stillAllowed()
 
@@ -901,7 +894,7 @@ public final class WindowScripting: ScriptWindowAPI {
     // A tab with no directory named starts where the selected tab is, checked off the main thread
     // before the tab opens. The pane may have changed while the check ran, so it is resolved again.
     if start == nil, opener.tabsStartInDirectory, let hint = opener.newTabHint {
-      start = await directories.resolve(hint)
+      let found = await directories.resolve(hint)
 
       try stillAllowed()
 
@@ -912,6 +905,15 @@ public final class WindowScripting: ScriptWindowAPI {
       }
 
       guard controller.paneActionsEnabled else { throw Self.waitingForAnAnswer }
+
+      // The program named no folder, so the refusal names none. It would tell the program where the
+      // pane beside it is.
+      switch found {
+      case .start(let resolved):
+        start = resolved
+      case .unchecked(_, let reason):
+        throw ScriptCallError.failed("The new tab's folder could not be checked. \(reason)")
+      }
     }
 
     let groupOwner = GroupOwner(connection: caller.connection)
@@ -2328,19 +2330,17 @@ public final class WindowScripting: ScriptWindowAPI {
 
   /// A directory a script names must be an absolute path to a folder that exists. The helper checks
   /// the same, but the app trusts nothing a helper sends.
-  @discardableResult
-  private func checkDirectory(_ directory: String) async throws -> ResolvedDirectory {
+  private func checkDirectory(
+    _ directory: String, stillAllowed: @MainActor () throws -> Void
+  ) async throws -> ResolvedDirectory {
     let bytes = Array(directory.utf8)
 
     guard !bytes.isEmpty, bytes.count <= ScriptProtocol.maxDirectoryBytes, !bytes.contains(0),
       bytes[0] == UInt8(ascii: "/")
     else { throw ScriptCallError.badArgument("the directory must be an absolute path") }
 
-    guard let resolved = await directories.check(directory) else {
-      throw ScriptCallError.badArgument("the directory does not exist")
-    }
-
-    return resolved
+    return try await directories.named(
+      directory, missing: "the directory does not exist", stillAllowed: stillAllowed)
   }
 
   /// A sheet holds the window's attention, and a pane's source must not change under it.

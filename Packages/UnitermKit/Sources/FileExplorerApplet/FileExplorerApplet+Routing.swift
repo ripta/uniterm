@@ -5,6 +5,9 @@ import SourceAccess
 /// The explorer takes a routed folder as a tab of its own. It holds no source a program's content
 /// or a panel's pick could replace, so it adopts nothing that would offer either.
 extension FileExplorerApplet: TabAdding {
+  /// A routed folder starts in itself, so nothing is looked up.
+  public var sourceStartLookup: SourceStartLookup { { .directory($0.path) } }
+
   /// Adds a tab for the folder of `source` after the selected one, and selects it. A folder starts in
   /// itself, so `startDirectory` says nothing more. The folder is listed with no check before it,
   /// so one that is gone or cannot be read says so in its tab.

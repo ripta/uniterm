@@ -1120,7 +1120,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, GroupMarked
   }
 
   /// A browser tab has no directory, so the one handed in is ignored and nothing was held.
-  public func reopenTab(stamp: UInt64, startingIn directory: ResolvedDirectory?, select: Bool)
+  public func reopenTab(stamp: UInt64, startingIn folder: ReopenFolder, select: Bool)
     -> TabReopenResult
   {
     guard !closed, let entry = closedTabs.first(where: { $0.stamp == stamp }) else {

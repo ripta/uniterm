@@ -894,6 +894,57 @@ final class ExecLayoutTests: XCTestCase {
     XCTAssertEqual(controller.paneArea.tree.groups.count, 1)
   }
 
+  private let namedFolderLayout =
+    #"{"type":"layout","layout":{"split":"row","children":[{"pane-id":"@own"},"#
+    + #"{"open":"fixture-notes","directory":"/synthetic"}]}}"#
+
+  private func layingOut(_ looks: HeldLooks) async throws -> (
+    ExecPaneFixture, MainWindowController, NodeID
+  ) {
+    let fixture = try makeFixture()
+    let controller = try fixture.openWindow()
+    let pane = controller.focusedPane
+
+    controller.directories = looks.resolver()
+    controller.enableRemoteControl(pane)
+    try controller.declareExecDriver(
+      fixture.declaration("script", [namedFolderLayout]), for: pane)
+    controller.runExecDriver(pane)
+
+    let authority = fixture.windows.launchAuthority
+
+    authority.decide(try XCTUnwrap(authority.requests.first?.id), .allowOnce)
+    await looks.waitForAsked(1)
+
+    return (fixture, controller, pane)
+  }
+
+  /// Catches a layout whose lookup goes on, on a drive that stopped answering, once the run that
+  /// asked for it is over.
+  func testADriverRunEndingWithdrawsItsLayoutsLookup() async throws {
+    let looks = HeldLooks()
+    let (_, controller, pane) = try await layingOut(looks)
+
+    controller.execAttachments[pane]?.channel?.close()
+
+    await looks.waitForWithdrawn(1)
+    XCTAssertEqual(looks.withdrawn, ["/synthetic"])
+  }
+
+  /// Catches a driver told that a folder is not there when it could not be checked.
+  func testADriversLayoutOverAFolderThatCouldNotBeCheckedFails() async throws {
+    let looks = HeldLooks()
+    let (_, controller, _) = try await layingOut(looks)
+
+    looks.answer("/synthetic", .unchecked("Why."))
+
+    await waitUntil(
+      "the layout is refused", detail: { "History: \(history(controller))" },
+      { history(controller).contains("got error failed") })
+
+    XCTAssertEqual(controller.paneIDs.count, 1)
+  }
+
   /// Catches a driver's pane that closes and leaves the driver's groups owned by a run nothing
   /// names any more.
   func testClosingTheDriversPaneReleasesItsGroups() async throws {

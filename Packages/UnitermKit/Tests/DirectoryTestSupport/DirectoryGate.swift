@@ -47,7 +47,7 @@ public final class DirectoryGate: @unchecked Sendable {
 
   /// A resolver over this gate with a fixed home.
   public func resolver(home: String = "/synthetic/home") -> DirectoryResolver {
-    DirectoryResolver(exists: check, home: home)
+    DirectoryResolver.testing(home: home, exists: check)
   }
 
   /// Every path the gate was asked about, in the order the checks began.
@@ -82,11 +82,33 @@ public final class DirectoryGate: @unchecked Sendable {
 }
 
 extension DirectoryResolver {
-  /// A resolver whose directories exist when `exists` says so, with a fixed home.
+  /// A resolver whose directories exist when `exists` says so, with a fixed home. The closure may
+  /// block, so it runs on a thread of its own.
   public static func testing(
     home: String = "/synthetic/home", exists: @escaping @Sendable (String) -> Bool = { _ in true }
   ) -> DirectoryResolver {
-    DirectoryResolver(exists: exists, home: home)
+    DirectoryResolver(look: blocking(exists), home: home)
+  }
+
+  /// A resolver that looks at this Mac's own disk, for a test that makes real folders.
+  public static func onThisDisk(home: String = "/synthetic/home") -> DirectoryResolver {
+    testing(home: home) { path in
+      var isDirectory: ObjCBool = false
+
+      return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory)
+        && isDirectory.boolValue
+    }
+  }
+
+  /// `exists` as a look.
+  public static func blocking(_ exists: @escaping @Sendable (String) -> Bool) -> Look {
+    { question in
+      await withCheckedContinuation { continuation in
+        DispatchQueue.global(qos: .userInitiated).async {
+          continuation.resume(returning: exists(question.path) ? .folder : .notFolder)
+        }
+      }
+    }
   }
 }
 
@@ -94,6 +116,6 @@ extension ResolvedDirectory {
   /// A resolved directory for a test that starts a session in a folder it made, or that needs a
   /// value and no check. It comes from a resolver's home, the one place with no check to make.
   public static func testing(_ path: String) -> ResolvedDirectory {
-    DirectoryResolver(home: path).home
+    DirectoryResolver.testing(home: path).home
   }
 }

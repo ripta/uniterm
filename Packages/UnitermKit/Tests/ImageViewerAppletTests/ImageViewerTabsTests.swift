@@ -177,7 +177,7 @@ final class ImageViewerTabsTests: XCTestCase {
     XCTAssertEqual(titles(pane), ["a.png", "c.png"])
 
     let stamp = try XCTUnwrap(pane.closedTabStamps.first)
-    let reopened = pane.reopenTab(stamp: stamp, startingIn: nil, select: true)
+    let reopened = pane.reopenTab(stamp: stamp, startingIn: .none, select: true)
 
     XCTAssertEqual(reopened, .reopened(title: "b.png"))
     XCTAssertEqual(titles(pane), ["a.png", "b.png", "c.png"])

@@ -87,7 +87,7 @@ public final class FileOpenCommands {
 
     let directory = anchor.flatMap { $0.controller.directory(of: $0.pane) }
 
-    let (request, didNotAnswer) = await OpenPanelRequest.resolving(
+    let (request, notice) = await OpenPanelRequest.resolving(
       startingIn: directory, allowsMultipleSelection: allowsMultipleSelection,
       resolver: directories, wait: panelWait)
 
@@ -100,9 +100,8 @@ public final class FileOpenCommands {
     if let anchor {
       guard anchor.controller.stands(pane: anchor.pane) else { return [] }
 
-      if let didNotAnswer {
-        anchor.controller.statusCenter.post(
-          level: .info, text: OpenPanelRequest.didNotAnswerNotice(didNotAnswer))
+      if let notice {
+        anchor.controller.statusCenter.post(level: .info, text: notice)
       }
     }
 

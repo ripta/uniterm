@@ -626,6 +626,8 @@ extension MainWindowController {
   /// attachment any more, and so does its authority over the groups it owns. The applet's own
   /// close shuts the child down.
   func execPaneClosed(_ pane: NodeID) {
+    for check in reopenChecks[pane]?.values ?? [:].values { check.cancel() }
+
     if let attachment = execAttachments.removeValue(forKey: pane) {
       attachment.walks.cancelAll()
       attachment.discardPendingPackage()
@@ -885,7 +887,10 @@ extension MainWindowController {
     beyond: @escaping @MainActor () -> ScriptCallError?, once: Bool,
     reply: @escaping ControlDispatcher.Reply
   ) {
-    Task { @MainActor [weak self] in
+    // The run's end withdraws the lookups the layout waits on.
+    let walks = execAttachments[pane]?.walks ?? DriverWalks()
+
+    walks.hold { @MainActor [weak self] in
       guard let self else { return }
 
       do {

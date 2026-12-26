@@ -3,6 +3,7 @@ import AppletKit
 import AppletTestSupport
 import BrowserModel
 import BrowserTestSupport
+import DirectoryTestSupport
 import StatusKit
 import UniformTypeIdentifiers
 import WebKit
@@ -31,7 +32,8 @@ final class BrowserTabSaveTests: XCTestCase {
 
   /// A restored pane that has loaded nothing, so each tab still holds its stored record.
   private func restored(
-    _ tabs: [(url: String?, title: String?)], selected: Int
+    _ tabs: [(url: String?, title: String?)], selected: Int,
+    directories: DirectoryResolver? = nil
   ) throws -> (applet: BrowserApplet, host: EventHost) {
     let trees: [JSONValue] = tabs.map { tab in
       var fields: [String: JSONValue] = [:]
@@ -47,7 +49,8 @@ final class BrowserTabSaveTests: XCTestCase {
       type: "browser", version: 1,
       payload: .object(["tabs": .array(trees), "selected": .number(Double(selected))]))
     let applet = try BrowserApplet(
-      restoring: description, dataStore: .nonPersistent(), services: .testing())
+      restoring: description, dataStore: .nonPersistent(),
+      services: .testing(directories: directories))
     let host = EventHost()
 
     applet.host = host
@@ -95,7 +98,9 @@ final class BrowserTabSaveTests: XCTestCase {
   /// downloads folder, and in home while that folder is missing, since a panel handed a missing
   /// folder falls back to the one AppKit remembers.
   func testThePanelStartsInTheDownloadsFolderOrHome() async throws {
-    let (applet, _) = try restored([("https://example.com/", "Ex")], selected: 0)
+    let (applet, _) = try restored(
+      [("https://example.com/", "Ex")], selected: 0,
+      directories: .onThisDisk(home: FileManager.default.homeDirectoryForCurrentUser.path))
     let downloads = try XCTUnwrap(applet.services.downloadsDirectory())
     var folders: [String] = []
 

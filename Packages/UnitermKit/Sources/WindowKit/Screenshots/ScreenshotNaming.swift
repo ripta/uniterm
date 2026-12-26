@@ -68,32 +68,21 @@ public enum ScreenshotNaming {
     return kept.trimmingCharacters(in: .whitespaces)
   }
 
-  /// The folder the save panel opens in: the system screenshot folder, which Screenshot.app keeps
-  /// as `location`. A missing value, a path that does not name a folder after `~` expands, or a
-  /// folder that is gone falls back to `desktop`. The `target` key, which macOS uses for Save to
+  /// The folder the save panel is asked to open in: the system screenshot folder, which
+  /// Screenshot.app keeps as `location`. Nil for a missing value, or one that is not an absolute
+  /// path after `~` expands. It looks at no file. The `target` key, which macOS uses for Save to
   /// Clipboard, is not read.
-  public static func folder(
-    location: String?, desktop: URL, isFolder: (String) -> Bool
-  ) -> URL {
-    guard let location, !location.isEmpty else { return desktop }
+  public static func candidate(location: String?) -> String? {
+    guard let location, !location.isEmpty else { return nil }
 
     let expanded = (location as NSString).expandingTildeInPath
 
-    guard expanded.hasPrefix("/"), isFolder(expanded) else { return desktop }
-
-    return URL(fileURLWithPath: expanded, isDirectory: true)
+    return expanded.hasPrefix("/") ? expanded : nil
   }
 
   /// Reads `location` from the system's screenshot preferences.
   public static let systemLocation: @Sendable () -> String? = {
     CFPreferencesCopyAppValue("location" as CFString, "com.apple.screencapture" as CFString)
       as? String
-  }
-
-  public static func isFolder(_ path: String) -> Bool {
-    var isDirectory: ObjCBool = false
-
-    return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory)
-      && isDirectory.boolValue
   }
 }

@@ -194,7 +194,7 @@ final class MapSaveWaitTests: XCTestCase {
     XCTAssertTrue(failures(rig.host).isEmpty, "\(failures(rig.host))")
 
     let stamp = try XCTUnwrap(rig.applet.closedTabStamps.first)
-    _ = rig.applet.reopenTab(stamp: stamp, startingIn: nil, select: true)
+    _ = rig.applet.reopenTab(stamp: stamp, startingIn: .none, select: true)
     let reopened = rig.applet.selected
     await reopened.untilSettled()
 
@@ -237,7 +237,7 @@ final class MapSaveWaitTests: XCTestCase {
       return .cancel
     }
     let stamp = try XCTUnwrap(rig.applet.closedTabStamps.first)
-    _ = rig.applet.reopenTab(stamp: stamp, startingIn: nil, select: true)
+    _ = rig.applet.reopenTab(stamp: stamp, startingIn: .none, select: true)
     let reopened = rig.applet.selected
     await reopened.untilSettled()
 
@@ -270,7 +270,7 @@ final class MapSaveWaitTests: XCTestCase {
     _ = await rig.applet.closeTabs(ids: [tab.id])
 
     let stamp = try XCTUnwrap(rig.applet.closedTabStamps.first)
-    _ = rig.applet.reopenTab(stamp: stamp, startingIn: nil, select: true)
+    _ = rig.applet.reopenTab(stamp: stamp, startingIn: .none, select: true)
     let reopened = rig.applet.selected
     await reopened.untilSettled()
     XCTAssertTrue(reopened.isDirty)
@@ -571,7 +571,7 @@ final class MapSaveWaitTests: XCTestCase {
     XCTAssertEqual(try Data(contentsOf: rig.files[1]), rig.originals[1])
 
     let stamp = try XCTUnwrap(rig.applet.closedTabStamps.last)
-    _ = rig.applet.reopenTab(stamp: stamp, startingIn: nil, select: true)
+    _ = rig.applet.reopenTab(stamp: stamp, startingIn: .none, select: true)
     let reopened = rig.applet.selected
     await reopened.untilSettled()
 

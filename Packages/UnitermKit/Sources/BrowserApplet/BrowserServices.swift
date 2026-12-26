@@ -2,6 +2,7 @@ import AppKit
 import AppletKit
 import BrowserInspector
 import BrowserModel
+import DirectoryResolution
 import OSLog
 import Preferences
 
@@ -47,6 +48,13 @@ public struct BrowserServices {
   /// It has no default at construction, so a test cannot reach the user's Downloads folder by
   /// omission.
   public var downloadsDirectory: @MainActor () -> URL?
+
+  /// Looks up the folder Save Tabs As starts in. With none, the panel starts in home, and no
+  /// folder is looked at.
+  public var directories: DirectoryResolver?
+
+  /// What Save Tabs As waits on while its folder is looked up. A test replaces it.
+  var panelWait: PanelWait = DirectoryResolver.twoSeconds
 
   /// Shows a finished download in Finder.
   public var reveal: any FileRevealing

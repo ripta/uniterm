@@ -99,7 +99,7 @@ final class DataViewerTabBehaviorTests: XCTestCase {
     rig.applet.sourceAdds.startDirectory = { url in
       await gates[url.lastPathComponent]?.wait()
 
-      return "/synthetic"
+      return .directory("/synthetic")
     }
 
     let before = rig.applet.publishedTabs.all.map(\.id)
@@ -185,10 +185,10 @@ final class DataViewerTabBehaviorTests: XCTestCase {
     _ = await applet.closeTabs(ids: [applet.tabs[1].id, applet.tabs[2].id])
     operation = "reopen"
     let stamp = try XCTUnwrap(applet.closedTabStamps.first)
-    _ = applet.reopenTab(stamp: stamp, startingIn: nil, select: true)
+    _ = applet.reopenTab(stamp: stamp, startingIn: .none, select: true)
     operation = "reopen hidden"
     let hidden = try XCTUnwrap(applet.closedTabStamps.first)
-    _ = applet.reopenTab(stamp: hidden, startingIn: nil, select: false)
+    _ = applet.reopenTab(stamp: hidden, startingIn: .none, select: false)
 
     XCTAssertEqual(wholeList, [], "an operation reported the whole list")
 
@@ -302,7 +302,7 @@ final class DataViewerTabBehaviorTests: XCTestCase {
     XCTAssertEqual(flags(), [true])
 
     let stamp = try XCTUnwrap(applet.closedTabStamps.first)
-    _ = applet.reopenTab(stamp: stamp, startingIn: nil, select: false)
+    _ = applet.reopenTab(stamp: stamp, startingIn: .none, select: false)
     XCTAssertEqual(flags(), [false, true], "a reopen without a select competed as selected")
 
     let again = try add("c.csv", to: rig)
@@ -351,7 +351,7 @@ final class DataViewerTabBehaviorTests: XCTestCase {
 
     let stamp = try XCTUnwrap(restored.closedTabStamps.first)
 
-    _ = restored.reopenTab(stamp: stamp, startingIn: nil, select: true)
+    _ = restored.reopenTab(stamp: stamp, startingIn: .none, select: true)
 
     let third = await eventually { restored.session.phase == .loaded }
     XCTAssertTrue(third)

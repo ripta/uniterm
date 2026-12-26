@@ -172,7 +172,7 @@ final class BrowserGroupMarkTests: XCTestCase {
     XCTAssertFalse(closed.tab.openedByGroupOwner)
 
     let stamp = try XCTUnwrap(harness.applet.closedTabStamps.first)
-    _ = harness.applet.reopenTab(stamp: stamp, startingIn: nil, select: true)
+    _ = harness.applet.reopenTab(stamp: stamp, startingIn: .none, select: true)
 
     XCTAssertEqual(marks(harness.applet), [true, false])
   }

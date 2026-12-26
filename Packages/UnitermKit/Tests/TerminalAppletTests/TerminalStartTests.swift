@@ -231,8 +231,7 @@ final class TerminalStartTests: XCTestCase {
   func testAWaitingTabKeepsItsAskedDirectoryUntilItStarts() async throws {
     let gate = DirectoryGate(parking: { $0 == "/synthetic/dead" })
 
-    let resolver = DirectoryResolver(
-      exists: gate.check, home: "/synthetic/home")
+    let resolver = DirectoryResolver.testing(exists: gate.check)
 
     let engine = FakeEngine()
     let applet = try TerminalApplet(
@@ -411,7 +410,7 @@ final class TerminalStartTests: XCTestCase {
 
     let applet = TerminalApplet(
       engine: engine, start: .resolved(.testing("/synthetic/home")),
-      directories: DirectoryResolver(exists: gate.check, home: "/synthetic/home"))
+      directories: DirectoryResolver.testing(exists: gate.check))
     retained.append(applet)
 
     let window = window(holding: applet)

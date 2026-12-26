@@ -345,7 +345,8 @@ final class BrowserRemoteTests: XCTestCase {
     let stamp = try XCTUnwrap(harness.applet.closedTabStamps.first)
 
     XCTAssertEqual(
-      harness.applet.reopenTab(stamp: stamp, startingIn: nil, select: true), .reopened(title: "A"))
+      harness.applet.reopenTab(stamp: stamp, startingIn: .none, select: true), .reopened(title: "A")
+    )
     XCTAssertEqual(harness.applet.tabOwners.count, 0, "a reopened tab was owned")
     XCTAssertEqual(code(send(harness, "read", on: reference)), .notFound)
 
@@ -1063,7 +1064,8 @@ final class BrowserRemoteTests: XCTestCase {
       }
 
       XCTAssertEqual(
-        command.mayWait, ["next-events", "next-raw-events", "wait-save"].contains(command.name),
+        command.mayWait,
+        ["next-events", "next-raw-events", "save-tabs", "wait-save"].contains(command.name),
         command.name)
 
       guard case .object(let fields) = command.example else {

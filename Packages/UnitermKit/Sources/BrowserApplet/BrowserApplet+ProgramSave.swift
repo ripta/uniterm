@@ -16,8 +16,11 @@ import StatusKit
 extension BrowserApplet {
   private var saveHandles: TabSaveHandles { services.saveHandles }
 
-  /// Shows the panel for the caller, and answers with the handle. Every refusal comes before the
-  /// panel and spends nothing. The panel spends one questions turn once it shows.
+  /// Shows the panel for the caller, and answers with the handle once it shows. Every refusal comes
+  /// before the panel and spends nothing. The panel spends one questions turn once it shows.
+  ///
+  /// The folder the panel starts in is looked up first, so the reply waits for it. A save that
+  /// could not go ahead then is refused as it would have been at once.
   ///
   /// At most one program's panel is up in a window at a time, and this is where that holds.
   func saveTabs(_ command: ValidatedAppletCommand) throws(AppletCommandError)
@@ -27,6 +30,46 @@ extension BrowserApplet {
       throw AppletCommandError(
         .permissionMissing, "the save-tabs command needs a grant to act under")
     }
+
+    try refuseProgramSave(for: caller)
+
+    let budget = command.budget
+
+    guard services.directories != nil else {
+      return .immediate(try showProgramPanel(for: caller, in: NSHomeDirectory(), budget: budget))
+    }
+
+    let reply = PendingReply()
+    let lookup = Task { [weak self, weak reply] in
+      guard let start = await self?.tabSaveStart() else { return }
+
+      // A check that was withdrawn has answered its caller already.
+      guard !Task.isCancelled, let self, let reply else { return }
+
+      tabSaving.checking = nil
+
+      do throws(AppletCommandError) {
+        try refuseProgramSave(for: caller)
+
+        if let notice = start.notice { host?.applet(self, post: .info, text: notice) }
+
+        reply.complete(try showProgramPanel(for: caller, in: start.folder, budget: budget))
+      } catch {
+        reply.fail(error)
+      }
+    }
+
+    tabSaving.checking = TabSaveCheck(caller: caller, lookup: lookup, reply: reply)
+    reply.onCancel = { [weak self] in
+      lookup.cancel()
+      self?.tabSaving.checking = nil
+    }
+
+    return .pending(reply)
+  }
+
+  private func refuseProgramSave(for caller: AppletCaller) throws(AppletCommandError) {
+    guard !closed else { throw AppletCommandError(.notFound, "the pane is closed") }
 
     guard canSaveTabs else {
       throw AppletCommandError(.busy, "a save of this pane's tabs is already running")
@@ -44,11 +87,16 @@ extension BrowserApplet {
         "this program already holds \(TabSaveHandles.perConnection) saves that have not settled. "
           + "Try again after one settles.")
     }
+  }
 
-    let request = Self.tabSaveRequest(folder: tabSaveFolder.path)
+  private func showProgramPanel(
+    for caller: AppletCaller, in folder: String, budget: ProgramBudgetSource?
+  ) throws(AppletCommandError) -> JSONValue {
+    let window = content.window
+    let request = Self.tabSaveRequest(folder: folder)
     var shown: TabSaveHandles.Entry?
 
-    let moved = try host?.applet(self, take: .questions, for: command.budget) {
+    let moved = try host?.applet(self, take: .questions, for: budget) {
       let entry = saveHandles.reserve(for: caller, in: self, window: window)
       let handle = entry.handle
 
@@ -79,7 +127,7 @@ extension BrowserApplet {
         .failed, "the pane's window is not on screen, so no save panel can show")
     }
 
-    return .immediate(.object(["handle": .string(shown.handle)]))
+    return .object(["handle": .string(shown.handle)])
   }
 
   /// Answers with the save's outcome once it settles. Reading keeps the outcome.
@@ -116,6 +164,12 @@ extension BrowserApplet {
 
   /// Ends the pane's saves for one caller, or for every caller when `caller` is nil.
   func endSaves(of caller: AppletCaller?) {
+    if let checking = tabSaving.checking, caller == nil || checking.caller == caller {
+      tabSaving.checking = nil
+      checking.lookup.cancel()
+      checking.reply.fail(AppletCommandError(.ended, TabSaveHandles.endedText))
+    }
+
     for entry in saveHandles.entries(of: self, caller: caller) { end(entry) }
   }
 

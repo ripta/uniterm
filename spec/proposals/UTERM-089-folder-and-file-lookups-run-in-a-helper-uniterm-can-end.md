@@ -18,8 +18,9 @@
   milestone. Each carries a Pending override line. The entries on moves and renames, and on the drag's wait on the main
   thread, stay. The ADR-07 entry says "No other applet is affected". That stops being true for one drive. See "ADR
   Deviations". Amended 2026-12-25; see Decision Log.
-- UTERM-050 "Design Decisions (Settled)" — the directory check moves out of the app's process. What the user sees does
-  not change.
+- UTERM-050 "Design Decisions (Settled)" — the directory check moves out of the app's process. A folder that could not
+  be checked is a new answer. A terminal then says why and offers Try Again, and the reported, then starting, then home
+  order stops there. Amended 2026-12-26; see Decision Log.
 
 ## Summary
 
@@ -878,7 +879,7 @@ Amended 2026-12-25; see Decision Log.
 
 ### M7: Folder checks for terminals and other applets
 
-**Status:** NOT STARTED
+**Status:** IN PROGRESS
 
 - A new terminal on a dead drive waits with no time limit, and starts in the home folder only when the user asks.
 - An open or save panel still falls back to the home folder after 2 seconds, with its notice.
@@ -890,6 +891,48 @@ Amended 2026-12-25; see Decision Log.
 - The check that only a resolver can produce a launch folder still holds.
 - A read scope and a launch folder that a program names are resolved through the helper.
 - When no helper can start, a waiting terminal says so and names a relaunch.
+
+**As built:**
+
+- M7 is being built in parts. The first part covers terminals, reopened tabs, scripts, layouts, exec drivers' layouts,
+  panels, Save Screenshot, and Save Tabs. Read scopes and launch folders are not built yet, so "A read scope and a
+  launch folder that a program names are resolved through the helper" is not met yet.
+- A folder check answers a folder, not a folder, or could not be checked, with a reason. The resolver takes its lookup
+  as a closure, keeps no bound or line of its own, and shares one lookup among callers that ask the same question. A
+  lookup is withdrawn once its last caller is cancelled. The app's one resolver asks the helpers.
+- A terminal's check asks in the places kept for terminals on its drive. Every other check asks as a request with no
+  pane.
+- A terminal whose folder could not be checked keeps its waiting view. It names the folder and the reason, and offers
+  Try Again and Start in Home Folder. Reload Folder on Cmd-R does what Try Again does, and is offered only then. The tab
+  also checks again when it gains the keyboard, at most once in a wait that grows to 8 seconds. No shell starts, and
+  the next folder of the order is not tried.
+- A check that the tab makes by itself never starts a shell in the home folder. When no folder of the order is there,
+  the view says that the folder is gone and keeps its buttons.
+- A failure in a pane without the keyboard is read to VoiceOver when the pane gets it, in terminals and in the File
+  Explorer.
+- The start folder of a picked or dropped file is looked up by the helper too. A file that could not be checked is not
+  opened, and the pane says why.
+- A reopened tab whose folder could not be checked comes back waiting, with its earlier output, and the window says why.
+- A script or layout that names such a folder fails with `failed` and the reason. `bad-argument` stays for what is not a
+  folder. An `open-tab` that names no folder gives the reason and no path.
+- A check is withdrawn when its tab or pane closes, when its button replaces it, when a program's connection or
+  authority ends, when a driver's run ends, when its window closes, and when a panel stops waiting.
+- A panel opens at once in the home folder when its folder could not be checked, and the status bar says why. It still
+  waits 2 seconds for a folder that has not answered.
+- Save Screenshot and Save Tabs look their folder up under the same 2 seconds, in place of a check on the main thread.
+  Save Screenshot falls back to the Desktop folder. A program's `save-tabs` now answers after that lookup, and its
+  command is marked as one that may wait.
+- Where the checks fall short:
+  - A drive that stops answering between a folder's check and the shell's start can still start the shell in the home
+    folder, by the fallback that the terminal library takes.
+  - Two places of a drive's 8 are kept for terminals. Once stuck lookups fill all 8, a new terminal on that drive waits
+    too.
+  - A withdrawn check that is stuck stays in its helper while another lookup waits on that drive. See "ADR Deviations".
+- The new tests of the answers, the waiting view, and the withdrawals pin the fix where the types they use did not
+  exist. Protections were removed one at a time or in groups, and a test failed for each. Cancelling a save's lookup at
+  the end of the save is covered twice, so removing one of the two fails no test.
+- The UI classes prove the waiting view and Try Again against a debug hook, not a dead drive. The frozen NFS and SMB
+  mounts were not tried again for this part.
 
 ### M8: Viewers' watches, bookmarks, and folder listings
 
@@ -1223,6 +1266,37 @@ Amended 2026-12-25; see Decision Log.
 - 2026-12-26 (run best guess): a program's question that comes after the user moved on waits in the banner, and the call
   waits for the answer. Refusing the call and opening later would check the program's authority at a time it no longer
   asks.
+- 2026-12-26 (run best guess): the directory resolver takes its lookup as a closure and does not depend on the helper
+  pool, as the file looker does.
+- 2026-12-26 (run best guess): a terminal whose folder could not be checked offers Try Again and Start in Home Folder,
+  and Reload Folder on Cmd-R while it does. It also checks again when it gains the keyboard. That check is automatic, so
+  it keeps to the wait before a new helper.
+- 2026-12-26 (run best guess): a check that uniterm makes by itself starts a shell only in a folder of the order that
+  answers as a folder. When none does, the view stays, says that the folder is gone, and keeps its buttons. Home is for
+  the user to ask for, by Try Again or Start in Home Folder.
+- 2026-12-26 (run best guess): the keyboard also moves when a tab or a pane opens or closes, by a program too. So the
+  checks a tab makes by itself are spaced by waits of 1, 2, 4, and then 8 seconds, and Try Again starts them over. They
+  have no limit on their tries under "Retries" in `CLAUDE.md`, since each is one lookup, one runs at a time, at most one
+  in each wait, and they end with the tab.
+- 2026-12-26 (run best guess): a picked or dropped file that could not be checked for its start folder is not opened. A
+  pane with tabs adds none and says why in the status bar. A pane that replaces its source keeps it, with the banner of
+  a failed load. Opening it in a guessed folder was the other choice.
+- 2026-12-26 (run best guess): a reopened tab whose folder could not be checked comes back waiting, with its output.
+  Going on to an older closed tab would reopen something the user did not ask for.
+- 2026-12-26 (run best guess): a script that names a folder which could not be checked gets `failed`, and `bad-argument`
+  stays for what is not a folder. No version changes.
+- 2026-12-26 (run best guess): a panel whose folder could not be checked opens in the home folder at once, with the
+  reason. Waiting out the 2 seconds would gain nothing.
+- 2026-12-26 (run best guess): the folder checks of Save Screenshot and Save Tabs move in M7, not in a bug. The
+  proposal's scope covers every folder lookup, and both could freeze uniterm. Save Screenshot falls back to the Desktop
+  folder, which is where it saved before when its folder was gone.
+- 2026-12-26 (run best guess): a program's `save-tabs` answers once the panel's folder is looked up, so its command is
+  marked as one that may wait, and it needs no read grant for the reply. The lookup is withdrawn when the save ends.
+- 2026-12-26 (run best guess): amended "Impacts". The entry for UTERM-050 said "the directory check moves out of the
+  app's process. What the user sees does not change." A folder that could not be checked now has its own view, which the
+  user settled by "A lookup that could not be done says so, and nothing guesses".
+- 2026-12-26 (run best guess): UTERM-050 gets a dated correction, since the order of folders now stops at one that could
+  not be checked.
 
 ## References
 

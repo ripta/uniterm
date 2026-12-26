@@ -59,7 +59,7 @@ final class MapUnreadSaveTests: XCTestCase {
       XCTAssertEqual(closed, .closed)
 
       let stamp = try XCTUnwrap(applet.closedTabStamps.first)
-      _ = applet.reopenTab(stamp: stamp, startingIn: nil, select: true)
+      _ = applet.reopenTab(stamp: stamp, startingIn: .none, select: true)
       await applet.opening?.value
       await applet.editing?.value
 

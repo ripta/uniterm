@@ -66,6 +66,30 @@ final class ScreenPowerTests: XCTestCase {
     try? FileManager.default.removeItem(at: directory)
   }
 
+  /// Catches a window whose folder lookups go on once the program that asked for it has lost its
+  /// authority. A fixture script cannot stand in, since it holds no power to open a window.
+  func testAWindowThatWaitsIsWithdrawnWithItsAuthority() async throws {
+    windows.holdsCalls = true
+
+    let held = expectation(description: "the call waits")
+    let withdrawn = expectation(description: "the call is withdrawn")
+    windows.onHeld = { held.fulfill() }
+    windows.onWithdrawn = { withdrawn.fulfill() }
+
+    let (peer, connection) = try await connect()
+
+    try admit(
+      connection, artifact: .file, scopes: [.windowOpen],
+      standing: [.windowOpen])
+    try send(peer, 2, .openWindow(layout: #"{"open":"terminal"}"#))
+
+    await fulfillment(of: [held], timeout: 10)
+
+    host.revokeControllers(host.controllers(actingIn: 1))
+
+    await fulfillment(of: [withdrawn], timeout: 10)
+  }
+
   // MARK: Helpers
 
   private func connect() async throws -> (peer: FramedSocket, connection: UInt64) {

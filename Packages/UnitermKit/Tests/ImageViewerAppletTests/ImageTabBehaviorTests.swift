@@ -89,7 +89,7 @@ final class ImageTabBehaviorTests: XCTestCase {
         await answered.release()
       }
 
-      return home
+      return .directory(home)
     }
 
     let first = pane.addTab(chosen: file("b.png"))
@@ -359,7 +359,7 @@ final class ImageTabBehaviorTests: XCTestCase {
     let stamp = try XCTUnwrap(pane.closedTabStamps.first)
 
     XCTAssertEqual(
-      pane.reopenTab(stamp: stamp, startingIn: nil, select: true), .reopened(title: "b.png"))
+      pane.reopenTab(stamp: stamp, startingIn: .none, select: true), .reopened(title: "b.png"))
     XCTAssertNil(pane.tabOwner(of: pane.publishedTabs.selected))
   }
 

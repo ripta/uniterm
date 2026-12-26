@@ -246,7 +246,7 @@ final class BrowserInjectionTests: XCTestCase {
 
     guard
       case .reopened = harness.applet.reopenTab(
-        stamp: try XCTUnwrap(harness.applet.closedTabStamps.first), startingIn: nil, select: true)
+        stamp: try XCTUnwrap(harness.applet.closedTabStamps.first), startingIn: .none, select: true)
     else { return XCTFail("the tab did not reopen") }
 
     for tab in harness.applet.tabs { XCTAssertTrue(tab.scripts.injections.isEmpty) }

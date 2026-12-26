@@ -4,6 +4,7 @@ import AppletTestSupport
 import BrowserInspector
 import BrowserModel
 import BrowserTestSupport
+import DirectoryTestSupport
 import Preferences
 import StatusKit
 import WebKit
@@ -183,9 +184,11 @@ extension BrowserServices {
       available: [.userGestureScript]),
     capabilities: AppletCapabilitySet? = nil,
     waitScheduler: @escaping BrowserWaitScheduler = BrowserServices.realWaitScheduler,
-    savePanel: @escaping SavePanelPresenter = BrowserServices.unansweredSavePanel
+    savePanel: @escaping SavePanelPresenter = BrowserServices.unansweredSavePanel,
+    directories: DirectoryResolver? = nil,
+    panelWait: @escaping PanelWait = DirectoryResolver.twoSeconds
   ) -> BrowserServices {
-    BrowserServices(
+    var services = BrowserServices(
       searchEngine: engine, hsts: hsts, contentBlocking: contentBlocking,
       downloadsDirectory: { downloads }, reveal: reveal,
       downloadFiles: files, downloadSweeper: sweeper,
@@ -193,6 +196,10 @@ extension BrowserServices {
       capabilities: capabilities ?? BrowserCapabilities.set(adding: privateCapabilities),
       privateCapabilities: privateCapabilities, waitScheduler: waitScheduler,
       savePanel: savePanel)
+    services.directories = directories
+    services.panelWait = panelWait
+
+    return services
   }
 
   /// A save panel that shows nothing and never answers, so no package test raises the system's.

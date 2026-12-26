@@ -13,7 +13,8 @@ import DirectoryResolution
     public private(set) var replaced = 0
 
     public let sourceSwap = SourceSwap()
-    public let directoryResolver = DirectoryResolver(exists: { _ in true }, home: "/synthetic/home")
+    public let directoryResolver = DirectoryResolver(
+      look: { _ in .folder }, home: "/synthetic/home")
     public let openPicker: OpenPicker = { _, _ in [] }
     public var shownSourceName: String? { userFileSource }
 

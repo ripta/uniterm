@@ -276,7 +276,7 @@ final class BrowserDialogTests: XCTestCase {
     await waitForDialog(harness)
 
     XCTAssertEqual(
-      harness.applet.reopenTab(stamp: stamp, startingIn: nil, select: true),
+      harness.applet.reopenTab(stamp: stamp, startingIn: .none, select: true),
       .reopened(title: "Dialogs"))
     XCTAssertNil(shown(harness), "the reopened tab shows the other tab's dialog")
 

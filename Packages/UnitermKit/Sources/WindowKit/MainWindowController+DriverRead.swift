@@ -40,6 +40,7 @@ final class DriverWalks {
   var running = 0
 
   private var tasks: [UInt64: Task<[String: Result<OpenedPath, ScopedOpenError>], Never>] = [:]
+  private var held: [UInt64: Task<Void, Never>] = [:]
   private var lastID: UInt64 = 0
 
   /// Runs one walk, which `cancelAll()` withdraws from the lookup helper it waits on.
@@ -64,6 +65,19 @@ final class DriverWalks {
   /// Nothing may use what a run's walks would open once its authority ends or its pane closes.
   func cancelAll() {
     for task in tasks.values { task.cancel() }
+    for task in held.values { task.cancel() }
+  }
+
+  /// Runs other work of the run that waits on lookups, such as a layout. It takes no walk's place.
+  func hold(_ work: @escaping @MainActor () async -> Void) {
+    lastID += 1
+
+    let id = lastID
+
+    held[id] = Task { [weak self] in
+      await work()
+      self?.held[id] = nil
+    }
   }
 }
 

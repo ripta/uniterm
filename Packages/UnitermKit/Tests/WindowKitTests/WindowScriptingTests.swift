@@ -100,12 +100,14 @@ final class ScriptingFixture {
   init(
     windowIDs: WindowIDSource = WindowIDSource(),
     directoryExists: @escaping @Sendable (String) -> Bool = { _ in true },
+    look: DirectoryResolver.Look? = nil,
     declarations: [AppletTypeDeclaration] = ScriptingFixture.declarations
   ) {
     let defaults = testDefaults.defaults
     let store = SettingsStore(defaults: defaults)
     let appearance = AppearanceController(store: store)
-    let directories = DirectoryResolver.testing(exists: directoryExists)
+    let directories = DirectoryResolver(
+      look: look ?? DirectoryResolver.blocking(directoryExists), home: "/synthetic/home")
 
     self.defaults = defaults
     self.store = store

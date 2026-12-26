@@ -340,7 +340,7 @@ extension MapViewerApplet {
   /// The file is read again, so the tab shows the pins as the file holds them now, with the unsaved
   /// pins it was closed with applied over them. It reads at once when selected, and at its first
   /// selection otherwise. Until then it counts as unsaved work.
-  public func reopenTab(stamp: UInt64, startingIn directory: ResolvedDirectory?, select: Bool)
+  public func reopenTab(stamp: UInt64, startingIn folder: ReopenFolder, select: Bool)
     -> TabReopenResult
   {
     guard !closed, let entry = closedTabs.entry(stamp: stamp) else { return .missing }

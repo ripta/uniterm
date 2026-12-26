@@ -85,6 +85,58 @@ final class DirectoryWaitUITests: UnitermUITestCase {
     XCTAssertFalse(((started.value as? String) ?? "").contains("NOKEY"), "a typed key ran")
   }
 
+  /// Catches a terminal that starts a shell in home because its folder could not be checked, one
+  /// that does not say why, and a Try Again that does not start the shell in the folder. Keeps a
+  /// review screenshot in each appearance.
+  func testAFolderThatCouldNotBeCheckedKeepsTheTabWaitingUntilTryAgain() throws {
+    for appearance in ["light", "dark"] {
+      let folder = try makeFolder()
+      let release = folder.path + ".release"
+      addTeardownBlock { try? FileManager.default.removeItem(atPath: release) }
+
+      let app = launchApp(
+        environment: ["UNITERM_TEST_UNCHECKED_DIRECTORY": folder.path],
+        settings: ["appearance": appearance])
+      let window = mainWindow(in: app)
+      let terminal = waitForTerminal(in: app)
+
+      enter(folder, in: app, window: window, terminal: terminal)
+
+      app.typeKey("t", modifierFlags: .command)
+
+      let waiting = window.groups["terminal-waiting-view"]
+      XCTAssertTrue(waiting.appears(timeout: 10), "the new tab never showed it waits")
+
+      let reason = window.staticTexts["terminal-waiting-folder-reason"]
+      XCTAssertTrue(
+        waitFor(reason, timeout: 5) { $0.contains("The drive is not answering.") },
+        "the waiting view does not say why")
+
+      let retry = window.buttons["terminal-waiting-retry-button"]
+      XCTAssertTrue(retry.appears(timeout: 5), "the waiting view has no Try Again")
+      XCTAssertTrue(window.buttons["terminal-waiting-home-button"].exists, "no way to home")
+
+      settleForScreenshot()
+      keepForReview(window, check: "terminal-unchecked-view", name: appearance)
+
+      XCTAssertTrue(FileManager.default.createFile(atPath: release, contents: nil))
+      retry.click()
+
+      XCTAssertTrue(waitUntilGone(waiting, timeout: 10), "Try Again did not start the shell")
+
+      let started = window.textViews["terminal"]
+      XCTAssertTrue(
+        waitFor(started, timeout: 40) { $0.contains("% ") }, "the new shell never showed a prompt")
+
+      app.typeText("echo \"H:$(pwd -P):\"\n")
+      XCTAssertTrue(
+        waitFor(started, timeout: 20) { $0.contains("H:\(folder.path):") },
+        "the shell did not start in the folder")
+
+      app.terminate()
+    }
+  }
+
   /// Catches an open panel that waits on a folder that does not answer, or one that opens in it. The
   /// panel opens in the home folder, and the status bar names the folder that did not answer.
   func testTheOpenPanelFallsBackToHomeWhenItsFolderDoesNotAnswer() throws {

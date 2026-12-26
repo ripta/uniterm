@@ -166,7 +166,7 @@ final class DataViewerTabsTests: XCTestCase {
 
     XCTAssertEqual(title, "b.csv")
 
-    let result = rig.applet.reopenTab(stamp: stamp, startingIn: nil, select: true)
+    let result = rig.applet.reopenTab(stamp: stamp, startingIn: .none, select: true)
 
     XCTAssertEqual(result, .reopened(title: "b.csv"))
     XCTAssertEqual(titles(rig.applet), ["a.csv", "b.csv", "c.csv"])
@@ -180,7 +180,7 @@ final class DataViewerTabsTests: XCTestCase {
     XCTAssertEqual(rig.applet.session.query.sort?.column, .named("id"))
     XCTAssertEqual(rig.script.reads(of: "b.csv"), 2)
 
-    XCTAssertEqual(rig.applet.reopenTab(stamp: stamp, startingIn: nil, select: true), .missing)
+    XCTAssertEqual(rig.applet.reopenTab(stamp: stamp, startingIn: .none, select: true), .missing)
   }
 
   /// Catches a close of the last tab, which is the pane's close and belongs to the host. A pane with

@@ -203,8 +203,20 @@ extension SourceReplacing {
   private func startChosenSwap(_ file: URL) -> ChosenSwap {
     let outcome = ChosenSwapOutcome()
 
-    let task = sourceSwap.start(file) { [weak self] file, startDirectory, isCurrent in
+    let task = sourceSwap.start(
+      file, lookingWith: SourceStartDirectory.lookup(in: directoryResolver)
+    ) { [weak self] file, start, isCurrent in
       guard let self else { return }
+
+      let startDirectory: String
+
+      switch start {
+      case .directory(let directory):
+        startDirectory = directory
+      case .unchecked(let reason):
+        outcome.finish(.failure(UncheckedSourceStart(reason: reason)))
+        return
+      }
 
       let load = self.beginAsideLoad(of: file, startDirectory: startDirectory)
 
@@ -324,7 +336,7 @@ public enum SourceOpening {
     let hadHost = applet.host != nil
     let hadWindow = applet.view.window != nil
 
-    let (request, didNotAnswer) = await OpenPanelRequest.resolving(
+    let (request, notice) = await OpenPanelRequest.resolving(
       startingIn: applet.currentDirectory, allowsMultipleSelection: false,
       contentTypes: target.openPanelContentTypes, resolver: target.directoryResolver, wait: wait)
 
@@ -334,9 +346,8 @@ public enum SourceOpening {
 
     if hadWindow, applet.view.window == nil { return nil }
 
-    if let didNotAnswer {
-      applet.host?.applet(
-        applet, post: .info, text: OpenPanelRequest.didNotAnswerNotice(didNotAnswer))
+    if let notice {
+      applet.host?.applet(applet, post: .info, text: notice)
     }
 
     guard let file = await picker(request, applet.view.window).first else { return nil }

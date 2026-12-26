@@ -89,7 +89,7 @@ final class BrowserTitleTests: XCTestCase {
 
     guard
       case .reopened(let title) = harness.applet.reopenTab(
-        stamp: stamp, startingIn: nil, select: true)
+        stamp: stamp, startingIn: .none, select: true)
     else {
       return XCTFail("the closed tab did not reopen")
     }

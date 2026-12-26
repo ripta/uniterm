@@ -833,7 +833,7 @@ final class BrowserHungProcessTests: XCTestCase {
 
     let stamp = try XCTUnwrap(harness.applet.closedTabStamps.last)
 
-    _ = harness.applet.reopenTab(stamp: stamp, startingIn: nil, select: true)
+    _ = harness.applet.reopenTab(stamp: stamp, startingIn: .none, select: true)
 
     let reopened = harness.tab
 

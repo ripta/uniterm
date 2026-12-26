@@ -570,3 +570,32 @@ tab files come last.
 - **Crash reports:** the package runs list aborts of the build's own decoder and converter helpers, as earlier runs did.
   Which tests cause them was not traced. None names uniterm.
 - **Test cost:** the project has no `test-cost` target.
+
+## M7: folder checks for terminals and other applets
+
+### Terminals, panels, layouts, and scripts
+
+- **What it does:** a folder check answers a folder, not a folder, or could not be checked, with a reason. It runs in
+  the lookup helper, and ends when whoever asked is gone. A terminal whose folder could not be checked waits, says why,
+  and offers Try Again and Start in Home Folder. Save Screenshot and Save Tabs no longer check their folder on the main
+  thread.
+- **Checks on the final files:** `make fmt`, `make lint`, and `make check` pass. The full package run had 8,814 tests,
+  49 skipped and no failures. Five UI classes had 55 tests and no failures. Before the review fixes, 13 UI classes had
+  138 tests and no failures.
+- **Owed:** `OpenPanelUITests` covers the pane's own Open, which the last fixes touched. It runs with the next part.
+- **Failure on the way:** the first full run failed one test, which lists the browser commands that may wait.
+  `save-tabs` now waits for its folder, so the list gained it.
+- **First review:** no security problem. A click into a waiting terminal could start a shell in the home folder once the
+  drive was gone. It now starts one only in the folder itself. A failure in a pane without the keyboard was never read
+  to VoiceOver. A picked or dropped path was still checked inside uniterm. All are fixed.
+- **Second review:** a click on the blank part of the waiting view may take the keyboard without a new check. It was
+  traced and not run. It is fixed in a commit of its own after this one, with a note on a canceled replacement.
+- **Older bug fixed apart:** the File Explorer had the same VoiceOver fault.
+- **Bugs closed:** the closed tab's waiting check, and two waiters on one path.
+- **Best guesses:** the automatic check on focus is spaced by 1, 2, 4, then 8 seconds. An unchecked dropped file opens
+  no tab. A terminal gains Reload Folder on Cmd-R, on only while Try Again shows. Each is in the Decision Log.
+- **Limits:** a drive that dies between the check and the shell's start can still give a shell in the home folder,
+  through the terminal library. When stuck lookups fill all 8 places of a drive, a new terminal there waits too.
+- **Not done:** the check with a frozen NFS and SMB server in the VM was not repeated for this part.
+- **Pictures for the user:** `m7a-review--terminal-unchecked-view--light.png` and `--dark.png` in the session's
+  scratchpad. They do not show the later heading "This folder is gone".

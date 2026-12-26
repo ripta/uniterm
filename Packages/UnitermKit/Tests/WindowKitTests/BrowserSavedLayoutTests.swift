@@ -103,7 +103,7 @@ final class BrowserSavedLayoutTests: XCTestCase {
 
     let stamp = try XCTUnwrap(browser.closedTabStamps.first)
 
-    XCTAssertNotEqual(browser.reopenTab(stamp: stamp, startingIn: nil, select: false), .missing)
+    XCTAssertNotEqual(browser.reopenTab(stamp: stamp, startingIn: .none, select: false), .missing)
     try settle("reopen it", tabs: 3, selected: 1)
 
     browser.close()

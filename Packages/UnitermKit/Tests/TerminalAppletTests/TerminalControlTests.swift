@@ -65,7 +65,7 @@ final class TerminalControlTests: XCTestCase {
 
     let stamp = try? XCTUnwrap(applet.closedTabStamps.first)
 
-    let reopened = applet.reopenTab(stamp: stamp ?? 0, startingIn: nil, select: true)
+    let reopened = applet.reopenTab(stamp: stamp ?? 0, startingIn: .none, select: true)
     XCTAssertEqual(reopened, .reopened(title: "Terminal"))
     XCTAssertEqual(engine.sessions.last?.clipboardPolicies, [expected])
     XCTAssertTrue(host.confirmations.isEmpty)

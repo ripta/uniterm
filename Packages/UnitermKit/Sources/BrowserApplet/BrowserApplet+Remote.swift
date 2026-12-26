@@ -1100,8 +1100,8 @@ extension BrowserApplet: AppletCommandHandling {
         name: "save-tabs",
         summary:
           "Shows the Save Tabs As panel for the pane, as the user's command does, and answers with a handle once the panel shows, before the user picks. The user picks the file and the format, and confirms any Replace. Every tab of the pane is saved, whoever opened it. Read the outcome with wait-save. A second save while a panel is up in the window, or while the pane saves, is refused as busy and shows nothing. The panel spends one questions turn.",
-        example: .object([:]), capability: "browser/save-tabs", actsOnPane: true,
-        takes: .questions),
+        example: .object([:]), mayWait: true, replyNeedsNoReadGrant: true,
+        capability: "browser/save-tabs", actsOnPane: true, takes: .questions),
       AppletMessageSchema(
         name: "wait-save",
         summary:

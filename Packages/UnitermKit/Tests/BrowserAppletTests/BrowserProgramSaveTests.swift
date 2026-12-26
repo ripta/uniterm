@@ -3,6 +3,7 @@ import AppletKit
 import AppletTestSupport
 import BrowserModel
 import BrowserTestSupport
+import DirectoryTestSupport
 import StatusKit
 import XCTest
 
@@ -122,6 +123,79 @@ final class BrowserProgramSaveTests: XCTestCase {
     return folder
   }
 
+  // MARK: The folder the panel starts in
+
+  private func looking(_ panel: RecordingSavePanel, _ looks: HeldLooks) async throws -> (
+    BrowserHarness, ControllerDriver
+  ) {
+    let harness = try await BrowserHarness.make(
+      services: .testing(
+        savePanel: panel.present, directories: looks.resolver(),
+        panelWait: { try? await Task.sleep(for: .seconds(3600)) }))
+
+    addTeardownBlock { @MainActor in harness.stop() }
+
+    let driver = ControllerDriver(harness)
+
+    driver.powers = []
+
+    return (harness, driver)
+  }
+
+  private func save(_ driver: ControllerDriver, into answer: Answer) {
+    driver.send("save-tabs", observing: { answer.result = $0 })
+  }
+
+  /// Catches a folder checked on the main thread, a panel that shows before its folder answers, and
+  /// a second save that starts while the first waits.
+  func testAProgramsSaveAnswersOnceItsFolderDoes() async throws {
+    let panel = RecordingSavePanel()
+    let looks = HeldLooks()
+    let (harness, driver) = try await looking(panel, looks)
+    let downloads = try XCTUnwrap(harness.downloadsDirectory)
+    let first = Answer()
+    let second = Answer()
+
+    save(driver, into: first)
+    await looks.waitForAsked(1)
+    save(driver, into: second)
+    await settled(second)
+
+    XCTAssertEqual(second.error?.code, .busy)
+    XCTAssertNil(first.result)
+    XCTAssertTrue(panel.requests.isEmpty)
+
+    looks.answer(downloads.path, .folder)
+    await settled(first)
+
+    XCTAssertEqual(first.value, .object(["handle": .string("s1")]))
+    XCTAssertEqual(panel.requests.map(\.folder), [downloads.path])
+
+    panel.answer(nil)
+  }
+
+  /// Catches a lookup that goes on, and a panel that shows, for a program whose authority ended
+  /// or a pane that closed while the folder was looked up.
+  func testAProgramsSaveThatEndsWhileItsFolderIsLookedUpShowsNoPanel() async throws {
+    for closes in [false, true] {
+      let panel = RecordingSavePanel()
+      let looks = HeldLooks()
+      let (harness, driver) = try await looking(panel, looks)
+      let answer = Answer()
+
+      save(driver, into: answer)
+      await looks.waitForAsked(1)
+
+      if closes { harness.applet.close() } else { harness.applet.endSaves(of: driver.grant) }
+
+      await settled(answer)
+      await looks.waitForWithdrawn(1)
+
+      XCTAssertNotNil(answer.error, "closes \(closes)")
+      XCTAssertTrue(panel.requests.isEmpty, "closes \(closes)")
+    }
+  }
+
   // MARK: The panel and the file
 
   /// Catches a program's save that shows another panel than the user's, that waits for the pick
@@ -148,7 +222,8 @@ final class BrowserProgramSaveTests: XCTestCase {
 
     let handle = try save(driver)
     let request = try XCTUnwrap(panel.requests.first)
-    let expected = BrowserApplet.tabSaveRequest(folder: harness.applet.tabSaveFolder.path)
+    let start = await harness.applet.tabSaveStart()
+    let expected = BrowserApplet.tabSaveRequest(folder: start.folder)
 
     XCTAssertEqual(handle, "s1")
     XCTAssertEqual(request.message, expected.message)

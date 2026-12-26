@@ -643,7 +643,8 @@ public final class ScriptHost {
     guard !connection.isClosed else { return }
 
     switch call {
-    case .openFile, .sendCommand:
+    // These wait on a lookup, which is withdrawn when the connection's authority ends.
+    case .openFile, .sendCommand, .openPane, .openTab, .requestLayout, .openWindow:
       let key = UUID()
 
       waitingCalls[connection.id, default: [:]][key] = Task { @MainActor [weak self] in
@@ -655,7 +656,7 @@ public final class ScriptHost {
         self?.waitingCalls[connection.id]?[key] = nil
       }
 
-    case .openPane, .openTab, .requestLayout, .capture, .openWindow, .placeWindow, .adoptGroup:
+    case .capture, .placeWindow, .adoptGroup:
       Task { @MainActor [weak self] in
         let result =
           await self?.runAsync(call, connection: connection, once: once)

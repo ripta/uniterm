@@ -400,6 +400,7 @@ class FakeApplet: Applet {
   /// The directory and selection each finished reopen was handed, by stamp.
   var reopenedDirectories: [UInt64: ResolvedDirectory?] = [:]
   var reopenedSelection: [UInt64: Bool] = [:]
+  var reopenedFolders: [UInt64: ReopenFolder] = [:]
 
   /// The stamps whose reopen ended with no tab, as when the pane went away during the check.
   var endedReopens: [UInt64] = []
@@ -425,9 +426,12 @@ class FakeApplet: Applet {
     endedReopens.append(stamp)
   }
 
-  func reopenTab(stamp: UInt64, startingIn directory: ResolvedDirectory?, select: Bool)
+  func reopenTab(stamp: UInt64, startingIn folder: ReopenFolder, select: Bool)
     -> TabReopenResult
   {
+    reopenedFolders[stamp] = folder
+    let directory: ResolvedDirectory? = if case .resolved(let found) = folder { found } else { nil }
+
     holdingReopens.remove(stamp)
 
     guard let closed = closedTabs.first(where: { $0.stamp == stamp }) else { return .missing }
