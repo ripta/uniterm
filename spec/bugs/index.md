@@ -17,11 +17,11 @@
 | [20261115-helper-sandbox-tests-fail-after-ui-test-build](20261115-helper-sandbox-tests-fail-after-ui-test-build.md) | The helper sandbox tests fail after a UI test build leaves test entitlements on the helpers | fixed |
 | [20261117-stderr-line-split-across-reads-shows-as-two-lines](20261117-stderr-line-split-across-reads-shows-as-two-lines.md) | A driver's stderr line split across two reads shows as two status lines | fixed |
 | [20261117-read-scope-compared-as-written-hides-real-paths](20261117-read-scope-compared-as-written-hides-real-paths.md) | A read scope written through a link hides every path from its own controller | fixed |
-| [20261121-edited-map-past-size-bound-saves-but-cannot-reopen](20261121-edited-map-past-size-bound-saves-but-cannot-reopen.md) | An edited map past 32 MiB saves, but cannot be reopened | open |
+| [20261121-edited-map-past-size-bound-saves-but-cannot-reopen](20261121-edited-map-past-size-bound-saves-but-cannot-reopen.md) | An edited map past 32 MiB saves, but cannot be reopened | fixed |
 | [20261121-terminal-tab-bar-ignores-control-badge](20261121-terminal-tab-bar-ignores-control-badge.md) | The terminal's tab bar ignores the control badge | fixed |
 | [20261121-tab-bar-overflow-hides-tabs](20261121-tab-bar-overflow-hides-tabs.md) | Tabs past the tab bar's trailing edge cannot be seen or clicked | fixed |
 | [20261121-revoked-controller-stays-on-badge](20261121-revoked-controller-stays-on-badge.md) | A revoked controller that keeps its connection open stays listed on the badge | fixed |
-| [20261121-owner-end-withdraws-other-owners-launches](20261121-owner-end-withdraws-other-owners-launches.md) | An owner's end withdraws every launch waiting in its panes, whoever staged it | open |
+| [20261121-owner-end-withdraws-other-owners-launches](20261121-owner-end-withdraws-other-owners-launches.md) | An owner's end withdraws every launch waiting in its panes, whoever staged it | by-design |
 | [20261121-held-requests-grow-without-bound](20261121-held-requests-grow-without-bound.md) | Calls held during a peer's full check grow without bound | not-reproducible |
 | [20261121-ui-test-paste-replaces-the-real-clipboard](20261121-ui-test-paste-replaces-the-real-clipboard.md) | The UI tests' open-panel paste replaces the real clipboard and restores only its text | fixed |
 | [20261122-approval-text-leaves-zero-width-scalars-raw](20261122-approval-text-leaves-zero-width-scalars-raw.md) | Launch approvals and controller names draw zero-width scalars raw | fixed |
@@ -182,3 +182,4 @@
 | [20261223-a-terminal-opened-beside-a-withheld-pane-tells-a-program-its-folder](20261223-a-terminal-opened-beside-a-withheld-pane-tells-a-program-its-folder.md) | A terminal opened beside a pane whose folder is withheld from a program reports that folder in `list-panes` | open |
 | [20261223-a-closed-terminal-tabs-waiting-directory-check-still-starts](20261223-a-closed-terminal-tabs-waiting-directory-check-still-starts.md) | A closed terminal tab's waiting directory check still starts once a slot frees (not confirmed) | open |
 | [20261223-two-waiters-queued-on-one-path-can-check-it-twice](20261223-two-waiters-queued-on-one-path-can-check-it-twice.md) | Two requests waiting on one path can each run their own call, one after the other | open |
+| [20261223-a-ui-build-outlives-its-ci-step-timeout](20261223-a-ui-build-outlives-its-ci-step-timeout.md) | A UI test build that reaches its CI step's timeout would keep running (not confirmed) | open |
