@@ -69,9 +69,10 @@ tests in two halves; `app` for the UI tests in three shards; and `ghostty-offlin
 the Ghostty patches' own tests. That job does its work only when no earlier run proved the same Ghostty inputs on the
 same runner image. Otherwise it ends in seconds. The required `ci` check passes only when all of them pass.
 
-CI skips the macOS jobs when all changed files are root-level Markdown or Markdown under `spec/`. The lightweight
-`ci` check still reports a result. Markdown shipped in the app, such as files under `Licenses/`, still triggers the
-full build. Manual workflow runs always build fully. Missing comparison history also falls back to the full build.
+CI skips the macOS jobs when all changed files are root-level Markdown, Markdown under `spec/`, or the few CI files that
+`scripts/ci-changes.sh` names, which `make test-ci` covers on Linux. The lightweight `ci` check still reports a result.
+Markdown shipped in the app, such as files under `Licenses/`, still triggers the full build. Manual workflow runs always
+build fully. Missing comparison history also falls back to the full build.
 
 `ghostty.pin` records the Ghostty commit and the toolchain that built it. The build fails when the downloaded Zig does
 not match `ZIG_SHA256`, or when Xcode or the SDK differ from the pin. It also fails when the extracted Ghostty source does not
