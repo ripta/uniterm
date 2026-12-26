@@ -2,10 +2,12 @@ import AppKit
 import AppletKit
 import AppletTestSupport
 import DirectoryTestSupport
+import PaneModel
 import XCTest
 
 @testable import TerminalApplet
 @testable import TerminalSurface
+@testable import WindowKit
 
 /// A terminal whose folder could not be checked keeps waiting, says why, and offers Try Again. It
 /// never starts a shell somewhere else by itself.
@@ -53,10 +55,11 @@ final class TerminalUncheckedTests: XCTestCase {
   {
     let applet = try restored([.init(workingDirectory: path, startDirectory: "/synthetic/start")])
     let window = window(holding: applet)
+    let asked = looks.asked.count
 
     applet.start(origin: .user)
     applet.focus()
-    await looks.waitForAsked(1)
+    await looks.waitForAsked(asked + 1)
     looks.answer(path, .unchecked("The drive is not answering."))
     await applet.settleStarts()
 
@@ -263,6 +266,168 @@ final class TerminalUncheckedTests: XCTestCase {
       }
 
       XCTAssertEqual(said, ["This folder could not be checked. /dead/\(click). Why."])
+      applet.close()
+    }
+  }
+
+  /// A click as the window delivers it: the view under the pointer takes the keyboard when it
+  /// accepts it, and then gets the press, which travels up to the pane's frame.
+  private func click(_ point: NSPoint, in window: NSWindow) throws {
+    let content = try XCTUnwrap(window.contentView)
+    let hit = try XCTUnwrap(content.hitTest(content.superview?.convert(point, from: nil) ?? point))
+
+    if hit.acceptsFirstResponder { XCTAssertTrue(window.makeFirstResponder(hit)) }
+
+    hit.mouseDown(
+      with: try XCTUnwrap(
+        NSEvent.mouseEvent(
+          with: .leftMouseDown, location: point, modifierFlags: [], timestamp: 0,
+          windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+          pressure: 1)))
+  }
+
+  /// Catches a click on the blank part of the waiting view that takes the keyboard with no new
+  /// check, since the view has it before the pane's frame sees the press. A shell that the check
+  /// starts takes the keyboard from the view the user clicked.
+  func testAClickOnTheBlankPartOfTheWaitingViewChecksAgain() async throws {
+    let applet = try restored([.init(workingDirectory: "/dead/share")])
+    let frame = PaneFrameView(
+      paneID: NodeID(rawValue: 1), applet: applet,
+      frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled],
+      backing: .buffered, defer: false)
+
+    window.isReleasedWhenClosed = false
+    window.contentView?.addSubview(frame)
+    addTeardownBlock { @MainActor in window.close() }
+
+    applet.start(origin: .user)
+    await looks.waitForAsked(1)
+    looks.answer("/dead/share", .unchecked("Why."))
+    await applet.settleStarts()
+    window.contentView?.layoutSubtreeIfNeeded()
+
+    let blank = applet.waitingView.convert(NSPoint(x: 8, y: 8), to: nil)
+    try click(blank, in: window)
+
+    XCTAssertTrue(window.firstResponder === applet.waitingView)
+    XCTAssertEqual(applet.checksOut, 1, "the click did not check")
+    guard applet.checksOut == 1 else { return }
+
+    await looks.waitForAsked(2)
+    XCTAssertEqual(looks.asked.last?.skipsRestartWait, false)
+    looks.answer("/dead/share", .folder)
+    await applet.settleStarts()
+
+    XCTAssertTrue(window.firstResponder === engine.sessions.first?.view)
+  }
+
+  /// The waits between checks, held until a test ends them.
+  @MainActor
+  private final class HeldPauses {
+    private(set) var asked: [Duration] = []
+    private(set) var dropped = 0
+    private var held: [AsyncStream<Void>.Continuation] = []
+
+    func pause(_ wait: Duration) async throws {
+      let (stream, end) = AsyncStream<Void>.makeStream()
+
+      asked.append(wait)
+      held.append(end)
+
+      for await _ in stream {}
+
+      if Task.isCancelled { dropped += 1 }
+
+      try Task.checkCancellation()
+    }
+
+    func endAll() {
+      for end in held { end.finish() }
+
+      held = []
+    }
+  }
+
+  private func settle(_ condition: () -> Bool) async {
+    for _ in 0..<200 where !condition() { await Task.yield() }
+  }
+
+  /// Catches a check that falls inside the spacing and is dropped, while the user stays in the
+  /// pane, and one that stacks a second wait on the first.
+  func testAFocusInsideTheWaitChecksOnceWhenTheWaitEnds() async throws {
+    var time = SuspendingClock.now
+    let (applet, window) = try await unchecked()
+    let pauses = HeldPauses()
+    applet.now = { time }
+    applet.pause = { try await pauses.pause($0) }
+
+    applet.focus()
+    await looks.waitForAsked(2)
+    looks.answer("/dead/share", .unchecked("Why."))
+    await applet.settleStarts()
+
+    time += .milliseconds(400)
+    applet.focus()
+    applet.focus()
+    await settle { !pauses.asked.isEmpty }
+
+    XCTAssertEqual(pauses.asked, [.milliseconds(600)])
+    XCTAssertEqual(looks.asked.count, 2, "a check ran inside the wait")
+
+    time += .milliseconds(600)
+    pauses.endAll()
+    await settle { applet.checksOut == 1 }
+
+    XCTAssertEqual(applet.checksOut, 1, "no check at the end of the wait")
+    guard applet.checksOut == 1 else { return }
+
+    await looks.waitForAsked(3)
+    XCTAssertEqual(looks.asked.last?.skipsRestartWait, false)
+    looks.answer("/dead/share", .unchecked("Why."))
+    await applet.settleStarts()
+
+    XCTAssertEqual(pauses.asked.count, 1, "the answer asked for another wait")
+    withExtendedLifetime(window) {}
+  }
+
+  /// Catches a wait that still checks once the pane lost the keyboard, or once the user's own Try
+  /// Again took its place.
+  func testTheWaitingCheckIsDroppedWhenThePaneLosesTheKeyboard() async throws {
+    for byTryAgain in [false, true] {
+      let time = SuspendingClock.now
+      let (applet, window) = try await unchecked("/dead/\(byTryAgain)")
+      let pauses = HeldPauses()
+      let asked = looks.asked.count
+      applet.now = { time }
+      applet.pause = { try await pauses.pause($0) }
+
+      applet.focus()
+      await looks.waitForAsked(asked + 1)
+      looks.answer("/dead/\(byTryAgain)", .unchecked("Why."))
+      await applet.settleStarts()
+      applet.focus()
+      await settle { !pauses.asked.isEmpty }
+
+      if byTryAgain {
+        applet.tryAgain()
+        await looks.waitForAsked(asked + 2)
+        looks.answer("/dead/\(byTryAgain)", .unchecked("Why."))
+        await applet.settleStarts()
+      } else {
+        XCTAssertTrue(window.makeFirstResponder(nil))
+      }
+
+      await settle { pauses.dropped == 1 }
+
+      XCTAssertEqual(pauses.asked.count, 1)
+      XCTAssertEqual(pauses.dropped, 1, "the wait was not dropped")
+
+      pauses.endAll()
+      await applet.settleStarts()
+
+      XCTAssertEqual(applet.checksOut, 0)
       applet.close()
     }
   }

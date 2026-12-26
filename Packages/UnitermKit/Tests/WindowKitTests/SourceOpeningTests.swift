@@ -509,6 +509,32 @@ final class SourceOpeningTests: XCTestCase {
     try await later.value
   }
 
+  /// Catches a cancelled choice that says its file could not be checked, since the withdrawn lookup
+  /// answers that way. The caller learns of the cancellation alone, and the pane changes nothing.
+  func testACancelledChoiceDuringItsLookupThrowsACancellation() async throws {
+    let looks = HeldLooks()
+    let applet = FakeApplet()
+    applet.directoryResolver = looks.resolver()
+
+    let call = Task { @MainActor in
+      try await applet.replaceSource(withChosen: URL(fileURLWithPath: "/synthetic/a.txt"))
+    }
+
+    await looks.waitForAsked(1)
+    call.cancel()
+
+    do {
+      try await call.value
+      XCTFail("a cancelled choice returned")
+    } catch is CancellationError {
+    } catch {
+      XCTFail("a cancelled choice threw \(error)")
+    }
+
+    XCTAssertTrue(applet.replacedSources.isEmpty)
+    XCTAssertNil(applet.sourceSwap.pending)
+  }
+
   // MARK: Start folder
 
   /// Catches a panel whose start folder is checked on the main thread, or that waits without bound.

@@ -88,6 +88,18 @@ public final class DirectoryWaitingView: NSView {
   /// Runs when the view takes the keyboard, by the applet's asking or by a click.
   public var onTakeKeyboard: (() -> Void)?
 
+  /// Runs when the view gives the keyboard up.
+  public var onGiveUpKeyboard: (() -> Void)?
+
+  /// Runs when the user presses on a blank part of the view. Taking the keyboard does not tell a
+  /// press apart from AppKit's own choice of a first responder.
+  public var onPress: (() -> Void)?
+
+  public override func mouseDown(with event: NSEvent) {
+    onPress?()
+    super.mouseDown(with: event)
+  }
+
   private func showHeading() {
     let failed = isFolderGone ? Self.goneHeading : Self.failedHeading
     heading.stringValue = failure == nil ? waitingHeading : failed
@@ -106,6 +118,14 @@ public final class DirectoryWaitingView: NSView {
     guard super.becomeFirstResponder() else { return false }
 
     onTakeKeyboard?()
+
+    return true
+  }
+
+  public override func resignFirstResponder() -> Bool {
+    guard super.resignFirstResponder() else { return false }
+
+    onGiveUpKeyboard?()
 
     return true
   }

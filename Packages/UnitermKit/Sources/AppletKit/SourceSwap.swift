@@ -41,6 +41,12 @@ public final class SourceSwap {
 
       guard let self, current == self.generation else { return }
 
+      // A cancelled lookup answers that nothing could be checked, which says nothing of the file.
+      guard !Task.isCancelled else {
+        self.pending = nil
+        return
+      }
+
       await replace(file, directory) { [weak self] in self?.generation == current }
 
       if self.generation == current { self.pending = nil }

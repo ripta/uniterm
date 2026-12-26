@@ -305,6 +305,11 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
   /// The time that spaces the checks uniterm makes by itself. A test moves it.
   var now: () -> SuspendingClock.Instant = { SuspendingClock.now }
 
+  /// Waits out what is left between two checks that uniterm makes by itself. A test holds it.
+  var pause: @MainActor (Duration) async throws -> Void = {
+    try await Task.sleep(for: $0, clock: .suspending)
+  }
+
   /// Asks VoiceOver to read why a folder could not be checked. A test reads what would be said.
   var postAnnouncement: (String) -> Void = { text in
     NSAccessibility.post(
@@ -378,13 +383,16 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
   private var closed = false
   private var closingTab = false
 
-  /// The waiting tab the host last asked to take the keyboard. AppKit may also make the waiting view
-  /// first responder on its own when a window opens, and that is not a request. Only a request lets
-  /// the shell take the keyboard once its check answers.
+  /// The waiting tab the host or the user last asked to take the keyboard. AppKit may also make the
+  /// waiting view first responder on its own when a window opens, and that is not a request. Only a
+  /// request lets the shell take the keyboard once its check answers.
   private var keyboardAskedFor: AppletTabID?
 
   /// The check each waiting tab runs, by tab. A test waits on them through `settleStarts`.
   private var pendingStarts: [AppletTabID: Task<Void, Never>] = [:]
+
+  /// The one check that waits for the spacing to end, for the tab that has the keyboard.
+  private var deferredCheck: (tab: AppletTabID, task: Task<Void, Never>)?
 
   /// The closed tabs whose reopen waits on its directory check. They are hidden from
   /// `closedTabStamps`, so a second request starts nothing, and the depth trim never evicts them.
@@ -624,7 +632,9 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
       title: "Try Again", identifier: "terminal-waiting-retry-button"
     ) { [weak self] in self?.tryAgain() }
     retryButton?.isHidden = true
-    waitingView.onTakeKeyboard = { [weak self] in self?.announceFailure() }
+    waitingView.onTakeKeyboard = { [weak self] in self?.waitingViewTookKeyboard() }
+    waitingView.onGiveUpKeyboard = { [weak self] in self?.dropDeferredCheck() }
+    waitingView.onPress = { [weak self] in self?.keyboardAskedFor = self?.selectedTab?.id }
     container.onResize = { [weak self] in self?.layoutContents() }
     commandRefresh.flush = { [weak self] due in self?.readCommands(of: due) }
     commandRefresh.interval = { [weak container] in
@@ -837,6 +847,7 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
 
   public func close() {
     closed = true
+    dropDeferredCheck()
 
     for task in pendingStarts.values { task.cancel() }
 
@@ -1407,6 +1418,7 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
 
     tabOwners[tab.id] = nil
     pendingStarts.removeValue(forKey: tab.id)?.cancel()
+    if deferredCheck?.tab == tab.id { dropDeferredCheck() }
     tab.lifetime.end()
 
     if let question = closeQuestion, !question.tabs.contains(where: { holds($0) }) {
@@ -1505,6 +1517,8 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
     let id = tab.id
     let directories = self.directories
 
+    if deferredCheck?.tab == id { dropDeferredCheck() }
+
     tab.generation += 1
     let generation = tab.generation
 
@@ -1537,6 +1551,12 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
     updateSegments()
   }
 
+  /// The pane has the keyboard now, so the user hears why it waits, and its folder is checked again.
+  private func waitingViewTookKeyboard() {
+    announceFailure()
+    checkAgainForFocus()
+  }
+
   /// Checks a folder that could not be checked once more, because its tab gained the keyboard. It
   /// keeps to the wait before a new helper, as whatever uniterm does by itself does.
   ///
@@ -1549,12 +1569,48 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
 
     let time = now()
 
-    if let next = tab.nextAutomaticCheck, time < next { return }
+    if let next = tab.nextAutomaticCheck, time < next {
+      checkLater(tab.id, after: time.duration(to: next))
+      return
+    }
 
+    checkByItself(tab, at: time)
+  }
+
+  private func checkByItself(_ tab: Tab, at time: SuspendingClock.Instant) {
     let wait = min(1 << min(tab.automaticChecks, 3), Self.longestCheckWait)
     tab.automaticChecks += 1
     tab.nextAutomaticCheck = time + .seconds(wait)
     beginCheck(of: tab, byItself: true)
+  }
+
+  /// A check that falls inside the spacing runs once at its end, while the pane keeps the keyboard.
+  /// Giving the keyboard up drops it.
+  private func checkLater(_ id: AppletTabID, after wait: Duration) {
+    guard deferredCheck?.tab != id else { return }
+
+    dropDeferredCheck()
+
+    let pause = self.pause
+    let task = Task { @MainActor [weak self] in
+      do { try await pause(wait) } catch { return }
+
+      guard !Task.isCancelled, let self else { return }
+
+      deferredCheck = nil
+
+      guard hasFocus, canTryAgain, let tab = selectedTab, tab.id == id, pendingStarts[id] == nil
+      else { return }
+
+      checkByItself(tab, at: now())
+    }
+
+    deferredCheck = (id, task)
+  }
+
+  private func dropDeferredCheck() {
+    deferredCheck?.task.cancel()
+    deferredCheck = nil
   }
 
   /// The longest wait between two checks that uniterm makes by itself, in seconds.
@@ -1629,6 +1685,8 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
 
     tab.generation += 1
     pendingStarts.removeValue(forKey: tab.id)?.cancel()
+
+    if deferredCheck?.tab == tab.id { dropDeferredCheck() }
 
     do {
       try startSession(for: tab, launch: launch(in: directories.home))
