@@ -264,6 +264,93 @@ expect_tested "a squash merge whose head is not in the clone is untested" push "
 expect_tested "a head missing locally is untested" push aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
   "$(pulls_json aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)" "$same_tree" "$passed" false
 
+# The rerun check reads four answers from GitHub and may then rerun a run. This fake applies the
+# script's own filters like the one above, and records a rerun instead of asking for one.
+rerun_gh="$scratch/rerun-gh"
+cat >"$rerun_gh" <<'FAKE'
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ "$1 $2" == "run rerun" ]]; then
+  echo "$*" >>"$FAKE_RERUNS"
+  exit 0
+fi
+[[ "$1" == api && "$3" == --jq ]] || exit 2
+case "$2" in
+  */actions/runs/7) body="$FAKE_RUN" ;;
+  */commits/*/pulls) body="$FAKE_PULLS" ;;
+  */commits/main) body="$FAKE_BRANCH" ;;
+  */actions/runs/7/attempts/*/jobs\?per_page=100) body="$FAKE_JOBS" ;;
+  */check-runs/*/annotations) body="$FAKE_NOTES" ;;
+  *) exit 2 ;;
+esac
+[[ "$body" != fail ]] || exit 1
+printf '%s' "$body" | jq -r "$4"
+FAKE
+chmod +x "$rerun_gh"
+
+rerun_run() {
+  printf '{"status":"%s","run_attempt":%s,"event":"%s","head_sha":"abc","head_branch":"main"}' "$1" "$2" "$3"
+}
+
+rerun_job() {
+  printf '{"id":%s,"name":"%s","conclusion":"%s","runner_id":%s,"steps":%s}' "$1" "$2" "$3" "$4" "$5"
+}
+
+expect_rerun() {
+  local name="$1" expected="$2" attempt="$3" run="$4" pulls="$5" branch="$6" jobs="$7" notes="$8" actual=no
+  : >"$scratch/reruns"
+  if ! GITHUB_REPOSITORY=example/repo RUN_ID=7 RUN_ATTEMPT="$attempt" CI_RERUN_GH="$rerun_gh" \
+    FAKE_RERUNS="$scratch/reruns" FAKE_RUN="$run" FAKE_PULLS="$pulls" FAKE_BRANCH="$branch" \
+    FAKE_JOBS="$jobs" FAKE_NOTES="$notes" \
+    bash "$root/scripts/ci-rerun-unstarted.sh" >"$scratch/log" 2>&1; then
+    echo "FAIL: $name: the script failed" >&2
+    cat "$scratch/log" >&2
+    exit 1
+  fi
+  if [[ "$(cat "$scratch/reruns")" == "run rerun 7 --failed --repo example/repo" ]]; then actual=yes; fi
+  if [[ "$actual" != "$expected" ]]; then
+    echo "FAIL: $name: expected rerun=$expected, got $actual" >&2
+    cat "$scratch/log" >&2
+    exit 1
+  fi
+  echo "PASS: $name"
+}
+
+pr_run="$(rerun_run completed 1 pull_request)"
+push_run="$(rerun_run completed 1 push)"
+open_pr='[{"state":"open","head":{"sha":"abc"}}]'
+main_head='{"sha":"abc"}'
+passed_job="$(rerun_job 1 changes success 5 '[{}]')"
+ci_job="$(rerun_job 2 ci failure 6 '[{}]')"
+unstarted="$(rerun_job 3 'app (0)' cancelled 0 '[]')"
+unstarted_jobs="{\"jobs\":[$passed_job,$unstarted,$(rerun_job 4 'app (1)' cancelled 0 '[]'),$ci_job]}"
+no_runner='[{"message":"The job was not acquired by Runner of type hosted even after multiple attempts"}]'
+
+expect_rerun "jobs no runner took are rerun" yes 1 "$pr_run" "$open_pr" fail "$unstarted_jobs" "$no_runner"
+expect_rerun "a push to main is rerun" yes 1 "$push_run" fail "$main_head" "$unstarted_jobs" "$no_runner"
+expect_rerun "a real failure beside them is not rerun" no 1 "$pr_run" "$open_pr" fail \
+  "{\"jobs\":[$unstarted,$(rerun_job 5 'app (2)' failure 9 '[{}]'),$ci_job]}" "$no_runner"
+expect_rerun "a job cancelled while it ran is not rerun" no 1 "$pr_run" "$open_pr" fail \
+  "{\"jobs\":[$(rerun_job 5 'app (2)' cancelled 9 '[{}]'),$ci_job]}" "$no_runner"
+expect_rerun "a queued job cancelled by a newer push is not rerun" no 1 "$pr_run" "$open_pr" fail \
+  "$unstarted_jobs" '[{"message":"Canceling since a higher priority waiting request exists"}]'
+expect_rerun "a failure of ci alone is not rerun" no 1 "$pr_run" "$open_pr" fail \
+  "{\"jobs\":[$passed_job,$ci_job]}" "$no_runner"
+expect_rerun "an old head of a PR is not rerun" no 1 "$pr_run" '[{"state":"open","head":{"sha":"def"}}]' fail \
+  "$unstarted_jobs" "$no_runner"
+expect_rerun "a closed PR is not rerun" no 1 "$pr_run" '[{"state":"closed","head":{"sha":"abc"}}]' fail \
+  "$unstarted_jobs" "$no_runner"
+expect_rerun "an old head of main is not rerun" no 1 "$push_run" fail '{"sha":"def"}' "$unstarted_jobs" "$no_runner"
+expect_rerun "a run already rerun is left alone" no 1 "$(rerun_run queued 2 pull_request)" "$open_pr" fail \
+  "$unstarted_jobs" "$no_runner"
+expect_rerun "the last allowed attempt is not rerun" no 15 "$(rerun_run completed 15 pull_request)" "$open_pr" fail \
+  "$unstarted_jobs" "$no_runner"
+expect_rerun "an unreadable run is not rerun" no 1 fail "$open_pr" fail "$unstarted_jobs" "$no_runner"
+expect_rerun "an unreadable PR is not rerun" no 1 "$pr_run" fail fail "$unstarted_jobs" "$no_runner"
+expect_rerun "an unreadable branch is not rerun" no 1 "$push_run" fail fail "$unstarted_jobs" "$no_runner"
+expect_rerun "an unreadable job list is not rerun" no 1 "$pr_run" "$open_pr" fail fail "$no_runner"
+expect_rerun "an unreadable cancellation is not rerun" no 1 "$pr_run" "$open_pr" fail "$unstarted_jobs" fail
+
 # The offline job looks up main's Ghostty cache by the setup action's key. A key that drifted would
 # miss on every tested push, and each one would rebuild Ghostty.
 ghostty_keys() {
