@@ -410,6 +410,12 @@ final class OpenWaitBannerTests: XCTestCase {
 
     fixture.secondsSinceKey = 0
     fixture.clock = 30
+
+    // The notice names the first late file to open, so one file answers before the other.
+    fixture.slow.answer("one.txt")
+    for _ in 0..<500 where fixture.opened.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+    XCTAssertEqual(fixture.opened, ["one.txt"])
+
     fixture.slow.comeBack()
     await report.waiting?.value
 

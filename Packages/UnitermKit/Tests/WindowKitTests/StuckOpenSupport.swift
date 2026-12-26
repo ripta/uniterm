@@ -13,6 +13,7 @@ import XCTest
 final class SlowDrive: @unchecked Sendable {
   private let condition = NSCondition()
   private var isBack = false
+  private var answering: Set<String> = []
   private var seen: [String] = []
   private var failures: [Int32] = []
 
@@ -36,14 +37,23 @@ final class SlowDrive: @unchecked Sendable {
 
     seen.append(path)
 
-    while !isBack { condition.wait() }
+    let name = (path as NSString).lastPathComponent
+
+    while !isBack, !answering.contains(name) { condition.wait() }
 
     if !failures.isEmpty { return .failure(.posix(failures.removeFirst())) }
 
-    let name = (path as NSString).lastPathComponent
-
     return FakeOpened.file(
       backing.appendingPathComponent(name).path, contentType: "public.plain-text")
+  }
+
+  /// Answers for one file ahead of the rest, for a test whose outcome follows the order of the
+  /// answers.
+  func answer(_ name: String) {
+    condition.withLock {
+      answering.insert(name)
+      condition.broadcast()
+    }
   }
 
   func comeBack() {
