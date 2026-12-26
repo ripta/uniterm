@@ -58,11 +58,15 @@ final class BrowserPageWaitTests: XCTestCase {
         <style>body { margin: 0; height: 2000px }</style>
         <script>
         window.log = [];
+        const seen = new Set();
         function note(e) {
           window.log.push([
             e.type, e.isTrusted, navigator.userActivation.isActive, e.clientX || 0,
             Math.round(e.timeStamp), Math.round(performance.now())
           ]);
+          // Lets a test learn that both arrived without running script in the page.
+          seen.add(e.type);
+          if (seen.has('click') && seen.has('wheel')) document.title = 'Log: clicked and scrolled';
         }
         for (const t of ['mousedown', 'mouseup', 'click', 'wheel', 'keydown']) {
           addEventListener(t, note, { capture: true, passive: true });
@@ -384,6 +388,11 @@ final class BrowserPageWaitTests: XCTestCase {
   /// note, and the page's log after the answer holds the click with activation. A program's key
   /// press and typed text are refused, as the user's keys land on the note.
   ///
+  /// The test runs no script in the page from the input until it has arrived. WebKit runs an app's
+  /// script with a user gesture, and runs in the VM showed that the page's activation ends with it.
+  /// A read that lands between the mouse down and the mouse up then takes the activation from the
+  /// mouse up and the click. The page says through its title that both arrived.
+  ///
   /// WebKit holds the scroll the same way and delivers it after the answer. A wheel sent before the
   /// page's first frame is committed is dropped whether the page waits or not, so the test waits
   /// for that first.
@@ -470,23 +479,9 @@ final class BrowserPageWaitTests: XCTestCase {
       try XCTUnwrap(harness.applet.dialogs.first(for: opener)), .accepted)
     _ = await alert.value
 
-    let answeredAt = try? await popup.webView.evaluateJavaScript("Math.round(performance.now())")
-
-    // WebKit holds the click and the scroll and sends them once the process answers. Each read is
-    // a round trip, so the page shows them within a few of them. The bound only ends the reads, and
-    // the assertions below say what was missing.
-    let deadline = ContinuousClock.now + .seconds(5)
-
-    while ContinuousClock.now < deadline {
-      let rows = await log(popup)
-
-      if rows.contains(where: { $0[0] as? String == "click" }),
-        rows.contains(where: { $0[0] as? String == "wheel" })
-      {
-        break
-      }
-
-      await Task.yield()
+    // WebKit holds the click and the scroll and sends them once the process answers.
+    await harness.eventually("the page has the click and the scroll") {
+      popup.webView.title == "Log: clicked and scrolled"
     }
 
     let rowsSeen = await log(popup)
@@ -494,11 +489,10 @@ final class BrowserPageWaitTests: XCTestCase {
 
     XCTAssertEqual(
       rows(rowsSeen, pointer, near: 200),
-      ["mousedown trusted=1 active=1", "mouseup trusted=1 active=0", "click trusted=1 active=0"],
+      ["mousedown trusted=1 active=1", "mouseup trusted=1 active=1", "click trusted=1 active=1"],
       "the program's click did not arrive as WebKit delivers a held click. The page saw \(rowsSeen), "
         + "each as type, trusted, active, x, event time, and page time. The alert began after page time "
-        + "\(heldFrom.map { "\($0)" } ?? "unknown"), and its answer came at page time "
-        + "\(answeredAt.map { "\($0)" } ?? "unknown")"
+        + "\(heldFrom.map { "\($0)" } ?? "unknown")"
     )
     XCTAssertEqual(
       rows(rowsSeen, ["wheel"], near: 200).map { $0.hasPrefix("wheel trusted=1 ") }, [true],

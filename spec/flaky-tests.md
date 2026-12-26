@@ -240,13 +240,30 @@ fixed ones.
   [mouseup, 1, 1, 200], [click, 1, 1, 200]`, so the mouseup and the click came with activation, where the test
   expects none. The click and the scroll still arrived after the answer, trusted. Alone in the VM it passed 3 of 3,
   at 1.9 to 2.2 s each.
-- Cause: unknown. Whether the held mouseup sees activation depends on WebKit's activation window. The test does not
-  record when the page received each event, or how long the alert held them.
-- Tracing: "Trace when a held click reaches a waiting page". Each logged event now carries its event time and the
-  page's time, and the failure names the page time before the alert and at its answer. The next sighting shows how
-  long WebKit held the click and how far apart the mousedown and mouseup arrived, set against a passing run's.
-- N: none. The only sighting is local.
-- Status: tracing landed. Waiting for the next sighting.
+- Seen again: 2026-12-25, once, in a full local `make test-package` run in the VM, on a change that does not touch the
+  browser. The test took 1.1 s. It failed at line 495.
+- Traces: each row is the event, then its event time, the page's time, and whether the page had activation. The times
+  are in milliseconds of the page's clock.
+
+  | Event | Failing run | Passing run |
+  | --- | --- | --- |
+  | Alert began after | 47 | 42 |
+  | Answer came at | 49 | 43 |
+  | `mousedown` | 48, 48, active | 43, 43, active |
+  | `wheel` | 0, 49, active | 0, 43, active |
+  | `mouseup` | 48, 49, active | 43, 44, not active |
+  | `click` | 48, 49, active | 43, 44, not active |
+
+- Cause, reproduced: the timing does not differ. The test read the page with `evaluateJavaScript` while the held events
+  arrived. WebKit runs an app's script with a user gesture and ends the page's activation when the script ends. The
+  passing runs were the ones where a read landed between the mousedown and the mouseup, so the test asserted its own
+  effect. In the VM, with 500 ms of no script after the answer, the old assertion failed 9 of 9 times, and clicks on a
+  page that does not wait kept activation in 4 of 4. That WebKit ends activation this way is inferred from those runs.
+- Fix: "Read a held click only after it arrives". The page says through its title that the click and the scroll
+  arrived, and the test runs no script until then. It now requires activation on the mousedown, mouseup, and click. With
+  the fix it passed 17 runs in a row, with holds of 0 to 5.5 s.
+- N: none. The sightings are local.
+- Status: fixed. With no CI failure it stays under Potential.
 
 ### `DataViewerUITests.testTheTabKeysAddSelectCloseAndReopenTabs`, keys into the system's open panel past the time allowance
 
