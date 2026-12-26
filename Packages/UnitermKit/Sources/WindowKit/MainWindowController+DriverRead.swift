@@ -38,6 +38,33 @@ struct DriverReadGrant: Equatable {
 @MainActor
 final class DriverWalks {
   var running = 0
+
+  private var tasks: [UInt64: Task<[String: Result<OpenedPath, ScopedOpenError>], Never>] = [:]
+  private var lastID: UInt64 = 0
+
+  /// Runs one walk, which `cancelAll()` withdraws from the lookup helper it waits on.
+  func run(
+    _ walk: @escaping @Sendable () async -> [String: Result<OpenedPath, ScopedOpenError>]
+  ) async -> [String: Result<OpenedPath, ScopedOpenError>] {
+    lastID += 1
+
+    let id = lastID
+    let task = Task { await walk() }
+    tasks[id] = task
+    running += 1
+
+    let opened = await task.value
+
+    running -= 1
+    tasks[id] = nil
+
+    return opened
+  }
+
+  /// Nothing may use what a run's walks would open once its authority ends or its pane closes.
+  func cancelAll() {
+    for task in tasks.values { task.cancel() }
+  }
 }
 
 extension ExecAttachment {
@@ -289,7 +316,7 @@ extension MainWindowController {
   ///
   /// A command that names a path while the run holds no grant is refused as having none, and one
   /// sent after a revoke is refused as ended. A path outside the scope fails as any unreadable path
-  /// does, whatever the reason. A run has a few walks at once, and the rest fail as unreadable.
+  /// does, whatever the reason. A run has a few walks at once, and the rest fail as not checked.
   func driverOpenedPaths(
     _ paths: [(name: String, path: String)], attachment: ExecAttachment
   ) async -> CommandReads {
@@ -307,15 +334,13 @@ extension MainWindowController {
 
     let slots = attachment.walks
 
-    guard slots.running < maxDriverWalks else { return refused(.unavailable) }
+    guard slots.running < maxDriverWalks else {
+      return refused(.unchecked(WindowScripting.tooManyWalks))
+    }
 
-    slots.running += 1
-
-    let opened = await WindowScripting.open(
-      paths, in: ReadAccess(scope: grant.scope, resolvedDirectories: grant.resolved),
-      using: scopedOpener)
-
-    slots.running -= 1
+    let access = ReadAccess(scope: grant.scope, resolvedDirectories: grant.resolved)
+    let opener = scopedOpener
+    let opened = await slots.run { await WindowScripting.open(paths, in: access, using: opener) }
 
     return Self.driverReads(of: attachment, opened: opened)
   }

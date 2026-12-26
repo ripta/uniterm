@@ -29,8 +29,8 @@ public enum LookupHelperMessage: Equatable, Sendable {
   case bookmark(request: UInt64, bookmark: Data)
   case resolved(request: UInt64, path: LookupPath, isStale: Bool)
 
-  /// The answer to `open`. A regular file comes open beside this message, one descriptor for each.
-  /// A folder comes with its facts and no descriptor.
+  /// The answer to `open` and `openHeld`. A regular file comes open beside this message, one
+  /// descriptor for each. A folder comes with its facts and, for `openHeld` alone, open too.
   case opened(request: UInt64, facts: LookupOpenedFacts)
 
   /// The request's last message when its path was not looked up, because a link stands on it. It
@@ -111,6 +111,9 @@ public enum LookupHelperMessage: Equatable, Sendable {
       body.put(UInt8(facts.realPath == nil ? 0 : 1))
 
       if let realPath = facts.realPath { body.put(path: realPath) }
+
+      body.put(UInt8(facts.isCaseSensitive ? 1 : 0))
+      body.put(UInt8(facts.passesFolder ? 1 : 0))
 
     case .linked(let request, let link):
       body.put(request)
@@ -213,7 +216,18 @@ public enum LookupHelperMessage: Equatable, Sendable {
 
       let realPath = try reader.flag() ? try reader.path() : nil
 
-      message = .opened(request: request, facts: LookupOpenedFacts(info: info, realPath: realPath))
+      let isCaseSensitive = try reader.flag()
+      let passesFolder = try reader.flag()
+
+      guard !passesFolder || info.kind == .folder else {
+        throw WireError.badValue("a passed folder that is not a folder")
+      }
+
+      message = .opened(
+        request: request,
+        facts: LookupOpenedFacts(
+          info: info, realPath: realPath, isCaseSensitive: isCaseSensitive,
+          passesFolder: passesFolder))
 
     case 11:
       message = .failed(request: try reader.u64(), failure: try reader.failure())

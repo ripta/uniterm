@@ -5,6 +5,7 @@ import DirectoryTestSupport
 import FileRouting
 import PaneModel
 import Preferences
+import RoutingTestSupport
 import SourceAccess
 import UniformTypeIdentifiers
 import XCTest
@@ -13,7 +14,7 @@ import XCTest
 
 /// Records every path the router looked at. A request that is pending, denied, withdrawn, or whose
 /// sender exited must leave it empty, since a look at a program-chosen path can raise a privacy
-/// prompt under uniterm's name. Pass `reader` as the fixture's `pathKind`.
+/// prompt under uniterm's name. Pass `reader` as the fixture's `pathKind`, which its looker reads through.
 final class PathSpy: @unchecked Sendable {
   private let lock = NSLock()
   private var seen: [String] = []
@@ -24,7 +25,7 @@ final class PathSpy: @unchecked Sendable {
     { [self] url in
       lock.withLock { seen.append(url.path) }
 
-      return PathInspector.kind(of: url)
+      return DiskLook.kind(of: url)
     }
   }
 }
@@ -43,14 +44,14 @@ final class RoutingFixture {
   /// With `terminalAlsoOpensText`, the terminal claims plain text as an alternate, so the viewer
   /// owns text and the chooser lists both.
   ///
-  /// `pathKind` is the router's one look at a path. A test passes a reader that records what it was
+  /// `pathKind` is the looker's one read of a path's kind. A test passes a reader that records what it was
   /// asked.
   ///
   /// A fixture tab-file applet owns PDF, and its file is read by a preparation before its pane is
   /// made. A file that starts with `ask` asks a question, and one that starts with `refuse` is
   /// refused. `prepareLog` records each read off the main actor.
   init(
-    terminalAlsoOpensText: Bool = false, pathKind: @escaping PathKindReader = PathInspector.kind
+    terminalAlsoOpensText: Bool = false, pathKind: @escaping PathKindReader = DiskLook.kind
   ) throws {
     directory = URL(fileURLWithPath: NSTemporaryDirectory())
       .appendingPathComponent("uniterm-routed-\(UUID().uuidString)", isDirectory: true)
@@ -127,7 +128,7 @@ final class RoutingFixture {
 
     let preparations = [
       "tabs": AppletSourcePreparation(
-        prepare: { file, type in
+        prepare: { file, type, _ in
           let text = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
           prepareLog.record(file: file, type: type)
 
@@ -172,7 +173,7 @@ final class RoutingFixture {
         box.preparedWindows.append(window)
         box.panesWhenAsked.append(windows?.controllers.reduce(0) { $0 + $1.paneIDs.count } ?? 0)
         return box.approvePrepared
-      }, pathKind: pathKind)
+      })
   }
 
   let box: RoutedBox

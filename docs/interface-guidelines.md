@@ -68,8 +68,15 @@ An applet that needs something the app already has uses the shared one. It adds 
   selected, and a new window opens behind the key one, whose status bar names the file. Any other file that answers
   within half a second takes the focus as any open does.
 - A late file's Open With chooser never comes up over a user who moved on, and neither does the question a file asks
-  once it is read. Each waits in the banner behind a button. A question that follows the user's own Open With choice is
-  asked at once.
+  once it is read. Each waits in the banner behind a button. A question that follows the user's own Open With choice
+  follows the same rule, counted from that choice.
+- A program's open that waits shows in the banner with Cancel, too, and so does its command that names a path. A failed
+  `open-file` call goes back to the program, with no Try Again in the banner. `uniterm open` and an allowed Launch
+  Services sender have no call waiting, so their failures show in the banner with Try Again. An `open-file` call and a
+  command are withdrawn when the program ends or loses its control.
+- A question of a program's open never comes up over a user who moved on since the program asked. It waits in the banner
+  behind a button, and an `open-file` call waits with it.
+- One open asks one question at a time. A file that waited takes its pane before the next question comes up.
 - A window too short for the banner and its panes grows while the banner shows, as far as the screen allows. It goes
   back after, keeping where the user moved it. A window the user resized is left as it is.
 

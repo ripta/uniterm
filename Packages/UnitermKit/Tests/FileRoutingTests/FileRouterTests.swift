@@ -1,6 +1,7 @@
 import AppletKit
 import Darwin
 import FileRouting
+import RoutingTestSupport
 import XCTest
 
 /// Proves the match rule with fixture applets and a fixture type graph. It cannot prove that the
@@ -332,22 +333,6 @@ final class FileRouterTests: XCTestCase {
     }
 
     XCTAssertEqual(folderStart, nested.path)
-  }
-
-  // MARK: Off the main thread
-
-  /// Catches type and file-system work on the main thread, which a slow volume would stall. A
-  /// regression that calls the blocking path from the main actor fails here.
-  @MainActor
-  func testTypeResolutionRunsOffTheMainThread() async throws {
-    let types = FixtureTypes.standard()
-    let router = FileRouter(declarations: [data], types: types)
-
-    let decisions = await router.decisions(for: [try file("a.txt"), try file("b.txt")])
-
-    XCTAssertEqual(decisions.count, 2)
-    XCTAssertEqual(types.lookups, 2)
-    XCTAssertFalse(types.lookedUpOnMainThread)
   }
 
   // MARK: Candidates

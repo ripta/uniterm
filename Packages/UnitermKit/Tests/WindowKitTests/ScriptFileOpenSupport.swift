@@ -93,6 +93,10 @@ final class FileOpenRecord {
   /// The questions a preparation asked, as the router showed them.
   var questions: [CloseConfirmation] = []
 
+  /// The seconds since the user last pressed a key. Negative stands for a key press after whatever
+  /// is asked about it.
+  var secondsSinceKey: TimeInterval = 1000
+
   /// Answers a preparation's question. A test that acts while the question is up does it here.
   var answer: @MainActor () async -> Bool = { true }
 }
@@ -179,7 +183,7 @@ final class FileOpenRig {
     // any pane exists, and it may ask a question before the pane is made.
     let preparations = [
       "tabfile": AppletSourcePreparation(
-        prepare: { [tabFile] _, _ in
+        prepare: { [tabFile] _, _, _ in
           .success(PreparedSource(payload: 0, question: tabFile.read()))
         },
         complete: { [tabFile] prepared in
@@ -198,7 +202,8 @@ final class FileOpenRig {
 
     opener = RoutedOpener(
       windows: fixture.windows, declarations: Self.declarations, factories: factories,
-      look: testLook(), patience: patient, preparations: preparations,
+      look: testLook(), patience: patient, now: { 0 },
+      secondsSinceKey: { record.secondsSinceKey }, preparations: preparations,
       tabbedTypes: ["viewer", "table", "sheet", explorerType],
       pageLoadingTypes: ["page", "tabfile"],
       store: SavedChoiceStore(defaults: fixture.defaults),
@@ -219,12 +224,13 @@ final class FileOpenRig {
     fixture.windows.routedOpener = opener
 
     let opens = opens
+    let scoped = WindowScripting.scopedOpener(over: test.liveLookupPool())
 
     scripting = WindowScripting(
       windows: fixture.windows, directories: fixture.directories,
       scopedOpener: { path, scope in
         opens.record()
-        return ScopedOpen.open(path: path, in: scope)
+        return await scoped(path, scope)
       })
 
     scope = try ReadScope(approved: [realFolder.path])

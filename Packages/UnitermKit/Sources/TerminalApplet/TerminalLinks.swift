@@ -1,7 +1,5 @@
 import BrowserModel
-import Darwin
 import Foundation
-import SourceAccess
 
 /// Why a click on a path opened nothing. The text goes to the pane's status bar.
 enum TerminalLinkRefusal: Equatable {
@@ -26,12 +24,6 @@ enum TerminalLinkRefusal: Equatable {
 
   /// The link text changed between the hover and the click.
   case changed
-
-  /// The path leads to another file than the one shown, or through a link.
-  case differs
-
-  /// Nothing opens at the path, or it is not a file or a folder.
-  case unavailable
 
   /// An earlier click in this tab is still being checked.
   case stillChecking
@@ -59,12 +51,6 @@ enum TerminalLinkRefusal: Equatable {
 
     case .changed:
       return "Not opened: the link changed after it was shown."
-
-    case .differs:
-      return "Not opened: that path leads to a different file than the one shown."
-
-    case .unavailable:
-      return "Not opened: nothing there can be opened."
 
     case .stillChecking:
       return "Not opened: a previous click is still being checked."
@@ -184,77 +170,4 @@ enum TerminalLinkTarget: Equatable {
     }
   }
 
-  /// The prefixes macOS keeps as links into `/private`. The system reports the real path of an
-  /// opened file under `/private`, so the printed spelling is brought to the same form before the
-  /// two are compared.
-  static let privateAliases = ["/tmp", "/var", "/etc"]
-
-  static func normalized(_ path: String) -> String {
-    var result = path
-
-    while result.count > 1 && result.hasSuffix("/") { result.removeLast() }
-
-    for alias in privateAliases where result == alias || result.hasPrefix(alias + "/") {
-      return "/private" + result
-    }
-
-    return result
-  }
-}
-
-/// Checks that an absolute path still names the file the pane showed, by opening it.
-///
-/// The open does not follow a final link, does not block, and never takes a controlling terminal.
-/// The path of the opened descriptor is then read back from the system. It must equal the shown
-/// path after the `/private` aliases are applied. A printed link to another file therefore opens
-/// nothing, and neither does a path that goes through a link to another folder.
-///
-/// The open touches a path a program printed. It runs only after the user clicked the target that
-/// was shown, and never on the main thread.
-enum LinkClickVerifier {
-  /// Runs the check on a background queue.
-  static func verify(_ path: String) async -> TerminalLinkRefusal? {
-    await withCheckedContinuation { continuation in
-      DispatchQueue.global(qos: .userInitiated).async {
-        continuation.resume(returning: check(path))
-      }
-    }
-  }
-
-  /// Nil when the path is the file or folder it shows. The caller is off the main thread.
-  static func check(_ path: String) -> TerminalLinkRefusal? {
-    var before = stat()
-
-    guard lstat(path, &before) == 0 else { return .unavailable }
-
-    switch before.st_mode & S_IFMT {
-    case S_IFREG, S_IFDIR:
-      break
-
-    case S_IFLNK:
-      return .differs
-
-    default:
-      return .unavailable
-    }
-
-    let descriptor = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC)
-
-    guard descriptor >= 0 else { return errno == ELOOP ? .differs : .unavailable }
-
-    defer { close(descriptor) }
-
-    var after = stat()
-
-    guard fstat(descriptor, &after) == 0 else { return .unavailable }
-
-    guard after.st_dev == before.st_dev, after.st_ino == before.st_ino,
-      after.st_mode & S_IFMT == before.st_mode & S_IFMT
-    else { return .differs }
-
-    guard let real = DescriptorPath.read(descriptor) else { return .unavailable }
-
-    return TerminalLinkTarget.normalized(real) == TerminalLinkTarget.normalized(path)
-      ? nil : .differs
-  }
 }

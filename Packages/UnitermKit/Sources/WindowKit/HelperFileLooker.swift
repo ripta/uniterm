@@ -11,6 +11,58 @@ public enum HelperFileLooker {
     { file, again in await look(at: file, again: again, over: pool) }
   }
 
+  /// A looker for a path that a pane showed as text. The path must name the file or folder itself,
+  /// with no link anywhere on it, or nothing opens, since a program chose the text and the user
+  /// read only that. One open of the helper is both the check and what the viewer reads.
+  public static func shown(over pool: LookupPool) -> FileLooker {
+    { file, again in await look(atShown: file, again: again, over: pool) }
+  }
+
+  private static func look(atShown file: URL, again: Bool, over pool: LookupPool) async -> FileLook
+  {
+    let expected = PrivateAliases.expanded(file.path)
+
+    guard PathComparison.plainComponents(of: expected) != nil, let path = LookupPath(expected)
+    else {
+      return .refused(.leadsElsewhere)
+    }
+
+    let answer = await pool.answer(
+      .open(path), for: .noPane, links: .report, skippingRestartWait: again)
+
+    switch answer {
+    case .yes(.opened(let opened, let reached)):
+      // A folder that may not be searched has no real path, and nothing shows it is the one.
+      guard let real = opened.realPath?.text else { return .refused(.nothingThere) }
+      guard PrivateAliases.expanded(real) == expected else { return .refused(.leadsElsewhere) }
+
+      let look = found(opened.info, at: reached, checked: checked(opened))
+
+      if case .refused = look { return .refused(.nothingThere) }
+
+      return look
+
+    case .yes(.link), .no(.posix(ELOOP)):
+      return .refused(.leadsElsewhere)
+
+    case .no:
+      return .refused(.nothingThere)
+
+    case .unchecked(let reason):
+      return .unchecked(reason.message)
+
+    case .yes:
+      return .unchecked(LookupUnchecked.failed(EPROTO).message)
+    }
+  }
+
+  private static func checked(_ opened: LookupOpened) -> CheckedFile? {
+    opened.file.map {
+      CheckedFile(
+        file: $0, identity: FileIdentity(device: opened.info.device, inode: opened.info.inode))
+    }
+  }
+
   /// The helper opens the file, so a file that routes is one that can be read now. The open file
   /// goes with the facts, for its viewer to read.
   private static func look(at file: URL, again: Bool, over pool: LookupPool) async -> FileLook {
@@ -20,13 +72,7 @@ public enum HelperFileLooker {
 
     switch answer {
     case .yes(.opened(let opened, let reached)):
-      let checked = opened.file.map {
-        CheckedFile(
-          file: $0,
-          identity: FileIdentity(device: opened.info.device, inode: opened.info.inode))
-      }
-
-      return found(opened.info, at: reached, checked: checked)
+      return found(opened.info, at: reached, checked: checked(opened))
 
     case .no(.posix(EACCES)), .no(.posix(EPERM)):
       // A file that may not be read still has a kind and a type, so its viewer can say why it

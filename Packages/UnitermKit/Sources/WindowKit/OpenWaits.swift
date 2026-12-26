@@ -30,9 +30,14 @@ final class OpenWaits {
   }
 
   struct Ready {
+    let id: UInt64
     let file: URL
     let button: String
     let choose: @MainActor () -> Void
+
+    /// Set for a question a program's call waits on. It runs when the banner lets go of the file
+    /// without asking.
+    let withdraw: (@MainActor () -> Void)?
   }
 
   private(set) var waiting: [Waiting] = []
@@ -80,9 +85,28 @@ final class OpenWaits {
 
   /// Adds a file that waits for the user to ask for what comes next, its applet chooser or its
   /// question. `button` is what asks for it.
-  func offer(_ file: URL, button: String, choose: @escaping @MainActor () -> Void) {
-    ready.removeAll { $0.file == file }
-    ready.append(Ready(file: file, button: button, choose: choose))
+  ///
+  /// A second offer of a file takes the place of the first, unless a call waits on either one.
+  @discardableResult
+  func offer(
+    _ file: URL, button: String, choose: @escaping @MainActor () -> Void,
+    withdraw: (@MainActor () -> Void)? = nil
+  ) -> UInt64 {
+    if withdraw == nil { ready.removeAll { $0.file == file && $0.withdraw == nil } }
+
+    lastID += 1
+    ready.append(
+      Ready(id: lastID, file: file, button: button, choose: choose, withdraw: withdraw))
+    onChange?()
+
+    return lastID
+  }
+
+  /// Takes a file out of the ones ready to be asked about, as its caller stops waiting.
+  func withdraw(_ id: UInt64) {
+    guard let index = ready.firstIndex(where: { $0.id == id }) else { return }
+
+    ready.remove(at: index)
     onChange?()
   }
 
@@ -128,15 +152,22 @@ final class OpenWaits {
   }
 
   func dismissReady() {
+    let dismissed = ready
     ready = []
     onChange?()
+
+    for item in dismissed { item.withdraw?() }
+
     onDismiss?()
   }
 
   func windowClosed() {
+    let dropped = ready
     unchecked = []
     ready = []
     cancelAll()
+
+    for item in dropped { item.withdraw?() }
   }
 
   private static func quoted(_ name: String) -> String {

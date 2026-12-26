@@ -333,7 +333,7 @@ public final class LookupPool: @unchecked Sendable {
   private func path(of lookup: Lookup) -> LookupPath? {
     switch lookup {
     case .info(let path, _), .list(let path, _), .watch(let path, _), .makeBookmark(let path),
-      .open(let path):
+      .open(let path), .openHeld(let path):
       return path
 
     case .resolveBookmark(_, let hint):
@@ -1584,7 +1584,12 @@ public final class LookupPool: @unchecked Sendable {
       return true
 
     case (.open, .opened(_, let facts)):
-      return (facts.info.kind == .regularFile && !incoming.isUnchecked) == (incoming.file != nil)
+      return !facts.passesFolder
+        && (facts.info.kind == .regularFile && !incoming.isUnchecked) == (incoming.file != nil)
+
+    case (.openHeld, .opened(_, let facts)):
+      return (facts.info.kind == .regularFile || facts.passesFolder)
+        && incoming.isUnchecked == (incoming.file == nil)
 
     case (.reach(_, let names), .reached(_, let elsewhere)):
       // Each names one of what was asked about, once, so no lookup follows one that was not.
@@ -1639,7 +1644,9 @@ public final class LookupPool: @unchecked Sendable {
       if incoming.isUnchecked {
         finish(request, .unchecked(.driveNotAnswering))
       } else if let at = call.path {
-        let opened = LookupOpened(info: facts.info, realPath: facts.realPath, file: incoming.file)
+        let opened = LookupOpened(
+          info: facts.info, realPath: facts.realPath, file: incoming.file,
+          isCaseSensitive: facts.isCaseSensitive)
 
         finish(request, .yes(.opened(opened, at: at)))
       }

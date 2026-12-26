@@ -136,8 +136,10 @@ final class BrowserTabScaleTests: XCTestCase, ScaleMeasuring {
       var prepared: PreparedSource?
 
       let read = time {
-        prepared = try? BrowserApplet.prepareTabFile(url, type: TabSetFormat.tabSet.identifier)
-          .get()
+        prepared = try? BrowserApplet.prepareTabFile(
+          url, type: TabSetFormat.tabSet.identifier, contents: try checked(url)
+        )
+        .get()
       }
 
       let source = try XCTUnwrap(prepared)

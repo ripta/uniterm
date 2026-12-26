@@ -259,6 +259,9 @@ public final class FakeLookups: LookupHelperStarting, @unchecked Sendable {
       case .open(let request, let path):
         runOpening(request) { self.open(Self.text(path)) }
 
+      case .openHeld(let request, let path):
+        runOpening(request, holdingFolder: true) { self.open(Self.text(path)) }
+
       case .stop(let request):
         lock.withLock { watchers.removeValue(forKey: request) }?.stop()
 
@@ -337,7 +340,8 @@ public final class FakeLookups: LookupHelperStarting, @unchecked Sendable {
 
     /// As `run`, for an answer that may carry a file. The file of a withdrawn call is closed.
     private func runOpening(
-      _ request: UInt64, _ body: @escaping @Sendable () -> Result<FakeOpened, LookupFailure>
+      _ request: UInt64, holdingFolder: Bool = false,
+      _ body: @escaping @Sendable () -> Result<FakeOpened, LookupFailure>
     ) {
       let call = Call()
 
@@ -350,10 +354,18 @@ public final class FakeLookups: LookupHelperStarting, @unchecked Sendable {
 
         switch found {
         case .success(let opened):
-          let facts = LookupOpenedFacts(
+          var facts = LookupOpenedFacts(
             info: opened.info, realPath: opened.realPath.flatMap { LookupPath($0) })
+          var descriptor = opened.descriptor
+
+          if holdingFolder, opened.info.kind == .folder, let path = opened.realPath {
+            let folder = Darwin.open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+            descriptor = folder >= 0 ? folder : nil
+            facts.passesFolder = descriptor != nil
+          }
+
           message = .opened(request: request, facts: facts)
-          file = opened.descriptor.map { LookupFile(descriptor: $0, device: opened.info.device) }
+          file = descriptor.map { LookupFile(descriptor: $0, device: opened.info.device) }
 
         case .failure(let failure):
           message = .failed(request: request, failure: failure)

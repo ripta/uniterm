@@ -54,6 +54,7 @@ final class LookupWireFuzzTests: XCTestCase {
       LookupHelperMessage.failed(request: 4, failure: .posix(2)).frame(),
       LookupHelperMessage.withdrawn(request: 5).frame(),
       LookupAppMessage.open(request: 7, path: path).frame(),
+      LookupAppMessage.openHeld(request: 7, path: path).frame(),
       LookupHelperMessage.opened(
         request: 7, facts: LookupOpenedFacts(info: info, realPath: path)
       ).frame(),

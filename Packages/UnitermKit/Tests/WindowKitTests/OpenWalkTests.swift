@@ -5,6 +5,7 @@ import DirectoryTestSupport
 import FileRouting
 import PaneModel
 import Preferences
+import RoutingTestSupport
 import XCTest
 
 @testable import WindowKit
@@ -82,7 +83,7 @@ final class WalkFixture {
   let directory: URL
   let box = WalkBox()
 
-  init(pathKind: @escaping PathKindReader = PathInspector.kind) throws {
+  init(pathKind: @escaping PathKindReader = DiskLook.kind) throws {
     directory = URL(fileURLWithPath: NSTemporaryDirectory())
       .appendingPathComponent("uniterm-walk-\(UUID().uuidString)", isDirectory: true)
       .resolvingSymlinksInPath()
@@ -131,7 +132,7 @@ final class WalkFixture {
     opener = RoutedOpener(
       windows: windows, declarations: declarations, factories: [:],
       look: testLook(pathKind: pathKind), patience: patient,
-      store: SavedChoiceStore(defaults: defaults), pathKind: pathKind, handoff: handoff,
+      store: SavedChoiceStore(defaults: defaults), handoff: handoff,
       confirmHandoff: { question, _, lifetime in
         box.asked.append(question)
         box.questionAsked()

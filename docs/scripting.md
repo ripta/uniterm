@@ -75,6 +75,10 @@ calls, `open-file` alone has an optional target.
 - `zoom-pane` and `unzoom-pane` take a pane identity.
 - A call that acts on no pane, such as `post-status` and the clipboard calls, names no target.
 
+A command that names a path is checked against the read scope before the applet gets it. When that takes more than half
+a second, the path shows in the window's banner, where Cancel ends the call as `:refused`, with "The command was
+cancelled."
+
 A call that names a place that is not open gets the same error as one that names a place the program may not reach. The
 two are never told apart, so a program cannot probe which places the user has open.
 
@@ -288,6 +292,16 @@ never hands the file to another app.
 - The path is absolute. It must lie inside a directory that the script's `path-read` power holds, and uniterm opens it
   there before anything else looks at it. A path outside that scope gets one answer, whatever it names. The file is
   routed and opened by its real path, the one that check judged.
+- uniterm looks at the path one name at a time, through a helper process for its drive. A path that takes more than half
+  a second shows in the window's banner, where Cancel ends the call as `:refused`, with "The open was cancelled."
+- A path that could not be checked, such as one on a drive that stopped answering, fails as `:failed`. The message
+  starts with "That path could not be checked." A path outside the scope can get this answer too: when a folder of the
+  scope is on a drive that does not answer, and when the script already has 4 paths being looked up. For a path outside
+  the scope, the answer does not depend on what is at the path.
+- A file that a viewer reads before it opens, such as a tab file, may have a question to ask. When you pressed a key or
+  moved since the script asked, the question waits in the banner behind an Open button, and the call waits with it.
+  Dismissing it ends the call as `:refused`, with "The open was cancelled."
+- A script that exits, or loses its control, withdraws the opens and commands it is still waiting on.
 - With `:pane`, a pane identity the script may control, the file opens as a tab in that pane. The pane must be the
   applet that opens the file, and that applet must take a file as a tab. Two opens naming one pane land in it as two
   tabs.
@@ -567,7 +581,7 @@ version is still 0, and the app's hello is the same one it always sent. A driver
   holds no scope, and nothing is remembered, so the next run asks again.
 - A command that names a path before the grant stands is refused as having no grant. A path outside the scope is refused
   with one error, whether it is missing, unsupported, or denied. A driver has at most 4 path walks running at once, and
-  the rest are refused the same way.
+  the rest fail as paths that could not be checked.
 - A revocation pushes `{"type":"read","state":"ended","reason":"revoked"}` to a driver that held the grant. Reads still
   queued fail. A path command sent afterwards is refused as having its grant ended. The driver keeps its own channel. A
   request still waiting leaves the panel, and a request after a revoke is refused. The pane's control badge names the

@@ -72,6 +72,9 @@ public protocol LookupOperations: Sendable {
   /// answered with its facts and no descriptor. Anything else is refused, and never waited for.
   func open(_ path: LookupPath) -> Result<LookupOpenedFile, LookupFailure>
 
+  /// As `open`, but a folder is opened for reading and comes with its descriptor.
+  func openHeld(_ path: LookupPath) -> Result<LookupOpenedFile, LookupFailure>
+
   /// The first link a path passes through, or nil when none is found. It follows no link, looks at
   /// no mount point, and looks past no name that a call on the whole path would not have walked.
   func link(on path: LookupPath) -> LookupLink?
@@ -410,6 +413,16 @@ public struct SystemLookups: LookupOperations {
   ///
   /// A folder that may not be searched is answered from the look at its name, with no real path.
   public func open(_ path: LookupPath) -> Result<LookupOpenedFile, LookupFailure> {
+    open(path, holdingFolder: false)
+  }
+
+  public func openHeld(_ path: LookupPath) -> Result<LookupOpenedFile, LookupFailure> {
+    open(path, holdingFolder: true)
+  }
+
+  private func open(_ path: LookupPath, holdingFolder: Bool)
+    -> Result<LookupOpenedFile, LookupFailure>
+  {
     var found = stat()
     let looked = path.withCString {
       status(AT_FDCWD, $0, &found, AT_SYMLINK_NOFOLLOW | AT_SYMLINK_NOFOLLOW_ANY)
@@ -425,8 +438,9 @@ public struct SystemLookups: LookupOperations {
     default: return .failure(.notRegularFile(named))
     }
 
-    // A folder is opened for search, which asks no right to read it.
-    let access = named == .folder ? O_EXEC | O_DIRECTORY : O_RDONLY
+    // A folder is opened for search, which asks no right to read it, unless the caller is to read it.
+    let access =
+      named == .folder ? (holdingFolder ? O_RDONLY : O_EXEC) | O_DIRECTORY : O_RDONLY
     let descriptor = path.withCString {
       Darwin.open($0, access | O_NOFOLLOW_ANY | O_NONBLOCK | O_CLOEXEC)
     }
@@ -435,7 +449,7 @@ public struct SystemLookups: LookupOperations {
       // A folder that turned into a file since the look, which another try sees.
       if named == .folder, errno == ENOTDIR { return .failure(.posix(EAGAIN)) }
 
-      guard named == .folder, errno == EACCES || errno == EPERM else {
+      guard named == .folder, !holdingFolder, errno == EACCES || errno == EPERM else {
         return .failure(.posix(errno))
       }
 
@@ -461,9 +475,10 @@ public struct SystemLookups: LookupOperations {
       return .failure(failure)
     }
 
-    let facts = facts(of: descriptor, opened, at: path)
+    var facts = facts(of: descriptor, opened, at: path)
+    facts.passesFolder = kind == .folder && holdingFolder
 
-    guard kind == .regularFile else {
+    guard kind == .regularFile || holdingFolder else {
       Darwin.close(descriptor)
 
       return .success(LookupOpenedFile(facts: facts, descriptor: nil))
@@ -492,7 +507,8 @@ public struct SystemLookups: LookupOperations {
     }
 
     return LookupOpenedFacts(
-      info: Self.info(kind, opened, contentType: type), realPath: Self.path(of: descriptor))
+      info: Self.info(kind, opened, contentType: type), realPath: Self.path(of: descriptor),
+      isCaseSensitive: fpathconf(descriptor, _PC_CASE_SENSITIVE) != 0)
   }
 
   /// Looks at each name of a path in turn, up to the first link, so no link is followed. Every name

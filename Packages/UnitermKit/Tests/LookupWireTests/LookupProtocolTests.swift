@@ -39,6 +39,7 @@ final class LookupProtocolTests: XCTestCase {
       .watch(request: 3, target: .file, path: path), .stop(request: 3),
       .makeBookmark(request: 4, path: path),
       .resolveBookmark(request: 5, bookmark: Data([1, 0, 2])), .open(request: 6, path: path),
+      .openHeld(request: 6, path: path),
       .withdraw(request: 9),
       .reach(request: 10, folder: path, names: [Data("a".utf8), Data([0xFF, 0xC0, 0x80])]),
       .reach(request: 1 << 40, folder: path, names: []),
@@ -312,7 +313,7 @@ final class LookupProtocolTests: XCTestCase {
     ]
 
     // What is opened is a file or a folder, and a link leads somewhere.
-    func opened(_ kind: LookupKind) -> Data {
+    func opened(_ kind: LookupKind, passes: Bool = false) -> Data {
       body {
         $0.put(UInt64(1))
         $0.put(kind.rawValue)
@@ -323,10 +324,17 @@ final class LookupProtocolTests: XCTestCase {
         $0.put(UInt32(0))
         $0.put(bytes: Data())
         $0.put(UInt8(0))
+        $0.put(UInt8(1))
+        $0.put(UInt8(passes ? 1 : 0))
       }
     }
 
     XCTAssertNoThrow(try LookupHelperMessage.decode(type: 10, body: opened(.folder)))
+    XCTAssertNoThrow(
+      try LookupHelperMessage.decode(type: 10, body: opened(.folder, passes: true)))
+    XCTAssertThrowsError(
+      try LookupHelperMessage.decode(type: 10, body: opened(.regularFile, passes: true)),
+      "only a folder is passed as one")
 
     func linked(_ target: Data) -> Data {
       body {

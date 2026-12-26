@@ -93,9 +93,21 @@ public struct LookupOpenedFacts: Equatable, Sendable {
   /// The path the system gives for the open descriptor, or nil when it gives none.
   public var realPath: LookupPath?
 
-  public init(info: LookupInfo, realPath: LookupPath?) {
+  /// Whether the volume of what was opened tells names apart by case. True when it could not be
+  /// asked, which compares names exactly and so can only narrow what a folder covers.
+  public var isCaseSensitive: Bool
+
+  /// Whether the open folder comes beside the message. A regular file always does.
+  public var passesFolder: Bool
+
+  public init(
+    info: LookupInfo, realPath: LookupPath?, isCaseSensitive: Bool = true,
+    passesFolder: Bool = false
+  ) {
     self.info = info
     self.realPath = realPath
+    self.isCaseSensitive = isCaseSensitive
+    self.passesFolder = passesFolder
   }
 }
 

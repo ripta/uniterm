@@ -112,8 +112,10 @@ public final class RoutedOpener {
   let confirmHandoff: HandoffConfirmer
   var handoffQueues: [ObjectIdentifier: HandoffQueue] = [:]
   let noWindowQueue = HandoffQueue()
-  let pathKind: PathKindReader
   let look: FileLooker
+
+  /// The looker for a path a pane showed as text.
+  let lookShown: FileLooker
 
   /// The room for checked files held between their looks and their viewers' reads.
   let checkedFiles: CheckedFileBudget
@@ -152,12 +154,14 @@ public final class RoutedOpener {
   /// `confirmPrepared` asks a preparation's question.
   ///
   /// `look` is how a file is looked at before it is routed, and no thread of the app waits in it.
+  /// `lookShown` is how a path clicked in a terminal is looked at, which follows no link. Without
+  /// one, nothing opens from such a click.
   /// `patience` is how long it may take before the banner shows it, and `gather` how long the
   /// failures of files that waited are gathered before they are posted.
-  /// `pathKind` is used only for a program's open that a read scope limits.
   public init(
     windows: WindowSet, declarations: [AppletTypeDeclaration],
     factories: [String: AppletSourceFactory], look: @escaping FileLooker,
+    lookShown: @escaping FileLooker = { _, _ in .refused(.nothingThere) },
     patience: @escaping OpenPatience = RoutedOpener.halfSecond,
     gather: @escaping OpenPatience = RoutedOpener.halfSecond,
     now: @escaping @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
@@ -171,7 +175,6 @@ public final class RoutedOpener {
     confirmBatch: @escaping CloseConfirmer = CloseDialog.present,
     confirmPrepared: @escaping CloseConfirmer = CloseDialog.present,
     sheetSleeper: @escaping SheetSleeper = RoutedOpener.sheetPoll,
-    pathKind: @escaping PathKindReader = PathInspector.kind,
     handoff: any SystemHandoff = WorkspaceHandoff(),
     confirmHandoff: @escaping HandoffConfirmer = CloseDialog.presentEnding,
     checkedFiles: CheckedFileBudget = CheckedFileBudget()
@@ -189,8 +192,8 @@ public final class RoutedOpener {
     self.chooser = chooser
     self.confirmBatch = confirmBatch
     self.sheetSleeper = sheetSleeper
-    self.pathKind = pathKind
     self.look = look
+    self.lookShown = lookShown
     self.patience = patience
     self.gather = gather
     self.now = now
@@ -211,15 +214,9 @@ public final class RoutedOpener {
     }
   }
 
-  /// The router over the declarations and the saved choices as they stand now. A caller that
-  /// already knows the path's kind passes it, so the path is not looked at again.
-  func fileRouter(kind: FileKind? = nil) -> FileRouter {
-    var reader = pathKind
-
-    if let kind { reader = { _ in .success(kind) } }
-
-    return FileRouter(
-      declarations: declarations, types: types, savedChoices: store.choices(), pathKind: reader)
+  /// The router over the declarations and the saved choices as they stand now.
+  func fileRouter() -> FileRouter {
+    FileRouter(declarations: declarations, types: types, savedChoices: store.choices())
   }
 
   /// The refusal of a file several applets win equally, for an open that asks no one.
@@ -282,16 +279,30 @@ public final class RoutedOpener {
 
     showUnchecked(for: context)
 
-    let live = live(anchor)
-    place(
-      ready, anchor: live, batch: batch, context: context, focus: mayFocusAtOnce(context),
-      report: &report)
-    context.landed = !report.opened.isEmpty
-    summarize(report.failures, total: files.count, anchor: live)
+    var standing = live(anchor)
 
-    report.waiting = follow(held, for: context) { [weak self] item in
+    if !ready.isEmpty {
+      var placed = report
+
+      await placeInTurn(context) { [self] in
+        standing = live(anchor)
+
+        // A late file of this open may have its pane by now, and it keeps the keyboard.
+        place(
+          ready, anchor: standing, batch: batch, context: context,
+          focus: !context.landed && mayFocusAtOnce(context), report: &placed)
+        context.landed = context.landed || !placed.opened.isEmpty
+      }
+
+      report = placed
+    }
+
+    summarize(report.failures, total: files.count, anchor: standing)
+
+    let looks = follow(held, for: context) { [weak self] item in
       await self?.openLate(item, batch: batch, total: files.count, context: context)
     }
+    report.waiting = waiting(for: context, after: looks)
 
     return report
   }
@@ -306,12 +317,24 @@ public final class RoutedOpener {
     await routed(item, context: context, batch: batch, into: &ready, report: &report)
     showUnchecked(for: context)
 
-    let anchor = lateAnchor(context)
-    place(
-      ready, anchor: anchor, batch: batch, context: context, focus: mayFocus(context),
-      report: &report)
-    context.landed = context.landed || !report.opened.isEmpty
+    var anchor = lateAnchor(context)
+
+    if !ready.isEmpty {
+      var placed = report
+
+      await placeInTurn(context) { [self] in
+        anchor = lateAnchor(context)
+        place(
+          ready, anchor: anchor, batch: batch, context: context, focus: mayFocus(context),
+          report: &placed)
+        context.landed = context.landed || !placed.opened.isEmpty
+      }
+
+      report = placed
+    }
+
     summarizeLate(report.failures, total: total, anchor: anchor, for: context)
+    discardRefused(report, for: context)
   }
 
   /// Makes the applet of one looked-at file of a program's open. A type with a preparation reads
@@ -358,9 +381,13 @@ public final class RoutedOpener {
 
         let choice = RouteChoice(file: file, type: content, candidates: candidates)
 
-        let untouched = isUntouched(context)
-        let answer = await chooser(choice)
-        answered(context, wasUntouched: untouched)
+        var answer: String?
+
+        await context.asking.take { [self] in
+          let untouched = isUntouched(context)
+          answer = await chooser(choice)
+          answered(context, wasUntouched: untouched)
+        }
 
         guard let picked = answer else { return }
 
@@ -372,7 +399,6 @@ public final class RoutedOpener {
       return make(source, typeID: typeID, startDirectory: start, into: &ready, report: &report)
     }
 
-    let window = window(for: context.anchor) ?? context.home?.window
     let gate = QuestionGate(context: context) { [weak self] source in
       self?.offerQuestion(about: file, source, typeID: typeID, for: context) { prepared in
         self?.openAsked(
@@ -381,7 +407,54 @@ public final class RoutedOpener {
       }
     }
 
-    switch await prepare(file, type: type, typeID: typeID, over: window, gate: gate) {
+    let read = await readInTime(source, type: type, typeID: typeID, for: context) {
+      [weak self] read in
+      await context.asking.take {
+        guard let self else { return }
+
+        var report = RoutedOpenReport()
+        var ready: [Ready] = []
+
+        await self.ask(
+          after: read, of: source, typeID: typeID, startDirectory: start, context: context,
+          gate: gate, into: &ready, report: &report)
+        self.showUnchecked(for: context)
+
+        self.placing(context) {
+          let anchor = self.lateAnchor(context)
+          self.place(
+            ready, anchor: anchor, batch: batch, context: context, focus: self.mayFocus(context),
+            report: &report)
+          context.landed = context.landed || !report.opened.isEmpty
+          self.summarizeLate(report.failures, total: 1, anchor: anchor, for: context)
+          self.discardRefused(report, for: context)
+        }
+      }
+    }
+
+    guard let read else { return }
+
+    var (made, said) = (ready, report)
+
+    await context.asking.take { [self] in
+      await ask(
+        after: read, of: source, typeID: typeID, startDirectory: start, context: context,
+        gate: gate, into: &made, report: &said)
+    }
+
+    (ready, report) = (made, said)
+  }
+
+  /// Asks the question of a file that a program's open read, and makes its applet once confirmed.
+  private func ask(
+    after read: SourceRead, of source: SourceFile, typeID: String, startDirectory start: String,
+    context: OpenContext, gate: QuestionGate, into ready: inout [Ready],
+    report: inout RoutedOpenReport
+  ) async {
+    let file = source.url
+    let window = window(for: context.anchor) ?? context.home?.window
+
+    switch await confirm(read, of: file, typeID: typeID, over: window, gate: gate) {
     case .ready(let prepared):
       make(
         source, typeID: typeID, startDirectory: start, prepared: prepared, into: &ready,
@@ -389,6 +462,9 @@ public final class RoutedOpener {
 
     case .refused(let message):
       report.failures.append(message)
+
+    case .unchecked(let reason):
+      report.failures.append(couldNotCheck(file, reason: reason, for: context))
 
     case .cancelled, .deferred:
       break
@@ -506,38 +582,49 @@ public final class RoutedOpener {
 
     if waited, !isUntouched(context) {
       home(for: context)?.openWaits.offer(file, button: "Open With\u{2026}") { [weak self] in
-        Task { _ = await self?.ask(model, about: item, from: anchor, present: present) }
+        Task {
+          _ = await self?.ask(model, about: item, for: context, present: present)
+        }
       }
 
       return report
     }
 
-    return await ask(model, about: item, from: anchor, present: present)
+    return await ask(model, about: item, for: context, present: present)
   }
 
-  /// Shows the chooser and opens the file as the user picked.
+  /// Shows the chooser and opens the file as the user picked. A question that follows the pick
+  /// waits in the banner when the user has moved on while the file was read, as any other does.
   private func ask(
-    _ model: OpenWithModel, about item: WalkItem, from anchor: RouteAnchor?,
+    _ model: OpenWithModel, about item: WalkItem, for context: OpenContext,
     present: OpenWithPresenter
   ) async -> RoutedOpenReport {
     var report = RoutedOpenReport()
+    let anchor = context.anchor
     let asked = OpenWalk.origin(for: anchor, in: windows, caller: .user)
 
     switch await present(model, asked?.controller.window) {
     case .open(let typeID, let save):
+      // The pick is the user's latest word on the open, so what they did before it does not count.
+      answered(context, wasUntouched: true)
+
       let groups = await prepared(
-        [WalkGroup(appletTypeID: typeID, files: [item])], over: anchor, report: &report)
+        [WalkGroup(appletTypeID: typeID, files: [item])], over: anchor, report: &report,
+        context: context, gate: gates(for: context, batch: false),
+        late: landingRead(batch: false, total: 1, context: context))
 
       let origin = OpenWalk.origin(for: anchor, in: windows, caller: .user)
       await deliver(groups, from: origin, batch: false, report: &report)
       summarize(report.failures, total: 1, anchor: origin)
 
       // A window made for the banner has its file now.
-      if let controller = origin?.controller { releaseHolding(controller) }
+      if !report.opened.isEmpty, let controller = origin?.controller { releaseHolding(controller) }
 
       if save == .wroteNothing {
         post(level: .warning, text: Self.choiceNotSavedNotice(forType: item.type), anchor: origin)
       }
+
+      report.waiting = waiting(for: context, after: nil)
 
       return report
 

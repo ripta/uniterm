@@ -10,6 +10,7 @@ import ImageViewerApplet
 import MapViewerApplet
 import QuestionsApplet
 import ReplApplet
+import RoutingTestSupport
 import TerminalApplet
 import TextViewerApplet
 import WindowKit

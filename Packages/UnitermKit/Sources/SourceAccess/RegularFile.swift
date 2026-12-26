@@ -21,6 +21,11 @@ public enum RegularFile {
     public let size: Int
     public let modified: timespec
 
+    package init(size: Int, modified: timespec) {
+      self.size = size
+      self.modified = modified
+    }
+
     public static func == (lhs: Info, rhs: Info) -> Bool {
       lhs.size == rhs.size && lhs.modified.tv_sec == rhs.modified.tv_sec
         && lhs.modified.tv_nsec == rhs.modified.tv_nsec

@@ -119,6 +119,26 @@ extension LookupOperationsTests {
     XCTAssertEqual(chmod(asked.text ?? "", 0o700), 0)
   }
 
+  /// Catches a held folder passed without its descriptor, or opened through a link that stands
+  /// where the folder was.
+  func testAHeldFolderComesWithItsDescriptorAndALinkToOneDoesNot() throws {
+    let asked = try path(folder + "/inner")
+    let opened = try operations.openHeld(asked).get()
+    let descriptor = try XCTUnwrap(opened.descriptor)
+    var found = stat()
+
+    defer { close(descriptor) }
+
+    XCTAssertTrue(opened.facts.passesFolder)
+    XCTAssertEqual(fstat(descriptor, &found), 0)
+    XCTAssertEqual(found.st_mode & S_IFMT, S_IFDIR)
+    XCTAssertEqual(found.st_ino, opened.facts.info.inode)
+    XCTAssertEqual(opened.facts.realPath, asked)
+
+    XCTAssertEqual(symlink(folder + "/inner", folder + "/alias"), 0)
+    XCTAssertEqual(operations.openHeld(try path(folder + "/alias")).failure, .posix(ELOOP))
+  }
+
   /// Catches a folder that turned into a file handed on, or called missing, and a file that turned
   /// into a folder refused. The look is told the other kind, as if the name was swapped after it.
   func testANameThatChangesBetweenFileAndFolderUnderTheOpen() throws {

@@ -2,6 +2,7 @@ import AppKit
 import AppletKit
 import FileRouting
 import PaneModel
+import RoutingTestSupport
 import ScriptHost
 import ScriptTestSupport
 import ScriptWire

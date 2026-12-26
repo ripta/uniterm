@@ -68,23 +68,50 @@ extension RoutedOpener {
     await openNearest(files, from: anchor, again: again, repeating: nil)
   }
 
+  /// Opens a path a pane showed as text, as `openNearest` opens a file, but only when the path still
+  /// names the file or folder itself. It returns once the file has opened or been given up. The
+  /// end of what showed the path withdraws a look that still waits.
+  public func openShown(_ shown: ShownPath, from anchor: RouteAnchor?) async {
+    let file = URL(fileURLWithPath: shown.path, isDirectory: false)
+    let report = await openNearest(
+      [file], from: anchor, again: false, repeating: nil, shown: shown)
+
+    await report.waiting?.value
+  }
+
   private func openNearest(
-    _ files: [URL], from anchor: RouteAnchor?, again: Bool, repeating: OpenRequest?
+    _ files: [URL], from anchor: RouteAnchor?, again: Bool, repeating: OpenRequest?,
+    shown: ShownPath? = nil
   ) async -> RoutedOpenReport {
+    guard shown?.lifetime.hasEnded != true else { return RoutedOpenReport() }
+
     var report = RoutedOpenReport()
     let request = repeating ?? OpenRequest(isBatch: false)
     let context = context(for: anchor, request: request)
+    context.shown = shown
     context.retry = RetryGroup(order: files) { [weak self] failed in
       Task {
-        _ = await self?.openNearest(failed, from: anchor, again: true, repeating: request)
+        _ = await self?.openNearest(
+          failed, from: anchor, again: true, repeating: request, shown: shown)
       }
     }
-    let pending = looks(at: files, again: again)
+    let pending = looks(at: files, again: again, shown: shown != nil)
+    let ending = shown?.lifetime.onEnd {
+      for look in pending { look.task.cancel() }
+    }
 
     await settle(pending)
 
+    shown?.lifetime.removeHandler(ending)
+
+    guard shown?.lifetime.hasEnded != true else { return report }
+
     let early = pending.filter { $0.result != nil }
     let held = hold(pending.filter { $0.result == nil }, for: context)
+    // Only a file that waits has anything to drop when the pane that showed its path ends.
+    let dropping =
+      held.isEmpty
+      ? nil : shown?.lifetime.onEnd { [weak self] in self?.drop(held, for: context) }
     let groups = await groups(of: early, context: context, report: &report)
     let opening = groups.reduce(0) { $0 + $1.files.count } + held.count
     let batch = request.isBatch || opening + context.unchecked.count > 1
@@ -103,6 +130,7 @@ extension RoutedOpener {
 
       guard agreed else {
         drop(held, for: context)
+        shown?.lifetime.removeHandler(dropping ?? nil)
 
         let live = OpenWalk.origin(for: anchor, in: windows, caller: .user)
         summarize(report.failures, total: files.count, anchor: live)
@@ -115,18 +143,43 @@ extension RoutedOpener {
     }
 
     let ready = await prepared(
-      groups, over: anchor, report: &report,
-      gate: gates(for: context, batch: batch))
-    let origin = OpenWalk.origin(for: anchor, in: windows, caller: .user)
+      groups, over: anchor, report: &report, context: context,
+      gate: gates(for: context, batch: batch),
+      late: landingRead(batch: batch, total: files.count, context: context))
+    var origin = OpenWalk.origin(for: anchor, in: windows, caller: .user)
 
-    await deliver(
-      ready, from: origin, batch: batch, context: context,
-      focus: mayFocusAtOnce(context), report: &report)
-    context.landed = !report.opened.isEmpty
+    if !ready.isEmpty {
+      var placed = report
+      var adds: [Task<Void, Never>] = []
+
+      await placeInTurn(context) { [self] in
+        origin = OpenWalk.origin(for: anchor, in: windows, caller: .user)
+
+        // A late file of this open may have its pane by now, and it keeps the keyboard.
+        adds = land(
+          ready, from: origin, batch: batch, context: context,
+          focus: !context.landed && mayFocusAtOnce(context), report: &placed)
+        context.landed = context.landed || !placed.opened.isEmpty
+      }
+
+      report = placed
+
+      for add in adds { await add.value }
+    }
+
     summarize(report.failures, total: files.count, anchor: origin)
 
-    report.waiting = follow(held, for: context) { [weak self] item in
+    let looks = follow(held, for: context) { [weak self] item in
       await self?.openNearestLate(item, batch: batch, total: files.count, context: context)
+    }
+    let waiting = waiting(for: context, after: looks)
+
+    report.waiting = waiting.map { waiting in
+      Task { @MainActor in
+        await waiting.value
+
+        shown?.lifetime.removeHandler(dropping ?? nil)
+      }
     }
 
     return report
@@ -141,21 +194,60 @@ extension RoutedOpener {
     showUnchecked(for: context)
 
     let ready = await prepared(
-      groups, over: lateAnchor(context), report: &report,
-      gate: gates(for: context, batch: batch))
+      groups, over: lateAnchor(context), report: &report, context: context,
+      gate: gates(for: context, batch: batch),
+      late: landingRead(batch: batch, total: total, context: context))
 
     // A window closed on a question leaves the file to the window that was key last.
-    let origin = lateAnchor(context) ?? windows.launchAnchor()
+    var origin = lateAnchor(context) ?? windows.launchAnchor()
 
-    await deliver(
-      ready, from: origin, batch: batch, context: context, focus: mayFocus(context),
-      report: &report)
-    context.landed = context.landed || !report.opened.isEmpty
+    if !ready.isEmpty {
+      var placed = report
+      var adds: [Task<Void, Never>] = []
+
+      await placeInTurn(context) { [self] in
+        origin = lateAnchor(context) ?? windows.launchAnchor()
+        adds = land(
+          ready, from: origin, batch: batch, context: context, focus: mayFocus(context),
+          report: &placed)
+        context.landed = context.landed || !placed.opened.isEmpty
+      }
+
+      report = placed
+
+      for add in adds { await add.value }
+    }
+
     summarizeLate(report.failures, total: total, anchor: origin, for: context)
+    discardRefused(report, for: context)
+  }
+
+  /// Places a file of the user's open whose read took long enough to wait in the banner. Returns the
+  /// tabs still being added.
+  func landingRead(
+    batch: Bool, total: Int, context: OpenContext
+  ) -> @MainActor (WalkGroup, inout RoutedOpenReport) -> [Task<Void, Never>] {
+    { [weak self] group, report in
+      guard let self else { return [] }
+
+      let origin = lateAnchor(context) ?? windows.launchAnchor()
+      var adds: [Task<Void, Never>] = []
+
+      if !group.files.isEmpty {
+        adds = land(
+          [group], from: origin, batch: batch, context: context, focus: mayFocus(context),
+          report: &report)
+        context.landed = context.landed || !report.opened.isEmpty
+      }
+
+      summarizeLate(report.failures, total: total, anchor: origin, for: context)
+
+      return adds
+    }
   }
 
   /// How the questions of one of the user's opens are asked.
-  private func gates(
+  func gates(
     for context: OpenContext, batch: Bool
   ) -> (String, WalkItem) -> QuestionGate {
     { typeID, item in
@@ -238,7 +330,17 @@ extension RoutedOpener {
       let decision: RouteDecision
       var source = SourceFile(file)
 
-      switch item.handOver() {
+      let answer = item.handOver()
+
+      // The pane that showed the path judges it once more, now that the path was checked. It says
+      // why itself when it stops the open.
+      if case .found = answer, let shown = context.shown,
+        shown.lifetime.hasEnded || !shown.admit()
+      {
+        continue
+      }
+
+      switch answer {
       case nil:
         continue
 
@@ -250,7 +352,7 @@ extension RoutedOpener {
         continue
 
       case .found(let facts):
-        source = self.source(for: file, facts: facts)
+        source = self.source(for: file, facts: facts, shown: context.shown != nil)
         decision = router.decide(file, facts: facts)
       }
 
@@ -317,6 +419,18 @@ extension RoutedOpener {
     _ groups: [WalkGroup], from origin: RouteAnchor?, batch: Bool, context: OpenContext? = nil,
     focus: Bool = true, report: inout RoutedOpenReport
   ) async {
+    let adds = land(
+      groups, from: origin, batch: batch, context: context, focus: focus, report: &report)
+
+    for add in adds { await add.value }
+  }
+
+  /// Gives each group its panes at once, and returns the tabs still being added to a pane that was
+  /// there.
+  func land(
+    _ groups: [WalkGroup], from origin: RouteAnchor?, batch: Bool, context: OpenContext?,
+    focus: Bool, report: inout RoutedOpenReport
+  ) -> [Task<Void, Never>] {
     var adds: [Task<Void, Never>] = []
     var overflow = context?.request.overflow.flatMap { windows.holds($0) ? $0 : nil }
 
@@ -344,7 +458,7 @@ extension RoutedOpener {
 
     for pane in report.opened { releaseHolding(pane.controller) }
 
-    for add in adds { await add.value }
+    return adds
   }
 
   /// Opens a group with no capable pane. The first file that its applet opens makes the new pane,

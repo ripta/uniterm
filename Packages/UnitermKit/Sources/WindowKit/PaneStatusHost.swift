@@ -170,6 +170,10 @@ final class PaneStatusHost: AppletHost {
     window?.applet(applet, in: pane, open: file)
   }
 
+  func applet(_ applet: any Applet, openShown shown: ShownPath) async {
+    await window?.applet(applet, in: pane, openShown: shown)
+  }
+
   func applet(_ applet: any Applet, openFiles files: [URL]) {
     window?.applet(applet, in: pane, openFiles: files)
   }

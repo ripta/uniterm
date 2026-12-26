@@ -5,12 +5,26 @@ import Foundation
 import PaneModel
 import SourceAccess
 
-/// One file's look, which runs from the moment this is made.
+/// One file's look, or the read of a file for its applet, which runs from the moment this is made.
 @MainActor
 final class PendingLook {
   let file: URL
   private(set) var result: FileLook?
+
+  /// What a read came to, set only for one made to read.
+  private(set) var read: SourceRead?
+
   private(set) var task: Task<Void, Never> = Task {}
+
+  init(_ file: URL, reading: @escaping @MainActor () async -> SourceRead?) {
+    self.file = file
+
+    task = Task { @MainActor [weak self] in
+      let read = await reading()
+
+      if !Task.isCancelled { self?.read = read }
+    }
+  }
 
   init(_ file: URL, again: Bool, look: @escaping FileLooker, budget: CheckedFileBudget) {
     self.file = file
@@ -94,6 +108,9 @@ final class OpenContext {
   /// True once a file of this open has a pane. A later one then leaves the focus where it is.
   var landed = false
 
+  /// Set for a path a pane showed, which is looked at its own way and only while the pane stands.
+  var shown: ShownPath?
+
   /// The applet picked for each type the chooser was asked about.
   var picks: [String: String?] = [:]
 
@@ -107,6 +124,16 @@ final class OpenContext {
   /// as one message.
   var lateFailures: [String] = []
   var gathering: Task<Void, Never>?
+
+  /// Lands the files that waited one at a time.
+  let turns = Turns()
+
+  /// Every question of the open takes a turn here, so no two are up at once. A file that waited
+  /// holds its turn until it has its pane, which a sheet would otherwise send to a new window.
+  let asking = Turns()
+
+  /// The reads of this open that still wait, each begun after its file's look had answered.
+  var reading: [Task<Void, Never>] = []
 
   init(anchor: RouteAnchor?, request: OpenRequest) {
     self.anchor = anchor
@@ -134,18 +161,20 @@ extension RoutedOpener {
   }
 
   /// Looks at every file at once.
-  func looks(at files: [URL], again: Bool) -> [PendingLook] {
-    files.map { PendingLook($0, again: again, look: look, budget: checkedFiles) }
+  func looks(at files: [URL], again: Bool, shown: Bool = false) -> [PendingLook] {
+    let look = shown ? lookShown : look
+
+    return files.map { PendingLook($0, again: again, look: look, budget: checkedFiles) }
   }
 
   /// What a viewer reads a routed file from: the file its look opened. A file the look could not
   /// keep is opened again when the viewer's read starts.
-  func source(for file: URL, facts: FileFacts) -> SourceFile {
+  func source(for file: URL, facts: FileFacts, shown: Bool = false) -> SourceFile {
     guard facts.kind == .regularFile else { return SourceFile(file) }
 
     if let checked = facts.checked { return SourceFile(file, checked: checked) }
 
-    let look = look
+    let look = shown ? lookShown : look
 
     return SourceFile(file, budget: checkedFiles) { again in
       switch await look(file, again) {
@@ -153,6 +182,54 @@ extension RoutedOpener {
       case .unchecked(let reason): throw SourceUncheckedError(file: file, reason: reason)
       case .refused: return nil
       }
+    }
+  }
+
+  /// Waits for what a program's open needs from a drive. Past the patience the open waits in the
+  /// window's banner under `name`, where Cancel withdraws it. Nil once it was withdrawn, there or
+  /// by the program's end.
+  func noticed<Value: Sendable>(
+    _ name: String, in controller: MainWindowController,
+    _ work: @escaping @MainActor () async -> Value
+  ) async -> Value? {
+    var isDone = false
+    let task = Task { @MainActor in
+      let value = await work()
+      isDone = true
+
+      return value
+    }
+
+    return await withTaskCancellationHandler {
+      let gate = SettleGate()
+      let patience = patience
+      let timer = Task {
+        await patience()
+        gate.open()
+      }
+      let done = Task { @MainActor in
+        _ = await task.value
+        gate.open()
+      }
+
+      await gate.wait()
+      timer.cancel()
+      done.cancel()
+
+      var row: UInt64?
+
+      if !isDone, windows.holds(controller) {
+        row =
+          controller.openWaits.add([(name: name, cancel: { @MainActor in task.cancel() })]).first
+      }
+
+      let value = await task.value
+
+      if let row { controller.openWaits.finish(row) }
+
+      return task.isCancelled ? nil : value
+    } onCancel: {
+      task.cancel()
     }
   }
 
@@ -230,6 +307,29 @@ extension RoutedOpener {
     context.focus = wasUntouched ? snapshot() : nil
   }
 
+  /// Places files of an open once none of its questions is up, since a window with a sheet takes no
+  /// new pane. A caller that holds a turn on `asking` calls `placing` itself.
+  ///
+  /// With no question up, nothing is waited for, so the files are placed in the same step as they
+  /// were made.
+  func placeInTurn(_ context: OpenContext, _ place: @escaping @MainActor () -> Void) async {
+    guard !context.asking.isFree else { return placing(context, place) }
+
+    await context.asking.take { [self] in placing(context, place) }
+  }
+
+  /// uniterm moves the focus as it places a file. That is not the user moving on, and the open may
+  /// have more to ask.
+  ///
+  /// `place` cannot suspend, so the focus is looked at again right after it, and a key pressed
+  /// while a tab is still being added counts.
+  func placing(_ context: OpenContext, _ place: () -> Void) {
+    let untouched = isUntouched(context)
+    defer { answered(context, wasUntouched: untouched) }
+
+    place()
+  }
+
   /// True unless a preparation read a file of this open and the user moved on since asking. A file
   /// that answers at once and needs no read takes the keyboard. A read has no time limit.
   func mayFocusAtOnce(_ context: OpenContext) -> Bool {
@@ -255,10 +355,12 @@ extension RoutedOpener {
       Task {
         guard let self, let question = source.question else { return }
 
-        let window = self.window(for: context.anchor) ?? context.home?.window
+        await context.asking.take {
+          let window = self.window(for: context.anchor) ?? context.home?.window
 
-        if await self.ask(question, about: file, over: window) {
-          await open(await self.complete(source, typeID: typeID))
+          if await self.ask(question, about: file, over: window) {
+            await open(await self.complete(source, typeID: typeID))
+          }
         }
 
         if let home = context.home, self.windows.holds(home) {
@@ -267,6 +369,22 @@ extension RoutedOpener {
         }
       }
     }
+  }
+
+  /// Holds a program's question in the window's banner. True once the user asked for it. False
+  /// when they dismissed it or closed the window, and when the program withdrew.
+  func waitForPress(about file: URL, in controller: MainWindowController) async -> Bool {
+    let (presses, press) = AsyncStream.makeStream(of: Bool.self)
+
+    let id = controller.openWaits.offer(
+      file, button: "Open\u{2026}", choose: { press.yield(true) },
+      withdraw: { press.yield(false) })
+    var answers = presses.makeAsyncIterator()
+    let pressed = await answers.next() ?? false
+
+    controller.openWaits.withdraw(id)
+
+    return pressed && !Task.isCancelled
   }
 
   // MARK: The banner
@@ -350,15 +468,16 @@ extension RoutedOpener {
     if let home = context.home { discardIfUnused(home) }
   }
 
-  /// Hands each held file to `land` as it answers, one at a time, so two files never ask at once.
-  /// The task ends once every one has landed or was withdrawn, and their failures are posted.
+  /// Hands each held file to `land` as it answers, one at a time.
+  ///
+  /// The task ends once every file has landed or was withdrawn, and their failures are posted.
   func follow(
     _ held: [HeldLook], for context: OpenContext,
     land: @escaping @MainActor (PendingLook) async -> Void
   ) -> Task<Void, Never>? {
     guard !held.isEmpty else { return nil }
 
-    let turns = Turns()
+    let turns = context.turns
     let waits = held.map { item in
       Task { @MainActor in
         await item.look.task.value
@@ -381,6 +500,20 @@ extension RoutedOpener {
     }
   }
 
+  /// What ends once every file of an open has opened, failed, or been cancelled: the files that
+  /// waited for their looks, and those that wait for their reads. Nil when nothing waits.
+  func waiting(for context: OpenContext, after looks: Task<Void, Never>?) -> Task<Void, Never>? {
+    guard looks != nil || !context.reading.isEmpty else { return nil }
+
+    return Task { @MainActor in
+      await looks?.value
+
+      while !context.reading.isEmpty { await context.reading.removeFirst().value }
+
+      await context.gathering?.value
+    }
+  }
+
   /// Where a late file walks from: the pane that asked, or else the focused pane of the window
   /// that held the file. Nil once both are gone.
   func lateAnchor(_ context: OpenContext) -> RouteAnchor? {
@@ -391,6 +524,14 @@ extension RoutedOpener {
     return context.home.flatMap { home in
       windows.holds(home) ? RouteAnchor(controller: home, pane: home.focusedPane) : nil
     }
+  }
+
+  /// Closes the window made for the banner when a file that waited came to nothing and said
+  /// nothing, as one whose question was refused does.
+  func discardRefused(_ report: RoutedOpenReport, for context: OpenContext) {
+    guard report.failures.isEmpty, report.opened.isEmpty, let home = context.home else { return }
+
+    discardIfUnused(home)
   }
 
   // MARK: Failures
@@ -501,14 +642,20 @@ private final class SettleGate {
 
 /// Runs one piece of work at a time, in the order asked.
 @MainActor
-private final class Turns {
+final class Turns {
   private var last: Task<Void, Never>?
+  private var taken = 0
+
+  /// True while no work holds or waits for a turn.
+  var isFree: Bool { taken == 0 }
 
   func take(_ work: @escaping @MainActor () async -> Void) async {
     let previous = last
+    taken += 1
     let next = Task { @MainActor in
       await previous?.value
       await work()
+      taken -= 1
     }
 
     last = next

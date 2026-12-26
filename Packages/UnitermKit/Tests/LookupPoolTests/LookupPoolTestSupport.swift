@@ -200,7 +200,8 @@ extension LookupAppMessage {
     case .hello: return 0
     case .info(let request, _), .list(let request, _, _), .watch(let request, _, _),
       .stop(let request), .makeBookmark(let request, _), .resolveBookmark(let request, _),
-      .open(let request, _), .withdraw(let request), .reach(let request, _, _):
+      .open(let request, _), .openHeld(let request, _), .withdraw(let request),
+      .reach(let request, _, _):
       return request
     }
   }
@@ -218,6 +219,7 @@ extension LookupAppMessage {
     case .makeBookmark(_, let path): return "makeBookmark \(text(path))"
     case .resolveBookmark: return "resolveBookmark"
     case .open(_, let path): return "open \(text(path))"
+    case .openHeld(_, let path): return "openHeld \(text(path))"
     case .withdraw: return "withdraw"
     case .reach(_, let folder, let names): return "reach \(text(folder)) \(names.count)"
     }

@@ -538,3 +538,35 @@ tab files come last.
   file is unchanged.
 - **Crash reports:** `xctest` reports on this Mac came from an `sshd` session, and the tests of this part ran in the VM.
   The three inspected do not hold `XCTAutomationSupport`, so they do not count.
+
+### Scoped opens, clicked paths, and tab files
+
+- **What it does:** opens that a read scope limits are approved one name at a time, and the helper looks at each name
+  without following links. A path clicked in a terminal is checked and opened once. Saved tab files are read from the
+  checked file. One way of routing files is left. The lookup messages are now version 7.
+- **Checks on the final files:** `make fmt`, `make lint`, and `make check` pass. The full package run had 8,777 tests,
+  49 skipped and no failures. The UI run of six classes had 61 tests and no failures.
+- **Checks before the last review fixes:** ten more UI classes, `make test-helper-sandbox` with 33 tests, and `make
+  fuzz` with 37, with no failures. The fixes after them did not touch the helper or its messages.
+- **What widened:** the reach check over all of M6 added `PresentationUITests`, since slides and PDF pages under a run's
+  folder grant go through the changed file code. It passed twice.
+- **Review of the scope:** by trace, no way was found for a program to make uniterm or a helper open or read anything
+  outside its scope. Nine smaller findings came with it. The worst let a script that had ended keep its lookup and its
+  banner, and let two questions of one open come up at once.
+- **Second review:** files of one open could land in a new window while a late file asked its question. The fix has a
+  test that checks each window. The last fixes were tested and not reviewed again.
+- **ADR check:** three confirmed conflicts and four possible ones. A program's late question now waits in the banner, as
+  a user's does. The image viewer says Try Again. An ended script's lookups are withdrawn. The other four are new
+  entries under ADR Deviations, each a run best guess.
+- **Flaky tests:** `OpenWaitQuestionTests.testAMoveDuringTheReadOfAQuickFileCountsAsMovingOn` let a quick read run out
+  of patience on a slow machine. Its fixture now keeps the read quick. It is part of this commit, since it needs the new
+  fixture.
+- **Checks of M6 not met as written:** a clicked path past its lookup can still hold a thread, until M8 and M9. The home
+  folder is looked up even when it lies outside the scope. The user has not ruled on either.
+- **Gap in a test:** the test that records each lookup of a scoped open sees only what is sent to the helpers. That
+  uniterm makes none itself rests on reading the code.
+- **Still open:** a clicked file that is swapped for a link after its check can be loaded again by the text and map
+  viewers. Whether a clicked file should follow its path is the user's call. The bug file lists the choices.
+- **Crash reports:** the package runs list aborts of the build's own decoder and converter helpers, as earlier runs did.
+  Which tests cause them was not traced. None names uniterm.
+- **Test cost:** the project has no `test-cost` target.

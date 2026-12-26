@@ -165,7 +165,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
 
   /// What opens one path a driver's command names, inside the driver's read scope. Tests replace it
   /// with one that blocks.
-  var scopedOpener: WindowScripting.ScopedOpener = { ScopedOpen.open(path: $0, in: $1) }
+  var scopedOpener: WindowScripting.ScopedOpener = WindowSet.noScopedOpener
 
   /// The most path walks one driver run may have running at once.
   var maxDriverWalks = WindowScripting.defaultMaxWalksPerCaller

@@ -780,6 +780,19 @@ public final class WindowSet {
     }
   }
 
+  /// What opens a path inside a program's read scope, for scripts, controllers, and drivers. Every
+  /// window gets it as it opens. The app sets it to the one that asks the lookup helpers, and until
+  /// then every path is refused.
+  public var scopedOpener: WindowScripting.ScopedOpener = WindowSet.noScopedOpener {
+    didSet {
+      for controller in controllers { controller.scopedOpener = scopedOpener }
+    }
+  }
+
+  nonisolated static let noScopedOpener: WindowScripting.ScopedOpener = { _, _ in
+    .failure(.unavailable)
+  }
+
   /// What ends a driver's process if the app dies. Every window gets it as it opens. Without one,
   /// drivers run unguarded.
   public var childRegistrar: (any ChildRegistrar)? {
@@ -850,6 +863,7 @@ public final class WindowSet {
     controller.adoptionRequests = adoptionRequests
     controller.driverRunsRoot = driverRunsRoot
     controller.childRegistrar = childRegistrar
+    controller.scopedOpener = scopedOpener
     controller.permissionRequests = permissionRequests
     controller.clipboard = clipboard
     controller.routedOpener = routedOpener

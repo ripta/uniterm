@@ -183,6 +183,18 @@ public final class LookupServer: @unchecked Sendable {
         }
       }
 
+    case .openHeld(let request, let path):
+      return answer(request) { [self] _ in
+        switch operations.openHeld(path) {
+        case .success(let opened):
+          return Reply(
+            .opened(request: request, facts: opened.facts), descriptor: opened.descriptor)
+
+        case .failure(let failure):
+          return failed(request, failure, at: path)
+        }
+      }
+
     case .reach(let request, let folder, let names):
       return answer(request) { [self] entry in
         switch operations.reach(folder, names: names, wanted: { !isWithdrawn(entry) }) {

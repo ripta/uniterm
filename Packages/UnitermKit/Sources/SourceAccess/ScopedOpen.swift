@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import LookupWire
 
 /// Why a path was not opened inside a read scope.
 public enum ScopedOpenError: Error, Equatable, Sendable {
@@ -20,6 +21,10 @@ public enum ScopedOpenError: Error, Equatable, Sendable {
 
   /// Inside the scope, links nested deeper than the walk follows.
   case tooManyLinks
+
+  /// A lookup inside the scope, or of one of the scope's own folders, could not be completed, so
+  /// the path is neither in nor out. The text says why, and it names no place outside the scope.
+  case unchecked(String)
 
   /// The caller declared the power, but it does not stand for this run, as when the user allowed
   /// the run once. The caller knows its own grant, so this says nothing about any path.
@@ -52,7 +57,18 @@ public final class OpenedPath: @unchecked Sendable, Equatable {
   public let kind: Kind
 
   private let lock = NSLock()
+
+  /// What holds the descriptor: this object, or a file that a lookup helper passed, which closes
+  /// off the main thread once nothing holds it.
   private var descriptor: Int32
+  private var passed: LookupFile?
+
+  /// The content type a lookup helper gave for what it opened, or nil when it gave none.
+  public package(set) var contentType: String?
+
+  /// Which file a helper opened, set for a passed one.
+  private let identity: FileIdentity?
+
   private let scope: ReadScope
   private let protected: ProtectedLocations
 
@@ -66,6 +82,24 @@ public final class OpenedPath: @unchecked Sendable, Equatable {
     roots: [ScopedOpen.Root]
   ) {
     self.descriptor = descriptor
+    passed = nil
+    contentType = nil
+    identity = nil
+    self.kind = kind
+    self.scope = scope
+    self.protected = protected
+    self.roots = roots
+  }
+
+  /// Takes a file or folder that a lookup helper opened and passed.
+  package init(
+    passed: LookupFile, kind: Kind, contentType: String?, identity: FileIdentity, scope: ReadScope,
+    protected: ProtectedLocations, roots: [ScopedOpen.Root]
+  ) {
+    self.passed = passed
+    descriptor = passed.withDescriptor { $0 }
+    self.contentType = contentType
+    self.identity = identity
     self.kind = kind
     self.scope = scope
     self.protected = protected
@@ -73,7 +107,17 @@ public final class OpenedPath: @unchecked Sendable, Equatable {
   }
 
   deinit {
-    if descriptor >= 0 { Darwin.close(descriptor) }
+    if passed == nil, descriptor >= 0 { Darwin.close(descriptor) }
+  }
+
+  /// The passed file, for a viewer's first read. Nil for a folder, for a path this process opened
+  /// itself, and once the descriptor was handed over.
+  public var checkedFile: CheckedFile? {
+    lock.withLock {
+      guard case .file = kind, let passed, let identity else { return nil }
+
+      return CheckedFile(file: passed, identity: identity)
+    }
   }
 
   public static func == (lhs: OpenedPath, rhs: OpenedPath) -> Bool {
@@ -88,8 +132,10 @@ public final class OpenedPath: @unchecked Sendable, Equatable {
   /// Hands the descriptor over. The caller closes it, and this object closes nothing.
   public func takeDescriptor() -> Int32 {
     lock.withLock {
-      let taken = descriptor
+      // A passed file closes its own, so the caller gets a copy to close.
+      let taken = passed == nil ? descriptor : fcntl(descriptor, F_DUPFD_CLOEXEC, 0)
       descriptor = -1
+      passed = nil
 
       return taken
     }
@@ -198,15 +244,35 @@ public final class OpenedPath: @unchecked Sendable, Equatable {
 /// Anything outside the scope gets one error, `unavailable`. A path outside the scope, one that
 /// does not exist, and one a link leads out through look the same.
 public enum ScopedOpen {
-  static let maxLinks = 40
+  package static let maxLinks = 40
 
   /// A scope directory with its links resolved. The request is matched against it, and the walk
   /// starts in it.
-  struct Root: Sendable {
-    let written: [String]
-    let resolved: [String]
-    let resolvedPath: String
-    let comparison: PathComparison
+  package struct Root: Sendable {
+    package let written: [String]
+    package let resolved: [String]
+    package let resolvedPath: String
+    package let comparison: PathComparison
+
+    package init(
+      written: [String], resolved: [String], resolvedPath: String, comparison: PathComparison
+    ) {
+      self.written = written
+      self.resolved = resolved
+      self.resolvedPath = resolvedPath
+      self.comparison = comparison
+    }
+  }
+
+  /// Whether `names` lie in one of the roots and in no protected place that the root leaves out. A
+  /// walk asks it of each name before anything looks at the name.
+  package static func allows(_ names: [String], roots: [Root], protected: ProtectedLocations)
+    -> Bool
+  {
+    roots.contains { root in
+      root.comparison.isInside(names, root.resolved)
+        && protected.place(holding: names, strictlyInside: root.resolved) == nil
+    }
   }
 
   /// Opens `path` read-only. The caller owns the result.
@@ -287,11 +353,7 @@ public enum ScopedOpen {
     protected: ProtectedLocations, afterLookup: ((String) -> Void)?
   ) -> Result<OpenedPath, ScopedOpenError> {
     func allowed(_ names: [String]) -> Bool {
-      roots.contains { root in
-        root.comparison.isInside(names, root.resolved)
-          && protected.place(
-            holding: names, strictlyInside: root.resolved) == nil
-      }
+      allows(names, roots: roots, protected: protected)
     }
 
     // The root is canonical, so its last name is never a link. A link swapped in since it was
@@ -412,10 +474,7 @@ public enum ScopedOpen {
       let names = PathComparison.plainComponents(of: real)
     else { return false }
 
-    return roots.contains { root in
-      root.comparison.isInside(names, root.resolved)
-        && protected.place(holding: names, strictlyInside: root.resolved) == nil
-    }
+    return allows(names, roots: roots, protected: protected)
   }
 
   /// Judges an opened descriptor and keeps it, or closes it. It must be a regular file or a
@@ -442,14 +501,7 @@ public enum ScopedOpen {
       return .failure(.unavailable)
     }
 
-    guard let real = DescriptorPath.read(descriptor),
-      let names = PathComparison.plainComponents(of: real),
-      roots.contains(where: { root in
-        root.comparison.isInside(names, root.resolved)
-          && protected.place(
-            holding: names, strictlyInside: root.resolved) == nil
-      })
-    else {
+    guard holds(descriptor: descriptor, roots: roots, protected: protected) else {
       Darwin.close(descriptor)
 
       return .failure(.unavailable)
@@ -462,7 +514,7 @@ public enum ScopedOpen {
 
   /// The names of a path to walk, with empty names and `.` dropped. `..` stays, since the walk
   /// takes each one itself.
-  private static func names(of path: String) -> [String] {
+  package static func names(of path: String) -> [String] {
     path.split(separator: "/", omittingEmptySubsequences: true).map(String.init).filter {
       $0 != "."
     }
@@ -487,7 +539,7 @@ public enum ScopedOpen {
   /// The root a path begins in, as written or with its links resolved, and what is left of the
   /// path after it. The longest match wins. A path that climbs inside the part a root names
   /// matches nothing.
-  private static func start(of target: [String], roots: [Root]) -> (root: Root, rest: [String])? {
+  package static func start(of target: [String], roots: [Root]) -> (root: Root, rest: [String])? {
     var best: (root: Root, rest: [String])?
     var bestLength = -1
 
@@ -505,7 +557,7 @@ public enum ScopedOpen {
     return best
   }
 
-  private static func failure(_ code: Int32) -> ScopedOpenError {
+  package static func failure(_ code: Int32) -> ScopedOpenError {
     switch code {
     case ENOENT, ENOTDIR: return .missing
     case EACCES, EPERM: return .denied

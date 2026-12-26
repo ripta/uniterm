@@ -2,6 +2,7 @@ import AppKit
 import AppletFixtures
 import AppletKit
 import ImageViewerApplet
+import LookupTestSupport
 import MapViewerApplet
 import PaneModel
 import ScriptHost
@@ -40,6 +41,7 @@ final class ViewerOpenWindowTests: XCTestCase {
 
   private func makeFixture() throws -> ExecPaneFixture {
     let fixture = try ExecPaneFixture()
+    fixture.windows.scopedOpener = WindowScripting.scopedOpener(over: liveLookupPool())
     addTeardownBlock { @MainActor in fixture.cleanUp() }
     return fixture
   }

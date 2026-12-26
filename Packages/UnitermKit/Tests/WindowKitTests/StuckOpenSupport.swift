@@ -109,6 +109,11 @@ final class SlowRead: @unchecked Sendable {
   /// Whether the read has a question to ask before its pane opens.
   var asks = false
 
+  /// The one file whose read is held, or nil to hold every read.
+  var holdsOnly: String?
+
+  private var freed: Set<String> = []
+
   var started: [String] { condition.withLock { names } }
 
   func hold() {
@@ -122,13 +127,25 @@ final class SlowRead: @unchecked Sendable {
     }
   }
 
+  /// Lets one file's read end while the others stay held.
+  func release(_ name: String) {
+    condition.withLock {
+      _ = freed.insert(name)
+      condition.broadcast()
+    }
+  }
+
   func read(_ file: URL) -> PreparedSource {
     condition.lock()
     defer { condition.unlock() }
 
     names.append(file.lastPathComponent)
 
-    while held { condition.wait() }
+    while held, !freed.contains(file.lastPathComponent),
+      holdsOnly == nil || holdsOnly == file.lastPathComponent
+    {
+      condition.wait()
+    }
 
     let question =
       asks
@@ -148,6 +165,11 @@ final class StuckFixture {
   let slow: SlowDrive
   let pool: LookupPool
   let answered = LookCount()
+
+  /// What each applet was made from, in order, kept only while `keepsSources` is true. A kept one
+  /// holds its checked file open.
+  private(set) var sources: [SourceFile] = []
+  var keepsSources = false
 
   /// Whether each look was asked for again by the user, in order.
   let askedAgain = LookFlags()
@@ -175,6 +197,38 @@ final class StuckFixture {
   /// The titles of the prepared questions that were asked.
   private(set) var asked: [String] = []
 
+  /// What a prepared question is answered with.
+  var agrees = true
+
+  /// Keeps each prepared question up this long, so two that overlap are seen.
+  var questionStaysUp = Duration.zero
+
+  /// The most prepared questions that were up at once.
+  private(set) var mostQuestionsUp = 0
+  private var questionsUp = 0
+
+  /// How many waits for patience may run out. A later one never does, so a test can let one read
+  /// wait in the banner and the next one answer in time.
+  var expiringPatiences = Int.max
+  private(set) var patiences = 0
+
+  /// The waits for patience that never run out, by their count, so a test picks which reads wait in
+  /// the banner.
+  var lastingPatiences: Set<Int> = []
+
+  /// The wait for patience, by its count, from which the patience is held, so a test can act while
+  /// one read is still awaited.
+  var holdsPatienceAt: Int?
+
+  /// Runs as a prepared question goes up.
+  var asking: (String) -> Void = { _ in }
+
+  /// The question that stays up until this is cleared.
+  var holdsQuestion: String?
+
+  /// The window that wears a real sheet while a prepared question is up, when a test names one.
+  var sheetWindow: NSWindow?
+
   private(set) var opener: RoutedOpener!
 
   /// With `ambiguous`, two applets claim plain text, and the router asks `choose`.
@@ -192,7 +246,9 @@ final class StuckFixture {
       list: { _, _, _ in 0 },
       open: { path in
         path.hasPrefix(slow.mount + "/")
-          ? slow.open(path) : FakeOpened.file(path, contentType: "public.plain-text")
+          ? slow.open(path)
+          : FakeOpened.file(
+            path, contentType: path.hasSuffix(".png") ? "public.png" : "public.plain-text")
       })
 
     pool = LookupPool(
@@ -214,7 +270,8 @@ final class StuckFixture {
 
     let cancelled = cancelled
     let typeIDs = ambiguous ? ["viewer", "other"] : ["viewer"]
-    let factory: AppletSourceFactory = { source, start in
+    let factory: AppletSourceFactory = { [weak self] source, start in
+      if self?.keepsSources == true { self?.sources.append(source) }
       box.entries.append((source.url, start))
 
       let applet = FakeApplet()
@@ -225,7 +282,7 @@ final class StuckFixture {
 
     let reading = reading
     let preparation = AppletSourcePreparation(
-      prepare: { file, _ in .success(reading.read(file)) },
+      prepare: { file, _, _ in .success(reading.read(file)) },
       make: { _, file, start in try factory(SourceFile(file), start) })
 
     opener = RoutedOpener(
@@ -234,8 +291,14 @@ final class StuckFixture {
         AppletTypeDeclaration(
           typeID: $0, displayName: $0, symbolName: "doc.text",
           opens: [OpenedType("public.plain-text", rank: .owner)])
-      },
-      factories: Dictionary(uniqueKeysWithValues: typeIDs.map { ($0, factory) }),
+      } + [
+        // A picture is read by no preparation, so it is never queued behind a slow read.
+        AppletTypeDeclaration(
+          typeID: "picture", displayName: "picture", symbolName: "photo",
+          opens: [OpenedType("public.png", rank: .owner)])
+      ],
+      factories: Dictionary(
+        uniqueKeysWithValues: (typeIDs + ["picture"]).map { ($0, factory) }),
       look: { [askedAgain] file, again in
         askedAgain.add(again)
 
@@ -247,7 +310,13 @@ final class StuckFixture {
 
         return found
       },
+      lookShown: HelperFileLooker.shown(over: pool),
       patience: { [weak self] in
+        if await self?.startsAPatienceThatStays == true {
+          try? await Task.sleep(for: .seconds(3600))
+          return
+        }
+
         while !Task.isCancelled {
           let enough = await self?.isPatienceOver ?? true
 
@@ -271,16 +340,41 @@ final class StuckFixture {
       store: SavedChoiceStore(defaults: routing.defaults),
       chooser: { [weak self] _ in self?.choose() }, confirmBatch: confirmBatch,
       confirmPrepared: { [weak self] question, _ in
-        self?.asked.append(question.title)
-        return true
-      },
-      // Routing reads no path itself. Were it to, a read of the slow drive would hang here as it
-      // does there, on whatever thread made it.
-      pathKind: { file in
-        if file.path.hasPrefix(slow.mount + "/") { _ = slow.open(file.path) }
-
-        return PathInspector.kind(of: file)
+        await self?.ask(question.title) ?? false
       })
+  }
+
+  private var startsAPatienceThatStays: Bool {
+    patiences += 1
+
+    if patiences == holdsPatienceAt { holdsPatience = true }
+
+    return patiences > expiringPatiences || lastingPatiences.contains(patiences)
+  }
+
+  private func ask(_ title: String) async -> Bool {
+    asked.append(title)
+    questionsUp += 1
+    mostQuestionsUp = max(mostQuestionsUp, questionsUp)
+
+    let sheet = sheetWindow.map { window in
+      let sheet = NSWindow()
+      window.beginSheet(sheet, completionHandler: nil)
+      return (window, sheet)
+    }
+    asking(title)
+
+    try? await Task.sleep(for: questionStaysUp)
+
+    while holdsQuestion == title {
+      try? await Task.sleep(for: .milliseconds(10))
+    }
+
+    if let (window, sheet) = sheet { window.endSheet(sheet) }
+
+    questionsUp -= 1
+
+    return agrees
   }
 
   private var isPatienceOver: Bool { !holdsPatience && answered.value >= healthy }

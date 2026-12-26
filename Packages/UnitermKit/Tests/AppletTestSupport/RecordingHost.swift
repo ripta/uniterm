@@ -235,6 +235,16 @@ public final class RecordingHost: AppletHost {
     openedFiles.append(file)
   }
 
+  /// Stands for the window's check of a shown path. A test holds or fails it here, and false means
+  /// the check found nothing to open.
+  public var checkShownPath: (String) async -> Bool = { _ in true }
+
+  public func applet(_ applet: any Applet, openShown shown: ShownPath) async {
+    guard await checkShownPath(shown.path), !shown.lifetime.hasEnded, shown.admit() else { return }
+
+    openedFiles.append(URL(fileURLWithPath: shown.path, isDirectory: false))
+  }
+
   /// The links the applet asked the pane to open, in order, with the request each came in.
   public private(set) var requests: [LinkRequest] = []
   public var openedLinks: [URL] { requests.map(\.url) }

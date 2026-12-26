@@ -33,24 +33,32 @@ covers every way in.
 
 ## Fixed So Far
 
-Still open. UTERM-089 moves the look that picks a file's applet into the lookup helper, for the File Explorer, a drop
-on a window, File > Open, Open With, Launch Services, and `uniterm open`, and for a drop on a viewer's pane, a viewer's
-Open in This Pane, and its Open button. Opens stuck on a dead drive no longer delay a file of another drive.
-`StuckOpenTests` covers that with more stuck files than there are shared threads. It fails when routing reads a stuck
-path through its path reader before the looks. It cannot catch a direct system call added to the looker, since no test
-can hang one. That the looker only asks the lookup pool rests on its code.
+Still open. UTERM-089 moves the look that picks a file's applet into a lookup helper for each drive, for every way in:
+the File Explorer, a drop on a window or a viewer's pane, File > Open, Open With, a viewer's Open button, Launch
+Services, `uniterm open`, a path clicked in a terminal, a saved tab file, and a program's `open-file`. A scoped path of
+a program or a driver is walked there too. Opens stuck on a dead drive no longer delay a file of another drive.
+`StuckOpenTests` and `ScopedLookupOpenTests` cover that with more stuck opens than there are shared threads. The router
+reads nothing from disk itself.
 
 Still open:
 
-- A program's `open-file`, a path clicked in a terminal, and a saved tab file still look at the path from uniterm.
 - A viewer's first read of a file it was routed or handed in its pane is from the file the helper opened, but the read
-  itself can still block on a dead drive, on the thread it used before.
+  itself can still block on a dead drive, on the thread it used before. UTERM-089 M9 gives viewers' reads turns for each
+  drive.
 - Two looks at the path still run from uniterm before that read, on Swift's shared threads. Every viewer resolves the
   path first. The data and image viewers then compare it with the file they were handed, through `FileIdentity.at`, to
   say that it was replaced. Moving that comparison alone would free no thread, since the resolver runs before it and the
-  read after it on the same one. Both go with the viewers' reads.
+  read after it on the same one. Both go with the viewers' reads, in M9.
+- A tab file's read runs on a queue of its drive's own, and a call stuck there holds that one thread. M9 gives it a
+  turn with the other reads.
 - A text, data, or map file that was let go is looked at again before its tab waits its turn to read. A file past the
   limit of 64 held files is looked at once more at its turn, so a drive that stops answering between those two looks
   holds that turn.
 - A viewer's later reads, its watches, and its restore still go by path from uniterm. So does the look for a new image
-  folder and a saved bookmark.
+  folder and a saved bookmark. UTERM-089 M8 and M9 cover these.
+- One walk in `ScopedOpen` still runs from uniterm. It opens the members of a folder that a program's open showed in the
+  image viewer. UTERM-089 M9 covers that read.
+- The image viewer opens a file's parent folder with the same walk, to list its images, under a read scope. UTERM-089 M8
+  covers viewers' folder listings.
+- `ImageFolderGrant` reads the images of a controller's input folder with that walk, on Swift's shared threads. UTERM-089
+  M9 is the nearest milestone. Neither its checks nor M8's name this read.

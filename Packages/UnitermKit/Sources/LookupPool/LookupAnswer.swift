@@ -36,6 +36,9 @@ public enum Lookup: Sendable {
   /// Opens a regular file for reading, or says that the path is a folder.
   case open(LookupPath)
 
+  /// As `open`, but a folder comes open too, so its reader never opens it by path.
+  case openHeld(LookupPath)
+
   /// Whether a folder, and each of these names in it, still answers. No link or mount point among
   /// them is looked past, since each may lead to another drive.
   case reach(in: LookupPath, names: [Data])
@@ -66,13 +69,19 @@ public struct LookupOpened: Sendable {
   /// another of its hard links.
   public var realPath: LookupPath?
 
-  /// The open file, or nil for a folder.
+  /// The open file, or nil for a folder, unless `openHeld` asked for it.
   public var file: LookupFile?
 
-  public init(info: LookupInfo, realPath: LookupPath?, file: LookupFile?) {
+  /// Whether the volume of what was opened tells names apart by case.
+  public var isCaseSensitive: Bool
+
+  public init(
+    info: LookupInfo, realPath: LookupPath?, file: LookupFile?, isCaseSensitive: Bool = true
+  ) {
     self.info = info
     self.realPath = realPath
     self.file = file
+    self.isCaseSensitive = isCaseSensitive
   }
 }
 

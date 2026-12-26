@@ -292,6 +292,10 @@ let package = Package(
     .executableTarget(
       name: "LookupPoolHostFixture", dependencies: ["HelperHost", "LookupPool", "LookupWire"],
       path: "Tests/LookupPoolHostFixture"),
+    // What a test of routing reads from its own disk, in place of a lookup helper.
+    .target(
+      name: "RoutingTestSupport", dependencies: ["AppletKit", "FileRouting"],
+      path: "Tests/RoutingTestSupport"),
     // Lookup pools for the tests of what asks them.
     .target(
       name: "LookupTestSupport",
@@ -446,7 +450,8 @@ let package = Package(
       ]),
     .testTarget(name: "StatusKitTests", dependencies: ["StatusKit"]),
     .testTarget(
-      name: "FileRoutingTests", dependencies: ["FileRouting", "AppletKit", "DefaultsTestSupport"]),
+      name: "FileRoutingTests",
+      dependencies: ["FileRouting", "AppletKit", "DefaultsTestSupport", "RoutingTestSupport"]),
     .testTarget(
       name: "AppletCatalogTests",
       dependencies: [
@@ -455,7 +460,7 @@ let package = Package(
         "Preferences", "BrowserTestSupport", "TerminalApplet", "ReplApplet", "DataViewerApplet",
         "MapViewerApplet", "CanvasApplet", "FileExplorerApplet",
         "ImageViewerApplet", "TextViewerApplet", "QuestionsApplet", "DefaultsTestSupport",
-        "TerminalSurface", "Theme",
+        "TerminalSurface", "Theme", "RoutingTestSupport",
       ]),
     // Ends a test process whose `swift test` is gone, so a hung test cannot outlive a cancelled
     // run. Every test target links into one bundle, so one test target's dependency guards all.
@@ -627,7 +632,7 @@ let package = Package(
         "BrowserApplet", "BrowserInspector", "BrowserModel", "AppletKit", "AppletFixtures",
         "DirectoryTestSupport", "Preferences", "ProcessInspection", "ProcessTestSupport",
         "StatusKit", "Theme", "HelperHost", "ListWire", "ListConverterHelper", "EasyListConversion",
-        "BrowserTestSupport", "AppletTestSupport", "LogTestSupport",
+        "BrowserTestSupport", "AppletTestSupport", "LogTestSupport", "LookupWire", "SourceAccess",
       ]),
     .testTarget(
       name: "BrowserInspectorTests",
@@ -709,6 +714,7 @@ let package = Package(
         "DirectoryTestSupport",
         "TerminalApplet", "AppletKit", "StatusKit", "TerminalSurface", "Theme", "WindowKit",
         "Preferences", "AppletTestSupport", "ScriptHost", "ScriptWire", "DefaultsTestSupport",
+        "SourceAccess",
       ]),
     .testTarget(
       name: "SettingsKitTests", dependencies: ["SettingsKit", "Preferences", "DefaultsTestSupport"]),
@@ -723,7 +729,8 @@ let package = Package(
     .testTarget(
       name: "WindowKitTests",
       dependencies: [
-        "DirectoryTestSupport", "LookupHelper", "LookupPool", "LookupTestSupport", "LookupWire",
+        "RoutingTestSupport", "DirectoryTestSupport", "LookupHelper", "LookupPool",
+        "LookupTestSupport", "LookupWire",
         "WindowKit", "Theme", "Preferences", "StatusKit", "AppletKit", "PaneModel", "LayoutKit",
         "FileRouting", "GeoData", "PlaceSearch", "ScriptHost", "ScriptWire", "ScriptTestSupport",
         "AppletFixtures", "ExecDriver", "ExecTestSupport", "ScriptHelper", "ControllerPackage",

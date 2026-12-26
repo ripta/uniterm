@@ -1,5 +1,6 @@
 import AppletKit
 import FileRouting
+import RoutingTestSupport
 import XCTest
 
 /// Proves symlinks resolve to their target's kind and type against the system's real database. A

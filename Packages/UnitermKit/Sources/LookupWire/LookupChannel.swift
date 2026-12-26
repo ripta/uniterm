@@ -5,7 +5,7 @@ import Foundation
 public struct LookupIncoming: Sendable {
   public let message: LookupHelperMessage
 
-  /// Set for the `opened` of a regular file, and for no other message.
+  /// Set for the `opened` of a regular file or of a folder that is passed, and for no other message.
   public let file: LookupFile?
 
   /// True for an `opened` whose file was let go with no check, since too many checks of its device
@@ -118,10 +118,11 @@ public final class LookupChannel: Sendable {
 
       if case .opened(_, let facts) = message {
         device = facts.info.device
-        opened = facts.info
+
+        if facts.info.kind == .regularFile || facts.passesFolder { opened = facts.info }
       }
 
-      if let opened, opened.kind == .regularFile {
+      if let opened {
         guard passed.count == 1 else {
           throw WireError.badValue("an opened file did not come with its message")
         }

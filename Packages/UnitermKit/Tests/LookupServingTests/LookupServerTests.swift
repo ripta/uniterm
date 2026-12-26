@@ -70,6 +70,7 @@ private struct ScriptedLookups: LookupOperations {
   var onLink: @Sendable (LookupPath) -> LookupLink? = { _ in nil }
 
   func open(_ path: LookupPath) -> Result<LookupOpenedFile, LookupFailure> { onOpen(path) }
+  func openHeld(_ path: LookupPath) -> Result<LookupOpenedFile, LookupFailure> { onOpen(path) }
 
   func link(on path: LookupPath) -> LookupLink? { onLink(path) }
 }

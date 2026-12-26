@@ -192,6 +192,7 @@ extension LookupPool {
       case .makeBookmark: return .makeBookmark(request: number, path: at)
       case .resolveBookmark(let data, _): return .resolveBookmark(request: number, bookmark: data)
       case .open: return .open(request: number, path: at)
+      case .openHeld: return .openHeld(request: number, path: at)
       case .reach(_, let names): return .reach(request: number, folder: at, names: names)
       }
     }

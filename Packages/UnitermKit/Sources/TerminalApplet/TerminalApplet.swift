@@ -365,11 +365,6 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
     RemoteClientWatcher(root: root, found: found)
   }
 
-  /// Checks that a clicked path is still the file the pane showed. Tests replace it.
-  var verifyLink: @Sendable (String) async -> TerminalLinkRefusal? = { path in
-    await LinkClickVerifier.verify(path)
-  }
-
   /// The check and the open of the last click on a path, or the send of the last web link. A test
   /// waits on it.
   private(set) var linkClick: Task<Void, Never>?
@@ -2005,8 +2000,9 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
   /// Handles a click on a link. A click opens only a target that the preview showed.
   ///
   /// A web address goes to the window as the user's link, from this pane, on remote output too. A
-  /// path opens only when the tab holds no output that may be remote. It is then checked against
-  /// the file system off the main thread, and routed as an open from this pane.
+  /// path opens only when the tab holds no output that may be remote. The window then checks it and
+  /// routes it as an open from this pane, and the pane judges remote output once more before
+  /// anything opens.
   ///
   /// Anything else says why nothing opened, except another scheme, which does nothing.
   @discardableResult
@@ -2062,29 +2058,26 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
       tab.verifyingLink = true
 
       let id = tab.id
-
-      return Task { @MainActor [weak self, verifyLink] in
-        let refusal = await verifyLink(path)
+      let shown = ShownPath(path: path, lifetime: tab.lifetime) { [weak self] in
+        guard let self, let tab = self.tabByID(id) else { return false }
 
         tab.verifyingLink = false
-
-        guard let self, let tab = self.tabByID(id) else { return }
-
-        if let refusal {
-          Self.linkLog.debug(
-            "click outcome=verify-refused reason=\(String(describing: refusal), privacy: .public)")
-          self.refuse(refusal)
-          return
-        }
 
         guard tab.remoteSource == nil else {
           Self.linkLog.debug("click outcome=remote-after-verify")
           self.refuse(.remoteOutput)
-          return
+          return false
         }
 
         Self.linkLog.debug("click outcome=open")
-        self.host?.applet(self, open: URL(fileURLWithPath: path, isDirectory: false))
+
+        return true
+      }
+
+      return Task { @MainActor [weak self] in
+        if let self, let host = self.host { await host.applet(self, openShown: shown) }
+
+        tab.verifyingLink = false
       }
     }
   }

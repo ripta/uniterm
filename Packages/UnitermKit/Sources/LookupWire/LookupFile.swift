@@ -95,13 +95,14 @@ public final class LookupFileChecks: Sendable {
     return true
   }
 
-  /// A regular file, and the one the message describes. Its size and date are not compared, since a
-  /// file that is being written changes both.
+  /// A regular file or a folder, as the message says, and the one it describes. Its size and date are
+  /// not compared, since a file that is being written changes both.
   func verify(_ descriptor: Int32, is info: LookupInfo) throws {
     var found = stat()
+    let kind = info.kind == .folder ? S_IFDIR : S_IFREG
 
-    guard status(descriptor, &found) == 0, found.st_mode & S_IFMT == S_IFREG else {
-      throw WireError.badValue("a passed file that is not a regular file")
+    guard status(descriptor, &found) == 0, found.st_mode & S_IFMT == kind else {
+      throw WireError.badValue("a passed file that is not of the kind its message says")
     }
 
     guard UInt64(UInt32(bitPattern: found.st_dev)) == info.device, found.st_ino == info.inode else {

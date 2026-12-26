@@ -834,6 +834,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       })
     windowSet = windows
     windows.childRegistrar = childGuard
+    windows.scopedOpener = WindowScripting.scopedOpener(over: lookupPool)
 
     // UI tests set `UNITERM_PRESENTER_DISPLAYS` to `one`. The presenter then sees one display, so a
     // test run never moves a window onto a second screen or into full screen on the host.
@@ -889,6 +890,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     routedOpener = RoutedOpener(
       windows: windows, declarations: BuiltInApplets.declarations, factories: sourceFactories,
       look: Self.makeFileLooker(debugEnvironment, looking: lookupPool),
+      lookShown: HelperFileLooker.shown(over: lookupPool),
       preparations: preparations, tabbedTypes: BuiltInApplets.filesAsTabs,
       pageLoadingTypes: BuiltInApplets.pageLoadingTypes,
       store: SavedChoiceStore(defaults: defaults))

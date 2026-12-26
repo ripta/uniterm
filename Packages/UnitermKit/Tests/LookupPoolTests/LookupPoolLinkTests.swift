@@ -336,7 +336,7 @@ extension LookupAppMessage {
   fileprivate var path: String {
     switch self {
     case .info(_, let path), .list(_, _, let path), .watch(_, _, let path), .open(_, let path),
-      .makeBookmark(_, let path), .reach(_, let path, _):
+      .openHeld(_, let path), .makeBookmark(_, let path), .reach(_, let path, _):
       return String(decoding: path.bytes, as: UTF8.self)
 
     case .hello, .stop, .resolveBookmark, .withdraw:

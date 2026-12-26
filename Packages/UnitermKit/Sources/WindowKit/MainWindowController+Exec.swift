@@ -611,6 +611,7 @@ extension MainWindowController {
   /// run's questions end with it.
   func endDriverPowers(of attachment: ExecAttachment) {
     attachment.resetPowers()
+    attachment.walks.cancelAll()
 
     // A reply built under the read grant fails with it, whichever path ended the grant.
     dispatcher.revalidatePending()
@@ -626,6 +627,7 @@ extension MainWindowController {
   /// close shuts the child down.
   func execPaneClosed(_ pane: NodeID) {
     if let attachment = execAttachments.removeValue(forKey: pane) {
+      attachment.walks.cancelAll()
       attachment.discardPendingPackage()
       releaseDriverOwner(of: attachment)
     }

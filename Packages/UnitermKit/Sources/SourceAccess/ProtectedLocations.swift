@@ -55,7 +55,15 @@ public struct ProtectedLocations: Sendable, Equatable {
   /// The same places, and the places under the home folder with its links resolved. A walk works
   /// with resolved paths, so a home folder reached through a link must be named in both forms.
   public func resolvingLinks() -> ProtectedLocations {
-    guard let resolved = RealPath.of(home).value, resolved != home else { return self }
+    guard let resolved = RealPath.of(home).value else { return self }
+
+    return adding(resolvedHome: resolved)
+  }
+
+  /// The same places, and those under `resolved`, which is where the home folder leads. A caller
+  /// that asked a lookup helper where that is passes it here, and reads no disk.
+  package func adding(resolvedHome resolved: String) -> ProtectedLocations {
+    guard resolved != home else { return self }
 
     var result = ProtectedLocations(home: resolved)
 

@@ -52,6 +52,7 @@ final class ExecDriverReadTests: XCTestCase {
 
   private func makeFixture() throws -> ExecPaneFixture {
     let fixture = try ExecPaneFixture()
+    fixture.windows.scopedOpener = WindowScripting.scopedOpener(over: liveLookupPool())
     addTeardownBlock { @MainActor in fixture.cleanUp() }
     return fixture
   }
@@ -535,7 +536,7 @@ final class ExecDriverReadTests: XCTestCase {
 
     controller.maxDriverWalks = 2
     controller.scopedOpener = { path, scope in
-      release.wait()
+      await held(by: release)
 
       return ScopedOpen.open(path: path, in: scope)
     }
@@ -561,7 +562,9 @@ final class ExecDriverReadTests: XCTestCase {
       try XCTUnwrap(fixture.windows.permissionRequests.rows.first?.id), .allowForSession)
 
     await waitUntil("the third walk is refused") {
-      history(controller).contains("error message: uniterm cannot read that path for you")
+      history(controller).contains(
+        "error message: That path could not be checked. Too many earlier paths are still being "
+          + "looked up.")
     }
 
     XCTAssertEqual(history(controller).filter { $0 == "clipboard text: inside" }.count, 0)

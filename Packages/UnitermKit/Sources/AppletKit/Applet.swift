@@ -203,10 +203,18 @@ public protocol AppletHost: AnyObject {
   /// Reports that a session ended in the given tab. The host removes the session root.
   func applet(_ applet: any Applet, sessionEnded tab: AppletTabID, pid: pid_t, started: Int)
 
-  /// The user clicked a path in the pane, and the pane checked that the path is the file it
-  /// showed. The host walks outward from this pane to the nearest pane that opens the file, as it
-  /// does for the user's File > Open, and opens it in a new pane beside this one when none does.
+  /// The user asked to open a file the pane lists. The host walks outward from this pane to the
+  /// nearest pane that opens the file, as it does for the user's File > Open, and opens it in a new
+  /// pane beside this one when none does.
   func applet(_ applet: any Applet, open file: URL)
+
+  /// The user clicked a path the pane showed as text. The host checks through a lookup helper that the
+  /// path is still the file or folder it names, with no link on the way, and opens what that check
+  /// opened. It then walks as `open` does.
+  ///
+  /// The call returns once the open is settled or given up, which includes a wait the user can
+  /// cancel.
+  func applet(_ applet: any Applet, openShown shown: ShownPath) async
 
   /// The user dropped files on the pane, outside anything in it that takes a drop itself. The host
   /// opens them as one batch from this pane, as it does a drop on the Dock icon, so each walks to
@@ -253,6 +261,11 @@ extension AppletHost {
 
   /// A host that has no way to open files says so, so a click never fails silently.
   public func applet(_ applet: any Applet, open file: URL) {
+    self.applet(applet, post: .warning, text: "uniterm cannot open files from this pane.")
+  }
+
+  /// A host that has no way to open files says so, so a click never fails silently.
+  public func applet(_ applet: any Applet, openShown shown: ShownPath) async {
     self.applet(applet, post: .warning, text: "uniterm cannot open files from this pane.")
   }
 
