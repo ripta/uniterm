@@ -499,6 +499,10 @@ ci-changes:
 ci-tested-tree:
 	bash scripts/ci-tested-tree.sh
 
+.PHONY: ci-rerun-unstarted
+ci-rerun-unstarted:
+	bash scripts/ci-rerun-unstarted.sh
+
 .PHONY: ci-result
 ci-result:
 	bash scripts/ci-result.sh
