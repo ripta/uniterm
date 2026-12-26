@@ -42,6 +42,9 @@ public final class DirectoryWaitingView: NSView {
   /// What the heading says of a folder that was checked again and is not there.
   public static let goneHeading = "This folder is gone"
 
+  /// What the heading says of a folder that failed a check and passed a later one.
+  public static let answeringHeading = "This folder answers again"
+
   private let waitingHeading: String
   private let heading = NSTextField(labelWithString: "")
   private let folderLabel = NSTextField(labelWithString: "")
@@ -100,8 +103,16 @@ public final class DirectoryWaitingView: NSView {
     super.mouseDown(with: event)
   }
 
+  /// True when a later check found the folder and started nothing, so the failure says what the
+  /// user can do now.
+  public var isFolderAnswering = false {
+    didSet { showHeading() }
+  }
+
   private func showHeading() {
-    let failed = isFolderGone ? Self.goneHeading : Self.failedHeading
+    let failed =
+      isFolderGone
+      ? Self.goneHeading : isFolderAnswering ? Self.answeringHeading : Self.failedHeading
     heading.stringValue = failure == nil ? waitingHeading : failed
   }
 

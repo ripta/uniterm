@@ -432,6 +432,94 @@ final class TerminalUncheckedTests: XCTestCase {
     }
   }
 
+  // MARK: Programs
+
+  private func restoredProgram() throws -> (TerminalApplet, NSWindow) {
+    let host = RecordingHost()
+    hosts.append(host)
+
+    let applet = try TerminalApplet(
+      engine: engine,
+      restoring: TerminalDescription(
+        mode: .program, command: "make deploy", tabs: [.init(workingDirectory: "/dead/share")]
+      ).appletDescription(),
+      directories: looks.resolver(home: "/synthetic/home"))
+    applet.host = host
+    retained.append(applet)
+
+    return (applet, window(holding: applet))
+  }
+
+  /// Catches a restored program that runs because a check nobody asked for found its folder. The
+  /// user asked for it once, and that check failed.
+  func testAnAutomaticCheckNeverStartsAProgram() async throws {
+    let (applet, window) = try restoredProgram()
+    var said: [String] = []
+
+    applet.postAnnouncement = { said.append($0) }
+    applet.start(origin: .user)
+    applet.runPendingProgram()
+    await looks.waitForAsked(1)
+    looks.answer("/dead/share", .unchecked("Why."))
+    await applet.settleStarts()
+
+    XCTAssertEqual(engine.sessions.count, 0)
+
+    applet.focus()
+    await looks.waitForAsked(2)
+    looks.answer("/dead/share", .folder)
+    await applet.settleStarts()
+
+    XCTAssertEqual(engine.sessions.count, 0, "the program ran by itself")
+    XCTAssertFalse(applet.waitingView.isHidden)
+    XCTAssertEqual(applet.waitingView.shownHeading, "This folder answers again")
+    XCTAssertEqual(applet.waitingView.failure, "Choose Try Again to run the program.")
+    XCTAssertTrue(applet.canTryAgain)
+    XCTAssertTrue(window.firstResponder === applet.waitingView)
+    XCTAssertEqual(
+      said.last,
+      "This folder answers again. /dead/share. Choose Try Again to run the program.")
+
+    applet.tryAgain()
+    await looks.waitForAsked(3)
+    looks.answer("/dead/share", .folder)
+    await applet.settleStarts()
+
+    XCTAssertEqual(engine.sessions.map(\.launch.workingDirectory.path), ["/dead/share"])
+  }
+
+  /// Catches the same for the check that runs at the end of a wait.
+  func testTheCheckAtTheEndOfAWaitNeverStartsAProgram() async throws {
+    var time = SuspendingClock.now
+    let (applet, window) = try restoredProgram()
+    let pauses = HeldPauses()
+    applet.now = { time }
+    applet.pause = { try await pauses.pause($0) }
+
+    applet.start(origin: .user)
+    applet.runPendingProgram()
+    await looks.waitForAsked(1)
+    looks.answer("/dead/share", .unchecked("Why."))
+    await applet.settleStarts()
+
+    applet.focus()
+    await looks.waitForAsked(2)
+    looks.answer("/dead/share", .unchecked("Why."))
+    await applet.settleStarts()
+
+    applet.focus()
+    await settle { !pauses.asked.isEmpty }
+    time += .seconds(1)
+    pauses.endAll()
+    await settle { applet.checksOut == 1 }
+    await looks.waitForAsked(3)
+    looks.answer("/dead/share", .folder)
+    await applet.settleStarts()
+
+    XCTAssertEqual(engine.sessions.count, 0, "the program ran by itself")
+    withExtendedLifetime(window) {}
+  }
+
   // MARK: Withdrawal
 
   private func waiting(_ paths: [String]) async throws -> TerminalApplet {

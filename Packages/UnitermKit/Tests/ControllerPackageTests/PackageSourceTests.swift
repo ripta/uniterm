@@ -233,14 +233,4 @@ extension PackageSourceTests {
       )
     }
   }
-
-  /// Catches a launch scope's program that is compared by a repaired real path, which is another
-  /// program's.
-  func testARealPathThatIsNotUTF8ResolvesToNoProgram() {
-    let bytes = Array("/bin/l".utf8) + [0xFF]
-
-    XCTAssertNil(HostLaunchScope.resolved("/anything", reading: { _ in bytes }))
-    XCTAssertEqual(
-      HostLaunchScope.resolved("/anything", reading: { _ in Array("/bin/ls".utf8) }), "/bin/ls")
-  }
 }

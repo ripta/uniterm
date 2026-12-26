@@ -7,6 +7,20 @@ import StatusKit
 
 /// A controller run that the app verified and that waits for the user's review of its powers. Its
 /// snapshot is kept until the run is admitted or refused.
+/// What a controller's approval covered a launch with.
+public struct LaunchCover: Sendable {
+  /// Where the launch's folder led when it was judged.
+  public let folder: String
+
+  /// The host launches the run's standing approval held then.
+  public let approval: Set<ControllerPermission>
+
+  public init(folder: String, approval: Set<ControllerPermission>) {
+    self.folder = folder
+    self.approval = approval
+  }
+}
+
 struct WaitingAdmission {
   let connection: ScriptConnection
   let artifact: RunArtifact
@@ -59,7 +73,7 @@ public struct ControllerReview: Identifiable, Equatable, Sendable {
   public let identity: ControllerIdentity
 
   /// Every requested power, sorted.
-  public let requested: [ControllerPermission]
+  public internal(set) var requested: [ControllerPermission]
 
   /// The powers a remembered policy for this controller does not cover yet, when one exists. The
   /// review shows them as what is new.
@@ -76,9 +90,41 @@ public struct ControllerReview: Identifiable, Equatable, Sendable {
   /// replace them, which ends a live run of each.
   public let older: [ControllerPolicy]
 
-  /// False when the policy file cannot take a new policy, so only Allow once and Allow for this
-  /// session are offered.
-  public let canRemember: Bool
+  /// False when the policy file cannot take a new policy, or a folder of the request could not be
+  /// checked, so only Allow once and Allow for this session are offered.
+  public var canRemember: Bool { storeTakesPolicy && uncheckedNotice == nil }
+
+  private let storeTakesPolicy: Bool
+
+  /// Why each read-scope directory that could not be checked was not, by the directory as written.
+  public internal(set) var uncheckedFolders: [String: String] = [:]
+
+  /// True when the home folder could not be checked, so the protected places of an input folder
+  /// are not all known.
+  public internal(set) var homeUnchecked = false
+
+  /// Why the input folder could not be checked when the run declared it. Its names are then
+  /// compared exactly, and nothing of the review is remembered.
+  public internal(set) var inputFolderUnchecked: String?
+
+  /// What could not be checked, for the user, or nil when everything was.
+  public var uncheckedNotice: String? {
+    var lines = uncheckedFolders.keys.sorted().map { folder in
+      "The folder \(folder) could not be checked. \(uncheckedFolders[folder] ?? "")"
+    }
+
+    if let inputFolderUnchecked {
+      let folder = ScriptHost.inputFolder(in: requested) ?? "of the input file"
+
+      lines.append("The folder \(folder) could not be checked. \(inputFolderUnchecked)")
+    }
+
+    if homeUnchecked { lines.append("Your home folder could not be checked.") }
+
+    guard !lines.isEmpty else { return nil }
+
+    return (lines + ["Nothing can be remembered now."]).joined(separator: " ")
+  }
 
   /// Why nothing can be remembered, or why the policy file grants nothing.
   public let notice: String?
@@ -142,7 +188,7 @@ public struct ControllerReview: Identifiable, Equatable, Sendable {
     self.revises = revises
     self.versionOf = versionOf ?? identity.controllerID
     self.older = older
-    self.canRemember = canRemember
+    storeTakesPolicy = canRemember
     self.notice = notice
     self.waiting = waiting
   }
@@ -212,7 +258,7 @@ extension ScriptHost {
   }
 
   /// The folder of the input file a request holds, when it holds one, with its volume's rule.
-  static func inputFolderScope(
+  nonisolated static func inputFolderScope(
     in permissions: some Collection<ControllerPermission>
   ) -> InputFolderScope? {
     for permission in permissions {
@@ -223,7 +269,9 @@ extension ScriptHost {
   }
 
   /// The path of the folder of the input file a request holds, when it holds one.
-  static func inputFolder(in permissions: some Collection<ControllerPermission>) -> String? {
+  nonisolated static func inputFolder(in permissions: some Collection<ControllerPermission>)
+    -> String?
+  {
     inputFolderScope(in: permissions)?.folder
   }
 
@@ -264,6 +312,20 @@ extension ScriptHost {
     }) {
       controllerReviews[index].waiting.append(peer)
       controllerReviews[index].claims[peer.0] = waiting.claim
+
+      // An answer that nothing could be checked is not kept, so a new run looks again. The run
+      // that joins has just looked at its input folder, and its answer replaces the review's.
+      if controllerReviews[index].inputFolderUnchecked != nil || trust.folderUnchecked != nil {
+        controllerReviews[index].inputFolderUnchecked = trust.folderUnchecked
+
+        if trust.folderUnchecked == nil { controllerReviews[index].requested = requested }
+      }
+
+      if !controllerReviews[index].uncheckedFolders.isEmpty
+        || controllerReviews[index].homeUnchecked
+      {
+        resolveReads(ofReview: controllerReviews[index].id, requested: requested)
+      }
     } else {
       lastReviewID += 1
 
@@ -286,6 +348,7 @@ extension ScriptHost {
           extendsExternal: waiting.external ? [] : trust.extendedChoices,
           claims: waiting.claim.map { [peer.0: $0] } ?? [:],
           isQuestions: sessions[peer.0]?.kind == .questionOnly))
+      controllerReviews[controllerReviews.count - 1].inputFolderUnchecked = trust.folderUnchecked
       resolveReads(ofReview: lastReviewID, requested: requested)
     }
 
@@ -299,32 +362,35 @@ extension ScriptHost {
     pendingChanged()
   }
 
-  /// Resolves the links of a review's read-scope directories off the main thread, then lets the
-  /// panel name the protected places a link leads into.
+  /// Looks up where a review's folders lead, then lets the panel name the protected places a link
+  /// leads into, and the folders that could not be checked.
   private func resolveReads(ofReview id: UInt64, requested: [ControllerPermission]) {
     var directories: [String] = []
 
     for case .pathRead(let scope) in requested.map(\.kind) { directories += scope.directories }
 
-    let scope = directories.isEmpty ? nil : try? ReadScope(directories: Array(Set(directories)))
+    for case .hostLaunch(let scope) in requested.map(\.kind) { directories.append(scope.directory) }
+
     let hasFolder = requested.contains { $0.isInputFolder }
 
-    guard scope != nil || hasFolder else { return }
+    guard !directories.isEmpty || hasFolder else { return }
 
-    Task { @MainActor [weak self] in
-      let (resolved, protected) = await Task.detached {
-        () -> ([String: String], ProtectedLocations?) in
-        (
-          scope?.resolvedDirectories() ?? [:],
-          hasFolder ? ProtectedLocations.current.resolvingLinks() : nil
-        )
-      }.value
+    let resolve = folderResolver
 
-      guard let self, let index = controllerReviews.firstIndex(where: { $0.id == id }) else {
-        return
-      }
+    reviewLooks[id]?.cancel()
+    reviewLooks[id] = Task { @MainActor [weak self, directories] in
+      async let found = ResolvedFolders.of(directories, using: resolve)
+      let protected =
+        hasFolder ? await ProtectedLocations.current.looked(using: resolve) : .current
+      let folders = await found
 
-      controllerReviews[index].resolvedReadDirectories = resolved
+      guard let self, !Task.isCancelled,
+        let index = controllerReviews.firstIndex(where: { $0.id == id })
+      else { return }
+
+      controllerReviews[index].resolvedReadDirectories = folders.real
+      controllerReviews[index].uncheckedFolders = folders.unchecked
+      controllerReviews[index].homeUnchecked = protected == nil
 
       if let protected { controllerReviews[index].protectedLocations = protected }
 
@@ -368,6 +434,15 @@ extension ScriptHost {
           + "code it runs, so only Allow Once and Allow for This Run are offered."
       }
 
+      // A look under way says whether anything may be remembered.
+      await reviewLooks[id]?.value
+
+      guard let review = controllerReviews.first(where: { $0.id == id }) else {
+        return "The review is no longer waiting."
+      }
+
+      if let unchecked = review.uncheckedNotice { return unchecked }
+
       let selector: ControllerSelector
 
       let isFile = review.identity.artifact == .file
@@ -406,6 +481,31 @@ extension ScriptHost {
         ? Set(review.older.map(\.selector)) : []
       let replacing = !named.isEmpty
 
+      var protected = ProtectedLocations.current
+
+      if policy.scopes.contains(where: { $0.isInputFolder }) {
+        let resolve = folderResolver
+        let found = await looked(for: .review(id)) {
+          await ProtectedLocations.current.looked(using: resolve)
+        }
+
+        // A run may have joined during the lookup, with an input folder that could not be checked.
+        guard let looked = controllerReviews.first(where: { $0.id == id }) else {
+          return "The review is no longer waiting."
+        }
+
+        if let unchecked = looked.uncheckedNotice { return unchecked }
+
+        guard let found else {
+          return "Your home folder could not be checked, so nothing was remembered. Try again."
+        }
+
+        protected = found
+      }
+
+      let judged = Set(
+        controllerReviews.first { $0.id == id }?.waiting.map(\.connection) ?? [])
+
       let revision = trustRemovals
 
       // A replacement is a revoke of each older version, so its removal counts as one while it is
@@ -415,11 +515,8 @@ extension ScriptHost {
         trustRemovalsUnderWay += 1
       }
 
-      let outcome = await Task.detached { () -> (String?, [ControllerSelector], Bool) in
-        let protected =
-          policy.scopes.contains { $0.isInputFolder }
-          ? ProtectedLocations.current.resolvingLinks() : .current
-
+      let outcome = await Task.detached {
+        [protected] () -> (String?, [ControllerSelector], Bool) in
         do {
           let change = try store.update { policies throws(ControllerTrustStoreError) in
             let result = Self.trusting(
@@ -453,7 +550,10 @@ extension ScriptHost {
       // The review may have changed while the policy was saved. Only runs still in it start.
       guard let current = controllerReviews.first(where: { $0.id == id }) else { return nil }
 
-      let connections = current.waiting.map(\.connection)
+      // A run that joined during the save, with a folder that could not be checked, keeps waiting.
+      let connections = current.waiting.map(\.connection).filter {
+        current.uncheckedNotice == nil || judged.contains($0)
+      }
 
       removeFromReviews(connections)
       trustChanged()
@@ -512,7 +612,17 @@ extension ScriptHost {
       controllerReviews[index].waiting.removeAll { connections.contains($0.connection) }
     }
 
+    for review in controllerReviews where review.waiting.isEmpty {
+      withdrawLooks(of: .review(review.id))
+    }
+
     controllerReviews.removeAll { $0.waiting.isEmpty }
+
+    for (id, look) in reviewLooks where !controllerReviews.contains(where: { $0.id == id }) {
+      look.cancel()
+      reviewLooks[id] = nil
+    }
+
     pendingChanged()
   }
 
@@ -655,18 +765,18 @@ extension ScriptHost {
     }
   }
 
-  /// True when a live controller run may have uniterm start this program in a pane of a group it
-  /// owns, without asking. The run's own standing approval must hold a host launch that covers the
+  /// What covers a launch when a live controller run may have uniterm start this program in a pane
+  /// of a group it owns, without asking, and nil when it may not. The run's own standing approval must hold a host launch that covers the
   /// executable, the directory, and every environment key. A run allowed once has none, so its
   /// launches ask one at a time.
   ///
   /// Both folders are compared with every link resolved, so a link inside the approved folder
-  /// that leads out of it is not covered. A folder that does not exist is not covered. The links
-  /// are resolved off the main actor, and the run is checked again once they are.
+  /// that leads out of it is not covered. A folder that does not exist, or could not be checked, is
+  /// not covered, so the user is asked. The run is checked again once the folders are looked up.
   public func coversLaunch(
     connection id: UInt64, executable: String, directory: String, environmentKeys: [String]
-  ) async -> Bool {
-    guard let run = liveRun(id) else { return false }
+  ) async -> LaunchCover? {
+    guard let run = liveRun(id) else { return nil }
 
     let folders = run.standing.compactMap { permission -> String? in
       guard case .hostLaunch(let approved) = permission.kind else { return nil }
@@ -674,25 +784,22 @@ extension ScriptHost {
       return approved.directory
     }
 
-    let resolved = await Task.detached { () -> (wanted: String?, approved: [String: String]) in
-      var approved: [String: String] = [:]
+    let resolve = folderResolver
+    let found = await looked(for: .connection(id)) {
+      await ResolvedFolders.of(folders + [directory], using: resolve)
+    }
 
-      for folder in folders { approved[folder] = HostLaunchScope.resolved(folder) }
-
-      return (HostLaunchScope.resolved(directory), approved)
-    }.value
-
-    // The run may have ended, or its standing changed, while the links were resolved.
-    guard let current = liveRun(id), let folder = resolved.wanted,
+    // The run may have ended, or its standing changed, while the folders were looked up.
+    guard let current = liveRun(id), let folder = found.real[directory],
       let scope = try? HostLaunchScope(
         executable: executable, directory: folder, environmentKeys: environmentKeys)
-    else { return false }
+    else { return nil }
 
     let standing = Set(
       current.standing.compactMap { permission -> ControllerPermission? in
         guard case .hostLaunch(let approved) = permission.kind else { return permission }
 
-        guard let folder = resolved.approved[approved.directory],
+        guard let folder = found.real[approved.directory],
           let scope = try? HostLaunchScope(
             executable: approved.executable, directory: folder,
             environmentKeys: approved.environmentKeys)
@@ -701,7 +808,23 @@ extension ScriptHost {
         return ControllerPermission(.hostLaunch(scope), edition: permission.edition)
       })
 
-    return PermissionContainment.uncovered([.hostLaunch(scope)], by: standing).isEmpty
+    guard PermissionContainment.uncovered([.hostLaunch(scope)], by: standing).isEmpty else {
+      return nil
+    }
+
+    return LaunchCover(
+      folder: folder,
+      approval: current.standing.filter {
+        if case .hostLaunch = $0.kind { true } else { false }
+      })
+  }
+
+  /// Whether the approval that covered a launch still stands: the run is live, and it has lost none
+  /// of the host launches it held then. It looks at nothing, so a caller asks without suspending.
+  public func stillStands(_ cover: LaunchCover, connection id: UInt64) -> Bool {
+    guard let run = liveRun(id) else { return false }
+
+    return cover.approval.isSubset(of: run.standing)
   }
 
   /// What a connection may read and be told. A live controller run holds the directories of the
@@ -714,6 +837,12 @@ extension ScriptHost {
     guard let run = liveRun(id) else { return ReadAccess(scope: nil, controllerSentRoot: sent) }
 
     let scope = Self.readScope(of: run.standing)
+
+    // A directory that could not be checked before is looked up again.
+    if scope?.directories.contains(where: { resolvedReadDirectories[$0] == nil }) == true {
+      refreshReadResolutions()
+    }
+
     let declared = run.scopes.contains { permission in
       if case .pathRead = permission.kind { return true }
 
@@ -743,31 +872,34 @@ extension ScriptHost {
     return Self.inputFolderScope(in: run.standing)
   }
 
-  /// Resolves the links in every read-scope directory a live run holds, off the main actor, and
-  /// drops the resolutions no run needs. A reply that comes before the answer arrives compares the
-  /// directories as written, which hides paths and never shows extra ones.
+  /// Looks up where every read-scope directory a live run holds leads, and drops what no run needs.
+  /// A reply that comes before the answer arrives compares the directories as written, which hides
+  /// paths and never shows extra ones.
   func refreshReadResolutions() {
     let wanted = Set(
       controllerRuns.values.flatMap { Self.readScope(of: $0.standing)?.directories ?? [] })
 
     resolvedReadDirectories = resolvedReadDirectories.filter { wanted.contains($0.key) }
-    resolvingReadDirectories.formIntersection(wanted)
 
-    let missing = wanted.subtracting(resolvedReadDirectories.keys)
-      .subtracting(resolvingReadDirectories)
+    for (directory, look) in readLooks where !wanted.contains(directory) {
+      look.cancel()
+      readLooks[directory] = nil
+    }
 
-    guard !missing.isEmpty else { return }
+    let resolve = folderResolver
 
-    resolvingReadDirectories.formUnion(missing)
+    for directory in wanted
+    where resolvedReadDirectories[directory] == nil && readLooks[directory] == nil {
+      readLooks[directory] = Task { @MainActor [weak self] in
+        let found = await resolve(directory)
 
-    Task { [weak self] in
-      let resolved = await Task.detached { ReadScope.resolve(missing) }.value
+        guard let self, !Task.isCancelled else { return }
 
-      guard let self else { return }
+        readLooks[directory] = nil
 
-      for directory in missing where self.resolvingReadDirectories.contains(directory) {
-        self.resolvedReadDirectories[directory] = resolved[directory] ?? directory
-        self.resolvingReadDirectories.remove(directory)
+        guard !found.isUnchecked else { return }
+
+        resolvedReadDirectories[directory] = found.realPath ?? directory
       }
     }
   }

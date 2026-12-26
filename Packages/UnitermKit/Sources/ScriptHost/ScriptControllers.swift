@@ -211,6 +211,9 @@ extension ScriptHost {
     /// How many entries the policy file holds that this build cannot read.
     var unreadable = 0
 
+    /// Why the input folder of the request could not be checked, or nil.
+    var folderUnchecked: String?
+
     static let none = TrustLookup(covering: nil, nearest: nil, writable: false, notice: nil)
   }
 
@@ -245,7 +248,7 @@ extension ScriptHost {
   nonisolated static func lookUp(
     _ requested: Set<ControllerPermission>, for identity: ControllerIdentity,
     versionOf: String? = nil, external: Bool = false, in store: ControllerTrustStore?,
-    protected: ProtectedLocations? = nil
+    protected: ProtectedLocations?
   ) -> TrustLookup {
     guard let store, !requested.isEmpty else {
       var none = TrustLookup.none
@@ -258,17 +261,19 @@ extension ScriptHost {
     let state = store.read()
     let matching = state.policies.filter { $0.selector.matches(identity) }
 
-    // A folder is canonical, so the protected places are compared with the home folder's links
-    // resolved. That reads the disk, which this function may do and the main actor may not.
-    let protected =
-      protected
-      ?? (requested.contains { $0.isInputFolder }
-        ? ProtectedLocations.current.resolvingLinks() : .current)
-
+    // Nil protected places say that the home folder, or the input folder, could not be checked. No
+    // approval then covers an input folder.
     func uncovered(_ policy: ControllerPolicy) -> [ControllerPermission] {
-      external
-        ? policy.uncoveredExternal(requested, protected: protected)
-        : policy.uncovered(requested, protected: protected)
+      let judged = protected == nil ? requested.filter { !$0.isInputFolder } : requested
+      let places = protected ?? .current
+      let rest =
+        external
+        ? policy.uncoveredExternal(judged, protected: places)
+        : policy.uncovered(judged, protected: places)
+
+      guard protected == nil else { return rest }
+
+      return (rest + requested.filter(\.isInputFolder)).sorted()
     }
 
     let covering = matching.filter { uncovered($0).isEmpty }.min { first, _ in
@@ -309,10 +314,11 @@ extension ScriptHost {
   ) -> Admission {
     let controller = received.controller
     let artifact = PackageArtifact(controller: controller, snapshot: received.snapshot)
+    // A package has no input folder, so no protected place bears on what covers it.
     let trust = lookUp(
       requested(controller.descriptor, capabilities: request.capabilities),
       for: controller.identity, versionOf: controller.identity.controllerID, external: external,
-      in: settings.trust)
+      in: settings.trust, protected: nil)
 
     guard let snapshot = received.snapshot else {
       return .admitted(artifact, entryHash: nil, entryPath: nil, trust: trust)
@@ -704,6 +710,7 @@ extension ScriptHost {
   /// Ends a connection's run when the connection goes. A native run's snapshot stays while its
   /// process runs from it. A Janet run has none.
   func controllerConnectionClosed(_ id: UInt64) {
+    withdrawLooks(of: .connection(id))
     controllerAdmissions.remove(id)
     controllerRuns[id] = nil
     runArtifacts[id] = nil
@@ -718,6 +725,7 @@ extension ScriptHost {
   /// Remembered policies are not touched: only the Controllers & Permissions window removes them.
   func controllerRunsRevoked(_ ids: Set<UInt64>) {
     for id in ids {
+      withdrawLooks(of: .connection(id))
       controllerRuns[id] = nil
       endInput(of: id)
       dropWaitingAdmission(id, refusal: "You revoked this run before it started.")
@@ -729,6 +737,8 @@ extension ScriptHost {
 
   /// Ends every run and removes every snapshot, as the host stops.
   func stopControllers() {
+    for owner in Array(looks.keys) { withdrawLooks(of: owner) }
+
     for (pid, launch) in nativeLaunches { endNativeLaunch(launch, pid: pid) }
 
     nativeLaunches = [:]

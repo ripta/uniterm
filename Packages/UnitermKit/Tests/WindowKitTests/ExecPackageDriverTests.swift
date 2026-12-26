@@ -8,6 +8,8 @@ import ExecTestSupport
 import LayoutKit
 import PaneModel
 import ScriptHost
+import ScriptTestSupport
+import SourceAccess
 import XCTest
 
 @testable import WindowKit
@@ -102,12 +104,12 @@ final class ExecPackageDriverTests: XCTestCase {
 
   private func start(
     _ fixture: ExecPaneFixture, _ declaration: ExecDeclaration
-  ) throws -> (MainWindowController, NodeID) {
+  ) async throws -> (MainWindowController, NodeID) {
     let controller = try fixture.openWindow()
     let pane = controller.focusedPane
 
     try controller.declareExecDriver(declaration, for: pane)
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
 
     return (controller, pane)
   }
@@ -166,7 +168,7 @@ final class ExecPackageDriverTests: XCTestCase {
 
     fixture.values = ["SYNTHETIC_TOKEN": "fresh"]
 
-    let (controller, pane) = try start(
+    let (controller, pane) = try await start(
       fixture, try declaration(package.path, "env", [output.path], keys: ["SYNTHETIC_TOKEN"]))
 
     await waitUntil("the launch reaches the panel") { !authority.requests.isEmpty }
@@ -224,7 +226,7 @@ final class ExecPackageDriverTests: XCTestCase {
     let fixture = try makeFixture()
     let package = try fixture.makePackage()
     let authority = fixture.windows.launchAuthority
-    let (controller, pane) = try start(fixture, try declaration(package.path, "exit", ["0"]))
+    let (controller, pane) = try await start(fixture, try declaration(package.path, "exit", ["0"]))
 
     await waitUntil("the launch reaches the panel") { !authority.requests.isEmpty }
 
@@ -233,7 +235,7 @@ final class ExecPackageDriverTests: XCTestCase {
     XCTAssertNil(controller.execAttachments[pane]?.channel)
     XCTAssertEqual(runFolders(), [], "a denied launch left its copy")
 
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
 
     await waitUntil("the launch asks again") { !authority.requests.isEmpty }
   }
@@ -245,7 +247,7 @@ final class ExecPackageDriverTests: XCTestCase {
     let fixture = try makeFixture()
     let package = try fixture.makePackage()
     let authority = fixture.windows.launchAuthority
-    let (controller, pane) = try start(fixture, try declaration(package.path, "exit", ["0"]))
+    let (controller, pane) = try await start(fixture, try declaration(package.path, "exit", ["0"]))
 
     await waitUntil("the launch reaches the panel") { !authority.requests.isEmpty }
 
@@ -266,7 +268,7 @@ final class ExecPackageDriverTests: XCTestCase {
   func testAMovedPackageFailsNamingTheAbsolutePath() async throws {
     let fixture = try makeFixture()
     let missing = fixture.scratch.appendingPathComponent("moved-away").path
-    let (controller, pane) = try start(fixture, try declaration(missing, "exit", ["0"]))
+    let (controller, pane) = try await start(fixture, try declaration(missing, "exit", ["0"]))
 
     await waitUntil("the pane reports the failure") { isEnded(controller, pane) }
 
@@ -280,7 +282,7 @@ final class ExecPackageDriverTests: XCTestCase {
   func testAPaneRefusesAControllerPackageByName() async throws {
     let fixture = try makeFixture()
     let package = try fixture.makePackage(extra: [])
-    let (controller, pane) = try start(fixture, try declaration(package.path, "exit", ["0"]))
+    let (controller, pane) = try await start(fixture, try declaration(package.path, "exit", ["0"]))
 
     await waitUntil("the pane reports the failure") { isEnded(controller, pane) }
 
@@ -304,7 +306,8 @@ final class ExecPackageDriverTests: XCTestCase {
       ("a program with a broken signature", damaged, "code signature"),
     ] {
       let package = try fixture.makePackage(entry: entry)
-      let (controller, pane) = try start(fixture, try declaration(package.path, "exit", ["0"]))
+      let (controller, pane) = try await start(
+        fixture, try declaration(package.path, "exit", ["0"]))
 
       await waitUntil("\(name) is refused") { isEnded(controller, pane) }
 
@@ -324,7 +327,7 @@ final class ExecPackageDriverTests: XCTestCase {
     let authority = fixture.windows.launchAuthority
 
     let signed = try fixture.makePackage(signedWith: key)
-    _ = try start(fixture, try declaration(signed.path, "exit", ["0"]))
+    _ = try await start(fixture, try declaration(signed.path, "exit", ["0"]))
 
     await waitUntil("the signed launch asks") { !authority.requests.isEmpty }
 
@@ -350,7 +353,8 @@ final class ExecPackageDriverTests: XCTestCase {
     try (try Data(contentsOf: entry) + Data([0])).write(to: entry)
 
     for package in [broken, changed] {
-      let (controller, pane) = try start(fixture, try declaration(package.path, "exit", ["0"]))
+      let (controller, pane) = try await start(
+        fixture, try declaration(package.path, "exit", ["0"]))
 
       await waitUntil("\(package.lastPathComponent) is refused") { isEnded(controller, pane) }
 
@@ -366,7 +370,7 @@ final class ExecPackageDriverTests: XCTestCase {
   func testAnEntrySwappedWhileThePromptWaitsIsNotRun() async throws {
     let fixture = try makeFixture()
     let package = try fixture.makePackage()
-    let (controller, pane) = try start(fixture, try declaration(package.path, "exit", ["0"]))
+    let (controller, pane) = try await start(fixture, try declaration(package.path, "exit", ["0"]))
     let authority = fixture.windows.launchAuthority
 
     await waitUntil("the launch reaches the panel") { !authority.requests.isEmpty }
@@ -397,7 +401,7 @@ final class ExecPackageDriverTests: XCTestCase {
 
     fixture.values = ["EXTRA": "x"]
 
-    let (controller, pane) = try start(
+    let (controller, pane) = try await start(
       fixture, try declaration(package.path, "exit", ["0"], keys: ["EXTRA"]))
 
     await waitUntil("the pane reports the failure") { isEnded(controller, pane) }
@@ -414,7 +418,7 @@ final class ExecPackageDriverTests: XCTestCase {
     let fixture = try makeFixture()
     let package = try fixture.makePackage()
     let output = fixture.scratch.appendingPathComponent("env")
-    let (controller, pane) = try start(
+    let (controller, pane) = try await start(
       fixture, try declaration(package.path, "env", [output.path]))
 
     try await approve(fixture)
@@ -452,7 +456,7 @@ final class ExecPackageDriverTests: XCTestCase {
       at: junk.appendingPathComponent("escape"), withDestinationURL: URL(fileURLWithPath: "/etc"))
     XCTAssertEqual(mkfifo(junk.appendingPathComponent("pipe").path, 0o600), 0)
 
-    let (controller, pane) = try start(fixture, try declaration(package.path, "silent"))
+    let (controller, pane) = try await start(fixture, try declaration(package.path, "silent"))
 
     try await approve(fixture)
     await waitUntil("the driver runs") { controller.execAttachments[pane]?.channel?.pid != nil }
@@ -477,7 +481,7 @@ final class ExecPackageDriverTests: XCTestCase {
     let fixture = try makeFixture()
     let package = try fixture.makePackage()
     let release = fixture.scratch.appendingPathComponent("release")
-    let (controller, pane) = try start(
+    let (controller, pane) = try await start(
       fixture, try declaration(package.path, "escaped-child", [release.path]))
 
     try await approve(fixture)
@@ -503,7 +507,7 @@ final class ExecPackageDriverTests: XCTestCase {
   func testEachRunVerifiesThePackageAgain() async throws {
     let fixture = try makeFixture()
     let package = try fixture.makePackage()
-    let (controller, pane) = try start(fixture, try declaration(package.path, "exit", ["0"]))
+    let (controller, pane) = try await start(fixture, try declaration(package.path, "exit", ["0"]))
 
     try await approve(fixture)
     await waitUntil("the first run ends and its copy goes") {
@@ -511,7 +515,7 @@ final class ExecPackageDriverTests: XCTestCase {
     }
 
     try FileManager.default.removeItem(at: package)
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
 
     await waitUntil("the second run is refused") {
       isEnded(controller, pane) && endedText(controller, pane).contains(package.path)
@@ -525,7 +529,7 @@ final class ExecPackageDriverTests: XCTestCase {
   func testThePaneShowsThePackageIdentity() async throws {
     let fixture = try makeFixture()
     let package = try fixture.makePackage()
-    let (controller, pane) = try start(
+    let (controller, pane) = try await start(
       fixture, try declaration(package.path, "silent", type: SlidesFixture.typeID))
 
     try await approve(fixture)
@@ -554,7 +558,7 @@ final class ExecPackageDriverTests: XCTestCase {
       #"{"type":"request-read","directories":["/tmp"]}"#,
       #"{"type":"clipboard-write","text":"synthetic"}"#,
     ]
-    let (controller, pane) = try start(
+    let (controller, pane) = try await start(
       fixture, try declaration(package.path, "script", requests))
 
     try await approve(fixture)
@@ -617,7 +621,7 @@ final class ExecPackageDriverTests: XCTestCase {
       controller.enableRemoteControl(pane)
       try controller.declareExecDriver(
         try declaration(package.path, "layout", [layout] + commands), for: pane)
-      controller.runExecDriver(pane)
+      await controller.runSettled(pane)
       try await approve(fixture)
 
       await waitUntil("\(name) is refused") {
@@ -645,7 +649,7 @@ final class ExecPackageDriverTests: XCTestCase {
     controller.enableRemoteControl(pane)
     try controller.declareExecDriver(
       try declaration(package.path, "layout", [seeded]), for: pane)
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
     try await approve(fixture)
 
     await waitUntil("the declared power asks") {
@@ -663,7 +667,7 @@ final class ExecPackageDriverTests: XCTestCase {
   func testADeclaredClipboardReadAsks() async throws {
     let fixture = try makeFixture()
     let package = try fixture.makePackage(permissions: [#"{"kind": "clipboard-read"}"#])
-    _ = try start(
+    _ = try await start(
       fixture, try declaration(package.path, "script", [#"{"type":"clipboard-read"}"#]))
 
     try await approve(fixture)
@@ -701,7 +705,7 @@ final class ExecPackageDriverTests: XCTestCase {
 
     fixture.nextApplet = { PathsFixture() }
 
-    let (controller, _) = try start(
+    let (controller, _) = try await start(
       fixture,
       try declaration(
         package.path, "declare", type: PathsFixture.typeID,
@@ -742,17 +746,11 @@ final class ExecPackageDriverTests: XCTestCase {
   }
 
   /// Catches a start folder whose real path is not valid UTF-8 being reported as not there.
-  func testAStartFolderWhoseRealPathIsNotUTF8IsRefusedForThatReason() throws {
-    let fixture = try makeFixture()
-    let package = try fixture.makePackage(
-      extra: [#""role": "driver""#, #""read-start-folder": true"#])
-    let runs = fixture.scratch.appendingPathComponent("unnamed-runs", isDirectory: true)
+  func testAStartFolderWhoseRealPathIsNotUTF8IsRefusedForThatReason() {
+    let outcome = MainWindowController.launchFolder(
+      "/synthetic/folder", found: .notUTF8, isReadScope: true)
 
-    let outcome = MainWindowController.verifyPackage(
-      at: package.path, keys: [], directory: "/synthetic/folder", runsRoot: runs,
-      reading: { _ in Array("/synthetic/a".utf8) + [0xFF] })
-
-    guard case .failure(let failure) = outcome else { return XCTFail("the package was admitted") }
+    guard case .failure(let failure) = outcome else { return XCTFail("the folder was taken") }
 
     XCTAssertTrue(failure.text.contains("not valid UTF-8"), failure.text)
   }
@@ -772,7 +770,7 @@ final class ExecPackageDriverTests: XCTestCase {
 
     let resolved = self.real(real.path)
 
-    _ = try start(
+    _ = try await start(
       fixture, try declaration(package.path, "env", [output.path], directory: link.path))
 
     try await approve(fixture)
@@ -787,7 +785,7 @@ final class ExecPackageDriverTests: XCTestCase {
     let package = try fixture.makePackage(
       extra: [#""role": "driver""#, #""read-start-folder": true"#])
     let missing = fixture.scratch.appendingPathComponent("nowhere").path
-    let (controller, pane) = try start(
+    let (controller, pane) = try await start(
       fixture, try declaration(package.path, "exit", ["0"], directory: missing))
 
     await waitUntil("the pane reports the failure") { isEnded(controller, pane) }
@@ -806,7 +804,7 @@ final class ExecPackageDriverTests: XCTestCase {
     let authority = fixture.windows.launchAuthority
 
     try controller.declareExecDriver(fixture.declaration("exit", ["0"]), for: pane)
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
 
     let request = try XCTUnwrap(authority.requests.first)
 
@@ -846,5 +844,73 @@ final class ExecPackageDriverTests: XCTestCase {
     XCTAssertTrue(fixture.windows.launchAuthority.requests.isEmpty)
     XCTAssertNil(restored.execAttachments[pane]?.channel)
     XCTAssertEqual(runFolders(), [])
+  }
+
+  /// Catches a package started in a folder that could not be checked, whose written path would
+  /// then stand in the read scope the user approves.
+  func testAStartFolderThatCannotBeCheckedEndsTheLaunchBeforeItIsAskedAbout() async throws {
+    let fixture = try makeFixture()
+    let package = try fixture.makePackage(
+      extra: [#""role": "driver""#, #""read-start-folder": true"#])
+    let folders = SwitchedFolders()
+    let directory = fixture.scratch.path
+
+    fixture.windows.folderResolver = folders.resolving
+    folders.lose(directory)
+
+    let (controller, pane) = try await start(
+      fixture, try declaration(package.path, "exit", ["0"], directory: directory))
+    let attachment = try XCTUnwrap(controller.execAttachments[pane])
+
+    await waitUntil("the launch ends") {
+      if case .ended = attachment.state { return true }
+
+      return false
+    }
+
+    guard case .ended(let message) = attachment.state else { return XCTFail("\(attachment.state)") }
+
+    XCTAssertEqual(
+      message,
+      MainWindowController.uncheckedLaunchFolder(directory, reason: SwitchedFolders.reason))
+    XCTAssertTrue(fixture.windows.launchAuthority.requests.isEmpty)
+    XCTAssertNil(attachment.pendingPackage)
+    XCTAssertEqual(runFolders(), [], "the verified copy stayed")
+  }
+
+  /// Catches a declared folder that could not be checked and still allows a request by its written
+  /// path, and a refusal that calls such a request undeclared.
+  func testADeclaredFolderThatCannotBeCheckedAllowsNoRequest() async throws {
+    let folders = SwitchedFolders()
+    let base = real(runs.path)
+    let gate = DriverReadGate(id: "dev.example.gate", declared: [base + "/kept", base + "/lost"])
+
+    for name in ["kept", "lost", "other"] {
+      try FileManager.default.createDirectory(
+        at: runs.appendingPathComponent(name), withIntermediateDirectories: true)
+    }
+
+    folders.lose(base + "/lost")
+
+    func refusal(of folder: String) async throws -> AppletCommandError? {
+      let scope = try ReadScope(approved: [folder])
+      let found = await ResolvedFolders.of(scope.directories, using: folders.resolving)
+
+      return await gate.refusal(of: scope, found: found, using: folders.resolving)
+    }
+
+    let kept = try await refusal(of: base + "/kept")
+    let lost = try await refusal(of: base + "/lost/inner")
+    let other = try await refusal(of: base + "/other")
+
+    XCTAssertNil(kept)
+    XCTAssertEqual(lost?.message, MainWindowController.readNotChecked.message)
+    XCTAssertEqual(other?.message, MainWindowController.readNotChecked.message)
+
+    folders.find(base + "/lost")
+
+    let found = try await refusal(of: base + "/other")
+
+    XCTAssertEqual(found?.code, .refused)
   }
 }

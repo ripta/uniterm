@@ -82,7 +82,7 @@ final class ExecDriverTrustTests: XCTestCase {
     _ package: URL, mode: String = "script",
     _ rest: [String] = [#"{"type":"clipboard-write","text":"synthetic"}"#],
     type: String = SlidesFixture.typeID
-  ) throws -> (MainWindowController, NodeID) {
+  ) async throws -> (MainWindowController, NodeID) {
     let controller = try fixture.openWindow()
     let pane = controller.focusedPane
     let declaration = try ExecDeclaration(
@@ -90,7 +90,7 @@ final class ExecDriverTrustTests: XCTestCase {
       directory: nil, environmentKeys: [])
 
     try controller.declareExecDriver(declaration, for: pane)
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
 
     return (controller, pane)
   }
@@ -116,7 +116,7 @@ final class ExecDriverTrustTests: XCTestCase {
     let permissions = fixture.windows.permissionRequests
     let authority = fixture.windows.launchAuthority
 
-    _ = try start(package)
+    _ = try await start(package)
 
     var request = try await nextRequest()
 
@@ -134,7 +134,7 @@ final class ExecDriverTrustTests: XCTestCase {
 
     clipboard.text = nil
 
-    _ = try start(package)
+    _ = try await start(package)
 
     request = try await nextRequest()
 
@@ -157,7 +157,7 @@ final class ExecDriverTrustTests: XCTestCase {
     let changed = try fixture.makePackage(
       permissions: [#"{"kind": "clipboard-write"}"#], files: ["data": Data("more".utf8)])
 
-    _ = try start(changed)
+    _ = try await start(changed)
 
     request = try await nextRequest()
 
@@ -176,7 +176,7 @@ final class ExecDriverTrustTests: XCTestCase {
     let signed = try fixture.makePackage(permissions: permissions, signedWith: key)
     let authority = fixture.windows.launchAuthority
 
-    _ = try start(signed)
+    _ = try await start(signed)
 
     var request = try await nextRequest()
 
@@ -194,7 +194,7 @@ final class ExecDriverTrustTests: XCTestCase {
     let newer = try fixture.makePackage(
       permissions: permissions, files: ["data": Data("v2".utf8)], signedWith: key)
 
-    _ = try start(newer)
+    _ = try await start(newer)
 
     request = try await nextRequest()
 
@@ -209,7 +209,7 @@ final class ExecDriverTrustTests: XCTestCase {
 
     let other = try fixture.makePackage(permissions: permissions)
 
-    _ = try start(other)
+    _ = try await start(other)
 
     request = try await nextRequest()
 
@@ -226,7 +226,7 @@ final class ExecDriverTrustTests: XCTestCase {
       permissions: [#"{"kind": "clipboard-write"}"#], signedWith: key)
     let authority = fixture.windows.launchAuthority
 
-    _ = try start(first)
+    _ = try await start(first)
 
     var request = try await nextRequest()
 
@@ -238,7 +238,7 @@ final class ExecDriverTrustTests: XCTestCase {
       permissions: [#"{"kind": "clipboard-write"}"#, #"{"kind": "clipboard-read"}"#],
       signedWith: key)
 
-    _ = try start(broader)
+    _ = try await start(broader)
 
     request = try await nextRequest()
 
@@ -261,7 +261,7 @@ final class ExecDriverTrustTests: XCTestCase {
     let package = try fixture.makePackage(
       permissions: [#"{"kind": "clipboard-write"}"#], signedWith: key)
     let authority = fixture.windows.launchAuthority
-    let (controller, pane) = try start(package)
+    let (controller, pane) = try await start(package)
     let request = try await nextRequest()
 
     authority.decide(request.id, .trustIdentity)
@@ -343,7 +343,7 @@ final class ExecDriverTrustTests: XCTestCase {
   /// Runs a package once to the prompt and trusts its identity, so a later run holds what the
   /// package declares. The run that trusted it ends.
   private func trustIdentity(of package: URL) async throws {
-    let (controller, pane) = try start(package, mode: "exit", ["0"])
+    let (controller, pane) = try await start(package, mode: "exit", ["0"])
     let request = try await nextRequest()
 
     fixture.windows.launchAuthority.decide(request.id, .trustIdentity)
@@ -375,7 +375,7 @@ final class ExecDriverTrustTests: XCTestCase {
     try await trustIdentity(of: package)
 
     let commands = #"{"commands":[{"name":"step","title":"Step"}]}"#
-    let (controller, pane) = try start(package, mode: "declare", [commands])
+    let (controller, pane) = try await start(package, mode: "declare", [commands])
 
     try await allowOnce()
 
@@ -422,7 +422,7 @@ final class ExecDriverTrustTests: XCTestCase {
 
     fixture.nextApplet = { PathsFixture() }
 
-    let (controller, pane) = try start(
+    let (controller, pane) = try await start(
       newer, mode: "declare", [ask(first)], type: PathsFixture.typeID)
 
     try await allowOnce()
@@ -441,7 +441,7 @@ final class ExecDriverTrustTests: XCTestCase {
 
     fixture.nextApplet = { PathsFixture() }
 
-    let (_, otherPane) = try start(
+    let (_, otherPane) = try await start(
       newer, mode: "declare", [ask(second)], type: PathsFixture.typeID)
 
     try await allowOnce()
@@ -472,7 +472,7 @@ final class ExecDriverTrustTests: XCTestCase {
       MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
     }
 
-    let (controller, pane) = try start(
+    let (controller, pane) = try await start(
       package, mode: "declare",
       [
         #"request:{"type":"request-read","directories":["\#(first)"]}"#,
@@ -551,7 +551,7 @@ final class ExecDriverTrustTests: XCTestCase {
     fixture.nextApplet = { applet }
 
     let capture = #"request:{"type":"capture","pane":"@own","of":"pane"}"#
-    let (controller, pane) = try start(
+    let (controller, pane) = try await start(
       package, mode: "declare", [capture], type: CaptureFixture.typeID)
 
     try await allowOnce()
@@ -580,7 +580,7 @@ final class ExecDriverTrustTests: XCTestCase {
     fixture.nextApplet = { applet }
 
     let capture = #"request:{"type":"capture","pane":"@own","of":"pane"}"#
-    let (controller, pane) = try start(
+    let (controller, pane) = try await start(
       package, mode: "declare", [capture], type: CaptureFixture.typeID)
 
     try await allowOnce()
@@ -643,7 +643,7 @@ final class ExecDriverTrustTests: XCTestCase {
         package: package.path,
         arguments: ExecTestDriver.arguments("layout", type: SlidesFixture.typeID, [seeded]),
         directory: nil, environmentKeys: []), for: pane)
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
 
     try await allowOnce()
     await waitUntil("the layout is published", detail: history(controller)) {
@@ -666,7 +666,8 @@ final class ExecDriverTrustTests: XCTestCase {
     let gate = fixture.scratch.appendingPathComponent("gate").path
     let write = { (text: String) in #"request:{"type":"clipboard-write","text":"\#(text)"}"# }
 
-    _ = try start(package, mode: "declare", [write("first"), "wait:" + gate, write("second")])
+    _ = try await start(
+      package, mode: "declare", [write("first"), "wait:" + gate, write("second")])
 
     try await allowOnce()
     await waitUntil("the first write lands") { clipboard.text == "first" }
@@ -694,7 +695,7 @@ final class ExecDriverTrustTests: XCTestCase {
 
     try await trustIdentity(of: package)
 
-    let (controller, pane) = try start(package, mode: "declare", [])
+    let (controller, pane) = try await start(package, mode: "declare", [])
 
     try await allowOnce()
 
@@ -714,7 +715,7 @@ final class ExecDriverTrustTests: XCTestCase {
       controller.rememberedPowers(of: attachment, run: run), [],
       "a removed snapshot still held the approval")
 
-    let (second, secondPane) = try start(package, mode: "declare", [])
+    let (second, secondPane) = try await start(package, mode: "declare", [])
 
     try await allowOnce()
 
@@ -763,5 +764,37 @@ final class ExecDriverTrustTests: XCTestCase {
 
     XCTAssertNil(attachment.pendingPackage)
     XCTAssertTrue(fixture.windows.launchAuthority.requests.isEmpty)
+  }
+
+  /// Catches trust offered for a package whose listed folder could not be checked, which would
+  /// remember a scope without it, and a prompt that does not say which folder that was.
+  func testAListedFolderThatCannotBeCheckedOffersNoTrustAndIsNamed() async throws {
+    let listed = folder.appendingPathComponent("listed", isDirectory: true).path
+    let folders = SwitchedFolders()
+
+    try FileManager.default.createDirectory(
+      atPath: listed, withIntermediateDirectories: true)
+
+    let package = try fixture.makePackage(
+      permissions: [
+        #"{"kind": "clipboard-write"}"#,
+        #"{"kind": "path-read", "directories": ["\#(listed)"]}"#,
+      ])
+
+    fixture.windows.folderResolver = folders.resolving
+    folders.lose(listed)
+
+    _ = try await start(package)
+
+    let request = try await nextRequest()
+
+    XCTAssertEqual(request.review?.offers, [])
+
+    let notice = try XCTUnwrap(request.review?.trustNotice)
+
+    XCTAssertTrue(notice.contains(listed), notice)
+    XCTAssertTrue(notice.contains("could not be checked"), notice)
+
+    fixture.windows.launchAuthority.decide(request.id, .deny)
   }
 }

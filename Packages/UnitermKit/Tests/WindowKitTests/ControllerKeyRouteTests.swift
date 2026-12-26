@@ -54,7 +54,7 @@ private final class KeyAuthority: ControllerAuthority {
 
   func coversLaunch(
     connection: UInt64, executable: String, directory: String, environmentKeys: [String]
-  ) async -> Bool { false }
+  ) async -> LaunchCover? { nil }
 }
 
 /// A view that takes the keyboard and records the keys that reach it.

@@ -4,6 +4,7 @@ import ControllerPackage
 import ExecDriver
 import PaneModel
 import ScriptHost
+import SourceAccess
 import StatusKit
 
 /// Asks the user for the values of a driver's environment keys before a run. Nil means the user
@@ -179,6 +180,7 @@ extension MainWindowController {
     else { throw ExecPaneError.unsupported(applet.typeID) }
 
     execAttachments[pane]?.channel?.close()
+    execAttachments[pane]?.walks.cancelAll()
     execAttachments[pane]?.discardPendingPackage()
 
     let note =
@@ -265,41 +267,90 @@ extension MainWindowController {
         [weak self, weak attachment] in
         guard let self, let attachment else { return }
 
-        start(launch, for: attachment, in: pane)
+        start(launch, on: .once, decided: pending.folder, for: attachment, in: pane)
       }
     }
 
-    let target = ExecLaunchAuthority.Target(window: scriptWindowID, pane: pane)
-
-    if launchAuthority.grant(covering: launch, in: target) != nil {
-      start(launch, for: attachment, in: pane)
-      return
-    }
-
-    attachment.state = .waitingForApproval
+    attachment.state = .verifying
     refreshExecStatus(of: pane)
 
-    guard let connection = owner(of: pane)?.connection, let controllerAuthority else {
-      return askToLaunch(launch, for: attachment, in: pane)
-    }
+    let resolve = folderResolver
 
-    Task { @MainActor [weak self, weak attachment] in
-      let covered = await Self.covered(launch, by: connection, authority: controllerAuthority)
+    // The folder is looked up first, and everything after judges the launch by where it leads. The
+    // prompt then names the folder an approval covers, and a link pointed elsewhere takes no
+    // approval with it.
+    attachment.walks.hold { @MainActor [weak self, weak attachment] in
+      let found = await resolve(launch.directory)
 
       guard let self, let attachment, execAttachments[pane] === attachment,
-        case .waitingForApproval = attachment.state
+        case .verifying = attachment.state
       else { return }
 
-      if let covered, owner(of: pane)?.connection == connection {
-        start(covered, for: attachment, in: pane)
+      if case .unchecked(let reason) = found {
+        return refuseUncheckedLaunch(launch, reason: reason, for: attachment, in: pane)
+      }
+
+      let resolved = found.realPath.flatMap { Self.launch(launch, in: $0) }
+      let asked = resolved ?? launch
+      let target = ExecLaunchAuthority.Target(window: scriptWindowID, pane: pane)
+
+      if let resolved, launchAuthority.grant(covering: resolved, in: target) != nil {
+        return start(resolved, on: .grant, decided: found.realPath, for: attachment, in: pane)
+      }
+
+      attachment.state = .waitingForApproval
+      refreshExecStatus(of: pane)
+
+      guard let resolved, let connection = owner(of: pane)?.connection, let controllerAuthority
+      else {
+        return askToLaunch(asked, decided: found.realPath, for: attachment, in: pane)
+      }
+
+      let cover = await Self.covered(resolved, by: connection, authority: controllerAuthority)
+
+      guard execAttachments[pane] === attachment, case .waitingForApproval = attachment.state
+      else { return }
+
+      if cover != nil, owner(of: pane)?.connection == connection {
+        start(resolved, on: .run(connection), decided: found.realPath, for: attachment, in: pane)
       } else {
-        askToLaunch(launch, for: attachment, in: pane)
+        askToLaunch(asked, decided: found.realPath, for: attachment, in: pane)
       }
     }
   }
 
+  /// The same launch with its folder named by where it leads, so that what is asked, granted,
+  /// covered, and started is one folder.
+  private static func launch(_ launch: ExecLaunch, in folder: String) -> ExecLaunch? {
+    guard launch.declaration.package == nil,
+      let declaration = try? ExecDeclaration(
+        arguments: launch.arguments, directory: folder,
+        environmentKeys: launch.declaration.environmentKeys)
+    else { return nil }
+
+    return try? ExecLaunch(declaration: declaration, environment: launch.environment, home: folder)
+  }
+
+  /// Ends a launch whose folder could not be checked. Nothing was asked or started, so Run tries
+  /// again.
+  private func refuseUncheckedLaunch(
+    _ launch: ExecLaunch, reason: String, for attachment: ExecAttachment, in pane: NodeID
+  ) {
+    attachment.discardPendingPackage()
+    attachment.state = .ended(
+      Self.uncheckedLaunchFolder(launch.directory, reason: reason))
+    refreshExecStatus(of: pane)
+  }
+
+  nonisolated static func uncheckedLaunchFolder(_ directory: String, reason: String) -> String {
+    "The folder \(directory) could not be checked, so the driver was not started. \(reason) "
+      + "Choose Run to try again."
+  }
+
   /// Puts a launch that nothing covers before the user in the Pending Requests panel.
-  private func askToLaunch(_ launch: ExecLaunch, for attachment: ExecAttachment, in pane: NodeID) {
+  private func askToLaunch(
+    _ launch: ExecLaunch, decided: String?, for attachment: ExecAttachment, in pane: NodeID
+  ) {
     let target = ExecLaunchAuthority.Target(window: scriptWindowID, pane: pane)
     let requested = launchAuthority.request(
       launch, in: target, paneTitle: paneArea.applet(for: pane)?.title ?? "Pane"
@@ -309,8 +360,11 @@ extension MainWindowController {
       else { return }
 
       switch decision {
-      case .allowOnce, .allowInPane:
-        start(launch, for: attachment, in: pane)
+      case .allowOnce:
+        start(launch, on: .once, decided: decided, for: attachment, in: pane)
+
+      case .allowInPane:
+        start(launch, on: .grant, decided: decided, for: attachment, in: pane)
 
       case .deny, .trustVersion, .trustIdentity:
         attachment.state = .idle("Not allowed. Choose Run to ask again.")
@@ -324,78 +378,164 @@ extension MainWindowController {
     }
   }
 
-  /// The launch that the live controller run owning the pane's group may start without asking,
-  /// under its own approval, or nil. A remembered policy reaches a pane only this way: through a
-  /// live run that owns it now, never through a path or a saved pane.
+  /// Whether the live controller run owning the pane's group may start this launch without asking,
+  /// under its own approval. A remembered policy reaches a pane only this way: through a live run
+  /// that owns it now, never through a path or a saved pane.
   ///
-  /// The launch comes back with its folder resolved, and the driver starts there. A link inside
-  /// the approved folder then cannot lead the driver out of it, at the check or after it. The
-  /// folder is resolved off the main actor, since the disk may be slow.
+  /// The launch names its folder by where it leads, and the driver starts there. A link inside the
+  /// approved folder then cannot lead the driver out of it, at the check or after it. A folder that
+  /// led elsewhere while it was judged is not covered.
   private static func covered(
     _ launch: ExecLaunch, by connection: UInt64, authority: any ControllerAuthority
-  ) async -> ExecLaunch? {
-    let directory = launch.directory
+  ) async -> LaunchCover? {
+    guard let program = launch.declaration.executable else { return nil }
 
-    guard launch.declaration.package == nil,
-      let program = launch.declaration.executable,
-      let folder = await Task.detached(operation: { HostLaunchScope.resolved(directory) }).value,
-      let declaration = try? ExecDeclaration(
-        arguments: launch.arguments, directory: folder,
-        environmentKeys: launch.declaration.environmentKeys),
-      let resolved = try? ExecLaunch(
-        declaration: declaration, environment: launch.environment, home: folder),
-      await authority.coversLaunch(
-        connection: connection, executable: program, directory: folder,
-        environmentKeys: declaration.environmentKeys)
-    else { return nil }
+    let cover = await authority.coversLaunch(
+      connection: connection, executable: program, directory: launch.directory,
+      environmentKeys: launch.declaration.environmentKeys)
 
-    return resolved
+    return cover?.folder == launch.directory ? cover : nil
+  }
+
+  /// What a launch may start on.
+  private enum LaunchBasis {
+    /// The user's answer to this launch alone.
+    case once
+
+    /// The pane's grant.
+    case grant
+
+    /// The approval of the controller run that owns the pane.
+    case run(UInt64)
   }
 
   /// Starts exactly the launch that was approved. The applet learns of the driver before the
   /// driver can reach it, so its clipboard policy tightens first.
   ///
+  /// The start waits on lookups, so what the launch rests on is asked again after the last one,
+  /// right before the driver starts. The folder must still lead where it did when the launch was
+  /// judged, which is `decided`. A launch that fails either check ends, and Run judges it afresh.
+  /// Asking again from here would put up a prompt in the middle of a start the user already saw
+  /// allowed.
+  ///
   /// This is private to the file that decides a launch, so nothing a script reaches can start a
   /// driver. A package's entry is checked once more here, since the copy sat on disk while the user
   /// answered.
-  private func start(_ launch: ExecLaunch, for attachment: ExecAttachment, in pane: NodeID) {
-    guard let pending = attachment.pendingPackage, attachment.declaration.package != nil else {
-      return begin(launch, for: attachment, in: pane)
-    }
+  private func start(
+    _ launch: ExecLaunch, on basis: LaunchBasis, decided: String?,
+    for attachment: ExecAttachment, in pane: NodeID
+  ) {
+    let pending = attachment.declaration.package == nil ? nil : attachment.pendingPackage
+    let resolve = folderResolver
 
     attachment.state = .verifying
     refreshExecStatus(of: pane)
 
-    Task { @MainActor [weak self, weak attachment] in
-      let unchanged = await Task.detached { pending.package.copyIsUnchanged() }.value
-      let interpreterFailure = await Task.detached { pending.interpreterProblem() }.value
+    attachment.walks.hold { @MainActor [weak self, weak attachment] in
+      var unchanged = true
+      var interpreterFailure: String?
 
-      guard let self, let attachment, execAttachments[pane] === attachment,
-        case .verifying = attachment.state, attachment.pendingPackage === pending
-      else {
-        pending.release()
+      if let pending {
+        unchanged = await Task.detached { pending.package.copyIsUnchanged() }.value
+        interpreterFailure = await Task.detached { pending.interpreterProblem() }.value
+      }
+
+      let stillStarting = { () -> Bool in
+        guard let self, let attachment, self.execAttachments[pane] === attachment,
+          case .verifying = attachment.state,
+          pending == nil || attachment.pendingPackage === pending
+        else { return false }
+
+        return true
+      }
+
+      var cover: LaunchCover?
+
+      if case .run(let connection) = basis, stillStarting(),
+        let authority = self?.controllerAuthority
+      {
+        cover = await Self.covered(launch, by: connection, authority: authority)
+      }
+
+      // The start changes into the folder on the main thread, and a drive that stopped answering
+      // would hold it there.
+      //
+      // This lookup is the last wait. An approval's other folders may take far longer to answer, and
+      // the folder could be replaced meanwhile. Everything after it is checked without suspending.
+      let found = await resolve(launch.directory)
+
+      guard stillStarting(), let self, let attachment else {
+        pending?.release()
 
         return
+      }
+
+      if case .unchecked(let reason) = found {
+        return refuseUncheckedLaunch(launch, reason: reason, for: attachment, in: pane)
+      }
+
+      let target = ExecLaunchAuthority.Target(window: scriptWindowID, pane: pane)
+      let holds =
+        switch basis {
+        case .once: true
+        case .grant: launchAuthority.grant(covering: launch, in: target) != nil
+        case .run(let connection):
+          owner(of: pane)?.connection == connection
+            && cover.map { controllerAuthority?.stillStands($0, connection: connection) == true }
+              == true
+        }
+
+      guard found.realPath == decided else {
+        return endBeforeStart(
+          Self.movedLaunchFolder(launch.directory), for: attachment, in: pane)
+      }
+
+      guard holds else {
+        return endBeforeStart(Self.launchNoLongerApproved, for: attachment, in: pane)
       }
 
       guard unchanged else {
-        attachment.discardPendingPackage()
-        attachment.state = .ended(
+        return endBeforeStart(
           "The driver's entry changed after you were asked, so it did not run. Choose Run to "
-            + "verify the package again.")
-        refreshExecStatus(of: pane)
-        return
+            + "verify the package again.", for: attachment, in: pane)
       }
 
       if let interpreterFailure {
-        attachment.discardPendingPackage()
-        attachment.state = .ended(interpreterFailure)
-        refreshExecStatus(of: pane)
-        return
+        return endBeforeStart(interpreterFailure, for: attachment, in: pane)
       }
 
       begin(launch, for: attachment, in: pane)
     }
+  }
+
+  private func endBeforeStart(_ text: String, for attachment: ExecAttachment, in pane: NodeID) {
+    attachment.discardPendingPackage()
+    attachment.state = .ended(text)
+    refreshExecStatus(of: pane)
+  }
+
+  nonisolated static func movedLaunchFolder(_ directory: String) -> String {
+    "The folder \(directory) now leads somewhere else, so the driver was not started. Choose Run to "
+      + "try again."
+  }
+
+  nonisolated static let launchNoLongerApproved =
+    "The approval for this launch ended before the driver started. Choose Run to ask again."
+
+  /// Ends a launch that has not started, in a pane whose controller no longer stands behind it.
+  func endUnstartedLaunch(in pane: NodeID) {
+    guard let attachment = execAttachments[pane] else { return }
+
+    switch attachment.state {
+    case .verifying, .waitingForApproval: break
+    default: return
+    }
+
+    attachment.walks.cancelAll()
+    attachment.discardPendingPackage()
+    attachment.state = .idle(
+      "Not started. The controller that held this pane no longer does. Choose Run to ask again.")
+    refreshExecStatus(of: pane)
   }
 
   private func begin(_ launch: ExecLaunch, for attachment: ExecAttachment, in pane: NodeID) {
@@ -1210,7 +1350,10 @@ extension MainWindowController {
       return PaneExecStatus(text: "Driver \(program) needs its environment values.", action: nil)
 
     case .verifying:
-      return PaneExecStatus(text: "Driver \(program) is being verified.", action: nil)
+      let checking =
+        attachment.declaration.package == nil ? "waits for its folder." : "is being verified."
+
+      return PaneExecStatus(text: "Driver \(program) \(checking)", action: nil)
 
     case .waitingForApproval:
       return PaneExecStatus(

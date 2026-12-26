@@ -130,6 +130,10 @@ enum DriverReadText {
 
     for directory in scope.directories.prefix(maximumListed) {
       lines.append("  " + LaunchApprovalText.escaped(directory))
+
+      if let real = resolved[directory], real != directory {
+        lines.append("    which leads to " + LaunchApprovalText.escaped(real))
+      }
     }
 
     let rest = scope.directories.count - maximumListed
@@ -161,21 +165,27 @@ extension MainWindowController {
 
     let gate = attachment.readGate()
 
-    // The directories' links resolve off the main thread, so the panel can name a protected place
-    // that a link leads into. The run holds its one request from here, so a second one is refused
-    // while this one resolves.
+    // Where the directories lead is looked up, so the panel can name a protected place that a link
+    // leads into. The run holds its one request from here, so a second one is refused while this
+    // one is looked up.
     attachment.readState = .pending
 
-    Task { @MainActor [weak self, weak attachment] in
-      let (resolved, undeclared) = await Task.detached {
-        (scope.resolvedDirectories(), gate?.refusal(of: scope))
-      }.value
+    let resolve = folderResolver
 
-      if let undeclared, let attachment, attachment.run == run, attachment.readState == .pending {
-        // A request refused for what it names uses up nothing, so the driver may ask again.
+    attachment.walks.hold { @MainActor [weak self, weak attachment] in
+      let found = await ResolvedFolders.of(scope.directories, using: resolve)
+      var refusal = found.unchecked.isEmpty ? nil : Self.readNotChecked
+
+      if refusal == nil, let gate {
+        refusal = await gate.refusal(of: scope, found: found, using: resolve)
+      }
+
+      if let refusal, let attachment, attachment.run == run, attachment.readState == .pending {
+        // A request refused for what it names, or for what could not be checked, uses up nothing,
+        // so the driver may ask again.
         attachment.readState = .none
 
-        return reply(.failure(undeclared))
+        return reply(.failure(refusal))
       }
 
       guard let self, let attachment, attachment.run == run, attachment.readState == .pending,
@@ -189,7 +199,10 @@ extension MainWindowController {
         return reply(.failure(Self.readRequestEnded))
       }
 
-      // The approval is compared with where the folders lead, as the declared scope is.
+      let resolved = found.real
+
+      // The approval is compared with where the folders lead, as the declared scope is. A folder
+      // that is not there leads nowhere, and is compared as it is written.
       let real = try? ReadScope(approved: scope.directories.map { resolved[$0] ?? $0 })
 
       guard let real, rememberedCoversRead(real, attachment: attachment, run: run) else {
@@ -252,6 +265,12 @@ extension MainWindowController {
   private static let readDenied = AppletCommandError(
     .refused, "You denied this driver's request to read paths. It stays denied until this run ends."
   )
+
+  /// It names no folder and no reason, since the driver holds no grant to be told of one.
+  nonisolated static let readNotChecked = AppletCommandError(
+    .failed,
+    "A folder of this request could not be checked, so nothing was allowed or remembered. Send "
+      + "the request again.")
 
   private static let readRequestEnded = AppletCommandError(
     .refused, "The request ended before you answered it.")

@@ -225,6 +225,7 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
     var path: String
     var reason: String
     var isGone = false
+    var answers = false
   }
 
   /// Where a tab is in starting its session.
@@ -1529,7 +1530,7 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
         ? await directories.folder(of: hint, as: .terminal)
         : await directories.resolve(hint, as: .terminal, again: again)
 
-      self?.finishCheck(id: id, generation: generation, found: found)
+      self?.finishCheck(id: id, generation: generation, found: found, byItself: byItself)
     }
   }
 
@@ -1616,7 +1617,9 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
   /// The longest wait between two checks that uniterm makes by itself, in seconds.
   private static let longestCheckWait = 8
 
-  private func finishCheck(id: AppletTabID, generation: Int, found: DirectoryStart?) {
+  private func finishCheck(
+    id: AppletTabID, generation: Int, found: DirectoryStart?, byItself: Bool
+  ) {
     guard !closed, let tab = tabByID(id), tab.isWaitingForDirectory,
       tab.generation == generation
     else { return }
@@ -1640,6 +1643,16 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
       return
 
     case .start(let directory):
+      // A program runs only when the user asks for it at that moment. A check that uniterm made by
+      // itself only says that the folder answers again, and Try Again runs the program.
+      if byItself, !programWords.isEmpty {
+        tab.unchecked = UncheckedFolder(
+          path: tab.unchecked?.path ?? directory.path,
+          reason: "Choose Try Again to run the program.", answers: true)
+        refreshTabs()
+        return
+      }
+
       resolved = directory
     }
 
@@ -1770,6 +1783,7 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, GroupMarkedT
         return ""
       } ?? ""
     waitingView.isFolderGone = unchecked?.isGone == true
+    waitingView.isFolderAnswering = unchecked?.answers == true
     waitingView.failure = unchecked?.reason
     retryButton?.isHidden = unchecked == nil
     waitingView.isHidden = !isWaitingForDirectory

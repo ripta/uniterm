@@ -16,6 +16,7 @@ import PaneModel
 import Preferences
 import ProcessTestSupport
 import ScriptHost
+import ScriptTestSupport
 import ScriptWire
 import TextViewerApplet
 import XCTest
@@ -111,6 +112,7 @@ final class ExecPaneFixture {
       })
 
     scripting = WindowScripting(windows: windows, directories: .testing())
+    windows.folderResolver = diskFolders
 
     // A hosted choice, as a layout makes, gets its own fixture. Any other gets a slides fixture.
     factory = { [unowned self] choice, directory in
@@ -232,6 +234,29 @@ final class ExecPaneFixture {
   }
 }
 
+extension MainWindowController {
+  /// Runs the pane's driver, and returns once its folder has been looked up, so that the run has
+  /// asked, started, or ended.
+  @MainActor
+  func runSettled(_ pane: NodeID, file: StaticString = #filePath, line: UInt = #line) async {
+    runExecDriver(pane)
+    await settleRun(pane, file: file, line: line)
+  }
+
+  @MainActor
+  func settleRun(_ pane: NodeID, file: StaticString = #filePath, line: UInt = #line) async {
+    let deadline = Date().addingTimeInterval(15)
+
+    while case .verifying? = execAttachments[pane]?.state {
+      guard Date() < deadline else {
+        return XCTFail("the run's checks never ended", file: file, line: line)
+      }
+
+      try? await Task.sleep(for: .milliseconds(10))
+    }
+  }
+}
+
 @MainActor
 final class ExecPaneTests: XCTestCase {
   private func makeFixture() throws -> ExecPaneFixture {
@@ -271,7 +296,7 @@ final class ExecPaneTests: XCTestCase {
     let pane = controller.focusedPane
 
     try controller.declareExecDriver(fixture.declaration("script", [deck(["A", "B"])]), for: pane)
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
 
     let requests = fixture.windows.launchAuthority.requests
 
@@ -302,7 +327,7 @@ final class ExecPaneTests: XCTestCase {
     let authority = fixture.windows.launchAuthority
 
     try controller.declareExecDriver(fixture.declaration("exit", ["0"]), for: pane)
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
     authority.decide(try XCTUnwrap(authority.requests.first?.id), .allowOnce)
 
     await waitUntil("the first run ends") {
@@ -310,7 +335,7 @@ final class ExecPaneTests: XCTestCase {
       return false
     }
 
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
 
     XCTAssertEqual(authority.requests.count, 1, "Allow once covered a second launch")
 
@@ -322,7 +347,7 @@ final class ExecPaneTests: XCTestCase {
     }
 
     try controller.declareExecDriver(fixture.declaration("exit", ["7"]), for: pane)
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
 
     XCTAssertTrue(authority.requests.isEmpty, "other arguments in the granted scope asked again")
     XCTAssertNotNil(controller.execAttachments[pane]?.channel)
@@ -343,7 +368,7 @@ final class ExecPaneTests: XCTestCase {
 
     for declaration in broader {
       try controller.declareExecDriver(declaration, for: pane)
-      controller.runExecDriver(pane)
+      await controller.runSettled(pane)
 
       await waitUntil("\(declaration.arguments.suffix(2)) asks") { !authority.requests.isEmpty }
 
@@ -357,7 +382,7 @@ final class ExecPaneTests: XCTestCase {
     let other = controller.focusedPane
 
     try controller.declareExecDriver(fixture.declaration("exit", ["0"]), for: other)
-    controller.runExecDriver(other)
+    await controller.runSettled(other)
 
     XCTAssertEqual(authority.requests.count, 1, "the grant covered another pane")
     XCTAssertEqual(authority.requests.first?.target.pane, other)
@@ -373,7 +398,7 @@ final class ExecPaneTests: XCTestCase {
 
     try controller.declareExecDriver(
       fixture.declaration("script", [deck(["A", "B", "C"])]), for: pane)
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
     fixture.windows.launchAuthority.decide(
       try XCTUnwrap(fixture.windows.launchAuthority.requests.first?.id), .allowOnce)
 
@@ -538,7 +563,7 @@ final class ExecPaneTests: XCTestCase {
       let applet = try XCTUnwrap(fixture.slides(controller, pane))
 
       try controller.declareExecDriver(fixture.declaration("script", [deck(["A"])]), for: pane)
-      controller.runExecDriver(pane)
+      await controller.runSettled(pane)
       fixture.windows.launchAuthority.decide(
         try XCTUnwrap(fixture.windows.launchAuthority.requests.first?.id), .allowOnce)
 
@@ -588,7 +613,7 @@ final class ExecPaneTests: XCTestCase {
     XCTAssertNil(restored.execAttachments[pane]?.channel)
 
     fixture.values = nil
-    restored.runExecDriver(pane)
+    await restored.runSettled(pane)
 
     await waitUntil("the values sheet is answered") { fixture.askedKeys.count == 1 }
     await waitUntil("the cancelled run settles") {
@@ -600,7 +625,7 @@ final class ExecPaneTests: XCTestCase {
     XCTAssertTrue(authority.requests.isEmpty, "a run with no values asked for approval")
 
     fixture.values = ["SYNTHETIC_TOKEN": "fresh"]
-    restored.runExecDriver(pane)
+    await restored.runSettled(pane)
 
     await waitUntil("the run asks for approval") { authority.requests.count == 1 }
 
@@ -672,7 +697,7 @@ final class ExecPaneTests: XCTestCase {
     let pane = controller.focusedPane
 
     try controller.declareExecDriver(fixture.declaration("ignore-term"), for: pane)
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
     fixture.windows.launchAuthority.decide(
       try XCTUnwrap(fixture.windows.launchAuthority.requests.first?.id), .allowOnce)
 
@@ -704,7 +729,7 @@ final class ExecPaneTests: XCTestCase {
     let authority = fixture.windows.launchAuthority
 
     try controller.declareExecDriver(declaration, for: pane)
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
     authority.decide(try XCTUnwrap(authority.requests.first?.id), .allowInPane)
 
     await waitUntil("the driver connects") { isRunning(controller, pane) }
@@ -755,7 +780,7 @@ final class ExecPaneTests: XCTestCase {
 
     controller.enableRemoteControl(pane)
     try controller.declareExecDriver(try fixture.declaration("ignore-term"), for: pane)
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
 
     XCTAssertEqual(authority.requests.count, 1, "the run waits for the user")
     XCTAssertEqual(controller.control(of: pane).access, .remoteControlled)
@@ -992,7 +1017,7 @@ final class ExecPaneTests: XCTestCase {
     await waitUntil("the wait is pending") { controller.dispatcher.pendingCount == 1 }
 
     try controller.declareExecDriver(fixture.declaration("silent"), for: pane)
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
     fixture.windows.launchAuthority.decide(
       try XCTUnwrap(fixture.windows.launchAuthority.requests.first?.id), .allowOnce)
 
@@ -1069,7 +1094,7 @@ final class ExecPaneTests: XCTestCase {
 
     controller.execKillGrace = .seconds(60)
     try controller.declareExecDriver(fixture.declaration("ignore-term"), for: pane)
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
     fixture.windows.launchAuthority.decide(
       try XCTUnwrap(fixture.windows.launchAuthority.requests.first?.id), .allowOnce)
 
@@ -1101,7 +1126,7 @@ final class ExecPaneTests: XCTestCase {
 
     controller.execKillGrace = .seconds(60)
     try controller.declareExecDriver(fixture.declaration("ignore-term"), for: pane)
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
     fixture.windows.launchAuthority.decide(
       try XCTUnwrap(fixture.windows.launchAuthority.requests.first?.id), .allowOnce)
 
@@ -1138,7 +1163,7 @@ final class ExecPaneTests: XCTestCase {
 
     let idleCost = Date().timeIntervalSince(idleStarted)
 
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
     fixture.windows.launchAuthority.decide(
       try XCTUnwrap(fixture.windows.launchAuthority.requests.first?.id), .allowOnce)
 
@@ -1158,6 +1183,74 @@ final class ExecPaneTests: XCTestCase {
     DispatchQueue.main.async { MainActor.assumeIsolated { turned.on = true } }
 
     await waitUntil("the main thread takes another turn", timeout: 2) { turned.on }
+  }
+
+  /// Catches a launch asked about, or started, from a folder that could not be checked, and one
+  /// that Run cannot try again.
+  func testALaunchFromAFolderThatCannotBeCheckedAsksNothingUntilRunChecksIt() async throws {
+    let fixture = try ExecPaneFixture()
+    addTeardownBlock { @MainActor in fixture.cleanUp() }
+
+    let folders = SwitchedFolders()
+    let directory = fixture.scratch.path
+
+    fixture.windows.folderResolver = folders.resolving
+    folders.lose(directory)
+
+    let controller = try fixture.openWindow()
+    let pane = controller.focusedPane
+    let authority = fixture.windows.launchAuthority
+
+    try controller.declareExecDriver(
+      fixture.declaration("exit", ["0"], directory: directory), for: pane)
+    await controller.runSettled(pane)
+
+    let attachment = try XCTUnwrap(controller.execAttachments[pane])
+
+    guard case .ended(let message) = attachment.state else { return XCTFail("\(attachment.state)") }
+
+    XCTAssertEqual(
+      message,
+      MainWindowController.uncheckedLaunchFolder(directory, reason: SwitchedFolders.reason))
+    XCTAssertTrue(authority.requests.isEmpty, "a folder that does not answer was asked about")
+
+    folders.find(directory)
+    await controller.runSettled(pane)
+
+    XCTAssertEqual(authority.requests.count, 1)
+  }
+
+  /// Catches a start that changes into a folder that stopped answering while the user was being
+  /// asked, which would hold the main thread.
+  func testAFolderLostWhileTheUserAnswersStartsNothing() async throws {
+    let fixture = try ExecPaneFixture()
+    addTeardownBlock { @MainActor in fixture.cleanUp() }
+
+    let folders = SwitchedFolders()
+    let directory = fixture.scratch.path
+
+    fixture.windows.folderResolver = folders.resolving
+
+    let controller = try fixture.openWindow()
+    let pane = controller.focusedPane
+    let authority = fixture.windows.launchAuthority
+
+    try controller.declareExecDriver(
+      fixture.declaration("exit", ["0"], directory: directory), for: pane)
+    await controller.runSettled(pane)
+
+    // The start looks up the folder the prompt named, which is where the written one leads.
+    folders.lose(try XCTUnwrap(authority.requests.first).launch.directory)
+    authority.decide(try XCTUnwrap(authority.requests.first?.id), .allowOnce)
+    await controller.settleRun(pane)
+
+    let attachment = try XCTUnwrap(controller.execAttachments[pane])
+
+    guard case .ended(let message) = attachment.state else { return XCTFail("\(attachment.state)") }
+
+    XCTAssertTrue(message.contains("could not be checked"), message)
+    XCTAssertNil(attachment.channel)
+    XCTAssertEqual(attachment.run, 0)
   }
 }
 

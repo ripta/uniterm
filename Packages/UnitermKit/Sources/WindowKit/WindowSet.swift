@@ -6,6 +6,7 @@ import Foundation
 import LayoutKit
 import PaneModel
 import ScriptHost
+import SourceAccess
 import StatusKit
 
 /// Where a new window lands when it cascades from an existing one.
@@ -793,6 +794,19 @@ public final class WindowSet {
     .failure(.unavailable)
   }
 
+  /// Where a folder leads, for the read scopes and launch folders of drivers and their packages.
+  /// Every window gets it as it opens. The app sets it to the one that asks the lookup helpers, and
+  /// until then no folder is checked, so nothing is granted by one.
+  public var folderResolver: FolderResolving = WindowSet.noFolderResolver {
+    didSet {
+      for controller in controllers { controller.folderResolver = folderResolver }
+    }
+  }
+
+  nonisolated static let noFolderResolver: FolderResolving = { _ in
+    .unchecked(FolderResolution.notConnectedReason)
+  }
+
   /// What ends a driver's process if the app dies. Every window gets it as it opens. Without one,
   /// drivers run unguarded.
   public var childRegistrar: (any ChildRegistrar)? {
@@ -864,6 +878,7 @@ public final class WindowSet {
     controller.driverRunsRoot = driverRunsRoot
     controller.childRegistrar = childRegistrar
     controller.scopedOpener = scopedOpener
+    controller.folderResolver = folderResolver
     controller.permissionRequests = permissionRequests
     controller.clipboard = clipboard
     controller.routedOpener = routedOpener

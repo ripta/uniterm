@@ -8,6 +8,7 @@ import LayoutKit
 import PaneModel
 import ScriptHost
 import ScriptWire
+import SourceAccess
 import XCTest
 
 @testable import WindowKit
@@ -53,7 +54,7 @@ final class ConsentWindowTests: XCTestCase {
     ]
 
     try controller.declareExecDriver(fixture.declaration("script", messages), for: pane)
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
     fixture.windows.launchAuthority.decide(
       try XCTUnwrap(fixture.windows.launchAuthority.requests.first?.id), .allowOnce)
 
@@ -100,7 +101,7 @@ final class ConsentWindowTests: XCTestCase {
     let message = #"{"type":"clipboard-write","text":"from the driver"}"#
 
     try controller.declareExecDriver(fixture.declaration("script", [message]), for: pane)
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
     fixture.windows.launchAuthority.decide(
       try XCTUnwrap(fixture.windows.launchAuthority.requests.first?.id), .allowOnce)
 
@@ -145,7 +146,7 @@ final class ConsentWindowTests: XCTestCase {
           #"{"type":"clipboard-write","text":"synthetic first"}"#,
           #"{"type":"clipboard-write","text":"synthetic second"}"#,
         ]), for: pane)
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
     fixture.windows.launchAuthority.decide(
       try XCTUnwrap(fixture.windows.launchAuthority.requests.first?.id), .allowOnce)
 
@@ -184,7 +185,7 @@ final class ConsentWindowTests: XCTestCase {
 
     try controller.declareExecDriver(
       fixture.declaration("script", [#"{"type":"clipboard-read"}"#]), for: pane)
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
     fixture.windows.launchAuthority.decide(
       try XCTUnwrap(fixture.windows.launchAuthority.requests.first?.id), .allowOnce)
 
@@ -439,7 +440,7 @@ final class ConsentWindowTests: XCTestCase {
 
     // The run is asked with the launch's folder resolved.
     authority.launches[1] = [
-      (declaration.executable ?? "") + " in " + (HostLaunchScope.resolved(home) ?? home)
+      (declaration.executable ?? "") + " in " + (RealPath.of(home).value ?? home)
     ]
 
     // Two covered runs with other arguments and other values each start with no question, and
@@ -450,7 +451,7 @@ final class ConsentWindowTests: XCTestCase {
           arguments: declaration.arguments + [argument], directory: nil,
           environmentKeys: ["TOKEN"]), for: member)
       fixture.values = ["TOKEN": value]
-      controller.runExecDriver(member)
+      await controller.runSettled(member)
 
       try await waitUntil("the covered run starts") {
         controller.execAttachments[member]?.channel != nil
@@ -472,7 +473,7 @@ final class ConsentWindowTests: XCTestCase {
     XCTAssertFalse(String(decoding: saved, as: UTF8.self).contains("synthetic-value"))
 
     try controller.declareExecDriver(declaration, for: outside)
-    controller.runExecDriver(outside)
+    await controller.runSettled(outside)
 
     XCTAssertEqual(
       fixture.windows.launchAuthority.requests.count, 1,
@@ -482,7 +483,7 @@ final class ConsentWindowTests: XCTestCase {
       try XCTUnwrap(fixture.windows.launchAuthority.requests.first?.id), .deny)
 
     authority.launches = [:]
-    controller.runExecDriver(member)
+    await controller.runSettled(member)
 
     try await waitUntil("the uncovered launch asks") {
       fixture.windows.launchAuthority.requests.count == 1
@@ -519,7 +520,7 @@ final class ConsentWindowTests: XCTestCase {
     XCTAssertEqual(controller.execAttachments[member]?.declaration.package, package.path)
     XCTAssertTrue(
       fixture.windows.launchAuthority.requests.isEmpty, "a layout request started a package")
-    controller.runExecDriver(member)
+    await controller.runSettled(member)
 
     try await waitUntil("the package launch asks") {
       fixture.windows.launchAuthority.requests.count == 1
@@ -549,7 +550,7 @@ final class ConsentWindowTests: XCTestCase {
     let package = try fixture.makePackage()
 
     try controller.declareExecDriver(fixture.declaration("exit", ["0"]), for: first)
-    controller.runExecDriver(first)
+    await controller.runSettled(first)
 
     try await waitUntil("the bare launch asks") {
       fixture.windows.launchAuthority.requests.count == 1
@@ -563,7 +564,7 @@ final class ConsentWindowTests: XCTestCase {
       try ExecDeclaration(
         package: package.path, arguments: ExecTestDriver.arguments("exit", type: "x"),
         directory: nil, environmentKeys: []), for: second)
-    controller.runExecDriver(second)
+    await controller.runSettled(second)
 
     try await waitUntil("the package launch asks") {
       fixture.windows.launchAuthority.requests.count == 2
@@ -661,7 +662,7 @@ final class ConsentWindowTests: XCTestCase {
       controller.revocations(for: outer).map(\.owner).contains(GroupOwner(connection: 2)),
       "the inner owner is not on the outer pane's badge")
 
-    for pane in [outer, inner] { controller.runExecDriver(pane) }
+    for pane in [outer, inner] { await controller.runSettled(pane) }
 
     try await waitUntil("both launches wait") {
       fixture.windows.launchAuthority.requests.count == 2
@@ -725,7 +726,7 @@ final class ConsentWindowTests: XCTestCase {
 
     authority.launches[1] = [
       (declaration.executable ?? "") + " in "
-        + (HostLaunchScope.resolved(restoredHome) ?? restoredHome)
+        + (RealPath.of(restoredHome).value ?? restoredHome)
     ]
     restored.refreshControlMarks()
 
@@ -753,7 +754,7 @@ final class ConsentWindowTests: XCTestCase {
     let restoredMember = try XCTUnwrap(
       restored.paneIDs.first { restored.execAttachments[$0] != nil })
 
-    restored.runExecDriver(restoredMember)
+    await restored.runSettled(restoredMember)
 
     XCTAssertEqual(
       fixture.windows.launchAuthority.requests.count, 1,

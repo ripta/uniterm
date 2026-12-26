@@ -90,7 +90,7 @@ final class StoredTrustTests: XCTestCase {
   func testAKeptEntryIsNeverCoveringAndNeverTheNearestMatch() throws {
     try keepUnreadable()
 
-    let found = ScriptHost.lookUp([.paneControl], for: Self.run, in: store)
+    let found = ScriptHost.lookUp([.paneControl], for: Self.run, in: store, protected: .current)
 
     XCTAssertNil(found.covering)
     XCTAssertNil(found.nearest)
@@ -99,7 +99,7 @@ final class StoredTrustTests: XCTestCase {
 
     try store.update { $0 + [Self.package(Self.current, scopes: [.clipboardRead])] }
 
-    let next = ScriptHost.lookUp([.paneControl], for: Self.run, in: store)
+    let next = ScriptHost.lookUp([.paneControl], for: Self.run, in: store, protected: .current)
 
     XCTAssertNil(next.covering)
     XCTAssertEqual(next.nearest?.scopes, [.clipboardRead])
@@ -116,8 +116,9 @@ final class StoredTrustTests: XCTestCase {
       ]
     }
 
-    let both = ScriptHost.lookUp([.paneControl, .clipboardRead], for: Self.run, in: store)
-    let one = ScriptHost.lookUp([.clipboardRead], for: Self.run, in: store)
+    let both = ScriptHost.lookUp(
+      [.paneControl, .clipboardRead], for: Self.run, in: store, protected: .current)
+    let one = ScriptHost.lookUp([.clipboardRead], for: Self.run, in: store, protected: .current)
 
     XCTAssertNil(both.covering)
     XCTAssertEqual(one.covering, .version(controllerID: Self.id, version: Self.current))
@@ -130,7 +131,7 @@ final class StoredTrustTests: XCTestCase {
       try store.update { _ in [Self.package(Self.current, versionOf: versionOf)] }
 
       let found = ScriptHost.lookUp(
-        [.paneControl], for: Self.run, versionOf: "/somewhere/else", in: store)
+        [.paneControl], for: Self.run, versionOf: "/somewhere/else", in: store, protected: .current)
 
       XCTAssertEqual(
         found.covering, .version(controllerID: Self.id, version: Self.current),
@@ -159,7 +160,7 @@ final class StoredTrustTests: XCTestCase {
     }
 
     let found = ScriptHost.lookUp(
-      [.paneControl], for: Self.run, versionOf: Self.id, in: store)
+      [.paneControl], for: Self.run, versionOf: Self.id, in: store, protected: .current)
 
     XCTAssertEqual(Set(found.older.map(\.selector.value)), [Self.older, Self.oldest])
 
@@ -174,7 +175,7 @@ final class StoredTrustTests: XCTestCase {
     }
 
     let files = ScriptHost.lookUp(
-      [.paneControl], for: path, versionOf: "/work/tidy.janet", in: store)
+      [.paneControl], for: path, versionOf: "/work/tidy.janet", in: store, protected: .current)
 
     XCTAssertEqual(files.older.map(\.selector.value), [Self.older])
   }
@@ -298,7 +299,7 @@ final class StoredTrustTests: XCTestCase {
         [.paneControl],
         for: ControllerIdentity(
           controllerID: "tidy.janet", version: Self.current, keyFingerprint: nil, artifact: .file),
-        in: store)
+        in: store, protected: .current)
 
       XCTAssertEqual(store.read().unreadable, 0, path)
       XCTAssertEqual(found.covering, .fileVersion(version: Self.current), path)
@@ -398,8 +399,9 @@ final class StoredTrustTests: XCTestCase {
   func testAnApprovalMadeOnATabSheetNeverCoversAnExternalRun() throws {
     try store.update { _ in [Self.package(Self.current)] }
 
-    let tab = ScriptHost.lookUp([.paneControl], for: Self.run, in: store)
-    let external = ScriptHost.lookUp([.paneControl], for: Self.run, external: true, in: store)
+    let tab = ScriptHost.lookUp([.paneControl], for: Self.run, in: store, protected: .current)
+    let external = ScriptHost.lookUp(
+      [.paneControl], for: Self.run, external: true, in: store, protected: .current)
 
     XCTAssertNotNil(tab.covering)
     XCTAssertNil(external.covering)
@@ -420,11 +422,12 @@ final class StoredTrustTests: XCTestCase {
       ]
     }
 
-    let paneOnly = ScriptHost.lookUp([.paneControl], for: Self.run, external: true, in: store)
+    let paneOnly = ScriptHost.lookUp(
+      [.paneControl], for: Self.run, external: true, in: store, protected: .current)
     let both = ScriptHost.lookUp(
-      [.paneControl, .clipboardRead], for: Self.run, external: true, in: store)
+      [.paneControl, .clipboardRead], for: Self.run, external: true, in: store, protected: .current)
     let tab = ScriptHost.lookUp(
-      [.paneControl, .clipboardRead], for: Self.run, in: store)
+      [.paneControl, .clipboardRead], for: Self.run, in: store, protected: .current)
 
     XCTAssertNotNil(paneOnly.covering)
     XCTAssertNil(both.covering)
@@ -451,7 +454,8 @@ final class StoredTrustTests: XCTestCase {
       controllerID: Self.id, version: String(repeating: "7", count: 64), keyFingerprint: key)
 
     XCTAssertNotNil(
-      ScriptHost.lookUp([.paneControl], for: signed, external: true, in: store).covering)
+      ScriptHost.lookUp([.paneControl], for: signed, external: true, in: store, protected: .current)
+        .covering)
   }
 
   /// Catches an external run that gains a standing scope no sheet said covers it. A trust on a tab

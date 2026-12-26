@@ -36,6 +36,11 @@ final class ExecPackageRun: @unchecked Sendable {
   /// scope. The driver's working directory is the same path.
   let startFolder: String?
 
+  /// Where the folder the driver starts in led when the package was verified, or nil when it is not
+  /// there or its real path is not text. The prompt names it, and the start checks that it has not
+  /// changed.
+  let folder: String?
+
   private let lock = NSLock()
   private var released = false
   private var interpreter: String?
@@ -44,9 +49,14 @@ final class ExecPackageRun: @unchecked Sendable {
   /// approval names these real places, since a request is compared by where its folders lead.
   private(set) var resolvedFolders: [String: String] = [:]
 
-  init(package: VerifiedDriverPackage, startFolder: String?) {
+  /// Why each listed folder that could not be checked was not, by the folder as listed. Such a
+  /// folder is in no scope that a remembered approval could hold or match.
+  private(set) var uncheckedFolders: [String: String] = [:]
+
+  init(package: VerifiedDriverPackage, startFolder: String?, folder: String? = nil) {
     self.package = package
     self.startFolder = startFolder
+    self.folder = folder
   }
 
   deinit {
@@ -124,19 +134,28 @@ final class ExecPackageRun: @unchecked Sendable {
     if !already { package.snapshot.remove() }
   }
 
-  /// Resolves the listed folders' links off the main thread. Call it before the powers are shown
-  /// or saved.
+  /// Looks up where the listed folders lead. Call it before the powers are shown or saved.
   @MainActor
-  func resolveFolders() async {
-    let listed = package.descriptor.permissions.flatMap { permission -> [String] in
+  func resolveFolders(using resolve: @escaping FolderResolving) async {
+    let found = await ResolvedFolders.of(listedFolders, using: resolve)
+
+    resolvedFolders = found.real
+    uncheckedFolders = found.unchecked
+  }
+
+  /// The folders the package lists to read, as it writes them.
+  private var listedFolders: [String] {
+    package.descriptor.permissions.flatMap { permission -> [String] in
       if case .pathRead(let scope) = permission.kind { return scope.directories }
 
       return []
     }
+  }
 
-    guard !listed.isEmpty, let scope = try? ReadScope(approved: listed) else { return }
-
-    resolvedFolders = await Task.detached { scope.resolvedDirectories() }.value
+  /// Every folder a request of this run may name a place in: the listed ones, where each led at
+  /// the launch when that was known, and the folder it starts in.
+  var declaredFolders: [String] {
+    listedFolders.map { resolvedFolders[$0] ?? $0 } + (startFolder.map { [$0] } ?? [])
   }
 
   var identity: DriverIdentity {
@@ -170,15 +189,10 @@ final class ExecPackageRun: @unchecked Sendable {
   }
 
   /// The read scope the package declares, as absolute folders: the directories it lists and the
-  /// folder it starts in. Nil when it declares neither.
+  /// folder it starts in, without those that could not be checked. Nil when none is left.
   var declaredReadScope: ReadScope? {
-    var directories: [String] = []
-
-    for permission in package.descriptor.permissions {
-      if case .pathRead(let scope) = permission.kind {
-        directories += scope.directories.map { resolvedFolders[$0] ?? $0 }
-      }
-    }
+    var directories = listedFolders.filter { uncheckedFolders[$0] == nil }
+      .map { resolvedFolders[$0] ?? $0 }
 
     if let startFolder { directories.append(startFolder) }
 
@@ -215,13 +229,12 @@ extension ExecAttachment {
         + "so this driver may not ask for it. The package's author must declare it.")
   }
 
-  /// What decides whether a verified driver may ask to read a set of directories. It is made on
-  /// the main actor and used off it, since the check resolves links on disk. A driver with no
-  /// package has none.
+  /// What decides whether a verified driver may ask to read a set of directories. A driver with
+  /// no package has none.
   func readGate() -> DriverReadGate? {
     guard let run = packageRun else { return nil }
 
-    return DriverReadGate(id: run.package.descriptor.id, declared: run.declaredReadScope)
+    return DriverReadGate(id: run.package.descriptor.id, declared: run.declaredFolders)
   }
 }
 
@@ -230,46 +243,46 @@ extension ExecAttachment {
 /// `/var` and through `/private/var`, are judged by where they lead.
 struct DriverReadGate: Sendable {
   let id: String
-  let declared: ReadScope?
+  let declared: [String]
 
-  /// The refusal for a request outside what the package declared, or nil. This reads the disk, so
-  /// it is not for the main thread.
-  func refusal(of scope: ReadScope) -> AppletCommandError? {
-    guard let declared else {
+  /// The refusal for a request outside what the package declared, or nil. `found` says where the
+  /// requested directories lead, and every one of them was checked. A declared folder that cannot
+  /// be checked allows nothing, so a request that needs it is refused as not checked.
+  func refusal(
+    of scope: ReadScope, found: ResolvedFolders, using resolve: @escaping FolderResolving
+  ) async -> AppletCommandError? {
+    guard !declared.isEmpty else {
       return AppletCommandError(
         .refused,
         "The package \(id) did not declare a read scope, so this driver may not ask to read paths.")
     }
 
-    guard
-      let wanted = Self.resolved(scope), let allowed = Self.resolved(declared),
-      wanted.isCovered(by: allowed)
-    else {
-      return AppletCommandError(
-        .refused,
-        "The package \(id) did not declare these directories, so this driver may not ask to read "
-          + "them.")
-    }
+    let allowed = await ResolvedFolders.of(declared, using: resolve)
+    let wanted = try? ReadScope(approved: scope.directories.map { found.real[$0] ?? $0 })
+    let holding = try? ReadScope(
+      approved: Array(
+        Set(declared.filter { allowed.unchecked[$0] == nil }.map { allowed.real[$0] ?? $0 })))
 
-    return nil
-  }
+    if let wanted, let holding, wanted.isCovered(by: holding) { return nil }
 
-  private static func resolved(_ scope: ReadScope) -> ReadScope? {
-    let real = scope.resolvedDirectories()
+    guard allowed.unchecked.isEmpty else { return MainWindowController.readNotChecked }
 
-    return try? ReadScope(approved: scope.directories.map { real[$0] ?? $0 })
+    return AppletCommandError(
+      .refused,
+      "The package \(id) did not declare these directories, so this driver may not ask to read "
+        + "them.")
   }
 }
 
 extension MainWindowController {
-  /// The launch the user is asked about. A package that declares its start folder as its read
-  /// scope starts in the folder it resolved once, so the driver's working directory, the folder
-  /// the review shows, and the scope are the same path.
+  /// The launch the user is asked about. A package starts in the folder it resolved once, so the
+  /// driver's working directory, the folder the review shows, and the scope of a package that reads
+  /// its start folder are the same path.
   func makeLaunch(of attachment: ExecAttachment) throws -> ExecLaunch {
     let home = execEnvironment?.home ?? NSHomeDirectory()
     var declaration = attachment.declaration
 
-    if let package = declaration.package, let folder = attachment.pendingPackage?.startFolder {
+    if let package = declaration.package, let folder = attachment.pendingPackage?.folder {
       declaration = try ExecDeclaration(
         package: package, arguments: declaration.arguments, directory: folder,
         environmentKeys: declaration.environmentKeys)
@@ -302,10 +315,36 @@ extension MainWindowController {
     attachment.state = .verifying
     refreshExecStatus(of: pane)
 
-    Task { @MainActor [weak self, weak attachment] in
-      let outcome = await Task.detached {
-        Self.verifyPackage(at: path, keys: keys, directory: directory, runsRoot: runsRoot)
+    let resolve = folderResolver
+
+    attachment.walks.hold { @MainActor [weak self, weak attachment] in
+      let verified = await Task.detached {
+        Self.verifyPackage(at: path, keys: keys, runsRoot: runsRoot)
       }.value
+
+      let outcome: Result<ExecPackageRun, PackageFailure>
+
+      switch verified {
+      case .failure(let failure):
+        outcome = .failure(failure)
+
+      case .success(let package):
+        // Looked up before anything asks about the launch, so the prompt names a folder that
+        // answers.
+        let found = await resolve(directory)
+        let folder = Self.launchFolder(
+          directory, found: found, isReadScope: package.descriptor.readsStartFolder)
+
+        switch folder {
+        case .failure(let failure):
+          package.snapshot.remove()
+          outcome = .failure(failure)
+
+        case .success(let startFolder):
+          outcome = .success(
+            ExecPackageRun(package: package, startFolder: startFolder, folder: found.realPath))
+        }
+      }
 
       guard let self, let attachment, execAttachments[pane] === attachment,
         case .verifying = attachment.state
@@ -335,9 +374,8 @@ extension MainWindowController {
 
   /// The checks that read the disk. A copy made here is removed again when a later check fails.
   nonisolated static func verifyPackage(
-    at path: String, keys: [String], directory: String, runsRoot: URL,
-    reading: RealPath.Reader = RealPath.system
-  ) -> Result<ExecPackageRun, PackageFailure> {
+    at path: String, keys: [String], runsRoot: URL
+  ) -> Result<VerifiedDriverPackage, PackageFailure> {
     let verified: VerifiedDriverPackage
 
     do {
@@ -359,37 +397,37 @@ extension MainWindowController {
             + "declaration cannot supply it. Nothing ran."))
     }
 
-    var folder: String?
+    return .success(verified)
+  }
 
-    if verified.descriptor.readsStartFolder {
-      let real = RealPath.of(directory, reading: reading)
-
-      if real == .notUTF8 {
-        verified.snapshot.remove()
-        return .failure(
-          PackageFailure(
-            text:
-              "The real path of the folder \(directory) is not valid UTF-8, and the package reads the folder it starts in. Rename the part that is not. Nothing ran."
-          ))
-      }
-
-      var isFolder: ObjCBool = false
-
-      guard let resolved = real.value,
-        FileManager.default.fileExists(atPath: resolved, isDirectory: &isFolder), isFolder.boolValue
-      else {
-        verified.snapshot.remove()
-
-        return .failure(
-          PackageFailure(
-            text: "The folder \(directory) is not there, and the package reads the folder it "
-              + "starts in. Nothing ran."))
-      }
-
-      folder = resolved
+  /// The folder a package's run starts in and reads, or nil for a package that reads no start
+  /// folder. A folder that could not be checked starts nothing either way, since the start changes
+  /// into it.
+  nonisolated static func launchFolder(
+    _ directory: String, found: FolderResolution, isReadScope: Bool
+  ) -> Result<String?, PackageFailure> {
+    if case .unchecked(let reason) = found {
+      return .failure(PackageFailure(text: uncheckedLaunchFolder(directory, reason: reason)))
     }
 
-    return .success(ExecPackageRun(package: verified, startFolder: folder))
+    guard isReadScope else { return .success(nil) }
+
+    if found == .notUTF8 {
+      return .failure(
+        PackageFailure(
+          text:
+            "The real path of the folder \(directory) is not valid UTF-8, and the package reads "
+            + "the folder it starts in. Rename the part that is not. Nothing ran."))
+    }
+
+    guard case .real(let resolved, _, isFolder: true) = found else {
+      return .failure(
+        PackageFailure(
+          text: "The folder \(directory) is not there, and the package reads the folder it starts "
+            + "in. Nothing ran."))
+    }
+
+    return .success(resolved)
   }
 
   /// Puts a verified package's launch and its declared powers before the user in one prompt. A
@@ -406,8 +444,10 @@ extension MainWindowController {
     attachment.state = .waitingForApproval
     refreshExecStatus(of: pane)
 
-    Task { @MainActor [weak self, weak attachment] in
-      await run.resolveFolders()
+    let resolve = folderResolver
+
+    attachment.walks.hold { @MainActor [weak self, weak attachment] in
+      await run.resolveFolders(using: resolve)
 
       let declared = run.declaredPowers
       let lookup =
@@ -431,7 +471,9 @@ extension MainWindowController {
         keyFingerprint: identity.keyFingerprint, source: run.package.source,
         entry: descriptor.entryPath, powers: declared.sorted().map(\.displayText),
         startFolder: run.startFolder, held: lookup.held.sorted().map(\.displayText),
-        offers: lookup.offers, trustNotice: lookup.notice, interpreter: interpreter)
+        offers: run.uncheckedFolders.isEmpty ? lookup.offers : [],
+        trustNotice: Self.trustNotice(lookup.notice, unchecked: run.uncheckedFolders),
+        interpreter: interpreter)
 
       let requested = launchAuthority.request(
         launch, in: target, paneTitle: paneArea.applet(for: pane)?.title ?? "Pane",
@@ -477,6 +519,19 @@ extension MainWindowController {
         refreshExecStatus(of: pane)
       }
     }
+  }
+
+  /// The store's notice, with a line for each listed folder that could not be checked. A
+  /// remembered approval must rest on folders that are known, so none is offered then.
+  private static func trustNotice(_ notice: String?, unchecked: [String: String]) -> String? {
+    let lines = unchecked.keys.sorted().map { folder in
+      "The package also reads \(folder), which could not be checked. \(unchecked[folder] ?? "") "
+        + "So uniterm cannot remember this package's powers now."
+    }
+
+    let all = (notice.map { [$0] } ?? []) + lines
+
+    return all.isEmpty ? nil : all.joined(separator: " ")
   }
 
   /// What the launch prompt shows of a script driver's interpreter: the command line the

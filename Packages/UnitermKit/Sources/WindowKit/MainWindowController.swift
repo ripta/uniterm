@@ -167,6 +167,9 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// with one that blocks.
   var scopedOpener: WindowScripting.ScopedOpener = WindowSet.noScopedOpener
 
+  /// Where the folders of a driver's read scope and launch lead.
+  var folderResolver: FolderResolving = WindowSet.noFolderResolver
+
   /// The most path walks one driver run may have running at once.
   var maxDriverWalks = WindowScripting.defaultMaxWalksPerCaller
 

@@ -105,46 +105,32 @@ struct ScopedLookupOpen {
   }
 
   private func resolve(_ directory: String) async -> Resolved {
-    guard let written = PathComparison.plainComponents(of: directory),
-      let path = LookupPath(directory)
-    else { return .gone }
+    guard let written = PathComparison.plainComponents(of: directory) else { return .gone }
 
-    switch await pool.answer(.open(path), for: .noPane) {
-    case .yes(.opened(let opened, let reached)):
-      // A folder that may not be searched has no real path, and the walk to it says where it leads.
-      guard opened.info.kind == .folder, let real = (opened.realPath ?? reached).text,
-        let resolved = PathComparison.plainComponents(of: real)
-      else { return .gone }
+    // A folder that may not be searched is named by the walk to it, which says where it leads.
+    switch await LookupFolderResolver.resolve(directory, over: pool) {
+    case .real(let real, let comparison, isFolder: true):
+      guard let resolved = PathComparison.plainComponents(of: real) else { return .gone }
 
       return .root(
         ScopedOpen.Root(
-          written: written, resolved: resolved, resolvedPath: real,
-          comparison: PathComparison(isCaseSensitive: opened.isCaseSensitive)))
+          written: written, resolved: resolved, resolvedPath: real, comparison: comparison))
 
     case .unchecked(let reason):
-      return .unchecked(reason.message)
+      return .unchecked(reason)
 
-    case .yes, .no:
+    case .real, .gone, .notUTF8:
       return .gone
     }
   }
 
-  /// The protected places with the home folder's links resolved. Nil, with why, when that could not
-  /// be asked, since a place under the real home folder would then go unnoticed.
+  /// The protected places with the home folder's links resolved. A failure says that they could not
+  /// be asked about, since a place under the real home folder would then go unnoticed.
   private func resolvedProtected() async -> Result<ProtectedLocations, ScopedOpenError> {
-    guard let path = LookupPath(protected.home) else { return .success(protected) }
-
-    switch await pool.answer(.info(path, followsLink: true), for: .noPane) {
-    case .yes(.info(_, let reached)):
-      guard let real = reached.text else { return .success(protected) }
-
-      return .success(protected.adding(resolvedHome: real))
-
-    case .unchecked(let reason):
-      return .failure(.unchecked(reason.message))
-
-    case .yes, .no:
-      return .success(protected)
+    switch await LookupFolderResolver.resolve(protected.home, over: pool) {
+    case .real(let real, _, _): .success(protected.adding(resolvedHome: real))
+    case .gone, .notUTF8: .success(protected)
+    case .unchecked(let reason): .failure(.unchecked(reason))
     }
   }
 

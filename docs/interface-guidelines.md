@@ -55,6 +55,8 @@ An applet that needs something the app already has uses the shared one. It adds 
 - Find uses one find bar, with the titles Find…, Find Next, and Find Previous on Cmd-F, Cmd-G, and Shift-Cmd-G.
 - A view whose folder or file could not be checked says so, gives the reason, and offers Try Again. It never shows the
   place as empty or gone. The button's action is also a Reload command in the View menu.
+- A check that uniterm makes by itself never starts a program. It may say that the folder answers again, and the
+  user's Run or Try Again then starts the program.
 - A file that has no pane or tab yet, and takes more than half a second to look at, shows in a banner above the panes of
   the window that would take it. A file dropped on a viewer's pane, or picked there, is one of them. The banner names
   the file and offers Cancel, and one banner covers every file of the window. A file that could not be checked stays

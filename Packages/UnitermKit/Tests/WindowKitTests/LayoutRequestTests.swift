@@ -888,13 +888,16 @@ final class FakeControllerAuthority: ControllerAuthority {
 
   func coversLaunch(
     connection: UInt64, executable: String, directory: String, environmentKeys: [String]
-  ) async -> Bool {
+  ) async -> LaunchCover? {
     asked += 1
 
-    if coversAll { return true }
+    guard coversAll || launches[connection]?.contains(executable + " in " + directory) == true
+    else { return nil }
 
-    return launches[connection]?.contains(executable + " in " + directory) == true
+    return LaunchCover(folder: directory, approval: [])
   }
+
+  func stillStands(_ cover: LaunchCover, connection: UInt64) -> Bool { true }
 }
 
 /// The package a layout's exec declaration names. These prove only what the request reads. The

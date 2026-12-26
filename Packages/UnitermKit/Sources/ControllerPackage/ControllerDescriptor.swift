@@ -759,14 +759,6 @@ public struct HostLaunchScope: Hashable, Sendable {
     return path.hasPrefix(prefix)
   }
 
-  /// `path` with every link in it resolved, or nil when nothing is there. A launch's folder is
-  /// compared and entered in this form, so a link inside an approved folder cannot lead a driver
-  /// out of it.
-  public static func resolved(_ path: String, reading: RealPath.Reader = RealPath.system) -> String?
-  {
-    RealPath.of(path, reading: reading).value
-  }
-
   static func isPlainAbsolute(_ path: String) -> Bool {
     guard path.hasPrefix("/"), path.utf8.count <= ControllerDescriptor.maxPathBytes else {
       return false

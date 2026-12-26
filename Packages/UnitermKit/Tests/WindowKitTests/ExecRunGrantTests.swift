@@ -106,7 +106,7 @@ final class ExecRunGrantTests: XCTestCase {
       directory: nil, environmentKeys: [])
 
     try controller.declareExecDriver(declaration, for: pane)
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
     authority.decide(try XCTUnwrap(authority.requests.first?.id), .allowInPane)
 
     await waitUntil("the first run commands its pane") { recorder.callers.count == 1 }
@@ -119,7 +119,7 @@ final class ExecRunGrantTests: XCTestCase {
 
     XCTAssertTrue(recorder.ended.contains(first), "the pane never heard the first run's grant end")
 
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
 
     XCTAssertTrue(authority.requests.isEmpty, "the pane grant asked again")
 
@@ -157,13 +157,13 @@ final class ExecRunGrantTests: XCTestCase {
       directory: nil, environmentKeys: [])
 
     try controller.declareExecDriver(declaration, for: pane)
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
     authority.decide(try XCTUnwrap(authority.requests.first?.id), .allowInPane)
 
     await waitUntil("the first run commands its pane") { recorder.callers.count == 1 }
 
     try controller.declareExecDriver(declaration, for: pane)
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
 
     await waitUntil("the new declaration's run commands its pane") { recorder.callers.count == 2 }
 
@@ -197,7 +197,7 @@ final class ExecRunGrantTests: XCTestCase {
       directory: nil, environmentKeys: [])
 
     try controller.declareExecDriver(declaration, for: pane)
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
     authority.decide(try XCTUnwrap(authority.requests.first?.id), .allowInPane)
 
     await waitUntil("the run commands its pane") { recorder.callers.count == 1 }

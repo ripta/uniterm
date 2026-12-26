@@ -152,9 +152,11 @@ drive that is not answering. Either way nothing opens. The refusal is not proof 
 A call that names none starts the new pane or tab where its neighbour reports. The neighbour's directory is only a hint.
 A new terminal pane appears at once and checks the hint before its shell starts. A folder that is gone starts the shell
 in the home folder. A folder that does not answer leaves the pane waiting, with a Start in Home Folder button. A folder
-that could not be checked leaves it waiting too, with the reason and a Try Again button. An `open-tab` checks the hint
-before it opens the tab, so a folder on a drive that does not answer holds the call. The call ends as `failed` once the
-folder cannot be checked, and its message names no folder. It is refused with "the tab did not open" when the new tab
+that could not be checked leaves it waiting too, with the reason and a Try Again button. uniterm also checks a
+waiting folder again by itself, such as when the pane gets the keyboard. A shell then starts. A terminal that runs a
+program does not: it says that the folder answers again, and only Try Again runs the program. An `open-tab` checks the
+hint before it opens the tab, so a folder on a drive that does not answer holds the call. The call ends as `failed` once
+the folder cannot be checked, and its message names no folder. It is refused with "the tab did not open" when the new tab
 cannot start, and it leaves no tab behind. A call that waits is withdrawn when the program ends or loses its authority.
 A File Explorer pane is different. Its `open-tab` answers at once, and a tab that names no `:directory` checks its
 neighbour's folder itself.
@@ -454,6 +456,13 @@ The descriptor of a driver package takes these fields beyond a controller's.
 - `"read-start-folder": true` declares the folder the driver starts in as its read scope. uniterm resolves that folder
   once, and uses the resolved path as the working directory, as the folder the prompt shows, and as the scope. A folder
   that is missing or is not a folder fails before the prompt.
+- uniterm looks a driver's launch folder up before it asks about the launch. A driver that needs environment values
+  asks for those first. The prompt names where the folder leads, and the driver starts there, so a relative path the
+  driver sends starts there too. A pane's grant and a controller's approval cover that folder, and not another one that
+  a link leads to later. A folder that could not be checked ends the launch with the reason, and Run tries again. That
+  holds for every driver, with or without a package.
+- Just before the start, uniterm checks the folder and the approval again. A launch whose folder now leads elsewhere,
+  whose approval ended, or whose pane lost the controller that held it does not start. Run judges it afresh.
 - `"permissions"` takes only the powers a driver holds: `clipboard-read`, `clipboard-write`, `path-read` with its
   directories, `pane-capture`, `driver-commands`, and the browser kinds. A driver acts for its own pane, so
   `pane-control`, `host-launch`, and the window kinds are refused. `driver-commands` takes no scope. The commands are
@@ -585,6 +594,8 @@ version is still 0, and the app's hello is the same one it always sent. A driver
   and the panel offers no Ask Again.
 - The grant lasts for the run. The launch approval and a controller's host-launch grant never give it, a saved layout
   holds no scope, and nothing is remembered, so the next run asks again.
+- A request that names a folder which could not be checked, or that needs a declared folder which could not be, fails
+  with `failed`. Nothing is granted or remembered, and the driver may send it again.
 - A command that names a path before the grant stands is refused as having no grant. A path outside the scope is refused
   with one error, whether it is missing, unsupported, or denied. A driver has at most 4 path walks running at once, and
   the rest fail as paths that could not be checked.
@@ -867,6 +878,8 @@ file: `uniterm run slides.janet deck.md --start 3`. Everything after it is the s
   `~/Documents`, or under any other place macOS guards. Names compare by the folder's own volume rule. On a
   case-insensitive volume, the default, a different case spelling of the same folder is covered. On a case-sensitive
   volume the folder asks again.
+- While the folder or the user's home could not be checked, no remembered folder covers the run. The sheet says which,
+  and offers no trust choice. The next run looks again.
 - A remembered folder records which protected places inside it the sheet left out. A uniterm that does not know one of
   those places asks again for that folder. A place added to the list later is left out at once.
 - One approval holds at most 32 folders. A folder that covers folders already held replaces them. Past the cap the

@@ -395,7 +395,7 @@ extension MainWindowController {
 
   /// An owner's authority ended. Its groups in this window lose their owner, and each pane that
   /// was a member gets a new generation, so a permission asked under the owner is stale. A launch
-  /// that waits for approval in such a pane is withdrawn, since the controller that staged it no
+  /// that has not started in such a pane is withdrawn, since the controller that staged it no
   /// longer stands behind it.
   func ownerEnded(_ owner: GroupOwner) {
     if let connection = owner.connection { adoptionRunEnded(connection) }
@@ -408,6 +408,7 @@ extension MainWindowController {
       pushControl(paneControls.bump(pane), to: pane)
       launchAuthority.withdraw(
         target: ExecLaunchAuthority.Target(window: scriptWindowID, pane: pane))
+      endUnstartedLaunch(in: pane)
     }
 
     dispatcher.revalidatePending()

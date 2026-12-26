@@ -61,12 +61,15 @@ public protocol ControllerAuthority: AnyObject {
   /// owner, so the user is told once and never on each press. A run that is gone returns false.
   func noteDroppedKey(connection: UInt64, key: ControllerKey) -> Bool
 
-  /// True when the connection's live controller run may start this program as a driver in a pane
-  /// of a group it owns, without asking. It may look at the disk, so it never blocks the main
-  /// actor.
+  /// What covers the launch when the connection's live controller run may start this program as a
+  /// driver in a pane of a group it owns, without asking, and nil when it may not. It may look at the
+  /// disk, so it never blocks the main actor.
   func coversLaunch(
     connection: UInt64, executable: String, directory: String, environmentKeys: [String]
-  ) async -> Bool
+  ) async -> LaunchCover?
+
+  /// Whether that approval still stands. It never suspends, so it is asked right before a start.
+  func stillStands(_ cover: LaunchCover, connection: UInt64) -> Bool
 
   /// What uniterm verified of the connection's live run, or nil when it has none, when it talks to
   /// the socket directly, or when it ended or was revoked. A group record and an adoption request
@@ -111,6 +114,8 @@ public struct ControllerAdoptionFacts: Equatable, Sendable {
 }
 
 extension ControllerAuthority {
+  func stillStands(_ cover: LaunchCover, connection: UInt64) -> Bool { false }
+
   func controllerCommands(of connection: UInt64) -> [DeclaredCommand] { [] }
 
   func recordCommandEvent(

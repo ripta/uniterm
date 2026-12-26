@@ -9,6 +9,7 @@ import ImageTestSupport
 import ImageViewerModel
 import PaneModel
 import ScriptHost
+import ScriptTestSupport
 import ScriptWire
 import SourceAccess
 import XCTest
@@ -103,9 +104,11 @@ final class ExecDriverReadTests: XCTestCase {
 
   private func startAnchor(
     _ rest: [String], mode: String = "declare", type: String = PathsFixture.typeID,
-    applet: @escaping () -> any Applet = { PathsFixture() }
-  ) throws -> Anchor {
+    applet: @escaping () -> any Applet = { PathsFixture() }, folders: SwitchedFolders? = nil
+  ) async throws -> Anchor {
     let fixture = try makeFixture()
+
+    if let folders { fixture.windows.folderResolver = folders.resolving }
 
     fixture.nextApplet = applet
 
@@ -116,11 +119,12 @@ final class ExecDriverReadTests: XCTestCase {
       directory: scopePath, environmentKeys: [])
 
     try controller.declareExecDriver(declaration, for: pane)
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
 
     let authority = fixture.windows.launchAuthority
 
     authority.decide(try XCTUnwrap(authority.requests.first?.id), .allowOnce)
+    await controller.settleRun(pane)
 
     return Anchor(fixture: fixture, controller: controller, pane: pane)
   }
@@ -144,7 +148,7 @@ final class ExecDriverReadTests: XCTestCase {
   /// refused as having no grant. The row offers the run answer and Deny, names the driver with its
   /// PID, lists the directory, and says the grant does not limit the driver's own reading.
   func testARequestWaitsInThePanelAndALaunchApprovalGrantsNothing() async throws {
-    let anchor = try startAnchor([read("a.txt"), request([scopePath + "/trip"])])
+    let anchor = try await startAnchor([read("a.txt"), request([scopePath + "/trip"])])
 
     await waitUntil("the request reaches the panel") { !anchor.permissions.rows.isEmpty }
     await waitUntil("the early command is refused") { !messages(anchor).isEmpty }
@@ -199,7 +203,7 @@ final class ExecDriverReadTests: XCTestCase {
   /// path resolves against its starting folder. A file beside the scope, an existing file outside
   /// it, and a missing one outside get the one error. A missing one inside keeps its cause.
   func testAllowLetsTheDriverReadInsideTheScopeAndEverythingOutsideFailsAlike() async throws {
-    let anchor = try startAnchor([
+    let anchor = try await startAnchor([
       request(["./trip"]), read("trip/b.txt"), read("a.txt"), read(base.path + "/outside/s.txt"),
       read(base.path + "/outside/none.txt"), read("trip/none.txt"),
     ])
@@ -209,8 +213,11 @@ final class ExecDriverReadTests: XCTestCase {
 
     await waitUntil("the request reaches the panel") { !anchor.permissions.rows.isEmpty }
 
+    // The driver starts where its folder leads, so a relative path names that place.
+    let started = try XCTUnwrap(RealPath.of(scopePath).value)
+
     XCTAssertTrue(
-      try XCTUnwrap(anchor.permissions.rows.first).detail.contains("  " + scopePath + "/trip"))
+      try XCTUnwrap(anchor.permissions.rows.first).detail.contains("  " + started + "/trip"))
 
     anchor.permissions.decide(try XCTUnwrap(anchor.permissions.rows.first?.id), .allowForSession)
 
@@ -218,7 +225,7 @@ final class ExecDriverReadTests: XCTestCase {
       messages(anchor).count == 4 && anchor.log.contains("clipboard text: in the trip")
     }
 
-    XCTAssertTrue(anchor.log.contains("read directories: " + scopePath + "/trip"), "\(anchor.log)")
+    XCTAssertTrue(anchor.log.contains("read directories: " + started + "/trip"), "\(anchor.log)")
 
     let unreadable = "error message: uniterm cannot read that path for you"
 
@@ -233,7 +240,7 @@ final class ExecDriverReadTests: XCTestCase {
   /// grant that widens it. The second, sent while the first waits, is refused at once and the panel
   /// keeps one row. A request after the answer is refused with the new-run text.
   func testASecondRequestIsRefusedWhileTheFirstWaitsAndAfterItIsAllowed() async throws {
-    let anchor = try startAnchor(
+    let anchor = try await startAnchor(
       [
         #"{"type":"request-read","directories":["/Volumes/one"]}"#,
         #"{"type":"request-read","directories":["/Volumes/two"]}"#,
@@ -255,7 +262,7 @@ final class ExecDriverReadTests: XCTestCase {
 
     XCTAssertEqual(anchor.attachment.readGrant?.scope.directories, ["/Volumes/one"])
 
-    let later = try startAnchor([request([scopePath]), request([scopePath + "/trip"])])
+    let later = try await startAnchor([request([scopePath]), request([scopePath + "/trip"])])
 
     try await allow(later)
     await waitUntil("the later request is refused") { !messages(later).isEmpty }
@@ -269,7 +276,7 @@ final class ExecDriverReadTests: XCTestCase {
   /// sent, so the refusal is right, and a count of rows at that moment is zero. The first request's
   /// row appears later, and the panel ends with one.
   func testASecondRequestIsRefusedBeforeTheFirstHasARow() async throws {
-    let anchor = try startAnchor([], mode: "script")
+    let anchor = try await startAnchor([], mode: "script")
     let scope = try ReadScope(approved: [scopePath + "/trip"])
     var replies: [Result<JSONValue, AppletCommandError>] = []
 
@@ -298,7 +305,7 @@ final class ExecDriverReadTests: XCTestCase {
   /// the panel opens no second row and offers no Ask Again, and a path command is refused for having
   /// no grant.
   func testADeniedRequestStaysDeniedForTheRunAndOffersNoAskAgain() async throws {
-    let anchor = try startAnchor([request([scopePath]), request([scopePath]), read("a.txt")])
+    let anchor = try await startAnchor([request([scopePath]), request([scopePath]), read("a.txt")])
 
     await waitUntil("the request reaches the panel") { !anchor.permissions.rows.isEmpty }
 
@@ -318,7 +325,7 @@ final class ExecDriverReadTests: XCTestCase {
   /// malformed one are answered `bad-argument`, and the run's next request reaches the panel.
   func testARequestRefusedForItsListCanBeSentAgainInTheSameRun() async throws {
     let tooMany = (0..<33).map { "/Volumes/d\($0)" }
-    let anchor = try startAnchor([
+    let anchor = try await startAnchor([
       request(tooMany), #"request:{"type":"request-read","directories":"/a"}"#,
       request([scopePath]),
     ])
@@ -333,7 +340,7 @@ final class ExecDriverReadTests: XCTestCase {
   /// holds no request, so the one it sends again may reach the panel once the user answers some.
   func testAFullPanelAnswersBusyAndTheRequestCanBeSentAgain() async throws {
     let gate = base.appendingPathComponent("gate")
-    let anchor = try startAnchor([
+    let anchor = try await startAnchor([
       "wait:\(gate.path)", request([scopePath]),
     ])
 
@@ -368,7 +375,7 @@ final class ExecDriverReadTests: XCTestCase {
   func testRevokingAtTheAnchorEndsTheGrantTellsTheDriverAndKeepsTheChannel() async throws {
     let gate = base.appendingPathComponent("later")
     let early = base.appendingPathComponent("early")
-    let anchor = try startAnchor([
+    let anchor = try await startAnchor([
       request([scopePath]), "wait:\(early.path)", read("a.txt"), "wait:\(gate.path)", read("a.txt"),
       request([scopePath]),
     ])
@@ -419,7 +426,7 @@ final class ExecDriverReadTests: XCTestCase {
 
   /// Catches a run's end that leaves the grant or its waiting request behind.
   func testTheEndOfARunTakesTheGrantAndTheWaitingRequest() async throws {
-    let granted = try startAnchor([request([scopePath])])
+    let granted = try await startAnchor([request([scopePath])])
 
     try await allow(granted)
     granted.attachment.channel?.close()
@@ -432,7 +439,7 @@ final class ExecDriverReadTests: XCTestCase {
     XCTAssertEqual(granted.attachment.readState, DriverReadState.none)
     XCTAssertNil(granted.attachment.readGrant)
 
-    let waiting = try startAnchor([request([scopePath])])
+    let waiting = try await startAnchor([request([scopePath])])
 
     await waitUntil("the request reaches the panel") { !waiting.permissions.rows.isEmpty }
 
@@ -450,7 +457,7 @@ final class ExecDriverReadTests: XCTestCase {
   /// Catches a pane close that leaves the grant standing. The attachment goes with the pane, and
   /// what it still holds for a command that waits is nothing.
   func testClosingThePaneEndsTheGrantAtOnce() async throws {
-    let anchor = try startAnchor([request([scopePath])])
+    let anchor = try await startAnchor([request([scopePath])])
 
     try await allow(anchor)
 
@@ -488,7 +495,7 @@ final class ExecDriverReadTests: XCTestCase {
       directory: scopePath, environmentKeys: [])
 
     try controller.declareExecDriver(declaration, for: pane)
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
 
     let authority = fixture.windows.launchAuthority
 
@@ -548,7 +555,7 @@ final class ExecDriverReadTests: XCTestCase {
       directory: scopePath, environmentKeys: [])
 
     try controller.declareExecDriver(declaration, for: pane)
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
 
     let authority = fixture.windows.launchAuthority
 
@@ -608,7 +615,7 @@ final class ExecDriverReadTests: XCTestCase {
       directory: scopePath, environmentKeys: [])
 
     try controller.declareExecDriver(declaration, for: pane)
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
 
     let launches = fixture.windows.launchAuthority
 
@@ -648,7 +655,7 @@ final class ExecDriverReadTests: XCTestCase {
       directory: scopePath, environmentKeys: [])
 
     try controller.declareExecDriver(declaration, for: pane)
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
 
     let launches = fixture.windows.launchAuthority
 
@@ -688,7 +695,9 @@ final class ExecDriverReadTests: XCTestCase {
   /// access, and the driver keeps its channel.
   func testAnOwnPaneCommandAndTheEventsCarryTheAccessTheDriverHoldsNow() async throws {
     let gate = base.appendingPathComponent("later")
-    let anchor = try startAnchor([seen, request([scopePath]), seen, "wait:\(gate.path)", seen])
+    let anchor = try await startAnchor([
+      seen, request([scopePath]), seen, "wait:\(gate.path)", seen,
+    ])
     let applet = try paths(anchor)
 
     await waitUntil("the first command is delivered") { applet.accesses.count == 1 }
@@ -720,7 +729,7 @@ final class ExecDriverReadTests: XCTestCase {
   /// than the empty access at the own-pane site and on its events. Each is what it got before a
   /// driver could ask.
   func testADriverWithNoGrantIsGivenTheEmptyAccess() async throws {
-    let never = try startAnchor([seen])
+    let never = try await startAnchor([seen])
     let neverApplet = try paths(never)
 
     await waitUntil("the command is delivered") { neverApplet.accesses.count == 1 }
@@ -728,7 +737,7 @@ final class ExecDriverReadTests: XCTestCase {
     XCTAssertEqual(neverApplet.accesses, [.none])
     XCTAssertEqual(neverApplet.events.access, .none)
 
-    let denied = try startAnchor([request([scopePath]), seen])
+    let denied = try await startAnchor([request([scopePath]), seen])
     let deniedApplet = try paths(denied)
 
     await waitUntil("the request reaches the panel") { !denied.permissions.rows.isEmpty }
@@ -763,7 +772,7 @@ final class ExecDriverReadTests: XCTestCase {
       directory: scopePath, environmentKeys: [])
 
     try controller.declareExecDriver(declaration, for: pane)
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
 
     let launches = fixture.windows.launchAuthority
 
@@ -806,7 +815,7 @@ final class ExecDriverReadTests: XCTestCase {
     try FileManager.default.createSymbolicLink(
       atPath: link.path, withDestinationPath: scopePath)
 
-    let anchor = try startAnchor([request([link.path]), seen])
+    let anchor = try await startAnchor([request([link.path]), seen])
     let applet = try paths(anchor)
 
     try await allow(anchor)
@@ -837,8 +846,8 @@ final class ExecDriverReadTests: XCTestCase {
 
       return applet
     }
-    let held = try startAnchor([request([scopePath]), find], applet: showing)
-    let unheld = try startAnchor([find], applet: showing)
+    let held = try await startAnchor([request([scopePath]), find], applet: showing)
+    let unheld = try await startAnchor([find], applet: showing)
 
     try await allow(held)
 
@@ -862,7 +871,7 @@ final class ExecDriverReadTests: XCTestCase {
     let gate = base.appendingPathComponent("later")
     let wait = #"command:{"name":"wait-for-notes","arguments":{"contains":"go"}}"#
     let set = #"command:{"name":"set-notes","arguments":{"text":"go"}}"#
-    let anchor = try startAnchor(
+    let anchor = try await startAnchor(
       [request([scopePath]), wait, "wait:\(gate.path)", set], type: NotesFixture.typeID,
       applet: { NotesFixture() })
     let notes = try XCTUnwrap(
@@ -930,7 +939,7 @@ final class ExecDriverReadTests: XCTestCase {
         directory: scopePath, environmentKeys: [])
 
       try controller.declareExecDriver(declaration, for: pane)
-      controller.runExecDriver(pane)
+      await controller.runSettled(pane)
 
       let launches = fixture.windows.launchAuthority
 
@@ -1060,7 +1069,7 @@ final class ExecDriverReadTests: XCTestCase {
     let (folder, outside) = try pictures()
     let noTab =
       #"request:{"type":"command","name":"next","pane-id":"@own","applet":"image-viewer","schema":[0,0],"arguments":{}}"#
-    let anchor = try startAnchor(
+    let anchor = try await startAnchor(
       [
         request([folder.path]), noTab, show(folder.path), "listed", settle("next"),
         settle("last"), show(outside.appendingPathComponent("o.png").path),
@@ -1122,7 +1131,7 @@ final class ExecDriverReadTests: XCTestCase {
   func testAPaneWhoseSourceIsOutsideTheDriversScopeTellsItNothing() async throws {
     let (folder, outside) = try pictures()
     let opened = base.appendingPathComponent("opened")
-    let anchor = try startAnchor(
+    let anchor = try await startAnchor(
       [request([folder.path]), "wait:\(opened.path)", settle("next"), settle("first")],
       type: ImageViewerDescription.typeID, applet: imagePane())
 
@@ -1183,7 +1192,7 @@ final class ExecDriverReadTests: XCTestCase {
         release.signal()
       })
     let start = scopePath
-    let anchor = try startAnchor(
+    let anchor = try await startAnchor(
       [request([folder.path]), show(folder.path)], type: ImageViewerDescription.typeID,
       applet: {
         ImageViewerApplet(
@@ -1258,5 +1267,58 @@ final class ExecDriverReadTests: XCTestCase {
 
     XCTAssertTrue(shown.summary.contains("and 3 more"), "\(shown.summary)")
     XCTAssertTrue(shown.summary.contains("Files read for perl (driver 1, PID 7)"))
+  }
+
+  /// Catches a request for a folder that could not be checked that reaches the panel by its
+  /// written path, or that spends the run's one request. The driver is refused as failed, no row
+  /// opens, and the same request reaches the panel once the folder answers.
+  func testARequestForAFolderThatCannotBeCheckedIsRefusedAndMayBeSentAgain() async throws {
+    let folders = SwitchedFolders()
+    let anchor = try await startAnchor([], mode: "script", folders: folders)
+    let scope = try ReadScope(approved: [scopePath + "/trip"])
+    var replies: [Result<JSONValue, AppletCommandError>] = []
+
+    func ask() {
+      anchor.controller.driverRequestedRead(
+        scope, attachment: anchor.attachment, run: anchor.attachment.run, pane: anchor.pane,
+        drives: { true }, reply: { replies.append($0) })
+    }
+
+    folders.lose(scopePath + "/trip")
+    ask()
+
+    await waitUntil("the refusal") { !replies.isEmpty }
+
+    guard case .failure(let refusal)? = replies.first else { return XCTFail("\(replies)") }
+
+    XCTAssertEqual(refusal.code, .failed)
+    XCTAssertEqual(refusal.message, MainWindowController.readNotChecked.message)
+    XCTAssertTrue(anchor.permissions.rows.isEmpty, "an unchecked folder was put to the user")
+    XCTAssertEqual(anchor.attachment.readState, DriverReadState.none)
+    XCTAssertNil(anchor.attachment.readGrant)
+
+    folders.find(scopePath + "/trip")
+    ask()
+
+    await waitUntil("the request reaches the panel") { !anchor.permissions.rows.isEmpty }
+  }
+
+  /// Catches a row that names only the folder as the driver wrote it, when the approval covers the
+  /// folder a link leads to.
+  func testTheRowNamesTheFolderALinkLeadsTo() async throws {
+    let link = base.appendingPathComponent("link")
+
+    try FileManager.default.createSymbolicLink(
+      at: link, withDestinationURL: base.appendingPathComponent("scope/trip"))
+
+    let anchor = try await startAnchor([request([link.path])])
+
+    await waitUntil("the request reaches the panel") { !anchor.permissions.rows.isEmpty }
+
+    let row = try XCTUnwrap(anchor.permissions.rows.first)
+
+    XCTAssertTrue(row.detail.contains("  " + link.path + "\n"), row.detail)
+    XCTAssertTrue(
+      row.detail.contains("which leads to /private" + scopePath + "/trip"), row.detail)
   }
 }

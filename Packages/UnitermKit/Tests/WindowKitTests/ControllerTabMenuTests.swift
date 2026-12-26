@@ -64,7 +64,7 @@ private final class MenuAuthority: ControllerAuthority {
 
   func coversLaunch(
     connection: UInt64, executable: String, directory: String, environmentKeys: [String]
-  ) async -> Bool { false }
+  ) async -> LaunchCover? { nil }
 }
 
 /// The controllers a tab's menu and the palette name, against real windows with fake applets and a

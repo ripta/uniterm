@@ -479,7 +479,7 @@ let package = Package(
     .target(name: "TableTestSupport", path: "Tests/TableTestSupport"),
     // The recording host the applet tests share, so each applet's tests read one set of deliveries.
     .target(
-      name: "AppletTestSupport", dependencies: ["AppletKit", "StatusKit"],
+      name: "AppletTestSupport", dependencies: ["AppletKit", "SourceAccess", "StatusKit"],
       path: "Tests/AppletTestSupport"),
     // Hosted slide, notes, and chart applets with real command and event schemas. The exec wire
     // and shared dispatch are tested against them, and a debug app can register them.
@@ -493,7 +493,8 @@ let package = Package(
     // The one place tests record the test process as a terminal session root, for the script
     // host's tests and the REPL applet's.
     .target(
-      name: "ScriptTestSupport", dependencies: ["PaneModel", "ProcessInspection", "ScriptHost"],
+      name: "ScriptTestSupport",
+      dependencies: ["PaneModel", "ProcessInspection", "ScriptHost", "SourceAccess"],
       path: "Tests/ScriptTestSupport"),
     // The one way a package test signals a process that something other than the test reaps. It
     // signals only the process whose pid and start time the test recorded.

@@ -4,6 +4,7 @@ import PaneModel
 import Preferences
 import ProcessInspection
 import ScriptWire
+import SourceAccess
 import StatusKit
 
 /// The main actor's side of scripting. It answers each call a connected script makes, and never
@@ -232,18 +233,34 @@ public final class ScriptHost {
   /// The interpreter a user bound to each script driver package. It never grants a power.
   public let interpreterBindings: InterpreterBindings
 
+  /// Where a folder of a read scope, of a launch, or of a protected place leads. The app sets it to
+  /// the one that asks the lookup helpers. Until then no folder is checked, so nothing is granted or
+  /// remembered by one.
+  public var folderResolver: FolderResolving = { _ in
+    .unchecked(FolderResolution.notConnectedReason)
+  }
+
+  /// The lookups under way, by who waits on each, with what withdraws it.
+  var looks: [LookOwner: [UInt64: @Sendable () -> Void]] = [:]
+
+  var lastLookID: UInt64 = 0
+
   /// The admitted controller runs, by the connection each is bound to.
   var controllerRuns: [UInt64: ControllerRun] = [:] {
     didSet { refreshReadResolutions() }
   }
 
   /// The read-scope directories of the live runs with their links resolved, by the directory as
-  /// written. Resolving reads the disk, so it happens off the main actor whenever a run gains a
-  /// directory. A directory with no link in it, or none on disk, maps to itself.
+  /// written. Each is looked up when a run gains it. A directory with no link in it, or none on
+  /// disk, maps to itself. One that could not be checked has no entry, and the next request that
+  /// reads looks again.
   var resolvedReadDirectories: [String: String] = [:]
 
-  /// The directories being resolved, so one change does not start the same work twice.
-  var resolvingReadDirectories: Set<String> = []
+  /// The lookups under way, by directory, so one change does not start the same work twice.
+  var readLooks: [String: Task<Void, Never>] = [:]
+
+  /// The look under way at what each startup review names, by review.
+  var reviewLooks: [UInt64: Task<Void, Never>] = [:]
 
   /// What each admitted Janet run, file run, or direct client was verified from, by connection. A
   /// run that loses its link to its tab asks again from it, as an external program.
@@ -1047,6 +1064,7 @@ public final class ScriptHost {
     if connection.isBound { connection.unbind() }
 
     declined.insert(connection.id)
+    withdrawLooks(of: .connection(connection.id))
     controllerRuns[connection.id] = nil
     externals[connection.id] = nil
     refuseHeldCalls(

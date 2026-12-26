@@ -83,7 +83,7 @@ final class ExecLayoutTests: XCTestCase {
     let tabs = #"{"type":"find","subject":"tabs"}"#
 
     try controller.declareExecDriver(fixture.declaration("script", [panes, tabs]), for: pane)
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
 
     let authority = fixture.windows.launchAuthority
 
@@ -108,9 +108,9 @@ final class ExecLayoutTests: XCTestCase {
   private func startDriver(
     _ fixture: ExecPaneFixture, _ controller: MainWindowController, _ pane: NodeID,
     _ rest: [String]
-  ) throws {
+  ) async throws {
     try controller.declareExecDriver(fixture.declaration("layout", rest), for: pane)
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
 
     let authority = fixture.windows.launchAuthority
 
@@ -126,7 +126,7 @@ final class ExecLayoutTests: XCTestCase {
     let pane = controller.focusedPane
 
     controller.enableRemoteControl(pane)
-    try startDriver(fixture, controller, pane, presentation(pane))
+    try await startDriver(fixture, controller, pane, presentation(pane))
 
     await waitUntil("the layout is published") { controller.paneIDs.count == 3 }
 
@@ -162,7 +162,7 @@ final class ExecLayoutTests: XCTestCase {
     let controller = try fixture.openWindow()
     let pane = controller.focusedPane
 
-    try startDriver(fixture, controller, pane, presentation(pane))
+    try await startDriver(fixture, controller, pane, presentation(pane))
 
     await waitUntil("the driver hears the refusal") {
       history(controller).contains { $0.contains("layout refused") && $0.contains("disconnected") }
@@ -181,7 +181,7 @@ final class ExecLayoutTests: XCTestCase {
 
     try controller.declareExecDriver(
       fixture.declaration("script", [#"{"type":"layout","layout":{"bogus":1}}"#]), for: pane)
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
 
     let authority = fixture.windows.launchAuthority
 
@@ -205,7 +205,7 @@ final class ExecLayoutTests: XCTestCase {
 
     controller.enableRemoteControl(pane)
     try controller.declareExecDriver(fixture.declaration("script", [layout]), for: pane)
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
 
     let authority = fixture.windows.launchAuthority
 
@@ -233,7 +233,7 @@ final class ExecLayoutTests: XCTestCase {
       + #""name":"clear"}"#
 
     try controller.declareExecDriver(fixture.declaration("script", [command]), for: pane)
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
 
     let authority = fixture.windows.launchAuthority
 
@@ -285,7 +285,7 @@ final class ExecLayoutTests: XCTestCase {
     let clear = #"{"leaf":1,"later":true,"applet":"fixture-notes","schema":[0,0],"name":"clear"}"#
 
     controller.enableRemoteControl(pane)
-    try startDriver(fixture, controller, pane, presentation(pane) + [clear])
+    try await startDriver(fixture, controller, pane, presentation(pane) + [clear])
 
     await waitUntil("the layout is published") { controller.paneIDs.count == 3 }
 
@@ -448,7 +448,7 @@ final class ExecLayoutTests: XCTestCase {
         #"{"split":"row","children":[{"pane-id":"@own"},"#
         + #"{"open":"fixture-notes","control":"remote-controlled"}]}"#
 
-      try startDriver(fixture, controller, pane, [layout])
+      try await startDriver(fixture, controller, pane, [layout])
 
       await waitUntil("the layout for pane \(pane.rawValue) is published") {
         controller.paneArea.tree.groups.count == (pane == first ? 1 : 2)
@@ -494,7 +494,7 @@ final class ExecLayoutTests: XCTestCase {
       + #"{"open":"text-viewer","control":"remote-controlled"}]}"#
 
     controller.enableRemoteControl(pane)
-    try startDriver(fixture, controller, pane, [layout])
+    try await startDriver(fixture, controller, pane, [layout])
 
     await waitUntil("the layout is published") { controller.paneIDs.count == 2 }
 
@@ -754,7 +754,7 @@ final class ExecLayoutTests: XCTestCase {
     let pane = controller.focusedPane
 
     controller.enableRemoteControl(pane)
-    try startDriver(fixture, controller, pane, presentation(pane) + later)
+    try await startDriver(fixture, controller, pane, presentation(pane) + later)
 
     await waitUntil("the layout is published") { controller.paneIDs.count == 3 }
 
@@ -827,7 +827,7 @@ final class ExecLayoutTests: XCTestCase {
 
     controller.directories = gate.resolver()
     controller.enableRemoteControl(pane)
-    try startDriver(fixture, controller, pane, [layout])
+    try await startDriver(fixture, controller, pane, [layout])
 
     let waiting = await gate.waitForCheck()
 
@@ -877,7 +877,7 @@ final class ExecLayoutTests: XCTestCase {
     controller.directories = gate.resolver()
     controller.enableRemoteControl(pane)
     try controller.declareExecDriver(fixture.declaration("script", [layout, layout]), for: pane)
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
 
     let authority = fixture.windows.launchAuthority
 
@@ -909,7 +909,7 @@ final class ExecLayoutTests: XCTestCase {
     controller.enableRemoteControl(pane)
     try controller.declareExecDriver(
       fixture.declaration("script", [namedFolderLayout]), for: pane)
-    controller.runExecDriver(pane)
+    await controller.runSettled(pane)
 
     let authority = fixture.windows.launchAuthority
 
@@ -991,7 +991,7 @@ final class ExecLayoutTests: XCTestCase {
     XCTAssertNil(controller.execAttachments[member]?.channel)
     XCTAssertTrue(fixture.windows.launchAuthority.requests.isEmpty)
 
-    controller.runExecDriver(member)
+    await controller.runSettled(member)
 
     XCTAssertEqual(fixture.windows.launchAuthority.requests.count, 1)
     XCTAssertNil(controller.execAttachments[member]?.channel, "the driver ran before approval")
@@ -1026,7 +1026,7 @@ final class ExecLayoutTests: XCTestCase {
 
     let before = try layoutText(first)
 
-    first.runExecDriver(pane)
+    await first.runSettled(pane)
 
     let authority = fixture.windows.launchAuthority
 
@@ -1055,7 +1055,7 @@ final class ExecLayoutTests: XCTestCase {
     XCTAssertNil(restored.execAttachments[restoredPane]?.readGrant)
     XCTAssertTrue(authority.requests.isEmpty)
 
-    restored.runExecDriver(restoredPane)
+    await restored.runSettled(restoredPane)
 
     await waitUntil("the restored run asks for approval") { authority.requests.count == 1 }
 

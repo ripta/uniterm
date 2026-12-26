@@ -625,7 +625,7 @@ final class UndeclaredFileTests: XCTestCase {
       connection: run.connection, executable: "/usr/bin/git", directory: work.path,
       environmentKeys: [])
 
-    XCTAssertFalse(covered, "Allow Everything covered a host launch")
+    XCTAssertNil(covered, "Allow Everything covered a host launch")
   }
 
   /// Catches a revoked grant that still serves the run, and a revoked run that stays listed.
