@@ -1105,7 +1105,15 @@ fixed ones.
 - Also changed: the abort signalled the test process alone, so a hung test's helpers outlived it. The 04:57 and
   05:25 aborts each left a `driver.pl ignore-term fixture-slides` process under launchd. The script now ends every
   process that was under an aborted test process. A helper whose own parent had already exited is not found.
-- Status: unresolved. The mechanism is known. The animations' source and what stops them from ending are not.
+- Cause, found on 2026-12-26: AppKit's window open and close animation, `_NSWindowTransformAnimation`, in the heap of a
+  package test process with 14 or more blocked threads. Some of these animations never end. They came from many
+  `WindowKitTests` classes, on an awake VM, and that run still passed. So a passing run holds blocked animation
+  threads too, only fewer.
+- Fix: "Turn window animations off in the package tests". The test process turns them off for itself. Package half 1 then
+  held at most 2 blocked threads at once, where it had kept 13 or more.
+- Not known: why the animations never end. `spec/bugs/20261207-package-test-window-closes-block-dispatch-workers.md` stays
+  open for the app, where a window that closes right after it opens can leave a thread behind.
+- Status: fixed by that change, with no CI sighting to count from. It stays here, as the rule says for an entry with no N.
 
 ### `make check-resolved-directory`, bus error in the package job
 
