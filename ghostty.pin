@@ -6,6 +6,10 @@ ZIG_VERSION=0.17.0
 # The sha256 of zig-aarch64-macos-$ZIG_VERSION.tar.xz from ziglang.org. The build downloads that Zig
 # into its cache, so it never uses or changes a Zig installed on the machine.
 ZIG_SHA256=b607e9b9234790a008116ae5bdb71c6243b84b9fb42a53a9e70fde41c06c536a
+# aro, the one Zig package of Ghostty's that comes from Codeberg. The build fetches this commit from
+# the mirror at github.com/space-armada/arocc first, so a Codeberg outage does not stop it.
+ARO_COMMIT=d0c8c4d9c55daa7ef6e40cf0f630a5b5e900989b
+ARO_HASH=aro-0.0.0-JSD1QtuBNwCASyBtNF3pqTl_W3oAJQGEVyFAtrBSE_Pa
 XCODE_VERSION=26.6
 XCODE_BUILD=17F113
 SDK_VERSION=26.5

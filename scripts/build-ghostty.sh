@@ -14,6 +14,10 @@
 # output as GHOSTTY_TREE_SHA256, then update the toolchain fields. A build fails when the extracted
 # source does not hash to GHOSTTY_TREE_SHA256.
 #
+# The build.zig.zon of Ghostty's translate_c package names the aro commit and hash. When a bump changes
+# them, push that commit from codeberg.org/ziglang/arocc to the mirror, then set ARO_COMMIT and ARO_HASH.
+# A stale pair does not fail the build. Zig then fetches aro from Codeberg.
+#
 # Layout under $GHOSTTY_CACHE_DIR (default .cache/ghostty in the main checkout):
 #   dl/<commit>.tar.gz     the Ghostty source for the pinned commit
 #   zig/<version>/         the pinned Zig, downloaded from ziglang.org and checked against ZIG_SHA256
@@ -51,10 +55,11 @@ die() {
 read_pin() {
   [ -f "$PIN_FILE" ] || die "pin file not found: $PIN_FILE"
   GHOSTTY_TAG="" GHOSTTY_COMMIT="" ZIG_VERSION="" ZIG_SHA256="" XCODE_VERSION="" XCODE_BUILD=""
-  SDK_VERSION=""
+  SDK_VERSION="" ARO_COMMIT="" ARO_HASH=""
   # shellcheck disable=SC1090
   . "$PIN_FILE"
-  for name in GHOSTTY_TAG GHOSTTY_COMMIT ZIG_VERSION ZIG_SHA256 XCODE_VERSION XCODE_BUILD SDK_VERSION; do
+  for name in GHOSTTY_TAG GHOSTTY_COMMIT ZIG_VERSION ZIG_SHA256 XCODE_VERSION XCODE_BUILD SDK_VERSION \
+    ARO_COMMIT ARO_HASH; do
     [ -n "${!name}" ] || die "$PIN_FILE does not set $name"
   done
 }
@@ -302,6 +307,24 @@ print_tree_hash() {
   tree_hash "$WORK/src"
 }
 
+# Puts aro in Zig's package cache from the mirror. Zig looks a package up there by its hash before it
+# uses the package's URL, so the build then never contacts Codeberg for it.
+#
+# A failure here is not fatal, since Zig can still fetch aro from Codeberg.
+fetch_aro() {
+  [ "$OFFLINE" = "1" ] && return 0
+  [ -f "$CACHE/zig-global/p/$ARO_HASH.tar.gz" ] && return 0
+
+  echo "Fetching aro from its mirror."
+  local fetched
+  if ! fetched="$(ZIG_GLOBAL_CACHE_DIR="$CACHE/zig-global" "$ZIG" fetch \
+    "git+https://github.com/space-armada/arocc#$ARO_COMMIT")"; then
+    echo "warning: could not fetch aro from its mirror. The build will try Codeberg." >&2
+  elif [ "$fetched" != "$ARO_HASH" ]; then
+    echo "warning: aro at $ARO_COMMIT hashes to $fetched, but ghostty.pin says $ARO_HASH. The build will try Codeberg." >&2
+  fi
+}
+
 # Makes the scratch space for a build, with the verified and patched source in $WORK/src. The caller
 # holds the build lock.
 prepare_source() {
@@ -309,6 +332,7 @@ prepare_source() {
 
   mkdir -p "$CACHE/tmp" "$CACHE/zig-global" "$CACHE/artifacts"
   remove_stale_work
+  fetch_aro
   WORK="$(mktemp -d "$CACHE/tmp/build.XXXXXX")"
 
   extract_source "$WORK/src"
