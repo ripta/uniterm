@@ -3,7 +3,9 @@ name: ci
 on:
   push:
     branches: [main]
+  # A label can choose whose Macs a PR uses, and only a new run sees a new label.
   pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
   workflow_dispatch:
 
 permissions:
@@ -26,6 +28,7 @@ jobs:
     outputs:
       build_required: ${{ steps.changes.outputs.build_required }}
       tested: ${{ steps.tested.outputs.tested || 'false' }}
+      mac: ${{ steps.mac.outputs.mac }}
     steps:
       # The full-history fetch once stalled with no output until the job limit cancelled it, which
       # also cancelled every step that could keep evidence. The step limit leaves the job time to keep
@@ -65,6 +68,14 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: make ci-changes
 
+      - name: Choose whose Macs this run may use
+        id: mac
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ' ') }}
+        run: make ci-mac-choice
+
       - name: Look for a merged PR that passed this tree
         id: tested
         if: github.event_name == 'push' && steps.changes.outputs.build_required == 'true'
@@ -73,12 +84,66 @@ jobs:
           HEAD_SHA: ${{ github.sha }}
         run: make ci-tested-tree
 
+  # A GetMac machine cannot read GitHub's caches, so this passes them on as an artifact. It runs on
+  # attempt 1, since a rerun repeats only jobs that did not pass. Its steps may fail without failing
+  # the job, since most runs never read the artifact.
+  #
+  # It runs for every PR, since running it only for some would show whose author has write access.
+  mac-caches:
+    needs: changes
+    if: needs.changes.outputs.build_required == 'true' && needs.changes.outputs.tested != 'true' && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Name the SwiftPM cache
+        id: key
+        env:
+          PINS_HASH: ${{ hashFiles('Packages/UnitermKit/Package.resolved', 'uniterm.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+        run: |
+          xcode_build=$(sed -n 's/^XCODE_BUILD=//p' ghostty.pin)
+          echo "key=swiftpm-v1-ARM64-${xcode_build}-${PINS_HASH}" >>"$GITHUB_OUTPUT"
+
+      - name: Read the SwiftPM cache
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/swiftpm/shared/repositories
+          key: ${{ steps.key.outputs.key }}
+
+      - name: Read the Ghostty cache
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/ghostty
+          key: ghostty-ARM64-${{ hashFiles('ghostty.pin', 'scripts/build-ghostty.sh', 'ThirdParty/ghostty-patches/*.patch') }}
+          restore-keys: |
+            ghostty-ARM64-
+
+      - name: Bundle the caches
+        continue-on-error: true
+        run: |
+          mkdir -p .cache
+          tar -cf "$RUNNER_TEMP/mac-caches.tar" .cache
+
+      - name: Publish the caches for this run
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mac-caches
+          path: ${{ runner.temp }}/mac-caches.tar
+          retention-days: 7
+          overwrite: true
+
   # Prepare on a miss before the test jobs start, so only one runner fetches from upstream.
   # A tested push still runs this job to seed main's cache for later PRs.
   swiftpm:
     needs: changes
     if: needs.changes.outputs.build_required == 'true'
-    runs-on: macos-26
+    runs-on: ${{ (needs.changes.outputs.mac == 'getmac' || (needs.changes.outputs.mac == 'auto' && github.run_attempt == 5)) && 'getmac-tahoe-rc' || 'macos-26' }}
     timeout-minutes: 20
     outputs:
       cache-key: ${{ steps.key.outputs.key }}
@@ -110,6 +175,9 @@ jobs:
 
       - if: steps.cache.outputs.cache-hit != 'true'
         uses: ./.github/actions/macos-setup
+
+      - if: steps.cache.outputs.cache-hit != 'true' && runner.environment == 'self-hosted'
+        uses: ./.github/actions/getmac-caches
 
       - name: Fill and verify the shared SwiftPM cache
         if: steps.cache.outputs.cache-hit != 'true'
@@ -151,7 +219,7 @@ jobs:
   package:
     needs: [changes, swiftpm]
     if: needs.changes.outputs.build_required == 'true' && needs.changes.outputs.tested != 'true'
-    runs-on: macos-26
+    runs-on: ${{ (needs.changes.outputs.mac == 'getmac' || (needs.changes.outputs.mac == 'auto' && github.run_attempt == 5)) && 'getmac-tahoe-rc' || 'macos-26' }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -160,7 +228,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - if: runner.environment == 'self-hosted'
+        run: scripts/getmac-unlock-desktop.sh
+
       - uses: ./.github/actions/macos-setup
+
+      # After the setup action, which drops the Ghostty artifacts when its own lookup misses.
+      - if: runner.environment == 'self-hosted'
+        uses: ./.github/actions/getmac-caches
 
       - uses: ./.github/actions/restore-swiftpm
         with:
@@ -213,7 +288,7 @@ jobs:
   app:
     needs: [changes, swiftpm]
     if: needs.changes.outputs.build_required == 'true' && needs.changes.outputs.tested != 'true'
-    runs-on: macos-26
+    runs-on: ${{ (needs.changes.outputs.mac == 'getmac' || (needs.changes.outputs.mac == 'auto' && github.run_attempt == 5)) && 'getmac-tahoe-rc' || 'macos-26' }}
     # Job timeout accounts for: setup up to 5 min, then the GhosttyKit step up to 15 min, then the
     # shard-start mark up to 1 min, then the test step, app build included, up to 38 min, then the reach
     # check up to 1 min, then the crash report step up to 1 min and its upload up to 2 min, then
@@ -233,7 +308,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - if: runner.environment == 'self-hosted'
+        run: scripts/getmac-unlock-desktop.sh
+
       - uses: ./.github/actions/macos-setup
+
+      # After the setup action, which drops the Ghostty artifacts when its own lookup misses.
+      - if: runner.environment == 'self-hosted'
+        uses: ./.github/actions/getmac-caches
 
       - uses: ./.github/actions/restore-swiftpm
         with:
@@ -267,7 +349,9 @@ jobs:
           # own timeout ends only its shell, and the tests would run on under the steps below. The 3
           # minutes between the two are for ending the run, the kept log, and the list of reaches.
           export UNITERM_UI_DEADLINE=$(( $(date +%s) + 35 * 60 ))
-          make test-app-shard SHARD=${{ strategy.job-index }} SHARDS=${{ strategy.job-total }}
+          session=()
+          if [[ "$RUNNER_ENVIRONMENT" == self-hosted ]]; then session=(scripts/run-in-desktop-session.sh); fi
+          "${session[@]}" make test-app-shard SHARD=${{ strategy.job-index }} SHARDS=${{ strategy.job-total }}
 
       # Reports each process outside the build that this shard reached, from the test step's list.
       #

@@ -1,0 +1,29 @@
+name: GetMac caches
+description: Unpack the caches that the mac-caches job read from GitHub, since a GetMac machine cannot.
+
+runs:
+  using: composite
+  steps:
+    - id: first
+      continue-on-error: true
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: mac-caches
+        path: ${{ runner.temp }}
+
+    # A run that starts on GetMac can get here before the mac-caches job has finished. No job waits
+    # for that one, so a run on GitHub's Macs loses no time to it.
+    - if: steps.first.outcome == 'failure'
+      shell: bash
+      run: sleep 90
+
+    - if: steps.first.outcome == 'failure'
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: mac-caches
+        path: ${{ runner.temp }}
+
+    - shell: bash
+      run: |
+        tar -xf "$RUNNER_TEMP/mac-caches.tar"
+        rm "$RUNNER_TEMP/mac-caches.tar"

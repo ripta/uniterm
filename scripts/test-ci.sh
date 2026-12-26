@@ -264,6 +264,63 @@ expect_tested "a squash merge whose head is not in the clone is untested" push "
 expect_tested "a head missing locally is untested" push aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
   "$(pulls_json aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)" "$same_tree" "$passed" false
 
+# Only an author who can write to the repo may spend money on GetMac, and the label that spends nothing
+# wins. The answer must never reach the log, since the repo's membership is private.
+cat >"$scratch/mac-gh" <<'EOF'
+#!/usr/bin/env bash
+if [[ "$*" != "api repos/o/r/collaborators/someone/permission --jq .permission" ]]; then
+  echo "unexpected: $*" >&2
+  exit 1
+fi
+if [[ "$FAKE_ACCESS" == error ]]; then
+  echo "HTTP 403" >&2
+  exit 1
+fi
+echo "$FAKE_ACCESS"
+EOF
+chmod +x "$scratch/mac-gh"
+
+expect_mac() {
+  local name="$1" expected="$2" event="$3" access="$4" labels="$5" author="${6-someone}" log
+  : >"$scratch/mac-output"
+  log="$(CI_MAC_GH="$scratch/mac-gh" FAKE_ACCESS="$access" GITHUB_REPOSITORY=o/r GITHUB_EVENT_NAME="$event" \
+    PR_AUTHOR="$author" PR_LABELS="$labels" GITHUB_OUTPUT="$scratch/mac-output" \
+    bash "$root/scripts/ci-mac-choice.sh" 2>&1)"
+  if [[ "$(cat "$scratch/mac-output")" != "mac=$expected" ]]; then
+    echo "FAIL: $name: expected $expected, got $(cat "$scratch/mac-output")" >&2
+    exit 1
+  fi
+  if [[ "$log" != "Chose whose Macs this run may use." ]]; then
+    echo "FAIL: $name: the log says more than it may: $log" >&2
+    exit 1
+  fi
+  echo "PASS: $name"
+}
+
+expect_mac "an author with write access may fall back to GetMac" auto pull_request write ""
+expect_mac "an admin may fall back to GetMac" auto pull_request admin ""
+expect_mac "a label sends a PR to GetMac" getmac pull_request write "bug ci/force-fallback"
+expect_mac "a label keeps a PR on GitHub" github pull_request write "ci/no-fallback"
+expect_mac "the no-fallback label wins over the force-fallback label" github pull_request write "ci/force-fallback ci/no-fallback"
+expect_mac "a label that only contains the name does nothing" auto pull_request write "not-ci/force-fallback-yet"
+expect_mac "an author with read access stays on GitHub" github pull_request read ""
+expect_mac "a label cannot send an outside PR to GetMac" github pull_request read "ci/force-fallback"
+expect_mac "an author with no access stays on GitHub" github pull_request none "ci/force-fallback"
+expect_mac "a failed access check stays on GitHub" github pull_request error "ci/force-fallback"
+expect_mac "an empty access answer stays on GitHub" github pull_request "" "ci/force-fallback"
+expect_mac "a PR with no author stays on GitHub" github pull_request write "ci/force-fallback" ""
+expect_mac "a push stays on GitHub" github push write "ci/force-fallback"
+expect_mac "a manual run stays on GitHub" github workflow_dispatch write "ci/force-fallback"
+
+# Each job that can use GetMac must choose its machine the same way, or one could spend money when the
+# others would not.
+getmac_lines="$(grep -F getmac-tahoe-rc "$root/.github/workflows/ci.yml" | sort | uniq -c | sed 's/^ *//')"
+if [[ "$getmac_lines" != "3     runs-on: \${{ (needs.changes.outputs.mac == 'getmac' || (needs.changes.outputs.mac == 'auto' && github.run_attempt == 5)) && 'getmac-tahoe-rc' || 'macos-26' }}" ]]; then
+  echo "FAIL: ci.yml's GetMac jobs do not all choose their machine the same way: $getmac_lines" >&2
+  exit 1
+fi
+echo "PASS: ci.yml's three GetMac jobs choose their machine the same way"
+
 # The rerun check reads four answers from GitHub and may then rerun a run. This fake applies the
 # script's own filters like the one above, and records a rerun instead of asking for one.
 rerun_gh="$scratch/rerun-gh"

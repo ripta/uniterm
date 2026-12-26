@@ -69,6 +69,12 @@ tests in two halves; `app` for the UI tests in three shards; and `ghostty-offlin
 the Ghostty patches' own tests. That job does its work only when no earlier run proved the same Ghostty inputs on the
 same runner image. Otherwise it ends in seconds. The required `ci` check passes only when all of them pass.
 
+GitHub sometimes has no free Mac for a job. The `rerun-unstarted` workflow then reruns that job for free. On a PR whose
+author can write to this repo, attempt 5 uses GetMac's paid Macs instead, apart from `ghostty-offline`. Later attempts
+go back to GitHub's. Two labels change that for such a PR: `ci/no-fallback` never uses GetMac, and
+`ci/force-fallback` uses it from the first attempt. `ci/no-fallback` wins when a PR has both. Adding or removing any
+label starts CI again from the beginning, since a rerun does not see new labels.
+
 CI skips the macOS jobs when all changed files are root-level Markdown or Markdown under `spec/`. The lightweight
 `ci` check still reports a result. Markdown shipped in the app, such as files under `Licenses/`, still triggers the
 full build. Manual workflow runs always build fully. Missing comparison history also falls back to the full build.

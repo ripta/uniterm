@@ -10,7 +10,17 @@ inputs:
 runs:
   using: composite
   steps:
-    - if: inputs.cache-hit == 'true'
+    # GitHub's caches cannot be read from a GetMac machine. The GetMac caches action has already
+    # unpacked this one there.
+    - if: inputs.cache-hit == 'true' && runner.environment == 'self-hosted'
+      shell: bash
+      run: |
+        if [[ ! -d .cache/swiftpm/shared/repositories ]]; then
+          echo "The mac-caches artifact holds no SwiftPM repositories." >&2
+          exit 1
+        fi
+
+    - if: inputs.cache-hit == 'true' && runner.environment != 'self-hosted'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: .cache/swiftpm/shared/repositories
