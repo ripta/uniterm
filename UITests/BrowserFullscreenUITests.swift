@@ -659,11 +659,12 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
       "the page never went busy. \(server.requests)")
   }
 
-  /// Catches a busy page that keeps the screen after the user's Esc. WebKit cannot leave while the
-  /// page's process is busy, so the panel shows after the bound over the screen the page still
-  /// holds, and it takes the keyboard there. Replace Page ends the page, frees the screen, and loads
-  /// the page again in its tab.
-  func testABusyPageAfterTheUsersEscShowsThePanelAndReplacePageGivesTheScreenBack() throws {
+  /// Catches a busy page that keeps the screen after the user's Esc, Keep Waiting that ends the page,
+  /// an Esc after it that starts nothing, and Replace Page that leaves the screen taken. WebKit cannot
+  /// leave while the page's process is busy, so the panel shows after the bound over the screen the
+  /// page still holds, and it takes the keyboard there. Replace Page ends the page, frees the screen,
+  /// and loads the page again in its tab.
+  func testABusyPageAfterTheUsersEscShowsThePanelWhoseButtonsKeepWaitingAndReplaceThePage() throws {
     try server.write(page: "busy.html", Self.busy)
 
     let (app, window) = try launch("/busy.html")
@@ -677,27 +678,6 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
 
     XCTAssertTrue(holds("panel-key: true"), "the panel did not take the keyboard. \(describe())")
     XCTAssertTrue(holds("webkit-window: true"), "WebKit's window was not up under the panel")
-    XCTAssertEqual(fullscreenDo("panel-click replace"), "done")
-    XCTAssertTrue(waitFor("panel: false"), "the panel stayed after Replace Page")
-    XCTAssertTrue(waitFor("webkit-window: false"), "WebKit's window stayed up")
-
-    XCTAssertTrue(
-      server.waitForRequest("GET /busy.html", count: 2),
-      "the page did not load again in its tab. \(server.requests)")
-  }
-
-  /// Catches Keep Waiting that ends the page, and an Esc after it that starts nothing.
-  func testKeepWaitingEndsNothingAndTheNextEscAsksAgain() throws {
-    try server.write(page: "busy.html", Self.busy)
-
-    let (app, window) = try launch("/busy.html")
-
-    try fillTheScreenWithABusyPage(app, window: window)
-
-    XCTAssertEqual(fullscreenDo("key escape"), "done")
-
-    XCTAssertTrue(
-      pollUntil(timeout: 40) { holds("panel: true") }, "no panel. \(describe())")
 
     XCTAssertEqual(fullscreenDo("panel-click keep"), "done")
     XCTAssertTrue(waitFor("panel: false"), "the panel stayed after Keep Waiting")
@@ -707,6 +687,14 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
     XCTAssertTrue(
       pollUntil(timeout: 40) { holds("panel: true") },
       "the next Esc started no new wait. \(describe())")
+
+    XCTAssertEqual(fullscreenDo("panel-click replace"), "done")
+    XCTAssertTrue(waitFor("panel: false"), "the panel stayed after Replace Page")
+    XCTAssertTrue(waitFor("webkit-window: false"), "WebKit's window stayed up")
+
+    XCTAssertTrue(
+      server.waitForRequest("GET /busy.html", count: 2),
+      "the page did not load again in its tab. \(server.requests)")
   }
 
   /// Catches a panel the keyboard cannot answer. Esc is Keep Waiting. The panel opens with Keep
