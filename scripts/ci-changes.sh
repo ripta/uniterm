@@ -22,7 +22,7 @@ if [[ "$event" == pull_request || "$event" == push ]] &&
   if git diff --no-ext-diff --no-textconv --no-renames --name-only -z \
     "${revisions[@]}" -- >"$changed_paths"; then
     saw_change=false
-    only_docs=true
+    skippable=true
 
     while IFS= read -r -d '' path; do
       saw_change=true
@@ -31,11 +31,17 @@ if [[ "$event" == pull_request || "$event" == push ]] &&
         continue
       fi
 
-      only_docs=false
+      # These reach neither the app nor its tests. The changes job runs make test-ci on every run, which
+      # covers them. This script stays off the list, since it decides whether the tests run.
+      case "$path" in
+        scripts/ci-rerun-unstarted.sh | scripts/test-ci.sh | .github/workflows/rerun-unstarted.yml) continue ;;
+      esac
+
+      skippable=false
       break
     done <"$changed_paths"
 
-    if [[ "$saw_change" == true && "$only_docs" == true ]]; then
+    if [[ "$saw_change" == true && "$skippable" == true ]]; then
       build_required=false
     fi
   else

@@ -128,6 +128,19 @@ printf 'Base-only code\n' >>"$repo/App/New.swift"
 advanced_base="$(commit_fixture App/New.swift)"
 expect_changes "PR uses merge-base comparison" pull_request "$advanced_base" "$odd_doc" false
 
+mkdir -p "$repo/scripts" "$repo/.github/workflows"
+rerun_paths=(scripts/ci-rerun-unstarted.sh .github/workflows/rerun-unstarted.yml scripts/test-ci.sh)
+for path in "${rerun_paths[@]}"; do
+  printf 'Rerun\n' >"$repo/$path"
+done
+rerun_only="$(commit_fixture "${rerun_paths[@]}")"
+expect_changes "the rerun workflow and the CI fixtures skip" pull_request "$advanced_base" "$rerun_only" false
+
+printf 'Gate\n' >"$repo/scripts/ci-changes.sh"
+printf 'Rerun\n' >>"$repo/scripts/test-ci.sh"
+gate="$(commit_fixture scripts/ci-changes.sh scripts/test-ci.sh)"
+expect_changes "a change to the build decision itself builds" pull_request "$rerun_only" "$gate" true
+
 expect_changes "manual dispatch always builds" workflow_dispatch "$initial" "$root_docs" true
 expect_changes "unknown events build" schedule "$initial" "$root_docs" true
 expect_changes "initial push builds" push 0000000000000000000000000000000000000000 "$root_docs" true
