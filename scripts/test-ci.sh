@@ -277,6 +277,93 @@ expect_tested "a squash merge whose head is not in the clone is untested" push "
 expect_tested "a head missing locally is untested" push aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
   "$(pulls_json aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)" "$same_tree" "$passed" false
 
+# Only an author who can write to the repo may spend money on GetMac, and the label that spends nothing
+# wins. The answer must never reach the log, since the repo's membership is private.
+cat >"$scratch/mac-gh" <<'EOF'
+#!/usr/bin/env bash
+if [[ "$*" != "api repos/o/r/collaborators/someone/permission --jq .permission" ]]; then
+  echo "unexpected: $*" >&2
+  exit 1
+fi
+if [[ "$FAKE_ACCESS" == error ]]; then
+  echo "HTTP 403" >&2
+  exit 1
+fi
+echo "$FAKE_ACCESS"
+EOF
+chmod +x "$scratch/mac-gh"
+
+expect_mac() {
+  local name="$1" expected="$2" event="$3" access="$4" labels="$5" author="${6-someone}" log
+  : >"$scratch/mac-output"
+  log="$(CI_MAC_GH="$scratch/mac-gh" FAKE_ACCESS="$access" GITHUB_REPOSITORY=o/r GITHUB_EVENT_NAME="$event" \
+    PR_AUTHOR="$author" PR_LABELS="$labels" GITHUB_OUTPUT="$scratch/mac-output" \
+    bash "$root/scripts/ci-mac-choice.sh" 2>&1)"
+  if [[ "$(cat "$scratch/mac-output")" != "mac=$expected" ]]; then
+    echo "FAIL: $name: expected $expected, got $(cat "$scratch/mac-output")" >&2
+    exit 1
+  fi
+  if [[ "$log" != "Chose whose Macs this run may use." ]]; then
+    echo "FAIL: $name: the log says more than it may: $log" >&2
+    exit 1
+  fi
+  echo "PASS: $name"
+}
+
+expect_mac "an author with write access may fall back to GetMac" auto pull_request write ""
+expect_mac "an admin may fall back to GetMac" auto pull_request admin ""
+expect_mac "a label sends a PR to GetMac" getmac pull_request write "bug ci/force-fallback"
+expect_mac "a label keeps a PR on GitHub" github pull_request write "ci/no-fallback"
+expect_mac "the no-fallback label wins over the force-fallback label" github pull_request write "ci/force-fallback ci/no-fallback"
+expect_mac "a label that only contains the name does nothing" auto pull_request write "not-ci/force-fallback-yet"
+expect_mac "an author with read access stays on GitHub" github pull_request read ""
+expect_mac "a label cannot send an outside PR to GetMac" github pull_request read "ci/force-fallback"
+expect_mac "an author with no access stays on GitHub" github pull_request none "ci/force-fallback"
+expect_mac "a failed access check stays on GitHub" github pull_request error "ci/force-fallback"
+expect_mac "an empty access answer stays on GitHub" github pull_request "" "ci/force-fallback"
+expect_mac "a PR with no author stays on GitHub" github pull_request write "ci/force-fallback" ""
+expect_mac "a push stays on GitHub" github push write "ci/force-fallback"
+expect_mac "a manual run stays on GitHub" github workflow_dispatch write "ci/force-fallback"
+
+# Each job that can use GetMac must choose its machine the same way, or one could spend money when the
+# others would not.
+getmac_lines="$(grep -F getmac-tahoe-rc "$root/.github/workflows/ci.yml" | sort | uniq -c | sed 's/^ *//')"
+if [[ "$getmac_lines" != "3     runs-on: \${{ (needs.changes.outputs.mac == 'getmac' || (needs.changes.outputs.mac == 'auto' && github.run_attempt == 5)) && 'getmac-tahoe-rc' || 'macos-26' }}" ]]; then
+  echo "FAIL: ci.yml's GetMac jobs do not all choose their machine the same way: $getmac_lines" >&2
+  exit 1
+fi
+echo "PASS: ci.yml's three GetMac jobs choose their machine the same way"
+
+# UI tests need a desktop that nothing covers. These fakes stand in for macOS's tools, and the fake
+# launchctl runs the agent at once.
+desktop_bin="$scratch/desktop-bin"
+mkdir -p "$desktop_bin"
+printf '#!/usr/bin/env bash\nbash "$(dirname "$3")/run.sh" >/dev/null 2>&1\nexit 0\n' >"$desktop_bin/launchctl"
+printf '#!/usr/bin/env bash\necho "\"CFBundleIdentifier\"=\"$FAKE_FRONT\""\n' >"$desktop_bin/lsappinfo"
+printf '#!/usr/bin/env bash\n[[ "$*" == *"Setup Assistant"* && -n "$FAKE_SETUP" ]]\n' >"$desktop_bin/pgrep"
+printf '#!/usr/bin/env bash\nexit 0\n' | tee "$desktop_bin/killall" >"$desktop_bin/sleep"
+chmod +x "$desktop_bin"/*
+
+expect_desktop() {
+  local name="$1" front="$2" setup="$3" expected="$4" status=0 ran
+  rm -f "$scratch/desktop-ran"
+  PATH="$desktop_bin:$PATH" FAKE_FRONT="$front" FAKE_SETUP="$setup" \
+    bash "$root/scripts/run-in-desktop-session.sh" bash -c "touch '$scratch/desktop-ran'; exit 7" \
+    >/dev/null 2>&1 || status=$?
+  ran=1
+  if [[ -e "$scratch/desktop-ran" ]]; then ran=7; fi
+  if [[ "$status" != "$expected" || "$ran" != "$expected" ]]; then
+    echo "FAIL: $name: expected status $expected, got $status" >&2
+    exit 1
+  fi
+  echo "PASS: $name"
+}
+
+expect_desktop "UI tests start with Finder in front, and their status comes back" com.apple.finder "" 7
+expect_desktop "UI tests start with the accessibility helper in front" com.apple.AccessibilityUIServer "" 7
+expect_desktop "UI tests do not start with another app in front" com.apple.SetupAssistant "" 1
+expect_desktop "UI tests do not start while Setup Assistant stays up" com.apple.finder yes 1
+
 # The rerun check reads four answers from GitHub and may then rerun a run. This fake applies the
 # script's own filters like the one above, and records a rerun instead of asking for one.
 rerun_gh="$scratch/rerun-gh"
