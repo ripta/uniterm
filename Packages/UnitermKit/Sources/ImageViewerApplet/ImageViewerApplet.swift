@@ -64,6 +64,9 @@ final class ImageTab: ViewerTab {
   var closed = false
   var loadOrigin = LoadOrigin.user
   var loading: Task<Void, Never>?
+
+  /// What the current load reads its file from, when it was handed one.
+  private(set) var currentSource: SourceFile?
   var loadGeneration = 0
 
   /// The file loading beside the one on screen, and the load that waits for it. A later load
@@ -352,7 +355,7 @@ final class ImageTab: ViewerTab {
 
   private func wire() {
     content.onOpen = { [weak self] in self?.pane?.openPanelForNewTab() }
-    content.onRetry = { [weak self] in self?.retry() }
+    content.onRetry = { [weak self] in self?.retry(atUsersWord: true) }
     content.onDrop = { [weak self] urls in self?.pane?.handleDrop(urls) ?? false }
     content.onGeometryChange = { [weak self] in self?.geometryChanged() }
     content.onKey = { [weak self] key in self?.handle(key: key) ?? false }
@@ -366,10 +369,13 @@ final class ImageTab: ViewerTab {
 
   // MARK: Source
 
-  /// Shows `file`, or the first image of it when it is a folder, in place of what the tab shows.
+  /// Shows the file of `source`, or its first image when it is a folder, in place of what the tab
+  /// shows.
   /// A playing slideshow or animation stops. Nothing here touches the disk, so a missing or
   /// unreadable source shows its message in the tab.
-  func replace(with file: URL, startDirectory: String) {
+  func replace(with source: SourceFile, startDirectory: String) {
+    let file = source.url
+
     supersedeAside()
 
     record = ImageViewerDescription(
@@ -377,20 +383,38 @@ final class ImageTab: ViewerTab {
     describesFromRecord = false
     restoreWaitsForStart = false
 
-    begin(path: file.path, bookmark: nil, wanted: nil, origin: .user)
+    begin(path: file.path, bookmark: nil, wanted: nil, origin: .user, source: source)
   }
 
   /// Opens a source by path, as the user named it or a restore stored it.
-  func begin(path: String, bookmark: Data?, wanted: WantedImage?, origin: LoadOrigin) {
+  func begin(
+    path: String, bookmark: Data?, wanted: WantedImage?, origin: LoadOrigin,
+    source: SourceFile? = nil
+  ) {
     let storedKind = record.kind
     let sort = record.sort
     let supported = types
 
-    startLoading(wanted: wanted, origin: origin) {
+    startLoading(wanted: wanted, origin: origin, reading: source) {
       await SourceLoader.load(
         path: path, bookmark: bookmark, storedKind: storedKind, wanted: wanted, sort: sort,
-        types: supported)
+        types: supported, source: source)
     }
+  }
+
+  /// Asks again for a file that could not be looked at again, through a helper, and at once when
+  /// the user asked. False when that is not why the tab shows none.
+  func tryAgain(atOnce: Bool) -> Bool {
+    guard let path = record.path, let source = currentSource?.retried(atOnce: atOnce) else {
+      return false
+    }
+
+    begin(
+      path: path, bookmark: record.bookmark,
+      wanted: record.current.map { WantedImage(name: $0, modified: record.currentModified) },
+      origin: .user, source: source)
+
+    return true
   }
 
   /// The one place a source loads in place: a restore, a retry, and a new pane's first file. The
@@ -398,10 +422,10 @@ final class ImageTab: ViewerTab {
   /// so is every command still waiting on it. A file the pane swaps to while it shows another loads
   /// aside instead.
   func startLoading(
-    wanted: WantedImage?, origin: LoadOrigin,
+    wanted: WantedImage?, origin: LoadOrigin, reading source: SourceFile?,
     load: @escaping @Sendable () async -> Result<LoadedSource, SourceLoadFailure>
   ) {
-    resetForLoad(wanted: wanted, origin: origin, keeping: nil)
+    resetForLoad(wanted: wanted, origin: origin, keeping: nil, reading: source)
 
     let generation = loadGeneration
 
@@ -416,10 +440,15 @@ final class ImageTab: ViewerTab {
   }
 
   /// Drops what the pane shows and every command still waiting on it, so a new source can load.
-  /// `handle` is the one command whose wait carries over to the new source.
-  func resetForLoad(wanted: WantedImage?, origin: LoadOrigin, keeping handle: Int?) {
+  /// `handle` is the one command whose wait carries over to the new source. `source` is what the
+  /// new source reads its file from. Every change of source comes through here, so the tab never
+  /// asks again for a file it no longer shows.
+  func resetForLoad(
+    wanted: WantedImage?, origin: LoadOrigin, keeping handle: Int?, reading source: SourceFile?
+  ) {
     exitZoom()
     loading?.cancel()
+    currentSource = source
     loadGeneration += 1
     loadOrigin = origin
     drivenLoad = nil
@@ -452,8 +481,14 @@ final class ImageTab: ViewerTab {
     switch result {
     case .failure(let failure):
       landing = nil
+      var offersRetry = false
+
+      // A drive that did not answer may answer the next time.
+      if case .unchecked = failure { offersRetry = true }
+
       phase = .problem(
-        PaneMessage(text: failure.localizedDescription, offersOpen: true, offersRetry: false))
+        PaneMessage(
+          text: failure.localizedDescription, offersOpen: true, offersRetry: offersRetry))
       notify(.warning, failure.localizedDescription, delivery: .historyOnly)
       failRemote(failure.remoteCode, path: record.path)
       refresh()
@@ -477,6 +512,14 @@ final class ImageTab: ViewerTab {
     folder = loaded.folder
     folderNotListed = loaded.folderNotListed
     listing = ImageListing(sort: record.sort)
+
+    // Nothing watches an image's file, so the pane says once that its path holds another now.
+    if loaded.replacedSinceOpen, let name = image?.name {
+      notify(
+        .info,
+        "\u{201C}\(name)\u{201D} was replaced by another file as it opened. This is the image as it was.",
+        delivery: .message)
+    }
 
     if let file = image {
       landing = nil
@@ -547,8 +590,11 @@ final class ImageTab: ViewerTab {
     client.open(file, role: .display)
   }
 
-  /// Opens the shown image again, as after a helper crash.
-  func retry() {
+  /// Opens the shown image again, as after a helper crash. `atUsersWord` is false when the tab
+  /// does so on its own.
+  func retry(atUsersWord: Bool) {
+    if tryAgain(atOnce: atUsersWord) { return }
+
     if let current = listing.current, folder != nil || openFile != nil {
       beginLoad(of: current, bypassCache: true)
       return
@@ -1256,7 +1302,7 @@ final class ImageTab: ViewerTab {
 
     if backdropReclaimed {
       backdropReclaimed = false
-      retry()
+      retry(atUsersWord: false)
       return
     }
 

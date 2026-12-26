@@ -106,6 +106,41 @@ final class TablePressureTests: XCTestCase {
     XCTAssertEqual(session.phase, .stoppedLowMemory)
   }
 
+  /// Catches a table that says it shows the new file while the rows on screen are still the old
+  /// file's, because the read that would replace them has only started.
+  func testARestartSaysTheFileWasReplacedOnlyOnceItShowsItsRows() async throws {
+    let scratch = try Scratch(self)
+    let budget = TableBudget(limit: 1 << 30, floor: 3_000)
+    let session = TableSession(budget: budget, pageTarget: 1_000)
+    let file = try numbered(rows: 3_000, in: scratch)
+
+    budget.setPressureLevel(.warning)
+    session.load(.file(file))
+
+    await settle(session) { session.phase == .stoppedLowMemory }
+
+    var text = "id,key\n"
+    for index in 0..<3_000 { text += "\(100_000 + index),1\n" }
+    try Data(text.utf8).write(to: file, options: .atomic)
+
+    var saidEarly = false
+
+    session.onChange = {
+      if session.replacement != nil, session.snapshot.rowCount > 0,
+        session.snapshot.text(row: 0, column: 0) == "0"
+      {
+        saidEarly = true
+      }
+    }
+
+    budget.setPressureLevel(.normal)
+
+    await settle(session) { session.phase == .loaded }
+
+    XCTAssertFalse(saidEarly)
+    XCTAssertEqual(session.replacement, .showingNew)
+  }
+
   /// Catches a stop at the ceiling that waits for pressure to end, and one that reads as the file's
   /// own budget. The stop shows the first rows, names the ceiling, and does not start again.
   func testAStopAtTheCeilingNamesItAndDoesNotResume() async throws {

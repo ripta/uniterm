@@ -1,4 +1,5 @@
 import Foundation
+import SourceAccess
 
 /// The opens of a viewer that adds a tab for every file. It is the source swap's counterpart for an
 /// applet with tabs.
@@ -30,12 +31,15 @@ public final class SourceAdds {
   }
 
   /// Learns `file`'s start directory, then calls `add` with both, after every add made before this
-  /// one has called its own. A cancel that came first drops it.
+  /// one has called its own. A cancel that came first drops it. `known` is the directory when the
+  /// caller has it already, so nothing looks at the path.
   @discardableResult
   public func enqueue(
-    _ file: URL, then add: @escaping @MainActor (URL, String) -> Void
+    _ file: URL, startingIn known: String? = nil,
+    then add: @escaping @MainActor (URL, String) -> Void
   ) -> Task<Void, Never> {
-    let resolve = startDirectory
+    let resolve: @Sendable (URL) async -> String =
+      if let known { { _ in known } } else { startDirectory }
     let previous = tail
     let current = generation
 
@@ -85,15 +89,47 @@ public protocol TabAdding: TabAddressing {
   /// The ordered adds of the user's opens.
   var sourceAdds: SourceAdds { get }
 
-  /// Adds a tab for `file`, selects it, and starts its load. The tab is in the list when this
+  /// Adds a tab for the file of `source`, selects it, and starts its load. The tab is in the list when this
   /// returns. `caller` owns it, or the user does when it is nil.
   @discardableResult
-  func addTab(opening file: URL, startDirectory: String, for caller: AppletCaller?) -> AppletTabID
+  func addTab(opening source: SourceFile, startDirectory: String, for caller: AppletCaller?)
+    -> AppletTabID
 
-  /// Adds a tab for the user's `file` without selecting it, and starts its load. The keyboard does
+  /// Adds a tab for the user's file without selecting it, and starts its load. The keyboard does
   /// not move. An empty placeholder tab is replaced only when the pane does not hold the keyboard.
   @discardableResult
-  func addTab(behind file: URL, startDirectory: String) -> AppletTabID
+  func addTab(behind source: SourceFile, startDirectory: String) -> AppletTabID
+}
+
+extension TabAdding {
+  /// `addTab(opening:startDirectory:for:)` for a file read by its path.
+  @discardableResult
+  public func addTab(opening file: URL, startDirectory: String, for caller: AppletCaller?)
+    -> AppletTabID
+  {
+    addTab(opening: SourceFile(file), startDirectory: startDirectory, for: caller)
+  }
+
+  /// `addTab(behind:startDirectory:)` for a file read by its path.
+  @discardableResult
+  public func addTab(behind file: URL, startDirectory: String) -> AppletTabID {
+    addTab(behind: SourceFile(file), startDirectory: startDirectory)
+  }
+
+  /// Adds a tab for a file that was looked at already, in the order of the calls. With `behind`,
+  /// the tab is not selected.
+  @discardableResult
+  public func addTab(chosen source: SourceFile, startDirectory: String, behind: Bool = false)
+    -> Task<Void, Never>
+  {
+    sourceAdds.enqueue(source.url, startingIn: startDirectory) { [weak self] _, directory in
+      if behind {
+        self?.addTab(behind: source, startDirectory: directory)
+      } else {
+        self?.addTab(opening: source, startDirectory: directory, for: nil)
+      }
+    }
+  }
 }
 
 extension TabAdding where Self: SourceReplacing {
@@ -146,9 +182,12 @@ extension TabAdding {
     }
   }
 
-  /// Adds one tab for each dropped file, in order. The last file's tab ends up selected.
+  /// Adds one tab for each file the user dropped or picked, in order. The last file's tab ends up
+  /// selected. The host takes the files over when it can have them checked first.
   @discardableResult
   public func addTabs(dropped files: [URL]) -> [Task<Void, Never>] {
-    files.map { addTab(chosen: $0) }
+    if let taken = host?.applet(self, openInPane: files) { return [taken] }
+
+    return files.map { addTab(chosen: $0) }
   }
 }

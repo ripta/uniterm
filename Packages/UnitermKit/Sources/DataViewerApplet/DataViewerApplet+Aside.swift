@@ -239,7 +239,7 @@ extension DataViewerApplet {
     old.onChange = nil
     old.close()
 
-    tab.primary = session
+    tab.show(session, reading: nil)
     wire(tab)
 
     tab.deferredStart = nil

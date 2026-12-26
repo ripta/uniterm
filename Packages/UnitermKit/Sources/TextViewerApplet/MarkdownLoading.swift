@@ -10,15 +10,19 @@ import SourceAccess
 enum MarkdownLoading {
   @concurrent
   static func load(
-    path: String, limit: Int, sentByProgram: Bool = false
+    path: String, limit: Int, sentByProgram: Bool = false, checked: CheckedFile? = nil
   ) async -> Result<MarkdownDocument, FileReadError> {
-    loadBlocking(path: path, limit: limit, sentByProgram: sentByProgram)
+    loadBlocking(path: path, limit: limit, sentByProgram: sentByProgram, checked: checked)
   }
 
   static func loadBlocking(
-    path: String, limit: Int, sentByProgram: Bool = false
+    path: String, limit: Int, sentByProgram: Bool = false, checked: CheckedFile? = nil
   ) -> Result<MarkdownDocument, FileReadError> {
-    switch RegularFile.readAll(path: path, limit: limit) {
+    let read =
+      checked.map { RegularFile.readAll($0, path: path, limit: limit) }
+      ?? RegularFile.readAll(path: path, limit: limit)
+
+    switch read {
     case .failure(let error):
       return .failure(error)
 

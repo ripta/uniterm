@@ -36,6 +36,10 @@ public final class LookupTicket: @unchecked Sendable {
   /// The user asked for this by name, so it does not wait for a helper that is started again. The
   /// drive's crashes still count, so the next one waits longer. It holds for every call the lookup
   /// makes from now on.
+  ///
+  /// Only a user's own Try Again or Reload asks for this, here or with `skippingRestartWait`. A
+  /// program's request and a retry uniterm makes on its own keep to the wait, or a drive that
+  /// crashes its helpers gets a new one as often as they ask.
   public func skipRestartWait() {
     pool?.skipRestartWait(number)
   }

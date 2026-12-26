@@ -1103,7 +1103,8 @@ public final class WindowScripting: ScriptWindowAPI {
             applet = try router.makeApplet(
               prepared: prepared, for: file, typeID: typeID, startDirectory: start)
           } else {
-            applet = try router.makeApplet(for: file, typeID: typeID, startDirectory: start)
+            applet = try router.makeApplet(
+              for: SourceFile(file), typeID: typeID, startDirectory: start)
           }
         } catch {
           throw ScriptCallError.refused("the pane did not open: \(error.localizedDescription)")

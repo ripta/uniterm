@@ -2,6 +2,7 @@ import AppKit
 import AppletKit
 import DirectoryResolution
 import PaneModel
+import SourceAccess
 import XCTest
 
 @testable import DataViewerApplet
@@ -10,6 +11,21 @@ import XCTest
 @testable import MapViewerApplet
 @testable import TextViewerApplet
 @testable import WindowKit
+
+extension MainWindowController {
+  /// Adds tabs for paths, as an open adds them for files it looked at.
+  fileprivate func addRoutedTabs(_ files: [URL], to pane: NodeID, focus: Bool = true)
+    -> [Task<Void, Never>]?
+  {
+    let items = files.map {
+      WalkItem(
+        source: SourceFile($0),
+        startDirectory: SourceStartDirectory.of($0, isFolder: $0.hasDirectoryPath), type: "")
+    }
+
+    return addRoutedTabs(items, to: pane, focus: focus)
+  }
+}
 
 /// A pane with two fields. It gives the keyboard to the first when it is focused, so a test tells
 /// a user who moved to the second from one who was never moved.

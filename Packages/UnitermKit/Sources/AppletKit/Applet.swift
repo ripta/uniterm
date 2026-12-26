@@ -229,9 +229,18 @@ public protocol AppletHost: AnyObject {
   /// and the failure is over. A notice replaces the one the pane showed. Nil clears it. The status
   /// bar's warning is posted apart from this call and stays as the record.
   func applet(_ applet: any Applet, loadFailure notice: LoadFailureNotice?)
+
+  /// Takes over the files the user dropped or picked for this pane, which adds a tab for each. The
+  /// host has each one checked and opened away from uniterm's threads, shows the wait with a way to
+  /// cancel it, and then adds the tab. The task returns once every file has its tab or was given up.
+  /// Nil when the host does not take them over, and the applet then adds the tabs itself.
+  func applet(_ applet: any Applet, openInPane files: [URL]) -> Task<Void, Never>?
 }
 
 extension AppletHost {
+  /// A host with no lookup helpers leaves the adds to the applet.
+  public func applet(_ applet: any Applet, openInPane files: [URL]) -> Task<Void, Never>? { nil }
+
   /// Asks a question that nothing can end but the user's answer.
   public func applet(_ applet: any Applet, confirm request: AppletConfirmation) async -> Bool {
     await self.applet(applet, confirm: request, lifetime: nil)

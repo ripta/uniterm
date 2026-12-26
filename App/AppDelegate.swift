@@ -876,7 +876,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           file, startDirectory: startDirectory, directories: directories, picker: picker)
       },
       FileExplorerApplet.typeDeclaration.typeID: { folder, _ in
-        FileExplorerApplet(showing: folder.path, home: directories.home, lister: folderLister)
+        FileExplorerApplet(showing: folder.url.path, home: directories.home, lister: folderLister)
       },
     ]
 

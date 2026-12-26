@@ -860,11 +860,13 @@ final class DataViewerAppletTests: XCTestCase {
     XCTAssertEqual(
       commands.map(\.name),
       [
-        "open", "find", "find-next", "find-previous", "focus-filter", "new-tab", "next-tab",
-        "previous-tab",
+        "open", "find", "find-next", "find-previous", "focus-filter", "reload", "new-tab",
+        "next-tab", "previous-tab",
       ] + (1...8).map { "tab-\($0)" } + ["last-tab"])
     XCTAssertNil(commands.first?.key)
     XCTAssertEqual(commands.first?.home, .file)
+    XCTAssertEqual(commands.first { $0.name == "reload" }?.key, KeyChord("r"))
+    XCTAssertEqual(commands.first { $0.name == "reload" }?.home, .view)
 
     XCTAssertEqual(
       DataViewerApplet.typeDeclaration.opens,

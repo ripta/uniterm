@@ -1,4 +1,5 @@
 import Foundation
+import SourceAccess
 
 /// What the router needs to know of a path, learned without waiting for it on the caller's threads.
 public struct FileFacts: Sendable, Equatable {
@@ -10,10 +11,19 @@ public struct FileFacts: Sendable, Equatable {
   /// The extension of the file at the end of any links. A link takes its target's, as its type does.
   public var targetExtension: String
 
-  public init(kind: FileKind, type: String?, targetExtension: String) {
+  /// The file the look opened, when one is held for its viewer to read.
+  public var checked: CheckedFile?
+
+  public init(kind: FileKind, type: String?, targetExtension: String, checked: CheckedFile? = nil) {
     self.kind = kind
     self.type = type
     self.targetExtension = targetExtension
+    self.checked = checked
+  }
+
+  /// The open file is not a fact about the path, so two looks that see the same are equal.
+  public static func == (lhs: FileFacts, rhs: FileFacts) -> Bool {
+    lhs.kind == rhs.kind && lhs.type == rhs.type && lhs.targetExtension == rhs.targetExtension
   }
 }
 

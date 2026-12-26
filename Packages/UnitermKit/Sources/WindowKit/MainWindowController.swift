@@ -1244,12 +1244,16 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// The pane's applet adds them as it adds the user's own picks, so the last file ends selected.
   /// Without `focus`, the tabs join behind the selected one and nothing moves.
   /// Returns the adds, or nil when the pane is gone or holds no tabs, and nothing was added.
-  func addRoutedTabs(_ files: [URL], to pane: NodeID, focus: Bool = true) -> [Task<Void, Never>]? {
+  func addRoutedTabs(_ files: [WalkItem], to pane: NodeID, focus: Bool = true)
+    -> [Task<Void, Never>]?
+  {
     guard contains(pane: pane), let adding = paneArea.applet(for: pane) as? any TabAdding else {
       return nil
     }
 
-    let adds = files.map { adding.addTab(chosen: $0, behind: !focus) }
+    let adds = files.map {
+      adding.addTab(chosen: $0.source, startDirectory: $0.startDirectory, behind: !focus)
+    }
 
     if focus { paneArea.focus(pane, keyboard: !isPaletteVisible) }
 

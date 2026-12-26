@@ -55,10 +55,10 @@ An applet that needs something the app already has uses the shared one. It adds 
 - Find uses one find bar, with the titles Find…, Find Next, and Find Previous on Cmd-F, Cmd-G, and Shift-Cmd-G.
 - A view whose folder or file could not be checked says so, gives the reason, and offers Try Again. It never shows the
   place as empty or gone. The button's action is also a Reload command in the View menu.
-- A file that has no pane yet, and takes more than half a second to look at, shows in a banner above the panes of the
-  window that would take it. The banner names the file and offers Cancel, and one banner covers every file of the
-  window. A file that could not be checked stays there with the reason, Try Again, and Dismiss. Try Again repeats the
-  open that failed, as it was asked for.
+- A file that has no pane or tab yet, and takes more than half a second to look at, shows in a banner above the panes of
+  the window that would take it. A file dropped on a viewer's pane, or picked there, is one of them. The banner names
+  the file and offers Cancel, and one banner covers every file of the window. A file that could not be checked stays
+  there with the reason, Try Again, and Dismiss. Try Again repeats the open that failed, as it was asked for.
 - The banner has space of its own, so it hides nothing under it. It is read to VoiceOver once for the files that join
   it together, and never takes the keyboard focus by itself.
 - The user has moved on from an open once a key was pressed, or the pane, field, or window with the keyboard is another

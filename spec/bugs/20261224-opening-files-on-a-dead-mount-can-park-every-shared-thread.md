@@ -33,14 +33,24 @@ covers every way in.
 
 ## Fixed So Far
 
-Still open. UTERM-089 moves the look that picks a file's applet into the lookup helper, for the File Explorer, a drop on
-a window, File > Open, Open With, Launch Services, and `uniterm open`. Opens stuck on a dead drive no longer delay a
-file of another drive. `StuckOpenTests` covers that with more stuck files than there are shared threads. It fails when
-routing reads a stuck path through its path reader before the looks. It cannot catch a direct system call added to the
-looker, since no test can hang one. That the looker only asks the lookup pool rests on its code.
+Still open. UTERM-089 moves the look that picks a file's applet into the lookup helper, for the File Explorer, a drop
+on a window, File > Open, Open With, Launch Services, and `uniterm open`, and for a drop on a viewer's pane, a viewer's
+Open in This Pane, and its Open button. Opens stuck on a dead drive no longer delay a file of another drive.
+`StuckOpenTests` covers that with more stuck files than there are shared threads. It fails when routing reads a stuck
+path through its path reader before the looks. It cannot catch a direct system call added to the looker, since no test
+can hang one. That the looker only asks the lookup pool rests on its code.
 
 Still open:
 
 - A program's `open-file`, a path clicked in a terminal, and a saved tab file still look at the path from uniterm.
-- A file dropped on a viewer's pane, and a viewer's Open in This Pane, still check the path on a shared thread.
-- Each viewer still opens and reads its file by path from uniterm.
+- A viewer's first read of a file it was routed or handed in its pane is from the file the helper opened, but the read
+  itself can still block on a dead drive, on the thread it used before.
+- Two looks at the path still run from uniterm before that read, on Swift's shared threads. Every viewer resolves the
+  path first. The data and image viewers then compare it with the file they were handed, through `FileIdentity.at`, to
+  say that it was replaced. Moving that comparison alone would free no thread, since the resolver runs before it and the
+  read after it on the same one. Both go with the viewers' reads.
+- A text, data, or map file that was let go is looked at again before its tab waits its turn to read. A file past the
+  limit of 64 held files is looked at once more at its turn, so a drive that stops answering between those two looks
+  holds that turn.
+- A viewer's later reads, its watches, and its restore still go by path from uniterm. So does the look for a new image
+  folder and a saved bookmark.

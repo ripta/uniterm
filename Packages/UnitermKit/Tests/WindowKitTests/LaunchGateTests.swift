@@ -148,7 +148,9 @@ private final class GateFixture {
     var factories: [String: AppletSourceFactory] = [:]
 
     for id in ["viewer", "terminal"] {
-      factories[id] = { file, start in
+      factories[id] = { source, start in
+        let file = source.url
+
         box.entries.append((file, start))
 
         let applet = FakeApplet()

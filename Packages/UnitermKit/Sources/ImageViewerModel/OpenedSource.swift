@@ -13,16 +13,23 @@ public final class OpenedImageFile: @unchecked Sendable {
   /// a link led to the file. A controller is told about an image only when this lies in its scope.
   public let realPath: String?
 
-  fileprivate init(descriptor: Int32, path: String, modified: Double, size: Int) {
+  /// Set when the descriptor belongs to a file a lookup helper opened, which closes it off the main
+  /// thread. This file then closes nothing.
+  private let owner: AnyObject?
+
+  fileprivate init(
+    descriptor: Int32, path: String, modified: Double, size: Int, owner: AnyObject? = nil
+  ) {
     self.descriptor = descriptor
     self.path = path
     self.modified = modified
     self.size = size
+    self.owner = owner
     realPath = DescriptorPath.read(descriptor)
   }
 
   deinit {
-    Darwin.close(descriptor)
+    if owner == nil { Darwin.close(descriptor) }
   }
 
   public var name: String { (path as NSString).lastPathComponent }
@@ -253,6 +260,20 @@ public enum SourceOpener {
     }
 
     return regularFile(descriptor: descriptor, path: path).map { .file($0) }
+  }
+
+  /// Reads from a file that was checked and opened already, whatever `path` holds now.
+  public static func open(_ checked: CheckedFile, path: String) -> Result<
+    OpenedSource, SourceAccessError
+  > {
+    RegularFile.info(of: checked, path: path).map { info in
+      let file = checked.file
+
+      return .file(
+        OpenedImageFile(
+          descriptor: file.withDescriptor { $0 }, path: path,
+          modified: OpenedFolder.seconds(info.modified), size: info.size, owner: file))
+    }
   }
 
   /// Takes ownership of `descriptor`. It is kept when it is a regular file, and closed otherwise.

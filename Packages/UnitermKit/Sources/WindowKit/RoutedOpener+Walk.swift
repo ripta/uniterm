@@ -3,6 +3,7 @@ import AppletKit
 import FileRouting
 import Foundation
 import PaneModel
+import SourceAccess
 
 /// One applet's share of an open, in the order its files came.
 struct WalkGroup {
@@ -13,7 +14,8 @@ struct WalkGroup {
 /// One file of a walk. `type` is the file's system type, which a preparation reads. `prepared` is
 /// what the applet's preparation read, set once its question is answered.
 struct WalkItem {
-  let file: URL
+  let source: SourceFile
+  var file: URL { source.url }
   let startDirectory: String
   let type: String
   var prepared: PreparedSource? = nil
@@ -219,8 +221,8 @@ extension RoutedOpener {
   ) async -> [WalkGroup] {
     var groups: [WalkGroup] = []
 
-    func add(_ file: URL, _ start: String, _ type: String, to typeID: String) {
-      let item = WalkItem(file: file, startDirectory: start, type: type)
+    func add(_ source: SourceFile, _ start: String, _ type: String, to typeID: String) {
+      let item = WalkItem(source: source, startDirectory: start, type: type)
 
       if let index = groups.firstIndex(where: { $0.appletTypeID == typeID }) {
         groups[index].files.append(item)
@@ -234,8 +236,9 @@ extension RoutedOpener {
     for item in looks {
       let file = item.file
       let decision: RouteDecision
+      var source = SourceFile(file)
 
-      switch item.result {
+      switch item.handOver() {
       case nil:
         continue
 
@@ -247,6 +250,7 @@ extension RoutedOpener {
         continue
 
       case .found(let facts):
+        source = self.source(for: file, facts: facts)
         decision = router.decide(file, facts: facts)
       }
 
@@ -255,7 +259,7 @@ extension RoutedOpener {
         report.failures.append(refusal.message(for: file))
 
       case .open(let file, let typeID, let start, let type):
-        add(file, start, type, to: typeID)
+        add(source, start, type, to: typeID)
 
       case .choose(let file, let candidates, let start, let type):
         guard let chooser else {
@@ -274,7 +278,7 @@ extension RoutedOpener {
           context.picks[type] = .some(picked)
         }
 
-        if let picked { add(file, start, type, to: picked) }
+        if let picked { add(source, start, type, to: picked) }
       }
     }
 
@@ -319,7 +323,7 @@ extension RoutedOpener {
     for group in groups {
       if let origin, let pane = tabbedDestination(of: group, from: origin),
         let added = origin.controller.addRoutedTabs(
-          group.files.map(\.file), to: pane, focus: focus)
+          group.files, to: pane, focus: focus)
       {
         adds += added
 
@@ -355,7 +359,8 @@ extension RoutedOpener {
 
     for item in group.files {
       if let holder {
-        adds.append(holder.applet.addTab(chosen: item.file))
+        adds.append(
+          holder.applet.addTab(chosen: item.source, startDirectory: item.startDirectory))
         report.opened.append(
           RoutedPane(
             file: item.file, controller: holder.placed.controller, pane: holder.placed.pane))
@@ -364,7 +369,7 @@ extension RoutedOpener {
 
       var ready: [Ready] = []
       make(
-        item.file, typeID: group.appletTypeID, startDirectory: item.startDirectory,
+        item.source, typeID: group.appletTypeID, startDirectory: item.startDirectory,
         prepared: item.prepared, into: &ready, report: &report)
 
       guard let made = ready.first,

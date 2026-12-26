@@ -3,6 +3,7 @@ import AppletKit
 import FileRouting
 import Foundation
 import PaneModel
+import SourceAccess
 
 /// One file's look, which runs from the moment this is made.
 @MainActor
@@ -11,17 +12,37 @@ final class PendingLook {
   private(set) var result: FileLook?
   private(set) var task: Task<Void, Never> = Task {}
 
-  init(_ file: URL, again: Bool, look: @escaping FileLooker) {
+  init(_ file: URL, again: Bool, look: @escaping FileLooker, budget: CheckedFileBudget) {
     self.file = file
 
     task = Task { @MainActor [weak self] in
-      let result = await look(file, again)
+      var result = await look(file, again)
+
+      // The file the look opened is kept only while the budget has a place for it.
+      if case .found(var facts) = result, let checked = facts.checked {
+        facts.checked = budget.keep(checked)
+        result = .found(facts)
+      }
 
       if !Task.isCancelled { self?.result = result }
     }
   }
 
   var isCancelled: Bool { task.isCancelled }
+
+  /// The answer, for the one that makes its source. The look keeps what the file is and lets go of
+  /// the file it opened, so the source alone holds it, and another file of the same open that waits
+  /// keeps none open.
+  func handOver() -> FileLook? {
+    let answer = result
+
+    if case .found(var facts) = result {
+      facts.checked = nil
+      result = .found(facts)
+    }
+
+    return answer
+  }
 }
 
 /// Where the user's keyboard was when an open was asked for.
@@ -114,7 +135,25 @@ extension RoutedOpener {
 
   /// Looks at every file at once.
   func looks(at files: [URL], again: Bool) -> [PendingLook] {
-    files.map { PendingLook($0, again: again, look: look) }
+    files.map { PendingLook($0, again: again, look: look, budget: checkedFiles) }
+  }
+
+  /// What a viewer reads a routed file from: the file its look opened. A file the look could not
+  /// keep is opened again when the viewer's read starts.
+  func source(for file: URL, facts: FileFacts) -> SourceFile {
+    guard facts.kind == .regularFile else { return SourceFile(file) }
+
+    if let checked = facts.checked { return SourceFile(file, checked: checked) }
+
+    let look = look
+
+    return SourceFile(file, budget: checkedFiles) { again in
+      switch await look(file, again) {
+      case .found(let found): return found.checked
+      case .unchecked(let reason): throw SourceUncheckedError(file: file, reason: reason)
+      case .refused: return nil
+      }
+    }
   }
 
   /// Returns once every look has answered, or once the patience ran out.

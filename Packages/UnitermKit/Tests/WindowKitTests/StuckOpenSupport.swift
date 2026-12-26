@@ -4,6 +4,7 @@ import FileRouting
 import LookupPool
 import LookupTestSupport
 import LookupWire
+import SourceAccess
 import XCTest
 
 @testable import WindowKit
@@ -76,6 +77,17 @@ final class LookCount: @unchecked Sendable {
   }
 }
 
+final class LookFlags: @unchecked Sendable {
+  private let lock = NSLock()
+  private var flags: [Bool] = []
+
+  var value: [Bool] { lock.withLock { flags } }
+
+  func add(_ flag: Bool) {
+    lock.withLock { flags.append(flag) }
+  }
+}
+
 /// The files whose look was withdrawn before it answered.
 final class CancelledLooks: @unchecked Sendable {
   private let lock = NSLock()
@@ -136,6 +148,9 @@ final class StuckFixture {
   let slow: SlowDrive
   let pool: LookupPool
   let answered = LookCount()
+
+  /// Whether each look was asked for again by the user, in order.
+  let askedAgain = LookFlags()
 
   /// How many looks answer before the patience runs out.
   var healthy = 0
@@ -199,8 +214,8 @@ final class StuckFixture {
 
     let cancelled = cancelled
     let typeIDs = ambiguous ? ["viewer", "other"] : ["viewer"]
-    let factory: AppletSourceFactory = { file, start in
-      box.entries.append((file, start))
+    let factory: AppletSourceFactory = { source, start in
+      box.entries.append((source.url, start))
 
       let applet = FakeApplet()
       applet.currentDirectory = start
@@ -211,7 +226,7 @@ final class StuckFixture {
     let reading = reading
     let preparation = AppletSourcePreparation(
       prepare: { file, _ in .success(reading.read(file)) },
-      make: { _, file, start in try factory(file, start) })
+      make: { _, file, start in try factory(SourceFile(file), start) })
 
     opener = RoutedOpener(
       windows: routing.windows,
@@ -221,7 +236,9 @@ final class StuckFixture {
           opens: [OpenedType("public.plain-text", rank: .owner)])
       },
       factories: Dictionary(uniqueKeysWithValues: typeIDs.map { ($0, factory) }),
-      look: { file, again in
+      look: { [askedAgain] file, again in
+        askedAgain.add(again)
+
         let found = await real(file, again)
 
         if Task.isCancelled { cancelled.add(file.lastPathComponent) }

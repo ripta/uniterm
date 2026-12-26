@@ -243,14 +243,23 @@ public final class TextViewerApplet: Applet, SourceReplacing, TabAdding, ViewerT
   /// The factory behind the router and the launcher: a pane that starts in `startDirectory` and
   /// opens `file` as its first tab, with no empty tab beside it.
   public static func opening(
-    _ file: URL, startDirectory: String, directories: DirectoryResolver,
+    _ source: SourceFile, startDirectory: String, directories: DirectoryResolver,
     picker: @escaping OpenPicker = SystemOpenPanel.pick
   ) throws -> TextViewerApplet {
     let applet = TextViewerApplet(
       startDirectory: startDirectory, directories: directories, picker: picker)
-    try applet.replaceSource(with: file, startDirectory: startDirectory)
+    applet.replaceSource(reading: source, startDirectory: startDirectory)
 
     return applet
+  }
+
+  /// As above, for a file read by its path.
+  public static func opening(
+    _ file: URL, startDirectory: String, directories: DirectoryResolver,
+    picker: @escaping OpenPicker = SystemOpenPanel.pick
+  ) throws -> TextViewerApplet {
+    try opening(
+      SourceFile(file), startDirectory: startDirectory, directories: directories, picker: picker)
   }
 
   public var view: NSView { container }
@@ -302,10 +311,14 @@ public final class TextViewerApplet: Applet, SourceReplacing, TabAdding, ViewerT
   /// program sends goes through `beginAsideLoad`, so a file that cannot be read leaves the document
   /// in place.
   public func replaceSource(with file: URL, startDirectory: String) throws {
+    replaceSource(reading: SourceFile(file), startDirectory: startDirectory)
+  }
+
+  private func replaceSource(reading source: SourceFile, startDirectory: String) {
     let tab = selected
 
     tab.supersedeAside()
-    tab.replace(with: file, startDirectory: startDirectory)
+    tab.replace(with: source, startDirectory: startDirectory)
   }
 
   /// Loads `file` beside what the selected tab shows. See `SourceReplacing.beginAsideLoad`.

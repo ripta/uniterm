@@ -271,7 +271,7 @@ extension SourceLoadFailure {
     switch self {
     case .notAnImage: return .notAnImage
     case .noImages: return .noImages
-    case .access, .kindChanged: return .unreadable
+    case .access, .kindChanged, .unchecked: return .unreadable
     }
   }
 }

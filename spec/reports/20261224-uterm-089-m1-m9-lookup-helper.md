@@ -503,3 +503,34 @@ tab files come last.
 - **Gaps left:** a question that follows an Open With choice is asked at once, even after a slow read. A full-screen
   window can still cut off a very cramped layout while the banner shows. VoiceOver was not tried by hand.
 - **Regression test:** it could not run on the old code, since the types it uses did not exist. It pins the fix.
+
+### The viewers
+
+- **What it does:** the text, data, image, and map viewers read the file that the helper opened and passed, and no
+  longer open the path again. At most 64 passed files are held for tabs that wait. Past that, a file is let go and
+  looked at again when its turn comes.
+- **Added:** the text, data, and map viewers have Try Again when a file could not be checked. Data and map gain a Reload
+  command on Cmd-R, which is on only while Try Again shows.
+- **Checks:** `make fmt`, `make lint`, and `make check` pass. The full package run had 8,740 tests, 49 skipped and no
+  failures. It ran before the last fix, which changed only the map viewer. After that fix, `MapViewerAppletTests` had
+  341 tests, 4 skipped, and `MapViewerUITests` had 26, with no failures. Before it, the five viewer and file-open UI
+  classes had 118 tests and no failures.
+- **After the full run:** `CheckedFile.swift` was broken on purpose to prove a test, then restored. The implementer
+  compared its hash with the tested one.
+- **First review:** a wrong count for a drop of several files, no Try Again in three viewers, and a second look that
+  held a place in the load queue. All are fixed.
+- **Second review:** Try Again could drop unsaved map pins without a question. Reload could show an earlier file under
+  the name of the current one. A script that reloads a text tab could skip the wait between helper restarts. All are
+  fixed.
+- **Third review:** after Save As, a map's Try Again could still ask for the old file. It is fixed and tested, and the
+  fix was not reviewed again beyond the coordinator's own read.
+- **Best guesses:** the second look runs before the load queue. Reload in data and map is on only while Try Again is
+  offered. A script's reload keeps to the restart wait.
+- **Gap left:** past the limit of 64, a drive that dies between the second and the third look still holds a place in the
+  load queue. The bug file on opening files says so.
+- **Flaky test:** `OpenWaitBannerTests.testAWindowOpenedBehindIsNamedInTheFrontOne` expected one order of two late
+  answers. Its fix is a commit of its own.
+- **Older bug found:** saving a map whose file could not be read skips the question before it replaces the file, when
+  the file still cannot be read. The same check is on `main`. Its fix is a commit of its own.
+- **Crash reports:** `xctest` reports on this Mac came from an `sshd` session, and the tests of this part ran in the VM.
+  The three inspected do not hold `XCTAutomationSupport`, so they do not count.

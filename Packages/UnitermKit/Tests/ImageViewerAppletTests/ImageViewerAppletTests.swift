@@ -253,7 +253,7 @@ final class ImageViewerAppletTests: XCTestCase {
     try handle.write(contentsOf: ImageFixtures.png())
     try handle.close()
 
-    applet.retry()
+    applet.retry(atUsersWord: true)
 
     let shown = await showing(applet)
     XCTAssertTrue(shown)

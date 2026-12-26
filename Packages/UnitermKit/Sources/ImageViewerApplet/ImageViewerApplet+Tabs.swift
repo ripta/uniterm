@@ -2,6 +2,7 @@ import AppKit
 import AppletKit
 import DirectoryResolution
 import Foundation
+import SourceAccess
 import StatusKit
 
 extension ImageViewerApplet {
@@ -80,24 +81,24 @@ extension ImageViewerApplet {
     return tab
   }
 
-  /// Adds a tab for `file`, selects it, and starts its load. The tab is in the list when this
+  /// Adds a tab for the file of `source`, selects it, and starts its load. The tab is in the list when this
   /// returns.
   @discardableResult
-  public func addTab(opening file: URL, startDirectory: String, for caller: AppletCaller?)
+  public func addTab(opening source: SourceFile, startDirectory: String, for caller: AppletCaller?)
     -> AppletTabID
   {
     let tab = insertEmptyTab(startDirectory: startDirectory, for: caller)
 
-    if !tab.closed { tab.replace(with: file, startDirectory: startDirectory) }
+    if !tab.closed { tab.replace(with: source, startDirectory: startDirectory) }
 
     return tab.id
   }
 
   @discardableResult
-  public func addTab(behind file: URL, startDirectory: String) -> AppletTabID {
+  public func addTab(behind source: SourceFile, startDirectory: String) -> AppletTabID {
     let tab = insertEmptyTab(startDirectory: startDirectory, for: nil, selecting: false)
 
-    if !tab.closed { tab.replace(with: file, startDirectory: startDirectory) }
+    if !tab.closed { tab.replace(with: source, startDirectory: startDirectory) }
 
     return tab.id
   }

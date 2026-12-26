@@ -39,6 +39,16 @@ extension MainWindowController {
     }
   }
 
+  /// Files the user dropped or picked for a viewer's own pane, which adds a tab for each. Nil with
+  /// no router, and the pane then adds the tabs itself.
+  func openInPane(_ files: [URL], of pane: NodeID) -> Task<Void, Never>? {
+    guard let routedOpener else { return nil }
+
+    return Task { @MainActor in
+      await routedOpener.openInPane(files, pane: pane, of: self)
+    }
+  }
+
   /// A link a pane asks to open. The open walks outward from that pane, and the pane that takes
   /// the link takes focus, as a routed file's pane does. The pane already applied its own filter,
   /// so the walk never widens what a source may open.

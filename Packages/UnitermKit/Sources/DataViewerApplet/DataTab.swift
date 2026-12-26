@@ -1,6 +1,7 @@
 import AppKit
 import AppletKit
 import Foundation
+import SourceAccess
 import TableData
 
 /// Everything one tab of a data viewer holds: its file, its table, the load beside it, and the
@@ -20,7 +21,7 @@ final class DataTab: ViewerTab {
 
   /// The tab's own table, the one its description names. While a file loads aside and has taken
   /// over the screen, this is the table that stays in memory under it.
-  var primary: TableSession
+  private(set) var primary: TableSession
 
   /// The view of the tab. It is built the first time the tab is selected, so a restored tab that
   /// is never looked at holds no view and no table.
@@ -61,6 +62,23 @@ final class DataTab: ViewerTab {
 
   /// The file of the table on screen while a new table covers the tab's own, and nil otherwise.
   var shownRecord: DataViewerDescription?
+
+  /// What the tab's own table reads its file from, when its load was handed one.
+  private(set) var source: SourceFile?
+
+  /// Gives the tab the table it shows now, with what that table reads. They change together, so
+  /// the tab never asks again for a file it no longer shows.
+  func show(_ session: TableSession, reading source: SourceFile?) {
+    primary = session
+    self.source = source
+  }
+
+  /// True when the file could not be looked at again, so the pane offers to try once more.
+  var canTryAgain: Bool {
+    guard shownRecord == nil, case .failed = primary.phase else { return false }
+
+    return source?.isUnanswered == true
+  }
 
   var nested: NestedTable?
   var valuePopover: ValuePopover?

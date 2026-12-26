@@ -57,6 +57,7 @@ final class DataViewerView: NSView, NSTableViewDataSource, NSTableViewDelegate,
   /// Steps to the next match when true, and the previous one when false.
   var onStep: ((Bool) -> Void)?
   var onOpen: (() -> Void)?
+  var onTryAgain: (() -> Void)?
   var onExpand: ((NestedRequest) -> Void)?
 
   /// Gets a text or number cell the user asked to read in full.
@@ -89,6 +90,9 @@ final class DataViewerView: NSView, NSTableViewDataSource, NSTableViewDelegate,
   private let messageLabel = NSTextField(wrappingLabelWithString: "")
   private let openButton = NSButton(title: "Open\u{2026}", target: nil, action: nil)
   private let messageStack = NSStackView()
+  private lazy var tryAgainButton = PaneActionButton(
+    title: "Try Again", identifier: "data-viewer-try-again"
+  ) { [weak self] in self?.onTryAgain?() }
   let progress = NSProgressIndicator()
   let edgeJumps = EdgeJumps()
   private let fileRow = NSStackView()
@@ -214,6 +218,8 @@ final class DataViewerView: NSView, NSTableViewDataSource, NSTableViewDelegate,
     messageStack.addArrangedSubview(messageLabel)
     messageStack.addArrangedSubview(progress)
     messageStack.addArrangedSubview(openButton)
+    messageStack.addArrangedSubview(tryAgainButton)
+    tryAgainButton.isHidden = true
 
     header.orientation = .vertical
     header.alignment = .leading
@@ -383,6 +389,11 @@ final class DataViewerView: NSView, NSTableViewDataSource, NSTableViewDelegate,
     window?.makeFirstResponder(body == .table ? tableView : self)
   }
 
+  /// Offers Try Again under the message shown now. The next body takes the offer away.
+  func offerTryAgain() {
+    tryAgainButton.isHidden = false
+  }
+
   func focusFilter() {
     window?.makeFirstResponder(filterField)
     filterField.selectText(nil)
@@ -403,6 +414,7 @@ final class DataViewerView: NSView, NSTableViewDataSource, NSTableViewDelegate,
     find: FindDisplay = FindDisplay(), sheets: SheetDisplay = SheetDisplay()
   ) {
     self.body = body
+    tryAgainButton.isHidden = true
 
     let showsTable = body == .table
     scrollView.isHidden = !showsTable

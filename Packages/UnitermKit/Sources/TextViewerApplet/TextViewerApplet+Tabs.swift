@@ -2,6 +2,7 @@ import AppKit
 import AppletKit
 import DirectoryResolution
 import Foundation
+import SourceAccess
 
 extension TextViewerApplet {
   // MARK: Adding
@@ -24,24 +25,24 @@ extension TextViewerApplet {
     tab.apply(palette)
   }
 
-  /// Adds a tab for `file`, selects it, and starts its load. The tab is in the list when this
+  /// Adds a tab for the file of `source`, selects it, and starts its load. The tab is in the list when this
   /// returns. A pane that holds no file shows one placeholder tab, and the first file takes its
   /// place with a new ID, so the opener owns the new tab and never inherits the placeholder's
   /// owner. A new tab starts with the sidebar hidden and inherits nothing from the tab before it.
   @discardableResult
-  public func addTab(opening file: URL, startDirectory: String, for caller: AppletCaller?)
+  public func addTab(opening source: SourceFile, startDirectory: String, for caller: AppletCaller?)
     -> AppletTabID
   {
-    insertTab(file, startDirectory: startDirectory, for: caller, selecting: true)
+    insertTab(source, startDirectory: startDirectory, for: caller, selecting: true)
   }
 
   @discardableResult
-  public func addTab(behind file: URL, startDirectory: String) -> AppletTabID {
-    insertTab(file, startDirectory: startDirectory, for: nil, selecting: false)
+  public func addTab(behind source: SourceFile, startDirectory: String) -> AppletTabID {
+    insertTab(source, startDirectory: startDirectory, for: nil, selecting: false)
   }
 
   private func insertTab(
-    _ file: URL, startDirectory: String, for caller: AppletCaller?, selecting: Bool
+    _ source: SourceFile, startDirectory: String, for caller: AppletCaller?, selecting: Bool
   ) -> AppletTabID {
     let tab = makeTab(startDirectory: startDirectory)
 
@@ -73,7 +74,7 @@ extension TextViewerApplet {
 
     if shows { showSelected() }
 
-    tab.replace(with: file, startDirectory: startDirectory)
+    tab.replace(with: source, startDirectory: startDirectory)
 
     if hadFocus, shows { focus() }
 

@@ -5,6 +5,7 @@ import DirectoryTestSupport
 import FileRouting
 import PaneModel
 import Preferences
+import SourceAccess
 import UniformTypeIdentifiers
 import XCTest
 
@@ -104,8 +105,8 @@ final class RoutingFixture {
     self.box = box
 
     for id in ["viewer", "terminal"] {
-      factories[id] = { file, start in
-        box.entries.append((file, start))
+      factories[id] = { source, start in
+        box.entries.append((source.url, start))
 
         let applet = FakeApplet()
         applet.title = id
@@ -758,7 +759,8 @@ final class RoutedOpenerTests: XCTestCase {
     let file = try tabFile(fixture, "set.pdf", "x")
 
     XCTAssertThrowsError(
-      try fixture.opener.makeApplet(for: file, typeID: "tabs", startDirectory: "/")
+      try fixture.opener.makeApplet(
+        for: SourceFile(file), typeID: "tabs", startDirectory: "/")
     ) { XCTAssertTrue($0 is NeedsPreparation) }
 
     XCTAssertTrue(fixture.opener.prepares("tabs"))

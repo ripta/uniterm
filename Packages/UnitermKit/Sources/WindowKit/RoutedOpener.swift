@@ -3,6 +3,7 @@ import AppletKit
 import FileRouting
 import Foundation
 import PaneModel
+import SourceAccess
 import StatusKit
 
 /// The pane a request came from. A routed pane opens beside it.
@@ -113,6 +114,9 @@ public final class RoutedOpener {
   let noWindowQueue = HandoffQueue()
   let pathKind: PathKindReader
   let look: FileLooker
+
+  /// The room for checked files held between their looks and their viewers' reads.
+  let checkedFiles: CheckedFileBudget
   let patience: OpenPatience
   let gather: OpenPatience
   let now: @MainActor () -> TimeInterval
@@ -169,8 +173,10 @@ public final class RoutedOpener {
     sheetSleeper: @escaping SheetSleeper = RoutedOpener.sheetPoll,
     pathKind: @escaping PathKindReader = PathInspector.kind,
     handoff: any SystemHandoff = WorkspaceHandoff(),
-    confirmHandoff: @escaping HandoffConfirmer = CloseDialog.presentEnding
+    confirmHandoff: @escaping HandoffConfirmer = CloseDialog.presentEnding,
+    checkedFiles: CheckedFileBudget = CheckedFileBudget()
   ) {
+    self.checkedFiles = checkedFiles
     self.windows = windows
     self.declarations = declarations
     self.factories = factories
@@ -319,8 +325,9 @@ public final class RoutedOpener {
     let typeID: String
     let start: String
     let type: String
+    let source: SourceFile
 
-    switch item.result {
+    switch item.handOver() {
     case nil:
       return
 
@@ -333,6 +340,8 @@ public final class RoutedOpener {
       return
 
     case .found(let facts):
+      source = self.source(for: file, facts: facts)
+
       switch fileRouter().decide(file, facts: facts) {
       case .refused(_, let refusal):
         report.failures.append(refusal.message(for: file))
@@ -360,7 +369,7 @@ public final class RoutedOpener {
     }
 
     guard preparations[typeID] != nil else {
-      return make(file, typeID: typeID, startDirectory: start, into: &ready, report: &report)
+      return make(source, typeID: typeID, startDirectory: start, into: &ready, report: &report)
     }
 
     let window = window(for: context.anchor) ?? context.home?.window
@@ -375,7 +384,7 @@ public final class RoutedOpener {
     switch await prepare(file, type: type, typeID: typeID, over: window, gate: gate) {
     case .ready(let prepared):
       make(
-        file, typeID: typeID, startDirectory: start, prepared: prepared, into: &ready,
+        source, typeID: typeID, startDirectory: start, prepared: prepared, into: &ready,
         report: &report)
 
     case .refused(let message):
@@ -395,8 +404,8 @@ public final class RoutedOpener {
     var ready: [Ready] = []
 
     make(
-      file, typeID: typeID, startDirectory: startDirectory, prepared: prepared, into: &ready,
-      report: &report)
+      SourceFile(file), typeID: typeID, startDirectory: startDirectory, prepared: prepared,
+      into: &ready, report: &report)
 
     let anchor = lateAnchor(context)
     place(ready, anchor: anchor, batch: batch, context: context, focus: true, report: &report)
@@ -427,7 +436,7 @@ public final class RoutedOpener {
       Task { _ = await self?.openWithChoice(file, from: anchor, again: true, present: present) }
     }
 
-    let pending = PendingLook(file, again: again, look: look)
+    let pending = PendingLook(file, again: again, look: look, budget: checkedFiles)
 
     await settle([pending])
 
@@ -492,7 +501,8 @@ public final class RoutedOpener {
       return failed(RouteRefusal.unsupported(type: type).message(for: file))
     }
 
-    let item = WalkItem(file: file, startDirectory: start, type: type)
+    let item = WalkItem(
+      source: source(for: file, facts: facts), startDirectory: start, type: type)
 
     if waited, !isUntouched(context) {
       home(for: context)?.openWaits.offer(file, button: "Open With\u{2026}") { [weak self] in
@@ -586,12 +596,16 @@ public final class RoutedOpener {
   ///
   /// A type with a preparation throws `NeedsPreparation`, so no path makes its pane without the
   /// read and the question.
-  func makeApplet(for file: URL, typeID: String, startDirectory: String) throws -> any Applet {
+  func makeApplet(for source: SourceFile, typeID: String, startDirectory: String) throws
+    -> any Applet
+  {
+    let file = source.url
+
     guard preparations[typeID] == nil else { throw NeedsPreparation(file: file) }
 
     guard let factory = factories[typeID] else { throw NoAppletForFile(file: file) }
 
-    return try factory(file, startDirectory)
+    return try factory(source, startDirectory)
   }
 
   /// Makes the applet from what its preparation read. The file is not read again.
@@ -604,14 +618,16 @@ public final class RoutedOpener {
   }
 
   func make(
-    _ file: URL, typeID: String, startDirectory: String, prepared: PreparedSource? = nil,
+    _ source: SourceFile, typeID: String, startDirectory: String, prepared: PreparedSource? = nil,
     into ready: inout [Ready], report: inout RoutedOpenReport
   ) {
+    let file = source.url
+
     do {
       let applet =
         try prepared.map {
           try makeApplet(prepared: $0, for: file, typeID: typeID, startDirectory: startDirectory)
-        } ?? makeApplet(for: file, typeID: typeID, startDirectory: startDirectory)
+        } ?? makeApplet(for: source, typeID: typeID, startDirectory: startDirectory)
 
       ready.append((file, applet))
     } catch let missing as NoAppletForFile {

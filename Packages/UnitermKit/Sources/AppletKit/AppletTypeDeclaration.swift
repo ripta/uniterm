@@ -1,4 +1,5 @@
 import Foundation
+import SourceAccess
 
 /// How strongly an applet type claims a content type. The rank is uniterm's own routing. It never
 /// becomes a Launch Services rank.
@@ -93,8 +94,11 @@ public struct AppletTypeDeclaration: Sendable, Equatable {
 /// and the factory never reads it from another pane. The factory throws when it cannot open the
 /// file. An applet that also adopts `SourceReplacing` implements `replaceSource` through the same
 /// code, so a pane-local Open and a routed open take the same path.
+///
+/// The source holds the file that was checked and opened for this open, when there is one. The
+/// applet's first read reads that file and not what the path holds by then.
 public typealias AppletSourceFactory =
-  @MainActor (_ file: URL, _ startDirectory: String) throws ->
+  @MainActor (_ source: SourceFile, _ startDirectory: String) throws ->
   any Applet
 
 /// A question an applet's prepare step asks before its pane is made, such as whether to open a

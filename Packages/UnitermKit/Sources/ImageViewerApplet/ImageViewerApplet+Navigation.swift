@@ -430,6 +430,8 @@ extension ImageTab {
   func reloadFolder() {
     guard let path = record.path, phase != .empty else { return }
 
+    if tryAgain(atOnce: true) { return }
+
     if folder == nil || folderNotListed {
       begin(
         path: path, bookmark: record.bookmark,

@@ -672,19 +672,59 @@ Amended 2026-12-25; see Decision Log.
 
 **As built:**
 
-- So far the wait before a new helper is built, the groundwork for opening files in the helper, and routing: the lookup
-  that picks a file's applet, batches, and the waiting notice. The wait meets the check on repeated crashes, and the
-  groundwork meets the check on a link reached through another link. Routing meets the check on an open that could not
-  be checked, and the check on a notice with Cancel for the opens it covers. It meets the check on a dead drive only for
-  opens that no read scope limits and no click in a terminal makes. No other check is met.
+- So far the wait before a new helper is built, the groundwork for opening files in the helper, routing, and the
+  viewers' first read. Routing is the lookup that picks a file's applet, batches, and the waiting notice. The wait meets
+  the check on repeated crashes, and the groundwork meets the check on a link reached through another link. Routing
+  meets the check on an open that could not be checked, and the check on a notice with Cancel for the opens it covers.
+  It meets the check on a dead drive only for opens that no read scope limits and no click in a terminal makes. The
+  check on reading the checked file is met for the same opens, the ones from inside a pane among them. No other check is
+  met.
 - Routing looks through the helper for the File Explorer, a drop on a window, File > Open, Open With, Launch Services,
   and `uniterm open`. Three ways still look at a path from uniterm: a program's `open-file`, a path clicked in a
   terminal, and a saved tab file. Every program `open-file` is limited by a read scope, so none was moved. So two ways
   to route a file remain until those move.
-- The viewers still open each file by its path. The helper's open file is let go as soon as routing has read its facts,
-  so a batch holds no descriptor. A file that takes the path between the look and the viewer's open is shown.
-- A file dropped on a viewer's pane, and a viewer's Open in This Pane, still check the path from uniterm on Swift's
-  shared threads.
+- The text, image, data, and map viewers make their first read from the file the helper opened, also when its path
+  holds another file by then, or none. A program's `open-file`, a path clicked in a terminal, and a saved tab file are
+  still read by path.
+- Every later read goes by the path. That covers a reload, a restore, a step to the next image, and another sheet of a
+  workbook. What each viewer does when the path holds another file than the one it first read:
+  - The text viewer compares the path with the file it read once its watch is on, and shows the new file as it does any
+    change.
+  - The map viewer does the same, by its rules for a change on disk. A save still compares the file's bytes with the
+    ones the pins came from, so it writes over no file the tab never showed.
+  - The data viewer watches nothing. Its status line says that the file was replaced and that the table shows it as it
+    was opened. Another sheet of a workbook is read from the new file, and the line then says so.
+  - The image viewer watches no file either. It posts one message that the file was replaced as it opened. A later
+    replacement goes unnoticed until the image is read again, as before.
+- A batch holds at most 64 checked files between their look and their viewer's read. A file past that is let go, and
+  looked at again when its viewer reads. It is then read from what the second look opened, under the applet the first
+  one picked.
+- The text, data, and map viewers make that second look before the tab waits its turn to read, so a drive that does
+  not answer holds no other file's turn. What it opens is kept while there is a place among the 64. Past that it is
+  let go, and the viewer looks once more at its turn. A drive that stops answering between those two looks still holds
+  that turn.
+- A second look that gets no answer shows in the viewer with its reason and Try Again. The user's Try Again or Reload
+  asks a helper at once. A script's `reload` of a text tab asks again too, and keeps to the wait before a new helper.
+  No banner lists it. The data and map viewers gain a Reload command in the View menu, on Cmd-R, which is on only while
+  the pane offers Try Again. The text viewer's Reload does the same. The image viewer keeps its button labeled Retry,
+  and Reload Folder does the same there. A map says the reason on the pane also while its tiles load, since a map with
+  nothing on it reads as an empty file.
+- Pins added to a map after its failed second look are unsaved work. Its Try Again asks the discard question before it
+  drops them. A no keeps the pins, and Try Again stays.
+- Another file that takes over a tab, loaded aside or sent by a program, is the only one the tab asks for again. The
+  old file gives back its place among the 64.
+- A map that a save wrote, to its own file or another, drops what it said about the file it could not check, and the
+  offer to ask for it again.
+- A second look has no half-second notice and no Cancel. Closing its tab withdraws the lookup at once. Only the
+  helper's own call stays out, until the drive answers or the pool gives the helper up.
+- A drop on a viewer's pane, a viewer's Open in This Pane, and its Open button look through the helper, and wait and
+  fail in the window's banner as a routed file does. A file that opens takes the tab's selection by the same rule on
+  focus. A pane closed during the wait takes nothing. Try Again after its pane closed opens the file as File > Open
+  would. A file the helper may not open gets a tab that says why.
+- A table that stopped for low memory says that its file was replaced only once it shows the new file's rows.
+- A batch of several hundred files opens in the data viewer with its default limit of 256 open files. The text, map,
+  and image viewers keep descriptors of their own for each tab, to watch or to hold the image, as before. This change
+  adds none to a tab, and no batch of them that large was tried.
 - The looks of a batch run at once. Files that answer within half a second open in the order asked. A later file opens
   when it answers, so later files open in the order their answers arrive, one at a time. A file that does not answer
   delays no other.
@@ -1085,6 +1125,27 @@ Amended 2026-12-25; see Decision Log.
   would hold a descriptor for each file of a batch.
 - 2026-12-25 (run best guess): at most 32 checks of passed files wait for a drive, and a file past that is let go
   unchecked. With no limit, each file that waits behind a hung check holds a descriptor.
+- 2026-12-25 (run best guess): the viewers now read the helper's open file, which replaces the entry above on letting
+  it go at once. A batch holds at most 64 such files, well under the limit of 256, which panes, watches, and helpers
+  share. A file past that is looked at again at its turn. Holding every file would run out of descriptors, and reading
+  the path would show a file nobody checked.
+- 2026-12-25 (run best guess): only a viewer's first read takes the checked file. Later reads go by path until M8 and
+  M9 move them, so each viewer compares or says what it can when the path holds another file.
+- 2026-12-25 (run best guess): an open from inside a pane waits in the window's banner, not in a notice of the pane. The
+  file has no tab yet, and one banner keeps one Cancel for every waiting file of the window.
+- 2026-12-25 (run best guess): a file from inside a pane that could not be checked gets no tab. The banner keeps it
+  with Try Again, as for a routed file.
+- 2026-12-25 (run best guess): a pane closed while its file waited takes nothing. Opening the file somewhere else would
+  put up a pane the user did not ask for. Try Again is a fresh request, so it does open the file.
+- 2026-12-26 (run best guess): the second look of a text, table, or map file runs before the viewer's load queue. A
+  file it opens is kept only within the limit of 64, so a file past it is looked at once more at its turn. Holding it
+  anyway would open a file for every waiting tab of a large batch.
+- 2026-12-26 (run best guess): a viewer that could not look at its file again offers Try Again on its pane, and Reload
+  in the View menu is the same action. In the data and map viewers Reload is on only then. A general Reload there was
+  not asked for.
+- 2026-12-26 (run best guess): a script's `reload` asks again for a file that could not be checked, and keeps to the
+  wait before a new helper, as does a retry uniterm makes on its own. Only a user skips the wait, so a script cannot
+  start helpers on a drive that crashes them as fast as it asks.
 
 ## References
 

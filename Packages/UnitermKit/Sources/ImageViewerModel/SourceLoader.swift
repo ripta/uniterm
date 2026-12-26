@@ -38,6 +38,9 @@ public struct LoadedSource: Sendable {
   /// The image to show now. Nil when only the scan can say which one, as for a folder opened
   /// fresh, or a restore whose stored image is gone.
   public let image: OpenedImageFile?
+
+  /// True when the image was read from a checked file and its path holds another file now.
+  public var replacedSinceOpen = false
 }
 
 public enum SourceLoadFailure: Error, Sendable, Equatable, LocalizedError {
@@ -46,8 +49,14 @@ public enum SourceLoadFailure: Error, Sendable, Equatable, LocalizedError {
   case noImages(folder: String)
   case kindChanged(path: String, expected: SourceKind)
 
+  /// The file had to be opened again and its drive did not answer. The text says so.
+  case unchecked(String)
+
   public var errorDescription: String? {
     switch self {
+    case .unchecked(let message):
+      return message
+
     case .access(let error):
       return error.errorDescription
 
@@ -71,11 +80,19 @@ public enum SourceLoader {
   @concurrent
   public static func load(
     path: String, bookmark: Data?, storedKind: SourceKind?, wanted: WantedImage?,
-    sort: ImageSort, types: SupportedImageTypes
+    sort: ImageSort, types: SupportedImageTypes, source: SourceFile? = nil
   ) async -> Result<LoadedSource, SourceLoadFailure> {
-    loadBlocking(
+    let checked: CheckedFile?
+
+    do {
+      checked = try await source?.take()
+    } catch {
+      return .failure(.unchecked(error.localizedDescription))
+    }
+
+    return loadBlocking(
       path: path, bookmark: bookmark, storedKind: storedKind, wanted: wanted, sort: sort,
-      types: types)
+      types: types, checked: checked)
   }
 
   /// Loads a source a controller named, which the host already opened inside the controller's read
@@ -154,13 +171,18 @@ public enum SourceLoader {
 
   public static func loadBlocking(
     path: String, bookmark: Data?, storedKind: SourceKind?, wanted: WantedImage?,
-    sort: ImageSort, types: SupportedImageTypes
+    sort: ImageSort, types: SupportedImageTypes, checked: CheckedFile? = nil
   ) -> Result<LoadedSource, SourceLoadFailure> {
     var resolved: ResolvedSource
 
     switch SourceResolver.resolveBlocking(path: path, bookmark: bookmark) {
     case .success(let found):
       resolved = found
+
+    // The file was handed over open, so a path that has lost it since still has it to show.
+    case .failure where checked != nil:
+      resolved = ResolvedSource(
+        file: URL(fileURLWithPath: path), bookmark: nil, movedFrom: nil)
 
     case .failure(let error):
       guard storedKind == .file, let sibling = siblingInOldFolder(of: path, wanted: wanted) else {
@@ -172,7 +194,9 @@ public enum SourceLoader {
 
     var opened: OpenedSource
 
-    switch SourceOpener.open(path: resolved.file.path) {
+    switch checked.map({ SourceOpener.open($0, path: resolved.file.path) })
+      ?? SourceOpener.open(path: resolved.file.path)
+    {
     case .success(let source): opened = source
     case .failure(let error): return .failure(.access(error))
     }
@@ -195,7 +219,17 @@ public enum SourceLoader {
         return .failure(.notAnImage(name: file.name))
       }
 
-      return loadFile(file, resolved: resolved, wanted: wanted, types: types)
+      var loaded = loadFile(file, resolved: resolved, wanted: wanted, types: types)
+
+      // A path that holds nothing now was left, not replaced.
+      if let checked, let now = FileIdentity.at(path: resolved.file.path), now != checked.identity,
+        case .success(var source) = loaded
+      {
+        source.replacedSinceOpen = true
+        loaded = .success(source)
+      }
+
+      return loaded
 
     case .folder(let folder):
       var image: OpenedImageFile?

@@ -93,7 +93,8 @@ private final class OpenFixture {
     let box = FactoryBox()
 
     let factories: [String: AppletSourceFactory] = [
-      "terminal": { file, start in
+      "terminal": { source, start in
+        let file = source.url
         box.entries.append((file, start))
         let applet = FakeApplet()
         applet.currentDirectory = start

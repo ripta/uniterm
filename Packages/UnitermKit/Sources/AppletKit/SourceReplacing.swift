@@ -342,7 +342,7 @@ public enum SourceOpening {
     guard let file = await picker(request, applet.view.window).first else { return nil }
 
     if let adding = applet as? any TabAdding {
-      return adding.addTab(chosen: file)
+      return adding.addTabs(dropped: [file]).first
     }
 
     do {

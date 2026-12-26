@@ -258,14 +258,23 @@ public final class ImageViewerApplet: Applet, SourceReplacing, TabAdding, Viewer
   /// The factory behind the router and the launcher: a pane that starts in `startDirectory` and
   /// opens `file` as its first tab, with no empty tab beside it.
   public static func opening(
-    _ file: URL, startDirectory: String, directories: DirectoryResolver,
+    _ source: SourceFile, startDirectory: String, directories: DirectoryResolver,
     picker: @escaping OpenPicker = SystemOpenPanel.pick
   ) throws -> ImageViewerApplet {
     let applet = ImageViewerApplet(
       startDirectory: startDirectory, directories: directories, picker: picker)
-    try applet.replaceSource(with: file, startDirectory: startDirectory)
+    applet.selected.replace(with: source, startDirectory: startDirectory)
 
     return applet
+  }
+
+  /// As above, for a file read by its path.
+  public static func opening(
+    _ file: URL, startDirectory: String, directories: DirectoryResolver,
+    picker: @escaping OpenPicker = SystemOpenPanel.pick
+  ) throws -> ImageViewerApplet {
+    try opening(
+      SourceFile(file), startDirectory: startDirectory, directories: directories, picker: picker)
   }
 
   public var view: NSView { container }
@@ -315,7 +324,7 @@ public final class ImageViewerApplet: Applet, SourceReplacing, TabAdding, Viewer
   /// program sends goes through `beginAsideLoad`, so a file that cannot be read leaves the image
   /// in place.
   public func replaceSource(with file: URL, startDirectory: String) throws {
-    selected.replace(with: file, startDirectory: startDirectory)
+    selected.replace(with: SourceFile(file), startDirectory: startDirectory)
   }
 
   /// Loads `file` beside what the selected tab shows. See `SourceReplacing.beginAsideLoad`.

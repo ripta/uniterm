@@ -102,6 +102,12 @@ public final class FileWatcher {
     await worker.whenArmed()
   }
 
+  /// What the path holds now, looked at on the watcher's queue. A viewer that read a file it was
+  /// handed open compares the two, since the path may have held another before the watch was armed.
+  public func signature() async -> FileSignature {
+    await worker.signature()
+  }
+
   public func stop() {
     stopped = true
     coalescer?.cancel()
@@ -185,6 +191,12 @@ private final class WatchWorker: @unchecked Sendable {
       guard !self.stopped else { return }
 
       done(FileSignature.of(path: self.path))
+    }
+  }
+
+  func signature() async -> FileSignature {
+    await withCheckedContinuation { continuation in
+      queue.async { continuation.resume(returning: FileSignature.of(path: self.path)) }
     }
   }
 

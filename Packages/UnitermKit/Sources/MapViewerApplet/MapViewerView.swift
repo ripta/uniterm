@@ -1,4 +1,5 @@
 import AppKit
+import AppletKit
 import GeoData
 import MapKit
 import PlaceSearch
@@ -69,6 +70,10 @@ final class MapViewerView: NSView, MKMapViewDelegate, NSPopoverDelegate {
   let mapView = MKMapView()
   private let explanation = NSBox()
   private let explanationLabel = NSTextField(wrappingLabelWithString: "")
+  private lazy var tryAgainButton = PaneActionButton(
+    title: "Try Again", identifier: "map-viewer-try-again"
+  ) { [weak self] in self?.onTryAgain?() }
+  var onTryAgain: (() -> Void)?
   private var markers = NSHashTable<MapMarkerView>.weakObjects()
   private var palette = ThemePalette.latte
   private var pendingRegion: GeoRegion?
@@ -111,7 +116,13 @@ final class MapViewerView: NSView, MKMapViewDelegate, NSPopoverDelegate {
     explanation.borderWidth = 0
     explanation.contentViewMargins = NSSize(width: 12, height: 8)
     explanation.translatesAutoresizingMaskIntoConstraints = false
-    explanation.contentView = explanationLabel
+    tryAgainButton.isHidden = true
+
+    let explained = NSStackView(views: [explanationLabel, tryAgainButton])
+    explained.orientation = .vertical
+    explained.alignment = .leading
+    explained.translatesAutoresizingMaskIntoConstraints = false
+    explanation.contentView = explained
     explanation.isHidden = true
     addSubview(explanation)
 
@@ -829,6 +840,11 @@ final class MapViewerView: NSView, MKMapViewDelegate, NSPopoverDelegate {
   func show(explanation lines: [String]) {
     explanationLabel.stringValue = lines.joined(separator: "\n")
     explanation.isHidden = lines.isEmpty
+  }
+
+  /// Offers Try Again in the explanation's box, or takes the offer away.
+  func offerTryAgain(_ offers: Bool) {
+    tryAgainButton.isHidden = !offers
   }
 
   /// The lines under the map now.

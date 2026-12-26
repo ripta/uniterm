@@ -287,15 +287,25 @@ public final class MapViewerApplet: Applet, SourceReplacing, TabAdding, ViewerTa
   /// The factory behind the router and the launcher: a pane that starts in `startDirectory` and
   /// opens `file` as its first tab, with no empty tab beside it.
   public static func opening(
-    _ file: URL, startDirectory: String, places: PlaceServices = .none,
+    _ source: SourceFile, startDirectory: String, places: PlaceServices = .none,
     directories: DirectoryResolver, picker: @escaping OpenPicker = SystemOpenPanel.pick
   ) -> MapViewerApplet {
     let applet = MapViewerApplet(
       startDirectory: startDirectory, places: places, directories: directories, picker: picker)
 
-    applet.selected.replace(with: file, startDirectory: startDirectory)
+    applet.selected.replace(with: source, startDirectory: startDirectory)
 
     return applet
+  }
+
+  /// As above, for a file read by its path.
+  public static func opening(
+    _ file: URL, startDirectory: String, places: PlaceServices = .none,
+    directories: DirectoryResolver, picker: @escaping OpenPicker = SystemOpenPanel.pick
+  ) -> MapViewerApplet {
+    opening(
+      SourceFile(file), startDirectory: startDirectory, places: places, directories: directories,
+      picker: picker)
   }
 
   public var view: NSView { container }
@@ -342,7 +352,7 @@ public final class MapViewerApplet: Applet, SourceReplacing, TabAdding, ViewerTa
   /// program sends goes through `beginAsideLoad`, so a file that cannot be read leaves the pins in
   /// place.
   public func replaceSource(with file: URL, startDirectory: String) {
-    selected.replace(with: file, startDirectory: startDirectory)
+    selected.replace(with: SourceFile(file), startDirectory: startDirectory)
   }
 
   /// Loads `file` beside what the selected tab shows. See `SourceReplacing.beginAsideLoad`.
@@ -611,6 +621,8 @@ public final class MapViewerApplet: Applet, SourceReplacing, TabAdding, ViewerTa
   // MARK: Forwarders to the selected tab
 
   var canSave: Bool { selected.canSave }
+  var canTryAgain: Bool { !closed && selected.canTryAgain }
+  func tryAgain() { selected.tryAgain() }
   var document: Data? { selected.document }
   var canClearFile: Bool { selected.canClearFile }
   var canFitPins: Bool { selected.canFitPins }

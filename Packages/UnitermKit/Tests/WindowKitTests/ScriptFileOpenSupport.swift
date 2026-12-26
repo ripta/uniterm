@@ -28,7 +28,10 @@ final class FileTabApplet: FakeApplet, TabAdding {
   }
 
   @discardableResult
-  func addTab(opening file: URL, startDirectory: String, for caller: AppletCaller?) -> AppletTabID {
+  func addTab(opening source: SourceFile, startDirectory: String, for caller: AppletCaller?)
+    -> AppletTabID
+  {
+    let file = source.url
     added.append((file, caller))
     openTab()
 
@@ -39,8 +42,8 @@ final class FileTabApplet: FakeApplet, TabAdding {
     return tab
   }
 
-  func addTab(behind file: URL, startDirectory: String) -> AppletTabID {
-    addTab(opening: file, startDirectory: startDirectory, for: nil)
+  func addTab(behind source: SourceFile, startDirectory: String) -> AppletTabID {
+    addTab(opening: source, startDirectory: startDirectory, for: nil)
   }
 }
 
@@ -163,7 +166,9 @@ final class FileOpenRig {
     var factories: [String: AppletSourceFactory] = [:]
 
     for id in ["terminal", "viewer", "table", "sheet", "page"] {
-      factories[id] = { file, _ in
+      factories[id] = { source, _ in
+        let file = source.url
+
         record.made.append((file, id))
 
         return id == "viewer" ? FileTabApplet() : Self.plain(id)
@@ -224,10 +229,10 @@ final class FileOpenRig {
 
     scope = try ReadScope(approved: [realFolder.path])
 
-    explorerFactory = { [unowned self] file, _ in
-      record.made.append((file, explorerType))
+    explorerFactory = { [unowned self] source, _ in
+      record.made.append((source.url, explorerType))
 
-      return explorer(showing: file.path)
+      return explorer(showing: source.url.path)
     }
   }
 

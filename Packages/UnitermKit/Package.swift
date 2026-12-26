@@ -122,7 +122,7 @@ let package = Package(
       ]),
     .target(name: "PaneModel"),
     .target(name: "LayoutKit", dependencies: ["AppletKit", "AtomicFile", "PaneModel"]),
-    .target(name: "FileRouting", dependencies: ["AppletKit"]),
+    .target(name: "FileRouting", dependencies: ["AppletKit", "SourceAccess"]),
     // An applet's exec driver: the JSON-lines wire, the bounded pipes, and the child process. It
     // reads and writes on threads of its own and hops to the main thread with bounded batches. A
     // driver's declared commands are read with ControllerPackage's rules, so a driver and a Janet
@@ -176,9 +176,10 @@ let package = Package(
     // into the capture vocabulary. It sits above TerminalSurface and AppletKit, which know nothing
     // of each other, and it names no GhosttyKit type.
     .target(name: "TerminalCapture", dependencies: ["AppletKit", "TerminalSurface"]),
-    // Reaching a file for a viewer: the stored path and bookmark, and the errors for a missing,
-    // protected, or irregular file. It has no AppKit, so the table and map targets share it.
-    .target(name: "SourceAccess"),
+    // Reaching a file for a viewer: the stored path and bookmark, the file a lookup helper checked
+    // and opened, and the errors for a missing, protected, or irregular file. It has no AppKit, so
+    // the table and map targets share it.
+    .target(name: "SourceAccess", dependencies: ["LookupWire"]),
     // Watching for change on disk, with bursts merged on an injected clock. One file is watched with
     // its folder, and a look at a path that is gone, for the map and text viewers. A folder is watched
     // through FSEvents, for the File Explorer.
@@ -559,16 +560,18 @@ let package = Package(
       ]),
     .testTarget(
       name: "TableDataTests",
-      dependencies: ["TableData", "TableTestSupport", "BrowserTestSupport"]),
+      dependencies: [
+        "TableData", "TableTestSupport", "BrowserTestSupport", "SourceAccess", "LookupWire",
+      ]),
     .testTarget(
       name: "DataViewerAppletTests",
       dependencies: [
         "DirectoryTestSupport",
         "DataViewerApplet", "TableData", "AppletKit", "StatusKit", "Theme", "TableTestSupport",
-        "AppletTestSupport",
+        "AppletTestSupport", "SourceAccess", "LookupWire",
       ]),
     .testTarget(name: "AtomicFileTests", dependencies: ["AtomicFile"]),
-    .testTarget(name: "SourceAccessTests", dependencies: ["SourceAccess"]),
+    .testTarget(name: "SourceAccessTests", dependencies: ["SourceAccess", "LookupWire"]),
     .testTarget(
       name: "FileWatchingTests", dependencies: ["FileWatching", "FileWatchingTestSupport"]),
     .testTarget(name: "GeoDataTests", dependencies: ["GeoData", "ThemeCore"]),
@@ -580,7 +583,7 @@ let package = Package(
         "MapViewerApplet", "AtomicFile", "FileWatching", "GeoData", "AppletKit", "PlaceSearch",
         "SourceAccess", "StatusKit",
         "Theme", "TableTestSupport", "AppletTestSupport", "ExecDriver", "ScriptWire",
-        "BrowserTestSupport",
+        "BrowserTestSupport", "LookupWire",
       ]),
     .testTarget(
       name: "CanvasAppletTests",
@@ -607,6 +610,7 @@ let package = Package(
       name: "ImageViewerModelTests",
       dependencies: [
         "ImageViewerModel", "ImageWire", "SourceAccess", "ImageTestSupport", "AppletKit",
+        "LookupWire",
       ]),
     .testTarget(
       name: "ImageViewerAppletTests",
@@ -652,6 +656,7 @@ let package = Package(
         "HelperHost", "SourceAccess", "FileWatching",
         "BrowserApplet", "AppletKit", "StatusKit", "Theme", "AppletTestSupport",
         "DocumentTestSupport", "TableTestSupport", "BrowserTestSupport", "ProcessTestSupport",
+        "LookupWire",
       ]),
     .testTarget(name: "ScriptWireTests", dependencies: ["ScriptWire", "TableTestSupport"]),
     // Holds the shim's reply reader against crafted bytes, so it reaches the Janet C target. The
