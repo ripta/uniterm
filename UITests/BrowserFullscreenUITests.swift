@@ -877,8 +877,8 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
 
     if ended(controller) == "exit=3\n" {
       throw XCTSkip(
-        "this build's browser has no console or debugger capability. The compatibility record "
-          + "grants them only on a macOS build whose smoke run passed")
+        "this build's browser has no console or debugger capability. A private class or selector "
+          + "they need is missing or changed on this macOS build")
     }
 
     throw ControllerDidNotStart(

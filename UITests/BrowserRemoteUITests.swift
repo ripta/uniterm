@@ -165,17 +165,10 @@ final class BrowserRemoteUITests: UnitermUITestCase {
     </script>
     """
 
-  /// The private capabilities the shipped compatibility record passes on the macOS build this test
-  /// runs on, or nil when the record has no entry for it. A capability the record fails on a build
-  /// stays off there, so the test expects it off.
+  /// The private capabilities that any build in the shipped compatibility record passes, or nil when
+  /// the record cannot be read. The macOS build this test runs on never decides, so a build the
+  /// record does not list expects the same capabilities as one it does.
   private static func capabilitiesTheRecordPasses() -> Set<String>? {
-    let description = ProcessInfo.processInfo.operatingSystemVersionString
-
-    guard let range = description.range(of: "(Build "),
-      let end = description[range.upperBound...].firstIndex(of: ")")
-    else { return nil }
-
-    let build = String(description[range.upperBound..<end])
     let record = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
       .deletingLastPathComponent()
       .appendingPathComponent(
@@ -183,19 +176,24 @@ final class BrowserRemoteUITests: UnitermUITestCase {
 
     guard let data = try? Data(contentsOf: record),
       let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-      let entries = root["entries"] as? [[String: Any]],
-      let entry = entries.first(where: { $0["macOSBuild"] as? String == build }),
-      let capabilities = entry["capabilities"] as? [String: [String: Any]]
+      let entries = root["entries"] as? [[String: Any]]
     else { return nil }
 
-    return Set(capabilities.filter { $0.value["result"] as? String == "pass" }.map(\.key))
+    var passing: Set<String> = []
+
+    for entry in entries {
+      guard let capabilities = entry["capabilities"] as? [String: [String: Any]] else { return nil }
+
+      passing.formUnion(capabilities.filter { $0.value["result"] as? String == "pass" }.map(\.key))
+    }
+
+    return passing
   }
 
   /// Catches private capabilities that stay off in the running app, a console watch that delivers
   /// nothing, and a run-script that needs browser input or opens a pop-up when only browser
   /// script is granted. The package tests run these paths in test hosts. Only the real app shows
-  /// the capabilities listed and the watch delivering. The script exits with 3 when this macOS
-  /// build has no passing compatibility record, and the test skips.
+  /// the capabilities listed and the watch delivering. It runs on every macOS build, recorded or not.
   func testPrivateCapabilitiesAreListedAndAConsoleWatchAndAPlainScriptRunInTheRealApp() throws {
     let command = try bundledCommand()
 
@@ -247,7 +245,6 @@ final class BrowserRemoteUITests: UnitermUITestCase {
                   :browser/debugger :browser/raw-inspector :browser/gesture-script])
       (each name names
         (print "cap " name " " (if (get caps name) "yes" "no")))
-      (unless (find |(get caps $) names) (os/exit 3))
 
       (def opened
         (uniterm/send-command browser :browser 0 :open {:url "http://127.0.0.1:\(port)/logging.html"}))
@@ -290,16 +287,12 @@ final class BrowserRemoteUITests: UnitermUITestCase {
     let errorText = (try? String(contentsOfFile: errors, encoding: .utf8)) ?? ""
     let printed = (try? String(contentsOfFile: status + ".out", encoding: .utf8)) ?? ""
 
-    if result == "exit=3\n" {
-      throw XCTSkip("this macOS build has no passing compatibility record: \(printed)")
-    }
-
     XCTAssertEqual(result, "exit=0\n", "\(errorText)\n\(printed)")
 
     let lines = printed.split(separator: "\n").map(String.init)
 
     let passing = try XCTUnwrap(
-      Self.capabilitiesTheRecordPasses(), "the shipped record has no entry for this macOS build")
+      Self.capabilitiesTheRecordPasses(), "the shipped compatibility record cannot be read")
 
     for name in [
       "console", "network-read", "network-control", "debugger", "raw-inspector", "gesture-script",
@@ -308,7 +301,7 @@ final class BrowserRemoteUITests: UnitermUITestCase {
 
       XCTAssertTrue(
         lines.contains("cap browser/\(name) \(expected)"),
-        "\(name) should be \(expected) on this build, as the record says, in \(lines)")
+        "\(name) should be \(expected), as the record says, in \(lines)")
     }
 
     XCTAssertTrue(lines.contains { $0.hasPrefix("log uniterm-ui-log ") }, "no page log in \(lines)")
