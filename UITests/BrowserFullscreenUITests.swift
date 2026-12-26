@@ -954,8 +954,8 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
       (uniterm/send-command a :browser 0 :navigate {:url "http://127.0.0.1:\(port)/fullscreen2.html"})
       (os/sleep 4)
       (say "navigated")
+      # The run stays alive while the user's last click is checked.
       (os/sleep 25)
-      (say "done")
       """
     }
 
@@ -1014,7 +1014,10 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
 
     controller.app.typeKey(.escape, modifierFlags: [])
 
-    XCTAssertTrue(waitSaid("done", in: controller))
+    XCTAssertTrue(
+      pollUntil(timeout: 15) { server.requests("GET /report?change=out").count == 3 },
+      "Esc did not end the user's entry in the next document. \(describe())")
+    XCTAssertTrue(waitFor("webkit-window: false"), "WebKit's window stayed up. \(describe())")
   }
 
   /// Catches a program with no turn whose page waits out the refusal. Its page handles the input,
