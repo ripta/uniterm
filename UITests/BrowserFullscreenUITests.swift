@@ -1229,6 +1229,10 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
   /// Opens the page that closes itself in a tab, clicks its button, and checks the app after it
   /// closed itself. The pop-up shares its opener's process, so the process goes on.
   ///
+  /// The next moment starts once nothing holds the closed web view, which is when WebKit has ended its
+  /// exit. The app watches a closed page's process for longer, until the bound runs out. One wait after
+  /// the last moment sees every watch end, so a crash there names the test and not the moment.
+  ///
   /// With `hidden` the app is hidden before the page closes, when none of its windows is on screen,
   /// WebKit's included, and shown again once nothing more happens.
   private func checkClosing(_ moments: [String], hidden: Bool = false) throws {
@@ -1280,8 +1284,20 @@ final class BrowserFullscreenUITests: UnitermUITestCase {
           waitForForeground(app), "\(moment): XCTest never saw the app in front. \(describe())")
       }
 
-      checkNothingIsLeft(app, moment)
+      // The page reports before it closes, so an app that watches nothing yet proves nothing. The hook
+      // has seen the page's view, and lists it for as long as the view lives.
+      XCTAssertTrue(
+        pollUntil(timeout: 15) {
+          let now = describe()
+
+          return !now.isEmpty
+            && !now.contains { $0.hasPrefix("seen-view: ") && $0.hasSuffix(" path=/closer.html") }
+        }, "\(moment): something holds the closed web view. \(describe())")
+      XCTAssertTrue(
+        waitFor("webkit-window: false"), "\(moment): the screen did not come back. \(describe())")
     }
+
+    checkNothingIsLeft(app, moments.joined(separator: ", "))
   }
 
   /// Catches a crash, or a window left up, when a page closes while WebKit's window is still on its
