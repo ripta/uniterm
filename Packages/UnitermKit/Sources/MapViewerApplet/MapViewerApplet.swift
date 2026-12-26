@@ -1922,8 +1922,9 @@ extension MapTab {
 
     let generation = openGeneration
 
-    // Each turn reads the file, asks about it when it is not what the map last saved, and writes
-    // over exactly what it read. A write that finds something else there takes another turn.
+    // Each turn reads the file, asks about it when it is not what the map last saved or cannot be
+    // read, and writes over exactly what it read. A write that finds something else there takes
+    // another turn.
     //
     // A refused write is owed to the user until a question about it is answered. A tab that closes
     // first has nowhere left to ask, and says it instead.
@@ -1947,7 +1948,12 @@ extension MapTab {
         return false
       }
 
-      if onDisk != savedDocument {
+      // A file that is there and does not read may be one the map never read, which has no saved
+      // bytes to differ from.
+      var isUnread = false
+      if case .unreadable = expected { isUnread = true }
+
+      if onDisk != savedDocument || isUnread {
         // Some drives report no change, so a save may be what finds it.
         if onDisk != document {
           isKept = true
