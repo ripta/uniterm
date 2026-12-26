@@ -530,7 +530,11 @@ tab files come last.
   load queue. The bug file on opening files says so.
 - **Flaky test:** `OpenWaitBannerTests.testAWindowOpenedBehindIsNamedInTheFrontOne` expected one order of two late
   answers. Its fix is a commit of its own.
-- **Older bug found:** saving a map whose file could not be read skips the question before it replaces the file, when
-  the file still cannot be read. The same check is on `main`. Its fix is a commit of its own.
+- **Older bugs found:** both are on `main` too, and each fix is a commit of its own. A map whose file could not be read
+  was saved over that file without a question, when the file still could not be read. macOS refuses the write for files
+  with plain permissions, so only a file whose access list denies the read was replaced. Separately, Overwrite replaced
+  a folder that sat at the map's path, with everything in it.
+- **Left as it is:** a later Save over a file that still cannot be read asks again, since the map cannot tell that the
+  file is unchanged.
 - **Crash reports:** `xctest` reports on this Mac came from an `sshd` session, and the tests of this part ran in the VM.
   The three inspected do not hold `XCTAutomationSupport`, so they do not count.
