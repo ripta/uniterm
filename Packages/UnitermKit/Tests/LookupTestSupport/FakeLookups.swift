@@ -34,28 +34,80 @@ public typealias FakeInfo =
 public typealias FakeReach =
   @Sendable (_ folder: String, _ names: [Data]) -> Result<[Int], LookupReachFailure>
 
+/// What a fake helper opens.
+public struct FakeOpened: Sendable {
+  public var info: LookupInfo
+  public var realPath: String?
+
+  /// The open file, which the pool takes over, or nil for a folder.
+  public var descriptor: Int32?
+
+  public init(info: LookupInfo, realPath: String? = nil, descriptor: Int32? = nil) {
+    self.info = info
+    self.realPath = realPath
+    self.descriptor = descriptor
+  }
+
+  /// A folder that is there.
+  public static func folder(_ path: String) -> FakeOpened {
+    FakeOpened(info: FakeLookups.folder(path), realPath: path)
+  }
+
+  /// The regular file at `path`, opened for real, with the facts it has and the type the test says.
+  public static func file(_ path: String, contentType: String? = nil)
+    -> Result<FakeOpened, LookupFailure>
+  {
+    let descriptor = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
+
+    guard descriptor >= 0 else { return .failure(.posix(errno)) }
+
+    var found = stat()
+
+    guard fstat(descriptor, &found) == 0, found.st_mode & S_IFMT == S_IFREG else {
+      close(descriptor)
+
+      return .failure(.posix(EINVAL))
+    }
+
+    let info = LookupInfo(
+      kind: .regularFile, linkTarget: nil, size: UInt64(clamping: found.st_size),
+      device: UInt64(UInt32(bitPattern: found.st_dev)), inode: found.st_ino,
+      modifiedSeconds: Int64(found.st_mtimespec.tv_sec),
+      modifiedNanoseconds: UInt32(clamping: found.st_mtimespec.tv_nsec), contentType: contentType)
+
+    return .success(FakeOpened(info: info, realPath: path, descriptor: descriptor))
+  }
+}
+
+/// One `open` of a fake helper. It may block too.
+public typealias FakeOpen = @Sendable (_ path: String) -> Result<FakeOpened, LookupFailure>
+
 /// A lookup helper that answers from closures, so a test says what each folder holds. The pool in
 /// front of it is the real one, with its places, priorities, and withdrawals.
 public final class FakeLookups: LookupHelperStarting, @unchecked Sendable {
   private let list: FakeListing
   private let info: FakeInfo
   private let reach: FakeReach
+  private let open: FakeOpen
   private let watching: FolderWatching?
   private let lock = NSLock()
   private var links: [Link] = []
 
   /// With no `watching`, no folder is watched. With no `reach`, `info` is asked about the folder
-  /// and each name, and the names it calls links are those not looked past.
+  /// and each name, and the names it calls links are those not looked past. With no `open`, every
+  /// path opens as a folder, as `info` says of it by default.
   public init(
     list: @escaping FakeListing,
     info: @escaping FakeInfo = { path, _ in
       .success(FakeLookups.folder(path))
-    }, watching: FolderWatching? = nil, reach: FakeReach? = nil
+    }, watching: FolderWatching? = nil, reach: FakeReach? = nil,
+    open: @escaping FakeOpen = { .success(.folder($0)) }
   ) {
     self.list = list
     self.info = info
     self.watching = watching
     self.reach = reach ?? FakeLookups.reaching(info)
+    self.open = open
   }
 
   private static func reaching(_ info: @escaping FakeInfo) -> FakeReach {
@@ -114,7 +166,8 @@ public final class FakeLookups: LookupHelperStarting, @unchecked Sendable {
   public func start(
     events: @escaping @Sendable (HelperRead<LookupIncoming>) -> Void
   ) throws -> any LookupHelperLink {
-    let link = Link(list: list, info: info, reach: reach, watching: watching, events: events)
+    let link = Link(
+      list: list, info: info, reach: reach, open: open, watching: watching, events: events)
 
     lock.withLock { links.append(link) }
     link.reply(.hello(version: LookupProtocol.version))
@@ -138,6 +191,7 @@ public final class FakeLookups: LookupHelperStarting, @unchecked Sendable {
     private let list: FakeListing
     private let info: FakeInfo
     private let reach: FakeReach
+    private let open: FakeOpen
     private let events: @Sendable (HelperRead<LookupIncoming>) -> Void
     private let lock = NSLock()
     private var calls: [UInt64: Call] = [:]
@@ -155,19 +209,20 @@ public final class FakeLookups: LookupHelperStarting, @unchecked Sendable {
 
     init(
       list: @escaping FakeListing, info: @escaping FakeInfo, reach: @escaping FakeReach,
-      watching: FolderWatching?,
+      open: @escaping FakeOpen, watching: FolderWatching?,
       events: @escaping @Sendable (HelperRead<LookupIncoming>) -> Void
     ) {
       self.list = list
       self.info = info
       self.reach = reach
+      self.open = open
       self.watching = watching
       self.events = events
     }
 
-    func reply(_ message: LookupHelperMessage) {
+    func reply(_ message: LookupHelperMessage, file: LookupFile? = nil) {
       replies.async {
-        if !self.isDead { self.events(.message(LookupIncoming(message: message))) }
+        if !self.isDead { self.events(.message(LookupIncoming(message: message, file: file))) }
       }
     }
 
@@ -201,13 +256,16 @@ public final class FakeLookups: LookupHelperStarting, @unchecked Sendable {
           }
         }
 
+      case .open(let request, let path):
+        runOpening(request) { self.open(Self.text(path)) }
+
       case .stop(let request):
         lock.withLock { watchers.removeValue(forKey: request) }?.stop()
 
       case .withdraw(let request):
         lock.withLock { calls[request] }?.withdraw()
 
-      case .hello, .watch, .makeBookmark, .resolveBookmark, .open:
+      case .hello, .watch, .makeBookmark, .resolveBookmark:
         break
       }
     }
@@ -274,6 +332,40 @@ public final class FakeLookups: LookupHelperStarting, @unchecked Sendable {
 
         self.lock.withLock { self.calls[request] = nil }
         self.reply(call.isWithdrawn ? .withdrawn(request: request) : last)
+      }
+    }
+
+    /// As `run`, for an answer that may carry a file. The file of a withdrawn call is closed.
+    private func runOpening(
+      _ request: UInt64, _ body: @escaping @Sendable () -> Result<FakeOpened, LookupFailure>
+    ) {
+      let call = Call()
+
+      lock.withLock { calls[request] = call }
+
+      work.async {
+        let found = body()
+        var message: LookupHelperMessage
+        var file: LookupFile?
+
+        switch found {
+        case .success(let opened):
+          let facts = LookupOpenedFacts(
+            info: opened.info, realPath: opened.realPath.flatMap { LookupPath($0) })
+          message = .opened(request: request, facts: facts)
+          file = opened.descriptor.map { LookupFile(descriptor: $0, device: opened.info.device) }
+
+        case .failure(let failure):
+          message = .failed(request: request, failure: failure)
+        }
+
+        self.lock.withLock { self.calls[request] = nil }
+
+        if call.isWithdrawn {
+          self.reply(.withdrawn(request: request))
+        } else {
+          self.reply(message, file: file)
+        }
       }
     }
 
@@ -344,6 +436,21 @@ extension LookupPool {
     return LookupPool(starter: helper, mounts: { volumes }, limits: limits, schedule: schedule)
   }
 
+}
+
+/// A folder of the test's own, by its real path, removed when the test ends.
+public func scratchFolder(_ test: XCTestCase) throws -> String {
+  let made = FileManager.default.temporaryDirectory.appending(
+    path: "uniterm-lookup-\(UUID().uuidString)")
+
+  try FileManager.default.createDirectory(at: made, withIntermediateDirectories: true)
+  test.addTeardownBlock { try? FileManager.default.removeItem(at: made) }
+
+  guard let resolved = realpath(made.path, nil) else { throw POSIXError(.ENOENT) }
+
+  defer { free(resolved) }
+
+  return String(cString: resolved)
 }
 
 extension XCTestCase {

@@ -15,8 +15,10 @@ public protocol LookupHelperLink: Sendable {
 
 /// Starts helpers. A test supplies its own, to stand in for a process that does what it says.
 public protocol LookupHelperStarting: Sendable {
-  /// `events` is called in order, as `HelperProcess` delivers them, and may be called before this
-  /// returns.
+  /// `events` may be called before this returns. It is called in the order `HelperProcess` delivers
+  /// in, except for a message that passes a file. That one comes once its file has been checked, from
+  /// the queue of the check. It can so follow later messages, or `closed` or `exited`, and can run at
+  /// the same time as a call from the reader thread.
   func start(
     events: @escaping @Sendable (HelperRead<LookupIncoming>) -> Void
   ) throws -> any LookupHelperLink
@@ -27,9 +29,15 @@ public struct LookupHelperStarter: LookupHelperStarting {
   private let location: HelperLocation
   private let reaping: HelperReaping
 
-  public init(location: HelperLocation = .bundledLookupHelper, reaping: HelperReaping = .system) {
+  private let checks: LookupFileChecks
+
+  public init(
+    location: HelperLocation = .bundledLookupHelper, reaping: HelperReaping = .system,
+    checks: LookupFileChecks = .shared
+  ) {
     self.location = location
     self.reaping = reaping
+    self.checks = checks
   }
 
   public func start(
@@ -38,10 +46,24 @@ public struct LookupHelperStarter: LookupHelperStarting {
     guard let url = location.url else { throw WireError.io(ENOENT) }
 
     let process = try HelperProcess.spawn(executable: url, reaping: reaping)
-    let channel = LookupChannel(socket: process.socket)
+    let channel = LookupChannel(socket: process.socket, checks: checks)
 
+    // The reader reports the helper's end, so it never waits on a passed file. A read gives nil for
+    // a message whose file is still being checked, which the channel delivers itself.
     process.startReading(
-      threadName: "uniterm.lookup.reader", read: { try channel.receive() }, deliver: events)
+      threadName: "uniterm.lookup.reader",
+      read: { try channel.receive { events(.message($0)) } },
+      deliver: { read in
+        switch read {
+        case .message(let incoming):
+          if let incoming { events(.message(incoming)) }
+
+        case .violation(let reason): events(.violation(reason))
+        case .closed: events(.closed)
+        case .exitDelayed: events(.exitDelayed)
+        case .exited(let status): events(.exited(status))
+        }
+      })
 
     return Link(process: process, channel: channel)
   }

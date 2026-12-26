@@ -436,3 +436,35 @@ up to 8 seconds. The count starts again after 10 seconds of healthy running.
   count. The local disk waits too.
 - **Limits:** a lookup that starts on a drive that is already crashing can wait up to 56 seconds in all before it fails.
   A helper that runs for 10 seconds or more before each crash never waits.
+
+### The groundwork in the helper
+
+"Pass an opened file with the facts read from it" is the second of four parts of M6. Nothing in the app calls it yet.
+The coordinator split M6 this way so that each part gets a review of its own. Routing, the notice, and the viewers come
+next. Scoped opens, terminal links, and saved tab files come last.
+
+| Check | Result |
+|---|---|
+| `make fmt`, `lint`, `check` | Pass |
+| `make test-package` | 8,643 tests, 49 skipped, 0 failures |
+| `make test-helper-sandbox` | 33 tests, 0 failures |
+| `make fuzz` | 37 tests, 0 failures, before the review fixes, which change no message |
+| `make folder-listing-cost` | 4 tests, 0 failures, before the review fixes |
+| Five UI classes | 81 tests, 0 failures, before the review fixes |
+| `FileExplorerUITests`, `DirectoryWaitUITests`, on the final code | 14 tests, 0 failures. No session opened outside the build |
+
+- **Scope:** `FramedSocket.swift` is shared with the image, document, and list helpers. So `ImageViewerUITests`,
+  `TextViewerUITests`, and `BrowserBlockingUITests` joined the planned classes.
+- **Slow links:** dragging 500 links whose targets lie behind another link took 291 ms, and now takes 123 ms. With every
+  core busy it took 432 ms, with 3 of 50 past the limit. It now takes 192 ms, with none past it.
+- **Review:** two rounds. The first confirmed that a hung check of a passed file hid a helper's end, so its drive got no
+  new helper. A test reproduced it, and the check now runs on a queue for each drive. It also found two false
+  statements, two tests that passed with their guard removed, and text to correct. The second round found wording only.
+- **Found in the fixes:** `O_EVTONLY` asks for the right to read a folder. Folders are now opened for search.
+- **Best guesses:** a folder is answered with facts and no file. A passed file must match its reply by kind, drive, and
+  inode. Files close on one queue for each drive. The mode for scoped opens treats every name of the given path as
+  approved. Each is in the Decision Log.
+- **Crash reports:** only helper aborts. The three that were read are ones the tests cause on purpose.
+- **Open for the next part:** checks that wait behind a hung one have no limit, and each holds an open file. The soft
+  limit on open files is 256 by default. Whether opening a file that is only in the cloud starts its download is not
+  known.

@@ -33,11 +33,47 @@ public enum Lookup: Sendable {
   /// should ask. `hint` is where the file was, and nil asks the startup disk's helper.
   case resolveBookmark(Data, hint: LookupPath?)
 
+  /// Opens a regular file for reading, or says that the path is a folder.
   case open(LookupPath)
 
   /// Whether a folder, and each of these names in it, still answers. No link or mount point among
   /// them is looked past, since each may lead to another drive.
   case reach(in: LookupPath, names: [Data])
+}
+
+/// Who follows the links of a path.
+public enum LookupLinks: Sendable {
+  /// uniterm follows each link itself, and the answer is about what the path leads to.
+  case follow
+
+  /// No link is followed. A link that would have to be is the answer, as `LookupValue.link`, and the
+  /// caller decides whether its target is asked about. This is for a caller that limits which names
+  /// may be looked at.
+  ///
+  /// Every name of the path asked about counts as approved. Nothing else is looked at, so only that
+  /// path and its own beginnings are sent. A path that holds `..` is refused with `EINVAL`, since
+  /// what comes before it can be a link, and so is a bookmark, which follows by its nature.
+  case report
+}
+
+/// The answer to an `open`. Every part is about the same file or folder.
+public struct LookupOpened: Sendable {
+  /// What was opened: a regular file or a folder, with its identity, size, date, and content type.
+  public var info: LookupInfo
+
+  /// The path the system gave for what was opened, or nil when it gave none, as for a folder that
+  /// may not be searched. It can name a file other than by the path asked about, in case or by
+  /// another of its hard links.
+  public var realPath: LookupPath?
+
+  /// The open file, or nil for a folder.
+  public var file: LookupFile?
+
+  public init(info: LookupInfo, realPath: LookupPath?, file: LookupFile?) {
+    self.info = info
+    self.realPath = realPath
+    self.file = file
+  }
 }
 
 /// What a lookup found. `at` is the path with every link on it followed.
@@ -49,7 +85,11 @@ public enum LookupValue: Sendable {
 
   case bookmark(Data)
   case resolved(LookupPath, isStale: Bool)
-  case opened(LookupFile, at: LookupPath)
+  case opened(LookupOpened, at: LookupPath)
+
+  /// A link stands on the path of a lookup that follows none. `at` is the link itself, and it is
+  /// the beginning of the path asked about.
+  case link(at: LookupPath, target: Data)
 
   /// `elsewhere` holds, in rising order, where in the names asked about stand the links and mount
   /// points.

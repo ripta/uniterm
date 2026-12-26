@@ -83,6 +83,36 @@ public struct LookupEntry: Equatable, Sendable {
   }
 }
 
+/// What stands behind a file that was opened, or a folder that would be, all of it read for that one
+/// file or folder.
+public struct LookupOpenedFacts: Equatable, Sendable {
+  /// A regular file or a folder. Its identity, size, and date come from the open descriptor, and
+  /// the content type from the path asked about, only while that path still names the same file.
+  public var info: LookupInfo
+
+  /// The path the system gives for the open descriptor, or nil when it gives none.
+  public var realPath: LookupPath?
+
+  public init(info: LookupInfo, realPath: LookupPath?) {
+    self.info = info
+    self.realPath = realPath
+  }
+}
+
+/// The first link a path passes through.
+public struct LookupLink: Equatable, Sendable {
+  /// Where the link stands among `MountPaths.components` of the path.
+  public var name: Int
+
+  /// What the link says it leads to, as the bytes it holds.
+  public var target: Data
+
+  public init(name: Int, target: Data) {
+    self.name = name
+    self.target = target
+  }
+}
+
 /// Why a lookup gave no answer of its own.
 public enum LookupFailure: Error, Equatable, Sendable {
   /// A call failed with this `errno`.

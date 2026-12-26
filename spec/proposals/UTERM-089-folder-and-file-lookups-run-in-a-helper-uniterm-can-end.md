@@ -97,6 +97,15 @@ on uniterm. A helper takes that call out of uniterm, for the lookups it does.
   sent again keeps no watch out. A healthy lookup that answers within that time is not failed for a watch that ends the
   helper. One that takes longer can have watches beside it at each crash, and then fails at its eighth. Run best guess,
   2026-12-25, which the user has not ruled on.
+- ADR-05 P4: uniterm checks a file that a helper passed it with `fstat`, and closes it, on queues that nothing waits
+  on. Each drive has one queue for checks and one for closes, and one more queue closes the descriptors that no reply
+  named a drive for. A check or a close that a dead drive holds keeps its thread after its tab has gone, with nothing
+  that shows it. So one dead drive holds at most one thread in a check, one in a close, and one in the shared queue.
+  Later files of that drive wait behind them, open, and so their opens are not answered until the check returns. A
+  withdrawn open whose check hangs ends its helper as stuck only once nobody waits on that drive, and another helper
+  then answers the drive's later lookups. While another lookup waits there, the helper stays, and the withdrawn call
+  keeps its place. The thread that reads a helper's replies touches no passed file, so a hung check never hides a
+  helper's end. Run best guess, 2026-12-25, which the user has not ruled on.
 
 ## Design Decisions (Settled)
 
@@ -663,7 +672,9 @@ Amended 2026-12-25; see Decision Log.
 
 **As built:**
 
-- So far only the wait before a new helper is built. Its check is the one on repeated crashes. No other check is met.
+- So far the wait before a new helper is built, and the groundwork for opening files in the helper, its messages, and
+  the pool. No applet calls the groundwork yet. The wait meets the check on repeated crashes, and the groundwork meets
+  the check on a link reached through another link. No other check is met.
 - Each drive counts the crashes of its helpers. The first has no wait. The second waits 0.5 seconds, and each further one
   doubles that, up to 8 seconds. The count starts again once a helper has run for 10 seconds after its first reply
   without a crash. So a lookup that fails at its eighth crash has waited 23.5 seconds in all for new helpers, when the
@@ -686,6 +697,41 @@ Amended 2026-12-25; see Decision Log.
 - A helper that runs for 10 seconds or more before each crash starts the count again every time, so it never waits. That
   costs at most one helper process every 10 seconds for such a drive. The limit of 8 crashes still ends the lookup or
   the watch that causes it, but nothing slows a crash that no lookup or watch causes.
+- The reply to an open carries the file's facts, read from the descriptor it passes: kind, size, dates, content type,
+  and real path. The content type is asked by the path that was opened, and left out when that path no longer names the
+  same file. Only a regular file is passed. A folder is answered with its facts and no descriptor. It is opened for
+  search, which asks no right to read it, and has no real path when it may not be searched. What is a FIFO, a socket,
+  or a device when the helper looks at its name is not opened. A name swapped for one between the look and the open is
+  opened without blocking, then refused. The message version is 6.
+- uniterm takes a passed file only when it is a regular file on the drive and with the inode that the reply names. Size
+  and dates are not compared, since a file that is being written changes them. Any other descriptor, a missing one, or
+  one beside another message ends the connection. Each descriptor is taken with its own message, so many opens in a row
+  need no pacing under the limit of 4 unclaimed files.
+- The check runs on a queue of the drive's own, and not on the thread that reads the helper's replies. A reply with a
+  file is delivered once its file passes, so it can follow replies sent after it. A check that hangs holds back the
+  later replies that pass a file of the same drive. It holds back no other reply, nor the helper's end.
+- For the later parts: checks that wait behind a hung one have no limit yet, and each holds an open file.
+- A passed file closes on a queue that only closes use, one for each drive. A refused file closes on the queue of the
+  drive its reply names. A descriptor that no reply names a drive for goes to one shared queue. Such a descriptor comes
+  from a helper that misbehaves, or from a connection that ends before its reply is read. So a drive that stops
+  answering holds at most one thread in a check, one in a close, and the shared queue's one. Past that bound, its later
+  files stay open until the stuck call returns, and so do the shared queue's later descriptors, whatever their drive.
+  No file of another drive that a reply named waits.
+- Whether opening a file that is only in the cloud starts its download, or only a read does, is not known. The SDK's
+  headers and man pages do not say. `open(2)` documents only that a folder on the path that is not downloaded can fail
+  with `EDEADLK`, when the process's I/O policy forbids downloading it. uniterm's viewers open such a file for
+  reading today too, and then read it. The difference is that the helper now makes the open. The viewers' open paths
+  should not assume that an open is quick for such a file.
+- A passed file is read at an offset, so two readers share no file position. Whoever hands the descriptor to other code
+  must read it the same way.
+- A request that fails because of a link on its path is answered with the link's place among the path's names and what
+  the link holds, and uniterm goes straight there. The helper looks at the names in order, follows none, skips mount
+  points, and stops at the first link. It gives no place for a path that holds `..`, passes an automount, or crosses a
+  mount inside another, and uniterm then steps the path as before. In the VM, a drag of 500 links to targets 12 names
+  deep behind another link took 291 milliseconds in the middle before this and takes 123 now. With every core busy it
+  took 432, past half a second in 3 of 50 drags, and takes 192, past it in none.
+- A lookup can be asked to follow no link. It reports the first link and what it holds, and sends no path but the one
+  asked about and its beginnings. It refuses `..` and bookmarks. Scoped opens are meant to use it.
 
 ### M7: Folder checks for terminals and other applets
 
@@ -933,6 +979,24 @@ Amended 2026-12-25; see Decision Log.
 - 2026-12-25: Pending override answered by the user, on M5's first check. It said "A drag waits no longer than it does
   today." The user accepted that a healthy drag of many links takes longer. A drag of 500 links takes about 55
   milliseconds. M6 still has the check on a target whose path goes through another link.
+- 2026-12-25 (run best guess): the helper answers an open of a folder with its facts alone, and does not open what
+  its look finds to be a FIFO, a socket, or a device. Opening one can wait or act on the device. A folder that turns
+  into a regular file between the look and the open is refused, to be asked again. A regular file that turns into a
+  folder is answered as a folder.
+- 2026-12-25 (run best guess): a folder is opened for search. An open for events only asks the right to read, so a
+  folder that may only be searched had no real path.
+- 2026-12-25 (run best guess): a passed file is checked on a queue for its drive. On the thread that reads replies, a
+  check that hung kept uniterm from learning that an ended helper had exited, so no new helper started for that drive.
+  Checking at the first read instead would let a viewer meet a wrong file, and would not end the connection.
+- 2026-12-25 (run best guess): a passed file is matched to its reply by kind, drive, and inode. A match on size or dates
+  would refuse a file that is being written.
+- 2026-12-25 (run best guess): passed files close on one queue for each drive. A single queue would let one dead drive
+  keep every other drive's files open, and a thread for each file would let it hold threads without bound.
+- 2026-12-25 (run best guess): any request that names a path and fails for a link says where that link is, and not only
+  an open. The pool follows links for every kind of lookup.
+- 2026-12-25 (run best guess): a lookup that follows no link treats every name of the path it was given as approved. A
+  link's place is always within that path, so finding it looks at nothing unapproved. `..` would take a name lexically
+  past one that nothing looked at, and the system follows links while it resolves a bookmark, so both are refused.
 
 ## References
 

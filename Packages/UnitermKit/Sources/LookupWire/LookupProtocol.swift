@@ -8,7 +8,7 @@ import Foundation
 /// change to a message's layout or meaning raises the version.
 public enum LookupProtocol {
   /// uniterm's own pairing with the helper in its bundle, and no program's contract.
-  public static let version: UInt16 = 5
+  public static let version: UInt16 = 6
 
   public static let mismatchText =
     "The lookup helper and uniterm come from different versions. Relaunch uniterm."

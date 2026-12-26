@@ -13,6 +13,9 @@ public final class FramedSocket: @unchecked Sendable {
   private var closed = false
   private let closeLock = NSLock()
 
+  /// Guarded by `closeLock`.
+  private var closing: @Sendable (Int32) -> Void = { _ = Darwin.close($0) }
+
   /// The most descriptors that may wait unclaimed before the extras are closed.
   private static let maxWaiting = 4
 
@@ -32,7 +35,7 @@ public final class FramedSocket: @unchecked Sendable {
   /// this end, and only an explicit `shutdownAndClose` ends the connection for both.
   deinit {
     for fd in received {
-      Darwin.close(fd)
+      closing(fd)
     }
 
     Darwin.close(descriptor)
@@ -51,6 +54,15 @@ public final class FramedSocket: @unchecked Sendable {
     return (FramedSocket(descriptor: fds[0]), FramedSocket(descriptor: fds[1]))
   }
 
+  /// Says how a descriptor that arrived and was not taken is closed. The default closes it at once,
+  /// on the thread that ends the connection or reads it.
+  public func closeUnclaimed(with closing: @escaping @Sendable (Int32) -> Void) {
+    closeLock.lock()
+    defer { closeLock.unlock() }
+
+    self.closing = closing
+  }
+
   /// The raw descriptor, for a caller that hands the end to a child process.
   public var rawDescriptor: Int32 { descriptor }
 
@@ -67,7 +79,7 @@ public final class FramedSocket: @unchecked Sendable {
     _ = shutdown(descriptor, SHUT_RDWR)
 
     for fd in received {
-      Darwin.close(fd)
+      closing(fd)
     }
 
     received = []
@@ -264,7 +276,7 @@ public final class FramedSocket: @unchecked Sendable {
               _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
               received.append(fd)
             } else {
-              Darwin.close(fd)
+              closing(fd)
             }
 
             closeLock.unlock()

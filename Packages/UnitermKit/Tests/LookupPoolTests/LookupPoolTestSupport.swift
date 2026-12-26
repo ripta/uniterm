@@ -174,6 +174,8 @@ final class Recorder: @unchecked Sendable {
     case .yes(.bookmark): return "yes bookmark"
     case .yes(.resolved): return "yes resolved"
     case .yes(.opened): return "yes opened"
+    case .yes(.link(let at, let target)):
+      return "yes link \(at.text ?? "?") -> \(String(decoding: target, as: UTF8.self))"
     case .yes(.reached(let at, let elsewhere)):
       return "yes reached \(at.text ?? "?") \(elsewhere)"
     case .yes(.unreached(let row, let code)): return "yes unreached \(row) \(code)"

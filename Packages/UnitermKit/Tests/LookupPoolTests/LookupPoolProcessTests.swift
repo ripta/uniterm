@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import HelperHost
+import LookupTestSupport
 import LookupWire
 import XCTest
 
@@ -56,22 +57,59 @@ final class LookupPoolProcessTests: XCTestCase {
 
     let opened = await pool.answer(.open(linked), for: .noPane)
 
-    guard case .yes(.opened(let file, let at)) = opened else { return XCTFail("\(opened)") }
+    guard case .yes(.opened(let found, let at)) = opened else { return XCTFail("\(opened)") }
 
     XCTAssertEqual(at.text, folder + "/inner/notes.txt")
-
-    let descriptor = try XCTUnwrap(file.take())
-    defer { close(descriptor) }
-
-    var buffer = [UInt8](repeating: 0, count: 16)
-    let count = read(descriptor, &buffer, buffer.count)
-
-    XCTAssertEqual(Array(buffer.prefix(max(count, 0))), Array("hello".utf8))
+    XCTAssertEqual(found.realPath, at)
+    XCTAssertEqual(try found.file?.read(upTo: 16, at: 0), Data("hello".utf8))
 
     let missing = await pool.answer(
       .info(try path(folder + "/absent"), followsLink: true), for: .pane)
 
     XCTAssertEqual(Recorder.describe(missing), "no \(ENOENT)")
+  }
+
+  /// Catches a check of a passed file that hangs, as on a mount that stopped answering, holding back
+  /// the end of its helper. The pool would then start no other helper for that drive.
+  func testACheckOfAPassedFileThatHangsDoesNotKeepItsHelperFromEnding() async throws {
+    let checking = expectation(description: "the passed file is checked")
+    let release = DispatchSemaphore(value: 0)
+    let checks = LookupFileChecks { descriptor, found in
+      checking.fulfill()
+      release.wait()
+
+      return fstat(descriptor, found)
+    }
+    let clock = FakeClock()
+    let share = MountedVolume.fake(folder, identifier: 9)
+    let pool = LookupPool(
+      starter: LookupHelperStarter(
+        location: HelperLocation(url: Self.products.appending(path: "LookupHelper")),
+        checks: checks),
+      mounts: { [.root, .data, share] }, schedule: clock.schedule)
+
+    addTeardownBlock {
+      release.signal()
+      pool.endAll()
+    }
+
+    let opening = pool.start(.open(try path(folder + "/inner/notes.txt")), for: .pane) { _ in }
+
+    await fulfillment(of: [checking], timeout: 30)
+
+    opening.withdraw()
+    pool.settle()
+    clock.advance(LookupPoolLimits().stuckAfter)
+    pool.settle()
+
+    let answered = expectation(description: "another helper answers for the drive")
+
+    pool.start(.info(try path(folder + "/inner/notes.txt"), followsLink: true), for: .pane) {
+      event in
+      if case .finished(.yes) = event { answered.fulfill() }
+    }
+
+    await fulfillment(of: [answered], timeout: 30)
   }
 
   /// Catches lookups lost when a real helper dies with them unread, or answered more than once.

@@ -31,6 +31,19 @@ public struct LookupFolderWatch: Sendable {
   }
 }
 
+/// What `open` answered with.
+public struct LookupOpenedFile: Sendable {
+  public var facts: LookupOpenedFacts
+
+  /// The open file, which the caller owns, or nil for a folder.
+  public var descriptor: Int32?
+
+  public init(facts: LookupOpenedFacts, descriptor: Int32?) {
+    self.facts = facts
+    self.descriptor = descriptor
+  }
+}
+
 /// The calls that look at the file system. Every one can block for as long as a server takes to
 /// answer. A test supplies its own, to record what was asked or to hold an answer back.
 public protocol LookupOperations: Sendable {
@@ -55,8 +68,13 @@ public protocol LookupOperations: Sendable {
 
   func resolveBookmark(_ bookmark: Data) -> Result<(path: LookupPath, isStale: Bool), LookupFailure>
 
-  /// Opens a regular file for reading. The caller owns the descriptor.
-  func open(_ path: LookupPath) -> Result<Int32, LookupFailure>
+  /// Opens a regular file for reading, and says what it is, from the open descriptor. A folder is
+  /// answered with its facts and no descriptor. Anything else is refused, and never waited for.
+  func open(_ path: LookupPath) -> Result<LookupOpenedFile, LookupFailure>
+
+  /// The first link a path passes through, or nil when none is found. It follows no link, looks at
+  /// no mount point, and looks past no name that a call on the whole path would not have walked.
+  func link(on path: LookupPath) -> LookupLink?
 
   /// Looks at a folder and then at each of `names` in it, following nothing. Each must answer, and
   /// a name that is gone or refused has. It returns where the links and mount points stand in
@@ -82,7 +100,8 @@ public struct SystemLookups: LookupOperations {
     readdir($0)
   }
 
-  /// `fstatat` in a listed folder, which a test replaces to record what was looked at.
+  /// `fstatat` wherever a name is looked at beside others, which a test replaces to record what was
+  /// looked at.
   var status: @Sendable (Int32, UnsafePointer<CChar>, UnsafeMutablePointer<stat>, Int32) -> Int32 =
     {
       fstatat($0, $1, $2, $3)
@@ -105,14 +124,22 @@ public struct SystemLookups: LookupOperations {
       }
     }
 
-    return .success(
-      LookupInfo(
-        kind: kind, linkTarget: linkTarget, size: UInt64(clamping: found.st_size),
-        device: UInt64(UInt32(bitPattern: found.st_dev)), inode: found.st_ino,
-        modifiedSeconds: Int64(found.st_mtimespec.tv_sec),
-        modifiedNanoseconds: UInt32(clamping: found.st_mtimespec.tv_nsec),
-        contentType: kind == .regularFile || kind == .folder
-          ? contentType(of: path, isFolder: kind == .folder) : nil))
+    let type =
+      kind == .regularFile || kind == .folder
+      ? contentType(of: path, isFolder: kind == .folder) : nil
+
+    return .success(Self.info(kind, found, linkTarget: linkTarget, contentType: type))
+  }
+
+  private static func info(
+    _ kind: LookupKind, _ found: stat, linkTarget: Data? = nil, contentType: String?
+  ) -> LookupInfo {
+    LookupInfo(
+      kind: kind, linkTarget: linkTarget, size: UInt64(clamping: found.st_size),
+      device: UInt64(UInt32(bitPattern: found.st_dev)), inode: found.st_ino,
+      modifiedSeconds: Int64(found.st_mtimespec.tv_sec),
+      modifiedNanoseconds: UInt32(clamping: found.st_mtimespec.tv_nsec),
+      contentType: contentType)
   }
 
   public func list(
@@ -377,30 +404,135 @@ public struct SystemLookups: LookupOperations {
     return .posix(ENOENT)
   }
 
-  public func open(_ path: LookupPath) -> Result<Int32, LookupFailure> {
-    // Non-blocking, so a named pipe never holds the worker.
-    let descriptor = path.withCString {
-      Darwin.open($0, O_RDONLY | O_NOFOLLOW_ANY | O_NONBLOCK | O_CLOEXEC)
-    }
-
-    guard descriptor >= 0 else { return .failure(.posix(errno)) }
-
+  /// The name is looked at first, so what is a FIFO, a socket, or a device by then is not opened,
+  /// since opening one can block or have effects. A name swapped between the look and the open is
+  /// still opened, without blocking, and then judged again from its descriptor.
+  ///
+  /// A folder that may not be searched is answered from the look at its name, with no real path.
+  public func open(_ path: LookupPath) -> Result<LookupOpenedFile, LookupFailure> {
     var found = stat()
-
-    guard fstat(descriptor, &found) == 0 else {
-      let code = errno
-      Darwin.close(descriptor)
-
-      return .failure(.posix(code))
+    let looked = path.withCString {
+      status(AT_FDCWD, $0, &found, AT_SYMLINK_NOFOLLOW | AT_SYMLINK_NOFOLLOW_ANY)
     }
 
-    guard found.st_mode & S_IFMT == S_IFREG else {
-      Darwin.close(descriptor)
+    guard looked == 0 else { return .failure(.posix(errno)) }
 
-      return .failure(.notRegularFile(Self.kind(mode: found.st_mode)))
+    let named = Self.kind(mode: found.st_mode)
+
+    switch named {
+    case .regularFile, .folder: break
+    case .link: return .failure(.posix(ELOOP))
+    default: return .failure(.notRegularFile(named))
     }
 
-    return .success(descriptor)
+    // A folder is opened for search, which asks no right to read it.
+    let access = named == .folder ? O_EXEC | O_DIRECTORY : O_RDONLY
+    let descriptor = path.withCString {
+      Darwin.open($0, access | O_NOFOLLOW_ANY | O_NONBLOCK | O_CLOEXEC)
+    }
+
+    guard descriptor >= 0 else {
+      // A folder that turned into a file since the look, which another try sees.
+      if named == .folder, errno == ENOTDIR { return .failure(.posix(EAGAIN)) }
+
+      guard named == .folder, errno == EACCES || errno == EPERM else {
+        return .failure(.posix(errno))
+      }
+
+      let info = Self.info(
+        named, found, contentType: contentType(of: path, isFolder: true))
+
+      return .success(
+        LookupOpenedFile(facts: LookupOpenedFacts(info: info, realPath: nil), descriptor: nil))
+    }
+
+    var opened = stat()
+    let code: Int32? = fstat(descriptor, &opened) == 0 ? nil : errno
+    let kind = Self.kind(mode: opened.st_mode)
+    var failure = code.map { LookupFailure.posix($0) }
+
+    if failure == nil, kind != .regularFile, kind != .folder {
+      failure = .notRegularFile(kind)
+    }
+
+    if let failure {
+      Darwin.close(descriptor)
+
+      return .failure(failure)
+    }
+
+    let facts = facts(of: descriptor, opened, at: path)
+
+    guard kind == .regularFile else {
+      Darwin.close(descriptor)
+
+      return .success(LookupOpenedFile(facts: facts, descriptor: nil))
+    }
+
+    // A reader expects a file that blocks, and one that is kept elsewhere fails a read that may not.
+    _ = fcntl(descriptor, F_SETFL, 0)
+
+    return .success(LookupOpenedFile(facts: facts, descriptor: descriptor))
+  }
+
+  /// What the descriptor says of its file. The content type is asked of the system by name, so it is
+  /// given only while the name asked about still leads to that file. The path the descriptor gives
+  /// is not used for it, since it can be another name of the file, which nobody asked about.
+  private func facts(of descriptor: Int32, _ opened: stat, at path: LookupPath)
+    -> LookupOpenedFacts
+  {
+    let kind = Self.kind(mode: opened.st_mode)
+    var type = contentType(of: path, isFolder: kind == .folder)
+    var again = stat()
+
+    if Self.look(path, into: &again) != nil || again.st_dev != opened.st_dev
+      || again.st_ino != opened.st_ino
+    {
+      type = nil
+    }
+
+    return LookupOpenedFacts(
+      info: Self.info(kind, opened, contentType: type), realPath: Self.path(of: descriptor))
+  }
+
+  /// Looks at each name of a path in turn, up to the first link, so no link is followed. Every name
+  /// before it was walked by the call that was refused for it.
+  ///
+  /// A mount point is a folder, so it is never looked at, and a path that goes through more than
+  /// one drive, or under an automount, is not searched.
+  public func link(on path: LookupPath) -> LookupLink? {
+    let names = MountPaths.components(path.bytes)
+
+    guard !names.contains(Data("..".utf8)), let volumes = mounts(),
+      !MountPaths.passesNestedMounts(path.bytes, volumes: volumes),
+      !MountPaths.passesAutomount(path.bytes, volumes: volumes)
+    else { return nil }
+
+    var prefix = Data()
+
+    for (index, name) in names.enumerated() {
+      prefix.append(UInt8(ascii: "/"))
+      prefix.append(name)
+
+      if MountPaths.isMountPoint(prefix, volumes: volumes) { continue }
+
+      guard let here = LookupPath(bytes: prefix) else { return nil }
+
+      var found = stat()
+      let looked = here.withCString {
+        status(AT_FDCWD, $0, &found, AT_SYMLINK_NOFOLLOW | AT_SYMLINK_NOFOLLOW_ANY)
+      }
+
+      guard looked == 0 else { return nil }
+
+      guard Self.kind(mode: found.st_mode) == .link else { continue }
+
+      guard case .success(let target) = Self.target(of: here) else { return nil }
+
+      return LookupLink(name: index, target: target)
+    }
+
+    return nil
   }
 
   /// The folder is not opened, since one that can be searched and not read would fail to.

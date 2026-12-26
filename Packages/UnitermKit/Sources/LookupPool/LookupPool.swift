@@ -205,7 +205,7 @@ public final class LookupPool: @unchecked Sendable {
   @discardableResult
   public func start(
     _ lookup: Lookup, for asker: LookupAsker, priority: LookupPriority = .normal,
-    deliver: @escaping @Sendable (LookupEvent) -> Void
+    links: LookupLinks = .follow, deliver: @escaping @Sendable (LookupEvent) -> Void
   ) -> LookupTicket {
     lock.lock()
     defer { lock.unlock() }
@@ -216,6 +216,7 @@ public final class LookupPool: @unchecked Sendable {
     let request = Request(lookup: lookup, asker: asker, handle: ticket)
 
     request.priority = priority
+    request.linkRule = links
 
     requests[ticket.number] = request
 
@@ -230,14 +231,16 @@ public final class LookupPool: @unchecked Sendable {
 
   /// One answer, for a lookup that has one. A cancelled task withdraws it. A listing's entries and
   /// a watch's changes need `start`.
-  public func answer(_ lookup: Lookup, for asker: LookupAsker) async -> LookupAnswer {
+  public func answer(
+    _ lookup: Lookup, for asker: LookupAsker, links: LookupLinks = .follow
+  ) async -> LookupAnswer {
     let waiting = LookupWaiting()
 
     return await withTaskCancellationHandler {
       await withCheckedContinuation { continuation in
         waiting.set(continuation)
 
-        let ticket = start(lookup, for: asker) { event in
+        let ticket = start(lookup, for: asker, links: links) { event in
           if case .finished(let answer) = event { waiting.resume(answer) }
         }
 
@@ -353,6 +356,11 @@ public final class LookupPool: @unchecked Sendable {
 
     let asked = path(of: request.lookup)
 
+    if request.linkRule == .report, isUnfit(request.lookup, asked) {
+      finish(request, .unchecked(.failed(EINVAL)))
+      return
+    }
+
     guard let asked else {
       place(request, .answer, at: nil)
       return
@@ -379,6 +387,17 @@ public final class LookupPool: @unchecked Sendable {
       advance(request)
     } else {
       place(request, .answer, at: asked)
+    }
+  }
+
+  /// Whether a lookup that follows no link cannot be asked: a `..` is resolved against names that
+  /// were not looked at yet, and a bookmark's calls follow by their nature.
+  private func isUnfit(_ lookup: Lookup, _ path: LookupPath?) -> Bool {
+    switch lookup {
+    case .makeBookmark, .resolveBookmark: return true
+
+    default:
+      return path.map { MountPaths.components($0.bytes).contains(Data("..".utf8)) } ?? false
     }
   }
 
@@ -429,8 +448,8 @@ public final class LookupPool: @unchecked Sendable {
 
     guard !walk.remaining.contains(Data("..".utf8)),
       let path = LookupRouting.path(walk.resolved + walk.remaining), let volumes = mounts(),
-      !LookupRouting.passesNestedMounts(path, in: volumes),
-      !LookupRouting.passesAutomount(path, in: volumes)
+      !MountPaths.passesNestedMounts(path.bytes, volumes: volumes),
+      !MountPaths.passesAutomount(path.bytes, volumes: volumes)
     else { return nil }
 
     return path
@@ -443,17 +462,8 @@ public final class LookupPool: @unchecked Sendable {
     let name = walk.remaining.removeFirst()
 
     if info.kind == .link, let target = info.linkTarget {
-      request.links += 1
-
-      guard request.links <= limits.links else {
-        walkFailed(request, .no(.posix(ELOOP)))
-        return
-      }
-
-      if target.first == UInt8(ascii: "/") { walk.resolved = [] }
-
-      walk.remaining = MountPaths.components(target) + walk.remaining
-      walk.triesWhole = true
+      follow(request, walk, link: name, to: target)
+      return
     } else {
       guard walk.remaining.isEmpty || info.kind == .folder else {
         walkFailed(request, .no(.posix(ENOTDIR)))
@@ -473,6 +483,69 @@ public final class LookupPool: @unchecked Sendable {
 
     request.walk = walk
     advance(request)
+  }
+
+  /// Goes on from a link: `walk` holds what stands before it and what comes after. The caller of a
+  /// lookup that follows none is told of it instead.
+  private func follow(_ request: Request, _ walk: Walk, link name: Data, to target: Data) {
+    var walk = walk
+
+    if request.linkRule == .report {
+      if let at = LookupRouting.path(walk.resolved + [name]) {
+        finish(request, .yes(.link(at: at, target: target)))
+      } else {
+        finish(request, .no(.posix(ENAMETOOLONG)))
+      }
+
+      return
+    }
+
+    request.links += 1
+
+    guard request.links <= limits.links else {
+      walkFailed(request, .no(.posix(ELOOP)))
+      return
+    }
+
+    if target.first == UInt8(ascii: "/") { walk.resolved = [] }
+
+    walk.remaining = MountPaths.components(target) + walk.remaining
+    walk.triesWhole = true
+    request.walk = walk
+    advance(request)
+  }
+
+  /// A helper found a link on the path of a call, where it stands among the path's names. So the
+  /// names before it are no links, and the walk goes on from there.
+  private func found(_ link: LookupLink, on call: Call) {
+    let request = call.request
+
+    guard let path = call.path else { return }
+
+    let names = MountPaths.components(path.bytes)
+    var rest = Array(names[(link.name + 1)...])
+
+    // A step sends one name of its walk, and what comes after it is still to be done.
+    if call.purpose == .step, let walk = request.walk { rest += walk.remaining.dropFirst() }
+
+    let walk = Walk(resolved: Array(names[..<link.name]), remaining: rest)
+
+    // A link at the end that the lookup does not follow is what was asked about. It is here only
+    // when the name changed under the call, so the path is asked again.
+    if rest.isEmpty, !followsLast(request.lookup) {
+      request.links += 1
+
+      guard request.links <= limits.links else {
+        walkFailed(request, .no(.posix(ELOOP)))
+        return
+      }
+
+      request.walk = Walk(resolved: walk.resolved, remaining: [names[link.name]])
+      advance(request)
+      return
+    }
+
+    follow(request, walk, link: names[link.name], to: link.target)
   }
 
   /// A walk that a file system's refusal stops is the lookup's answer. A bookmark's hint only says
@@ -1412,11 +1485,12 @@ public final class LookupPool: @unchecked Sendable {
       .entries(let request, _),
       .listed(let request),
       .watching(let request), .bookmark(let request, _), .resolved(let request, _, _),
-      .opened(let request), .failed(let request, _), .withdrawn(let request):
+      .opened(let request, _), .linked(let request, _), .failed(let request, _),
+      .withdrawn(let request):
       number = request
     }
 
-    guard let call = drive.out[number], fits(incoming.message, call) else {
+    guard let call = drive.out[number], fits(incoming, call) else {
       crashed(drive)
       return
     }
@@ -1461,10 +1535,17 @@ public final class LookupPool: @unchecked Sendable {
   }
 
   /// Whether a reply is one its call can have.
-  private func fits(_ message: LookupHelperMessage, _ call: Call) -> Bool {
+  private func fits(_ incoming: LookupIncoming, _ call: Call) -> Bool {
+    let message = incoming.message
+
     switch message {
     case .failed: return true
     case .withdrawn: return call.isWithdrawn
+
+    case .linked(_, let link):
+      // The link names one of what was sent, so nothing that was not asked about is followed.
+      return call.path.map { link.name < MountPaths.components($0.bytes).count } ?? false
+
     default: break
     }
 
@@ -1490,8 +1571,11 @@ public final class LookupPool: @unchecked Sendable {
 
     switch (call.request.lookup, message) {
     case (.info, .info), (.list, .entries), (.list, .listed), (.watch, .watching),
-      (.makeBookmark, .bookmark), (.resolveBookmark, .resolved), (.open, .opened):
+      (.makeBookmark, .bookmark), (.resolveBookmark, .resolved):
       return true
+
+    case (.open, .opened(_, let facts)):
+      return (facts.info.kind == .regularFile) == (incoming.file != nil)
 
     case (.reach(_, let names), .reached(_, let elsewhere)):
       // Each names one of what was asked about, once, so no lookup follows one that was not.
@@ -1542,10 +1626,15 @@ public final class LookupPool: @unchecked Sendable {
     case .resolved(_, let path, let isStale):
       finish(request, .yes(.resolved(path, isStale: isStale)))
 
-    case .opened:
-      if let file = incoming.file, let at = call.path {
-        finish(request, .yes(.opened(file, at: at)))
+    case .opened(_, let facts):
+      if let at = call.path {
+        let opened = LookupOpened(info: facts.info, realPath: facts.realPath, file: incoming.file)
+
+        finish(request, .yes(.opened(opened, at: at)))
       }
+
+    case .linked(_, let link):
+      found(link, on: call)
 
     case .reached(_, let elsewhere):
       if let at = call.path {

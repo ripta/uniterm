@@ -1,35 +1,11 @@
 import Darwin
 import Foundation
 
-/// A file that arrived beside a message. It closes with the object unless someone takes it.
-public final class LookupFile: @unchecked Sendable {
-  private let lock = NSLock()
-  private var descriptor: Int32?
-
-  init(descriptor: Int32) {
-    self.descriptor = descriptor
-  }
-
-  deinit {
-    if let descriptor { Darwin.close(descriptor) }
-  }
-
-  /// Hands the descriptor to the caller, who closes it. Nil once it was taken.
-  public func take() -> Int32? {
-    lock.lock()
-    defer { lock.unlock() }
-
-    defer { descriptor = nil }
-
-    return descriptor
-  }
-}
-
 /// One message from the helper, with the open file that belongs to it.
 public struct LookupIncoming: Sendable {
   public let message: LookupHelperMessage
 
-  /// Set for `opened`, and for no other message.
+  /// Set for the `opened` of a regular file, and for no other message.
   public let file: LookupFile?
 
   public init(message: LookupHelperMessage, file: LookupFile? = nil) {
@@ -44,9 +20,20 @@ public struct LookupIncoming: Sendable {
 /// never read again.
 public final class LookupChannel: Sendable {
   private let socket: FramedSocket
+  private let closer: LookupFileCloser
 
-  public init(socket: FramedSocket) {
+  private let checks: LookupFileChecks
+
+  public init(
+    socket: FramedSocket, closer: LookupFileCloser = .shared, checks: LookupFileChecks = .shared
+  ) {
     self.socket = socket
+    self.closer = closer
+    self.checks = checks
+
+    // What arrived and was never claimed is closed by whoever ends the connection, which may be a
+    // thread that cannot wait.
+    socket.closeUnclaimed { closer.close($0, device: nil) }
   }
 
   /// Exchanges hellos. It throws `versionMismatch` for a helper that speaks other messages, and the
@@ -71,26 +58,89 @@ public final class LookupChannel: Sendable {
     try socket.send(message.frame())
   }
 
-  /// Reads the next message.
+  /// Reads the next message, and checks the file it passes before returning it. The check can block
+  /// on a mount that stopped answering, so a reader that must hear of the connection's end uses
+  /// `receive(later:)`.
+  public func receive() throws -> LookupIncoming {
+    let (incoming, facts) = try next()
+
+    if let facts { try check(incoming, is: facts) }
+
+    return incoming
+  }
+
+  /// Reads the next message without waiting on the file it passes. It returns a message that passes
+  /// none. One with a file gives nil, and goes to `later` once the file has been checked on the
+  /// queue of its device. It can so arrive after messages sent later, or after the end of the
+  /// connection. It is the one reply to its request, so no other depends on its place. A file that
+  /// fails the check ends the connection, and `later` is not called.
+  public func receive(later: @escaping @Sendable (LookupIncoming) -> Void) throws
+    -> LookupIncoming?
+  {
+    let (incoming, facts) = try next()
+
+    guard let facts else { return incoming }
+
+    checks.later(device: facts.device) { [self] in
+      guard (try? check(incoming, is: facts)) != nil else { return }
+
+      later(incoming)
+    }
+
+    return nil
+  }
+
+  /// Reads one message and claims its descriptor. A file comes back with the facts it has yet to be
+  /// checked against.
   ///
   /// A read takes no byte past its own frame, so a descriptor that has arrived belongs to the
   /// message just read. So each file is claimed here with its message, and none ever waits to be
   /// taken for a later one. The socket closes what passes four unclaimed.
-  public func receive() throws -> LookupIncoming {
+  private func next() throws -> (LookupIncoming, LookupInfo?) {
     do {
       let frame = try socket.readFrame { LookupHelperMessage.bodyLimit(type: $0) }
-      let files = socket.drainDescriptors().map { LookupFile(descriptor: $0) }
-      let message = try LookupHelperMessage.decode(type: frame.type, body: frame.body)
+      var passed = socket.drainDescriptors()
 
-      if case .opened = message {
-        guard files.count == 1 else {
+      // A refused descriptor closes on the queue of the device its reply names, when it names one.
+      var device: UInt64?
+
+      defer {
+        for descriptor in passed { closer.close(descriptor, device: device) }
+      }
+
+      let message = try LookupHelperMessage.decode(type: frame.type, body: frame.body)
+      var opened: LookupInfo?
+
+      if case .opened(_, let facts) = message {
+        device = facts.info.device
+        opened = facts.info
+      }
+
+      if let opened, opened.kind == .regularFile {
+        guard passed.count == 1 else {
           throw WireError.badValue("an opened file did not come with its message")
         }
-      } else if !files.isEmpty {
+
+        let file = LookupFile(
+          descriptor: passed.removeFirst(), device: opened.device, closer: closer)
+
+        return (LookupIncoming(message: message, file: file), opened)
+      }
+
+      guard passed.isEmpty else {
         throw WireError.badValue("a descriptor came with a message that passes none")
       }
 
-      return LookupIncoming(message: message, file: files.first)
+      return (LookupIncoming(message: message), nil)
+    } catch {
+      close()
+      throw error
+    }
+  }
+
+  private func check(_ incoming: LookupIncoming, is info: LookupInfo) throws {
+    do {
+      try incoming.file?.withDescriptor { try checks.verify($0, is: info) }
     } catch {
       close()
       throw error

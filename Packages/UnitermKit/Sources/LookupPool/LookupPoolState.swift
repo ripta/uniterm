@@ -72,6 +72,7 @@ extension LookupPool {
     var call: Call?
 
     var priority = LookupPriority.normal
+    var linkRule = LookupLinks.follow
 
     /// Set once the user asked for this by name, so no drive it is placed on waits to start a helper.
     var skipsRestartWait = false
