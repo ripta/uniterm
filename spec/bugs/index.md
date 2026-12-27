@@ -222,3 +222,4 @@
 | [20261226-a-save-over-a-named-pipe-never-ends](20261226-a-save-over-a-named-pipe-never-ends.md) | A save over a named pipe never ends, and later saves to that path wait behind it (reproduced in a test, not run in the app) | open |
 | [20261226-the-ci-first-try-report-leaves-out-unmerged-pull-requests](20261226-the-ci-first-try-report-leaves-out-unmerged-pull-requests.md) | The CI first-try report leaves unmerged pull requests out of its test selection estimate | open |
 | [20261227-reading-a-driver-package-on-a-dead-drive-holds-a-shared-thread](20261227-reading-a-driver-package-on-a-dead-drive-holds-a-shared-thread.md) | Reading a driver's package on a dead drive holds one of Swift's shared threads (traced, not run) | open |
+| [20261227-a-refresh-of-a-table-clears-the-highlighted-rows](20261227-a-refresh-of-a-table-clears-the-highlighted-rows.md) | A refresh of the data viewer's table clears the highlighted rows (confirmed in a test of the view) | open |
