@@ -13,11 +13,13 @@ public enum LookupAppMessage: Equatable, Sendable {
   /// read. A later listing that names the number keeps the stream, unless the folder has moved.
   case list(request: UInt64, watch: UInt64, path: LookupPath)
 
-  /// Watches until `stop` names the same request. `watching` or `failed` answers the setup.
-  case watch(request: UInt64, target: LookupWatchTarget, path: LookupPath)
+  /// Watches one name in its folder, under the number `watch`, until `stop` names it. The name may
+  /// be missing. `watching` or `failed` answers the setup. A number that watches already is set up
+  /// anew.
+  case watch(request: UInt64, watch: UInt64, path: LookupPath)
 
-  /// Ends the watch a `watch` request set up, or the folder watch of the number a listing gave.
-  case stop(request: UInt64)
+  /// Ends the watch of a number that a listing or a `watch` request gave.
+  case stop(watch: UInt64)
   case makeBookmark(request: UInt64, path: LookupPath)
   case resolveBookmark(request: UInt64, bookmark: Data)
 
@@ -70,13 +72,13 @@ public enum LookupAppMessage: Equatable, Sendable {
       body.put(request)
       body.put(path: path)
 
-    case .watch(let request, let target, let path):
+    case .watch(let request, let watch, let path):
       body.put(request)
-      body.put(target.rawValue)
+      body.put(watch)
       body.put(path: path)
 
-    case .stop(let request), .withdraw(let request):
-      body.put(request)
+    case .stop(let number), .withdraw(let number):
+      body.put(number)
 
     case .resolveBookmark(let request, let bookmark):
       body.put(request)
@@ -123,15 +125,15 @@ public enum LookupAppMessage: Equatable, Sendable {
 
     case 4:
       let request = try reader.u64()
+      let watch = try reader.u64()
 
-      guard let target = LookupWatchTarget(rawValue: try reader.u8()) else {
-        throw WireError.badValue("an unknown watch target")
-      }
+      // 0 stands for no watch in a listing.
+      guard watch != 0 else { throw WireError.badValue("a watch with no number") }
 
-      message = .watch(request: request, target: target, path: try reader.path())
+      message = .watch(request: request, watch: watch, path: try reader.path())
 
     case 5:
-      message = .stop(request: try reader.u64())
+      message = .stop(watch: try reader.u64())
 
     case 6:
       message = .makeBookmark(request: try reader.u64(), path: try reader.path())

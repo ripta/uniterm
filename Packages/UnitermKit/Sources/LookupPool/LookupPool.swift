@@ -58,8 +58,12 @@ public final class LookupTicket: @unchecked Sendable {
   }
 }
 
-/// The watch of the folder one tab shows. Every listing of the folder names it, so the helper keeps
-/// one stream across them. A running watch holds no helper alive.
+/// One watch: of the folder a tab shows, or of one name in its folder. Every listing of a folder
+/// names its watch, so the helper keeps one stream across them. A `watch` lookup names the watch of
+/// a name. A running watch holds no helper alive.
+///
+/// Each name gets a handle of its own. The crashes counted against a watch are the handle's, so a
+/// `watch` lookup that names another name through it keeps them.
 public final class LookupWatchHandle: @unchecked Sendable {
   private let lock = NSLock()
   private var stopped = false
@@ -77,6 +81,9 @@ public final class LookupWatchHandle: @unchecked Sendable {
 
   /// Those of them since the watch last ran for the trial.
   fileprivate var recentCrashes = 0
+
+  /// The last `watch` call sent for this watch. The helper holds what that one asked for.
+  fileprivate var nameCall: UInt64 = 0
 
   /// Set when the listing that sets the watch up again takes a turn of its own, and whether it goes
   /// ahead of the others that wait for one.
@@ -101,8 +108,8 @@ public final class LookupWatchHandle: @unchecked Sendable {
     return stopped
   }
 
-  /// Ends the watch for good, and returns at once. A listing that still names it starts none. Safe
-  /// to call more than once.
+  /// Ends the watch for good, and returns at once. A listing that still names it starts none, and
+  /// a `watch` lookup that waits is answered as withdrawn. Safe to call more than once.
   public func stop() {
     lock.lock()
 
@@ -114,7 +121,7 @@ public final class LookupWatchHandle: @unchecked Sendable {
     if first { pool?.stop(self) }
   }
 
-  /// The user asked for the folder, so the crashes so far no longer count against the watch.
+  /// The user asked for what is watched, so the crashes so far no longer count against the watch.
   public func renew() {
     pool?.renew(self)
   }
@@ -195,9 +202,9 @@ public final class LookupPool: @unchecked Sendable {
     return LookupRouting.volume(of: path, in: volumes)
   }
 
-  /// A folder watch that nothing runs yet. A listing that names it starts it. `deliver` gets its
-  /// events as a lookup's does.
-  public func makeFolderWatch(
+  /// A watch that nothing runs yet. A listing or a `watch` lookup that names it starts it.
+  /// `deliver` gets its events as a lookup's does.
+  public func makeWatch(
     deliver: @escaping @Sendable (LookupWatchEvent) -> Void
   ) -> LookupWatchHandle {
     lock.lock()
@@ -238,8 +245,8 @@ public final class LookupPool: @unchecked Sendable {
     return ticket
   }
 
-  /// One answer, for a lookup that has one. A cancelled task withdraws it. A listing's entries and
-  /// a watch's changes need `start`.
+  /// One answer, for a lookup that has one. A cancelled task withdraws it. A listing's entries
+  /// need `start`.
   public func answer(
     _ lookup: Lookup, for asker: LookupAsker, priority: LookupPriority = .normal,
     links: LookupLinks = .follow, skippingRestartWait: Bool = false
@@ -282,11 +289,10 @@ public final class LookupPool: @unchecked Sendable {
       drive.line = []
       drive.current = nil
       drive.out = [:]
+
+      for watch in drive.watches.values { endTrial(watch) }
+
       drive.watches = [:]
-
-      for watch in drive.folderWatches.values { endTrial(watch) }
-
-      drive.folderWatches = [:]
 
       if let helper = drive.helper {
         helper.isRetired = true
@@ -352,14 +358,20 @@ public final class LookupPool: @unchecked Sendable {
     switch lookup {
     case .info(_, let follows): return follows
 
-    // A bookmark of a link names the link.
-    case .makeBookmark: return false
+    // A bookmark of a link names the link, and the watch of a name is of the name itself.
+    case .makeBookmark, .watch: return false
 
     default: return true
     }
   }
 
   private func begin(_ request: Request) {
+    // A watch that was stopped starts nothing.
+    if request.watchesName, request.watch?.isStopped == true {
+      finish(request, .unchecked(.withdrawn))
+      return
+    }
+
     // The helper would refuse the message and end, and with it every other lookup it holds.
     if case .reach(let folder, let names) = request.lookup {
       let size = names.reduce(folder.bytes.count) { $0 + $1.count + 4 }
@@ -694,7 +706,11 @@ public final class LookupPool: @unchecked Sendable {
     guard let request = requests.removeValue(forKey: number) else { return }
 
     request.isDone = true
+    abandon(request)
+  }
 
+  /// Gives up the call of a request that nobody wants an answer to.
+  private func abandon(_ request: Request) {
     guard let call = request.call else { return }
 
     request.call = nil
@@ -702,9 +718,7 @@ public final class LookupPool: @unchecked Sendable {
 
     let drive = call.drive
 
-    if drive.watches.removeValue(forKey: call.number) != nil {
-      send(.stop(request: call.number), to: drive)
-    } else if drive.out[call.number] != nil {
+    if drive.out[call.number] != nil {
       send(.withdraw(request: call.number), to: drive)
 
       // It keeps its place until it returns, and the line goes on without it.
@@ -812,11 +826,16 @@ public final class LookupPool: @unchecked Sendable {
     reconsider(drive)
   }
 
-  // MARK: Folder watches
+  // MARK: Watches
 
   fileprivate func stop(_ watch: LookupWatchHandle) {
     lock.lock()
     defer { lock.unlock() }
+
+    for request in Array(requests.values) where request.watchesName && request.watch === watch {
+      abandon(request)
+      finish(request, .unchecked(.withdrawn))
+    }
 
     endTrial(watch)
     watch.upOn = nil
@@ -850,8 +869,8 @@ public final class LookupPool: @unchecked Sendable {
   }
 
   private func drop(_ watch: LookupWatchHandle, from drive: Drive) {
-    if drive.folderWatches.removeValue(forKey: watch.number) != nil {
-      send(.stop(request: watch.number), to: drive)
+    if drive.watches.removeValue(forKey: watch.number) != nil {
+      send(.stop(watch: watch.number), to: drive)
     }
   }
 
@@ -859,8 +878,8 @@ public final class LookupPool: @unchecked Sendable {
     delivery.async { watch.report(event) }
   }
 
-  /// A listing's folder is open, on the drive whose helper read it, so the folder is watched there
-  /// or nowhere.
+  /// A listing's folder is open, or a name's watch is set up, on the drive whose helper did it, so
+  /// it is watched there or nowhere.
   private func armed(_ watch: LookupWatchHandle, on drive: Drive, isWatched: Bool) {
     for other in drives.values where other !== drive { drop(watch, from: other) }
 
@@ -920,22 +939,47 @@ public final class LookupPool: @unchecked Sendable {
     after(rest, watch) { _, watch in watch.crashes = 0 }
   }
 
-  /// A listing that ended with no watch of its own up leaves none behind in the helper.
-  private func dropUnarmed(_ call: Call, on drive: Drive) {
-    guard let watch = call.watch, watch.upOn != drive.key,
-      !drive.out.values.contains(where: { $0.watch === watch })
-    else { return }
+  /// A lookup that ended with no watch of its own up leaves none behind in the helper.
+  ///
+  /// The helper replaces the watch of a name with each `watch` call, so only the last one sent says
+  /// what is left. One that failed, or that nobody wants any more, leaves nothing.
+  ///
+  /// An `unwatched` that came before the call's reply may be of the watch that the call replaced.
+  /// The helper may then hold one that the pool no longer counts, so it is told to stop.
+  private func dropUnarmed(_ call: Call, on drive: Drive, isWatching: Bool) {
+    guard let watch = call.watch else { return }
+
+    if call.request.watchesName {
+      guard watch.nameCall == call.number else { return }
+
+      let isLost = drive.watches[watch.number] !== watch
+
+      guard !isWatching || call.isWithdrawn || isLost else { return }
+
+      endTrial(watch)
+      watch.upOn = nil
+
+      // A stopped watch was told to stop already.
+      if isLost, !watch.isStopped {
+        send(.stop(watch: watch.number), to: drive)
+        return
+      }
+    } else {
+      guard watch.upOn != drive.key,
+        !drive.out.values.contains(where: { $0.watch === watch })
+      else { return }
+    }
 
     drop(watch, from: drive)
   }
 
-  /// The watches whose own listing is not finished, which sets each up again.
+  /// The watches whose own lookup is not finished, which sets each up again.
   private func pendingWatches() -> Set<UInt64> {
     Set(requests.values.compactMap { $0.watch?.number })
   }
 
-  /// What a helper's crash does to the folder watches that were up on it. A watch whose listing is
-  /// not finished says nothing, since the listing is sent again.
+  /// What a helper's crash does to the watches that were up on it, of folders and of names alike. A
+  /// watch whose lookup is not finished says nothing, since the lookup is sent again.
   ///
   /// A crash that no lookup explains counts against every watch that was up, and which of them ended
   /// the helper is not told. So from the second on, each is set up again in a turn of its own, the one
@@ -945,12 +989,12 @@ public final class LookupPool: @unchecked Sendable {
     of drive: Drive, explained: Bool, lookupsOut: Bool, pending: Set<UInt64>,
     turn: LookupWatchHandle?
   ) {
-    let isAlone = drive.folderWatches.count == 1 && !lookupsOut
-    let lost = drive.folderWatches.values.sorted {
+    let isAlone = drive.watches.count == 1 && !lookupsOut
+    let lost = drive.watches.values.sorted {
       ($0 === turn ? 0 : 1, $0.number) < ($1 === turn ? 0 : 1, $1.number)
     }
 
-    drive.folderWatches = [:]
+    drive.watches = [:]
 
     for watch in lost {
       endTrial(watch)
@@ -1180,7 +1224,17 @@ public final class LookupPool: @unchecked Sendable {
     call.wentAhead = false
     drive.out[call.number] = call
 
-    if let watch = call.watch, !watch.isStopped { drive.folderWatches[watch.number] = watch }
+    if let watch = call.watch, call.request.watchesName {
+      // The message names it, stopped since or not, so it is held until a `stop` can be sent.
+      watch.nameCall = call.number
+      drive.watches[watch.number] = watch
+
+      for other in drives.values where other !== drive { drop(watch, from: other) }
+
+      if watch.upOn != drive.key { watch.upOn = nil }
+    } else if let watch = call.watch, !watch.isStopped {
+      drive.watches[watch.number] = watch
+    }
 
     keepWatchesOut(for: call, on: drive)
 
@@ -1284,32 +1338,18 @@ public final class LookupPool: @unchecked Sendable {
     }
   }
 
-  /// Tells every watch of a helper that is gone. After a crash the folder watches were told before,
-  /// so only the file watches are left.
+  /// Tells every watch of a helper that is gone. After a crash the watches were told before.
   private func loseWatches(of drive: Drive, _ loss: LookupWatchLoss) {
     let pending = pendingWatches()
 
-    for watch in drive.folderWatches.values.sorted(by: { $0.number < $1.number }) {
+    for watch in drive.watches.values.sorted(by: { $0.number < $1.number }) {
       endTrial(watch)
       watch.upOn = nil
 
       if !pending.contains(watch.number) { report(watch, .lost(loss)) }
     }
 
-    drive.folderWatches = [:]
-
-    let lost = drive.watches.values.sorted { $0.number < $1.number }
-
     drive.watches = [:]
-
-    for call in lost {
-      let request = call.request
-
-      request.isDone = true
-      request.call = nil
-      requests[request.handle.number] = nil
-      report(request, .watchLost(loss))
-    }
   }
 
   /// The helper ended by itself, or sent what the pool refuses.
@@ -1326,8 +1366,7 @@ public final class LookupPool: @unchecked Sendable {
     // A watch can end a helper as a lookup can. So a crash is laid to a lookup only when it was the
     // one call out and no watch but its own was running or being set up.
     let alone =
-      sent.count == 1 && drive.watches.isEmpty
-      && drive.folderWatches.values.allSatisfy { $0 === sent[0].watch }
+      sent.count == 1 && drive.watches.values.allSatisfy { $0 === sent[0].watch }
     let current = drive.current
 
     drive.crashesInARow += 1
@@ -1401,7 +1440,6 @@ public final class LookupPool: @unchecked Sendable {
     loseWatchesToCrash(
       of: drive, explained: explained, lookupsOut: sent.contains { !$0.isWithdrawn },
       pending: pending, turn: current?.keepsTurn == true ? current?.watch : nil)
-    loseWatches(of: drive, .crashed)
     retire(drive)
     pump(drive)
   }
@@ -1520,12 +1558,18 @@ public final class LookupPool: @unchecked Sendable {
       return
 
     // A change can cross the `stop` that ended its watch.
-    case .changed(let request):
-      if let watch = drive.folderWatches[request] {
-        report(watch, .changed)
-      } else if let watch = drive.watches[request] {
-        report(watch.request, .changed)
-      }
+    case .changed(let number):
+      if let watch = drive.watches[number] { report(watch, .changed) }
+
+      return
+
+    case .unwatched(let number):
+      guard let watch = drive.watches.removeValue(forKey: number) else { return }
+
+      endTrial(watch)
+      watch.upOn = nil
+
+      if !pendingWatches().contains(number) { report(watch, .lost(.unwatched)) }
 
       return
 
@@ -1547,7 +1591,7 @@ public final class LookupPool: @unchecked Sendable {
     if case .folder(_, let realPath, let isWatched) = incoming.message {
       call.sawFolder = true
 
-      if let watch = call.watch, drive.folderWatches[watch.number] === watch {
+      if let watch = call.watch, drive.watches[watch.number] === watch {
         armed(watch, on: drive, isWatched: isWatched)
       }
 
@@ -1568,17 +1612,24 @@ public final class LookupPool: @unchecked Sendable {
     }
 
     drive.out[number] = nil
-    dropUnarmed(call, on: drive)
+
+    var isWatching = false
+
+    if case .watching = incoming.message {
+      isWatching = true
+
+      if !call.isWithdrawn, let watch = call.watch, drive.watches[watch.number] === watch {
+        armed(watch, on: drive, isWatched: true)
+      }
+    }
+
+    dropUnarmed(call, on: drive, isWatching: isWatching)
 
     let keepsTurn = call.keepsTurn && call.watch?.upOn == drive.key
 
     if drive.current === call, !keepsTurn { stepDone(drive) }
 
-    if !call.isWithdrawn {
-      complete(call, incoming)
-    } else if case .watching = incoming.message {
-      send(.stop(request: number), to: drive)
-    }
+    if !call.isWithdrawn { complete(call, incoming) }
 
     pump(drive)
   }
@@ -1647,15 +1698,17 @@ public final class LookupPool: @unchecked Sendable {
   private func complete(_ call: Call, _ incoming: LookupIncoming) {
     let request = call.request
 
-    if case .watching = incoming.message {
-      call.drive.watches[call.number] = call
-      report(request, .watching)
-      return
-    }
-
     request.call = nil
 
     switch incoming.message {
+    case .watching:
+      // A watch that was lost before its reply came is not watching.
+      if let watch = request.watch, call.drive.watches[watch.number] !== watch {
+        finish(request, .unchecked(.failed(EAGAIN)))
+      } else if let at = call.path {
+        finish(request, .yes(.watching(at: at)))
+      }
+
     case .info(_, let info):
       if call.purpose == .step {
         stepped(request, info)
@@ -1733,7 +1786,7 @@ public final class LookupPool: @unchecked Sendable {
         finish(request, LookupAnswer(failure: failure))
       }
 
-    case .hello, .refused, .folder, .entries, .watching, .changed, .withdrawn:
+    case .hello, .refused, .folder, .entries, .changed, .unwatched, .withdrawn:
       break
     }
   }

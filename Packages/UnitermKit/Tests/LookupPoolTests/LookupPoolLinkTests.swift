@@ -29,8 +29,7 @@ final class LookupPoolLinkTests: XCTestCase {
     return base + "/scope"
   }
 
-  /// What a lookup that follows no link reported first: its answer, or nothing when it set up a
-  /// watch, which gives no answer of its own.
+  /// What a lookup that follows no link was answered.
   private func answerToALinkLookup(_ lookup: Lookup, _ pool: LookupPool) async throws
     -> LookupAnswer?
   {
@@ -40,16 +39,9 @@ final class LookupPoolLinkTests: XCTestCase {
     reported.assertForOverFulfill = false
 
     let ticket = pool.start(lookup, for: .pane, links: .report) { event in
-      switch event {
-      case .finished(let found):
+      if case .finished(let found) = event {
         answer.withLock { $0 = found }
         reported.fulfill()
-
-      case .watching:
-        reported.fulfill()
-
-      default:
-        break
       }
     }
 
@@ -63,23 +55,34 @@ final class LookupPoolLinkTests: XCTestCase {
   /// or anything else that is not the path asked about or a beginning of it.
   func testALookupThatFollowsNoLinkTellsOfItAndSendsNothingPastThePathAskedAbout() async throws {
     let scope = try makeScope()
-    let cases: [(lookup: (LookupPath) -> Lookup, path: String, link: String, target: String)] = [
-      ({ .open($0) }, "/out/secret", "/out", "../outside"),
-      ({ .open($0) }, "/inner/secret", "/inner/secret", base + "/outside/secret"),
-      (
-        { .info($0, followsLink: true) }, "/inner/secret", "/inner/secret", base + "/outside/secret"
-      ),
-      ({ .info($0, followsLink: false) }, "/out/secret", "/out", "../outside"),
-      ({ .list($0, watch: nil) }, "/out", "/out", "../outside"),
-      ({ .reach(in: $0, names: [Data("secret".utf8)]) }, "/out", "/out", "../outside"),
-      ({ .watch($0, target: .file) }, "/out/secret", "/out", "../outside"),
-    ]
+    let cases:
+      [(
+        lookup: (LookupPath, LookupPool) -> Lookup, path: String, link: String, target: String
+      )] = [
+        ({ path, _ in .open(path) }, "/out/secret", "/out", "../outside"),
+        ({ path, _ in .open(path) }, "/inner/secret", "/inner/secret", base + "/outside/secret"),
+        (
+          { path, _ in .info(path, followsLink: true) }, "/inner/secret", "/inner/secret",
+          base + "/outside/secret"
+        ),
+        ({ path, _ in .info(path, followsLink: false) }, "/out/secret", "/out", "../outside"),
+        ({ path, _ in .list(path, watch: nil) }, "/out", "/out", "../outside"),
+        (
+          { path, _ in .reach(in: path, names: [Data("secret".utf8)]) }, "/out", "/out",
+          "../outside"
+        ),
+        (
+          { path, pool in .watch(path, watch: pool.makeWatch { _ in }) }, "/out/secret", "/out",
+          "../outside"
+        ),
+      ]
 
     for (lookup, path, link, target) in cases {
       let sent = SentMessages()
       let pool = liveLookupPool { sent.add($0) }
       let asked = scope + path
-      let answer = try await answerToALinkLookup(lookup(try XCTUnwrap(LookupPath(asked))), pool)
+      let answer = try await answerToALinkLookup(
+        lookup(try XCTUnwrap(LookupPath(asked)), pool), pool)
 
       guard case .yes(.link(let at, let found)) = answer else {
         XCTFail("\(String(describing: answer)) for \(asked)")
@@ -88,7 +91,8 @@ final class LookupPoolLinkTests: XCTestCase {
 
       XCTAssertEqual(at.text, scope + link, path)
       XCTAssertEqual(String(decoding: found, as: UTF8.self), target, path)
-      XCTAssertEqual(sent.all.count, 1, path)
+      // A watch that was refused is also stopped, which names no path.
+      XCTAssertEqual(sent.all.filter { !$0.path.isEmpty }.count, 1, path)
 
       for message in sent.all {
         XCTAssertTrue((asked + "/").hasPrefix(message.path + "/"), "\(message.path) for \(path)")

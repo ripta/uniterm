@@ -160,9 +160,6 @@ final class Recorder: @unchecked Sendable {
       return
         "entries \(entries.map { String(decoding: $0.name, as: UTF8.self) }.joined(separator: ","))"
     case .restarted: return "restarted"
-    case .watching: return "watching"
-    case .changed: return "changed"
-    case .watchLost(let loss): return "watchLost \(loss)"
     case .finished(let answer): return describe(answer)
     }
   }
@@ -171,6 +168,7 @@ final class Recorder: @unchecked Sendable {
     switch answer {
     case .yes(.info(let info, let at)): return "yes \(info.kind) \(at.text ?? "?")"
     case .yes(.listed(let at)): return "yes listed \(at.text ?? "?")"
+    case .yes(.watching(let at)): return "yes watching \(at.text ?? "?")"
     case .yes(.bookmark): return "yes bookmark"
     case .yes(.resolved): return "yes resolved"
     case .yes(.opened): return "yes opened"
@@ -199,10 +197,12 @@ extension LookupAppMessage {
     switch self {
     case .hello: return 0
     case .info(let request, _), .list(let request, _, _), .watch(let request, _, _),
-      .stop(let request), .makeBookmark(let request, _), .resolveBookmark(let request, _),
+      .makeBookmark(let request, _), .resolveBookmark(let request, _),
       .open(let request, _), .openHeld(let request, _), .withdraw(let request),
       .reach(let request, _, _):
       return request
+
+    case .stop(let watch): return watch
     }
   }
 

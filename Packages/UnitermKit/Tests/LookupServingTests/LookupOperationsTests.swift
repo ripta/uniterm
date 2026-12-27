@@ -50,7 +50,17 @@ final class LookupOperationsTests: XCTestCase {
     XCTAssertEqual(operations.open(linkedFile).failure, loop)
     XCTAssertEqual(operations.open(linkedFolder).failure, loop)
     XCTAssertEqual(operations.open(through).failure, loop)
-    XCTAssertEqual(operations.watch(.file, linkedFile) {}.failure, loop)
+
+    // A link at a watched name is watched as itself, and one on the way is refused.
+    let watched = operations.nameWatch(through, retire: { $0() }, report: { _ in })
+    let watchedLink = operations.nameWatch(linkedFile, retire: { $0() }, report: { _ in })
+    defer {
+      watched.stop()
+      watchedLink.stop()
+    }
+
+    XCTAssertEqual(watched.arm(), loop)
+    XCTAssertNil(watchedLink.arm())
     XCTAssertEqual(operations.makeBookmark(through).failure, loop)
   }
 

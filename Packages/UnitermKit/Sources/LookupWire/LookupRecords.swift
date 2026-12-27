@@ -157,9 +157,3 @@ public struct LookupReachFailure: Error, Equatable, Sendable {
     self.failure = failure
   }
 }
-
-/// What a `watch` request follows. A folder is watched by the listing of it instead.
-public enum LookupWatchTarget: UInt8, Sendable, Equatable {
-  /// One file, through its descriptor.
-  case file = 2
-}

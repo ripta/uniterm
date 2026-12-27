@@ -5,16 +5,6 @@ import Foundation
 import LookupWire
 import UniformTypeIdentifiers
 
-/// A watch under way.
-public struct LookupWatch: Sendable {
-  /// Ends it. It is called once.
-  public let end: @Sendable () -> Void
-
-  public init(end: @escaping @Sendable () -> Void) {
-    self.end = end
-  }
-}
-
 /// The watch of the folder a tab shows. Its stream is started by `arm`, and one stream is kept
 /// across listings of the same folder.
 public struct LookupFolderWatch: Sendable {
@@ -72,9 +62,13 @@ public protocol LookupOperations: Sendable {
     batch: ([LookupEntry]) -> Void
   ) -> LookupFailure?
 
-  func watch(
-    _ target: LookupWatchTarget, _ path: LookupPath, changed: @escaping @Sendable () -> Void
-  ) -> Result<LookupWatch, LookupFailure>
+  /// The watch of one name in its folder, which holds nothing yet. It looks at nothing. `retire`
+  /// runs each close where nothing waits for it.
+  func nameWatch(
+    _ path: LookupPath,
+    retire: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void,
+    report: @escaping @Sendable (LookupNameEvent) -> Void
+  ) -> LookupNameWatch
 
   /// A folder watch that has no stream yet. It looks at nothing.
   func folderWatch(changed: @escaping @Sendable () -> Void) -> LookupFolderWatch
@@ -108,8 +102,6 @@ public protocol LookupOperations: Sendable {
 /// the end is reported as itself by `info` and fails the others the same way. uniterm follows a
 /// link itself. Bookmarks are the exception, as each says.
 public struct SystemLookups: LookupOperations {
-  private static let events = DispatchQueue(label: "uniterm.lookup.file-events")
-
   /// The mount table, read without asking any server. A test supplies its own.
   var mounts: @Sendable () -> [MountedVolume]? = { MountTable.read() }
 
@@ -134,6 +126,25 @@ public struct SystemLookups: LookupOperations {
 
     return descriptor >= 0 ? .success(descriptor) : .failure(.posix(errno))
   }
+
+  /// Runs once a watch of a name holds what it watches, before it handles any event. A test makes a
+  /// change there.
+  var beforeReady: @Sendable () -> Void = {}
+
+  /// Opens a watched name in its folder, which a test replaces to refuse it.
+  var openWatched: @Sendable (Int32, UnsafePointer<CChar>, Int32) -> Int32 = { openat($0, $1, $2) }
+
+  /// Runs what a watch does after a wait. Tests run it themselves.
+  var later: @Sendable (Duration, DispatchQueue, @escaping @Sendable () -> Void) -> Void = {
+    delay, queue, work in
+    let (seconds, attoseconds) = delay.components
+    let nanoseconds = Int(seconds) * 1_000_000_000 + Int(attoseconds / 1_000_000_000)
+
+    queue.asyncAfter(deadline: .now() + .nanoseconds(nanoseconds), execute: work)
+  }
+
+  /// Closes what a watch of a name held, which a test replaces to hold a close back.
+  var closeWatched: @Sendable (Int32) -> Void = { _ = Darwin.close($0) }
 
   public init() {}
 
@@ -305,12 +316,14 @@ public struct SystemLookups: LookupOperations {
     return LookupPath(bytes: Data(stored.prefix { $0 != 0 }))
   }
 
-  public func watch(
-    _ target: LookupWatchTarget, _ path: LookupPath, changed: @escaping @Sendable () -> Void
-  ) -> Result<LookupWatch, LookupFailure> {
-    switch target {
-    case .file: return watchFile(path, changed: changed)
-    }
+  public func nameWatch(
+    _ path: LookupPath,
+    retire: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void,
+    report: @escaping @Sendable (LookupNameEvent) -> Void
+  ) -> LookupNameWatch {
+    let watcher = NameWatcher(path, calls: self, retire: retire, report: report)
+
+    return LookupNameWatch(arm: { watcher.arm() }, stop: { watcher.stop() })
   }
 
   /// The stream follows by its nature. The path it is given is that of a folder already open with no
@@ -709,32 +722,6 @@ public struct SystemLookups: LookupOperations {
     else { return nil }
 
     return identifier
-  }
-
-  private func watchFile(_ path: LookupPath, changed: @escaping @Sendable () -> Void)
-    -> Result<LookupWatch, LookupFailure>
-  {
-    let descriptor = path.withCString {
-      Darwin.open($0, O_EVTONLY | O_NOFOLLOW_ANY | O_NONBLOCK | O_CLOEXEC)
-    }
-
-    guard descriptor >= 0 else { return .failure(.posix(errno)) }
-
-    let source = DispatchSource.makeFileSystemObjectSource(
-      fileDescriptor: descriptor,
-      eventMask: [.write, .extend, .attrib, .link, .rename, .delete, .revoke], queue: Self.events)
-
-    source.setEventHandler(handler: changed)
-    source.setCancelHandler { Darwin.close(descriptor) }
-    source.activate()
-
-    let watching = Cancellation(source: source)
-
-    return .success(LookupWatch { watching.source.cancel() })
-  }
-
-  private struct Cancellation: @unchecked Sendable {
-    let source: any DispatchSourceFileSystemObject
   }
 
   static func kind(mode: mode_t) -> LookupKind {

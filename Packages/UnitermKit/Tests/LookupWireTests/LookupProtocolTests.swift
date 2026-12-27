@@ -36,7 +36,7 @@ final class LookupProtocolTests: XCTestCase {
       .hello(version: LookupProtocol.version), .info(request: 1 << 40, path: path),
       .list(request: 2, watch: 0, path: path),
       .list(request: 2, watch: 1 << 40, path: path),
-      .watch(request: 3, target: .file, path: path), .stop(request: 3),
+      .watch(request: 3, watch: 1 << 40, path: path), .stop(watch: 1 << 40),
       .makeBookmark(request: 4, path: path),
       .resolveBookmark(request: 5, bookmark: Data([1, 0, 2])), .open(request: 6, path: path),
       .openHeld(request: 6, path: path),
@@ -65,7 +65,8 @@ final class LookupProtocolTests: XCTestCase {
       .info(request: 1, info: info), .folder(request: 2, realPath: path, isWatched: true),
       .folder(request: 2, realPath: nil, isWatched: false),
       .entries(request: 2, entries: entries),
-      .listed(request: 2), .watching(request: 3), .changed(request: 3),
+      .listed(request: 2), .watching(request: 3), .changed(watch: 1 << 40),
+      .unwatched(watch: 1 << 40),
       .bookmark(request: 4, bookmark: Data([9])),
       .resolved(request: 5, path: path, isStale: true, isInTrash: false),
       .resolved(request: 5, path: path, isStale: false, isInTrash: true),
@@ -182,8 +183,16 @@ final class LookupProtocolTests: XCTestCase {
         4,
         body {
           $0.put(UInt64(1))
-          $0.put(UInt8(9))
+          $0.put(UInt64(0))
           $0.put(bytes: Data("/a".utf8))
+        }
+      ),
+      (
+        4,
+        body {
+          $0.put(UInt64(1))
+          $0.put(UInt64(2))
+          $0.put(bytes: Data("a".utf8))
         }
       ),
       (

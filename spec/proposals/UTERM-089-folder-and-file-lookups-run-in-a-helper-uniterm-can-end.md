@@ -134,6 +134,9 @@ on uniterm. A helper takes that call out of uniterm, for the lookups it does.
   before, and a drive that stops answering after that check still freezes uniterm. See
   [the bug](../bugs/20261226-a-drive-that-stops-answering-just-before-a-driver-starts-freezes-uniterm.md). Run best
   guess, 2026-12-26, which the user has not ruled on.
+- ADR-07 P1: the watches of viewers' files share their drive's helper with folder watches, under the same crash rules.
+  One watch that keeps ending the helper can so give up healthy watches of both kinds on that drive. Run best guess,
+  2026-12-26, which the user has not ruled on.
 
 ## Design Decisions (Settled)
 
@@ -1038,6 +1041,26 @@ Amended 2026-12-25; see Decision Log.
   reported as missing. A bookmark on a volume that is not mounted still could not be checked.
 - `make check` refuses a file URL built from a path without its kind in the viewers, WindowKit, and SourceAccess,
   since the system then looks at the path to learn it.
+- The second part gives the helper the watches that the viewers will use. Nothing in the app asks for one yet. The
+  message version is 9.
+- A watch of a name holds the folder and what stands at the name, each through a descriptor, and tells of a name that
+  comes, goes, or changes, its mode and owner included. A link at the name is watched as itself. A folder that goes and
+  leaves none at its path ends the watch, and the helper says so. So does a shortage of descriptors at a new open of
+  the name.
+- macOS refuses even an event-only open of a file that may not be read, and nothing then says that its mode changed. So
+  a watch looks again at a name that is there and that it could not hold. The waits start at half a second and double up
+  to 5 seconds.
+- Both kinds of watch follow one set of crash rules, with a count, turns, and a limit. The first part's separate file
+  watches are gone.
+- A watch's descriptors close on a bounded queue of the helper's own for such closes, and each watch looks on a queue
+  of its own. A folder's stream still ends on its own queue.
+- The helper raises its soft limit on open files to 10240, or to less when the hard limit or the system's limit for one
+  process is lower. A process is otherwise started with 256. Its profile denies starting programs, so nothing inherits
+  the raised limit.
+- In a macOS 26.6.2 VM, a helper started with a limit of 256 held 5118 watches of files in one folder, at two
+  descriptors each, and refused the next with `EMFILE`. It then used 27 MB of memory.
+- Each change in a folder makes every watch in that folder look at its name once. With thousands of watches in one
+  folder, setting them up while files were added there took too long to finish in two minutes.
 
 ### M9: Viewers' reads take turns for each drive
 
@@ -1431,6 +1454,27 @@ Amended 2026-12-25; see Decision Log.
   bookmark is made on the path's own drive.
 - 2026-12-26 (run best guess): a bookmark that the system reports as corrupt answers `EILSEQ`, an answer about the
   bookmark. Kept as "could not be checked", it would stay for good and offer a Try Again that cannot work.
+
+- 2026-12-26 (run best guess): a helper keeps one watch for each file name asked, with its own folder descriptor.
+  Watches of files in one folder do not share one. A link and its target are two names, which the viewer asks for.
+- 2026-12-26 (run best guess): watches of names and of folders follow one set of crash rules, since either kind can end
+  the helper and uniterm cannot tell which did.
+- 2026-12-26 (run best guess): a watch whose folder is gone is ended and reported, and the caller sets it up again. The
+  helper does not poll for a folder, which the in-app watcher does today. The third part retries under "Retries" in
+  `CLAUDE.md`.
+- 2026-12-26 (run best guess): a name that is there and cannot be opened is looked at again, with waits that double from
+  half a second to 5 seconds. The wait goes back to half a second when what is at the name changes. Each look reads the
+  mount table and calls `fstatat`, and for a file, a folder, or a link also tries `openat` again. The looks have no
+  limit, since they are cheap, the wait is capped, and they end with the watch. Without them a file that is unlocked
+  stays unread.
+- 2026-12-26 (run best guess): the helper's limit on open files is 10240 at most, the most the system lets a process set
+  while its hard limit is unlimited.
+- 2026-12-26 (run best guess): a FIFO, a socket, or a device at a watched name is not opened, and is looked at again as
+  a name that cannot be opened. A folder there is not told of when its contents change.
+- 2026-12-26 (run best guess): a change of an extended attribute or of an access list alone is not told. The system also
+  changes attributes of files that nothing else changed, so the change time is not compared.
+- 2026-12-26 (run best guess): a name that something is mounted on is never looked at, since even a look asks the
+  mounted server.
 
 ## References
 

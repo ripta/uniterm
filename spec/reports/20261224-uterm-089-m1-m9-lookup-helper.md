@@ -660,3 +660,24 @@ tab files come last.
 - **Best guesses:** a bookmark is asked of the drive that it names while that drive is mounted. This was not tried with
   a frozen share. A bookmark is kept unless it is known to name another file. The rest are in the Decision Log.
 - **Still open:** `appendingPathComponent` can look at the disk in the same way, and those calls were not swept.
+
+### The helper's watches of files
+
+- **What it does:** a lookup helper can watch one file by its name. It holds the file and its folder, watches again
+  after a rename or a replacement, and reports a change of mode or owner. Nothing in the app uses it yet. File and
+  folder watches now share one set of crash rules.
+- **Measured:** the helper raises its own open-file limit to 10,240. A helper that was started with a limit of 256 then
+  held 5,118 watches.
+- **Checks on the final files:** `make fmt`, `make lint`, and `make check` pass. The full package run had 8,923 tests,
+  49 skipped and no failures. The sandbox run had 36 tests and no failures. Fuzz had 37 tests and `FileExplorerUITests`
+  12, with no failures, both before the review fixes. No message changed after them.
+- **Signal 11 on the way:** four package runs crashed in one text viewer test, while clean builds passed. Five test
+  targets built a type of `LookupServing` through a default argument without naming that module, so an incremental build
+  kept their old objects. `Package.swift` now names it, in a commit of its own. The crash was reproduced on purpose, and
+  is gone with the fix and no clean build. CI builds from scratch, so it could not meet this. Other default arguments of
+  the same kind were not looked for.
+- **Review:** one bug, in a watch that is lost while it is asked for again. The helper kept a watch that uniterm did not
+  know of. It is fixed. Four statements and comments were corrected.
+- **Best guesses:** a file that macOS refuses to open is looked at again, at waits that double from 0.5 to 5 seconds,
+  for as long as the watch lasts. One bad file can end healthy watches on its drive, which return in turns. This is a
+  new entry under ADR Deviations.

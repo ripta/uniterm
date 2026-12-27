@@ -5,7 +5,7 @@ import Foundation
 /// Every request gets exactly one final reply. For a watch that reply is `watching`, or one that says
 /// it was not set up.
 ///
-/// `changed` carries the number of a `watch` request, or the watch number a listing gave.
+/// `changed` and `unwatched` carry the watch number that a `watch` request or a listing gave.
 public enum LookupHelperMessage: Equatable, Sendable {
   case hello(version: UInt16)
 
@@ -22,9 +22,16 @@ public enum LookupHelperMessage: Equatable, Sendable {
   case entries(request: UInt64, entries: [LookupEntry])
   case listed(request: UInt64)
 
-  /// The watch is set up. Each `changed` of the request follows it.
+  /// The watch is set up.
   case watching(request: UInt64)
-  case changed(request: UInt64)
+
+  /// What a watch watches changed. It can come before `watching`.
+  case changed(watch: UInt64)
+
+  /// The watch of a name is gone, since its folder could not be held any longer, or no descriptor
+  /// was left to open what is now at the name. It can come before `watching`. Asking to watch again
+  /// says why.
+  case unwatched(watch: UInt64)
 
   case bookmark(request: UInt64, bookmark: Data)
   /// `isInTrash` is judged before the file is opened, since a Trash may not be opened at all.
@@ -70,6 +77,7 @@ public enum LookupHelperMessage: Equatable, Sendable {
     case .reached: return 14
     case .unreached: return 15
     case .linked: return 16
+    case .unwatched: return 17
     }
   }
 
@@ -102,9 +110,9 @@ public enum LookupHelperMessage: Equatable, Sendable {
 
       if let realPath { body.put(path: realPath) }
 
-    case .listed(let request), .watching(let request), .changed(let request),
-      .withdrawn(let request):
-      body.put(request)
+    case .listed(let number), .watching(let number), .changed(let number),
+      .unwatched(let number), .withdrawn(let number):
+      body.put(number)
 
     case .opened(let request, let facts):
       body.put(request)
@@ -197,7 +205,7 @@ public enum LookupHelperMessage: Equatable, Sendable {
       message = .watching(request: try reader.u64())
 
     case 7:
-      message = .changed(request: try reader.u64())
+      message = .changed(watch: try reader.u64())
 
     case 8:
       message = .bookmark(
@@ -282,6 +290,9 @@ public enum LookupHelperMessage: Equatable, Sendable {
       }
 
       message = .linked(request: request, link: LookupLink(name: name, target: target))
+
+    case 17:
+      message = .unwatched(watch: try reader.u64())
 
     default:
       throw WireError.unknownType(type)

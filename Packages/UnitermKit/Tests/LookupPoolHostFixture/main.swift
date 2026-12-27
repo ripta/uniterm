@@ -99,9 +99,6 @@ func describe(_ event: LookupEvent) -> String {
   case .opened(_, let isWatched): return isWatched ? "opened watched" : "opened"
   case .entries(let entries): return "entries \(entries.count)"
   case .restarted: return "restarted"
-  case .watching: return "watching"
-  case .changed: return "changed"
-  case .watchLost(let loss): return "watch-lost \(loss)"
   case .finished(.yes(.listed)): return "yes listed"
   case .finished(.yes(.info(let info, _))): return "yes \(info.kind)"
   case .finished(.yes): return "yes"
@@ -161,7 +158,7 @@ while let line = readLine() {
     }
 
     if words[0] == "watch" {
-      watches[tag] = pool.makeFolderWatch { say("watch \(tag) \($0)") }
+      watches[tag] = pool.makeWatch { say("watch \(tag) \($0)") }
     }
 
     list(tag, path)

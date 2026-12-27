@@ -262,8 +262,8 @@ public final class FakeLookups: LookupHelperStarting, @unchecked Sendable {
       case .openHeld(let request, let path):
         runOpening(request, holdingFolder: true) { self.open(Self.text(path)) }
 
-      case .stop(let request):
-        lock.withLock { watchers.removeValue(forKey: request) }?.stop()
+      case .stop(let watch):
+        lock.withLock { watchers.removeValue(forKey: watch) }?.stop()
 
       case .withdraw(let request):
         lock.withLock { calls[request] }?.withdraw()
@@ -310,7 +310,7 @@ public final class FakeLookups: LookupHelperStarting, @unchecked Sendable {
           guard let self else { return }
 
           replies.sync {
-            if !isDead { events(.message(LookupIncoming(message: .changed(request: number)))) }
+            if !isDead { events(.message(LookupIncoming(message: .changed(watch: number)))) }
           }
         }
         watchers[number] = watcher

@@ -30,8 +30,9 @@ final class LookupWireFuzzTests: XCTestCase {
     return [
       LookupAppMessage.hello(version: LookupProtocol.version).frame(),
       LookupAppMessage.info(request: 1, path: path).frame(),
-      LookupAppMessage.watch(request: 2, target: .file, path: path).frame(),
-      LookupAppMessage.stop(request: 2).frame(),
+      LookupAppMessage.watch(request: 2, watch: 3, path: path).frame(),
+      LookupAppMessage.stop(watch: 2).frame(),
+      LookupHelperMessage.unwatched(watch: 3).frame(),
       LookupAppMessage.withdraw(request: 2).frame(),
       LookupAppMessage.list(request: 2, watch: 3, path: path).frame(),
       LookupHelperMessage.folder(request: 2, realPath: path, isWatched: true).frame(),

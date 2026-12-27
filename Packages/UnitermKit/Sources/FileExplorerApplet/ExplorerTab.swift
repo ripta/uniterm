@@ -579,7 +579,8 @@ final class ExplorerTab: ViewerTab {
     guard !closed, generation == watchGeneration else { return }
 
     switch event {
-    case .changed, .lost(.crashed):
+    // Only the watch of a name says `unwatched`, and listing again says why.
+    case .changed, .lost(.crashed), .lost(.unwatched):
       refresh(.event)
 
     case .lost(.ended):
