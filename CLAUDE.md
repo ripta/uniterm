@@ -112,7 +112,9 @@ Each machine saves whether its UI tests run in a Tart VM or directly on it. See 
 - When the VM cannot start, say so. Never switch to `UI_TEST_RUNNER=host` to get past it without asking, since that
   takes over the user's screen.
 - A VM run leaves the screen free and cannot reach the user's apps. So "UI Runs and Other Apps" below applies only to
-  runs directly on the machine. After a VM run, read the crash reports it names in `.build/ui-test-vm/crash-reports`.
+  runs directly on the machine. After a VM run, read the crash reports it names, in
+  `.build/ui-test-vm/<VM>/crash-reports`.
+- A machine may have two VMs. A run takes a free one by itself, and waits when both are busy.
 
 ## UI Runs That Cannot Start
 

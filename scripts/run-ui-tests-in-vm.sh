@@ -1,23 +1,30 @@
 #!/usr/bin/env bash
 #
-# Runs a UI test target in this machine's Tart VM, on the checkout as it is now, uncommitted changes
-# included.
+# Runs a UI test target in one of this machine's Tart VMs, on the checkout as it is now, uncommitted
+# changes included.
 #
 # Usage: run-ui-tests-in-vm.sh <make target> [VARIABLE=value...]
 #
-# The one VM is kept and reused, so its build stays warm and no run makes another image. It is started
-# for the run and shut down after it. A failure to start never falls back to the user's screen.
+# The VMs are kept and reused, so their builds stay warm and no run makes another image. A run takes
+# a free VM from the list in ui-test-vm-pool.sh, preferring the one this checkout used last, and waits
+# when all are busy. It starts the VM and shuts it down after. A failure to start never falls back to
+# the user's screen.
 #
-# The kept log and the list of reached processes land where a direct run leaves them, in
-# .build/DerivedData-test. The result bundle and any crash reports land in .build/ui-test-vm, which
-# each run replaces.
+# UNITERM_UI_VM names one VM to use, listed or not. UNITERM_UI_VM_LOCK_HELD=1 says the caller already
+# holds that VM's lock.
+#
+# Everything a run leaves lands in .build/ui-test-vm/<VM>, which the next run in that VM replaces. Two
+# runs of one checkout can overlap, so each VM has its own folder. The kept log and the list of reached
+# processes are also copied to .build/DerivedData-test, where a direct run leaves them. That copy is
+# from whichever run ended last.
 
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-vm="${UNITERM_UI_VM:-uniterm-ui}"
-results="$root/.build/ui-test-vm"
 export PATH="$PATH:/opt/homebrew/bin"
+
+# shellcheck source=scripts/ui-test-vm-pool.sh
+source "$root/scripts/ui-test-vm-pool.sh"
 
 die() {
   echo "error: $*" >&2
@@ -25,21 +32,86 @@ die() {
 }
 
 command -v tart >/dev/null || die "UI tests are set to run in a VM, but Tart is not installed. Run make ui-test-setup."
-tart get "$vm" >/dev/null 2>&1 || die "UI tests are set to run in a VM, but there is no VM named $vm. Run make ui-test-setup."
 
-# Every checkout and worktree shares the one VM, so a second run waits for the first.
-lock="/tmp/uniterm-ui-vm-$(id -u).lock"
-if [[ -z "${UNITERM_UI_VM_LOCK_HELD:-}" ]]; then
-  if ! lockf -ks -t 0 "$lock" true; then
-    echo "Another UI test run is using the VM. Waiting for it to finish." >&2
+last_vm_file="$root/.build/ui-test-vm-last"
+vm=""
+
+# Sets candidates to the VMs this run may use, in the order it tries them.
+find_candidates() {
+  local name last=""
+
+  candidates=()
+  if [[ -n "${UNITERM_UI_VM:-}" ]]; then
+    ui_test_vm_exists "$UNITERM_UI_VM" || die "there is no VM named $UNITERM_UI_VM, which UNITERM_UI_VM names."
+    candidates=("$UNITERM_UI_VM")
+    return
   fi
 
-  UNITERM_UI_VM_LOCK_HELD=1 exec lockf -k "$lock" "$0" "$@"
+  if [[ -r "$last_vm_file" ]]; then
+    last="$(cat "$last_vm_file")"
+  fi
+
+  for name in $(ui_test_vm_names); do
+    if ! ui_test_vm_exists "$name"; then
+      echo "warning: $ui_test_vm_list names the VM $name, which does not exist. Skipping it." >&2
+    elif [[ "$name" == "$last" ]]; then
+      candidates=("$name" ${candidates[@]+"${candidates[@]}"})
+    else
+      candidates+=("$name")
+    fi
+  done
+
+  [[ "${#candidates[@]}" -gt 0 ]] ||
+    die "UI tests are set to run in a VM, but this machine has none of the VMs it lists. Run make ui-test-setup."
+}
+
+# Takes the lock of the first free VM and sets vm to its name. The lock stays held on descriptor 9
+# until this script exits.
+#
+# The wait has no limit, because it waits for another run's turn to end, and a full suite takes about
+# an hour. Each look is cheap, and the wait ends with this process.
+take_vm() {
+  local name busy waiting=""
+
+  while true; do
+    busy=""
+
+    for name in "${candidates[@]}"; do
+      exec 9>>"$(ui_test_vm_lock "$name")"
+      if ! lockf -s -t 0 9; then
+        busy=1
+      elif ! ui_test_vm_running "$name"; then
+        vm="$name"
+        return
+      fi
+      exec 9>&-
+    done
+
+    [[ -n "$busy" ]] ||
+      die "already running, outside a test run: ${candidates[*]}. Shut one down, then run again."
+
+    if [[ -z "$waiting" ]]; then
+      echo "Other UI test runs are using every VM (${candidates[*]}). Waiting for one to finish." >&2
+      waiting=1
+    fi
+    sleep "${UNITERM_UI_VM_POLL:-5}"
+  done
+}
+
+if [[ -n "${UNITERM_UI_VM_LOCK_HELD:-}" ]]; then
+  vm="${UNITERM_UI_VM:-$ui_test_first_vm}"
+  ui_test_vm_exists "$vm" || die "there is no VM named $vm. Run make ui-test-setup."
+  if ui_test_vm_running "$vm"; then
+    die "the VM $vm is already running, outside a test run. Shut it down, then run again."
+  fi
+else
+  find_candidates
+  take_vm
 fi
 
-if tart list --source local | grep -E "[[:space:]]$vm[[:space:]]" | grep -q running; then
-  die "the VM $vm is already running, outside a test run. Shut it down, then run again."
-fi
+mkdir -p "$root/.build"
+printf '%s\n' "$vm" >"$last_vm_file"
+results="$root/.build/ui-test-vm/$vm"
 
 share="$(mktemp -d "${TMPDIR:-/tmp}/uniterm-ui-vm.XXXXXX")"
 mkdir "$share/in" "$share/out"
@@ -87,7 +159,7 @@ cp "$root/scripts/ui-test-vm-guest.sh" "$share/in/guest.sh"
 
 echo "Starting the UI test VM $vm. Your screen stays free."
 tart run "$vm" --no-graphics --no-audio --no-clipboard \
-  --dir="in:$share/in:ro" --dir="out:$share/out" >"$share/vm.log" 2>&1 &
+  --dir="in:$share/in:ro" --dir="out:$share/out" >"$share/vm.log" 2>&1 9>&- &
 vm_pid=$!
 
 guest_share="/Volumes/My Shared Files"
@@ -110,12 +182,13 @@ done
 # A shell holds a signal until its foreground command ends. Waiting on a background one lets Ctrl-C or
 # a timeout shut the VM down at once.
 status=0
-tart exec "$vm" /bin/bash "$guest_share/in/guest.sh" "$@" &
+tart exec "$vm" /bin/bash "$guest_share/in/guest.sh" "$@" 9>&- &
 wait "$!" || status=$?
 
 rm -rf "$results"
 mkdir -p "$results" "$root/.build/DerivedData-test"
 if [[ -d "$share/out/derived-data" ]]; then
+  cp -R "$share/out/derived-data" "$results/"
   cp -R "$share/out/derived-data/." "$root/.build/DerivedData-test/"
 fi
 if [[ -d "$share/out/results" ]]; then

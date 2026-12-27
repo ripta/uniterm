@@ -58,6 +58,8 @@ UI_TEST_RUNNER ?=
 UI_TEST_VM_DOWNLOAD ?=
 # The Xcode archive ui-test-setup installs in a new VM. Empty looks in ~/Downloads and /Users/Shared.
 UI_TEST_XIP ?=
+# How many VMs UI tests may use at once, 1 or 2, for ui-test-setup. Empty keeps the saved list.
+UI_TEST_VMS ?=
 # Space-separated UI test classes or Class/testMethod names, for test-app-select.
 UI_TESTS ?=
 # Expected test count for test-app-select. When set, the target fails if the bundle's started-test
@@ -297,8 +299,8 @@ data-footprint: ghostty ## Measure the process footprint of loaded data files ag
 		--filter DataFootprintTests
 
 .PHONY: ui-test-setup
-ui-test-setup: ## Choose where this machine runs the UI tests, in a VM or directly, and set that up, e.g. make ui-test-setup UI_TEST_RUNNER=vm. With no choice named, it asks
-	UI_TEST_VM_DOWNLOAD="$(UI_TEST_VM_DOWNLOAD)" UI_TEST_XIP="$(UI_TEST_XIP)" scripts/ui-test-setup.sh $(UI_TEST_RUNNER)
+ui-test-setup: ## Choose where this machine runs the UI tests, in a VM or directly, and set that up, e.g. make ui-test-setup UI_TEST_RUNNER=vm. With no choice named, it asks. UI_TEST_VMS=2 adds a second VM, so two runs can go at once
+	UI_TEST_VM_DOWNLOAD="$(UI_TEST_VM_DOWNLOAD)" UI_TEST_XIP="$(UI_TEST_XIP)" UI_TEST_VMS="$(UI_TEST_VMS)" scripts/ui-test-setup.sh $(UI_TEST_RUNNER)
 
 # The three UI targets hand over to their -here twins, in the VM or on this machine. The runner script
 # calls make by name, since a literal $(MAKE) in these recipes would start a run under make -n.
