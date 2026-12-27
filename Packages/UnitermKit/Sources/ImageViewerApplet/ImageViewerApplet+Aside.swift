@@ -430,7 +430,19 @@ extension ImageTab {
     else { return }
 
     job.info = opened
-    job.request = client.decodeAside(opened, maxPixel: fitLongerSide(of: opened))
+    askForAsideDecode(of: opened, for: job)
+  }
+
+  /// The load keeps the request's number from before the request goes. Its send and its refusal are
+  /// told during the call, and a load with no number would ask again from inside them.
+  private func askForAsideDecode(of info: SourceInfo, for job: ImageAside) {
+    var number: UInt32?
+    let taken = client.decodeAside(info, maxPixel: fitLongerSide(of: info)) {
+      number = $0
+      job.request = $0
+    }
+
+    if taken == nil, job.request == number { job.request = nil }
   }
 
   /// A request left the queue for the helper. An aside load's time bound starts here.
@@ -537,7 +549,7 @@ extension ImageTab {
 
     guard job.request == nil else { return }
 
-    job.request = client.decodeAside(info, maxPixel: fitLongerSide(of: info))
+    askForAsideDecode(of: info, for: job)
   }
 
   func asideDecodeFailed(_ request: DecodeRequest, _ kind: FailureKind, _ text: String) {

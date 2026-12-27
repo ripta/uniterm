@@ -194,6 +194,64 @@ final class ImageAsideRecoveryTests: XCTestCase {
     applet.aside = nil
   }
 
+  // MARK: What the pane asks of the helper
+
+  /// Hands the pane a load of `file` and opens it in the helper, as a chosen file is.
+  private func asideOpening(_ file: URL, in applet: ImageTab) throws
+    -> (job: ImageAside, ended: () -> Result<Void, any Error>?)
+  {
+    guard case .success(.file(let opened)) = SourceOpener.open(path: file.path) else {
+      throw XCTSkip("the fixture did not open")
+    }
+
+    let (job, ended) = hand(applet, file: file)
+
+    job.source = applet.client.open(opened, role: .aside)
+
+    return (job, ended)
+  }
+
+  /// Catches a second decode of one load, asked for while the first is still being sent. The pane
+  /// does not know its number, and it holds the tab's place in the helper's queue, so the next ask
+  /// is refused. The send must also start the load's time bound.
+  func testAnAsideLoadAsksForOneDecodeAndStartsItsTimeBound() async throws {
+    let (applet, _, _) = try await paneShowing()
+    let next = try ImageFixtures.write(
+      ImageFixtures.png(width: 90, height: 30), named: "next.png", in: folder)
+    let (job, _) = try asideOpening(next, in: applet)
+
+    let asked = await Harness.eventually { job.request != nil }
+
+    XCTAssertTrue(asked)
+
+    let first = try XCTUnwrap(job.request)
+
+    XCTAssertEqual(applet.client.connection.nextRequestID(), first + 1, "more than one was asked")
+    XCTAssertNotNil(job.timeout, "the send started no time bound")
+
+    applet.aside = nil
+  }
+
+  /// Catches a refusal that is told to the pane before it knows the request's number. The pane then
+  /// asks again from inside the refusal, without end, until the stack runs out.
+  func testAnAsideDecodeThatIsRefusedEndsTheLoad() async throws {
+    let (applet, _, _) = try await paneShowing(
+      width: 40, height: 20, settings: Harness.settings(maxImageBytes: 64 << 10))
+    let next = try ImageFixtures.write(
+      ImageFixtures.png(width: 400, height: 200), named: "next.png", in: folder)
+    let (_, ended) = try asideOpening(next, in: applet)
+
+    let done = await Harness.eventually { ended() != nil }
+
+    XCTAssertTrue(done, "the load waited for ever")
+
+    guard case .failure(let error)? = ended() else { return XCTFail("the load committed") }
+
+    XCTAssertTrue(error.localizedDescription.contains("past the size"), "\(error)")
+
+    applet.aside = nil
+  }
+
   // MARK: A load that was superseded
 
   /// Catches a failed `show` that warns after a newer load took its place. The failure is decided,

@@ -238,14 +238,20 @@ final class ImageHelperClient {
   /// Asks for the fit decode of the source an aside open made, at the priority of a still. Returns
   /// nil when the queue does not take the request, as when a still is already waiting. The tab
   /// asks again once the helper has answered something.
+  ///
+  /// `asking` is told the request's number before the request goes, since a send and a refusal are
+  /// reported during this call.
   @discardableResult
-  func decodeAside(_ opened: SourceInfo, maxPixel: Int) -> UInt32? {
+  func decodeAside(
+    _ opened: SourceInfo, maxPixel: Int, asking: (UInt32) -> Void = { _ in }
+  ) -> UInt32? {
     guard connection.infos[opened.source] != nil, connection.isRunning else { return nil }
 
     let request = DecodeRequest(
       id: connection.nextRequestID(), source: opened.source, maxPixel: maxPixel, frame: 0,
       kind: .aside)
 
+    asking(request.id)
     submit(request)
 
     return isOutstanding(request) ? request.id : nil
