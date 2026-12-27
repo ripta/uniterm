@@ -2,6 +2,7 @@ import AppKit
 import AppletFixtures
 import AppletKit
 import ControllerPackage
+import LookupTestSupport
 import PaneModel
 import ScriptHost
 import ScriptWire
@@ -61,6 +62,7 @@ final class SlideImageWindowTests: XCTestCase {
   private func makeFixture() throws -> ExecPaneFixture {
     let fixture = try ExecPaneFixture()
     addTeardownBlock { @MainActor in fixture.cleanUp() }
+    fixture.windows.imageFolderLookup = WindowScripting.imageFolderLookup(over: liveLookupPool())
     return fixture
   }
 

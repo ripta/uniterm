@@ -12,7 +12,7 @@ public enum HelperSourceResolver {
         look: { path, ask in await look(at: path, ask, over: pool) },
         follow: { bookmark, path, ask in await follow(bookmark, from: path, ask, over: pool) },
         make: { path, ask in await bookmark(of: path, ask, over: pool) },
-        watching: HelperFileLooking(pool: pool)))
+        watching: HelperFileLooking(pool: pool), folders: HelperFolderAccess.over(pool)))
   }
 
   /// A pane waits for these, so they wait out an ended helper that has not exited.
@@ -43,7 +43,7 @@ public enum HelperSourceResolver {
     case .unchecked(let reason):
       return .unchecked(reason.message)
 
-    case .yes, .no(.notRegularFile):
+    case .yes, .no(.notRegularFile), .no(.otherFolder):
       return .unchecked(LookupUnchecked.failed(EPROTO).message)
     }
   }

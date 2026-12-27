@@ -19,6 +19,15 @@ extension ByteWriter {
     put(bytes: Data((entry.contentType ?? "").utf8))
   }
 
+  mutating func put(folder: LookupFolderID?) {
+    put(UInt8(folder == nil ? 0 : 1))
+
+    if let folder {
+      put(folder.device)
+      put(folder.inode)
+    }
+  }
+
   mutating func put(failure: LookupFailure) {
     switch failure {
     case .posix(let code):
@@ -28,6 +37,9 @@ extension ByteWriter {
     case .notRegularFile(let kind):
       put(UInt8(2))
       put(UInt32(kind.rawValue))
+
+    case .otherFolder:
+      put(UInt8(3))
     }
   }
 
@@ -90,9 +102,16 @@ extension ByteReader {
 
       return .notRegularFile(kind)
 
+    case 3:
+      return .otherFolder
+
     default:
       throw WireError.badValue("an unknown failure")
     }
+  }
+
+  mutating func folder() throws -> LookupFolderID? {
+    try flag() ? LookupFolderID(device: try u64(), inode: try u64()) : nil
   }
 
   mutating func info() throws -> LookupInfo {

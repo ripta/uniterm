@@ -27,6 +27,12 @@ private struct ScriptedLookups: LookupOperations {
 
   func info(_ path: LookupPath) -> Result<LookupInfo, LookupFailure> { onInfo(path) }
 
+  func openMember(_ path: LookupPath, of folder: LookupFolderID)
+    -> Result<LookupOpenedFile, LookupFailure>
+  {
+    .failure(.otherFolder)
+  }
+
   func reach(_ folder: LookupPath, names: [Data], wanted: () -> Bool)
     -> Result<[Int], LookupReachFailure>
   {
@@ -34,8 +40,8 @@ private struct ScriptedLookups: LookupOperations {
   }
 
   func list(
-    _ path: LookupPath, opened: (LookupPath?) -> Bool, wanted: () -> Bool,
-    batch: ([LookupEntry]) -> Void
+    _ path: LookupPath, of folder: LookupFolderID?, opened: (LookupPath?) -> Bool,
+    wanted: () -> Bool, batch: ([LookupEntry]) -> Void
   ) -> LookupFailure? {
     guard opened(path) else { return nil }
 

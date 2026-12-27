@@ -32,7 +32,7 @@ final class SourceLookupAnswerTests: XCTestCase {
 
             return self.made
           },
-          watching: SourceLookups.testing().watching))
+          watching: SourceLookups.testing().watching, folders: .testing()))
     }
   }
 

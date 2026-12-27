@@ -72,7 +72,7 @@ extension SourceLookups {
 
         return data
       },
-      watching: DiskFileLooking())
+      watching: DiskFileLooking(), folders: .testing(system))
   }
 
   private static func real(_ path: String) -> String? {

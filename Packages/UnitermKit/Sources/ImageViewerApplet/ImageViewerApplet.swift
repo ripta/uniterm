@@ -73,7 +73,7 @@ final class ImageTab: ViewerTab {
 
   /// Set when the last load could not check the tab's path or bookmark, so the pane offers to try
   /// again.
-  private var lookupUnanswered = false
+  var lookupUnanswered = false
 
   var loadGeneration = 0
 
@@ -105,6 +105,9 @@ final class ImageTab: ViewerTab {
   /// lost its source, until the helper answers. The answer replaces the source the image on
   /// screen is bound to.
   var reopeningShown = false
+
+  /// True when the helper lost the shown source while a step was opening another image.
+  var shownSourceLost = false
   var resizeCheck: Task<Void, Never>?
 
   /// True once a hidden tab's image was taken back for another tab. Showing the tab loads it again.
@@ -178,6 +181,30 @@ final class ImageTab: ViewerTab {
   var navGeneration = 0
   var travelsForward = true
 
+  /// The image a step asked for and could not check. The selection is on it, and the pane keeps the
+  /// image it shows. Nothing asks for it again until the user does.
+  var uncheckedName: String? {
+    didSet { if uncheckedName == nil { content.hideNotice() } }
+  }
+
+  /// Set once the pane has listed a moved or replaced folder again on its own, until an image of it
+  /// opens. A folder that keeps changing is then reported, not followed without end.
+  var relisted = false
+
+  /// Finds the folder again, and the image a step was after when it was gone.
+  var relisting: Task<Void, Never>?
+  var stepAfterRelist: String?
+
+  /// True from the moment the folder is found gone until it has been listed again. A step then
+  /// only says which image the new listing should show.
+  var relistPending = false
+
+  /// True while the words the pane shows are about its folder, so Try Again lists it afresh.
+  var folderLost = false
+
+  /// Why the folder of a single file could not be checked, when that is why it is not listed.
+  var folderUnchecked: String?
+
   var cache = FitCache<Shot>()
 
   /// The tiles of a zoomed image, the level they are cut from, and the last viewport that showed
@@ -201,11 +228,21 @@ final class ImageTab: ViewerTab {
 
   /// Opens the file a prefetch asks for. Tests replace it to hold the open.
   var prefetchOpener:
-    @Sendable (OpenedFolder, String) async -> Result<OpenedImageFile, SourceAccessError> =
-      { folder, name in await SourceLoader.openImage(in: folder, named: name) }
+    @Sendable (OpenedFolder, String) async -> Result<OpenedImageFile, FolderFailure> =
+      { folder, name in
+        // Nobody waits to see it yet, so it runs behind what a step asks for.
+        await SourceLoader.openImage(in: folder, named: name, ask: SourceAsk(isRenewal: true))
+      }
 
   var isPlaying = false
   var slideshowTask: Task<Void, Never>?
+
+  /// How a step's wait is timed before the status bar names the image. Tests release it by hand.
+  var openingSleep: SlideshowSleep = ImageTab.realSleep
+
+  /// The image a step waits for, and whether it has waited long enough to be named.
+  var openingWait: (name: String, task: Task<Void, Never>, isSlow: Bool)?
+  static let openingDelay = Duration.milliseconds(500)
 
   var plan = AnimationPlan(delays: [0])
   var frames: [Int: Frame] = [:]
@@ -477,6 +514,10 @@ final class ImageTab: ViewerTab {
     openFile = nil
     listing = ImageListing(sort: record.sort)
     folderNotListed = false
+    folderUnchecked = nil
+    relisted = false
+    folderLost = false
+    shownSourceLost = false
     notListedNoticePosted = false
     committedName = nil
     prefetchFailed = []
@@ -539,6 +580,7 @@ final class ImageTab: ViewerTab {
 
     folder = loaded.folder
     folderNotListed = loaded.folderNotListed
+    folderUnchecked = loaded.folderUnchecked
     listing = ImageListing(sort: record.sort)
 
     // Nothing watches an image's file, so the pane says once that its path holds another now.
@@ -588,15 +630,20 @@ final class ImageTab: ViewerTab {
 
     let name = record.current.map { "\u{201C}\($0)\u{201D}" } ?? "this image"
 
+    let why =
+      folderUnchecked.map { "It could not be checked. \($0)" }
+      ?? "macOS may be protecting the folder."
+
     notify(
       .warning,
-      "The folder of \(name) could not be listed, so only this image is shown. macOS may be protecting the folder.",
+      "The folder of \(name) could not be listed, so only this image is shown. \(why)",
       delivery: .message)
   }
 
   /// Starts showing `file` as the image the helper decodes. What the pane showed stays on screen
   /// until the new image arrives.
   func show(file: OpenedImageFile) {
+    shownSourceLost = false
     openFile = file
     sourceName = file.name
     sourceModified = file.modified
@@ -621,10 +668,18 @@ final class ImageTab: ViewerTab {
   /// Opens the shown image again, as after a helper crash. `atUsersWord` is false when the tab
   /// does so on its own.
   func retry(atUsersWord: Bool) {
+    if atUsersWord, folderLost {
+      startOver()
+      return
+    }
+
+    // The relist under way shows an image when it ends.
+    if relistPending { return }
+
     if tryAgain(atOnce: atUsersWord) { return }
 
     if let current = listing.current, folder != nil || openFile != nil {
-      beginLoad(of: current, bypassCache: true)
+      beginLoad(of: current, bypassCache: true, ask: SourceAsk(again: atUsersWord))
       return
     }
 
@@ -807,11 +862,14 @@ final class ImageTab: ViewerTab {
 
     switch kind {
     case .staleSource:
-      guard let request, request.source == info?.source,
-        let current = listing.current
-      else { return }
+      guard let request, request.source == info?.source else { return }
 
-      beginLoad(of: current, bypassCache: true)
+      // An image that was loading is asked for again. Otherwise the one on screen is.
+      if loadingName != nil, let current = listing.current {
+        beginLoad(of: current, bypassCache: true)
+      } else {
+        loadShownAgain()
+      }
 
     case .noSource:
       problem(text, offersRetry: true)
@@ -1070,7 +1128,7 @@ final class ImageTab: ViewerTab {
     }
 
     guard client.source?.source == held.info.source, info?.source == held.info.source else {
-      if let current = listing.current { beginLoad(of: current, bypassCache: true) }
+      loadShownAgain()
       return
     }
 
@@ -1414,6 +1472,48 @@ final class ImageTab: ViewerTab {
 
   // MARK: Display
 
+  /// The image a step was after that the pane does not show yet.
+  private var awaitedName: String? {
+    guard phase == .showing else { return nil }
+
+    if let loadingName { return loadingName == committedName ? nil : loadingName }
+
+    return relistPending ? stepAfterRelist : nil
+  }
+
+  /// Times the wait for a step's image, so the status bar names one that takes long enough to read
+  /// as a key press that did nothing.
+  private func timeOpeningWait() {
+    let name = awaitedName
+
+    guard name != openingWait?.name else { return }
+
+    openingWait?.task.cancel()
+    openingWait = nil
+
+    guard let name else { return }
+
+    let sleep = openingSleep
+    let task = Task { [weak self] in
+      do {
+        try await sleep(Self.openingDelay)
+      } catch {
+        return
+      }
+
+      guard let self, !Task.isCancelled, openingWait?.name == name else { return }
+
+      openingWait?.isSlow = true
+
+      // A slideshow goes on by itself, so it announces nothing.
+      if !isPlaying, !isOffScreen { content.announce("Opening \(name)") }
+
+      refresh()
+    }
+
+    openingWait = (name, task, false)
+  }
+
   /// Says a notice about the tab's load. The pane delivers it, and names the file when the tab is
   /// hidden.
   func notify(_ level: StatusLevel, _ text: String, delivery: AppletNotice.Delivery) {
@@ -1422,6 +1522,8 @@ final class ImageTab: ViewerTab {
 
   func refresh() {
     guard !closed else { return }
+
+    timeOpeningWait()
 
     defer {
       syncHiddenBackdrop()
@@ -1484,6 +1586,14 @@ final class ImageTab: ViewerTab {
 
     if isPlaying {
       segments.append(AppletSegment(symbolName: "play.fill", text: "Slideshow"))
+    }
+
+    if let openingWait, openingWait.isSlow, let folder {
+      // Each part's kind is given, since the drive may not answer a look at it.
+      let file = URL(fileURLWithPath: folder.path, isDirectory: true)
+        .appendingPathComponent(openingWait.name, isDirectory: false)
+
+      segments.append(.opening(file))
     }
 
     if let aside { segments.append(.opening(aside.file)) }

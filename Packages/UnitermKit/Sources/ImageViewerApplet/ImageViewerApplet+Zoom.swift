@@ -364,7 +364,7 @@ extension ImageTab {
     releaseTiles()
     content.zoom(.fit)
 
-    if let current = listing.current { beginLoad(of: current, bypassCache: true) }
+    loadShownAgain()
   }
 
   // MARK: Off screen

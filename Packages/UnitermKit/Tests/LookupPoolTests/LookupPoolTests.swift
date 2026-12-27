@@ -87,7 +87,7 @@ final class LookupPoolTests: XCTestCase {
 
     let share = rig.greeted(0)
 
-    guard case .list(_, _, let path) = rig.sent(share)[0] else { return XCTFail() }
+    guard case .list(_, _, let path, _) = rig.sent(share)[0] else { return XCTFail() }
 
     XCTAssertEqual(path.bytes, bytes)
   }

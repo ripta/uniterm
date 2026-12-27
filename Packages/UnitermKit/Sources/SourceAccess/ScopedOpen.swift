@@ -19,6 +19,9 @@ public enum ScopedOpenError: Error, Equatable, Sendable {
   /// Inside the scope, the system refused the read.
   case denied
 
+  /// Inside the scope, the folder a member was stepped to in is no longer at its path.
+  case otherFolder
+
   /// Inside the scope, links nested deeper than the walk follows.
   case tooManyLinks
 
@@ -69,8 +72,8 @@ public final class OpenedPath: @unchecked Sendable, Equatable {
   /// Which file a helper opened, set for a passed one.
   private let identity: FileIdentity?
 
-  private let scope: ReadScope
-  private let protected: ProtectedLocations
+  package let scope: ReadScope
+  package let protected: ProtectedLocations
 
   /// The scope's directories with their links resolved and their volumes asked, as they were when
   /// the path was opened. The walk that opened it resolved them off the main thread, so asking
@@ -108,6 +111,17 @@ public final class OpenedPath: @unchecked Sendable, Equatable {
 
   deinit {
     if passed == nil, descriptor >= 0 { Darwin.close(descriptor) }
+  }
+
+  /// Which file or folder was opened. Nil once the descriptor of one this process opened itself was
+  /// handed over.
+  public var openedIdentity: FileIdentity? {
+    if let identity { return identity }
+
+    var info = stat()
+    let open = fileDescriptor
+
+    return open >= 0 && fstat(open, &info) == 0 ? FileIdentity(info) : nil
   }
 
   /// The passed file, for a viewer's first read. Nil for a folder, for a path this process opened

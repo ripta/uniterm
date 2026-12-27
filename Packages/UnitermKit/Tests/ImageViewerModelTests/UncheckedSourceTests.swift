@@ -28,7 +28,7 @@ final class UncheckedSourceTests: XCTestCase {
         look: { path, ask in
           path == stalled ? .unchecked("The drive did not answer.") : await real.look(path, ask)
         },
-        follow: real.follow, make: real.make, watching: real.watching))
+        follow: real.follow, make: real.make, watching: real.watching, folders: real.folders))
   }
 
   private func load(

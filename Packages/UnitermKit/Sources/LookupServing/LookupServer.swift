@@ -115,14 +115,14 @@ public final class LookupServer: @unchecked Sendable {
         }
       }
 
-    case .list(let request, let watch, let path):
+    case .list(let request, let watch, let path, let folder):
       // Made on the reading thread, so a `stop` that follows always finds it.
       let watching = watch == 0 ? nil : folderWatch(watch)
 
       return answer(request) { [self] entry in
         let wanted = { !self.isWithdrawn(entry) }
         let failure = operations.list(
-          path,
+          path, of: folder,
           opened: { realPath in
             guard wanted() else { return false }
 
@@ -197,6 +197,18 @@ public final class LookupServer: @unchecked Sendable {
     case .openHeld(let request, let path):
       return answer(request) { [self] _ in
         switch operations.openHeld(path) {
+        case .success(let opened):
+          return Reply(
+            .opened(request: request, facts: opened.facts), descriptor: opened.descriptor)
+
+        case .failure(let failure):
+          return failed(request, failure, at: path)
+        }
+      }
+
+    case .openMember(let request, let path, let folder):
+      return answer(request) { [self] _ in
+        switch operations.openMember(path, of: folder) {
         case .success(let opened):
           return Reply(
             .opened(request: request, facts: opened.facts), descriptor: opened.descriptor)

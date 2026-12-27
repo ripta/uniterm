@@ -43,7 +43,7 @@ public struct DiskFileLooking: FileLooking {
     case .posix(let code):
       return .refused(code)
 
-    case .notRegularFile:
+    case .notRegularFile, .otherFolder:
       return .unchecked
     }
   }

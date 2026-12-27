@@ -751,7 +751,8 @@ let package = Package(
     .testTarget(
       name: "WindowKitTests",
       dependencies: [
-        "SourceTestSupport", "FileWatching", "FileWatchingTestSupport",
+        "SourceTestSupport", "ImageViewerModel", "HelperHost", "FileWatching",
+        "FileWatchingTestSupport",
         "RoutingTestSupport", "DirectoryTestSupport", "LookupHelper", "LookupPool",
         "LookupTestSupport", "LookupWire",
         "WindowKit", "Theme", "Preferences", "StatusKit", "AppletKit", "PaneModel", "LayoutKit",

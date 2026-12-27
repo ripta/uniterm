@@ -55,6 +55,11 @@ public final class WindowScripting: ScriptWindowAPI {
     { path, scope in await ScopedLookupOpen.open(path: path, in: scope, over: pool) }
   }
 
+  /// What the app finds the images of a run's input folder with.
+  public nonisolated static func imageFolderLookup(over pool: LookupPool) -> ImageFolderLookup {
+    HelperImageFolderLookup.over(pool)
+  }
+
   private let windows: WindowSet
 
   private var identities: PlaceIdentities { windows.placeIdentities }
@@ -1491,6 +1496,7 @@ public final class WindowScripting: ScriptWindowAPI {
       schemaVersion: AppletSchemaVersion(Int(schemaVersion.major), Int(schemaVersion.minor)),
       name: command, arguments: parsed)
 
+    let findsImages = windows.imageFolderLookup
     let paths = controller.dispatcher.pathArguments(of: submission, for: applet)
     let opened = try await open(
       paths, for: caller, in: access(), noticedIn: controller, stillAllowed: stillAllowed)
@@ -1534,7 +1540,9 @@ public final class WindowScripting: ScriptWindowAPI {
             identity: grant, permissions: Self.appletPermissions(powers()),
             standing: standing.map { Self.appletPermissions($0()) },
             inputFolder: inputFolder().map {
-              AppletInputFolder(folder: $0.folder, comparison: $0.comparison, protected: .current)
+              AppletInputFolder(
+                folder: $0.folder, comparison: $0.comparison, protected: .current,
+                lookup: findsImages)
             },
             budget: budget,
             ownsPaneGroup: controller?.owner(of: pane) == GroupOwner(connection: caller.connection))

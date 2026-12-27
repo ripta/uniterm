@@ -219,10 +219,18 @@ extension ImageTab {
 
     try requireRoom()
 
-    let wanted = listing.target(for: step).map { listing.images[$0].name } ?? listing.current?.name
+    let target = listing.target(for: step)
+    let wanted = target.map { listing.images[$0].name } ?? listing.current?.name
     let reply = try started(.step, wanted: wanted)
 
     self.step(step)
+
+    // At an end of the order nothing moves, so a selected image that could not be checked is not
+    // going to show.
+    if target == nil, let uncheckedName, uncheckedName != committedName {
+      failRemote(.unreadable, path: nil)
+    }
+
     observeRemote()
 
     return reply

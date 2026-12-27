@@ -90,7 +90,7 @@ final class SourceLoaderTests: XCTestCase {
     let loaded = try await load(folder).get()
 
     XCTAssertEqual(
-      try loaded.folder?.list(supporting: SupportedImageTypes(), sort: .name).get(), [])
+      try loaded.folder?.listNow(supporting: SupportedImageTypes(), sort: .name).get(), [])
     XCTAssertTrue(
       SourceLoadFailure.noImages(folder: folder.path).localizedDescription.contains("no images"))
   }

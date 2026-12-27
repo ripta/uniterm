@@ -1,5 +1,6 @@
 import AppKit
 import AppletKit
+import AppletTestSupport
 import DocumentTestSupport
 import HelperHost
 import XCTest
@@ -82,7 +83,8 @@ final class PageDrawCostTests: XCTestCase {
         size: NSSize(width: 1280, height: 720))
 
       rig.inputFolder = AppletInputFolder(
-        folder: folder, comparison: .exact, protected: ProtectedLocations(home: folder + "/home"))
+        folder: folder, comparison: .exact, protected: ProtectedLocations(home: folder + "/home"),
+        lookup: diskImageFolderLookup)
 
       let start = clock.now
 

@@ -24,7 +24,7 @@ final class FolderListingTests: XCTestCase {
       throw XCTSkip("the folder did not open")
     }
 
-    return try opened.list(supporting: types, sort: sort).get()
+    return try opened.listNow(supporting: types, sort: sort).get()
   }
 
   /// Catches a byte-order sort. Finder puts `img2` before `img10`, and the folder listing must too.

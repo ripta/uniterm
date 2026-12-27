@@ -142,6 +142,14 @@ on uniterm. A helper takes that call out of uniterm, for the lookups it does.
   "Retries" section of `CLAUDE.md` lets only a user's own action do. Run best guess, 2026-12-26, which the user has not
   ruled on.
 
+- ADR-07 P1: a viewer's bookmark lookups, and the image viewer's listings, link lookups, and opens, those of the images
+  of a run's folder included, share their drive's helper and its calls with other panes' lookups. Enough of them stuck on
+  one drive hold back other panes' lookups on that drive. Run best guess, 2026-12-27, which the user has not ruled on.
+- ADR-05 P4: after a viewer's tab has closed, the end of its file watch can still close descriptors, or finish a look at
+  the file, in the helper, and nothing shows it. At most 8 closes run at once in one helper, and each watch holds at most
+  one look. Neither is bounded in time. Such a call does not make a helper stuck, so it can stay until the helper ends.
+  None was seen to hang. Run best guess, 2026-12-27, which the user has not ruled on.
+
 ## Design Decisions (Settled)
 
 ### The helper does every folder and file lookup
@@ -1003,7 +1011,7 @@ Amended 2026-12-25; see Decision Log.
 
 ### M8: Viewers' watches, bookmarks, and folder listings
 
-**Status:** IN PROGRESS
+**Status:** DONE
 
 - A viewer's watch on a file on a dead drive holds no thread in uniterm, and its stop does not wait.
 - After a crash, a viewer's watch on its file returns at once. After uniterm ends a helper, it returns when the pane is
@@ -1015,8 +1023,8 @@ Amended 2026-12-25; see Decision Log.
 **As built:**
 
 - M8 is built in four parts. The first moves a viewer's lookups of its stored path and bookmark, and its Trash check,
-  to the helper. The third moves the watches of the text and map viewers. The image viewer's folder listings, and the
-  opens of the files themselves, are still to move.
+  to the helper. The third moves the watches of the text and map viewers. The fourth moves the image viewer's folder
+  listings and its opens.
 - All four viewers find a file again through the helpers, and no viewer falls back to a lookup of its own. The message
   version is 8.
 - The helper says whether what a bookmark found is in a Trash, and judges it before it opens the file. The read-only
@@ -1108,6 +1116,70 @@ Amended 2026-12-25; see Decision Log.
 - With a frozen NFS server in the VM, a text tab and a map tab on the share waited, and a change to a local file showed
   in another tab in 0.2 seconds. Closing the two tabs took 0.03 seconds, and the share's helper was gone 4 seconds later.
   A frozen SMB server was not tried.
+- The fourth part lists an image folder through the helper, and the helper opens the first image, each step, and each
+  prefetched image. It passes each file open. The message version is 11. The image viewer watches no folder and no file,
+  as before, so it had no watch to move.
+- A listing and each open of an image name the folder that was listed, and the helper refuses another folder at that
+  path. A listed name that is a link is followed, by the drive it leads to.
+- A folder that was renamed or replaced is listed again. What stands at its path is listed first. The bookmark is
+  followed only when no folder is there, and never into a Trash. While the list is made, the shown image stays, and the
+  last step asked for wins once it ends. A list that fails keeps the image, names it, and offers Try Again, which starts
+  over. A program's folder is never listed again, so its message offers no Try Again. A program's folder that is gone is
+  reported once, and its images are not dropped from the list one at a time.
+- A step that could not be checked keeps the shown image, stays on the name that was asked for, and offers Try Again in
+  a bar over the image. A slideshow stops there. Reload Folder tries the image again. A program's next, previous, first,
+  or last that meets such a step ends with an error.
+- A step that has shown nothing for half a second names the image it is opening in the status bar, and says it once to
+  VoiceOver. A slideshow and a hidden tab do not announce it.
+- A step onto an image that is being prefetched asks for it again at the usual priority.
+- The images of a program's run folder, which a slide shows, are found through the helpers too. Their contents are read
+  in uniterm. Each lookup of them asks as a pane's. A folder of the run must still be its own real path, compared as its
+  approval compared it.
+- A list that waits on a link delivers what it knows after half a second.
+- Before this part, a tab that stepped onto a prefetched or cached image kept the file of an earlier image open. It no
+  longer does. A test found it.
+- A load of a chosen or sent image asked the decoder for two decodes when its queue was idle, and its time bound did not
+  start at the send. A refused decode asked again without end and crashed uniterm. Both predate this milestone, and a
+  test that failed once under load led to them.
+- How each check above is met:
+  - A watch on a dead drive: the third part, for the text and map viewers. The data and image viewers watch nothing.
+  - A watch after a crash or an end: the third part.
+  - The places kept for a terminal's folder check: every lookup of a viewer asks as a pane's, the image viewer's
+    listings and opens included.
+  - A moved file and the Trash: the first part.
+  - Stepping: "steps through a folder's images as before" is not fully met, its words stand, and the user has not
+    ruled. A dead drive delayed no step in another folder in the frozen checks below. Images step in the same order, with
+    the same filter, hidden files, and limits. Stepping differs from before in five ways. A folder that was renamed or
+    replaced is listed again. A link is listed once it has been looked up, or by its name after 2 seconds with no answer.
+    A step that could not be checked keeps the image shown, where a failed open used to drop the image from the list. A
+    held or slow step shows no new image until its open ends. A slideshow waits for the open under way.
+- In a macOS 26.6.2 VM, a window held a text tab, a map tab, and an image folder on a frozen share, with a second image
+  folder and a text tab on the local disk. NFS was mounted hard. With the NFS server frozen, a step in the local folder
+  showed within 0.6 seconds, a change to the local text file showed, and Escape and the arrow keys were taken. A step in
+  the share's folder to an image that was not prefetched kept the shown image and was still waiting after 15 seconds,
+  with no message. Stepping back showed at once.
+- Closing the three panes of the share took 0.1 seconds each, and the share's helper was gone 8 seconds after the last.
+  Quitting took 0.2 seconds, and no helper was left.
+- With the SMB server frozen, the same steps, closes, and quit behaved the same. The share's helper, which uniterm had
+  ended, stayed after its panes closed and after uniterm quit. It was gone 7 to 14 seconds after the server answered.
+- With the share mounted soft over NFS, a step said after 6 seconds that the image could not be checked, and kept the
+  image shown. Try Again showed the image once the server answered.
+- With the NFS server frozen under a hard mount, a step that waited said "Opening c.png" in the status bar, in light and
+  dark. A slideshow waited the same way for 25 seconds. Escape and the arrow keys were taken, and a step back to a held
+  image showed. After the server answered, the last image asked for showed.
+- A message that a restored tab posts for information goes to the message history and not to the status bar, by the
+  existing rule for restored tabs. That holds for the message that a folder was listed again, so a user who steps in a
+  restored tab sees the list change and no message on the bar.
+- In the VM, an image tab that had just opened its folder held one descriptor in uniterm, for the shown image, and none
+  for the folder. After a step to a prefetched image it held none. By the code it held two before. This was not measured
+  before the change. [The bug on open files](../bugs/20261225-about-a-hundred-viewer-tabs-can-use-up-the-open-file-limit.md)
+  stays open for many image tabs.
+- Left for M9, which are all reads, and the file facts that come with them:
+  - The image decoder's read of the passed file, and uniterm's `fstat` and path lookup on a passed or checked file.
+  - A text tab's and a map's reload of its file, a workbook's sheets, the map's read of its file before a save, and the
+    data viewer's table load.
+  - The read of an image in a program's run folder, and the reads of saved tab files.
+  - The looks by path that the data viewer and other viewers make of a file that they have read.
 
 ### M9: Viewers' reads take turns for each drive
 
@@ -1556,6 +1628,41 @@ Amended 2026-12-25; see Decision Log.
   listings and opens. A restored tab that is not selected still loads only when it is selected.
 - 2026-12-26 (run best guess, correctness fix): a change of a file's mode, owner, or group counts as a change. A viewer
   could not notice that a file it could not read was unlocked.
+
+- 2026-12-27 (run best guess): each listing and each open of an image names the folder that was listed, by device and
+  inode, and the helper opens through that folder or refuses. The message version is 11. uniterm so holds no descriptor
+  of a folder. A folder held open in the helper would cost a descriptor for each tab and be lost at a crash.
+- 2026-12-27 (run best guess): a folder that was renamed or replaced is listed again once, with a message. A folder at
+  the path is listed, so a replaced folder shows what is there now. With no folder there, the bookmark says where it
+  went, so a renamed folder is followed. It is never followed into a Trash. Before, uniterm held the folder open, so a
+  step followed a rename, and stepped on in a folder that had been replaced. A second change before an image opens is
+  reported and not followed. A program's folder is reported and never found again, since another path could widen what
+  the program may read.
+- 2026-12-27 (run best guess): while a folder is listed again, a step is only remembered, and the last one asked for is
+  taken once the list is there. A dead end offers the user's Try Again, which starts over. A program's folder offers
+  none, since nothing there can help. A program's step that waits on any of these ends with an error.
+- 2026-12-27 (run best guess): Reload Folder tries again the image of a step that could not be checked, since it is the
+  command for the button's action.
+- 2026-12-27 (run best guess): a step that has shown nothing for half a second says "Opening <name>" in the status bar,
+  in the viewers' own words for an open. The position in the status bar already names the image asked for, and would
+  otherwise read as the shown one's. It is announced once, and not during a slideshow, which would speak at each image.
+- 2026-12-27 (run best guess): a step onto an image that is being prefetched withdraws the prefetch and asks again at the
+  usual priority. No message changes a lookup's priority once it is asked.
+- 2026-12-27 (run best guess, correctness fix): a run's folder is compared with its real path as its approval compared
+  it, so on a volume that tells case apart a link to a name of another case covers nothing.
+- 2026-12-27 (run best guess): the check "steps through a folder's images as before" is not fully met, and its words
+  stay. The As built block lists the differences.
+- 2026-12-27 (run best guess): a link in an image folder is listed once it has been looked up. When no link has
+  answered for 2 seconds, the rest are listed by name, with the link's own date. Listing every link by name first, and
+  correcting it later, would move rows and the selection under the user. What is known is delivered after half a second,
+  and the shown image stays where the user is.
+- 2026-12-27 (run best guess): a step that could not be checked keeps the shown image and the selected name, stops a
+  slideshow, and offers Try Again. Nothing asks for that image again without the user.
+- 2026-12-27 (run best guess): a step withdraws the open of the step before. A held arrow key on a slow drive so shows
+  no new image until it is released, and opens do not pile up.
+- 2026-12-27 (run best guess): a slideshow waits for the open under way, so it passes over no image of a slow drive.
+- 2026-12-27 (run best guess): the images of a program's run folder are found through the helpers, under a read scope of
+  that folder. The folder must still be its own real path, as the walk in uniterm required.
 
 ## References
 

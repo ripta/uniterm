@@ -46,7 +46,8 @@ final class LookupOperationsTests: XCTestCase {
 
     XCTAssertEqual(operations.info(through).failure, loop)
     XCTAssertEqual(
-      operations.list(linkedFolder, opened: { _ in true }, wanted: { true }) { _ in }, loop)
+      operations.list(linkedFolder, of: nil, opened: { _ in true }, wanted: { true }) { _ in }, loop
+    )
     XCTAssertEqual(operations.open(linkedFile).failure, loop)
     XCTAssertEqual(operations.open(linkedFolder).failure, loop)
     XCTAssertEqual(operations.open(through).failure, loop)
@@ -127,6 +128,70 @@ private struct Listed {
 
   var entries: [LookupEntry] {
     batches.joined().sorted { $0.name.lexicographicallyPrecedes($1.name) }
+  }
+}
+
+extension LookupOperationsTests {
+  private func identity(_ text: String) throws -> LookupFolderID {
+    let info = try operations.info(path(text)).get()
+
+    return LookupFolderID(device: info.device, inode: info.inode)
+  }
+
+  /// Catches a member read from a folder that took the listed one's path, and a folder that is gone
+  /// reported as a missing file.
+  func testAMemberOpensOnlyThroughTheFolderItNames() throws {
+    let inner = folder + "/inner"
+    let listed = try identity(inner)
+    let member = try path(inner + "/notes.txt")
+
+    let opened = try operations.openMember(member, of: listed).get()
+    let descriptor = try XCTUnwrap(opened.descriptor)
+
+    defer { Darwin.close(descriptor) }
+
+    XCTAssertEqual(opened.facts.info.kind, .regularFile)
+    XCTAssertFalse(opened.facts.passesFolder)
+
+    XCTAssertEqual(rename(inner, folder + "/moved"), 0)
+    XCTAssertEqual(operations.openMember(member, of: listed).failure, .otherFolder)
+
+    XCTAssertEqual(mkdir(inner, 0o700), 0)
+    try Data("other".utf8).write(to: URL(fileURLWithPath: inner + "/notes.txt"))
+    XCTAssertEqual(operations.openMember(member, of: listed).failure, .otherFolder)
+  }
+
+  /// Catches a member that is a link followed by the open, or one that is no file opened.
+  func testAMemberThatIsALinkOrNoFileIsRefused() throws {
+    let listed = try identity(folder)
+
+    XCTAssertEqual(
+      operations.openMember(try path(folder + "/to-file"), of: listed).failure, .posix(ELOOP))
+    XCTAssertEqual(
+      operations.openMember(try path(folder + "/inner"), of: listed).failure,
+      .notRegularFile(.folder))
+    XCTAssertEqual(
+      operations.openMember(try path(folder + "/gone"), of: listed).failure, .posix(ENOENT))
+  }
+
+  /// Catches a listing that reads the names of a folder that took the listed one's path.
+  func testAListingOfAnotherFolderReadsNoName() throws {
+    let inner = folder + "/inner"
+    let listed = try identity(inner)
+
+    XCTAssertEqual(rename(inner, folder + "/moved"), 0)
+    XCTAssertEqual(mkdir(inner, 0o700), 0)
+
+    var read = false
+    let failure = operations.list(
+      try path(inner), of: listed,
+      opened: { _ in
+        read = true
+        return true
+      }, wanted: { true }, batch: { _ in read = true })
+
+    XCTAssertEqual(failure, .otherFolder)
+    XCTAssertFalse(read)
   }
 }
 
@@ -349,7 +414,7 @@ extension LookupOperationsTests {
 
     let wanted: () -> Bool = { true }
 
-    listed.failure = operations.list(try path(text), opened: opened, wanted: wanted) {
+    listed.failure = operations.list(try path(text), of: nil, opened: opened, wanted: wanted) {
       listed.batches.append($0)
     }
 
@@ -467,7 +532,7 @@ extension LookupOperationsTests {
     }
 
     XCTAssertNil(
-      operations.list(try path(folder), opened: { _ in false }, wanted: { true }) { _ in
+      operations.list(try path(folder), of: nil, opened: { _ in false }, wanted: { true }) { _ in
         XCTFail("a batch was given")
       })
   }

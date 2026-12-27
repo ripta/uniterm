@@ -50,7 +50,7 @@ struct HelperFileLooking: FileLooking {
     case .unchecked(let reason):
       return Self.givesUp(reason) ? .givenUp(reason.message) : .unchecked
 
-    case .yes, .no(.notRegularFile):
+    case .yes, .no(.notRegularFile), .no(.otherFolder):
       return .unchecked
     }
   }
@@ -81,7 +81,7 @@ struct HelperFileLooking: FileLooking {
     case .unchecked(let reason):
       return Self.givesUp(reason) ? .givenUp(reason.message) : .unchecked
 
-    case .yes, .no(.notRegularFile):
+    case .yes, .no(.notRegularFile), .no(.otherFolder):
       return .unchecked
     }
   }

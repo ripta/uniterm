@@ -225,13 +225,14 @@ final class PaneFactory {
     settings: HelperSettings? = nil, scanPace: ScanPace = ScanPace(),
     sleeper: ManualSleeper? = nil, startDirectory: String? = nil,
     helperBudget: ImageHelperBudget = ImageHelperBudget(limit: 8 << 30, floor: 1 << 30),
-    bitmapBudget: ImageBitmapBudget = ImageBitmapBudget(limit: 1 << 30, floor: 256 << 20)
+    bitmapBudget: ImageBitmapBudget = ImageBitmapBudget(limit: 1 << 30, floor: 256 << 20),
+    sources: SourceResolver = .testing()
   ) -> ImageViewerApplet {
     ImageViewerApplet(
       startDirectory: startDirectory ?? folder.path, settings: settings ?? Harness.settings(),
       helperBudget: helperBudget, bitmapBudget: bitmapBudget, scanPace: scanPace,
       slideshowSleep: Self.sleep(sleeper), directories: DirectoryResolver.testing(),
-      sources: .testing())
+      sources: sources)
   }
 
   func restored(

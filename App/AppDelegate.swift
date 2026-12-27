@@ -849,6 +849,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     windowSet = windows
     windows.childRegistrar = childGuard
     windows.scopedOpener = WindowScripting.scopedOpener(over: lookupPool)
+    windows.imageFolderLookup = WindowScripting.imageFolderLookup(over: lookupPool)
     windows.folderResolver = LookupFolderResolver.resolving(over: lookupPool)
 
     // UI tests set `UNITERM_PRESENTER_DISPLAYS` to `one`. The presenter then sees one display, so a

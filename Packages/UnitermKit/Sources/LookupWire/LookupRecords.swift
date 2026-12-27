@@ -12,6 +12,17 @@ public enum LookupKind: UInt8, Sendable, Equatable {
   case unknown = 8
 }
 
+/// Which folder a request means, so another one that has taken its path is not mistaken for it.
+public struct LookupFolderID: Equatable, Sendable {
+  public var device: UInt64
+  public var inode: UInt64
+
+  public init(device: UInt64, inode: UInt64) {
+    self.device = device
+    self.inode = inode
+  }
+}
+
 /// What the helper found at a path.
 public struct LookupInfo: Equatable, Sendable {
   /// What the name is. A link is `link`, whatever it leads to, since nothing follows it.
@@ -141,6 +152,9 @@ public enum LookupFailure: Error, Equatable, Sendable {
 
   /// An open was asked of something that holds no data to read, such as a folder or a FIFO.
   case notRegularFile(LookupKind)
+
+  /// The folder the request named is not the one at the path, or nothing is there.
+  case otherFolder
 
   /// True for what a file system says of a path it really looked at. Anything else, such as a
   /// server that did not answer, says nothing about the path.

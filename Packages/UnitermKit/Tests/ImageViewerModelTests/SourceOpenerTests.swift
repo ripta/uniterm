@@ -1,10 +1,13 @@
 import Darwin
 import ImageTestSupport
 import SourceAccess
+import SourceTestSupport
 import XCTest
 
 @testable import ImageViewerModel
 
+/// The open of a path the user named, which the helper makes. These run its own calls in the test
+/// process.
 final class SourceOpenerTests: XCTestCase {
   private var folder: URL!
 
@@ -16,13 +19,19 @@ final class SourceOpenerTests: XCTestCase {
     try? FileManager.default.removeItem(at: folder.deletingLastPathComponent())
   }
 
+  private let access = FolderAccess.testing()
+
+  private func open(_ path: String) async -> Result<PathOpening, SourceAccessError> {
+    await access.open(path, SourceAsk())
+  }
+
   /// Catches a named pipe blocking the worker. The open is non-blocking, so it returns at once with
   /// the regular-file refusal, and no reader ever has to appear on the other end.
   func testANamedPipeIsRefusedWithoutBlocking() async throws {
     let fifo = folder.appendingPathComponent("pipe.png").path
     XCTAssertEqual(mkfifo(fifo, 0o600), 0)
 
-    let result = await Task.detached { SourceOpener.open(path: fifo) }.value
+    let result = await open(fifo)
 
     guard case .failure(.notARegularFile(_, let kind)) = result else {
       return XCTFail("a pipe was accepted: \(result)")
@@ -31,29 +40,26 @@ final class SourceOpenerTests: XCTestCase {
     XCTAssertEqual(kind, "a pipe")
   }
 
-  /// Catches a symlink to a pipe passing as a file. The check reads the opened descriptor, which is
-  /// the pipe, whatever the path looked like.
-  func testASymlinkToAPipeIsRefused() throws {
+  /// Catches a symlink to a pipe passing as a file.
+  func testASymlinkToAPipeIsRefused() async throws {
     let fifo = folder.appendingPathComponent("pipe").path
     let link = folder.appendingPathComponent("link.png").path
     XCTAssertEqual(mkfifo(fifo, 0o600), 0)
     try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: fifo)
 
-    guard case .failure(.notARegularFile) = SourceOpener.open(path: link) else {
+    guard case .failure(.notARegularFile) = await open(link) else {
       return XCTFail("a symlinked pipe was accepted")
     }
   }
 
-  /// Catches the regular-file check running on the path. A file opened as a regular file stays one
-  /// when its path is replaced by a pipe afterwards, and the descriptor still reads the original.
-  /// The check is on the descriptor, so a swap after it cannot change what the helper receives.
-  func testTheCheckIsOnTheDescriptorNotThePath() throws {
+  /// Catches a shown file read by its path again. What was opened stays what is read when the path
+  /// is replaced by a pipe afterwards.
+  func testAnOpenedFileStaysTheFileThatWasOpened() async throws {
     let file = folder.appendingPathComponent("a.png")
     try ImageFixtures.png().write(to: file)
 
-    guard case .success(.file(let opened)) = SourceOpener.open(path: file.path) else {
-      return XCTFail("a regular file was refused")
-    }
+    let opening = try await open(file.path).get()
+    let opened = try XCTUnwrap(OpenedImageFile(opening, path: file.path))
 
     try FileManager.default.removeItem(at: file)
     XCTAssertEqual(mkfifo(file.path, 0o600), 0)
@@ -65,9 +71,9 @@ final class SourceOpenerTests: XCTestCase {
     XCTAssertEqual(opened.size, ImageFixtures.png().count)
   }
 
-  /// Catches a folder listing that follows the path after the folder was opened. The listing and
-  /// the files come from the descriptor, so replacing the path with another folder changes neither.
-  func testAFolderListsAndOpensThroughItsDescriptor() throws {
+  /// Catches a step that reads whatever has taken the listed folder's path. Nothing is listed or
+  /// opened in the other folder, and the caller is told that the folder is not there.
+  func testAFolderSwappedAtItsPathIsRefused() async throws {
     try ImageFixtures.write(ImageFixtures.png(), named: "mine.png", in: folder)
 
     guard case .success(.folder(let opened)) = SourceOpener.open(path: folder.path) else {
@@ -77,26 +83,34 @@ final class SourceOpenerTests: XCTestCase {
     let moved = folder.deletingLastPathComponent().appendingPathComponent("moved")
     try FileManager.default.moveItem(at: folder, to: moved)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
-    try ImageFixtures.write(ImageFixtures.png(), named: "theirs.png", in: folder)
+    try ImageFixtures.write(ImageFixtures.png(), named: "mine.png", in: folder)
     defer { try? FileManager.default.removeItem(at: moved) }
 
-    XCTAssertEqual(
-      try opened.list(supporting: SupportedImageTypes(), sort: .name).get().map(\.name),
-      ["mine.png"])
+    let listed = await opened.list(supporting: SupportedImageTypes(), sort: .name)
+    let member = await opened.openFile(named: "mine.png")
 
-    guard case .success = opened.openFile(named: "mine.png") else {
-      return XCTFail("the file in the opened folder was not found")
+    XCTAssertEqual(listed, .failure(.replaced))
+
+    guard case .failure(.replaced) = member else {
+      return XCTFail("a file of the other folder was opened")
+    }
+  }
+
+  /// Catches a name that leads out of the folder.
+  func testANameWithASlashIsRefused() async throws {
+    guard case .success(.folder(let opened)) = SourceOpener.open(path: folder.path) else {
+      return XCTFail("a folder was refused")
     }
 
-    guard case .failure = opened.openFile(named: "../theirs.png") else {
+    guard case .failure = await opened.openFile(named: "../theirs.png") else {
       return XCTFail("a name with a slash was opened")
     }
   }
 
   /// Catches a missing path reporting anything but the shared missing-file message.
-  func testAMissingPathIsReportedAsMissing() {
-    guard
-      case .failure(.missing) = SourceOpener.open(path: folder.appendingPathComponent("no").path)
-    else { return XCTFail("a missing path was not reported missing") }
+  func testAMissingPathIsReportedAsMissing() async {
+    guard case .failure(.missing) = await open(folder.appendingPathComponent("no").path) else {
+      return XCTFail("a missing path was not reported missing")
+    }
   }
 }

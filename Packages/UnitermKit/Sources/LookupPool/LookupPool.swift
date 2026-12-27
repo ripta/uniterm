@@ -216,10 +216,13 @@ public final class LookupPool: @unchecked Sendable {
   }
 
   /// Starts a lookup.
+  ///
+  /// With `folder`, a listing reads only that folder, and an open reads only a name of it. Another
+  /// folder at the path is `LookupFailure.otherFolder`.
   @discardableResult
   public func start(
     _ lookup: Lookup, for asker: LookupAsker, priority: LookupPriority = .normal,
-    links: LookupLinks = .follow, skippingRestartWait: Bool = false,
+    links: LookupLinks = .follow, skippingRestartWait: Bool = false, folder: LookupFolderID? = nil,
     deliver: @escaping @Sendable (LookupEvent) -> Void
   ) -> LookupTicket {
     lock.lock()
@@ -233,6 +236,7 @@ public final class LookupPool: @unchecked Sendable {
     request.priority = priority
     request.linkRule = links
     request.skipsRestartWait = skippingRestartWait
+    request.folder = folder
 
     requests[ticket.number] = request
 
@@ -249,7 +253,7 @@ public final class LookupPool: @unchecked Sendable {
   /// need `start`.
   public func answer(
     _ lookup: Lookup, for asker: LookupAsker, priority: LookupPriority = .normal,
-    links: LookupLinks = .follow, skippingRestartWait: Bool = false
+    links: LookupLinks = .follow, skippingRestartWait: Bool = false, folder: LookupFolderID? = nil
   ) async -> LookupAnswer {
     let waiting = LookupWaiting()
 
@@ -259,7 +263,7 @@ public final class LookupPool: @unchecked Sendable {
 
         let ticket = start(
           lookup, for: asker, priority: priority, links: links,
-          skippingRestartWait: skippingRestartWait
+          skippingRestartWait: skippingRestartWait, folder: folder
         ) { event in
           if case .finished(let answer) = event { waiting.resume(answer) }
         }
@@ -566,6 +570,15 @@ public final class LookupPool: @unchecked Sendable {
     guard request.links <= limits.links else {
       walkFailed(request, .no(.posix(ELOOP)))
       return
+    }
+
+    // A member that is a link leads elsewhere, where the folder it was listed in says nothing. A
+    // link above it leaves the expectation, since the folder it leads to still has to be that one.
+    if walk.remaining.isEmpty {
+      switch request.lookup {
+      case .open, .openHeld: request.folder = nil
+      default: break
+      }
     }
 
     if target.first == UInt8(ascii: "/") { walk.resolved = [] }

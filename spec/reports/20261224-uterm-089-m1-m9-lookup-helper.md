@@ -709,3 +709,35 @@ tab files come last.
   keyboard that arrives at a pane counts as the user's arrival, even when a program moved it there.
 - **The check of file URLs:** `scripts/check-file-url-kind.sh` now sees a call inside a string interpolation. One call
   in the image viewer is corrected. This is a commit of its own.
+
+### Images, and the end of M8
+
+- **What it does:** the image viewer lists its folder, steps, prefetches, and opens images through the drive's lookup
+  helper. uniterm holds no descriptor for the folder. A step that could not be checked keeps the shown image and offers
+  Try Again. After half a second of waiting, the status bar says which image is being opened.
+- **Frozen servers in the VM:** with a text tab, a map tab, and an image folder on the share, a step in a local folder
+  and the closing of each tab were taken at once. uniterm quit in 0.2 seconds on NFS and on SMB. On NFS the share's
+  helper was gone within 8 seconds of the last close. On SMB one ended helper stayed until the server answered, and was
+  gone 7 to 14 seconds after that. The first runs were before the review fixes. The waiting step and a slideshow were
+  repeated on NFS after them.
+- **Checks on the final files:** `make fmt`, `make lint`, and `make check` pass. The full package run had 9,014 tests,
+  49 skipped and no failures. `ImageViewerUITests` and `PresentationUITests` had 30 tests and no failures. Before the
+  last round, those two with `FileOpenUITests` had 47 tests, the sandbox run 36, and fuzz 37, with no failures.
+- **Reviews:** two, and an ADR check over all of M8. No way was found for a program to read more than before. Fixed
+  after them: a program's folder that was renamed emptied the listing, a script's step that failed never ended its
+  handle, a failed new listing left the wrong name, a step during a new listing was overridden, and Reload did not try
+  an unchecked image again.
+- **An older bug, fixed:** an image that loads aside could be asked for twice, and a refused one crashed uniterm. One
+  test failed under load and led to it. The fix is a commit of its own.
+- **Accepted check not fully met:** "steps through a folder's images as before". As built lists the differences. The
+  user has not ruled.
+- **Not built:** the image viewer watched neither its folder nor its image before, so there was no watch to move. Adding
+  one is the user's decision.
+- **Questions for the user:** whether the image viewer should watch its folder and image, and whether the messages of a
+  restored tab should show on the status bar once the user acts in it.
+- **ADR candidate:** something that could not be checked is an answer of its own. It is never read as missing, empty,
+  allowed, or refused. It started before M8.
+- **A false alarm:** a text file on the SMB test share showed a wrong last byte. The test server had written it so, as a
+  comparison of the bytes shows.
+- **M8 is done.** The commits are the ones under the headings above, and "Open and step through images in the lookup
+  helpers".

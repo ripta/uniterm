@@ -35,6 +35,9 @@ public struct LoadedSource: Sendable {
   /// protection. The pane shows the file and cannot step.
   public let folderNotListed: Bool
 
+  /// Why the folder could not be checked, when that is why it is not listed.
+  public var folderUnchecked: String?
+
   /// The image to show now. Nil when only the scan can say which one, as for a folder opened
   /// fresh, or a restore whose stored image is gone.
   public let image: OpenedImageFile?
@@ -75,7 +78,7 @@ public enum SourceLoadFailure: Error, Sendable, Equatable, LocalizedError {
   }
 }
 
-/// Finds, opens, and lists a source. It touches the disk, so callers run it off the main thread.
+/// Finds and opens a source. Every path is looked at and opened by a lookup helper.
 public enum SourceLoader {
   @concurrent
   public static func load(
@@ -129,11 +132,17 @@ public enum SourceLoader {
 
     var opened: OpenedSource
 
-    switch checked.map({ SourceOpener.open($0, path: resolved.file.path) })
-      ?? SourceOpener.open(path: resolved.file.path)
-    {
+    let first: Result<OpenedSource, SourceAccessError>
+
+    if let checked {
+      first = SourceOpener.open(checked, path: resolved.file.path)
+    } else {
+      first = await open(resolved.file.path, sources, ask)
+    }
+
+    switch first {
     case .success(let source): opened = source
-    case .failure(let error): return .failure(.access(error))
+    case .failure(let error): return .failure(failure(error))
     }
 
     if let storedKind, kind(of: opened) != storedKind {
@@ -141,10 +150,17 @@ public enum SourceLoader {
 
       if case .failure(let error) = target { return .failure(failure(error)) }
 
-      guard case .success(let moved?) = target,
-        case .success(let source) = SourceOpener.open(path: moved),
-        kind(of: source) == storedKind
-      else {
+      guard case .success(let moved?) = target else {
+        return .failure(.kindChanged(path: path, expected: storedKind))
+      }
+
+      let found = await open(moved, sources, ask)
+
+      if case .failure(let error) = found, case .unchecked = error {
+        return .failure(failure(error))
+      }
+
+      guard case .success(let source) = found, kind(of: source) == storedKind else {
         return .failure(.kindChanged(path: path, expected: storedKind))
       }
 
@@ -154,7 +170,31 @@ public enum SourceLoader {
         movedFrom: moved)
     }
 
-    return loaded(opened, resolved: resolved, wanted: wanted, types: types, checked: checked)
+    return await loaded(
+      opened, resolved: resolved, wanted: wanted, types: types, checked: checked, sources: sources,
+      ask: ask)
+  }
+
+  private static func open(_ path: String, _ sources: SourceResolver, _ ask: SourceAsk) async
+    -> Result<OpenedSource, SourceAccessError>
+  {
+    switch await sources.folders.open(path, ask) {
+    case .failure(let error):
+      return .failure(error)
+
+    case .success(let opening):
+      if opening.isFolder {
+        let folder = SourceFolder(path: path, identity: opening.identity)
+
+        return .success(.folder(OpenedFolder(folder, access: sources.folders)))
+      }
+
+      guard let file = OpenedImageFile(opening, path: path) else {
+        return .failure(.permissionDenied(path: path))
+      }
+
+      return .success(.file(file))
+    }
   }
 
   /// A lookup that could not be made is told apart, since asking again may answer it.
@@ -187,7 +227,8 @@ public enum SourceLoader {
 
     switch opened.kind {
     case .folder:
-      guard let folder = OpenedFolder(scoped: opened, path: realPath) else {
+      guard let folder = OpenedFolder(scoped: opened, path: realPath, access: sources.folders)
+      else {
         return .failure(.access(.unreadable(path: realPath, reason: "it could not be opened")))
       }
 
@@ -202,19 +243,27 @@ public enum SourceLoader {
 
       let file: OpenedImageFile
 
-      switch SourceOpener.regularFile(descriptor: opened.takeDescriptor(), path: realPath) {
+      let protected = opened.protected
+
+      switch SourceOpener.file(opened, path: realPath) {
       case .success(let kept): file = kept
       case .failure(let error): return .failure(.access(error))
       }
 
       let parent = (realPath as NSString).deletingLastPathComponent
 
-      guard case .success(let container) = ScopedOpen.open(path: parent, in: scope),
-        let folder = OpenedFolder(scoped: container, path: parent)
+      let container = await sources.folders.scoped(parent, scope, protected, nil, SourceAsk())
+      var unchecked: String?
+
+      if case .failure(.unchecked(let reason)) = container { unchecked = reason }
+
+      guard case .success(let found) = container,
+        let folder = OpenedFolder(scoped: found, path: parent, access: sources.folders)
       else {
         return .success(
           LoadedSource(
-            resolved: resolved, kind: .file, folder: nil, folderNotListed: true, image: file))
+            resolved: resolved, kind: .file, folder: nil, folderNotListed: true,
+            folderUnchecked: unchecked, image: file))
       }
 
       return .success(
@@ -223,42 +272,43 @@ public enum SourceLoader {
     }
   }
 
-  /// Opens the image named `name` in `folder` off the calling thread, as a step or a prefetch
-  /// does. A file deleted since the scan reports as missing.
+  /// Opens the image named `name` in `folder`, as a step or a prefetch does. A file deleted since
+  /// the scan reports as missing.
   @concurrent
-  public static func openImage(in folder: OpenedFolder, named name: String) async -> Result<
-    OpenedImageFile, SourceAccessError
-  > {
-    folder.openFile(named: name)
+  public static func openImage(
+    in folder: OpenedFolder, named name: String, ask: SourceAsk = SourceAsk()
+  ) async -> Result<OpenedImageFile, FolderFailure> {
+    await folder.openFile(named: name, ask: ask)
   }
 
   private static func loaded(
     _ opened: OpenedSource, resolved: ResolvedSource, wanted: WantedImage?,
-    types: SupportedImageTypes, checked: CheckedFile?
-  ) -> Result<LoadedSource, SourceLoadFailure> {
+    types: SupportedImageTypes, checked: CheckedFile?, sources: SourceResolver, ask: SourceAsk
+  ) async -> Result<LoadedSource, SourceLoadFailure> {
     switch opened {
     case .file(let file):
       guard types.supports(fileName: file.name) else {
         return .failure(.notAnImage(name: file.name))
       }
 
-      var loaded = loadFile(file, resolved: resolved, wanted: wanted, types: types)
+      var loaded = await loadFile(
+        file, resolved: resolved, wanted: wanted, types: types, sources: sources, ask: ask)
 
       // A path that holds nothing now was left, not replaced.
-      if let checked, let now = FileIdentity.at(path: resolved.file.path), now != checked.identity,
-        case .success(var source) = loaded
+      if let checked,
+        case .file(let now, _) = await sources.folders.target(Data(resolved.file.path.utf8)),
+        now != checked.identity
       {
-        source.replacedSinceOpen = true
-        loaded = .success(source)
+        loaded.replacedSinceOpen = true
       }
 
-      return loaded
+      return .success(loaded)
 
     case .folder(let folder):
       var image: OpenedImageFile?
 
       if let wanted, types.supports(fileName: wanted.name),
-        case .success(let file) = folder.openFile(named: wanted.name)
+        case .success(let file) = await folder.openFile(named: wanted.name, ask: ask)
       {
         image = file
       }
@@ -273,14 +323,19 @@ public enum SourceLoader {
   /// A restore asks for the image that was showing, which may be a sibling of the stored file.
   private static func loadFile(
     _ file: OpenedImageFile, resolved: ResolvedSource, wanted: WantedImage?,
-    types: SupportedImageTypes
-  ) -> Result<LoadedSource, SourceLoadFailure> {
+    types: SupportedImageTypes, sources: SourceResolver, ask: SourceAsk
+  ) async -> LoadedSource {
     let parent = (file.path as NSString).deletingLastPathComponent
+    let container = await open(parent, sources, ask)
 
-    guard case .success(.folder(let folder)) = SourceOpener.open(path: parent) else {
-      return .success(
-        LoadedSource(
-          resolved: resolved, kind: .file, folder: nil, folderNotListed: true, image: file))
+    guard case .success(.folder(let folder)) = container else {
+      var unchecked: String?
+
+      if case .failure(.unchecked(_, let reason)) = container { unchecked = reason }
+
+      return LoadedSource(
+        resolved: resolved, kind: .file, folder: nil, folderNotListed: true,
+        folderUnchecked: unchecked, image: file)
     }
 
     var image: OpenedImageFile? = file
@@ -289,15 +344,14 @@ public enum SourceLoader {
       image = nil
 
       if types.supports(fileName: wanted.name),
-        case .success(let sibling) = folder.openFile(named: wanted.name)
+        case .success(let sibling) = await folder.openFile(named: wanted.name, ask: ask)
       {
         image = sibling
       }
     }
 
-    return .success(
-      LoadedSource(
-        resolved: resolved, kind: .file, folder: folder, folderNotListed: false, image: image))
+    return LoadedSource(
+      resolved: resolved, kind: .file, folder: folder, folderNotListed: false, image: image)
   }
 
   /// Where the wanted image would be in the folder the stored path used to be in, for when the

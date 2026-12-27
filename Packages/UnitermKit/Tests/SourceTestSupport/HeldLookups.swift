@@ -15,7 +15,7 @@ public actor LookupGate {
 
   public init() {}
 
-  func wait() async {
+  public func wait() async {
     let id = UUID()
 
     arrived += 1

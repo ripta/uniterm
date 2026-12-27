@@ -1068,7 +1068,7 @@ extension LookupAppMessage {
   /// The watch a listing or a watch request names, or 0.
   fileprivate var watch: UInt64 {
     switch self {
-    case .list(_, let watch, _), .watch(_, let watch, _): return watch
+    case .list(_, let watch, _, _), .watch(_, let watch, _): return watch
     default: return 0
     }
   }

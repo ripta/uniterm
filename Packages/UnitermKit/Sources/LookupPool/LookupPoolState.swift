@@ -72,6 +72,10 @@ extension LookupPool {
     var call: Call?
 
     var priority = LookupPriority.normal
+
+    /// The folder a listing or an open must find at the path.
+    var folder: LookupFolderID?
+
     var linkRule = LookupLinks.follow
 
     /// Set once the user asked for this by name, so no drive it is placed on waits to start a helper.
@@ -195,12 +199,19 @@ extension LookupPool {
       case .info: return .info(request: number, path: at)
       case .list(_, let watch):
         return .list(
-          request: number, watch: watch.map { $0.isStopped ? 0 : $0.number } ?? 0, path: at)
+          request: number, watch: watch.map { $0.isStopped ? 0 : $0.number } ?? 0, path: at,
+          of: request.folder)
       case .watch(_, let watch): return .watch(request: number, watch: watch.number, path: at)
       case .makeBookmark: return .makeBookmark(request: number, path: at)
       case .resolveBookmark(let data, _): return .resolveBookmark(request: number, bookmark: data)
-      case .open: return .open(request: number, path: at)
-      case .openHeld: return .openHeld(request: number, path: at)
+      case .open, .openHeld:
+        if let folder = request.folder {
+          return .openMember(request: number, path: at, of: folder)
+        }
+
+        if case .open = request.lookup { return .open(request: number, path: at) }
+
+        return .openHeld(request: number, path: at)
       case .reach(_, let names): return .reach(request: number, folder: at, names: names)
       }
     }

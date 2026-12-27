@@ -179,6 +179,7 @@ final class Recorder: @unchecked Sendable {
     case .yes(.unreached(let row, let code)): return "yes unreached \(row) \(code)"
     case .no(.posix(let code)): return "no \(code)"
     case .no(.notRegularFile(let kind)): return "no \(kind)"
+    case .no(.otherFolder): return "no other folder"
     case .unchecked(let reason): return "unchecked \(reason)"
     }
   }
@@ -196,7 +197,8 @@ extension LookupAppMessage {
   var request: UInt64 {
     switch self {
     case .hello: return 0
-    case .info(let request, _), .list(let request, _, _), .watch(let request, _, _),
+    case .info(let request, _), .list(let request, _, _, _), .watch(let request, _, _),
+      .openMember(let request, _, _),
       .makeBookmark(let request, _), .resolveBookmark(let request, _),
       .open(let request, _), .openHeld(let request, _), .withdraw(let request),
       .reach(let request, _, _):
@@ -213,7 +215,8 @@ extension LookupAppMessage {
     switch self {
     case .hello: return "hello"
     case .info(_, let path): return "info \(text(path))"
-    case .list(_, _, let path): return "list \(text(path))"
+    case .list(_, _, let path, _): return "list \(text(path))"
+    case .openMember(_, let path, _): return "open member \(text(path))"
     case .watch(_, _, let path): return "watch \(text(path))"
     case .stop: return "stop"
     case .makeBookmark(_, let path): return "makeBookmark \(text(path))"

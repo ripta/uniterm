@@ -339,8 +339,9 @@ extension LookupAppMessage {
   /// The path a request names, or nothing for one that names none.
   fileprivate var path: String {
     switch self {
-    case .info(_, let path), .list(_, _, let path), .watch(_, _, let path), .open(_, let path),
-      .openHeld(_, let path), .makeBookmark(_, let path), .reach(_, let path, _):
+    case .info(_, let path), .list(_, _, let path, _), .watch(_, _, let path), .open(_, let path),
+      .openHeld(_, let path), .openMember(_, let path, _), .makeBookmark(_, let path),
+      .reach(_, let path, _):
       return String(decoding: path.bytes, as: UTF8.self)
 
     case .hello, .stop, .resolveBookmark, .withdraw:
@@ -360,5 +361,64 @@ private final class SentMessages: @unchecked Sendable {
     if case .hello = message { return }
 
     lock.withLock { messages.append(message) }
+  }
+}
+
+/// The folder a request names, on the way through links, sent to real helpers.
+final class LookupPoolFolderTests: XCTestCase {
+  private var base = ""
+
+  override func setUpWithError() throws {
+    base = try scratchFolder(self)
+
+    let manager = FileManager.default
+
+    for name in ["/listed", "/elsewhere"] {
+      try manager.createDirectory(atPath: base + name, withIntermediateDirectories: true)
+    }
+
+    XCTAssertTrue(manager.createFile(atPath: base + "/listed/own", contents: Data("o".utf8)))
+    XCTAssertTrue(manager.createFile(atPath: base + "/elsewhere/kept", contents: Data("k".utf8)))
+    XCTAssertEqual(symlink("../elsewhere/kept", base + "/listed/link"), 0)
+    XCTAssertEqual(symlink("listed", base + "/alias"), 0)
+  }
+
+  private func identity(_ path: String, _ pool: LookupPool) async throws -> LookupFolderID {
+    let answer = await pool.answer(.info(LookupPath(path)!, followsLink: true), for: .pane)
+
+    guard case .yes(.info(let info, _)) = answer else {
+      throw XCTSkip("\(path) was not found")
+    }
+
+    return LookupFolderID(device: info.device, inode: info.inode)
+  }
+
+  private func opens(_ path: String, in folder: LookupFolderID, _ pool: LookupPool) async -> String
+  {
+    let answer = await pool.answer(.openHeld(LookupPath(path)!), for: .pane, folder: folder)
+
+    switch answer {
+    case .yes(.opened): return "opened"
+    case .no(.otherFolder): return "other folder"
+    default: return "\(answer)"
+    }
+  }
+
+  /// Catches the folder lost on the way through a link above it, which would open a name in any
+  /// folder the link leads to, and a listed link refused because its file is in another folder.
+  func testTheFolderHoldsThroughALinkAboveItAndNotPastAListedLink() async throws {
+    let pool = liveLookupPool()
+    let listed = try await identity(base + "/listed", pool)
+    let elsewhere = try await identity(base + "/elsewhere", pool)
+
+    let member = await opens(base + "/alias/own", in: listed, pool)
+    let wrong = await opens(base + "/alias/own", in: elsewhere, pool)
+    let link = await opens(base + "/listed/link", in: listed, pool)
+    let wrongLink = await opens(base + "/listed/link", in: elsewhere, pool)
+
+    XCTAssertEqual(member, "opened")
+    XCTAssertEqual(wrong, "other folder")
+    XCTAssertEqual(link, "opened")
+    XCTAssertEqual(wrongLink, "other folder")
   }
 }

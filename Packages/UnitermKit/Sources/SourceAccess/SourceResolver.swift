@@ -77,16 +77,20 @@ public struct SourceLookups: Sendable {
   /// How a viewer watches the file it shows.
   public var watching: any FileLooking
 
+  /// How a viewer lists a folder and opens what is in it.
+  public var folders: FolderAccess
+
   public init(
     look: @escaping @Sendable (String, SourceAsk) async -> SourcePathLook,
     follow: @escaping @Sendable (Data, String, SourceAsk) async -> SourceBookmarkLook,
     make: @escaping @Sendable (String, SourceAsk) async -> Data?,
-    watching: any FileLooking
+    watching: any FileLooking, folders: FolderAccess
   ) {
     self.look = look
     self.follow = follow
     self.make = make
     self.watching = watching
+    self.folders = folders
   }
 }
 
@@ -116,6 +120,9 @@ public struct SourceResolver: Sendable {
 
   /// How a viewer watches the file it shows.
   public var watching: any FileLooking { lookups.watching }
+
+  /// How a viewer lists a folder and opens what is in it.
+  public var folders: FolderAccess { lookups.folders }
 
   /// With `followsBookmark` false, a missing path is missing, and the bookmark only says which
   /// bytes to keep.

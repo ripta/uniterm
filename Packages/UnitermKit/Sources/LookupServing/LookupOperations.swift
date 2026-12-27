@@ -56,10 +56,11 @@ public protocol LookupOperations: Sendable {
 
   /// Opens the folder, gives the open folder's real path to `opened`, then its entries in batches,
   /// and returns nil once every one was given. It reads no name when `opened` says no, and stops
-  /// between two names once `wanted` does, and returns nil then too.
+  /// between two names once `wanted` does, and returns nil then too. With `folder`, it reads none
+  /// unless the open folder is that one.
   func list(
-    _ path: LookupPath, opened: (LookupPath?) -> Bool, wanted: () -> Bool,
-    batch: ([LookupEntry]) -> Void
+    _ path: LookupPath, of folder: LookupFolderID?, opened: (LookupPath?) -> Bool,
+    wanted: () -> Bool, batch: ([LookupEntry]) -> Void
   ) -> LookupFailure?
 
   /// The watch of one name in its folder, which holds nothing yet. It looks at nothing. `retire`
@@ -83,6 +84,11 @@ public protocol LookupOperations: Sendable {
 
   /// As `open`, but a folder is opened for reading and comes with its descriptor.
   func openHeld(_ path: LookupPath) -> Result<LookupOpenedFile, LookupFailure>
+
+  /// Opens the regular file that `path` names, through an open of its parent that has to be
+  /// `folder`. A parent that is another folder, or that is gone, is `otherFolder`.
+  func openMember(_ path: LookupPath, of folder: LookupFolderID)
+    -> Result<LookupOpenedFile, LookupFailure>
 
   /// The first link a path passes through, or nil when none is found. It follows no link, looks at
   /// no mount point, and looks past no name that a call on the whole path would not have walked.
@@ -183,14 +189,26 @@ public struct SystemLookups: LookupOperations {
   }
 
   public func list(
-    _ path: LookupPath, opened: (LookupPath?) -> Bool, wanted: () -> Bool,
-    batch: ([LookupEntry]) -> Void
+    _ path: LookupPath, of expected: LookupFolderID?, opened: (LookupPath?) -> Bool,
+    wanted: () -> Bool, batch: ([LookupEntry]) -> Void
   ) -> LookupFailure? {
     let descriptor = path.withCString {
       Darwin.open($0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_NONBLOCK | O_CLOEXEC)
     }
 
-    guard descriptor >= 0 else { return .posix(errno) }
+    guard descriptor >= 0 else {
+      let code = errno
+
+      if expected != nil, code == ENOENT || code == ENOTDIR { return .otherFolder }
+
+      return .posix(code)
+    }
+
+    if let expected, let failure = Self.check(descriptor, is: expected) {
+      Darwin.close(descriptor)
+
+      return failure
+    }
 
     guard let stream = fdopendir(descriptor) else {
       let code = errno
@@ -492,6 +510,69 @@ public struct SystemLookups: LookupOperations {
     open(path, holdingFolder: true)
   }
 
+  public func openMember(_ path: LookupPath, of expected: LookupFolderID)
+    -> Result<LookupOpenedFile, LookupFailure>
+  {
+    let bytes = path.bytes
+
+    guard let slash = bytes.lastIndex(of: UInt8(ascii: "/")),
+      slash < bytes.index(before: bytes.endIndex),
+      let parent = LookupPath(bytes: slash == bytes.startIndex ? Data("/".utf8) : bytes[..<slash])
+    else { return .failure(.posix(EINVAL)) }
+
+    let name = bytes[bytes.index(after: slash)...].map { CChar(bitPattern: $0) } + [0]
+
+    // Opened for search, which asks no right to read it, since the name is already known.
+    let folder = parent.withCString {
+      Darwin.open($0, O_EXEC | O_DIRECTORY | O_NOFOLLOW_ANY | O_NONBLOCK | O_CLOEXEC)
+    }
+
+    guard folder >= 0 else {
+      let code = errno
+
+      return .failure(code == ENOENT || code == ENOTDIR ? .otherFolder : .posix(code))
+    }
+
+    defer { Darwin.close(folder) }
+
+    if let failure = Self.check(folder, is: expected) { return .failure(failure) }
+
+    var found = stat()
+    let looked = name.withUnsafeBufferPointer {
+      status(folder, $0.baseAddress!, &found, AT_SYMLINK_NOFOLLOW)
+    }
+
+    guard looked == 0 else { return .failure(.posix(errno)) }
+
+    let named = Self.kind(mode: found.st_mode)
+
+    switch named {
+    case .regularFile: break
+    case .link: return .failure(.posix(ELOOP))
+    default: return .failure(.notRegularFile(named))
+    }
+
+    let descriptor = name.withUnsafeBufferPointer {
+      openat(folder, $0.baseAddress!, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+    }
+
+    guard descriptor >= 0 else { return .failure(.posix(errno)) }
+
+    return opened(descriptor, at: path, holdingFolder: false)
+  }
+
+  /// Nil when the open folder is the one expected.
+  private static func check(_ descriptor: Int32, is expected: LookupFolderID) -> LookupFailure? {
+    var found = stat()
+
+    guard fstat(descriptor, &found) == 0 else { return .posix(errno) }
+
+    let same =
+      UInt64(UInt32(bitPattern: found.st_dev)) == expected.device && found.st_ino == expected.inode
+
+    return same ? nil : .otherFolder
+  }
+
   private func open(_ path: LookupPath, holdingFolder: Bool)
     -> Result<LookupOpenedFile, LookupFailure>
   {
@@ -532,6 +613,13 @@ public struct SystemLookups: LookupOperations {
         LookupOpenedFile(facts: LookupOpenedFacts(info: info, realPath: nil), descriptor: nil))
     }
 
+    return opened(descriptor, at: path, holdingFolder: holdingFolder)
+  }
+
+  /// Judges what was opened from the descriptor itself, which it takes over.
+  private func opened(_ descriptor: Int32, at path: LookupPath, holdingFolder: Bool)
+    -> Result<LookupOpenedFile, LookupFailure>
+  {
     var opened = stat()
     let code: Int32? = fstat(descriptor, &opened) == 0 ? nil : errno
     let kind = Self.kind(mode: opened.st_mode)
