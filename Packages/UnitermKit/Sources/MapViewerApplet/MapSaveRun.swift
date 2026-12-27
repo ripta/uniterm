@@ -60,6 +60,17 @@ final class MapSaveRun {
   /// The work, which a stop cancels. A question or panel of the save ends with it.
   var work: Task<Void, Never>?
 
+  /// The read of the file the save waits for, which a stop or a close withdraws.
+  var read: Task<MapOnDisk, Never>?
+
+  /// The file a Save As wrote when it ended this save. A write already past its check still lands,
+  /// and speaks of a file the tab no longer shows.
+  var overtakenBy: String?
+
+  /// True while the save waits for the folder its panel starts in. No other panel is asked for
+  /// meanwhile, and a save that ends takes this with it.
+  var waitsForFolder = false
+
   private var result: Bool?
   private var waiters: [CheckedContinuation<Bool, Never>] = []
 

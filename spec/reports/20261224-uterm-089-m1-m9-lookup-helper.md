@@ -828,3 +828,40 @@ M9 is built in six parts.
   the image viewer is now a shared piece.
 - **Filed:** a refresh of a table clears the highlighted rows. It is older than this work, and the fix needs a design
   call.
+
+### Maps
+
+- **A bug of its own, fixed first:** a save over a named pipe never ended, and later saves to that path waited behind
+  it. The save now refuses a path that holds no regular file. It is its own commit.
+- **What it does:** every read of a map's file takes a turn on its drive: open, reload, revert, the read before a save,
+  and the checks after a change on disk. The read before a save and the checks have five answers: the bytes, missing,
+  unreadable, could not be checked, and withdrawn.
+- **What a user sees:** a save is refused when its file could not be checked. A bar above the map says so, says that the
+  edits are kept, and offers Try Again. A map that waits for its turn names the drive after half a second. Reload is on
+  when a check of the file could not be done.
+- **Checks on the final files:** `make fmt`, `make lint`, and `make check` pass. The full package run had 9,138 tests,
+  50 skipped and no failures. `MapViewerUITests` had 26 tests with no failures and no session outside the build.
+  `CanvasUITests` and two browser save tests passed before the last fixes, which changed only the map viewer. The crash
+  reports in the VM were the helpers' own deliberate test crashes.
+- **Reviews:** two, with data safety first. Neither found a path that loses an edit, writes over a change that nobody
+  saw, or reports a save that did not happen. Fixed after them: a check that came to be owed during a reload was lost,
+  the user's own Reload waited without a word, a clean map counted as unsaved when its reload could not be checked, a
+  file that never stops growing was read without end, and three messages or states of a save were wrong.
+- **An older bug, fixed here:** after a Save As got past a save that was stuck, the next Save joined the stuck one and
+  wrote nothing.
+- **Run best guesses:** a save whose file could not be checked is refused. A check that could not be done stays owed,
+  with no timer, and is silent unless the user asked. The read before a save goes first in its drive's line. A save
+  compares the whole file, whatever its size.
+- **To know:** a direct call of Save As while restored pins still load would write an empty map. No command or script
+  reaches it, since Save As is off until the map has loaded. Code that offers Save As there must block it.
+- **Accepted:** up to four files for each drive may hold their bytes while they wait to be parsed.
+- **Not covered by a UI test:** screenshots are saved through the same code as change A. Only package tests cover that.
+
+### The user's decisions of 2026-12-27
+
+- The four rules on how folder watches recover are accepted. The pending override is gone from the proposal.
+- An approval given through a link follows the link. An approval of a real folder that later becomes a link asks once
+  more, and so does each approval saved before that change. It is built as a commit of its own.
+- Every viewer follows its file in the same way. Tables and images will reload by themselves. That is UTERM-090, a draft
+  with four open questions.
+- Highlighted rows of a table follow the rows. A waiting open names its drive.

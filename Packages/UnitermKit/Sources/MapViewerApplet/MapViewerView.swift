@@ -68,6 +68,28 @@ final class MapViewerView: NSView, MKMapViewDelegate, NSPopoverDelegate {
   var onDrop: (([URL]) -> Bool)?
 
   let mapView = MKMapView()
+
+  /// The tab's words for a read that waits for its drive, over the map.
+  private let readWait: ReadWaitNotice
+
+  /// Says over the map that a save or a check was refused. It takes no focus.
+  private(set) lazy var notice = NoticeBar(
+    identifier: "map-viewer-notice",
+    retryButton: PaneActionButton(title: "Try Again", identifier: "map-viewer-notice-retry") {
+      [weak self] in self?.onNoticeRetry?()
+    })
+  var onNoticeRetry: (() -> Void)?
+
+  /// How the bar's words reach VoiceOver. A test records them.
+  var announce: ((String) -> Void)?
+
+  /// The refusal the bar shows, and the last one VoiceOver heard.
+  private var refusal = 0
+  private var saidRefusal = 0
+
+  /// Keeps those words above the explanation while both show.
+  private var readWaitAboveExplanation: NSLayoutConstraint?
+
   private let explanation = NSBox()
   private let explanationLabel = NSTextField(wrappingLabelWithString: "")
   private lazy var tryAgainButton = PaneActionButton(
@@ -98,7 +120,9 @@ final class MapViewerView: NSView, MKMapViewDelegate, NSPopoverDelegate {
   private(set) var userIsMoving = false
   private(set) var style = MapStyle.standard
 
-  init() {
+  init(readWait: ReadWaitNotice = ReadWaitNotice()) {
+    self.readWait = readWait
+
     super.init(frame: .zero)
 
     setAccessibilityElement(true)
@@ -130,6 +154,24 @@ final class MapViewerView: NSView, MKMapViewDelegate, NSPopoverDelegate {
     explanation.isHidden = true
     addSubview(explanation)
 
+    readWait.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(readWait)
+
+    notice.translatesAutoresizingMaskIntoConstraints = false
+    notice.isHidden = true
+    addSubview(notice)
+
+    // It stands at the map's top, and below the place search while that shows.
+    let noticeAtTop = notice.topAnchor.constraint(equalTo: mapView.topAnchor, constant: 12)
+    noticeAtTop.priority = .defaultHigh
+    readWaitAboveExplanation = readWait.bottomAnchor.constraint(
+      lessThanOrEqualTo: explanation.topAnchor, constant: -8)
+
+    // It stands where the explanation does, clear of the map's own words along the bottom edge.
+    let readWaitAtBottom = readWait.bottomAnchor.constraint(
+      equalTo: bottomAnchor, constant: -28)
+    readWaitAtBottom.priority = .defaultHigh
+
     mapView.register(
       MapMarkerView.self, forAnnotationViewWithReuseIdentifier: MapMarkerView.pinReuse)
     mapView.register(
@@ -137,6 +179,14 @@ final class MapViewerView: NSView, MKMapViewDelegate, NSPopoverDelegate {
     registerForDraggedTypes([.fileURL])
 
     NSLayoutConstraint.activate([
+      readWaitAtBottom,
+      noticeAtTop,
+      notice.centerXAnchor.constraint(equalTo: mapView.centerXAnchor),
+      notice.leadingAnchor.constraint(greaterThanOrEqualTo: mapView.leadingAnchor, constant: 12),
+      notice.trailingAnchor.constraint(lessThanOrEqualTo: mapView.trailingAnchor, constant: -12),
+      readWait.centerXAnchor.constraint(equalTo: mapView.centerXAnchor),
+      readWait.leadingAnchor.constraint(greaterThanOrEqualTo: mapView.leadingAnchor, constant: 12),
+      readWait.trailingAnchor.constraint(lessThanOrEqualTo: mapView.trailingAnchor, constant: -12),
       explanation.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
       explanation.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -28),
       explanation.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12),
@@ -229,6 +279,7 @@ final class MapViewerView: NSView, MKMapViewDelegate, NSPopoverDelegate {
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
+    sayNotice()
 
     if let eventMonitor {
       NSEvent.removeMonitor(eventMonitor)
@@ -624,7 +675,10 @@ final class MapViewerView: NSView, MKMapViewDelegate, NSPopoverDelegate {
   /// The views that sit over the map and above its markers: the place search, and the box that
   /// explains a failed file.
   var viewsOverMap: [NSView] {
-    [placeSearch, explanation.isHidden ? nil : explanation].compactMap { $0 }
+    [
+      placeSearch, explanation.isHidden ? nil : explanation, readWait.isHidden ? nil : readWait,
+      notice.isHidden ? nil : notice,
+    ].compactMap { $0 }
   }
 
   // MARK: Pin list
@@ -705,6 +759,8 @@ final class MapViewerView: NSView, MKMapViewDelegate, NSPopoverDelegate {
       search.onEscapeEmpty = { [weak self] in self?.hidePlaceSearch() }
       search.onSubmitWithoutPlace = { [weak self] in self?.hidePlaceSearch() }
       addSubview(search)
+      notice.topAnchor.constraint(greaterThanOrEqualTo: search.bottomAnchor, constant: 8).isActive =
+        true
 
       let preferredWidth = search.widthAnchor.constraint(equalToConstant: 460)
       preferredWidth.priority = .defaultHigh
@@ -849,6 +905,7 @@ final class MapViewerView: NSView, MKMapViewDelegate, NSPopoverDelegate {
   func show(explanation lines: [String]) {
     explanationLabel.stringValue = lines.joined(separator: "\n")
     explanation.isHidden = lines.isEmpty
+    readWaitAboveExplanation?.isActive = !lines.isEmpty
   }
 
   /// Offers Try Again in the explanation's box, or takes the offer away.
@@ -859,6 +916,37 @@ final class MapViewerView: NSView, MKMapViewDelegate, NSPopoverDelegate {
   /// Offers Reload in the explanation's box, for a file that is no longer watched.
   func offerReload(_ offers: Bool) {
     reloadButton.isHidden = !offers
+  }
+
+  /// Shows `text` in the bar above the map, or takes the bar away.
+  func show(notice text: String?, refusal: Int) {
+    notice.label.stringValue = text ?? ""
+    notice.isHidden = text == nil
+    self.refusal = refusal
+    sayNotice()
+  }
+
+  /// Says the bar's words once for each refusal, and only where somebody can see them.
+  private func sayNotice() {
+    guard !notice.isHidden, refusal != saidRefusal, window != nil, !isHiddenOrHasHiddenAncestor
+    else { return }
+
+    saidRefusal = refusal
+
+    let text = notice.label.stringValue
+
+    if let announce {
+      announce(text)
+    } else {
+      NSAccessibility.post(
+        element: notice.label, notification: .announcementRequested,
+        userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+    }
+  }
+
+  override func viewDidUnhide() {
+    super.viewDidUnhide()
+    sayNotice()
   }
 
   /// The lines under the map now.
@@ -894,6 +982,8 @@ final class MapViewerView: NSView, MKMapViewDelegate, NSPopoverDelegate {
 
     explanation.fillColor = palette[.mantle].nsColor
     explanationLabel.textColor = palette[.text].nsColor
+    readWait.apply(palette)
+    notice.apply(palette)
 
     for marker in markers.allObjects { marker.palette = palette }
 

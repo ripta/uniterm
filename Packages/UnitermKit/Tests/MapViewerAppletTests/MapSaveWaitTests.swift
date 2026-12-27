@@ -89,9 +89,9 @@ final class MapSaveWaitTests: XCTestCase {
 
     switch phase {
     case .readBack:
-      tab.readOnDisk = { path in
+      tab.readOnDisk = { _, read in
         await step.wait()
-        return await MapTab.readSavedFile(at: path)
+        return await read()
       }
 
     case .conflict:
@@ -202,6 +202,54 @@ final class MapSaveWaitTests: XCTestCase {
 
     XCTAssertTrue(reopened.isDirty)
     XCTAssertEqual(reopened.document, pins)
+  }
+
+  /// Catches a close told its restored pins were saved, when a Save As ended its save while the
+  /// pins still waited for their file to load.
+  func testACloseWaitingOnRestoredPinsIsNotToldThatASaveAsSavedThem() async throws {
+    let rig = try await rig()
+    let tab = rig.tab
+    let held = try hold(rig, tab: tab, at: .readBack)
+    let saving = Task { await tab.save() }
+
+    await held.step.entered()
+
+    let work = tab.saveWork
+
+    rig.host.saveWaitAnswers = [.stop]
+    _ = await rig.applet.closeTabs(ids: [tab.id])
+    await held.step.open()
+    for task in work { await task.value }
+    _ = await saving.value
+
+    let stamp = try XCTUnwrap(rig.applet.closedTabStamps.first)
+    _ = rig.applet.reopenTab(stamp: stamp, startingIn: .none, select: true)
+
+    let reopened = rig.applet.selected
+    let load = HeldStep()
+
+    addTeardownBlock { await load.open() }
+    reopened.readDocument = { _, _, parse in
+      await load.wait()
+
+      return await parse()
+    }
+    await load.entered()
+    XCTAssertTrue(reopened.hasUnsavedWork)
+
+    let other = rig.scratch.url.appendingPathComponent("other.geojson")
+
+    rig.applet.chooseSaveLocation = { _, _ in other }
+
+    let closing = Task.immediate { await reopened.saveForClose(origin: .user) }
+
+    // No command offers Save As before the map is there, so this calls it.
+    _ = await reopened.saveAs()
+
+    let saved = await closing.value
+
+    XCTAssertFalse(saved)
+    await load.open()
   }
 
   /// Catches a stop that reports the file unchanged once the replace had begun, and a reopen that

@@ -174,7 +174,7 @@ public final class MapViewerApplet: Applet, SourceReplacing, TabAdding, ViewerTa
     didSet { for tab in tabs { tab.writeFile = writeFile } }
   }
 
-  var readOnDisk: @Sendable (String) async -> (url: URL, bytes: Data?) = MapTab.readSavedFile {
+  var readOnDisk: MapDiskReader = { _, read in await read() } {
     didSet { for tab in tabs { tab.readOnDisk = readOnDisk } }
   }
 
@@ -182,11 +182,7 @@ public final class MapViewerApplet: Applet, SourceReplacing, TabAdding, ViewerTa
     didSet { for tab in tabs { tab.readLayer = readLayer } }
   }
 
-  var readDocument:
-    @Sendable (URL, GeoJSONLimits) async -> Result<
-      (layer: GeoFileLayer, bytes: Data), GeoJSONFileError
-    > = { await GeoJSONFileReader.readDocument($0, limits: $1) }
-  {
+  var readDocument: MapDocumentParser = { _, _, parse in await parse() } {
     didSet { for tab in tabs { tab.readDocument = readDocument } }
   }
 
@@ -651,7 +647,9 @@ public final class MapViewerApplet: Applet, SourceReplacing, TabAdding, ViewerTa
   var canTryAgain: Bool { !closed && selected.canTryAgain }
   func tryAgain() { selected.tryAgain() }
   var canReload: Bool {
-    !closed && (selected.canTryAgain || selected.canFollowAgain || selected.hasEndedWatch)
+    !closed
+      && (selected.canTryAgain || selected.canFollowAgain || selected.hasEndedWatch
+        || selected.owesCheck)
   }
   func reload() { selected.reloadCommand() }
   var document: Data? { selected.document }

@@ -59,9 +59,9 @@ final class ReadScript: @unchecked Sendable {
     return (counts[name, default: 0], gates[name], failsAfterFirst.contains(name))
   }
 
-  func read(_ file: URL, _ limits: GeoJSONLimits) async -> Result<
-    (layer: GeoFileLayer, bytes: Data), GeoJSONFileError
-  > {
+  func read(
+    _ file: URL, _ limits: GeoJSONLimits, _ parse: @Sendable () async -> MapDocumentRead
+  ) async -> MapDocumentRead {
     let (count, gate, fails) = record(file.lastPathComponent)
 
     if let gate { await gate.wait() }
@@ -70,7 +70,7 @@ final class ReadScript: @unchecked Sendable {
       return .failure(.invalid(path: file.path, reason: "it changed on disk."))
     }
 
-    return await GeoJSONFileReader.readDocument(file, limits: limits)
+    return await parse()
   }
 }
 
@@ -114,7 +114,7 @@ final class MapAsideLoadTests: XCTestCase {
     let host = RecordingHost()
 
     applet.host = host
-    applet.readDocument = { await script.read($0, $1) }
+    applet.readDocument = { await script.read($0, $1, $2) }
     applet.replaceSource(with: good, startDirectory: scratch.url.path)
     await applet.opening?.value
 

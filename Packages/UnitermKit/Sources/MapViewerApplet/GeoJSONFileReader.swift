@@ -30,6 +30,30 @@ enum GeoJSONFileError: Error, Equatable, Sendable, LocalizedError {
   /// The file had to be opened again and its drive did not answer. The text says so.
   case unchecked(String)
 
+  init(_ error: FileReadError) {
+    switch error {
+    case .access(let error):
+      self = .access(error)
+
+    case .tooLarge(let path, let bytes, let limit):
+      self = .tooLarge(path: path, bytes: bytes, limit: limit)
+    }
+  }
+
+  /// Why the file could not be checked, or nil when the error says something of the file itself.
+  var uncheckedReason: String? {
+    switch self {
+    case .unchecked(let message):
+      return MapOnDisk.sentence(message)
+
+    case .access(.unchecked(_, let reason)), .access(.unreadable(_, let reason)):
+      return MapOnDisk.sentence(reason)
+
+    case .access, .tooLarge, .invalid:
+      return nil
+    }
+  }
+
   var errorDescription: String? {
     switch self {
     case .unchecked(let message):
@@ -78,18 +102,13 @@ enum GeoJSONFileReader {
     }
   }
 
-  /// Reads the file and keeps its bytes beside the layer, so the map can edit and save it.
+  /// Parses a file that was read, and keeps its bytes beside the layer, so the map can edit and save
+  /// it.
   @concurrent
-  static func readDocument(
-    _ file: URL, limits: GeoJSONLimits = GeoJSONLimits(), checked: CheckedFile? = nil
-  ) async -> Result<(layer: GeoFileLayer, bytes: Data), GeoJSONFileError> {
-    switch bytes(of: file, limit: limits.maxBytes, checked: checked) {
-    case .failure(let error):
-      return .failure(error)
-
-    case .success(let data):
-      return layer(from: data, path: file.path, limits: limits).map { ($0, data) }
-    }
+  static func document(
+    _ read: Result<Data, GeoJSONFileError>, path: String, limits: GeoJSONLimits
+  ) async -> MapDocumentRead {
+    read.flatMap { data in layer(from: data, path: path, limits: limits).map { ($0, data) } }
   }
 
   /// Builds the layer for bytes the map already holds, such as an edited document, off the main
@@ -125,23 +144,8 @@ enum GeoJSONFileReader {
     return .success(builder.layer)
   }
 
-  private static func bytes(of file: URL, limit: Int, checked: CheckedFile? = nil) -> Result<
-    Data, GeoJSONFileError
-  > {
-    let read =
-      checked.map { RegularFile.readAll($0, path: file.path, limit: limit) }
-      ?? RegularFile.readAll(path: file.path, limit: limit)
-
-    switch read {
-    case .success(let data):
-      return .success(data)
-
-    case .failure(.access(let error)):
-      return .failure(.access(error))
-
-    case .failure(.tooLarge(let path, let bytes, let limit)):
-      return .failure(.tooLarge(path: path, bytes: bytes, limit: limit))
-    }
+  private static func bytes(of file: URL, limit: Int) -> Result<Data, GeoJSONFileError> {
+    RegularFile.readAll(path: file.path, limit: limit).mapError(GeoJSONFileError.init)
   }
 
   /// The plain values of one decoded object. At most `room` points are copied, one more than the

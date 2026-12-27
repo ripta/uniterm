@@ -1234,6 +1234,18 @@ Amended 2026-12-25; see Decision Log.
 - A read stuck on a drive lets go of the pages it had parsed when its load is cancelled. It keeps the page being
   filled and the chunk being parsed, and a workbook keeps its shared strings. Nothing is counted for any of this, so a
   dead drive cannot use up other loads' memory.
+- The fourth part moves every read of a map's file to the queue: the load, the read before a save, and the disk checks.
+  Images still read as before.
+- A read of the file answers with its bytes, missing, unreadable, could not be checked, or withdrawn. Only the file
+  system's own refusal counts as missing or unreadable.
+- A check that could not be done shows nothing by itself. Reload stays available while one is owed.
+- A save over a named pipe waited for a writer and never ended. A save now reads only a regular file.
+  [The bug](../bugs/20261226-a-save-over-a-named-pipe-never-ends.md) is fixed.
+- A refused save, and a Reload that still could not check the file, show in a `NoticeBar` above the map with Try Again.
+  A reload that could not check its file leaves the map as saved as it was, and the check stays owed.
+- A Save As that succeeds ends any save of the old file that is still under way. A later Save joined it and wrote
+  nothing.
+- Up to four files for each drive may hold their bytes while they wait for the decode gate. That is accepted.
 
 ### M10: The user's check
 
@@ -1745,6 +1757,18 @@ Amended 2026-12-25; see Decision Log.
   wait with no limit and no way to ask breaks the project's rule on retries. The failure says nothing of the rows, and
   an empty pane would lose them. With no rows yet, the failure shows with Try Again. Any other failure of a resumed
   load shows in place of the rows, as before.
+- 2026-12-27 (run best guess): a map save whose file could not be checked is refused. It asks nothing and writes
+  nothing, keeps the edits, and says why. Save As stays, and Stop Saving withdraws a read that waits.
+- 2026-12-27 (run best guess): a disk check of a map that could not be done concludes nothing. It does not look in the
+  Trash or renew the bookmark. The check stays owed, and runs at the next watch report, Reload, keyboard arrival, or
+  save. No timer runs it. Reload is available meanwhile.
+- 2026-12-27 (run best guess): a Reload of an owed check is the user's own act. It reads at the rank of a view, at once,
+  and says which drive it waits for. When the file still cannot be checked, a bar above the map says why and offers Try
+  Again. A check that nobody asked for says nothing. A refused save shows in the same bar.
+- 2026-12-27 (run best guess): the read before a map save goes ahead of other reads in its drive's line.
+- 2026-12-27 (run best guess): the read before a save and the disk checks read a map's file whole, past the size that a
+  load accepts, since a save compares every byte. It stops at the size the file had when it was opened, and growth past
+  that means the file could not be checked. A save writes where the path's links lead, as before.
 - 2026-12-27: "Panes recover by themselves when a helper goes away" takes four rules. The user accepted the pending
   override. Before, every watch was set up again at once after a crash, only a lookup could be given up, a pane's watch
   came back only when it was next focused, and nothing held a new watch back while a lookup was sent again.
