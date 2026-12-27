@@ -88,6 +88,23 @@ fixed ones.
 - Cause: not known. No code in `App` or in `UnitermKit`'s sources posts an event back to the queue.
 - Next sighting: look for two `input-recording` lines with one `source_userdata`, a few milliseconds apart.
 
+### `BrowserInputTests.testAScrollReachesThePageAsATrustedWheelAndMovesThePage`
+
+- Seen: 2026-12-27, once, in a local full `make test-package` in the test VM. A UI run used the other VM at the time.
+  The tree's changes touch no browser code.
+- Evidence: the page's log held no wheel, so all three assertions on the wheel failed, at `BrowserInputTests.swift:223`
+  to `:225`. The wait for the page to scroll had passed, and the test ended after 0.19 s. It then passed with the rest
+  of its class alone, 26 of 26.
+- Cause: the test waited for `window.scrollY` to rise and then read the page's log once. The page's listener is
+  passive, so WebKit can scroll before the script hears the wheel. A page changed to note the wheel 500 ms late fails
+  the old test with the same three messages. That shows the test's mistake. WebKit's own late delivery was not
+  reproduced.
+- Fix: "Wait for the wheel in the page's log in the browser scroll test". The test waits for the wheel in the log and
+  for the scroll, each within the wait's usual bound. It passes against the late page.
+- No other test in the class reads a signal after waiting for one that can come first. The typed and named key tests
+  wait for the field's value, and each key is logged before it changes the field.
+- No N: one local sighting, so no Count line.
+
 ### `CommandMarksUITests`, a stripe that scrolled away while the labels were read
 
 - Seen: 2026-12-26, in CI `app (0)` attempt 1 of a push to `main`, job 160557870005, in
