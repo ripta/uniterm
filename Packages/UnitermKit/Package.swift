@@ -413,6 +413,11 @@ let package = Package(
     // Ends a test process whose `swift test` is gone, so a hung test cannot outlive a cancelled
     // run. Every test target links into one bundle, so one test target's dependency guards all.
     .target(name: "TestProcessGuard", path: "Tests/TestProcessGuard"),
+    // Turns window animations off in the test process, since one that never ends keeps a dispatch
+    // thread. It reaches every test target the same way the guard does.
+    .target(
+      name: "TestWindowAnimations", path: "Tests/TestWindowAnimations",
+      linkerSettings: [.linkedFramework("Foundation")]),
     // A defaults suite per test that deletes its preference file too, so test runs stop piling up
     // files in ~/Library/Preferences.
     .target(name: "DefaultsTestSupport", path: "Tests/DefaultsTestSupport"),
@@ -670,7 +675,8 @@ let package = Package(
         "WindowKit", "Theme", "Preferences", "StatusKit", "AppletKit", "PaneModel", "LayoutKit",
         "FileRouting", "GeoData", "PlaceSearch", "ScriptHost", "ScriptWire", "ScriptTestSupport",
         "AppletFixtures", "ExecDriver", "ExecTestSupport", "ScriptHelper", "ControllerPackage",
-        "ControllerTrust", "TestProcessGuard", "TextViewerApplet", "SourceAccess", "AtomicFile",
+        "ControllerTrust", "TestProcessGuard", "TestWindowAnimations", "TextViewerApplet",
+        "SourceAccess", "AtomicFile",
         "MapViewerApplet", "ImageViewerApplet", "BrowserApplet", "BrowserModel",
         "BrowserTestSupport", "DataViewerApplet",
         // An exec driver's image pane decodes through the unsandboxed helper built beside the tests.

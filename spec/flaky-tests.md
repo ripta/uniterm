@@ -207,6 +207,19 @@ fixed ones.
 - N: none. No CI attempt has failed this way.
 - Status: fixed. Stays under Potential, since an entry with no CI failure has no N.
 
+### `MarkerUITests.testAnOverflowedTabBarScrollsByTrackpadAndShiftAndKeepsTheSelectedTabInView`, a reach into Finder
+
+- Seen: 2026-12-26, twice, in UI shard 1 on GetMac's paid Macs, in runs 51876751585 and 51924086909. The test passed, and
+  the reach into Finder failed the shard.
+- Cause: the test asked whether the last tab was hittable while it was scrolled out of view. Its frame then starts at
+  x 1172, and the window ends at x 1000. XCUI asks the system what sits at that place on screen. On a screen wide enough
+  to hold it, that is Finder's desktop. On a screen 1024 points wide, the place is off the screen.
+- Reproduced: 6 of 6 runs of the test alone in the UI test VM with a 1600x900 screen, and 0 of 13 at 1024x768.
+- Fix: "Ask whether a tab can be clicked only once it lies in the window". With the fix, 8 of 8 runs at 1600x900 reached
+  nothing.
+- N: none. No run on GitHub's own Macs is known to have failed this way.
+- Status: fixed. Stays under Potential, since an entry with no such failure has no N.
+
 ### `BrowserProgramSaveTests.testSaveTabsShowsTheUsersPanelAndWritesWhatTheUsersSaveWrites`, a save before the title
 
 - Seen: 2026-12-19, once, in a full `make test-package` run in the UI test VM. Line 169 failed: ("130 bytes") is not equal
@@ -1105,7 +1118,15 @@ fixed ones.
 - Also changed: the abort signalled the test process alone, so a hung test's helpers outlived it. The 04:57 and
   05:25 aborts each left a `driver.pl ignore-term fixture-slides` process under launchd. The script now ends every
   process that was under an aborted test process. A helper whose own parent had already exited is not found.
-- Status: unresolved. The mechanism is known. The animations' source and what stops them from ending are not.
+- Cause, found on 2026-12-26: AppKit's window open and close animation, `_NSWindowTransformAnimation`, in the heap of a
+  package test process with 14 or more blocked threads. Some of these animations never end. They came from many
+  `WindowKitTests` classes, on an awake VM, and that run still passed. So a passing run holds blocked animation
+  threads too, only fewer.
+- Fix: "Turn window animations off in the package tests". The test process turns them off for itself. Package half 1 then
+  held at most 2 blocked threads at once, where it had kept 13 or more.
+- Not known: why the animations never end. `spec/bugs/20261207-package-test-window-closes-block-dispatch-workers.md` stays
+  open for the app, where a window that closes right after it opens can leave a thread behind.
+- Status: fixed by that change, with no CI sighting to count from. It stays here, as the rule says for an entry with no N.
 
 ### `make check-resolved-directory`, bus error in the package job
 
