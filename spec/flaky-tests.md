@@ -73,6 +73,21 @@ fixed ones.
 
 ## Potential
 
+### `BrowserPageUITests.testARealClickOnALinkToAnotherAppAsksAndCancelOpensNothing`, one key press taken twice
+
+- Seen: 2026-12-27, once, in UI shard 0 on GetMac's paid Macs, in attempt 1 of #323, run 52040264186, job 160907897390.
+  #323 changes only CI. The test was the 42nd to run in its shard. The shard's selection was
+  `BrowserBlockingUITests`, `BrowserFullscreenUITests`, `BrowserPageUITests`, `BrowserRemoteUITests`,
+  `BrowserUITests`, `CanvasUITests`, `CommandMarksUITests`, `CommandPaletteUITests`.
+- Evidence: "the fixture server never listened". The test typed `sh ${UT_SCRATCH}-fixture/start.sh`, and the terminal
+  showed `sh ${UT_SCRAATCH}-fixture/start.sh`, so the script never ran.
+- Evidence: the kept log `ui-test-kept-log-shard-0.txt.gz`. `testmanagerd` sent the A's key down once, as event 11155.
+  uniterm took it off its queue twice, at 02:27:37.148 and 02:27:37.149, with the same event number and timestamp. The
+  key up came once. No event went unconfirmed, and uniterm was frontmost.
+- It was the only key down taken twice within 20 ms, among 6,129 in this log and 3,901 in a kept log of shard 1.
+- Cause: not known. No code in `App` or in `UnitermKit`'s sources posts an event back to the queue.
+- Next sighting: look for two `input-recording` lines with one `source_userdata`, a few milliseconds apart.
+
 ### `CommandMarksUITests`, a stripe that scrolled away while the labels were read
 
 - Seen: 2026-12-26, in CI `app (0)` attempt 1 of a push to `main`, job 160557870005, in
